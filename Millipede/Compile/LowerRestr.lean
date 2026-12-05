@@ -22,6 +22,8 @@ monotone in its flags.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig}
+
 /-- The writable flags of a checker state: binders that are writable in the current block and
 not `&` references. -/
 def wflags (st : List BS) : List Bool := st.map fun b => b.writable && b.mode != .shr
@@ -77,13 +79,13 @@ theorem WLe.selW (xs : List Nat) (k : Nat) {W W' : List Bool} (h : WLe W W') :
   exact ⟨h j hj.1, hj.2⟩
 
 /-- The block rule is monotone in the writable flags. -/
-theorem _root_.Millipede.Exp.restr_mono {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.restr_mono {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {W W' : List Bool}, WLe W W' → e.Restr W → e.Restr W' := by
   induction e <;> intro W W' hW h
   case loop ihc ihb ihk =>
     exact ⟨fun x hx => hW _ (h.1 x hx), ihc (WLe.cons id (WLe.cons id (WLe.of_noW _ _))) h.2.1,
       ihb (WLe.cons id (WLe.cons id (WLe.selW _ _ hW))) h.2.2.1, ihk (WLe.cons id hW) h.2.2.2⟩
-  all_goals try exact nomatch ‹FMem _ []›
+  case callRef args _ ihk => exact ⟨args.mutW_mono hW h.1, ihk (WLe.cons id hW) h.2⟩
   all_goals grind [Exp.Restr, WLe.cons, WLe.of_noW, RArgs.mutW_mono, EArgs.outW_mono, WLe]
 
 /-- Every variable other than `i` writable under `W` is writable under `W'`. -/
@@ -132,7 +134,7 @@ theorem _root_.Millipede.EArgs.outW_clr {varTypes : List Ty} {W W' : List Bool} 
 
 /-- A term that never writes variable `i` obeys the block rule with `i` read-only. A loop's
 slot-resident counter variable is such a variable. -/
-theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {W W' : List Bool} {i : Nat}, WLeX i W W' → e.noAddr i = true → e.noAsg i = true →
       e.Restr W → e.Restr W' := by
   induction e <;> intro W W' i hW hn ha h <;>
@@ -168,7 +170,7 @@ theorem _root_.Millipede.Exp.restr_clr {varTypes : List Ty} {t : Ty} (e : Exp []
       ihc (WLeX.cons id (WLeX.cons id WLeX.noW)) hn.1.1 ha.1.1.2 h.2.1,
       ihb (WLeX.cons id (WLeX.cons id (WLeX.selW _ hW))) hn.1.2 ha.1.2 h.2.2.1,
       ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2.2⟩
-  all_goals try exact nomatch ‹FMem _ []›
+  all_goals try exact absurd ‹false = true› Bool.false_ne_true
   all_goals exact h
 
 /-- The external call's arguments write no output through a place rooted at variable `i`. -/
@@ -190,7 +192,7 @@ def _root_.Millipede.RArgs.noMut {varTypes : List Ty} (i : Nat) : {ps os : List 
 /-- The term never writes variable `i`: it assigns, puts into, takes from and borrows mutably no
 place rooted at it, passes it to no `&mut` parameter or extern output and carries it through no
 loop. It may read it, and borrow it shared. -/
-def _root_.Millipede.Exp.noWrite : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Bool
+def _root_.Millipede.Exp.noWrite : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.noWrite i && e₂.noWrite (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.noWrite i && e₂.noWrite i
   | _, _, .match_ _ eE eO, i => eE.noWrite (i + 1) && eO.noWrite (i + 1)
@@ -203,6 +205,7 @@ def _root_.Millipede.Exp.noWrite : {varTypes : List Ty} → {t : Ty} → Exp [] 
   | _, _, .borrowMut p _ k, i => p.root != i && k.noWrite (i + 1)
   | _, _, .borrowMut2 p _ k, i => p.root != i && k.noWrite (i + 1)
   | _, _, .callRefB _ _ _ args k, i => args.noMut i && k.noWrite (i + 1)
+  | _, _, .callRef _ args k, i => args.noMut i && k.noWrite (i + 1)
   | _, _, .loop _ cs _ _ body k, i => !cs.idxs.contains i && body.noWrite (i + 2) && k.noWrite (i + 1)
   | _, _, _, _ => true
 
@@ -230,7 +233,7 @@ theorem _root_.Millipede.EArgs.outW_noOut {varTypes : List Ty} {W W' : List Bool
 keeps the bytes of `i`'s storage, as it keeps those of every variable the block rule does not let
 the term write. A function whose body never writes an owned parameter that its caller copies
 therefore leaves the copy as the caller made it. -/
-theorem _root_.Millipede.Exp.restr_noWrite {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.restr_noWrite {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {W W' : List Bool} {i : Nat}, WLeX i W W' → e.noWrite i = true → e.Restr W → e.Restr W' := by
   have hmono : ∀ (b : Bool) (W W' : List Bool), WLe (b :: noW W) (b :: noW W') :=
     fun b W W' => WLe.cons id (WLe.of_noW _ _)
@@ -252,12 +255,12 @@ theorem _root_.Millipede.Exp.restr_noWrite {varTypes : List Ty} {t : Ty} (e : Ex
     exact ⟨hW _ hn.1 h.1, Exp.restr_mono _ (WLe.cons id (hmono _ _ _)) h.2.1,
       ihk (WLeX.cons id hW) hn.2 h.2.2⟩
   case callRefB ihk => exact ⟨RArgs.mutW_noMut hW _ hn.1 h.1, h.2.1, ihk (WLeX.cons id hW) hn.2 h.2.2⟩
+  case callRef ihk => exact ⟨RArgs.mutW_noMut hW _ hn.1 h.1, ihk (WLeX.cons id hW) hn.2 h.2⟩
   case loop ihb ihk =>
     exact ⟨fun x hx => hW _ (fun e => hn.1.1 (e ▸ hx)) (h.1 x hx),
       Exp.restr_mono _ (WLe.cons id (hmono _ _ _)) h.2.1,
       ihb (WLeX.cons id (WLeX.cons id (WLeX.selW _ hW))) hn.1.2 h.2.2.1,
       ihk (WLeX.cons id hW) hn.2 h.2.2.2⟩
-  all_goals try exact nomatch ‹FMem _ []›
   all_goals exact h
 
 /-! ## The checker keeps or lowers the flags -/
@@ -440,7 +443,7 @@ theorem checkBody_some {check : List BS → Option (List BS)} {bs : List BS}
 
 /-- The checker implies the block rule, with the invariant that the checker never makes a binder
 more writable. -/
-theorem _root_.Millipede.Exp.restr_check {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.restr_check {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (st st' : List BS), e.check st = some st' →
       e.Restr (wflags st) ∧ WLe (wflags st') (wflags st) := by
   induction e <;> intro st st' h <;> check_step at h
@@ -495,20 +498,24 @@ theorem _root_.Millipede.Exp.restr_check {varTypes : List Ty} {t : Ty} (e : Exp 
     have := wflags_carryIn cs.idxs 0 s₁
     simp only [wflags] at this
     rw [this]; exact WLe.selW _ _ hS
-  all_goals try exact nomatch ‹FMem _ []›
+  case callRef args _ ihk =>
+    obtain ⟨s₁, h₁, sk, hk, h₃⟩ := h
+    have hW := WLe.exitBlock st s₁
+    exact ⟨⟨(RArgs.use_flags _ _ args h₁).2, Exp.restr_mono _ (WLe.fresh hW) (ihk _ _ hk).1⟩,
+      (ihk _ _ hk).2.bind hW h₃⟩
   all_goals grind [Exp.Restr, → Atom.use_flags, → Args.use_flags,
     → Guard.use_flags, → Place.access_flags, → Place.access_write, WLe.refl, WLe.trans,
     WLe.popDone, WLe.fresh, Exp.restr_mono, checkBody_some, wflags_initCtx, → RArgs.use_flags]
 
 /-- The checker implies the block rule: a term that `Exp.check` accepts from state `st` writes only
 the binders that `st` marks writable. -/
-theorem _root_.Millipede.Exp.restr_of_check {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+theorem _root_.Millipede.Exp.restr_of_check {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (st st' : List BS) (h : e.check st = some st') : e.Restr (wflags st) :=
   (e.restr_check st st' h).1
 
 /-- Well-formedness implies the block rule for the whole context, with every binder writable, so
 `compile` need not check `Exp.restrB` separately. -/
-theorem _root_.Millipede.Exp.restr_of_wf {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.wf = true) :
+theorem _root_.Millipede.Exp.restr_of_wf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.wf = true) :
     e.Restr (allW varTypes) := by
   unfold Exp.wf at h
   cases hc : e.check (initCtx varTypes) with

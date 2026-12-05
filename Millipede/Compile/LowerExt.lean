@@ -47,6 +47,8 @@ See doc/design/world.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 variable {bl : Blocks}
 
 /-! ## Byte arrays -/
@@ -814,9 +816,9 @@ unchanged. -/
 theorem ext_reach (run : RunSetting) {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT)
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World} {tm : Tl}
-    (H : MHyp run bl (.ext sig args) tm shape d env f h w)
+    (H : MHyp run bl (.ext sig args) tm shape d env f h w cs)
     (x : Nat) (rest : Stmt) (K : List Kont) (c : Nat) :
-    let result := Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w
+    let result := Exp.exec run.oracle cs.sems run.costModel cs.costs .copy (.ext sig args) env w
     ∃ argFrame : Frame, argFrame BP = f BP ∧ (∀ y, FR ≤ y → argFrame y = f y) ∧
       ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → ReachL run
         ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args shape.locations REXT).code
@@ -864,14 +866,14 @@ theorem ext_reach (run : RunSetting) {varTypes : List Ty} (sig : ExtSig) (args :
 destination. -/
 theorem msound_ext {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT) :
-    MSoundAt run (.ext sig args) := by
+    MSoundAt run (.ext sig args) cs := by
   refine .leafW (fun shape d env k f h w c bl H => ?_) fun K shape d env k f h w c bl H => ?_
   rotate_left
   -- tail mode `word K`: the result word goes straight to slot `K`
   · intro bl' hc hs hln
     obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach run sig args hno hm hwc H K .skip k c
     simp only [lowerM]
-    generalize Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w = r at hreach ⊢
+    generalize Exp.exec run.oracle cs.sems run.costModel cs.costs .copy (.ext sig args) env w = r at hreach ⊢
     cases hh : r.world.halted with
     | true =>
       exact (hreach bl' hc hs hln).mono fun _ e => e ▸ ⟨rfl, Nat.le_refl _, Or.inl hh⟩
@@ -889,7 +891,7 @@ theorem msound_ext {varTypes : List Ty} (sig : ExtSig) (args : EArgs varTypes si
   obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach run sig args hno hm hwc H RX
     (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX)) k c
   have hf₁' : f₁ BP = UInt64.ofNat shape.frameBase := hf₁.trans H.bpOk
-  generalize Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w = r at hreach ⊢
+  generalize Exp.exec run.oracle cs.sems run.costModel cs.costs .copy (.ext sig args) env w = r at hreach ⊢
   cases hh : r.world.halted with
   | true =>
     exact (hreach bl' hc hs hln).mono fun _ e => e ▸ ⟨rfl, Nat.le_refl _, Or.inl hh⟩
@@ -942,14 +944,14 @@ which leaves the heap of the effect, and stores the result word as the continuat
 in its slot or in the frame. The two output kinds, a mutable slice and a C function's second result
 word, each supply the effect. -/
 theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
-    (k : Exp [] (.u64 :: varTypes) u) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT)
-    (ih : MSoundAt run k)
-    (effect : ∀ tm shape d env f h w bl, MHyp run bl (.extMut sig args k) tm shape d env f h w →
+    (k : Exp fnSigs (.u64 :: varTypes) u) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT)
+    (ih : MSoundAt run k cs)
+    (effect : ∀ tm shape d env f h w bl, MHyp run bl (.extMut sig args k) tm shape d env f h w cs →
       args.MOk shape.locations shape.slotInfo env → ∀ argFrame,
       ExtArgsExit run bl shape ⟨sig.params, args, env, h, f, REXT⟩ (extArgs args shape.locations REXT) argFrame →
       ∃ heapAfter envAfter, ExtMutEffect run sig args shape env h argFrame w
         (w.ask run.oracle (sig.call args env) sig.noreturn) heapAfter envAfter) :
-    MSoundAt run (.extMut sig args k) := by
+    MSoundAt run (.extMut sig args k) cs := by
   refine fun tm shape d env kk f h w c bl H => ?_
   have hb := H.size; have hbL := H.room; have hab := H.live
   simp only [Exp.ownData] at hb hbL
@@ -999,11 +1001,11 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
       simp only [exec1]; exact ReachL.step' H.notHalted (by
       simp only [exec1]; rw [eff.machine]; exact ReachL.refl _) (ExtAccIn.congr hc hs hln _ argsRan.inSpan))))))))
   rw [hq, eff.fill] at hsk
-  have hexec : Exp.exec run.oracle .nil run.costModel .nil tm.hb (.extMut sig args k) env w =
-      ⟨(k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons q.1.result (envAfter)) q.2).val,
-       (k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons q.1.result (envAfter)) q.2).world,
+  have hexec : Exp.exec run.oracle cs.sems run.costModel cs.costs tm.hb (.extMut sig args k) env w =
+      ⟨(k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons q.1.result (envAfter)) q.2).val,
+       (k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons q.1.result (envAfter)) q.2).world,
        run.costModel.ext + args.cost run.costModel +
-        (k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons q.1.result (envAfter)) q.2).steps⟩ := by
+        (k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons q.1.result (envAfter)) q.2).steps⟩ := by
     simp only [Exp.exec, hq, eff.fill, Tl.hb_up]
   rw [hexec]
   -- memory that the call may change lies in a writable root, so it is not protected
@@ -1014,8 +1016,8 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
   | true =>
     split <;>
     · refine fun bl' hc hs hln => (hreach bl' hc hs hln _ _).mono fun _ e => e ▸
-        ⟨(exec_halted run.oracle run.costModel k _ _ hh).symm, by simp only; omega, Or.inl ?_⟩
-      rw [exec_halted run.oracle run.costModel k _ _ hh]; exact hh
+        ⟨(exec_halted run.oracle run.costModel k _ _ hh cs.halts).symm, by simp only; omega, Or.inl ?_⟩
+      rw [exec_halted run.oracle run.costModel k _ _ hh cs.halts]; exact hh
   | false =>
   have hfk₁ : ∀ x, FR ≤ x → argFrame x = f x := argsRan.runs.keep
   split
@@ -1053,10 +1055,10 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
       (eff.frameRel _ (H.sl.rel.keep hfk₂)) hv hsk hh) kk
       (c + (run.costModel.ext + args.cost run.costModel))
     have hreach₂ : ∀ bl' : Blocks, bl'.cur = bl.cur → bl'.saved = bl.saved → bl'.lent = bl.lent → ReachL run ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat shape.frameBytes) (.slot RX))
-          (lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩)) :: kk,
+          (lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩ cs.targets)) :: kk,
         argFrame.set RX q.1.result, heapAfter, q.2,
         c + (run.costModel.ext + args.cost run.costModel), bl'⟩
-        ⟨lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩, kk, argFrame.set RX q.1.result,
+        ⟨lowerM k tm.up ⟨.own shape.frameBytes :: shape.locations, shape.frameBytes + 8, d⟩ cs.targets, kk, argFrame.set RX q.1.result,
           wr (heapAfter) (shape.frameBase + shape.frameBytes) B, q.2,
           c + (run.costModel.ext + args.cost run.costModel), bl'⟩ := fun bl' hc hs hln =>
       ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
@@ -1084,9 +1086,9 @@ theorem msound_extOut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs
 machine writes at most `cap` bytes of the reply from the address of element `lo`, which represents
 the array written with `vwrite`, and the result word is stored as the continuation's variable. -/
 theorem msound_extMut {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
-    (k : Exp [] (.u64 :: varTypes) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
+    (k : Exp fnSigs (.u64 :: varTypes) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT)
-    (ih : MSoundAt run k) : MSoundAt run (.extMut sig args k) := by
+    (ih : MSoundAt run k cs) : MSoundAt run (.extMut sig args k) cs := by
   refine msound_extOut sig args k hm hwc ih fun tm shape d env f h w bl H argsOk argFrame argsRan => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.ownData] at hb hbL
@@ -1118,9 +1120,9 @@ machine stores the reply's second word at the address of the U64 place, which re
 environment with the place set to it, and the result word is stored as the continuation's
 variable. -/
 theorem msound_extHi {varTypes : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs varTypes sig.params)
-    (k : Exp [] (.u64 :: varTypes) u) (h1 : args.hiOut = true) (hm : args.memOk = true)
+    (k : Exp fnSigs (.u64 :: varTypes) u) (h1 : args.hiOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT)
-    (ih : MSoundAt run k) : MSoundAt run (.extMut sig args k) := by
+    (ih : MSoundAt run k cs) : MSoundAt run (.extMut sig args k) cs := by
   refine msound_extOut sig args k hm hwc ih fun tm shape d env f h w bl H argsOk argFrame argsRan => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.ownData] at hb hbL

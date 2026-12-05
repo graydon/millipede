@@ -3,6 +3,7 @@ module
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerBorrow2
 public import Millipede.Compile.LowerCallRefHook
+public import Millipede.Compile.LowerSigSim
 
 @[expose] public section
 
@@ -40,77 +41,125 @@ method is described in doc/design/compiler.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
+/-- The run setting `run` hooks the callee of a call by signature of member `m`, at the member's
+target in `cs`, with a hook that realizes the member's meaning within its charge
+(`SigHookSound`), and the target's convention fits the member's types. This is proof-only
+evidence. -/
+def CallSigOk (run : RunSetting) (cs : Callees fnSigs) {ps : List Ty} {r : Ty} {req : Env ps → Prop}
+    (m : FMem ⟨ps, r, req⟩ fnSigs) : Prop :=
+  (cs.targets.getD m.idx default).conv.Fits ps r ∧
+    ∃ hk, run.callHook (importCallee (cs.targets.getD m.idx default) ps r) = some hk ∧
+      SigHookSound (cs.targets.getD m.idx default).conv req (cs.sems.get m) (cs.costs.get m) hk
+
+/-- No term over no callee signatures calls by signature, so `CallSigOk` holds there. -/
+@[simp] theorem callSigOk_nil {run : RunSetting} {cs : Callees []} {ps : List Ty} {r : Ty}
+    {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ []) : CallSigOk run cs m = True := nomatch m
+
 /-- The calls of the term fit the run setting `run`'s hooks. A by-value call whose Flat callee
 `run` hooks has a hook that answers for the callee's body (`CalleeHook`), and a call whose callee
 runs as code has a body whose calls fit in turn. No callee of a call with reference arguments is
 hooked. A closed run, which hooks nothing, fits every term (`Exp.hookOk_of_unhooked`). -/
-def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
-  | _, _, .let_ e₁ e₂ => e₁.HookOk run ∧ e₂.HookOk run
-  | _, _, .ite _ e₁ e₂ => e₁.HookOk run ∧ e₂.HookOk run
-  | _, _, .match_ _ eE eO => eE.HookOk run ∧ eO.HookOk run
-  | _, _, .extMut _ _ k => k.HookOk run
-  | _, _, .callB name body _ =>
-    CalleeOk run (calleeOf name body) (body.HookOk run) (CalleeHook run body)
-  | _, _, .put _ _ _ k => k.HookOk run
-  | _, _, .take (dflt := _) _ _ k => k.HookOk run
-  | _, _, .borrowShr _ body k => body.HookOk run ∧ k.HookOk run
-  | _, _, .borrowMut _ body k => body.HookOk run ∧ k.HookOk run
-  | _, _, .borrowMut2 _ body k => body.HookOk run ∧ k.HookOk run
-  | _, _, .assign _ _ k => k.HookOk run
-  | _, _, .case _ _ eP eQ => eP.HookOk run ∧ eQ.HookOk run
-  | _, _, .callRefB name _ body _ k =>
-    (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOk run ∧ k.HookOk run
-  | _, _, .loop _ _ _ c body k => c.HookOk run ∧ body.HookOk run ∧ k.HookOk run
-  | _, _, _ => True
+def _root_.Millipede.Exp.HookOk (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
+    (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) → Prop
+  | _, _, .let_ e₁ e₂, cs => e₁.HookOk run cs ∧ e₂.HookOk run cs
+  | _, _, .ite _ e₁ e₂, cs => e₁.HookOk run cs ∧ e₂.HookOk run cs
+  | _, _, .match_ _ eE eO, cs => eE.HookOk run cs ∧ eO.HookOk run cs
+  | _, _, .extMut _ _ k, cs => k.HookOk run cs
+  | _, _, .callB name body _, cs =>
+    CalleeOk run (calleeOf name body cs) (body.HookOk run cs) (CalleeHook run body · cs)
+  | _, _, .put _ _ _ k, cs => k.HookOk run cs
+  | _, _, .take (dflt := _) _ _ k, cs => k.HookOk run cs
+  | _, _, .borrowShr _ body k, cs => body.HookOk run cs ∧ k.HookOk run cs
+  | _, _, .borrowMut _ body k, cs => body.HookOk run cs ∧ k.HookOk run cs
+  | _, _, .borrowMut2 _ body k, cs => body.HookOk run cs ∧ k.HookOk run cs
+  | _, _, .assign _ _ k, cs => k.HookOk run cs
+  | _, _, .case _ _ eP eQ, cs => eP.HookOk run cs ∧ eQ.HookOk run cs
+  | _, _, .callRefB name _ body _ k, cs =>
+    (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOk run cs ∧ k.HookOk run cs
+  | _, _, .loop _ _ _ c body k, cs => c.HookOk run cs ∧ body.HookOk run cs ∧ k.HookOk run cs
+  | _, _, .call m _, cs => CallSigOk run cs m
+  | _, _, _, _ => True
 
 /-- The calls of the term fit the run setting `run`'s hooks, where a call with reference arguments
 may also be hooked. A by-value call fits as in `Exp.HookOk`. A reference call whose result is one or
 two words has a callee that runs as code whose body's calls fit in turn, or a hook that answers for
 the callee at the call's arguments (`RefHookSoundAt`). Any other reference call has an unhooked callee. Every term whose calls
 fit `Exp.HookOk` fits this too (`Exp.HookOk.toR`). -/
-def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
-  | _, _, .let_ e₁ e₂ => e₁.HookOkR run ∧ e₂.HookOkR run
-  | _, _, .ite _ e₁ e₂ => e₁.HookOkR run ∧ e₂.HookOkR run
-  | _, _, .match_ _ eE eO => eE.HookOkR run ∧ eO.HookOkR run
-  | _, _, .extMut _ _ k => k.HookOkR run
-  | _, _, .callB name body _ =>
-    CalleeOk run (calleeOf name body) (body.HookOkR run) (CalleeHook run body)
-  | _, _, .put _ _ _ k => k.HookOkR run
-  | _, _, .take (dflt := _) _ _ k => k.HookOkR run
-  | _, _, .borrowShr _ body k => body.HookOkR run ∧ k.HookOkR run
-  | _, _, .borrowMut _ body k => body.HookOkR run ∧ k.HookOkR run
-  | _, _, .borrowMut2 _ body k => body.HookOkR run ∧ k.HookOkR run
-  | _, _, .assign _ _ k => k.HookOkR run
-  | _, _, .case _ _ eP eQ => eP.HookOkR run ∧ eQ.HookOkR run
-  | _, _, .callRefB (r := r) name _ body args k =>
+def _root_.Millipede.Exp.HookOkR (run : RunSetting) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
+    (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) → Prop
+  | _, _, .let_ e₁ e₂, cs => e₁.HookOkR run cs ∧ e₂.HookOkR run cs
+  | _, _, .ite _ e₁ e₂, cs => e₁.HookOkR run cs ∧ e₂.HookOkR run cs
+  | _, _, .match_ _ eE eO, cs => eE.HookOkR run cs ∧ eO.HookOkR run cs
+  | _, _, .extMut _ _ k, cs => k.HookOkR run cs
+  | _, _, .callB name body _, cs =>
+    CalleeOk run (calleeOf name body cs) (body.HookOkR run cs) (CalleeHook run body · cs)
+  | _, _, .put _ _ _ k, cs => k.HookOkR run cs
+  | _, _, .take (dflt := _) _ _ k, cs => k.HookOkR run cs
+  | _, _, .borrowShr _ body k, cs => body.HookOkR run cs ∧ k.HookOkR run cs
+  | _, _, .borrowMut _ body k, cs => body.HookOkR run cs ∧ k.HookOkR run cs
+  | _, _, .borrowMut2 _ body k, cs => body.HookOkR run cs ∧ k.HookOkR run cs
+  | _, _, .assign _ _ k, cs => k.HookOkR run cs
+  | _, _, .case _ _ eP eQ, cs => eP.HookOkR run cs ∧ eQ.HookOkR run cs
+  | _, _, .callRefB (r := r) name _ body args k, cs =>
     (if refWordRet r = true then
-      CalleeOk run (refCalleeOf name body args) (body.HookOkR run) (RefHookSoundAt run body args)
-    else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run) ∧ k.HookOkR run
-  | _, _, .loop _ _ _ c body k => c.HookOkR run ∧ body.HookOkR run ∧ k.HookOkR run
-  | _, _, _ => True
+      CalleeOk run (refCalleeOf name body args cs) (body.HookOkR run cs) (RefHookSoundAt run body args · cs)
+    else (∀ c : Callee, c.name = name → run.callHook c = none) ∧ body.HookOkR run cs) ∧ k.HookOkR run cs
+  | _, _, .loop _ _ _ c body k, cs => c.HookOkR run cs ∧ body.HookOkR run cs ∧ k.HookOkR run cs
+  | _, _, .call m _, cs => CallSigOk run cs m
+  | _, _, _, _ => True
 
 /-- A term whose calls fit the run's hooks with every reference callee unhooked fits them with
 reference callees allowed to be hooked. -/
 theorem _root_.Millipede.Exp.HookOk.toR {run : RunSetting} {varTypes : List Ty} {t : Ty}
-    {e : Exp [] varTypes t} (h : e.HookOk run) : e.HookOkR run := by
+    {e : Exp fnSigs varTypes t} (h : e.HookOk run cs) : e.HookOkR run cs := by
   induction e <;> simp_all [Exp.HookOk, Exp.HookOkR]
   all_goals first
     | exact h.map ‹_›
     | (intro _ _; unfold CalleeOk; rw [h.1 _ rfl]; trivial)
 
-/-- A run setting that hooks no callee fits every term. -/
+/-- A run setting that hooks no callee fits every term without calls by signature, since such a
+call runs as its hook. -/
 theorem _root_.Millipede.Exp.hookOk_of_unhooked {run : RunSetting} (hun : run.Unhooked) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) : e.HookOk run := by
   have hnone : ∀ c, run.callHook c = none := hun
-  induction e <;> simp_all [Exp.HookOk, CalleeOk]
+  induction e <;> first | exact nomatch ‹FMem _ []› | simp_all [Exp.HookOk, CalleeOk]
+
+/-- A call by signature whose run setting hooks its callee with a hook that realizes the callee's
+meaning (`CallSigOk`) simulates the Core call. The call delivers its value at the destination, since
+it conforms only to the tail mode `none`, and the facts of `MHyp` give the call site's facts
+(`CallSiteHyp`), from which `lowerCallSig_sound` runs the call as its hook. -/
+theorem msound_callSig {run : RunSetting} {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
+    (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) (hc : CallSigOk run cs m) :
+    MSoundAt run (.call m args) cs := by
+  intro tm shape d env k f h w c bl H
+  obtain ⟨hF, hk, hkh, hS⟩ := hc
+  cases hrh : run.hooks with
+  | none => simp [RunSetting.callHook, hrh] at hkh
+  | some hooks =>
+    simp only [RunSetting.callHook, hrh] at hkh
+    -- a call conforms only to the tail mode `none`
+    have htm : tm = .none := by
+      have hC := H.conf
+      cases tm <;> first | rfl | simp [Exp.Conf] at hC
+    subst htm
+    have hroom := H.room
+    simp only [Exp.ownData] at hroom
+    exact lowerCallSig_sound run hooks hrh cs.sems cs.costs m args _ hk hF hkh hS .none shape d env k f h w c bl
+      { layout := H.layout, tail := .inl rfl, tmOk := H.tmOk, dn := H.dn, away := H.away, bpOk := H.bpOk,
+        envRel := H.envRel, slots := H.sl.ok, frameRel := H.sl.rel,
+        noHole := Args.noHole args fun i H' h' => H.hole i H' h',
+        noExt := Args.noExt H.vs args fun i h => by simpa [Exp.VSafe] using h,
+        req := H.safe, notHalted := H.notHalted, room := by omega }
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts, in every run
 setting whose hooks fit the term's calls, a call with reference arguments included. -/
-theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
-    (hp : e.memOk = true) (hk : e.HookOkR run) : MSoundAt run e := by
+theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hp : e.memOk = true) (hk : e.HookOkR run cs) : MSoundAt run e cs := by
   induction e with
-  | call m _ => nomatch m
-  | callRef m _ _ _ => nomatch m
+  | call m args => exact msound_callSig m args hk
+  | callRef => simp [Exp.memOk] at hp
   | atom a => exact msound_atom a
   | let_ e₁ e₂ ih₁ ih₂ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
@@ -192,15 +241,15 @@ theorem lowerM_soundR (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp 
   | guard g =>
     cases g with
     | valid p hck => exact msound_guard p hck hp
-  | loop N cs init c body k ihc ihb ihk =>
+  | loop N carry init c body k ihc ihb ihk =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_loop N cs init c body k hp.1.1.1.1.1 hp.1.1.1.1.2 hp.1.1.1.2 (ihc hp.1.1.2 hk.1)
+    exact msound_loop N carry init c body k hp.1.1.1.1.1 hp.1.1.1.1.2 hp.1.1.1.2 (ihc hp.1.1.2 hk.1)
       (ihb hp.1.2 hk.2.1) (ihk hp.2 hk.2.2)
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts, in every run
 setting whose hooks fit the term's calls. -/
-theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
-    (hp : e.memOk = true) (hk : e.HookOk run) : MSoundAt run e :=
+theorem lowerM_sound (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hp : e.memOk = true) (hk : e.HookOk run cs) : MSoundAt run e cs :=
   lowerM_soundR run e hp hk.toR
 
 end Millipede.Flat

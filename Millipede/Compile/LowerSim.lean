@@ -25,6 +25,8 @@ doc/design/compiler.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig}
+
 /-- A block state for statements that do not depend on it, since `MSimAt` runs from a block state
 given apart from the state. -/
 def Blocks.any : Blocks := Blocks.start ⟨StackOracle.zero, fun _ => 0, ⟨0, 0, 0⟩⟩
@@ -206,10 +208,32 @@ theorem VS.atom {varTypes : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (
     have := ha _ (h m.idx (by rw [he]; nofun))
     simp [Atom.isVar] at this
 
+/-- What the terms over the callee signatures `fnSigs` call: each callee's meaning, which ends in
+the world it starts from once the program has halted, its call cost, and the symbol and
+convention that a call of each member names, by the member's index. The meanings, costs and targets
+are data; `halts` is a proof. Over no signatures there is one, `Callees.nil`, which every closed
+term uses. -/
+structure Callees (fnSigs : List FSig) : Type 1 where
+  /-- each callee's meaning -/
+  sems : FEnv fnSigs
+  /-- once the program has halted, each callee's meaning leaves the world unchanged -/
+  halts : sems.Halts
+  /-- each callee's call cost -/
+  costs : CostEnv fnSigs
+  /-- the symbol and convention that a call of each member names, by the member's index -/
+  targets : List CallTarget
+
+/-- The callees of a closed term, over no signatures. -/
+abbrev Callees.nil : Callees [] := ⟨.nil, FEnv.halts_nil, .nil, []⟩
+
+@[simp] theorem Callees.nil_sems : Callees.nil.sems = .nil := rfl
+@[simp] theorem Callees.nil_costs : Callees.nil.costs = .nil := rfl
+@[simp] theorem Callees.nil_targets : Callees.nil.targets = [] := rfl
+
 /-- The facts about slot-resident variables: they are numbered from `FR` in binding order,
 represented by the frame, never addressed by the term, and not handed back in place by its tail
 mode. -/
-structure SlotHyp {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl) (locs : List Loc) (S : List SI)
+structure SlotHyp {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (tm : Tl) (locs : List Loc) (S : List SI)
     (env : Env varTypes) (f : Frame) : Prop where
   ok : SlotsOk locs
   rel : FEnvRel f env locs S
@@ -222,9 +246,9 @@ watermark `shape.frameBytes`, the frame and the memory the term needs above it f
 block, every variable's storage is live, and the frame slots and memory represent the
 environment. This is proof-only
 evidence: every field is a fact about one point of a run. -/
-structure MHyp (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl)
-    (shape : FrameShape) (dest : Nat) (env : Env varTypes) (frame : Frame) (heap : Heap) (world : World) :
-    Prop where
+structure MHyp (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (tm : Tl)
+    (shape : FrameShape) (dest : Nat) (env : Env varTypes) (frame : Frame) (heap : Heap) (world : World)
+    (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) : Prop where
   /-- the term can produce its value in tail mode `tm` -/
   conf : e.Conf tm = true
   /-- the tail mode fits the context: its in-place variables are writable, its word destination free
@@ -253,7 +277,7 @@ structure MHyp (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e
   /-- memory represents the values of the variables that live in memory -/
   envRel : MEnvRel heap shape.frameBase env shape.locations shape.slotInfo
   /-- the term is safe in this environment and world -/
-  safe : e.safe run.oracle .nil env world
+  safe : e.safe run.oracle cs.sems env world
   /-- the program has not halted -/
   notHalted : world.halted = false
   /-- the frame and the memory the term needs above it fit in the running block -/
@@ -268,31 +292,32 @@ structure MHyp (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e
 /-- The refinement property of a term under the memory lowering: in every tail mode it conforms
 to, from any state whose frame and memory satisfy the hypotheses `MHyp` at a frame `shape`, the
 lowered code simulates `exec`, with every slice view used only through its elements. -/
-def MSoundAt (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+def MSoundAt (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) : Prop :=
   ∀ (tm : Tl) (shape : FrameShape) (d : Nat) (env : Env varTypes) (k : List Kont) (f : Frame)
     (h : Heap) (w : World) (c : Nat) (bl : Blocks),
-    MHyp run bl e tm shape d env f h w →
-    MSimAt run bl ⟨lowerM e tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k
+    MHyp run bl e tm shape d env f h w cs →
+    MSimAt run bl ⟨lowerM e tm (shape.code d) cs.targets, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable)
-      (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
+      (e.exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable)
 
 /-- The simulation `MSoundAt` asks of a term `e` in tail mode `tm` from one start state, so that a
 case of the soundness proof can be a lemma that concludes it from `MHyp`. The binders are those of
 `MSoundAt`, and `MSoundAt run e` unfolds to `MHyp run bl e tm shape d env f h w → MSimFrom …`. -/
-def MSimFrom (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (tm : Tl)
+def MSimFrom (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (tm : Tl)
     (shape : FrameShape) (d : Nat) (env : Env varTypes) (k : List Kont) (f : Frame) (h : Heap)
-    (w : World) (c : Nat) : Prop :=
-  MSimAt run bl ⟨lowerM e tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k
+    (w : World) (c : Nat) (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) : Prop :=
+  MSimAt run bl ⟨lowerM e tm (shape.code d) cs.targets, k, f, h, w, c, Blocks.any⟩ k
     (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
     (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable)
-    (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable)
+    (e.exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable)
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
 every loan that `e₀` avoids and needs no more memory than `e₀`. When the last three fields are left
 out, they are proved by unfolding `e₀`'s constructor. -/
-structure SubOk {varTypes : List Ty} {u : Ty} (e₀ k : Exp [] varTypes u) (tm : Tl) (W : List Bool) : Prop where
+structure SubOk {varTypes : List Ty} {u : Ty} (e₀ k : Exp fnSigs varTypes u) (tm : Tl) (W : List Bool) : Prop where
   conf : k.Conf tm = true
   restr : k.Restr W
   lawful : k.Lawful
@@ -307,7 +332,7 @@ structure SubOk {varTypes : List Ty} {u : Ty} (e₀ k : Exp [] varTypes u) (tm :
 /-- The static facts about a term `k` under one more binder than a term `e₀`, as for the arm of a
 `match` or the continuation of a `let`, which `e₀`'s hypotheses pass on to `k`. When the last
 two fields are left out, they are proved by unfolding `e₀`'s constructor. -/
-structure ArmOk {varTypes : List Ty} {s u : Ty} (e₀ : Exp [] varTypes u) (k : Exp [] (s :: varTypes) u) (tm : Tl)
+structure ArmOk {varTypes : List Ty} {s u : Ty} (e₀ : Exp fnSigs varTypes u) (k : Exp fnSigs (s :: varTypes) u) (tm : Tl)
     (W : List Bool) : Prop where
   conf : k.Conf tm.up = true
   restr : k.Restr (true :: W)
@@ -321,60 +346,61 @@ structure ArmOk {varTypes : List Ty} {s u : Ty} (e₀ : Exp [] varTypes u) (k : 
 
 /-- A term's refinement property, used on one bundle of hypotheses at the frame `shape`: from the
 state the hypotheses describe, the term's lowered code simulates `exec`. -/
-theorem MSoundAt.app {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
-    (ih : MSoundAt run e) {bl : Blocks} {tm : Tl} {shape : FrameShape} {d : Nat}
-    {env : Env varTypes} {f : Frame} {h : Heap} {w : World} (H : MHyp run bl e tm shape d env f h w)
+theorem MSoundAt.app {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t}
+    {cs : Callees fnSigs} (ih : MSoundAt run e cs) {bl : Blocks} {tm : Tl} {shape : FrameShape} {d : Nat}
+    {env : Env varTypes} {f : Frame} {h : Heap} {w : World} (H : MHyp run bl e tm shape d env f h w cs)
     (k : List Kont) (c : Nat) :
-    MSimAt run bl ⟨lowerM e tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k
+    MSimAt run bl ⟨lowerM e tm (shape.code d) cs.targets, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable)
-      (e.exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) :=
+      (e.exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) :=
   ih _ _ _ _ k _ _ _ c _ H
 
 section
 variable {bl : Blocks}
 
-variable {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl}
+variable {run : RunSetting} {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl}
   {shape : FrameShape} {dest : Nat} {env : Env varTypes} {frame : Frame} {heap : Heap} {world : World}
+  {cs : Callees fnSigs}
 
 /-- The frame and the memory the term needs above it do not wrap around `2^64`. -/
-theorem MHyp.size (H : MHyp run bl e tm shape dest env frame heap world) :
+theorem MHyp.size (H : MHyp run bl e tm shape dest env frame heap world cs) :
     shape.frameBase + shape.frameBytes + e.ownData ≤ UInt64.size := by
   have := H.sep.2 bl.cur List.mem_cons_self; have := H.room; have := H.base
   simp only [UInt64.size]; omega
 
 /-- The frame does not wrap around `2^64`. -/
-theorem MHyp.noWrap (H : MHyp run bl e tm shape dest env frame heap world) :
+theorem MHyp.noWrap (H : MHyp run bl e tm shape dest env frame heap world cs) :
     shape.frameBase + shape.frameBytes ≤ UInt64.size := by
   have := H.size; omega
 
 
 
 /-- The frame lies in the running block. -/
-theorem MHyp.inSpan (H : MHyp run bl e tm shape dest env frame heap world) :
+theorem MHyp.inSpan (H : MHyp run bl e tm shape dest env frame heap world cs) :
     bl.Covers shape.frameBase (shape.frameBase + shape.frameBytes) := by
   have := H.room; have := H.base; exact Blocks.Covers.cur (by omega) (by omega)
 
 /-- The first `m` bytes of the running block, for `m` at most its size, are covered and do not
 wrap around `2^64`. -/
-theorem MHyp.cov (H : MHyp run bl e tm shape dest env frame heap world) {m : Nat}
+theorem MHyp.cov (H : MHyp run bl e tm shape dest env frame heap world cs) {m : Nat}
     (hm : m ≤ bl.cur.size) :
     bl.Covers shape.frameBase (shape.frameBase + m) ∧ shape.frameBase + m ≤ UInt64.size := by
   have := H.sep.2 bl.cur List.mem_cons_self; have := H.base
   exact ⟨Blocks.Covers.cur (by omega) (by omega), by simp only [UInt64.size]; omega⟩
 
 /-- In tail mode `none` the destination holds the whole value and lies below the watermark. -/
-theorem MHyp.dn0 {e : Exp [] varTypes t} (H : MHyp run bl e .none shape dest env frame heap world) :
+theorem MHyp.dn0 {e : Exp fnSigs varTypes t} (H : MHyp run bl e .none shape dest env frame heap world cs) :
     dest + t.size ≤ shape.frameBytes :=
   H.dn
 
 /-- In tail mode `none` the destination's bytes overlap no variable's storage. -/
-theorem MHyp.away0 {e : Exp [] varTypes t} (H : MHyp run bl e .none shape dest env frame heap world) :
+theorem MHyp.away0 {e : Exp fnSigs varTypes t} (H : MHyp run bl e .none shape dest env frame heap world cs) :
     Away shape.frameBase dest t.size varTypes shape.locations shape.slotInfo :=
   H.away
 
 /-- The frame lies in memory as the layout invariant says, in the running block. -/
-theorem MHyp.layout (H : MHyp run bl e tm shape dest env frame heap world) :
+theorem MHyp.layout (H : MHyp run bl e tm shape dest env frame heap world cs) :
     FrameLayout bl varTypes shape :=
   { lay := H.lay, base := H.base, fits := by have := H.room; omega, sep := H.sep, live := H.live }
 
@@ -1243,12 +1269,12 @@ theorem _root_.Millipede.Atom.noHole {varTypes : List Ty} {t : Ty} {S : List SI}
     simp [Loan.blocks, Sel.overlap_nil_right] at this
 
 /-- `HoleAv` passes to a subterm in the same context. -/
-theorem HoleAv.sub {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes t} {e' : Exp [] varTypes u} {S : List SI}
+theorem HoleAv.sub {varTypes : List Ty} {t u : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs varTypes u} {S : List SI}
     (h : HoleAv e S) (he : ∀ i l, e.Avoids i l → e'.Avoids i l) : HoleAv e' S :=
   fun i H hH => he _ _ (h i H hH)
 
 /-- `HoleAv` passes to a subterm under a binder without a hole. -/
-theorem HoleAv.push {varTypes : List Ty} {t u s : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) u} {S : List SI}
+theorem HoleAv.push {varTypes : List Ty} {t u s : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs (s :: varTypes) u} {S : List SI}
     (si : SI) (hsi : si.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 1) l) : HoleAv e' (si :: S) := by
   intro i H hH
@@ -1257,7 +1283,7 @@ theorem HoleAv.push {varTypes : List Ty} {t u s : Ty} {e : Exp [] varTypes t} {e
   | succ i => exact he _ _ (h i H (by simpa using hH))
 
 /-- `HoleAv` passes to a subterm under two binders without a hole. -/
-theorem HoleAv.push2 {varTypes : List Ty} {t u s₁ s₂ : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s₁ :: s₂ :: varTypes) u}
+theorem HoleAv.push2 {varTypes : List Ty} {t u s₁ s₂ : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs (s₁ :: s₂ :: varTypes) u}
     {S : List SI} (si sj : SI) (hsi : si.hole = none) (hsj : sj.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 2) l) : HoleAv e' (si :: sj :: S) := by
   intro i H hH
@@ -1520,14 +1546,14 @@ theorem SlotsOk.of_none : ∀ {locs : List Loc}, (∀ i, (locs.getD i default).b
       SlotsOk.of_none fun i => by simpa using h (i + 1)⟩
 
 /-- A context without slot-resident variables, such as a callee's parameters. -/
-theorem SlotHyp.of_none {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+theorem SlotHyp.of_none {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
     {env : Env varTypes} {f : Frame} (hρ : locs.length = varTypes.length)
     (h : ∀ i, (locs.getD i default).base? = none) : SlotHyp e tm locs S env f :=
   ⟨SlotsOk.of_none h, FEnvRel.of_none hρ h, fun i hi => by
     obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hi; rw [Loc.slot?_of_base?_none (h i)] at hk; cases hk⟩
 
 /-- A variable the term addresses is in memory. -/
-theorem SlotHyp.ns_of_addr {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+theorem SlotHyp.ns_of_addr {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
     {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) {i : Nat} (h : e.noAddr i = false) :
     (locs.getD i default).isSlot = false := by
   cases hs : (locs.getD i default).isSlot
@@ -1535,7 +1561,7 @@ theorem SlotHyp.ns_of_addr {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
   · rw [(H.na i hs).1] at h; cases h
 
 /-- A variable the tail mode hands back in place is in memory. -/
-theorem SlotHyp.ns_of_tm {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
+theorem SlotHyp.ns_of_tm {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} {locs : List Loc} {S : List SI}
     {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) {i : Nat} (h : i ∈ tm.vars) :
     (locs.getD i default).isSlot = false := by
   cases hs : (locs.getD i default).isSlot
@@ -1543,7 +1569,7 @@ theorem SlotHyp.ns_of_tm {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {
   · exact absurd h (H.na i hs).2
 
 /-- The slot-resident variables' facts pass to a term in the same context. -/
-theorem SlotHyp.sub {varTypes : List Ty} {t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] varTypes t'} {tm tm' : Tl}
+theorem SlotHyp.sub {varTypes : List Ty} {t t' : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs varTypes t'} {tm tm' : Tl}
     {locs : List Loc} {S : List SI} {env env' : Env varTypes} {f f' : Frame} (H : SlotHyp e tm locs S env f)
     {S₂ : List SI} (hrel : FEnvRel f' env' locs S₂)
     (hna : ∀ i, e.noAddr i = true → i ∉ tm.vars → e'.noAddr i = true ∧ i ∉ tm'.vars) :
@@ -1553,7 +1579,7 @@ theorem SlotHyp.sub {varTypes : List Ty} {t t' : Ty} {e : Exp [] varTypes t} {e'
 /-- The slot-resident variables' facts pass to a term under one more binder at location `l`. The
 binder is slot-resident only in the next slots, and then not addressed by the term, and the tail
 mode `tm'` hands back in place only the binder or variables that `tm` hands back. -/
-theorem SlotHyp.pushT {varTypes : List Ty} {s t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) t'} {tm : Tl}
+theorem SlotHyp.pushT {varTypes : List Ty} {s t t' : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs (s :: varTypes) t'} {tm : Tl}
     {locs : List Loc} {S : List SI} {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) (l : Loc)
     (hl : ∀ k, l.base? = some k → k = FR + slotsIn locs) {tm' : Tl} {v : s.carrier} {S₂ : List SI}
     {env' : Env varTypes}
@@ -1570,7 +1596,7 @@ theorem SlotHyp.pushT {varTypes : List Ty} {s t t' : Ty} {e : Exp [] varTypes t}
     exact ⟨hna i this.1, fun h => this.2 (htm i h)⟩
 
 /-- `SlotHyp.pushT` in the tail mode `tm.up`. -/
-theorem SlotHyp.push {varTypes : List Ty} {s t t' : Ty} {e : Exp [] varTypes t} {e' : Exp [] (s :: varTypes) t'} {tm : Tl}
+theorem SlotHyp.push {varTypes : List Ty} {s t t' : Ty} {e : Exp fnSigs varTypes t} {e' : Exp fnSigs (s :: varTypes) t'} {tm : Tl}
     {locs : List Loc} {S : List SI} {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) (l : Loc)
     (hl : ∀ k, l.base? = some k → k = FR + slotsIn locs) {v : s.carrier} {S₂ : List SI} {env' : Env varTypes}
     {f' : Frame}

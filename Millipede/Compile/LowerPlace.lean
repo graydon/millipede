@@ -27,6 +27,8 @@ The proofs rest on the lens law of each selector and on the layout of the elemen
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-! ## Roots -/
 
 /-- The value of a place's root variable. -/
@@ -1149,7 +1151,7 @@ theorem _root_.Millipede.Place.slotField_of {varTypes : List Ty} {t : Ty} (p : P
 
 /-- A read or write of a place that is not a whole-word field, under a term that addresses its root
 only through whole-word fields, has its root in memory. -/
-theorem SlotHyp.ns_of_field {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes u} {tm : Tl} {locs : List Loc}
+theorem SlotHyp.ns_of_field {varTypes : List Ty} {t u : Ty} {e : Exp fnSigs varTypes u} {tm : Tl} {locs : List Loc}
     {env : Env varTypes} {f : Frame} (H : SlotHyp e tm locs S env f) (p : Place varTypes t)
     (hna : e.noAddr p.root = true → p.wordField p.root = true) (hsf : p.slotField locs = none) :
     (locs.getD p.root default).isSlot = false := by
@@ -1162,15 +1164,15 @@ slots or bytes. -/
 theorem msound_read_field {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {K nw : Nat} {tm : Tl}
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont}
     {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField shape.locations = some (K, nw))
-    (H : MHyp run bl (.read p) tm shape d env f h w) :
-    MSimAt run bl ⟨lowerM (fnSigs := []) (.read (fnSigs := []) p) tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.read p).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+    (H : MHyp run bl (.read p) tm shape d env f h w cs) :
+    MSimAt run bl ⟨lowerM (fnSigs := fnSigs) (.read p) tm (shape.code d) cs.targets, k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.read (fnSigs := fnSigs) p).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, kk, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   obtain ⟨hfit, -, hnn, -, -, hwf⟩ := field_words m l H.sl.rel hρ H.lawful.2 ho h8 hts
   have hmin : min t.slotN (nn - lensOff l / 8) = t.slotN := by omega
   have hran := H.sl.ok.range m.idx kk (by rw [hρ]; rfl)
   rw [hρ, Loc.nw_slot] at hran
-  have hval : (Exp.read (.field (.var m) l)).exec run.oracle .nil run.costModel .nil tm.hb env w =
+  have hval : (Exp.read (fnSigs := fnSigs) (.field (.var m) l)).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w =
       ⟨l.get (env.get m), w, (Tick.mem (Place.field (.var m) l).depth (width t)).cost run.costModel⟩ := by
     simp [Exp.exec, Place.get, Tick.cost]
   simp only [lowerM, hsf, hmin]
@@ -1203,7 +1205,7 @@ theorem msound_read_field {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {
 
 /-- `read p` copies the place to the destination. -/
 theorem msound_read {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (hc : p.contig = true) :
-    MSoundAt run (.read p) := by
+    MSoundAt run (.read p) cs := by
   refine fun tm shape d env k f h w c bl H => ?_
   cases hsf : p.slotField shape.locations with
   | some Kn => exact msound_read_field p hsf H
@@ -1267,23 +1269,23 @@ theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz o : Nat}
   exact ⟨f', hf' BP (by decide), hr, by rw [← hBl, rd_wr _ _ _ (by omega)],
     fun x hx hn => wr_out (by omega) hx (by unfold InR at hn; omega)⟩
 
-theorem MHyp.assignK {varTypes : List Ty} {t u : Ty} {p : Place varTypes t} {a : Atom varTypes t} {k : Exp [] varTypes u}
+theorem MHyp.assignK {varTypes : List Ty} {t u : Ty} {p : Place varTypes t} {a : Atom varTypes t} {k : Exp fnSigs varTypes u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes}
-    {f : Frame} {h : Heap} {w : World} (H : MHyp run bl (.assign p a k) tm shape d env f h w) :
+    {f : Frame} {h : Heap} {w : World} (H : MHyp run bl (.assign p a k) tm shape d env f h w cs) :
     SubOk (.assign p a k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> simp_all [Exp.Conf], restr := H.restr.2,
     lawful := H.lawful.2, frozen := H.frozen, avoids := fun _ _ h => h.2.2 }
 
 /-- `x := a; k` for a slot-resident `x` writes the atom's words straight into `x`'s slots. -/
-theorem msound_assign_slot {varTypes : List Ty} {t u : Ty} (m : Mem t varTypes) (a : Atom varTypes t) (k : Exp [] varTypes u)
-    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {kk : List Kont}
+theorem msound_assign_slot {varTypes : List Ty} {t u : Ty} (m : Mem t varTypes) (a : Atom varTypes t) (k : Exp fnSigs varTypes u)
+    (ih : MSoundAt run k cs) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {kk : List Kont}
     {f : Frame} {h : Heap} {w : World} {c : Nat} {x : Nat}
     (hx : (shape.locations.getD m.idx default).slot? = some x)
-    (H : MHyp run bl (.assign (.var m) a k) tm shape d env f h w) :
+    (H : MHyp run bl (.assign (.var m) a k) tm shape d env f h w cs) :
     MSimAt run bl ⟨.seq (.tick (.mem (Place.var m).depth (width t)))
         (.seq (atomSlots a shape.locations x (shape.locations.getD m.idx default).nw)
-        (lowerM k tm (shape.code d))), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
-      ((Exp.assign (.var m) a k).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+        (lowerM k tm (shape.code d) cs.targets)), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
+      ((Exp.assign (.var m) a k).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   have hs := H.safe
   simp only [Exp.safe] at hs
   obtain ⟨hts, hnw, -⟩ := H.sl.rel.get m hx
@@ -1315,15 +1317,15 @@ theorem msound_assign_slot {varTypes : List Ty} {t u : Ty} (m : Mem t varTypes) 
 
 /-- `x.f := a; k` for a whole-word field of a slot-resident `x` writes the atom's words straight
 into the field's slots. -/
-theorem msound_assign_field {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u)
-    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {kk : List Kont}
+theorem msound_assign_field {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp fnSigs varTypes u)
+    (ih : MSoundAt run k cs) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {kk : List Kont}
     {f : Frame} {h : Heap} {w : World} {c : Nat} {K nw : Nat}
     (hsf : p.slotField shape.locations = some (K, nw))
-    (H : MHyp run bl (.assign p a k) tm shape d env f h w) :
+    (H : MHyp run bl (.assign p a k) tm shape d env f h w cs) :
     MSimAt run bl ⟨.seq (.tick (.mem p.depth (width t)))
-        (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm (shape.code d))), kk, f, h, w, c, Blocks.any⟩ kk
+        (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm (shape.code d) cs.targets)), kk, f, h, w, c, Blocks.any⟩ kk
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
-      ((Exp.assign p a k).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+      ((Exp.assign p a k).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, k0, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   have hs := H.safe
   simp only [Exp.safe] at hs
@@ -1428,8 +1430,8 @@ theorem assignW_direct {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (a :
 
 /-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and
 continues. -/
-theorem msound_assign {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u)
-    (hc : p.contig = true) (ih : MSoundAt run k) : MSoundAt run (.assign p a k) := by
+theorem msound_assign {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp fnSigs varTypes u)
+    (hc : p.contig = true) (ih : MSoundAt run k cs) : MSoundAt run (.assign p a k) cs := by
   refine fun tm shape d env kk f h w c bl H => ?_
   cases hso : p.slotOf shape.locations with
   | some x =>

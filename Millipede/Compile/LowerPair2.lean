@@ -15,6 +15,8 @@ overlap because of the obligation `i ≠ j`. The two-place borrow uses both fact
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 section
 variable {run : RunSetting} {bl : Blocks}
 

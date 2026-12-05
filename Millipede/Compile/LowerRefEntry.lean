@@ -538,7 +538,7 @@ theorem lowerRefEntry : lowerRefEntry.Statement := by
           have hd := (E.lentIn (List.mem_append_left _ hbn)).2
           unfold InR at ha hx; unfold Disj at hd; omega)
     simp only [FrameShape.code, RefDef.tl, callTl_hb, hAF, ← shiftFrame_set_BP] at hbody
-    have hsim := sretBody_sim (bc := Blocks.lending start lent) (F := G.set BP start.root.base)
+    have hsim := sretBody_sim (cs := Callees.nil) (bc := Blocks.lending start lent) (F := G.set BP start.root.base)
       (K := k) hrp hw E.size E.sep (Frame.set_same _ _ _)
       (by rw [Frame.set_ne _ _ (by decide), UInt64.ofNat_toNat]) hPcov (by rw [E.size] at hPapart; exact hPapart)
       (fun a ha _ => ⟨ha.2 _ _ hres, fun hx => ha.1 (by
@@ -580,7 +580,7 @@ theorem lowerRefEntry : lowerRefEntry.Statement := by
     rw [hk x hge hsp, Frame.set_ne _ _ (by simp only [BP, FR] at hge ⊢; omega), hAF]
   by_cases hwr : refWordRet d.ret = true
   · -- a word result: the body, then the load into the slots from `RX`
-    have hld := refWord_load (run := run) (bc := Blocks.lending start lent) (K := k) hwr hw E.size E.sep
+    have hld := refWord_load (cs := Callees.nil) (run := run) (bc := Blocks.lending start lent) (K := k) hwr hw E.size E.sep
       (Frame.set_same _ _ _) (hsim _ c)
     simp only [refRootCode]; rw [ite_eq_right hrp, ite_eq_left hwr]
     refine hentry _ _ ((hld _ rfl rfl rfl).mono fun s' hs' => ?_)

@@ -31,6 +31,8 @@ The design of references is described in doc/design/memory.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-! ## Reference slots -/
 
 /-- `x` is in some variable's pointer slot. -/
@@ -439,18 +441,18 @@ theorem ptr_bytes (h : Heap) (bp n A : Nat) (hU : bp + n + 8 ≤ UInt64.size) :
   rw [this, decodeLE_natBytes8]
 
 section
-variable {varTypes : List Ty} {t u v : Ty} {p : Place varTypes t} {k : Exp [] (u :: varTypes) v} {tm : Tl}
+variable {varTypes : List Ty} {t u v : Ty} {p : Place varTypes t} {k : Exp fnSigs (u :: varTypes) v} {tm : Tl}
   {W : List Bool} {locs : List Loc} {S : List SI} {n d bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
   {w : World}
 
-theorem MHyp.borrowShrK {body : Exp [] (t :: varTypes) u}
-    {shape : FrameShape} (H : MHyp run bl (.borrowShr p body k) tm shape d env f h w) :
+theorem MHyp.borrowShrK {body : Exp fnSigs (t :: varTypes) u}
+    {shape : FrameShape} (H : MHyp run bl (.borrowShr p body k) tm shape d env f h w cs) :
     ArmOk (.borrowShr p body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2.2 }
 
-theorem MHyp.borrowMutK {body : Exp [] (t :: varTypes) (.pair u t)}
-    {shape : FrameShape} (H : MHyp run bl (.borrowMut p body k) tm shape d env f h w) :
+theorem MHyp.borrowMutK {body : Exp fnSigs (t :: varTypes) (.pair u t)}
+    {shape : FrameShape} (H : MHyp run bl (.borrowMut p body k) tm shape d env f h w cs) :
     ArmOk (.borrowMut p body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
@@ -528,14 +530,14 @@ theorem ownOff_A {varTypes : List Ty} {t : Ty} {locs : List Loc} {S : List SI} {
 /-- A shared borrow `let x := { let r = &p; body }; k`, given the setup of its reference with the
 lender's storage unchanged. The body runs with the reference bound read-only, then `k` with the
 body's value. The kinds of reference differ only in the setup. -/
-theorem msound_borrowShr_of {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp [] (t :: varTypes) u)
-    (k : Exp [] (u :: varTypes) v)
-    (setup : ∀ {tm shape d env f h w bl}, MHyp run bl (.borrowShr p body k) tm shape d env f h w →
+theorem msound_borrowShr_of {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp fnSigs (t :: varTypes) u)
+    (k : Exp fnSigs (u :: varTypes) v)
+    (setup : ∀ {tm shape d env f h w bl}, MHyp run bl (.borrowShr p body k) tm shape d env f h w cs →
       ∃ f₂ H₁ s₀, BorrowSetup (run := run) (bl := bl) p (p.bindLoc shape.locations shape.frameBytes) 8 false
         shape.locations shape.slotInfo shape.slotInfo shape.writable shape.frameBytes shape.frameBase env f h f₂ H₁ s₀ ∧
         (s₀.ext = none ∨ body.VSafe 0 .none = true))
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowShr p body k) := by
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowShr p body k) cs := by
   refine fun tm shape d env kk f h w c bl H => ?_
   have hbL := H.room; have hbase := H.base; have hab := H.live
   simp only [lowerM]
@@ -557,14 +559,14 @@ theorem msound_borrowShr_of {varTypes : List Ty} {t u v : Ty} (p : Place varType
       H.sl.pushT (p.bindLoc shape.locations shape.frameBytes) (by simp) ⟨p.bindLoc_slotRel shape.locations shape.frameBytes _ _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
         (by simp [Tl.vars]), B.live.mono (by omega_bind) (by omega_bind)⟩
-    (.seq (lowerM k tm.up ⟨.own (shape.frameBytes + 8) :: shape.locations, shape.frameBytes + 8 + u.size, d⟩) :: kk)
+    (.seq (lowerM k tm.up ⟨.own (shape.frameBytes + 8) :: shape.locations, shape.frameBytes + 8 + u.size, d⟩ cs.targets) :: kk)
     (c + (Tick.ref p.depth).cost run.costModel)
   have hbind := MSimAt.bindF (pf := SProt shape.locations shape.writable) (prot := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz v) varTypes shape.slotInfo shape.writable)
     (prot₂ := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz v) varTypes shape.slotInfo shape.writable)
     (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo v)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons (body.exec run.oracle .nil run.costModel .nil .copy (.cons (p.get env) env) w).val env)
-      (body.exec run.oracle .nil run.costModel .nil .copy (.cons (p.get env) env) w).world) hB
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons (body.exec run.oracle cs.sems run.costModel cs.costs .copy (.cons (p.get env) env) w).val env)
+      (body.exec run.oracle cs.sems run.costModel cs.costs .copy (.cons (p.get env) env) w).world) hB
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
       refine ⟨⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, ?_⟩, ⟨h1, h2, h3⟩⟩
@@ -605,10 +607,10 @@ theorem place_live {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {locs : 
     unfold Disj; omega
 
 /-- `let x := { let r = &p; body }; k`, where the binder holds `p`'s address. -/
-theorem msound_borrowShr {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp [] (t :: varTypes) u)
-    (k : Exp [] (u :: varTypes) v) (hc : p.contig = true) (ihb : MSoundAt run body)
-    (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowShr p body k) := by
+theorem msound_borrowShr {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp fnSigs (t :: varTypes) u)
+    (k : Exp fnSigs (u :: varTypes) v) (hc : p.contig = true) (ihb : MSoundAt run body cs)
+    (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowShr p body k) cs := by
   refine msound_borrowShr_of p body k
     (fun {tm shape d env f h w bl} H => ?_) ihb ihk
   have hbL := H.room; have hbase := H.base; have hab := H.live; have hsep := H.sep
@@ -701,9 +703,9 @@ represents the handed-back value at the reference's storage represents the write
 runs with the reference bound and hands it back in place, then `k` runs with the body's first
 component. The kinds of reference differ only in the setup and the write-back. -/
 theorem msound_borrowMut_of {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t)
-    (body : Exp [] (t :: varTypes) (.pair u t)) (k : Exp [] (u :: varTypes) v)
+    (body : Exp fnSigs (t :: varTypes) (.pair u t)) (k : Exp fnSigs (u :: varTypes) v)
     (hCb : body.Conf (borrowTl u t) = true)
-    (setup : ∀ {tm shape d env f h w bl}, MHyp run bl (.borrowMut p body k) tm shape d env f h w →
+    (setup : ∀ {tm shape d env f h w bl}, MHyp run bl (.borrowMut p body k) tm shape d env f h w cs →
       ∃ f₂ H₁ s₀ Hl, BorrowSetup (run := run) (bl := bl) p (p.bindLoc shape.locations shape.frameBytes) 8 true
           shape.locations shape.slotInfo (setHoleAt shape.slotInfo p.root Hl)
           shape.writable shape.frameBytes shape.frameBase env f h f₂ H₁ s₀ ∧ Hl.path = p.path ∧
@@ -712,11 +714,11 @@ theorem msound_borrowMut_of {varTypes : List Ty} {t u v : Ty} (p : Place varType
         ∀ (m : Heap) (bs : List UInt8),
           (∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ x →
             ¬ s₀.In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
-          Data.reprBytes (body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
+          Data.reprBytes (body.exec run.oracle cs.sems run.costModel cs.costs .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
           slice bs (sndOff u t) (s₀.lim t.size) = rdS m s₀ (s₀.lim t.size) →
-          MEnvRel m shape.frameBase (p.set env (body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowMut p body k) := by
+          MEnvRel m shape.frameBase (p.set env (body.exec run.oracle cs.sems run.costModel cs.costs .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowMut p body k) cs := by
   refine fun tm shape d env kk f h w c bl H => ?_
   have hbL := H.room; have hbase := H.base; have hab := H.live
   simp only [lowerM]
@@ -755,15 +757,15 @@ theorem msound_borrowMut_of {varTypes : List Ty} {t u v : Ty} (p : Place varType
         hfe₂.si_congr fun i => setHoleAt_getD_A shape.slotInfo p.root i Hl⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
         (by simp [Tl.vars]), B.live.mono (by omega_bind) (by omega_bind)⟩
-    (.seq (lowerM k tm.up ⟨.own (shape.frameBytes + 8) :: shape.locations, shape.frameBytes + 8 + u.size, d⟩) :: kk)
+    (.seq (lowerM k tm.up ⟨.own (shape.frameBytes + 8) :: shape.locations, shape.frameBytes + 8 + u.size, d⟩ cs.targets) :: kk)
     (c + (Tick.ref p.depth).cost run.costModel)
   rw [show (borrowTl u t).hb = .split from rfl] at hB
-  generalize hBV : body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w = rb at hB hback
+  generalize hBV : body.exec run.oracle cs.sems run.costModel cs.costs .split (.cons (p.get env) env) w = rb at hB hback
   have hbind := MSimAt.bindF (pf := SProt shape.locations shape.writable) (prot := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz v) varTypes shape.slotInfo shape.writable)
     (prot₂ := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz v) varTypes shape.slotInfo shape.writable)
     (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo v)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (p.set env rb.val.2)) rb.world) hB
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons rb.val.1 (p.set env rb.val.2)) rb.world) hB
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
       refine ⟨⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, ?_⟩, ⟨h1, h2, h3⟩⟩
@@ -799,10 +801,10 @@ theorem msound_borrowMut_of {varTypes : List Ty} {t u v : Ty} (p : Place varType
 /-- `let x := { let r = &mut p; body }; k`, where the binder holds `p`'s address. The body updates
 `p` in place and hands the binder back in place, and when the borrow ends the memory represents the
 write-back. -/
-theorem msound_borrowMut {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp [] (t :: varTypes) (.pair u t))
-    (k : Exp [] (u :: varTypes) v) (hc : p.contig = true) (hCb : body.Conf (borrowTl u t) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowMut p body k) := by
+theorem msound_borrowMut {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t) (body : Exp fnSigs (t :: varTypes) (.pair u t))
+    (k : Exp fnSigs (u :: varTypes) v) (hc : p.contig = true) (hCb : body.Conf (borrowTl u t) = true)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowMut p body k) cs := by
   refine msound_borrowMut_of p body k hCb
     (fun {tm shape d env f h w bl} H => ?_) ihb ihk
   have hbL := H.room; have hbase := H.base; have hab := H.live; have hsep := H.sep
@@ -836,10 +838,10 @@ theorem msound_borrowMut {varTypes : List Ty} {t u v : Ty} (p : Place varTypes t
   have hback : ∀ (m : Heap) (bs : List UInt8),
       (∀ x, InLive bl x → x < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ x →
         ¬ (SI.mk A none none).In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
-      Data.reprBytes (body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
+      Data.reprBytes (body.exec run.oracle cs.sems run.costModel cs.costs .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
       slice bs (sndOff u t) ((SI.mk A none none).lim t.size) =
         rdS m (SI.mk A none none) ((SI.mk A none none).lim t.size) →
-      MEnvRel m shape.frameBase (p.set env (body.exec run.oracle .nil run.costModel .nil .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo := by
+      MEnvRel m shape.frameBase (p.set env (body.exec run.oracle cs.sems run.costModel cs.costs .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo := by
     intro m bs hm hv hsc
     rw [SI.lim_mk_none, rdS_eq_rd (s := ⟨A, none, none⟩)] at hsc
     rw [hsc] at hv

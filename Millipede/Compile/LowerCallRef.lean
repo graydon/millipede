@@ -27,6 +27,8 @@ See doc/design/memory.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-! ## Environments that agree outside one variable -/
 
 theorem _root_.Millipede.Place.get_eqExcept {varTypes : List Ty} {k : Nat} {path : List Sel} {t : Ty} (q : Place varTypes t)
@@ -1651,9 +1653,9 @@ section
 variable {run : RunSetting}
 
 theorem MHyp.callRefK {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u} {tm : Tl}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u} {tm : Tl}
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame}
-    {h : Heap} {w : World} {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w) :
+    {h : Heap} {w : World} {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs) :
     ArmOk (.callRefB name req body args k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
@@ -1805,7 +1807,7 @@ local macro "omega_callee" : tactic =>
 case derives once from its hypotheses. Each argument is well formed for the caller's storage,
 and its slice views go only to a callee that uses them through their elements. -/
 structure CallRefArgFacts {varTypes ps os : List Ty} {r : Ty} (shape : FrameShape) (env : Env varTypes)
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) : Prop where
+    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) : Prop where
   /-- every argument place is well formed for the caller's variables -/
   good : RArgs.Good shape.locations shape.slotInfo env args
   /-- every argument that views an extern-owned buffer can be passed -/
@@ -1818,9 +1820,9 @@ structure CallRefArgFacts {varTypes ps os : List Ty} {r : Ty} (shape : FrameShap
 /-- A reference call whose arguments the checker accepted has the static facts `CallRefArgFacts`
 in every state satisfying its hypotheses. -/
 theorem CallRefArgFacts.of {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
-    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hm : args.memOk = true) (hvw : args.viewsOk body = true) : CallRefArgFacts shape env body args := by
   have hg := args.good_of (locs := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
     fun i hs => by have := (H.sl.na i hs).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
@@ -1838,7 +1840,7 @@ frame base and the memory outside the temporaries are unchanged, the caller's va
 represented, the temporaries hold the owned copies, and the scratch slots
 hold the argument words. -/
 structure CallRefPassed (run : RunSetting) (bl : Blocks) {varTypes ps os : List Ty} {r : Ty}
-    (shape : FrameShape) (env : Env varTypes) (body : Exp [] ps (.pair r (.tup os)))
+    (shape : FrameShape) (env : Env varTypes) (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) (f : Frame) (h : Heap) (f₁ : Frame) (h₁ : Heap) : Prop where
   /-- the argument code runs from `f, h` to `f₁, h₁` -/
   runs : Runs run bl (rargsPass body.wordParam args shape.locations
@@ -1870,9 +1872,9 @@ theorem _root_.Millipede.RArgs.temps_le_bytes {varTypes : List Ty} (wq : Nat →
 /-- A reference call's argument code runs to a state `CallRefPassed`. It copies the owned
 arguments with `rargsCopy_runs` and then loads the words with `rargsWords_runs`. -/
 theorem callRef_pass {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
-    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (F : CallRefArgFacts shape env body args) (hq : REXT + ps.length ≤ FR) :
     ∃ (f₁ : Frame) (h₁ : Heap), CallRefPassed run bl shape env body args f h f₁ h₁ := by
   -- the temporaries fit in the caller's room
@@ -1957,8 +1959,9 @@ whose variables have the run-time facts `S` and the values `env`, the callee's p
 values `env'`, and the caller's temporaries start at address `A`. A call site and the entry of a
 function run from its own block both provide it. -/
 structure RefCalleeAt (run : RunSetting) (bc : Blocks) {varTypes ps os : List Ty} {r : Ty}
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (S : List SI)
-    (env : Env varTypes) (A : Nat) (env' : Env ps) (G : Frame) (h : Heap) (w : World) : Prop where
+    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (S : List SI)
+    (env : Env varTypes) (A : Nat) (env' : Env ps) (G : Frame) (h : Heap) (w : World)
+    (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) : Prop where
   /-- the body can hand back its `&mut` parameters in place -/
   conf : body.Conf (callTl r args) = true
   /-- the body writes only its owned and `&mut` parameters -/
@@ -1968,7 +1971,7 @@ structure RefCalleeAt (run : RunSetting) (bc : Blocks) {varTypes ps os : List Ty
   /-- the body obeys the borrow rules -/
   frozen : body.Frozen
   /-- the body is safe from the parameters' values and this world -/
-  safe : body.safe run.oracle .nil env' w
+  safe : body.safe run.oracle cs.sems env' w
   /-- the program has not halted -/
   notHalted : w.halted = false
   /-- the running block is the callee's own block -/
@@ -1996,7 +1999,7 @@ structure RefCalleeAt (run : RunSetting) (bc : Blocks) {varTypes ps os : List Ty
 /-- The frame of a reference callee whose block starts at `B`, passed the arguments `args` of a
 caller whose variables have the run-time facts `S` and the values `env`, with the caller's
 temporaries from `A` on. -/
-abbrev refCalleeShape {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+abbrev refCalleeShape {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) (S : List SI) (env : Env varTypes) (B A : Nat) : FrameShape :=
   { locations := (callRefFrame body args).paramLocs
     slotInfo := args.semS body.wordParam B S env 0 A 0
@@ -2007,11 +2010,11 @@ abbrev refCalleeShape {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pa
 /-- A reference callee's body meets its hypotheses `MHyp` in its own block, with the result at
 `paramBytes`, whenever the entry facts `RefCalleeAt` hold. The layout is `rargs_lay`'s and the
 parameters' storage is live by `LiveS.rparamS`. -/
-theorem refCalleeHyp {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+theorem refCalleeHyp {varTypes ps os : List Ty} {r : Ty} {body : Exp fnSigs ps (.pair r (.tup os))}
     {args : RArgs varTypes ps os} {S : List SI} {env : Env varTypes} {A : Nat} {env' : Env ps}
-    {G : Frame} {h : Heap} {w : World} {bc : Blocks} (E : RefCalleeAt run bc body args S env A env' G h w) :
+    {G : Frame} {h : Heap} {w : World} {bc : Blocks} (E : RefCalleeAt run bc body args S env A env' G h w cs) :
     MHyp run bc body (callTl r args) (refCalleeShape body args S env bc.cur.base.toNat A)
-      (callRefFrame body args).paramBytes env' G h w := by
+      (callRefFrame body args).paramBytes env' G h w cs := by
   have hfr : 0 + args.frame body.wordParam 0 ≤ (callRefFrame body args).data := by
     first | omega | (simp only; omega)
   have hlay0 := rargs_lay E.tempsOut body.wordParam (fun _ => true) args 0 A 0 hfr (Nat.le_refl _)
@@ -2049,10 +2052,10 @@ words in its parameter slots, and its memory `h'` agrees with the caller's on th
 blocks. The entry facts `RefCalleeAt` come from the caller's: the argument places by
 `RArgs.refsOut_of`, the parameters' representation by `MEnvRel.rparams` and `FEnvRel.rparams`. -/
 theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hCb : body.Conf (callTl r args) = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
     (bl' : Blocks) (G : Frame) (h' : Heap) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2065,7 +2068,7 @@ theorem callRef_calleeHyp {varTypes ps os : List Ty} {r u : Ty} {name : String} 
       (shape.refCallee args body.wordParam (fun _ => true) env
         (bl'.push (callRefFrame body args).data).cur.base.toNat (shape.frameBase + shape.frameBytes)
         ((callRefFrame body args).paramBytes + r.size))
-      (callRefFrame body args).paramBytes (args.denote env) G h' w := by
+      (callRefFrame body args).paramBytes (args.denote env) G h' w cs := by
   -- the caller's temporaries, in the caller's running block
   have hroom := H.room
   have htb := args.temps_le_bytes body.wordParam 0
@@ -2117,10 +2120,10 @@ body, which meets its hypotheses by `callRef_calleeHyp`. The entry frame `G` has
 argument words in the parameter slots, and the entry memory agrees with the caller's on the
 caller's live blocks. -/
 theorem callRef_body_sim {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w) (ihb : MSoundAt run body)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs) (ihb : MSoundAt run body cs)
     (hCb : body.Conf (callTl r args) = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
     (bl' : Blocks) (G : Frame) (h₀ : Heap) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2139,13 +2142,13 @@ theorem callRef_body_sim {varTypes ps os : List Ty} {r u : Ty} {name : String} {
     (K : List Kont) (cl : Nat) :
     MSimAt run (bl'.push (callRefFrame body args).data)
       ⟨lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩,
+          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets,
         K, G, h₀, w, cl, Blocks.any⟩ K
       (TQ (callTl r args) (bl'.push (callRefFrame body args).data).cur.base.toNat
         (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
         (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
           0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os)))
-      keep (body.exec run.oracle .nil run.costModel .nil (callTl r args).hb (args.denote env) w)
+      keep (body.exec run.oracle cs.sems run.costModel cs.costs (callTl r args).hb (args.denote env) w)
       (SProt (callRefFrame body args).paramLocs args.modeW) := by
   have hsz : (bl'.push (callRefFrame body args).data).cur.size = (callRefFrame body args).data := by
     simp [Blocks.push]
@@ -2168,9 +2171,9 @@ theorem callOpsR_frame (r : Ty) (ps : List Ty) (f : Frame) (i : Nat) :
 continuation, with the result pointer set up first when the result goes through it, and the
 returned words stored at the watermark when the result is returned as words. -/
 theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
+    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (tm : Tl) (ρ : List Loc) (n d : Nat) :
-    lowerM (fnSigs := []) (.callRefB name req body args k) tm ⟨ρ, n, d⟩ =
+    lowerM (fnSigs := fnSigs) (.callRefB name req body args k) tm ⟨ρ, n, d⟩ cs.targets =
       .seq (.tick (.callR args.depth args.refs args.ownWords))
         (.seq (rargsPass body.wordParam args ρ n)
         (if resPtr r then
@@ -2181,39 +2184,39 @@ theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (r
                 (.seq (.block BP) (sretBody ((callOpsR r ps).length - FR - 1)
                   ((callRefFrame body args).paramBytes - 8) (callRefFrame body args).paramBytes r.size
                   (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-                      (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)))
+                      (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets)))
                 [.slot RA] (callOpsR r ps) REXT (callRefFrame body args).data)
               (lowerM k tm.up ⟨.own (n + args.temps body.wordParam 0) :: ρ,
-                n + args.temps body.wordParam 0 + r.size, d⟩))
+                n + args.temps body.wordParam 0 + r.size, d⟩ cs.targets))
         else if refWordRet r then
           .seq (.call name (max (callOpsR r ps).length
                 ((callRefFrame body args).firstFree + body.slotNeed))
               (.seq (.block BP)
                 (.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-                    (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+                    (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets)
                   (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN)))
               (retSlots RX r.slotN) (callOpsR r ps) REXT (callRefFrame body args).data)
             (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + args.temps body.wordParam 0)
                 REXT r.slotN)
               (lowerM k tm.up ⟨.own (n + args.temps body.wordParam 0) :: ρ,
-                n + args.temps body.wordParam 0 + r.size, d⟩))
+                n + args.temps body.wordParam 0 + r.size, d⟩ cs.targets))
         else
           .seq (.call name (max (callOpsR r ps).length
                 ((callRefFrame body args).firstFree + body.slotNeed))
               (.seq (.block BP)
                 (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-                    (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩))
+                    (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets))
               [] (callOpsR r ps) 0 (callRefFrame body args).data)
             (lowerM k tm.up ⟨.own (n + args.temps body.wordParam 0) :: ρ,
-              n + args.temps body.wordParam 0, d⟩))) := (rfl)
+              n + args.temps body.wordParam 0, d⟩ cs.targets))) := (rfl)
 
 /-- A byte that a reference call's caller keeps across the call, which is live, outside the caller's
 free part and in the storage of no `&mut` argument, is protected in the callee. The callee writes only its block, the caller's temporaries and the `&mut`
 argument places (`RArgs.inW_semS`). -/
 theorem callRef_keep {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
-    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w) (bl' : Blocks)
+    {bl : Blocks} (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs) (bl' : Blocks)
     (hsep : (bl'.push (callRefFrame body args).data).Sep) (a : Nat) (hl : InLive bl' a)
     (ha : a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a)
     (hn : ¬ args.InMut shape.slotInfo env a) :
@@ -2258,10 +2261,10 @@ argument place and kept every byte the caller keeps; the result's bytes may be a
 in-place component is the storage of its argument place (`RArgs.compAt_of`), so `writeBack_rel`
 applies. -/
 theorem callRef_backM {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hmo : args.mutOk [] = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
     (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2269,30 +2272,30 @@ theorem callRef_backM {varTypes ps os : List Ty} {r u : Ty} {name : String} {req
     (hv : TQ (.split 0 (args.comps r)) Bn (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
       (args.semS body.wordParam Bn shape.slotInfo env 0
         (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
     (hm : ∀ a, InLive bl' a → (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
       ¬ args.InMut shape.slotInfo env a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) :
     MEnvRel m₁ shape.frameBase
-        (args.writeBack env (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2)
+        (args.writeBack env (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.2)
         shape.locations shape.slotInfo := by
   have hroom := H.room
   simp only [Exp.ownData] at hroom
   -- the write-back conditions of the slice arguments, from the callee's hand-back condition
-  have hbk : args.backOk env (body.denote run.oracle .nil (args.denote env) w).1.2 := by
-    refine args.backOk_of env _ (Data.occs (body.denote run.oracle .nil (args.denote env) w).1.1) H.safe.1
+  have hbk : args.backOk env (body.denote run.oracle cs.sems (args.denote env) w).1.2 := by
+    refine args.backOk_of env _ (Data.occs (body.denote run.oracle cs.sems (args.denote env) w).1.1) H.safe.1
       fun i hi len hF => ?_
-    have := body.hbv_sound run.oracle len i _ ((F.views _ _ hi).2 rfl) (args.denote env) w hF
-    have e : Data.occs (body.denote run.oracle .nil (args.denote env) w).1 =
-        Data.occs (body.denote run.oracle .nil (args.denote env) w).1.1 ++
-          Data.occs (body.denote run.oracle .nil (args.denote env) w).1.2 := Data.occs_pair _ _
+    have := body.hbv_sound run.oracle cs.sems len i _ ((F.views _ _ hi).2 rfl) (args.denote env) w hF
+    have e : Data.occs (body.denote run.oracle cs.sems (args.denote env) w).1 =
+        Data.occs (body.denote run.oracle cs.sems (args.denote env) w).1.1 ++
+          Data.occs (body.denote run.oracle cs.sems (args.denote env) w).1.2 := Data.occs_pair _ _
     rw [e] at this; exact this
   -- the views passed on whole come back with their occupancies, by the callee's exact hand-back
-  have hvb : args.ViewBack shape.slotInfo env (body.denote run.oracle .nil (args.denote env) w).1.2 := by
+  have hvb : args.ViewBack shape.slotInfo env (body.denote run.oracle cs.sems (args.denote env) w).1.2 := by
     refine args.viewBack_of H.lay H.envRel _ F.extOk fun x hx => ?_
     have hvs := H.vs x hx
     simp only [Exp.VSafe, Bool.and_eq_true] at hvs
-    refine args.wholeEq_of run.oracle env x body w (fun j hj => ?_)
-      (fun j hj => body.hbx_exact run.oracle j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
+    refine args.wholeEq_of run.oracle cs.sems env x body w (fun j hj => ?_)
+      (fun j hj => body.hbx_exact run.oracle cs.sems j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
   rw [Exp.exec_val] at hv ⊢
@@ -2320,10 +2323,10 @@ theorem callRef_backM {varTypes ps os : List Ty} {r u : Ty} {name : String} {req
 `&mut` arguments (`callRef_backM`) and the callee's destination holds the result, provided the
 callee left the handed-back tuple in tail mode `callTl` and kept every byte the caller keeps. -/
 theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hmo : args.mutOk [] = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁)
     (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2331,13 +2334,13 @@ theorem callRef_back {varTypes ps os : List Ty} {r u : Ty} {name : String} {req 
     (hv : TQ (callTl r args) Bn (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
       (args.semS body.wordParam Bn shape.slotInfo env 0
         (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val f₂ m₁)
     (hm : ∀ a, InLive bl' a → (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) →
       ¬ args.InMut shape.slotInfo env a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) :
     MEnvRel m₁ shape.frameBase
-        (args.writeBack env (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2)
+        (args.writeBack env (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.2)
         shape.locations shape.slotInfo ∧
-      Data.reprBytes (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      Data.reprBytes (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
         (rd m₁ (Bn + (callRefFrame body args).paramBytes) r.size) := by
   refine ⟨callRef_backM H hmo F pass bl' hbc hbs hbln hsep Bn hv.split_zero hm, ?_⟩
   rw [Exp.exec_val] at hv
@@ -2349,17 +2352,17 @@ arguments, the callee runs in its own pushed block (`callRef_body_sim`) and keep
 caller keeps (`callRef_keep`), the caller's memory then represents the write-backs
 (`callRef_back`), and the continuation runs with the result's empty variable at the watermark. -/
 theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hmo : args.mutOk [] = true) (hCb : body.Conf (callTl r args) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs)
     (hun : ∀ c : Callee, c.name = name → run.callHook c = none)
     (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hrp : resPtr r = false)
     (hwr : refWordRet r = false) (kk : List Kont) (c : Nat) :
-    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c := by
+    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c cs := by
   have hr0 : r.size = 0 := by
     simp only [resPtr, hwr, Bool.not_false, Bool.and_true, decide_eq_false_iff_not] at hrp; omega
   have hroom := H.room
@@ -2370,7 +2373,7 @@ theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {r
       shape.writable a → (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a := fun a ha =>
     ⟨ha.1, fun e => ha.2.2 (args.inMut_inW H.envRel H.lay F.good.mutGood F.extOk H.restr.1 e)⟩
-  generalize hBV : body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w = rb
+  generalize hBV : body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w = rb
   -- the call: the callee's body in its pushed block, then the continuation
   have hcall := MSimAt.call_step_sep (run := run) (bl := bl) (k := kk) (f := f₁) (h := h₁) (w := w)
     (cl := c + (Tick.callR args.depth args.refs args.ownWords).cost run.costModel)
@@ -2388,10 +2391,10 @@ theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {r
       (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a)
     (pf₁ := SProt (callRefFrame body args).paramLocs args.modeW) (r₁ := rb)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2))
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2))
       rb.world)
     (c₂ := lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
-      shape.locations, shape.frameBytes + args.temps body.wordParam 0, d⟩)
+      shape.locations, shape.frameBytes + args.temps body.wordParam 0, d⟩ cs.targets)
     (ret := []) (dst := 0)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted (hun _ rfl)
@@ -2411,10 +2414,10 @@ theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {r
         (fun a ha => callRef_keep H bl' hsep a ha.1 ha.2.1 ha.2.2)
         (.ret [] 0 f₁ :: .seq (lowerM k tm.up ⟨.own (shape.frameBytes +
           args.temps body.wordParam 0) :: shape.locations,
-          shape.frameBytes + args.temps body.wordParam 0, d⟩) :: kk)
+          shape.frameBytes + args.temps body.wordParam 0, d⟩ cs.targets) :: kk)
         (c + (Tick.callR args.depth args.refs args.ownWords).cost run.costModel)
       rw [callTl_hb, hBV] at hb; exact hb)
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun bl' a _ _ _ _ hpa hl => ⟨⟨hl, (hprot a hpa).1, (hprot a hpa).2⟩, hpa⟩)
     (fun _ => rfl) (fun _ _ _ _ => rfl)
     (fun bl' f₂ m₁ hbc hbs hbln hsep hv hm hh => by
@@ -2438,11 +2441,11 @@ theorem callRef_sim_val {varTypes ps os : List Ty} {r u : Ty} {name : String} {r
             first | (rw [hr0]; rfl) | simp [hr0, rd]
           rw [e]; exact hv1) hsk hh) kk
         (c + (Tick.callR args.depth args.refs args.ownWords).cost run.costModel +
-          (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).steps)
+          (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).steps)
       have e : lowerM k tm.up ((shape.pushOwn r (shape.frameBytes +
-            args.temps body.wordParam 0)).code d) =
+            args.temps body.wordParam 0)).code d) cs.targets =
           lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
-            shape.locations, shape.frameBytes + args.temps body.wordParam 0, d⟩ := by
+            shape.locations, shape.frameBytes + args.temps body.wordParam 0, d⟩ cs.targets := by
         simp only [FrameShape.code, FrameShape.pushOwn, hr0, Nat.add_zero]
       rw [e] at hk'
       exact .unpush (by omega) (by omega) hk')
@@ -2485,7 +2488,7 @@ parameters' words down to `FR`, runs the body (`hbody`, which must keep the save
 then loads `P` back into `RA` and copies the result's bytes through it. The result range lies in a
 reachable block apart from `bc`'s running block, and `keep` marks no byte of it or of the saved
 pointer. -/
-theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp fnSigs ps (.pair r (.tup os))}
     {args : RArgs varTypes ps os} {S' : List SI} {keep pf : Nat → Prop} {bc : Blocks} {F : Frame}
     {h : Heap} {w : World} {K : List Kont} {cl P : Nat} {R : Out (Ty.pair r (.tup os)).carrier}
     (hrp : resPtr r = true) (hnh : w.halted = false)
@@ -2497,7 +2500,7 @@ theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
       ¬ InR (bc.cur.base.toNat + ((callRefFrame body args).paramBytes - 8)) 8 a)
     (hbody : MSimAt run bc
       ⟨lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩,
+          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets,
         .seq (.seq (.load .w64 RA (.slot BP) (UInt64.ofNat ((callRefFrame body args).paramBytes - 8)))
           (copyB (.slot BP) (callRefFrame body args).paramBytes (.slot RA) 0 r.size)) :: K,
         shiftFrame ((callOpsR r ps).length - FR - 1) F,
@@ -2512,7 +2515,7 @@ theorem sretBody_sim {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
       ⟨sretBody ((callOpsR r ps).length - FR - 1) ((callRefFrame body args).paramBytes - 8)
           (callRefFrame body args).paramBytes r.size
           (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-              (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩),
+              (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets),
         K, F, h, w, cl, Blocks.any⟩ K
       (fun v f' m => (∃ (fq : Frame) (mq : Heap),
         TQ (callTl r args) bc.cur.base.toNat (callRefFrame body args).paramBytes
@@ -2595,10 +2598,10 @@ slot `FR`, simulates its body and copies the result through the pointer. Its bod
 the final memory only at `P`, holds the handed-back tuple in tail mode `callTl`, and the bytes at `P`
 represent the result. Every byte the caller keeps is unchanged. -/
 theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w) (ihb : MSoundAt run body)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs) (ihb : MSoundAt run body cs)
     (hCb : body.Conf (callTl r args) = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hrp : resPtr r = true)
     (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2609,7 +2612,7 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
       ⟨sretBody ((callOpsR r ps).length - FR - 1) ((callRefFrame body args).paramBytes - 8)
           (callRefFrame body args).paramBytes r.size
           (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-              (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩),
+              (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets),
         K, (Frame.ofList ((callOpsR r ps).map (Operand.eval (f₁.set RRES (UInt64.ofNat P))))).set BP
           (bl'.push (callRefFrame body args).data).cur.base,
         bl'.enterHeap h₁ (callRefFrame body args).data, w, cl, Blocks.any⟩ K
@@ -2623,7 +2626,7 @@ theorem callRef_sret_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
       (fun a => InLive bl' a ∧
         (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
         ¬ args.InMut shape.slotInfo env a)
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w)
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w)
       (fun _ => False) := by
   -- the callee's block at `Bn`, apart from the caller's temporaries and result
   have hroom := H.room
@@ -2712,17 +2715,17 @@ address of the result's bytes at its watermark above the temporaries, the callee
 there through the pointer (`callRef_sret_code`), the caller's memory represents the write-backs
 (`callRef_backM`), and the continuation runs with the result's variable at those bytes. -/
 theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hmo : args.mutOk [] = true) (hCb : body.Conf (callTl r args) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs)
     (hun : ∀ c : Callee, c.name = name → run.callHook c = none)
     (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hrp : resPtr r = true)
     (kk : List Kont) (c : Nat) :
-    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c := by
+    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c cs := by
   have hroom := H.room
   have htb := args.temps_le_bytes body.wordParam 0
   simp only [Exp.ownData] at hroom
@@ -2765,19 +2768,19 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
       (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a)
     (pf₁ := fun _ => False)
-    (r₁ := body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb
-      (.cons (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+    (r₁ := body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w)
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+      (.cons (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
         (args.writeBack env
-          (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world)
+          (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).world)
     (c₂ := lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
-      shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩)
+      shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩ cs.targets)
     (ret := [.slot RA]) (dst := REXT)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted (hun _ rfl)
     (fun bl' hbc hbs hbln hsep => callRef_sret_code H ihb hCb F pass hrp bl' hbc hbs hbln hsep P rfl _ _)
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun bl' a _ _ _ _ hpa hl => ⟨⟨hl, (hprot a hpa).1, (hprot a hpa).2⟩, hpa⟩)
     (fun _ => (hwB _ (by simp)).trans hf₃B.symm)
     (fun _ x hx _ => (hwF _ (by simp) x hx).trans (hk₃ x hx).symm)
@@ -2814,14 +2817,14 @@ theorem callRef_sim_sret {varTypes ps os : List Ty} {r u : Ty} {name : String} {
 slots from `RX`. Its body, run in its own block `bc` in the tail mode `callTl`, leaves the result's
 bytes at `paramBytes`, and the load that follows puts their words in the slots. The memory and the
 protected bytes are as the body leaves them. -/
-theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pair r (.tup os))}
+theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp fnSigs ps (.pair r (.tup os))}
     {args : RArgs varTypes ps os} {S' : List SI} {keep pf : Nat → Prop} {bc : Blocks} {G : Frame}
     {h : Heap} {w : World} {K : List Kont} {cl : Nat} {R : Out (Ty.pair r (.tup os)).carrier}
     (hwr : refWordRet r = true) (hnh : w.halted = false)
     (hsz : bc.cur.size = (callRefFrame body args).data) (hsep : bc.Sep) (hG : G BP = bc.cur.base)
     (hbody : MSimAt run bc
       ⟨lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩,
+          (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets,
         .seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K,
         G, h, w, cl, Blocks.any⟩
       (.seq (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN) :: K)
@@ -2829,7 +2832,7 @@ theorem refWord_load {varTypes ps os : List Ty} {r : Ty} {body : Exp [] ps (.pai
         (callRefFrame body args).paramLocs S' (.pair r (.tup os))) keep R pf) :
     MSimAt run bc
       ⟨.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-            (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+            (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets)
           (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN),
         K, G, h, w, cl, Blocks.any⟩ K
       (fun v f' m => (∃ fq : Frame,
@@ -2863,17 +2866,17 @@ the result in the scratch slots from `RX`. It starts with the parameters' words 
 result's words from there. At the end the memory holds the handed-back tuple in tail mode
 `callTl`, and every byte the caller keeps is unchanged. -/
 theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w) (ihb : MSoundAt run body)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs) (ihb : MSoundAt run body cs)
     (hCb : body.Conf (callTl r args) = true) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hwr : refWordRet r = true)
     (bl' : Blocks) (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
     (hsep : (bl'.push (callRefFrame body args).data).Sep) (K : List Kont) (cl : Nat) :
     MSimAt run (bl'.push (callRefFrame body args).data)
       ⟨.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-            (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+            (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets)
           (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN),
         K, (Frame.ofList ((callOpsR r ps).map (Operand.eval f₁))).set BP
           (bl'.push (callRefFrame body args).data).cur.base,
@@ -2887,7 +2890,7 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
       (fun a => InLive bl' a ∧
         (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
         ¬ args.InMut shape.slotInfo env a)
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w)
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w)
       (fun _ => False) := by
   have hrp : resPtr r = false := by simp [resPtr, hwr]
   -- the callee's body, from the operands in its entry frame
@@ -2911,11 +2914,11 @@ theorem callRef_word_code {varTypes ps os : List Ty} {r u : Ty} {name : String} 
 /-- The Flat callee of a reference call whose result is one or two words: its name, the frame
 slots it needs, its code, which runs its body and loads the result into the scratch slots from
 `RX`, and its return operands. A call site's `call` statement carries it. -/
-def refCalleeOf {varTypes ps os : List Ty} {r : Ty} (name : String) (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs varTypes ps os) : Callee :=
+def refCalleeOf {varTypes ps os : List Ty} {r : Ty} (name : String) (body : Exp fnSigs ps (.pair r (.tup os)))
+    (args : RArgs varTypes ps os) (cs : Callees fnSigs := by exact Millipede.Flat.Callees.nil) : Callee :=
   ⟨name, max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed),
     .seq (.block BP) (.seq (lowerM body (callTl r args) ⟨(callRefFrame body args).paramLocs,
-        (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩)
+        (callRefFrame body args).paramBytes + r.size, (callRefFrame body args).paramBytes⟩ cs.targets)
       (ldSlots (scalarWidth r.size) RX (.slot BP) (callRefFrame body args).paramBytes r.slotN)),
     retSlots RX r.slotN⟩
 
@@ -2926,11 +2929,11 @@ place, the caller's memory represents the write-backs (`callRef_backM`), the cal
 at its watermark above the temporaries, and the continuation runs with the result's variable at
 those bytes. The callee may have run as code (`callRef_sim_word`) or by a hook. -/
 theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
-    (hmo : args.mutOk [] = true) (ihk : MSoundAt run k) (F : CallRefArgFacts shape env body args)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
+    (hmo : args.mutOk [] = true) (ihk : MSoundAt run k cs) (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hwr : refWordRet r = true)
     (kk : List Kont) (cl : Nat) (bl' : Blocks) (f' : Frame) (m₁ : Heap)
     (hbc : bl'.cur = bl.cur) (hbs : bl'.saved = bl.saved) (hbln : bl'.lent = bl.lent)
@@ -2940,25 +2943,25 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
         (callRefFrame body args).paramBytes (callRefFrame body args).paramLocs
         (args.semS body.wordParam (bl'.push (callRefFrame body args).data).cur.base.toNat shape.slotInfo env
           0 (shape.frameBase + shape.frameBytes) 0) (.pair r (.tup os))
-        (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val fq m₁) ∧
-      WordsRel r (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1 f' RX)
+        (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val fq m₁) ∧
+      WordsRel r (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1 f' RX)
     (hm : ∀ a, (InLive bl' a ∧ (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a) → InLive bl' a → m₁ (UInt64.ofNat a) = h₁ (UInt64.ofNat a))
-    (hh : (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world.halted = false) :
+    (hh : (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).world.halted = false) :
     MSimAt run bl ⟨.seq (stSlots (scalarWidth r.size) (.slot BP)
         (shape.frameBytes + args.temps body.wordParam 0) REXT r.slotN)
       (lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
-        shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩), kk,
+        shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩ cs.targets), kk,
       f₁.writes REXT ((retSlots RX r.slotN).map (Operand.eval f')), m₁,
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world, cl,
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).world, cl,
       Blocks.any⟩ kk
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
-      (k.exec run.oracle .nil run.costModel .nil tm.up.hb
-        (.cons (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      (k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+        (.cons (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
           (args.writeBack env
-            (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-        (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world)
+            (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+        (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).world)
       (SProt shape.locations shape.writable) := by
   have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
   have hw2 : r.slotN ≤ 2 := by
@@ -2988,7 +2991,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     fun a hl ha hn => hm a ⟨hl, ha, hn⟩ hl
   -- the returned words in the caller's slots from `REXT`, stored at `P`
   have hWR : WordsRel r
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
       (f₁.writes REXT ((retSlots RX r.slotN).map (Operand.eval f'))) REXT := by
     obtain ⟨B, hB, hWd⟩ := hW
     refine ⟨B, hB, wordsAt_iff.2 fun j hj => ?_⟩
@@ -3006,7 +3009,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {name : String} 
     have hv := Lay.vis_live H.base (by omega) H.lay H.live hx
     exact hP x hv.2 (hv.1.lt64 H.sep)
   have hres : Data.reprBytes
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
       (rd (wr m₁ P B) (shape.frameBase +
         (shape.frameBytes + args.temps body.wordParam 0)) r.size) := by
     rw [← hBl, rd_wr _ _ _ (by rw [hBl]; show _ ≤ 2 ^ 64; omega)]; exact hBr
@@ -3029,17 +3032,17 @@ result's words from its scratch slots (`callRef_word_code`) into the caller's sc
 words at its watermark above the temporaries, and the continuation runs with the result's
 variable at those bytes. -/
 theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp [] (r :: varTypes) u}
+    {body : Exp fnSigs ps (.pair r (.tup os))} {args : RArgs varTypes ps os} {k : Exp fnSigs (r :: varTypes) u}
     {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {bl : Blocks} {f₁ : Frame} {h₁ : Heap}
-    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w)
+    (H : MHyp run bl (.callRefB name req body args k) tm shape d env f h w cs)
     (hmo : args.mutOk [] = true) (hCb : body.Conf (callTl r args) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k)
-    (hnh : run.callHook (refCalleeOf name body args) = none)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs)
+    (hnh : run.callHook (refCalleeOf name body args cs) = none)
     (F : CallRefArgFacts shape env body args)
     (pass : CallRefPassed run bl shape env body args f h f₁ h₁) (hwr : refWordRet r = true)
     (kk : List Kont) (c : Nat) :
-    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c := by
+    MSimFrom run bl (.callRefB name req body args k) tm shape d env kk f h w c cs := by
   have hrp : resPtr r = false := by simp [resPtr, hwr]
   have hts : r.slotTy = true := by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1
   have hw2 : r.slotN ≤ 2 := by
@@ -3081,21 +3084,21 @@ theorem callRef_sim_word {varTypes ps os : List Ty} {r u : Ty} {name : String} {
       (a < shape.frameBase + shape.frameBytes ∨ shape.frameBase + bl.cur.size ≤ a) ∧
       ¬ args.InMut shape.slotInfo env a)
     (pf₁ := fun _ => False)
-    (r₁ := body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb
-      (.cons (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.1
+    (r₁ := body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w)
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+      (.cons (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.1
         (args.writeBack env
-          (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-      (body.exec run.oracle .nil run.costModel .nil (Hb.of !os.isEmpty) (args.denote env) w).world)
+          (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+      (body.exec run.oracle cs.sems run.costModel cs.costs (Hb.of !os.isEmpty) (args.denote env) w).world)
     (c₂ := .seq (stSlots (scalarWidth r.size) (.slot BP)
         (shape.frameBytes + args.temps body.wordParam 0) REXT r.slotN)
       (lowerM k tm.up ⟨.own (shape.frameBytes + args.temps body.wordParam 0) ::
-        shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩))
+        shape.locations, shape.frameBytes + args.temps body.wordParam 0 + r.size, d⟩ cs.targets))
     (ret := retSlots RX r.slotN) (dst := REXT)
     (fr := max (callOpsR r ps).length ((callRefFrame body args).firstFree + body.slotNeed))
     H.notHalted hnh
     (fun bl' hbc hbs hbln hsep => callRef_word_code H ihb hCb F pass hwr bl' hbc hbs hbln hsep _ _)
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun bl' a _ _ _ _ hpa hl => ⟨⟨hl, (hprot a hpa).1, (hprot a hpa).2⟩, hpa⟩)
     (fun f' => (hwB _ (hlen f')).trans pass.basePtr.symm)
     (fun f' x hx _ => (hwF _ (hlen f') x hx).trans (pass.runs.keep x hx).symm)
@@ -3118,13 +3121,13 @@ temporaries (`callRef_pass`), and the call simulates `exec` whether its result h
 (`callRef_sim_sret`). The parameter words and the result pointer fit in the scratch slots by
 `hw6`. -/
 theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
+    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
     (hCb : body.Conf (callTl r args) = true)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k)
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs)
     (hun : ∀ c : Callee, c.name = name → run.callHook c = none)
     (hw6 : ps.length + (if resPtr r then 1 else 0) ≤ ABIW) :
-    MSoundAt run (.callRefB name req body args k) := by
+    MSoundAt run (.callRefB name req body args k) cs := by
   intro tm shape d env kk f h w c bl H
   have hq : REXT + ps.length ≤ FR := by simp only [REXT, FR, ABIW] at hw6 ⊢; split at hw6 <;> omega
   have F := CallRefArgFacts.of H hm hvw

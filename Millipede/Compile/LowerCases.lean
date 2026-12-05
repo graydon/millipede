@@ -20,6 +20,8 @@ checker forbids using a lender while an exclusive loan of it is live.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-! ## Tail modes under binders -/
 
 @[simp] theorem Tl.up_dsz (tm : Tl) (t : Ty) : tm.up.dsz t = tm.dsz t := by
@@ -65,7 +67,7 @@ theorem TQ.up {tm : Tl} {bp d : Nat} {locs : List Loc} {S : List SI} {t : Ty} (l
     · rintro ⟨bs, h1, h2, h3⟩
       exact ⟨bs, h1, h2, fun c ⟨c', hc', e⟩ => by subst e; simpa using h3 c' hc'⟩
 
-@[simp] theorem _root_.Millipede.Exp.conf_none {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.Conf .none = true := by
+@[simp] theorem _root_.Millipede.Exp.conf_none {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : e.Conf .none = true := by
   cases e <;> rfl
 
 /-- Protection below `n` implies protection for code that binds a fresh writable variable at
@@ -777,13 +779,13 @@ theorem _root_.Millipede.Exp.conf_atom_whole {fnSigs : List FSig} {varTypes : Li
   | lit v => exact absurd h Bool.false_ne_true
 
 /-- A slot-resident binder has a slot-resident type. -/
-theorem _root_.Millipede.Ty.slotTy_of_bind {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t}
+theorem _root_.Millipede.Ty.slotTy_of_bind {varTypes : List Ty} {s t : Ty} {e : Exp fnSigs (s :: varTypes) t}
     (h : e.slotBind = true) : s.slotTy = true := by
   simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1
 
 /-- An atom is copied to the destination, or in tail mode `whole x` it is the variable `x` itself,
 which is already in place. -/
-theorem msound_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) : MSoundAt run (.atom a) := by
+theorem msound_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) : MSoundAt run (.atom a) cs := by
   refine fun tm shape d env k f h w c bl H => ?_
   have hb := H.size; have hbL := H.room; have hdn := H.dn; have hd := H.away
   simp only [Exp.ownData] at hb hbL
@@ -816,7 +818,7 @@ theorem msound_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) : MSound
 
 /-! ## Tail modes of the constructs -/
 
-theorem conf_leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl} (hC : e.Conf tm = true)
+theorem conf_leaf {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t} {tm : Tl} (hC : e.Conf tm = true)
     (hl : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false) : tm = .none := by
   cases tm with
   | none => rfl
@@ -826,25 +828,25 @@ theorem conf_leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t} {tm : Tl
 /-- A leaf construct that computes a one-word scalar has the refinement property when its lowered
 code simulates `exec` in tail mode `none` and in tail mode `word K`, in which it writes its word
 straight into slot `K`, since it conforms to no other tail mode. -/
-theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
+theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t}
     (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env varTypes) (k : List Kont)
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat) (bl : Blocks),
-      MHyp run bl e .none shape dest env frame heap world →
-      MSimAt run bl ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
+      MHyp run bl e .none shape dest env frame heap world cs →
+      MSimAt run bl ⟨lowerM e .none (shape.code dest) cs.targets, k, frame, heap, world,
           clock, Blocks.any⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes bl.cur.size dest t.size varTypes shape.slotInfo shape.writable)
-        (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
+        (e.exec run.oracle cs.sems run.costModel cs.costs .copy env world) (SProt shape.locations shape.writable))
     (HW : ∀ (K : Nat) (shape : FrameShape) (dest : Nat) (env : Env varTypes)
       (k : List Kont) (frame : Frame) (heap : Heap) (world : World) (clock : Nat) (bl : Blocks),
-      MHyp run bl e (.word K) shape dest env frame heap world →
-      MSimAt run bl ⟨lowerM e (.word K) (shape.code dest), k, frame, heap,
+      MHyp run bl e (.word K) shape dest env frame heap world cs →
+      MSimAt run bl ⟨lowerM e (.word K) (shape.code dest) cs.targets, k, frame, heap,
           world, clock, Blocks.any⟩ k
         (TQ (.word K) shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes bl.cur.size dest 0 varTypes shape.slotInfo shape.writable)
-        (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
+        (e.exec run.oracle cs.sems run.costModel cs.costs .copy env world) (SProt shape.locations shape.writable))
     (hleaf : ∀ x f0 cs, e.Conf (.whole x) = false ∧ e.Conf (.split f0 cs) = false := by
-      intro x f0 cs; exact ⟨rfl, rfl⟩) : MSoundAt run e :=
+      intro x f0 cs; exact ⟨rfl, rfl⟩) : MSoundAt run e cs :=
   fun tm shape dest env k frame heap world clock bl Hm => by
     cases tm with
     | none => exact H shape dest env k frame heap world clock bl Hm
@@ -854,17 +856,17 @@ theorem MSoundAt.leafW {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
 
 /-- A leaf construct, which conforms only to tail mode `none`, has the refinement property when its
 lowered code simulates `exec` in that mode. -/
-theorem MSoundAt.leaf {varTypes : List Ty} {t : Ty} {e : Exp [] varTypes t}
+theorem MSoundAt.leaf {varTypes : List Ty} {t : Ty} {e : Exp fnSigs varTypes t}
     (H : ∀ (shape : FrameShape) (dest : Nat) (env : Env varTypes) (k : List Kont)
       (frame : Frame) (heap : Heap) (world : World) (clock : Nat) (bl : Blocks),
-      MHyp run bl e .none shape dest env frame heap world →
-      MSimAt run bl ⟨lowerM e .none (shape.code dest), k, frame, heap, world,
+      MHyp run bl e .none shape dest env frame heap world cs →
+      MSimAt run bl ⟨lowerM e .none (shape.code dest) cs.targets, k, frame, heap, world,
           clock, Blocks.any⟩ k
         (TQ .none shape.frameBase dest shape.locations shape.slotInfo t)
         (Prot shape.frameBase shape.frameBytes bl.cur.size dest t.size varTypes shape.slotInfo shape.writable)
-        (e.exec run.oracle .nil run.costModel .nil .copy env world) (SProt shape.locations shape.writable))
+        (e.exec run.oracle cs.sems run.costModel cs.costs .copy env world) (SProt shape.locations shape.writable))
     (hleaf : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false := by
-      intro tm' h'; cases tm' <;> first | rfl | exact absurd rfl h') : MSoundAt run e :=
+      intro tm' h'; cases tm' <;> first | rfl | exact absurd rfl h') : MSoundAt run e cs :=
   fun tm shape dest env k frame heap world clock bl Hm => by
     obtain rfl := conf_leaf Hm.conf hleaf; exact H shape dest env k frame heap world clock bl Hm
 
@@ -888,18 +890,18 @@ def FrameShape.pushSlot (shape : FrameShape) (s : Ty) (offset : Nat) : FrameShap
     frameBytes := offset + s.size }
 
 section
-variable {varTypes : List Ty} {u : Ty} {e₀ : Exp [] varTypes u} {tm : Tl} {shape : FrameShape}
+variable {varTypes : List Ty} {u : Ty} {e₀ : Exp fnSigs varTypes u} {tm : Tl} {shape : FrameShape}
   {dest : Nat} {env : Env varTypes} {frame₀ : Frame} {heap₀ : Heap} {world : World}
 
 /-- The hypotheses pass from `e₀` to a continuation `k` in the same context, with environment
 `env'`, frame slots `frame` and memory `heap`. -/
-theorem MHyp.cont (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world) {k : Exp [] varTypes u}
+theorem MHyp.cont (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world cs) {k : Exp fnSigs varTypes u}
     (A : SubOk e₀ k tm shape.writable) {env' : Env varTypes} {frame : Frame} {heap : Heap}
     (basePtr : frame BP = UInt64.ofNat shape.frameBase)
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo)
-    (safe : k.safe run.oracle .nil env' world) :
-    MHyp run bl k tm shape dest env' frame heap world :=
+    (safe : k.safe run.oracle cs.sems env' world) :
+    MHyp run bl k tm shape dest env' frame heap world cs :=
   have := H.size; have := H.room; have := A.mem
   ⟨A.conf, H.tmOk, A.restr, A.lawful, A.frozen, H.hole.sub A.avoids, H.lay, H.dn, H.away, H.base,
     H.sep, basePtr, heapRep, safe, H.notHalted, by omega, H.vs.mono A.vsafe,
@@ -907,8 +909,8 @@ theorem MHyp.cont (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
 
 /-- The hypotheses pass from `e₀` to a term `k` under one more binder, a fresh writable variable
 at offset `offset ≥ shape.frameBytes` holding `v`, in the frame `shape.pushOwn s offset`. -/
-theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world) {s : Ty}
-    {k : Exp [] (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
+theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world cs) {s : Ty}
+    {k : Exp fnSigs (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
     {frame : Frame} {heap : Heap} {world' : World} (v : s.carrier)
     (above : shape.frameBytes ≤ offset)
     (room : offset + s.size + k.ownData ≤ bl.cur.size)
@@ -916,8 +918,8 @@ theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo)
     (valueRep : Data.reprBytes v (rd heap (shape.frameBase + offset) s.size))
-    (safe : k.safe run.oracle .nil (.cons v env') world') (running : world'.halted = false) :
-    MHyp run bl k tm.up (shape.pushOwn s offset) dest (.cons v env') frame heap world' :=
+    (safe : k.safe run.oracle cs.sems (.cons v env') world') (running : world'.halted = false) :
+    MHyp run bl k tm.up (shape.pushOwn s offset) dest (.cons v env') frame heap world' cs :=
   have := H.dn
   -- `omega` does not look into `shape.pushOwn`, so the arithmetic fields are stated first
   { conf := A.conf, tmOk := H.tmOk.up true _ (fun _ => rfl) (by simp) rfl, restr := A.restr
@@ -940,8 +942,8 @@ theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
 /-- The hypotheses pass from `e₀` to a term `k` under a slot-resident binder, in the frame
 `shape.pushSlot s offset`: its value `v` is in the frame slots from `FR + slotsIn
 shape.locations`, and its bytes are reserved at offset `offset ≥ shape.frameBytes`. -/
-theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world) {s : Ty}
-    {k : Exp [] (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
+theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world cs) {s : Ty}
+    {k : Exp fnSigs (s :: varTypes) u} (A : ArmOk e₀ k tm shape.writable) {offset : Nat} {env' : Env varTypes}
     {frame : Frame} {heap : Heap} {world' : World} (v : s.carrier)
     (above : shape.frameBytes ≤ offset)
     (room : offset + s.size + k.ownData ≤ bl.cur.size)
@@ -949,9 +951,9 @@ theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ w
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo) (slotTy : s.slotTy = true)
     (valueRep : WordsRel s v frame (FR + slotsIn shape.locations))
-    (safe : k.safe run.oracle .nil (.cons v env') world') (running : world'.halted = false)
+    (safe : k.safe run.oracle cs.sems (.cons v env') world') (running : world'.halted = false)
     (noAddr : k.noAddr 0 = true) :
-    MHyp run bl k tm.up (shape.pushSlot s offset) dest (.cons v env') frame heap world' :=
+    MHyp run bl k tm.up (shape.pushSlot s offset) dest (.cons v env') frame heap world' cs :=
   have := H.dn
   -- `omega` does not look into `shape.pushSlot`, so the arithmetic fields are stated first
   { conf := A.conf, tmOk := H.tmOk.up true _ (fun _ => rfl) (by simp) rfl, restr := A.restr
@@ -975,7 +977,7 @@ theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ w
 end
 
 section
-variable {varTypes : List Ty} {u : Ty} {e₀ : Exp [] varTypes u} {tm : Tl} {W : List Bool}
+variable {varTypes : List Ty} {u : Ty} {e₀ : Exp fnSigs varTypes u} {tm : Tl} {W : List Bool}
   {locs : List Loc} {S : List SI} {n d bp : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
 
 /-- A simulation under one more binder, as set up by `MHyp.push` or `MHyp.pushSlot`, is a
@@ -991,36 +993,36 @@ theorem MSimAt.unpush {s : State} {k : List Kont} {r : Out u.carrier} {s' : Ty}
 
 end
 
-theorem conf_let {varTypes : List Ty} {s t : Ty} {e₁ : Exp [] varTypes s} {e₂ : Exp [] (s :: varTypes) t} {tm : Tl}
+theorem conf_let {varTypes : List Ty} {s t : Ty} {e₁ : Exp fnSigs varTypes s} {e₂ : Exp fnSigs (s :: varTypes) t} {tm : Tl}
     (h : (Exp.let_ e₁ e₂).Conf tm = true) : e₂.Conf tm.up = true := by
   cases tm with
   | none => exact e₂.conf_none
   | _ => exact h
 
-theorem conf_ite {varTypes : List Ty} {t : Ty} {c : Atom varTypes .bool} {e₁ e₂ : Exp [] varTypes t} {tm : Tl}
+theorem conf_ite {varTypes : List Ty} {t : Ty} {c : Atom varTypes .bool} {e₁ e₂ : Exp fnSigs varTypes t} {tm : Tl}
     (h : (Exp.ite c e₁ e₂).Conf tm = true) : e₁.Conf tm = true ∧ e₂.Conf tm = true := by
   cases tm with
   | none => exact ⟨e₁.conf_none, e₂.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
-theorem conf_match {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp [] (ε :: varTypes) t}
-    {eO : Exp [] (α :: varTypes) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
+theorem conf_match {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp fnSigs (ε :: varTypes) t}
+    {eO : Exp fnSigs (α :: varTypes) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
     eE.Conf tm.up = true ∧ eO.Conf tm.up = true := by
   cases tm with
   | none => exact ⟨eE.conf_none, eO.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
 section
-variable {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp [] (ε :: varTypes) t}
-  {eO : Exp [] (α :: varTypes) t} {tm : Tl} {W : List Bool} {locs : List Loc} {S : List SI}
+variable {varTypes : List Ty} {ε α t : Ty} {s : Atom varTypes (.result ε α)} {eE : Exp fnSigs (ε :: varTypes) t}
+  {eO : Exp fnSigs (α :: varTypes) t} {tm : Tl} {W : List Bool} {locs : List Loc} {S : List SI}
   {n d bp : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
 
-theorem MHyp.matchE {shape : FrameShape} (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w) :
+theorem MHyp.matchE {shape : FrameShape} (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w cs) :
     ArmOk (.match_ s eE eO) eE tm shape.writable :=
   { conf := (conf_match H.conf).1, restr := H.restr.1, lawful := H.lawful.1, frozen := H.frozen.1,
     avoids := fun _ _ h => h.2.1 }
 
-theorem MHyp.matchO {shape : FrameShape} (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w) :
+theorem MHyp.matchO {shape : FrameShape} (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w cs) :
     ArmOk (.match_ s eE eO) eO tm shape.writable :=
   { conf := (conf_match H.conf).2, restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen.2,
     avoids := fun _ _ h => h.2.2 }
@@ -1029,12 +1031,12 @@ end
 
 /-- The hypotheses pass to the branch that an `if` takes, in a frame that keeps `BP` and the slots
 from `FR` on. -/
-theorem MHyp.ite {varTypes : List Ty} {t : Ty} {cnd : Atom varTypes .bool} {e₁ e₂ : Exp [] varTypes t} {tm : Tl}
+theorem MHyp.ite {varTypes : List Ty} {t : Ty} {cnd : Atom varTypes .bool} {e₁ e₂ : Exp fnSigs varTypes t} {tm : Tl}
     {shape : FrameShape} {dest : Nat} {env : Env varTypes} {frame frame' : Frame}
     {heap : Heap} {world : World}
-    (H : MHyp run bl (.ite cnd e₁ e₂) tm shape dest env frame heap world)
+    (H : MHyp run bl (.ite cnd e₁ e₂) tm shape dest env frame heap world cs)
     (basePtr : frame' BP = UInt64.ofNat shape.frameBase) (keep : ∀ x, FR ≤ x → frame' x = frame x) :
-    MHyp run bl (bif cnd.denote env then e₁ else e₂) tm shape dest env frame' heap world := by
+    MHyp run bl (bif cnd.denote env then e₁ else e₂) tm shape dest env frame' heap world cs := by
   have hC := conf_ite H.conf
   have hs := H.safe; simp only [Exp.safe] at hs
   cases hc : cnd.denote env <;> simp only [Bool.cond_false, Bool.cond_true]
@@ -1046,14 +1048,14 @@ theorem MHyp.ite {varTypes : List Ty} {t : Ty} {cnd : Atom varTypes .bool} {e₁
         avoids := fun _ _ h => h.2.1 } basePtr H.envRel (H.sl.rel.keep keep) (hs.1 hc)
 
 /-- An `if` loads its condition into `RT` and then runs the branch it selects. -/
-theorem msound_ite {varTypes : List Ty} {t : Ty} (cnd : Atom varTypes .bool) (e₁ e₂ : Exp [] varTypes t)
-    (ih₁ : MSoundAt run e₁) (ih₂ : MSoundAt run e₂) : MSoundAt run (.ite cnd e₁ e₂) := by
+theorem msound_ite {varTypes : List Ty} {t : Ty} (cnd : Atom varTypes .bool) (e₁ e₂ : Exp fnSigs varTypes t)
+    (ih₁ : MSoundAt run e₁ cs) (ih₂ : MSoundAt run e₂ cs) : MSoundAt run (.ite cnd e₁ e₂) cs := by
   refine fun tm shape d env k f h w c bl H => ?_
   have hr := atomWord_bool (run := run) cnd RT H.bpOk H.envRel H.sl.rel H.lay
     (cnd.noHole fun i H' h' => (H.hole i H' h').1) H.inSpan H.noWrap H.live H.sep
   have hfc : (f.set RT (bword (cnd.denote env))) BP = UInt64.ofNat shape.frameBase := by
     rw [Frame.set_ne _ _ (by decide)]; exact H.bpOk
-  have hA := (show MSoundAt run (bif cnd.denote env then e₁ else e₂) by
+  have hA := (show MSoundAt run (bif cnd.denote env then e₁ else e₂) cs by
     cases cnd.denote env <;> assumption).app (H.ite hfc hr.keep) k
       (c + Tick.ite.cost run.costModel)
   revert hA hr hfc; cases hc : cnd.denote env <;> intro hr hfc hA <;>
@@ -1165,7 +1167,7 @@ theorem prim_spec {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args 
 
 /-- The case of a primitive. -/
 theorem msound_prim {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) :
-    MSoundAt run (.prim p args) := by
+    MSoundAt run (.prim p args) cs := by
   refine .leafW (fun shape d env k f h w c bl H => ?_) fun K shape d env k f h w c bl H => ?_
   rotate_left
   · obtain ⟨f', hr, hf', hcost, hst⟩ := prim_spec (run := run) p args (locs := shape.locations) H.bpOk
@@ -1653,11 +1655,11 @@ theorem ctorCode_reach {varTypes ps : List Ty} (args : Args varTypes ps) (plan :
 /-- The case of `ok` and `err`, which `resultCode` lowers by writing the tag byte and the payload
 atom `a` at offset `rpo` to the destination. When the result is slot-resident, it is instead built
 as a constructor in the slots from `K`. -/
-theorem msound_result {varTypes : List Ty} {ε α p : Ty} {e : Exp [] varTypes (.result ε α)} (a : Atom varTypes p)
+theorem msound_result {varTypes : List Ty} {ε α p : Ty} {e : Exp fnSigs varTypes (.result ε α)} (a : Atom varTypes p)
     (tag : Nat) (v : Env varTypes → (Ty.result ε α).carrier)
-    (hcode : ∀ tm locs n d, lowerM e tm ⟨locs, n, d⟩ =
+    (hcode : ∀ tm locs n d, lowerM e tm ⟨locs, n, d⟩ cs.targets =
       .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a tag tm locs d))
-    (hexec : ∀ env w, e.exec run.oracle .nil run.costModel .nil .copy env w = ⟨v env, w, (Tick.ctor (width (.result ε α))).cost run.costModel⟩)
+    (hexec : ∀ env w, e.exec run.oracle cs.sems run.costModel cs.costs .copy env w = ⟨v env, w, (Tick.ctor (width (.result ε α))).cost run.costModel⟩)
     (hconf : ∀ K, e.Conf (.word K) = Ty.slotSum ε α)
     (hle : rpo ε α + p.size ≤ (Ty.result ε α).size)
     (hpay : Ty.slotSum ε α = true →
@@ -1667,7 +1669,7 @@ theorem msound_result {varTypes : List Ty} {ε α p : Ty} {e : Exp [] varTypes (
     (hhole : ∀ S, HoleAv e S → ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hvs : ∀ i tm, e.VSafe i tm = true → a.isVar i = false)
     (hleaf : ∀ x f0 cs, e.Conf (.whole x) = false ∧ e.Conf (.split f0 cs) = false) :
-    MSoundAt run e := by
+    MSoundAt run e cs := by
   refine .leafW (fun shape d env k f h w c bl H => ?_)
     (fun K shape d env k f h w c bl H => ?_) hleaf
   · obtain ⟨f', h', hr, hf', h1, h2, hm⟩ := tagged_runs (run := run) a
@@ -1712,7 +1714,7 @@ theorem msound_result {varTypes : List Ty} {ε α p : Ty} {e : Exp [] varTypes (
       fun x hx => SProt.lt_word H.tmOk hx
 
 theorem msound_ok {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes α) :
-    MSoundAt run (Exp.ok (ε := ε) a) :=
+    MSoundAt run (Exp.ok (ε := ε) a) cs :=
   msound_result a 1 (fun env => .ok (a.denote env)) (fun _ _ _ _ => rfl)
     (fun _ _ => rfl) (fun _ => rfl) (rpo_ok ε α)
     (fun h => ⟨((slotSum_facts h).2.1).imp_right fun h => h.2, (slotSum_facts h).2.2.2⟩)
@@ -1720,7 +1722,7 @@ theorem msound_ok {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes α) :
     (fun i _ h => by simpa [Exp.VSafe] using h) fun _ _ _ => ⟨rfl, rfl⟩
 
 theorem msound_err {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes ε) :
-    MSoundAt run (Exp.err (α := α) a) :=
+    MSoundAt run (Exp.err (α := α) a) cs :=
   msound_result a 0 (fun env => .error (a.denote env)) (fun _ _ _ _ => rfl)
     (fun _ _ => rfl) (fun _ => rfl) (rpo_err ε α)
     (fun h => ⟨((slotSum_facts h).2.1).imp_right fun h => h.1, (slotSum_facts h).2.2.1⟩)
@@ -1833,25 +1835,25 @@ theorem scrut_load {varTypes : List Ty} {t : Ty} (s : Atom varTypes t) {locs : L
 
 /-- An arm binds a fresh variable at `n'` holding the payload and runs the arm's code under one
 more binder, in the context given by the enclosing term's hypotheses `H`. -/
-theorem arm_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] varTypes t} {tm : Tl} {n' d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
-    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
+theorem arm_step {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t) (ih : MSoundAt run e cs)
+    {e₀ : Exp fnSigs varTypes t} {tm : Tl} {n' d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
+    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w cs) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c : Nat} (v : p.carrier) (hnn : shape.frameBytes ≤ n')
     (hroom : n' + p.size + e.ownData ≤ bl.cur.size)
     (hf : f BP = UInt64.ofNat shape.frameBase)
     (henv : MEnvRel h shape.frameBase env shape.locations shape.slotInfo)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + n') p.size))
-    (hs : e.safe run.oracle .nil (.cons v env) w) :
-    MSimAt run bl ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
+    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    MSimAt run bl ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
   .unpush hnn (by omega) (ih.app (H.push A v hnn hroom hf henv hfe hv hs H.notHalted) k c)
 
 /-- A continuation under a slot-resident binder runs after code `X`, which puts the binder's value
 in the slots from `FR + slotsIn shape.locations` and keeps the slots below. -/
-theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] varTypes t} {tm : Tl} {n' d : Nat} {env₀ env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
-    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env₀ f₀ h₀ w)
+theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t) (ih : MSoundAt run e cs)
+    {e₀ : Exp fnSigs varTypes t} {tm : Tl} {n' d : Nat} {env₀ env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
+    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env₀ f₀ h₀ w cs)
     (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {X : Stmt} {f f' : Frame} {h : Heap} {c : Nat} (v : p.carrier)
     (hX : Reaches run bl X f h f' h) (hlo : ∀ y, y < FR + slotsIn shape.locations → f' y = f y)
@@ -1861,10 +1863,10 @@ theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t)
     (hf : f BP = UInt64.ofNat shape.frameBase)
     (henv : MEnvRel h shape.frameBase env shape.locations shape.slotInfo)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
-    (hs : e.safe run.oracle .nil (.cons v env) w) :
-    MSimAt run bl ⟨.seq X (lowerM e tm.up ⟨.slot n' (FR + slotsIn shape.locations) p.slotN :: shape.locations, n' + p.size, d⟩),
+    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    MSimAt run bl ⟨.seq X (lowerM e tm.up ⟨.slot n' (FR + slotsIn shape.locations) p.slotN :: shape.locations, n' + p.size, d⟩ cs.targets),
         k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   simp only [Exp.slotBind, Bool.and_eq_true] at hsb
   have hfb : f' BP = f BP := hlo BP (by simp only [FR, BP]; omega)
   exact MSimAt.reach H.notHalted hX hfb (fun _ _ _ => rfl) (fun x _ hp => hlo x (SProt.lt H.sl.ok hp))
@@ -1873,9 +1875,9 @@ theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t)
 
 /-- An arm whose variable is a copy, at `shape.frameBytes + sz`, of the payload at `ls + po`, which
 lies inside the scrutinee's `sz` bytes at `ls ≤ shape.frameBytes`. -/
-theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
-    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
+theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t) (ih : MSoundAt run e cs)
+    {e₀ : Exp fnSigs varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
+    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w cs) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
     (hpo : po + p.size ≤ sz) (hls : ls ≤ shape.frameBytes)
     (hf : f BP = UInt64.ofNat shape.frameBase)
@@ -1883,10 +1885,10 @@ theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + ls + po) p.size))
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle .nil (.cons v env) w) :
+    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨.seq (copyM (ls + po) (shape.frameBytes + sz) p.size)
-        (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩), k, f, h, w, c, Blocks.any⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+        (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets), k, f, h, w, c, Blocks.any⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   have hcov := H.cov (m := shape.frameBytes + sz + p.size) (by omega)
   obtain ⟨f₂, hf₂, hr₂⟩ := payload_copy (run := run) (ls := ls) (po := po)
     (sz := p.size) (S := sz) (n' := shape.frameBytes + sz)
@@ -1902,9 +1904,9 @@ theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
 /-- An arm whose variable is the payload at `ls + po`, inside the scrutinee's `sz` bytes at
 `ls ≤ shape.frameBytes`. The payload is loaded into the binder's frame slots when the binder is
 slot-resident, and otherwise copied to `shape.frameBytes + sz`. -/
-theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
-    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
+theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t) (ih : MSoundAt run e cs)
+    {e₀ : Exp fnSigs varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
+    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w cs) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
     (hpo : po + p.size ≤ sz) (hls : ls ≤ shape.frameBytes)
     (hf : f BP = UInt64.ofNat shape.frameBase)
@@ -1912,10 +1914,10 @@ theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (i
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + ls + po) p.size))
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle .nil (.cons v env) w) :
+    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨memArm e.slotBind p (FR + slotsIn shape.locations) BP (ls + po) (shape.frameBytes + sz)
-        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   have hcov := H.cov (m := shape.frameBytes + sz + p.size) (by omega)
   unfold memArm; split
   · rename_i hsb
@@ -1929,9 +1931,9 @@ theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (i
 /-- An arm whose payload is in the frame slots from `src`, as for a slot-resident scrutinee. The
 payload is moved into the binder's slots when the binder is slot-resident, and otherwise stored to
 its memory at `shape.frameBytes + sz`, where `sz` is at least the payload's size. -/
-theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
-    {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
-    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
+theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t) (ih : MSoundAt run e cs)
+    {e₀ : Exp fnSigs varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
+    {shape : FrameShape} (H : MHyp run bl e₀ tm shape d env f₀ h₀ w cs) (A : ArmOk e₀ e tm shape.writable)
     {k : List Kont} {f : Frame} {h : Heap} {c src cnt sz : Nat} (v : p.carrier)
     (hpay : p.size = 0 ∨ p.slotTy = true)
     (hsrc : src + p.slotN ≤ FR + slotsIn shape.locations) (hmin : min p.slotN cnt = p.slotN)
@@ -1941,10 +1943,10 @@ theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv0 : p.size = 0 → Data.reprBytes v []) (hw : p.slotTy = true → WordsRel p v f src)
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle .nil (.cons v env) w) :
+    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨slotArm e.slotBind p (FR + slotsIn shape.locations) src cnt (shape.frameBytes + sz)
-        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩, k, f, h, w, c, Blocks.any⟩ k
-      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
+        fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
   have hdn := H.dn
   have hcov := H.cov (m := shape.frameBytes + sz + p.size) (by omega)
   unfold slotArm; rw [hmin]; split
@@ -2009,7 +2011,7 @@ theorem slot_payload {t p : Ty} {po : Nat} {v : p.carrier} {B : List UInt8} {f :
 no address and whose bytes `B` are in the frame words from `K`, above the scratch slots. The
 instruction that masks the low byte of the first word into `RT` reads the tag, which is the first
 byte of `B`. -/
-theorem slot_scrut {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes u} {tm : Tl} {s : Atom varTypes t} {locs : List Loc}
+theorem slot_scrut {varTypes : List Ty} {t u : Ty} {e : Exp fnSigs varTypes u} {tm : Tl} {s : Atom varTypes t} {locs : List Loc}
     {env : Env varTypes} {f : Frame} {h : Heap} {K : Nat} (hsl : SlotHyp e tm locs S env f)
     (hso : s.slotOf locs = some K) :
     ∃ m : Mem t varTypes, s = .var m ∧ e.noAddr m.idx = true ∧ (locs.getD m.idx default).nw = t.slotN ∧
@@ -2038,14 +2040,14 @@ theorem slot_scrut {varTypes : List Ty} {t u : Ty} {e : Exp [] varTypes u} {tm :
 
 /-- A `match` on a slot-resident scrutinee in the slots from `K` reads the tag from the low byte
 of its first word and the payload from its next words. -/
-theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
-    (eO : Exp [] (α :: varTypes) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) {tm : Tl}
+theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp fnSigs (ε :: varTypes) t)
+    (eO : Exp fnSigs (α :: varTypes) t) (ihE : MSoundAt run eE cs) (ihO : MSoundAt run eO cs) {tm : Tl}
     {d : Nat} {env : Env varTypes} {kk : List Kont}
     {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
-    (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w)
+    (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w cs)
     (hso : s.slotOf shape.locations = some K) :
-    MSimAt run bl ⟨lowerM (fnSigs := []) (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
-      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
+    MSimAt run bl ⟨lowerM (.match_ s eE eO) tm (shape.code d) cs.targets, kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, -, hFRK, hran, hr₁, hRT₁⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
@@ -2101,9 +2103,9 @@ theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.resu
 
 /-- A `match` on a `Result` tests the tag byte, copies the payload and runs the arm. A
 slot-resident scrutinee is tested and taken apart in its frame slots. -/
-theorem msound_match {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
-    (eO : Exp [] (α :: varTypes) t) (ihE : MSoundAt run eE) (ihO : MSoundAt run eO) :
-    MSoundAt run (.match_ s eE eO) := by
+theorem msound_match {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.result ε α)) (eE : Exp fnSigs (ε :: varTypes) t)
+    (eO : Exp fnSigs (α :: varTypes) t) (ihE : MSoundAt run eE cs) (ihO : MSoundAt run eO cs) :
+    MSoundAt run (.match_ s eE eO) cs := by
   refine fun tm shape d env k f h w c bl H => ?_
   cases hso : s.slotOf shape.locations with
   | some K => exact match_slot s eE eO ihE ihO H hso

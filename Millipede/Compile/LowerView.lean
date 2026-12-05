@@ -16,6 +16,8 @@ and slices passed as reference arguments both use these lemmas.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-! ## Paths -/
 
 /-- A path that does not overlap `p ++ [dyn]` does not overlap `p`, since `dyn` overlaps every

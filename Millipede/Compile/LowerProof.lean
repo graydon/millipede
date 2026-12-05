@@ -33,14 +33,16 @@ This module holds the byte-level facts that the memory refinement uses:
 
 namespace Millipede.Flat
 
-variable {bl : Blocks}
+variable {bl : Blocks} {fnSigs : List FSig}
 
 /-! ## Facts about `exec` -/
 
-theorem exec_halted (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp [] varTypes t)
+theorem exec_halted (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp fnSigs varTypes t)
     (env : Env varTypes) (w : World)
-    (h : w.halted = true) : (e.exec oracle .nil costModel .nil hb env w).world = w := by
-  rw [Exp.exec_world]; exact Exp.denote_halted oracle FEnv.halts_nil e env w h
+    (h : w.halted = true) {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
+    (hS : calleeSems.Halts := by exact Millipede.FEnv.halts_nil) :
+    (e.exec oracle calleeSems costModel calleeCosts hb env w).world = w := by
+  rw [Exp.exec_world]; exact Exp.denote_halted oracle hS e env w h
 
 theorem loopExec_halted {σ : Type} (costModel : CostModel) (cond : UInt64 → σ → World → Out Bool)
     (body : UInt64 → σ → World → Out σ)

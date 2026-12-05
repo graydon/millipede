@@ -42,6 +42,8 @@ doc/design/compiler.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig}
+
 /-! ## Run-time knowledge of the variables -/
 
 /-- The storage `[a, a + len)` of a place lent with `&mut`, which is a hole in the lender's value,
@@ -380,7 +382,7 @@ def _root_.Millipede.Split.Lawful {t p q : Ty} (sp : Split t p q) : Prop :=
         Data.reprBytes b qb)
 
 /-- Every building block of a term, callees included, is lawful. -/
-def _root_.Millipede.Exp.Lawful : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
+def _root_.Millipede.Exp.Lawful : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
   | _, _, .ite _ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
@@ -401,6 +403,8 @@ def _root_.Millipede.Exp.Lawful : {varTypes : List Ty} → {t : Ty} → Exp [] v
   | _, _, .borrowMut p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .borrowMut2 p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .callRefB _ _ body args k => args.Lawful ∧ body.Lawful ∧ k.Lawful
+  | _, _, .call _ _ => True
+  | _, _, .callRef _ args k => args.Lawful ∧ k.Lawful
   | _, _, .guard g =>
     match g with
     | .valid p _ => p.Lawful
@@ -561,7 +565,7 @@ def SProt (locs : List Loc) (W : List Bool) (x : Nat) : Prop :=
 
 /-- The term respects every live hole's loan: it accesses no place of the lender that overlaps
 the lent place. -/
-def HoleAv {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (S : List SI) : Prop :=
+def HoleAv {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (S : List SI) : Prop :=
   ∀ i H, (S.getD i default).hole = some H → e.Avoids i ⟨true, H.path⟩
 
 /-! ## The block rule -/
@@ -608,7 +612,7 @@ theorem getD_selW (xs : List Nat) :
     rw [getD_selW xs (k + 1) W j, show k + 1 + j = k + (j + 1) by omega]
 
 /-- The restraint the lowering relies on, described in the module doc. -/
-def _root_.Millipede.Exp.Restr : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → List Bool → Prop
+def _root_.Millipede.Exp.Restr : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List Bool → Prop
   | _, _, .atom _, _ => True
   | _, _, .let_ e₁ e₂, W => e₁.Restr (noW W) ∧ e₂.Restr (true :: W)
   | _, _, .ite _ e₁ e₂, W => e₁.Restr W ∧ e₂.Restr W
@@ -632,6 +636,8 @@ def _root_.Millipede.Exp.Restr : {varTypes : List Ty} → {t : Ty} → Exp [] va
     W.getD p.root false = true ∧ body.Restr (true :: true :: noW W) ∧ k.Restr (true :: W)
   | _, _, .callRefB _ _ body args k, W =>
     args.mutW W ∧ body.Restr args.modeW ∧ k.Restr (true :: W)
+  | _, _, .call _ _, _ => True
+  | _, _, .callRef _ args k, W => args.mutW W ∧ k.Restr (true :: W)
   | _, _, .guard _, _ => True
   | _, _, .loop _ cs _ c body k, W =>
     (∀ x ∈ cs.idxs, W.getD x false = true) ∧ c.Restr (false :: false :: noW W) ∧

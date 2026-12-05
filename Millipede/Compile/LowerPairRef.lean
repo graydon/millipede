@@ -21,6 +21,8 @@ proved in `LowerBorrow2`.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 theorem pair_ty_shape (T : Ty) : (Ty.pair T T).data.shape = .prod [T.data.shape, T.data.shape] :=
   rfl
 

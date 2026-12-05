@@ -27,6 +27,8 @@ The design of slices is described in doc/design/memory.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 theorem Sel.overlap_dyn_right : ∀ π : List Sel, Sel.overlap π [.dyn] = true
   | [] => rfl
   | [_] => by simp [Sel.overlap]

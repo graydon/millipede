@@ -323,19 +323,15 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   (`ModulePlaced`), each export whose body runs within its declared charge and stack meets its
   interface within them at the module's meaning, and the root module runs every program whose events,
   step bounds and stack bound (`LibRootI.stackBound`) cover the root's, where the root charges each
-  import its declared charge and stack. It needs the body-free build, the lowering of a call by
-  signature and its simulation, and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
+  import its declared charge and stack. It needs the body-free build over the general lowering
+  (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
   compiled layout that the proof of the build must confirm.
-- `LowerCallSig.Statement` — Millipede/Compile/LowerSigSim.lean — that the lowered call by signature
-  (`callSigCode`) simulates `.call m args` in an open run whose hook realizes the callee's meaning
-  (`SigHookSound`); the proof, which composes the argument passing of a plain call with
-  `MSimAt.hook_step`, is not written yet.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
-meaning, a safety condition and a cost. `Exp.stackBytes` counts nothing for them; `Exp.stackBytesSig`
-(Millipede/Core/StackSig.lean) counts the bytes a `StackEnv` gives each callee, but no stack theorem
-uses it yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
+meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
+that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through
+`Exp.ownStackBytesSig`), but no stack theorem of a module or program uses that bound yet. A cost environment (`CostEnv`) gives each callee a `CallCost`, a ceiling and a bound at
 the arguments: `Exp.cost` charges a call the ceiling and `Exp.exec` the smaller of the two, so
 `Exp.call_costWithinI` charges a call its callee's bound at its arguments. `IfaceDecl.callCost` reads
 the bound from `IfaceDecl.cost` and the ceiling from `IfaceDecl.ceil`, both of which `mp def` fills.
@@ -347,16 +343,20 @@ stack and step bounds are the closed program's. The lowering (`lowerM`, `lowerMA
 Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp fnSigs` and lowers
 each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
 each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`), and
-a `callRef` by signature is refused (`Exp.memOk`) and lowers to no code. The proofs of the lowering
-(`MSoundAt`, `MHyp`, `HookOk`, LowerSim, LowerCalls and the files after them, LowerStack,
-LowerTabProof's `hoistTab_eq`) are still stated at `fnSigs = []`, where the semantics runs with no
-callee environment; stating them at every `fnSigs` needs `MSoundAt` to carry the callee meanings,
-costs and targets, `Exp.Coh` (Millipede/Core/SiteFacts.lean) over `Exp fnSigs`, and a stack bound for a
-call by signature, since `Exp.stackBytes` counts none while the Flat call pushes the callee's frame.
-`addFnSig` (Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and
-returns by its convention whatever its body chooses, and `resolveOwn` sends a call of a function
-of the module to the compiled function instead of an empty callee of the same name; no theorem
-describes either, and no module compile uses them yet. Over libraries these gaps remain:
+a `callRef` by signature is refused (`Exp.memOk`) and lowers to no code. The memory refinement of the lowering (`lowerM_sound`,
+Millipede/Compile/LowerSound.lean) holds at every `fnSigs`, for a call by signature whose open run
+hooks its callee with a hook that realizes the callee's meaning within its charge
+(`lowerCallSig_sound`, Millipede/Compile/LowerSigSim.lean). `addFnSig`
+(Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and returns by
+its convention whatever its body chooses; the run of its entry spill is proved
+(`paramEntry_reaches`, Millipede/Compile/LowerSigEntry.lean), but the body's simulation hypotheses
+are not yet derived from the caller's argument words, so no theorem says the function meets its
+signature's contract. `resolveOwn` sends a call of a function of the module to the compiled
+function of its name, and the resolved table steps as the table in which each such callee is the
+compiled function (`resolveOwn_step`, Millipede/Compile/ResolveOwn.lean); no module compile uses
+either yet. Table coherence has two predicates, `Exp.Coh` over closed terms and `Exp.CohS`
+(Millipede/Core/CohSig.lean) over `Exp fnSigs`, because Top/ and Link/ proofs unfold `Exp.Coh`;
+they merge when those proofs move to `Exp.CohS`. Over libraries these gaps remain:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
   that `inlFits` accepts;
 - a `callRef` by signature is not inlined;

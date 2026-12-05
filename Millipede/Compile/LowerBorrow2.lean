@@ -21,6 +21,8 @@ of the pair.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 /-- Two reference binders for the disjoint elements at `Ai` and `Aj` below the watermark, the
 first with its slot at `n` and the second at `n + 8`, both writable. The layout extends when every
 pointer slot is away from both elements and neither element is any variable's visible storage.
@@ -53,11 +55,11 @@ theorem Lay.pushRefPair {bp n : Nat} (T : Ty) {varTypes : List Ty} {locs : List 
 
 section
 variable {run : RunSetting} {bl : Blocks} {varTypes : List Ty} {T u v : Ty}
-  {p : Place varTypes (.pair T T)} {body : Exp [] (T :: T :: varTypes) (.pair u (.pair T T))}
-  {k : Exp [] (u :: varTypes) v} {tm : Tl} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
+  {p : Place varTypes (.pair T T)} {body : Exp fnSigs (T :: T :: varTypes) (.pair u (.pair T T))}
+  {k : Exp fnSigs (u :: varTypes) v} {tm : Tl} {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap}
   {w : World}
 
-theorem MHyp.borrowMut2K {shape : FrameShape} (H : MHyp run bl (.borrowMut2 p body k) tm shape d env f h w) :
+theorem MHyp.borrowMut2K {shape : FrameShape} (H : MHyp run bl (.borrowMut2 p body k) tm shape d env f h w cs) :
     ArmOk (.borrowMut2 p body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
@@ -74,13 +76,13 @@ addresses as two references, the body updates the elements in place and hands bo
 in place, and the lender's hole is the place's region. When the borrow ends, the memory represents
 the write-back of the pair, and `k` runs with the body's first component. -/
 theorem msound_borrowMut2G {run : RunSetting} {varTypes : List Ty} {T u v : Ty}
-    (p : Place varTypes (.pair T T)) (body : Exp [] (T :: T :: varTypes) (.pair u (.pair T T)))
-    (k : Exp [] (u :: varTypes) v) (hCb : body.Conf (borrowTl2 u T) = true)
+    (p : Place varTypes (.pair T T)) (body : Exp fnSigs (T :: T :: varTypes) (.pair u (.pair T T)))
+    (k : Exp fnSigs (u :: varTypes) v) (hCb : body.Conf (borrowTl2 u T) = true)
     (hP : ∀ {W locs S n bp env h}, Lay bp n varTypes locs S W → MEnvRel h bp env locs S → p.ok env →
       p.NH S → p.Lawful → (locs.getD p.root default).isSlot = false →
       ∃ Ai Aj Hl, PairAt p locs S W n bp env h Ai Aj Hl)
-    (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowMut2 p body k) := by
+    (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowMut2 p body k) cs := by
   refine fun tm shape d env kk f h w c bl H => ?_
   have hbL := H.room; have hbase := H.base; have hab := H.live; have hsep := H.sep
   simp only [Exp.ownData] at hbL
@@ -165,10 +167,10 @@ theorem msound_borrowMut2G {run : RunSetting} {varTypes : List Ty} {T u v : Ty}
             exact ⟨this.1.1.2, by simp [Tl.vars]⟩⟩,
       hlive.mono (by omega_s) (by omega_s)⟩
     (.seq (lowerM k tm.up ⟨.own (shape.frameBytes + 16) :: shape.locations,
-      shape.frameBytes + 16 + u.size, d⟩) :: kk)
+      shape.frameBytes + 16 + u.size, d⟩ cs.targets) :: kk)
     (c + (Tick.ref p.depth).cost run.costModel)
   rw [show (borrowTl2 u T).hb = .split from rfl] at hB
-  generalize hBV : body.exec run.oracle .nil run.costModel .nil .split
+  generalize hBV : body.exec run.oracle cs.sems run.costModel cs.costs .split
     (.cons (p.get env).2 (.cons (p.get env).1 env)) w = rb at hB
   -- after the body, the two elements hold the handed-back pair and `k` runs above the borrow
   have hbind := MSimAt.bindF (pf := SProt shape.locations shape.writable)
@@ -177,9 +179,9 @@ theorem msound_borrowMut2G {run : RunSetting} {varTypes : List Ty} {T u v : Ty}
     (prot₂ := Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz v) varTypes shape.slotInfo
       shape.writable)
     (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo v)
-    (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (p.set env rb.val.2))
+    (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons rb.val.1 (p.set env rb.val.2))
       rb.world) hB
-    (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
+    (fun hh => exec_halted run.oracle run.costModel k _ _ hh cs.halts)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
       refine ⟨⟨by omega_s, by simp only [Tl.dsz, InR]; omega, ?_⟩, ⟨h1, h2, h3⟩⟩
@@ -321,10 +323,10 @@ end
 elements `q[i], q[j]` of a contiguous array or of a view variable, which `TwoAt.of_pairOk` gives
 as `PairAt` for `msound_borrowMut2G`. -/
 theorem msound_borrowMut2 {run : RunSetting} {varTypes : List Ty} {T u v : Ty}
-    (p : Place varTypes (.pair T T)) (body : Exp [] (T :: T :: varTypes) (.pair u (.pair T T)))
-    (k : Exp [] (u :: varTypes) v) (hp : p.pairOk = true)
-    (hCb : body.Conf (borrowTl2 u T) = true) (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
-    MSoundAt run (.borrowMut2 p body k) :=
+    (p : Place varTypes (.pair T T)) (body : Exp fnSigs (T :: T :: varTypes) (.pair u (.pair T T)))
+    (k : Exp fnSigs (u :: varTypes) v) (hp : p.pairOk = true)
+    (hCb : body.Conf (borrowTl2 u T) = true) (ihb : MSoundAt run body cs) (ihk : MSoundAt run k cs) :
+    MSoundAt run (.borrowMut2 p body k) cs :=
   msound_borrowMut2G p body k hCb (fun hl henv hok hnh hL hns =>
     have ⟨_, _, _, _, hQ⟩ := TwoAt.of_pairOk hl henv p hp hok hnh hL hns
     ⟨_, _, _, hQ.pairAt⟩) ihb ihk

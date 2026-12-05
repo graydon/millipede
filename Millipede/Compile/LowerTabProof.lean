@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerTab
 public import Millipede.Compile.FoldMemo
+public import Millipede.Core.CohSig
 
 @[expose] public section
 
@@ -12,13 +13,17 @@ public import Millipede.Compile.FoldMemo
 from every state whose memo is right. A memo entry for key `k` is right for a list of functions `fs`
 when hoisting the lowering of `k`'s callee against `fs` adds nothing and finds its function at the
 entry's index. Hoisting only extends `fs`, and an entry stays right when `fs` grows, so every
-combinator of the table lowering keeps the memo right. `lowerTA_sim` proves by induction on the term
-that `lowerTA` simulates `lowerMA` when the term and the table satisfy `Exp.Coh` and `FnTable.Coh`,
-`lowerT_sim` gives the same of `lowerT` and `lowerM`, and `hoistTab_eq` concludes that
+combinator of the table lowering keeps the memo right. `lowerTA_simS` proves by induction on a term
+over callee signatures that `lowerTA` simulates `lowerMA` at the same call targets when the term
+satisfies `Exp.CohS` and the table `FnTable.Coh`. A call site that carries a table function has a
+closed body, whose lowering reads no call target (`lowerM_closed`, `carries_lower`).
+`lowerTA_sim` is its case of a closed term that satisfies `Exp.Coh`, `lowerT_sim` gives the same of `lowerT` and `lowerM`, and `hoistTab_eq` concludes that
 `hoistTab T p` is `hoist (lowerProg p)`.
 -/
 
 namespace Millipede.Flat.LT
+
+variable {fnSigs : List FSig}
 
 open Tab
 
@@ -181,15 +186,52 @@ theorem call_sim {T : FnTable} {k : CallKey} {own : Nat} {b : LM}
         exact ⟨rfl, findFn_addFn _ _⟩
       · exact (a4.2 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
 
-/-- The table lowering of a term hoists its inline lowering. -/
-theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t),
-    e.Coh T → ∀ (an : SBT) (tm : Tl) (pos : CodePos) (sρ : Nat),
-      Sim T (lowerTA T e an tm pos sρ) (lowerMA e an tm pos sρ) := by
+/-- The memory lowering of a closed term does not read the call targets, since a closed term
+makes no call by signature. -/
+theorem lowerM_closed {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (targets : List CallTarget) :
+    ∀ tm pos, lowerM e tm pos targets = lowerM e tm pos := by
+  induction e <;> intro tm pos
+  all_goals first
+    | exact nomatch ‹FMem _ []›
+    | (obtain ⟨locs, n, d⟩ := pos; simp only [lowerM, *])
+
+/-- A call site that satisfies `Exp.CohS` has a body that satisfies it, and every table function
+of its name is the one it carries, when the table satisfies `FnTable.Coh`. -/
+theorem cohS_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : Ty}
+    {body : Exp fnSigs ps r}
+    (h : match T.get? name with | some f => f.Carries name body | none => body.CohS T) :
+    body.CohS T ∧ ∀ f, T.get? name = some f → f.Carries name body := by
+  split at h
+  · rename_i f hf
+    cases fnSigs with
+    | cons => exact h.elim
+    | nil =>
+      have hf' := hf
+      rw [FnDef.carries_iff] at h; subst h
+      exact ⟨Exp.cohS_of_coh _ (hT _ _ hf'), fun f' hf'' => by rw [hf'] at hf''; cases hf''; exact rfl⟩
+  · rename_i hf; exact ⟨h, fun f' hf' => by rw [hf] at hf'; cases hf'⟩
+
+/-- The table function that a call site carries has the call site's own data and lowers as the
+call site's body does at any call targets. -/
+theorem carries_lower {f : FnDef} {name : String} {ps : List Ty} {r : Ty} {body : Exp fnSigs ps r}
+    (h : f.Carries name body) (targets : List CallTarget) :
+    f.body.ownData = body.ownData ∧ ∀ tm' locs' n' d',
+      lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') targets := by
+  cases fnSigs with
+  | cons => exact h.elim
+  | nil =>
+    rw [FnDef.carries_iff] at h; subst h
+    exact ⟨rfl, fun tm' locs' n' d' => by rw [lowerMA_eq]; exact (lowerM_closed _ _ _ _).symm⟩
+
+/-- The table lowering of a term over callee signatures hoists its inline lowering at the same
+call targets. -/
+theorem lowerTA_simS (T : FnTable) (hT : T.Coh) (targets : List CallTarget) :
+    ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t),
+    e.CohS T → ∀ (an : SBT) (tm : Tl) (pos : CodePos) (sρ : Nat),
+      Sim T (lowerTA T e an tm pos sρ targets) (lowerMA e an tm pos sρ targets) := by
   intro varTypes t e
   induction e with
-  | call m _ => exact nomatch m
-  | callRef m _ _ _ => exact nomatch m
-  | atom | prim | ok | err | ext | mk | read | guard =>
+  | atom | call | callRef | prim | ok | err | ext | mk | read | guard =>
     intro _ an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA]; exact emit_sim _ _
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
@@ -201,17 +243,16 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
   | callB name body args ih =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
-    obtain ⟨hc, hf⟩ := coh_body hT h
+    obtain ⟨hc, hf'⟩ := cohS_body hT h
     have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
+        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') targets := by
       intro tm' locs' n' d' f hf
-      simp only [Exp.Coh, hf] at h
-      subst h; exact (lowerMA_eq _ _ _ _ _).symm
+      exact (carries_lower (hf' f hf) targets).2 _ _ _ _
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (if_sim (fun _ => seq_sim ?_ (emit_sim _ _))
         (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (emit_sim _ _)))))
-    · exact call_sim (ih hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
-    · exact call_sim (ih hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ih hc _ _ _ _) (fun f hf => (carries_lower (hf' f hf) targets).1) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ih hc _ _ _ _) (fun f hf => (carries_lower (hf' f hf) targets).1) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
   | match_ s eE eO ihE ihO =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
@@ -260,20 +301,18 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
       (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
   | callRefB name req body args k ihb ihk =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
-    obtain ⟨hc, hf⟩ := coh_body hT h.1
+    obtain ⟨hc, hf'⟩ := cohS_body hT h.1
     have hB : ∀ tm' locs' n' d', ∀ f, T.get? name = some f →
-        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') := by
+        lowerM f.body tm' ⟨locs', n', d'⟩ = lowerMA body body.sbt tm' ⟨locs', n', d'⟩ (slotsIn locs') targets := by
       intro tm' locs' n' d' f hf
-      have h1 := h.1
-      simp only [hf] at h1
-      subst h1; exact (lowerMA_eq _ _ _ _ _).symm
+      exact (carries_lower (hf' f hf) targets).2 _ _ _ _
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim ?_ (ihk h.2 _ _ _ _)))
         (fun _ => if_sim (fun _ => seq_sim ?_ (seq_sim (emit_sim _ _) (ihk h.2 _ _ _ _)))
           (fun _ => seq_sim ?_ (ihk h.2 _ _ _ _)))))
-    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
-    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
-    · exact call_sim (ihb hc _ _ _ _) (coh_val hf) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ihb hc _ _ _ _) (fun f hf => (carries_lower (hf' f hf) targets).1) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ihb hc _ _ _ _) (fun f hf => (carries_lower (hf' f hf) targets).1) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
+    · exact call_sim (ihb hc _ _ _ _) (fun f hf => (carries_lower (hf' f hf) targets).1) (hB _ _ _ _) _ (by rfl) _ (by simp [CallKey.code] <;> cases tm <;> rfl)
   | loop N cs init c body k ihc ihb ihk =>
     intro h an tm ⟨locs, n, d⟩ sρ; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim
@@ -281,6 +320,12 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {varTypes : List Ty} {t : T
         (seq_sim (emit_sim _ _) (emit_sim _ _)))) (emit_sim _ _)))
         (seq_sim (emit_sim _ _) (seq_sim (ihb h.2.1 _ _ _ _) (emit_sim _ _))))
       (ihk h.2.2 _ _ _ _))))
+
+/-- The table lowering of a closed term hoists its inline lowering. -/
+theorem lowerTA_sim (T : FnTable) (hT : T.Coh) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+    (h : e.Coh T) (an : SBT) (tm : Tl) (pos : CodePos) (sρ : Nat) :
+    Sim T (lowerTA T e an tm pos sρ) (lowerMA e an tm pos sρ) :=
+  lowerTA_simS T hT [] e (e.cohS_of_coh h) an tm pos sρ
 
 /-- The table lowering of a term, with the answers of `slotBind` computed for it, hoists its inline
 lowering. -/

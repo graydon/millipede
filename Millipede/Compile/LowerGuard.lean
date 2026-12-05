@@ -19,6 +19,8 @@ See doc/design/compiler.md.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig} {cs : Callees fnSigs}
+
 section
 variable {run : RunSetting} {bl : Blocks}
 
@@ -248,7 +250,7 @@ theorem result_unit_size : (Ty.result .unit .unit).size = 1 := by decide
 /-- The case of `guard (valid p)`, in which the check's bit is the tag byte of the
 `Result Unit Unit`. -/
 theorem msound_guard {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (hck : p.checkable = true)
-    (hp : (placeCheck p []).isSome = true) : MSoundAt run (.guard (.valid p hck)) := by
+    (hp : (placeCheck p []).isSome = true) : MSoundAt run (.guard (.valid p hck)) cs := by
   refine .leaf fun shape d env k f h w c bl H => ?_
   have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
   have hS := result_unit_size

@@ -17,6 +17,8 @@ block of a term carries its certificate, and `Exp.lawful_of_certified` turns tha
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig}
+
 /-! ## Certified building blocks are lawful -/
 
 theorem _root_.Millipede.Lens.lawful_of_law {s t : Ty} (l : Lens s t) (h : l.law.isSome = true)
@@ -66,7 +68,7 @@ def _root_.Millipede.EArgs.certified {varTypes : List Ty} : {ps : List ExtParam}
 
 /-- Every building block of a term, callees included, carries a certificate of its law. This is
 the check that `compile` runs. -/
-def _root_.Millipede.Exp.certified : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Bool
+def _root_.Millipede.Exp.certified : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.certified && e₂.certified
   | _, _, .ite _ e₁ e₂ => e₁.certified && e₂.certified
@@ -87,6 +89,8 @@ def _root_.Millipede.Exp.certified : {varTypes : List Ty} → {t : Ty} → Exp [
   | _, _, .borrowMut p body k => p.certified && body.certified && k.certified
   | _, _, .borrowMut2 p body k => p.certified && body.certified && k.certified
   | _, _, .callRefB _ _ body args k => args.certified && body.certified && k.certified
+  | _, _, .call _ _ => true
+  | _, _, .callRef _ args k => args.certified && k.certified
   | _, _, .guard g =>
     match g with
     | .valid p _ => p.certified
@@ -135,11 +139,13 @@ theorem _root_.Millipede.EArgs.lawful_of_certified {varTypes : List Ty} {ps : Li
     exact ⟨p.lawful_of_certified h.1, ih h.2⟩
 
 /-- A certified term is lawful. -/
-theorem _root_.Millipede.Exp.lawful_of_certified {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
+theorem _root_.Millipede.Exp.lawful_of_certified {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (h : e.certified = true) : e.Lawful := by
   induction e with
-  | call m _ => exact nomatch m
-  | callRef m _ _ _ => exact nomatch m
+  | call => trivial
+  | callRef _ args _ ih =>
+    simp only [Exp.certified, Bool.and_eq_true] at h
+    exact ⟨args.lawful_of_certified h.1, ih h.2⟩
   | atom => trivial
   | prim => trivial
   | ok => trivial

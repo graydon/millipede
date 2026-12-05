@@ -15,6 +15,8 @@ bounds import them.
 
 namespace Millipede.Flat
 
+variable {fnSigs : List FSig}
+
 /-! ## Locations and tail modes -/
 
 /-- The slot-resident variables of a context have consecutive frame slots from `FR` in binding
@@ -340,15 +342,14 @@ theorem SlotsOk.range : ∀ {locs : List Loc}, SlotsOk locs → ∀ i k, (locs.g
     simp only [slotsIn_cons, List.getD_cons_succ]; omega
 
 /-- A term whose tails compute into slots has a slot-resident type. -/
-theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.slotTy_of_word {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {k : Nat}, e.Conf (.word k) = true → t.slotTy = true := by
   induction e <;> intro k h <;> simp only [Exp.Conf, Tl.up, Bool.and_eq_true] at h
   case atom => exact h
   case prim p _ => exact Ty.wordTy_slotTy p.wordTy
   case read => exact h.2
   case ext => rfl
-  case call => exact nomatch ‹FMem _ []›
-  case callRef => exact nomatch ‹FMem _ []›
+  case call | callRef => exact absurd h Bool.false_ne_true
   case callB => exact h
   case mk => simp only [Ctor.slotOk, Bool.and_eq_true] at h; exact h.1.1
   case ok => exact (slotSum_facts h).1

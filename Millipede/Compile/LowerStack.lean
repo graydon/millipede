@@ -3,6 +3,8 @@ module
 public import Millipede.Compile.LinearizeProof
 public import Millipede.Compile.LowerFacts
 public import Millipede.Compile.OwnData
+public import Millipede.Compile.LowerSig
+public import Millipede.Core.StackSig
 
 @[expose] public section
 
@@ -18,16 +20,19 @@ more slots or block bytes than Core charges. The static Lin stack bound of a low
 therefore within `Program.stackOwn`, for every frame model `frameModel`. The main theorems are the
 following:
 
-* `lowerM_callBytes`: the Flat call measure of `lowerM e` is at most `e.ownStackBytes frameModel`,
-  because each callee's frame and block are within Core's charge (`callFrame_data_le`,
-  `callRefFrame_data_le`, `callOpsR_length`);
+* `lowerM_callBytes`: the Flat call measure of `lowerM e` is at most
+  `e.ownStackBytesSig frameModel stacks`, because each callee's frame and block are within Core's
+  charge (`callFrame_data_le`, `callRefFrame_data_le`, `callOpsR_length`), and a call by signature
+  pushes only its target's frame (`callSigCode_cb`), which the stack that `stacks` declares for the
+  callee covers (`StackCovers`);
 * `linearize_stackOwn`: `(linearize (lowerProg p) p.mainData).stackBytes frameModel ≤
   p.stackOwn frameModel`;
 * `lower_linearize_stackOwn`: the same for `lower`'s output, which is what `compile` links,
   so no stack check runs on the program.
 
 The module also proves that lowered code stays within its frame slots, by the decidable
-`Lin.withinB`, so that its linearization is well formed. The stack measure is described in
+`Lin.withinB`, so that its linearization is well formed (`lowerM_within`); a call by signature does
+when its target's convention fits its types (`TargetsFit`, `within_callSig`). The stack measure is described in
 doc/design/resources.md.
 -/
 
@@ -35,7 +40,7 @@ namespace Millipede.Flat
 
 open Lin (Stmt.callBytes)
 
-variable (frameModel : FrameModel)
+variable (frameModel : FrameModel) {fnSigs : List FSig}
 
 /-! ## Straight-line helpers make no calls -/
 
@@ -246,7 +251,7 @@ theorem slotN_le_slotW {t : Ty} (h : t.slotTy = true) : t.slotN ≤ t.slotW := b
     unfold Ty.slotW slotCap <;> unfold Ty.slotN at * <;> split <;> omega
 
 /-- A slot-resident binder's slots are within those that Core charges it. -/
-theorem slotBind_slotW {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t} :
+theorem slotBind_slotW {varTypes : List Ty} {s t : Ty} {e : Exp fnSigs (s :: varTypes) t} :
     (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ s.slotW + e.slotNeed := by
   split
   · rename_i h
@@ -255,7 +260,7 @@ theorem slotBind_slotW {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varType
   · omega
 
 /-- A term's slot-resident binders need no more frame slots than its slot words. -/
-theorem _root_.Millipede.Exp.slotNeed_le_slotWords {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem _root_.Millipede.Exp.slotNeed_le_slotWords {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     e.slotNeed ≤ e.slotWords := by
   induction e
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
@@ -292,12 +297,12 @@ theorem paramSlotW_ge_length : ∀ ps : List Ty, ps.length ≤ paramSlotW ps
     have := paramSlotW_ge_length ts
     simp only [List.length_cons, paramSlotW_cons, Ty.paramW]; omega
 
-theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
+theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp fnSigs ps t) :
     slotsIn (paramLocs body.wordParam ps 0 0) ≤ paramSlotW ps := by
   rw [slotsIn_paramLocs]; exact paramSlotW_ge_length ps
 
 /-- A parameter that a callee receives as a word is a one-word scalar, of at most 8 bytes. -/
-theorem wordParam_size {ps : List Ty} {t : Ty} (body : Exp [] ps t) {i : Nat}
+theorem wordParam_size {ps : List Ty} {t : Ty} (body : Exp fnSigs ps t) {i : Nat}
     (h : body.wordParam i = true) : (ps.getD i .unit).size ≤ 8 := by
   simp only [Exp.wordParam, Bool.and_eq_true] at h
   rcases Ty.wordTy_size h.1.2 with h' | h' <;> omega
@@ -317,13 +322,13 @@ theorem ptrFrame_le (wp : Nat → Bool) :
 
 /-- A plain callee's block, its saved parameter words, the saved result pointer, its result and
 its body's own data, is within the block that Core charges it. -/
-theorem callFrame_data_le {ps : List Ty} {r : Ty} (body : Exp [] ps r) :
+theorem callFrame_data_le {ps : List Ty} {r : Ty} (body : Exp fnSigs ps r) :
     (callFrame body).data ≤ 8 * ps.length + 8 + r.size + body.ownData := by
   have := ptrFrame_le body.wordParam ps 0 (fun i h => wordParam_size body (by simpa using h))
   dsimp only; split <;> omega
 
 /-- A reference callee's block is within the block that Core charges it. -/
-theorem callRefFrame_data_le {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+theorem callRefFrame_data_le {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) :
     (callRefFrame body args).data ≤ args.ptrBytes + 8 + r.size + body.ownData := by
   have := args.frame_le_ptrBytes body.wordParam 0
@@ -344,7 +349,7 @@ theorem callOpsR_length (r : Ty) (ps : List Ty) : (callOpsR r ps).length ≤ FR 
 
 /-- A callee's frame, `FR` scratch slots, its word parameters and then its slot-resident binders, is
 within the slots that Core charges its activation. -/
-theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
+theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp fnSigs ps t) :
     frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) ≤
       frameModel.frame (frameWords (calleeWords body)) :=
   frameModel.mono (by
@@ -371,13 +376,13 @@ theorem slotsIn_rlocs_le {varTypes : List Ty} (wp wq : Nat → Bool) :
     · simp only [Loc.nw_toW]; omega
     · simp only [Loc.nw_ref]; omega
 
-theorem rlocs_le {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+theorem rlocs_le {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) : slotsIn (rlocs body args) ≤ paramSlotW ps :=
   slotsIn_rlocs_le _ _ args 0 0 0
 
 /-- A reference call's callee frame, `FR` scratch slots, its word parameters and then its
 slot-resident binders, is within the slots that Core charges its activation. -/
-theorem callee_frame_le_r {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+theorem callee_frame_le_r {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) :
     frameModel.frame (FR + slotsIn (rlocs body args) + body.slotNeed) ≤
       frameModel.frame (frameWords (calleeWords body)) :=
@@ -387,7 +392,7 @@ theorem callee_frame_le_r {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps 
 
 /-- A callee whose body returns words in tail mode `word` declares its result's slots, and stays
 within the slots that Core charges, which include its result's slots. -/
-theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : Nat}
+theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp fnSigs ps t) {k : Nat}
     (hw : body.Conf (.word k) = true) :
     frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max t.slotN body.slotNeed) ≤
       frameModel.frame (frameWords (calleeWords body)) :=
@@ -398,7 +403,7 @@ theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : N
 
 /-- A callee that returns its result through a hidden pointer declares one slot more than its
 parameters for the pointer's arrival, or its binders' slots if more, within Core's charge. -/
-theorem callee_frame_le_sret {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
+theorem callee_frame_le_sret {ps : List Ty} {t : Ty} (body : Exp fnSigs ps t) :
     frameModel.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max 1 body.slotNeed) ≤
       frameModel.frame (frameWords (calleeWords body)) :=
   frameModel.mono (by
@@ -425,16 +430,38 @@ theorem mkCode?_callBytes {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args
       · simp at h
     · simp at h
 
-/-- The Flat call measure of lowered code is within Core's stack measure with own data. Every
-lowered call declares the scratch frame `FR`, its argument words and its body's slot-resident
-binders, and a block of its saved parameters, result and own data, which `Exp.ownStackBytes`
-charges at least. -/
-theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+/-- The declared stack of each member of the callee signatures covers the frame that a call of
+the member's target pushes. This is proof-only evidence. -/
+def StackCovers (stacks : StackEnv fnSigs) (targets : List CallTarget) : Prop :=
+  ∀ {s : FSig} (m : FMem s fnSigs),
+    frameModel.frame (sigFrame (targets.getD m.idx default).conv s.params s.ret) ≤ stacks.get m
+
+/-- Over no signatures, every stack environment covers every target. -/
+theorem StackCovers.nil (targets : List CallTarget) : StackCovers frameModel .nil targets :=
+  fun m => nomatch m
+
+/-- The Flat call measure of a call by signature is the frame that it pushes, since its callee's
+body is empty. -/
+@[simp] theorem callSigCode_cb (tg : CallTarget) {varTypes ps : List Ty} (r : Ty)
+    (args : Args varTypes ps) (tm : Tl) (pos : CodePos) :
+    Stmt.callBytes frameModel (callSigCode tg r args tm pos) = frameModel.frame (sigFrame tg.conv ps r) := by
+  simp only [callSigCode]
+  split <;> cases tm <;> simp [Stmt.callBytes]
+
+/-- The Flat call measure of lowered code is within Core's stack measure with own data, when each
+call by signature counts the stack that `stacks` declares for its callee and that declaration covers
+the frame the call pushes. Every lowered call by body declares the scratch frame `FR`, its argument
+words and its body's slot-resident binders, and a block of its saved parameters, result and own
+data, which `Exp.ownStackBytesSig` charges at least. -/
+theorem lowerM_callBytes {stacks : StackEnv fnSigs} {targets : List CallTarget}
+    (hcov : StackCovers frameModel stacks targets) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (tm : Tl) (locs : List Loc) (n d : Nat),
-      Stmt.callBytes frameModel (lowerM e tm ⟨locs, n, d⟩) ≤ e.ownStackBytes frameModel := by
+      Stmt.callBytes frameModel (lowerM (targets := targets) e tm ⟨locs, n, d⟩) ≤
+        e.ownStackBytesSig frameModel stacks := by
   induction e <;> intro tm locs n d
-  case call => exact nomatch ‹FMem _ []›
-  case callRef => exact nomatch ‹FMem _ []›
+  case call ps r req m args =>
+    -- the call pushes its target's frame, which the callee's declared stack covers
+    simpa [lowerM, Exp.ownStackBytesSig] using hcov m
   case callB ps r _ body _ ih =>
     -- the callee's frame is within Core's charge on both return paths
     have := callee_frame_le_sret frameModel body
@@ -443,7 +470,7 @@ theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
       (callFrame body).paramBytes
     have := ih (.word (callFrame body).firstFree) (callFrame body).paramLocs
       ((callFrame body).paramBytes + r.size) (callFrame body).paramBytes
-    simp only [lowerM, Exp.ownStackBytes]; split
+    simp only [lowerM, Exp.ownStackBytesSig]; split
     · rename_i hw
       have := callee_frame_le_word frameModel body (k := FR) (by
         simp only [Exp.wordRet, Bool.and_eq_true] at hw; exact hw.1)
@@ -456,7 +483,7 @@ theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
     have h1 := ih₁ .none locs (n + s.size) n
     have h1' := ih₁ (.word (FR + slotsIn locs)) locs (n + s.size) n
-    simp only [lowerM, Exp.ownStackBytes]
+    simp only [lowerM, Exp.ownStackBytesSig]
     split
     · have h2 := ih₂ tm.up (.slot n (FR + slotsIn locs) s.slotN :: locs) (n + s.size) d
       split <;> simp only [Stmt.callBytes, ldSlots_cb] <;> omega
@@ -478,7 +505,7 @@ theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
       (n + args.temps body.wordParam 0 + r.size) d
     have := ihk tm.up (.own (n + args.temps body.wordParam 0) :: locs)
       (n + args.temps body.wordParam 0) d
-    simp only [lowerM, Exp.ownStackBytes]
+    simp only [lowerM, Exp.ownStackBytesSig]
     cases hr : resPtr r <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at h1 h2 hfr ⊢ <;>
       (try split) <;>
       simp only [Stmt.callBytes, sretBody, shiftDown_cb, copyB_cb, rargsPass_cb, ldSlots_cb,
@@ -492,8 +519,8 @@ theorem lowerM_callBytes {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
   case borrowMut2 t u _ p body k ihb ihk =>
     have := ihb (borrowTl2 u t) (.ref (n + 8) :: .ref n :: locs) (n + 16 + u.size) (n + 16)
     have := ihk tm.up (.own (n + 16) :: locs) (n + 16 + u.size) d
-    simp only [lowerM, Exp.ownStackBytes, Stmt.callBytes, placeAddr_cb, pairStore]; omega
-  all_goals (try simp [lowerM, memArm, slotArm, restArm, Stmt.callBytes, Exp.ownStackBytes])
+    simp only [lowerM, Exp.ownStackBytesSig, Stmt.callBytes, placeAddr_cb, pairStore]; omega
+  all_goals (try simp [lowerM, memArm, slotArm, restArm, Stmt.callBytes, Exp.ownStackBytesSig])
   all_goals first | grind | (repeat' split) <;> simp [Stmt.callBytes] <;> grind
 
 /-- The Flat call measure of a lowered program is within the larger of `init`'s and `step`'s
@@ -501,9 +528,11 @@ callees' stack with own data. -/
 theorem lowerProg_callBytes (p : Program) :
     Stmt.callBytes frameModel (lowerProg p).main ≤
       max (p.init.ownStackBytes frameModel) (p.step.ownStackBytes frameModel) := by
-  have := lowerM_callBytes frameModel p.init .none [] p.State.size 0
-  have := lowerM_callBytes frameModel p.step (.whole 0) [.own 0] p.State.size 0
-  have := lowerM_callBytes frameModel p.step .none [.own 0] (p.State.size + p.State.size) p.State.size
+  have hc : StackCovers frameModel .nil [] := StackCovers.nil frameModel []
+  have := lowerM_callBytes frameModel hc p.init .none [] p.State.size 0
+  have := lowerM_callBytes frameModel hc p.step (.whole 0) [.own 0] p.State.size 0
+  have := lowerM_callBytes frameModel hc p.step .none [.own 0] (p.State.size + p.State.size) p.State.size
+  simp only [Exp.ownStackBytesSig_nil] at *
   simp only [lowerProg, stepCode, Stmt.callBytes]
   split <;> simp [Stmt.callBytes] <;> omega
 
@@ -542,6 +571,8 @@ end Millipede.Lin
 /-! ## Frames: lowered code stays within its scratch frame -/
 
 namespace Millipede.Flat
+
+variable {fnSigs : List FSig} {targets : List CallTarget}
 
 open Lin (withinB opsBelowB)
 
@@ -1019,32 +1050,32 @@ def Tl.wk (t : Ty) : Tl → Nat
 
 /-- The frame bound of a term: its code stays within `m` frame slots when its context's slots and
 `Exp.slotNeed` more are within `m`, and so is its word destination. -/
-abbrev WithinAll {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+abbrev WithinAll (fnSigs : List FSig) (targets : List CallTarget) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Prop :=
   ∀ (tm : Tl) (locs : List Loc) (n d m : Nat), FR + slotsIn locs + e.slotNeed ≤ m → SlotsBelow locs m →
-    tm.wk t ≤ m → withinB (lowerM e tm ⟨locs, n, d⟩) m = true
+    tm.wk t ≤ m → withinB (lowerM (targets := targets) e tm ⟨locs, n, d⟩) m = true
 
 /-- The frame bound for a term under more binders in memory. -/
-theorem within_push {varTypes : List Ty} {t s : Ty} {e : Exp [] (s :: varTypes) t} (ih : WithinAll e)
+theorem within_push {varTypes : List Ty} {t s : Ty} {e : Exp fnSigs (s :: varTypes) t} (ih : WithinAll fnSigs targets e)
     {locs : List Loc} {m : Nat} (hm : FR + slotsIn locs + e.slotNeed ≤ m) (hρ : SlotsBelow locs m) :
-    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm ⟨l :: locs, n, d⟩) m = true :=
+    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM (targets := targets) e tm ⟨l :: locs, n, d⟩) m = true :=
   fun l hl tm n d hw => ih tm _ n d m (by
     have : l.nw = 0 := by cases l <;> simp_all
     simp [this]; omega) (hρ.cons fun k hk => by rw [hl] at hk; cases hk) hw
 
 /-- A slot-resident binder's type has at least one slot. -/
-theorem _root_.Millipede.Exp.slotBind_pos {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t}
+theorem _root_.Millipede.Exp.slotBind_pos {varTypes : List Ty} {s t : Ty} {e : Exp fnSigs (s :: varTypes) t}
     (h : e.slotBind = true) : 1 ≤ s.slotN :=
   Ty.slotN_pos (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
 
 /-- An arm or continuation under a fresh binder at `n'`, which is slot-resident in the slots from
 `FR + slotsIn locs` after the code `P` that gives it its value, or in memory after `X`. -/
-theorem slotArm_within {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varTypes) t} (ih : WithinAll e)
+theorem slotArm_within {varTypes : List Ty} {s t : Ty} {e : Exp fnSigs (s :: varTypes) t} (ih : WithinAll fnSigs targets e)
     {locs : List Loc} {m : Nat}
     (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (P X : Stmt) (n' n'' d : Nat)
     (hP : FR + slotsIn locs + s.slotN ≤ m → withinB P m = true) (hX : withinB X m = true) :
-    withinB (if e.slotBind then .seq P (lowerM e tm ⟨.slot n' (FR + slotsIn locs) s.slotN :: locs, n'', d⟩)
-      else .seq X (lowerM e tm ⟨.own n' :: locs, n'', d⟩)) m = true := by
+    withinB (if e.slotBind then .seq P (lowerM (targets := targets) e tm ⟨.slot n' (FR + slotsIn locs) s.slotN :: locs, n'', d⟩)
+      else .seq X (lowerM (targets := targets) e tm ⟨.own n' :: locs, n'', d⟩)) m = true := by
   split
   · rename_i hb; simp only [hb, ↓reduceIte] at hm
     have := Exp.slotBind_pos hb
@@ -1059,7 +1090,7 @@ theorem slotArm_within {varTypes : List Ty} {s t : Ty} {e : Exp [] (s :: varType
 section
 variable {varTypes : List Ty} {locs : List Loc} {n d m : Nat}
 
-theorem within_atom {t : Ty} (a : Atom varTypes t) : WithinAll (.atom a) := by
+theorem within_atom {t : Ty} (a : Atom varTypes t) : WithinAll fnSigs targets (.atom a) := by
   intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   simp only [lowerM]; split
@@ -1069,7 +1100,7 @@ theorem within_atom {t : Ty} (a : Atom varTypes t) : WithinAll (.atom a) := by
   · simp [withinB, atomTo_within hm' _ hρ]
 
 theorem within_ext {sig : ExtSig} (args : EArgs varTypes sig.params)
-    (h : (Exp.ext (fnSigs := []) sig args).memOk = true) : WithinAll (.ext sig args) := by
+    (h : (Exp.ext (fnSigs := []) sig args).memOk = true) : WithinAll fnSigs targets (.ext sig args) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by omega
@@ -1083,9 +1114,9 @@ theorem within_ext {sig : ExtSig} (args : EArgs varTypes sig.params)
       (hx RX (regs_lt hm').2.2.2.2.1).2]
     simp [withinB, opsBelowB, regs_lt hm']
 
-theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs varTypes sig.params) (k : Exp [] (.u64 :: varTypes) u)
-    (h : (Exp.extMut sig args k).memOk = true) (ih : WithinAll k) :
-    WithinAll (.extMut sig args k) := by
+theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs varTypes sig.params) (k : Exp fnSigs (.u64 :: varTypes) u)
+    (h : (Exp.extMut sig args k).memOk = true) (ih : WithinAll fnSigs targets k) :
+    WithinAll fnSigs targets (.extMut sig args k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by split at hm <;> omega
@@ -1103,7 +1134,7 @@ theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs varTypes sig.params)
     simp [withinB, opsBelowB, regs_lt hm']
 
 theorem within_prim {ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varTypes ps) :
-    WithinAll (.prim p args) := by
+    WithinAll fnSigs targets (.prim p args) := by
   intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   have hb := opsBelowB_of (primCode_below p (as := [.slot RX, .slot RY]) (n := m)
@@ -1114,7 +1145,7 @@ theorem within_prim {ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args varType
     simp [Tl.wk, Ty.wordTy_slotN p.wordTy] at hw; omega
   · simp [withinB, opsBelowB, hb, primLoad_within hm' _ hρ, regs_lt hm']
 
-theorem within_read {t : Ty} (p : Place varTypes t) : WithinAll (.read p) := by
+theorem within_read {t : Ty} (p : Place varTypes t) : WithinAll fnSigs targets (.read p) := by
   intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   simp only [lowerM]; split
@@ -1138,8 +1169,8 @@ theorem within_read {t : Ty} (p : Place varTypes t) : WithinAll (.read p) := by
       exact ldSlots_within _ RA _ (regs_lt hm').2.1 _ k fun j hj => by omega
     · simp [withinB, placeRead_within hm' _ hρ]
 
-theorem within_let {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: varTypes) t) (ih₁ : WithinAll e₁)
-    (ih₂ : WithinAll e₂) : WithinAll (.let_ e₁ e₂) := by
+theorem within_let {s t : Ty} (e₁ : Exp fnSigs varTypes s) (e₂ : Exp fnSigs (s :: varTypes) t) (ih₁ : WithinAll fnSigs targets e₁)
+    (ih₂ : WithinAll fnSigs targets e₂) : WithinAll fnSigs targets (.let_ e₁ e₂) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by split at hm <;> omega
@@ -1153,8 +1184,8 @@ theorem within_let {s t : Ty} (e₁ : Exp [] varTypes s) (e₂ : Exp [] (s :: va
     have hρ' : SlotsBelow (.slot n (FR + slotsIn locs) s.slotN :: locs) m :=
       hρ.cons fun k hk => by simp at hk ⊢; omega
     have hi : withinB (if e₁.Conf (.word (FR + slotsIn locs)) then
-        lowerM e₁ (.word (FR + slotsIn locs)) ⟨locs, n + s.size, n⟩
-      else .seq (lowerM e₁ .none ⟨locs, n + s.size, n⟩)
+        lowerM (targets := targets) e₁ (.word (FR + slotsIn locs)) ⟨locs, n + s.size, n⟩
+      else .seq (lowerM (targets := targets) e₁ .none ⟨locs, n + s.size, n⟩)
         (ldSlots (scalarWidth s.size) (FR + slotsIn locs) (.slot BP) n s.slotN)) m = true := by
       split
       · exact ih₁ _ _ _ _ _ (by omega) hρ (by simp only [Tl.wk]; omega)
@@ -1202,9 +1233,9 @@ theorem callOpsB_length (rp : Bool) (ps : List Ty) :
     paramWords_true_len]
   split <;> simp [FR] <;> omega
 
-theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
+theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp fnSigs ps r) (args : Args varTypes ps)
     (h6 : ps.length + (if body.wordRet then 0 else 1) ≤ ABIW)
-    (ih : WithinAll body) : WithinAll (.callB name body args) := by
+    (ih : WithinAll fnSigs targets body) : WithinAll fnSigs targets (.callB name body args) := by
   intro tm locs n d m hm hρ hw
   -- the caller's code: the arguments, the callee's base pointer and the result pointer
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
@@ -1267,7 +1298,7 @@ theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
       | (rename_i k; simp only [Tl.wk] at hw
          exact ldSlots_within _ BP _ (regs_lt hm').1 _ k fun j hj => by omega)
 
-theorem SlotsBelow.rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+theorem SlotsBelow.rlocs {varTypes ps os : List Ty} {r : Ty} (body : Exp fnSigs ps (.pair r (.tup os)))
     (args : RArgs varTypes ps os) {m : Nat} (hm : FR + slotsIn (rlocs body args) ≤ m) :
     SlotsBelow (rlocs body args) m := fun i k hk => by
   have hn := RArgs.locs_base? body.wordParam args 0 0
@@ -1304,9 +1335,9 @@ theorem callOpsR_below (r : Ty) (ps : List Ty) {m : Nat} (hm : FR ≤ m) (hq : R
 
 set_option maxHeartbeats 400000 in
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp [] ps (.tup (r :: os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
+    (body : Exp fnSigs ps (.tup (r :: os))) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (h6 : ps.length + (if resPtr r then 1 else 0) ≤ ABIW)
-    (ihb : WithinAll body) (ihk : WithinAll k) : WithinAll (.callRefB name req body args k) := by
+    (ihb : WithinAll fnSigs targets body) (ihk : WithinAll fnSigs targets k) : WithinAll fnSigs targets (.callRefB name req body args k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
@@ -1377,8 +1408,8 @@ theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env p
     | (simp [opsBelowB, regs_lt hm', BP, FR, RA, RRES] <;> omega)
     | (simp [BP, RA]; done)
 
-theorem within_ite {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp [] varTypes t) (ih₁ : WithinAll e₁)
-    (ih₂ : WithinAll e₂) : WithinAll (.ite c e₁ e₂) := by
+theorem within_ite {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp fnSigs varTypes t) (ih₁ : WithinAll fnSigs targets e₁)
+    (ih₂ : WithinAll fnSigs targets e₂) : WithinAll fnSigs targets (.ite c e₁ e₂) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
@@ -1389,12 +1420,12 @@ theorem within_ite {t : Ty} (c : Atom varTypes .bool) (e₁ e₂ : Exp [] varTyp
 /-- One arm of a `match` or `case` on a slot-resident scrutinee, which moves the slots from `src`
 into the binder's slots or to memory. At most `cnt` slots are moved, which keeps the bound
 syntactic. -/
-theorem matchArm_within {p t : Ty} {e : Exp [] (p :: varTypes) t} (ih : WithinAll e) {src cnt : Nat}
+theorem matchArm_within {p t : Ty} {e : Exp fnSigs (p :: varTypes) t} (ih : WithinAll fnSigs targets e) {src cnt : Nat}
     (hk : src + cnt ≤ m) (hm' : FR ≤ m)
     (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (n' d : Nat) :
     withinB (slotArm e.slotBind p (FR + slotsIn locs) src cnt n'
-      fun l => lowerM e tm ⟨l :: locs, n' + p.size, d⟩) m = true := by
+      fun l => lowerM (targets := targets) e tm ⟨l :: locs, n' + p.size, d⟩) m = true := by
   have h1 := Nat.min_le_left p.slotN cnt; have h2 := Nat.min_le_right p.slotN cnt
   exact slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => movSlots_within _ _ _ (fun j hj => by omega) fun j hj => by omega)
@@ -1402,21 +1433,21 @@ theorem matchArm_within {p t : Ty} {e : Exp [] (p :: varTypes) t} (ih : WithinAl
 
 /-- One arm of a `match`, `case` or `take` whose payload is in memory at `b + lp`, where `b` is a
 scratch slot. -/
-theorem memArm_within {p t : Ty} {e : Exp [] (p :: varTypes) t} (ih : WithinAll e) (hm' : FR ≤ m)
+theorem memArm_within {p t : Ty} {e : Exp fnSigs (p :: varTypes) t} (ih : WithinAll fnSigs targets e) (hm' : FR ≤ m)
     (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) {b : Nat} (hb : b < FR) (lp n' d : Nat) :
     withinB (memArm e.slotBind p (FR + slotsIn locs) b lp n'
-      fun l => lowerM e tm ⟨l :: locs, n' + p.size, d⟩) m = true :=
+      fun l => lowerM (targets := targets) e tm ⟨l :: locs, n' + p.size, d⟩) m = true :=
   slotArm_within ih hm hρ tm hw _ _ n' _ d
     (fun hK => ldSlots_within _ b _ (by omega) _ _ fun j hj => by omega)
     (copyB_within' hm' _ _ _ _ _ hb (by decide))
 
 /-- The arm of a `case` on a scrutinee in memory whose variant is not the tested one. -/
-theorem restArm_within {q t : Ty} {e : Exp [] (q :: varTypes) t} (ih : WithinAll e) (hm' : FR ≤ m)
+theorem restArm_within {q t : Ty} {e : Exp fnSigs (q :: varTypes) t} (ih : WithinAll fnSigs targets e) (hm' : FR ≤ m)
     (hm : FR + slotsIn locs + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow locs m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
     withinB (restArm mode e.slotBind q (FR + slotsIn locs) tag ls po n'
-      fun l => lowerM e tm ⟨l :: locs, n' + q.size, d⟩) m = true := by
+      fun l => lowerM (targets := targets) e tm ⟨l :: locs, n' + q.size, d⟩) m = true := by
   cases mode
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
   · have : e.slotNeed ≤ if e.slotBind then e.slotNeed + q.slotN else e.slotNeed := by
@@ -1425,9 +1456,9 @@ theorem restArm_within {q t : Ty} {e : Exp [] (q :: varTypes) t} (ih : WithinAll
     exact within_push ih (by omega) hρ (.own _) rfl _ _ _ hw
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
 
-theorem within_match {ε α t : Ty} (sc : Atom varTypes (.result ε α)) (eE : Exp [] (ε :: varTypes) t)
-    (eO : Exp [] (α :: varTypes) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
-    WithinAll (.match_ sc eE eO) := by
+theorem within_match {ε α t : Ty} (sc : Atom varTypes (.result ε α)) (eE : Exp fnSigs (ε :: varTypes) t)
+    (eO : Exp fnSigs (α :: varTypes) t) (ihE : WithinAll fnSigs targets eE) (ihO : WithinAll fnSigs targets eO) :
+    WithinAll fnSigs targets (.match_ sc eE eO) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have := Nat.le_max_left (if eE.slotBind then eE.slotNeed + ε.slotN else eE.slotNeed)
@@ -1499,12 +1530,12 @@ theorem resultCode_within {p : Ty} (ε α : Ty) (a : Atom varTypes p) (tag : Nat
     · rfl
   all_goals simp [withinB, opsBelowB, regs_lt hm', atomTo_within hm' _ hρ]
 
-theorem within_ok {ε α : Ty} (a : Atom varTypes α) : WithinAll (Exp.ok (ε := ε) a) := by
+theorem within_ok {ε α : Ty} (a : Atom varTypes α) : WithinAll fnSigs targets (Exp.ok (ε := ε) a) := by
   intro tm locs n d m hm hρ hw
   simp only [lowerM, withinB, Bool.true_and]
   exact resultCode_within ε α a 1 tm hρ (by simp only [Exp.slotNeed] at hm; omega) hw
 
-theorem within_err {ε α : Ty} (a : Atom varTypes ε) : WithinAll (Exp.err (α := α) a) := by
+theorem within_err {ε α : Ty} (a : Atom varTypes ε) : WithinAll fnSigs targets (Exp.err (α := α) a) := by
   intro tm locs n d m hm hρ hw
   simp only [lowerM, withinB, Bool.true_and]
   exact resultCode_within ε α a 0 tm hρ (by simp only [Exp.slotNeed] at hm; omega) hw
@@ -1530,7 +1561,7 @@ theorem mkCode?_within {ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varT
     · simp at h
 
 theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) :
-    WithinAll (.mk c args) := by
+    WithinAll fnSigs targets (.mk c args) := by
   intro tm locs n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   cases tm
@@ -1550,8 +1581,8 @@ theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes 
     · split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
   all_goals simp only [lowerM]; split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
 
-theorem within_assign {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u) (ih : WithinAll k) :
-    WithinAll (.assign p a k) := by
+theorem within_assign {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp fnSigs varTypes u) (ih : WithinAll fnSigs targets k) :
+    WithinAll fnSigs targets (.assign p a k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
@@ -1576,9 +1607,9 @@ theorem within_assign {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k
           (by simp only [REXT, FR, SLOT_CAP] at *; omega))
     · simp [withinB, assignW_within hm' _ _ hρ, ih tm locs n d m hm hρ hw]
 
-theorem within_case {t p q u : Ty} (sc : Atom varTypes t) (sp : Split t p q) (eP : Exp [] (p :: varTypes) u)
-    (eQ : Exp [] (q :: varTypes) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :
-    WithinAll (.case sc sp eP eQ) := by
+theorem within_case {t p q u : Ty} (sc : Atom varTypes t) (sp : Split t p q) (eP : Exp fnSigs (p :: varTypes) u)
+    (eQ : Exp fnSigs (q :: varTypes) u) (ihP : WithinAll fnSigs targets eP) (ihQ : WithinAll fnSigs targets eQ) :
+    WithinAll fnSigs targets (.case sc sp eP eQ) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have := Nat.le_max_left (if eP.slotBind then eP.slotNeed + p.slotN else eP.slotNeed)
@@ -1611,8 +1642,8 @@ theorem within_case {t p q u : Ty} (sc : Atom varTypes t) (sp : Split t p q) (eP
   simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
 theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place varTypes (.slots t N))
-    (i : Atom varTypes .usize) (k : Exp [] (t :: varTypes) u) (ih : WithinAll k) :
-    WithinAll (Exp.take (dflt := dflt) p i k) := by
+    (i : Atom varTypes .usize) (k : Exp fnSigs (t :: varTypes) u) (ih : WithinAll fnSigs targets k) :
+    WithinAll fnSigs targets (Exp.take (dflt := dflt) p i k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by split at hm <;> omega
@@ -1622,8 +1653,8 @@ theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place
   simp [withinB, placeAddr_within hm' _ hρ, elemAddr_within hm' _ hρ]
 
 theorem within_put {t u : Ty} {N : Nat} (p : Place varTypes (.slots t N))
-    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp [] varTypes u) (ih : WithinAll k) :
-    WithinAll (.put p i a k) := by
+    (i : Atom varTypes .usize) (a : Atom varTypes t) (k : Exp fnSigs varTypes u) (ih : WithinAll fnSigs targets k) :
+    WithinAll fnSigs targets (.put p i a k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
@@ -1632,13 +1663,13 @@ theorem within_put {t u : Ty} {N : Nat} (p : Place varTypes (.slots t N))
 
 /-- A borrow `&p` or `&mut p`: the body under the reference's location, and the continuation under
 its result's. -/
-theorem within_borrow {t u v : Ty} (p : Place varTypes t) {body : Exp [] (t :: varTypes) u'} {k : Exp [] (u :: varTypes) v}
-    {tmb : Tl} (ihb : WithinAll body) (ihk : WithinAll k) (hb : tmb.wk u' = 0)
+theorem within_borrow {t u v : Ty} (p : Place varTypes t) {body : Exp fnSigs (t :: varTypes) u'} {k : Exp fnSigs (u :: varTypes) v}
+    {tmb : Tl} (ihb : WithinAll fnSigs targets body) (ihk : WithinAll fnSigs targets k) (hb : tmb.wk u' = 0)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
     withinB (.seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
-      (.seq (lowerM body tmb ⟨p.bindLoc ρ n :: ρ, n + 8 + u.size, n + 8⟩)
-        (lowerM k tm.up ⟨.own (n + 8) :: ρ, n + 8 + u.size, d⟩)))) m = true := by
+      (.seq (lowerM (targets := targets) body tmb ⟨p.bindLoc ρ n :: ρ, n + 8 + u.size, n + 8⟩)
+        (lowerM (targets := targets) k tm.up ⟨.own (n + 8) :: ρ, n + 8 + u.size, d⟩)))) m = true := by
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
   simp [withinB, borrowSet_within hm' _ hρ,
@@ -1648,11 +1679,11 @@ theorem within_borrow {t u v : Ty} (p : Place varTypes t) {body : Exp [] (t :: v
 /-- A borrow of two places: the body under the two references' locations, and the continuation
 under its result's. -/
 theorem within_borrow2 {T u v : Ty} (p : Place varTypes (.pair T T))
-    {body : Exp [] (T :: T :: varTypes) (.pair u (.pair T T))} {k : Exp [] (u :: varTypes) v}
-    (ihb : WithinAll body) (ihk : WithinAll k)
+    {body : Exp fnSigs (T :: T :: varTypes) (.pair u (.pair T T))} {k : Exp fnSigs (u :: varTypes) v}
+    (ihb : WithinAll fnSigs targets body) (ihk : WithinAll fnSigs targets k)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
-    withinB (lowerM (fnSigs := []) (.borrowMut2 p body k) tm ⟨ρ, n, d⟩) m = true := by
+    withinB (lowerM (targets := targets) (.borrowMut2 p body k) tm ⟨ρ, n, d⟩) m = true := by
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
   have hr := regs_lt hm'
@@ -1669,9 +1700,9 @@ theorem loop_bound {B A C X Y K m : Nat} (h : B + max (A + C + max X Y) (A + K) 
   omega
 
 theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry varTypes ts) (init : Atom varTypes s)
-    (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts)))
-    (k : Exp [] (s :: varTypes) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
-    WithinAll (.loop N cs init c body k) := by
+    (c : Exp fnSigs (.usize :: s :: varTypes) .bool) (body : Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts)))
+    (k : Exp fnSigs (s :: varTypes) u) (ihc : WithinAll fnSigs targets c) (ihb : WithinAll fnSigs targets body) (ihk : WithinAll fnSigs targets k) :
+    WithinAll fnSigs targets (.loop N cs init c body k) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   obtain ⟨hm₁, hm₂, hm₃⟩ := loop_bound hm
@@ -1714,14 +1745,65 @@ theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry varTypes ts)
 
 end
 
+/-- Each target's convention fits its member's types (`SigConv.Fits`), so that every call by
+signature passes its argument words through scratch slots. This is proof-only evidence. -/
+def TargetsFit (targets : List CallTarget) : Prop :=
+  ∀ {s : FSig} (m : FMem s fnSigs), (targets.getD m.idx default).conv.Fits s.params s.ret
+
+/-- Over no signatures, every list of targets fits. -/
+theorem TargetsFit.nil (targets : List CallTarget) : TargetsFit (fnSigs := []) targets :=
+  fun m => nomatch m
+
+/-- A call by signature whose convention fits its types stays within the frame: its argument
+words are scratch slots below `FR`, and its result lands in scratch slots or at a word destination
+that the tail mode's bound covers. -/
+theorem within_callSig {varTypes ps : List Ty} {r : Ty} {tg : CallTarget} (args : Args varTypes ps)
+    (hfit : tg.conv.Fits ps r) (tm : Tl) (locs : List Loc) (n d m : Nat) (hm : FR + slotsIn locs ≤ m)
+    (hρ : SlotsBelow locs m) (hw : tm.wk r ≤ m) :
+    withinB (callSigCode tg r args tm ⟨locs, n, d⟩) m = true := by
+  have hm' : FR ≤ m := by omega
+  have hq := hfit.slots
+  have := regs_lt hm'
+  have hA := argsPass_within hm' tg.conv.wordParam args hρ n 0 (by omega)
+  have hops : opsBelowB (sigOps tg.conv ps) m = true := callOpsB_below tg.conv.retPtr ps hm' hq
+  have hlen : (sigOps tg.conv ps).length = FR + (if tg.conv.retPtr then 1 else 0) + ps.length :=
+    callOpsB_length _ _
+  -- a result in words has at most two slots
+  have hret : tg.conv.retPtr = false → r.slotN ≤ 2 := fun h => by
+    rcases hfit.ret h with h' | h'
+    · simp only [refWordRet, Bool.and_eq_true, decide_eq_true_eq] at h'; exact h'.2
+    · simp [Ty.slotN, h']
+  -- the callee returns through operands of its own frame
+  have hrs : opsBelowB (sigRet tg.conv r) ((sigOps tg.conv ps).length + r.slotN) = true := by
+    simp only [sigRet, hlen]; split
+    · simp [opsBelowB, RA, FR]; omega
+    · simp only [opsBelowB, retSlots, List.all_map, List.all_eq_true, List.mem_range]
+      intro j hj; simp only [Function.comp, decide_eq_true_eq]; omega
+  have hrl : (sigRet tg.conv r).length = if tg.conv.retPtr then 1 else r.slotN := by
+    simp only [sigRet]; split <;> simp [retSlots]
+  cases hr : tg.conv.retPtr <;> simp only [hr, Bool.false_eq_true, ↓reduceIte, true_implies]
+      at hret hlen hrl <;>
+    cases tm <;> simp only [Tl.wk] at hw <;>
+    simp only [callSigCode, hr, sigFrame, withinB, Bool.and_eq_true, decide_eq_true_eq, hA, hrs,
+      hops, hrl, true_and, and_true, Bool.false_eq_true, ↓reduceIte] <;>
+    (try simp only [opsBelowB, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq]) <;>
+    (try simp only [RRES, RY, REXT, FR, BP] at *) <;> (try omega)
+  all_goals (repeat' constructor) <;> (try simp only [RRES, RY, REXT, FR] at *) <;> first
+    | omega
+    | exact ldSlots_within _ BP _ (by simp only [BP] at *; omega) _ _ fun j hj => by omega
+    | exact stSlots_within _ BP _ (by simp only [BP] at *; omega) _ _ fun j hj => by omega
+
 /-- Lowered code stays within its frame: the scratch slots `FR`, the slots of the slot-resident
 variables in context, and `Exp.slotNeed` more for its own slot-resident binders. Every call
 declares `FR` and its body's `slotNeed`, and its body stays within them. This holds for every term
 in the lowered fragment, where extern calls take at most `FR - REXT` argument words. -/
-theorem lowerM_within {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (h : e.memOk = true) : WithinAll e := by
+theorem lowerM_within (hfit : TargetsFit (fnSigs := fnSigs) targets) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (h : e.memOk = true) : WithinAll fnSigs targets e := by
   induction e <;> try (simp only [Exp.memOk, Bool.and_eq_true] at h)
-  case call => exact nomatch ‹FMem _ []›
-  case callRef => exact nomatch ‹FMem _ []›
+  case call m args =>
+    intro tm locs n d m' hm hρ hw
+    exact within_callSig args (hfit m) tm locs n d m' (by simpa [Exp.slotNeed] using hm) hρ hw
+  case callRef => simp at h
   case atom a => exact within_atom a
   case let_ e₁ e₂ ih₁ ih₂ => exact within_let e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case ite c e₁ e₂ ih₁ ih₂ => exact within_ite c e₁ e₂ (ih₁ h.1) (ih₂ h.2)
@@ -1768,13 +1850,13 @@ theorem lowerProg_within (p : Program) (hi : p.init.memOk = true) (hs : p.step.m
     Flat.SlotsBelow.of_none fun i => by cases i <;> rfl
   have := Nat.le_max_left p.init.slotNeed p.step.slotNeed
   have := Nat.le_max_right p.init.slotNeed p.step.slotNeed
-  have h1 := Flat.lowerM_within _ hi .none [] p.State.size 0
+  have h1 := Flat.lowerM_within (Flat.TargetsFit.nil []) _ hi .none [] p.State.size 0
     (Flat.FR + max p.init.slotNeed p.step.slotNeed) (by simp [Flat.slotsIn]; omega)
     (Flat.SlotsBelow.of_none fun _ => rfl) (by simp)
-  have h2 := Flat.lowerM_within _ hs (.whole 0) [.own 0] p.State.size 0
+  have h2 := Flat.lowerM_within (Flat.TargetsFit.nil []) _ hs (.whole 0) [.own 0] p.State.size 0
     (Flat.FR + max p.init.slotNeed p.step.slotNeed) (by simp [Flat.slotsIn]; omega) hρ
     (by simp [Flat.Tl.wk])
-  have h3 := Flat.lowerM_within _ hs .none [.own 0] (p.State.size + p.State.size) p.State.size
+  have h3 := Flat.lowerM_within (Flat.TargetsFit.nil []) _ hs .none [.own 0] (p.State.size + p.State.size) p.State.size
     (Flat.FR + max p.init.slotNeed p.step.slotNeed) (by simp [Flat.slotsIn]; omega) hρ (by simp)
   have hbp : Flat.BP < Flat.FR + max p.init.slotNeed p.step.slotNeed := by
     simp only [Flat.BP, Flat.FR]; omega

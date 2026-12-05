@@ -35,6 +35,8 @@ See doc/design/memory.md.
 
 namespace Millipede
 
+variable {fnSigs : List FSig}
+
 /-! ## Occupancies -/
 
 /-- The occupancies of the value at position `i` of an environment, or `[]` past its end. -/
@@ -676,7 +678,7 @@ theorem Env.occsLen_cons2 {t t' : Ty} {varTypes : List Ty} (v : t.carrier) (v' :
   simp [Env.occsLen, Function.comp_def]
 
 /-- The exact hand-back condition implies the hand-back condition. -/
-theorem Exp.hbx_hbv {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem Exp.hbx_hbv {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → e.HBv i xs = true := by
   induction e <;> intro i xs h
   case callRefB body args k ihb ihk =>
@@ -691,16 +693,16 @@ theorem Exp.hbx_hbv {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
   all_goals simp_all [Exp.HBx, Exp.HBv, bne_iff_ne, Place.keeps_of_root]
 
 /-- The statement of `Exp.hbv_sound` for one term. -/
-def Exp.HBvSound (oracle : Oracle) (len : Nat) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+def Exp.HBvSound (oracle : Oracle) (calleeSems : FEnv fnSigs) (len : Nat) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Prop :=
   ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env varTypes) (w : World),
-    OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle .nil env w).1)
+    OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle calleeSems env w).1)
 
 /-- `Exp.hbv_sound` for a call with reference arguments, where a view passed on whole is handed
 back full by the callee's hand-back condition. -/
-theorem Exp.hbvSound_callRef (oracle : Oracle) (len : Nat) {varTypes ps os : List Ty} {r u : Ty}
-    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
-    (k : Exp [] (r :: varTypes) u) (ihb : body.HBvSound oracle len) (ihk : k.HBvSound oracle len) :
-    (Exp.callRefB name req body args k).HBvSound oracle len := by
+theorem Exp.hbvSound_callRef (oracle : Oracle) (calleeSems : FEnv fnSigs) (len : Nat) {varTypes ps os : List Ty} {r u : Ty}
+    (name : String) (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u) (ihb : body.HBvSound oracle calleeSems len) (ihk : k.HBvSound oracle calleeSems len) :
+    (Exp.callRefB name req body args k).HBvSound oracle calleeSems len := by
   intro i xs h env w hF
   simp only [Exp.HBv, Bool.and_eq_true] at h
   simp only [Exp.denote]
@@ -708,7 +710,7 @@ theorem Exp.hbvSound_callRef (oracle : Oracle) (len : Nat) {varTypes ps os : Lis
   refine ihk _ _ h.2 _ _ (args.keeps_full 0 h.1 env hF _ ?_)
   -- a view passed on whole is covered by the callee's hand-back condition for that parameter
   have hl1 : (env.occsAt i).length = 1 := by obtain ⟨l0, hl0, -⟩ := hF; rw [hl0]; rfl
-  refine args.wholeP_of env i _ _ (Data.occs (body.denote oracle .nil (args.denote env) w).1.1)
+  refine args.wholeP_of env i _ _ (Data.occs (body.denote oracle calleeSems (args.denote env) w).1.1)
     fun j hj A c B he hB hc => compFull_one (A := A) (B := B) ?_ (hc.trans hl1)
   have hx := args.keeps_hb 0 j h.1 hj
   simp only [Nat.zero_add] at hx
@@ -720,11 +722,11 @@ theorem Exp.hbvSound_callRef (oracle : Oracle) (len : Nat) {varTypes ps os : Lis
 
 /-- `Exp.hbv_sound` for a loop with carried variables, where the view's cells stay full through
 the iterations. -/
-theorem Exp.hbvSound_loop (oracle : Oracle) (len : Nat) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
-    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
-    (ihb : body.HBvSound oracle len) (ihk : k.HBvSound oracle len) :
-    (Exp.loop n cs init c body k).HBvSound oracle len := by
+theorem Exp.hbvSound_loop (oracle : Oracle) (calleeSems : FEnv fnSigs) (len : Nat) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
+    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp fnSigs (.usize :: s :: varTypes) .bool)
+    (body : Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp fnSigs (s :: varTypes) u)
+    (ihb : body.HBvSound oracle calleeSems len) (ihk : k.HBvSound oracle calleeSems len) :
+    (Exp.loop n cs init c body k).HBvSound oracle calleeSems len := by
   intro i xs h env w hF
   simp only [Exp.HBv, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not] at h
@@ -741,7 +743,7 @@ theorem Exp.hbvSound_loop (oracle : Oracle) (len : Nat) {varTypes ts : List Ty} 
   · have hb := hc.resolve_left (fun h => h hi)
     have := ihb _ _ hb (.cons j (.cons st.1 (cs.set env st.2))) w' hst
     rw [Env.occsLen_cons2, Carry.set_occsLen] at this
-    generalize body.denote oracle .nil (.cons j (.cons st.1 (cs.set env st.2))) w' = r at this ⊢
+    generalize body.denote oracle calleeSems (.cons j (.cons st.1 (cs.set env st.2))) w' = r at this ⊢
     obtain ⟨⟨a, vs⟩, _⟩ := r
     obtain ⟨A, B, hAB, hB⟩ := cs.occs_split hd hi env vs
     rw [Data.occs_pair, hAB, ← hB] at this
@@ -753,9 +755,9 @@ theorem Exp.hbvSound_loop (oracle : Oracle) (len : Nat) {varTypes ts : List Ty} 
 the environment, then in every world and under every oracle the value of a term satisfying
 `Exp.HBv i xs` has a component whose cells `0 … len-1` are full, followed by as many components as
 the variables `xs` have. -/
-theorem Exp.hbv_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (len : Nat) :
+theorem Exp.hbv_sound (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (len : Nat) :
     ∀ (i : Nat) (xs : List Nat), e.HBv i xs = true → ∀ (env : Env varTypes) (w : World),
-      OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle .nil env w).1) := by
+      OccsFull len (env.occsAt i) → CompFull len (env.occsLen xs) (Data.occs (e.denote oracle calleeSems env w).1) := by
   induction e with
   | let_ _ _ _ ih₂ =>
     intro i xs h env w hF; rw [← Env.occsLen_cons _ env]; exact ih₂ _ _ h _ _ hF
@@ -822,22 +824,22 @@ theorem Exp.hbv_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _)]
     exact ihk _ _ h.2 _ _ (p.keeps_full h.1 env hF _)
   | callRefB name req body args k ihb ihk =>
-    exact Exp.hbvSound_callRef oracle len name req body args k ihb ihk
+    exact Exp.hbvSound_callRef oracle calleeSems len name req body args k ihb ihk
   | extMut _ args _ ihk =>
     intro i xs h env w hF
     simp only [Exp.HBv, Bool.and_eq_true] at h
     simp only [Exp.denote]
     rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _ _)]
     exact ihk _ _ h.2 _ _ (args.keeps_full h.1 env env _ _ hF)
-  | loop n cs init c body k _ ihb ihk => exact Exp.hbvSound_loop oracle len n cs init c body k ihb ihk
+  | loop n cs init c body k _ ihb ihk => exact Exp.hbvSound_loop oracle calleeSems len n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBv] at h
 
 /-- `Exp.hbv_sound` for the hand-back condition `Exp.HB`, where the view's component is the last
 one. -/
-theorem Exp.hb_sound (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (len : Nat) (i : Nat)
+theorem Exp.hb_sound (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (len : Nat) (i : Nat)
     (h : e.HB i = true) (env : Env varTypes) (w : World) (hF : OccsFull len (env.occsAt i)) :
-    LastFull len (Data.occs (e.denote oracle .nil env w).1) := by
-  obtain ⟨pre, l, post, he, hl, hf⟩ := e.hbv_sound oracle len i [] h env w hF
+    LastFull len (Data.occs (e.denote oracle calleeSems env w).1) := by
+  obtain ⟨pre, l, post, he, hl, hf⟩ := e.hbv_sound oracle calleeSems len i [] h env w hF
   have : post = [] := List.eq_nil_of_length_eq_zero (by simpa [Env.occsLen] using hl)
   subst this
   exact ⟨pre, l, he, hf⟩
@@ -950,15 +952,15 @@ theorem RArgs.keepsX_exact {varTypes : List Ty} {i : Nat} {hb : Nat → Bool}
 
 /-- The handed-back values of a view `x` passed on whole to a callee that satisfies the exact
 hand-back condition for those parameters have the occupancies of `x`. -/
-theorem RArgs.wholeEq_of (oracle : Oracle) {varTypes ps os : List Ty} {r : Ty} {as : RArgs varTypes ps os}
-    (env : Env varTypes) (x : Nat) (body : Exp [] ps (.pair r (.tup os))) (w : World)
+theorem RArgs.wholeEq_of (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes ps os : List Ty} {r : Ty} {as : RArgs varTypes ps os}
+    (env : Env varTypes) (x : Nat) (body : Exp fnSigs ps (.pair r (.tup os))) (w : World)
     (hx : ∀ j ∈ as.mutVarAt x 0, body.HBx j ((as.mutIdx 0).filter (j < ·)) = true)
     (hb : ∀ j, body.HBx j ((as.mutIdx 0).filter (j < ·)) = true →
-      ∃ pre post, Data.occs (body.denote oracle .nil (as.denote env) w).1 =
+      ∃ pre post, Data.occs (body.denote oracle calleeSems (as.denote env) w).1 =
         pre ++ (as.denote env).occsAt j ++ post ∧
         post.length = (as.denote env).occsLen ((as.mutIdx 0).filter (j < ·))) :
-    as.WholeP x (· = env.occsAt x) (body.denote oracle .nil (as.denote env) w).1.2 :=
-  as.wholeP_of env x _ _ (Data.occs (body.denote oracle .nil (as.denote env) w).1.1)
+    as.WholeP x (· = env.occsAt x) (body.denote oracle calleeSems (as.denote env) w).1.2 :=
+  as.wholeP_of env x _ _ (Data.occs (body.denote oracle calleeSems (as.denote env) w).1.1)
     fun j hj A c B he hB hc => by
       obtain ⟨pre', post', he', hl'⟩ := hb j (hx j hj)
       rw [Data.occs_pair, he, as.occsAt_mutVarAt env x j hj] at he'
@@ -983,22 +985,22 @@ theorem Carry.exact_step {varTypes ts : List Ty} {s : Ty} (cs : Carry varTypes t
     (hB.trans hp.symm) (by rw [Carry.set_occsAt_length])
 
 /-- The statement of `Exp.hbx_exact` for one term. -/
-def Exp.HBxExact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Prop :=
+def Exp.HBxExact (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Prop :=
   ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env varTypes) (w : World),
-    e.safe oracle .nil env w → ∃ pre post, Data.occs (e.denote oracle .nil env w).1 = pre ++ env.occsAt i ++ post ∧
+    e.safe oracle calleeSems env w → ∃ pre post, Data.occs (e.denote oracle calleeSems env w).1 = pre ++ env.occsAt i ++ post ∧
       post.length = env.occsLen xs
 
 /-- `Exp.hbx_exact` for a call with reference arguments. -/
-theorem Exp.hbxExact_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty}
-    (name : String) (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
-    (k : Exp [] (r :: varTypes) u) (ihb : body.HBxExact oracle) (ihk : k.HBxExact oracle) :
-    (Exp.callRefB name req body args k).HBxExact oracle := by
+theorem Exp.hbxExact_callRef (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes ps os : List Ty} {r u : Ty}
+    (name : String) (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
+    (k : Exp fnSigs (r :: varTypes) u) (ihb : body.HBxExact oracle calleeSems) (ihk : k.HBxExact oracle calleeSems) :
+    (Exp.callRefB name req body args k).HBxExact oracle calleeSems := by
   intro i xs h env w hs
   simp only [Exp.HBx, Bool.and_eq_true] at h
   simp only [Exp.denote]
-  have hwb : (args.writeBack env (body.denote oracle .nil (args.denote env) w).1.2).occsAt i =
+  have hwb : (args.writeBack env (body.denote oracle calleeSems (args.denote env) w).1.2).occsAt i =
       env.occsAt i :=
-    args.keepsX_exact 0 false h.1 env env (fun _ => rfl) hs.1 rfl _ (args.wholeEq_of oracle env i body w
+    args.keepsX_exact 0 false h.1 env env (fun _ => rfl) hs.1 rfl _ (args.wholeEq_of oracle calleeSems env i body w
       (fun j hj => by simpa using args.keepsX_hb 0 j false h.1 hj)
       (fun j hx => ihb j _ hx (args.denote env) w (hs.2.2.1 _ _ hs.2.1)))
   rw [← args.writeBack_occsLen xs env, ← Env.occsLen_cons _ (args.writeBack env _), ← hwb,
@@ -1007,11 +1009,11 @@ theorem Exp.hbxExact_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u :
 
 /-- `Exp.hbx_exact` for a loop with carried variables, where each iteration keeps a carried view's
 occupancy. -/
-theorem Exp.hbxExact_loop (oracle : Oracle) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
-    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u)
-    (ihb : body.HBxExact oracle) (ihk : k.HBxExact oracle) :
-    (Exp.loop n cs init c body k).HBxExact oracle := by
+theorem Exp.hbxExact_loop (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes ts : List Ty} {s u : Ty} (n : Nat)
+    (cs : Carry varTypes ts) (init : Atom varTypes s) (c : Exp fnSigs (.usize :: s :: varTypes) .bool)
+    (body : Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp fnSigs (s :: varTypes) u)
+    (ihb : body.HBxExact oracle calleeSems) (ihk : k.HBxExact oracle calleeSems) :
+    (Exp.loop n cs init c body k).HBxExact oracle calleeSems := by
   intro i xs h env w hs
   simp only [Exp.HBx, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not] at h
@@ -1032,9 +1034,9 @@ theorem Exp.hbxExact_loop (oracle : Oracle) {varTypes ts : List Ty} {s u : Ty} (
 /-- The exact hand-back condition is sound. In a safe term satisfying `Exp.HBx i xs`, the
 occupancies of the view variable `i` are a component of the value, followed by as many components
 as the variables `xs` have. -/
-theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+theorem Exp.hbx_exact (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (i : Nat) (xs : List Nat), e.HBx i xs = true → ∀ (env : Env varTypes) (w : World),
-      e.safe oracle .nil env w → ∃ pre post, Data.occs (e.denote oracle .nil env w).1 = pre ++ env.occsAt i ++ post ∧
+      e.safe oracle calleeSems env w → ∃ pre post, Data.occs (e.denote oracle calleeSems env w).1 = pre ++ env.occsAt i ++ post ∧
         post.length = env.occsLen xs := by
   induction e with
   | let_ _ _ _ ih₂ =>
@@ -1112,7 +1114,7 @@ theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     rw [← p.set_occsLen env, ← Env.occsLen_cons _ (p.set env _), ← p.keeps_exact h.1 env hs.1,
       ← Env.occsAt_cons_succ _ (p.set env _)]
     exact ihk _ _ h.2 _ _ hs.2.2
-  | callRefB name req body args k ihb ihk => exact Exp.hbxExact_callRef oracle name req body args k ihb ihk
+  | callRefB name req body args k ihb ihk => exact Exp.hbxExact_callRef oracle calleeSems name req body args k ihb ihk
   | extMut _ args _ ihk =>
     intro i xs h env w hs
     simp only [Exp.HBx, Bool.and_eq_true] at h
@@ -1120,21 +1122,21 @@ theorem Exp.hbx_exact (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [
     rw [← args.fill_occsLen xs env env, ← Env.occsLen_cons _ (args.fill env env _ _),
       ← args.fill_occsAt_ne h.1 env env, ← Env.occsAt_cons_succ _ (args.fill env env _ _)]
     exact ihk _ _ h.2 _ _ hs.2
-  | loop n cs init c body k _ ihb ihk => exact Exp.hbxExact_loop oracle n cs init c body k ihb ihk
+  | loop n cs init c body k _ ihb ihk => exact Exp.hbxExact_loop oracle calleeSems n cs init c body k ihb ihk
   | _ => intro i xs h; simp [Exp.HBx] at h
 
 /-- The write-back obligation of a `&mut` slice borrow follows from the hand-back condition. A
 body satisfying `Exp.HB 0`, entered with a view whose cells `0 … len-1` are full, hands back a view
 whose cells `0 … len-1` are full. The entry view is `vview arr lo len` of an array range that fits,
 or `sview` of a sub-slice. -/
-theorem hb_backOk (oracle : Oracle) {varTypes : List Ty} {T u : Ty} {N : Nat}
-    (body : Exp [] (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (hHB : body.HB 0 = true)
+theorem hb_backOk (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {T u : Ty} {N : Nat}
+    (body : Exp fnSigs (Ty.view T N :: varTypes) (.pair u (Ty.view T N))) (hHB : body.HB 0 = true)
     (v₀ : Slots T.carrier N) (len : Nat) (hv₀ : ∀ k, k < len → v₀.isFull k = true) (env : Env varTypes)
-    (w : World) : ∀ k, k < len → (body.denote oracle .nil (.cons v₀ env) w).1.2.isFull k = true := by
+    (w : World) : ∀ k, k < len → (body.denote oracle calleeSems (.cons v₀ env) w).1.2.isFull k = true := by
   have hF : OccsFull len ((Env.cons (t := Ty.view T N) v₀ env).occsAt 0) :=
     ⟨_, Slots.occs_eq _, fun k hk => by rw [Slots.getD_occ]; exact hv₀ k hk⟩
-  obtain ⟨pre, l, he, hf⟩ := body.hb_sound oracle len 0 hHB _ w hF
-  generalize body.denote oracle .nil (.cons v₀ env) w = r at he
+  obtain ⟨pre, l, he, hf⟩ := body.hb_sound oracle calleeSems len 0 hHB _ w hF
+  generalize body.denote oracle calleeSems (.cons v₀ env) w = r at he
   obtain ⟨⟨x, s⟩, _⟩ := r
   intro k hk
   have e2 : Data.occs (x, s) = Data.occs x ++ [some (s.cells.toList.map Option.isSome)] := rfl

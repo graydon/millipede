@@ -21,6 +21,7 @@ public import Millipede.Core.WfSound
 public import Millipede.Core.WfFast
 public import Millipede.Core.WfFastSound
 public import Millipede.Core.SiteFacts
+public import Millipede.Core.CohSig
 public import Millipede.Core.Program
 public import Millipede.Core.ValWf
 public import Millipede.Core.DenoteWf
@@ -204,7 +205,9 @@ public import Millipede.Compile.LowerTab
 public import Millipede.Compile.LowerTabProof
 public import Millipede.Compile.LowerTabFold
 public import Millipede.Compile.LowerSig
+public import Millipede.Compile.ResolveOwn
 public import Millipede.Compile.LowerSigSim
+public import Millipede.Compile.LowerSigEntry
 public import Millipede.Compile.CostTab
 public import Millipede.Compile.WfTab
 public import Millipede.Opt.Calls
