@@ -130,14 +130,24 @@ are not affected.
   accepts gives a compiled part with `ModuleSimI`; `buildISim_of_pieces` proves it for `Mod.buildPart`
   from the two open pieces below.
 - `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
-  realizes the member's meaning within its declared charge and stack (`ExportRealizes`). The export's
-  shape (`ImpShapeI`) asks that each argument word a lent range depends on is live at the entry the
-  part records for the export, because an importer moves only those words into their registers; the
+  realizes the member's meaning within its declared charge and stack (`ExportRealizes`).
+  `memberExport_of_pieces` (Millipede/Link/BuildISim/Sim.lean) proves it from `MemberFn.Statement`,
+  `MemberLin.Statement`, `MemberIface.Statement` and `ExportStack.Statement`.
+- `MemberFn.Statement` — Millipede/Link/BuildISim/Sim.lean — that an export of a member part has an
+  exported function of its name and a recorded signature whose shape (`ImpShapeI`) its machine export
+  has. The shape asks that each argument word a lent range depends on is live at the entry the part
+  records for the export, because an importer moves only those words into their registers; the
   compile records the body's entry live set, which need not hold a reference parameter the body never
-  reads, so the compile must add those words to it or pass every argument word by signature. It needs the
-  simulation of the member's compiled function (entry moves, body, exit stores) under the hooks of
-  its imports, which `ImpIface.sigHook` (Millipede/Link/BuildISim/Hook.lean) gives for calls by value
-  and `RefSigHook.Statement` states for calls with references, and `ExportStack.Statement`.
+  reads, so the compile must add those words to it or pass every argument word by signature.
+- `MemberLin.Statement` — Millipede/Link/BuildISim/Sim.lean — that the open Lin call of a member's
+  function realizes the member within its body's steps (`LinRealizes`). It needs the open Flat run of
+  the code `Mod.addFn` compiles (entry moves, body, exit stores) under the imports' hooks, which
+  `ImpIface.sigHook` gives for calls by value and `RefSigHook.Statement` states for calls with
+  references, and the lift of an open Flat call through linearization and the four passes to the
+  allocated view, which no theorem on main gives.
+- `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a function
+  whose open Lin call realizes an interface meets it (`ImpIface`). It needs `Part.exps_hold` and
+  `lentAbi` read at the interface's entries, with the recorded stack related to the open bound.
 - `RefSigHook.Statement` — Millipede/Link/BuildISim/Hook.lean — that an import meeting an interface
   with `&mut` outputs is a hook that `lowerCallRefSig_sound` accepts. It needs an induction over the
   modes relating the interface's lent ranges and output bytes to `RModes.mutRanges`, `shrRanges` and
