@@ -245,6 +245,22 @@ def viaMainCalling (n : String) : ModSrcI :=
 #guard !(Mod.checkModule (viaMainCalling "Millipede.Tests.ModSrcL.viaStep")).toBool
 #guard (Mod.checkModule (viaMainCalling "fresh")).toBool
 
+-- Two interfaces of one function are refused.
+/-- info: Except.error "module lib: two interfaces name the same function" -/
+#guard_msgs in
+#eval Mod.checkModule { srcLib with members := srcLib.members ++ srcLib.members }
+
+/-- `srcMain` with `mainStep` inlined, its body calling the functions `callees` reaches. -/
+def mainInlining {bodySigs : List FSig} (callees : FRen bodySigs srcMain.ownSigs)
+    (body : Exp bodySigs [Ty.u64] (Ty.unit.pair (Ty.tup [Ty.u64]))) : ModSrcI :=
+  { srcMain with inl := [⟨.here, ⟨_, callees, body⟩⟩] }
+
+-- An inline function whose body calls itself is refused; calling `bump`, defined before it, passes.
+/-- info: Except.error "module main: inline function Millipede.Tests.ModSrcL.mainStep calls an own function not defined before it" -/
+#guard_msgs in
+#eval Mod.checkModule (mainInlining (.cons (.there .here) (.cons .here .nil)) (mainStep.lexp.rename (FRen.inl _ _)))
+#guard (Mod.checkModule (mainInlining (.cons (.there .here) .nil) mainStep.lexp)).toBool
+
 /-- `bump`'s interface with no stack. -/
 def bumpNoStack : IfaceDecl := { bumpDecl with stackCeil := 0 }
 

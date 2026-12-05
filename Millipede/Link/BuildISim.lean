@@ -29,8 +29,8 @@ are read off `Mod.buildPart`.
   `foldlM_snoc_get`.
 - `buildAll_checked`: each module that `Mod.buildAll` compiles passed `Mod.checkModule`.
 - `buildAll_sound`: the bytes of modules that `Mod.buildAll` compiles and `Mod.linkImage` links are
-  sound for a program that the last module's root is, from `buildAll_built`, `partsLink` and
-  `PartsRoot.Statement` (Link/BuildISim/Parts) and `modulesI_sound`.
+  sound for a program that the last module's root is, from `buildAll_built`, `partsLink`,
+  `buildAll_exportNames`, `partsRoot` (Link/BuildISim/Parts) and `modulesI_sound`.
 -/
 
 namespace Millipede.Comp.X64
@@ -224,17 +224,43 @@ theorem buildAll_built {o : Compile.Options} {ms : List ModSrcI} {outs : List Mo
     · obtain ⟨src, hs, hm⟩ := List.mem_flatMap.1 hm
       exact ⟨src, hchk src hs, hm⟩
 
+/-- The parts of modules without C functions that `Mod.buildAll` compiles and `Mod.linkImage` links
+have distinct export names: the link refuses two exports of one name, and each part's compiled
+output exports its source's names. -/
+theorem buildAll_exportNames {o : Compile.Options} {ms : List ModSrcI} {outs : List Mod.Out} {img : Image}
+    (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = [])
+    (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) :
+    ((ms.flatMap ModSrcI.parts).flatMap ModSrcI.exportNames).Nodup := by
+  have hB := buildAll_built h hc
+  -- the link refuses two exports of one name
+  have hnd : (outs.flatMap fun out => out.exports.map (·.name)).Nodup := by
+    have : ((Mod.expList outs).map (·.1)).Nodup := by
+      unfold Mod.linkImage at himg
+      split at himg
+      · exact (Mod.linkInOrder_run himg).2.1
+      · obtain ⟨u, hck, -⟩ := Link.bind_ok himg
+        exact (Mod.linkChecks_ok hck).2.1
+    rw [Mod.expList_names] at this; simpa [List.map_flatMap] using this
+  refine (nodup_flatMap_of_sub _ _ _ outs hB.length.symm (fun i h1 h2 => ?_) hnd).1
+  obtain ⟨-, s, out₀, -, -, hx, hout, -⟩ := Mod.buildPart_run
+    (hB.built i _ _ (List.getElem?_eq_getElem h1) (List.getElem?_eq_getElem h2)) (hB.noC _ (List.getElem_mem h1))
+  obtain ⟨m, -, hm⟩ := List.mem_flatMap.1 (List.getElem_mem h1)
+  refine ⟨parts_exportNames_nodup hm, fun a ha => ?_⟩
+  simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at hx
+  obtain ⟨e, he, rfl⟩ := hx.2 a ha
+  rw [hout]; exact List.mem_map_of_mem he
+
 /-- Modules without C functions that `Mod.buildAll` compiles under options `o`, linked by
 `Mod.linkImage` and written as an ELF file, give bytes sound for a program `p` that the root of the
 last module is at the link's meaning, when the modules fit together and their functions meet their
-contracts (`SrcLinkI`), and `BuildISim.Statement` and `PartsRoot.Statement` hold. -/
+contracts (`SrcLinkI`) and `BuildISim.Statement` holds. -/
 theorem buildAll_sound {o : Compile.Options} (hB : BuildISim.Statement o (Mod.buildPart o))
-    (hP : PartsRoot.Statement) {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image}
+    {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image}
     {bs : List UInt8} (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = [])
     (hs : SrcLinkI ms) (hroot : RootSrcI ms p)
     (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux p bs :=
-  modulesI_sound hB (buildAll_built h hc) (hP o ms outs img p h himg hs hroot)
+  modulesI_sound hB (buildAll_built h hc) (partsRoot (buildAll_checked h) hs (buildAll_exportNames h hc himg) hroot)
     (partsLink (buildAll_checked h) hs) himg hw
 
 end Millipede.Comp.X64

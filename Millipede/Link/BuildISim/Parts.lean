@@ -15,7 +15,10 @@ so the facts of a member's part are the facts of its function over its callees' 
 the safety of its term under every meaning of the callees that meets their postconditions
 (`MpDef.LSafe.Statement`). `SrcLinkI` collects these facts with the order of the source modules,
 `RootSrcI` says what the root of the last source module is, `partsLink` gives the parts' `LinkSrcI`
-from them, and the open `PartsRoot.Statement` gives the parts' `RootOfI`.
+from them, and `partsRoot` gives the parts' `RootOfI`. `Mod.checkModule` refuses a module that gives
+one function two interfaces or whose inline function calls one not defined before it, so a part's
+imports resolve to earlier parts. The link refuses two exports of one name, so each import of a
+part means the one export of its name, and each member's part means what its member does.
 
 ## Theorem map
 
@@ -32,8 +35,17 @@ from them, and the open `PartsRoot.Statement` gives the parts' `RootOfI`.
 - `flatMap_split` and `partsResolve`: the parts resolve their imports in order, from `partImports`
   and `exportPart`.
 - `partsLink`: the parts fit together (`LinkSrcI`), from `partsResolve`, `PartFnI.contract` and
-  `ownSafe_of_lsafe`. `PartsRoot.Statement`, that the root of the last source module is the root
-  of the last part, is open.
+  `ownSafe_of_lsafe`.
+- `means_unique`: two exports of the parts that one import resolves to mean the same, from
+  `export_unique`, when the parts' export names are distinct.
+- `memberPart_heq` and `rootPart_heq`: a member's part means what its member does, and a root's
+  facts carry over to its part, when each import of the part means what the member it stands for
+  does, from `calleeIfaces_heq`, `FLib.sem_get_body` and `rootIs_heq`.
+- `partsMean`: each member's part means at the parts' link what its member means at `srcSems`, the
+  sources' meaning that gives each import the meaning of the part exporting it, by strong
+  induction in link order on `calleeMeans` and `memberPart_heq`.
+- `partsRoot`: the root of the last part is the program (`RootOfI`), from `partsMean`,
+  `means_unique`, `partsLink` and `rootPart_heq`.
 -/
 
 namespace Millipede
@@ -111,10 +123,10 @@ the interfaces declare as `ModSrcI.ifaceCosts` does charges. -/
 def _root_.Millipede.ModSrcI.ifaceStacks (m : ModSrcI) : StackEnv m.ownSigs :=
   (m.calleeIfaces (FRen.id m.ownSigs)).2 ▸ IfaceConv.stacks (m.calleeIfaces (FRen.id m.ownSigs)).1
 
-/-- Each function that module `m` inlines calls only functions defined before it, which come after it
-in the module's signatures. -/
+/-- Each function that module `m` inlines calls only imports and functions defined before it, which
+come after it in the module's signatures. -/
 def InlOrdered (m : ModSrcI) : Prop :=
-  ∀ e ∈ m.inl, ∀ c ∈ e.body.fnRen.toList, e.mem.idx < c.2.idx
+  ∀ e ∈ m.inl, ∀ c ∈ e.body.fnRen.toList, e.mem.idx < c.2.idx ∨ (m.own.locate c.2).isLeft
 
 /-- The source modules `ms` fit together, given the facts of their functions (proof-only evidence):
 each import resolves to an export of an earlier module, and every part of every module has the
@@ -125,10 +137,6 @@ structure SrcLinkI (ms : List ModSrcI) : Prop where
     ∃ j, ∃ hj : j < i, ResolvesIn x (ms[j]'(Nat.lt_trans hj hi))
   /-- the functions of each part meet their contracts and are safe -/
   fns : ∀ m ∈ ms, ∀ p ∈ m.parts, PartFnI p
-  /-- no two interfaces of a module name the same own function -/
-  distinct : ∀ m ∈ ms, (m.members.map (·.mem.idx)).Nodup
-  /-- each inline function's body calls only functions defined before it -/
-  inlOrdered : ∀ m ∈ ms, InlOrdered m
 
 /-- The last of the source modules `ms` holds a root that program `p` is at every meaning of the
 link of the sources (proof-only evidence), as `RootOfI` says, with each own function and import
@@ -193,6 +201,19 @@ theorem _root_.Millipede.IfaceConv.at_mem : (xs : List IfaceConv) → {s : FSig}
     (IfaceConv.at xs i).1 ∈ xs
   | _ :: _, _, .here => List.mem_cons_self
   | _ :: xs, _, .there i => List.mem_cons_of_mem _ (IfaceConv.at_mem xs i)
+
+/-- A function of a library with a body comes before each import in the library's signatures. -/
+theorem _root_.Millipede.FLib.idx_lt_of_locate {importSigs : List FSig} : {fnSigs : List FSig} → {s s' : FSig} →
+    (L : FLib importSigs fnSigs) → (mem : FMem s fnSigs) → {B : BodyAt fnSigs s} → L.body mem = some B →
+    (c : FMem s' fnSigs) → {i : FMem s' importSigs} → L.locate c = .inl i → mem.idx < c.idx
+  | _, _, _, .nil, _, _, h, _, _, _ => by simp [FLib.body] at h
+  | _, _, _, .cons _ _ _ _ _, _, _, _, .here, _, hl => by simp [FLib.locate] at hl
+  | _, _, _, .cons _ _ _ _ _, .here, _, _, .there _, _, _ => by simp [FMem.idx]
+  | _, _, _, .cons L _ _ _ _, .there mem, _, h, .there c, _, hl => by
+    simp only [FLib.body, Option.map_eq_some_iff] at h
+    obtain ⟨B, hB, -⟩ := h
+    have := FLib.idx_lt_of_locate L mem hB c hl
+    simp only [FMem.idx]; omega
 
 /-- An interface of a callee of a module is an import of the module or the interface of an own
 function with a name. -/
@@ -277,7 +298,7 @@ theorem InlFn.at?_toList {fnSigs : List FSig} (e : InlFn fnSigs) {s : FSig} (mem
 /-- The callees of the inline bodies that a part of a body with callees `fnRen` imports come after
 one of those callees, when each inline function calls only functions defined before it. -/
 theorem inlCallees_after {m : ModSrcI} (hio : InlOrdered m) {bodySigs : List FSig} (fnRen : FRen bodySigs m.ownSigs) :
-    ∀ c ∈ m.inlCallees fnRen, ∃ c0 ∈ fnRen.toList, c0.2.idx < c.2.idx := by
+    ∀ c ∈ m.inlCallees fnRen, ∃ c0 ∈ fnRen.toList, c0.2.idx < c.2.idx ∨ (m.own.locate c.2).isLeft := by
   -- the fold keeps only callees of inline bodies
   have fold : ∀ (inner acc : List ((s : FSig) × FMem s m.ownSigs)), ∀ c ∈ inner.foldl
       (fun acc c => if (fnRen.toList ++ acc).any (·.2.idx == c.2.idx) then acc else acc ++ [c]) acc,
@@ -320,6 +341,24 @@ theorem checkModule_membersOk {m : ModSrcI} (h : Mod.checkModule m = .ok ()) :
     simp only [Mod.checkModule, hf] at h
     split at h <;> (try split at h) <;> simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
 
+/-- A module that passed its checks gives each own function at most one interface. -/
+theorem checkModule_distinct {m : ModSrcI} (h : Mod.checkModule m = .ok ()) :
+    (m.members.map (·.mem.idx)).Nodup := by
+  refine Classical.byContradiction fun hn => ?_
+  simp only [Mod.checkModule] at h
+  repeat (first | split at h | simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
+
+/-- Each inline function of a module that passed its checks calls only functions defined before it. -/
+theorem checkModule_inlOrdered {m : ModSrcI} (h : Mod.checkModule m = .ok ()) : InlOrdered m := by
+  intro e he c hc
+  cases hf : m.inl.find? (fun e => !e.body.fnRen.toList.all fun c =>
+      e.mem.idx < c.2.idx || (m.own.locate c.2).isLeft) with
+  | none => have := List.find?_eq_none.1 hf e he; simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq] at this; exact this c hc
+  | some e2 =>
+    exfalso
+    simp only [Mod.checkModule, hf] at h
+    repeat (first | split at h | simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
+
 /-- A member of a library with a name has a body. -/
 theorem _root_.Millipede.FLib.body_of_name {importSigs : List FSig} : {fnSigs : List FSig} → {s : FSig} →
     (L : FLib importSigs fnSigs) → (mem : FMem s fnSigs) → {n : String} → L.name? mem = some n →
@@ -352,18 +391,20 @@ theorem memberAt_of_mem {m : ModSrcI} (hd : (m.members.map (·.mem.idx)).Nodup) 
     exact hd.2.2 _ ⟨x, hx, rfl⟩ _ (.inl (by simpa using hxe)) rfl
   simp [this]
 
-/-- Each export of a module that passed its checks and gives each own function at most one interface
-is the export of one of its parts, with the same interface: the part of the export's member, whose
+/-- Each export of a module that passed its checks is the export of one of its parts, with the same interface: the part of the export's member, whose
 interface is the member's own, because an exported member keeps its name and declared ceilings. -/
-theorem exportPart {m : ModSrcI} (hc : Mod.checkModule m = .ok ()) (hd : (m.members.map (·.mem.idx)).Nodup)
-    {e : MemberI m.ownSigs} (he : e ∈ m.exports) : ∃ q ∈ m.parts, ∃ e' ∈ q.exports, e'.conv = e.conv := by
+theorem exportPart {m : ModSrcI} (hc : Mod.checkModule m = .ok ())
+    {e : MemberI m.ownSigs} (he : e ∈ m.exports) : ∃ q ∈ m.parts,
+      (∃ B, m.own.body e.mem = some B ∧ q = m.memberPart e.mem e.conv.decl.name B) ∧
+      ∃ e' ∈ q.exports, e'.conv = e.conv := by
+  have hd := checkModule_distinct hc
   have hm : e ∈ m.members := (List.mem_filter.1 he).1
   have hx : e.exported = true := by simpa using (List.mem_filter.1 he).2
   have hok := checkModule_membersOk hc e hm
   simp only [memberOk, Bool.and_eq_true, beq_iff_eq] at hok
   obtain ⟨B, hB⟩ := FLib.body_of_name m.own e.mem hok.1.1
   -- the part of `e`'s member exports `e`'s interface
-  refine ⟨m.memberPart e.mem e.conv.decl.name B, ?_, _,
+  refine ⟨m.memberPart e.mem e.conv.decl.name B, ?_, ⟨B, hB, rfl⟩, _,
     (by simp only [ModSrcI.exports, ModSrcI.memberPart, List.filter_cons_of_pos, List.filter_nil]; exact List.mem_singleton_self _), ?_⟩
   · unfold ModSrcI.parts
     refine List.mem_append_left _ (List.mem_filterMap.2 ⟨⟨_, e.mem⟩, List.mem_reverse.2 (FMem.mem_all _), ?_⟩)
@@ -435,9 +476,12 @@ theorem partImports {m : ModSrcI} (hio : InlOrdered m) {before after : List ModS
         rw [FRen.toList_append, FRen.toList_ofList, List.mem_append] at hc
         rcases hc with hc | hc
         · exact FLib.body_callees_after m.own mem hB c hc
-        · obtain ⟨c0, hc0, hlt⟩ := inlCallees_after hio B.fnRen c hc
-          have := FLib.body_callees_after m.own mem hB c0 hc0
-          omega
+        · obtain ⟨c0, hc0, hlt | himp⟩ := inlCallees_after hio B.fnRen c hc
+          · have := FLib.body_callees_after m.own mem hB c0 hc0
+            omega
+          · cases hl : m.own.locate c.2 with
+            | inl i => exact FLib.idx_lt_of_locate m.own mem hB c.2 hl
+            | inr n => simp [hl] at himp
       -- the members come in decreasing index, so `c` is among those before `mem`
       have hpw := List.pairwise_reverse.2 (FMem.all_pairwise m.ownSigs)
       have hcm : c ∈ L1 ++ ⟨s, mem⟩ :: L2 := hL ▸ List.mem_reverse.2 (FMem.mem_all c.2)
@@ -488,25 +532,15 @@ theorem partsResolve {ms : List ModSrcI} (hc : ∀ m ∈ ms, Mod.checkModule m =
     rw [← List.drop_eq_getElem_cons, List.take_append_drop]
   obtain ⟨k, hk, before, after, hpk, hX⟩ := flatMap_split ModSrcI.parts ms _ hsplit
   rw [hX]
-  rcases partImports (hs.inlOrdered _ (List.getElem_mem hk)) hpk x hx with
+  rcases partImports (checkModule_inlOrdered (hc _ (List.getElem_mem hk))) hpk x hx with
     hx | ⟨q', hq', hr⟩
   · -- an import of the module resolves to an export of an earlier module, which one of its parts exports
     obtain ⟨j, hj, e, he, hR⟩ := hs.resolves k hk x hx
     have hjm : ms[j] ∈ ms.take k := List.mem_take_iff_getElem.2 ⟨j, by omega, rfl⟩
-    obtain ⟨q, hq, e', he', hconv⟩ := exportPart (hc _ (List.getElem_mem _))
-      (hs.distinct _ (List.getElem_mem _)) he
+    obtain ⟨q, hq, -, e', he', hconv⟩ := exportPart (hc _ (List.getElem_mem _)) he
     refine ⟨q, List.mem_append_left _ (List.mem_flatMap.2 ⟨_, hjm, hq⟩), e', he', ?_⟩
     simp only [ResolvesTo, hconv]; exact hR
   · exact ⟨q', List.mem_append_right _ hq', hr⟩
-
-/-- A program that the root of the last source module is at the link of the sources is the root of
-the last part at the link of the parts, when `Mod.buildAll` compiles the sources and `Mod.linkImage`
-links them. The link refuses two exports of one name, so each import of a part resolves to one
-export, and the parts' meaning of each own function is the source module's. It is open. -/
-def PartsRoot.Statement : Prop :=
-  ∀ (o : Compile.Options) (ms : List ModSrcI) (outs : List Mod.Out) (img : Image) (p : Program),
-    Mod.buildAll o ms = .ok outs → Mod.linkImage (Mod.x64Tgt o) outs = .ok img → SrcLinkI ms →
-    RootSrcI ms p → RootOfI (ms.flatMap ModSrcI.parts) p
 
 /-- The parts of source modules that passed their checks fit together when the sources fit together
 and the facts of their functions hold: the parts resolve their imports in order (`partsResolve`),
@@ -520,5 +554,384 @@ theorem partsLink {ms : List ModSrcI} (hc : ∀ m ∈ ms, Mod.checkModule m = .o
     exact hs.fns m hm q hq
   exact ⟨partsResolve hc hs, fun q hq => (fns q hq).contract,
     fun q hq calleeSems hm => ownSafe_of_lsafe (fns q hq) calleeSems hm⟩
+
+/-! ## The meaning of the parts
+
+At a meaning `partSems` of the link of the parts, each import of a source module means what the one
+part that exports its name means, so the sources have a meaning of their link, `srcSems`. Each
+member's part means at `partSems` what its member means at `srcSems` (`partsMean`), and the root's
+part sees at its imports what the root of its source module sees, so the root's facts carry over. -/
+
+/-- A meaning read across an interface implication is the same function up to the equal types. -/
+theorem transportSem_heq (x : IfaceConv) {d : IfaceDecl} (h : x.decl.Implies d)
+    (sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) (oracle : Oracle) :
+    x.transportSem h sem oracle ≍ sem oracle := by
+  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack⟩, res, outs, split, muts⟩ := x
+  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack⟩ := d
+  obtain ⟨-, hp, hr, -⟩ := id h
+  dsimp only at hp hr
+  subst hp hr
+  rfl
+
+/-- A member of a library at an import means what the imports' meaning gives that import. -/
+theorem _root_.Millipede.FLib.sem_get_locate (oracle : Oracle) {importSigs : List FSig} :
+    {fnSigs : List FSig} → {s : FSig} → (L : FLib importSigs fnSigs) → (c : FMem s fnSigs) →
+    {i : FMem s importSigs} → L.locate c = .inl i → ∀ calleeSems, (L.sem oracle calleeSems).get c = calleeSems.get i
+  | _, _, .nil, _, _, h, _ => by simp only [FLib.locate, Sum.inl.injEq] at h; subst h; rfl
+  | _, _, .cons _ _ _ _ _, .here, _, h, _ => by simp [FLib.locate] at h
+  | _, _, .cons L _ _ _ _, .there c, _, h, calleeSems => FLib.sem_get_locate oracle L c h calleeSems
+
+/-- A member of a library with a body means the body at the library's meaning of its callees. -/
+theorem _root_.Millipede.FLib.sem_get_body (oracle : Oracle) {importSigs : List FSig} :
+    {fnSigs : List FSig} → {s : FSig} → (L : FLib importSigs fnSigs) → (c : FMem s fnSigs) →
+    {B : BodyAt fnSigs s} → L.body c = some B → ∀ calleeSems, (L.sem oracle calleeSems).get c =
+      fun env w => B.body.denote oracle ((L.sem oracle calleeSems).pull B.fnRen) env w
+  | _, _, .nil, _, _, h, _ => by simp [FLib.body] at h
+  | _, _, .cons _ _ _ _ _, .here, _, h, _ => by
+    simp only [FLib.body, Option.some.injEq] at h; subst h
+    simp only [FLib.sem, FEnv.get, FEnv.pull_weaken]
+  | _, _, .cons L _ _ _ _, .there c, _, h, calleeSems => by
+    simp only [FLib.body, Option.map_eq_some_iff] at h
+    obtain ⟨B, hB, rfl⟩ := h
+    simp only [FLib.sem, FEnv.get, BodyAt.weaken, FEnv.pull_weaken]
+    exact FLib.sem_get_body oracle L c hB calleeSems
+
+/-- An environment built one member per interface gives at each member that member's meaning. -/
+theorem _root_.Millipede.FEnv.ofMem_get (oracle : Oracle) : (xs : List IfaceConv) →
+    (F : ∀ x ∈ xs, Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → {s : FSig} →
+    (i : FMem s (IfaceConv.sigs xs)) → (FEnv.ofMem xs F oracle).get i ≍ F _ (IfaceConv.at_mem xs i) oracle
+  | _ :: _, _, _, .here => HEq.rfl
+  | _ :: xs, _, _, .there i => FEnv.ofMem_get oracle xs _ i
+
+/-- Every environment of a nonempty list is a head and a tail. -/
+theorem _root_.Millipede.FEnv.exists_cons {s : FSig} {fnSigs : List FSig} (Z : FEnv (s :: fnSigs)) :
+    ∃ f Z', Z = .cons f Z' := by cases Z; exact ⟨_, _, rfl⟩
+
+theorem _root_.Millipede.FEnv.cons_heq {s s' : FSig} {fnSigs fnSigs' : List FSig} (hs : s = s')
+    (hl : fnSigs = fnSigs') {f : Env s.params → World → s.ret.carrier × World}
+    {f' : Env s'.params → World → s'.ret.carrier × World} {Z : FEnv fnSigs} {Z' : FEnv fnSigs'}
+    (hf : f ≍ f') (hZ : Z ≍ Z') : FEnv.cons f Z ≍ FEnv.cons f' Z' := by
+  subst hs hl; cases hf; cases hZ; rfl
+
+theorem _root_.Millipede.FEnv.pull_heq {fnSigs fnSigs' bodySigs : List FSig} (h : fnSigs = fnSigs')
+    {Z : FEnv fnSigs} {Z' : FEnv fnSigs'} {fnRen : FRen bodySigs fnSigs} {fnRen' : FRen bodySigs fnSigs'}
+    (hZ : Z ≍ Z') (hR : fnRen ≍ fnRen') : Z.pull fnRen = Z'.pull fnRen' := by
+  subst h; cases hZ; cases hR; rfl
+
+/-- Reading an environment through the renaming of two lists and then back to the first list is
+reading it through the first renaming. -/
+theorem _root_.Millipede.FEnv.pull_append_inl {fnSigs' more : List FSig} (Z : FEnv fnSigs')
+    (other : FRen more fnSigs') : {bodySigs : List FSig} → (fnRen : FRen bodySigs fnSigs') →
+    (Z.pull (fnRen.append other)).pull (FRen.inl bodySigs more) = Z.pull fnRen
+  | _, .nil => rfl
+  | _, .cons c fnRen => by
+    simp only [FRen.append, FRen.inl, FEnv.pull, FEnv.get, FEnv.pull_weaken, FEnv.pull_append_inl Z other fnRen]
+
+theorem _root_.Millipede.FEnv.get_heq_here {s s' : FSig} {fnSigs : List FSig} (h : s' = s)
+    (f : Env s.params → World → s.ret.carrier × World) (Z : FEnv fnSigs) (c : FMem s' (s :: fnSigs))
+    (hc : c ≍ (FMem.here : FMem s (s :: fnSigs))) : (FEnv.cons f Z).get c ≍ f := by
+  subst h; cases hc; rfl
+
+/-- The environment of the interfaces of a body's callees means at each callee what the module's
+meaning `sems` gives it, when each meaning of which `P` holds at the interface of a member is that
+member's. -/
+theorem calleeIfaces_heq (m : ModSrcI)
+    {P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop}
+    (sems : Oracle → FEnv m.ownSigs)
+    (hP : ∀ {s : FSig} (c : FMem s m.ownSigs) f, P (m.ifaceAt c).1 f → ∀ oracle, f oracle ≍ (sems oracle).get c) :
+    {bodySigs : List FSig} → (fnRen : FRen bodySigs m.ownSigs) →
+    (X : Oracle → FEnv (IfaceConv.sigs (m.calleeIfaces fnRen).1)) → FEnv.AllOf P _ X →
+    ∀ oracle, X oracle ≍ (sems oracle).pull fnRen
+  | _, .nil, X, _, oracle => by
+    have : ∀ Z : FEnv [], Z = .nil := fun Z => by cases Z; rfl
+    rw [this (X oracle)]; rfl
+  | _, .cons c fnRen, X, hall, oracle => by
+    obtain ⟨f, Z, hZ⟩ := FEnv.exists_cons (X oracle)
+    have h1 := hP c _ hall.1 oracle
+    have h2 := calleeIfaces_heq m sems hP fnRen _ hall.2 oracle
+    simp only [hZ] at h1 h2 ⊢
+    exact FEnv.cons_heq (m.ifaceAt c).2 (m.calleeIfaces fnRen).2 h1 h2
+
+/-- The export of the part of member `mem` means at the part's imports' meaning `partSems` what the
+member means at its module's, when each of the part's imports means what its member does: the part's
+body is the member's, over the interfaces of the member's callees. -/
+theorem memberPart_heq (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String)
+    (B : BodyAt m.ownSigs s) (hB : m.own.body mem = some B) (srcSems : Oracle → FEnv (IfaceConv.sigs m.imports))
+    {P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop}
+    (hP : ∀ {s : FSig} (c : FMem s m.ownSigs) f, P (m.ifaceAt c).1 f →
+      ∀ oracle, f oracle ≍ (m.own.sem oracle (srcSems oracle)).get c)
+    (q : ModSrcI) (hq : q = m.memberPart mem n B) (partSems : Oracle → FEnv (IfaceConv.sigs q.imports))
+    (hall : FEnv.AllOf P q.imports partSems) :
+    ∀ e ∈ q.exports, ∀ oracle, (q.own.sem oracle (partSems oracle)).get e.mem ≍ (m.own.sem oracle (srcSems oracle)).get mem := by
+  subst hq
+  intro e he oracle
+  -- the part's one export is its member
+  simp only [ModSrcI.exports, ModSrcI.memberPart, List.filter_cons_of_pos, List.filter_nil] at he
+  cases he with
+  | tail _ h => cases h
+  | head =>
+  have hX := calleeIfaces_heq m (fun oracle => m.own.sem oracle (srcSems oracle)) hP _ partSems hall oracle
+  rw [FLib.sem_get_body oracle m.own mem hB]
+  refine (FEnv.get_heq_here (m.memberIface mem n).2 _ _ _ (cast_heq _ _)).trans (heq_of_eq ?_)
+  -- the part reads its imports as the member reads its callees
+  funext env w
+  congr 1
+  refine (FEnv.pull_heq (m.calleeIfaces _).2 hX ?_).trans (FEnv.pull_append_inl _ _ _)
+  first | exact eqRec_heq _ _ | exact cast_heq _ _ | exact HEq.symm (eqRec_heq _ _) | simp [eq_mpr_eq_cast, cast_heq]
+
+/-- A root's facts carry over to the same root read across equal signature lists. -/
+theorem rootIs_heq {fnSigs fnSigs' : List FSig} (h : fnSigs = fnSigs') {r : LibRootI fnSigs}
+    {r' : LibRootI fnSigs'} {sems : Oracle → FEnv fnSigs} {sems' : Oracle → FEnv fnSigs'} {costs : CostEnv fnSigs}
+    {costs' : CostEnv fnSigs'} {stacks : StackEnv fnSigs} {stacks' : StackEnv fnSigs'} {p : Program}
+    (hr : r ≍ r') (hsems : ∀ oracle, sems oracle ≍ sems' oracle) (hcost : costs ≍ costs') (hstack : stacks ≍ stacks')
+    (hroot : RootIs r sems costs stacks p ∧ ∀ oracle, r.Safe oracle (sems oracle)) :
+    RootIs r' sems' costs' stacks' p ∧ ∀ oracle, r'.Safe oracle (sems' oracle) := by
+  subst h; cases hr; cases hcost; cases hstack
+  obtain rfl : sems = sems' := funext fun oracle => eq_of_heq (hsems oracle)
+  exact hroot
+
+/-- A root's facts at the meaning of its module's members carry over to the root's part, whose
+imports are the interfaces of all of them, when each of the part's imports means what its member
+does. -/
+theorem rootPart_heq (m : ModSrcI) (r : LibRootI m.ownSigs) (srcSems : Oracle → FEnv (IfaceConv.sigs m.imports))
+    {P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop}
+    (hP : ∀ {s : FSig} (c : FMem s m.ownSigs) f, P (m.ifaceAt c).1 f →
+      ∀ oracle, f oracle ≍ (m.own.sem oracle (srcSems oracle)).get c)
+    (q : ModSrcI) (hq : q = m.rootPart r) (partSems : Oracle → FEnv (IfaceConv.sigs q.imports))
+    (hall : FEnv.AllOf P q.imports partSems) {p : Program}
+    (h : RootIs r (fun oracle => m.own.sem oracle (srcSems oracle)) m.ifaceCosts m.ifaceStacks p ∧
+      ∀ oracle, r.Safe oracle (m.own.sem oracle (srcSems oracle)))
+    (r' : LibRootI q.ownSigs) (hr' : q.root = some r') :
+    RootIs r' (fun oracle => q.own.sem oracle (partSems oracle)) q.costs q.stacks p ∧
+      ∀ oracle, r'.Safe oracle (q.own.sem oracle (partSems oracle)) := by
+  subst hq
+  cases Option.some.inj hr'
+  have hX := calleeIfaces_heq m (fun oracle => m.own.sem oracle (srcSems oracle)) hP _ partSems hall
+  -- the part's signatures are the module's, read through `calleeIfaces`
+  refine rootIs_heq (m.calleeIfaces (FRen.id m.ownSigs)).2.symm ?_ (fun oracle => ?_) ?_ ?_ h
+  · first | exact (cast_heq _ _).symm | exact (eqRec_heq _ _).symm | simp [eq_mpr_eq_cast, cast_heq]
+  · have := hX oracle; rw [FEnv.pull_id] at this; exact this.symm
+  · first | exact eqRec_heq _ _ | exact cast_heq _ _ | (simp only [ModSrcI.ifaceCosts]; exact eqRec_heq _ _)
+  · first | exact eqRec_heq _ _ | exact cast_heq _ _ | (simp only [ModSrcI.ifaceStacks]; exact eqRec_heq _ _)
+
+/-- A part of a module exports at most one function, so its export names are distinct. -/
+theorem parts_exportNames_nodup {m q : ModSrcI} (h : q ∈ m.parts) : q.exportNames.Nodup := by
+  simp only [ModSrcI.parts, List.mem_append, List.mem_filterMap, Option.mem_toList,
+    Option.map_eq_some_iff] at h
+  rcases h with ⟨⟨_, mem⟩, -, h⟩ | ⟨r, -, rfl⟩
+  · split at h
+    · cases h; simp [ModSrcI.exportNames, ModSrcI.exports, ModSrcI.memberPart]
+    · cases h
+  · simp [ModSrcI.exportNames, ModSrcI.exports, ModSrcI.rootPart]
+
+/-- A flattened list has no repeats and lies within another flattened list when the two lists align
+and each piece of the first has no repeats and lies within its partner, which the second, without
+repeats, keeps apart. -/
+theorem nodup_flatMap_of_sub {α β γ : Type _} (A : α → List γ) (B : β → List γ) : ∀ (xs : List α) (ys : List β),
+    xs.length = ys.length → (∀ i (h1 : i < xs.length) (h2 : i < ys.length), (A xs[i]).Nodup ∧ ∀ a ∈ A xs[i], a ∈ B ys[i]) →
+    (ys.flatMap B).Nodup → (xs.flatMap A).Nodup ∧ ∀ a ∈ xs.flatMap A, a ∈ ys.flatMap B
+  | [], _, _, _, _ => by simp
+  | _ :: _, [], hl, _, _ => by simp at hl
+  | _ :: xs, _ :: ys, hl, h, hn => by
+    simp only [List.flatMap_cons, List.nodup_append] at hn ⊢
+    obtain ⟨ih1, ih2⟩ := nodup_flatMap_of_sub A B xs ys (by simpa using hl)
+      (fun i h1 h2 => h (i + 1) (by simpa using h1) (by simpa using h2)) hn.2.1
+    have h0 := h 0 (by simp) (by simp)
+    refine ⟨⟨h0.1, ih1, fun a ha b hb => hn.2.2 a (h0.2 a ha) b (ih2 b hb)⟩, fun a ha => ?_⟩
+    rcases List.mem_append.1 ha with ha | ha
+    · exact List.mem_append_left _ (h0.2 a ha)
+    · exact List.mem_append_right _ (ih2 a ha)
+
+/-- A map without repeats takes distinct members of the list to distinct values. -/
+theorem nodup_map_inj {α β : Type _} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup →
+    ∀ {x y : α}, x ∈ l → y ∈ l → f x = f y → x = y
+  | [], _, _, _, hx, _, _ => nomatch hx
+  | _ :: _, h, _, _, hx, hy, hf => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at h
+    cases hx with
+    | head => cases hy with
+      | head => rfl
+      | tail _ hy => exact absurd hf.symm (h.1 _ hy)
+    | tail _ hx => cases hy with
+      | head => exact absurd hf (h.1 _ hx)
+      | tail _ hy => exact nodup_map_inj h.2 hx hy hf
+
+/-- Two exports of the parts with one name are one export of one part, when the parts' export names
+are distinct. -/
+theorem export_unique {ps : List ModSrcI} (hnd : (ps.flatMap ModSrcI.exportNames).Nodup) :
+    ∀ {j1 j2 : Nat} {h1 : j1 < ps.length} {h2 : j2 < ps.length} {e1 : MemberI (ps[j1]'h1).ownSigs}
+      {e2 : MemberI (ps[j2]'h2).ownSigs},
+    e1 ∈ (ps[j1]'h1).exports → e2 ∈ (ps[j2]'h2).exports → e1.conv.decl.name = e2.conv.decl.name →
+    j1 = j2 ∧ e1 ≍ e2 := by
+  induction ps with
+  | nil => intro j1; simp
+  | cons q ps ih =>
+    intro j1 j2 h1 h2 e1 e2 he1 he2 hn
+    simp only [List.flatMap_cons, List.nodup_append] at hnd
+    have name : ∀ {j} {h : j < ps.length} {e : MemberI (ps[j]'h).ownSigs}, e ∈ (ps[j]'h).exports → e.conv.decl.name ∈ ps.flatMap ModSrcI.exportNames :=
+      fun he => List.mem_flatMap.2 ⟨_, List.getElem_mem _, List.mem_map_of_mem he⟩
+    cases j1 <;> cases j2
+    · refine ⟨rfl, heq_of_eq ?_⟩
+      exact nodup_map_inj hnd.1 he1 he2 hn
+    · exact absurd hn (hnd.2.2 _ (List.mem_map_of_mem he1) _ (name he2))
+    · exact absurd hn.symm (hnd.2.2 _ (List.mem_map_of_mem he2) _ (name he1))
+    · obtain ⟨rfl, h⟩ := ih hnd.2.1 he1 he2 hn
+      exact ⟨rfl, h⟩
+
+/-- Two meanings of one import, each what an export of the parts means at their meaning `partSems`,
+are one, when the parts' export names are distinct. -/
+theorem means_unique {ps : List ModSrcI} (hnd : (ps.flatMap ModSrcI.exportNames).Nodup)
+    (partSems : (t : Nat) → (ht : t < ps.length) → Oracle → FEnv (IfaceConv.sigs ps[t].imports))
+    {x : IfaceConv} {f1 f2 : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World}
+    {j1 j2 : Nat} {h1 : j1 < ps.length} {h2 : j2 < ps.length}
+    (m1 : MeansExport x f1 ps[j1] (partSems j1 h1)) (m2 : MeansExport x f2 ps[j2] (partSems j2 h2)) : f1 = f2 := by
+  obtain ⟨e1, he1, hR1, rfl⟩ := m1
+  obtain ⟨e2, he2, hR2, rfl⟩ := m2
+  obtain ⟨rfl, h⟩ := export_unique hnd he1 he2 (hR1.1.name.trans hR2.1.name.symm)
+  cases eq_of_heq h
+  rfl
+
+section PartsMean
+
+variable {ms : List ModSrcI} (hc : ∀ m ∈ ms, Mod.checkModule m = .ok ()) (hs : SrcLinkI ms)
+  (partSems : (t : Nat) → (ht : t < (ms.flatMap ModSrcI.parts).length) → Oracle →
+    FEnv (IfaceConv.sigs (ms.flatMap ModSrcI.parts)[t].imports))
+
+include hc hs in
+/-- Each import of a source module is what some part exports, with a meaning at `partSems`: the
+export of the part of the member of an earlier module that the import resolves to. -/
+theorem partExported {k : Nat} {hk : k < ms.length} {x : IfaceConv} (hx : x ∈ ms[k].imports) :
+    ∃ f, ∃ t, ∃ ht : t < (ms.flatMap ModSrcI.parts).length,
+      MeansExport x f (ms.flatMap ModSrcI.parts)[t] (partSems t ht) := by
+  obtain ⟨j, hj, e, he, hR⟩ := hs.resolves k hk x hx
+  obtain ⟨q, hq, -, e', he', hconv⟩ := exportPart (hc _ (List.getElem_mem _)) he
+  obtain ⟨t, ht, rfl⟩ := List.getElem_of_mem (List.mem_flatMap.2 ⟨_, List.getElem_mem (Nat.lt_trans hj hk), hq⟩)
+  exact ⟨_, t, ht, e', he', by simp only [ResolvesTo, hconv]; exact hR, rfl⟩
+
+/-- The meaning of the sources' imports at the parts' meaning `partSems`: each import means what the
+part that exports it means. -/
+noncomputable def srcSems (k : Nat) (hk : k < ms.length) : Oracle → FEnv (IfaceConv.sigs ms[k].imports) :=
+  FEnv.ofMem ms[k].imports fun _ hx => Classical.choose (partExported hc hs partSems hx)
+
+include hc hs in
+/-- An import of a source module means at `srcSems` what an export of a part means. -/
+theorem srcSems_means {k : Nat} {hk : k < ms.length} {s : FSig} (i : FMem s (IfaceConv.sigs ms[k].imports)) :
+    ∃ t ht, MeansExport (IfaceConv.at _ i).1 (Classical.choose (partExported hc hs partSems (IfaceConv.at_mem _ i)))
+      (ms.flatMap ModSrcI.parts)[t] (partSems t ht) :=
+  Classical.choose_spec (partExported hc hs partSems (IfaceConv.at_mem _ i))
+
+variable (hnd : ((ms.flatMap ModSrcI.parts).flatMap ModSrcI.exportNames).Nodup)
+  (hlink : LinkMeaning (ms.flatMap ModSrcI.parts) partSems)
+
+/-- What the export of part `t` means at `partSems` is what its member means at `srcSems`. -/
+def PartMeans (t : Nat) : Prop :=
+  ∀ (ht : t < (ms.flatMap ModSrcI.parts).length) k (hk : k < ms.length) {s : FSig} (mem : FMem s ms[k].ownSigs) n B,
+    ms[k].own.body mem = some B → (ms.flatMap ModSrcI.parts)[t] = ms[k].memberPart mem n B →
+    ∀ e : MemberI (ms.flatMap ModSrcI.parts)[t].ownSigs, e ∈ (ms.flatMap ModSrcI.parts)[t].exports → ∀ oracle,
+      ((ms.flatMap ModSrcI.parts)[t].own.sem oracle (partSems t ht oracle)).get e.mem ≍
+        (ms[k].own.sem oracle (srcSems hc hs partSems k hk oracle)).get mem
+
+include hnd in
+/-- A meaning that an export of a part before part `t` gives the interface of member `c` of a source
+module is the member's meaning at `srcSems`, when the exports of those parts mean their members'
+meanings. An import of the module is the one part's export of its name, which `srcSems` chose; an own
+function is its part's export, the only one of its name. -/
+theorem calleeMeans {t : Nat} (ht : t < (ms.flatMap ModSrcI.parts).length) (ih : ∀ j < t, PartMeans hc hs partSems j)
+    {k : Nat} (hk : k < ms.length) {s : FSig} (c : FMem s ms[k].ownSigs)
+    (f : Oracle → Env (ms[k].ifaceAt c).1.params → World → (ms[k].ifaceAt c).1.decl.fsig.ret.carrier × World)
+    (hf : ∃ j, ∃ hj : j < t, MeansExport (ms[k].ifaceAt c).1 f (ms.flatMap ModSrcI.parts)[j] (partSems j (Nat.lt_trans hj ht))) :
+    ∀ oracle, f oracle ≍ (ms[k].own.sem oracle (srcSems hc hs partSems k hk oracle)).get c := by
+  obtain ⟨j, hj, hm⟩ := hf
+  intro oracle
+  revert f
+  cases hl : ms[k].own.locate c with
+  | inl i =>
+    -- an import: the meaning that `srcSems` chose
+    have hx : ms[k].ifaceAt c = IfaceConv.at ms[k].imports i := by simp only [ModSrcI.ifaceAt, hl]
+    rw [hx, FLib.sem_get_locate oracle _ c hl]
+    intro f hm
+    obtain ⟨t0, ht0, h0⟩ := srcSems_means hc hs partSems i
+    rw [means_unique hnd partSems hm h0]
+    exact (FEnv.ofMem_get oracle ms[k].imports
+      (fun _ hx => Classical.choose (partExported hc hs partSems (k := k) (hk := hk) hx)) i).symm
+  | inr n =>
+    -- an own function: the export of its part
+    have hx : ms[k].ifaceAt c = ms[k].memberIface c n := by simp only [ModSrcI.ifaceAt, hl]
+    rw [hx]
+    intro f hm
+    obtain ⟨B, hB⟩ := FLib.body_of_name _ c (FLib.name_of_locate _ c hl)
+    have hmp : ms[k].memberPart c n B ∈ ms[k].parts := by
+      unfold ModSrcI.parts
+      exact List.mem_append_left _ (memberPart_mem_filterMap ms[k] (List.mem_reverse.2 (FMem.mem_all c))
+        (FLib.name_of_locate _ c hl) hB)
+    obtain ⟨tc, htc, hpc⟩ := List.getElem_of_mem (List.mem_flatMap.2 ⟨_, List.getElem_mem hk, hmp⟩)
+    have hres : ResolvesIn (ms[k].memberIface c n).1 (ms.flatMap ModSrcI.parts)[tc] := by
+      rw [hpc]; exact memberIface_resolves ms[k] c n B
+    obtain ⟨ec, hec, hRc⟩ := hres
+    obtain ⟨e1, he1, hR1, rfl⟩ := hm
+    obtain ⟨rfl, -⟩ := export_unique hnd he1 hec (hR1.1.name.trans hRc.1.name.symm)
+    exact (transportSem_heq _ _ _ _).trans (ih j hj _ k hk c n B hB hpc e1 he1 oracle)
+
+include hnd hlink in
+/-- Each export of a part means at `partSems` what its member means at `srcSems`, by strong induction
+in link order. -/
+theorem partsMean : ∀ t, PartMeans hc hs partSems t := by
+  intro t
+  induction t using Nat.strongRecOn with
+  | _ t ih =>
+    intro ht k hk s mem n B hB hpt
+    exact memberPart_heq _ mem n B hB _ (calleeMeans hc hs partSems hnd ht ih hk) _ hpt _ (hlink t ht)
+
+end PartsMean
+
+/-- A program that the root of the last source module is at every meaning of the link of the
+sources is the root of the last part at every meaning of the link of the parts, when the sources
+passed their checks and fit together and the parts' export names are distinct. At a meaning of the
+parts' link, the sources' imports mean what the parts that export them mean (`srcSems`), which is a
+meaning of the sources' link because each part means what its member does (`partsMean`), and the
+root's part sees at each import what the root sees at the member or import it stands for. -/
+theorem partsRoot {ms : List ModSrcI} {p : Program} (hc : ∀ m ∈ ms, Mod.checkModule m = .ok ())
+    (hs : SrcLinkI ms) (hnd : ((ms.flatMap ModSrcI.parts).flatMap ModSrcI.exportNames).Nodup)
+    (hroot : RootSrcI ms p) : RootOfI (ms.flatMap ModSrcI.parts) p := by
+  refine ⟨?_, hroot.safe⟩
+  obtain ⟨i, hi, r, hlast, hr, hR⟩ := hroot.last
+  -- the root's part is the last part
+  have hms : ms = ms.take i ++ [ms[i]] := by
+    conv => lhs; rw [← List.take_append_drop i ms]
+    rw [List.drop_eq_getElem_cons hi, List.drop_eq_nil_of_le (by omega)]
+  obtain ⟨t, ht, htl, hpt⟩ : ∃ t, ∃ ht : t < (ms.flatMap ModSrcI.parts).length,
+      t + 1 = (ms.flatMap ModSrcI.parts).length ∧ (ms.flatMap ModSrcI.parts)[t] = ms[i].rootPart r := by
+    obtain ⟨X, hp⟩ : ∃ X, ms[i].parts = X ++ [ms[i].rootPart r] := ⟨_, by unfold ModSrcI.parts; rw [hr]; rfl⟩
+    have hb : ms.flatMap ModSrcI.parts = ((ms.take i).flatMap ModSrcI.parts ++ X) ++ [ms[i].rootPart r] := by
+      conv => lhs; rw [hms]
+      rw [List.flatMap_append, List.flatMap_singleton, List.append_assoc, ← hp]
+    rw [hb]
+    refine ⟨((ms.take i).flatMap ModSrcI.parts ++ X).length, by simp, by simp; omega, ?_⟩
+    first | simp | exact List.getElem_concat_length rfl
+  have hsome : ((ms.flatMap ModSrcI.parts)[t]).root.isSome := by rw [hpt]; rfl
+  obtain ⟨r', hr'⟩ := Option.isSome_iff_exists.1 hsome
+  refine ⟨t, ht, r', htl, hr', fun partSems hlink hmeets => ?_⟩
+  -- the sources' meaning at the parts' meaning is a meaning of their link
+  have hmean := partsMean hc hs partSems hnd hlink
+  have link : LinkMeaning ms (srcSems hc hs partSems) := fun k hk => by
+    refine FEnv.ofMem_allOf _ _ _ fun x hx => ?_
+    obtain ⟨j, hj, e, he, hRe⟩ := hs.resolves k hk x hx
+    obtain ⟨q, hq, ⟨B, hB, hqB⟩, e', he', hconv⟩ := exportPart (hc _ (List.getElem_mem _)) he
+    obtain ⟨t, ht, rfl⟩ := List.getElem_of_mem (List.mem_flatMap.2 ⟨_, List.getElem_mem (Nat.lt_trans hj hk), hq⟩)
+    have h0 : MeansExport x _ (ms.flatMap ModSrcI.parts)[t] (partSems t ht) :=
+      ⟨e', he', by simp only [ResolvesTo, hconv]; exact hRe, rfl⟩
+    obtain ⟨t1, ht1, h1⟩ := Classical.choose_spec (partExported hc hs partSems hx)
+    refine ⟨j, hj, e, he, hRe, funext fun oracle => eq_of_heq ?_⟩
+    rw [means_unique hnd partSems h1 h0]
+    exact ((transportSem_heq _ _ _ _).trans (hmean t ht j _ e.mem _ B hB hqB e' he' oracle)).trans
+      (transportSem_heq _ _ _ _).symm
+  have meets : ∀ k (hk : k < ms.length) oracle, (srcSems hc hs partSems k hk oracle).Meets ms[k].posts := by
+    intro k hk oracle
+    refine FEnv.ofMem_meets _ _ oracle fun x hx => ?_
+    obtain ⟨t, ht, e, he, hRe, hf⟩ := Classical.choose_spec (partExported hc hs partSems hx)
+    rw [hf]
+    exact FnMeets.transport hRe.1 (((partsLink hc hs).meets _ (List.getElem_mem ht) e he).meets oracle _ (hmeets t ht oracle))
+  exact rootPart_heq ms[i] r _ (calleeMeans hc hs partSems hnd ht (fun j _ => hmean j) hi) _ hpt _ (hlink _ _)
+    (hR _ link meets) r' hr'
 
 end Millipede.Comp.X64

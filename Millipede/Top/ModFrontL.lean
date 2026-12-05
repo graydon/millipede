@@ -556,7 +556,8 @@ interface names its member at the convention its types give (`Mod.memberOk`), ea
 padding in its caller's memory
 (`Mod.exportCanon`), each export declares at least its static stack (`ModSrcI.stacks`), and no call
 by body names one of its functions
-or imports (`ModSrcI.byBodyClash`). -/
+or imports (`ModSrcI.byBodyClash`), no two interfaces name the same function, and each inline
+function calls only imports and functions defined before it. -/
 def checkModule (m : ModSrcI) : Except String Unit := do
   if m.root.isSome && !m.exports.isEmpty then
     throw s!"module {m.name}: the module with the root program exports"
@@ -570,6 +571,11 @@ def checkModule (m : ModSrcI) : Except String Unit := do
     throw s!"module {m.name}: export {e.conv.decl.name} declares {e.conv.decl.stackCeil} bytes of stack, below its static bound of {m.stacks.get e.mem} bytes"
   if let some n := m.byBodyClash then
     throw s!"module {m.name}: a call by body names {n}, which is one of its functions or imports"
+  unless (m.members.map (·.mem.idx)).Nodup do
+    throw s!"module {m.name}: two interfaces name the same function"
+  if let some e := m.inl.find? (fun e => !e.body.fnRen.toList.all fun c =>
+      e.mem.idx < c.2.idx || (m.own.locate c.2).isLeft) then
+    throw s!"module {m.name}: inline function {(m.own.name? e.mem).getD "import"} calls an own function not defined before it"
 
 /-- The parts `ps` compiled in order by `Mod.buildPart` under options `o`, each against the
 signatures `sigs` and those that the parts before it export. -/
