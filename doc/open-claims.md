@@ -158,14 +158,19 @@ are not affected.
   pointer of a result larger than two words, is refused, because the backend passes no word on the
   stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
   (`Comp.X64.Pre`, Millipede/Link/X64Abi.lean) already follow the C rule, in which word 7 and up lie
-  in order above the return address. The code does not: the caller would store those words below
-  `rsp`, lower `rsp` by an even number of words before the call and raise it after the return, and
-  the callee would load each word it reads from `[rbp + 16 + 8i]` at entry. The selector's call and
-  return laws (`Sel.AbiOps.Laws.run_call`, `run_tail`) place the callee's activation right below
-  the caller's, and the stack bound (`Lin.Prog.stackBytes`) charges an activation its frame and its
-  data block only, so both must change with it, and so must the call of a C function
-  (`X64.cCallBlock`, Millipede/Link/CCallSim.lean), whose trusted ABI (`CFn.Returns`) must let the C
-  function write its stack words.
+  in order above the return address. In the C layout the caller keeps those words in an outgoing
+  area at the bottom of its own frame, so the callee's activation stays right below the caller's
+  (`Sel.AbiOps.Laws.run_call`, `run_tail`) and the stack bound charges only the larger caller frame.
+  The frame relation fixes the bottom of every frame, though, because the save word of preserved
+  location `x` is frame word `x` and slot `x` is frame word `x - c` (`Sel.Conv`, `X64.slotMem`), and
+  a caller that keeps values across calls uses those save words. So the outgoing area first needs a
+  layout with the slots from `rsp` up and the save words above them, which every frame lemma of
+  Millipede/Target/Sel*.lean and the x64 laws read. On that layout the caller reserves its first
+  slots as the area and fills them with moves, the call passes those slots as its stack words, and
+  the callee loads `[rbp + 16 + 8i]` into each stack parameter's location at entry. A call of a C
+  function (`X64.cCallBlock`, Millipede/Link/CCallSim.lean) may instead lower `rsp` around the call,
+  and its trusted ABI (`CFn.Returns`, which keeps Millipede's memory from the return address up)
+  must then let the C function write its stack words.
 - `Mod.build` refuses an export whose code would follow another convention than its types give
   (`ModSrc.exportConvOk`, Millipede/Top/ModFront.lean). The lowering reads a callee's convention
   off its body (`Exp.wordParam`, `Exp.wordRet`, Millipede/Compile/Lower.lean), so the refused
