@@ -10,10 +10,6 @@ public import Millipede.Top.Modules
 The linker computes the stack bound from each function's frame, data block and callees alone.
 `stackOf_eq` shows that the linker's bound is `Lin.Prog.stackBytes` of the program, so the linked image asks for exactly the
 stack of its Lin program, as a whole-program image does.
-
-`compile_congr` shows that a module's compile reads the signatures it is given only at the
-functions it imports, so a change of a function's body that keeps its signature leaves the objects
-of the modules that import it unchanged.
 -/
 
 namespace Millipede.Mod
@@ -86,26 +82,4 @@ theorem stackOf_eq (frameModel : FrameModel) (P : Lin.Prog) (hc : noCCalls P.fun
 
 /-! ## A module's object depends on its imports' signatures only -/
 
-theorem mapM_congr {α β ε : Type} {f g : α → Except ε β} :
-    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.mapM f = l.mapM g
-  | [], _ => rfl
-  | x :: xs, h => by
-    simp only [List.mapM_cons, h x List.mem_cons_self,
-      mapM_congr (l := xs) fun y hy => h y (List.mem_cons_of_mem _ hy)]
-
-theorem importSigs_congr {s : Src} {sigs sigs' : String → Option Sig}
-    (h : ∀ n ∈ s.imports, sigs n = sigs' n) : importSigs s sigs = importSigs s sigs' := by
-  unfold importSigs
-  exact mapM_congr fun n hn => by simp only [h n hn]
-
-/-- A module's compile reads the signatures it is given only at the functions it imports: two
-lookups that agree there give the same object, the same exports and the same refusal. So a change
-of an imported function's body that keeps its signature gives the importing module the same
-object bytes. -/
-theorem compile_congr (T : Tgt) (o : Compile.Options) (s : Src) {sigs sigs' : String → Option Sig}
-    (h : ∀ n ∈ s.imports, sigs n = sigs' n) : compile T o s sigs = compile T o s sigs' := by
-  unfold compile compileCalls
-  rw [importSigs_congr h]
-
 end Millipede.Mod
-

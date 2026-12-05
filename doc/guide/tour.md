@@ -719,9 +719,7 @@ The writer emits a static ELF executable. The loader model is a Lean function th
 `execve` does, and the format law says that loading the written bytes gives exactly the image's
 initial state, which a last theorem shows is a correct start for the simulation of selection.
 
-ELF relocatable objects have a writer and a reader model, and a program's object links to the same image as its executable. System linkers
-link these objects in tests, and the x64 Linux object of a program with C calls runs as its source
-when the linker does what `SysLink` assumes.
+ELF relocatable objects have a writer, and system linkers link these objects with C code in tests.
 
 Where this lives: `Millipede/Compile/`: Assemble, AssembleLaws (`Asm.assembleObj_text`),
 AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.load_write`), `Pe/`
@@ -853,7 +851,7 @@ source, is slow and is not in the gate.
 | Core passes, `scripts/check/opt-compare.sh` | a sample of programs compiled with the passes on and off, | that the passes keep behaviour |
 | Co-simulation and encoding, `scripts/targets/cosim.sh`, `scripts/targets/x64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
 | ELF and loader checks, `scripts/targets/elf-check.sh` | good and corrupted files against the loader model and system tools | the loader models |
-| Relocatable objects, `scripts/targets/elfrel-check.sh` | good and corrupted files against system tools and independent readers; links by GNU ld and ld.lld | the writer and reader model of Section 19 |
+| Relocatable objects, `scripts/targets/elfrel-check.sh` | written files against system tools and an independent reader; links by GNU ld and ld.lld | the writer of Section 19 |
 | Modules, `scripts/check/modules-check.sh`, `scripts/check/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
 | Bound check, `scripts/check/bound-check.sh` | registered programs run under qemu, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
 | Format check, `scripts/check/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |

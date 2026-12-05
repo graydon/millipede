@@ -8,10 +8,10 @@ public import Millipede.Object.Link
 /-!
 # The ELF64 relocatable object format
 
-This file describes what the writer and the reader of ELF64 relocatable objects (`ET_REL`, `.o`
-files) share. The numbers come from the System V gABI and the x86-64 psABI. A record of the file, such
-as a section header, a symbol or a relocation entry, is a list of little-endian fields whose
-widths a list of numbers gives, written and read with the codec of the ELF executable format.
+This file gives the layout of ELF64 relocatable objects (`ET_REL`, `.o` files) that the writer
+uses. The numbers come from the System V gABI and the x86-64 psABI. A record of the file, such as a
+section header, a symbol or a relocation entry, is a list of little-endian fields whose widths a
+list of numbers gives, written with the codec of the ELF executable format.
 The file also defines
 string tables, which hold NUL-terminated names, and `Mach`, which gives a machine's `e_machine`
 and the relocation types that correspond to each `RelocKind`.
@@ -19,12 +19,11 @@ and the relocation types that correspond to each `RelocKind`.
 
 namespace Millipede.ElfRel
 
-open Elf (fits mod_of_fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab encodeTab_length decodeTab_encodeTab)
+open Elf (fits mod_of_fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab decodeTab_encodeTab)
 
 /-! ### Constants of the gABI and the psABIs -/
 
 def ET_REL : Nat := 1
-def SHT_NULL : Nat := 0
 def SHT_PROGBITS : Nat := 1
 def SHT_SYMTAB : Nat := 2
 def SHT_STRTAB : Nat := 3
@@ -52,7 +51,6 @@ def EM_X86_64 : Nat := 62
 def R_X86_64_64 : Nat := 1
 def R_X86_64_PC32 : Nat := 2
 def R_X86_64_PLT32 : Nat := 4
-
 
 /-- `a` is 0 or a power of 2, as `sh_addralign` must be. -/
 def isAlign (a : Nat) : Bool := a == 0 || a == 2 ^ Nat.log2 a
@@ -82,8 +80,6 @@ def symW : List Nat := [4, 1, 1, 2, 8, 8]
 /-- The widths of the fields of `Elf64_Rela`: `r_offset`, `r_info` and `r_addend`. -/
 def relaW : List Nat := [8, 8, 8]
 
-theorem shdrW_sum : shdrW.sum = SHDR_SIZE := rfl
-
 /-- A section header. -/
 structure Shdr where
   name : Nat
@@ -101,14 +97,6 @@ deriving DecidableEq, Repr, Inhabited
 def Shdr.toList (h : Shdr) : List Nat :=
   [h.name, h.type, h.flags, h.addr, h.offset, h.size, h.link, h.info, h.addralign, h.entsize]
 
-/-- The header of a record of `shdrW`, with zeros for missing fields. -/
-def Shdr.ofList : List Nat → Shdr
-  | [name, type, flags, addr, offset, size, link, info, addralign, entsize] =>
-    { name, type, flags, addr, offset, size, link, info, addralign, entsize }
-  | _ => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
-
-@[simp] theorem Shdr.ofList_toList (h : Shdr) : Shdr.ofList h.toList = h := rfl
-
 /-- The all-zero header that index 0 must hold. -/
 def Shdr.null : Shdr := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 
@@ -125,28 +113,10 @@ deriving DecidableEq, Repr, Inhabited
 
 def Sym.toList (s : Sym) : List Nat := [s.name, s.info, s.other, s.shndx, s.value, s.size]
 
-def Sym.ofList : List Nat → Sym
-  | [name, info, other, shndx, value, size] => { name, info, other, shndx, value, size }
-  | _ => ⟨0, 0, 0, 0, 0, 0⟩
-
-@[simp] theorem Sym.ofList_toList (s : Sym) : Sym.ofList s.toList = s := rfl
-
-def Sym.bind (s : Sym) : Nat := s.info / 16
-def Sym.type (s : Sym) : Nat := s.info % 16
-
 /-! ### String tables -/
 
 /-- The UTF-8 bytes of a string. -/
 def strBytes (s : String) : List UInt8 := s.toUTF8.data.toList
-
-/-- The string that UTF-8 bytes encode, if they are valid UTF-8. -/
-def ofBytes (b : List UInt8) : Option String := String.fromUTF8? ⟨b.toArray⟩
-
-theorem ofBytes_strBytes (s : String) : ofBytes (strBytes s) = some s := by
-  have hv : s.toByteArray.IsValidUTF8 := s.isValidUTF8
-  simp only [ofBytes, strBytes, Array.toArray_toList, String.toUTF8_eq_toByteArray,
-    String.fromUTF8?, hv, dite_true]
-  rfl
 
 /-- A string table: a NUL byte, then each name followed by a NUL byte. -/
 def strtab (names : List (List UInt8)) : List UInt8 := 0 :: names.flatMap (· ++ [0])
@@ -156,61 +126,18 @@ def strOffs : Nat → List (List UInt8) → List Nat
   | _, [] => []
   | cur, n :: ns => cur :: strOffs (cur + n.length + 1) ns
 
-@[simp] theorem strOffs_length : ∀ (cur : Nat) (ns : List (List UInt8)),
-    (strOffs cur ns).length = ns.length
-  | _, [] => rfl
-  | cur, _ :: ns => by simp [strOffs, strOffs_length _ ns]
-
-/-- The name at offset `off` of a string table, which runs up to the next NUL byte. A name that
-is not terminated inside the table is `none`, as the gABI requires every name to end inside it. -/
-def cstr (tbl : List UInt8) (off : Nat) : Option (List UInt8) :=
-  let r := tbl.drop off
-  if (0 : UInt8) ∈ r then some (r.takeWhile (· != 0)) else none
-
-/-- The string at offset `off` of a string table. -/
-def strAt (tbl : List UInt8) (off : Nat) : Option String := (cstr tbl off).bind ofBytes
-
-theorem cstr_name (pre b rest : List UInt8) (hb : (0 : UInt8) ∉ b) :
-    cstr (pre ++ (b ++ 0 :: rest)) pre.length = some b := by
-  have h1 : (b ++ 0 :: rest).takeWhile (· != 0) = b := by
-    induction b with
-    | nil => simp
-    | cons x xs ih =>
-      simp only [List.mem_cons, not_or] at hb
-      simp [Ne.symm hb.1, ih hb.2]
-  simp [cstr, List.drop_left', h1]
-
-/-- Every name of a string table is found at its offset. -/
-theorem cstr_strtab : ∀ (ns : List (List UInt8)) (pre post : List UInt8),
-    (∀ n ∈ ns, (0 : UInt8) ∉ n) → ∀ i (hi : i < ns.length),
-    cstr (pre ++ ns.flatMap (· ++ [0]) ++ post) ((strOffs pre.length ns)[i]'(by simpa)) = some ns[i]
-  | [], _, _, _, _, hi => by simp at hi
-  | n :: ns, pre, post, h0, i, hi => by
-    cases i with
-    | zero =>
-      simp only [List.flatMap_cons, strOffs, List.getElem_cons_zero, List.append_assoc]
-      exact cstr_name pre n _ (h0 n (by simp))
-    | succ i =>
-      have := cstr_strtab ns (pre ++ (n ++ [0])) post (fun m hm => h0 m (by simp [hm])) i
-        (by simpa using hi)
-      simp only [List.length_append, List.length_cons, List.length_nil] at this
-      simpa [strOffs, List.flatMap_cons, List.append_assoc, Nat.add_assoc] using this
-
 /-! ### Machines -/
 
 /-- What the format needs to know of a machine: its `e_machine` and its relocation types. A
-`RelocKind` is written with the type `relType` gives, and a relocation type is read as the kind
-`relKind` gives. A relocation against a symbol the object does not define is written with the
-type `relTypeUndef` gives, which differs from `relType` where the processor supplement asks for a
-type that lets the system linker route the reference through a PLT. `relKind` is written from the
-processor supplement, so it also accepts types the writer never emits. This is data. -/
+`RelocKind` is written with the type `relType` gives. A relocation against a symbol the object
+does not define is written with the type `relTypeUndef` gives, which differs from `relType` where
+the processor supplement asks for a type that lets the system linker route the reference through
+a PLT. This is data. -/
 structure Mach where
   /-- the `e_machine` value -/
   em : Nat
   /-- the relocation type of a kind against a symbol the object defines -/
   relType : RelocKind → Option Nat
-  /-- the kind that a relocation type is read as -/
-  relKind : Nat → Option RelocKind
   /-- the relocation type of a kind against a symbol the object leaves undefined -/
   relTypeUndef : RelocKind → Option Nat := relType
 
@@ -220,27 +147,16 @@ def Mach.typeFor (m : Mach) (defined : Bool) (k : RelocKind) : Option Nat :=
 
 /-- x86-64. `pc32` is `R_X86_64_PC32` and `abs64` is `R_X86_64_64`. A `pc32` field against an
 undefined symbol, a call of a C function, is `R_X86_64_PLT32`, as the psABI asks of calls, so the
-system linker may route it through a PLT when the function lives in a shared library.
-`R_X86_64_PLT32` is read as `pc32`, because it resolves to `S + A - P` when the symbol is defined
-in the link, as it always is in Millipede's static link. -/
+system linker may route it through a PLT when the function lives in a shared library. -/
 def x64 : Mach where
   em := EM_X86_64
   relType
     | .pc32 => some R_X86_64_PC32
     | .abs64 => some R_X86_64_64
     | .word _ => none
-  relKind t :=
-    if t = R_X86_64_PC32 ∨ t = R_X86_64_PLT32 then some .pc32
-    else if t = R_X86_64_64 then some .abs64
-    else none
   relTypeUndef
     | .pc32 => some R_X86_64_PLT32
     | .abs64 => some R_X86_64_64
     | .word _ => none
-
-/-- A machine reads back the kind of every type it writes, against defined and undefined symbols
-alike, and its types fit the 32 bits that `r_info` gives them. -/
-def Mach.Lawful (m : Mach) : Prop :=
-  ∀ defined k t, m.typeFor defined k = some t → m.relKind t = some k ∧ t < 2 ^ 32
 
 end Millipede.ElfRel

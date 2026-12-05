@@ -155,7 +155,6 @@ public import Millipede.Top.Trace
 public import Millipede.Target.CallArgs
 public import Millipede.Object.ElfRel.Format
 public import Millipede.Object.ElfRel.Write
-public import Millipede.Object.ElfRel.Read
 public import Millipede.Object.ModuleC
 public import Millipede.Format.Seq
 public import Millipede.Meta.Format
@@ -202,7 +201,6 @@ public import Millipede.Object.ModuleShape
 public import Millipede.Object.ModuleAlloc
 public import Millipede.Object.ModuleLive
 public import Millipede.Object.ModuleBudget
-public import Millipede.Object.ModuleSel
 public import Millipede.Object.ModuleCost
 public import Millipede.Object.ModuleSym
 public import Millipede.Object.ModuleNames
@@ -210,11 +208,8 @@ public import Millipede.Object.ModuleSelect
 public import Millipede.Object.ModuleAsm
 public import Millipede.Object.ModuleInit
 public import Millipede.Object.FnDistinct
-public import Millipede.Object.ModuleStart
 public import Millipede.Object.ModuleLink
-public import Millipede.Object.Prune
 public import Millipede.Meta.SiteName
-public import Millipede.Object.PruneSel
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode
 public import Millipede.Compile.FoldMemo
@@ -246,9 +241,6 @@ public import Millipede.Meta.IfaceSpec
 public import Millipede.Meta.Elab.IfaceGen
 public import Millipede.Meta.DebugLines
 public import Millipede.Meta.DebugTypes
-public import Millipede.Object.DebugDwarf
-public import Millipede.Object.DebugObj
-public import Millipede.Object.DebugImage
 public import Millipede.Target.X64.Lent.Match
 public import Millipede.Target.X64.Lent.Step
 public import Millipede.Target.X64.Lent.Adapt
@@ -271,7 +263,6 @@ public import Millipede.Link.BuildISim
 public import Millipede.Core.StackSig
 public import Millipede.Top.ModSrcI
 public import Millipede.Top.ModFrontI
-public import Millipede.Object.ModuleIfaceView
 public import Millipede.Target.X64.Models
 public import Millipede.Object.Slack
 public import Millipede.Core.CallStack

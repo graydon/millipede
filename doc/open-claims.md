@@ -436,6 +436,15 @@ theorems below left the build with them, each with what replaces it.
   C-ABI premise that each C call is answered by the environment's event and returns as the System V
   ABI says, stated nowhere yet; the next step states it as one `Statement` over `ImpIface` built from
   the declaration's cost and stack.
+- Millipede/Object/ keeps only what `modulesI_sound`, the library and the tests use. Its DWARF writer
+  (`Mod.linkDbg`, `Mod.linkDbg_image`) is in attic/Millipede/Object/ (DebugDwarf, DebugObj,
+  DebugImage), so a module build writes no debug information until the writer is wired into the
+  module path.
+  The proofs that the link's pruning of unreached functions preserves selection and the budget
+  (`Mod.x64_select_keepOnly`, `Mod.x64_budget_keepOnly`, `Lin.Renum.lockAfter`, `Lin.Renum.lockBack`)
+  are deleted, and the pruning is tested by Tests/Sep/Modular.lean. The ELF relocatable reader model
+  and the ELF laws `Elf.write_ok`, `Elf.load_wxorx` and `Elf.parse_disjoint` are deleted;
+  scripts/targets/elfrel-check.sh reads the written objects with system tools.
 - `ModUnit.build_eq` and `ModUnit.buildAll_eq` are restated over `Mod.build`; the stub form
   (`Mod.buildI`, `Mod.frontI`, `BuildI.Compiled.Statement`) has no replacement, as `Mod.build` is its
   successor.

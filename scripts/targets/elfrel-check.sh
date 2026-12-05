@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Checks the ELF64 relocatable-object writer and reader model against tools and system linkers
-# (doc/phases/p5-elfrel.md).
+# Checks the ELF64 relocatable-object writer against tools and system linkers.
 #  1. Constants: every constant and relocation type the writer uses equals the number that
 #     /usr/include/elf.h gives the same name.
 #  2. Tools: `readelf -a -W` and `llvm-readobj --all` read every written object without an error
 #     or a warning. An independent reader in Python, written from the gABI and the psABIs on top
-#     of `llvm-readobj`'s JSON output and the file's bytes, and the Lean reader model each describe
-#     the file, and both descriptions must equal that of the object the file was written from:
+#     of `llvm-readobj`'s JSON output and the file's bytes, describes the file, and the description
+#     must equal that of the object the file was written from:
 #     sections with their kinds, alignments, sizes and bytes, symbols, and relocations with their
 #     kinds, symbols and addends. Every section named `.text`, `.rodata`, `.data` or `.bss`, or
 #     with one of these names and a suffix, has the type and flags that GNU as gives a section of
@@ -47,7 +46,7 @@ import Tests.ElfRelEmit
 def main (args : List String) : IO UInt32 := Millipede.ElfRel.Emit.emit args
 LEAN
 
-# The independent reader. `describe FILE ARCH` prints the description in the Lean model's format,
+# The independent reader. `describe FILE ARCH` prints the description in the format of `describe` (Tests/ElfRel.lean),
 # or `refused` with a reason; `undefs FILE` prints the undefined symbols.
 cat > "$src/elfrel.py" <<'PY'
 import json, subprocess, sys
@@ -216,10 +215,6 @@ check() {
     if ! llvm-readobj --all "$f" >/dev/null 2>"$d/$n.readobj.err" || [ -s "$d/$n.readobj.err" ]; then
       echo "FAIL[llvm-readobj]: $n: $(head -c 200 "$d/$n.readobj.err")"
     fi
-    if ! cmp -s "$d/$n.desc" "$d/$n.model"; then
-      echo "FAIL[model]: $n: the Lean reader model does not read the file as the object written:"
-      diff "$d/$n.desc" "$d/$n.model" | head -6 | cut -c1-160
-    fi
     py describe "$f" "$arch" > "$d/$n.pydesc"
     if ! cmp -s "$d/$n.desc" "$d/$n.pydesc"; then
       echo "FAIL[describe]: $n: the Python reader does not read the file as the object written:"
@@ -311,7 +306,7 @@ out=$(check "$base")
 if [ -n "$out" ]; then
   echo "$out"; fail=1
 else
-  note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
+  note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the Python reader reads each as the object written, and the section flags are those of GNU as"
   note "hello, sum, readcount: GNU ld and ld.lld executables behave as Millipede's own (x64)"
   note "C: Millipede code calls c_add (exit 42), C calls a module's add2 by its C name (exit 42, x64), and a C _start calls hello's entry (x64)"
 fi

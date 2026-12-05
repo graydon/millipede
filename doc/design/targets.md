@@ -137,13 +137,8 @@ such as `R_X86_64_PC32` for `pc32`, except that an x64
 section's name must fit its kind, such as `.text` or `.text.hot` for code, because a system linker places a section by
 its name.
 
-A reader model, written from the gABI and the processor supplements, turns such a file back into
-an object, and it refuses most objects that a C compiler makes, whose relocations name section
-symbols. Linking the objects read back from the files gives the same image as linking the
-originals. The object of a program is
-the one its executable is linked from, which is proved. What a system linker does with the file
-is not modelled, so the one theorem about a system-linked program, for the x64 Linux object of a
-program with C calls, assumes what the linker does as the hypothesis `SysLink`. Tests link the objects of three
+What a system linker does with the file
+is not modelled. Tests link the objects of three
 programs with GNU ld and ld.lld and compare the programs' behaviour with
 Millipede's own executables, and they link Millipede code with C objects. C calls a function of
 a module compiled for x64 by the function's own code, because every function follows the standard

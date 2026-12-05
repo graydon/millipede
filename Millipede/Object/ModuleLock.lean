@@ -67,43 +67,6 @@ theorem view_get (base : Nat) (stub : Nat → Lin.Fn) (own : List Lin.Fn) (g : N
   simp only [view, List.getElem?_append, List.length_map, List.length_range]
   split <;> simp_all
 
-/-- The well-formedness check of one instruction reads of a callee only its frame and its number of
-returned words, so it holds of the instruction renamed by `renumbering` in a program whose function
-`renumbering g` has the frame and returned words of each callee `g` below the caller, when
-`renumbering` keeps the callee below the caller. -/
-theorem instrWf_ren {renumbering : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i fr len : Nat} {ins : Instr}
-    (hf : ∀ g f, g < i → fa g = some f →
-      ∃ f', fb (renumbering g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
-    (hd : ∀ g, g < i → renumbering g < renumbering i)
-    (h : RegAlloc.instrWf fa i fr len ins = true) :
-    RegAlloc.instrWf fb (renumbering i) fr len (ins.ren renumbering) = true := by
-  cases ins with
-  | call g a d =>
-    simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨hg, ha⟩, hc⟩ := h
-    simp only [Lin.Instr.ren, RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq]
-    refine ⟨⟨hd g hg, ha⟩, ?_⟩
-    cases hfa : fa g with
-    | none => rw [hfa] at hc; cases hc
-    | some f =>
-      rw [hfa] at hc
-      obtain ⟨f', hf', h1, h2⟩ := hf g f hg hfa
-      rw [hf']
-      simpa only [Bool.and_eq_true, decide_eq_true_eq, h1, h2] using hc
-  | _ => exact h
-
-/-- `wfFn` carries over to the renamed function, as `instrWf_ren` says. -/
-theorem wfFn_ren {renumbering : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (n : String)
-    (hf : ∀ g f, g < i → fa g = some f →
-      ∃ f', fb (renumbering g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
-    (hd : ∀ g, g < i → renumbering g < renumbering i) (h : wfFn fa i fn = true) :
-    wfFn fb (renumbering i) (fn.renN renumbering n) = true := by
-  simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at h ⊢
-  refine ⟨h.1, fun x hx => ?_⟩
-  simp only [Lin.Fn.renN, List.mem_map, List.length_map] at hx ⊢
-  obtain ⟨y, hy, rfl⟩ := hx
-  exact instrWf_ren hf hd (h.2 y hy)
-
 /-- The callees of a function that passes `wfFn` at number `i` are below `i`. -/
 theorem wfFn_call {fa : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (h : wfFn fa i fn = true)
     {g : Nat} {a : List Flat.Operand} {d : Nat} (hc : Instr.call g a d ∈ fn.code) : g < i := by
@@ -111,15 +74,6 @@ theorem wfFn_call {fa : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (h : wfFn
   have := h.2 _ hc
   simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at this
   exact this.1.1
-
-theorem wfFn_get_some {fa : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (h : wfFn fa i fn = true)
-    {g : Nat} {a : List Flat.Operand} {d : Nat} (hc : Instr.call g a d ∈ fn.code) :
-    ∃ f, fa g = some f := by
-  simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at h
-  have := h.2 _ hc
-  simp only [RegAlloc.instrWf, Bool.and_eq_true] at this
-  revert this
-  cases fa g <;> simp
 
 end Millipede.Mod
 
@@ -178,14 +132,6 @@ theorem ModRunC.of_compileCalls {T : Tgt} {o : Compile.Options} {cOk : List Lin.
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps :=
   ModRunC.of_compileCalls h
-
-/-- The facts of a compile do not read the conventions that the module records in its unit, so
-they hold of the unit with any other conventions. -/
-theorem ModRunC.withConvs {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
-    {out : Out} {ps : Passes} (M : ModRunC T o cOk s out ps) (c : List (String × SigConv)) :
-    ModRunC T o cOk { s with convs := c } out ps :=
-  ⟨M.passes, M.exports, M.stackLe, M.pins, M.base, M.names, M.noEntry, M.emit, M.guard, M.hasMain, M.calls,
-    M.opts⟩
 
 /-- In an x64 module compile, the entry map of every export with at most six argument words past the
 fixed ones pins each of them to its C argument register: each pair `(y, x)` has `y = FR + i` for an
@@ -277,13 +223,6 @@ theorem PassFacts.lengths {T : Tgt} {o : Compile.Options} {sigs : Nat → Option
   have h3 : ps.p.length = ps.q.length := all2_length H.alloc
   exact ⟨h1, h2', by omega, by rw [hfs, (branchStep_len o base ps.f1).2, h1], h2⟩
 
-theorem PassFacts.maps_size {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
-    {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps) :
-    ps.maps.size = base + own.length := by
-  obtain ⟨rs, hm, hs⟩ := H.maps
-  rw [hm, ← H.lengths.2.2.1, ← hs]
-  simp [mapsOf]
-
 theorem PassFacts.noBranch {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps)
     (hb : branchesOn o = false) : ps.qb = ps.f1 := by
@@ -305,27 +244,6 @@ theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
   subst h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by rw [Nat.add_comm], by rw [Nat.add_comm]⟩
 
-/-- Each signature that `expsOf` gives records the convention `conv` gives for its name. -/
-theorem expsOf_conv {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {conv : String → SigConv} {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
-    sg.conv = conv sg.name := by
-  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
-  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
-    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
-  subst h
-  rfl
-
-/-- The slots that an exported signature records as zeroed at its entry are those its module's
-passes zero at its function's entry. -/
-theorem expsOf_zeros {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {conv : String → SigConv} {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
-    sg.zeros = ps.zs.getD j [] := by
-  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
-  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
-    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
-  subst h
-  simp [Nat.add_comm]
-
 /-- The stack that an exported signature records is the stack `stk` gives its function. -/
 theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
     {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
@@ -339,11 +257,6 @@ theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cer
 /-- The renumbering of module `s`, number `m` of `srcs`, into the program they make together. -/
 def atM (srcs : List Src) (m : Nat) (s : Src) : Nat → Nat :=
   atOf (layout (srcs.take m) 0 {}).2 s.imports (offAt Src.len srcs m)
-
-/-- The rows of the modules' own functions in arrays indexed by the numbers of a module's view,
-one after another. -/
-def rowsG {α : Type} (srcs : List Src) (pss : List Passes) (sel : Passes → Array α) : Array α :=
-  ((srcs.zip pss).flatMap fun (s, ps) => (sel ps).toList.drop s.imports.length).toArray
 
 theorem zip_get {α β : Type} {a : List α} {b : List β} {m : Nat} {x : α} {y : β}
     (ha : a[m]? = some x) (hb : b[m]? = some y) : (a.zip b)[m]? = some (x, y) :=
@@ -395,24 +308,6 @@ theorem glob_get {srcs : List Src} {pss : List Passes} {sel : Passes → List Li
   have := hlen m' _ _ h1 h2
   rw [renBlock_length (by simpa [Src.len] using this), this]
 
-/-- A row of the modules' rows, looked up in its module's block. -/
-theorem rowsG_get {α : Type} {srcs : List Src} {pss : List Passes} {sel : Passes → Array α}
-    (hps : pss.length = srcs.length)
-    (hlen : ∀ (m : Nat) (s : Src) (ps : Passes), srcs[m]? = some s → pss[m]? = some ps →
-      (sel ps).size = s.imports.length + s.len)
-    {m : Nat} {s : Src} {ps : Passes} (hs : srcs[m]? = some s) (hp : pss[m]? = some ps)
-    {j : Nat} (hj : j < s.len) :
-    (rowsG srcs pss sel)[offAt Src.len srcs m + j]? = (sel ps)[s.imports.length + j]? := by
-  have hoff : offAt Src.len srcs m = offAt (fun x : Src × Passes => x.1.len) (srcs.zip pss) m := by
-    refine offAt_congr _ _ _ _ (by simp [hps]) (fun i x y hx hy => ?_) m
-    obtain ⟨h1, -⟩ := List.getElem?_zip_eq_some.1 hy; rw [hx] at h1; cases h1; rfl
-  rw [rowsG, List.getElem?_toArray, hoff, getElem?_flatMap
-    (fun x : Src × Passes => (sel x.2).toList.drop x.1.imports.length) (fun x => x.1.len)
-    (srcs.zip pss) (fun x hx => ?_) m (s, ps) j (zip_get hs hp) hj]
-  · simp [List.getElem?_drop]
-  · obtain ⟨m', h1, h2⟩ := mem_zip_get hx
-    simp [hlen m' _ _ h1 h2]
-
 end Millipede.Mod
 
 namespace Millipede.Mod
@@ -447,32 +342,6 @@ theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cer
 end Millipede.Mod
 
 namespace Millipede.Mod
-
-/-- A signature that the outputs export is that of function `j` of a module `m`, after its
-passes. -/
-theorem Run.sig {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) {G : Nat} {sg : Sig}
-    (h : (outs.flatMap (·.exports))[G]? = some sg) :
-    ∃ m s ps j fq fp, srcs[m]? = some s ∧ pss[m]? = some ps ∧ j < s.len ∧
-      G = offAt Src.len srcs m + j ∧ ps.q[j]? = some fq ∧ ps.p[j]? = some fp ∧
-      sg.frame0 = fq.frame ∧ sg.frame = fp.frame ∧ sg.rets = fp.ret.length ∧
-      fq.ret.length = fp.ret.length ∧
-      sg.entry = RegAlloc.mapOf ps.maps (s.imports.length + j) 0 ∧
-      sg.live = RegAlloc.liveAt ps.lv (s.imports.length + j) 0 := by
-  obtain ⟨m, out, j, ho, hj, rfl, he⟩ := getElem?_flatMap_inv (·.exports) (·.exports.length) outs
-    (fun _ _ => rfl) G sg h
-  obtain ⟨s, hs⟩ : ∃ s, srcs[m]? = some s :=
-    ⟨_, List.getElem?_eq_getElem (by rw [← R.hOuts.length]; exact (List.getElem?_eq_some_iff.1 ho).1)⟩
-  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
-    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-  have M := R.run m s out ps hs ho hp
-  rw [M.exports.choose_spec] at he
-  obtain ⟨fo, fq, fp, h1, h2, h3, e1, e2, -, e3, e4, e5⟩ := expsOf_get he
-  have F := PassFacts.of M.passes
-  have hfn := all2_get F.alloc j fq fp h2 h3
-  simp only [Bool.and_eq_true, RegAlloc.fnOk, beq_iff_eq] at hfn
-  refine ⟨m, s, ps, j, fq, fp, hs, hp, by rw [← R.hOuts.len hs ho]; exact hj,
-    by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.2.1.2, by rw [e4, M.base], by rw [e5, M.base]⟩
 
 end Millipede.Mod
 
@@ -513,25 +382,6 @@ theorem glob_length {srcs : List Src} {pss : List Passes} {sel1 sel2 : Passes �
   intro x hx
   rw [lens_block hl1 hx, lens_block hl2 hx]
 
-/-- A check of two programs the modules make together holds when the check of each function of
-each module holds, renamed, at its number in the program. -/
-theorem glob_all2 {srcs : List Src} {pss : List Passes} {sel1 sel2 : Passes → List Lin.Fn}
-    {F : Nat → Lin.Fn → Lin.Fn → Bool} (hps : pss.length = srcs.length)
-    (hl1 : Lens srcs pss sel1) (hl2 : Lens srcs pss sel2)
-    (h : ∀ m s ps j a b n, srcs[m]? = some s → pss[m]? = some ps → j < s.len →
-      (sel1 ps)[j]? = some a → (sel2 ps)[j]? = some b → (s.lin.map (·.name))[j]? = some n →
-      F (offAt Src.len srcs m + j) (a.renN (atM srcs m s) n) (b.renN (atM srcs m s) n) = true) :
-    RegAlloc.all2 F 0 (renumber srcs (pss.map sel1)).1 (renumber srcs (pss.map sel2)).1 = true := by
-  refine all2_of_get (glob_length hl1 hl2) fun G a b ha hb => ?_
-  obtain ⟨m, s, ps, j, hs, hp, hj, rfl, hfa⟩ := glob_inv hps hl1 ha
-  rw [glob_get hps hl2 hs hp hj] at hb
-  rw [renBlock_get] at hfa hb
-  cases h1 : (sel1 ps)[j]? <;> cases h2 : (sel2 ps)[j]? <;>
-    cases h3 : (s.lin.map (·.name))[j]? <;> simp [h1, h2, h3] at hfa hb
-  subst hfa hb
-  rw [Nat.zero_add]
-  exact h m s ps j _ _ _ hs hp hj h1 h2 h3
-
 end Millipede.Mod
 
 namespace Millipede.Mod
@@ -544,105 +394,8 @@ theorem atM_ge {srcs : List Src} {m : Nat} {s : Src} {g : Nat} (hg : s.imports.l
     atM srcs m s g = offAt Src.len srcs m + (g - s.imports.length) := by
   simp [atM, atOf, Nat.not_lt.2 hg]
 
-/-- Every signature that the outputs export describes the function at its number in the program
-of the functions `sel` after the passes, with the frame `fr`. -/
-def SigsFit (srcs : List Src) (outs : List Out) (pss : List Passes) (sel : Passes → List Lin.Fn)
-    (fr : Sig → Nat) : Prop :=
-  ∀ (G : Nat) (sg : Sig), (outs.flatMap (·.exports))[G]? = some sg →
-    ∃ f' : Lin.Fn, (renumber srcs (pss.map sel)).1[G]? = some f' ∧ f'.frame = fr sg ∧ f'.ret.length = sg.rets
-
-theorem Run.fit_q {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) (hl : Lens srcs pss (·.q)) :
-    SigsFit srcs outs pss (·.q) (·.frame0) := by
-  intro G sg h
-  obtain ⟨m, s, ps, j, fq, fp, hs, hp, hj, rfl, h2, h3, e1, -, e3, e4, -⟩ := R.sig h
-  rw [glob_get R.pss_len hl hs hp hj, renBlock_get, h2]
-  obtain ⟨n, hn⟩ : ∃ n, (s.lin.map (·.name))[j]? = some n :=
-    ⟨_, List.getElem?_eq_getElem (by simpa [Src.len] using hj)⟩
-  exact ⟨fq.renN (atM srcs m s) n, by simp [hn], by simp [Lin.Fn.renN, e1], by simp [Lin.Fn.renN, e3, e4]⟩
-
-theorem Run.fit_p {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) (hl : Lens srcs pss (·.p)) :
-    SigsFit srcs outs pss (·.p) (·.frame) := by
-  intro G sg h
-  obtain ⟨m, s, ps, j, fq, fp, hs, hp, hj, rfl, h2, h3, -, e2, e3, -, -⟩ := R.sig h
-  rw [glob_get R.pss_len hl hs hp hj, renBlock_get, h3]
-  obtain ⟨n, hn⟩ : ∃ n, (s.lin.map (·.name))[j]? = some n :=
-    ⟨_, List.getElem?_eq_getElem (by simpa [Src.len] using hj)⟩
-  exact ⟨fp.renN (atM srcs m s) n, by simp [hn], by simp [Lin.Fn.renN, e2], by simp [Lin.Fn.renN, e3]⟩
-
-/-- A callee of function `j` of module `m` in its view has, at its number in the program the
-modules make together, the frame and returned words it has in the view. -/
-theorem Run.callee {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) {sel : Passes → List Lin.Fn} {fr : Sig → Nat}
-    (hl : Lens srcs pss sel) (hfit : SigsFit srcs outs pss sel fr) {m : Nat} {s : Src} {out : Out}
-    {ps : Passes} (hs : srcs[m]? = some s) (ho : outs[m]? = some out) (hp : pss[m]? = some ps)
-    {j : Nat} (hj : j < s.len) :
-    ∀ g f, g < out.imports.length + j →
-      (view out.imports.length (stubAt (out.imports.toArray[·]?) fr) (sel ps)).funs[g]? = some f →
-      ∃ f', (renumber srcs (pss.map sel)).1[atM srcs m s g]? = some f' ∧ f'.frame = f.frame ∧
-        f'.ret.length = f.ret.length := by
-  have M := R.run m s out ps hs ho hp
-  intro g f hg hf
-  rw [view_get] at hf
-  split at hf
-  · rename_i hlt
-    obtain ⟨sg, hsg⟩ : ∃ sg, out.imports[g]? = some sg := ⟨_, List.getElem?_eq_getElem hlt⟩
-    simp only [stubAt, List.getElem?_toArray, hsg, Option.some.injEq] at hf
-    subst hf
-    obtain ⟨-, hG⟩ := R.imports m s out g sg hs ho hsg
-    obtain ⟨f', h1, h2, h3⟩ := hfit _ _ hG
-    exact ⟨f', h1, by simp [stubOf, h2], by simp [stubOf, h3]⟩
-  · rename_i hge
-    rw [M.base] at hge hg hf
-    rw [atM_ge (by omega)]
-    have hj' : g - s.imports.length < s.len := by omega
-    rw [show offAt Src.len srcs m + (g - s.imports.length) = offAt Src.len srcs m + (g - s.imports.length)
-      from rfl, glob_get R.pss_len hl hs hp hj', renBlock_get, hf]
-    obtain ⟨n, hn⟩ : ∃ n, (s.lin.map (·.name))[g - s.imports.length]? = some n :=
-      ⟨_, List.getElem?_eq_getElem (by simpa [Src.len] using hj')⟩
-    exact ⟨f.renN (atM srcs m s) n, by simp [hn], rfl, rfl⟩
-
-theorem Run.callee_lt {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) {m : Nat} {s : Src} {out : Out}
-    (hs : srcs[m]? = some s) (ho : outs[m]? = some out) {j : Nat} :
-    ∀ g, g < out.imports.length + j →
-      atM srcs m s g < atM srcs m s (out.imports.length + j) := by
-  intro g hg
-  have hb : out.imports.length = s.imports.length := by
-    obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
-      ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-    exact (R.run m s out ps hs ho hp).base
-  rw [hb] at hg ⊢
-  rw [atM_own]
-  by_cases hlt : g < s.imports.length
-  · obtain ⟨sg, hsg⟩ : ∃ sg, out.imports[g]? = some sg := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-    have := (R.imports m s out g sg hs ho hsg).1
-    omega
-  · rw [atM_ge (by omega)]; omega
-
 end Millipede.Mod
 
 namespace Millipede.Mod
-
-/-- The well-formedness check of the program of the functions `sel` after the passes holds when
-each module checked each of its functions in its view with the frames `fr` of the imports. -/
-theorem Run.wf {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
-    {pss : List Passes} (R : Run T o srcs outs pss) {sel : Passes → List Lin.Fn} {fr : Sig → Nat}
-    (hl : Lens srcs pss sel) (hfit : SigsFit srcs outs pss sel fr)
-    (hmod : ∀ (m : Nat) (s : Src) (out : Out) (ps : Passes) (j : Nat) (f : Lin.Fn),
-      srcs[m]? = some s → outs[m]? = some out → pss[m]? = some ps → (sel ps)[j]? = some f →
-      wfFn ((view out.imports.length (stubAt (out.imports.toArray[·]?) fr) (sel ps)).funs.toArray[·]?)
-        (out.imports.length + j) f = true) :
-    RegAlloc.all2 (fun i fn _ => wfFn ((renumber srcs (pss.map sel)).1[·]?) i fn) 0
-      (renumber srcs (pss.map sel)).1 (renumber srcs (pss.map sel)).1 = true := by
-  refine glob_all2 R.pss_len hl hl fun m s ps j a b n hs hp hj ha hb hn => ?_
-  obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out :=
-    ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
-  have M := R.run m s out ps hs ho hp
-  have h := wfFn_ren (renumbering := atM srcs m s) n (fun g f hg hf => R.callee hl hfit hs ho hp hj g f hg
-    (by simpa only [List.getElem?_toArray] using hf)) (R.callee_lt hs ho) (hmod m s out ps j a hs ho hp ha)
-  rw [M.base, atM_own] at h
-  exact h
 
 end Millipede.Mod

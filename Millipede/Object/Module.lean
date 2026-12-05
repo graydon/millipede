@@ -118,18 +118,12 @@ beyond one move per word. The sum is rounded up by `slack`. -/
 def sigPot (n : Nat) (v : Int) : Int :=
   slack (max v 0 + 8 + ((Sel.CallOps.resFuel n : Int) - n))
 
-theorem resFuel_ge (n : Nat) : n ≤ Sel.CallOps.resFuel n := by
-  unfold Sel.CallOps.resFuel; omega
-
 /-- The recorded potential pays for the entry's potential, the moves of the returned words in the
 return and the moves after the call. -/
 theorem over_le_sigPot (n : Nat) (v : Int) :
     (v.toNat : Int) + 8 + Sel.CallOps.resFuel n ≤ sigPot n v + n := by
   have := le_slack (max v 0 + 8 + ((Sel.CallOps.resFuel n : Int) - n))
   unfold sigPot; omega
-
-theorem le_sigPot (n : Nat) (v : Int) : v ≤ sigPot n v := by
-  have := over_le_sigPot n v; have := resFuel_ge n; omega
 
 /-- What the assumption ledger of a linked program prints: the program's description, its safety
 theorem, its externs, and for each target the source's stack bound and the bounds on the

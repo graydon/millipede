@@ -21,14 +21,6 @@ namespace Millipede.Elf
 
 /-! ### Little-endian fields -/
 
-/-- Reads a `k`-byte little-endian field and returns it with the rest of the bytes. -/
-def takeNat (k : Nat) (bs : List UInt8) : Nat × List UInt8 := (natOfBytes (bs.take k), bs.drop k)
-
-@[simp] theorem takeNat_natBytes (n k : Nat) (rest : List UInt8) :
-    takeNat k (natBytes k n ++ rest) = (n % 256 ^ k, rest) := by
-  simp [takeNat, List.take_left' (natBytes_length k n), List.drop_left' (natBytes_length k n),
-    natOfBytes_natBytes]
-
 /-- A field value fits in `k` bytes. -/
 def fits (k n : Nat) : Bool := n < 256 ^ k
 
@@ -82,14 +74,6 @@ def encodeTab (ws : List Nat) : List (List Nat) → List UInt8
 def decodeTab (ws : List Nat) : Nat → List UInt8 → List (List Nat)
   | 0, _ => []
   | n + 1, bs => decodeW ws bs :: decodeTab ws n (bs.drop ws.sum)
-
-theorem encodeTab_length (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
-    (encodeTab ws es).length = ws.sum * es.length
-  | [], _ => rfl
-  | e :: es, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    simp [encodeTab, encodeW_length ws e h.1, encodeTab_length ws es h.2, Nat.mul_succ,
-      Nat.add_comm]
 
 theorem decodeTab_encodeTab (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
     ∀ rest, decodeTab ws es.length (encodeTab ws es ++ rest) = es

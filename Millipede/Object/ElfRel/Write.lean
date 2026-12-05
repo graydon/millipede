@@ -53,7 +53,7 @@ The writer refuses an `Obj` that the format cannot represent exactly. These are 
 
 namespace Millipede.ElfRel
 
-open Elf (fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab encodeTab_length decodeTab_encodeTab)
+open Elf (fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab decodeTab_encodeTab)
 
 /-- One section of the output, with its contents in the file. -/
 structure Out where

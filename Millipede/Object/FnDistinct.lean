@@ -2,7 +2,7 @@ module
 
 public import Millipede.Object.ModuleInit
 public import Millipede.Object.LinkProof
-public import Millipede.Object.PruneSel
+public import Millipede.Object.ModuleLink
 
 @[expose] public section
 
@@ -17,15 +17,7 @@ linker places the sections of all objects one after another, so two sections do 
 `asmFns_layout` gives the first fact and `place_pairwise` with `layout_pairwise` the second.
 `link_fn_disjoint` combines them for any objects of a program: the code ranges `[a, a + size)` of
 two functions with different names do not overlap, and `link_fn_fits` keeps each range below
-`2^64`. `link_fn_addr_ne` follows for functions with code. `Mod.x64_fn_disjoint` and
-`Mod.x64_fn_addr_ne` restate the two for the selected x64 program, when the renaming into the
-linked program's names keeps the program's own functions apart.
-
-The link of separately compiled modules renames by `globName srcs outs ∘ unrankSym keep N`, and
-`Mod.globName_unrank_inj` shows that this renaming keeps the pruned program's function symbols
-apart when the modules' exported names are distinct, which the link checks. From it
-`Mod.x64_keepOnly_names_nodup` gives the hypothesis of `Mod.x64_fn_addr_ne` at that link, with
-`Lin.keepOnly_funs_length` and `Lin.exists_rank_eq` counting the kept functions.
+`2^64`. `link_fn_addr_ne` follows for functions with code.
 -/
 
 namespace Millipede.Asm
@@ -274,149 +266,14 @@ theorem x64_renFn_size (symRen : String → String) (h : Asm.Fn X64.arch) :
   rw [← seqSize_ren x64_renLaws (symRen := symRen) (h.entry ++ h.blocks.flatten)]
   simp [List.map_flatten]
 
-/-- The code ranges of two of a selected x64 program's own functions, at different positions below
-the Lin program's function count, do not overlap in the image linked from the renamed objects:
-the range `[a, a + size)` of one ends at or before the start of the other's, when the renaming
-keeps the names of the own functions apart. The renamed functions keep their sizes, so
-`Asm.link_fn_disjoint` applies to them. -/
-theorem x64_fn_disjoint {P : Lin.Prog} {A : Asm.Prog X64.arch}
-    {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
-    (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs) (hk : Link.link cfg objs = .ok img)
-    (hnd : ((A.funs.take P.funs.length).map fun f => symRen f.name).Nodup)
-    {i j : Nat} (hij : i ≠ j) (hi : i < P.funs.length) (hj : j < P.funs.length)
-    {f g : Asm.Fn X64.arch} (hf : A.funs[i]? = some f) (hg : A.funs[j]? = some g) {a b : UInt64}
-    (hfa : Link.defAddr (Link.layout cfg objs) objs (symRen f.name) = some a)
-    (hgb : Link.defAddr (Link.layout cfg objs) objs (symRen g.name) = some b) :
-    a.toNat + Asm.seqSize X64.arch f.code ≤ b.toNat ∨ b.toNat + Asm.seqSize X64.arch g.code ≤ a.toNat := by
-  have hmem : ∀ {n} {h : Asm.Fn X64.arch}, A.funs[n]? = some h →
-      renFn X64.SI.ren symRen h ∈ (renP X64.SI.ren symRen A).funs := fun hn =>
-    List.mem_map_of_mem (List.mem_of_getElem? hn)
-  -- the renaming keeps the two names apart
-  have hname : symRen f.name ≠ symRen g.name := by
-    intro he
-    have hti : ((A.funs.take P.funs.length).map fun f => symRen f.name)[i]? = some (symRen f.name) := by
-      simp [hi, hf]
-    have htj : ((A.funs.take P.funs.length).map fun f => symRen f.name)[j]? = some (symRen g.name) := by
-      simp [hj, hg]
-    rw [← he] at htj
-    have hli := (List.getElem?_eq_some_iff.1 hti).1
-    have hlj := (List.getElem?_eq_some_iff.1 htj).1
-    rw [List.getElem?_eq_getElem hli] at hti
-    rw [List.getElem?_eq_getElem hlj] at htj
-    exact hij (hnd.getElem_inj.1 ((Option.some.inj hti).trans (Option.some.inj htj).symm))
-  have := Asm.link_fn_disjoint X64.asmLaws ha hk (hmem hf) (hmem hg) hname hfa hgb
-  rwa [x64_renFn_size, x64_renFn_size] at this
-
-/-- Two of a selected x64 program's own functions, at different positions below the Lin
-program's function count and with code that is not empty, sit at different addresses of the image
-linked from the renamed objects, under the symbol assignment of `x64_init`. The hypotheses are
-those of `x64_init` and that the renaming keeps the names of the own functions apart, since two
-functions renamed to one name could share one object symbol. Their code ranges do not overlap
-(`x64_fn_disjoint`). -/
-theorem x64_fn_addr_ne {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.arch}
-    {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
-    (_hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs)
-    (hk : Link.link cfg objs = .ok img) (_hpg : cfg.pageBits = 12)
-    (_htop : cfg.stackTop = 0x7ffffffff000) (_hent : symRen (Sel.fnSym P.main) = cfg.entry)
-    (_hsz : cfg.stackSize = P.stackBytes (X64.frameModel.words k c))
-    (hnd : ((A.funs.take P.funs.length).map fun f => symRen f.name).Nodup)
-    {i j : Nat} (hij : i ≠ j) (hi : i < P.funs.length) (hj : j < P.funs.length)
-    {f g : Asm.Fn X64.arch} (hf : A.funs[i]? = some f) (hg : A.funs[j]? = some g)
-    (hfs : 0 < Asm.seqSize X64.arch f.code) (hgs : 0 < Asm.seqSize X64.arch g.code) {a b : UInt64}
-    (hfa : Link.defAddr (Link.layout cfg objs) objs (symRen f.name) = some a)
-    (hgb : Link.defAddr (Link.layout cfg objs) objs (symRen g.name) = some b) : a ≠ b := by
-  rintro rfl
-  have := x64_fn_disjoint ha hk hnd hij hi hj hf hg hfa hgb
-  omega
-
 end Millipede.Mod
 
 /-! ## The renaming of a modular link keeps own functions apart -/
 
 namespace Millipede.Lin
 
-/-- Keeping the functions of `fs`, numbered from `i`, keeps as many as `rank` counts between `i`
-and the end of `fs`. -/
-theorem keepFns_length (keep : Nat → Bool) (renumbering : Nat → Nat) :
-    ∀ (i : Nat) (fs : List Fn),
-      (keepFns keep renumbering i fs).length = rank keep (i + fs.length) - rank keep i
-  | i, [] => by simp [keepFns]
-  | i, fn :: fs => by
-    have ih := keepFns_length keep renumbering (i + 1) fs
-    have hle := rank_le_rank (keep := keep) (show i + 1 ≤ i + 1 + fs.length by omega)
-    have hr : rank keep (i + 1) = rank keep i + if keep i then 1 else 0 := rfl
-    rw [List.length_cons, show i + (fs.length + 1) = i + 1 + fs.length by omega]
-    simp only [keepFns]
-    cases hk : keep i <;> simp only [hk, Bool.false_eq_true, ↓reduceIte, List.length_cons] at hr ⊢ <;>
-      omega
-
-/-- The pruned program has as many functions as `rank` counts below the program's count. -/
-theorem keepOnly_funs_length (P : Prog) (keep : Nat → Bool) :
-    (P.keepOnly keep).funs.length = rank keep P.funs.length := by
-  simp [Prog.keepOnly, keepFns_length, rank]
-
-/-- Every number below `rank keep N` is the rank of a kept number below `N`. -/
-theorem exists_rank_eq {keep : Nat → Bool} :
-    ∀ {N i : Nat}, i < rank keep N → ∃ g, g < N ∧ keep g = true ∧ rank keep g = i
-  | 0, _, h => by simp [rank] at h
-  | N + 1, i, h => by
-    by_cases hi : i < rank keep N
-    · obtain ⟨g, hg, hk, hr⟩ := exists_rank_eq hi
-      exact ⟨g, by omega, hk, hr⟩
-    · simp only [rank] at h
-      cases hk : keep N
-      · simp [hk] at h; omega
-      · simp [hk] at h; exact ⟨N, by omega, hk, by omega⟩
-
 end Millipede.Lin
 
 namespace Millipede.Mod
-
-/-- The renaming into the names of a modular link, `globName srcs outs ∘ unrankSym keep N`, sends
-the symbols of two different functions of the pruned program to different names, when the
-modules' exported names are distinct and cover the `N` functions. The two functions are kept
-functions `g` and `g'` of the whole program, whose symbols the renaming sends to the names of
-exports `g` and `g'`. -/
-theorem globName_unrank_inj {srcs : List Src} {outs : List Out} {keep : Nat → Bool} {N : Nat}
-    (hnd : ((outs.flatMap (·.exports)).map (·.name)).Nodup)
-    (hN : N ≤ (outs.flatMap (·.exports)).length) {i j : Nat}
-    (hi : i < Lin.rank keep N) (hj : j < Lin.rank keep N)
-    (h : globName srcs outs (unrankSym keep N (Sel.fnSym i)) =
-      globName srcs outs (unrankSym keep N (Sel.fnSym j))) : i = j := by
-  obtain ⟨g, hg, hkg, rfl⟩ := Lin.exists_rank_eq hi
-  obtain ⟨g', hg', hkg', rfl⟩ := Lin.exists_rank_eq hj
-  rw [unrankSym_fn hkg hg, unrankSym_fn hkg' hg',
-    globName_fnSym (List.getElem?_eq_getElem (by omega)),
-    globName_fnSym (List.getElem?_eq_getElem (by omega))] at h
-  have := List.nodup_iff_eq_of_getElem_eq.1 hnd g g' (by rw [List.length_map]; omega) (by rw [List.length_map]; omega)
-    (by simpa using h)
-  rw [this]
-
-/-- The own functions of the x64 selection of a pruned program have distinct names after the
-renaming into the names of a modular link, which is the hypothesis of `x64_fn_addr_ne` at that
-link. The selection names own function `i` by `Sel.fnSym i`, and `globName_unrank_inj` keeps
-those symbols apart. -/
-theorem x64_keepOnly_names_nodup {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : Nat → Bool}
-    {A : Asm.Prog X64.arch} {srcs : List Src} {outs : List Out}
-    (hs : X64.select k c (P.keepOnly keep) mb = .ok A)
-    (hnd : ((outs.flatMap (·.exports)).map (·.name)).Nodup)
-    (hN : P.funs.length ≤ (outs.flatMap (·.exports)).length) :
-    ((A.funs.take (P.keepOnly keep).funs.length).map fun f =>
-      (globName srcs outs ∘ unrankSym keep P.funs.length) f.name).Nodup := by
-  obtain ⟨-, -, hlen, hfk, -⟩ := Sel.select_spec (X64.select_ok hs)
-  -- own function `i` is named `Sel.fnSym i`
-  have hname : ∀ i (hi : i < (P.keepOnly keep).funs.length), ∃ f, A.funs[i]? = some f ∧
-      f.name = Sel.fnSym i := fun i hi => by
-    obtain ⟨f, hf, hsf⟩ := hfk i _ (List.getElem?_eq_getElem hi)
-    exact ⟨f, hf, hsf.name⟩
-  rw [List.nodup_iff_eq_of_getElem_eq]
-  intro i j hi hj he
-  simp only [List.length_map, List.length_take] at hi hj
-  obtain ⟨f, hf, hfn⟩ := hname i (by omega)
-  obtain ⟨g, hg, hgn⟩ := hname j (by omega)
-  simp only [List.getElem_map, List.getElem_take, Function.comp_apply,
-    (List.getElem?_eq_some_iff.1 hf).2, (List.getElem?_eq_some_iff.1 hg).2, hfn, hgn] at he
-  rw [Lin.keepOnly_funs_length] at hi hj
-  exact globName_unrank_inj hnd hN (by omega) (by omega) he
 
 end Millipede.Mod

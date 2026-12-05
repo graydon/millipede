@@ -23,7 +23,7 @@ stages=(
   "scripts/measure/bench-elab.sh"   # every bench/mp source elaborates
   "scripts/check/format-check.sh"   # the key-value server over format descriptions, both targets
   "scripts/check/format-check.sh --selftest"
-  "scripts/targets/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
+  "scripts/targets/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C
   "scripts/check/modsrci-check.sh"   # Tests.Sep.C's modules emitted by #mp_emit_mod, compiled by Mod.build, linked and run
   "scripts/check/modsrci-check.sh --selftest"
   "scripts/check/modsrcl-check.sh"   # modules compiled by Mod.build, every call by signature, linked and run

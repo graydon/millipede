@@ -18,7 +18,7 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Compile/` | the simulation framework, the Flat, Lin and Asm representations, `lower`, `linearize` and `assemble`, and their proofs |
 | `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof |
 | `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by every instruction set, the budget check; `X64/` for the instruction set |
-| `Millipede/Object/` | relocatable objects, images, the linker, and the writers and loader models of each format: `Elf/`, and the writer and reader model of ELF relocatable objects in `ElfRel/` |
+| `Millipede/Object/` | relocatable objects, images, the linker, and the ELF writer and loader model in `Elf/`, and the writer of ELF relocatable objects in `ElfRel/` |
 | `Millipede/Extern/` | extern events and oracles |
 | `Millipede/Top/` | the module compiler's driver and front, the soundness of a module build, the registered example programs, the assumption ledger |
 

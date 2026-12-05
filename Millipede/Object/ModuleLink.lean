@@ -150,17 +150,6 @@ theorem linkInOrder_run {T : Tgt} {ms : List Out} {img : Image} (h : linkInOrder
     simpa using this
   · cases h
 
-/-- A successful `linkImage` is a successful `linkInOrder` on the modules either in the given
-order or in the order of `orderOuts`. -/
-theorem linkImage_inOrder {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
-    ∃ ms', (ms' = ms ∨ orderOuts ms = .ok ms') ∧ linkInOrder T ms' = .ok img := by
-  unfold linkImage at h
-  split at h
-  · exact ⟨ms, Or.inl rfl, h⟩
-  · obtain ⟨-, -, h⟩ := Link.bind_ok h
-    obtain ⟨ms', ho, h⟩ := Link.bind_ok h
-    exact ⟨ms', Or.inr ho, h⟩
-
 /-! ## Lookups by name -/
 
 theorem foldl_insert_notin {β : Type} : ∀ (l : List (String × β)) (m : Std.HashMap String β)

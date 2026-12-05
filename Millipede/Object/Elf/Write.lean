@@ -109,9 +109,4 @@ def write (c : Config) (pageBits : Nat) (stackTop : UInt64) (img : Image) :
     .error "elf: header field out of range"
   else .ok (fileBytes c P img)
 
-/-- The writer with a `ByteArray` result, used to write the file. -/
-def writeByteArray (c : Config) (pageBits : Nat) (stackTop : UInt64) (img : Image) :
-    Except String ByteArray :=
-  (write c pageBits stackTop img).map (fun bs => ⟨bs.toArray⟩)
-
 end Millipede.Elf

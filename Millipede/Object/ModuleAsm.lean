@@ -255,8 +255,4 @@ theorem loaded_ren (RL : RenLaws asm ren) {P : Asm.Prog A} {symTab : String → 
     exact ⟨bs, by rw [← bytes_ren RL]; exact h2, h3⟩
   · exact h.2 _ (List.mem_map_of_mem (f := fun d : String × List UInt8 => (symRen d.1, d.2)) hd)
 
-theorem bssAt_ren {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
-    (h : (renP ren symRen P).BssAt symTab m) : P.BssAt (fun s => symTab (symRen s)) m :=
-  fun _ hb => h _ (List.mem_map_of_mem (f := fun b : String × Nat => (symRen b.1, b.2)) hb)
-
 end Millipede.Mod

@@ -1,14 +1,12 @@
 module
 
 public import Millipede.Object.ElfRel.Write
-public import Millipede.Object.ElfRel.Read
 meta import Millipede.Object.ElfRel.Write
-meta import Millipede.Object.ElfRel.Read
 
 @[expose] public section
 
 /-!
-# Tests for the ELF64 relocatable-object writer and reader model
+# Tests for the ELF64 relocatable-object writer
 
 Two hand-made objects:
 
@@ -18,34 +16,23 @@ Two hand-made objects:
 * `cX64` is `_start: c_add(40, 2); exit(result)`, the code calling the C function
   `c_add`, which scripts/targets/elfrel-check.sh links against a C object.
 
-Each is written and read back by evaluation and compared with the object with its local symbols
-first. The fixed header fields and relocation types of a written file
-hold the numbers of the gABI and the x86-64 supplement at their offsets (`specFields`,
-`specRelocs`). The writer refuses objects it cannot represent, the reader refuses 29 corrupted
-files, each different from the valid file, and it accepts 5 variants that the writer never makes
-but the specification allows, such as `R_X86_64_PLT32` in place of `R_X86_64_PC32`. Two seeded
-bugs, a machine table that writes `pc32` as `R_X86_64_64` and a writer that drops the addends,
-are caught by these checks. `describe` gives the reader model's view of a file for the script.
+The fixed header fields and relocation types of a written file hold the numbers of the gABI and
+the x86-64 supplement at their offsets (`specFields`, `specRelocs`), and the writer refuses objects
+it cannot represent. Two seeded bugs, a machine table that writes `pc32` as `R_X86_64_64` and a
+writer that drops the addends, are caught by these checks. `describe` gives the object a file
+should hold, which scripts/targets/elfrel-check.sh compares with an independent reader's view.
 -/
 
 namespace Millipede.ElfRel.Tests
 
 open Millipede Millipede.ElfRel
 
-/-- Two objects are equal. -/
-def objEq (a b : Obj) : Bool := a.sections == b.sections && a.symbols == b.symbols && a.relocs == b.relocs
-
 /-- An object with its local symbols before its global ones, the order of an ELF symbol table. -/
 def norm (o : Obj) : Obj :=
   { o with symbols := o.symbols.filter (!·.global) ++ o.symbols.filter (·.global) }
 
-/-- The file reads back as the object with its local symbols first. -/
-def roundTrip (wm rm : Mach) (o : Obj) : Bool :=
-  match write wm o with
-  | .ok bs => match read rm bs with
-    | some o' => objEq o' (norm o)
-    | none => false
-  | .error _ => false
+/-- The writer accepts the object. -/
+def writes (m : Mach) (o : Obj) : Bool := (write m o).toBool
 
 /-! ### Hand-made objects -/
 
@@ -68,12 +55,8 @@ def cX64 : Obj where
   symbols := [⟨"_start", 0, 0, true⟩]
   relocs := [⟨0, 11, .pc32, "c_add", -4⟩]
 
-#guard roundTrip x64 x64 mixX64
-#guard roundTrip x64 x64 cX64
--- the symbols come back with the local ones first
-#guard ((write x64 mixX64).toOption.bind (read x64)).map (·.symbols.map (·.name)) =
-  some ["l_str", "l_buf", "g_main", "g_data"]
--- a file of one machine is refused by the reader of the other
+#guard writes x64 mixX64
+#guard writes x64 cX64
 
 /-- The bytes of a written object. -/
 def bytesOf (m : Mach) (o : Obj) : List UInt8 := ((write m o).toOption).getD []
@@ -138,10 +121,6 @@ def specRelocsOk (m : Mach) : Bool :=
   m.em == 62 && specRelocs.all fun (k, t) => m.relType k == some t
 
 #guard specRelocsOk x64
--- the aliases the reader accepts, from the same tables
-#guard x64.relKind 4 = some .pc32
--- an x86-64 type the format does not use, `R_X86_64_GOTPCREL`
-#guard x64.relKind 9 = none
 
 /-! ### Seeded bugs -/
 
@@ -150,14 +129,10 @@ def x64Bad : Mach := { x64 with relType := fun k => if k = .pc32 then some 1 els
 
 #guard !specRelocsOk x64Bad
 
-#guard !roundTrip x64Bad x64 mixX64
-
 /-- A writer that drops the addends. -/
 def dropAddends (o : Obj) : Obj := { o with relocs := o.relocs.map fun r => { r with addend := 0 } }
 
-#guard !(match write x64 (dropAddends mixX64) with
-  | .ok bs => (read x64 bs).map (objEq · (norm mixX64)) == some true
-  | .error _ => false)
+#guard relaAt (bytesOf x64 (dropAddends mixX64)) 0 16 8 != 2 ^ 64 - 4
 
 /-! ### The writer refuses what the format cannot represent -/
 
@@ -170,7 +145,7 @@ def refused (m : Mach) (o : Obj) : Bool := (write m o).toBool = false
 -- no standard one
 #guard refused x64 { mixX64 with sections := mixX64.sections.set 2 ⟨".text", .data, 8, [1], 0⟩ }
 #guard refused x64 { mixX64 with sections := mixX64.sections.set 2 ⟨".tdata", .data, 8, [1], 0⟩ }
-#guard roundTrip x64 x64
+#guard writes x64
   { mixX64 with sections := mixX64.sections.set 0 { mixX64.sections[0]! with name := ".text.hot" } }
 -- an alignment of 3
 #guard refused x64 { mixX64 with sections := mixX64.sections.set 1 ⟨".rodata", .rodata, 3, [1], 0⟩ }
@@ -188,10 +163,10 @@ def refused (m : Mach) (o : Obj) : Bool := (write m o).toBool = false
 #guard refused x64 { mixX64 with relocs := mixX64.relocs ++ [⟨0, 3, .pc32, "l_str", -4⟩] }
 #guard refused x64 { mixX64 with relocs := ⟨0, 3, .pc32, "l_str", 2 ^ 63⟩ :: mixX64.relocs.tail }
 -- but an object with no symbols, no relocations or no sections is written
-#guard roundTrip x64 x64 ⟨[], [], []⟩
-#guard roundTrip x64 x64 { mixX64 with relocs := [] }
+#guard writes x64 ⟨[], [], []⟩
+#guard writes x64 { mixX64 with relocs := [] }
 
-/-! ### The reader -/
+/-! ### Relocation types -/
 
 /-- `bs` with the `w`-byte field at `off` set to `v`. -/
 def setField (bs : List UInt8) (off w v : Nat) : List UInt8 := patchBytes bs off (natBytes w v)
@@ -202,58 +177,9 @@ def shOff (k field : Nat) : Nat := fieldAt mixX64Bytes 40 8 + 64 * k + field
 def symOff (k field : Nat) : Nat := shdrAt mixX64Bytes 6 24 8 + 24 * k + field
 def relOff (k field : Nat) : Nat := shdrAt mixX64Bytes 9 24 8 + 24 * k + field
 
-/-- Corrupted files, each breaking one rule of the reader. The symbol table of `mixX64` holds the
-null symbol, `l_str`, `l_buf`, `g_main`, `g_data` and the undefined `ext_fn`. -/
-def corruptions : List (String × List UInt8) :=
-  let bs := mixX64Bytes
-  [ ("type-exec", setField bs 16 2 2),
-    ("machine", setField bs 18 2 183),
-    ("class32", setField bs 4 1 1),
-    ("version", setField bs 20 4 2),
-    ("phnum", setField bs 56 2 1),
-    ("shstrndx", setField bs 62 2 1),
-    ("shnum-zero", setField bs 60 2 0),
-    ("truncated", bs.take (bs.length - 10)),
-    ("null-header", setField bs (shOff 0 4) 4 1),
-    ("text-merge", setField bs (shOff 1 8) 8 0x16),
-    ("text-writable", setField bs (shOff 1 8) 8 3),
-    ("nobits-exec", setField bs (shOff 4 8) 8 7),
-    ("align3", setField bs (shOff 2 48) 8 3),
-    ("rel-not-rela", setField bs (shOff 9 4) 4 9),
-    ("two-symtabs", setField bs (shOff 5 4) 4 2),
-    ("symtab-info", setField bs (shOff 6 44) 4 1),
-    ("symtab-entsize", setField bs (shOff 6 56) 8 16),
-    ("strtab-cut", setField bs (shOff 7 32) 8 (shdrAt bs 7 32 8 - 1)),
-    ("rela-info", setField bs (shOff 9 44) 4 6),
-    ("rela-link", setField bs (shOff 9 40) 4 7),
-    ("sym-hidden", setField bs (symOff 3 5) 1 2),
-    ("sym-weak", setField bs (symOff 4 4) 1 0x21),
-    ("sym-abs", setField bs (symOff 3 6) 2 0xfff1),
-    ("undef-local", setField (setField bs (symOff 5 4) 1 0) (shOff 6 44) 4 6),
-    ("undef-clash", setField bs (symOff 5 0) 4 (fieldAt bs (symOff 3 0) 4)),
-    ("rel-type", setField bs (relOff 0 8) 4 9),
-    ("rel-sym0", setField bs (relOff 0 12) 4 0),
-    ("rel-sym-range", setField bs (relOff 0 12) 4 99),
-    ("rel-section-sym", setField (setField bs (symOff 2 4) 1 3) (symOff 2 0) 4 0) ]
-
-#guard corruptions.all fun (_, c) => c != mixX64Bytes && (read x64 c).isNone
-
-/-- Variants that the writer never makes and the specification allows, each read as `mixX64`:
-`R_X86_64_PC32` against the undefined `ext_fn`, a relocation section without `SHF_INFO_LINK`, `.note.GNU-stack` with the
-flags of `.comment`, and a function symbol of type `STT_NOTYPE`. -/
-def variants : List (String × List UInt8) :=
-  let bs := mixX64Bytes
-  [ ("pc32-undef", setField bs (relOff 1 8) 4 2),
-    ("no-info-link", setField bs (shOff 9 8) 8 0),
-    ("note-merge", setField bs (shOff 5 8) 8 0x30),
-    ("notype", setField bs (symOff 3 4) 1 0x10) ]
-
 -- the writer gives `R_X86_64_PC32` to `l_str`, which `mixX64` defines, and `R_X86_64_PLT32` to
 -- the undefined `ext_fn`
 #guard fieldAt mixX64Bytes (relOff 0 8) 4 == 2 && fieldAt mixX64Bytes (relOff 1 8) 4 == 4
-
-#guard variants.all fun (_, c) => c != mixX64Bytes &&
-  (read x64 c).map (objEq · (norm mixX64)) == some true
 
 /-! ### Descriptions for the script -/
 

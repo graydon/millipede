@@ -11,8 +11,7 @@ public import Millipede.Object.LinkProof
 
 `Mod.renumber` puts the functions of each module, renamed, one block after another. The block of
 module number `m` starts at the sum of the lengths of the blocks before it, which `offAt` names.
-`all2_flatMap` splits a check of two lists of blocks into a check of each pair of blocks at its
-offset, and `getElem?_flatMap` looks a function of the program up in its block.
+`getElem?_flatMap` looks a function of the program up in its block.
 -/
 
 namespace Millipede.Mod
@@ -45,37 +44,6 @@ theorem getElem?_flatMap {ι α : Type} (f : ι → List α) (len : ι → Nat) 
       List.getElem?_append_right (by rw [hl _ List.mem_cons_self]; omega), hl _ List.mem_cons_self,
       Nat.add_sub_cancel_left]
     exact getElem?_flatMap f len l (fun z hz => hl z (List.mem_cons_of_mem _ hz)) m x j h hj
-
-/-- A check of two lists position by position splits at a boundary of equal lengths. -/
-theorem all2_append {α β : Type} (f : Nat → α → β → Bool) :
-    ∀ (k : Nat) (a : List α) (b : List β) (a' : List α) (b' : List β), b.length = a.length →
-      RegAlloc.all2 f k (a ++ a') (b ++ b') = (RegAlloc.all2 f k a b && RegAlloc.all2 f (k + a.length) a' b')
-  | k, [], [], a', b', _ => by simp [RegAlloc.all2]
-  | _, [], _ :: _, _, _, h => by simp at h
-  | _, _ :: _, [], _, _, h => by simp at h
-  | k, x :: a, y :: b, a', b', h => by
-    simp only [List.length_cons, Nat.add_right_cancel_iff] at h
-    simp only [List.cons_append, RegAlloc.all2, all2_append f (k + 1) a b a' b' h, Bool.and_assoc,
-      List.length_cons]
-    rw [show k + 1 + a.length = k + (a.length + 1) by omega]
-
-/-- A check of two lists of blocks holds when the check of each pair of blocks holds at the
-block's offset and the paired blocks have equal lengths. -/
-theorem all2_flatMap {ι α β : Type} (F : Nat → α → β → Bool) (f : ι → List α) (g : ι → List β)
-    (len : ι → Nat) :
-    ∀ (l : List ι) (k : Nat), (∀ x ∈ l, (f x).length = len x ∧ (g x).length = len x) →
-      (∀ m x, l[m]? = some x → RegAlloc.all2 F (k + offAt len l m) (f x) (g x) = true) →
-      RegAlloc.all2 F k (l.flatMap f) (l.flatMap g) = true
-  | [], _, _, _ => rfl
-  | y :: l, k, hl, h => by
-    rw [List.flatMap_cons, List.flatMap_cons,
-      all2_append F k (f y) (g y) _ _ (by rw [(hl y List.mem_cons_self).1, (hl y List.mem_cons_self).2])]
-    have h0 := h 0 y rfl
-    rw [offAt_zero, Nat.add_zero] at h0
-    rw [h0, Bool.true_and]
-    refine all2_flatMap F f g len l _ (fun z hz => hl z (List.mem_cons_of_mem _ hz)) fun m x hx => ?_
-    have := h (m + 1) x (by simpa using hx)
-    rwa [offAt_cons_succ, ← Nat.add_assoc, ← (hl y List.mem_cons_self).1] at this
 
 end Millipede.Mod
 
@@ -302,13 +270,6 @@ theorem importSigs_one {s : Src} {sigs : String → Option Sig} {n : String} {sg
     split
     · rename_i heq; intro hf; cases hf; exact ⟨he, rfl, by simpa using heq⟩
     · intro hf; cases hf
-
-/-- An import of a module found among the signatures `sigs`. -/
-theorem importSigs_get {s : Src} {sigs : String → Option Sig} {imps : List Sig}
-    (h : importSigs s sigs = .ok imps) {g : Nat} {sg : Sig} (hg : imps[g]? = some sg) :
-    ∃ n, s.imports[g]? = some n ∧ sigs n = some sg := by
-  obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
-  exact ⟨n, hn, (importSigs_one hf).2.1⟩
 
 /-- Each import of a module is the signature that `sigs` gives under its name. -/
 theorem importSigs_name {s : Src} {sigs : String → Option Sig} {imps : List Sig}

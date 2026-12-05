@@ -19,11 +19,9 @@ meta import Examples.Top.Examples
 # Files for scripts/targets/elfrel-check.sh
 
 `emit dir` writes, for each object, its relocatable file `NAME.o`, the description `NAME.desc` of
-the object the file should hold, which is the object with its local symbols first, and the reader
-model's description of the file `NAME.model`, or `refused`. The script compares both the model's and
-an independent reader's view of the file with `NAME.desc`, so a writer bug that both readers see
-alike is still caught. The objects are the four hand-made ones of Tests/ElfRel.lean and those of the
-programs `hello`, `sum` and `readcount` for x64, each lowered without Core passes and assembled
+the object the file should hold, which is the object with its local symbols first, and the script
+compares an independent reader's view of the file with `NAME.desc`. The objects are the hand-made
+ones of Tests/ElfRel.lean and those of the programs `hello`, `sum` and `readcount` for x64, each lowered without Core passes and assembled
 into one object by `Tests.x64ObjOf`. For each program it also writes the entry
 symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and ELF writer make
 from the same object, so the script can compare it with what the system linker makes. The objects
@@ -125,9 +123,6 @@ def writeObj (dir : System.FilePath) (s : Seed) (m : Mach) (name : String) (o : 
     let bs := s.bytes m bs
     IO.FS.writeBinFile (dir / s!"{name}.o") ⟨bs.toArray⟩
     IO.FS.writeFile (dir / s!"{name}.desc") (describe (norm o))
-    IO.FS.writeFile (dir / s!"{name}.model") (match read m bs with
-      | some o' => describe o'
-      | none => "refused\n")
     return true
 
 def consts : List (String × Nat) :=

@@ -827,25 +827,6 @@ theorem link_init_byte {isa : Isa} (abi : Abi isa) {cfg : Config} {objs : List O
   · simp only [Image.init, Image.mem, Memory.permAt, Memory.page, hak, hpb, hst]
     exact h2
 
-/-- Every placed section starts at a multiple of its alignment. -/
-theorem place_align : ∀ (cur : Nat) (its : List Item) (p : Item × Nat), p ∈ place cur its →
-    0 < p.1.sec.align → p.2 % p.1.sec.align = 0
-  | _, [], _, h, _ => by simp [place] at h
-  | cur, it :: its, p, h, hp => by
-    simp only [place, List.mem_cons] at h
-    rcases h with rfl | h
-    · exact alignUp_mod _ _ hp
-    · exact place_align _ its p h hp
-
-/-- A section's address is a multiple of its `align`. -/
-theorem secAddr_align {cfg : Config} {objs : List Obj} {j i : Nat} {o : Obj} {s : Section}
-    (ho : objs[j]? = some o) (hs : o.sections[i]? = some s) {A : Nat}
-    (hA : secAddr (layout cfg objs) j i = some A) (hal : 0 < s.align) : A % s.align = 0 := by
-  obtain ⟨A', hA', hm⟩ := secAddr_spec (cfg := cfg) ho hs
-  rw [hA] at hA'; cases hA'
-  simp only [layout, List.mem_append] at hm
-  rcases hm with (hm | hm) | hm <;> exact place_align _ _ _ hm hal
-
 end Millipede.Link
 
 /-! ## Linking the objects of a program loads it (every architecture) -/
@@ -1065,46 +1046,5 @@ theorem link_objects_bss {P : Prog A} {objs : List Obj} (hO : ObjectsOf asm P ob
   · obtain ⟨A, o, hres, hle, -⟩ := key b hb'
     rw [hres] at hD; cases hD
     simp [UInt64.toNat_ofNat']; omega
-
-theorem seqSize_dvd {k : Nat} (hk : ∀ i, k ∣ A.size i) : ∀ is : List A.SInstr, k ∣ seqSize A is
-  | [] => Nat.dvd_zero k
-  | i :: is => Nat.dvd_add (hk i) (seqSize_dvd hk is)
-
-/-- With every instruction size a multiple of `k`, `asmFns` from an offset that is a multiple
-of `k` puts every function's symbol at a multiple of `k`. -/
-theorem asmFns_dvd (hl : asm.Laws) {ex : List String} {k : Nat} (hk : ∀ i, k ∣ A.size i) :
-    ∀ (fs : List (Fn A)) (off : Nat) (bs : List UInt8) (rs : List Reloc) (ss : List Symbol),
-      asmFns asm ex off fs = .ok (bs, rs, ss) → k ∣ off →
-      ∀ f ∈ fs, ∃ o, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ ss ∧ k ∣ o
-  | [], _, _, _, _, _, _, f, hf => by simp at hf
-  | g :: fs, off, bs, rs, ss, h, hoff, f, hf => by
-    obtain ⟨bf, rf, bs', rs', ss', hp, hq, -, -, rfl⟩ := asmFns_cons_inv h
-    rcases List.mem_cons.1 hf with rfl | hf
-    · exact ⟨off, List.mem_cons_self, hoff⟩
-    · have hb : k ∣ off + bf.length := by
-        rw [asmSeq_length hl _ _ _ _ hp]; exact Nat.dvd_add hoff (seqSize_dvd hk _)
-      obtain ⟨o, hs, ho⟩ := asmFns_dvd hl hk fs _ _ _ _ hq hb f hf
-      exact ⟨o, List.mem_cons_of_mem _ hs, ho⟩
-
-/-- Function symbols are aligned. If every instruction's size is a multiple of `k`, and `k` divides
-both 16 and the alignment `asm.align` of `.text`, the linker places every function of objects of a
-program at a multiple of `k`. -/
-theorem link_fn_dvd (hl : asm.Laws) {k : Nat} (hk : ∀ i, k ∣ A.size i) (hka : k ∣ asm.align)
-    (h0 : 0 < asm.align) (h16 : k ∣ 16) {P : Prog A} {objs : List Obj}
-    (hO : ObjectsOf asm P objs) {cfg : Config} {img : Image} (hL : link cfg objs = .ok img) :
-    ∀ f ∈ P.funs, ∀ a, defAddr (layout cfg objs) objs f.name = some a → k ∣ a.toNat := by
-  intro f hf a ha
-  obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hfQ⟩ := hO.funs f hf
-  obtain ⟨text, relocs, fsyms, hq, -, hobj⟩ := assembleObj_inv hA
-  obtain ⟨o, hs, hko⟩ := asmFns_dvd hl hk _ 0 _ _ _ hq (Nat.dvd_zero k) f hfQ
-  have hsym : (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols := by
-    rw [hobj]; exact List.mem_append_left _ (List.mem_append_left _ hs)
-  have hsec : obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ := by
-    rw [hobj]; rfl
-  obtain ⟨T, hT, hres, -⟩ := link_symbol hL ho hsym
-  have hal := secAddr_align ho hsec hT h0
-  rw [resolve_defAddr hO.names hres] at ha; cases ha
-  rw [UInt64.toNat_ofNat', Nat.dvd_mod_iff (Nat.dvd_trans h16 (by decide))]
-  exact Nat.dvd_add (Nat.dvd_trans hka (Nat.dvd_of_mod_eq_zero hal)) hko
 
 end Millipede.Asm
