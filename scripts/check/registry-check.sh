@@ -13,9 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
-# MP_TARGET=arm64-linux runs the arm64 images with $RUN_A64.
 RUN="$RUN_X64"; ARCH="X86-64"; SUFFIX=""
-if [ "${MP_TARGET:-}" = arm64-linux ]; then RUN="$RUN_A64"; ARCH="AArch64"; SUFFIX=".arm64-linux"; fi
 IMAGES="${MP_IMAGES:-.lake/images}"
 # `both NAME OUT` copies the image of NAME to OUT.
 both() { cp "$IMAGES/$1$SUFFIX" "$2"; }

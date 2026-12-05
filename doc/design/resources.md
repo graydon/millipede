@@ -108,27 +108,27 @@ machine stays within it and that it is at most the source bound. For instruction
 checks each program's selected code against the target's `costModel` and refuses a program that exceeds
 it, as described in [compiler.md](compiler.md).
 
-Each weight of `X64.costModel` and `A64.costModel` is the most machine instructions that the selected code of its
+Each weight of `X64.costModel` is the most machine instructions that the selected code of its
 construct takes, in every register-allocation setting the compiler offers. Allocation off is the
 dearest: every value is then in memory, and one load or store of a data block takes 6 or 7
 instructions. The weights fitted from the test programs carry a margin of 10%. They pay for the
-following, as x64 / arm64 instruction counts before the margin:
+following, as x64 instruction counts before the margin:
 
-| weight | x64 / arm64 | pays for |
+| weight | x64 | pays for |
 |---|---:|---|
-| `word` | 32 / 29 | one iteration of the loop that fills or copies a value of 64 bytes or more, 8 bytes per iteration; a straight copy of a word takes at most 14 |
-| `iter` | 64 / 59 | a loop's counter step, back jump, counter test, the counter's copy into its variable and the condition's flag and branches, counter and flag in memory |
-| `loop` | 14 / 11 | entering a loop: the accumulator and counter set-up and the first test |
-| `prim` | 32 / 32 | a primitive, up to two operands read through references (two loads each) |
-| `div` | 41 / 33 | a division or remainder with operands as for `prim`; x64's remainder sequence, with its guard against a zero divisor, is 10 instructions, arm64's 2 |
-| `mem`, `place` | 25 / 24, 4 / 4 | a read, assignment, `put`, `take` or guard, and each place selector |
-| `ref` | 36 / 35 | a borrow or a reference argument: the place's address and its store |
-| `call` | 13 / 16 | a call's sequence beyond the words and references it passes |
-| `ext` | 16 / 17 | an extern call: argument loads, the system call and the result's store |
-| `ite` | 10 / 9 | the condition's load and branch and the join jump |
-| `ctor` | 12 / 8 | the tag and payload stores of a constructor that leaves a loop early |
-| `atom`, `let_` | 4 / 4, 3 / 2 | an atom beyond its words; a `let` beginning a reactor step pays the step loop's test |
-| `match_` | 0 / 0 | its tag test and branch are paid by the words of the scrutinee it copies |
+| `word` | 32 | one iteration of the loop that fills or copies a value of 64 bytes or more, 8 bytes per iteration; a straight copy of a word takes at most 14 |
+| `iter` | 64 | a loop's counter step, back jump, counter test, the counter's copy into its variable and the condition's flag and branches, counter and flag in memory |
+| `loop` | 14 | entering a loop: the accumulator and counter set-up and the first test |
+| `prim` | 32 | a primitive, up to two operands read through references (two loads each) |
+| `div` | 41 | a division or remainder with operands as for `prim`; the remainder sequence, with its guard against a zero divisor, is 10 instructions |
+| `mem`, `place` | 25, 4 | a read, assignment, `put`, `take` or guard, and each place selector |
+| `ref` | 36 | a borrow or a reference argument: the place's address and its store |
+| `call` | 13 | a call's sequence beyond the words and references it passes |
+| `ext` | 16 | an extern call: argument loads, the system call and the result's store |
+| `ite` | 10 | the condition's load and branch and the join jump |
+| `ctor` | 12 | the tag and payload stores of a constructor that leaves a loop early |
+| `atom`, `let_` | 4, 3 | an atom beyond its words; a `let` beginning a reactor step pays the step loop's test |
+| `match_` | 0 | its tag test and branch are paid by the words of the scrutinee it copies |
 
 `word` and `iter` are exact counts of fixed instruction sequences and carry no margin. The cost of
 a primitive depends on where its operands are: 4 instructions with both in registers, 32 through

@@ -15,7 +15,7 @@ flock 9
 pids=()
 for m in FormatKVSrv:kvsrv FormatGenProg:batch FormatPtSrv:ptsrv; do
   [[ " $* " == *" format "* ]] || break
-  if [ ! -x ".lake/${m#*:}-x64" ] || { [ "$MP_IMGS" != x64 ] && [ ! -x ".lake/${m#*:}-a64" ]; }; then
+  if [ ! -x ".lake/${m#*:}-x64" ]; then
     mp_lean "Tests/${m%%:*}.lean" >/dev/null & pids+=($!)
   fi
 done

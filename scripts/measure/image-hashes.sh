@@ -4,8 +4,6 @@
 # change and comparing the outputs with `diff` shows whether the change leaves the generated code
 # byte-identical.
 #   scripts/measure/image-hashes.sh > before.txt ; …change… ; scripts/measure/image-hashes.sh > after.txt
-# `MP_TARGET=arm64-linux` hashes the same images for arm64 Linux, because `differential gen`,
-# `cost` and `mpc` read it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 JOBS="${JOBS:-8}"

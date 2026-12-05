@@ -6,14 +6,12 @@
 # is a failure. Both builds are run with `run_one`, which expects exactly the right dots, and the
 # static instructions of the executable segment of each function's first image are summed. The
 # script prints the totals and their ratio, and with -v one line per function. Exit status is
-# nonzero if any image of either build fails or any generation fails. MP_TARGET=arm64-linux does
-# the same for arm64 Linux.
+# nonzero if any image of either build fails or any generation fails.
 #   scripts/check/opt-compare.sh [-v] [function names...]   default: every function; the measurement
 #   scripts/check/opt-compare.sh [-v] --sample              the gate's stage
 # `--sample` takes, for each pass, the first two functions on which it fires on its own
 # (`differential fires`), and six others chosen at random with the day of the year as seed. The
-# sample rotates; the seed is printed, and `SEED=<n>` reproduces it. scripts/check/differential.sh and
-# scripts/check/differential-a64.sh generate the whole suite optimised and strict, and run it.
+# sample rotates; the seed is printed, and `SEED=<n>` reproduces it. scripts/check/differential.sh generates the whole suite optimised and strict, and run it.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
@@ -21,8 +19,7 @@ verbose=0
 [ "${1:-}" = "-v" ] && { verbose=1; shift; }
 sample=0
 [ "${1:-}" = "--sample" ] && { sample=1; shift; }
-A64=0; RUN="$RUN_X64"
-if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; RUN="$RUN_A64"; fi
+RUN="$RUN_X64"
 JOBS="${JOBS:-8}"
 OPT="${OPT:-all}"
 mp_build differential >/dev/null
@@ -49,11 +46,7 @@ insns() {  # elf -> instruction count of the executable segment
   local f="$1" off sz
   read -r off sz < <(readelf -lW "$f" | awk '$1=="LOAD" && / E / {print $2, $5; exit}')
   dd if="$f" of="$f.seg" bs=1 skip=$((off)) count=$((sz)) status=none
-  if [ "$A64" = 1 ]; then
-    od -An -v -tx4 -w4 "$f.seg" | awk '{ i++; if ($1 != "00000000") last = i } END { print last + 0 }'
-  else
-    "$OBJDUMP_X64" -D -b binary -mi386:x86-64 "$f.seg" | grep -cE '^ +[0-9a-f]+:'$'\t'
-  fi
+  "$OBJDUMP_X64" -D -b binary -mi386:x86-64 "$f.seg" | grep -cE '^ +[0-9a-f]+:'$'\t'
 }
 fail=0
 for mode in none opt; do

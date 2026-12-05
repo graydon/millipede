@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Writes the executable files of the programs of `Examples.registry`, each built as one module by
-# `Mod.buildOne`, to the directory `MP_IMAGES` names (`.lake/images` by default): `NAME` for x64
-# Linux and `NAME.arm64-linux` for arm64 Linux. Every script that runs a registry program runs this
+# `Mod.buildOne`, to the directory `MP_IMAGES` names (`.lake/images` by default): `NAME`. Every script that runs a registry program runs this
 # first. The files are written to a fresh directory and renamed into place one by one, so a
 # concurrent reader sees either the old file or the new one.
 set -euo pipefail

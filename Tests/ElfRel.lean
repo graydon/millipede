@@ -1,24 +1,26 @@
 module
 
-public import Millipede.Object.ElfRel.Laws
-meta import Millipede.Object.ElfRel.Laws
+public import Millipede.Object.ElfRel.Write
+public import Millipede.Object.ElfRel.Read
+meta import Millipede.Object.ElfRel.Write
+meta import Millipede.Object.ElfRel.Read
 
 @[expose] public section
 
 /-!
 # Tests for the ELF64 relocatable-object writer and reader model
 
-Four hand-made objects, two per machine:
+Two hand-made objects:
 
-* `mixX64` and `mixA64` have a `text`, `rodata`, `data` and `bss` section, global symbols listed
+* `mixX64` has a `text`, `rodata`, `data` and `bss` section, global symbols listed
   before local ones, relocations in `text` and in `data`, a negative and a positive addend, and a
   reference to `ext_fn`, which no symbol defines.
-* `cX64` and `cA64` are `_start: c_add(40, 2); exit(result)`, the code calling the C function
+* `cX64` is `_start: c_add(40, 2); exit(result)`, the code calling the C function
   `c_add`, which scripts/targets/elfrel-check.sh links against a C object.
 
 Each is written and read back by evaluation and compared with the object with its local symbols
-first, as `read_write` states. The fixed header fields and relocation types of a written file
-hold the numbers of the gABI and the processor supplements at their offsets (`specFields`,
+first. The fixed header fields and relocation types of a written file
+hold the numbers of the gABI and the x86-64 supplement at their offsets (`specFields`,
 `specRelocs`). The writer refuses objects it cannot represent, the reader refuses 29 corrupted
 files, each different from the valid file, and it accepts 5 variants that the writer never makes
 but the specification allows, such as `R_X86_64_PLT32` in place of `R_X86_64_PC32`. Two seeded
@@ -33,11 +35,15 @@ open Millipede Millipede.ElfRel
 /-- Two objects are equal. -/
 def objEq (a b : Obj) : Bool := a.sections == b.sections && a.symbols == b.symbols && a.relocs == b.relocs
 
+/-- An object with its local symbols before its global ones, the order of an ELF symbol table. -/
+def norm (o : Obj) : Obj :=
+  { o with symbols := o.symbols.filter (!·.global) ++ o.symbols.filter (·.global) }
+
 /-- The file reads back as the object with its local symbols first. -/
 def roundTrip (wm rm : Mach) (o : Obj) : Bool :=
   match write wm o with
   | .ok bs => match read rm bs with
-    | some o' => objEq o' o.norm
+    | some o' => objEq o' (norm o)
     | none => false
   | .error _ => false
 
@@ -55,19 +61,6 @@ def mixX64 : Obj where
   relocs := [⟨0, 3, .pc32, "l_str", -4⟩, ⟨0, 8, .pc32, "ext_fn", -4⟩, ⟨0, 13, .pc32, "ext_fn", -4⟩,
              ⟨2, 0, .abs64, "l_buf", 8⟩, ⟨2, 8, .abs64, "g_main", 0⟩]
 
-/-- An object with every kind of section and every fixup the arm64 assembler emits, for AArch64. -/
-def mixA64 : Obj where
-  sections := [⟨".text", .text, 16, [0x00, 0x00, 0x00, 0x90, 0x00, 0x00, 0x00, 0x91,
-                0x00, 0x00, 0x40, 0xf9, 0x00, 0x00, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6], 0⟩,
-               ⟨".rodata", .rodata, 8, [104, 105, 10, 0, 0, 0, 0, 0], 0⟩,
-               ⟨".data", .data, 8, List.replicate 16 0, 0⟩,
-               ⟨".bss", .bss, 16, [], 32⟩]
-  symbols := [⟨"g_main", 0, 0, true⟩, ⟨"l_str", 1, 0, false⟩, ⟨"g_data", 2, 0, true⟩,
-              ⟨"l_buf", 3, 0, false⟩]
-  relocs := [⟨0, 0, .word .page21, "l_str", 0⟩, ⟨0, 4, .word (.lo12 0), "l_str", 0⟩,
-             ⟨0, 8, .word (.lo12 3), "l_str", 0⟩, ⟨0, 12, .word .branch26, "ext_fn", 0⟩,
-             ⟨2, 0, .abs64, "l_buf", 8⟩, ⟨2, 8, .abs64, "g_main", -16⟩]
-
 /-- `_start: c_add(40, 2); exit(result)` for x86-64. -/
 def cX64 : Obj where
   sections := [⟨".text", .text, 16, [0xbf, 40, 0, 0, 0, 0xbe, 2, 0, 0, 0, 0xe8, 0, 0, 0, 0,
@@ -75,30 +68,17 @@ def cX64 : Obj where
   symbols := [⟨"_start", 0, 0, true⟩]
   relocs := [⟨0, 11, .pc32, "c_add", -4⟩]
 
-/-- `_start: c_add(40, 2); exit(result)` for AArch64: `mov w0, #40; mov w1, #2; bl c_add;
-mov x8, #93; svc #0`. -/
-def cA64 : Obj where
-  sections := [⟨".text", .text, 16, natBytes 4 0x52800500 ++ natBytes 4 0x52800041 ++
-                natBytes 4 0x94000000 ++ natBytes 4 0xd2800ba8 ++ natBytes 4 0xd4000001, 0⟩]
-  symbols := [⟨"_start", 0, 0, true⟩]
-  relocs := [⟨0, 8, .word .branch26, "c_add", 0⟩]
-
 #guard roundTrip x64 x64 mixX64
-#guard roundTrip a64 a64 mixA64
 #guard roundTrip x64 x64 cX64
-#guard roundTrip a64 a64 cA64
 -- the symbols come back with the local ones first
 #guard ((write x64 mixX64).toOption.bind (read x64)).map (·.symbols.map (·.name)) =
   some ["l_str", "l_buf", "g_main", "g_data"]
 -- a file of one machine is refused by the reader of the other
-#guard ((write x64 mixX64).toOption.bind (read a64)).isNone
-#guard ((write a64 mixA64).toOption.bind (read x64)).isNone
 
 /-- The bytes of a written object. -/
 def bytesOf (m : Mach) (o : Obj) : List UInt8 := ((write m o).toOption).getD []
 
 def mixX64Bytes : List UInt8 := bytesOf x64 mixX64
-def mixA64Bytes : List UInt8 := bytesOf a64 mixA64
 
 /-! ### Fixed values against the specification -/
 
@@ -115,7 +95,6 @@ def specFields (machine : Nat) : List (Nat × Nat × Nat) :=
     (56, 2, 0), (58, 2, 64) ]
 
 #guard (specFields 62).all fun (off, w, v) => fieldAt mixX64Bytes off w = v
-#guard (specFields 183).all fun (off, w, v) => fieldAt mixA64Bytes off w = v
 
 /-- Section header `k` of a file, from `e_shoff` at offset 40 and 64-byte headers. -/
 def shdrAt (bs : List UInt8) (k : Nat) (field w : Nat) : Nat :=
@@ -150,46 +129,34 @@ def relaAt (bs : List UInt8) (k field w : Nat) : Nat :=
 #guard fieldAt mixX64Bytes (shdrAt mixX64Bytes 6 24 8 + 24 * 3 + 4) 1 = 0x12
 #guard fieldAt mixX64Bytes (shdrAt mixX64Bytes 6 24 8 + 24 * 3 + 6) 2 = 1
 
-/-- The relocation types of the processor supplements for each kind the assembler emits: the
-x86-64 psABI's `R_X86_64_PC32` (2) and `R_X86_64_64` (1), and ARM IHI 0056's `R_AARCH64_ABS64`
-(257), `PREL32` (261), `ADR_PREL_LO21` (274), `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC`
-(277), `CONDBR19` (280), `CALL26` (283) and `LDST16`, `LDST32`, `LDST64` and `LDST128_ABS_LO12_NC`
-(284, 285, 286, 299). -/
-def specRelocs : List (Bool × RelocKind × Nat) :=
-  [ (true, .pc32, 2), (true, .abs64, 1),
-    (false, .abs64, 257), (false, .pc32, 261), (false, .word .adr21, 274),
-    (false, .word .page21, 275), (false, .word (.lo12 0), 277), (false, .word .cond19, 280),
-    (false, .word .branch26, 283), (false, .word (.lo12 1), 284), (false, .word (.lo12 2), 285),
-    (false, .word (.lo12 3), 286), (false, .word (.lo12 4), 299) ]
+/-- The relocation types of the x86-64 psABI for each kind the assembler emits: `R_X86_64_PC32`
+(2) and `R_X86_64_64` (1). -/
+def specRelocs : List (RelocKind × Nat) := [(.pc32, 2), (.abs64, 1)]
 
-/-- The machine tables give the specification's numbers. -/
-def specRelocsOk (mx ma : Mach) : Bool :=
-  mx.em == 62 && ma.em == 183 &&
-  specRelocs.all fun (isX, k, t) => (if isX then mx else ma).relType k == some t
+/-- The machine table gives the specification's numbers. -/
+def specRelocsOk (m : Mach) : Bool :=
+  m.em == 62 && specRelocs.all fun (k, t) => m.relType k == some t
 
-#guard specRelocsOk x64 a64
+#guard specRelocsOk x64
 -- the aliases the reader accepts, from the same tables
 #guard x64.relKind 4 = some .pc32
-#guard a64.relKind 282 = some (.word .branch26)
-#guard a64.relKind 273 = some (.word .cond19)
-#guard a64.relKind 278 = some (.word (.lo12 0))
--- an x86-64 type the format does not use, `R_X86_64_GOTPCREL`, and an arm64 fixup with no type
+-- an x86-64 type the format does not use, `R_X86_64_GOTPCREL`
 #guard x64.relKind 9 = none
-#guard a64.relType (.word (.lo12 5)) = none
 
 /-! ### Seeded bugs -/
 
 /-- A machine table that writes `pc32` as `R_X86_64_64`. -/
 def x64Bad : Mach := { x64 with relType := fun k => if k = .pc32 then some 1 else x64.relType k }
 
+#guard !specRelocsOk x64Bad
+
 #guard !roundTrip x64Bad x64 mixX64
-#guard !specRelocsOk x64Bad a64
 
 /-- A writer that drops the addends. -/
 def dropAddends (o : Obj) : Obj := { o with relocs := o.relocs.map fun r => { r with addend := 0 } }
 
 #guard !(match write x64 (dropAddends mixX64) with
-  | .ok bs => (read x64 bs).map (objEq · mixX64.norm) == some true
+  | .ok bs => (read x64 bs).map (objEq · (norm mixX64)) == some true
   | .error _ => false)
 
 /-! ### The writer refuses what the format cannot represent -/
@@ -215,9 +182,8 @@ def refused (m : Mach) (o : Obj) : Bool := (write m o).toBool = false
 -- a symbol and a relocation in a missing section
 #guard refused x64 { mixX64 with symbols := ⟨"x", 4, 0, false⟩ :: mixX64.symbols }
 #guard refused x64 { mixX64 with relocs := ⟨4, 0, .abs64, "x", 0⟩ :: mixX64.relocs }
--- an arm64 fixup in an x86-64 object, and an arm64 fixup with no relocation type
+-- a word-ISA fixup in an x86-64 object
 #guard refused x64 { mixX64 with relocs := ⟨0, 0, .word .branch26, "g_main", 0⟩ :: mixX64.relocs }
-#guard refused a64 { mixA64 with relocs := ⟨0, 0, .word (.lo12 5), "g_main", 0⟩ :: mixA64.relocs }
 -- relocations of `.text` in two runs, and an addend outside 64 bits
 #guard refused x64 { mixX64 with relocs := mixX64.relocs ++ [⟨0, 3, .pc32, "l_str", -4⟩] }
 #guard refused x64 { mixX64 with relocs := ⟨0, 3, .pc32, "l_str", 2 ^ 63⟩ :: mixX64.relocs.tail }
@@ -287,11 +253,7 @@ def variants : List (String × List UInt8) :=
 #guard fieldAt mixX64Bytes (relOff 0 8) 4 == 2 && fieldAt mixX64Bytes (relOff 1 8) 4 == 4
 
 #guard variants.all fun (_, c) => c != mixX64Bytes &&
-  (read x64 c).map (objEq · mixX64.norm) == some true
-
--- `R_AARCH64_JUMP26` reads as `CALL26`
-#guard (read a64 (setField mixA64Bytes (fieldAt mixA64Bytes 40 8 + 64 * 9 + 0 |> fun h =>
-    fieldAt mixA64Bytes (h + 24) 8 + 24 * 3 + 8) 4 282)).map (objEq · mixA64.norm) == some true
+  (read x64 c).map (objEq · (norm mixX64)) == some true
 
 /-! ### Descriptions for the script -/
 

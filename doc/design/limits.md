@@ -96,7 +96,7 @@ and stated as the open `ModuleStack.Statement`.
 The backend checks the instruction budget of each program and refuses one whose selected code
 exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel`
 are counts of the selected code, with a margin of 10% on those taken from the
-test programs; scripts/agent/kappa.lean checks that no test program is refused.
+test programs.
 scripts/check/bound-check.sh compares the bounds of registered programs with runs under qemu-x86_64 and
 qemu-aarch64, which execute the bytes independently of the Lean models.
 

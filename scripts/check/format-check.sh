@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Runs the key-value server of Tests/FormatKVSrv.lean, whose request parser and response serialiser
-# are proved against the format descriptions `reqFmt` and `respFmt`, on sample inputs, for x64
-# and arm64, each natively on a host of its architecture and under qemu elsewhere. Building
-# Tests.FormatKVSrv writes the images .lake/kvsrv-x64 and .lake/kvsrv-a64 with `Mod.writeOne`. The expected output and exit status of
+# are proved against the format descriptions `reqFmt` and `respFmt`, on sample inputs, for x64. Building
+# Tests.FormatKVSrv writes the image .lake/kvsrv-x64 with `Mod.writeOne`. The expected output and exit status of
 # each input are computed by a reference written here in Python, independently of the Lean model:
 # the server answers each request in order and exits 0 at the end of the input, or exits 1 at the
 # first malformed request, after the answers to the requests before it.
@@ -128,8 +127,7 @@ for i in $(seq 1 40); do python3 "$tmp/gen.py" "$tmp/gen$i" "$i"; inputs="$input
 run() {  # run <image> <input> <reference flag>; prints a failure line and returns 1 on mismatch
   local img="$1" in="$2" flag="$3" want got rc=0
   want="$(python3 "$tmp/ref.py" "$tmp/$in" "$tmp/$in.want" $flag)"
-  if [ "$img" = x64 ]; then $RUN_X64 .lake/kvsrv-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
-  else $RUN_A64 .lake/kvsrv-a64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?; fi
+  $RUN_X64 .lake/kvsrv-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
   if [ "$rc" != "$want" ]; then echo "format-check: $img < $in: exit $rc, expected $want"; return 1; fi
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: $img < $in: wrong output"; return 1; fi
 }
@@ -239,8 +237,7 @@ for i in $(seq 1 30); do python3 "$tmp/bgen.py" "$tmp/bgen$i" "$i"; binputs="$bi
 brun() {  # brun <image> <input> <reference flag>
   local img="$1" in="$2" flag="$3" want rc=0
   want="$(python3 "$tmp/bref.py" "$tmp/$in" "$tmp/$in.want" $flag)"
-  if [ "$img" = x64 ]; then $RUN_X64 .lake/batch-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
-  else $RUN_A64 .lake/batch-a64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?; fi
+  $RUN_X64 .lake/batch-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
   if [ "$rc" != "$want" ]; then echo "format-check: batch $img < $in: exit $rc, expected $want"; return 1; fi
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: batch $img < $in: wrong output"; return 1; fi
 }
@@ -301,8 +298,7 @@ for i in $(seq 1 30); do python3 "$tmp/pgen.py" "$tmp/pgen$i" "$i"; pinputs="$pi
 prun() {  # prun <image> <input> <reference flag>
   local img="$1" in="$2" flag="$3" want rc=0
   want="$(python3 "$tmp/pref.py" "$tmp/$in" "$tmp/$in.want" $flag)"
-  if [ "$img" = x64 ]; then $RUN_X64 .lake/ptsrv-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
-  else $RUN_A64 .lake/ptsrv-a64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?; fi
+  $RUN_X64 .lake/ptsrv-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
   if [ "$rc" != "$want" ]; then echo "format-check: ptsrv $img < $in: exit $rc, expected $want"; return 1; fi
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: ptsrv $img < $in: wrong output"; return 1; fi
 }

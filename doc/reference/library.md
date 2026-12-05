@@ -153,7 +153,7 @@ the decoder gives `c` exactly when the bytes from `i` start with `String.utf8Enc
 character. `Nat.isValidChar c` is core's predicate of a Unicode scalar value, and `scalarSize c` is
 the length of its encoding, which `utf8Size_ofNat` proves equal to `(Char.ofNat c).utf8Size`.
 `Tests/Utf8.lean` runs the three functions on a table of valid and malformed sequences, compiled
-for x64 and arm64, and compares the results with Lean's definitions.
+for x64, and compares the results with Lean's definitions.
 
 ## Format descriptions
 

@@ -38,7 +38,7 @@ their names in `<elf.h>`.
 With `--seeds`, it writes the same files once per seeded bug into `dir/SEED/`, where `none` is no
 bug. The seeds are the following:
 
-* `reltype` writes x86-64 `pc32` as `R_X86_64_32` and arm64 `page21` as `R_AARCH64_ADR_PREL_LO21`;
+* `reltype` writes x86-64 `pc32` as `R_X86_64_32`;
 * `addend` drops every addend;
 * `textflags` writes `.text` without `SHF_EXECINSTR`;
 * `machine` writes `e_machine = EM_386` in x86-64 files;
@@ -62,7 +62,6 @@ structure Seed where
 /-- The relocation types of seed `reltype`. -/
 def badRelType (m : Mach) : RelocKind → Option Nat
   | .pc32 => if m.em = EM_X86_64 then some 10 else m.relType .pc32
-  | .word .page21 => some R_AARCH64_ADR_PREL_LO21
   | k => m.relType k
 
 /-- The section header table as `(type, offset)` for each header. -/
@@ -127,14 +126,14 @@ def writeObj (dir : System.FilePath) (s : Seed) (m : Mach) (name : String) (o : 
   | .ok bs =>
     let bs := s.bytes m bs
     IO.FS.writeBinFile (dir / s!"{name}.o") ⟨bs.toArray⟩
-    IO.FS.writeFile (dir / s!"{name}.desc") (describe o.norm)
+    IO.FS.writeFile (dir / s!"{name}.desc") (describe (norm o))
     IO.FS.writeFile (dir / s!"{name}.model") (match read m bs with
       | some o' => describe o'
       | none => "refused\n")
     return true
 
 def consts : List (String × Nat) :=
-  [ ("ET_REL", ET_REL), ("EM_X86_64", x64.em), ("EM_AARCH64", a64.em),
+  [ ("ET_REL", ET_REL), ("EM_X86_64", x64.em),
     ("SHT_PROGBITS", SHT_PROGBITS), ("SHT_SYMTAB", SHT_SYMTAB), ("SHT_STRTAB", SHT_STRTAB),
     ("SHT_RELA", SHT_RELA), ("SHT_NOBITS", SHT_NOBITS), ("SHF_WRITE", SHF_WRITE),
     ("SHF_ALLOC", SHF_ALLOC), ("SHF_EXECINSTR", SHF_EXECINSTR), ("SHF_INFO_LINK", SHF_INFO_LINK),
@@ -142,21 +141,7 @@ def consts : List (String × Nat) :=
     ("STT_OBJECT", STT_OBJECT), ("STT_FUNC", STT_FUNC), ("STT_SECTION", STT_SECTION),
     ("STT_FILE", STT_FILE),
     ("R_X86_64_PC32", (x64.relType .pc32).getD 0), ("R_X86_64_64", (x64.relType .abs64).getD 0),
-    ("R_X86_64_PLT32", R_X86_64_PLT32),
-    ("R_AARCH64_ABS64", (a64.relType .abs64).getD 0),
-    ("R_AARCH64_PREL32", (a64.relType .pc32).getD 0),
-    ("R_AARCH64_CALL26", (a64.relType (.word .branch26)).getD 0),
-    ("R_AARCH64_JUMP26", R_AARCH64_JUMP26),
-    ("R_AARCH64_CONDBR19", (a64.relType (.word .cond19)).getD 0),
-    ("R_AARCH64_LD_PREL_LO19", R_AARCH64_LD_PREL_LO19),
-    ("R_AARCH64_ADR_PREL_LO21", (a64.relType (.word .adr21)).getD 0),
-    ("R_AARCH64_ADR_PREL_PG_HI21", (a64.relType (.word .page21)).getD 0),
-    ("R_AARCH64_ADD_ABS_LO12_NC", (a64.relType (.word (.lo12 0))).getD 0),
-    ("R_AARCH64_LDST8_ABS_LO12_NC", R_AARCH64_LDST8_ABS_LO12_NC),
-    ("R_AARCH64_LDST16_ABS_LO12_NC", (a64.relType (.word (.lo12 1))).getD 0),
-    ("R_AARCH64_LDST32_ABS_LO12_NC", (a64.relType (.word (.lo12 2))).getD 0),
-    ("R_AARCH64_LDST64_ABS_LO12_NC", (a64.relType (.word (.lo12 3))).getD 0),
-    ("R_AARCH64_LDST128_ABS_LO12_NC", (a64.relType (.word (.lo12 4))).getD 0) ]
+    ("R_X86_64_PLT32", R_X86_64_PLT32) ]
 
 /-- The objects of the x64 module of `add2` under the standard convention: its function, its
 buffers. The function's object has its C name. -/
@@ -220,8 +205,7 @@ def emitWith (dir : System.FilePath) (s : Seed)
     (progs : List (String × Mach × Obj × String × Except String (List UInt8))) : IO UInt32 := do
   IO.FS.createDirAll dir
   let mut bad : UInt32 := 0
-  for (name, m, o) in [("mix-x64", x64, mixX64), ("mix-a64", a64, mixA64), ("c-x64", x64, cX64),
-      ("c-a64", a64, cA64)] do
+  for (name, m, o) in [("mix-x64", x64, mixX64), ("c-x64", x64, cX64)] do
     unless ← writeObj dir s m name o do bad := bad + 1
   match add2Objs with
   | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1

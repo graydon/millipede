@@ -1,4 +1,4 @@
-# Functions shared by scripts/check/differential.sh (x64) and scripts/check/differential-a64.sh (arm64). The
+# Functions shared by scripts/check/differential.sh.
 # caller sets $tmp (the image directory), $RUN (how to run an image: a command prefix, empty to run
 # it natively, from scripts/host.sh), $QCOUNT (the qemu that counts executed instructions), $EXE
 # (the `differential` executable) and $JOBS, and exports RUN and EXE because run_one runs under
@@ -32,7 +32,7 @@ extra() {  # size kind -> the instructions of 4 more operations
 # The two sizes may differ by two instructions per operation, 8 in all: register allocation chooses
 # over the whole function, so the programs of the two sizes, whose construction differs (a loop
 # writes the large struct), can save a register more or less around a call or a step, or keep a
-# value in a result register or not (measured: at most 8, for `root` on arm64, and the large
+# value in a result register or not (measured: at most 8, for `root`, and the large
 # struct always the cheaper). A size-dependent copy costs at least one instruction per word, 60
 # or more per operation for the large struct, which the self-test requires to see.
 cost_check() {  # kind ; require equal for both sizes, up to the allocation's slack

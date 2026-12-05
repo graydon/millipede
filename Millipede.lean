@@ -51,7 +51,6 @@ public import Millipede.Compile.Flat
 public import Millipede.Compile.Lin
 public import Millipede.Compile.Linearize
 public import Millipede.Compile.LinearizeProof
-public import Millipede.Compile.LinearizeLower
 public import Millipede.Compile.Asm
 public import Millipede.Target.X64.Select
 public import Millipede.Compile.Assemble
@@ -91,7 +90,6 @@ public import Millipede.Target.X64.Le32
 public import Millipede.Compile.Lower
 public import Millipede.Compile.LowerFacts
 public import Millipede.Compile.LowerProof
-public import Millipede.Compile.LowerStatement
 public import Millipede.Compile.LowerInv
 public import Millipede.Compile.LowerSim
 public import Millipede.Compile.LowerCases
@@ -170,7 +168,6 @@ public import Millipede.Target.CallArgs
 public import Millipede.Object.ElfRel.Format
 public import Millipede.Object.ElfRel.Write
 public import Millipede.Object.ElfRel.Read
-public import Millipede.Object.ElfRel.Laws
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Format.Seq
 public import Millipede.Meta.Format
@@ -261,7 +258,6 @@ public import Millipede.Core.LibProgram
 public import Millipede.Core.CloseCoh
 public import Millipede.Core.StackOracle
 public import Millipede.Compile.OwnData
-public import Millipede.Compile.LowerFinal
 public import Millipede.Top.BuildOne
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement

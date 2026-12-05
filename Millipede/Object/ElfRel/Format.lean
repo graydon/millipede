@@ -9,8 +9,7 @@ public import Millipede.Object.Link
 # The ELF64 relocatable object format
 
 This file describes what the writer and the reader of ELF64 relocatable objects (`ET_REL`, `.o`
-files) share. The numbers come from the System V gABI and the two processor supplements, the
-x86-64 psABI and ARM IHI 0056, "ELF for the Arm 64-bit Architecture". A record of the file, such
+files) share. The numbers come from the System V gABI and the x86-64 psABI. A record of the file, such
 as a section header, a symbol or a relocation entry, is a list of little-endian fields whose
 widths a list of numbers gives, written and read with the codec of the ELF executable format.
 The file also defines
@@ -49,26 +48,11 @@ def SYM_SIZE : Nat := 24
 def RELA_SIZE : Nat := 24
 
 def EM_X86_64 : Nat := 62
-def EM_AARCH64 : Nat := 183
 
 def R_X86_64_64 : Nat := 1
 def R_X86_64_PC32 : Nat := 2
 def R_X86_64_PLT32 : Nat := 4
 
-def R_AARCH64_ABS64 : Nat := 257
-def R_AARCH64_PREL32 : Nat := 261
-def R_AARCH64_LD_PREL_LO19 : Nat := 273
-def R_AARCH64_ADR_PREL_LO21 : Nat := 274
-def R_AARCH64_ADR_PREL_PG_HI21 : Nat := 275
-def R_AARCH64_ADD_ABS_LO12_NC : Nat := 277
-def R_AARCH64_LDST8_ABS_LO12_NC : Nat := 278
-def R_AARCH64_CONDBR19 : Nat := 280
-def R_AARCH64_JUMP26 : Nat := 282
-def R_AARCH64_CALL26 : Nat := 283
-def R_AARCH64_LDST16_ABS_LO12_NC : Nat := 284
-def R_AARCH64_LDST32_ABS_LO12_NC : Nat := 285
-def R_AARCH64_LDST64_ABS_LO12_NC : Nat := 286
-def R_AARCH64_LDST128_ABS_LO12_NC : Nat := 299
 
 /-- `a` is 0 or a power of 2, as `sh_addralign` must be. -/
 def isAlign (a : Nat) : Bool := a == 0 || a == 2 ^ Nat.log2 a
@@ -253,46 +237,6 @@ def x64 : Mach where
     | .pc32 => some R_X86_64_PLT32
     | .abs64 => some R_X86_64_64
     | .word _ => none
-
-/-- The AArch64 relocation type of a fixup. -/
-def a64FixType : Fixup → Option Nat
-  | .branch26 => some R_AARCH64_CALL26
-  | .cond19 => some R_AARCH64_CONDBR19
-  | .adr21 => some R_AARCH64_ADR_PREL_LO21
-  | .page21 => some R_AARCH64_ADR_PREL_PG_HI21
-  | .lo12 0 => some R_AARCH64_ADD_ABS_LO12_NC
-  | .lo12 1 => some R_AARCH64_LDST16_ABS_LO12_NC
-  | .lo12 2 => some R_AARCH64_LDST32_ABS_LO12_NC
-  | .lo12 3 => some R_AARCH64_LDST64_ABS_LO12_NC
-  | .lo12 4 => some R_AARCH64_LDST128_ABS_LO12_NC
-  | _ => none
-
-/-- The relocation kind of an AArch64 relocation type, from the table of ARM IHI 0056. `JUMP26`
-and `CALL26` compute the same field, as do `LD_PREL_LO19` and `CONDBR19`, and `LDST8_ABS_LO12_NC`
-and `ADD_ABS_LO12_NC`. `PREL32` is read as `pc32`, whose range check, signed 32 bits, is stricter
-than the psABI's. -/
-def a64Kind (t : Nat) : Option RelocKind :=
-  if t = R_AARCH64_ABS64 then some .abs64
-  else if t = R_AARCH64_PREL32 then some .pc32
-  else if t = R_AARCH64_CALL26 ∨ t = R_AARCH64_JUMP26 then some (.word .branch26)
-  else if t = R_AARCH64_CONDBR19 ∨ t = R_AARCH64_LD_PREL_LO19 then some (.word .cond19)
-  else if t = R_AARCH64_ADR_PREL_LO21 then some (.word .adr21)
-  else if t = R_AARCH64_ADR_PREL_PG_HI21 then some (.word .page21)
-  else if t = R_AARCH64_ADD_ABS_LO12_NC ∨ t = R_AARCH64_LDST8_ABS_LO12_NC then some (.word (.lo12 0))
-  else if t = R_AARCH64_LDST16_ABS_LO12_NC then some (.word (.lo12 1))
-  else if t = R_AARCH64_LDST32_ABS_LO12_NC then some (.word (.lo12 2))
-  else if t = R_AARCH64_LDST64_ABS_LO12_NC then some (.word (.lo12 3))
-  else if t = R_AARCH64_LDST128_ABS_LO12_NC then some (.word (.lo12 4))
-  else none
-
-/-- AArch64. -/
-def a64 : Mach where
-  em := EM_AARCH64
-  relType
-    | .pc32 => some R_AARCH64_PREL32
-    | .abs64 => some R_AARCH64_ABS64
-    | .word f => a64FixType f
-  relKind := a64Kind
 
 /-- A machine reads back the kind of every type it writes, against defined and undefined symbols
 alike, and its types fit the 32 bits that `r_info` gives them. -/

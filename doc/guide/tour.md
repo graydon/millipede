@@ -14,8 +14,7 @@ part called "Planned", on what the design asks for and the code does not have ye
 Millipede is an experiment in the design of low-level languages for a time when language models
 write software and search it for bugs, and [goals.md](../design/goals.md) states its hypotheses.
 It consists of a small systems language embedded in Lean 4, a compiler from it to executables for
-x64 and arm64 Linux, x64 Windows and arm64 macOS, and a proof that the compiler is correct for the
-two Linux targets. The compiler is an ordinary Lean
+x64 Linux, and a proof that the compiler is correct for it. The compiler is an ordinary Lean
 function, and Lean checks the theorem that the bytes it produces make the same system calls as the
 source, with no C compiler, assembler, linker or runtime library in between. What the source should
 do is a separate theorem about each program, which Section 2.3 describes.
@@ -37,7 +36,7 @@ A program passes through the following representations on its way to bytes:
      ▼
  Lin.Prog  labels and jumps, numbered functions with fixed frames          Compile/Lin.lean
      │ allocate                  register allocation, validated by a checker     RegAlloc/
-     │ select                    one driver, one selector per ISA    Target/Sel*.lean, X64/, A64/
+     │ select                    one driver, one selector     Target/Sel*.lean, X64/
      ▼
  Asm.Prog  ISA instructions with symbolic references                       Compile/Asm.lean
      │ budget check, assemble                       Target/Budget.lean, Compile/Assemble*.lean
@@ -62,9 +61,9 @@ once for each target, and everything above it is shared.
 | `Millipede/Analysis/` | the verified interval analyser |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, Flat, Lin, Asm, `lower`, `linearize`, the generic assembler, and their proofs |
-| `Millipede/RegAlloc/` | the register allocator, its checker, the live sets the selectors use, and the arm64 selector with register locations |
-| `Millipede/Target/` | the machine, ISA, ABI and target interfaces, the parts of selection shared by both ISAs, and in `X64/` and `A64/` each ISA's model, laws, selector and proof |
-| `Millipede/Object/` | `Obj`, `Image`, the linker, the ELF writer and its loader model, and the PE32+ and Mach-O formats of the Windows and macOS targets, and ELF relocatable objects |
+| `Millipede/RegAlloc/` | the register allocator, its checker, the live sets the selectors use |
+| `Millipede/Target/` | the machine, ISA, ABI and target interfaces, the parts of selection, and in `X64/` the ISA's model, laws, selector and proof |
+| `Millipede/Object/` | `Obj`, `Image`, the linker, the ELF writer and its loader model, and ELF relocatable objects |
 | `Millipede/Lib/` | the allocator interface, arenas, a byte buffer, slice loops, UTF-8 validation, decoding and encoding, and capability tokens written in Millipede, and the standard units |
 | `Millipede/Format/` | format descriptions, their parser and writer with theorems, and Millipede code for their leaves |
 | `Millipede/Top/` | the statement, `compile` and its backends, the soundness theorems, the driver's entries, examples, the ledger |
@@ -112,23 +111,16 @@ is assumed about the oracle, and everything else is the trusted base of Section 
 
 ### 2.3 Currently works
 
-There are four targets. `x64Linux` and `arm64Linux` are each an ISA model, Linux's system calls
-on that ISA, and static ELF64. `x64Windows` and `arm64MacOS` reuse the Linux backend of their ISA,
-replace each system call by a call of a routine that makes the platform's call, and write a PE32+
-or Mach-O image. `compile p t` runs the shared passes and checks, then the backend of `t`,
+The one target, `x64Linux`, is an ISA model, Linux's system calls on that ISA, and static ELF64. `compile p t` runs the shared passes and checks, then the backend of `t`,
 which allocates registers, selects, checks the budget, assembles, links and writes the image file.
 
 The soundness proof is written once. A backend proves a short list of laws, chiefly that its
 writer's output loads back as the image's initial state and that its selected code simulates the
 lowered program from that state within the budget. One theorem composes these laws with the shared
-passes. The headline theorems `Millipede.compile_sound`, `Millipede.compile_sound_arm64` and
-`Millipede.compile_sound_macos` are that theorem at the three backends. All are proved with no hypotheses, so the compiler is correct
-on every program it accepts, for both Linux targets and the macOS target, with no assumption beyond `Safe`. For the Windows target it is false,
-because every failed call returns `2^64 - 1`, and a version restricted to the oracles that the
-Windows functions can report is open. The audit checks
-that both headlines have exactly the statement as their type. The x64 headline depends only on
-Lean's three standard axioms, and the arm64 one also on the axioms that `bv_decide` adds for its
-encoding lemmas.
+passes. The headline theorem `Millipede.compile_sound` is that theorem at the x64 backend. It is proved with no hypotheses, so the compiler is correct
+on every program it accepts, with no assumption beyond `Safe`. The audit checks
+that the headline has exactly the statement as its type, and it depends only on
+Lean's three standard axioms.
 
 A program's lenses, constructors and splits are records of Lean functions, and nothing in their
 types ties them to the byte layouts. Each therefore carries a certificate of its law, and `compile`
@@ -141,13 +133,13 @@ each of which reads up to 16 bytes and writes them reversed, until the input end
 programs only the classes of system calls they cannot make are proved, as Section 5 describes.
 Each of these corollaries keeps the hypothesis that `compile` returned bytes, which is shown by
 running `compile` as compiled code. Lean's kernel has evaluated `compile` on `exit42` and `hello`
-for both targets, which gives theorems without that hypothesis. For `revchunks` the kernel does not
+which gives theorems without that hypothesis. For `revchunks` the kernel does not
 finish the budget check, so its acceptance is an open claim. A `write` event records the bytes the
 program asked to write, so a program that ignores a short write loses output while the theorem
 holds.
 
 Where this lives: `Millipede/Top/`: Statement, Compile (`Backend`), Sound
-(`compile_sound_of_backend`, `Backend.Laws`, `compile_lawful`), SoundA64, Trace, Behaviour
+(`compile_sound_of_backend`, `Backend.Laws`, `compile_lawful`), Trace, Behaviour
 (`hello_behaviour`, `revProg_behaviour`), Accept (`hello_runs`, `exit42_runs`);
 [limits.md](../design/limits.md), which lists what the theorem does not say.
 
@@ -166,20 +158,17 @@ theorems cannot check.
 | Trusted part | Why | Evidence |
 |---|---|---|
 | The Lean kernel | it checks every proof | none beyond Lean itself |
-| `bv_decide` | a bit-vector decision procedure that runs compiled code and adds one axiom per use; allowed only in the arm64 encoding modules `A64/Word` and `A64/Decode`, since the x64 ones are proved in the kernel | `#audit` re-runs each checker and refuses the axiom anywhere else |
 | Lean's compiler and runtime | the theorem is about the function `compile`, and the bytes come from running it natively | the differential suites; `Tests/Top.lean` runs the whole pipeline on the machine models and compares with the source |
 | The x64 ISA model | it defines what the CPU does | co-simulation against the host CPU on random instruction sequences; the encoder against GNU objdump |
-| The arm64 ISA model | the same | co-simulation against `qemu-aarch64`; the encoder against `llvm-mc` and objdump |
-| The Linux system-call model | it says which registers hold a call's number, arguments and result, and what the kernel may write | every compiled program runs, x64 natively and arm64 under qemu; a lock-step I/O test with short reads |
-| The ELF loader model | it defines what `execve` does | x64: `readelf` and qemu on good and corrupted files; arm64: `readelf`, `eu-elflint`, the linkers ld.lld and GNU ld, and the model's initial state against the kernel's under gdb |
+| The Linux system-call model | it says which registers hold a call's number, arguments and result, and what the kernel may write | every compiled program runs, x64 natively; a lock-step I/O test with short reads |
+| The ELF loader model | it defines what `execve` does | `readelf` and qemu on good and corrupted files |
 | The statement | a wrong statement would make the theorem meaningless | review, and this guide |
 
 The loader model places the stack below a fixed top, because compiled code never observes an address
 and address randomisation is not modelled. The oracle is not an assumption, but the kernel's effect
 on memory is, so for `read` the model assumes that the kernel writes at most the requested number of
-bytes. The arm64 evidence comes from qemu, so it is evidence about qemu as much as about the model.
-The loader models of PE32+ and Mach-O, and the system linkers that link Millipede's relocatable
-objects, are trusted as well. Only the theorem about a program with C calls rests on a system
+bytes. The system linkers that link Millipede's relocatable
+objects are trusted as well. Only the theorem about a program with C calls rests on a system
 linker, through the stated assumption `SysLink`. Every other part,
 from the elaborator to the ELF writer, is proved, or its output is checked by the kernel or by a
 proved checker.
@@ -387,7 +376,7 @@ generates declarations that the kernel checks. `f` is an ordinary Lean function 
 meaning of `f.exp`, and `f.exp_denote` is the equation between the two. `f.wf` is the checker's
 verdict, `f.safe` the proof of the obligations, and with `ensures`, `f.spec` the proof of the
 contract. `mp program` builds a `Program` from two such functions, and `#mp_report` prints its
-figures for both targets and how each obligation and contract was proved.
+figures and how each obligation and contract was proved.
 
 The elaborator need not be trusted, because every theorem about a program is about the term
 `f.exp`, which the compiler compiles, and `f.exp_denote` ties that term to the function `f` that
@@ -644,7 +633,7 @@ function, position, memory, world and clock at every step and every mapped slot'
 location. Its stack bound is no larger. When the checker refuses, `compile` keeps the program as it
 was, so a bug in the allocator costs speed, never correctness.
 
-By default `compile` uses six preserved register locations on arm64 and on x64, and caller-saved registers, six on x64 and fourteen on arm64, as
+By default `compile` uses preserved register locations and six caller-saved registers on x64 as
 locations for values that are not live across a call. A check refuses a value live in a register
 that an instruction destroys.
 
@@ -664,23 +653,19 @@ Each Lin instruction becomes a fixed block of machine instructions. An operand o
 register location is used in place, and any other goes through a scratch register to or from its
 frame word. Each data block lies in its function's frame above the slots and save words, and
 `block x` becomes `lea x, [rsp + off]` on x64, externs
-become Linux system calls, which the Windows and macOS targets then replace by calls of a routine,
+become Linux system calls,
 and every reference to code or data is relative to the program counter.
 
-The preserved register locations are `rbx`, `rbp` and `r12` to `r14` on x64, and `x19` onwards on
-arm64, and nothing else in the selected code writes them. Before a call, the caller saves each register that
+The preserved register locations are `rbx`, `rbp` and `r12` to `r14` on x64, and nothing else in the selected code writes them. Before a call, the caller saves each register that
 the callee may use and that holds a value live after the call, into the callee's frame word of the
 same number, which the callee leaves unused. The callee's return restores them from its own frame.
 Every activation therefore sees the registers as Lin sees its slots, and the frames do not grow. A
 call writes only the callee's locations that are live at its entry, and a move of a location to
 itself selects no code.
 
-On x64, division is guarded without branches, so that `x / 0 = 0` where `div` would fault. On
-arm64, frames are rounded to 16 bytes because accesses based on `sp` need that alignment, and data
-addresses are formed by `adrp` and `add`, which reach ±4 GiB. arm64 also adds or subtracts a
-constant below 4096 as an immediate, and stores a zero from its zero register.
+Division is guarded without branches, so that `x / 0 = 0` where `div` would fault.
 
-Most of the proof is shared by both ISAs. A frame relation says that the machine's stack holds
+Most of the proof is shared by the ISA-independent selection framework. A frame relation says that the machine's stack holds
 Lin's frames and that the bytes of each live data block are Lin's memory at the same addresses, and the simulation reduces to one
 fact: from related states, the block of one Lin instruction takes the machine to a state related
 to the next Lin state, in exactly the number of instructions the budget counts. Moves, operations,
@@ -691,13 +676,11 @@ buffers of 2^32 bytes or more.
 
 Where this lives: `Millipede/Target/`: SelDriver, SelFrame, SelSim (`Sel.selectSim`,
 `Sel.select_lower_sound`), SelCases, SelCode, SelOps, SelExt, SelCall, SelRun, SelMem;
-`Millipede/Target/X64/`: Select, SelectProof, CallLaws, SelectCall; `Millipede/Target/A64/`: Select, SelectProof;
-`Millipede/RegAlloc/`: A64Reg, A64RegProof, A64CallLaws, A64RegSound.
+`Millipede/Target/X64/`: Select, SelectProof, CallLaws, SelectCall.
 
 ### 17.2 Planned
 
-Bit-field forms for fields smaller than a word, an arm64 field access without a separate addition
-of its offset, and more sharing of the cases that each ISA proves for itself.
+Bit-field forms for fields smaller than a word.
 
 ## 18. The machine models and their laws
 
@@ -710,24 +693,15 @@ execute, and a decode failure or a fault makes the machine stuck. The system-cal
 a handler supplied by the ABI, which asks the oracle through the same path the source uses.
 
 The x64 model has sixteen registers, four flags and 21 instruction forms. Its memory accesses fault
-on non-canonical addresses, and `div` faults on a zero divisor. The arm64 model has thirty-one
-registers, `sp` and four flags, and the instructions that selection needs in their 64-bit and
-32-bit forms. An access based on `sp` faults when `sp` is not a multiple of 16, as Linux configures
-the CPU. The subsets are listed in [targets.md](../design/targets.md). The Windows system model
-is the Linux one together with a page of model code for the four functions of kernel32.dll that
-compiled programs call, and the macOS model makes system calls with macOS's numbers and registers.
+on non-canonical addresses, and `div` faults on a zero divisor. The subsets are listed in [targets.md](../design/targets.md).
 
-Each ISA proves the same laws. Decoding an encoded instruction gives it back, the decoder accepts
+The ISA proves these laws. Decoding an encoded instruction gives it back, the decoder accepts
 only canonical encodings, and an instruction other than the system call changes only the registers
 and bytes it names. Gaps in a model are not dangerous, because the theorem says that compiled
 programs never get stuck, so an instruction the model lacks can only make the proof harder.
 
-Where this lives: `Millipede/Target/`: Machine, Isa, Abi, Target; each ISA's Instr, Encode, Decode,
-Exec and Laws in `Millipede/Target/X64/` and `Millipede/Target/A64/`.
-
-### 18.2 Planned
-
-The C calling conventions of macOS and Windows.
+Where this lives: `Millipede/Target/`: Machine, Isa, Abi, Target; the ISA's Instr, Encode, Decode,
+Exec and Laws in `Millipede/Target/X64/`.
 
 ## 19. Assemble, link, write, load
 
@@ -736,7 +710,7 @@ The C calling conventions of macOS and Windows.
 The assembler is generic. Functions go into `.text`, constants into `.rodata`. Local labels are resolved as distances inside a section, and other symbols become
 relocations. An ISA proves four laws about one instruction, chiefly that its bytes, once relocated,
 encode the instruction resolved at its address, so decoding at any label gives the intended
-instruction wherever the sections are placed. arm64 uses a word assembler with fixups.
+instruction wherever the sections are placed.
 
 The linker merges sections into three page-aligned segments, text at `0x400000`, read-only data
 and read-write data, resolves symbols, applies relocations, and asks for the proved stack bound as
@@ -747,11 +721,7 @@ The writer emits a static ELF executable. The loader model is a Lean function th
 `execve` does, and the format law says that loading the written bytes gives exactly the image's
 initial state, which a last theorem shows is a correct start for the simulation of selection.
 
-Three more formats have a writer, a model of their loader or reader, and the same kind of law.
-PE32+ is the format of the Windows target, and its test files run under wine. Mach-O is
-the format of the macOS target, whose loader model recomputes the SHA-256 of each page that the code signature
-records, and good files ran on a Mac. ELF relocatable objects, for both ISAs, read back as the
-object written, and a program's object links to the same image as its executable. System linkers
+ELF relocatable objects have a writer and a reader model, and a program's object links to the same image as its executable. System linkers
 link these objects in tests, and the x64 Linux object of a program with C calls runs as its source
 when the linker does what `SysLink` assumes.
 
@@ -762,8 +732,7 @@ AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.
 
 ### 19.2 Planned
 
-Smaller arm64 images, whose argument is in [targets.md](../design/targets.md), and a driver option
-that writes relocatable objects.
+A driver option that writes relocatable objects.
 
 ## 20. Cost accounting: instructions per reactor step
 
@@ -780,7 +749,7 @@ its instructions out of the potential and the tick's weight, and that the potent
 reactor step ends, so a reactor step executes at most its static cost in machine instructions.
 
 An untrusted fixed-point iteration computes the certificate, and `compile` refuses the program if
-the check fails, so each target's weights `X64.costModel` and `A64.costModel` are validated for each program.
+the check fails, so each target's weights `X64.costModel` are validated for each program.
 
 The bound is sound but loose, because it charges every construct its most expensive code and every
 loop its largest count. Measured under qemu, the step bounds of the registered programs are 3.2 to
@@ -801,8 +770,7 @@ Weights proved valid once for all programs.
 ### 21.1 Currently works
 
 A frame model gives the stack bytes of an activation with `w` word slots. x64's is `8(w + 3)`, the
-slots, the saved frame pointer, the return address and a word of alignment. arm64's is the slots and the saved link register, rounded up to 16
-bytes. Core computes from the syntax the slots of each frame, with 16 scratch slots that the
+slots, the saved frame pointer, the return address and a word of alignment. Core computes from the syntax the slots of each frame, with 16 scratch slots that the
 compiler uses besides those of the values, and the deepest chain of callee frames, which is finite
 because there is no recursion. Each activation is also charged its whole data block rounded up to
 whole words, and `main`'s block holds the root, so the bound `p.stackOwn` covers every value in
@@ -831,8 +799,7 @@ the theorem of each.
 
 The driver compiles only an entry, which is a program together with the proof that it is `Safe`,
 checked by the kernel and the audit when the entry is built. `lake exe mpc [--target T] NAME -o
-FILE` compiles a registered entry for `x64-linux`, the default, or for `arm64-linux`,
-`x64-windows` or `arm64-macos`, and
+FILE` compiles a registered entry for `x64-linux`, and
 `#mp_compile p "out"` does the same for any program with a proof of safety. Both write the
 executable and an assumption ledger, which names the externs, the target and its trusted models,
 the theorems that cover these bytes, the options used, the evaluated bounds and the evidence for
@@ -859,15 +826,12 @@ Ledger entries for assumed bindings, once bindings exist.
 
 `scripts/check.sh` forbids `sorry`, `axiom` declarations and `native_decide` outside `scratch/`.
 `#audit` collects the axioms that each theorem of the library depends on, and fails on `sorryAx` or
-on any axiom of the user. The only other axioms allowed are those of `bv_decide`, and each is
-accepted only after `#audit` runs its checker again and confirms that it was used in one of the
-two arm64 encoding modules. `scripts/check/audit.sh` also checks the two headline theorems.
+on any axiom of the user. `scripts/check/audit.sh` also checks the headline theorem.
 
 An open claim is a statement that cannot be proved yet. It is written as a `Prop` with no proof and
 registered in [open-claims.md](../open-claims.md), and the audit fails when such a statement is
-neither proved nor registered. Three statements are open: that `compile` accepts `revchunks` with
-the default options, which the kernel does not finish evaluating, the soundness of the Windows
-target for oracles whose results it can report, and a step bound of the HTTP server.
+neither proved nor registered. Two statements are open: that `compile` accepts `revchunks` with
+the default options, which the kernel does not finish evaluating, and a step bound of the HTTP server.
 
 Where this lives: `Millipede/Meta/Audit.lean`, `scripts/check/audit.sh`, `Tests/Audit.lean`.
 
@@ -886,20 +850,19 @@ source, is slow and is not in the gate.
 
 | Suite | What it does | Evidence for |
 |---|---|---|
-| Differential, `scripts/check/differential.sh`, `scripts/check/differential-a64.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 natively, arm64 under qemu; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
+| Differential, `scripts/check/differential.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 natively; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
 | Its self-test | seeded bugs in a pass's output, among them references to a copy of the lender, slot bugs, bugs in the translation of `do` blocks, selection bugs and register-selector bugs | that the suite has teeth |
 | Aliasing, I/O and cost harnesses | the caller reads a lender back after a borrow; a buffer program is fed short reads through pipes; passing a reference must cost the same for any size | that writes reach the lender, `read` under short reads, that references are pointers |
-| Core passes, `scripts/check/opt-compare.sh` | a sample of programs compiled with the passes on and off, both targets | that the passes keep behaviour |
-| Co-simulation and encoding, `scripts/targets/cosim.sh`, `scripts/targets/a64-cosim.sh`, `scripts/targets/x64-encode-check.sh`, `scripts/targets/a64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
-| ELF and loader checks, `scripts/targets/elf-check.sh`, `scripts/targets/a64-elf-check.sh`, `scripts/targets/loader-a64.sh` | good and corrupted files against the loader model and system tools; arm64's initial state against the kernel's | the loader models |
-| Other formats, `scripts/targets/pe-check.sh`, `scripts/targets/macho-check.sh`, `scripts/targets/elfrel-check.sh` | good and corrupted files against system tools and independent readers; runs under wine, links by GNU ld and ld.lld | the writers and reader models of Section 19 |
-| Windows and macOS targets, `scripts/targets/win-check.sh`, `scripts/targets/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the Windows target, whose soundness is open |
+| Core passes, `scripts/check/opt-compare.sh` | a sample of programs compiled with the passes on and off, | that the passes keep behaviour |
+| Co-simulation and encoding, `scripts/targets/cosim.sh`, `scripts/targets/x64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
+| ELF and loader checks, `scripts/targets/elf-check.sh` | good and corrupted files against the loader model and system tools | the loader models |
+| Relocatable objects, `scripts/targets/elfrel-check.sh` | good and corrupted files against system tools and independent readers; links by GNU ld and ld.lld | the writer and reader model of Section 19 |
 | Modules, `scripts/check/modules-check.sh`, `scripts/check/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
-| Bound check, `scripts/check/bound-check.sh` | registered programs run under qemu on both ISAs, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
+| Bound check, `scripts/check/bound-check.sh` | registered programs run under qemu, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
 | Format check, `scripts/check/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |
 | Layout check, `scripts/check/layout-check.sh` | Lean layouts against gcc | C-compatible layout |
 | Driver check, `scripts/check/mpc-check.sh` | every registered program compiled for each target and run; output, exit status and ledger checked | the whole system |
-| Model runs, `Tests/Top.lean` | programs compiled and run in both targets' Lean models; trace, instructions within `costModel`, stack within `frameModel` | the definitions the theorems are about |
+| Model runs, `Tests/Top.lean` | programs compiled and run in the Lean model; trace, instructions within `costModel`, stack within `frameModel` | the definitions the theorems are about |
 | Rejection tests, `#guard_msgs` in `Tests/` | each checker's errors next to accepted variants; forged, dropped or doubly freed keys | that the checkers reject what they should |
 | Ledger test, `Tests/Ledger.lean` | each target's ledger names evidence that exists | the ledger |
 
@@ -929,5 +892,5 @@ the reactor, no reference that is stored or returned, no closure, no global vari
 undefined behaviour, and execution is sequential. These limits make the source total and
 deterministic, the stack bound static, and forward simulation sufficient. Other limits are those
 of the current code: arithmetic is on words and bytes, the three externs take byte buffers, the
-theorem is proved for the three Linux targets and arm64 macOS only, and brands are per type of arena rather than per
+theorem is proved for x64 Linux only, and brands are per type of arena rather than per
 arena.
