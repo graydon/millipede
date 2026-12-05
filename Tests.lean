@@ -106,3 +106,6 @@ public import Tests.Build
 public import Tests.CInterop
 public import Tests.Sep.Wide
 public import Tests.ModuleExportWide
+public import Tests.Abi.Lib
+public import Tests.Abi.Wide
+public import Tests.AbiCheck

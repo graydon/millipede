@@ -67,7 +67,8 @@ def paramLocsSig (cw bw : Nat → Bool) : List Ty → Nat → Nat → List Loc
 /-- The entry code of a function of the module, which moves each parameter from the slot its word
 arrives in, `FR` for the last parameter and one more for each earlier one, to its location in
 `paramLocsSig`. A word that the body addresses is stored to its offset, and any other word moves
-down to its slot. The last parameter moves first, so no move overwrites a word that has not moved.
+down to its slot. A one-byte word keeps only its low byte, because a C caller may leave the bits above
+it unspecified. The last parameter moves first, so no move overwrites a word that has not moved.
 The code pays no tick, since the call's tick pays for every parameter word. -/
 def paramEntry (cw bw : Nat → Bool) : List Ty → Nat → Nat → Stmt
   | [], _, _ => .skip
@@ -77,6 +78,7 @@ def paramEntry (cw bw : Nat → Bool) : List Ty → Nat → Nat → Stmt
     let src := FR + ts.length
     .seq (paramEntry cw bw ts o' (j + 1))
       (if cw j && !bw j then .store (scalarWidth t.size) (.slot BP) (UInt64.ofNat o) (.slot src)
+       else if cw j && t.size = 1 then .bin .band (FR + slotsIn rest) (.slot src) (.imm 255)
        else if FR + slotsIn rest = src then .skip else .mov (FR + slotsIn rest) (.slot src))
 
 /-- The frame of a function of the module with convention `c` and body `body`: where its

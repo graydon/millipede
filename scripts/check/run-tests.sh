@@ -28,6 +28,8 @@ stages=(
   "scripts/check/modsrcl-check.sh --selftest"
   "scripts/check/cinterop-check.sh"   # module objects linked with C by the system tools, in both directions
   "scripts/check/cinterop-check.sh --selftest"
+  "scripts/check/abi-check.sh"   # calls between module objects and C against the System V AMD64 convention
+  "scripts/check/abi-check.sh --selftest"
   "scripts/check/httpd-check.sh"   # the HTTP server, its modules compiled by Mod.build and linked, against a reference
   "scripts/check/httpd-check.sh --selftest"
   "scripts/check/build-check.sh"   # build units of three modules written by ModUnit.writeAll, compiled and linked by mpc --build

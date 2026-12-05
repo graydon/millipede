@@ -57,7 +57,10 @@ are not affected.
   passes those slots as its stack words, and the callee loads `[rbp + 16 + 8i]` into each stack parameter's location at entry. A call of a C
   function (`X64.cCallBlock`, Millipede/Link/CCallSim.lean) may instead lower `rsp` around the call,
   and its trusted ABI (`CFn.Returns`, which keeps Millipede's memory from the return address up)
-  must then let the C function write its stack words.
+  must then let the C function write its stack words. A function has at most nine parameters,
+  because its parameters pass through the fixed slots from `REXT` to `FR` (`Mod.addMember`,
+  Millipede/Top/ModFrontL.lean). scripts/check/abi-check.sh calls exports of seven to nine words
+  from C as soon as their module compiles.
 - A borrow of two places, the Core term `Exp.borrowMut2` (Millipede/Core/Exp.lean), is refused by
   `Exp.memOk` unless its place is two elements `p[i], p[j]` of a contiguous array or a view, because
   the lowering takes the two addresses from that place's address code.

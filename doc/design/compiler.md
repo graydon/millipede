@@ -123,7 +123,8 @@ frame slots in registers too, and any other result that has bytes through a hidd
 the address of a buffer in the caller's block, which the caller passes as the
 first argument word. The callee computes the result in its own block and copies it through the
 pointer when it returns. A call that needs more than six argument words is refused, because the
-lowering never passes arguments on the stack.
+lowering never passes arguments on the stack. A one-byte parameter keeps only its low byte at the callee's entry,
+because a C caller may leave the bits above it unspecified.
 
 A borrow of two elements `let (x, y) := &mut (a[i], a[j])` binds two references, each the address
 of its element, so the body reads and writes both elements in place and passes each reference to
