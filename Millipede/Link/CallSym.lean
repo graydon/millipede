@@ -168,17 +168,6 @@ theorem Sig.lent_iff_owned {sg : Sig} {args : List UInt64} (hs : sg.shared args 
     sg.Lent args a ↔ sg.Owned args a := by
   simp [Sig.Lent, hs]
 
-/-- An export lent no read-only range that reads only the bytes lent to it reads only those it owns. -/
-theorem Export.OnLent.onOwned {e : Export} (h : e.OnLent) (hs : ∀ args, e.sig.shared args = []) :
-    e.OnOwned := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
-  ho y ((Sig.lent_iff_owned (hs vs) y).1 hy)
-
-/-- An export lent no read-only range whose precondition reads only the bytes lent to it reads only
-those it owns. -/
-theorem Export.PreOnLent.preOnOwned {e : Export} (h : e.PreOnLent) (hs : ∀ args, e.sig.shared args = []) :
-    e.PreOnOwned := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
-  ho y ((Sig.lent_iff_owned (hs vs) y).1 hy)
-
 /-- An export whose meaning reads only the bytes it owns reads only the bytes lent to it, when it
 is lent no read-only range. -/
 theorem Export.OnOwned.onLent {e : Export} (h : e.OnOwned) (hs : ∀ args, e.sig.shared args = []) :

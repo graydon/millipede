@@ -7,10 +7,9 @@ public import Millipede.Link.ModuleAbi
 /-!
 # The shape of each import in a link of compiled modules
 
-A successful module compile gives its part the evidence `Part.Compiled` that the link theorems
-take (`Part.compiled_of_compile` gives `Part.CompiledI`, for the part `Part.ofCompile` that reruns
-the compile's passes and selection, and `Part.CompiledI.toCompiled` adds that a module without the
-entry function takes only words), because every field is a check the compile ran.
+A successful module compile gives its part the evidence `Part.CompiledI` that the link theorems
+take (`Part.compiled_of_compile`, for the part `Part.ofCompile` that reruns the compile's passes and
+selection), because every field is a check the compile ran.
 
 A compiled module is compiled against signatures of the functions it imports, and the link gives
 each import the contract that the exporting module's compile gives the function of that name.
@@ -62,29 +61,6 @@ structure Part.CompiledI (P : Part) : Prop where
   /-- each function's convention is the one its signature records, and the default one for a
   function past the signatures -/
   conv : P.conv = fun j => ((P.out.exports[j]?).map Mod.Sig.conv).getD {}
-
-/-- What the link theorems read of a compiled module beyond its compile (proof-only evidence).
-The compile ran, and its selection gave `P.sel`. Every location live
-at an export's entry is the pinned location of one of its argument words. Each export has at most
-six argument words, and the constant of each export's bound is `cgOf` of the module's
-potentials, which is a choice. -/
-structure Part.Compiled (P : Part) : Prop where
-  run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes
-  sel : P.Selected
-  live : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
-    ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0
-  ar : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6
-  cg : P.cg = P.cgOf P.passes.pot.get
-  /-- each function's convention is the one its signature records, and the default one for a
-  function past the signatures -/
-  conv : P.conv = fun j => ((P.out.exports[j]?).map Mod.Sig.conv).getD {}
-  /-- every function of a module without the entry function takes only words, which is what the
-  contracts of its exports cover -/
-  words : P.s.top = none → P.Words
-
-/-- A compiled module whose library exports take only words is a compiled module. -/
-theorem Part.Compiled.toI {P : Part} (C : P.Compiled) : P.CompiledI :=
-  ⟨C.run, C.sel, C.live, C.ar, C.cg, C.conv⟩
 
 /-- The part of the x64 compile of module `s` under options `o` that returned `out` (data). It
 reruns the compile's passes and selection, takes as the argument words of function `j` its words
@@ -158,33 +134,6 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
     have hall : ∀ m < 6, ∃ i < 6, Compile.x64Args.getD i 0 = m := by decide
     obtain ⟨i, hi, he⟩ := hall (x - Compile.x64K o) (by omega)
     exact ⟨i, by omega, by rw [he]; omega⟩
-
-/-- A compiled part whose signatures, when it holds no entry function, record functions that take
-only words, is a compiled part as the word-only link theorems read it: a function past the
-signatures has the default convention, which takes only words. -/
-theorem Part.CompiledI.toCompiled {P : Part} (C : P.CompiledI)
-    (hw : P.s.top = none → ∀ sg ∈ P.out.exports, sg.conv.Words) : P.Compiled :=
-  ⟨C.run, C.sel, C.live, C.ar, C.cg, C.conv, fun ht j => by
-    show (P.conv j).Words
-    rw [C.conv]
-    cases hsg : P.out.exports[j]? with
-    | none => simpa [hsg] using SigConv.words_default
-    | some sg => simpa [hsg] using hw ht sg (List.mem_of_getElem? hsg)⟩
-
-/-- Part `P` is the part of a successful x64 compile of its module (proof-only evidence). -/
-structure Part.OfCompile (P : Part) : Prop where
-  /-- the module's compile, against some signatures of its imports, returned `P.out` -/
-  ok : ∃ sigs, Mod.compile (x64Tgt P.o) P.o P.s sigs = .ok P.out
-  /-- the part's passes, selection, argument words and constants are those `Part.ofCompile` takes -/
-  eq : P = Part.ofCompile P.o P.s P.out
-  /-- every signature of a module without the entry function records a function that takes only
-  words -/
-  words : P.s.top = none → ∀ sg ∈ P.out.exports, sg.conv.Words
-
-/-- The part of a successful x64 compile has the evidence `Part.Compiled`. -/
-theorem Part.OfCompile.compiled {P : Part} (h : P.OfCompile) : P.Compiled := by
-  obtain ⟨⟨_, hc⟩, he, hw⟩ := h
-  rw [he]; exact (Part.compiled_of_compile hc).toCompiled hw
 
 /-- The frame and data words of each own function of a compiled module fit x64's limit, which the
 selector checked when it selected the function. -/
@@ -273,18 +222,18 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   simp [Part.sig]
 
 /-- Each export of a compiled module that takes only words can stand for an import of another module
-compiled under the same options against the export's own signature, and is lent no byte, when the
+compiled under the same options against the export's own signature, when the
 export reads only the bytes lent to it and the exporter's own imports can stand for the signatures
 its compile read. The signature records the
 frame, returned words, live set, stack and potential that the exporter's compile computed, and the
 export's contract takes its stack and words read from the same computation, so its stack is within
 the recorded one (`Part.sig_stack_le`). -/
-theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI : imps.length = P.base)
+theorem Part.impShape_exp {P : Part} (C : P.CompiledI) {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
     (hw : (P.conv j).Words) (hread : P.ExpReadI imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
     (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
-    ImpShapeW P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
+    ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
   have MR := C.run
   have hsg' := hsg
   rw [MR.exports.choose_spec] at hsg'
@@ -298,8 +247,6 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
     rw [hg] at h; cases h; rfl
   refine
     { sig := ⟨sg, hg, Part.name_eq hsg, hrets.symm⟩
-      ownsNone := P.exp_ownsNone imps hw fn
-      sharesNone := P.exp_sharesNone imps hw fn
       fits := ⟨h6, hr2⟩
       onLent := hread.onLent
       preOnLent := hread.preOnLent

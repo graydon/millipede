@@ -247,7 +247,7 @@ theorem bump_shape : ImpShapeI (Compile.x64K {}) (Compile.x64C {}) sgBump bumpEx
   retsLen := by intro oracle vs h w _ _ _; cases vs <;> rfl
   reads j hj _ := by
     obtain rfl : j = 0 := by simp [bumpExp, bumpMSig] at hj; omega
-    exact .inr (by decide)
+    decide
   stack := by decide
   stackLe := Nat.le_refl _
   fit := by decide

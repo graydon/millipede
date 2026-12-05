@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.LinkComposeI
+public import Millipede.Link.BuildISim.Placed
 
 @[expose] public section
 
@@ -11,18 +12,18 @@ public import Millipede.Link.LinkComposeI
 root, each by `Mod.buildPart` against the signatures the parts before it export. A member's part
 holds one function whose callees are all imports, and the root's part holds the entry function and
 no member, so what a compiled part gives (`ModuleSimI`) splits by the kind of part. A member's part
-meets its contracts wherever it is placed (`MemberPlaced.Statement`) and realizes its member's
-meaning (`MemberExport.Statement`), and the root's part runs as its programs do
-(`RootPart.Statement`). The other conjuncts are vacuous for each kind, and the facts that the
-compile ran (`PartBuilt`) are read off `Mod.buildPart`.
+meets its contracts wherever it is placed (`PartBuilt.placed`) and realizes its member's meaning
+(`MemberExport.Statement`), and the root's part runs as its programs do (`RootPart.Statement`).
+The other conjuncts are vacuous for each kind, and the facts that the compile ran (`PartBuilt`)
+are read off `Mod.buildPart`.
 
 ## Theorem map
 
 - `buildPart_built`: a part that `Mod.buildPart` accepts is a compiled part with `PartBuilt`, from
   `Mod.buildPart_run`, `Mod.frontOf_shape`, `compileCalls_ok` and `Part.compiled_of_compile`, with
   `front_top_isSome` for the entry function.
-- `buildISim_of_pieces`: `BuildISim.Statement` for `Mod.buildPart` from the three open pieces and
-  `buildPart_built`.
+- `buildISim_of_pieces`: `BuildISim.Statement` for `Mod.buildPart` from the two open pieces,
+  `buildPart_built` and `PartBuilt.placed`.
 - `buildAll_built`: `Mod.buildAll` builds the modules' parts in order (`ModulesBuiltI`), from
   `foldlM_snoc_get`.
 - `buildAll_sound`: the bytes of modules that `Mod.buildAll` compiles and `Mod.linkImage` links are
@@ -34,16 +35,6 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 /-! ## The open pieces -/
-
-/-- The compiled part of an own member of a module meets its contracts wherever a link places it,
-when its machine imports stand for its imports (`ImpsAt`). The member's function may take and its
-callees may receive references, so the machine contracts of reference parameters are part of this
-claim. It is open. -/
-def MemberPlaced.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
-    (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
-    ImpsAt m P calleeSems imps → ModulePlaced P imps
 
 /-- The compiled part of an own member of a module realizes the member's meaning at every meaning of
 its imports that its machine imports stand for (`ExportsRealize`). It is open. -/
@@ -112,17 +103,17 @@ theorem buildPart_built {o : Compile.Options} {m : ModSrcI} {sigs : String → O
 /-! ## `BuildISim.Statement` from its pieces -/
 
 /-- Every part that `Mod.buildPart` accepts, without C functions, is a compiled part with
-`ModuleSimI`, when the three open pieces hold. A member's part has no root, and the root's part holds
+`ModuleSimI`, when the two open pieces hold. A member's part has no root, and the root's part holds
 the entry function and exports nothing, so each conjunct of `ModuleSimI` is one piece or vacuous. -/
-theorem buildISim_of_pieces {o : Compile.Options} (hplaced : MemberPlaced.Statement o)
-    (hexport : MemberExport.Statement o) (hroot : RootPart.Statement o) :
+theorem buildISim_of_pieces {o : Compile.Options} (hexport : MemberExport.Statement o)
+    (hroot : RootPart.Statement o) :
     BuildISim.Statement o (Mod.buildPart o) := by
   intro m sigs out hpart hc h
   obtain ⟨P, B⟩ := buildPart_built h hc
   refine ⟨P, { B with sim := fun calleeSems imps hI => ?_ }⟩
   cases hr : m.root with
   | none =>
-    exact ⟨fun _ => hplaced m sigs out P calleeSems imps hpart hc hr B hI,
+    exact ⟨B.placed hI,
       hexport m sigs out P calleeSems imps hpart hc hr B hI, fun r h => by simp [hr] at h⟩
   | some r =>
     -- the root's part holds the entry function and exports nothing

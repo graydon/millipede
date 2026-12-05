@@ -63,7 +63,7 @@ The link places the module as `Part.Placed` says. -/
 structure EntryCtx (T : Part) (imps : List Export)
     (symTab : String → Option UInt64) (Ctx : Memory → Prop) (entry : String) (sz : Nat)
     (s₀ : MState Millipede.X64.Regs) : Prop where
-  compiled : T.Compiled
+  compiled : T.CompiledI
   top : T.s.top.isSome = true
   len : imps.length = T.base
   shape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e
@@ -105,10 +105,10 @@ theorem Part.stubData {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes
 /-- The loader's start of the entry module places the module's own functions at distinct
 addresses, as `Part.Placed` asks, when the module's exported names are distinct. -/
 theorem Start.ownDistinct {T : Part} {imps : List Export} {symTab : String → Option UInt64}
-    {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs} (C : T.Compiled)
+    {entry : String} {sz : Nat} {s₀ : MState Millipede.X64.Regs} (C : T.CompiledI)
     (hnd : (T.out.exports.map (·.name)).Nodup) (S : Start (entryModule T imps) symTab entry sz s₀) :
     Sel.OwnDistinct (viewP T.out T.passes) T.selProg (T.symAt symTab) :=
-  Part.ownDistinct C.toI hnd S.distinct
+  Part.ownDistinct C hnd S.distinct
 
 open Millipede.X64 in
 /-- The loader's start of the entry module is an `EStart` state of the module's view with the stack
@@ -233,7 +233,7 @@ theorem Part.view_init {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passe
 /-- Every state of the open run of the entry module's view from an initial state has an open stack
 within the entry function's open bound, because the module's functions call only functions before
 them, and its live blocks own no bytes of an import, because each import owns none. -/
-theorem Part.entryDepth {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
+theorem Part.entryDepth {T : Part} (C : T.CompiledI) (ht : T.s.top.isSome = true)
     {imps : List Export} (hI : imps.length = T.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     {oracle : Oracle} {st : Millipede.Start} :
@@ -251,7 +251,7 @@ theorem Part.entryDepth {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
 /-- Every state of the open run of the entry module's view from an initial state satisfies `OInv`
 when every call of an import that the run makes meets the import's precondition (`Part.entryDepth`
 gives the rest of `OInv`). -/
-theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
+theorem Part.entryInv {T : Part} (C : T.CompiledI) (ht : T.s.top.isSome = true)
     {imps : List Export} (hI : imps.length = T.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     {oracle : Oracle} {st : Millipede.Start}

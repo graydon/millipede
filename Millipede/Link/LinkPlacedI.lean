@@ -7,18 +7,17 @@ public import Millipede.Link.LinkFacts
 /-!
 # The link of modules that each meet their contracts wherever the link places them
 
-A module whose exports may take references cannot give its exports' contracts through `ImpShape`,
-which describes word-only exports. Its compile gives instead `ModulePlaced`: wherever a link places
+A compiled module without the entry function meets `ModulePlaced`: wherever a link places
 the module, with its own functions at distinct addresses and its imports meeting their contracts
 by runs that execute none of its code and none of a set `avoid` of other code, each of its exports
 meets its contract by a run that executes none of `avoid`. `link_placedI` takes this along the link
 order, and `LinkFacts.soundI` concludes the soundness of the linked file from it, for modules that
-are compiled (`Part.CompiledI`) but whose library exports need not take only words.
+are compiled (`Part.CompiledI`), whose functions and imports may take references.
 
 ## Theorem map
 
-- `Part.modulePlaced`: a compiled module whose exports take only words and whose imports can stand
-  for its signatures meets `ModulePlaced`, from `Part.exps_hold` and `Part.exps_quiet`.
+- `Part.modulePlaced`: a compiled module whose imports can stand for its signatures meets
+  `ModulePlaced`, from `Part.abiFor_of`, `Part.exps_hold` and `Part.exps_quiet`.
 - `PlacedAlong.of_get`: `PlacedAlong` from each module's `ModulePlaced` at its place in the order.
 - `link_placedI`: in link order, every contract available after the modules meets its contract and
   runs outside the code of the modules after them, from `ModulePlaced` of each module.
@@ -49,7 +48,7 @@ def ModulePlaced (P : Part) (imps : List Export) : Prop :=
 compiled against, meets its contracts wherever a link places it. Its exports hold by `Part.exps_hold`,
 whose placement asks the imports to run outside the module's own code, and they run outside `avoid` by
 `Part.exps_quiet`. -/
-theorem Part.modulePlaced {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imps : List Export}
+theorem Part.modulePlaced {P : Part} (C : P.CompiledI) (ht : P.s.top = none) {imps : List Export}
     (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
     ModulePlaced P imps := by
@@ -57,7 +56,7 @@ theorem Part.modulePlaced {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imp
   have hpl : P.Placed imps symTab Ctx :=
     { distinct := hdist
       quiet := fun e he => (himps e he).2.mono fun t h => by simp [Part.site, h] }
-  have hh := Part.exps_hold (Part.abi C ht imps hI hshape) C.ar hst hre hl (fun e he => (himps e he).1) hpl
+  have hh := Part.exps_hold (Part.abiFor_of C.run C.sel ht C.cg C.live hI hshape) C.ar hst hre hl (fun e he => (himps e he).1) hpl
   have hq := Part.exps_quiet avoid C.run C.sel ht C.cg C.live C.ar hI hshape hst hre hl hdist hown
     (fun e he => (himps e he).2)
   exact fun e he => ⟨hh e he, hq e he⟩

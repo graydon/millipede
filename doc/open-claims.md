@@ -9,8 +9,8 @@ An open statement is a `def X.Statement : Prop` with no proof, listed on a line 
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
 - `Mod.build` — Millipede/Top/ModFrontL.lean — no theorem derives, for a module that `Mod.build`
-  compiles, the per-part facts that `modulesI_sound` takes (`BuildISim.Statement`, open in the three
-  pieces `MemberPlaced`, `MemberExport` and `RootPart` below), including the
+  compiles, the per-part facts that `modulesI_sound` takes (`BuildISim.Statement`, open in the two
+  pieces `MemberExport` and `RootPart` below), including the
   stack bound of each part. They are to be proved over calls by signature, taking the meaning, safety and
   charge of each inlined import (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`) from the body
   its interface carries.
@@ -128,13 +128,13 @@ are not affected.
   inferred bounds are not yet proved to bound the compiled code (that is the link's `ExportIfaceOk`).
 - `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that every part of a module that the build
   accepts gives a compiled part with `ModuleSimI`; `buildISim_of_pieces` proves it for `Mod.buildPart`
-  from the three open pieces below.
-- `MemberPlaced.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
-  meets its contracts wherever a link places it. `Part.modulePlaced` covers a part whose function and
-  callees take only words; a member or callee that takes references needs the machine contracts of
-  lent and shared ranges (`ImpShapeI`) in place of the word-only `ImpShape`.
+  from the two open pieces below.
 - `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
-  realizes the member's meaning within its declared charge and stack (`ExportRealizes`). It needs the
+  realizes the member's meaning within its declared charge and stack (`ExportRealizes`). The export's
+  shape (`ImpShapeI`) asks that each argument word a lent range depends on is live at the entry the
+  part records for the export, because an importer moves only those words into their registers; the
+  compile records the body's entry live set, which need not hold a reference parameter the body never
+  reads, so the compile must add those words to it or pass every argument word by signature. It needs the
   bridge from an import's machine contract (`ImpIface`) to the hook that `lowerCallSig_sound` and
   `lowerCallRefSig_sound` take, the simulation of the member's compiled function (entry moves, body,
   exit stores) under those hooks, and the proof that the stack a part records for its export is

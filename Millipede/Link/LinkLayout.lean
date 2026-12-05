@@ -31,7 +31,7 @@ abbrev LinkMod := Part × List Export
 /-- What a link reads of a module that does not hold the entry function (proof-only). It was compiled and holds no entry, and it imports one
 contract per signature it was compiled against, each of which can stand for its signature. -/
 structure LinkMod.Ok (x : LinkMod) : Prop where
-  compiled : x.1.Compiled
+  compiled : x.1.CompiledI
   top : x.1.s.top = none
   len : x.2.length = x.1.base
   shape : ∀ g e, x.2[g]? = some e → ImpShapeW x.1.k (Compile.x64C x.1.o) x.1.out g e

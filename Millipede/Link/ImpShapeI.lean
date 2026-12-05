@@ -23,7 +23,8 @@ namespace Millipede.Comp.X64
 Its name and returned words are the signature's, and the ranges its contract owns and shares are the
 lent and shared ranges of the signature's convention. Its contract reads only the bytes lent to it,
 leaves every byte it does not own as it was and returns the signature's number of words. Each argument word
-it reads is live at its entry in the signature or a word that a lent range depends on, its stack
+it reads is live at its entry in the signature, because a caller moves only those words into their
+registers, and that includes every word a lent range depends on. Its stack
 covers the signature's frame and stays within the stack the signature records, and the signature's
 frame, returned words, entry live set and entry potential fit x64 and the caller's budget. -/
 structure ImpShapeI (k c : Nat) (sg : Mod.Sig) (e : Export) : Prop where
@@ -45,9 +46,8 @@ structure ImpShapeI (k c : Nat) (sg : Mod.Sig) (e : Export) : Prop where
   keeps : e.Keeps
   /-- from an entry that meets the precondition the function returns its number of words -/
   retsLen : e.RetsLen
-  /-- each argument word the function reads is live at the signature's entry or lends a range -/
-  reads : ∀ j, j < e.sig.args → e.sig.reads j = true →
-    k + Compile.x64Args.getD j 0 ∈ sg.live ∨ sg.conv.lendsAt j = true
+  /-- each argument word the function reads is live at the signature's entry -/
+  reads : ∀ j, j < e.sig.args → e.sig.reads j = true → k + Compile.x64Args.getD j 0 ∈ sg.live
   /-- the function's stack covers the frame of the signature -/
   stack : (Millipede.X64.frameModel.words k c).frame sg.frame ≤ e.sig.stack
   /-- the function's stack is within the stack the signature records -/

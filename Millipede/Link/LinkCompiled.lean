@@ -163,11 +163,6 @@ theorem link_sites_sep {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {cfg 
     have := b.toNat_lt
     omega
 
-/-- A compiled module without the entry function meets the contract with its open Lin meanings
-under every choice of imports that stand for its signatures (`Part.abiFor_of`). -/
-theorem Part.abi {P : Part} (C : P.Compiled) (ht : P.s.top = none) : P.Abi :=
-  fun _ hI hshape => Part.abiFor_of C.run C.sel ht C.cg C.live hI hshape
-
 /-- The contracts that the module holding the entry function imports: for each signature it was compiled against, the contract of that
 name available after the other modules. -/
 noncomputable def topImps (ps : List Part) (T : Part) : List Export :=

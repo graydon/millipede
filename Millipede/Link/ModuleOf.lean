@@ -445,16 +445,6 @@ theorem resolve_mem {avail : List Export} {sg : Mod.Sig} (h : ∃ e ∈ avail, e
     simp only [resolve, hf, Option.getD_some]
     exact ⟨h1, by simpa using h2⟩
 
-/-- An export of a function that takes only words owns no bytes. -/
-theorem Part.exp_ownsNone (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
-    (fn : Lin.Fn) (args : List UInt64) (a : UInt64) : ¬ (P.exp imps j fn).sig.Owned args a := by
-  simp [Part.exp, Part.sig, Sig.Owned, P.lent_words hw]
-
-/-- An export of a function that takes only words is lent no read-only range. -/
-theorem Part.exp_sharesNone (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
-    (fn : Lin.Fn) (args : List UInt64) : (P.exp imps j fn).sig.shared args = [] := by
-  simp [Part.exp, Part.sig, Part.shared, SigConv.shared, SigConv.ranges_words hw]
-
 /-- The modules of the compiled modules `ps`, in order after the contracts `avail`: each imports the contracts among `avail` and the exports
 of the modules before it that carry the names of the signatures it was compiled against. -/
 noncomputable def modulesOf : List Export → List Part → List Module
@@ -520,24 +510,10 @@ structure ImpShapeW (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop
   /-- the import is lent no read-only range -/
   sharesNone : ∀ args, e.sig.shared args = []
 
-/-- An import lent no byte reads no byte with its meaning and bound. -/
-theorem ImpShapeW.onOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
-    e.OnOwned := h.onLent.onOwned h.sharesNone
-
-/-- An import lent no byte reads no byte with its precondition. -/
-theorem ImpShapeW.preOnOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
-    e.PreOnOwned := h.preOnLent.preOnOwned h.sharesNone
-
 /-- An import lent no byte lends bytes that lie in any blocks. -/
 theorem ImpShapeW.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e)
     {vs : List UInt64} {live lent : List Block} : LentIn e vs live lent :=
   LentIn.ofNone (h.ownsNone vs) (h.sharesNone vs)
-
-/-- Each import of a list that can stand for its signature and is lent no byte can stand for it. -/
-theorem ImpShapeW.toAll {k c : Nat} {out : Mod.Out} {imps : List Export}
-    (h : ∀ g e, imps[g]? = some e → ImpShapeW k c out g e) :
-    ∀ g e, imps[g]? = some e → ImpShape k c out g e :=
-  fun g e he => (h g e he).toImpShape
 
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/
