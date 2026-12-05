@@ -770,8 +770,8 @@ theorem atomSlotsS_reach {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
 
 /-- An atom conforms to tail mode `whole x` only when it is the variable `x`. The proof unfolds
 `Exp.Conf`, because `simp` over its equations is slow. -/
-theorem _root_.Millipede.Exp.conf_atom_whole {varTypes : List Ty} {t : Ty} {a : Atom varTypes t} {x : Nat}
-    (h : (Exp.atom a).Conf (.whole x) = true) : ∃ m, a = .var m ∧ m.idx = x := by
+theorem _root_.Millipede.Exp.conf_atom_whole {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} {a : Atom varTypes t} {x : Nat}
+    (h : (Exp.atom (fnSigs := fnSigs) a).Conf (.whole x) = true) : ∃ m, a = .var m ∧ m.idx = x := by
   cases a with
   | var m => exact ⟨m, rfl, beq_iff_eq.mp h⟩
   | lit v => exact absurd h Bool.false_ne_true
@@ -2044,7 +2044,7 @@ theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.resu
     {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run bl (.match_ s eE eO) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
-    MSimAt run bl ⟨lowerM (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    MSimAt run bl ⟨lowerM (fnSigs := []) (.match_ s eE eO) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.match_ s eE eO).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, -, hFRK, hran, hr₁, hRT₁⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso

@@ -204,7 +204,6 @@ public import Millipede.Compile.LowerTab
 public import Millipede.Compile.LowerTabProof
 public import Millipede.Compile.LowerTabFold
 public import Millipede.Compile.LowerSig
-public import Millipede.Compile.LowerTabSig
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.CostTab
 public import Millipede.Compile.WfTab
@@ -312,6 +311,7 @@ public import Millipede.Top.BuildSound
 public import Millipede.Top.ModuleBounds
 public import Millipede.Compile.RefDef
 public import Millipede.Compile.RefEntryStatement
+public import Millipede.Compile.SigConvTy
 public import Millipede.Compile.SigConv
 public import Millipede.Compile.LowerCallRefHook
 public import Millipede.Compile.LowerRefEntry

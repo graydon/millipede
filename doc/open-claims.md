@@ -345,12 +345,20 @@ at every argument be the ceiling. `mp def f` emits `f.lexp`, which calls by sign
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. `Mod.buildI` (Millipede/Top/ModFrontI.lean) compiles a module from its `IfaceDecl`s, but it lowers a closed form of the module in which each import is a stub built from its interface, a body that returns a fixed value of the result type, so the source must give a value of each import's result type (`ImpStub`), and the stubs are lowered and dropped with the split's module of imports. It runs the Core passes on the module's library before closing it (`ModSrcI.optimize`, Millipede/Top/ModOpt.lean), and they leave each call of an import a call. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
-stack and step bounds are the closed program's. `lowerTASig` (Millipede/Compile/LowerTabSig.lean) lowers a term
-over `fnSigs` with each `.call` as a call of the callee's symbol by its convention (`lowerCallSig`),
-but no module compile uses it yet, no theorem relates it to `lowerTA`, and it does not lower a
-`callRef` by signature, whose code it leaves empty (`Exp.callRefFree` must hold). `addFnSig` makes a
-function of the module that is entered and returns by its convention whatever its body chooses; no
-theorem describes it. Over libraries these gaps remain:
+stack and step bounds are the closed program's. The lowering (`lowerM`, `lowerMA`, `lowerTA`,
+Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp fnSigs` and lowers
+each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
+each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`), and
+a `callRef` by signature is refused (`Exp.memOk`) and lowers to no code. The proofs of the lowering
+(`MSoundAt`, `MHyp`, `HookOk`, LowerSim, LowerCalls and the files after them, LowerStack,
+LowerTabProof's `hoistTab_eq`) are still stated at `fnSigs = []`, where the semantics runs with no
+callee environment; stating them at every `fnSigs` needs `MSoundAt` to carry the callee meanings,
+costs and targets, `Exp.Coh` (Millipede/Core/SiteFacts.lean) over `Exp fnSigs`, and a stack bound for a
+call by signature, since `Exp.stackBytes` counts none while the Flat call pushes the callee's frame.
+`addFnSig` (Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and
+returns by its convention whatever its body chooses, and `resolveOwn` sends a call of a function
+of the module to the compiled function instead of an empty callee of the same name; no theorem
+describes either, and no module compile uses them yet. Over libraries these gaps remain:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
   that `inlFits` accepts;
 - a `callRef` by signature is not inlined;

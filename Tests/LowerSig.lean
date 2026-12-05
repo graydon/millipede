@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Compile.LowerTabSig
+public import Millipede.Compile.LowerSig
 public import Millipede.Core.StackSig
 public import Tests.LibProgram
-meta import Millipede.Compile.LowerTabSig
+meta import Millipede.Compile.LowerSig
 meta import Millipede.Core.StackSig
 meta import Tests.LibProgram
 
@@ -22,7 +22,9 @@ returns through memory. A function whose body borrows its word parameter receive
 slot and stores it to its own bytes at entry.
 
 A seeded bug lowers the body with no targets, so each call names the default target, whose symbol
-is empty, and the check of the table's functions fails.
+is empty, and the check of the table's functions fails. In a module that compiles `sub` and calls
+it from `twice`, `resolveOwn` sends both calls to the compiled `sub` and drops the empty callee, so
+the table names `sub` once; the seeded bug skips it and the table names `sub` twice.
 -/
 
 namespace Millipede.Tests.LowerSig
@@ -40,7 +42,7 @@ def calls : Tab.Stmt → Nat
 
 /-- `twice`'s body lowered into the table form with the targets `targets`, from an empty table. -/
 def lowered (targets : List CallTarget) : Tab.Stmt × LSt :=
-  lowerTSig [] targets twiceBody .none ⟨[.own 0], 16, 8⟩ ⟨⟨#[], ∅⟩, ∅⟩
+  lowerTA [] twiceBody twiceBody.sbt .none ⟨[.own 0], 16, 8⟩ (slotsIn [.own 0]) targets ⟨⟨#[], ∅⟩, ∅⟩
 
 /-- The table holds exactly the function of `sub` and the code calls it twice. -/
 def ok (targets : List CallTarget) : Bool :=
@@ -74,15 +76,34 @@ def addrBody : Exp [] [.u64] .u64 := .borrowShr (.var .here) (.atom (.var .here)
 /-- A statement of the table form stores slot `FR` to offset 0 of the block. -/
 def storesFR : Tab.Stmt → Bool
   | .seq a b | .ite _ a b | .while a _ b => storesFR a || storesFR b
-  | .store .w64 (.slot BP) 0 (.slot FR) => true
+  | .store .w64 (.slot b) 0 (.slot r) => b == BP && r == FR
   | _ => false
 
 -- the addressed word parameter arrives in slot `FR` and the entry stores it to its own bytes
-#guard !addrBody.wordParamS 0
+#guard !addrBody.wordParam 0
 #guard ((addFnSig [] [] ⟨"addr", SigConv.ofTypes [.u64] .u64⟩ addrBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map
   (storesFR ·.body)) == some true
 -- a parameter the body keeps in its slot is not stored
 #guard ((addFnSig [] [] subTarget subBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map (storesFR ·.body)) == some false
+
+/-- The table of a module that compiles `sub` from its body and lowers `twice`, which calls `sub`
+by signature, with the module's own calls resolved when `resolve`. -/
+def ownTable (resolve : Bool) : List Tab.Fn :=
+  let st := (addFnSig [] [] subTarget subBody ⟨⟨#[], ∅⟩, ∅⟩).2
+  let fns := (addFnSig [] [subTarget] ⟨"twice", SigConv.ofTypes [.u64] .u64⟩ twiceBody st).2.t.fns.toList
+  if resolve then resolveOwn fns else fns
+
+/-- The calls in a statement of the table form, each as the index it names. -/
+def callees : Tab.Stmt → List Nat
+  | .seq a b | .ite _ a b | .while a _ b => callees a ++ callees b
+  | .call g _ _ => [g]
+  | _ => []
+
+-- resolved, the table names `sub` once and both calls of `twice` go to the compiled `sub`
+#guard (ownTable true).map (·.name) == ["sub", "twice"]
+#guard ((ownTable true)[1]?.map (callees ·.body)) == some [0, 0]
+-- the seeded bug: without resolving, `sub` is named twice, once by its empty callee
+#guard (ownTable false).map (·.name) == ["sub", "sub", "twice"]
 
 /-- Each call of `twice` counts the 64 stack bytes that the environment gives `sub`. -/
 example (frameModel : FrameModel) : twiceBody.stackBytesSig frameModel (.cons 64 .nil) = 64 := rfl

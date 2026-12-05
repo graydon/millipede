@@ -154,7 +154,7 @@ theorem case_slot {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp 
     {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
     (H : MHyp run bl (.case s sp eP eQ) tm shape d env f h w)
     (hso : s.slotOf shape.locations = some K) :
-    MSimAt run bl ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
+    MSimAt run bl ⟨lowerM (fnSigs := []) (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
     slot_scrut (run := run) (h := h) H.sl hso

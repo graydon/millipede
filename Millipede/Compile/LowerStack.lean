@@ -1069,7 +1069,7 @@ theorem within_atom {t : Ty} (a : Atom varTypes t) : WithinAll (.atom a) := by
   · simp [withinB, atomTo_within hm' _ hρ]
 
 theorem within_ext {sig : ExtSig} (args : EArgs varTypes sig.params)
-    (h : (Exp.ext sig args).memOk = true) : WithinAll (.ext sig args) := by
+    (h : (Exp.ext (fnSigs := []) sig args).memOk = true) : WithinAll (.ext sig args) := by
   intro tm locs n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by omega
@@ -1652,7 +1652,7 @@ theorem within_borrow2 {T u v : Ty} (p : Place varTypes (.pair T T))
     (ihb : WithinAll body) (ihk : WithinAll k)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
-    withinB (lowerM (.borrowMut2 p body k) tm ⟨ρ, n, d⟩) m = true := by
+    withinB (lowerM (fnSigs := []) (.borrowMut2 p body k) tm ⟨ρ, n, d⟩) m = true := by
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
   have hr := regs_lt hm'

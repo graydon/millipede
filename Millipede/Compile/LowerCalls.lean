@@ -636,7 +636,7 @@ def calleeOf {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) : Call
 /-- The lowering of a plain call, with the callee's frame folded as `callFrame`. -/
 theorem lowerM_callB {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (args : Args varTypes ps) (tm : Tl) (ρ : List Loc) (n d : Nat) :
-    lowerM (.callB name body args) tm ⟨ρ, n, d⟩ =
+    lowerM (fnSigs := []) (.callB name body args) tm ⟨ρ, n, d⟩ =
       .seq (.tick (.call (ctxWords ps + width r)))
         (.seq (argsPass body.wordParam args ρ n 0)
         (if body.wordRet then
@@ -1620,7 +1620,7 @@ theorem msound_mk_fill {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
   have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
   simp only [Tl.dsz] at hdn hd ⊢
   obtain ⟨k, w, P, T, rfl, hkw, htg, hsz, hk8, hargs⟩ := fillCode?_spec hfc
-  have hcode : lowerM (.mk c args) .none (shape.code d) = .seq (.tick (.ctor (Tl.none.hb.mkW ps t - k * w)))
+  have hcode : lowerM (fnSigs := []) (.mk c args) .none (shape.code d) = .seq (.tick (.ctor (Tl.none.hb.mkW ps t - k * w)))
       (.seq (fillLoop d k P w) (writeB (.slot BP) (d + 8 * k) T)) := by
     simp only [lowerM, mkCode?, hfc]
   rw [hcode]
@@ -1649,7 +1649,7 @@ theorem msound_mk_copy {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
   have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
   simp only [Tl.dsz] at hdn hd ⊢
   -- a large first argument in memory, copied by a loop
-  have hcode : lowerM (.mk c args) .none (shape.code d) = code := by simp only [lowerM, mkCode?, hfc, hcc]
+  have hcode : lowerM (fnSigs := []) (.mk c args) .none (shape.code d) = code := by simp only [lowerM, mkCode?, hfc, hcc]
   rw [hcode]
   have hne := (Args.noExt H.vs args fun i h => by
     cases args <;> simpa [Exp.VSafe] using h).noExtFor c.plan.1
@@ -1753,7 +1753,7 @@ theorem msound_mk_args {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
       have := (hpl q hq).1; unfold Prot InR at hx; omega
   cases htg : c.plan.2 with
   | none =>
-    have hcode : lowerM (.mk c args) .none (shape.code d) =
+    have hcode : lowerM (fnSigs := []) (.mk c args) .none (shape.code d) =
         .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d) .skip) := by
       simp only [lowerM, mkCode?, htg, hfc, hcc]
     rw [hcode]
@@ -1761,7 +1761,7 @@ theorem msound_mk_args {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
       hb₁ ?_ hprot₁
     exact hbuild _ _ (rd_length _ _ _) (by rw [htg]; trivial) hargs
   | some i =>
-    have hcode : lowerM (.mk c args) .none (shape.code d) =
+    have hcode : lowerM (fnSigs := []) (.mk c args) .none (shape.code d) =
         .seq (.tick (.ctor (Tl.none.hb.mkW ps t))) (.seq (argsTo args c.plan.1 shape.locations d)
           (.store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i)))) := by
       simp only [lowerM, mkCode?, htg, hfc, hcc]
@@ -1801,7 +1801,7 @@ theorem msound_mk_word {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : 
   have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
   -- a constructor computed into the slots from `K`
   have hok : c.slotOk = true := hC
-  have hcode : lowerM (.mk c args) (.word K) (shape.code d) =
+  have hcode : lowerM (fnSigs := []) (.mk c args) (.word K) (shape.code d) =
       .seq (.tick (.ctor ((Tl.word K).hb.mkW ps t))) (ctorCode args c.plan shape.locations K t.slotN) := by
     simp only [lowerM, hok, ↓reduceIte]
   simp only [Ctor.slotOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
@@ -1837,7 +1837,7 @@ theorem msound_mk_split {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args :
     simp only [Exp.Conf, Bool.and_eq_true, decide_eq_true_eq] at hC
     obtain ⟨⟨⟨⟨hnone, hf0⟩, hplan⟩, hvars⟩, hsizes⟩ := hC
     have htake : c.plan.1.take 1 = [[0]] := by rw [hplan]; rfl
-    have hcode : lowerM (.mk c (.cons a rest)) (.split f0 cs) (shape.code d) =
+    have hcode : lowerM (fnSigs := []) (.mk c (.cons a rest)) (.split f0 cs) (shape.code d) =
         .seq (.tick (.ctor ((Tl.split f0 cs).hb.mkW (p0 :: ps') t))) (.seq (argsTo (.cons a rest) [[0]] shape.locations d) .skip) := by
       simp only [lowerM, htake, hnone]
     rw [hcode]

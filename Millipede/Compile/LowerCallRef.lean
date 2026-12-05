@@ -2170,7 +2170,7 @@ returned words stored at the watermark when the result is returned as words. -/
 theorem lowerM_callRefB {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
     (tm : Tl) (ρ : List Loc) (n d : Nat) :
-    lowerM (.callRefB name req body args k) tm ⟨ρ, n, d⟩ =
+    lowerM (fnSigs := []) (.callRefB name req body args k) tm ⟨ρ, n, d⟩ =
       .seq (.tick (.callR args.depth args.refs args.ownWords))
         (.seq (rargsPass body.wordParam args ρ n)
         (if resPtr r then

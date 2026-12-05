@@ -1163,7 +1163,7 @@ theorem msound_read_field {varTypes : List Ty} {t : Ty} (p : Place varTypes t) {
     {shape : FrameShape} {d : Nat} {env : Env varTypes} {k : List Kont}
     {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField shape.locations = some (K, nw))
     (H : MHyp run bl (.read p) tm shape d env f h w) :
-    MSimAt run bl ⟨lowerM (.read p) tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+    MSimAt run bl ⟨lowerM (fnSigs := []) (.read (fnSigs := []) p) tm (shape.code d), k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) ((Exp.read p).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, kk, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   obtain ⟨hfit, -, hnn, -, -, hwf⟩ := field_words m l H.sl.rel hρ H.lawful.2 ho h8 hts

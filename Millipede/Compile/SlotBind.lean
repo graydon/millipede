@@ -26,6 +26,8 @@ the mode of the last such construct.
 
 namespace Millipede
 
+variable {fnSigs : List FSig}
+
 open Flat
 
 /-! ## The variables a node mentions -/
@@ -178,7 +180,7 @@ def SBT.c : SBT → Nat → SBT
   | .node _ cs, k => cs.getD k (.node [] [])
 
 /-- `slotBind` at every binder of the term, outside callee bodies. -/
-def Exp.sbt : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT
+def Exp.sbt : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SBT
   | _, _, .let_ e₁ e₂ => .node [e₂.slotBind] [e₁.sbt, e₂.sbt]
   | _, _, .ite _ e₁ e₂ => .node [] [e₁.sbt, e₂.sbt]
   | _, _, .match_ _ eE eO => .node [eE.slotBind, eO.slotBind] [eE.sbt, eO.sbt]
@@ -221,7 +223,7 @@ def SF.scope2 (go : Array SF → Array SF × SBT) (acc : Array SF) : Array SF ×
 
 /-- The pass over a term at depth `varTypes.length`, with the depth and mode of the last construct
 that sets a tail mode. It returns the entries and the tree of answers. -/
-def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → Nat → Tl → Array SF → Array SF × SBT
+def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → Nat → Tl → Array SF → Array SF × SBT
   | _, _, .atom a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
   | _, _, .let_ (s := s) e₁ e₂, d, rd, rt, acc =>
@@ -237,6 +239,11 @@ def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat �
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
   | _, _, .callB _ _ args, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
+  | _, _, .call _ args, d, rd, rt, acc =>
+    (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
+  | _, _, .callRef _ _ _, d, rd, rt, acc =>
+    (SF.upd d rd rt (fun i _ => if i < d then ⟨false, false, false⟩ else SF.one) (List.range d) acc,
+      .node [] [])
   | _, _, .ok a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
   | _, _, .err a, d, rd, rt, acc =>
@@ -255,7 +262,7 @@ def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat �
     let r := SF.scope (k.sbGo (d + 1) rd rt.up) acc
     (r.1, .node [r.2.2.bit .u64] [r.2.1])
   | _, _, .mk c args, d, rd, rt, acc =>
-    (SF.upd d rd rt (fun i tm => ⟨true, (Exp.mk c args).VSafe i tm, false⟩) args.vars acc,
+    (SF.upd d rd rt (fun i tm => ⟨true, (Exp.mk (fnSigs := fnSigs) c args).VSafe i tm, false⟩) args.vars acc,
       .node [] [])
   | _, _, .read p, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨p.root != i || p.wordField i, p.VSafe i, p.wordField i⟩)
@@ -316,7 +323,7 @@ def Exp.sbGo : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat �
     (rk.1, .node [] [rc.2, rb.2, rk.2.1])
 
 /-- `Exp.sbt` in one pass. -/
-def Exp.sbFast {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : SBT :=
+def Exp.sbFast {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : SBT :=
   (e.sbGo varTypes.length 0 .none (Array.replicate varTypes.length SF.one)).2
 
 /-! ## The pass computes the answers -/
@@ -433,22 +440,22 @@ theorem tmOf_new {rd : Nat} (rt : Tl) {d : Nat} (h : rd ≤ d) : tmOf rd rt d = 
   simp [tmOf, show ¬ d + 1 ≤ rd by omega]
 
 /-- The facts that `slotBind` reads of variable `i` in term `e` reached in mode `tm`. -/
-def Exp.sf {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (i : Nat) (tm : Tl) : SF :=
+def Exp.sf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (i : Nat) (tm : Tl) : SF :=
   ⟨e.noAddr i, e.VSafe i tm, e.fieldUse i⟩
 
-theorem SF.bit_eq {varTypes : List Ty} {s t : Ty} (e : Exp [] (s :: varTypes) t) :
+theorem SF.bit_eq {varTypes : List Ty} {s t : Ty} (e : Exp fnSigs (s :: varTypes) t) :
     SF.bit s (e.sf 0 .none) = e.slotBind := by
   simp [SF.bit, Exp.sf, Exp.slotBind, Bool.and_assoc]
 
 /-- What the pass computes of a term: each entry `ℓ` joined with the facts of its variable, and the
 tree of answers. -/
-def Exp.SBSpec {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (rd : Nat) (rt : Tl) : Prop :=
+def Exp.SBSpec {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (rd : Nat) (rt : Tl) : Prop :=
   SF.Spec varTypes.length (fun acc => (e.sbGo varTypes.length rd rt acc).1)
     (fun ℓ => e.sf (varTypes.length - 1 - ℓ) (tmOf rd rt ℓ)) ∧
   ∀ acc : Array SF, acc.size = varTypes.length → (e.sbGo varTypes.length rd rt acc).2 = e.sbt
 
 theorem mk_VSafe_of_not_mem {varTypes ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args varTypes ps} {i : Nat}
-    (h : i ∉ args.vars) (tm : Tl) : (Exp.mk c args).VSafe i tm = true := by
+    (h : i ∉ args.vars) (tm : Tl) : (Exp.mk (fnSigs := fnSigs) c args).VSafe i tm = true := by
   unfold Exp.VSafe
   split
   · rename_i a _ _; simp only [Args.vars, List.mem_append, not_or] at h
@@ -459,7 +466,7 @@ section
 variable {varTypes : List Ty} {s t : Ty}
 
 /-- A scope of one binder reached along a tail. -/
-theorem Exp.SBSpec.up {e : Exp [] (s :: varTypes) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ varTypes.length)
+theorem Exp.SBSpec.up {e : Exp fnSigs (s :: varTypes) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ varTypes.length)
     (h : ∀ rd' rt', rd' ≤ (s :: varTypes).length → e.SBSpec rd' rt') :
     SF.Spec varTypes.length (fun a => (SF.scope (e.sbGo (varTypes.length + 1) rd rt.up) a).1)
       (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 1) (tmOf rd rt ℓ).up) ∧
@@ -472,7 +479,7 @@ theorem Exp.SBSpec.up {e : Exp [] (s :: varTypes) t} {rd : Nat} {rt : Tl} (hrd :
   · rw [SF.Spec.scope_bit h₂ hs]; simp [tmOf_new _ hrd]
 
 /-- A scope of one binder in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset {e : Exp [] (s :: varTypes) t} (rt : Tl)
+theorem Exp.SBSpec.reset {e : Exp fnSigs (s :: varTypes) t} (rt : Tl)
     (h : ∀ rd' rt', rd' ≤ (s :: varTypes).length → e.SBSpec rd' rt') :
     SF.Spec varTypes.length (fun a => (SF.scope (e.sbGo (varTypes.length + 1) (varTypes.length + 1) rt) a).1)
       (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 1) rt) ∧
@@ -484,7 +491,7 @@ theorem Exp.SBSpec.reset {e : Exp [] (s :: varTypes) t} (rt : Tl)
     show varTypes.length + 1 - 1 - ℓ = varTypes.length - 1 - ℓ + 1 by omega]
 
 /-- A scope of two binders in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp [] (s₂ :: s :: varTypes) t} (rt : Tl)
+theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp fnSigs (s₂ :: s :: varTypes) t} (rt : Tl)
     (h : ∀ rd' rt', rd' ≤ (s₂ :: s :: varTypes).length → e.SBSpec rd' rt') :
     SF.Spec varTypes.length (fun a => (SF.scope2 (e.sbGo (varTypes.length + 2) (varTypes.length + 2) rt) a).1)
       (fun ℓ => e.sf (varTypes.length - 1 - ℓ + 2) rt) ∧
@@ -512,12 +519,17 @@ macro "sf_one" : tactic => `(tactic| (
     EArgs.noAddr_of_not_mem, EArgs.VSafe_of_not_mem, RArgs.noAddr_of_not_mem,
     RArgs.VSafe_of_not_mem, mk_VSafe_of_not_mem]))
 
-theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (rd : Nat) (rt : Tl),
+theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (rd : Nat) (rt : Tl),
     rd ≤ varTypes.length → e.SBSpec rd rt := by
   intro varTypes t e
   induction e with
-  | call m _ => exact nomatch m
-  | callRef m _ _ _ => exact nomatch m
+  | callRef =>
+    -- a call by reference of a member addresses and may write every variable
+    intro rd rt _
+    refine ⟨(SF.Spec.upd rd rt (fun i hi tm => ?_)).congr fun ℓ hℓ => ?_, fun _ _ => rfl⟩
+    · simp only [List.mem_range, Nat.not_lt] at hi
+      simp [Nat.not_lt.mpr hi]
+    · exact (ite_eq_left (by omega)).trans rfl
   | atom a =>
     intro rd rt _
     refine ⟨(SF.Spec.upd rd rt fun i hi tm => ?_).congr fun ℓ _ => ?_, fun _ _ => rfl⟩
@@ -531,7 +543,7 @@ theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t
     · sf_eq
     · have hs₁ := (h₁ acc hs).1
       simp only [Exp.sbGo, Exp.sbt, a₁ acc hs, (a₂ _ hs₁).1, (a₂ _ hs₁).2, SF.bit_eq]
-  | prim _ _ | callB _ _ _ | ok _ | err _ | ext _ _ | mk _ _ | read _ =>
+  | prim _ _ | callB _ _ _ | call _ _ | ok _ | err _ | ext _ _ | mk _ _ | read _ =>
     intro rd rt _
     exact ⟨(SF.Spec.upd rd rt (by sf_one)).congr fun ℓ _ => by sf_eq, fun _ _ => rfl⟩
   | guard g =>
@@ -659,16 +671,16 @@ theorem Exp.sbGo_spec : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t
     have s₂ := (hb _ s₁).1
     simp only [Exp.sbGo, Exp.sbt, ac _ s₀, ab _ s₁, (ak _ s₂).1]
 
-theorem Exp.sbFast_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.sbFast = e.sbt :=
+theorem Exp.sbFast_eq {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : e.sbFast = e.sbt :=
   (e.sbGo_spec 0 .none (Nat.zero_le _)).2 _ (by simp)
 
 @[csimp] theorem Exp.sbt_eq_fast : @Exp.sbt = @Exp.sbFast := by
-  funext varTypes t e; exact (Exp.sbFast_eq e).symm
+  funext _ varTypes t e; exact (Exp.sbFast_eq e).symm
 
 /-! ## The lowering with the answers -/
 
 /-- `Exp.slotNeed` with the answers of `slotBind` from the tree. -/
-def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT → Nat
+def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SBT → Nat
   | _, _, .let_ (s := s) e₁ e₂, an =>
     if an.b 0 then max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1) + s.slotN)
       else max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1))
@@ -697,50 +709,50 @@ def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → 
       (A + k.slotNeedA (an.c 2))
   | _, _, e, _ => e.slotNeed
 
-theorem Exp.slotNeedA_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : e.slotNeedA e.sbt = e.slotNeed := by
+theorem Exp.slotNeedA_eq {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : e.slotNeedA e.sbt = e.slotNeed := by
   induction e <;> simp only [Exp.slotNeedA, Exp.slotNeed, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero,
     List.getD_cons_succ, *]
 
 /-- `Exp.slotNeed` with the answers of `slotBind` computed in one pass. -/
-def Exp.slotNeedFast {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Nat := e.slotNeedA e.sbt
+def Exp.slotNeedFast {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Nat := e.slotNeedA e.sbt
 
 @[csimp] theorem Exp.slotNeed_eq_fast : @Exp.slotNeed = @Exp.slotNeedFast := by
-  funext varTypes t e; exact (Exp.slotNeedA_eq e).symm
+  funext _ varTypes t e; exact (Exp.slotNeedA_eq e).symm
 
 namespace Flat
 
 /-- `lowerM` with the answers of `slotBind` given as the tree `an` and the number of frame slots
 that the variables in `pos.locations` take given as the last argument. With the tree `e.sbt` and the
 count `slotsIn pos.locations` the result is `lowerM e tm pos`, which `lowerMA_eq` states. -/
-def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT → Tl → CodePos → Nat → Stmt
-  | _, _, .atom (t := t) a, _, tm, ⟨locs, _, d⟩, _ =>
+def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → SBT → Tl → CodePos → Nat → (targets : List CallTarget := []) → Stmt
+  | _, _, .atom (t := t) a, _, tm, ⟨locs, _, d⟩, _, _ =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
        | .whole _ => .skip
        | .word k => atomSlots a locs k t.slotN
        | _ => atomTo a locs d)
-  | _, _, .let_ (s := s) e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ =>
+  | _, _, .let_ (s := s) e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     if an.b 0 then
       -- a slot-resident binder's value goes to its frame slots from `FR + slotsIn locs`, computed
       -- straight into them when the bound term's tails allow it, and through memory and loads otherwise
       .seq (.tick .let_) (.seq (if e₁.Conf (.word (FR + sρ)) then
-          lowerMA e₁ (an.c 0) (.word (FR + sρ)) ⟨locs, n + s.size, n⟩ sρ
-        else .seq (lowerMA e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ)
+          lowerMA (targets := targets) e₁ (an.c 0) (.word (FR + sρ)) ⟨locs, n + s.size, n⟩ sρ
+        else .seq (lowerMA (targets := targets) e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ)
             (ldSlots (scalarWidth s.size) (FR + sρ) (.slot BP) n s.slotN))
-        (lowerMA e₂ (an.c 1) tm.up ⟨.slot n (FR + sρ) s.slotN :: locs, n + s.size, d⟩ (Loc.nw (.slot n (FR + sρ) s.slotN) + sρ)))
+        (lowerMA (targets := targets) e₂ (an.c 1) tm.up ⟨.slot n (FR + sρ) s.slotN :: locs, n + s.size, d⟩ (Loc.nw (.slot n (FR + sρ) s.slotN) + sρ)))
     else
-      .seq (.tick .let_) (.seq (lowerMA e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ) (lowerMA e₂ (an.c 1) tm.up ⟨.own n :: locs, n + s.size, d⟩ (Loc.nw (.own n) + sρ)))
-  | _, _, .ite c e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ =>
+      .seq (.tick .let_) (.seq (lowerMA (targets := targets) e₁ (an.c 0) .none ⟨locs, n + s.size, n⟩ sρ) (lowerMA (targets := targets) e₂ (an.c 1) tm.up ⟨.own n :: locs, n + s.size, d⟩ (Loc.nw (.own n) + sρ)))
+  | _, _, .ite c e₁ e₂, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick .ite) (.seq (atomWord c locs RT)
-      (.ite (.slot RT) (lowerMA e₁ (an.c 0) tm ⟨locs, n, d⟩ sρ) (lowerMA e₂ (an.c 1) tm ⟨locs, n, d⟩ sρ)))
-  | _, _, .prim (r := r) p args, _, tm, ⟨locs, _, d⟩, _ =>
+      (.ite (.slot RT) (lowerMA (targets := targets) e₁ (an.c 0) tm ⟨locs, n, d⟩ sρ) (lowerMA (targets := targets) e₂ (an.c 1) tm ⟨locs, n, d⟩ sρ)))
+  | _, _, .prim (r := r) p args, _, tm, ⟨locs, _, d⟩, _, _ =>
     let pc := primCode p [.slot RX, .slot RY]
     .seq (.tick pc.1) (.seq (primLoad args locs)
       (match tm with
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _ =>
+  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ⟨locs, n, d⟩, _, targets =>
     -- every parameter is a word in the callee's frame slots, a pointer parameter's word the address
     -- of its temporary at the watermark; a result that is not words goes through a result pointer
     let callee : CalleeFrame := callFrame body
@@ -749,7 +761,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
       (.seq (argsPass body.wordParam args locs n 0)
       (if body.wordRet then
         .seq (.call name (callee.firstFree + max r.slotN body.slotNeed)
-            (.seq (.block BP) (lowerMA body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
+            (.seq (.block BP) (lowerMA (targets := targets) body body.sbt (.word callee.firstFree) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q))
             (retSlots callee.firstFree r.slotN)
             (callOpsB false ps) (match tm with | .word k => k | _ => REXT) callee.data)
           (match tm with
@@ -760,16 +772,16 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
             (match tm with | .word _ => n + tempBytes body.wordParam ps 0 | _ => d))))
           (.seq (.call name (callee.firstFree + max 1 body.slotNeed)
             (.seq (.block BP) (sretBody ps.length (callee.paramBytes - 8) callee.paramBytes r.size
-              (lowerMA body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)))
+              (lowerMA (targets := targets) body body.sbt .none ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩ q)))
             [.slot RA] (callOpsB true ps) REXT callee.data)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + tempBytes body.wordParam ps 0) r.slotN
            | _ => .skip))))
-  | _, _, .ok (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>
+  | _, _, .ok (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm locs d)
-  | _, _, .err (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _ =>
+  | _, _, .err (ε := ε) (α := α) a, _, tm, ⟨locs, _, d⟩, _, _ =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 0 tm locs d)
-  | _, _, .match_ (ε := ε) (α := α) (t := t) s eE eO, an, tm, ⟨locs, n, d⟩, sρ =>
+  | _, _, .match_ (ε := ε) (α := α) (t := t) s eE eO, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     -- the scrutinee is at `ls`, after a literal or a reference is copied to `n`; the payload is copied
     -- to the arm's variable at `n'` or loaded into its frame slots
     let S := (Ty.result ε α).size
@@ -783,34 +795,34 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
       .seq (.tick (.match_ (width (.result ε α)))) (.seq (.bin .band RT (.slot k) (.imm 0xFF))
         (.ite (.slot RT)
           (slotArm (an.b 1) α (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
-            fun l => lowerMA eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
+            fun l => lowerMA (targets := targets) eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
           (slotArm (an.b 0) ε (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
-            fun l => lowerMA eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ))))
+            fun l => lowerMA (targets := targets) eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ))))
     | none =>
     .seq (.tick (.match_ (width (.result ε α)))) (.seq (scrutPre s locs n) (.seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
       (.ite (.slot RT)
         (memArm (an.b 1) α (FR + sρ) BP (ls + po) n'
-          fun l => lowerMA eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
+          fun l => lowerMA (targets := targets) eO (an.c 1) tm.up ⟨l :: locs, n' + α.size, d⟩ (Loc.nw (l) + sρ))
         (memArm (an.b 0) ε (FR + sρ) BP (ls + po) n'
-          fun l => lowerMA eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ)))))
-  | _, _, .ext sig args, _, tm, ⟨locs, _, d⟩, _ =>
+          fun l => lowerMA (targets := targets) eE (an.c 0) tm.up ⟨l :: locs, n' + ε.size, d⟩ (Loc.nw (l) + sρ)))))
+  | _, _, .ext sig args, _, tm, ⟨locs, _, d⟩, _, _ =>
     let out := extArgs args locs REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (match tm with
        | .word k => .seq (.ext sig.sym sig.noreturn k out.record sig.flatC) .skip
        | _ => .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
-  | _, _, .extMut sig args k, an, tm, ⟨locs, n, d⟩, sρ =>
+  | _, _, .extMut sig args k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
     let out := extArgs args locs REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (if an.b 0 then
         .seq (.ext sig.sym sig.noreturn (FR + sρ) out.record sig.flatC)
-          (lowerMA k (an.c 0) tm.up ⟨.slot n (FR + sρ) 1 :: locs, n + 8, d⟩ (Loc.nw (.slot n (FR + sρ) 1) + sρ))
+          (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.slot n (FR + sρ) 1 :: locs, n + 8, d⟩ (Loc.nw (.slot n (FR + sρ) 1) + sρ))
       else .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
-          (lowerMA k (an.c 0) tm.up ⟨.own n :: locs, n + 8, d⟩ (Loc.nw (.own n) + sρ)))))
-  | _, _, .mk (ps := ps) (t := t) c args, _, tm, ⟨locs, _, d⟩, _ =>
+          (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own n :: locs, n + 8, d⟩ (Loc.nw (.own n) + sρ)))))
+  | _, _, .mk (ps := ps) (t := t) c args, _, tm, ⟨locs, _, d⟩, _, _ =>
     match tm, mkCode? c args locs d (tm.hb.mkW ps t) with
     | .none, some code => code
     | _, _ =>
@@ -824,7 +836,7 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         (match c.plan.2 with
          | some i => .store .w8 (.slot BP) (UInt64.ofNat d) (.imm (UInt64.ofNat i))
          | none => .skip))
-  | _, _, .read (t := t) p, _, tm, ⟨locs, _, d⟩, _ =>
+  | _, _, .read (t := t) p, _, tm, ⟨locs, _, d⟩, _, _ =>
     .seq (.tick (.mem p.depth (width t)))
       (match p.slotField locs with
        | some (K, nw) =>
@@ -837,19 +849,19 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
          | .word k => .seq (placeAddrD p locs).1
            (ldSlots (scalarWidth t.size) k (.slot RA) (placeAddrD p locs).2 t.slotN)
          | _ => placeRead p locs d)
-  | _, _, .assign (t := t) p a k, an, tm, ⟨locs, n, d⟩, sρ =>
+  | _, _, .assign (t := t) p a k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     match p.slotOf locs with
     | some x => .seq (.tick (.mem p.depth (width t)))
-      (.seq (atomSlots a locs x (locs.getD p.root default).nw) (lowerMA k (an.c 0) tm ⟨locs, n, d⟩ sρ))
+      (.seq (atomSlots a locs x (locs.getD p.root default).nw) (lowerMA (targets := targets) k (an.c 0) tm ⟨locs, n, d⟩ sρ))
     | none =>
       match p.slotField locs with
       | some (K, nw) =>
         -- a whole-word field of a slot-resident variable: the atom's words into its slots
         .seq (.tick (.mem p.depth (width t))) (.seq (atomSlotsS a locs K (min t.slotN nw))
-          (lowerMA k (an.c 0) tm ⟨locs, n, d⟩ sρ))
+          (lowerMA (targets := targets) k (an.c 0) tm ⟨locs, n, d⟩ sρ))
       | none =>
-        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a locs n) (lowerMA k (an.c 0) tm ⟨locs, n, d⟩ sρ))
-  | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, an, tm, ⟨locs, n, d⟩, sρ =>
+        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a locs n) (lowerMA (targets := targets) k (an.c 0) tm ⟨locs, n, d⟩ sρ))
+  | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     let po := payloadOff t.data.shape
     let ls := scrutLoc s locs n
     let n' := n + t.size
@@ -861,43 +873,43 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         (.seq (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag)))
         (.ite (.slot RX)
           (slotArm (an.b 0) pt (FR + sρ) (k + 1) (s.slotNw locs - 1) n'
-            fun l => lowerMA eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
+            fun l => lowerMA (targets := targets) eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
           (slotArm (an.b 1) qt (FR + sρ) (k + sp.restOff) (s.slotNw locs - sp.restOff) n'
-            fun l => lowerMA eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ)))))
+            fun l => lowerMA (targets := targets) eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ)))))
     | none =>
     .seq (.tick (.match_ (width t))) (.seq (scrutPre s locs n) (.seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
       (.seq (.bin .eq RX (.slot RT) (.imm (UInt64.ofNat sp.tag)))
       (.ite (.slot RX)
         (memArm (an.b 0) pt (FR + sρ) BP (ls + po) n'
-          fun l => lowerMA eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
+          fun l => lowerMA (targets := targets) eP (an.c 0) tm.up ⟨l :: locs, n' + pt.size, d⟩ (Loc.nw (l) + sρ))
         (restArm sp.mode (an.b 1) qt (FR + sρ) sp.tag ls po n'
-          fun l => lowerMA eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ))))))
-  | _, _, .put (t := t) p i a k, an, tm, ⟨locs, n, d⟩, sρ =>
+          fun l => lowerMA (targets := targets) eQ (an.c 1) tm.up ⟨l :: locs, n' + qt.size, d⟩ (Loc.nw (l) + sρ))))))
+  | _, _, .put (t := t) p i a k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick (.mem (p.depth + 1) (width t))) (.seq (atomTo a locs n)
       (.seq (placeAddr p locs) (.seq (elemAddr i locs t.size)
-        (.seq (copyB (.slot BP) n (.slot RA) 0 t.size) (lowerMA k (an.c 0) tm ⟨locs, n, d⟩ sρ)))))
-  | _, _, .take (t := t) (dflt := _) p i k, an, tm, ⟨locs, n, d⟩, sρ =>
+        (.seq (copyB (.slot BP) n (.slot RA) 0 t.size) (lowerMA (targets := targets) k (an.c 0) tm ⟨locs, n, d⟩ sρ)))))
+  | _, _, .take (t := t) (dflt := _) p i k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick (.mem (p.depth + 1) (width t)))
       (.seq (placeAddr p locs) (.seq (elemAddr i locs t.size)
-        (memArm (an.b 0) t (FR + sρ) RA 0 n fun l => lowerMA k (an.c 0) tm.up ⟨l :: locs, n + t.size, d⟩ (Loc.nw (l) + sρ))))
-  | _, _, .borrowShr (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+        (memArm (an.b 0) t (FR + sρ) RA 0 n fun l => lowerMA (targets := targets) k (an.c 0) tm.up ⟨l :: locs, n + t.size, d⟩ (Loc.nw (l) + sρ))))
+  | _, _, .borrowShr (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p locs n)
-      (.seq (lowerMA body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerMA k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
-  | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+      (.seq (lowerMA (targets := targets) body (an.c 0) .none ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerMA (targets := targets) k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
+  | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p locs n)
-      (.seq (lowerMA body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
-        (lowerMA k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
-  | _, _, .borrowMut2 (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ =>
+      (.seq (lowerMA (targets := targets) body (an.c 0) (borrowTl u t) ⟨p.bindLoc locs n :: locs, n + 8 + u.size, n + 8⟩ (Loc.nw (p.bindLoc locs n) + sρ))
+        (lowerMA (targets := targets) k (an.c 1) tm.up ⟨.own (n + 8) :: locs, n + 8 + u.size, d⟩ (Loc.nw (.own (n + 8)) + sρ))))
+  | _, _, .borrowMut2 (t := t) (u := u) p body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     .seq (.tick (.ref p.depth)) (.seq (placeAddr p locs) (.seq (pairStore n)
-      (.seq (lowerMA body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
+      (.seq (lowerMA (targets := targets) body (an.c 0) (borrowTl2 u t) ⟨.ref (n + 8) :: .ref n :: locs, n + 16 + u.size, n + 16⟩
           (Loc.nw (.ref (n + 8)) + (Loc.nw (.ref n) + sρ)))
-        (lowerMA k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
-  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ =>
+        (lowerMA (targets := targets) k (an.c 1) tm.up ⟨.own (n + 16) :: locs, n + 16 + u.size, d⟩ (Loc.nw (.own (n + 16)) + sρ)))))
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     let callee : CalleeFrame := callRefFrame body args
     let temps := args.temps body.wordParam 0
     let ops := callOpsR r ps
-    let code := lowerMA body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
+    let code := lowerMA (targets := targets) body body.sbt (callTl r args) ⟨callee.paramLocs, callee.paramBytes + r.size, callee.paramBytes⟩
         (slotsIn callee.paramLocs)
     .seq (.tick (.callR args.depth args.refs args.ownWords))
       (.seq (rargsPass body.wordParam args locs n)
@@ -907,20 +919,20 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
               (.seq (.block BP) (sretBody (ops.length - FR - 1) (callee.paramBytes - 8)
                 callee.paramBytes r.size code))
               [.slot RA] ops REXT callee.data)
-            (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
+            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else if refWordRet r then
         .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) (.seq code
               (ldSlots (scalarWidth r.size) RX (.slot BP) callee.paramBytes r.slotN)))
             (retSlots RX r.slotN) ops REXT callee.data)
           (.seq (stSlots (scalarWidth r.size) (.slot BP) (n + temps) REXT r.slotN)
-            (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
+            (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps + r.size, d⟩ (Loc.nw (.own (n + temps)) + sρ)))
       else
         .seq (.call name (max ops.length (callee.firstFree + body.slotNeed))
             (.seq (.block BP) code) [] ops 0 callee.data)
-          (lowerMA k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
-  | _, _, .guard g, _, _, ⟨locs, _, d⟩, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)
-  | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ =>
+          (lowerMA (targets := targets) k (an.c 0) tm.up ⟨.own (n + temps) :: locs, n + temps, d⟩ (Loc.nw (.own (n + temps)) + sρ))))
+  | _, _, .guard g, _, _, ⟨locs, _, d⟩, _, _ => .seq (.tick (.mem g.depth 0)) (guardCode g locs d)
+  | _, _, .loop (s := s) N cs init c body k, an, tm, ⟨locs, n, d⟩, sρ, targets =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
     -- exit, or in frame slots. Above it are the loop's cells: the counter at `a` or in the counter
     -- variable's frame slot, the counter variable at `a + 8`, the condition at `a + 16` or in frame
@@ -940,24 +952,25 @@ def lowerMA : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → SBT �
         (.seq (cntTest lc a N)
             (.ite (.slot RX)
               (.seq (cntEnter lc a)
-                (.seq (lowerMA c (an.c 0) tmc ⟨locs', m, a + 16⟩ (slotsIn locs'))
+                (.seq (lowerMA (targets := targets) c (an.c 0) tmc ⟨locs', m, a + 16⟩ (slotsIn locs'))
                   (.seq (flagLoad tmc a)
                     (.ite (.slot RX) .skip (.tick (.iter (width s)))))))
               .skip))
         (.slot RX)
-        (.seq (.tick (.iter (width s))) (.seq (lowerMA body (an.c 1) tmb ⟨locs', m, a + 17⟩ (slotsIn locs'))
+        (.seq (.tick (.iter (width s))) (.seq (lowerMA (targets := targets) body (an.c 1) tmb ⟨locs', m, a + 17⟩ (slotsIn locs'))
           (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a)))))
-        (lowerMA k (an.c 2) tm.up ⟨la :: locs, a, d⟩ (Loc.nw (la) + sρ)))))
+        (lowerMA (targets := targets) k (an.c 2) tm.up ⟨la :: locs, a, d⟩ (Loc.nw (la) + sρ)))))
+  | _, _, .call (r := r) m args, _, tm, pos, _, targets => callSigCode (targets.getD m.idx default) r args tm pos
+  | _, _, .callRef _ _ _, _, _, _, _, _ => .skip
 
 
 
 
 theorem slotsIn_cons' (l : Loc) (locs : List Loc) : l.nw + slotsIn locs = slotsIn (l :: locs) := rfl
 
-theorem lowerMA_eq {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
-    ∀ tm locs n d, lowerMA e e.sbt tm ⟨locs, n, d⟩ (slotsIn locs) = lowerM e tm ⟨locs, n, d⟩ := by
+theorem lowerMA_eq {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) {targets : List CallTarget} :
+    ∀ tm locs n d, lowerMA e e.sbt tm ⟨locs, n, d⟩ (slotsIn locs) targets = lowerM e tm ⟨locs, n, d⟩ targets := by
   induction e <;> intro tm locs n d
-  all_goals try exact nomatch ‹FMem _ []›
   all_goals
     simp only [lowerMA, lowerM, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero, List.getD_cons_succ,
       slotsIn_cons', *] <;> rfl
