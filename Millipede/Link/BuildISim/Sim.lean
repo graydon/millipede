@@ -101,8 +101,8 @@ def MemberLin.Statement (o : Compile.Options) : Prop :=
 /-- Piece P2d: in a member part that the build accepts, the machine export of an exported own
 function of an export's name, whose open Lin call realizes a meaning of the export's interface
 within the interface's charge, and whose recorded signature's stack, in whole words, is within the
-interface's ceiling, meets the interface as an import of any module. It is open; `memberIface_at`
-(Link/BuildISim/Iface.lean) proves it of each export from two open facts and the function's arity. -/
+interface's ceiling, meets the interface as an import of any module. `memberIface_holds`
+(Link/BuildISim/Iface.lean) proves it from the open `AnswersReads.Statement`. -/
 def MemberIface.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),

@@ -55,7 +55,8 @@ The compiler refuses each of the following with an error that names it, so the s
 are not affected.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, because the backend passes no word on the
-  stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
+  stack. An export of more than six such words is refused when its module is compiled
+  (`Mod.exportWordsOk`, Millipede/Top/ModFrontL.lean), so no call across a module boundary passes one. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
   (`Comp.X64.Pre`, Millipede/Link/X64Abi.lean) already follow the C rule, in which word 7 and up lie
   in order above the return address. In the C layout the caller keeps those words in an outgoing
   area at the bottom of its own frame, so the callee's activation stays right below the caller's
@@ -161,20 +162,13 @@ are not affected.
   clause is the argument of `Part.answers_le` read off the runs instead of two answers.
 - `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a member's
   function whose open Lin call realizes the member's interface meets it (`ImpIface`).
-  `memberIface_at` (Millipede/Link/BuildISim/Iface.lean) proves it of each export from
-  `AnswersReads.Statement` and the function's arity, which `ExportArity.Statement` gives once
-  `Part.CompiledI` records that a part's argument words are the compile's
-  (`P.ar = fun j => min 6 (P.s.words.getD j 0 - Flat.FR)`, true by `rfl` in
-  `Part.compiled_of_compile`); `PartBuilt` leaves them free today.
+  `memberIface_holds` (Millipede/Link/BuildISim/Iface.lean) proves it from `AnswersReads.Statement`.
 - `AnswersReads.Statement` — Millipede/Link/BuildISim/Iface.lean — that an answer of a compiled
   part's open call depends only on the argument words its signature reads, because an import passes
   zero for every other word (`argWords`). The runs from the two frames stay related up to dead
   locations (`orun_flex`, `oapart_flex_back`, `oreturns_flex_of`); missing are that the lent ranges
   depend only on the lending words, and that the calls' lent bytes and the writes the guard
   `OApartSafeWhile` reads agree along related runs.
-- `ExportArity.Statement` — Millipede/Link/BuildISim/Iface.lean — that a member's function takes as
-  many argument words as its interface passes in C. The front gives the function those words, and
-  the build does not refuse an export of more than six C words.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
   meaning, that each `&mut` final value keeps full the cells its value had full, because
   `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by

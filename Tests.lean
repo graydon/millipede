@@ -129,3 +129,5 @@ public import Tests.RefExport
 public import Tests.ModSrcI
 public import Tests.Build
 public import Tests.CInterop
+public import Tests.Sep.Wide
+public import Tests.ModuleExportWide

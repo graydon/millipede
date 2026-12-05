@@ -17,9 +17,9 @@ domain, its outcome and clock are an answer of the call, and its stack is the fu
 in whole words, which the recorded stack covers.
 
 Two facts carry an answer from the interface's C argument words to the words the import passes. The
-function takes as many argument words as the interface's convention passes (`ExportArity`), so the
-import's words agree with the interface's on every word the function reads, and an answer of the
-call depends only on those words (`AnswersReads`). Both are open.
+function takes as many argument words as the interface's convention passes, which the front checks,
+so the import's words agree with the interface's on every word the function reads. An answer of the
+call depends only on those words (`AnswersReads`), which is open.
 
 ## Theorem map
 
@@ -31,8 +31,9 @@ call depends only on those words (`AnswersReads`). Both are open.
 - `Part.answers_events`: an answer of a compiled part's open call only appends events.
 - `memberIface_at`: the conclusion of `MemberIface.Statement` for one export, from
   `AnswersReads.Statement` and the function's arity, field by field of `ImpIface`.
-  `MemberIface.Statement` follows with `ExportArity.Statement` once `Part.CompiledI` records that a
-  part's argument words are the compile's, which `PartBuilt` does not yet say.
+- `PartBuilt.exportArity`: the function compiled for an export takes the interface's C words.
+- `memberIface_holds`: `MemberIface.Statement` from `AnswersReads.Statement`, by `memberIface_at`
+  at the arity `PartBuilt.exportArity` gives.
 -/
 
 namespace Millipede.Comp.X64
@@ -54,18 +55,6 @@ def AnswersReads.Statement : Prop :=
     (∀ i, (P.sig (imps.map (Export.imp P.k)) j fn).reads i = true → vs[i]? = vs'[i]?) →
     ∀ oracle h w o clk, P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk →
       P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk
-
-/-- The function that a member part compiles for an export takes as many argument words as the
-export's interface passes in C, the result address when the result comes back through memory and
-one word per parameter, when the part counts as a function's argument words its Lin words past the
-fixed ones, at most six, as the compile does. It is open: the front gives the function those words,
-and the build does not refuse an export of more than six C words. -/
-def ExportArity.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
-    P.ar = (fun j => min 6 (P.s.words.getD j 0 - Flat.FR)) → ∀ e ∈ m.exports, ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true →
-      P.name j = e.conv.decl.name →
-      P.ar j = (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.kinds.length
 
 /-! ## Entries -/
 
@@ -118,6 +107,46 @@ theorem argWords_getElem?_of_argsAt {k : Nat} {sg : Sig} {cargs vs : List UInt64
     simp only [hr, ↓reduceIte, ha]
   · rw [List.getElem?_eq_none (by simp [argWords_length, hlen]; omega), List.getElem?_eq_none (by omega)]
 
+/-! ## Arity -/
+
+/-- The function that a member part compiles for an export takes as many argument words as the
+export's interface passes in C: the result address when the result comes back through memory and
+one word per parameter. The front refuses an export of more than six C words and checks that the
+function of the export's name takes the fixed words and the C words (`Mod.front_exportWords`), and a
+compiled part counts as a function's argument words its Lin words past the fixed ones, at most six. -/
+theorem PartBuilt.exportArity {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P) (hroot : m.root = none)
+    {e : MemberI m.ownSigs} (he : e ∈ m.exports) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn)
+    (hn : P.name j = e.conv.decl.name) :
+    P.ar j = (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.kinds.length := by
+  have C := B.compiled
+  have ht : P.s.top = none := by simpa [hroot] using B.top
+  have L := (PassFacts.of C.run.passes).lengths
+  -- function `j` is the unit's function `j`, and its name is the export's
+  have hlin : P.s.lin = P.s.fns.map Lin.linFn := by simp [Src.lin, ht]
+  have hjl : j < P.s.fns.length := by
+    have := (List.getElem?_eq_some_iff.1 hj).1; rw [L.2.2.1, hlin, List.length_map] at this; exact this
+  have hnames := Part.outs_names C
+  have hlen : j < P.out.exports.length := by
+    have := congrArg List.length hnames; simp only [List.length_map, hlin] at this; omega
+  have hname : P.name j = P.s.fns[j].name := by
+    have := congrArg (·[j]?) hnames
+    simp only [List.getElem?_map, List.getElem?_eq_getElem hlen, hlin, List.getElem?_eq_getElem hjl,
+      Option.map_some, Option.some.injEq] at this
+    rw [Part.name_eq (List.getElem?_eq_getElem hlen), this]; rfl
+  -- the front's check gives that function's words
+  have hw := Mod.front_exportWords B.front e he
+  simp only [Mod.exportWordsOk, Mod.exportWords, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hw
+  have hf := hw.2 _ (List.getElem_mem hjl)
+  rw [C.arity]
+  simp only [Src.words, Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
+    List.getElem?_eq_getElem hjl, Option.map_some, Option.getD_some]
+  rw [← hname, hn] at hf
+  simp only [not_true_eq_false, false_or] at hf
+  have h6 := of_decide_eq_true hw.1
+  rw [hf]; simp only [IfaceConv.kinds]; omega
+
 /-! ## Events -/
 
 /-- An answer of the open call of a compiled part's own function from a running world only appends
@@ -137,8 +166,8 @@ theorem Part.answers_events {P : Part} {I : List Imp} {j : Nat} (hI : ImpsExtend
 module, when an answer depends only on the words the function reads, the function takes the
 interface's C words, its open call realizes the interface within its charge and its recorded stack
 in whole words is within the ceiling. On an importer's entry, the import passes the export's open
-call words that agree with the interface's C words on each word it reads (`ExportArity`,
-`argWords_getElem?_of_argsAt`), so its answers are the call's answers at the interface's words
+call words that agree with the interface's C words on each word it reads
+(`argWords_getElem?_of_argsAt`), so its answers are the call's answers at the interface's words
 (`AnswersReads`), which the realization gives within the charge. The stack is the function's open
 bound in whole words, which the recorded stack covers (`ImpShapeI.stackLe`). -/
 theorem memberIface_at (hreads : AnswersReads.Statement) {o : Compile.Options} {m : ModSrcI}
@@ -198,5 +227,12 @@ theorem memberIface_at (hreads : AnswersReads.Statement) {o : Compile.Options} {
         omega
       events := fun oracle vs h w hw hpre =>
         Part.answers_events hI.extend (answerOf_spec (Part.answers_of_dom (fn := fn) hpre)) }
+
+/-- Piece P2d holds when an answer of a compiled part's call depends only on the words its function
+reads: it is `memberIface_at` at the function's arity, which `PartBuilt.exportArity` gives. -/
+theorem memberIface_holds (hreads : AnswersReads.Statement) {o : Compile.Options} :
+    MemberIface.Statement o := by
+  intro m sigs out P calleeSems imps _ _ hroot B hI e he sem j fn sg hj hex hn _ _ hshape hreal hstk k
+  exact memberIface_at hreads B hI hj hex (B.exportArity hroot he hj hn) hshape hreal hstk k
 
 end Millipede.Comp.X64

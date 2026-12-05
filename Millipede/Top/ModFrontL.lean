@@ -458,6 +458,16 @@ def exportCanon {ownSigs : List FSig} (e : MemberI ownSigs) : Bool :=
   | some v => v.outs.all referentCanon && resultCanon v.ret
   | none => resultCanon e.conv.decl.fsig.ret
 
+/-- The C argument words of export `e`: the result address when its result comes back through
+memory, and one word per parameter. -/
+def exportWords {ownSigs : List FSig} (e : MemberI ownSigs) : Nat :=
+  (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.decl.conv.kinds.length
+
+/-- Whether export `e` takes at most six C argument words, which a call between modules passes in
+registers, and each function of `fns` of its name takes the fixed words and those. -/
+def exportWordsOk {ownSigs : List FSig} (fns : List Tab.Fn) (e : MemberI ownSigs) : Bool :=
+  decide (exportWords e ≤ 6) && fns.all fun f => f.name != e.conv.decl.name || f.words == FR + exportWords e
+
 /-- The unit of module `m` before the backend, without the Core passes (`Mod.front` adds them). -/
 def frontOf (m : ModSrcI) : Except String Src := do
   if m.root.isSome && !m.exports.isEmpty then
@@ -471,7 +481,12 @@ def frontOf (m : ModSrcI) : Except String Src := do
   let n := m.imports.length
   unless tab.funs.take n == m.importFns && (tab.funs.drop n).all (!·.isImport) do
     throw s!"module {m.name}: a call is lowered at another signature than its callee's interface"
-  pure { prog := "program", name := m.name, fns := (nameL tab.funs tab.members).drop n,
+  let fns := (nameL tab.funs tab.members).drop n
+  if let some e := m.exports.find? (!exportWordsOk fns ·) then
+    throw (if 6 < exportWords e then
+      s!"module {m.name}: export {e.conv.decl.name} takes {exportWords e} argument words, above the six that a call between modules passes"
+      else s!"module {m.name}: the function compiled for export {e.conv.decl.name} takes another number of argument words than its interface")
+  pure { prog := "program", name := m.name, fns,
          imports := m.imports.map (·.decl.name), deps := [], top := tab.top, info := none, decls := m.decls,
          convs := tab.members.map fun (s, _) => (s, ((m.targetsL.find? (·.sym == s)).map (·.conv)).getD {}) }
 
@@ -598,6 +613,8 @@ structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   top : s.top = tab.top
   /-- the unit records for each own member's symbol the convention of its call target -/
   convs : s.convs = tab.members.map fun (n, _) => (n, ((m.targetsL.find? (·.sym == n)).map (·.conv)).getD {})
+  /-- each export takes at most six C argument words, and each function of its name takes those -/
+  exportWords : ∀ e ∈ m.exports, exportWordsOk s.fns e = true
 
 /-- A successful `Mod.frontOf` is the unit of its table, after its checks passed (`FrontShape`). -/
 theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab, FrontShape m s tab := by
@@ -630,9 +647,21 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
     simp only [ht] at h
     split at h
     · rename_i hi
+      -- the check of the exports' argument words
+      generalize hfs : List.drop m.imports.length (nameL tab.funs tab.members) = fns at h
+      have hw : ∀ e ∈ m.exports, exportWordsOk fns e = true := fun e he' => by
+        cases hx : exportWordsOk fns e with
+        | true => rfl
+        | false =>
+          obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1
+            ((List.find?_isSome (p := fun x => !exportWordsOk fns x)).2 ⟨e, he', by simp [hx]⟩)
+          simp only [ha] at h; cases h
+      have hw' : List.find? (fun x => !exportWordsOk fns x) m.exports = none :=
+        List.find?_eq_none.2 fun e he' => by simp [hw e he']
+      simp only [hw'] at h
       cases h
       simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at hi
-      refine ⟨tab, ht, fun h' => ?_, hn, he, hi.1, hi.2, rfl, rfl, rfl, rfl⟩
+      refine ⟨tab, ht, fun h' => ?_, hn, he, hi.1, hi.2, rfl, hfs.symm, rfl, rfl, hw⟩
       cases hx : m.exports with
       | nil => rfl
       | cons e es => simp [hx, h'] at hr
@@ -646,6 +675,13 @@ theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = 
   split at h
   · rename_i h'; cases h; exact ⟨_, .inl rfl, h'⟩
   · exact ⟨m, .inr rfl, h⟩
+
+/-- Each export of a module whose front succeeds takes at most six C argument words, and each
+function of the unit of its name takes the fixed words and those. The optimised module has the
+source's exports. -/
+theorem front_exportWords {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = .ok s) :
+    ∀ e ∈ m.exports, exportWordsOk s.fns e = true := by
+  obtain ⟨m', hm | hm, hf⟩ := front_ok h <;> subst hm <;> exact (frontOf_shape hf).choose_spec.exportWords
 
 /-- A successful build compiled the unit of a successful front with `Mod.compile` and recorded the
 module's declarations in the compile's output. -/

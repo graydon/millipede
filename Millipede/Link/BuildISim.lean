@@ -59,7 +59,7 @@ def RootPart.Statement (o : Compile.Options) : Prop :=
 theorem Part.CompiledI.recordDecls {P : Part} (C : P.CompiledI) (decls : List (String × Mod.Decl)) :
     ({ P with out := P.out.recordDecls decls } : Part).CompiledI :=
   ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.pins, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
-    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.ar, C.cg, C.conv⟩
+    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.arity, C.cg, C.conv⟩
 
 /-- The unit of a successful front holds the entry function exactly when the module holds a root. -/
 theorem front_top_isSome {o : Compile.Options} {m : ModSrcI} {s : Src} (h : Mod.front o m = .ok s) :

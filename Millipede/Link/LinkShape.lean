@@ -44,8 +44,8 @@ open Millipede.Mod
 
 /-- What the link theorems read of a compiled module beyond its compile, for a module whose
 exports may take references (proof-only evidence). The compile ran, and its selection gave `sel`.
-Every location live at an export's entry is the pinned location of one of its argument words. Each
-export has at most six argument words, the constant of each export's bound is `cgOf` of the
+Every location live at an export's entry is the pinned location of one of its argument words. A
+function's argument words are its Lin words past the fixed ones, at most six, the constant of each export's bound is `cgOf` of the
 module's potentials, and each function's convention is the one its signature records. -/
 structure Part.CompiledI (P : Part) : Prop where
   /-- the module compile ran on the part's unit and gave its output and passes -/
@@ -55,13 +55,18 @@ structure Part.CompiledI (P : Part) : Prop where
   /-- every location live at a function's entry is the pinned location of an argument word -/
   live : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
     ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0
-  /-- each export has at most six argument words -/
-  ar : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6
+  /-- a function's argument words are its Lin words past the fixed ones, at most six -/
+  arity : P.ar = fun j => min 6 (P.s.words.getD j 0 - Flat.FR)
   /-- the constant of each export's bound is `cgOf` of the module's potentials -/
   cg : P.cg = P.cgOf P.passes.pot.get
   /-- each function's convention is the one its signature records, and the default one for a
   function past the signatures -/
   conv : P.conv = fun j => ((P.out.exports[j]?).map Mod.Sig.conv).getD {}
+
+/-- Each export of a compiled part has at most six argument words. -/
+theorem Part.CompiledI.ar {P : Part} (C : P.CompiledI) :
+    ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ar j ≤ 6 := by
+  intro j _ _ _; rw [C.arity]; exact Nat.min_le_left _ _
 
 /-- The part of the x64 compile of module `s` under options `o` that returned `out` (data). It
 reruns the compile's passes and selection, takes as the argument words of function `j` its words
@@ -102,7 +107,7 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
     simp only [Part.ofCompile, M.passes, hsel]
   rw [hP]
   have F := PassFacts.of M.passes
-  refine ⟨M, hsel, fun j x hx => ?_, fun j fn _ _ => by dsimp only; omega, rfl, rfl⟩
+  refine ⟨M, hsel, fun j x hx => ?_, rfl, rfl, rfl⟩
   change x ∈ RegAlloc.liveAt ps.lv (out.imports.length + j) 0 at hx
   show ∃ i, i < min 6 (s.words.getD j 0 - Flat.FR) ∧ x = Compile.x64K o + Compile.x64Args.getD i 0
   -- a function past the module's own has no live set
