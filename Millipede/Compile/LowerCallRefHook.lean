@@ -22,7 +22,7 @@ Theorem map:
 - `callRefHook` proves `callRefHook.Statement`. A callee that runs as code is `callRef_sim_word`.
   A hooked callee meets the lowering's hypotheses in the block a call would push
   (`callRef_calleeHyp`), so its hook answers by `RefHookSoundAt`, and the caller's half
-  `callRef_word_cont` runs the continuation from the hook's words and memory.
+  `callRef_word_contB` runs the continuation from the hook's words and memory.
 - `lowerM_soundR` (Millipede/Compile/LowerSound.lean) uses `callRefHook` for the reference calls
   that `Exp.HookOkR` lets a run hook.
 -/
@@ -98,7 +98,7 @@ def callRefHook.Statement : Prop :=
 callee runs as code (`callRef_sim_word`) or by a hook that answers for it. In the hooked case the
 call is one step: the callee's hypotheses in the block that a call would push (`callRef_calleeHyp`)
 give the hook's answers (`RefHookSoundAt`), which keep the caller's protected live bytes and return
-the result's words, and the caller's half (`callRef_word_cont`) runs the continuation. -/
+the result's words, and the caller's half (`callRef_word_contB`) runs the continuation. -/
 theorem callRefHook : callRefHook.Statement := by
   intro run fnSigs cs varTypes ps os r u name req body args k hm hmo hvw hCb hwr hw6 ihk hcall
   intro tm shape d env kk f h w c bl H
@@ -173,7 +173,7 @@ theorem callRefHook : callRefHook.Statement := by
     · rw [← hret]; exact hwB _ (hlen f₂)
     · rw [← hret]; exact fun x hx _ => hwF _ (hlen f₂) x hx
     · rw [← hret, A.world]
-      exact (callRef_word_cont H hmo ihk F pass hwr kk _ bl' f₂ _ hbc hbs hbln hsep hres
+      exact (callRef_word_contB H hmo ihk F pass hwr kk _ bl' f₂ _ hbc hbs hbln hsep hres
         (fun a ha _ => A.keeps hx a (by rw [hbc]; exact ha)) (A.world ▸ hx)).congr hbc hbs hbln
   -- the argument code writes only the temporaries, which lie in the caller's room
   have hroom := H.room

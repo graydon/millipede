@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSigSim
+public import Millipede.Compile.LowerCallRef
 
 @[expose] public section
 
@@ -17,15 +18,28 @@ callee's hook. The run sees the same callee as for a call by signature with the 
 
 `RefSigHookSound` is the contract of such a hook. From every entry whose argument words and memory
 hold an environment of the callee's parameters (`ArgsHold`) that meets the callee's precondition,
-and whose writable ranges (`refLent`, the copies, the `&mut` referents and the result's bytes) are
-apart from each other and from the shared referents, the hook leaves the world of the callee's
+and whose writable ranges (`refLent`, the copies, the `&mut` referents and the result's bytes) share
+no byte with each other or with the shared referents, the hook leaves the world of the callee's
 meaning, costs at most its charge, keeps every byte outside the writable ranges, returns the
 declared result as a call by signature does (`SigRetAt`), and leaves each `&mut` parameter's final
 value at its referent (`RModes.FinalAt`).
 
 `CallRefSigOk` says that a run hooks the callee of a member of the callee signatures with such a
-hook. `LowerCallRefSig.Statement`, that the lowered call then simulates the Core call, is open
-(doc/open-claims.md).
+hook, and `LowerCallRefSig.Statement` says that the lowered call then simulates the Core call.
+
+Theorem map:
+- `lowerCallRefSig_sound` proves `LowerCallRefSig.Statement`. The argument passing is the one of a
+  call with a body (`callRefArgs_pass`, Millipede/Compile/LowerCallRef.lean). The memory lowering
+  passes no slice and no whole view by signature, so every argument place is a plain live range
+  (`RArgs.refsLive_of`).
+- `RArgs.argsHold_of` gives the hook's entry, and `RArgs.lent_ranges`, which uses
+  `RArgs.refsApart_ranges`, with `LentFacts.refLent` shows the lent ranges apart and every
+  protected byte outside them.
+- `RArgs.final_compAt` turns the hook's final values into the in-place components that the
+  write-back reads (`callRef_writeBack`), and `callRef_word_cont` or `callRef_cont` runs the
+  continuation.
+- `lowerM_sound` and `lowerM_soundR` (Millipede/Compile/LowerSound.lean) use
+  `lowerCallRefSig_sound` at each call with reference arguments by signature.
 -/
 
 namespace Millipede.Flat
@@ -70,11 +84,14 @@ def refLent (c : SigConv) {ps os : List Ty} (modes : RModes ps os) (r : Ty) (ws 
     (rp : UInt64) : List (Nat × Nat) :=
   (if c.retPtr then [(rp.toNat, r.size)] else []) ++ modes.mutRanges c.wordParam ws 0
 
-/-- The writable ranges `lent` are pairwise apart and apart from each read-only range `shared`, and
-no range runs past the top of the address space. Read-only ranges may overlap each other. -/
+/-- The ranges `x` and `y`, each an address and a size, share no byte. -/
+def RangeApart (x y : Nat × Nat) : Prop := ∀ a, InR x.1 x.2 a → ¬ InR y.1 y.2 a
+
+/-- The writable ranges `lent` share no byte with each other or with a read-only range `shared`,
+and no range runs past the top of the address space. Read-only ranges may overlap each other. -/
 def RefRangesApart (lent shared : List (Nat × Nat)) : Prop :=
-  RangesApart lent ∧ (∀ x ∈ lent, ∀ y ∈ shared, x.1 + x.2 ≤ y.1 ∨ y.1 + y.2 ≤ x.1) ∧
-    ∀ y ∈ shared, y.1 + y.2 ≤ 2 ^ 64
+  lent.Pairwise RangeApart ∧ (∀ x ∈ lent, ∀ y ∈ shared, RangeApart x y) ∧
+    ∀ x ∈ lent ++ shared, x.1 + x.2 ≤ 2 ^ 64
 
 /-- What the hook `hk` gives back from the argument words `vs`, memory `h` and world `w` of a call
 with reference arguments of convention `c`, modes `modes` and parameter words `ws`, when the
@@ -133,12 +150,536 @@ def CallRefSigOk (run : RunSetting) (cs : Callees fnSigs) {ps os : List Ty} {r :
 
 /-- The lowered call with reference arguments by signature of member `m` simulates the Core call
 `.callRef m args k`, as `MSoundAt` asks, when the memory lowering accepts it, the run hooks its
-callee as `CallRefSigOk` says at the arguments' modes, and the continuation simulates. -/
+callee as `CallRefSigOk` says at the arguments' modes, and the continuation simulates.
+`lowerCallRefSig_sound` proves it. -/
 def LowerCallRefSig.Statement : Prop :=
   ∀ (run : RunSetting) {fnSigs : List FSig} (cs : Callees fnSigs) {varTypes ps os : List Ty}
     {r u : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs)
     (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u),
     (Exp.callRef m args k).memOk = true → CallRefSigOk run cs m args.rmodes → MSoundAt run k cs →
     MSoundAt run (.callRef m args k) cs
+
+theorem RangeApart.symm {x y : Nat × Nat} (h : RangeApart x y) : RangeApart y x :=
+  fun a hy hx => h a hx hy
+
+/-! ## The reference arguments at a call by signature
+
+A call by signature passes a reference argument as the address of its place, so the hook reads and
+writes the place's storage as one range of the bytes of its type. The memory lowering accepts such
+a call only when no argument is a slice and no argument place is a whole view, so every place's
+storage is a plain range (`RArgs.RefsLive`). -/
+
+section
+variable {varTypes : List Ty} {S : List SI} {env : Env varTypes} {wp : Nat → Bool} {f : Frame}
+
+/-- The storage of each reference argument place is a plain range of the bytes of its type, live in
+the block state `bl` and outside its free part from `free` on. This is proof-only evidence. -/
+def _root_.Millipede.RArgs.RefsLive (bl : Blocks) (free : Nat) (S : List SI) (env : Env varTypes) :
+    {ps os : List Ty} → RArgs varTypes ps os → Prop
+  | _, _, .nil => True
+  | _, _, .own _ as => as.RefsLive bl free S env
+  | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as =>
+    (p.argSI S env).ext = none ∧ (p.argSI S env).Live bl free t ∧ as.RefsLive bl free S env
+
+/-- A place that is not a slice and is not a whole view has storage with no extent. -/
+theorem argSI_ext_none {t : Ty} (p : Place varTypes t) (hr : p.isRange = false) (hx : p.ExtOk S) :
+    (p.argSI S env).ext = none := by
+  cases p <;> simp_all [Place.argSI, Place.isRange, Place.ExtOk, Place.isVarAt, Place.root]
+
+/-- The argument places of a call that passes no slice and no whole view, at a caller that meets
+`CallerAt`, have plain live storage. -/
+theorem _root_.Millipede.RArgs.refsLive_of {bl : Blocks} {bp n : Nat} {locs : List Loc}
+    {W : List Bool} {h : Heap} (HC : CallerAt bl bp n varTypes locs S W env h) {P : Nat → Bool}
+    (hV : VS S P) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat), as.Good locs S env →
+      (as.views j).isEmpty = true →
+      (∀ i, P i = true → as.VSafe i (fun _ => false) (fun _ => false) j = true) →
+      as.RefsLive bl (bp + n) S env
+  | _, _, .nil, _, _, _, _ => trivial
+  | _, _, .own _ as, j, hg, hv, hs =>
+    RArgs.refsLive_of HC hV as (j + 1) hg.2 (by simpa [RArgs.views] using hv) fun i hi => by
+      have := hs i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2
+  | _, _, .shr p as, j, hg, hv, hs | _, _, .mut p as, j, hg, hv, hs => by
+    have hr : p.isRange = false := by
+      cases e : p.isRange <;> simp_all [RArgs.views]
+    simp only [RArgs.views, hr, Bool.false_eq_true, ite_false, List.nil_append] at hv
+    have hx : p.ExtOk S := VS.place p hV fun i hi => by
+      have := hs i hi
+      simp only [RArgs.VSafe, Place.VSafe, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+        Bool.and_false, Bool.false_eq_true, or_false] at this
+      exact this.1.2
+    exact ⟨argSI_ext_none p hr hx, p.argSI_live HC hg.1,
+      RArgs.refsLive_of HC hV as (j + 1) hg.2 hv fun i hi => by
+        have := hs i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2⟩
+
+/-- A place's live storage starts below the top of the address space. -/
+theorem argSI_lt {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (hsep : bl.Sep) (hl : s.Live bl free t) :
+    s.A + s.sz t < 2 ^ 64 := hl.1.lt hsep
+
+/-- After the argument passing of a call by signature, the argument words and memory `h` hold the
+parameters: an owned word argument's word holds its value, an owned argument passed by address is
+its copy at `bp + d`, and a reference argument's word is the address of its place, whose bytes
+represent its value. The parameters that `wp` marks as words are owned. -/
+theorem _root_.Millipede.RArgs.argsHold_of {bl : Blocks} {free : Nat} {h : Heap} {bp n : Nat}
+    {locs : List Loc} {W : List Bool} (hl : Lay bp n varTypes locs S W)
+    (henv : MEnvRel h bp env locs S) (hsep : bl.Sep) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (d j : Nat), as.Words wp env S f (bp + d) j →
+      as.TempsOk wp h bp S env d j → as.Good locs S env → as.RefsLive bl free S env →
+      (∀ i, wp (j + i) = true → as.rmodes.kinds[i]? = some .own) →
+      bp + d + as.temps wp j < 2 ^ 64 → ArgsHold wp h (as.denote env) (argWords f ps j) j
+  | _, _, .nil, _, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t) a as, d, j, hw, hT, hg, hr, hk, hA => by
+    simp only [RArgs.temps] at hA
+    simp only [RArgs.denote, argWords, ArgsHold]
+    refine ⟨?_, RArgs.argsHold_of hl henv hsep as (d + if wp j then 0 else t.size) (j + 1)
+      (by rw [← Nat.add_assoc]; exact hw.2.2) hT.2 hg.2 hr (fun i hi => by
+        have := hk (i + 1) (by rwa [Nat.add_right_comm] at hi)
+        simpa [RArgs.rmodes, RModes.kinds] using this) (by omega)⟩
+    cases hj : wp j
+    · simp only [Bool.false_eq_true, ite_false]
+      rw [hw.2.1 hj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by simp only [hj] at hA; omega)]
+      exact hT.1 hj
+    · simp only [ite_true]; exact hw.1 hj
+  | _, _, .shr (t := t) p as, d, j, hw, hT, hg, hr, hk, hA
+  | _, _, .mut (t := t) p as, d, j, hw, hT, hg, hr, hk, hA => by
+    simp only [RArgs.temps] at hA
+    simp only [RArgs.denote, argWords, ArgsHold]
+    have hj : wp j = false := by
+      cases e : wp j
+      · rfl
+      · have := hk 0 (by simpa using e); simp [RArgs.rmodes, RModes.kinds] at this
+    have hlt := argSI_lt hsep hr.2.1
+    rw [SI.sz_none hr.1] at hlt
+    refine ⟨?_, RArgs.argsHold_of hl henv hsep as d (j + 1) hw.2 hT hg.2 hr.2.2 (fun i hi => by
+        have := hk (i + 1) (by rwa [Nat.add_right_comm] at hi)
+        simpa [RArgs.rmodes, RModes.kinds] using this) hA⟩
+    simp only [hj, Bool.false_eq_true, ite_false]
+    rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    exact (p.arg_get' hl henv hg.1).exact (Place.argSI_hole S env p) hr.1
+
+/-- Proof-only evidence about the ranges that a call with reference arguments lends its callee: the
+writable ranges `lent` and the read-only ranges `shared`, where the copies lie in `[A, A₁)` of the
+running block's free part `[free, E)`. -/
+structure LentFacts (free E A A₁ : Nat) (inMut : Nat → Prop) (lent shared : List (Nat × Nat)) :
+    Prop where
+  /-- the writable ranges share no byte -/
+  apart : lent.Pairwise RangeApart
+  /-- no writable range shares a byte with a read-only one -/
+  cross : ∀ x ∈ lent, ∀ y ∈ shared, RangeApart x y
+  /-- a writable range is a copy in `[A, A₁)` or lies in the `&mut` places outside the free part -/
+  lentIn : ∀ x ∈ lent, (A ≤ x.1 ∧ x.1 + x.2 ≤ A₁) ∨
+    ∀ a, InR x.1 x.2 a → (a < free ∨ E ≤ a) ∧ inMut a
+  /-- a read-only range lies outside the free part -/
+  sharedOut : ∀ y ∈ shared, ∀ a, InR y.1 y.2 a → a < free ∨ E ≤ a
+  /-- no range runs past the top of the address space -/
+  bound : ∀ x ∈ lent ++ shared, x.1 + x.2 ≤ 2 ^ 64
+
+/-- The storage `s` of a reference argument, outside the free part `[free, E)`, shares no byte with
+a copy of a later argument, nor with the storage of a later reference argument that `RefsApart`
+separates from it: every later `&mut` one, and every later one when `w` says that `s` is
+writable. -/
+theorem _root_.Millipede.RArgs.refsApart_ranges {bl : Blocks} {free E : Nat} (hsep : bl.Sep)
+    {s : SI} {t : Ty} {w : Bool} (hse : s.ext = none) (hs : ∀ a, s.In t a → a < free ∨ E ≤ a) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (A j : Nat), as.Words wp env S f A j →
+      as.RefsApart S env s t w → as.RefsLive bl free S env → free ≤ A → A + as.temps wp j ≤ E →
+      E < 2 ^ 64 →
+      (∀ y ∈ as.rmodes.mutRanges wp (argWords f ps j) j, RangeApart (s.A, t.size) y) ∧
+      (w = true → ∀ y ∈ as.rmodes.shrRanges (argWords f ps j), RangeApart (s.A, t.size) y)
+  | _, _, .nil, _, _, _, _, _, _, _, _ => by simp [RArgs.rmodes, RModes.mutRanges, RModes.shrRanges]
+  | _, _, .own (t := t') _ as, A, j, hw, hR, hr, hfA, hAE, hE => by
+    simp only [RArgs.temps] at hAE
+    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hse hs as _ (j + 1) hw.2.2 hR hr (by omega)
+      (by omega) hE
+    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, List.mem_append]
+    refine ⟨fun y hy => ?_, ih2⟩
+    rcases hy with hy | hy
+    · cases hj : wp j <;> simp only [hj, Bool.false_eq_true, ite_false, ite_true,
+        List.mem_singleton, List.not_mem_nil] at hy hAE
+      subst hy
+      rw [hw.2.1 hj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+      intro a ha hb
+      have := hs a (SI.In_iff.2 (by rw [SI.sz_none hse]; exact ha))
+      unfold InR at hb; omega
+    · exact ih1 y hy
+  | _, _, .shr (t := t') q as, A, j, hw, hR, hr, hfA, hAE, hE
+  | _, _, .mut (t := t') q as, A, j, hw, hR, hr, hfA, hAE, hE => by
+    simp only [RArgs.temps] at hAE
+    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hse hs as A (j + 1) hw.2 hR.2 hr.2.2 hfA hAE hE
+    have hlt := argSI_lt hsep hr.2.1
+    rw [SI.sz_none hr.1] at hlt
+    -- the place's own range, apart from `s` as `RefsApart` says
+    have hq : ∀ (wh : Bool), (wh = true → ∀ x, s.In t x → ¬ (q.argSI S env).In t' x) → wh = true →
+        RangeApart (s.A, t.size) (((UInt64.ofNat (q.argSI S env).A).toNat), t'.size) := by
+      intro wh h1 h2 a ha hb
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at hb
+      exact h1 h2 a (SI.In_iff.2 (by rw [SI.sz_none hse]; exact ha))
+        (SI.In_iff.2 (by rw [SI.sz_none hr.1]; exact hb))
+    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, List.mem_cons]
+    rw [hw.1]
+    first
+      | exact ⟨ih1, fun hwt y hy => hy.elim (fun e => e ▸ hq w (fun h' => hR.1 h') hwt) (ih2 hwt y)⟩
+      | exact ⟨fun y hy => hy.elim (fun e => e ▸ hq true (fun _ => hR.1) rfl) (ih1 y), ih2⟩
+
+/-- The ranges that a call by signature lends its callee, with the parameters' words in the
+scratch slots as the argument passing leaves them, meet `LentFacts` for the free part `[bp + n, E)`
+of the caller's running block. The copies follow one another from `A`, a reference argument's range
+is its place's storage, and the borrow checker separates the places (`RArgs.refsApart_ref`). -/
+theorem _root_.Millipede.RArgs.lent_ranges {bl : Blocks} {bp n : Nat} {locs : List Loc}
+    {W : List Bool} {h : Heap} (HC : CallerAt bl bp n varTypes locs S W env h) {A₁ : Nat}
+    (hA₁ : A₁ ≤ bl.cur.base.toNat + bl.cur.size) :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (A j : Nat), as.Words wp env S f A j →
+      as.Good locs S env → as.ExtOk S → as.Sep → as.mutW W → as.RefsLive bl (bp + n) S env →
+      bp + n ≤ A → A + as.temps wp j ≤ A₁ →
+      LentFacts (bp + n) (bl.cur.base.toNat + bl.cur.size) A A₁ (as.InMut S env ·)
+        (as.rmodes.mutRanges wp (argWords f ps j) j) (as.rmodes.shrRanges (argWords f ps j))
+  | _, _, .nil, _, _, _, _, _, _, _, _, _, _ => by
+    constructor <;> simp [RArgs.rmodes, RModes.mutRanges, RModes.shrRanges]
+  | _, _, .own (t := t) _ as, A, j, hw, hg, hx, hs, hm, hr, hfA, hA => by
+    have hE := HC.sep.2 bl.cur List.mem_cons_self
+    simp only [RArgs.temps] at hA
+    have ih := RArgs.lent_ranges HC hA₁ as _ (j + 1) hw.2.2 hg.2 hx.2 hs hm hr (by omega) (by omega)
+    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, RArgs.InMut]
+    cases hj : wp j
+    · -- an owned argument passed as the address of its copy at `A`
+      simp only [hj, Bool.false_eq_true, ite_false] at hA ih ⊢
+      rw [hw.2.1 hj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+      refine ⟨List.pairwise_cons.2 ⟨fun y hy a ha hb => ?_, ih.apart⟩, fun x hx' => ?_, fun x hx' => ?_,
+        ih.sharedOut, fun x hx' => ?_⟩
+      · rcases ih.lentIn y hy with hy' | hy'
+        · unfold InR at ha hb; omega
+        · have := (hy' a hb).1; unfold InR at ha; omega
+      · rcases List.mem_cons.1 hx' with rfl | hx'
+        · exact fun y hy a ha hb => by have := ih.sharedOut y hy a hb; unfold InR at ha; omega
+        · exact ih.cross x hx'
+      · rcases List.mem_cons.1 hx' with rfl | hx'
+        · exact Or.inl ⟨Nat.le_refl _, by omega⟩
+        · exact (ih.lentIn x hx').imp (fun h' => ⟨by omega, h'.2⟩) id
+      · rcases List.mem_cons.1 hx' with rfl | hx'
+        · simp only; omega
+        · exact ih.bound x hx'
+    · -- an owned word argument, which lends nothing
+      simp only [hj, ite_true, List.nil_append, Nat.add_zero] at hA ih ⊢
+      exact ih
+  | _, _, .shr (t := t) q as, A, j, hw, hg, hx, hs, hm, hr, hfA, hA
+  | _, _, .mut (t := t) q as, A, j, hw, hg, hx, hs, hm, hr, hfA, hA => by
+    have hE := HC.sep.2 bl.cur List.mem_cons_self
+    simp only [RArgs.temps] at hA
+    have ih := RArgs.lent_ranges HC hA₁ as A (j + 1) hw.2 hg.2 hx (by exact hs.2)
+      (by first | exact hm.2 | exact hm) hr.2.2 hfA hA
+    have hlt := argSI_lt HC.sep hr.2.1
+    rw [SI.sz_none hr.1] at hlt
+    -- the place's storage lies outside the free part and is apart from the later arguments
+    have hout : ∀ a, (q.argSI S env).In t a → a < bp + n ∨ bl.cur.base.toNat + bl.cur.size ≤ a :=
+      fun a ha => hr.2.1.lt ha
+    have hin : ∀ a, InR (q.argSI S env).A t.size a ↔ (q.argSI S env).In t a := fun a => by
+      rw [SI.In_iff, SI.sz_none hr.1]
+    have hap := RArgs.refsApart_ref HC.lay HC.envRel q hg.1
+      (fun e => by first | exact hm.1 | cases e) as hg.2 hx hs.1 (by first | exact hm.2 | exact hm)
+    obtain ⟨hR1, hR2⟩ := RArgs.refsApart_ranges HC.sep hr.1 hout as A (j + 1) hw.2 hap hr.2.2 hfA
+      (by omega) (by omega)
+    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, RArgs.InMut]
+    rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    first
+      | -- a shared reference: its range is read-only
+        exact ⟨ih.apart, fun x hx' y hy => (List.mem_cons.1 hy).elim
+            (fun e => e ▸ (hR1 x hx').symm) (ih.cross x hx' y),
+          ih.lentIn, fun y hy a ha => (List.mem_cons.1 hy).elim
+            (fun e => by subst e; exact hout a ((hin a).1 ha)) (fun hy => ih.sharedOut y hy a ha),
+          fun x hx' => by
+            rcases List.mem_append.1 hx' with hx' | hx'
+            · exact ih.bound x (List.mem_append.2 (Or.inl hx'))
+            · rcases List.mem_cons.1 hx' with rfl | hx'
+              · simp only; omega
+              · exact ih.bound x (List.mem_append.2 (Or.inr hx'))⟩
+      | -- a `&mut` reference: its range is writable
+        exact ⟨List.pairwise_cons.2 ⟨hR1, ih.apart⟩, fun x hx' y hy => (List.mem_cons.1 hx').elim
+            (fun e => e ▸ hR2 rfl y hy) (fun hx' => ih.cross x hx' y hy),
+          fun x hx' => (List.mem_cons.1 hx').elim
+            (fun e => Or.inr fun a ha => by
+              subst e; exact ⟨hout a ((hin a).1 ha), Or.inl ((hin a).1 ha)⟩)
+            (fun hx' => (ih.lentIn x hx').imp id fun h' a ha => ⟨(h' a ha).1, Or.inr (h' a ha).2⟩),
+          ih.sharedOut, fun x hx' => by
+            rcases List.mem_append.1 hx' with hx' | hx'
+            · rcases List.mem_cons.1 hx' with rfl | hx'
+              · simp only; omega
+              · exact ih.bound x (List.mem_append.2 (Or.inl hx'))
+            · exact ih.bound x (List.mem_append.2 (Or.inr hx'))⟩
+
+/-- With the result's range `R` at `A₁`, when the result comes back through memory, the ranges
+lent to the callee are apart (`RefRangesApart`), and a byte outside the free part and outside the
+`&mut` places lies in none of them. -/
+theorem LentFacts.refLent {free E A A₁ : Nat} {inMut : Nat → Prop} {lent shared : List (Nat × Nat)}
+    (L : LentFacts free E A A₁ inMut lent shared) (hfA : free ≤ A) (hAA : A ≤ A₁) (hA₁ : A₁ ≤ E) (hE : E ≤ 2 ^ 64)
+    (b : Bool) {R : Nat × Nat} (hR : b = true → R.1 = A₁ ∧ A₁ + R.2 ≤ E) :
+    RefRangesApart ((if b then [R] else []) ++ lent) shared ∧
+      ∀ a, (a < free ∨ E ≤ a) → ¬ inMut a →
+        ∀ x ∈ (if b then [R] else []) ++ lent, ¬ InR x.1 x.2 a := by
+  -- a byte outside the free part and the `&mut` places is in no lent range
+  have hlent : ∀ a, (a < free ∨ E ≤ a) → ¬ inMut a → ∀ x ∈ lent, ¬ InR x.1 x.2 a :=
+    fun a ha hn x hx hx' => (L.lentIn x hx).elim (fun h' => by unfold InR at hx'; omega)
+      fun h' => hn (h' a hx').2
+  cases b
+  · simp only [Bool.false_eq_true, ite_false, List.nil_append]
+    exact ⟨⟨L.apart, L.cross, L.bound⟩, hlent⟩
+  -- the result's range lies in the free part above the copies
+  obtain ⟨h1, h2⟩ := hR rfl
+  have hRl : ∀ x ∈ lent, RangeApart R x := fun x hx a ha hb => (L.lentIn x hx).elim
+    (fun h' => by unfold InR at ha hb; omega) fun h' => by
+      have := (h' a hb).1; unfold InR at ha; omega
+  have hRs : ∀ y ∈ shared, RangeApart R y := fun y hy a ha hb => by
+    have := L.sharedOut y hy a hb; unfold InR at ha; omega
+  simp only [ite_true, List.singleton_append]
+  refine ⟨⟨List.pairwise_cons.2 ⟨hRl, L.apart⟩, fun x hx => (List.mem_cons.1 hx).elim
+      (fun e => e ▸ hRs) (L.cross x), fun x hx => ?_⟩, fun a ha hn x hx => (List.mem_cons.1 hx).elim
+      (fun e => by subst e; unfold InR; omega) (hlent a ha hn x)⟩
+  rcases List.mem_append.1 hx with hx | hx
+  · rcases List.mem_cons.1 hx with rfl | hx
+    · omega
+    · exact L.bound x (List.mem_append.2 (Or.inl hx))
+  · exact L.bound x (List.mem_append.2 (Or.inr hx))
+
+/-- The bytes `C` are read back from the middle of `B ++ P ++ C ++ Q`. -/
+theorem slice_mid (B P C Q : List UInt8) :
+    slice (B ++ P ++ C ++ Q) (B.length + P.length) C.length = C := by
+  simp [slice, List.append_assoc, List.drop_append,
+    List.drop_eq_nil_of_le (Nat.le_add_right B.length P.length)]
+
+/-- A memory `m` that holds each `&mut` parameter's final value at its referent, as the hook
+leaves it (`RModes.FinalAt`), holds the handed-back tuple's in-place components at the argument
+places for some bytes `TB` that represent the tuple (`RArgs.CompAt`), which is what the write-back
+of the memory lowering reads. -/
+theorem _root_.Millipede.RArgs.final_compAt {bl : Blocks} {free : Nat} (hsep : bl.Sep) {m : Heap} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (A j : Nat) (outs : (Ty.tup os).carrier),
+      as.Words wp env S f A j → as.RefsLive bl free S env →
+      as.rmodes.FinalAt m outs (argWords f ps j) →
+      ∃ TB : List UInt8, Data.reprBytes outs TB ∧ as.CompAt S env m TB
+  | _, _, .nil, _, _, outs, _, _, _ => ⟨_, Data.reprBytes_encode outs, trivial⟩
+  | _, _, .own _ as, _, j, outs, hw, hr, hfin =>
+    RArgs.final_compAt hsep as _ (j + 1) outs hw.2.2 hr hfin
+  | _, _, .shr _ as, A, j, outs, hw, hr, hfin =>
+    RArgs.final_compAt hsep as A (j + 1) outs hw.2 hr.2.2 hfin
+  | _, _, .mut (t := t) (os := os') p as, A, j, outs, hw, hr, hfin => by
+    simp only [RArgs.rmodes, argWords, RModes.FinalAt] at hfin
+    obtain ⟨hB1, hfin⟩ := hfin
+    obtain ⟨TB', hTB', hc'⟩ := RArgs.final_compAt hsep as A (j + 1) outs.2 hw.2 hr.2.2 hfin
+    have hlt := argSI_lt hsep hr.2.1
+    rw [SI.sz_none hr.1] at hlt
+    rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at hB1
+    -- the tuple's bytes: the place's bytes, padding, the rest's bytes, padding
+    have h1 := fst_le_sndOff t (Ty.tup os')
+    have h2 := sndOff_add_le t (Ty.tup os')
+    have hl2 : TB'.length = (Ty.tup os').size := Data.reprBytes_length hTB'
+    let off := fieldOff (Data.shape (t.carrier × (Ty.tup os').carrier)) 1
+    let B1 := rd m (p.argSI S env).A t.size
+    let TB := B1 ++ List.replicate (off - t.size) 0 ++ TB' ++
+      List.replicate ((Ty.pair t (Ty.tup os')).size - off - (Ty.tup os').size) 0
+    have hs0 : slice TB 0 t.size = B1 := by
+      simp [TB, B1, slice]
+    have hs1 : slice TB off (Ty.tup os').size = TB' := by
+      have e := slice_mid B1 (List.replicate (off - t.size) (0 : UInt8)) TB'
+        (List.replicate ((Ty.pair t (Ty.tup os')).size - off - (Ty.tup os').size) 0)
+      simp only [B1, rd_length, List.length_replicate, hl2,
+        show t.size + (off - t.size) = off by omega] at e
+      exact e
+    refine ⟨TB, pair_of_slices outs.1 outs.2 TB (by simp [TB, B1]; omega) (hs0 ▸ hB1)
+      (hs1 ▸ hTB'), ?_, hs1 ▸ hc'⟩
+    rw [SI.sz_none hr.1, rdS_eq_rd, hs0]
+
+/-- The handed-back values of the `&mut` arguments whose places have plain storage meet the
+write-back condition of views (`RArgs.ViewBack`), which constrains only places with an extent. -/
+theorem _root_.Millipede.RArgs.viewBack_of_refsLive {bl : Blocks} {free : Nat} :
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (outs : (Ty.tup os).carrier),
+      as.RefsLive bl free S env → as.ViewBack S env outs
+  | _, _, .nil, _, _ => trivial
+  | _, _, .own _ as, outs, hr => RArgs.viewBack_of_refsLive as outs hr
+  | _, _, .shr _ as, outs, hr => RArgs.viewBack_of_refsLive as outs hr.2.2
+  | _, _, .mut _ as, outs, hr =>
+    ⟨fun _ e he => (by simp [hr.1] at he), RArgs.viewBack_of_refsLive as outs.2 hr.2.2⟩
+
+end
+
+/-! ## The simulation -/
+
+section
+variable {run : RunSetting}
+
+/-- A call with reference arguments by signature simulates the Core call: `LowerCallRefSig.Statement`
+holds. The argument passing runs as for a call with a body (`callRefArgs_pass`) and leaves the
+parameters in the argument words (`RArgs.argsHold_of`), with the lent ranges apart
+(`RArgs.lent_ranges`). The call then runs in one step as its hook (`MSimAt.hook_step`), which keeps
+every protected byte because none lies in a lent range. The hook leaves each `&mut` parameter's
+final value at its place, so memory represents the write-backs (`RArgs.final_compAt`,
+`callRef_writeBack`), and the continuation runs with the result stored from the returned words
+(`callRef_word_cont`) or written by the callee at the watermark (`callRef_cont`). -/
+theorem lowerCallRefSig_sound : LowerCallRefSig.Statement := by
+  intro run fnSigs cs varTypes ps os r u req m args k hp hok ihk tm shape d env kk f h w c bl H
+  simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
+  obtain ⟨⟨⟨⟨hm, hmo⟩, hvw⟩, -⟩, -⟩ := hp
+  rw [FrameShape.code]; simp only [lowerM]
+  obtain ⟨hF, hfits, hk, hhk, hS⟩ := hok
+  generalize cs.targets.getD m.idx default = tg at hF hfits hhk hS ⊢
+  rcases hh : run.hooks with _ | hooks
+  · simp [RunSetting.callHook, hh] at hhk
+  simp only [RunSetting.callHook, hh] at hhk
+  -- the facts of the call site, and the argument passing
+  have hroom := H.room
+  simp only [Exp.ownData] at hroom
+  have htb := args.temps_le_bytes tg.conv.wordParam 0
+  have hbase := H.base
+  have hE := H.sep.2 bl.cur List.mem_cons_self
+  have F : CallRefArgsOk shape env args := CallRefArgsOk.of H hm H.lawful.1 H.safe.1
+    (fun _ _ h => h.1) (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1)
+    (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1)
+  obtain ⟨f₁, h₁, pass⟩ := callRefArgs_pass H F tg.conv.wordParam hF.words hF.slots (by omega)
+  have HC : CallerAt bl shape.frameBase shape.frameBytes varTypes shape.locations shape.slotInfo
+      shape.writable env h₁ := ⟨H.lay, pass.heapRep, H.live, by omega, H.sep⟩
+  have hRL := RArgs.refsLive_of HC H.vs args 0 F.good hvw fun i hi => by
+    simp only [Exp.VSafe, Bool.and_eq_true] at hi; exact hi.1
+  have hold := RArgs.argsHold_of H.lay pass.heapRep H.sep args shape.frameBytes 0 pass.words pass.temps
+    F.good hRL (fun i hi => hfits i (by simpa using hi)) (by omega)
+  -- the temporaries and the result's bytes, above the watermark
+  let T := args.temps tg.conv.wordParam 0
+  have L := RArgs.lent_ranges HC (A₁ := shape.frameBase + (shape.frameBytes + T)) (by omega) args _ 0
+    pass.words F.good F.extOk H.frozen.1 H.restr.1 hRL (by omega) (by omega)
+  have hLR := fun (rp : UInt64) (hR : tg.conv.retPtr = true →
+      rp.toNat = shape.frameBase + (shape.frameBytes + T)) =>
+    L.refLent (R := (rp.toNat, r.size)) (by omega) (by omega) (by omega) (by omega) tg.conv.retPtr
+      fun e => ⟨hR e, by simp only; omega⟩
+  -- a protected byte is outside the free part and the `&mut` places
+  have hprot : ∀ a, Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes
+      shape.slotInfo shape.writable a →
+      (a < shape.frameBase + shape.frameBytes ∨ bl.cur.base.toNat + bl.cur.size ≤ a) ∧
+        ¬ args.InMut shape.slotInfo env a := fun a ha =>
+    ⟨by rw [hbase]; exact ha.1, fun e => ha.2.2
+      (args.inMut_inW H.envRel H.lay F.good.mutGood F.extOk H.restr.1 e)⟩
+  have hkeep₁ : ∀ a, Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes
+      shape.slotInfo shape.writable a → InLive bl a → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a) :=
+    fun a ha hl => pass.outside a (hl.lt64 H.sep) (by unfold Prot at ha; unfold InR; omega)
+  have A : ArmOk (.callRef m args k) k tm shape.writable :=
+    { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this
+      restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen.2, avoids := fun _ _ h => h.2 }
+  have hna : ∀ i, (Exp.callRef m args k).noAddr i = true → args.noAddr i = true := fun i h => by
+    simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1
+  -- the Core call's outcome
+  generalize hO : cs.sems.get m (args.denote env) w = O at hS
+  have hsk := H.safe.2.2
+  rw [hO] at hsk
+  -- the caller's memory after the hook represents the write-backs
+  have hback : ∀ (rp : UInt64) (out : HookOut), (tg.conv.retPtr = true →
+      rp.toNat = shape.frameBase + (shape.frameBytes + T)) →
+      (∀ a, a < 2 ^ 64 → (∀ x ∈ refLent tg.conv args.rmodes r (argWords f₁ ps 0) rp,
+        ¬ InR x.1 x.2 a) → out.mem (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) →
+      args.rmodes.FinalAt out.mem O.1.2 (argWords f₁ ps 0) →
+      MEnvRel out.mem shape.frameBase (args.writeBack env O.1.2) shape.locations shape.slotInfo :=
+    fun rp out hR hkeep hfin => by
+      obtain ⟨TB, hTB, hcomp⟩ := RArgs.final_compAt H.sep args _ 0 O.1.2 pass.words hRL hfin
+      exact callRef_writeBack H H.frozen.1 H.restr.1 hmo F pass.heapRep bl rfl rfl rfl H.sep
+        (RArgs.backOk_of env args O.1.2 [] H.safe.1 fun i hi => by simp [List.isEmpty_iff.1 hvw] at hi)
+        (RArgs.viewBack_of_refsLive args O.1.2 hRL) hTB hcomp fun a hl ha hn =>
+          hkeep a (hl.lt64 H.sep) ((hLR rp hR).2 a (by rw [hbase]; exact ha) hn)
+  -- the frame after the hook, which writes only the scratch slots from `REXT`
+  have hwB : ∀ (F : Frame) (vs : List UInt64), vs.length ≤ 2 → (F.writes REXT vs) BP = F BP :=
+    fun F vs hv => Frame.writes_out _ _ _ _ (by simp only [REXT, BP]; omega)
+  have hwF : ∀ (F : Frame) (vs : List UInt64), vs.length ≤ 2 → ∀ x, FR ≤ x → (F.writes REXT vs) x = F x :=
+    fun F vs hv x hx => Frame.writes_out _ _ _ _ (by simp only [REXT, FR] at hx ⊢; omega)
+  have hlen : ∀ (rp : UInt64) (out : HookOut), SigRetAt tg.conv r O.1.1 rp out →
+      out.rets.length ≤ 2 := by
+    intro rp out hret
+    rw [hret.length]; unfold sigRet
+    cases hrp : tg.conv.retPtr
+    · rcases hF.ret hrp with hw2 | hz
+      · simp only [refWordRet, Bool.and_eq_true, decide_eq_true_eq] at hw2
+        simp [retSlots, hw2.2]
+      · simp [retSlots, Ty.slotN, hz]
+    · simp
+  cases hrp : tg.conv.retPtr
+  · -- the result's words come back in the scratch slots from `REXT` and are stored at the watermark
+    simp only [Bool.false_eq_true, ite_false]
+    have AN := hS (args.denote env) (argWords f₁ ps 0) (f₁ RRES) h₁ w hold H.safe.2.1 H.notHalted
+      (hLR (f₁ RRES) fun e => by simp [hrp] at e).1
+    rw [hO, ← sigOps_eval] at AN
+    refine (MSimAt.tick H.notHalted (MSimAt.runs H.notHalted pass.runs pass.basePtr hkeep₁
+      (MSimAt.hook_step (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+          (.cons O.1.1 (args.writeBack env O.1.2)) O.2) hh hhk H.notHalted AN.pre AN.cost
+        (fun hx => by
+          rw [AN.world] at hx ⊢; exact exec_halted run.oracle run.costModel k _ _ hx cs.halts)
+        (fun hx a ha hl => AN.keeps hx a (hl.lt64 H.sep)
+          ((hLR _ fun e => by simp [hrp] at e).2 a (hprot a ha).1 (hprot a ha).2))
+        (fun hx => hwB _ _ (hlen _ _ (AN.result hx)))
+        (fun hx x hx' _ => hwF _ _ (hlen _ _ (AN.result hx)) x hx') fun hx => ?_))).of_eq ?_ ?_ ?_
+    · have hl2 := hlen _ _ (AN.result hx)
+      have hret := AN.result hx
+      have hwb := hback (f₁ RRES) _ (fun e => by simp [hrp] at e)
+        (fun a ha hn => AN.keeps hx a ha hn) (AN.outs hx)
+      simp only [SigRetAt, hrp, Bool.false_eq_true, ite_false] at hret
+      have hWR := WordsRel.writes hret.2 hret.1 f₁ REXT
+      have hB := (hwB _ _ hl2).trans pass.basePtr
+      have hF' := fun x (hx : FR ≤ x) => (hwF _ _ hl2 x hx).trans (pass.runs.keep x hx)
+      rw [AN.world] at hx ⊢
+      rcases hF.ret hrp with hwr | hz
+      · exact callRef_word_cont H A ihk hna
+          (by simp only [refWordRet, Bool.and_eq_true] at hwr; exact hwr.1) (T := T) (by omega)
+          hB hF' hwb hWR hsk hx kk _
+      · -- a result of no bytes, of which nothing is stored
+        have hn : r.slotN = 0 := by simp [Ty.slotN, hz]
+        obtain ⟨B, hB', -⟩ := hret.2
+        have hB0 : B = [] :=
+          List.eq_nil_of_length_eq_zero (by rw [Data.reprBytes_length hB']; exact hz)
+        subst hB0
+        rw [hn]
+        exact MSimAt.runs hx (Runs.skip _ _) rfl (fun _ _ _ => rfl)
+          (callRef_cont H A ihk hna (T := T) (by omega) hB hF' hwb
+            (by show Data.reprBytes _ (rd _ _ r.size); rw [hz]; exact hB') hsk hx kk _)
+    all_goals simp only [Exp.exec, Tick.cost, RArgs.cost, Tl.hb_up, hO]
+    omega
+  · -- the callee writes the result at the watermark above the temporaries
+    simp only [ite_true]
+    have hb₁ : f₁ BP = UInt64.ofNat shape.frameBase := pass.basePtr.trans H.bpOk
+    refine (MSimAt.tick (r := ⟨(k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+        (.cons O.1.1 (args.writeBack env O.1.2)) O.2).val, (k.exec run.oracle cs.sems run.costModel
+        cs.costs tm.up.hb (.cons O.1.1 (args.writeBack env O.1.2)) O.2).world,
+        min ((cs.costs.get m).atArgs (args.denote env)) (cs.costs.get m).ceil +
+        (k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+        (.cons O.1.1 (args.writeBack env O.1.2)) O.2).steps⟩) H.notHalted
+      (MSimAt.runs H.notHalted pass.runs pass.basePtr hkeep₁
+      (MSimAt.runs H.notHalted (Runs.bin _ _ _ _ _ _) (Frame.set_ne _ _ (by decide))
+        (fun _ _ _ => rfl) ?_))).of_eq ?_ ?_ ?_
+    · generalize hF₁ : f₁.set RRES (BinOp.add.eval ((Operand.slot BP).eval f₁)
+          ((Operand.imm (UInt64.ofNat (shape.frameBytes + T))).eval f₁)) = F₁
+      have hws : argWords F₁ ps 0 = argWords f₁ ps 0 := by
+        rw [← hF₁]
+        exact argWords_congr ps 0 fun j' _ => Frame.set_ne _ _ (by simp only [RRES, RY, REXT]; omega)
+      have hR : F₁ RRES = UInt64.ofNat (shape.frameBase + (shape.frameBytes + T)) := by
+        rw [← hF₁, Frame.set_same]; simp only [BinOp.eval, eval_slot, eval_imm, hb₁, ofNat_add_ofNat]
+      have hRn : (F₁ RRES).toNat = shape.frameBase + (shape.frameBytes + T) := by
+        rw [hR, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+      have hLR' := hLR (F₁ RRES) fun _ => hRn
+      rw [← hws] at hLR' hback
+      have AN := hS (args.denote env) (argWords F₁ ps 0) (F₁ RRES) h₁ w (by rw [hws]; exact hold)
+        H.safe.2.1 H.notHalted hLR'.1
+      rw [hO, ← sigOps_eval] at AN
+      refine MSimAt.hook_step (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
+          (.cons O.1.1 (args.writeBack env O.1.2)) O.2) hh hhk H.notHalted AN.pre AN.cost
+        (fun hx => by
+          rw [AN.world] at hx ⊢; exact exec_halted run.oracle run.costModel k _ _ hx cs.halts)
+        (fun hx a ha hl => AN.keeps hx a (hl.lt64 H.sep) (hLR'.2 a (hprot a ha).1 (hprot a ha).2))
+        (fun hx => hwB _ _ (hlen _ _ (AN.result hx)))
+        (fun hx x hx' _ => hwF _ _ (hlen _ _ (AN.result hx)) x hx') fun hx => ?_
+      have hl2 := hlen _ _ (AN.result hx)
+      have hret := AN.result hx
+      have hwb := hback (F₁ RRES) _ (fun _ => hRn) (fun a ha hn => AN.keeps hx a ha hn) (AN.outs hx)
+      simp only [SigRetAt, hrp, ite_true, hRn] at hret
+      have hB : (F₁.writes REXT _) BP = f BP := (hwB _ _ hl2).trans (by
+        rw [← hF₁, Frame.set_ne _ _ (by decide)]; exact pass.basePtr)
+      have hF₁x : ∀ x, FR ≤ x → F₁ x = f x := fun x hx => by
+        rw [← hF₁, Frame.set_ne _ _ (by simp only [RRES, RY, FR] at hx ⊢; omega)]
+        exact pass.runs.keep x hx
+      have hF' := fun x (hx : FR ≤ x) => (hwF _ _ hl2 x hx).trans (hF₁x x hx)
+      rw [AN.world] at hx ⊢
+      exact callRef_cont H A ihk hna (T := T) (by omega) hB hF' hwb hret.2 hsk hx kk _
+    all_goals simp only [Exp.exec, Tick.cost, RArgs.cost, Tl.hb_up, hO]
+    omega
+
+end
 
 end Millipede.Flat

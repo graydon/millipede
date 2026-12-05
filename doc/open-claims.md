@@ -51,14 +51,6 @@ a theorem proves it or when it is listed here.
   fit the build: an import's empty callee has the interface's declared result type `x.res`, the
   unit's functions are the resolved table with the own members renamed to their symbols (`Mod.nameL`),
   and a member with a reference view is compiled by `Mod.addRefMember`, not `addFnSig`.
-- `LowerCallRefSig.Statement` — Millipede/Compile/LowerCallRefSig.lean — that a call with
-  reference arguments by signature simulates the Core call when the run hooks its callee with a hook
-  that meets `RefSigHookSound`. `Exp.HookOkR` takes the claim as a conjunct at each such call, so
-  `lowerM_sound` covers these calls only through it. The proof needs the caller's half of
-  `callRefHook` (`callRef_pass`, `callRef_backM`, `callRef_word_cont`,
-  Millipede/Compile/LowerCallRef.lean), which reads the callee's body for its word parameters and for
-  the hand-back of its slice parameters, restated over the convention's word parameters and the
-  contract's final values (`RModes.FinalAt`).
 - `importConvHook.Statement` — Millipede/Link/BuildConvs.lean — that the hook of a reference import
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
@@ -440,11 +432,11 @@ each `.call` as a call of the callee's symbol by its convention (`callSigCode`),
 each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`). A
 `callRef` by signature passes each argument in one word as the callee's convention says, a reference
 argument as the address of its place, and the callee writes the `&mut` referents in place; the
-contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean), and its
-simulation is the open `LowerCallRefSig.Statement` below. The memory refinement of the lowering (`lowerM_sound`,
-Millipede/Compile/LowerSound.lean) holds at every `fnSigs`, for a call by signature whose open run
-hooks its callee with a hook that realizes the callee's meaning within its charge
-(`lowerCallSig_sound`, Millipede/Compile/LowerSigSim.lean). `addFnSig`
+contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). The memory
+refinement of the lowering (`lowerM_sound`, Millipede/Compile/LowerSound.lean) holds at every
+`fnSigs`, for a call by signature, with or without reference arguments, whose open run hooks its
+callee with a hook that realizes the callee's meaning within its charge (`lowerCallSig_sound`,
+Millipede/Compile/LowerSigSim.lean, and `lowerCallRefSig_sound`). `addFnSig`
 (Millipede/Compile/LowerSig.lean) makes a function of the module that is entered and returns by
 its convention whatever its body chooses; the run of its entry spill is proved
 (`paramEntry_reaches`, Millipede/Compile/LowerSigEntry.lean), but the body's simulation hypotheses
