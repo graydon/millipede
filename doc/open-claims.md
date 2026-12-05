@@ -358,14 +358,35 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   in words, with at most six words; results through memory need `SigHookSound` to say the result
   address is aligned.
 - `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that each own member's compiled function,
-  called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`). It needs
-  the run of a function from its entry (`fnSigEntry_mhyp`) through `lowerM_soundR` to its return, and
-  an induction over the library's order with `resolveOwn_step` for own calls.
+  called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`). It follows
+  from `OwnStep.Statement` by `ownRealizes_of_step`.
+- `OwnStep.Statement` — Millipede/Link/OwnRealize.lean — that a member's compiled function realizes its
+  member when the functions of the members after it do. `fnSigWord_sim` proves the callee's side for a body that computes its result
+  into slots. Open are the callee's side for a result in memory (loaded into slots, or copied through
+  the result address by `sretM`), the lift from the open Flat run to the Lin call with `resolveOwn_step`,
+  and an own call that runs the callee's code: a hook's outcome depends only on the argument words,
+  memory and world, while the code's memory after the call depends on where its block is placed, so
+  `lowerM_soundR` cannot run an own call as a hook. `SigFnRealizes` must also assume well-formed
+  arguments, because `OwnSafe` gives safety only at a well-formed environment.
 - `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
   for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, a hypothesis until the build
   lowers the library itself), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
+  `exportRealizes_words` (Millipede/Link/ExportMachine.lean) proves it for an export whose parameters and
+  result are words and whose interface has no `&mut` parameter, from facts that `BuildIFacts` lacks: the
+  module's checks (`Part.Compiled`), imports that stand for their signatures (`ImpShape`), the export's
+  pinned entry and argument words and a canonical result; its stack comes from `BuildIStackFacts`. It
+  concludes the export's shape (`ImpShapeI`) at the module's own `P.k`: `ExportRealizes` asks it at every
+  `k`, which no export that reads an argument meets, because `ImpShapeI.entryLive` puts each live entry
+  location between `k` and `k + c`. Its one consumer reads it at the importer's `k`, which is `P.k` under
+  equal options. The statement needs the import shape as a premise, because
+  register allocation moves a call's words only for an import that reads them where its signature pins
+  them. Three conventions stay open. A parameter passed as a copy has kind `.ref true`, which
+  `IfaceAnswers.writes` reads as a `&mut` output, so an `IfaceConv.ofValue` interface with such a
+  parameter has no realization. A result through memory needs `SigRetAt` to say that the returned word is
+  the result address, which `addFnSig` returns. `&mut` parameters and slices need a function that writes
+  the final values back in place, and `addFnSig` has no such convention, so it emits no exit stores.
 - `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
   its stack bounds read: the function a call of each member reaches, and that each own member's and
   the entry function's bound before the passes is within its count with each callee at its own bound.

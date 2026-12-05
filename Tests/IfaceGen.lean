@@ -3,6 +3,7 @@ module
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.EmitMod
 public import Millipede.Meta.Cost
+public import Millipede.Compile.LowerSig
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.EmitMod
 meta import Millipede.Meta.Cost
@@ -111,6 +112,18 @@ example : twist.callStack > mix.callStack := by decide
 example : quad.iface.ceil = quad.callCost.ceil ∧ quad.iface.stackCeil = quad.callStack := ⟨rfl, rfl⟩
 example : Exp.callStack (s := ⟨[.u64], .u64, fun _ => True⟩) X64.frameModel .nil mix.lexp ≤ mix.callStack :=
   mix.callStack_le
+
+-- A function's own block in `Exp.callStack` is at least its compiled frame's own block, which
+-- includes the result bytes: for a function returning two words, the bytes of the result count.
+mp def pairFn : UInt64 × UInt64 := ⟨1, 1⟩
+
+example : (Flat.fnFrameSig (SigConv.ofTypes [] (.pair .u64 .u64)) pairFn.lexp).data ≤
+    Exp.ownBlock (s := ⟨[], .pair .u64 .u64, fun _ => True⟩) pairFn.lexp := by decide
+
+-- The seeded bug: a block without the result bytes (`ret.size`) is below the compiled frame's, so
+-- the comparison above catches it.
+example : ¬ (Flat.fnFrameSig (SigConv.ofTypes [] (.pair .u64 .u64)) pairFn.lexp).data ≤
+    8 * ((8 * 0 + 8 + pairFn.lexp.ownData + 7) / 8) := by decide
 
 -- The seeded bug `iface-cost` charges a call of `mixC` one step less than its static cost.
 #guard_msgs in
