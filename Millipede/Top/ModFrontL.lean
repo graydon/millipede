@@ -20,7 +20,7 @@ export it. The parts are compiled in order by `Mod.buildPart`, each against the 
 parts before it.
 
 `Mod.front` is the part of `Mod.buildPart` before the backend. It first optimises the library and
-the root with the local Core passes (`ModSrcI.optimize` at `Mod.libOptL`), which inline no call, and
+the root with the local Core passes (`ModSrcI.optimize` at `Mod.libOpt`), which inline the calls of the module's inlined functions, and
 compiles the source part when the optimised one is refused. It then builds the table of the part's
 functions. The empty callee of each import (`Flat.importFn`) takes the first numbers. The member
 follows, compiled by `Mod.addFn` at the convention its signature gives, which handles each parameter
@@ -83,16 +83,6 @@ theorem FRen.targets_getD {fnSigs : List FSig} (targets : List CallTarget) :
   | _, .cons _ _, _, .here => by simp [FRen.targets, FMem.idx, FRen.get]
   | _, .cons _ ρ, _, .there c => by
     simpa [FRen.targets, FMem.idx, FRen.get] using FRen.targets_getD targets ρ c
-
-/-- Two members of one signature list at the same index are the same member. -/
-theorem FMem.eq_of_idx : ∀ {fnSigs : List FSig} {s s' : FSig} (a : FMem s fnSigs) (b : FMem s' fnSigs),
-    a.idx = b.idx → (⟨s, a⟩ : (s : FSig) × FMem s fnSigs) = ⟨s', b⟩
-  | _ :: _, _, _, .here, .here, _ => rfl
-  | _ :: _, _, _, .there a, .there b, h => by
-    have := FMem.eq_of_idx a b (by simpa [FMem.idx] using h)
-    cases this; rfl
-  | _ :: _, _, _, .here, .there b, h => by simp [FMem.idx] at h
-  | _ :: _, _, _, .there a, .here, h => by simp [FMem.idx] at h
 
 /-- Where member `mem` of a library lives: among the imports, or as the own member of a name. -/
 def FLib.locate {importSigs : List FSig} : {fnSigs : List FSig} → {s : FSig} → FLib importSigs fnSigs →
@@ -242,7 +232,7 @@ def memberIface (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) :
         ceil := max d.ceil (m.costs.get mem).ceil
         stackCeil := max d.stackCeil (m.stacks.get mem) } }, memberAt_sig he⟩
   | none => ⟨.ofValue (IfaceDecl.mk (m.memberSym n) s (fun _ _ _ => True) (SigConv.ofTypes s.params s.ret)
-      ((m.decls.lookup n).getD ⟨n, 0⟩) none none (m.costs.get mem).ceil (m.stacks.get mem)), rfl⟩
+      ((m.decls.lookup n).getD ⟨n, 0⟩) none none (m.costs.get mem).ceil (m.stacks.get mem) none), rfl⟩
 
 /-- The interface of member `mem` of the signatures of module `m`: an import's own interface, or
 the interface of an own member (`ModSrcI.memberIface`). -/
@@ -264,25 +254,44 @@ def calleeIfaces (m : ModSrcI) : {bodySigs : List FSig} → FRen bodySigs m.ownS
 def partDecls (m : ModSrcI) : List (String × Mod.Decl) :=
   m.decls.map (fun (n, d) => (m.memberSym n, d)) ++ m.decls
 
+/-- The functions that the part of a body with callees `fnRen` imports besides those callees: the
+callees of the inline bodies of the functions it calls, each once and not among the callees. -/
+def inlCallees (m : ModSrcI) {bodySigs : List FSig} (fnRen : FRen bodySigs m.ownSigs) :
+    List ((s : FSig) × FMem s m.ownSigs) :=
+  let callees := fnRen.toList
+  let inner := callees.flatMap fun c => ((InlTable.ofList m.inl c.2).map (·.fnRen.toList)).getD []
+  inner.foldl (fun acc c => if (callees ++ acc).any (·.2.idx == c.2.idx) then acc else acc ++ [c]) []
+
+/-- The inlined functions of module `m` that the renaming `partRen` reaches, each with its body's
+callees, which `partRen` must reach too, read back through it. -/
+def partInl (m : ModSrcI) {partSigs : List FSig} (partRen : FRen partSigs m.ownSigs) : List (InlFn partSigs) :=
+  m.inl.filterMap fun e => do
+    pure ⟨← partRen.lookup e.mem, ⟨_, ← partRen.lookupAll e.body.fnRen, e.body.body⟩⟩
+
 /-- The part of module `m` that holds own member `mem`, named `n`, with body `B`: a module whose
-imports are the interfaces of the body's callees, whose one member is the body under the member's
-symbol, and which exports it under the member's interface. -/
+imports are the interfaces of the body's callees and of the callees of their inline bodies, whose
+one member is the body under the member's symbol, which exports it under the member's interface,
+and which inlines the module's inlined functions among its imports. -/
 def memberPart (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) (B : BodyAt m.ownSigs s) :
     ModSrcI :=
-  let xs := m.calleeIfaces B.fnRen
+  let more := m.inlCallees B.fnRen
+  let partRen := B.fnRen.append (FRen.ofList more)
+  let xs := m.calleeIfaces partRen
   let self := m.memberIface mem n
   { name := self.1.decl.name
     imports := xs.1
     ownSigs := s :: IfaceConv.sigs xs.1
-    own := .cons .nil self.1.decl.name s (by rw [xs.2]; exact FRen.id _) B.body
+    own := .cons .nil self.1.decl.name s (by rw [xs.2]; exact FRen.inl _ _) B.body
     members := [⟨self.1, cast (congrArg (FMem · _) self.2).symm FMem.here,
       (m.memberRef mem).map (cast (congrArg RefShape self.2).symm), true⟩]
     root := none
     cImports := m.cImports
-    decls := m.partDecls }
+    decls := m.partDecls
+    inl := by rw [xs.2]; exact (m.partInl partRen).map fun e => ⟨.there e.mem, e.body.weaken⟩ }
 
 /-- The part of module `m` that holds its root program `r`: a module whose imports are the
-interfaces of all the module's members and imports and which holds the root. -/
+interfaces of all the module's members and imports, which holds the root and inlines the module's
+inlined functions. -/
 def rootPart (m : ModSrcI) (r : LibRootI m.ownSigs) : ModSrcI :=
   let xs := m.calleeIfaces (FRen.id m.ownSigs)
   { name := m.name
@@ -292,7 +301,8 @@ def rootPart (m : ModSrcI) (r : LibRootI m.ownSigs) : ModSrcI :=
     members := []
     root := some (by rw [xs.2]; exact r)
     cImports := m.cImports
-    decls := m.partDecls }
+    decls := m.partDecls
+    inl := by rw [xs.2]; exact m.inl }
 
 /-- The parts of module `m`: one per own member, in definition order, then the root's part. -/
 def parts (m : ModSrcI) : List ModSrcI :=
@@ -447,14 +457,10 @@ def frontOf (m : ModSrcI) : Except String Src := do
          imports := m.imports.map (·.decl.name), deps := [], top := tab.top, info := none, decls := m.decls,
          convs := tab.members.map fun (s, _) => (s, ((m.targetsL.find? (·.sym == s)).map (·.conv)).getD {}) }
 
-/-- The library optimiser of a module compiled under options `o`: the enabled local passes at the
-x64 cost model, without inlining. A call of an own member stays a call, as a call of an import does. -/
-def libOptL (o : Compile.Options) : Opt.LibOpt := { libOpt o with inline := false }
-
 /-- The unit of module `m` before the backend, under options `o`: `Mod.frontOf` of the module
-optimised by `Mod.libOptL o`, or of the source module when that refuses the optimised one. -/
+optimised by `Mod.libOpt o`, or of the source module when that refuses the optimised one. -/
 def front (o : Compile.Options) (m : ModSrcI) : Except String Src :=
-  match frontOf (m.optimize (libOptL o)) with
+  match frontOf (m.optimize (libOpt o)) with
   | .ok s => .ok s
   | .error _ => frontOf m
 
@@ -579,10 +585,10 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
       | cons e es => simp [hx, h'] at hr
     · cases h
 
-/-- A successful `Mod.front` is `Mod.frontOf` of the module optimised by `Mod.libOptL o` or of
+/-- A successful `Mod.front` is `Mod.frontOf` of the module optimised by `Mod.libOpt o` or of
 the source module, either of which has the source's meaning (`ModSrcI.optimize_sem`). -/
 theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = .ok s) :
-    ∃ m', (m' = m.optimize (libOptL o) ∨ m' = m) ∧ frontOf m' = .ok s := by
+    ∃ m', (m' = m.optimize (libOpt o) ∨ m' = m) ∧ frontOf m' = .ok s := by
   unfold front at h
   split at h
   · rename_i h'; cases h; exact ⟨_, .inl rfl, h'⟩

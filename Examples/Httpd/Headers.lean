@@ -52,7 +52,7 @@ mp_text tClose := "close"
 mp_text tKeep := "keep-alive"
 
 /-- No header line read yet. -/
-mp def Hd.none : Hd :=
+mp def inline Hd.none : Hd :=
   { status := 0, host := false, hasCl := false, cl := 0, close := false, keep := false }
 
 section

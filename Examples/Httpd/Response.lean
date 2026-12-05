@@ -69,7 +69,7 @@ mp def putType (o : &mut OutBuf 512) (res : Res)
 
 set_option mp.autoSpec false in
 /-- The length of the body of the resource `res`, where the counter's body is `n` and a line end. -/
-mp def bodyLen (res : Res) (n : UInt64) ensures result ≤ 200 : UInt64 :=
+mp def inline bodyLen (res : Res) (n : UInt64) ensures result ≤ 200 : UInt64 :=
   match res with
   | .index => bIndexLen
   | .hello => bHelloLen

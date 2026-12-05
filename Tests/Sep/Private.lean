@@ -49,7 +49,8 @@ def keepCopy : String := Mod.copyName keepName topMod
 
 /--
 info: [("Millipede.Tests.Sep.A.keep%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C"),
-  ("Millipede.Tests.Sep.A.big%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C")]
+  ("Millipede.Tests.Sep.A.big%Millipede.Tests.Sep.C", "Millipede.Tests.Sep.C"),
+  ("Millipede.Tests.Sep.A.twist%Millipede.Tests.Sep.B", "Millipede.Tests.Sep.B")]
 -/
 #guard_msgs in
 #eval copies.owner.toList

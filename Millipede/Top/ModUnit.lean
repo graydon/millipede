@@ -58,7 +58,7 @@ namespace Mod
 the same front. -/
 theorem front_opt {o o' : Compile.Options} (h : o.opt = o'.opt) (m : ModSrcI) :
     front o m = front o' m := by
-  simp only [front, libOptL, libOpt, h]
+  simp only [front, libOpt, h]
 
 end Mod
 

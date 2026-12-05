@@ -188,9 +188,21 @@ end CostExp
 
 /-! ## Interfaces -/
 
-/-- What an importer knows of one function, without its body. This is a mix: `name`, the types of
-`fsig`, `conv`, `decl`, `cost` and `stack` are data the compiler computes with, and `fsig.req` and
-`post` are the contract, which only proofs read. -/
+/-- The body that the interface of a function declared `inline` carries, so that an importer can
+inline its calls: the function's term over its own callee list, with each callee named by its
+symbol. This is data. -/
+structure InlineBody (params : List Ty) (ret : Ty) where
+  /-- the signatures of the functions the body calls -/
+  calleeSigs : List FSig
+  /-- the symbol of each function the body calls, aligned with `calleeSigs` -/
+  callees : List String
+  /-- the body, which calls by signature -/
+  body : Exp calleeSigs params ret
+
+/-- What an importer knows of one function, without its body unless the function is declared
+`inline`. This is a mix: `name`, the types of `fsig`, `conv`, `decl`, `cost`, `stack` and
+`inlineBody` are data the compiler computes with, and `fsig.req` and `post` are the contract, which
+only proofs read. -/
 structure IfaceDecl where
   /-- the symbol that call sites name -/
   name : String
@@ -214,6 +226,8 @@ structure IfaceDecl where
   ceil : Nat
   /-- the most bytes of stack of any one call, its return address included -/
   stackCeil : Nat
+  /-- the body of a function declared `inline`, which an importer inlines at its calls -/
+  inlineBody : Option (InlineBody fsig.params fsig.ret) := none
 
 /-- The postconditions of a list of signatures, aligned with it as `FEnv` and `CostEnv` are. This is
 proof-only. -/

@@ -26,7 +26,7 @@ open Millipede
 def entry : Entry := mp_entry% "sep" "three modules" C.prog
 
 /-- info: ["Millipede.Tests.Sep.A.sum2", "Millipede.Tests.Sep.B.blend", "Millipede.Tests.Sep.A.mix",
-  "Millipede.Tests.Sep.A.addN$5", "Millipede.Tests.Sep.A.twist", "Millipede.Tests.Sep.A.addN$3"] -/
+  "Millipede.Tests.Sep.A.addN$5", "Millipede.Tests.Sep.A.addN$3"] -/
 #guard_msgs in
 #eval entry.noInline
 

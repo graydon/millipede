@@ -79,7 +79,7 @@ mp def inline Dec.more (seen : UInt64) : Dec :=
     used := 0, seen := seen }
 
 /-- Refuse the request with `code`, which closes the connection. -/
-mp def Dec.refuse (code : UInt64) (meth : Method) : Dec :=
+mp def inline Dec.refuse (code : UInt64) (meth : Method) : Dec :=
   { send := true, code := code, meth := meth, res := .missing, head := false, close := true,
     used := 0, seen := 0 }
 

@@ -87,10 +87,31 @@ is a literal, which it is for a function without generic variables, and the decl
 function's interface is a function of its variables and gives no entry. -/
 def ifaceEntryOf (c : Name) : TermElabM (Option IfaceEntry) := do
   let some v := ((← getEnv).find? c).bind (·.value?) | return none
-  unless v.isAppOfArity ``IfaceDecl.mk 9 do return none
+  unless v.isAppOfArity ``IfaceDecl.mk 10 do return none
   let a := v.getAppArgs
   let .lit (.strVal name) := a[0]! | return none
   return some { name, decl := ← evalDecl a[4]! }
+
+/-- The inline body that the interface `g.iface` of a function of another module carries, as the
+term's list of callee signatures, the term, and the functions it calls, when each of them is
+named by its interface `h.iface` without generic arguments. -/
+def ifaceInlineOf (g : Name) : TermElabM (Option (Expr × Expr × List Name)) := do
+  let some v := ((← getEnv).find? (g ++ `iface)).bind (·.value?) | return none
+  unless v.isAppOfArity ``IfaceDecl.mk 10 do return none
+  let ib := v.getAppArgs[9]!
+  unless ib.isAppOfArity ``Option.some 2 do return none
+  let ib := ib.appArg!
+  unless ib.isAppOfArity ``InlineBody.mk 5 do return none
+  let a := ib.getAppArgs
+  let mut names := []
+  let mut l := a[3]!
+  while l.isAppOfArity ``List.cons 3 do
+    let x := l.getAppArgs[1]!
+    unless x.isAppOfArity ``IfaceDecl.name 1 do return none
+    let some c := x.appArg!.constName? | return none
+    names := names ++ [c.getPrefix]
+    l := l.getAppArgs[2]!
+  return some (a[2]!, a[4]!, names)
 
 /-- The functions of other modules that the term `f.lexp` of the function `f` calls, as their
 interface constants, read from `f.closure`. -/
@@ -197,14 +218,18 @@ the call is an instance of a generic function. -/
 def compiledHere (target g : Name) (args : Array Expr) : TermElabM Bool :=
   return modOf (← getEnv) g == target || !args.isEmpty
 
-/-- Records the import `g` of symbol `sym`, which must have an interface. -/
-def addImport (sym : String) (g : Name) : StateT SrcCollect TermElabM Unit := do
+/-- Records the import `g` of symbol `sym`, which must have an interface, and the functions its
+interface's inline body calls. -/
+partial def addImport (sym : String) (g : Name) : StateT SrcCollect TermElabM Unit := do
   if (← get).imps.any (·.sym == sym) then return
   unless (← getEnv).contains (g ++ `iface) do
     throwError "#mp_emit_mod: `{g}` of another module has no interface `{g ++ `iface}`, so no \
       module can call it"
   let info ← fnInfoAt g #[]
   modify fun st => { st with imps := st.imps.push { sym, info } }
+  -- an inline body's callees are imports too, so that the module can inline it
+  if let some (_, _, callees) ← ifaceInlineOf g then
+    for h in callees do addImport h.toString h
 
 /-- Records the function `g` at `args` of symbol `sym` and, before it, the functions of the
 module that its term calls, read from its closure `g.closure`. The module is a library, without
@@ -252,12 +277,20 @@ def convOfDecl (info : FnInfo) (d : Expr) : Expr :=
       mkApp2 (Lean.mkConst ``Eq.refl [2]) (Lean.mkConst ``Ty) refRet]
   else mkApp (Lean.mkConst ``IfaceConv.ofValue) d
 
+/-- No inline body for an interface of signature `fsig`. -/
+def noInlineBody (fsig : Expr) : Expr :=
+  mkApp (Lean.mkConst ``Option.none [1]) (mkApp2 (Lean.mkConst ``InlineBody)
+    (mkApp (Lean.mkConst ``FSig.params) fsig) (mkApp (Lean.mkConst ``FSig.ret) fsig))
+
 /-- The interface of the function of `info` with the split of its result: `IfaceConv.ofRef` of the
 value of its `g.iface`, which `mp def` declares without compiled code, when it takes references,
-and `IfaceConv.ofValue` of it otherwise. -/
+and `IfaceConv.ofValue` of it otherwise. The inline body names interfaces without compiled code,
+and the module carries the bodies it inlines in `ModSrcI.inl`, so the interface leaves it out. -/
 def convOf (env : Environment) (info : FnInfo) : Expr :=
   convOfDecl info <| match (env.find? (info.declName ++ `iface)).bind (·.value?) with
-    | some v => v.beta info.genArgs
+    | some v =>
+      let d := v.beta info.genArgs
+      if d.isAppOfArity ``IfaceDecl.mk 10 then mkAppN d.getAppFn (d.getAppArgs.set! 9 (noInlineBody (d.getArg! 1))) else d
     | none => info.const `iface
 /-- The own function of `info`, at member `mem` of signature `sig` of the signatures `ownSigsE`, as
 a `MemberI`: its interface, with the reference shape of its signature when it takes references. The
@@ -268,7 +301,7 @@ def memberE (ownSigsE name sig mem : Expr) (info : FnInfo) (exported : Bool) : T
   let some v := (env.find? (info.declName ++ `iface)).bind (·.value?)
     | throwError "`{info.declName}` has no interface `{info.declName ++ `iface}`"
   let d := (← instantiateMVars (v.beta info.genArgs)).headBeta
-  unless d.isAppOfArity ``IfaceDecl.mk 9 do throwError "`{info.declName ++ `iface}` is not a literal"
+  unless d.isAppOfArity ``IfaceDecl.mk 10 do throwError "`{info.declName ++ `iface}` is not a literal"
   let a := d.getAppArgs
   let num (e : Expr) : TermElabM Expr := do pure ((← kernelNat? e).map toExpr |>.getD e)
   let bound (e : Expr) : TermElabM Expr := do
@@ -277,7 +310,7 @@ def memberE (ownSigsE name sig mem : Expr) (info : FnInfo) (exported : Bool) : T
         (mkApp (Lean.mkConst ``CostExp.const) (← num e.appArg!.appArg!)))
     else pure e
   let d := mkAppN (Lean.mkConst ``IfaceDecl.mk) #[name, sig, a[2]!, a[3]!, a[4]!, ← bound a[5]!, ← bound a[6]!,
-    ← num a[7]!, ← num a[8]!]
+    ← num a[7]!, ← num a[8]!, noInlineBody sig]
   let refT := mkApp (Lean.mkConst ``RefShape) sig
   let refRet := mkApp2 (Lean.mkConst ``Ty.pair) info.ret.toTy (mkApp (Lean.mkConst ``Ty.tup) (tyList info.psOs.2))
   let ref := if info.isRef then
@@ -346,6 +379,26 @@ def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
   let membersE ← mkListLit (mkApp (Lean.mkConst ``MemberI) ownSigsE) <|← 
     ((List.range n).filter (env.contains <| own[·]!.info.declName ++ `iface)).mapM fun j =>
       memberE ownSigsE (toExpr own[j]!.sym) (ownSig j) (fmemAt (ownSig j) all (n - 1 - j)) own[j]!.info own[j]!.exported
+  -- the inlined functions: each function, own or imported, whose interface carries an inline
+  -- body, with the body's callees among the module's functions
+  let posAll (sym : String) : Option Nat :=
+    match own.findIdx? (·.sym == sym) with
+    | some i => some (n - 1 - i)
+    | none => (imps.findIdx? (·.sym == sym)).map (n + ·)
+  let mut inl := []
+  for (g, pos) in (List.range n).map (fun j => (own[j]!.info.declName, n - 1 - j)) ++
+      (List.range imps.size).map (fun k => (imps[k]!.info.declName, n + k)) do
+    let some (delta, body, callees) ← ifaceInlineOf g | continue
+    let some sigs := fsigListElems delta | continue
+    unless sigs.size == callees.length do continue
+    let some ren := (sigs.toList.zip callees).zipIdx.foldr (fun ((sig, c), i) acc => do
+        mkAppN (Lean.mkConst ``FRen.cons) #[sig, fsigListE (sigs.toList.drop (i + 1)), ownSigsE,
+          fmemAt sig all (← posAll c.toString), ← acc])
+        (some (mkApp (Lean.mkConst ``FRen.nil) ownSigsE)) | continue
+    let sig := all[pos]!
+    inl := inl ++ [mkAppN (Lean.mkConst ``InlFn.mk) #[ownSigsE, sig, fmemAt sig all pos,
+      mkAppN (Lean.mkConst ``BodyAt.mk) #[ownSigsE, sig, delta, ren, body]]]
+  let inlE ← mkListLit (mkApp (Lean.mkConst ``InlFn) ownSigsE) inl
   -- the root: `init` called with no argument, and `step` on `&mut root`
   let rootT := mkApp (Lean.mkConst ``LibRootI) ownSigsE
   let rootE ← match rootFns with
@@ -381,7 +434,7 @@ def modSrcIExpr (target : Name) (prog? : Option Name) : TermElabM Expr := do
     mkApp4 (Lean.mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``String) (Lean.mkConst ``Mod.Decl) (toExpr s)
       (mkApp2 (Lean.mkConst ``Mod.Decl.mk) (toExpr d.name) (toExpr d.hash))
   return mkAppN (Lean.mkConst ``ModSrcI.mk) #[toExpr target.toString, importsE, ownSigsE, lib,
-    membersE, rootE, cImportsE, declsE]
+    membersE, rootE, cImportsE, declsE, inlE]
 
 /-- The program of Lean module `target`, the constant of type `Program` that `mp program` declared
 there, if there is one. -/
@@ -401,7 +454,7 @@ def progOf (target : Name) : TermElabM (Option Name) := do
 def declareModSrcI (target : Name) : TermElabM Name := do
   let e ← modSrcIExpr target (← progOf target)
   let n := target ++ `modSrcI
-  let fields := #[`name, `imports, `ownSigs, `own, `members, `root, `cImports, `decls]
+  let fields := #[`name, `imports, `ownSigs, `own, `members, `root, `cImports, `decls, `inl]
   let mut args := #[]
   for (fld, a) in fields.zip e.getAppArgs do
     let fn := n ++ fld

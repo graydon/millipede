@@ -47,7 +47,7 @@ def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
 def refMember {ownSigs : List FSig} (name : String) {ps os : List Ty} {r : Ty} {req : Env ps → Prop}
     (modes : RModes ps os) (mem : FMem ⟨ps, .pair r (.tup os), req⟩ ownSigs) : MemberI ownSigs where
   conv := .ofRef (IfaceDecl.mk name ⟨ps, .pair r (.tup os), req⟩ (fun _ _ _ => True)
-    (SigConv.ofModes modes r) ⟨name, 0⟩ none none 0 0) modes rfl
+    (SigConv.ofModes modes r) ⟨name, 0⟩ none none 0 0 none) modes rfl
   mem := mem
   ref? := some ⟨r, os, modes, rfl⟩
   exported := false

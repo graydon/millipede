@@ -111,7 +111,7 @@ def tcharHi : UInt64 := 0x57ffffffc7fffffe
 /-- Whether `c` is a token character, as `tchar`. A byte below 128 is tested as one bit of
 `tcharLo` or `tcharHi`, since a shift of a word takes its amount modulo 64, so the test costs a few
 operations whatever the byte. -/
-mp def isTchar (c : UInt8) : Bool :=
+mp def inline isTchar (c : UInt8) : Bool :=
   let w := if c < 64 then tcharLo else tcharHi
   c < 128 && (w >>> c.toUInt64) &&& 1 == 1
 
@@ -130,7 +130,7 @@ theorem fchar_eq (c : UInt8) : (c == 9 || (32 ≤ c && c != 127)) = fchar c :=
 
 set_option mp.autoSpec false in
 /-- Whether `c` is in the class `k`, as `inCls`. -/
-mp def clsHas (k : Cls) (c : UInt8) ensures result = inCls k c : Bool :=
+mp def inline clsHas (k : Cls) (c : UInt8) ensures result = inCls k c : Bool :=
   match k with
   | .byte b => c == b
   | .tchar => isTchar c
@@ -153,7 +153,7 @@ mp prove lowerB.spec := by mp_auto [lower]
 
 set_option mp.autoSpec false in
 /-- The byte folded to lower case when `fold`, as `foldB`. -/
-mp def foldBy (fold : Bool) (c : UInt8) ensures result = foldB fold c : UInt8 :=
+mp def inline foldBy (fold : Bool) (c : UInt8) ensures result = foldB fold c : UInt8 :=
   if fold then lowerB c else c
 
 mp prove foldBy.spec := by

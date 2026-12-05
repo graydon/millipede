@@ -27,6 +27,9 @@ The interface of a function also bounds the steps and the stack bytes of one cal
 both from the function's term, with each callee counted by its own interface, and a bound written
 with `mp cost` before the function replaces the inferred one at the arguments.
 
+A caller defined before its callee's contract is proved, while the callee has no interface yet, is
+refused with the callee named, since it would otherwise get no bounds.
+
 The seeded bug `iface-post` gives every interface the default postcondition, and the check that
 `small`'s interface rules out the result 20 catches it, as does `quadM`, which then has no `lsafe`.
 The seeded bug `iface-cost` charges a call less than its static cost, which the comparison with the
@@ -168,5 +171,14 @@ run_meta do
   for f in [`addBad, `addSq] do
     if (← getEnv).contains (`Millipede.Tests.IfaceGen ++ f ++ `cost) then
       throwError "{f}.cost was proved"
+
+-- A function whose `ensures` is proved later in the file has no interface yet, so a caller defined
+-- before the proof is refused with the callee named.
+set_option mp.autoSpec false in
+mp def later (x : UInt64) ensures result < 16 : UInt64 := x % 16
+
+/-- error: `early` calls `Millipede.Tests.IfaceGen.later`, which has no interface yet, so `early` would get no bounds: prove the contract of `Millipede.Tests.IfaceGen.later` (`mp prove Millipede.Tests.IfaceGen.later.spec`) before `early` is defined -/
+#guard_msgs in
+mp def early (x : UInt64) : UInt64 := later x +% 1
 
 end Millipede.Tests.IfaceGen

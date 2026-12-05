@@ -286,6 +286,10 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
   module's code. When the pass leaves a call of an `inline` function of another module in place,
   module compilation gives the caller's module a private copy of the callee, which the caller
   calls, so the caller's object does not call the callee's module for it.
+  A module compiled on its own inlines a call exactly when its callee is declared `inline`, whose
+  interface then carries the callee's body. The importing module places that body's callees among
+  its imports, and a call of the module's own `inline` function goes through the same interface, so
+  own and imported callees are inlined alike.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
   `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
   primitive of literals, or a constructor of literals whose value may be copied and is at most 32

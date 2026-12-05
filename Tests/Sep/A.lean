@@ -17,7 +17,8 @@ a reference parameter, and the script edits C to pass it a slice in another way,
 module's object alone because the parameter's calling convention follows from `sum2` alone. `big` is
 `inline` but too large for the inliner, so a client calls its own private copy. `keep` is declared
 `inline`, so its body is part of the module's interface and the program's step may hold it inlined,
-while `mix`, called from B and C, stays called. An edit of `mix` within the slack leaves this
+while `mix`, called from B and C, stays called. `twist`, which B calls, is `inline` as well, so B's
+compile puts its body, two calls of `mix`, in place of the call. An edit of `mix` within the slack leaves this
 module's public part unchanged, so Lake would not rebuild B and C, and so does an edit of the body
 of `sum2`, whose contract has binders that the body's command introduces.
 -/
@@ -33,7 +34,7 @@ private theorem mix_unfolds (x : UInt64) : (mix x).run = (mix x).run + 0 := by
   simp [mix]
 
 /-- Two mixed words, combined. -/
-mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
+mp def inline twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
 
 /-- A word unchanged, an `inline` function whose body the Core inliner may put into a caller of
 another module. -/

@@ -275,6 +275,18 @@ mp def Pool.findFree (p : &Pool T n W)
     acc := if ((w >>> j) &&& 1) == 0 then j else n
   acc
 
+theorem Pool.findFree_eq (p : Pool T n W) :
+    Pool.findFree T n W hW hn p =
+      (do let v ← findFreeLoop n (UInt64.ofNat n) p.bits; pure (v, ())) := (rfl)
+
+theorem Pool.findFree_run (p : Pool T n W) :
+    (Pool.findFree T n W hW hn p).run.1 = (findFreeLoop n (UInt64.ofNat n) p.bits).run := (rfl)
+
+mp prove Pool.findFree.spec := by
+  intro p; rw [Pool.findFree_eq T n W hW hn]
+  vcgen [findFreeLoop_spec n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat (by omega))]
+  case vc1 h => exact h
+
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- `alloc` returns a fresh key whose cell now holds `v`, or `Full` exactly when all `n` cells are
@@ -369,19 +381,7 @@ mp def Pool.count (p : &Pool T n W) ensures result = p.live : UInt64 := p.live
 
 /-! ### Proofs for `Pool` -/
 
-theorem Pool.findFree_eq (p : Pool T n W) :
-    Pool.findFree T n W hW hn p =
-      (do let v ← findFreeLoop n (UInt64.ofNat n) p.bits; pure (v, ())) := (rfl)
-
-theorem Pool.findFree_run (p : Pool T n W) :
-    (Pool.findFree T n W hW hn p).run.1 = (findFreeLoop n (UInt64.ofNat n) p.bits).run := (rfl)
-
 mp prove Pool.new.spec := by mp_auto [PoolInv.empty, PoolInv.live_pos, PoolInv.live_lt, Slots.lt_of_isFull, shr6_toNat]
-
-mp prove Pool.findFree.spec := by
-  intro p; rw [Pool.findFree_eq T n W hW hn]
-  vcgen [findFreeLoop_spec n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat (by omega))]
-  case vc1 h => exact h
 
 mp prove Pool.alloc.spec := by
   intro p v

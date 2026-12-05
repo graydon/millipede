@@ -121,7 +121,8 @@ structure MemberI (ownSigs : List FSig) where
   /-- whether the module exports the function -/
   exported : Bool := true
 
-/-- The source of one module, without any body of another module. This is data, except the contracts inside
+/-- The source of one module, without any body of another module except the bodies that the
+interfaces of `inline` functions carry. This is data, except the contracts inside
 the interfaces. -/
 structure ModSrcI where
   /-- the module's name -/
@@ -140,6 +141,9 @@ structure ModSrcI where
   cImports : List (String × CExt)
   /-- the Lean declaration each own function was built from -/
   decls : List (String × Mod.Decl)
+  /-- the functions declared `inline` whose calls the module inlines, own or imported, each with
+  its body placed among the module's functions -/
+  inl : List (InlFn ownSigs) := []
 
 namespace ModSrcI
 

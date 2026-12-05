@@ -139,7 +139,7 @@ with the facts `BuildIFacts`, and, when `m'`'s calls by body name none of its fu
 imports, the facts `BuildIStackFacts` of the same part, given `BuildLStack.Statement`. -/
 theorem Mod.buildPart_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
     {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : buildPart o m sigs = .ok out) (noC : m.cImports = []) :
-    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
+    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOpt o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI ∧ (m'.ByBodyFresh → Nonempty (BuildIStackFacts m' P)) := by
   obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h noC
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf

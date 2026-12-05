@@ -12,7 +12,10 @@ a theorem proves it or when it is listed here.
   `BuildIFacts` of the module the front compiled, which is the optimised module or the source; the export
   and root statements speak of the source module, so their consumer must carry meaning, safety and
   `ExportCostOk` from the source to the optimised module (`ModSrcI.optimize_sem`, `ModSrcI.optimize_safe`,
-  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). `Mod.buildPart_buildIStackFacts`
+  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). These take the meaning, safety
+  and charge of each import that the part inlines to be those of the body its interface carries
+  (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`), which no theorem yet derives from the
+  exporter's compile; the link trusts the declaration's hash, which covers an `inline` function's body. `Mod.buildPart_buildIStackFacts`
   (Millipede/Link/BuildLStack.lean) gives `BuildIStackFacts` of the same part from
   `BuildLStack.Statement`, for a part whose calls by body name none of its functions and imports
   (`ModSrcI.ByBodyFresh`). `Mod.checkModule` refuses a module with such a call (`ModSrcI.byBodyClash`),
@@ -235,8 +238,7 @@ they merge when those proofs move to `Exp.CohS`. Over libraries these gaps remai
 - a `callRef` by signature is not inlined;
 - `fold`, `dce`, `strength` and `shortc`, the analyser (Millipede/Analysis/) and the flow checks (Millipede/Flow/)
   are defined at `fnSigs = []` only, so they do not run on a body that calls by signature;
-- `FLib.cost` of an inlined library is not proved pointwise at most the original's, which needs `Exp.cost` monotone
-  in its cost environment; each inlined body is proved to take no more steps (`inlineBody_steps`);
+- an inline body is inlined one level deep: the calls inside an inlined body stay calls;
 - `BodyMap` and `Exp.mapCalls` rewrite the bodies that `callB` carries and go with it.
 
 Surface and tooling:

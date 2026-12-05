@@ -66,7 +66,7 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
 /-- info: [("Examples.Httpd.Bytes", 4, 0, 4), ("Examples.Httpd.Text", 0, 0, 0), ("Examples.Httpd.InBuf", 0, 0, 0),
   ("Examples.Httpd.OutBuf", 0, 0, 0), ("Examples.Httpd.Decimal", 1, 0, 1), ("Examples.Httpd.Content", 26, 0, 26),
   ("Examples.Httpd.ReqLine", 5, 0, 5), ("Examples.Httpd.Headers", 6, 0, 6), ("Examples.Httpd.Response", 6, 25, 107),
-  ("Examples.Httpd.Server", 11, 22, 45), ("Examples.Httpd.Main", 0, 2, 0)] -/
+  ("Examples.Httpd.Server", 11, 24, 45), ("Examples.Httpd.Main", 0, 2, 0)] -/
 #guard_msgs (whitespace := lax) in
 #eval srcs.map fun m => (m.name, m.exports.length, m.imports.length, m.members.length)
 

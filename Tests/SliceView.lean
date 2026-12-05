@@ -93,26 +93,6 @@ mp def versionV (v : &[UInt8; N])
   if ma != '1' || mi > '1' then return 3
   if mi == '0' then 1 else 2
 
-set_option mp.autoSpec false in
-/-- The request line in `[0, le)` of `s`, against `reqLine`. -/
-mp def parseReqLineV (s : &[UInt8; N]) (le : UInt64)
-    requires le ≤ s.len
-    ensures RL.Rel (Slots.bytes s s.len) result (reqLine ((Slots.bytes s s.len).take le)) ∧
-      result.thi ≤ le : RL := do
-  let i := scan (&s) 0 le (.byte ' ') true
-  if i >= le then return RL.err 400
-  let j := scan (&s) (i + 1) le (.byte ' ') true
-  if j >= le then return RL.err 400
-  if !methodOkV (&s[0...<i.toUsize]) then return RL.err 400
-  if !targetOkV (&s[(i + 1).toUsize...<j.toUsize]) then return RL.err 400
-  let v := versionV (&s[(j + 1).toUsize...<le.toUsize])
-  if v == 0 then return RL.err 400
-  if j - i - 1 > maxTargetW then return RL.err 414
-  if v == 3 then return RL.err 505
-  let m := methodV (&s[0...<i.toUsize])
-  if m == .other then return RL.err 501
-  { status := 0, meth := m, tlo := i + 1, thi := j, minor := v - 1 }
-
 mp prove methodOkV.spec := by
   intro m ml
   vcgen [methodOkV]
@@ -154,6 +134,26 @@ mp prove methodV.spec := by
     show List.range 4 = [0, 1, 2, 3] from rfl, List.map_cons, List.map_nil, methodOf, bs] at *
   all_goals simp_all
   all_goals grind
+
+set_option mp.autoSpec false in
+/-- The request line in `[0, le)` of `s`, against `reqLine`. -/
+mp def parseReqLineV (s : &[UInt8; N]) (le : UInt64)
+    requires le ≤ s.len
+    ensures RL.Rel (Slots.bytes s s.len) result (reqLine ((Slots.bytes s s.len).take le)) ∧
+      result.thi ≤ le : RL := do
+  let i := scan (&s) 0 le (.byte ' ') true
+  if i >= le then return RL.err 400
+  let j := scan (&s) (i + 1) le (.byte ' ') true
+  if j >= le then return RL.err 400
+  if !methodOkV (&s[0...<i.toUsize]) then return RL.err 400
+  if !targetOkV (&s[(i + 1).toUsize...<j.toUsize]) then return RL.err 400
+  let v := versionV (&s[(j + 1).toUsize...<le.toUsize])
+  if v == 0 then return RL.err 400
+  if j - i - 1 > maxTargetW then return RL.err 414
+  if v == 3 then return RL.err 505
+  let m := methodV (&s[0...<i.toUsize])
+  if m == .other then return RL.err 501
+  { status := 0, meth := m, tlo := i + 1, thi := j, minor := v - 1 }
 
 set_option maxHeartbeats 400000 in
 mp prove parseReqLineV.spec := by

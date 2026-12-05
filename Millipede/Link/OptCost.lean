@@ -30,19 +30,26 @@ open Millipede Opt
 
 /-- An export runs within its declared charge in the module optimised by `lo` when it does in the
 source module, if every local pass of `lo` never adds steps and never raises a static step bound
-under the x64 cost model. -/
+under the x64 cost model, every meaning of the imports that meets their postconditions has the
+meanings of their inline bodies, and each import is charged at least its inline body's bound. -/
 theorem ExportCostOk.optimize (lo : LibOpt) (hS : ∀ P ∈ lo.passes, P.StepsOk Millipede.X64.costModel)
     (hC : ∀ P ∈ lo.passes, P.CostOk Millipede.X64.costModel) {m : ModSrcI} {e : MemberI m.ownSigs}
+    (hT : ∀ oracle (calleeSems : FEnv m.importSigs), calleeSems.Meets m.posts → InlTable.Means oracle m.importTable calleeSems)
+    (hCh : InlTable.Charged Millipede.X64.costModel m.importTable (IfaceConv.costs m.imports))
     (h : ExportCostOk m e) : ExportCostOk (m.optimize lo) e := by
   obtain ⟨B, hB, hle⟩ := h
-  obtain ⟨B', hB', hsteps⟩ := FLib.optimize_body_steps lo _ hS hC m.own e.mem B hB
+  obtain ⟨B', hB', hsteps⟩ := FLib.optimize_body_steps lo _ hS hC m.importTable m.own e.mem B hB
   exact ⟨B', hB', fun oracle calleeSems hm env w hr =>
-    Nat.le_trans (hsteps oracle calleeSems _ _ env w) (hle oracle calleeSems hm env w hr)⟩
+    Nat.le_trans (hsteps oracle calleeSems _ (hT oracle calleeSems hm) hCh _ env w) (hle oracle calleeSems hm env w hr)⟩
 
 /-- An export runs within its declared charge in the module that `Mod.build` compiles under
-options `o`, optimised by `Mod.libOptL o`, when it does in the source module. -/
+options `o`, optimised by `Mod.libOpt o`, when it does in the source module and the imports'
+inline bodies are as `ExportCostOk.optimize` asks. -/
 theorem ExportCostOk.optimizeL (o : Compile.Options) {m : ModSrcI} {e : MemberI m.ownSigs}
-    (h : ExportCostOk m e) : ExportCostOk (m.optimize (Mod.libOptL o)) e :=
-  ExportCostOk.optimize _ (Config.passesAt_stepsOk o.opt _ (by decide) []) (Config.passesAt_costOk o.opt _ (by decide) []) h
+    (hT : ∀ oracle (calleeSems : FEnv m.importSigs), calleeSems.Meets m.posts → InlTable.Means oracle m.importTable calleeSems)
+    (hCh : InlTable.Charged Millipede.X64.costModel m.importTable (IfaceConv.costs m.imports))
+    (h : ExportCostOk m e) : ExportCostOk (m.optimize (Mod.libOpt o)) e :=
+  ExportCostOk.optimize _ (Config.passesAt_stepsOk o.opt _ (by decide) []) (Config.passesAt_costOk o.opt _ (by decide) [])
+    hT hCh h
 
 end Millipede.Comp.X64

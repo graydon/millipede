@@ -62,7 +62,7 @@ structure BuildLFacts (o : Compile.Options) (m : ModSrcI) (sigMap : String → O
   /-- the part holds the entry function exactly when the module holds a root -/
   top : P.s.top.isSome = m.root.isSome
   /-- the unit is the one the front made of the optimised or the source module, from its table -/
-  shape : ∃ (m' : ModSrcI) (tab : TableL), (m' = m.optimize (libOptL o) ∨ m' = m) ∧ FrontShape m' P.s tab
+  shape : ∃ (m' : ModSrcI) (tab : TableL), (m' = m.optimize (libOpt o) ∨ m' = m) ∧ FrontShape m' P.s tab
 
 /-- Each import of the module is a signature the part was compiled against. -/
 theorem BuildLFacts.names {o : Compile.Options} {m : ModSrcI} {sigMap : String → Option Mod.Sig}

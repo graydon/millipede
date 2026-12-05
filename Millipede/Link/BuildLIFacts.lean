@@ -654,7 +654,7 @@ module `m` optimised or `m` itself, and whose unit compiled to `out₀` with eve
 gives the part of that compile, whose output records `m`'s declarations, the facts `BuildIFacts` at
 the layout `layoutL m' tab`. The part is compiled. -/
 theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : String → Option Mod.Sig}
-    {s : Mod.Src} {out₀ : Mod.Out} {tab : TableL} (hm' : m' = m.optimize (libOptL o) ∨ m' = m)
+    {s : Mod.Src} {out₀ : Mod.Out} {tab : TableL} (hm' : m' = m.optimize (libOpt o) ∨ m' = m)
     (S : FrontShape m' s tab) (noC : m'.cImports = []) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
     (hcall : out₀.exports.all (exportCallable m) = true) :
     BuildIFacts o m' sigs (out₀.recordDecls m.decls) (Part.ofBuild o s out₀ m.decls) (layoutL m' tab) ∧
@@ -809,7 +809,7 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
 optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
 theorem Mod.buildPart_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
     {out : Mod.Out} (h : buildPart o m sigs = .ok out) (noC : m.cImports = []) :
-    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
+    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOpt o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
   obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h noC
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf

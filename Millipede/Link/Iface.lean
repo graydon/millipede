@@ -155,8 +155,8 @@ theorem _root_.Millipede.IfaceDecl.Implies.charge {exp imp : IfaceDecl} (hI : ex
       min (imp.callCost.atArgs env) imp.callCost.ceil := by
   have hle := hI.cost env hr
   have hc := hI.ceil
-  obtain ⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩ := exp
-  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack, dceil, dsc⟩ := imp
+  obtain ⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc, gib⟩ := exp
+  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack, dceil, dsc, dib⟩ := imp
   obtain ⟨-, hp, -, -, -, -, -, -, -, -⟩ := id hI
   dsimp only at hp
   subst hp
@@ -251,16 +251,16 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
       min (charge'.atArgs env) charge'.ceil) (hs : stack ≤ stack') :
     ImpIface k (x.transport d hI) (x.transportSem hI sem) charge' stack' im := by
   -- make the two interfaces' types and convention syntactically equal
-  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split, muts⟩ := x
-  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack, dceil, dsc⟩ := d
+  obtain ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc, gib⟩, res, outs, split, muts⟩ := x
+  obtain ⟨dname, ⟨dps, dret, dreq⟩, dpost, dconv, ddecl, dcost, dstack, dceil, dsc, dib⟩ := d
   obtain ⟨-, hp, hr, hc, hreq, -, -, -, -, -⟩ := id hI
   dsimp only at hp hr hc hreq
   subst hp hr hc
   -- every entry of the importer's interface is one of the exporter's
   have entry : ∀ ws rp hp vs env,
-      IfaceEntry k (IfaceConv.transport ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩,
-        res, outs, split, muts⟩ ⟨dname, ⟨gps, gret, dreq⟩, dpost, gconv, ddecl, dcost, dstack, dceil, dsc⟩ hI) ws rp hp vs env →
-      IfaceEntry k ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc⟩, res, outs, split, muts⟩
+      IfaceEntry k (IfaceConv.transport ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc, gib⟩,
+        res, outs, split, muts⟩ ⟨dname, ⟨gps, gret, dreq⟩, dpost, gconv, ddecl, dcost, dstack, dceil, dsc, dib⟩ hI) ws rp hp vs env →
+      IfaceEntry k ⟨⟨gname, ⟨gps, gret, greq⟩, gpost, gconv, gdecl, gcost, gstack, gceil, gsc, gib⟩, res, outs, split, muts⟩
         ws rp hp vs env :=
     fun ws rp hp vs env e => ⟨e.args, e.denotes, e.disjoint, e.noWrap, e.resAligned, e.wf, hreq env e.req⟩
   exact ⟨fun o ws rp hp w vs env e => h.pre o ws rp hp w vs env (entry ws rp hp vs env e),
@@ -278,7 +278,7 @@ way are `x`'s. -/
 def ExportConv.iface (x : ExportConv)
     (post : Env x.src.fn.params → World → x.src.fn.ret.carrier × World → Prop) (decl : Mod.Decl)
     (conv : SigConv) : IfaceConv :=
-  ⟨⟨x.src.fn.name, ⟨x.src.fn.params, x.src.fn.ret, x.src.requires⟩, post, conv, decl, none, none, 0, 0⟩,
+  ⟨⟨x.src.fn.name, ⟨x.src.fn.params, x.src.fn.ret, x.src.requires⟩, post, conv, decl, none, none, 0, 0, none⟩,
     x.res, x.outs, x.split, x.src.kinds.map ParamKind.isMut⟩
 
 end Millipede.Comp.X64

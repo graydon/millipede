@@ -55,7 +55,7 @@ mp_text tPOST := "POST"
 def maxTargetW : UInt64 := maxTarget.toUInt64
 
 /-- A refused line. -/
-mp def RL.err (code : UInt64) : RL := { status := code, meth := .other, tlo := 0, thi := 0, minor := 0 }
+mp def inline RL.err (code : UInt64) : RL := { status := code, meth := .other, tlo := 0, thi := 0, minor := 0 }
 
 section
 variable (N : Nat) (hN : N < 2 ^ 32)
