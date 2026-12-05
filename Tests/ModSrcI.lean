@@ -185,6 +185,13 @@ def imageCur : Except String (List UInt8) := do Mod.link (Mod.x64Tgt {}) (← Mo
   | .ok (a :: _) => a.exports.all (Mod.Sig.withinAbi (Compile.x64K {}) (Compile.x64C {}))
   | _ => false
 
+-- The interface that `mp def` generates for `blend`, whose callee `addN` is generic, bounds one
+-- call's stack, and B's compile records no more stack for `blend` than that bound.
+example : B.blend.iface.stackCeil = 768 := by decide
+#guard match outsI with
+  | .ok (_ :: b :: _) => b.exports.all fun sig => sig.name != "Millipede.Tests.Sep.B.blend" || sig.stack ≤ 768
+  | _ => false
+
 /-! ## Refusals -/
 
 /-- An interface `x` with the convention `conv` in place of its own. -/
