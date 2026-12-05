@@ -145,10 +145,20 @@ are not affected.
   export side must carry it in `IfaceAnswers.writes`, proved from the Core function's meaning; no
   theorem gives it yet.
 - `MemberLin.Statement` — Millipede/Link/BuildISim/Sim.lean — that the open Lin call of a member's
-  function realizes the member within its body's steps (`LinRealizes`). It needs the open Flat run of
-  the code `Mod.addFn` compiles (entry moves, body, exit stores) under the imports' hooks, which
-  `ImpIface.sigHook` gives for calls by value and `refSigHook` for calls with references, and the lift of an open Flat call through linearization and the four passes to the
-  allocated view, which no theorem on main gives.
+  function realizes the member within its body's steps (`LinRealizes`). `memberLin_of_pieces`
+  (Millipede/Link/BuildISim/Member.lean) proves it from the two open pieces below, carrying the call
+  through the four passes with `Part.allocCall` and `Part.apartPre`.
+- `MemberPre.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function realizes
+  the member in the view before the passes, from a frame that its entry map relates to the caller's.
+  It needs the entry code of `Mod.addFn` (`fnKey`, `paramEntry`) to leave the lowering's hypotheses
+  `MHyp`, the open Flat run of the body under the hooks `Imp.bySig` to end with the member's result,
+  `EntryCode` of the function in the view, and a self-jump in the view for `call_oreturns` and
+  `call_callsMeet` (Millipede/Link/BuildISim/FlatLin.lean), which a member part, having no `main`,
+  does not have, so the lift must strip its extra activation another way.
+- `MemberPlace.Statement` — Millipede/Link/BuildISim/Member.lean — that in the allocated view some
+  placement of the member's blocks meets the guard `OApartSafeWhile`, that a guarded run meets
+  `OApartWhile`, `CallsLend` and `SharedApart`, and that two guarded placements end alike. The last
+  clause is the argument of `Part.answers_le` read off the runs instead of two answers.
 - `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a member's
   function whose open Lin call realizes the member's interface meets it (`ImpIface`).
   `memberIface_at` (Millipede/Link/BuildISim/Iface.lean) proves it of each export from

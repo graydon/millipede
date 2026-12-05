@@ -84,7 +84,8 @@ def MemberFn.Statement (o : Compile.Options) : Prop :=
 the open Lin call of the function of an export's name realizes the member's meaning within the
 steps of the member's body, with each import charged its declared charge. The function is the
 member's code that `Mod.addFn` compiles: the entry moves of the parameters, the body lowered by
-signature and the exit stores. It is open. -/
+signature and the exit stores. `memberLin_of_pieces` proves it from two open pieces, the
+realization before the passes and the facts of the allocated view's placements. -/
 def MemberLin.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
