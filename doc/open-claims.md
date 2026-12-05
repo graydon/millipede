@@ -149,11 +149,16 @@ are not affected.
   of the writable lent ranges. It needs that the compiled run's writes to lent ranges do not depend
   on the placement, from the body's simulation.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
-  meaning, that each `&mut` final value keeps full the cells its value had full, because
-  `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by
-  the export side from the Core function's semantics. `refSigHook` and `ImpIface.sigHook` also leave
-  out slice parameters, because a call by signature holds a slice's whole referent and promises
-  neither the alignment nor the view (`ViewOK`) that the interface's entry asks of a slice.
+  meaning and leaves out slice parameters, and both are fixed in the caller's contract
+  `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). Its entry gives a slice argument's whole
+  referent but not that the value is a view of the cells its length word counts (`ViewOK`), which
+  the interface's entry asks and the export needs, since it reads only those cells.
+  `lowerCallRefSig_sound` can prove the view for a range `p[lo..lo+len]` passed after `len`, and
+  `RArgs.lensOk` would refuse a whole `Slots` place passed by signature. `RModes.FinalAt` asks every
+  `&mut` final value to keep its full cells, which the meaning does not give for a struct with a
+  `Slots` field, where the callee may empty a cell. The write-back reads that fact only of a slice
+  (`Place.backOk_of_keep`), where it follows from the views of the argument and of the final value
+  at one length, so `FinalAt` should ask it of slices only.
 - `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
   every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
   with each import charged its declared charge and stack. `rootPart_of_pieces`

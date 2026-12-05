@@ -18,17 +18,18 @@ call's words to the registers (`argFrame`) and runs the import there. An import 
 interface (`ImpIface`) is then, through `Imp.bySig`, a hook that realizes the interface's meaning
 (`SigHookSound`), which is what `lowerCallSig_sound` asks of a call by signature.
 
-The bridge holds for an interface without `&mut` outputs (`IfaceConv.ofValue`) whose parameters are
-words or references (`SigKindsRef`, which `SigConv.ofTypes` meets), with at most six argument words,
-and whose result comes back in words or through memory, which `RetWay.ofValue` always chooses. It
-holds as well for an interface with `&mut` outputs (`IfaceConv.ofRef`) whose kinds are those of its
-modes, as the hook that `lowerCallRefSig_sound` takes (`RefSigHookSound`), when the meaning keeps full
-the cells of each `&mut` value. A slice parameter is left out of both, because a call by signature
-holds a slice's whole referent and promises neither its alignment nor its view, which the
-interface's entry asks.
+The bridge holds for an interface without `&mut` outputs (`IfaceConv.ofValue`) whose convention is
+the one its types give (`SigConv.ofTypes`), so that every parameter is a word or a reference
+(`SigKindsRef`), with at most six argument words, and whose result comes back in words or through
+memory, which `RetWay.ofValue` always chooses. It holds as well for an interface with `&mut` outputs
+(`IfaceConv.ofRef`) whose kinds are those of its modes, as the hook that `lowerCallRefSig_sound`
+takes (`RefSigHookSound`), when no parameter is a slice and the meaning keeps full the cells of each
+`&mut` value. The caller's contract gives a slice's whole referent but not that its value is a view
+of the cells its length word counts, which the interface's entry asks.
 
 ## Theorem map
 
+- `SigKindsRef.of_kinds`: the convention the types give has one word or reference per parameter.
 - `argsAt_argFrame`: the moved words hold up to six C argument words in their registers.
 - `argsDenote_of_hold`: argument words that hold an environment by the signature's convention
   denote it under the interface's kinds; with `sigWords_cArgs` and `argsAt_argFrame` it gives
@@ -89,6 +90,17 @@ structure SigKindsRef (c : SigConv) (ps : List Ty) : Prop where
   length : c.kinds.length = ps.length
   /-- no parameter is a slice -/
   noSlice : ∀ kd ∈ c.kinds, ∀ m, kd ≠ .slice m
+
+/-- The convention that the types give a function whose parameters are all passed by value has one
+kind per parameter, each a word or a reference. -/
+theorem SigKindsRef.of_kinds {c : SigConv} {ps : List Ty} {r : Ty}
+    (h : c.kinds = (SigConv.ofTypes ps r).kinds) : SigKindsRef c ps where
+  length := by simp [h, SigConv.ofTypes]
+  noSlice := by
+    intro kd hk m
+    simp only [h, SigConv.ofTypes, List.mem_map, List.mem_range] at hk
+    obtain ⟨j, -, rfl⟩ := hk
+    split <;> simp
 
 theorem paramKind_words (kd : ParamKind) : kd.words = 1 := by cases kd <;> rfl
 
@@ -287,8 +299,8 @@ theorem sigRetAt_of_retAt {x : IfaceConv} (hret : x.decl.conv.ret ≠ .none) {v 
 
 /-! ## The hook -/
 
-/-- An import that meets an interface without `&mut` outputs, whose parameters are words or
-references, with at most six argument words, and whose result comes back in words or through
+/-- An import that meets an interface without `&mut` outputs, whose convention is the one its types
+give (`SigConv.ofTypes`), with at most six argument words, and whose result comes back in words or through
 memory, realizes the interface's meaning within the interface's charge as the hook through which
 the module's open Flat run calls it by signature (`Imp.bySig`).
 
@@ -299,10 +311,11 @@ theorem ImpIface.sigHook {k : Nat} {d : IfaceDecl}
     {sem : Oracle → Env d.fsig.params → World → d.fsig.ret.carrier × World}
     {charge : CallCost d.fsig.params} {stack : Nat} {im : Imp}
     (hI : ImpIface k (IfaceConv.ofValue d) sem charge stack im)
-    (hkinds : SigKindsRef d.conv d.fsig.params) (hfits : d.conv.Fits d.fsig.params d.fsig.ret)
+    (hconv : d.conv.kinds = (SigConv.ofTypes d.fsig.params d.fsig.ret).kinds) (hfits : d.conv.Fits d.fsig.params d.fsig.ret)
     (hret : d.conv.ret ≠ .none)
     (hsix : (if d.conv.retPtr then 1 else 0) + d.fsig.params.length ≤ 6) (oracle : Oracle) :
     SigHookSound d.conv d.fsig.req (sem oracle) charge ((im.bySig k).hook oracle) := by
+  have hkinds := SigKindsRef.of_kinds hconv
   intro penv ws rp h w hA hwf hreq hw hR
   obtain ⟨htake, hden, hargs⟩ := sigEntry_args (x := IfaceConv.ofValue d) (k := k) hkinds hfits hsix rp hA
   have entry : IfaceEntry k (IfaceConv.ofValue d) ws rp h

@@ -17,9 +17,8 @@ Each parameter has a kind, which says how its value arrives. A word parameter is
 eight bytes passed in one argument word, which holds the value zero-extended. A reference `&` or
 `&mut` is one argument word holding the address of the value's bytes. A slice is passed in two
 argument words, as in C: its own word holds the address of its first cell, and the word of the
-parameter before it in the list, its hidden length, holds the number of cells it views. A slice
-denotes a value only when its address is aligned for the referent's type, while a reference may hold
-any address, because the lowering reads and writes a referent byte by byte.
+parameter before it in the list, its hidden length, holds the number of cells it views. A reference
+or a slice may hold any address, because the lowering reads and writes a referent byte by byte.
 
 An import is also said to read its argument words only at the locations of its signature's entry
 map (`Imp.ReadsAt`), so its meaning, cost and precondition agree on argument lists that agree there.
@@ -43,9 +42,6 @@ def _root_.Millipede.ParamKind.range (t : Ty) : ParamKind → List UInt64 → Op
   | .slice _, [a, n] => some (a.toNat, sliceBytes t n.toNat)
   | _, _ => none
 
-/-- An address is aligned for type `t` when it is a multiple of the type's alignment. -/
-def Aligned (t : Ty) (a : Nat) : Prop := a % max t.align 1 = 0
-
 /-- The value `v` of type `t` is represented by the `t.size` bytes of memory `h` at address `A`. -/
 def RefDenotes (h : Heap) (t : Ty) (A : Nat) (v : t.carrier) : Prop :=
   ∃ B, Data.reprBytes v B ∧ rd h A t.size = B
@@ -58,13 +54,13 @@ def SliceDenotes (h : Heap) (t : Ty) (A len : Nat) (v : t.carrier) : Prop :=
 
 /-- The Core value `v` of type `t` that a parameter of kind `k` denotes from its argument words `ws`
 and memory `h`. A word parameter denotes the value its word represents, as `WordRel` reads it. A
-reference denotes the value its bytes represent, and a slice the value its bytes represent when its
-address is aligned. -/
+reference denotes the value its bytes represent, and a slice the view whose cells its bytes
+represent. -/
 def ParamDenotes (h : Heap) (t : Ty) :
     ParamKind → List UInt64 → t.carrier → Prop
   | .word, [w], v => t.wordTy = true ∧ WordRel t v w
   | .ref _, [a], v => RefDenotes h t a.toNat v
-  | .slice _, [a, n], v => Aligned t a.toNat ∧ SliceDenotes h t a.toNat n.toNat v
+  | .slice _, [a, n], v => SliceDenotes h t a.toNat n.toNat v
   | _, _, _ => False
 
 /-- The words a parameter of kind `k` with word `w` is read from, when `prev` is the word of the
