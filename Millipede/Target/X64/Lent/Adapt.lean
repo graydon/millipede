@@ -258,7 +258,7 @@ theorem lentLocal {cnt : Lin.Fn → Lin.Instr → Nat} {acc : Lin.State → Memo
     {pred : Lin.Instr → Prop} {wr : List (UInt64 × Nat)} {costModel : CostModel} {oracle : Oracle}
     {m₀ : State} {s s' : Lin.State} {m : State} {cy : Nat} {fn : Lin.Fn} {f : Asm.Fn arch}
     {a : UInt64} {j : Nat} {ins : Lin.Instr}
-    (hloc : LocalOkKL linux (conv k c mb {} bt lf) P A symTab lo N cnt acc pred true)
+    (hloc : LocalOkKL linux (conv k c mb {} bt lf) P A symTab lo N cnt acc pred 0 (fun _ => True) true)
     (hcnt : (counts k c mb (lf.live P)).ins P s.fn s.pc fn ins = cnt fn ins)
     (hnc : ∀ g args d, ins ≠ .call g args d) (hnr : ins ≠ .ret)
     (h : LentAt k c mb P A symTab lo N bt lf wr oracle m₀ s m cy fn f a j)
@@ -269,7 +269,7 @@ theorem lentLocal {cnt : Lin.Fn → Lin.Instr → Nat} {acc : Lin.State → Memo
   obtain ⟨ins', hi', -, hex⟩ := step_fetch_inv (s := s) hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   obtain ⟨n, hpos, hn, m', h1, ⟨s'', hR', hM'⟩, hL', hO', h3, h4⟩ :=
-    hloc oracle costModel s m cy fn f a j wr ins ⟨h.base, h.lent⟩ hi hp hacc
+    hloc oracle costModel s m cy fn f a j wr ins trivial (Nat.zero_le _) ⟨h.base, h.lent⟩ hi hp hacc
   rw [hex, Option.getD_some] at hR' hL' hO'
   obtain ⟨hor, hcl⟩ := exec_blocks hex hnc hnr
   have hb := ((conv k c mb {} bt lf).flex P).blocks hR'
@@ -329,8 +329,8 @@ theorem lentStepAt {wr : List (UInt64 × Nat)} {costModel : CostModel} {oracle :
     simp only [Lin.Instr.memOk] at hmo
     obtain ⟨b, hC⟩ := ctx_of asmLaws hsel.sel hwf hM hi
     obtain ⟨d, hsi, -⟩ := hC.instr
-    rcases (casesP (symTab := symTab) (lo := lo) (N := N) hk platOk_linux hsel hwf
-      (by simpa using hB) true).ext _ _ _ _ _ _ _ _ _ _ hsi with ⟨rfl, hsh⟩ | ⟨hc, -⟩
+    rcases (casesOwnP (symTab := symTab) (lo := lo) (N := N) hk platOk_linux hsel hwf
+      (by simpa using hB) ⟨rfl, rfl⟩).ext _ _ _ _ _ _ _ _ _ _ hsi with ⟨rfl, hsh⟩ | ⟨hc, -⟩
     case inr => cases hc
     rcases hsh with ⟨o, rfl, rfl, rfl⟩ | ⟨o, bs, rfl, rfl, rfl⟩ |
       ⟨o, p, l, rfl, rfl, rfl⟩ | ⟨o, rfl, rfl, rfl⟩ | ⟨o, p, l, rfl, rfl, rfl⟩
@@ -340,7 +340,8 @@ theorem lentStepAt {wr : List (UInt64 × Nat)} {costModel : CostModel} {oracle :
       rcases holds_strip_or hmo with hh | hl
       · rw [hh] at hno; cases hno
       exact lentLocal (Ops.sim_writeMemLent (selOps_laws (lvo := lf.live P) hk)
-        (selOps_extP hk platOk_linux) asmLaws laws hsel.sel hwf hsel.clobOk nofun) rfl (fun _ _ _ e => by cases e) (by intro e; cases e)
+        (selOps_extP hk platOk_linux) asmLaws laws hsel.sel hwf hsel.clobOk nofun
+        (hown := fun _ => Nat.le_refl _)) rfl (fun _ _ _ e => by cases e) (by intro e; cases e)
         h hi ⟨_, _, _, _, rfl⟩ hl hs
     · simp [Lin.extMemOk] at hno
     · simp only [Lin.extMemOk, Bool.and_true] at hmo hno
@@ -349,7 +350,8 @@ theorem lentStepAt {wr : List (UInt64 × Nat)} {costModel : CostModel} {oracle :
       have hwr := writable_of_writes h.lent (Nat.le_of_lt (UInt64.toNat_lt _))
         (hW fn _ hfn hi (p.eval s.frame, (l.eval s.frame).toNat) (List.mem_singleton_self _)) (h.lent.access htop hb hin).2.2
       exact lentLocal (Ops.sim_readMemLent (selOps_laws (lvo := lf.live P) hk)
-        (selOps_extP hk platOk_linux) asmLaws laws hsel.sel hwf hsel.clobOk nofun) rfl (fun _ _ _ e => by cases e) (by intro e; cases e)
+        (selOps_extP hk platOk_linux) asmLaws laws hsel.sel hwf hsel.clobOk nofun
+        (hown := fun _ => Nat.le_refl _)) rfl (fun _ _ _ e => by cases e) (by intro e; cases e)
         h hi ⟨_, _, _, _, rfl⟩ ⟨⟨blk, hb, hin⟩, hwr⟩ hs
 
 /-- Every Lin step from a state related by `LentRel` that writes only in the stack region or the

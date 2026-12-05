@@ -392,14 +392,11 @@ Each of the following is provable but not proved automatically.
 
 ## Redundancy kept
 
-The following duplication is kept on purpose, except the items that say they are to be merged or restated.
+The following duplication is kept on purpose, except the first item, which is to be merged.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
-- The selection proofs in Millipede/Target/ state the laws of the selected operations, branches,
-  calls and system calls over an abstract ISA (`Sel.Ops`, `Sel.AbiOps`, `Sel.BrOps` and their
-  `Laws` structures), which x64 alone instantiates. They are to be restated over x64, which waits
-  until Millipede/Link (CallSym.lean, Lent/OpenDrive.lean, OpenRun.lean) no longer cites
-  `selOps_laws`, `selOps_extP`, `abiOps_laws` and their fields.
+- Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and
+  everything else of selection, the call and return cases among it, is shared in Millipede/Target/.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - The key-value server keeps its own machine, trace, simulation and read loop in

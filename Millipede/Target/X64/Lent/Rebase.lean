@@ -23,7 +23,7 @@ the fresh run's first fill is the fill the real run reads at Lin's call count
 
 Theorem map: `step_rebase`, `matchAt_rebase` and `flex_rebase` move Lin's side to the rebased
 state; `ownRun_rebase_state` gives `ownRun_rebase_entryAt`, which gives `ownRun_rebase_count` and
-`ownRun_rebase_oracle`; with `casesP`, `run_narrow`, `run_shift`, `matchAt_perm`, `step_heapOut` and
+`ownRun_rebase_oracle`; with `casesOwnP`, `run_narrow`, `run_shift`, `matchAt_perm`, `step_heapOut` and
 `lentOk_keep` they give `stepPlain`.
 -/
 
@@ -267,7 +267,7 @@ theorem flex_rebase {bt : Sel.Bottom} {s t : Lin.State} (h : ((conv k c mb {} bt
 
 /-- A Lin step whose accesses lie in live blocks, from a state related by `LentRel`, is matched as
 `LentStepOut` says: either the successor is related again, or Lin halts with the machine's world.
-The proof runs the old simulation (`casesP`) from the state with write permission kept only on
+The proof runs the old simulation (`casesOwnP`) from the state with write permission kept only on
 the stack region, at clock `0` of a fresh machine run, with Lin's state rebased to that run's oracle
 and count zero. The run is moved to the real memory by `run_narrow` and to clock `cy` by
 `run_shift`; at a call the fresh run's first fill is the real run's fill at Lin's count, so the
@@ -301,7 +301,7 @@ theorem stepPlain {bt : Sel.Bottom} {costModel : CostModel} (hk : KC k c)
   have hMn := matchAt_rebase (matchAt_restrict hMa (footW lo N) hW trivial nofun) Fr.oracle 0
   obtain ⟨n, m'', h1, h2, h3, h4, h5, h6⟩ :=
     Sel.Cases.step_own asmLaws hsel.sel hwf
-      (casesP hk platOk_linux hsel hwf (by simpa using hB) true) oracle costModel
+      (casesOwnP hk platOk_linux hsel hwf (by simpa using hB) ⟨rfl, rfl⟩) oracle costModel
       _ s'' mn 0 trivial _ (((conv k c mb {} bt lf).flex P).refl _) fn f a j hMn
       ⟨rfl, rfl, rfl⟩ (Sel.ownFill_ok (abi := linux) hd hsize) hs''
       (fun fn g args d hf hi => hcc fn g args d (hfn ▸ hf) (hpc ▸ hi))

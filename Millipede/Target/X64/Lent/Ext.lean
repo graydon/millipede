@@ -61,12 +61,13 @@ satisfies `Q`, the machine takes at least one and at most `cnt fn ins` steps to 
 a Lin state that agrees, on the live locations, with the next Lin state without its lent blocks,
 the lent blocks of the next Lin state are related to the machine's memory, and outside the stack
 region the machine holds Lin's bytes after the step when it did before. Every state of the run has
-its stack pointer at or above the related state's. When `own` is set, every state of
+its stack pointer at most `w` bytes below the related state's. When `own` is set, every state of
 the run before its end is at an own call site. -/
-def LocalOkKL (acc : Lin.State → Memory → Lin.Instr → Prop) (pred : Lin.Instr → Prop)
-    (own : Bool := false) : Prop :=
+def LocalOkKL (acc : Lin.State → Memory → Lin.Instr → Prop) (pred : Lin.Instr → Prop) (w : Nat := 0)
+    (Q : Oracle → Prop := fun _ => True) (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (wr : List (UInt64 × Nat)) (ins : Lin.Instr),
+    Q oracle → w ≤ 8 * j →
     MatchL C P AP symTab lo N wr s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     acc s m.mem ins →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
@@ -74,7 +75,7 @@ def LocalOkKL (acc : Lin.State → Memory → Lin.Instr → Prop) (pred : Lin.In
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
       LentOk lo N wr ((Lin.exec costModel oracle P fn ins s).getD s) m'.mem ∧
       (MemOut lo N s m.mem → MemOut lo N ((Lin.exec costModel oracle P fn ins s).getD s) m'.mem) ∧
-      RunAll abi oracle (SpWin 0 m) (m, c) n ∧
+      RunAll abi oracle (SpWin w m) (m, c) n ∧
       AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 end Statements
@@ -86,16 +87,23 @@ variable {A : Asm.Arch} {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
 write besides its own, when the convention's scratch bytes lie at or above the region's bottom. -/
 theorem MatchAt.not_scr_out {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} (hM : MatchAt C P AP symTab lo N s m fn f a j)
-    (hscr : ∀ sp y, C.scr symTab lo sp y → lo ≤ y.toNat) {sp : UInt64}
+    (hscr : ∀ sp y, C.scr symTab lo sp y → lo ≤ y.toNat) {sp : UInt64} {w : Nat} (hw : w ≤ 8 * j)
     (hsp : sp = A.isa.sp m.regs) {y : UInt64} (hy : ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y) :
-    ¬ C.scr symTab lo sp y := fun hs => by
-  have h1 := (hM.scrAt hsp hs).1
+    ¬ (C.scr symTab lo sp y ∨ SpBelow w sp y) := fun hs => by
+  have h1 := (hM.scrAt hw hsp hs).1
   have hroom := matchAt_room hM
   have htop := hM.region.top
   have hMw : m.world = s.world := hM.world
   have hrun : s.world.halted = false := hM.run
   -- every such byte lies between the region's bottom and the running frame
-  have h2 : lo ≤ y.toNat := hscr _ _ hs
+  have h2 : lo ≤ y.toNat := by
+    rcases hs with hs | ⟨-, h2⟩
+    · exact hscr _ _ hs
+    · have hwa : (wa lo j).toNat = lo + 8 * j := wa_toNat (by omega)
+      rw [hsp, hM.sp, UInt64.toNat_sub, hwa, show 2 ^ 64 - y.toNat + (lo + 8 * j) =
+        2 ^ 64 + (lo + 8 * j - y.toNat) by have := y.toNat_lt; omega, Nat.add_mod_left,
+        Nat.mod_eq_of_lt (by omega)] at h2
+      omega
   exact hy (inRegion htop h2 (by omega))
 
 /-- An extern call ran with the result `(v, h', w')` changes Lin's heap to `h'` and keeps the
@@ -143,10 +151,10 @@ Memory changes only in the stack region, so the lent blocks stay related. -/
 theorem sim_writeMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P)
     (hscr : ∀ sp y, C.scr symTab lo sp y → lo ≤ y.toNat)
- :
+    (hown : own = true → O.sysSteps ≤ 1 := by intro h; cases h) :
     LocalOkKL abi C P AP symTab lo N (cnt P) lentBuf
-      (fun i => ∃ x o p l, i = .ext "write" false x [.word o, .mem p l]) own := by
-  intro oracle costModel s m c fn f a j wr ins hML hi ⟨x, o, p, l, he⟩ hacc
+      (fun i => ∃ x o p l, i = .ext "write" false x [.word o, .mem p l]) O.sysWin O.oracleOk own := by
+  intro oracle costModel s m c fn f a j wr ins hQ hwin hML hi ⟨x, o, p, l, he⟩ hacc
   subst he
   have hM := hML.base
   have htop := hM.region.top
@@ -154,29 +162,31 @@ theorem sim_writeMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) 
   have hrun : s.world.halted = false := hM.run
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
+  have hlm := hE.len_mem _ _ _ _ _ _ _ _ _ _ (Or.inl hsi)
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_writeMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, hml, -⟩ := hC.wf
   -- the buffer lies in a lent block, readable and outside the stack region
   obtain ⟨blk, hb, hin⟩ := hacc
   obtain ⟨h47, hRd, hout⟩ := hML.lent.access htop hb hin
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
-    hE.mem_pre (w := 0) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp))
+    hE.mem_pre (w := O.sysWin) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp))
       (hml p l (by simp)) hmv hC.code c
   change O.get t.regs (O.argR 0) = o.eval s.frame at ha0
   change O.get t.regs (O.argR 1) = p.eval s.frame at ha1
   change O.get t.regs (O.argR 2) = l.eval s.frame at ha2
   have hnot : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
-      ¬ C.scr symTab lo (A.isa.sp t.regs) y := fun y hy => hM.not_scr_out hscr S1.sp hy
-  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write (oracle := oracle) hsel hT hn1
+      ¬ O.SysScr C symTab lo (A.isa.sp t.regs) y := fun y hy => hM.not_scr_out hscr hwin S1.sp hy
+  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin hn1
+    (by rw [ha2]; exact hlm _ (by omega))
     (bs := s.mem.read (p.eval s.frame) (l.eval s.frame).toNat)
     (by rw [ha1, ha2, hm1, read_dataR hRd (by omega)]; rfl)
     (by rw [ha1, ha2]; exact fun i hi => hnot _ (hout _ (inRange_add hi (by omega))))
     (c + (O.memLenAt p 0 + mv.length))
-  have hwd := hM.sysMem S1.sp hA.mem
+  have hwd := hM.sysMem hwin S1.sp hA.mem
   have hF2 := S1.frame.trans S2.frame
-  have S := segSys (own := own) (X := O.memAt p 0 ++ mv.map O.op) (Y := []) (st := (O.st x O.res).map O.op)
+  have S := segSys (X := O.memAt p 0 ++ mv.map O.op) (Y := []) (st := (O.st x O.res).map O.op)
     (b := O.memAt p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op))
-    (by simp) S1 S2 (fun _ => by omega) (seqAt_one_pos hl hil hT.code) hpc1
+    (by simp) S1 S2 (fun ho => by have := hown ho; omega) (seqAt_one_pos hl hil hT.code) hpc1
   have hpc2 : A.isa.pc t2.regs = a + UInt64.ofNat (f.labelOff (strip s).pc) +
       UInt64.ofNat (Asm.seqSize A ((O.memAt p 0 ++ mv.map O.op) ++ O.trapSI :: [])) := by
     rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc]
@@ -214,10 +224,10 @@ holds of the state without lent blocks, and the lent blocks hold Lin's bytes aft
 theorem sim_readMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P)
     (hscr : ∀ sp y, C.scr symTab lo sp y → lo ≤ y.toNat)
- :
+    (hown : own = true → O.sysSteps ≤ 1 := by intro h; cases h) :
     LocalOkKL abi C P AP symTab lo N (cnt P) lentBuf (fun i =>
-      ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l]) own := by
-  intro oracle costModel s m c fn f a j wr ins hML hi ⟨x, o, p, l, he⟩ hacc
+      ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l]) O.sysWin O.oracleOk own := by
+  intro oracle costModel s m c fn f a j wr ins hQ hwin hML hi ⟨x, o, p, l, he⟩ hacc
   subst he
   have hM := hML.base
   have htop := hM.region.top
@@ -225,6 +235,7 @@ theorem sim_readMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
   have hrun : s.world.halted = false := hM.run
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
+  have hlm := hE.len_mem _ _ _ _ _ _ _ _ _ _ (Or.inr hsi)
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_readMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, -, hml⟩ := hC.wf
   -- the buffer lies in a lent block, writable and outside the stack region
@@ -233,19 +244,20 @@ theorem sim_readMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
   have hBO : BlockOk m.mem s.mem (p.eval s.frame) (l.eval s.frame).toNat :=
     fun t ht => ⟨(hRd t ht).1, hwrt t ht, (hRd t ht).2⟩
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
-    hE.mem_pre (w := 0) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp))
+    hE.mem_pre (w := O.sysWin) hO hl hil (oracle := oracle) hM hC.sel.ok (ho o (by simp))
       (hml p l (by simp)) hmv hC.code c
   change O.get t.regs (O.argR 0) = o.eval s.frame at ha0
   change O.get t.regs (O.argR 1) = p.eval s.frame at ha1
   change O.get t.regs (O.argR 2) = l.eval s.frame at ha2
   have hnot : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
-      ¬ C.scr symTab lo (A.isa.sp t.regs) y := fun y hy => hM.not_scr_out hscr S1.sp hy
+      ¬ O.SysScr C symTab lo (A.isa.sp t.regs) y := fun y hy => hM.not_scr_out hscr hwin S1.sp hy
   generalize hq : s.world.ask oracle ⟨"read", [o.eval s.frame], [], [(l.eval s.frame).toNat]⟩ false = q
   generalize hbs : (fitOut [(l.eval s.frame).toNat] q.1.bytesOut).headD [] = bs
   have hbl : bs.length ≤ (l.eval s.frame).toNat := hbs ▸ fitOut_one_le _ _
   obtain ⟨mem', hwr, hR', hF, houtw⟩ := write_data hBO (by omega) bs 0 (by simp; omega)
   simp only [UInt64.add_zero] at hwr hR' houtw
-  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_read (oracle := oracle) hsel hT (m' := mem') hn1
+  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mem') hn1
+    (by rw [ha2]; exact hlm _ (by omega))
     (by rw [ha0, ha1, ha2, hm1, hw1, hMw, hq, hbs]; exact hwr)
     (by rw [ha1, ha2]; exact fun i hi => hnot _ (hout _ (inRange_add hi (by omega))))
     (c + (O.memLenAt p 0 + mv.length))
@@ -278,11 +290,11 @@ theorem sim_readMemLent (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
             Nat.mod_eq_of_lt (by omega)]
         exact hreg _ (by omega) (by omega))
       fun y h1 h2 _ => (hreg y (by omega) h2).1
-  have hwd' := hM'.sysMem S1.sp hA.mem
+  have hwd' := hM'.sysMem hwin S1.sp hA.mem
   have hF2 : Memory.Frame mem' t2.mem := hA.mem.1
-  have S := segSys (own := own) (X := O.memAt p 0 ++ mv.map O.op) (Y := []) (st := (O.st x O.res).map O.op)
+  have S := segSys (X := O.memAt p 0 ++ mv.map O.op) (Y := []) (st := (O.st x O.res).map O.op)
     (b := O.memAt p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op))
-    (by simp) S1 S2 (fun _ => by omega) (seqAt_one_pos hl hil hT.code) hpc1
+    (by simp) S1 S2 (fun ho => by have := hown ho; omega) (seqAt_one_pos hl hil hT.code) hpc1
   have hpc2 : A.isa.pc t2.regs = a + UInt64.ofNat (f.labelOff (strip s).pc) +
       UInt64.ofNat (Asm.seqSize A ((O.memAt p 0 ++ mv.map O.op) ++ O.trapSI :: [])) := by
     rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc]
@@ -325,8 +337,8 @@ end Ops
 `lentAccess`: it takes exactly its count, keeps the stack pointer, and so passes no counted entry. -/
 theorem LocalOkL.toKL {abi : Abi A.isa} {cnt : Lin.Fn → Lin.Instr → Nat} {pred : Lin.Instr → Prop}
     {own : Bool} (hl : A.isa.Laws) (h : LocalOkL abi C P AP symTab lo N cnt pred own) :
-    LocalOkKL abi C P AP symTab lo N cnt lentAccess pred own := by
-  intro oracle costModel s m c fn f a j wr ins hML hi hp hacc
+    LocalOkKL abi C P AP symTab lo N cnt lentAccess pred 0 (fun _ => True) own := by
+  intro oracle costModel s m c fn f a j wr ins _ _ hML hi hp hacc
   obtain ⟨hpos, m', h1, h2, h3, h4⟩ := h oracle costModel s m c fn f a j wr ins hML hi hp hacc
   exact ⟨_, hpos, Nat.le_refl _, m', h1, ⟨_, (C.flex P).refl _, h2.base⟩, h2.lent, h3,
     RunAll.mono (fun _ hx => spWin_of_eq hx) h4.left, h4.map (quiet_of_keep hl h1) id⟩

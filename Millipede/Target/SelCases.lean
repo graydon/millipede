@@ -213,18 +213,20 @@ def LocalOk (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
       AndOwn own (RunAll abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins))
         (OwnBefore abi P AP symTab oracle m c (cnt fn ins))
 
-/-- A halting step takes `cnt fn ins` machine steps, at least one, to a halted state with the next
-Lin state's world, which has halted too. Every state of the run has its stack pointer at or above
-the related state's. When `own` is set, every state of the run before its
+/-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
+least one, to a halted state with the next Lin state's world, which has halted too. Every state
+of the run has its stack pointer at most `w` bytes below the related state's, which is at least
+`w` bytes above the bottom of the stack region. When `own` is set, every state of the run before its
 end is at an own call site. -/
-def HaltOk (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
+def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True)
+    (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
       ((Lin.exec costModel oracle P fn ins s).getD s).world.halted = true ∧
       m'.world = ((Lin.exec costModel oracle P fn ins s).getD s).world ∧
-      RunAll abi oracle (SpWin 0 m) (m, c) (cnt fn ins) ∧
+      RunAll abi oracle (SpWin w m) (m, c) (cnt fn ins) ∧
       AndOwn own (Quiet abi P AP symTab oracle m c (cnt fn ins)) (OwnBefore abi P AP symTab oracle m c (cnt fn ins))
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
@@ -482,17 +484,19 @@ theorem StepOkAt.fill {F : RegAlloc.Flex P} {cnt : Nat → Nat → Lin.Fn → Li
 /-- `LocalOk` up to dead locations, for a block that destroys locations, such as a system call.
 Under an oracle that satisfies `Q`, the machine takes at least one and at most `cnt fn ins` steps
 to a state related to one that agrees with the next Lin state on the locations live there, as the
-validated live sets say. Every state of the run has its stack pointer at or above the related
-state's. When `own` is set, every state of the run before its end is at an own call site. -/
-def LocalOkK (pred : Lin.Instr → Prop) (own : Bool := false) : Prop :=
+validated live sets say. Every state of the run has its stack pointer at most `w` bytes below the
+related state's, which is at least `w` bytes above the bottom of the stack region. When `own` is
+set, every state of the run before its end is at an own call site. -/
+def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True)
+    (own : Bool := false) : Prop :=
   ∀ (oracle : Oracle) (costModel : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q oracle → w ≤ 8 * j →
     MatchAt C P AP symTab lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk s.blocks s.frame = true →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run oracle (m, c) n = some (m', c + n) ∧
       (∃ s'', (C.flex P).R ((Lin.exec costModel oracle P fn ins s).getD s) s'' ∧
         MatchAt C P AP symTab lo N s'' m' fn f a j) ∧
-      RunAll abi oracle (SpWin 0 m) (m, c) n ∧
+      RunAll abi oracle (SpWin w m) (m, c) n ∧
       AndOwn own (Quiet abi P AP symTab oracle m c n) (OwnBefore abi P AP symTab oracle m c n)
 
 /-- The five extern calls a selector accepts. -/
@@ -765,27 +769,38 @@ theorem spBound_of_win {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f 
   rw [e, UInt64.toNat_add, hab]
   exact Nat.le_trans (Nat.mod_le _ _) (by omega)
 
-/-- `HaltOk` gives `StepOk`. -/
-theorem HaltOk.step {pred : Lin.Instr → Prop} {own : Bool}
-    (h : HaltOk abi C P AP symTab lo N cnt pred own) :
+/-- `HaltOk` with a window `w` of the system-call code, under oracles of `Q`, gives `StepOk`
+when the convention's oracles satisfy `Q`, `w ≤ C.win`, and either `w` is zero or every frame has
+`w` bytes of room below it. -/
+theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop} {own : Bool}
+    (h : HaltOk abi C P AP symTab lo N cnt pred w Q own) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
+    (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
     StepOk abi C P AP symTab lo N cnt pred own := by
-  intro oracle costModel s s' m c fn f a j ins _ hM hi hp hs
+  intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
-  obtain ⟨hpos, m', h1, h2, h3, h4, h5⟩ := h oracle costModel s m c fn f a j ins hM hi hp
+  have hr := matchAt_room hM
+  obtain ⟨hpos, m', h1, h2, h3, h4, h5⟩ := h oracle costModel s m c fn f a j ins (hQ oracle hO) (by omega) hM hi hp
   exact ⟨_, m', h1, Or.inr ⟨h2, h3⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_win hM (Nat.zero_le _) h) h4, rfl, h5⟩
+    RunAll.mono (fun _ h => spBound_of_win hM hw h) h4, rfl, h5⟩
 
-/-- `LocalOkK` gives `StepOkAt`. -/
-theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} {own : Bool}
-    (h : LocalOkK abi C P AP symTab lo N cnt pred own) :
+/-- `LocalOkK` with a window `w`, under oracles of `Q`, gives `StepOkAt` on the same conditions
+as `HaltOk.stepW`. -/
+theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop} {own : Bool}
+    (h : LocalOkK abi C P AP symTab lo N cnt pred w Q own) (hQ : ∀ oracle, C.oracleOk oracle → Q oracle) (hw : w ≤ C.win)
+    (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
     StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred own := by
-  intro oracle costModel s s' m c fn f a j ins _ hM hi hp hs
+  intro oracle costModel s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
+  have hr := matchAt_room hM
   obtain ⟨n, hpos, hn, m', h1, ⟨s'', hR, h2⟩, h3, h4⟩ :=
-    h oracle costModel s m c fn f a j ins hM hi hp hmo
+    h oracle costModel s m c fn f a j ins (hQ oracle hO) (by omega) hM hi hp hmo
   exact ⟨n, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_win hM (Nat.zero_le _) h) h3, hn, h4⟩
+    RunAll.mono (fun _ h => spBound_of_win hM hw h) h3, hn, h4⟩
 
+theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} {own : Bool}
+    (h : LocalOkK abi C P AP symTab lo N cnt pred 0 (fun _ => True) own) :
+    StepOkAt abi C P AP symTab lo N (C.flex P) (fun _ _ => cnt) pred own :=
+  h.stepAtW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- A step that reaches the next Lin state itself, at a count that ignores the position. -/
 theorem StepOk.at {pred : Lin.Instr → Prop} {cnt : Lin.Fn → Lin.Instr → Nat} {own : Bool}
