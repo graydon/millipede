@@ -36,6 +36,7 @@ public import Millipede.Link.BuildISim.Hook
 public import Millipede.Link.BuildISim.Stack
 public import Millipede.Link.BuildISim.Sim
 public import Millipede.Link.BuildISim.Iface
+public import Millipede.Link.BuildISim.ViewSwap
 public import Millipede.Link.BuildISim.Member
 public import Millipede.Link.BuildISim.FlatLin
 public import Millipede.Link.BuildISim.OpenEnds

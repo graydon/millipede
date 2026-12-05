@@ -113,22 +113,38 @@ are not affected.
   through the four passes with `Part.allocCall` and `Part.apartPre`.
 - `MemberPre.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function realizes
   the member in the view before the passes, from a frame that its entry map relates to the caller's.
-  `memberPre_of_flat` (same file) proves it from `MemberFlat.Statement` below, lifting the body's
-  open Flat run to the open Lin call with `OpenEndsAt.oreturns` (Millipede/Link/BuildISim/OpenEnds.lean).
-- `MemberFlat.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function in the
-  view before the passes is its compiled Flat statement followed by `ret` (`Lin.EntryCode`), calls
-  its imports as the Flat callees name them (`Lin.ImpsMatch`), and that the open Flat run of that
-  statement, from a frame its entry map relates to the caller's, ends within the body's steps with
-  the member's result. `memberPre_of_flat` gives `MemberPre.Statement` from it. It needs the entry
-  code of `Mod.addFn` (`fnKey`, `paramEntry`) to leave the lowering's hypotheses `MHyp`, the open
-  Flat run of the body under the hooks `Imp.bySig` to end with the member's result, and `EntryCode`
-  of the function in the part's linearized table.
+  `memberPre_of_flat` (same file) proves it from `MemberFlat.Statement`, lifting the body's open Flat
+  run to the open Lin call with `OpenEndsAt.oreturns` in the view `Part.viewTab` and carrying the call
+  to the view before the passes with `SameOwn` (Millipede/Link/BuildISim/ViewSwap.lean).
+- `MemberFlat.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function in
+  `Part.viewTab` is a compiled Flat statement followed by `ret`, calls its imports as the Flat
+  callees name them, and that the open Flat run of that statement realizes the member
+  (`MemberRunsAt`). `memberFlat_of_pieces` proves it from the two pieces below. The view is
+  `Part.viewTab`, not the view before the passes, because `Lin.Compiled` needs every hoisted callee,
+  imports included, to agree with the view, and the view's import stubs have no code.
+- `MemberCode.Statement` — Millipede/Link/BuildISim/Member.lean — that function `j` of
+  `Part.viewTab` is `memberStmt` (the code `Mod.addFn` compiles) followed by `ret`, for the own
+  functions the front compiled (optimised or source), and that its calls of imports call
+  `Part.calleeImps`. Blocked on two facts about the table: that `Mod.tableL` of a member part is
+  the imports' callees followed by the one member's function (unfolding `addMembers` over
+  `memberPart`'s `FMem.all`, `addFnT` with distinct import names), and that every callee the
+  member's `lowerMA` code hoists is an import's callee (body `.skip`, data 0), so hoisting adds no
+  function; no lemma gives the second, which is an induction over `lowerMA`.
+- `MemberRun.Statement` — Millipede/Link/BuildISim/Member.lean — that the open Flat run of
+  `memberStmt` under `Part.calleeImps` realizes the member within the source body's steps. It needs
+  the frame `G` (the C words in slots `FR…`, zero elsewhere, which `fitsSig` relates to the entry
+  map), `paramEntry` and `CallKey.code`'s prologue to establish the lowering's hypotheses `MHyp`,
+  `lowerM_sound` under the hooks with `ImpIface.sigHook` for `Part.calleeImps` (whose imports are
+  `Imp.before` of the entry map, so a bridge to `Imp.bySig` at `x64Entry`), the exit code to give
+  `IfaceAnswers`, and `FLib.optimize_body_steps` for the optimised body's steps.
 - `MemberPlace.Statement` — Millipede/Link/BuildISim/Member.lean — that in the allocated view some
   placement of the member's blocks meets the guard `OApartSafeWhile`, that a guarded run meets
   `OApartWhile`, `CallsLend` and `SharedApart`, and that two guarded placements give the caller the
-  same outcome (`endOf`). The last clause is not in `Part.answers_le`, which compares two memories
-  at one placement; it should follow from `IfaceAnswers`, which `MemberPre.Statement` gives at
-  every placement, once the interface's answer fixes the returned words and the written bytes.
+  same outcome (`endOf`). The last clause does not follow from `IfaceAnswers` at every placement:
+  `IfaceAnswers` fixes neither the bytes of a copy passed by address, which is lent writable with no
+  promised value, nor padding that `RetAt`/`OutsDenote` do not read, and `endOf` reports every byte
+  of the writable lent ranges. It needs that the compiled run's writes to lent ranges do not depend
+  on the placement, from the body's simulation.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
   meaning, that each `&mut` final value keeps full the cells its value had full, because
   `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by
