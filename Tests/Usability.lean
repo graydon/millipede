@@ -2,10 +2,8 @@ module
 
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Units
-public import Millipede.Meta.Report
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Units
-meta import Millipede.Meta.Report
 
 @[expose] public section
 
@@ -21,8 +19,7 @@ that `grind` alone does not get there and that a seeded bug in closing the `requ
 For a loop, the postcondition at the carried value is tried as the invariant, and when it is not
 inductive the message gives the shape of the proof. A goal left about an arena's cells in use
 carries a hint that names `Alloc.KeyStack`. The suite also pins the messages for a `Bytes`
-parameter and for a caller of a definition that failed, and checks how `#mp_report` names the
-way each proof was obtained.
+parameter and for a caller of a definition that failed.
 -/
 
 namespace Millipede.Tests.Usability
@@ -185,28 +182,5 @@ mp def broken (x : UInt64) : UInt64 := x +% true
 /-- error: `broken` was not defined because of the error above (at its `mp def`) -/
 #guard_msgs in
 mp def callsBroken (x : UInt64) : UInt64 := broken x
-
-/-! ## Proof status in `#mp_report`
-
-The report tells a proof by `mp_auto` apart from one written by hand. -/
-
-set_option mp.autoSafe false in
-mp def pickA (k : UInt64) requires Small k : UInt64 :=
-  let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k.toUsize]
-mp prove pickA.safe := by mp_auto
-
-set_option mp.autoSafe false in
-mp def pickH (k : UInt64) requires Small k : UInt64 :=
-  let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k.toUsize]
-mp prove pickH.safe := by
-  mp_auto
-
-/-- info: "mp_auto (mp prove … := by mp_auto) | by hand (mp prove) | automatic" -/
-#guard_msgs in
-#eval show Lean.CoreM String from do
-  return s!"{← Meta.proofStatus ``pickA `safe} | {← Meta.proofStatus ``pickH `safe} | \
-    {← Meta.proofStatus ``pick `safe}"
 
 end Millipede.Tests.Usability

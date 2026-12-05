@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Top.ModFrontI
+public import Millipede.Object.ModuleC
 public import Millipede.Core.CallStack
 
 @[expose] public section
@@ -29,7 +30,7 @@ convention of its modes (`SigConv.ofModes`). A function that returns its result 
 has `&mut` referents, ends with the stores that zero their padding. The root's `init` and `step`
 form the entry function.
 
-`Mod.checkModule` refuses a module that declares C functions, a root module that exports, a module
+`Mod.checkModule` refuses a root module that exports, a module
 whose own functions or imports share a name, an export whose interface names another member, and a
 call by body that names one of the module's functions or imports.
 `Mod.checkModule` also refuses an export that may leave padding in its caller's memory that no exit
@@ -39,11 +40,13 @@ and a table in which a call is lowered at another signature than its callee's in
 `Mod.buildPart` also refuses an import whose recorded signature has another convention than its
 interface or more stack than its ceiling (`ModSrcI.firstSigOff`) and an export that another module
 could not call because its bound is not certified or it returns more than two words
-(`Mod.exportCallable`).
+(`Mod.exportCallable`). Each part of a module that declares C functions carries the declarations and
+compiles on the target `Mod.x64TgtC`, which selects each C call as a System V `call` of the
+function's symbol, and `Mod.cCallsOkFns` checks the calls against the declarations.
 
 ## Theorem map
 
-`Mod.buildPart_run` says what a successful build of a part ran: the front of the optimised or the
+`Mod.buildPart_run` says what a successful build of a part without C functions ran: the front of the optimised or the
 source part (`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`.
 `Mod.frontOf_shape` is the inversion of a successful front: the unit's functions are the table
 without the imports' callees, its imports are the interfaces' names, and the table begins with the
@@ -257,7 +260,7 @@ def memberPart (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) (B
     own := .cons .nil self.1.decl.name s (by rw [xs.2]; exact FRen.id _) B.body
     exports := [⟨self.1, by rw [self.2]; exact .here⟩]
     root := none
-    cImports := []
+    cImports := m.cImports
     decls := m.partDecls
     refs := match hv : m.refAt mem.idx with
       | some v => [⟨v.params, v.outs, v.ret, v.req, v.modes, by
@@ -276,7 +279,7 @@ def rootPart (m : ModSrcI) (r : LibRootI m.ownSigs) : ModSrcI :=
     own := .nil
     exports := []
     root := some (by rw [xs.2]; exact r)
-    cImports := []
+    cImports := m.cImports
     decls := m.partDecls }
 
 /-- The parts of module `m`: one per own member, in definition order, then the root's part. -/
@@ -440,8 +443,6 @@ def exportCanon (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
 
 /-- The unit of module `m` before the backend, without the Core passes (`Mod.front` adds them). -/
 def frontOf (m : ModSrcI) : Except String Src := do
-  unless m.cImports.isEmpty do
-    throw s!"module {m.name}: it declares C functions, which this build does not compile"
   if m.root.isSome && !m.exports.isEmpty then
     throw s!"module {m.name}: the module with the root program exports"
   let names := m.ownNames ++ m.imports.map (·.decl.name)
@@ -483,19 +484,17 @@ def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig)
   if let some n := m.firstSigOff sigs then
     throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
   let s ← front o m
-  let out ← compile (x64Tgt o) o s sigs
+  let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs
+    else compileCalls (x64TgtC o) o (cCallsOkFns m.cImports) s sigs
   unless out.exports.all (exportCallable m) do
     throw s!"module {m.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls m.decls)
 
-/-- The checks of module `m` as a whole, before its parts are compiled: it declares no C functions,
-it holds a root program only if it exports nothing, its own functions and imports have distinct
+/-- The checks of module `m` as a whole, before its parts are compiled: it holds a root program only if it exports nothing, its own functions and imports have distinct
 names, each export's interface names its member and leaves no padding in its caller's memory
 (`Mod.exportCanon`), and no call by body names one of its functions
 or imports (`ModSrcI.byBodyClash`). -/
 def checkModule (m : ModSrcI) : Except String Unit := do
-  unless m.cImports.isEmpty do
-    throw s!"module {m.name}: it declares C functions, which this build does not compile"
   if m.root.isSome && !m.exports.isEmpty then
     throw s!"module {m.name}: the module with the root program exports"
   unless (m.ownNames ++ m.imports.map (·.decl.name)).Nodup do
@@ -531,8 +530,6 @@ def buildAll (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out
 structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   /-- the table is the module's -/
   table : tableL m = .ok tab
-  /-- the module declares no C function -/
-  noC : m.cImports = []
   /-- a module with a root program exports nothing -/
   rootNoExports : m.root.isSome = true → m.exports = []
   /-- the module's own functions and imports have distinct names -/
@@ -557,19 +554,15 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
   unfold frontOf at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   -- the checks before the table pass
-  have hc : m.cImports.isEmpty = true := by
-    cases hc : m.cImports.isEmpty
-    · simp only [hc, Bool.false_eq_true, ite_false] at h; cases h
-    · rfl
   have hr : (m.root.isSome && !m.exports.isEmpty) = false := by
     cases hr : (m.root.isSome && !m.exports.isEmpty)
     · rfl
-    · simp only [hc, hr, ite_true] at h; cases h
+    · simp only [hr, ite_true] at h; cases h
   have hn : (m.ownNames ++ m.imports.map (·.decl.name)).Nodup := by
     by_cases hn : (m.ownNames ++ m.imports.map (·.decl.name)).Nodup
     · exact hn
-    · simp only [hc, hr, hn, ite_true, ite_false, Bool.false_eq_true] at h; cases h
-  simp only [hc, hr, hn, ite_true, ite_false, Bool.false_eq_true] at h
+    · simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h; cases h
+  simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h
   have he : ∀ e ∈ m.exports, exportOk m e = true := fun e he' => by
     cases hx : exportOk m e with
     | true => rfl
@@ -589,7 +582,7 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
     · rename_i hi
       cases h
       simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at hi
-      refine ⟨tab, ht, by simpa using hc, fun h' => ?_, hn, he, hi.1, hi.2, rfl, rfl, rfl, rfl⟩
+      refine ⟨tab, ht, fun h' => ?_, hn, he, hi.1, hi.2, rfl, rfl, rfl, rfl⟩
       cases hx : m.exports with
       | nil => rfl
       | cons e es => simp [hx, h'] at hr
@@ -607,11 +600,11 @@ theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = 
 /-- A successful build compiled the unit of a successful front with `Mod.compile` and recorded the
 module's declarations in the compile's output. -/
 theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
-    (h : buildPart o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
+    (h : buildPart o m sigs = .ok out) (hc : m.cImports = []) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
       compile (x64Tgt o) o s sigs = .ok out₀ ∧ out₀.exports.all (exportCallable m) = true ∧
       out = out₀.recordDecls m.decls := by
   unfold buildPart at h
-  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  simp only [hc, List.isEmpty_nil, ite_true, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h; · cases h
   rename_i hs
   have hs0 : m.firstSigOff sigs = none := by

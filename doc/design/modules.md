@@ -143,8 +143,7 @@ mp def Mix.f (a : &mut A.S) (b : &mut B.S) (v : UInt64) requires A.Inv a ∧ A.u
 -- error: type mismatch: expected B.K, but this has type A.K
 ```
 
-The command `#mp_report` shows, for a generic function, what is proved once, and for a program,
-the figures of each function at the program's arguments. The verified analyser and the figures
+The verified analyser and the figures
 for stack, cost and footprint exist only for closed definitions. The limits of generic code are
 listed in [../open-claims.md](../open-claims.md).
 

@@ -43,8 +43,7 @@ mp def nextO (n : UInt64) : UInt64 := n + 1
 `n + 1` is below `2^64`, is false for the largest word, so it cannot be proved until a
 precondition bounds `n`.
 
-Wrapping is well defined, but on a size or an index it is usually a mistake. For each function,
-`#mp_report` counts the indices and slice bounds that are computed with a wrapping operator.
+Wrapping is well defined, but on a size or an index it is usually a mistake.
 
 Division and remainder come in two forms. `a / b` and `a % b` carry the obligation that `b` is not
 zero, and `a /? b` and `a %? b` return `err` when it is. A divisor that is a literal other than

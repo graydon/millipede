@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Runs the HTTP/1.1 server of Examples/Httpd on a corpus of request streams, for x64 and arm64,
-# each natively on a host of its architecture and under qemu elsewhere, and compares its output,
-# its access log and its exit status byte for byte with a reference written here in Python,
-# independently of the Lean specification.
-# Building Examples.Httpd.Image writes the server's build units .lake/httpd-units with
-# `#mp_emit_mods`, and scripts/check/gen-images.sh compiles them with `mpc --build` into
-# .lake/httpd-x64 and .lake/httpd-a64.
+# Runs the HTTP/1.1 server of Examples/Httpd for x64 Linux on a corpus of request streams and
+# compares its output, its access log and its exit status byte for byte with a reference written
+# here in Python, independently of the Lean specification.
+# Building Tests.EmitModHttpd compiles each Lean module of the server with Mod.build against the
+# signatures of the modules it imports, links them, and writes the image .lake/test-emitmod/httpd-x64.
 #
 # The server reads requests on descriptor 0, writes responses on descriptor 1 and one log line per
 # request on descriptor 2, and exits with 0 when the peer closes or a response closes the
@@ -17,13 +15,14 @@
 #
 # `--selftest` runs the binaries against four wrong references, which accept a target of 65 bytes,
 # compare header names with their case, ignore `Connection: close`, or put a space too many in
-# the log line, and requires each of them to disagree with both binaries on some stream.
+# the log line, and requires each of them to disagree with the binary on some stream.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source scripts/host.sh
 mode="${1:-}"
-mp_build mpc Examples.Httpd.Image >/dev/null
-scripts/check/gen-images.sh httpd
+mp_build Tests.EmitModHttpd >/dev/null
+img=.lake/test-emitmod/httpd-x64
+[ -s "$img" ] || mp_lean Tests/EmitModHttpd.lean >/dev/null
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -248,11 +247,12 @@ inputs="get get-close head post post-split notfound query pipelined http10 http1
   cl-big cl-fits long-target max-target big-headers big-line just-fits eof-mid empty garbage"
 for i in $(seq 1 40); do python3 "$tmp/gen.py" "$tmp/gen$i" "$i"; inputs="$inputs gen$i"; done
 
-run() {  # run <x64|a64> <input> <file|pipe> <reference flag>; prints a line and returns 1 on a mismatch
-  local img="$1" in="$2" how="$3" flag="$4" want rc=0 cmd
+cp "$img" "$tmp/httpd"; chmod +x "$tmp/httpd"
+run() {  # run <input> <file|pipe> <reference flag>; prints a line and returns 1 on a mismatch
+  local in="$1" how="$2" flag="$3" want rc=0 cmd
   want="$(python3 "$tmp/ref.py" "$tmp/$in" "$tmp/$in.want" "$tmp/$in.wantlog" $flag)"
   # shellcheck disable=SC2206
-  if [ "$img" = x64 ]; then cmd=($RUN_X64 .lake/httpd-x64); else cmd=($RUN_A64 .lake/httpd-a64); fi
+  cmd=($RUN_X64 "$tmp/httpd")
   if [ "$how" = file ]; then "${cmd[@]}" < "$tmp/$in" > "$tmp/$in.got" 2> "$tmp/$in.gotlog" || rc=$?
   else
     set +e
@@ -260,31 +260,27 @@ run() {  # run <x64|a64> <input> <file|pipe> <reference flag>; prints a line and
     rc="${PIPESTATUS[1]}"
     set -e
   fi
-  if [ "$rc" != "$want" ]; then echo "httpd-check: $img $how < $in: exit $rc, expected $want"; return 1; fi
-  if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "httpd-check: $img $how < $in: wrong output"; return 1; fi
-  if ! cmp -s "$tmp/$in.gotlog" "$tmp/$in.wantlog"; then echo "httpd-check: $img $how < $in: wrong log"; return 1; fi
+  if [ "$rc" != "$want" ]; then echo "httpd-check: $how < $in: exit $rc, expected $want"; return 1; fi
+  if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "httpd-check: $how < $in: wrong output"; return 1; fi
+  if ! cmp -s "$tmp/$in.gotlog" "$tmp/$in.wantlog"; then echo "httpd-check: $how < $in: wrong log"; return 1; fi
 }
 
 if [ "$mode" = --selftest ]; then
   fail=0
   for flag in maxtarget nocase noclose logspace; do
-    for img in $MP_IMGS; do
-      caught=0
-      for in in $inputs; do
-        if ! run "$img" "$in" file "$flag" >/dev/null; then caught=1; break; fi
-      done
-      if [ "$caught" = 0 ]; then echo "httpd-check selftest: the wrong reference '$flag' agrees with $img"; fail=1; fi
+    caught=0
+    for in in $inputs; do
+      if ! run "$in" file "$flag" >/dev/null; then caught=1; break; fi
     done
+    if [ "$caught" = 0 ]; then echo "httpd-check selftest: the wrong reference '$flag' agrees with the binary"; fail=1; fi
   done
-  [ "$fail" = 0 ] && echo "httpd-check selftest: every wrong reference disagrees with both binaries"
+  [ "$fail" = 0 ] && echo "httpd-check selftest: every wrong reference disagrees with the binary"
   exit "$fail"
 fi
 
 fail=0; n=0
-for img in $MP_IMGS; do
-  for how in file pipe; do
-    for in in $inputs; do run "$img" "$in" "$how" "" || fail=1; n=$((n + 1)); done
-  done
+for how in file pipe; do
+  for in in $inputs; do run "$in" "$how" "" || fail=1; n=$((n + 1)); done
 done
 [ "$fail" = 0 ] && echo "httpd-check: $n runs agree with the reference"
 exit "$fail"

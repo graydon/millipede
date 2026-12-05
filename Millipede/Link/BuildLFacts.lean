@@ -79,12 +79,13 @@ theorem BuildLFacts.ifaced {o : Compile.Options} {m : ModSrcI} {sigMap : String 
   have h : sg.name ∈ m.imports.map (·.decl.name) := F.importNames ▸ List.mem_map_of_mem (F.out ▸ hsg)
   exact List.mem_map.1 h
 
-/-- Every successful `Mod.build` gives a part with `BuildLFacts`: the unit of the front, the
+/-- Every successful `Mod.buildPart` of a part without C functions gives a part with `BuildLFacts`: the unit of the front, the
 output with the module's declarations recorded and the passes of the compile. The compile's run is
 `ModRun.of_compile`; recording declarations changes no field the run reads. -/
 theorem Mod.buildPart_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : buildPart o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
-  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.buildPart_run h
+    {out : Mod.Out} (h : buildPart o m sigs = .ok out) (noC : m.cImports = []) :
+    ∃ P : Part, BuildLFacts o m sigs out P := by
+  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.buildPart_run h noC
   obtain ⟨ps, M⟩ := ModRun.of_compile hc
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
@@ -95,7 +96,7 @@ theorem Mod.buildPart_facts {o : Compile.Options} {m : ModSrcI} {sigs : String �
     ⟨M.passes, M.exports, M.stackLe, M.pins, M.base, M.names, M.noEntry, M.emit, M.guard, M.hasMain,
       M.noC, M.opts⟩
   refine ⟨⟨o, s, out₀.recordDecls m.decls, ps, [], fun _ => 0, fun _ => 0, fun _ => {}⟩,
-    ⟨rfl, rfl, him.2.1 ▸ S.noC, M', ?_, ?_, ?_, ⟨m', tab, hm', S⟩⟩⟩
+    ⟨rfl, rfl, noC, M', ?_, ?_, ?_, ⟨m', tab, hm', S⟩⟩⟩
   · -- the imported signatures carry the unit's import names, the interfaces' names
     show out₀.imports.map (·.name) = _
     rw [M.names, S.imports, him.1]

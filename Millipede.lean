@@ -129,7 +129,6 @@ public import Millipede.Meta.Program
 public import Millipede.Lib.Units
 public import Millipede.Lib.Alloc
 public import Millipede.Meta.Prove
-public import Millipede.Meta.Report
 public import Millipede.Top.Requests
 public import Millipede.Top.Tally
 public import Millipede.Analysis.Domain
@@ -168,7 +167,7 @@ public import Millipede.Target.CallArgs
 public import Millipede.Object.ElfRel.Format
 public import Millipede.Object.ElfRel.Write
 public import Millipede.Object.ElfRel.Read
-public import Millipede.Object.ElfRel.Objects
+public import Millipede.Object.ModuleC
 public import Millipede.Format.Seq
 public import Millipede.Meta.Format
 public import Millipede.Meta.FormatGen

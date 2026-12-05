@@ -694,7 +694,7 @@ gives the part of that compile, whose output records `m`'s declarations, the fac
 the layout `layoutL m' tab`. The part is compiled. -/
 theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : String → Option Mod.Sig}
     {s : Mod.Src} {out₀ : Mod.Out} {tab : TableL} (hm' : m' = m.optimize (libOptL o) ∨ m' = m)
-    (S : FrontShape m' s tab) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
+    (S : FrontShape m' s tab) (noC : m'.cImports = []) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
     (hcall : out₀.exports.all (exportCallable m) = true) :
     BuildIFacts o m' sigs (out₀.recordDecls m.decls) (Part.ofBuild o s out₀ m.decls) (layoutL m' tab) ∧
       (Part.ofBuild o s out₀ m.decls).CompiledI := by
@@ -705,7 +705,7 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
   have hex : m'.exports.map (·.conv.decl.name) = m.exports.map (·.conv.decl.name) := by
     rcases hm' with rfl | rfl <;> rfl
   obtain ⟨imps, ps, hI, hps, himp, hexps, -⟩ := Mod.compile_ok hc
-  refine ⟨⟨rfl, rfl, S.noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
+  refine ⟨⟨rfl, rfl, noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
   · -- the imported signatures carry the unit's import names, the interfaces' names
     obtain ⟨_, M⟩ := ModRun.of_compile hc
     show out₀.imports.map (·.name) = _
@@ -861,16 +861,17 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     · show (layoutL m' tab).fnOf e.mem.idx = out₀.imports.length + _
       rw [hR, himp, hbase]; omega
 
-/-- Every successful `Mod.build` gives, for the module `m'` its front compiled, which is the
+/-- Every successful `Mod.buildPart` of a part without C functions gives, for the module `m'` its front compiled, which is the
 optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
 theorem Mod.buildPart_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : buildPart o m sigs = .ok out) :
+    {out : Mod.Out} (h : buildPart o m sigs = .ok out) (noC : m.cImports = []) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h noC
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
-  obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall
+  have noC' : m'.cImports = [] := by rcases hm' with rfl | rfl <;> simpa [ModSrcI.optimize] using noC
+  obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S noC' hc hcall
   exact ⟨m', _, _, hm', F, C⟩
 
 end Comp.X64

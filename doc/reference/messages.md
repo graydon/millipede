@@ -39,7 +39,6 @@ The tests are in `Tests/MpDef.lean`, `Tests/MpDef2.lean`, `Tests/Usability.lean`
 | ``unknown function `g` (not an earlier `mp def` or `mp extern`)`` | a function may call only functions defined before it |
 | `` `g` was not defined because of the error above `` | the definition of `g` failed. Fix that error first. |
 | `` `g` was not defined because of the error at its `mp def` `` | the same, from `mp program` |
-| `` `g`: failed. Its `mp def` stopped with the error reported there … `` | `#mp_report` of a function whose `mp def` failed, for example because the kernel rejected a theorem it generates. Nothing it generated can be cited. |
 | `` `f` has no normal form (declared under `set_option mp.normalForm false`), so `g` cannot have one … `` | a caller of such a function must be declared under the same option. Its contract, `g.spec`, needs the normal form too. |
 | `` `f` expects 2 argument(s), got 1 `` | a call has the wrong number of arguments |
 | ``parameter `p` of `bump` is `&mut Pt`: pass `&mut p` for a place `p` `` | a reference parameter needs a reference argument |

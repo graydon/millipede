@@ -10,8 +10,7 @@ public import Lean
 An endorsement lets a call of one function return results with a lower label than its arguments,
 so the flow theorems hold only up to the values the endorsers return, and the user must know where
 each endorsement is and why it is legitimate. This module keeps what the commands of
-Millipede/Meta/Label.lean record about endorsements, and it prints them for `#mp_endorsements` and
-`#mp_report`.
+Millipede/Meta/Label.lean record about endorsements, and it prints them for `#mp_endorsements`.
 
 `mp policy p := base endorse f from ℓ to ℓ' because "…" by thm` records one `EndorseDecl` for each
 endorsement it declares: the policy, the function, the two labels, the reason, the theorems cited
@@ -97,22 +96,5 @@ def sitesOf (u : FlowUse) (fn : String) : List String :=
 /-- The declarations of the endorsements `ens` of a policy. -/
 def declsOf (env : Environment) (ens : List (String × Expr × Expr)) : List EndorseDecl :=
   ens.filterMap fun (fn, src, dst) => findDecl env fn src dst
-
-/-- The report of the flow check of `decl`: the endorsements its derivation uses, with where each
-is called, and those of its policy that it does not use. Empty when `decl` was not checked. -/
-def reportLines (env : Environment) (decl : Name) : MetaM (List String) := do
-  let some u := (flowUses.getState env).find? (·.decl == decl) | return []
-  let ds := declsOf env u.ens
-  let polS := toString (← ppExpr u.pol)
-  let used := ds.filter fun d => !(sitesOf u d.fn.toString).isEmpty
-  let unused := ds.filter fun d => (sitesOf u d.fn.toString).isEmpty
-  let mut out := [s!"information flow under `{polS}`: {used.length} endorsement(s) used"]
-  for d in used do
-    out := out ++ (describe d).map ("  " ++ ·) ++
-      [s!"    called in {", ".intercalate ((sitesOf u d.fn.toString).map (s!"`{·}`"))}"]
-  for d in unused do
-    out := out ++ [s!"  unused: endorse {short d.fn.toString} from {d.srcS} to {d.dstS} \
-      (declared in `{d.policy}`)"]
-  return out
 
 end Millipede.Meta.Endorse

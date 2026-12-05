@@ -35,8 +35,7 @@ Importing this module provides `mp def`, `mp extern`, `mp program`, `mp prove`, 
 - `Millipede.Meta.Iface` handles `mp interface`, a structure of Core functions, normal forms and
   contracts, and `mp implementation`.
 - `Millipede.Meta.Auto` provides `mp_auto`, the usual proof of a contract or of obligations.
-- `Millipede.Meta.Prove` provides `mp prove`, which dispatches on the target and records the
-  theorems proved for `#mp_report`.
+- `Millipede.Meta.Prove` provides `mp prove`, which dispatches on the target.
 
 Every command works under Lean `variable` binders. A definition that uses a variable is generic,
 and every declaration it generates is a Lean term over the variables it takes. The modules use

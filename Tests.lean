@@ -157,3 +157,4 @@ public import Tests.EmitModHttpd
 public import Tests.RefExport
 public import Tests.ModSrcI
 public import Tests.Build
+public import Tests.CInterop

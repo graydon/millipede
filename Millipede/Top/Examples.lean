@@ -273,14 +273,14 @@ theorem ticks.safe : ticks.Safe := Program.safe_of_total _ (by decide) (by decid
 theorem readcount.safe : readcount.Safe := Program.safe_of_total _ (by decide) (by decide)
 
 /-- The instances that `mpc` knows, each with a name, a description, the program and its safety
-proof. `revchunks` is not among them while `Mod.build` refuses its `&mut` slice view passed by
-signature. -/
+proof. -/
 def registry : List Entry :=
   [mp_entry% "exit42" "exit(42)" exit42,
    mp_entry% "hello" "write(1, \"hello, world\\n\"); exit(0)" hello,
    mp_entry% "sum" "exit status = 0 + 1 + ... + 9 = 45, computed by a loop" sum,
    mp_entry% "ticks" "reactor: writes tick\\n four times, then exit(3)" ticks,
    mp_entry% "readcount" "reactor: counts the bytes of its input (read), exit status = the count" readcount,
+   mp_entry% "revchunks" "reactor with a byte buffer: reads up to 16 bytes into it (read into a slice), reverses them in place through a slice passed to a helper loop, writes them (write of a slice); exit 0 at end of input" revProg,
    mp_entry% "pooltally" "reactor with a pool: reads bytes, allocs a node per byte (unchecked alloc!) holding up to 8 keys live, frees them; exit status = sum of the bytes mod 256" PoolTally.prog,
    mp_entry% "reqspool" "reactor, a client of the allocator interface over the bitmap pool (Reqs Pool8.impl): per input byte c serves (c, c+1, c+2) in a fresh arena; exit status = sum of (3c + 3) mod 256" ReqsPool.prog,
    mp_entry% "reqsbump" "the same client over the bump arena (Reqs Bump8.impl): same behaviour" ReqsBump.prog]

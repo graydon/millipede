@@ -94,8 +94,6 @@ the linearized code that re-enters the body then passes a tick, which the instru
 * the pair `p[i], p[j]` anywhere but as the place of a two-place borrow;
 * a borrow body or callee whose handed-back values are not its references;
 * a `&mut` slice borrow or callee whose body does not meet the hand-back condition `Exp.HB`;
-* a `&mut` slice view passed to a function by its signature, whose hand-back the signature does
-  not show;
 * a slice view `p[lo..lo+len]` passed to a function by its signature whose slice length argument
   is not the atom `len`;
 * a reference call whose `&mut` argument goes through a `Slots` cell that an earlier argument on
@@ -2377,7 +2375,7 @@ def _root_.Millipede.Place.lenAtom? {varTypes : List Ty} : {t : Ty} → Place va
   | _, .rangeS _ _ len => some len
   | _, _ => none
 
-/-- Each shared view argument `p[lo..lo+len]` of a call by signature follows the owned argument of
+/-- Each view argument `p[lo..lo+len]` of a call by signature follows the owned argument of
 its slice parameter's length, and that argument is the view's own atom `len`, so the length word
 that the call passes counts exactly the view's cells. `key` is the key of the argument before the
 first one, when it is owned. -/
@@ -2385,11 +2383,10 @@ def _root_.Millipede.RArgs.lensOk {varTypes : List Ty} : {ps os : List Ty} → R
     Option (Nat ⊕ List UInt8) → Bool
   | _, _, .nil, _ => true
   | _, _, .own a as, _ => as.lensOk (some a.lenKey)
-  | _, _, .shr p as, key =>
+  | _, _, .shr p as, key | _, _, .mut p as, key =>
     (match p.lenAtom? with
       | some l => key == some l.lenKey
       | none => true) && as.lensOk none
-  | _, _, .mut _ as, _ => as.lensOk none
 
 /-- The callee's slice parameters are views, as in a slice borrow's body. Each is used only through
 its elements, and a `&mut` one meets the hand-back condition, followed by the later `&mut`
@@ -2441,7 +2438,7 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp fnSig
       k.memOk
   | _, _, .call _ _ => true
   | _, _, .callRef (ps := ps) (r := r) _ args k =>
-    args.memOk && args.mutOk [] && (args.views 0).all (fun v => !v.2) && args.lensOk none &&
+    args.memOk && args.mutOk [] && args.lensOk none &&
       decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) && k.memOk
 
 /-! ## Refusal messages
@@ -2559,8 +2556,6 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
       if !args.mutOk [] then
         some "a reference call with several `&mut` arguments on one root where a later one goes \
           through a `Slots` cell whose occupancies an earlier one may change (RArgs.mutOk)"
-      else if !(args.views 0).all (fun v => !v.2) then
-        some "a `&mut` slice view passed to a function by its signature"
       else if !args.lensOk none then
         some "a slice view passed to a function by its signature whose length argument is not the view's length"
       else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then k.memWhy

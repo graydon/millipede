@@ -41,8 +41,7 @@ refused. An endorsement for confidentiality is a declassification, which is the 
 The checker checks that the reason is given, that the endorsement lowers a label, and that each
 cited theorem is proved and mentions `f` or a function `f` calls. Whether the reason and the
 theorem justify trusting the results is the user's to judge, so `#mp_endorsements` lists every
-endorsement of a policy with the checks that use it, and `#mp_report` lists those a program's
-check uses.
+endorsement of a policy with the checks that use it.
 
 The key-value server checks with its
 input buffer untrusted and its store trusted because its requests pass through the generated

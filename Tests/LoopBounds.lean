@@ -1,10 +1,8 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Meta.Report
 public import Millipede.Meta.EmitUnit
 meta import Millipede.Meta.MpDef
-meta import Millipede.Meta.Report
 meta import Millipede.Meta.EmitUnit
 
 @[expose] public section

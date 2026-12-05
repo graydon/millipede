@@ -1,9 +1,7 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Meta.Report
 meta import Millipede.Meta.MpDef
-meta import Millipede.Meta.Report
 
 @[expose] public section
 
@@ -290,29 +288,5 @@ mp def growW : UInt64 := do
     acc := acc +% i
   acc
 example := @growW.exp_run
-
-/-! ## Wrapping arithmetic into an index
-
-`Wraps.count`, which `#mp_report` prints for each function, counts the indices and slice bounds
-that are the result of a wrapping `+% -% *%`. `nextW` indexes with `i +% 1` and `nextO` with
-`i + 1`, and `maskW` masks a wrapping sum with `&&&`, which does not count. -/
-
-set_option mp.autoSafe false in
-mp def nextW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i +% 1; a[j.toUsize]
-set_option mp.autoSafe false in
-mp def nextO (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i + 1; a[j.toUsize]
-set_option mp.autoSafe false in
-mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i +% 1) &&& 7; a[j.toUsize]
-set_option mp.autoSafe false in
-mp def sliceW (b : Arr UInt8 16) (n : UInt64) : UInt64 :=
-  let m := n *% 2
-  let r := &b[0...<m.toUsize]
-  r.len.toUInt64
-
-example : Wraps.count nextW.exp = 1 := by decide
-example : Wraps.count sliceW.exp = 1 := by decide
-
-example : Wraps.count nextO.exp = 0 := by decide
-example : Wraps.count maskW.exp = 0 := by decide
 
 end Millipede.Tests.Overflow

@@ -165,7 +165,7 @@ end ModSrcI
 namespace ModSrcI
 
 /-- The source of a program `p` without a library of named functions as one module named `name`
-that imports and exports nothing and holds `p` as its root program. -/
+that imports and exports nothing, holds `p` as its root program and declares the C functions `p` calls. -/
 def ofProgram (name : String) (p : Program) : ModSrcI where
   name := name
   imports := []
@@ -173,7 +173,7 @@ def ofProgram (name : String) (p : Program) : ModSrcI where
   own := .nil
   exports := []
   root := some ⟨p.State, p.init, p.step⟩
-  cImports := []
+  cImports := p.cExts
   decls := []
 
 end ModSrcI

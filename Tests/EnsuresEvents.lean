@@ -3,12 +3,10 @@ module
 public import Millipede.Meta.MpDef
 public import Millipede.Top.Trace
 public import Millipede.Meta.Reach
-public import Millipede.Meta.Report
 public import Millipede.Top.Examples
 meta import Millipede.Meta.MpDef
 meta import Millipede.Top.Trace
 meta import Millipede.Meta.Reach
-meta import Millipede.Meta.Report
 meta import Millipede.Top.Examples
 
 @[expose] public section
@@ -49,8 +47,7 @@ postcondition: from a live world the contract holds, and from a halted world not
   branches on, one that states a call made in one branch only, one that counts the iterations
   after a `break`, and one that counts a call after `exit`. `exitThenGreet` has the true contract
   of the last, and `greetOne` a contract that gives only the number of events.
-* `cnt2` is `cnt` with its step's contract proved later by `mp prove`; `#mp_report` says that
-  the trace theorem waits for it, and then names `cnt2.events_reach`.
+* `cnt2` is `cnt` with its step's contract proved later by `mp prove`, which then gives `cnt2.events_reach`.
 
 Seeded bug, checked by hand: stating the final world of `f.spec` as `⟨evs, e⟩` instead of
 `⟨w.events ++ evs, e⟩` leaves `greet` and `helloE` unproved and this file fails.
@@ -406,8 +403,7 @@ mp def exitedP (exited : Bool) ensures exited = false : Unit :=
   ()
 
 set_option mp.autoSpec false in
-/-- A program whose step's contract is not yet proved has no trace theorem yet, and
-`#mp_report` says so. -/
+/-- A program whose step's contract is not yet proved has no trace theorem yet. -/
 mp def cntStep2 (c : &mut UInt64)
     ensures (c = 3 → events = [exitEvent 0] ∧ exited) ∧
       (c ≠ 3 → events = [writeCall.event (oracle.answer history writeCall)] ∧ exited = false ∧
@@ -423,16 +419,8 @@ mp def cntStep2 (c : &mut UInt64)
 
 mp program cnt2 (root : UInt64) init cntInit step cntStep2
 
-/-- trace from the contracts of init and step: waits for `mp prove Millipede.Tests.EnsuresEvents.cntStep2.spec` -/
-#guard_msgs (substring := true) in
-#mp_report cnt2
-
 mp prove cntStep2.spec := by mp_auto
 
 example := @cnt2.events_reach
-
-/-- trace from the contracts of init and step: `Millipede.Tests.EnsuresEvents.cnt2.events_reach` -/
-#guard_msgs (substring := true) in
-#mp_report cnt2
 
 end Millipede.Tests.EnsuresEvents

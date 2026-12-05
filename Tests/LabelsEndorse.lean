@@ -1,9 +1,7 @@
 module
 
 public import Millipede.Meta.Label
-public import Millipede.Meta.Report
 meta import Millipede.Meta.Label
-meta import Millipede.Meta.Report
 
 @[expose] public section
 
@@ -29,7 +27,7 @@ integrity endorser given a secret.
 With `mp.flow.seedBug 3` the checker treats as an endorser every function that any policy
 declares one, and builds a derivation of `useLen` under `base`, which the kernel rejects.
 `#mp_endorsements` lists every endorsement of a policy with where it is used, or that it is
-unused, and the flow part of `#mp_report` lists exactly the endorsements a check used.
+unused, and `#mp_endorsements` lists exactly the endorsements a check used.
 -/
 
 namespace Millipede.Tests.LabelsEndorse
@@ -229,7 +227,7 @@ mp policy polUnused := pol
 endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
   because "its result is a length of at most 64, which every buffer it is used with holds"
   by clampLen.spec
-  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61
+  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:59
   used by the checks of `LabelsEndorse.useLen`, `LabelsEndorse.echo` -/
 #guard_msgs in
 #mp_endorsements pol
@@ -238,36 +236,14 @@ endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
 endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
   because "its result is a length of at most 64, which every buffer it is used with holds"
   by clampLen.spec
-  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61
+  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:59
   unused: no flow check under this policy calls it
 endorse LabelsEndorse.same from Integ.untrusted to Integ.trusted
   because "an equality test on untrusted data"
   cites no theorem
-  declared in `Millipede.Tests.LabelsEndorse.polUnused` at Tests.LabelsEndorse:226
+  declared in `Millipede.Tests.LabelsEndorse.polUnused` at Tests.LabelsEndorse:224
   unused: no flow check under this policy calls it -/
 #guard_msgs in
 #mp_endorsements polUnused
-
--- The flow part of `#mp_report` for the program and for `login`: the endorsements used, each with
--- where it is called, and those of the policy that the check does not use.
-open Lean Elab Command in
-run_cmd do
-  let expect (d : Name) (ls : List String) : CommandElabM Unit := do
-    let got ← liftTermElabM (Meta.Endorse.reportLines (← getEnv) d)
-    unless got == ls do throwError "report of {d}:\n{String.intercalate "\n" got}"
-  expect ``echo [
-    "information flow under `pol`: 1 endorsement(s) used",
-    "  endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted",
-    "    because \"its result is a length of at most 64, which every buffer it is used with holds\"",
-    "    by clampLen.spec",
-    "    declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61",
-    "    called in `LabelsEndorse.rStep`"]
-  expect ``login [
-    "information flow under `cpol`: 1 endorsement(s) used",
-    "  endorse LabelsEndorse.same from Conf.secret to Conf.pub",
-    "    because \"it reveals one bit, whether the guess is the secret, which the protocol answers\"",
-    "    by same.spec",
-    "    declared in `Millipede.Tests.LabelsEndorse.cpol` at Tests.LabelsEndorse:212",
-    "    called in `LabelsEndorse.login`"]
 
 end Millipede.Tests.LabelsEndorse

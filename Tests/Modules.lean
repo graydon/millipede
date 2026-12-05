@@ -4,11 +4,9 @@ public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 public import Millipede.Top.Requests
 public import Millipede.Top.Examples
-public import Millipede.Meta.Report
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
 meta import Millipede.Top.Requests
-meta import Millipede.Meta.Report
 -- The reports and the checks below read the bodies of the programs' functions.
 import all Millipede.Lib.Pool
 import all Millipede.Lib.Bump
@@ -138,40 +136,6 @@ end
 example : ∀ (A : Alloc UInt64) (a : A.S) (v : UInt64),
     ⦃A.Inv a ∧ A.used a < A.cap⦄ Echo.echo A a v ⦃fun r => r.1 = v ∧ A.Inv r.2.1⦄ :=
   Echo.echo.spec
-
-/-! ## Reports
-
-`#mp_report` says what is proved once for a generic definition, and gives the figures of a
-program at an instance. -/
-
-/--
-info: Millipede.Tests.Modules.Echo.echo: generic over 1 variable(s); proved once, for every value of them (figures: at a closed instance, `#mp_report` of a program)
-  obligations automatic; contract automatic
--/
-#guard_msgs in
-#mp_report Echo.echo
-
-/--
-info: program Millipede.Examples.ReqsBump.prog
-  root            80 bytes (in main's data block)
-  footprint       321 bytes (root + the larger of init's and step's values)
-  main data       224 bytes (the entry function's data block)
-  stack           ≤ 704 bytes (the image's stack size), ≤ 1528 bytes (p.stackOwn X64.frameModel)
-  steps           init ≤ 1217, each step ≤ 4327 instructions (X64.costModel)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.costModel, which the backend checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 283)
-  code            8192 bytes (x64 Linux ELF)
-safe for sizes of bits: 32 and 64 (`safe`)
-functions (stack ≤ bytes under X64.frameModel; obligations; contract)
-  Millipede.Examples.Reqs.init: stack x64 312; obligations automatic (proved once); contract automatic
-  Millipede.Examples.Reqs.serve: stack x64 384; obligations automatic (proved once); contract automatic
-  Millipede.Examples.Reqs.step: stack x64 584; obligations automatic (proved once); contract automatic
-  Millipede.Lib.Alloc.alloc!: stack x64 184; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.free: stack x64 176; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.get: stack x64 176; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.new: stack x64 152; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
--/
-#guard_msgs in
-#mp_report ReqsBump.prog
 
 /-! ## Rejected: looking through the abstraction -/
 

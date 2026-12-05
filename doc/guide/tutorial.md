@@ -462,24 +462,7 @@ step. That statement holds of models of the x64 instructions, of Linux's `read`,
 and of the ELF loader, which are trusted and are tested against qemu and the GNU tools. It says
 nothing about what you meant, so no theorem says that `brackets` checks brackets.
 
-## 11. Measuring
-
-`#mp_report` prints a program's figures and how each proof was made:
-
-```lean
--- [tutorial:report]
-#mp_report brackets
-```
-
-For `brackets` on x64 the root takes 176 bytes, the stack bound is 880 bytes, `init` runs at most
-2,185 instructions and each step at most 8,238, and the code takes 16,384 bytes. The counts are
-bounds, not measurements. Each function follows with its stack bound and the status of its proofs,
-where "automatic" means that no line of proof was written, "mp_auto" a one-line
-`mp prove … := by mp_auto`, and "by hand" any other `mp prove`. No function of `brackets` needed a
-written proof, and `scripts/measure/proof-burden.sh` counts 126 lines of program, 33 of contracts and 25 of
-proofs in the whole file.
-
-## 12. When something goes wrong
+## 11. When something goes wrong
 
 The [messages](../reference/messages.md) part of the reference lists the messages beyond those
 shown here, the [surface reference](../reference/surface.md) describes every command, and the

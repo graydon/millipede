@@ -2,7 +2,7 @@ module
 
 public import Tests.Build
 public import Tests.ElfRel
-public import Millipede.Object.ElfRel.Objects
+public import Millipede.Object.ModuleC
 public import Millipede.Top.Examples
 public import Tests.Sep.Modular
 public import Millipede.Meta.EmitUnit
@@ -10,7 +10,7 @@ meta import Tests.Build
 meta import Millipede.Meta.EmitUnit
 meta import Tests.ElfRel
 meta import Tests.Sep.Modular
-meta import Millipede.Object.ElfRel.Objects
+meta import Millipede.Object.ModuleC
 meta import Millipede.Top.Examples
 
 @[expose] public section

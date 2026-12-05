@@ -2,13 +2,12 @@ module
 
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Units
-public import Millipede.Meta.Report
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Units
-meta import Millipede.Meta.Report
 meta import Millipede.Meta.EmitUnit
+meta import Millipede.Top.BuildOne
 
 @[expose] public section
 
@@ -340,14 +339,6 @@ example : ∀ oracle n, BrInv (brackets.run oracle n).root := brackets.inv
 #eval Mod.writeOne brackets ".lake/brackets"
 -- [/tutorial:compile]
 
-
-/-! ## Step 11: measuring
-
-The report is not under `#guard_msgs`, because its figures change with the compiler. -/
-
--- [tutorial:report]
-#mp_report brackets
--- [/tutorial:report]
 
 end Millipede.Tests.Tutorial
 

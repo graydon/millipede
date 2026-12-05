@@ -90,7 +90,7 @@ Part of the design ([index](README.md)).
 
 - **Context.** Wrapping is defined but on a size, index or budget it is usually a bug.
 - **Decision.** Arithmetic on sizes, indices and budgets uses the plain obligated or the checked forms; wrapping there is audited (doc/design/obligations.md).
-- **Consequence.** The library uses plain `+`; `#mp_report` lists wrapping indices (deviation 7). Cited in code as "doc/design/decisions.md (decision 14)".
+- **Consequence.** The library uses plain `+`. Cited in code as "doc/design/decisions.md (decision 14)".
 
 ### 15. References are machine pointers
 

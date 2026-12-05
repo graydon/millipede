@@ -94,6 +94,8 @@ theorem callable_eq (m : ModSrcI) : callable m.exportNames = Mod.exportCallable 
 the theorems `thms` for the ledger. It runs the front, with the refusals of `Mod.build`'s front. -/
 def of (o : Compile.Options) (m : ModSrcI) (prog : String × String := ("", ""))
     (thms : List String := []) : Except String ModUnit := do
+  unless m.cImports.isEmpty do
+    throw s!"module {m.name}: a build unit does not record the declarations of C functions"
   let s ← Mod.front o m
   pure { name := m.name, opt := o.opt, src := s, imports := importsOf m, exports := m.exportNames,
          decls := m.decls, prog, thms }
@@ -119,8 +121,14 @@ theorem build_eq {o : Compile.Options} {m : ModSrcI} {prog : String × String} {
     (sigs : String → Option Mod.Sig) :
     u.build o' sigs = Mod.buildPart { o' with opt := o.opt } m sigs := by
   have hf := Mod.front_opt (o := o) (o' := { o' with opt := o.opt }) rfl m
+  have hc : m.cImports.isEmpty = true := by
+    cases hc : m.cImports.isEmpty
+    · simp [of, hc, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+    · rfl
   unfold of at h
+  simp only [hc] at h
   unfold build Mod.buildPart
+  simp only [hc, ite_true]
   -- the front ran when the unit was written, and the unit holds its result
   rw [← hf]
   cases hfr : Mod.front o m with

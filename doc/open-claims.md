@@ -56,21 +56,13 @@ a theorem proves it or when it is listed here.
 
 The compiler refuses each of the following with an error that names it, so the soundness theorems
 are not affected.
-- `Mod.build` refuses the module `Examples.Httpd.Response` built from its emitted source
-  `M.modSrcI` (Tests/EmitModHttpd.lean), because its instance `OutBuf.putDec$512` passes a `&mut`
-  view of part of an array to a function by its signature, and `Examples.Httpd.Server` and
-  `Examples.Httpd.Main`, whose imports Response exports, are refused in turn. The whole server as
-  one module is refused for the same reason (in `OutBuf.putDec$128`), so its image is not built and
-  the run of the server against a reference (attic/scripts/check/httpd-check.sh, with
-  attic/Examples/Httpd/Image.lean) is disabled.
 - A program over a library of `mp program` is compiled by `Mod.build` as its closed program
   (`ModSrcI.ofProgram`), so a callee is lowered at each call path rather than once as a member. As
   members, the library's functions have no reference views, so a call with reference arguments of a
   member, such as `pop`'s call of `free` in `pooltally`, is lowered as a reference call while the
   member is compiled at the convention of its types, and the front of the caller's part refuses the
   call. A source of the library's members waits for views built from the functions' modes, as
-  `#mp_emit_mod` builds them. `revchunks` is left out of the registry because `Mod.build` refuses its
-  `&mut` slice view passed by signature.
+  `#mp_emit_mod` builds them.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, because the backend passes no word on the
   stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
@@ -120,12 +112,14 @@ are not affected.
 - A place with a selector under a slice or a pair is refused, which only hand-written Core has.
 - An extern call that writes is refused unless its output is exactly one mutable slice or, for a C
   function, exactly one `&mut UInt64` parameter that receives the second result word.
-- `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
-  no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
-  the system linker on x64 Linux, whose run is proved sound under an assumption about what the
-  system linker and the loader do. `Mod.build` refuses a module
-  that declares C functions; calls of C functions from modules and calls of a module's exports from
-  C are to be rebuilt on `Mod.build` as imports and exports by signature. A C function that returns two
+- Millipede's linker refuses a module that calls a C function (`mp extern c`), because it resolves
+  no symbol outside the program; `Mod.object` writes the module for the system linker instead. A
+  build unit (`ModUnit.of`) refuses a module that declares C functions, because the unit file does
+  not record their declarations. A C call is a Core extern event lowered to a System V `call` of its
+  own (`X64.cCallBlock`), not a call of an import by signature through `callSigCode`, because an
+  extern's buffer parameters are slices of byte arrays of any length, which no `FSig` states; making
+  a C function an import needs an `mp extern c` that declares an interface with such a parameter. A
+  C function that returns two
   words declares its second word as a `&mut UInt64` parameter, and the result type
   `(UInt64 × UInt64)` is refused because Core binds one result word. The x64 selector accepts such
   a call only when the address of the second word's place is in a preserved register and the call
@@ -225,13 +219,11 @@ Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp
 each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
 each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`). A
 `callRef` by signature passes each argument in one word as the callee's convention says, a reference
-argument as the address of its place, and a shared slice as the address of its first cell after
-its owned length parameter's word, of which the callee reads as many cells as the length word says;
-a view passed by signature must have its own length atom as that argument (`RArgs.lensOk`). The
-callee writes the `&mut` referents in place. A `&mut` slice by signature is refused: the length
-word is an input only, so the signature does not say that the callee hands the view back with its
-occupancy unchanged, and supporting it needs a hand-back condition in the contract; the
-contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). The memory
+argument as the address of its place, and a slice as the address of its first cell after its
+owned length parameter's word, of which the callee reads or writes as many cells as the length word
+says; a view passed by signature must have its own length atom as that argument (`RArgs.lensOk`).
+The callee writes the `&mut` referents in place and keeps every full cell of a `&mut` slice full;
+the contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). The memory
 refinement of the lowering (`lowerM_sound`, Millipede/Compile/LowerSound.lean) holds at every
 `fnSigs`, for a call by signature, with or without reference arguments, whose open run hooks its
 callee with a hook that realizes the callee's meaning within its charge (`lowerCallSig_sound`,
@@ -347,7 +339,6 @@ Modules and brands:
   the contracts of `init` and `step`.
 - Interfaces state no relations of cost or size between operations, and there is no syntax for
   the footprint of each arena.
-- `#mp_report` lists a generic client's interface operations, not the functions behind them.
 - Keys are branded by the type of their arena, not by the arena value, so two arenas of one type
   share a key type.
 - A generic function over an implementation variable has no `f.wf`, so a closed caller of it in
@@ -370,8 +361,7 @@ Modules and brands:
 
 Contracts and quantities:
 - `f.safe` and `f.spec` are two proofs, where obligations.md asks for one `vcgen` run.
-- `exactTo` and `cmp` across scales are not built, the casts `KiB n` and `q.val` are not listed by
-  `#mp_report`, a unit cannot have a scale given by a size parameter, and the only carrier is `U64`.
+- `exactTo` and `cmp` across scales are not built, a unit cannot have a scale given by a size parameter, and the only carrier is `U64`.
 - The listing of wrapping operators covers indices and slice bounds only, not loop bounds, conversions
   of quantities, or flows through fields and arguments, and `scripts/check/audit.sh` does not check it.
 
@@ -476,14 +466,18 @@ theorems below left the build with them, each with what replaces it.
   `ModuleStack.Statement` (Top/Behaviour.lean, Top/ModuleBounds.lean): stated of the bytes of the old
   `Mod.buildOne`; their analogues over `Mod.build` are not stated.
 - `ModulesSoundC.Statement`, `ModuleC.Statement`, `ModCSel.Statement`, `ModCSrc.Statement`, the C call
-  proofs of Link/C/ and Link/CCall*.lean, CEnv, CReach and CDriveProof, and `Mod.objectCDbg_code`: C
-  interop is to be rebuilt on `Mod.build` as imports by signature.
+  proofs of Link/C/ and Link/CCall*.lean, CEnv, CReach and CDriveProof, and `Mod.objectCDbg_code`. The
+  soundness of `Mod.buildPart` (`Mod.buildPart_run` and the facts built on it) covers parts without C
+  functions. A part with C functions compiles on `Mod.x64TgtC`, and its soundness needs the trusted
+  C-ABI premise that each C call is answered by the environment's event and returns as the System V
+  ABI says, stated nowhere yet; the next step states it as one `Statement` over `ImpIface` built from
+  the declaration's cost and stack.
 - `ModUnit.build_eq` and `ModUnit.buildAll_eq` are restated over `Mod.build`; the stub form
   (`Mod.buildI`, `Mod.frontI`, `BuildI.Compiled.Statement`) has no replacement, as `Mod.build` is its
   successor.
 
 Tests and checks disabled with it, each because the code it exercises is gone: the C object tests
-(Tests/CExtern, RefExport's C program, FramePtr, Debug, Contract/Probe, Contract/PadProbe,
+(Tests/CExtern, RefExport's C program, which scripts/check/cinterop-check.sh replaces, FramePtr, Debug, Contract/Probe, Contract/PadProbe,
 GenModules, ModBuildRun and scripts/check/cext-check, refexport-check, fp-check, debug-check,
 contract-check, padding-check, genmod-check, modbuild-check), the tests of the body-reading front and
 its proofs (Tests/ModFront, ModulePadded, DeclHash, ModSrcs, Build, BuildSound, BuildSoundUses), and

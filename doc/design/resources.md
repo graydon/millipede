@@ -155,7 +155,7 @@ contract need not mention it.
 
 ## Reports
 
-For a closed program, the command `#mp_report` prints the evaluated figures: the bytes of the
+For a closed program, the figures are the bytes of the
 root, the footprint, the entry function's data block, the stack bound and the instructions allowed per
 reactor step on each target, and the size of the compiled image. The stack bound is also written
 into the image, as the stack size the program asks the kernel for.
@@ -175,5 +175,4 @@ is built. See [../open-claims.md](../open-claims.md).
 | `Exp.CostWithin`, `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
 | `Program.stackOwn`, `Program.mainData`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
 | the machine's stack within the image's request, `ModuleStack.Statement` (open) | Millipede/Top/ModuleBounds.lean |
-| `#mp_report` | Millipede/Meta/Report.lean |
 | figures for the example programs | [../measurements.md](../measurements.md) |

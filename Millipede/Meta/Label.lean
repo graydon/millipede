@@ -31,7 +31,7 @@ The checker walks the Core term `f.exp`, callees included, computes the label of
 builds a derivation of `Flows pol cap ⊥ Λ f.exp r`, which the kernel checks. It defines `f.flows`
 and `f.flow_sound`, the instance of `Flows.sound`, whose statement lists the policy's endorsers by
 name. The checker records which endorsements the derivation uses and in which functions' bodies, for
-`#mp_endorsements` and `#mp_report`. With `constant_time b`, every test, `match`, loop condition,
+`#mp_endorsements`. With `constant_time b`, every test, `match`, loop condition,
 index and divisor must have a label at most `b`, and `f.ct_sound` is the instance of `Flows.steps`.
 When the term breaks a rule, the checker reports where the flow ends, its label and the sources of
 the data that reached it. A loop's labels are found by iterating the loop's rule until they no
@@ -2449,7 +2449,7 @@ The command checks what it can check of an endorsement. `f` must be an `mp def`,
 above `ℓ`, since an endorsement that lowers nothing is a mistake, the reason must not be empty, and
 each cited theorem must be a proved proposition that does not depend on `sorryAx` and whose
 statement mentions `f` or a function that `f` calls. Whether the theorem and the reason justify
-trusting `f`'s results is the user's to judge, and `#mp_endorsements` and `#mp_report` show them
+trusting `f`'s results is the user's to judge, and `#mp_endorsements` shows them
 wherever the endorsement is used. -/
 
 /-- `endorse f from ℓ to ℓ' because "reason" by thm, …` declares `f` an endorser. -/

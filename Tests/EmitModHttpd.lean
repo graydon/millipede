@@ -16,8 +16,8 @@ meta import Examples.Httpd.Main
 `Mod.build` then compiles in the order of their imports, each against the signatures that the
 modules before it export. A module that the build refuses is reported with the refusal and left
 out, so a module after it that imports it is refused for want of its signatures. The front of
-each module, which reads no signature, gives that module's own refusal. The messages below are
-the census of what the build of the server from interfaces accepts today.
+each module, which reads no signature, gives that module's own refusal. Every module builds, and
+the outputs are linked into the server's image, which scripts/check/httpd-check.sh runs.
 -/
 
 #mp_emit_mod ".lake/test-emitmod/httpd-units" for Examples.Httpd.Bytes
@@ -70,13 +70,11 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
 #guard_msgs (whitespace := lax) in
 #eval srcs.map fun m => (m.name, m.exports.length, m.imports.length, m.refs.length)
 
--- Each module that holds a function or the program, built in order: its output's export and
--- import counts, or the refusal.
+-- Each module that holds a function or the program, built in order: the number of its parts, or
+-- the refusal.
 /-- info: ["Examples.Httpd.Bytes: ok, 4 parts", "Examples.Httpd.Decimal: ok, 1 parts", "Examples.Httpd.Content: ok, 26 parts",
   "Examples.Httpd.ReqLine: ok, 5 parts", "Examples.Httpd.Headers: ok, 6 parts",
-  "Examples.Httpd.Response: module Examples.Httpd.Response.Httpd.OutBuf.putDec$512: function Examples.Httpd.Response.Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
-  "Examples.Httpd.Server: module Httpd.apply: the signature of import Httpd.bodyLen records another convention or more stack than its interface",
-  "Examples.Httpd.Main: module Examples.Httpd.Main: the signature of import Httpd.initR records another convention or more stack than its interface"] -/
+  "Examples.Httpd.Response: ok, 107 parts", "Examples.Httpd.Server: ok, 45 parts", "Examples.Httpd.Main: ok, 1 parts"] -/
 #guard_msgs (whitespace := lax) in
 #eval results.map fun (n, r) => match r with
   | .ok os => s!"{n}: ok, {os.length} parts"
@@ -85,8 +83,7 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
 -- Each module's front on its own: the number of functions of its unit, or its refusal.
 /-- info: ["Examples.Httpd.Bytes: front ok, 4 functions", "Examples.Httpd.Decimal: front ok, 1 functions",
   "Examples.Httpd.Content: front ok, 26 functions", "Examples.Httpd.ReqLine: front ok, 5 functions",
-  "Examples.Httpd.Headers: front ok, 6 functions",
-  "Examples.Httpd.Response: module Examples.Httpd.Response.Httpd.OutBuf.putDec$512: function Examples.Httpd.Response.Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
+  "Examples.Httpd.Headers: front ok, 6 functions", "Examples.Httpd.Response: front ok, 107 functions",
   "Examples.Httpd.Server: front ok, 45 functions", "Examples.Httpd.Main: front ok, 0 functions"] -/
 #guard_msgs (whitespace := lax) in
 #eval unitFns.map fun (n, r) => match r with
@@ -100,5 +97,14 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
 #eval (unitFns.filterMap fun (n, r) => r.toOption.map (n, ·)) |> fun us =>
   ((us.flatMap fun (n, fns) => fns.map (n, ·)).filter fun (n, f) =>
     us.any fun (n', fns') => n' < n && fns'.contains f).map (·.2) |>.eraseDups |>.length
+
+-- The modules linked into the server's image for x64 Linux, which scripts/check/httpd-check.sh runs.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let .ok img := Mod.link (Mod.x64Tgt {}) (results.filterMap (·.2.toOption)).flatten | return false
+  IO.FS.createDirAll ".lake/test-emitmod"
+  IO.FS.writeBinFile ".lake/test-emitmod/httpd-x64" ⟨img.toArray⟩
+  return true
 
 end Millipede.Tests.EmitModHttpd

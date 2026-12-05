@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Top.LedgerTab
-public import Millipede.Object.ElfRel.Objects
+public import Millipede.Object.ElfRel.Write
 
 @[expose] public section
 

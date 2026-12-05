@@ -33,6 +33,10 @@ stages=(
   "scripts/check/modsrci-check.sh --selftest"
   "scripts/check/modsrcl-check.sh"   # modules compiled by Mod.build, every call by signature, linked and run
   "scripts/check/modsrcl-check.sh --selftest"
+  "scripts/check/cinterop-check.sh"   # module objects linked with C by the system tools, in both directions
+  "scripts/check/cinterop-check.sh --selftest"
+  "scripts/check/httpd-check.sh"   # the HTTP server, its modules compiled by Mod.build and linked, against a reference
+  "scripts/check/httpd-check.sh --selftest"
   "scripts/check/build-check.sh"   # build units of three modules written by ModUnit.writeAll, compiled and linked by mpc --build
   "scripts/check/build-check.sh --selftest"
   "scripts/check/scale-check.sh"   # 12,000 functions compiled by mpc --build within a bound on CPU time

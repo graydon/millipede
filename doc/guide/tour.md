@@ -57,7 +57,7 @@ once for each target, and everything above it is shared.
 |---|---|
 | `Millipede/Core/` | types, layouts, terms, value and cost semantics, stack bound, borrow checker, obligations, quantities, programs |
 | `Millipede/Extern/` | events, oracles, the world |
-| `Millipede/Meta/` | `mp def` and the other commands, `deriving Data`, contracts, interfaces, `#audit`, `#mp_report`, `#mp_compile`; the only code that imports Lean's elaborator |
+| `Millipede/Meta/` | `mp def` and the other commands, `deriving Data`, contracts, interfaces, `#audit`, `#mp_compile`; the only code that imports Lean's elaborator |
 | `Millipede/Analysis/` | the verified interval analyser |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, Flat, Lin, Asm, `lower`, `linearize`, the generic assembler, and their proofs |
@@ -375,8 +375,7 @@ borrowing on names so that errors point at the source, and emits the Core term `
 generates declarations that the kernel checks. `f` is an ordinary Lean function equal to the
 meaning of `f.exp`, and `f.exp_denote` is the equation between the two. `f.wf` is the checker's
 verdict, `f.safe` the proof of the obligations, and with `ensures`, `f.spec` the proof of the
-contract. `mp program` builds a `Program` from two such functions, and `#mp_report` prints its
-figures and how each obligation and contract was proved.
+contract. `mp program` builds a `Program` from two such functions.
 
 The elaborator need not be trusted, because every theorem about a program is about the term
 `f.exp`, which the compiler compiles, and `f.exp_denote` ties that term to the function `f` that

@@ -3,12 +3,10 @@ module
 public import Tests.FormatKV
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
-public import Millipede.Meta.Report
 public import Millipede.Format.ServeCode
 meta import Tests.FormatKV
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
-meta import Millipede.Meta.Report
 meta import Millipede.Format.ServeCode
 -- A proof below unfolds functions of these modules.
 import all Millipede.Format.ServeCode

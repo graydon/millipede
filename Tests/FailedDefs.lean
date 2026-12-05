@@ -1,10 +1,8 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Meta.Report
 public import Millipede.Meta.EmitUnit
 meta import Millipede.Meta.MpDef
-meta import Millipede.Meta.Report
 meta import Millipede.Meta.EmitUnit
 
 @[expose] public section
@@ -14,7 +12,7 @@ meta import Millipede.Meta.EmitUnit
 
 `mp def` waits for the kernel's check of each theorem it generates, so a theorem that the kernel
 rejects is an error of the `mp def` itself. The function is then not registered:
-a caller, `mp program`, `#mp_report`, `#mp_emit_unit` and `mp_entry%` all refuse it, and `#audit`
+a caller, `mp program`, `#mp_emit_unit` and `mp_entry%` all refuse it, and `#audit`
 rejects the theorem, which Lean keeps as a constant that depends on itself. The test-only option
 `mp.selftest.badProof` gives the generated theorems of one name, such as `exp_denoteM`, a proof the
 kernel rejects.
@@ -51,14 +49,6 @@ mp def caller (s : &mut UInt64) : Unit := fStep (&mut s)
 #guard_msgs in
 mp program fp (root : UInt64) init fInit step fStep
 
-/-- error: `fStep`: failed. Its `mp def` stopped with the error reported there, so it has no proved obligations or contract and cannot be called or compiled -/
-#guard_msgs in
-#mp_report fStep
-
-/-- error: `fp` is neither a program nor an `mp def` -/
-#guard_msgs in
-#mp_report fp
-
 /-- error: Unknown constant `fp` -/
 #guard_msgs in
 #mp_emit_unit fp "unused"
@@ -78,9 +68,5 @@ but it is expected to have type
 #guard_msgs in
 set_option mp.selftest.badProof "safe" in
 mp def g (x : UInt64) requires x < 5 : UInt64 := x + 1
-
-/-- error: `g`: failed. Its `mp def` stopped with the error reported there, so it has no proved obligations or contract and cannot be called or compiled -/
-#guard_msgs in
-#mp_report g
 
 end Millipede.Tests.FailedDefs

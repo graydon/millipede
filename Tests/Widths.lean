@@ -1,9 +1,7 @@
 module
 
 public import Millipede.Meta.EmitUnit
-public import Millipede.Meta.Report
 meta import Millipede.Meta.EmitUnit
-meta import Millipede.Meta.Report
 
 @[expose] public section
 
@@ -14,7 +12,7 @@ The largest size `Word.max` is `2^32 - 1` or `2^64 - 1`, and a program is proved
 targets of each width whose value its proof can use. This suite declares a program whose `step`
 needs 64-bit sizes and a program that needs neither. The first gets only `p.safe64`, the message
 at `mp program` names its chain of `requires`, and its driver entry records the width 64. The
-second gets `p.safe` and its entry records both widths. `#mp_report` lists the functions that need 64-bit sizes. With the seeded bug
+second gets `p.safe` and its entry records both widths. With the seeded bug
 `width-both`, the entry of the first program records both widths, and the kernel refuses it.
 -/
 
@@ -84,20 +82,6 @@ def narrowEntry : Entry := mp_entry% "narrow" "a step whose sizes fit 32 bits" n
 #guard wideEntry.widths == [64]
 #guard narrowEntry.widths == [32, 64]
 #guard narrowEntry.narrow == ""
-
-/-! ## The report -/
-
-/-- safe for sizes of bits: 64 only (`safe64`); `Millipede.Tests.Widths.wideStep` requires `Word.max = 2^64 - 1`, through `Millipede.Tests.Widths.wideStep` → `Millipede.Tests.Widths.big` -/
-#guard_msgs (substring := true) in
-#mp_report wideProg
-
-/-- 64-bit only (requires `Word.max = 2^64 - 1`): Millipede.Tests.Widths.big, Millipede.Tests.Widths.wideStep -/
-#guard_msgs (substring := true) in
-#mp_report wideProg
-
-/-- safe for sizes of bits: 32 and 64 (`safe`) -/
-#guard_msgs (substring := true) in
-#mp_report narrowProg
 
 /-! ## The seeded bug `width-both`
 

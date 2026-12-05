@@ -406,7 +406,7 @@ def certified (f : Name) : MetaM (Option (Option Nat × Nat × Nat)) := do
     return some (some ((kernelBools env flagsE).getD [] |>.filter id).length, nOv, nOther)
   return some (none, nOv, nOther)
 
-/-- `certified f` in words, for `#mp_analyse` and `#mp_report`. -/
+/-- `certified f` in words, for `#mp_analyse`. -/
 def certifiedMsg (f : Name) : MetaM (Option String) := do
   let some (k?, nOv, nOther) ← certified f | return none
   let env ← getEnv

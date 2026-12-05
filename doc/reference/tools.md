@@ -7,7 +7,6 @@ the proofs it rests on, together with the compiler backend `mpc`.
 |---|---|
 | `#mp_cost f`, `#mp_cost f with costModel` | prints the static cost bound of `f` |
 | `#mp_analyse f` | prints what the analyser certified for `f` |
-| `#mp_report X` | prints a program's figures and how each proof was made |
 | `#mp_emit_unit p "dir"` | writes a program's build unit, the program as one module |
 | `#mp_emit_mod "dir"`, `#mp_emit_mod "dir" for M` | writes the interface unit of a Lean module and declares its source `M.modSrcI` |
 | `lake exe mpc --build UNIT… -o FILE` | compiles build units in order and links them |
@@ -36,35 +35,6 @@ overflow obligations and other partial operations, and whether `f.safe` is prove
 #mp_analyse closerOf
 -- `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (0 overflow, 1 other partial
 -- operations); `safe` proved
-```
-
-## #mp_report
-
-`#mp_report X` prints the figures of a program and the status of its proofs. `X` is an
-`mp program`, any other constant of type `Program`, or an `mp def`.
-
-For a program, the report gives the size of the root, the static footprint, the entry function's data block `p.mainData`, the
-stack bound and the number of instructions of `init` and of each step, and the size of the
-compiled image. The instruction counts are bounds computed from
-the cost model, not measurements. The report then lists each function the program calls, with
-its stack bound on each target and how its obligations and contract were established. The status
-is one of `none`, for a function with nothing to prove, `automatic`, `mp_auto`, `by hand` or
-`open`. A generic function is marked as proved once. The report also notes how many
-times wrapping arithmetic flows into an index or a slice bound, and what the analyser certified.
-A line after the figures says for which widths of a size the program is proved safe, and for a
-program proved at one width it names the chain of `requires` that needs the wider size. A line
-`64-bit only` lists the functions whose `requires` states `Word.max = 2^64 - 1`.
-When `step` has a contract about events, a line after the figures names the trace theorem
-`p.events_reach`, or says that it waits for `mp prove` of the step's contract.
-
-For a generic `mp def`, the report gives the number of variables and how its proofs were
-established, and it has no figures, which exist only at a closed instance. From
-`Tests/Modules.lean`:
-
-```text
-Millipede.Tests.Modules.Echo.echo: generic over 1 variable(s); proved once, for every value of
-them (figures: at a closed instance, `#mp_report` of a program)
-  obligations automatic; contract automatic
 ```
 
 ## Core passes and the library

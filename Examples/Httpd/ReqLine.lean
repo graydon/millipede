@@ -118,26 +118,6 @@ mp def versionAt (s : &[UInt8; N]) (j le : UInt64)
   if ma != '1' || mi > '1' then return 3
   if mi == '0' then 1 else 2
 
-set_option mp.autoSpec false in
-/-- The request line in `[0, le)` of `s`, against `reqLine`. -/
-mp def parseReqLine (s : &[UInt8; N]) (le : UInt64)
-    requires le ≤ s.len
-    ensures RL.Rel (Slots.bytes s s.len) result (reqLine ((Slots.bytes s s.len).take le)) ∧
-      result.thi ≤ le : RL := do
-  let i := scan (&s) 0 le (.byte ' ') true
-  if i >= le then return RL.err 400
-  let j := scan (&s) (i +% 1) le (.byte ' ') true
-  if j >= le then return RL.err 400
-  if !methodOk (&s) i then return RL.err 400
-  if !targetOk (&s) i j then return RL.err 400
-  let v := versionAt (&s) j le
-  if v == 0 then return RL.err 400
-  if j -% i -% 1 > maxTargetW then return RL.err 414
-  if v == 3 then return RL.err 505
-  let m := methodAt (&s) i
-  if m == .other then return RL.err 501
-  { status := 0, meth := m, tlo := i +% 1, thi := j, minor := v -% 1 }
-
 mp prove methodOk.spec := by
   intro s sl i
   vcgen [methodOk]
@@ -217,6 +197,26 @@ mp prove versionAt.spec := by
   all_goals subst_vars
   all_goals simp only [decide_eq_false_iff_not] at *
   all_goals grind
+
+set_option mp.autoSpec false in
+/-- The request line in `[0, le)` of `s`, against `reqLine`. -/
+mp def parseReqLine (s : &[UInt8; N]) (le : UInt64)
+    requires le ≤ s.len
+    ensures RL.Rel (Slots.bytes s s.len) result (reqLine ((Slots.bytes s s.len).take le)) ∧
+      result.thi ≤ le : RL := do
+  let i := scan (&s) 0 le (.byte ' ') true
+  if i >= le then return RL.err 400
+  let j := scan (&s) (i +% 1) le (.byte ' ') true
+  if j >= le then return RL.err 400
+  if !methodOk (&s) i then return RL.err 400
+  if !targetOk (&s) i j then return RL.err 400
+  let v := versionAt (&s) j le
+  if v == 0 then return RL.err 400
+  if j -% i -% 1 > maxTargetW then return RL.err 414
+  if v == 3 then return RL.err 505
+  let m := methodAt (&s) i
+  if m == .other then return RL.err 501
+  { status := 0, meth := m, tlo := i +% 1, thi := j, minor := v -% 1 }
 
 mp prove parseReqLine.spec := by
   intro s sl le

@@ -87,8 +87,7 @@ mp prove catStep.safe := by mp_auto [ByteBuf.Inv]
 ```
 
 When `f` is generic, `mp prove f.safe` and `mp prove f.spec` are proved once, under the same
-variables. `#mp_report` shows for each function whether its obligations and contract were proved
-automatically, by a one-line `mp_auto`, or by hand.
+variables. 
 
 ## mp_auto
 

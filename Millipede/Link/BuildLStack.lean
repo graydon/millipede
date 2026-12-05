@@ -253,17 +253,18 @@ def BuildLStack.Statement : Prop :=
     compile (x64Tgt o) o s sigs = .ok out₀ → m'.ByBodyFresh →
     StackCounts m' (Part.ofBuild o s out₀ decls) (m'.stackIdx tab)
 
-/-- Every successful `Mod.build` gives, for the module `m'` its front compiled, a compiled part
+/-- Every successful `Mod.buildPart` of a part without C functions gives, for the module `m'` its front compiled, a compiled part
 with the facts `BuildIFacts`, and, when `m'`'s calls by body name none of its functions and
 imports, the facts `BuildIStackFacts` of the same part, given `BuildLStack.Statement`. -/
 theorem Mod.buildPart_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : buildPart o m sigs = .ok out) :
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : buildPart o m sigs = .ok out) (noC : m.cImports = []) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI ∧ (m'.ByBodyFresh → Nonempty (BuildIStackFacts m' P)) := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h noC
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
-  obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall
+  have noC' : m'.cImports = [] := by rcases hm' with rfl | rfl <;> simpa [ModSrcI.optimize] using noC
+  obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S noC' hc hcall
   refine ⟨m', _, _, hm', F, C, fun hfresh => ?_⟩
   have K := hstack m.decls S hc hfresh
   exact ⟨{ fnIdx := m'.stackIdx tab

@@ -212,7 +212,7 @@ mp extern c "memchr" cMemchr (s : &[U8]) (c : UInt64) : UInt64
 `cost` bounds the function's instructions by an expression of numerals, word parameters and the
 lengths `s.len` of the buffers it reads, joined by `+` and `*`. `stack` gives the deepest stack the
 function uses in bytes, counted from the stack pointer at the call, with everything it calls and
-the x64 red zone included. Both are trusted, and the ledger and `#mp_report` list them. A call of
+the x64 red zone included. Both are trusted, and the ledger lists them. A call of
 the function adds its stack to the program's stack bound `p.stackOwn`, and a C function without
 `stack` leaves the program without a bound, which `p.stackBound` gives as `none`. The kernel's
 cost table of the program, `p.sysCost`, charges each call its declared cost, and a function

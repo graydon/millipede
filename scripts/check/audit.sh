@@ -12,7 +12,7 @@ cd "$(dirname "$0")/../.."
 source scripts/host.sh
 export PATH="$HOME/tools/bin:$PATH"
 
-lake build Millipede MillipedeLink Millipede.Meta.Audit Millipede.Meta.ProofStats >/dev/null
+lake build Millipede MillipedeLink Millipede.Meta.Audit >/dev/null
 
 echo "-- #audit (all of Millipede and MillipedeLink) --"
 out=$(mp_lean --stdin <<'LEAN' 2>&1

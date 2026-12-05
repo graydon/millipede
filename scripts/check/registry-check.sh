@@ -69,7 +69,32 @@ done
 # with stdin closed `read` fails; the result is an error and not 1, and the program exits with 0
 rc=0; $RUN "$tmp/pooltally" <&- >/dev/null 2>&1 || rc=$?
 [ "$rc" = 0 ] || { echo "registry-check: pooltally with stdin closed: exit $rc, expected 0"; fail=1; }
-# `revchunks` is not registered while Mod.build refuses its `&mut` slice view passed by signature.
+# `revchunks` reads its input into a byte buffer (`read` into a mutable slice), reverses each
+# chunk in place through a slice passed to a helper, writes it out (`write` of a slice), and
+# exits 0 at end of input. The expected output, computed here independently, is each 16-byte
+# block of the input reversed, because a regular file is read in full blocks.
+both revchunks "$tmp/revchunks"
+revexp() { python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); sys.stdout.buffer.write(b"".join(d[i:i+16][::-1] for i in range(0,len(d),16)))' "$1"; }
+check_rev() {
+  local input="$1" want="$2" rc=0
+  $RUN "$tmp/revchunks" < "$input" > "$tmp/revout" || rc=$?
+  if [ "$rc" != 0 ]; then echo "registry-check: revchunks < $(basename "$input"): exit $rc, expected 0"; return 1; fi
+  if ! cmp -s "$tmp/revout" "$want"; then echo "registry-check: revchunks < $(basename "$input"): wrong output"; return 1; fi
+}
+nr=0
+printf 'hello, world\n' > "$tmp/r0"; printf '\ndlrow ,olleh' > "$tmp/r0.want"
+check_rev "$tmp/r0" "$tmp/r0.want" || fail=1; nr=$((nr + 1))
+printf '' > "$tmp/r1"; printf '' > "$tmp/r1.want"; check_rev "$tmp/r1" "$tmp/r1.want" || fail=1; nr=$((nr + 1))
+for len in 1 2 3 4 5 7 8 9 15 16 17 31 33 255 1000 4096; do
+  head -c "$len" /dev/urandom > "$tmp/rr$len"
+  revexp "$tmp/rr$len" > "$tmp/rr$len.want"
+  check_rev "$tmp/rr$len" "$tmp/rr$len.want" || fail=1
+  nr=$((nr + 1))
+done
+# with stdin closed `read` fails with a count above 16, and the program exits with status 1 and writes nothing
+rc=0; $RUN "$tmp/revchunks" <&- > "$tmp/revout" 2>/dev/null || rc=$?
+[ "$rc" = 1 ] || { echo "registry-check: revchunks with stdin closed: exit $rc, expected 1"; fail=1; }
+[ -s "$tmp/revout" ] && { echo "registry-check: revchunks with stdin closed: unexpected output"; fail=1; }
 # One client of the allocator interface (`Reqs`, proved once against `Alloc`) is compiled against
 # the bitmap pool (`reqspool`) and the bump arena (`reqsbump`). Each input byte c is served in a
 # fresh arena and the exit status is sum(3c + 3) modulo 256, computed here independently. Both
@@ -105,5 +130,5 @@ if [ "${1:-}" = "--selftest" ]; then
   if check_in pooltally "$tmp/in1" 39 >/dev/null; then echo "registry-check: selftest: a wrong status was accepted"; fail=1; fi
   echo "registry-check: selftest OK"
 fi
-[ "$fail" = 0 ] && echo "registry-check: OK (8 instances on $ARCH; pooltally on $((n + 3)) inputs and closed stdin; reqspool and reqsbump on $nq inputs each, agreeing, and closed stdin)"
+[ "$fail" = 0 ] && echo "registry-check: OK (9 instances on $ARCH; pooltally on $((n + 3)) inputs and closed stdin; revchunks on $nr inputs and closed stdin; reqspool and reqsbump on $nq inputs each, agreeing, and closed stdin)"
 exit "$fail"

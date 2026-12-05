@@ -1,4 +1,3 @@
-import Millipede.Meta.Report
 import Millipede.Meta.EmitUnit
 
 /-! Audit program 3: a framed-protocol parser. Frames on stdin are `len:u8, payload[len], sum:u8`
