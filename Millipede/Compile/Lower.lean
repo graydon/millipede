@@ -94,6 +94,8 @@ the linearized code that re-enters the body then passes a tick, which the instru
 * the pair `p[i], p[j]` anywhere but as the place of a two-place borrow;
 * a borrow body or callee whose handed-back values are not its references;
 * a `&mut` slice borrow or callee whose body does not meet the hand-back condition `Exp.HB`;
+* a `&mut` slice view passed to a function by its signature, whose hand-back the signature does
+  not show;
 * a reference call whose `&mut` argument goes through a `Slots` cell that an earlier argument on
   the same root may empty;
 * a loop bound of `2^64` or more, an extern call with more than `FR - REXT` argument words, a slice
@@ -2409,7 +2411,7 @@ def _root_.Millipede.Exp.memOk : {varTypes : List Ty} → {t : Ty} → Exp fnSig
       k.memOk
   | _, _, .call _ _ => true
   | _, _, .callRef (ps := ps) (r := r) _ args k =>
-    args.memOk && args.mutOk [] && (args.views 0).isEmpty &&
+    args.memOk && args.mutOk [] && (args.views 0).all (fun v => !v.2) &&
       decide (ps.length + (if resPtr r then 1 else 0) ≤ ABIW) && k.memOk
 
 /-! ## Refusal messages
@@ -2527,8 +2529,8 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
       if !args.mutOk [] then
         some "a reference call with several `&mut` arguments on one root where a later one goes \
           through a `Slots` cell whose occupancies an earlier one may change (RArgs.mutOk)"
-      else if !(args.views 0).isEmpty then
-        some "a slice view passed to a function of another module"
+      else if !(args.views 0).all (fun v => !v.2) then
+        some "a `&mut` slice view passed to a function by its signature"
       else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then k.memWhy
       else some "a call that passes more than six words: its parameters and a result pointer"
 

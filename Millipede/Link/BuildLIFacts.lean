@@ -155,8 +155,9 @@ theorem addsFn_addRefMember {fnSigs : List FSig} (targets : List CallTarget) (na
     (modes : RModes ps os) (body : Exp fnSigs ps (.pair r (.tup os))) {st : LSt} (h : st.t.Good) :
     AddsFn (Mod.addRefMember targets name modes body) name st := by
   unfold Mod.addRefMember addKeyM
-  obtain ⟨g1, g2⟩ := grows_codeM _ (grows_lowerTA targets body _ _ _ _) st h
-  obtain ⟨a1, a2, a3⟩ := addFnT_grows ⟨_, _, ((CallKey.codeM _ (lowerTA [] body _ _ _ _ targets)) st).1, _, _, _⟩ g1
+  obtain ⟨g1, g2⟩ := grows_codeM _ (grows_seq (grows_emit _) (grows_lowerTA targets body _ _ _ _)) st h
+  obtain ⟨a1, a2, a3⟩ := addFnT_grows ⟨_, _, ((CallKey.codeM _ (seqM (emitM _)
+    (lowerTA [] body _ _ _ _ targets))) st).1, _, _, _⟩ g1
   refine ⟨a1, g2.trans a2, ⟨_, a3, by simp [refMemberKey]; split <;> (try split) <;> rfl, ?_⟩⟩
   simp only [Tab.Fn.isImport, CallKey.codeM]
   split <;> simp [seqM]
@@ -234,9 +235,7 @@ theorem addMember_adds {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {name :
   split at h
   · split at h
     · split at h
-      · split at h
-        · cases h; exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addRefMember _ _ _ _ hg)
-        · cases h
+      · cases h; exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addRefMember _ _ _ _ hg)
       · cases h
     · split at h
       · cases h; exact (fun A => ⟨A.good, A.grows, A.fn⟩) (addsFn_addFnSigExit _ _ _ _ hg)
@@ -628,9 +627,7 @@ theorem addMember_cases {m : ModSrcI} {s : FSig} {mem : FMem s m.ownSigs} {name 
     · rename_i v hv
       split at h
       · rename_i Bv hBv
-        split at h
-        · cases h; exact .inr ⟨v, Bv, hv, hBv, rfl⟩
-        · cases h
+        cases h; exact .inr ⟨v, Bv, hv, hBv, rfl⟩
       · cases h
     · rename_i hv
       split at h

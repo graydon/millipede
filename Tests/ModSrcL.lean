@@ -12,12 +12,13 @@ meta import Tests.RefExport
 /-!
 # Modules whose libraries are lowered by signature
 
-`Mod.buildAllL` compiles modules A and B of `Tests.Sep.C`, written by hand as `ModSrcI`s in
+`Mod.buildAllL` compiles modules A, B and C of `Tests.Sep.C`, written by hand as `ModSrcI`s in
 `Tests.ModSrcI`, with every call by signature and every own function compiled once at the convention
-its types give. A exports the reference function `sum2`. Module C, whose step passes a view of part
-of an array to `sum2`, is compiled by `Mod.buildI` against their signatures. A second program of two modules exports `RefExport.bump`, whose `&mut` parameter is
-updated in place, from module `lib` and calls it from the root of module `main`. The images are
-written to `.lake/test-modsrcl`, and scripts/check/modsrcl-check.sh runs each and checks its exit
+its types give. A exports the reference function `sum2`, and module C's step passes it a view of part
+of an array. A second program of two modules exports `RefExport.bump`, whose `&mut` parameter is
+updated in place, from module `lib` and calls it from the root of module `main`. A third program of
+two modules exports `addVia`, whose body addresses its word parameter, so its entry code stores the
+word to its own memory. The images are written to `.lake/test-modsrcl`, and scripts/check/modsrcl-check.sh runs each and checks its exit
 status.
 -/
 
@@ -29,22 +30,15 @@ set_option mp.autoSafe false
 
 /-! ## The modules of `Tests.Sep.C` -/
 
-/-- The outputs of modules A and B of `Tests.Sep.C` under options `o`, then of C compiled by
-`Mod.buildI` against their signatures, because C passes a view of part of an array to `A.sum2`,
-which a call with reference arguments by signature does not lower yet. -/
-def outsL (o : Compile.Options) : Except String (List Mod.Out) := do
-  let ab ← Mod.buildAllL o [srcA, srcB]
-  pure (ab ++ [← Mod.buildI o srcC (Mod.sigsOf ab)])
+/-- The outputs of modules A, B and C of `Tests.Sep.C` under options `o`. C's step passes a view of
+part of an array to `A.sum2`, as the address of the view's first cell. -/
+def outsL (o : Compile.Options) : Except String (List Mod.Out) :=
+  Mod.buildAllL o [srcA, srcB, srcC]
 
--- A compiles each of its eight functions once, and B its one.
+-- The number of exported symbols and of imports of each module.
 /-- info: Except.ok [("Tests.Sep.A", 8, 0), ("Tests.Sep.B", 1, 3), ("Tests.Sep.C", 2, 6)] -/
 #guard_msgs in
 #eval (outsL {}).map (·.map fun o => (o.name, o.exports.length, o.imports.length))
-
--- C's step passes a view of part of an array to `sum2`, which the lowering by signature refuses.
-/-- info: Except.error "module Tests.Sep.C: function Millipede.Tests.Sep.C.cStep is outside the lowered fragment: a slice view passed to a function of another module" -/
-#guard_msgs in
-#eval (Mod.buildAllL {} [srcA, srcB, srcC]).map (·.length)
 
 /-! ## `bump` across two modules -/
 
@@ -99,6 +93,88 @@ def srcMain : ModSrcI where
 /-- The outputs of `lib` and `main`. -/
 def outsBump : Except String (List Mod.Out) := Mod.buildAllL {} [srcLib, srcMain]
 
+/-! ## A reference member that addresses its word parameter
+
+`addVia` takes a word `n` and a `&mut` word, and its body passes `&n` to `peekW`, so the body keeps
+`n` in its own memory. Its convention still passes `n` as a word, as its modes give it
+(`SigConv.ofModes`), and its entry code stores the word to the bytes where the body keeps `n`. -/
+
+/-- The word that `x` refers to. -/
+mp def peekW (x : &UInt64) : UInt64 := x
+
+/-- Adds `n` to `r`, reading `n` through a reference. -/
+mp def addVia (n : UInt64) (r : &mut UInt64) : Unit := do
+  r := r +% peekW (&n)
+
+/-- The signature of `addVia`. -/
+abbrev addViaSig : FSig :=
+  ⟨[Ty.u64, Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ addVia.req env⟩
+
+/-- The interface of `addVia`: `n` in a word and `r` by reference, updated in place. -/
+def addViaDecl : IfaceDecl :=
+  { name := "Millipede.Tests.ModSrcL.addVia", fsig := addViaSig, post := fun _ _ _ => True,
+    conv := SigConv.ofModes (.mut (.own .nil) : RModes [Ty.u64, Ty.u64] [Ty.u64]) Ty.unit,
+    decl := ⟨"Millipede.Tests.ModSrcL.addVia", 0⟩, ceil := 0, stackCeil := 4096 }
+
+/-- `addVia`'s interface with the split of its result. -/
+def ifAddVia : IfaceConv := .ofRef addViaDecl (.mut (.own .nil)) rfl
+
+/-- The module that exports `addVia` and keeps `peekW` to itself. -/
+def srcVia : ModSrcI where
+  name := "via"
+  imports := []
+  ownSigs := _
+  own := ((FLib.nil (importSigs := [])).cons "Millipede.Tests.ModSrcL.peekW"
+      ⟨[Ty.u64], Ty.u64.pair (Ty.tup []), fun env => env.wf ∧ peekW.req env⟩ .nil peekW.lexp).cons
+    "Millipede.Tests.ModSrcL.addVia" addViaSig (.cons .here .nil) addVia.lexp
+  exports := [⟨ifAddVia, .here⟩]
+  root := none
+  cImports := []
+  decls := []
+  refs := [⟨_, _, Ty.unit, _, .mut (.own .nil), .here⟩, ⟨_, _, Ty.u64, _, .shr .nil, .there .here⟩]
+  stubs := .nil
+
+/-- Adds 2 to the root by `addVia` and exits with it once it reaches 20. -/
+mp def viaStep (r : &mut UInt64) : Unit := do
+  addVia 2 (&mut r)
+  if r == 20 then
+    let _x := C.sepExit r
+    ()
+  else ()
+
+/-- The root module, which calls `addVia` by its interface from its step. -/
+def srcViaMain : ModSrcI where
+  name := "viaMain"
+  imports := [ifAddVia]
+  ownSigs := _
+  own := FLib.nil.cons "Millipede.Tests.ModSrcL.viaStep"
+    ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ viaStep.req env⟩ (.cons .here .nil) viaStep.lexp
+  exports := []
+  root := some ⟨Ty.u64, C.cInit.lexp.rename .nil,
+    .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩
+  cImports := []
+  decls := []
+  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
+  stubs := .cons (.ref (.mut (.own .nil)) () rfl) .nil
+
+/-- The outputs of `via` and `viaMain`. -/
+def outsVia : Except String (List Mod.Out) := Mod.buildAllL {} [srcVia, srcViaMain]
+
+open Flat in
+/-- A statement of the table form stores a frame slot from `FR` up to the function's own bytes. -/
+def storesParam : Flat.Tab.Stmt → Bool
+  | .seq a b | .ite _ a b | .while a _ b => storesParam a || storesParam b
+  | .store _ (.slot b) _ (.slot r) => b == BP && FR ≤ r
+  | _ => false
+
+-- `addVia`'s body addresses `n`, its parameter number 1 counted from the last, which its
+-- convention passes as a word
+#guard !(addVia.lexp.wordParam 1)
+#guard (SigConv.ofModes (.mut (.own .nil) : RModes [Ty.u64, Ty.u64] [Ty.u64]) Ty.unit).wordParam 1
+-- so its function stores the arriving word to its own bytes at entry
+#guard ((Mod.frontLOf srcVia).toOption.bind fun s =>
+  (s.fns.find? (·.name == "Millipede.Tests.ModSrcL.addVia")).map (storesParam ·.body)) == some true
+
 /-! ## The images -/
 
 -- The images are written for scripts/check/modsrcl-check.sh, each with the exit status it must give.
@@ -108,11 +184,13 @@ def outsBump : Except String (List Mod.Out) := Mod.buildAllL {} [srcLib, srcMain
   let .ok sep := (outsL {}).bind (Mod.link (Mod.x64Tgt {})) | return false
   let .ok sepN := (outsL optNone).bind (Mod.link (Mod.x64Tgt optNone)) | return false
   let .ok bump := outsBump.bind (Mod.link (Mod.x64Tgt {})) | return false
+  let .ok via := outsVia.bind (Mod.link (Mod.x64Tgt {})) | return false
   IO.FS.createDirAll ".lake/test-modsrcl"
   IO.FS.writeBinFile ".lake/test-modsrcl/sep" ⟨sep.toArray⟩
   IO.FS.writeBinFile ".lake/test-modsrcl/sepN" ⟨sepN.toArray⟩
   IO.FS.writeBinFile ".lake/test-modsrcl/bump" ⟨bump.toArray⟩
-  IO.FS.writeFile ".lake/test-modsrcl/expected" s!"sep {C.expected}\nsepN {C.expected}\nbump 20\n"
+  IO.FS.writeBinFile ".lake/test-modsrcl/via" ⟨via.toArray⟩
+  IO.FS.writeFile ".lake/test-modsrcl/expected" s!"sep {C.expected}\nsepN {C.expected}\nbump 20\nvia 20\n"
   return true
 
 /-! ## Refusals -/

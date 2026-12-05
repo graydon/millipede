@@ -28,8 +28,7 @@ the compiled function and drops the empty callee.
 
 The front refuses a module that declares C functions, a root module that exports, a module whose own
 functions or imports share a name, an export whose interface names another member or records another
-convention than the member's types give, a reference member whose body keeps another set of owned
-parameters in frame slots than its types give, an export that may leave padding in its caller's memory
+convention than the member's types give, an export that may leave padding in its caller's memory
 that no exit store zeroes, a term outside the lowered fragment, and a table in which a call of an
 import is lowered at another signature than its interface's. `Mod.buildL` also refuses an import whose
 recorded signature has another convention than its interface or more stack than its ceiling
@@ -128,25 +127,26 @@ def addFnSigExit (targets : List CallTarget) (tg : CallTarget) {fnSigs : List FS
   let added := Tab.addFnT ⟨tg.sym, frame, rb.1, ret, (sigOps tg.conv ps).length, fr.data⟩ rb.2.t
   (added.1, { rb.2 with t := added.2 })
 
-/-- The key of the function compiled for a reference member with symbol `name`, body `body` and
-the modes of `args`, its own parameters: the key of a reference call of the member from its own
-parameters, with the exit stores `exit`. Each parameter arrives in one word, the value of a word
-parameter and otherwise the address of its referent, the `&mut` referents are written in place and
-only the declared result comes back. This is data. -/
-def refMemberKey {fnSigs : List FSig} {ps os : List Ty} {r : Ty} (name : String)
+/-- The key of the function compiled for a reference member with symbol `name`, convention `c`,
+body `body` and the modes of `args`, its own parameters, with the exit stores `exit`. Each parameter
+arrives in one word as `c` says, the value of a word parameter and otherwise the address of its
+referent or of the caller's copy. A word parameter that the body keeps in a slot stays in a slot, one
+that the body addresses lives in the function's own memory (`paramLocsSig`), the `&mut` referents
+are written in place and only the declared result comes back. This is data. -/
+def refMemberKey {fnSigs : List FSig} {ps os : List Ty} {r : Ty} (name : String) (c : SigConv)
     (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs ps ps os) (exit : List Stmt) : CallKey :=
-  let callee : CalleeFrame := callRefFrame body args
-  let P := callee.paramBytes
+  let locs := paramLocsSig c.wordParam body.wordParam ps 0 0
+  let P := ptrFrame c.wordParam ps 0 + if resPtr r then 8 else 0
   let ops := callOpsR r ps
-  let fr := max ops.length (callee.firstFree + body.slotNeed)
+  let fr := max ops.length (FR + slotsIn locs + body.slotNeed)
   if resPtr r then
-    ⟨name, callTl r args, callee.paramLocs, P + r.size, P, fr, [.slot RA], ops.length, true,
+    ⟨name, callTl r args, locs, P + r.size, P, fr, [.slot RA], ops.length, true,
       ops.length - FR - 1, none, exit⟩
   else if refWordRet r then
-    ⟨name, callTl r args, callee.paramLocs, P + r.size, P, fr, retSlots RX r.slotN, ops.length, false, 0,
+    ⟨name, callTl r args, locs, P + r.size, P, fr, retSlots RX r.slotN, ops.length, false, 0,
       some (RX, r.slotN), exit⟩
   else
-    ⟨name, callTl r args, callee.paramLocs, P + r.size, P, fr, [], ops.length, false, 0, none, exit⟩
+    ⟨name, callTl r args, locs, P + r.size, P, fr, [], ops.length, false, 0, none, exit⟩
 
 /-- The stores at the exit of a reference member with modes `modes` and declared result `r` that
 zero the padding of its `&mut` referents and of a result through memory. -/
@@ -156,19 +156,17 @@ def refExit {ps os : List Ty} (modes : RModes ps os) (r : Ty) : List Stmt :=
 namespace Mod
 
 /-- The function of a reference member with symbol `name`, modes `modes` and body `body`, added to
-the functions made so far unless an equal one is there, with its index. Its code is the code of the
-callee of the key `refMemberKey`, with its body lowered by signature at the call targets `targets`. -/
+the functions made so far unless an equal one is there, with its index. It takes its arguments at
+the convention of its modes (`SigConv.ofModes`) whatever its body does: its entry code moves each
+word to where the body keeps it and stores a word parameter that the body addresses to its own
+memory (`paramEntry`), and then runs its body lowered by signature at the call targets `targets`. -/
 def addRefMember (targets : List CallTarget) (name : String) {fnSigs : List FSig} {ps os : List Ty} {r : Ty}
     (modes : RModes ps os) (body : Exp fnSigs ps (.pair r (.tup os))) (st : LSt) : Nat × LSt :=
-  let k := refMemberKey name body (varRArgs modes) (refExit modes r)
+  let c := SigConv.ofModes modes r
+  let k := refMemberKey name c body (varRArgs modes) (refExit modes r)
   addKeyM k (k.n + body.ownData)
-    (k.codeM (lowerTA (targets := targets) [] body body.sbt k.tm ⟨k.locs, k.n, k.d⟩ (slotsIn k.locs))) st
-
-/-- Whether the body `body` of a reference member with modes `modes` keeps in frame slots exactly
-the owned parameters that the types give as words, so the reference member's code takes its
-arguments at the convention of its modes. -/
-def refWordsOk {fnSigs : List FSig} {ps os : List Ty} {t : Ty} (modes : RModes ps os) (body : Exp fnSigs ps t) : Bool :=
-  modes.convKinds body.wordParam 0 == modes.convKinds (Ty.wordAt ps) 0
+    (k.codeM (seqM (emitM (paramEntry c.wordParam body.wordParam ps 0 0))
+      (lowerTA (targets := targets) [] body body.sbt k.tm ⟨k.locs, k.n, k.d⟩ (slotsIn k.locs)))) st
 
 /-- The compile of member `mem` of module `m`, which has the body `B`, into the table `st`: its
 index, or a refusal. -/
@@ -181,8 +179,6 @@ def addMember (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (name : String) 
   | some v =>
     match m.own.body v.mem with
     | some Bv =>
-      unless refWordsOk v.modes Bv.body do
-        throw s!"module {m.name}: reference function {name} keeps other parameters in frame slots than its types give"
       pure (addRefMember (FRen.targets m.targetsL Bv.fnRen) name v.modes Bv.body st)
     | none => throw s!"module {m.name}: the reference view of {name} names an import"
   | none =>

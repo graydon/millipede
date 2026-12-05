@@ -11,9 +11,10 @@ public import Millipede.Compile.LowerCallRef
 A module calls a function of another module with reference arguments knowing only its signature.
 The call passes each argument in one word, as the callee's convention says: an owned word argument
 by value, any other owned argument as the address of a copy that the caller makes at its watermark,
-and a reference argument as the address of its place. The callee writes each `&mut` referent in
-place, so nothing is copied back after the call, and an open run runs the call in one step as the
-callee's hook. The run sees the same callee as for a call by signature with the declared result
+and a reference argument as the address of its place. A shared slice of an array or a view is the
+address of its first cell, since its length has no run-time word, and the callee reads only its full
+cells (`Ty.readBytes`). The callee writes each `&mut` referent in place, so nothing is copied back
+after the call, and an open run runs the call in one step as the callee's hook. The run sees the same callee as for a call by signature with the declared result
 (`importCallee`).
 
 `RefSigHookSound` is the contract of such a hook. From every entry whose argument words and memory
@@ -30,8 +31,9 @@ hook, and `LowerCallRefSig.Statement` says that the lowered call then simulates 
 Theorem map:
 - `lowerCallRefSig_sound` proves `LowerCallRefSig.Statement`. The argument passing is the one of a
   call with a body (`callRefArgs_pass`, Millipede/Compile/LowerCallRef.lean). The memory lowering
-  passes no slice and no whole view by signature, so every argument place is a plain live range
-  (`RArgs.refsLive_of`).
+  passes no `&mut` slice and no whole view by signature, so every argument place is live and holds
+  the bytes its callee reads (`RArgs.refsLive_of`, with `Ty.readBytes_le_sz`), and its bytes
+  represent the argument over its type's layout (`Place.arg_repr`).
 - `RArgs.argsHold_of` gives the hook's entry, and `RArgs.lent_ranges`, which uses
   `RArgs.refsApart_ranges`, with `LentFacts.refLent` shows the lent ranges apart and every
   protected byte outside them.
@@ -57,14 +59,37 @@ def _root_.Millipede.RModes.mutRanges (wp : Nat → Bool) :
   | _, _, .mut (t := t) m, w :: ws, j => (w.toNat, t.size) :: m.mutRanges wp ws (j + 1)
   | _, _, _, _, _ => []
 
-/-- The referents of the shared reference parameters of modes `modes`, with argument words `ws`,
-each as an address and a size. The callee reads them and does not write them. -/
+/-- The bytes of a shared referent `v` of type `t` that its callee reads. A value laid out as cells,
+such as a slice view, has its cells up to its first empty one, because a view of part of an array has
+its first `len` cells full and the memory past them may belong to someone else. Any other value has
+all of `t`'s bytes. -/
+def _root_.Millipede.Ty.readBytes (t : Ty) (v : t.carrier) : Nat :=
+  match t.data.shape, Data.occs v with
+  | .slots _ sh, [some l] => min t.size (sh.size * (l.takeWhile id).length)
+  | _, _ => t.size
+
+/-- The first value of an environment. -/
+def _root_.Millipede.Env.head {t : Ty} {ps : List Ty} : Env (t :: ps) → t.carrier
+  | .cons v _ => v
+
+/-- An environment without its first value. -/
+def _root_.Millipede.Env.tail {t : Ty} {ps : List Ty} : Env (t :: ps) → Env ps
+  | .cons _ env => env
+
+@[simp] theorem _root_.Millipede.Env.head_cons {t : Ty} {ps : List Ty} (v : t.carrier) (env : Env ps) :
+    (Env.cons v env).head = v := rfl
+@[simp] theorem _root_.Millipede.Env.tail_cons {t : Ty} {ps : List Ty} (v : t.carrier) (env : Env ps) :
+    (Env.cons v env).tail = env := rfl
+
+/-- The referents of the shared reference parameters of modes `modes`, with values `penv` and
+argument words `ws`, each as an address and the bytes the callee reads (`Ty.readBytes`). The callee
+reads them and does not write them. -/
 def _root_.Millipede.RModes.shrRanges :
-    {ps os : List Ty} → RModes ps os → List UInt64 → List (Nat × Nat)
-  | _, _, .own m, _ :: ws => m.shrRanges ws
-  | _, _, .shr (t := t) m, w :: ws => (w.toNat, t.size) :: m.shrRanges ws
-  | _, _, .mut m, _ :: ws => m.shrRanges ws
-  | _, _, _, _ => []
+    {ps os : List Ty} → RModes ps os → Env ps → List UInt64 → List (Nat × Nat)
+  | _, _, .own m, env, _ :: ws => m.shrRanges env.tail ws
+  | _, _, .shr (t := t) m, env, w :: ws => (w.toNat, t.readBytes env.head) :: m.shrRanges env.tail ws
+  | _, _, .mut m, env, _ :: ws => m.shrRanges env.tail ws
+  | _, _, _, _, _ => []
 
 /-- The memory `h` holds the final values `outs` of the `&mut` parameters of modes `modes` at the
 referents whose addresses are their argument words `ws`. -/
@@ -128,7 +153,7 @@ def RefSigHookSound (c : SigConv) {ps os : List Ty} {r : Ty} (modes : RModes ps 
     (bound : CallCost ps) (hk : CallHook) : Prop :=
   ∀ (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World),
     ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
-    RefRangesApart (refLent c modes r ws rp) (modes.shrRanges ws) →
+    RefRangesApart (refLent c modes r ws rp) (modes.shrRanges penv ws) →
     RefSigHookAnswers c modes r hk (sem penv w) (min (bound.atArgs penv) bound.ceil)
       (refLent c modes r ws rp) ws rp (sigWords c ws rp) h w
 
@@ -165,34 +190,93 @@ theorem RangeApart.symm {x y : Nat × Nat} (h : RangeApart x y) : RangeApart y x
 /-! ## The reference arguments at a call by signature
 
 A call by signature passes a reference argument as the address of its place, so the hook reads and
-writes the place's storage as one range of the bytes of its type. The memory lowering accepts such
-a call only when no argument is a slice and no argument place is a whole view, so every place's
-storage is a plain range (`RArgs.RefsLive`). -/
+writes the place's storage as one range. The memory lowering accepts such a call only when no
+`&mut` argument is a slice and no argument place is a whole view, so the storage of a `&mut`
+argument is a plain range of the bytes of its type, and that of a shared slice is the range of its
+full cells, which are the bytes its callee reads (`Ty.readBytes`, `RArgs.RefsLive`). -/
 
 section
 variable {varTypes : List Ty} {S : List SI} {env : Env varTypes} {wp : Nat → Bool} {f : Frame}
 
-/-- The storage of each reference argument place is a plain range of the bytes of its type, live in
-the block state `bl` and outside its free part from `free` on. This is proof-only evidence. -/
+/-- The storage of an argument place has no extent, or, when `shared`, the place is a slice. -/
+def _root_.Millipede.Place.ExtShared {t : Ty} (S : List SI) (env : Env varTypes) (p : Place varTypes t)
+    (shared : Bool) : Prop :=
+  (p.argSI S env).ext = none ∨ (shared = true ∧ p.isRange = true)
+
+theorem _root_.Millipede.Place.ExtShared.ext_none {t : Ty} {p : Place varTypes t}
+    (h : p.ExtShared S env false) : (p.argSI S env).ext = none := by
+  simpa [Place.ExtShared] using h
+
+/-- The storage of each reference argument place is live in the block state `bl` and outside its
+free part from `free` on, and it holds the bytes its callee reads. A `&mut` argument's storage is a
+plain range of the bytes of its type, and a shared argument's is one too or a slice's extent. This
+is proof-only evidence. -/
 def _root_.Millipede.RArgs.RefsLive (bl : Blocks) (free : Nat) (S : List SI) (env : Env varTypes) :
     {ps os : List Ty} → RArgs varTypes ps os → Prop
   | _, _, .nil => True
   | _, _, .own _ as => as.RefsLive bl free S env
-  | _, _, .shr (t := t) p as | _, _, .mut (t := t) p as =>
-    (p.argSI S env).ext = none ∧ (p.argSI S env).Live bl free t ∧ as.RefsLive bl free S env
+  | _, _, .shr (t := t) p as =>
+    (p.argSI S env).Live bl free t ∧ p.ExtShared S env true ∧
+      t.readBytes (p.get env) ≤ (p.argSI S env).sz t ∧ as.RefsLive bl free S env
+  | _, _, .mut (t := t) p as =>
+    (p.argSI S env).Live bl free t ∧ p.ExtShared S env false ∧
+      t.readBytes (p.get env) ≤ (p.argSI S env).sz t ∧ as.RefsLive bl free S env
+
+/-- A referent's bytes that its callee reads are at most its type's. -/
+theorem _root_.Millipede.Ty.readBytes_le (t : Ty) (v : t.carrier) : t.readBytes v ≤ t.size := by
+  unfold Ty.readBytes; split <;> omega
+
+/-- The full cells of the view `(List.range cnt).map (· < len)` run up to `len`. -/
+theorem takeWhile_range_lt (cnt len : Nat) (h : len ≤ cnt) :
+    (((List.range cnt).map fun k => decide (k < len)).takeWhile id).length = len := by
+  induction cnt generalizing len with
+  | zero => simp_all
+  | succ c ih =>
+    cases len with
+    | zero => simp [List.range_succ_eq_map]
+    | succ l =>
+      rw [List.range_succ_eq_map]
+      simp only [List.map_cons, List.map_map, List.takeWhile_cons]
+      have := ih l (by omega)
+      simp only [Function.comp_def, Nat.succ_lt_succ_iff] at *
+      simp [this]
+
+/-- The bytes that a callee reads of an argument are at most its storage's: all of them for a value
+without an extent, and a view's full cells, which its extent holds. -/
+theorem _root_.Millipede.Ty.readBytes_le_sz {h : Heap} {t : Ty} {v : t.carrier} {s : SI}
+    (hv : VarRel h t v s) : t.readBytes v ≤ s.sz t := by
+  cases he : s.ext with
+  | none => rw [SI.sz_none he]; exact t.readBytes_le v
+  | some e =>
+    obtain ⟨-, -, -, hx⟩ := hv
+    obtain ⟨cnt, len, sh, hsh, hle, rfl, hocc⟩ := hx e he
+    simp only [SI.sz, SI.lim, he, Ty.readBytes, hsh, hocc, takeWhile_range_lt cnt len hle,
+      Nat.mul_comm sh.size len]
+    omega
+
+/-- The storage of an argument place without an extent, or of a slice, holds bytes that represent
+the argument's value over the whole layout of its type. -/
+theorem _root_.Millipede.Place.arg_repr {bp n : Nat} {locs : List Loc} {W : List Bool} {h : Heap}
+    (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env locs S) {t : Ty} (p : Place varTypes t)
+    (hg : p.ArgGood locs S env) {b : Bool} (hx : p.ExtShared S env b) :
+    Data.reprBytes (p.get env) (rd h (p.argSI S env).A t.size) := by
+  rcases hx with hn | ⟨-, hr⟩
+  · exact (p.arg_get' hl henv hg).exact (Place.argSI_hole S env p) hn
+  · cases p <;> simp only [Place.isRange, Bool.false_eq_true] at hr <;>
+      exact VarRel.exact_slots (Place.arg_get' hl henv _ hg) (Place.argSI_hole S env _)
 
 /-- A place that is not a slice and is not a whole view has storage with no extent. -/
 theorem argSI_ext_none {t : Ty} (p : Place varTypes t) (hr : p.isRange = false) (hx : p.ExtOk S) :
     (p.argSI S env).ext = none := by
   cases p <;> simp_all [Place.argSI, Place.isRange, Place.ExtOk, Place.isVarAt, Place.root]
 
-/-- The argument places of a call that passes no slice and no whole view, at a caller that meets
-`CallerAt`, have plain live storage. -/
+/-- The argument places of a call that passes no `&mut` slice and no whole view, at a caller that
+meets `CallerAt`, have live storage that holds the bytes their callee reads. -/
 theorem _root_.Millipede.RArgs.refsLive_of {bl : Blocks} {bp n : Nat} {locs : List Loc}
     {W : List Bool} {h : Heap} (HC : CallerAt bl bp n varTypes locs S W env h) {P : Nat → Bool}
     (hV : VS S P) :
     ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (j : Nat), as.Good locs S env →
-      (as.views j).isEmpty = true →
+      (as.views j).all (fun v => !v.2) = true →
       (∀ i, P i = true → as.VSafe i (fun _ => false) (fun _ => false) j = true) →
       as.RefsLive bl (bp + n) S env
   | _, _, .nil, _, _, _, _ => trivial
@@ -200,17 +284,24 @@ theorem _root_.Millipede.RArgs.refsLive_of {bl : Blocks} {bp n : Nat} {locs : Li
     RArgs.refsLive_of HC hV as (j + 1) hg.2 (by simpa [RArgs.views] using hv) fun i hi => by
       have := hs i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2
   | _, _, .shr p as, j, hg, hv, hs | _, _, .mut p as, j, hg, hv, hs => by
-    have hr : p.isRange = false := by
-      cases e : p.isRange <;> simp_all [RArgs.views]
-    simp only [RArgs.views, hr, Bool.false_eq_true, ite_false, List.nil_append] at hv
+    -- a place that is not a slice has storage without an extent, as its uses say
     have hx : p.ExtOk S := VS.place p hV fun i hi => by
       have := hs i hi
       simp only [RArgs.VSafe, Place.VSafe, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
         Bool.and_false, Bool.false_eq_true, or_false] at this
       exact this.1.2
-    exact ⟨argSI_ext_none p hr hx, p.argSI_live HC hg.1,
-      RArgs.refsLive_of HC hV as (j + 1) hg.2 hv fun i hi => by
-        have := hs i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2⟩
+    have ih := fun hv' => RArgs.refsLive_of HC hV as (j + 1) hg.2 hv' fun i hi => by
+      have := hs i hi; simp only [RArgs.VSafe, Bool.and_eq_true] at this; exact this.2
+    have hrb := Ty.readBytes_le_sz (p.arg_get' HC.lay HC.envRel hg.1)
+    cases e : p.isRange <;>
+      simp only [RArgs.views, e, Bool.false_eq_true, ite_false, ite_true, List.nil_append,
+        List.all_cons, List.all_append, Bool.and_eq_true, Bool.not_true, Bool.not_false,
+        Bool.true_and, List.all_nil] at hv
+    all_goals first
+      | exact ⟨p.argSI_live HC hg.1, Or.inl (argSI_ext_none p e hx), hrb, ih hv⟩
+      | exact ⟨p.argSI_live HC hg.1, Or.inr ⟨rfl, e⟩, hrb, ih hv⟩
+      | exact absurd hv (by simp)
+      | exact absurd hv.1 (by simp)
 
 /-- A place's live storage starts below the top of the address space. -/
 theorem argSI_lt {bl : Blocks} {free : Nat} {t : Ty} {s : SI} (hsep : bl.Sep) (hl : s.Live bl free t) :
@@ -248,14 +339,13 @@ theorem _root_.Millipede.RArgs.argsHold_of {bl : Blocks} {free : Nat} {h : Heap}
       cases e : wp j
       · rfl
       · have := hk 0 (by simpa using e); simp [RArgs.rmodes, RModes.kinds] at this
-    have hlt := argSI_lt hsep hr.2.1
-    rw [SI.sz_none hr.1] at hlt
-    refine ⟨?_, RArgs.argsHold_of hl henv hsep as d (j + 1) hw.2 hT hg.2 hr.2.2 (fun i hi => by
+    have hlt := argSI_lt hsep hr.1
+    refine ⟨?_, RArgs.argsHold_of hl henv hsep as d (j + 1) hw.2 hT hg.2 hr.2.2.2 (fun i hi => by
         have := hk (i + 1) (by rwa [Nat.add_right_comm] at hi)
         simpa [RArgs.rmodes, RModes.kinds] using this) hA⟩
     simp only [hj, Bool.false_eq_true, ite_false]
     rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-    exact (p.arg_get' hl henv hg.1).exact (Place.argSI_hole S env p) hr.1
+    exact p.arg_repr hl henv hg.1 hr.2.1
 
 /-- Proof-only evidence about the ranges that a call with reference arguments lends its callee: the
 writable ranges `lent` and the read-only ranges `shared`, where the copies lie in `[A, A₁)` of the
@@ -279,18 +369,20 @@ a copy of a later argument, nor with the storage of a later reference argument t
 separates from it: every later `&mut` one, and every later one when `w` says that `s` is
 writable. -/
 theorem _root_.Millipede.RArgs.refsApart_ranges {bl : Blocks} {free E : Nat} (hsep : bl.Sep)
-    {s : SI} {t : Ty} {w : Bool} (hse : s.ext = none) (hs : ∀ a, s.In t a → a < free ∨ E ≤ a) :
+    {s : SI} {t : Ty} {w : Bool} (hs : ∀ a, s.In t a → a < free ∨ E ≤ a) :
     ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (A j : Nat), as.Words wp env S f A j →
       as.RefsApart S env s t w → as.RefsLive bl free S env → free ≤ A → A + as.temps wp j ≤ E →
       E < 2 ^ 64 →
-      (∀ y ∈ as.rmodes.mutRanges wp (argWords f ps j) j, RangeApart (s.A, t.size) y) ∧
-      (w = true → ∀ y ∈ as.rmodes.shrRanges (argWords f ps j), RangeApart (s.A, t.size) y)
+      (∀ y ∈ as.rmodes.mutRanges wp (argWords f ps j) j, RangeApart (s.A, s.sz t) y) ∧
+      (w = true → ∀ y ∈ as.rmodes.shrRanges (as.denote env) (argWords f ps j),
+        RangeApart (s.A, s.sz t) y)
   | _, _, .nil, _, _, _, _, _, _, _, _ => by simp [RArgs.rmodes, RModes.mutRanges, RModes.shrRanges]
   | _, _, .own (t := t') _ as, A, j, hw, hR, hr, hfA, hAE, hE => by
     simp only [RArgs.temps] at hAE
-    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hse hs as _ (j + 1) hw.2.2 hR hr (by omega)
+    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hs as _ (j + 1) hw.2.2 hR hr (by omega)
       (by omega) hE
-    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, List.mem_append]
+    simp only [RArgs.rmodes, RArgs.denote, Env.tail_cons, argWords, RModes.mutRanges,
+      RModes.shrRanges, List.mem_append]
     refine ⟨fun y hy => ?_, ih2⟩
     rcases hy with hy | hy
     · cases hj : wp j <;> simp only [hj, Bool.false_eq_true, ite_false, ite_true,
@@ -298,27 +390,29 @@ theorem _root_.Millipede.RArgs.refsApart_ranges {bl : Blocks} {free E : Nat} (hs
       subst hy
       rw [hw.2.1 hj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
       intro a ha hb
-      have := hs a (SI.In_iff.2 (by rw [SI.sz_none hse]; exact ha))
+      have := hs a (SI.In_iff.2 ha)
       unfold InR at hb; omega
     · exact ih1 y hy
   | _, _, .shr (t := t') q as, A, j, hw, hR, hr, hfA, hAE, hE
   | _, _, .mut (t := t') q as, A, j, hw, hR, hr, hfA, hAE, hE => by
     simp only [RArgs.temps] at hAE
-    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hse hs as A (j + 1) hw.2 hR.2 hr.2.2 hfA hAE hE
-    have hlt := argSI_lt hsep hr.2.1
-    rw [SI.sz_none hr.1] at hlt
-    -- the place's own range, apart from `s` as `RefsApart` says
-    have hq : ∀ (wh : Bool), (wh = true → ∀ x, s.In t x → ¬ (q.argSI S env).In t' x) → wh = true →
-        RangeApart (s.A, t.size) (((UInt64.ofNat (q.argSI S env).A).toNat), t'.size) := by
-      intro wh h1 h2 a ha hb
+    obtain ⟨ih1, ih2⟩ := RArgs.refsApart_ranges hsep hs as A (j + 1) hw.2 hR.2 hr.2.2.2 hfA hAE hE
+    have hlt := argSI_lt hsep hr.1
+    -- the place's own range, or a part of it, apart from `s` as `RefsApart` says
+    have hq : ∀ (wh : Bool) (k : Nat), k ≤ (q.argSI S env).sz t' →
+        (wh = true → ∀ x, s.In t x → ¬ (q.argSI S env).In t' x) → wh = true →
+        RangeApart (s.A, s.sz t) (((UInt64.ofNat (q.argSI S env).A).toNat), k) := by
+      intro wh k hk h1 h2 a ha hb
       rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at hb
-      exact h1 h2 a (SI.In_iff.2 (by rw [SI.sz_none hse]; exact ha))
-        (SI.In_iff.2 (by rw [SI.sz_none hr.1]; exact hb))
-    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, List.mem_cons]
+      exact h1 h2 a (SI.In_iff.2 ha) (SI.In_iff.2 (by unfold InR at hb ⊢; omega))
+    simp only [RArgs.rmodes, RArgs.denote, Env.head_cons, Env.tail_cons, argWords, RModes.mutRanges,
+      RModes.shrRanges, List.mem_cons]
     rw [hw.1]
     first
-      | exact ⟨ih1, fun hwt y hy => hy.elim (fun e => e ▸ hq w (fun h' => hR.1 h') hwt) (ih2 hwt y)⟩
-      | exact ⟨fun y hy => hy.elim (fun e => e ▸ hq true (fun _ => hR.1) rfl) (ih1 y), ih2⟩
+      | exact ⟨ih1, fun hwt y hy => hy.elim (fun e => e ▸ hq w _ hr.2.2.1 (fun h' => hR.1 h') hwt)
+          (ih2 hwt y)⟩
+      | exact ⟨fun y hy => hy.elim (fun e => e ▸ hq true _ (Nat.le_of_eq (SI.sz_none hr.2.1.ext_none t').symm)
+          (fun _ => hR.1) rfl) (ih1 y), ih2⟩
 
 /-- The ranges that a call by signature lends its callee, with the parameters' words in the
 scratch slots as the argument passing leaves them, meet `LentFacts` for the free part `[bp + n, E)`
@@ -331,14 +425,16 @@ theorem _root_.Millipede.RArgs.lent_ranges {bl : Blocks} {bp n : Nat} {locs : Li
       as.Good locs S env → as.ExtOk S → as.Sep → as.mutW W → as.RefsLive bl (bp + n) S env →
       bp + n ≤ A → A + as.temps wp j ≤ A₁ →
       LentFacts (bp + n) (bl.cur.base.toNat + bl.cur.size) A A₁ (as.InMut S env ·)
-        (as.rmodes.mutRanges wp (argWords f ps j) j) (as.rmodes.shrRanges (argWords f ps j))
+        (as.rmodes.mutRanges wp (argWords f ps j) j)
+        (as.rmodes.shrRanges (as.denote env) (argWords f ps j))
   | _, _, .nil, _, _, _, _, _, _, _, _, _, _ => by
     constructor <;> simp [RArgs.rmodes, RModes.mutRanges, RModes.shrRanges]
   | _, _, .own (t := t) _ as, A, j, hw, hg, hx, hs, hm, hr, hfA, hA => by
     have hE := HC.sep.2 bl.cur List.mem_cons_self
     simp only [RArgs.temps] at hA
     have ih := RArgs.lent_ranges HC hA₁ as _ (j + 1) hw.2.2 hg.2 hx.2 hs hm hr (by omega) (by omega)
-    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, RArgs.InMut]
+    simp only [RArgs.rmodes, RArgs.denote, Env.tail_cons, argWords, RModes.mutRanges,
+      RModes.shrRanges, RArgs.InMut]
     cases hj : wp j
     · -- an owned argument passed as the address of its copy at `A`
       simp only [hj, Bool.false_eq_true, ite_false] at hA ih ⊢
@@ -365,33 +461,38 @@ theorem _root_.Millipede.RArgs.lent_ranges {bl : Blocks} {bp n : Nat} {locs : Li
     have hE := HC.sep.2 bl.cur List.mem_cons_self
     simp only [RArgs.temps] at hA
     have ih := RArgs.lent_ranges HC hA₁ as A (j + 1) hw.2 hg.2 hx (by exact hs.2)
-      (by first | exact hm.2 | exact hm) hr.2.2 hfA hA
-    have hlt := argSI_lt HC.sep hr.2.1
-    rw [SI.sz_none hr.1] at hlt
+      (by first | exact hm.2 | exact hm) hr.2.2.2 hfA hA
+    have hlt := argSI_lt HC.sep hr.1
     -- the place's storage lies outside the free part and is apart from the later arguments
     have hout : ∀ a, (q.argSI S env).In t a → a < bp + n ∨ bl.cur.base.toNat + bl.cur.size ≤ a :=
-      fun a ha => hr.2.1.lt ha
-    have hin : ∀ a, InR (q.argSI S env).A t.size a ↔ (q.argSI S env).In t a := fun a => by
-      rw [SI.In_iff, SI.sz_none hr.1]
+      fun a ha => hr.1.lt ha
     have hap := RArgs.refsApart_ref HC.lay HC.envRel q hg.1
       (fun e => by first | exact hm.1 | cases e) as hg.2 hx hs.1 (by first | exact hm.2 | exact hm)
-    obtain ⟨hR1, hR2⟩ := RArgs.refsApart_ranges HC.sep hr.1 hout as A (j + 1) hw.2 hap hr.2.2 hfA
+    obtain ⟨hR1, hR2⟩ := RArgs.refsApart_ranges HC.sep hout as A (j + 1) hw.2 hap hr.2.2.2 hfA
       (by omega) (by omega)
-    simp only [RArgs.rmodes, argWords, RModes.mutRanges, RModes.shrRanges, RArgs.InMut]
+    simp only [RArgs.rmodes, RArgs.denote, Env.head_cons, Env.tail_cons, argWords, RModes.mutRanges,
+      RModes.shrRanges, RArgs.InMut]
     rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    have hrb := hr.2.2.1
     first
-      | -- a shared reference: its range is read-only
+      | -- a shared reference: its range, the bytes its callee reads, is read-only
         exact ⟨ih.apart, fun x hx' y hy => (List.mem_cons.1 hy).elim
-            (fun e => e ▸ (hR1 x hx').symm) (ih.cross x hx' y),
+            (fun e => e ▸ fun a ha hb => (hR1 x hx') a (by unfold InR at hb ⊢; omega) ha)
+            (ih.cross x hx' y),
           ih.lentIn, fun y hy a ha => (List.mem_cons.1 hy).elim
-            (fun e => by subst e; exact hout a ((hin a).1 ha)) (fun hy => ih.sharedOut y hy a ha),
+            (fun e => by subst e; exact hout a (SI.In_iff.2 (by unfold InR at ha ⊢; omega)))
+            (fun hy => ih.sharedOut y hy a ha),
           fun x hx' => by
             rcases List.mem_append.1 hx' with hx' | hx'
             · exact ih.bound x (List.mem_append.2 (Or.inl hx'))
             · rcases List.mem_cons.1 hx' with rfl | hx'
               · simp only; omega
               · exact ih.bound x (List.mem_append.2 (Or.inr hx'))⟩
-      | -- a `&mut` reference: its range is writable
+      | -- a `&mut` reference: its range, all of its storage, is writable
+        have hsz := SI.sz_none hr.2.1.ext_none t
+        have hin : ∀ a, InR (q.argSI S env).A t.size a ↔ (q.argSI S env).In t a := fun a => by
+          rw [SI.In_iff, hsz]
+        rw [hsz] at hR1 hR2 hlt
         exact ⟨List.pairwise_cons.2 ⟨hR1, ih.apart⟩, fun x hx' y hy => (List.mem_cons.1 hx').elim
             (fun e => e ▸ hR2 rfl y hy) (fun hx' => ih.cross x hx' y hy),
           fun x hx' => (List.mem_cons.1 hx').elim
@@ -457,13 +558,13 @@ theorem _root_.Millipede.RArgs.final_compAt {bl : Blocks} {free : Nat} (hsep : b
   | _, _, .own _ as, _, j, outs, hw, hr, hfin =>
     RArgs.final_compAt hsep as _ (j + 1) outs hw.2.2 hr hfin
   | _, _, .shr _ as, A, j, outs, hw, hr, hfin =>
-    RArgs.final_compAt hsep as A (j + 1) outs hw.2 hr.2.2 hfin
+    RArgs.final_compAt hsep as A (j + 1) outs hw.2 hr.2.2.2 hfin
   | _, _, .mut (t := t) (os := os') p as, A, j, outs, hw, hr, hfin => by
     simp only [RArgs.rmodes, argWords, RModes.FinalAt] at hfin
     obtain ⟨hB1, hfin⟩ := hfin
-    obtain ⟨TB', hTB', hc'⟩ := RArgs.final_compAt hsep as A (j + 1) outs.2 hw.2 hr.2.2 hfin
-    have hlt := argSI_lt hsep hr.2.1
-    rw [SI.sz_none hr.1] at hlt
+    obtain ⟨TB', hTB', hc'⟩ := RArgs.final_compAt hsep as A (j + 1) outs.2 hw.2 hr.2.2.2 hfin
+    have hlt := argSI_lt hsep hr.1
+    rw [SI.sz_none hr.2.1.ext_none] at hlt
     rw [hw.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at hB1
     -- the tuple's bytes: the place's bytes, padding, the rest's bytes, padding
     have h1 := fst_le_sndOff t (Ty.tup os')
@@ -483,7 +584,7 @@ theorem _root_.Millipede.RArgs.final_compAt {bl : Blocks} {free : Nat} (hsep : b
       exact e
     refine ⟨TB, pair_of_slices outs.1 outs.2 TB (by simp [TB, B1]; omega) (hs0 ▸ hB1)
       (hs1 ▸ hTB'), ?_, hs1 ▸ hc'⟩
-    rw [SI.sz_none hr.1, rdS_eq_rd, hs0]
+    rw [SI.sz_none hr.2.1.ext_none, rdS_eq_rd, hs0]
 
 /-- The handed-back values of the `&mut` arguments whose places have plain storage meet the
 write-back condition of views (`RArgs.ViewBack`), which constrains only places with an extent. -/
@@ -492,9 +593,9 @@ theorem _root_.Millipede.RArgs.viewBack_of_refsLive {bl : Blocks} {free : Nat} :
       as.RefsLive bl free S env → as.ViewBack S env outs
   | _, _, .nil, _, _ => trivial
   | _, _, .own _ as, outs, hr => RArgs.viewBack_of_refsLive as outs hr
-  | _, _, .shr _ as, outs, hr => RArgs.viewBack_of_refsLive as outs hr.2.2
+  | _, _, .shr _ as, outs, hr => RArgs.viewBack_of_refsLive as outs hr.2.2.2
   | _, _, .mut _ as, outs, hr =>
-    ⟨fun _ e he => (by simp [hr.1] at he), RArgs.viewBack_of_refsLive as outs.2 hr.2.2⟩
+    ⟨fun _ e he => (by simp [hr.2.1.ext_none] at he), RArgs.viewBack_of_refsLive as outs.2 hr.2.2.2⟩
 
 end
 
@@ -574,7 +675,8 @@ theorem lowerCallRefSig_sound : LowerCallRefSig.Statement := by
     fun rp out hR hkeep hfin => by
       obtain ⟨TB, hTB, hcomp⟩ := RArgs.final_compAt H.sep args _ 0 O.1.2 pass.words hRL hfin
       exact callRef_writeBack H H.frozen.1 H.restr.1 hmo F pass.heapRep bl rfl rfl rfl H.sep
-        (RArgs.backOk_of env args O.1.2 [] H.safe.1 fun i hi => by simp [List.isEmpty_iff.1 hvw] at hi)
+        (RArgs.backOk_of env args O.1.2 [] H.safe.1 fun i hi =>
+          absurd (List.all_eq_true.1 hvw _ hi) (by simp))
         (RArgs.viewBack_of_refsLive args O.1.2 hRL) hTB hcomp fun a hl ha hn =>
           hkeep a (hl.lt64 H.sep) ((hLR rp hR).2 a (by rw [hbase]; exact ha) hn)
   -- the frame after the hook, which writes only the scratch slots from `REXT`
