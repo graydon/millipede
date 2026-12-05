@@ -95,14 +95,21 @@ open RegAlloc (LiveSets)
 
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 
-theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
-    sg.pot = (N (base + j) 0).map (sigPot sg.rets) := by
-  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
-  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
-    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
-  subst h
-  simp
+/-- Every exported signature records the fixed entry allowance as its potential. -/
+theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf T base own stk conv)[j]? = some sg) :
+    sg.pot = some (sigPot sg.rets entryAllow) := by
+  obtain ⟨_, -, rfl⟩ := expsOf_get h
+  rfl
+
+/-- A compiled function that fits its signature has a certified entry whose potential is at most
+the allowance `entryAllow`. -/
+theorem fitsSig_pot {k c : Nat} {ps : Passes} {N : Sel.Cert} {i ws : Nat} {fp : Lin.Fn} {sg : Sig}
+    (h : fitsSig k c false ps N i ws fp sg = true) : ∃ v, N i 0 = some v ∧ v ≤ entryAllow := by
+  simp only [fitsSig, Bool.false_eq_true, ite_false, Bool.and_eq_true] at h
+  replace h := h.2
+  revert h
+  cases N i 0 <;> simp
 
 /-- The potential at the entry of an import of a module is the bound its signature records. -/
 theorem PassFacts.pot_import {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn}

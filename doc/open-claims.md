@@ -102,16 +102,7 @@ are not affected.
   from the two open pieces below.
 - `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
   realizes the member's meaning within its declared charge and stack (`ExportRealizes`).
-  `memberExport_of_pieces` (Millipede/Link/BuildISim/Sim.lean) proves it from `MemberFn.Statement`,
-  `MemberLin.Statement` and `MemberIface.Statement`.
-- `ExportLentLive.Statement` — Millipede/Link/BuildISim/Export.lean — that each argument word a lent
-  range of an export depends on is live at the entry the part records for it, because an importer
-  moves only those words into their registers. The compile records the body's entry live set, which
-  need not hold a reference parameter the body never reads, so the compile must add those words to it.
-- `MemberFn.Statement` — Millipede/Link/BuildISim/Sim.lean — that an export of a member part has an
-  exported function of its name whose machine export has the shape of its recorded signature.
-  `memberFn_of_lentLive` (Millipede/Link/BuildISim/Export.lean) proves it from
-  `ExportLentLive.Statement`.
+  `memberExport_of_lin` (Millipede/Link/BuildISim/Iface.lean) proves it from `MemberLin.Statement`.
 - `RModes.KeepsFull` of an export — Millipede/Link/Iface.lean — that each `&mut` final value of an
   export keeps full the cells its value had full, which the hook of a call with references takes. The
   export side must carry it in `IfaceAnswers.writes`, proved from the Core function's meaning; no
@@ -138,15 +129,6 @@ are not affected.
   same outcome (`endOf`). The last clause is not in `Part.answers_le`, which compares two memories
   at one placement; it should follow from `IfaceAnswers`, which `MemberPre.Statement` gives at
   every placement, once the interface's answer fixes the returned words and the written bytes.
-- `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a member's
-  function whose open Lin call realizes the member's interface meets it (`ImpIface`).
-  `memberIface_holds` (Millipede/Link/BuildISim/Iface.lean) proves it from `AnswersReads.Statement`.
-- `AnswersReads.Statement` — Millipede/Link/BuildISim/Iface.lean — that an answer of a compiled
-  part's open call depends only on the argument words its signature reads, because an import passes
-  zero for every other word (`argWords`). The runs from the two frames stay related up to dead
-  locations (`orun_flex`, `oapart_flex_back`, `oreturns_flex_of`); missing are that the lent ranges
-  depend only on the lending words, and that the calls' lent bytes and the writes the guard
-  `OApartSafeWhile` reads agree along related runs.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
   meaning, that each `&mut` final value keeps full the cells its value had full, because
   `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by
@@ -187,8 +169,8 @@ the bound from `IfaceDecl.cost` and the ceiling from `IfaceDecl.ceil`, both of w
 to `f.exp`, but only `f.close_eq` and `f.lexp_named` are stated of it. An importer's view of a function without its body is an `IfaceDecl` (Millipede/Core/Iface.lean), whose convention `SigConv.ofTypes` reads from the types alone. The lowering of a call still
 reads the callee's closed body for the layout of its parameters and result, and a program over a
 library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed program, so its
-stack and step bounds are the closed program's. The lowering (`lowerM`, `lowerMA`, `lowerTA`,
-Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp fnSigs` and lowers
+stack and step bounds are the closed program's. The lowering (`lowerM`, `lowerMA`,
+Millipede/Compile/Lower.lean, SlotBind.lean) is defined over `Exp fnSigs` and lowers
 each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
 each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`). A
 `callRef` by signature passes each argument in one word as the callee's convention says, a reference
@@ -440,8 +422,7 @@ theorems below left the build with them, each with what replaces it.
 - `Flat.lowerSim`, `Flat.lowerProg_accIn` and `MemHyp.of_checks` (Compile/LowerProg.lean,
   LowerOf.lean, deleted): the reactor simulation of `lowerProg`, the lowering of a closed program.
   Each function's lowering is still related to its meaning by `Flat.lowerM_sound`.
-- `Flat.LT.lowerTA_sim`, that the memo lowering `lowerTA` which `Mod.addFn` runs hoists `lowerMA`,
-  and `Flat.hoistTab_eq`, `Program.wfT_eq` and `Compile.lowerAtT_eq` (Compile/LowerTabProof.lean,
+- `Flat.hoistTab_eq`, `Program.wfT_eq` and `Compile.lowerAtT_eq` (Compile/LowerTabProof.lean,
   WfTab.lean, LowerTabFold.lean, FoldMemo.lean and Top/Compile.lean), the table form of the closed
   pipeline, and `LibProgram.closed_run`, `LibProgram.closed_safe`, `FLib.table_coh` and
   `Compile.Lib.coh` (Core/LibProgram.lean, CloseCoh.lean), which compiled a library program through

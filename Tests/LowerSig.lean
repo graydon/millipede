@@ -39,13 +39,13 @@ def calls : Tab.Stmt → Nat
   | _ => 0
 
 /-- `twice`'s body lowered into the table form with the targets `targets`, from an empty table. -/
-def lowered (targets : List CallTarget) : Tab.Stmt × LSt :=
-  lowerTA [] twiceBody twiceBody.sbt .none ⟨[.own 0], 16, 8⟩ (slotsIn [.own 0]) targets ⟨⟨#[], ∅⟩, ∅⟩
+def lowered (targets : List CallTarget) : Tab.Stmt × Tab.FnTab :=
+  Tab.hoistT (lowerMA twiceBody twiceBody.sbt .none ⟨[.own 0], 16, 8⟩ (slotsIn [.own 0]) targets) ⟨#[], ∅⟩
 
 /-- The table holds exactly the function of `sub` and the code calls it twice. -/
 def ok (targets : List CallTarget) : Bool :=
   let r := lowered targets
-  r.2.t.fns.toList == [importFn subTarget [.u64, .u64] .u64] && calls r.1 == 2
+  r.2.fns.toList == [importFn subTarget [.u64, .u64] .u64] && calls r.1 == 2
 
 #guard ok [subTarget]
 -- the seeded bug: without targets the calls name the default symbol
@@ -54,8 +54,8 @@ def ok (targets : List CallTarget) : Bool :=
 /-- The function `sub` of the module made from its body under the convention `c`, from an empty
 table. -/
 def subFn (c : SigConv) : Option Tab.Fn :=
-  let r := Mod.addFn [] ⟨"sub", c⟩ (s := sig2) none subBody ⟨⟨#[], ∅⟩, ∅⟩
-  r.2.t.fns[r.1]?
+  let r := Mod.addFn [] ⟨"sub", c⟩ (s := sig2) none subBody ⟨#[], ∅⟩
+  r.2.fns[r.1]?
 
 /-- `sub` under a convention that returns its result through memory. -/
 def subPtr : SigConv := { SigConv.ofTypes [.u64, .u64] .u64 with ret := .ptr }
@@ -79,9 +79,9 @@ def storesFR : Tab.Stmt → Bool
 
 -- the addressed word parameter arrives in slot `FR` and the entry stores it to its own bytes
 #guard !addrBody.wordParam 0
-#guard ((Mod.addFn [] ⟨"addr", SigConv.ofTypes [.u64] .u64⟩ (s := sig1) none addrBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map
+#guard ((Mod.addFn [] ⟨"addr", SigConv.ofTypes [.u64] .u64⟩ (s := sig1) none addrBody ⟨#[], ∅⟩).2.fns[0]?.map
   (storesFR ·.body)) == some true
 -- a parameter the body keeps in its slot is not stored
-#guard ((Mod.addFn [] subTarget (s := sig2) none subBody ⟨⟨#[], ∅⟩, ∅⟩).2.t.fns[0]?.map (storesFR ·.body)) == some false
+#guard ((Mod.addFn [] subTarget (s := sig2) none subBody ⟨#[], ∅⟩).2.fns[0]?.map (storesFR ·.body)) == some false
 
 end Millipede.Tests.LowerSig

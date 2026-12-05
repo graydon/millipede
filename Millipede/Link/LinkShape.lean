@@ -92,10 +92,10 @@ noncomputable def Part.ofCompile (o : Compile.Options) (s : Mod.Src) (out : Mod.
 `Part.ofCompile`, whatever its functions take. The run is `ModRun.of_compile` and the selection is the one the compile's emit
 ran. A location live at a function's entry is one of the six argument registers by the compile's
 argument check; when the function has at most six argument words it is moreover the location of an
-entry pair by `entryMapped`, which the compile's check `entryPinsOk` pins to the register of an
+entry pair by `entryMapped`, which the compile's check `fitsSig` pins to the register of an
 argument word below the function's count. -/
 theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out) :
+    {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out) :
     (Part.ofCompile o s out).CompiledI := by
   -- the compile ran the passes `ps` and the selection `sel`, which the part reruns
   obtain ⟨ps, M⟩ := ModRun.of_compile h
@@ -121,20 +121,13 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
   have hk := hA.1 x hx
   have hc : Compile.x64C o = 6 := rfl
   by_cases hq : s.words.getD j 0 - Flat.FR ≤ 6
-  · -- the entry map holds `x`, and the check `entryPinsOk` pins its pair to an argument word
+  · -- the entry map holds `x`, and the check `fitsSig` pins its pair to an argument word
     obtain ⟨pr, hpr, rfl⟩ := entryMapped_spec F.entry (by have := F.lengths; omega) hx
-    have hlen : j < (expsOf out.imports.length s.lin ps ps.pot.get
-        (stacksOf ((x64Tgt o).target.frameModel.words (x64Tgt o).k (x64Tgt o).c) out.imports ps.p) M.exports.choose).length := by
-      have := F.lengths; simp [expsOf]; omega
-    obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, by rw [M.exports.choose_spec]; exact List.getElem?_eq_getElem hlen⟩
-    have hsg' := hsg
-    rw [M.exports.choose_spec] at hsg'
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, hent, -⟩ := expsOf_get hsg'
-    have hw : argWordsAt s.words out.imports.length (out.imports.length + j) = s.words.getD j 0 := by
-      simp only [argWordsAt, show ¬ out.imports.length + j < out.imports.length by omega, ↓reduceIte,
-        Nat.add_sub_cancel_left]
-    have := M.entryPin hsg out.imports.length (by rw [hw]; exact hq) pr (hent ▸ hpr)
-    rw [hw] at this
+    have hlen : j < out.exports.length := by
+      rw [M.exports.choose_spec, ← List.length_map (f := (·.name)), expsOf_names]
+      have := F.lengths; simp; omega
+    obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, List.getElem?_eq_getElem hlen⟩
+    have := M.entryPin hsg (List.getElem?_eq_getElem hj) pr hpr
     exact ⟨pr.1 - Flat.FR, by omega, this.2.2⟩
   · -- past six words every argument register is the register of a word below six
     have hall : ∀ m < 6, ∃ i < 6, Compile.x64Args.getD i 0 = m := by decide
@@ -258,7 +251,7 @@ theorem Part.viewFlex {P : Part} (C : P.CompiledI) (hne : P.passes.p ≠ []) {im
 /-- Any import signature and any export signature of the compiled modules `ps` that carry one name
 are equal. The linker checks this of the modules it links, which export each name at most once. -/
 def SigsAgree (ps : List Part) : Prop :=
-  ∀ P ∈ ps, ∀ P' ∈ ps, ∀ sg ∈ P.out.imports, ∀ sg' ∈ P'.out.exports, sg'.name = sg.name → sg' = sg
+  ∀ P ∈ ps, ∀ P' ∈ ps, ∀ sg ∈ P.out.imports, ∀ sg' ∈ P'.out.exports, sg'.name = sg.name → sg'.Agree sg
 
 /-- Each export of compiled module `P` reads only the bytes lent to it, with any imports that can
 stand for the signatures `P` was compiled against (proof-only). -/

@@ -89,13 +89,14 @@ theorem compileCalls_ok {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → B
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧
       out.imports = imps ∧
-      out.exports = expsOf imps.length s.lin ps ps.pot.get
+      out.exports = expsOf T imps.length s.lin
         (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf ∧
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
-      (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
+      (∀ j sg fp, out.exports[j]? = some sg → ps.p[j]? = some fp →
+        fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (imps.length + j) (s.words.getD j 0) fp sg = true) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.hasMain = s.top.isSome ∧ cOk ps.p = true ∧
-      out.opts = T.opts := by
+      out.opts = T.opts ∧ out.frames = ps.p.map (·.frame) ∧ out.datas = ps.p.map (·.data) := by
   simp only [compileCalls] at h
   cases hg : T.guard
   case false => simp [hg] at h; cases h
@@ -111,23 +112,26 @@ theorem compileCalls_ok {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → B
   cases hc : cOk ps.p
   case false => simp [hc] at h; cases h
   simp only [hc] at h
-  generalize hx : expsOf imps.length s.lin ps ps.pot.get
+  generalize hx : expsOf T imps.length s.lin
     (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf = exps at h
   cases hs : exps.all (fun sg => decide (sg.stack ≤ maxStack))
   case false => simp [hs] at h; cases h
   simp only [hs] at h
-  cases hb : (exps.zipIdx.filter fun x => !T.entryPinsOk (s.words.getD x.2 0 - Flat.FR) x.1).isEmpty
+  cases hb : (((exps.zip ps.p).zipIdx).filter fun x =>
+      !fitsSig T.k T.c (s.top.isSome && x.2 + 1 == ps.p.length) ps ps.pot.get (imps.length + x.2) (s.words.getD x.2 0) x.1.2 x.1.1).isEmpty
   case false => simp only [hb] at h; cases h
   simp only [hb] at h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
   cases h
-  refine ⟨imps, ps, hi, hp, rfl, hx.symm, fun sg hsg => ?_, fun j sg hj => ?_, hr, rfl, rfl, hc, rfl⟩
+  refine ⟨imps, ps, hi, hp, rfl, hx.symm, fun sg hsg => ?_, fun j sg fp hj hfp => ?_, hr, rfl, rfl, hc,
+    rfl, rfl, rfl⟩
   · simpa using List.all_eq_true.1 hs sg hsg
-  · -- the export `j` is the pair `(sg, j)` of `exps.zipIdx`, which the check leaves out
-    have hm : (sg, j) ∈ exps.zipIdx := List.mem_iff_getElem?.2 ⟨j, by simp [List.getElem?_zipIdx, hj]⟩
+  · -- the export `j` with its function is the pair `((sg, fp), j)`, which the check leaves out
+    have hm : ((sg, fp), j) ∈ (exps.zip ps.p).zipIdx :=
+      List.mem_iff_getElem?.2 ⟨j, by simp [List.getElem?_zipIdx, List.getElem?_zip_eq_some, hj, hfp]⟩
     have hf := fun hbad => List.isEmpty_iff.1 hb ▸ List.mem_filter.2 ⟨hm, hbad⟩
-    cases hok : T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg
-    · exact absurd (hf (show (!T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg) = true by
+    cases hok : fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (imps.length + j) (s.words.getD j 0) fp sg
+    · exact absurd (hf (show (!fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (imps.length + j) (s.words.getD j 0) fp sg) = true by
         rw [hok]; rfl)) List.not_mem_nil
     · rfl
 
@@ -137,13 +141,14 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧
       out.imports = imps ∧
-      out.exports = expsOf imps.length s.lin ps ps.pot.get
+      out.exports = expsOf T imps.length s.lin
         (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf ∧
       (∀ sg ∈ out.exports, sg.stack ≤ maxStack) ∧
-      (∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true) ∧
+      (∀ j sg fp, out.exports[j]? = some sg → ps.p[j]? = some fp →
+        fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (imps.length + j) (s.words.getD j 0) fp sg = true) ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.hasMain = s.top.isSome ∧ noCCalls ps.p = true ∧
-      out.opts = T.opts :=
+      out.opts = T.opts ∧ out.frames = ps.p.map (·.frame) ∧ out.datas = ps.p.map (·.data) :=
   compileCalls_ok h
 
 end Millipede.Mod
@@ -217,7 +222,7 @@ theorem getElem?_flatMap_inv {ι α : Type} (f : ι → List α) (len : ι → N
       rw [offAt_cons_succ, ← hl z List.mem_cons_self]
       omega
 
-theorem length_mapM_ok {α β : Type} {f : α → Except String β} :
+theorem length_mapM_ok {α : Type _} {β : Type} {f : α → Except String β} :
     ∀ {l : List α} {r : List β}, l.mapM f = .ok r → r.length = l.length
   | [], r, h => by simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
   | x :: xs, r, h => by
@@ -236,7 +241,7 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem mapM_ok_get {α β : Type} {f : α → Except String β} :
+theorem mapM_ok_get {α : Type _} {β : Type} {f : α → Except String β} :
     ∀ {l : List α} {r : List β}, l.mapM f = .ok r → ∀ (i : Nat) (y : β), r[i]? = some y →
       ∃ x, l[i]? = some x ∧ f x = .ok y
   | [], r, h, i, y, hy => by

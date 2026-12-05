@@ -315,15 +315,13 @@ def Dom (I : List Imp) (j : Nat) : EntryCond :=
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. The function
 writes no memory outside its stack and its writable lent ranges, and reads its shared ones. It
-reads the argument words whose pinned locations are live at the function's entry and every word
-that a lent range depends on, so a reference parameter that the body never reads still lends its
-range at the address the caller passes. Its precondition is its domain. -/
+reads every argument word, because its type's convention passes them all in their registers. Its
+precondition is its domain. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
     stack := (needsOpen P.frameModel I (viewP P.out P.passes)).getD (P.base + j) 0,
     data := P.lent j, shared := P.shared j, cost := (P.answers I j).cost (P.cg j),
-    reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0)
-      || (P.conv j).lendsAt i,
+    reads := fun _ => true,
     pre := P.Dom I j }
 
 /-- The export of the module's own function `j` with code `fn`, with the imports `imps`. The part of its bound that a caller's budget

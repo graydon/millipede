@@ -15,8 +15,7 @@ public import Millipede.Compile.LowerSig
 The module compiler `Mod.build` (Top/ModFrontL.lean) refuses an export that may leave padding in its
 caller's memory that no exit store zeroes, which `referentCanon` and `resultCanon` decide from a
 type. After the backend it records in its output the declaration that each export and import was
-built from (`Mod.Out.recordDecls`), and a list of modules is compiled in order, each against the
-signatures that the earlier modules export (`Mod.sigsOf`).
+built from (`Mod.Out.recordDecls`).
 -/
 
 namespace Millipede
@@ -47,11 +46,6 @@ exporter was built from. -/
 def Out.recordDecls (out : Out) (decls : List (String × Decl)) : Out :=
   let declOf := fun n => (decls.find? (·.1 == n)).map (·.2)
   { out with expDecls := out.exports.map (declOf ·.name), impDecls := out.imports.map (declOf ·.name) }
-
-/-- The signature of each function that one of the compiled modules `outs` exports, from the first
-module that exports it. -/
-def sigsOf (outs : List Out) : String → Option Sig :=
-  fun n => (outs.flatMap (·.exports)).find? (·.name == n)
 
 end Mod
 

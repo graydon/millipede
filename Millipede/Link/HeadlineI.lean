@@ -312,13 +312,13 @@ theorem LinkMeaning.impsIface {ms : List ModSrcI}
 
 /-! ## The headline -/
 
-/-- The modules `ms` compiled under the body-free build `build` to the outputs `outs`, in order, each
-against the signatures of the outputs before it, without C calls (proof-only evidence). -/
-structure ModulesBuiltI (build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out)
+/-- The modules `ms` compiled under the body-free build `build` to the outputs `outs`, each on its
+own, without C calls (proof-only evidence). -/
+structure ModulesBuiltI (build : ModSrcI → Except String Mod.Out)
     (ms : List ModSrcI) (outs : List Mod.Out) : Prop where
-  /-- module `i` compiled to output `i` against the signatures of the outputs before it -/
+  /-- module `i` compiled to output `i` -/
   built : ∀ (i : Nat) (m : ModSrcI) (out : Mod.Out), ms[i]? = some m → outs[i]? = some out →
-    build m (Mod.sigsOf (outs.take i)) = .ok out
+    build m = .ok out
   /-- there is one output per module -/
   length : outs.length = ms.length
   /-- no module calls a C function -/
@@ -349,7 +349,7 @@ meet their postconditions and only append events, with the last module's root a 
 machine imports at the exports of the earlier modules, which realize their meanings
 (`ExportRealizes.iface`), and runs the root module by `RootRuns`. `linkComposeI` proves it. -/
 def LinkComposeI.Statement : Prop :=
-  ∀ (o : Compile.Options) (build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out)
+  ∀ (o : Compile.Options) (build : ModSrcI → Except String Mod.Out)
     (ms : List ModSrcI) (outs : List Mod.Out) (p : Program) (img : Image) (bs : List UInt8)
     (S : (i : Nat) → (hi : i < ms.length) → Oracle → FEnv (IfaceConv.sigs ms[i].imports)),
     BuildISim.Statement o build → ModulesBuiltI build ms outs → LinkSrcI ms → LinkMeaning ms S →

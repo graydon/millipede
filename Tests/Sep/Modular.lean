@@ -24,12 +24,13 @@ namespace Millipede.Tests.Sep.Modular
 
 open Millipede
 
-/-- A module of one function, `add2`, which adds its two word parameters and which nothing in the
-module calls, where every call of it passes the `w` argument words that the source records. -/
+/-- A module of one function, `add2`, which charges one step and adds its two word parameters and
+which nothing in the module calls, where every call of it passes the `w` argument words that the source records. -/
 def add2Src (w : Nat) : Mod.Src :=
   { prog := "p", name := "m", imports := [], deps := [], top := none, info := none,
     fns := [{ name := "add2", frame := Flat.FR + 3, data := 0, words := w, ret := [.slot (Flat.FR + 2)],
-              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }] }
+              body := .seq (.tick .prim) (.bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1))) }],
+    convs := [("add2", ⟨[.word, .word], [0, 0], .words, 8⟩)] }
 
 /-- The registers of `add2`'s two parameters at its entry, as the x64 module compile under the
 standard convention records them in its signature. -/
@@ -40,17 +41,18 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
       [Flat.FR, Flat.FR + 1].mapM fun y => (s.entry.lookup y).map (X64.loc (Compile.x64K o))
   | .error _ => none
 
-/-- The slots that `add2` zeroes at its entry, as its signature records them. -/
+/-- The slots in which every caller of `add2` passes zero, as its signature records them. -/
 def add2Zeros (w : Nat) : Option (List Nat) :=
   match Mod.compile (Mod.x64Tgt {}) {} (add2Src w) (fun _ => none) with
   | .ok out => out.exports.head?.map (·.zeros)
   | .error _ => none
 
 -- Nothing in its module calls `add2`, and its two word parameters still arrive in `rdi rsi`,
--- because the pins follow the argument words its source records, and it zeroes nothing at its
--- entry. With 0 recorded words its zeros would cover its parameters, so the compile refuses it.
+-- because its signature is the C convention of its two word parameters, in which every caller
+-- passes zero in the fixed slots. With 0 recorded words its zeros would cover its parameters, so
+-- the compile refuses it.
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
-#guard add2Zeros (Flat.FR + 2) == some []
+#guard add2Zeros (Flat.FR + 2) == some (List.range Flat.FR)
 #guard match Mod.compile (Mod.x64Tgt {}) {} (add2Src 0) (fun _ => none) with
   | .ok _ => false
   | .error e => (e.splitOn "fewer argument words than the fixed slots").length > 1
@@ -83,13 +85,14 @@ def add2Sig (n : Nat) : Option Mod.Sig :=
   | .ok out => out.exports.head?.map fun sg => { sg with stack := n }
   | .error _ => none
 
-/-- A module of one function, `call2`, which passes its two word parameters to the import `add2`
-and returns its result. -/
+/-- A module of one function, `call2`, which passes its two word parameters to the import `add2`,
+with zero in the fixed slots as every call does, and returns its result. -/
 def call2Src : Mod.Src :=
   { prog := "p", name := "n", imports := ["add2"], deps := ["m"], top := none, info := none,
     fns := [{ name := "call2", frame := Flat.FR + 3, data := 0, words := Flat.FR + 2,
               ret := [.slot (Flat.FR + 2)],
-              body := .call 0 ((List.range (Flat.FR + 2)).map .slot) (Flat.FR + 2) }] }
+              body := .seq (.tick (.call 2)) (.call 0 (List.replicate Flat.FR (.imm 0) ++ [.slot Flat.FR, .slot (Flat.FR + 1)]) (Flat.FR + 2)) }],
+    convs := [("call2", ⟨[.word, .word], [0, 0], .words, 8⟩)] }
 
 /-- The stacks that `call2`'s module records for its functions, compiled against `add2`'s signature
 with a recorded stack of `n` bytes, or the compile's error. -/

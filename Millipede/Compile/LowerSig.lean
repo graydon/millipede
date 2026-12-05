@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Compile.LowerTab
+public import Millipede.Compile.SlotBind
+public import Millipede.Compile.Hoist
 public import Millipede.Core.Iface
 
 @[expose] public section
@@ -9,7 +10,7 @@ public import Millipede.Core.Iface
 # Functions of a module entered by their convention
 
 A module calls a function of another module knowing only its signature, so the lowering
-(`lowerM`, `lowerTA`) lowers such a call to `callSigCode`, a call of the callee's symbol under its
+(`lowerM`) lowers such a call to `callSigCode`, a call of the callee's symbol under its
 calling convention whose code never depends on the callee's body. The callee of such a call has
 an empty body. In an open run the call runs as the callee's hook, and in the linked program the
 call reaches the callee's symbol, so the empty body is never run. `importFn` is that callee as the

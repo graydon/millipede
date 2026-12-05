@@ -57,7 +57,7 @@ def refMember {ownSigs : List FSig} (name : String) {ps os : List Ty} {r : Ty} {
 def ifMix := wordIface "Millipede.Tests.Sep.A.mix"
 def ifTwist : IfaceConv := .ofValue
   { name := "Millipede.Tests.Sep.A.twist", fsig := word2Sig, post := fun _ _ _ => True,
-    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩, ceil := 0, stackCeil := 4096 }
+    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩, ceil := 0, stackCeil := 8192 }
 def ifKeep := wordIface "Millipede.Tests.Sep.A.keep"
 def ifBig := wordIface "Millipede.Tests.Sep.A.big"
 def ifExtra := wordIface "Millipede.Tests.Sep.A.extra"
@@ -100,7 +100,7 @@ def srcA : ModSrcI where
 /-! ## Module B -/
 
 /-- `blend`'s interface, which declares the stack of its three calls of A's functions. -/
-def ifBlend : IfaceConv := .ofValue { wordDecl "Millipede.Tests.Sep.B.blend" with stackCeil := 8192 }
+def ifBlend : IfaceConv := .ofValue { wordDecl "Millipede.Tests.Sep.B.blend" with stackCeil := 16384 }
 
 /-- The source of module B, whose `blend` calls A's `addN$3`, `mix` and `twist` by interface. -/
 def srcB : ModSrcI where

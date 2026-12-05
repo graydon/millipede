@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.BuildISim.Sim
+public import Millipede.Link.BuildISim.Export
 public import Millipede.Link.BuildISim.Hook
 
 @[expose] public section
@@ -10,16 +10,15 @@ public import Millipede.Link.BuildISim.Hook
 
 An importer calls a member's machine export by the member's interface, and the import that the link
 puts in the callee's place passes the export's open Lin call the argument words of the importer's
-frame that the export reads, with every other word zero (`argWords`). When the open call of the
+frame (`argWords`), all of which the export reads, because its type's convention passes them all. When the open call of the
 member's function realizes the member at the interface's C argument words within the interface's
 charge (`LinRealizes`), the import meets the interface (`ImpIface`): its precondition is the call's
 domain, its outcome and clock are an answer of the call, and its stack is the function's open bound
 in whole words, which the recorded stack covers.
 
-Two facts carry an answer from the interface's C argument words to the words the import passes. The
-function takes as many argument words as the interface's convention passes, which the front checks,
-so the import's words agree with the interface's on every word the function reads. An answer of the
-call depends only on those words (`AnswersReads`), which is open.
+An answer at the interface's C argument words is an answer at the words the import passes, because
+the function takes as many argument words as the interface's convention passes, which the front
+checks, so the two lists of words are equal.
 
 ## Theorem map
 
@@ -29,32 +28,19 @@ call depends only on those words (`AnswersReads`), which is open.
   in their registers (`argFrame`).
 - `argWords_getElem?_of_argsAt`: the words an import passes are the entry's on each word it reads.
 - `Part.answers_events`: an answer of a compiled part's open call only appends events.
-- `memberIface_at`: the conclusion of `MemberIface.Statement` for one export, from
-  `AnswersReads.Statement` and the function's arity, field by field of `ImpIface`.
+- `memberIface_at`: the conclusion of `MemberIface.Statement` for one export, from the function's
+  arity, field by field of `ImpIface`.
 - `PartBuilt.exportArity`: the function compiled for an export takes the interface's C words.
-- `memberIface_holds`: `MemberIface.Statement` from `AnswersReads.Statement`, by `memberIface_at`
-  at the arity `PartBuilt.exportArity` gives.
+- `memberIface_holds`: `MemberIface.Statement`, by `memberIface_at` at the arity
+  `PartBuilt.exportArity` gives.
+- `memberExport_of_lin`: `MemberExport.Statement` from `MemberLin.Statement`, with `memberFn_holds`,
+  `memberIface_holds`, `PartBuilt.exportStack` and the member's declared cost (`ExportCostOk`), which
+  turns the realization's bound in body steps into the interface's charge.
 -/
 
 namespace Millipede.Comp.X64
 
 open Millipede.Mod
-
-/-! ## The open pieces -/
-
-/-- An answer of the open call of a compiled part's own function depends only on the argument
-words the function reads: two lists of the function's number of words that agree on each word its
-signature reads (a word live at its entry or one a lent range depends on) have the same answers.
-It is open: the open runs from the two frames stay related up to dead locations (`orun_flex`), and
-what is left is that the lent ranges, the calls' lent bytes and the writes the guard reads agree
-along related runs. -/
-def AnswersReads.Statement : Prop :=
-  ∀ (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn), P.CompiledI → imps.length = P.base →
-    (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
-    P.passes.p[j]? = some fn → ∀ vs vs' : List UInt64, vs.length = P.ar j → vs'.length = P.ar j →
-    (∀ i, (P.sig (imps.map (Export.imp P.k)) j fn).reads i = true → vs[i]? = vs'[i]?) →
-    ∀ oracle h w o clk, P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk →
-      P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk
 
 /-! ## Entries -/
 
@@ -114,8 +100,8 @@ export's interface passes in C: the result address when the result comes back th
 one word per parameter. The front refuses an export of more than six C words and checks that the
 function of the export's name takes the fixed words and the C words (`Mod.front_exportWords`), and a
 compiled part counts as a function's argument words its Lin words past the fixed ones, at most six. -/
-theorem PartBuilt.exportArity {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P) (hroot : m.root = none)
+theorem PartBuilt.exportArity {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m out P) (hroot : m.root = none)
     {e : MemberI m.ownSigs} (he : e ∈ m.exports) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn)
     (hn : P.name j = e.conv.decl.name) :
     P.ar j = (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.kinds.length := by
@@ -145,7 +131,7 @@ theorem PartBuilt.exportArity {o : Compile.Options} {m : ModSrcI} {sigs : String
   rw [← hname, hn] at hf
   simp only [not_true_eq_false, false_or] at hf
   have h6 := of_decide_eq_true hw.1
-  rw [hf]; simp only [IfaceConv.kinds]; omega
+  rw [hf]; simp only [IfaceConv.kinds, SigConv.argWords] at h6 ⊢; omega
 
 /-! ## Events -/
 
@@ -166,14 +152,13 @@ theorem Part.answers_events {P : Part} {I : List Imp} {j : Nat} (hI : ImpsExtend
 module, when an answer depends only on the words the function reads, the function takes the
 interface's C words, its open call realizes the interface within its charge and its recorded stack
 in whole words is within the ceiling. On an importer's entry, the import passes the export's open
-call words that agree with the interface's C words on each word it reads
-(`argWords_getElem?_of_argsAt`), so its answers are the call's answers at the interface's words
-(`AnswersReads`), which the realization gives within the charge. The stack is the function's open
+call the interface's C words (`argWords_getElem?_of_argsAt`), so its answers are the call's answers
+at the interface's words, which the realization gives within the charge. The stack is the function's open
 bound in whole words, which the recorded stack covers (`ImpShapeI.stackLe`). -/
-theorem memberIface_at (hreads : AnswersReads.Statement) {o : Compile.Options} {m : ModSrcI}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} {P : Part}
+theorem memberIface_at {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part}
     {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
-    (B : PartBuilt o m sigs out P) (hI : ImpsAt m P calleeSems imps) {e : MemberI m.ownSigs}
+    (B : PartBuilt o m out P) (hI : ImpsAt m P calleeSems imps) {e : MemberI m.ownSigs}
     {sem : Oracle → Env e.conv.params → World → e.conv.decl.fsig.ret.carrier × World}
     {j : Nat} {fn : Lin.Fn} {sg : Mod.Sig} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
     (har : P.ar j = (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.kinds.length)
@@ -193,9 +178,8 @@ theorem memberIface_at (hreads : AnswersReads.Statement) {o : Compile.Options} {
     intro oracle ws rp h w vs env E o clk
     have hcl : (e.conv.cArgs ws rp).length = P.ar j := by rw [E.cArgs_length, har]
     have hag := fun i hr => argWords_getElem?_of_argsAt E.args (sg := P.sig (imps.map (Export.imp P.k)) j fn) hcl.symm (i := i) hr
-    exact ⟨hreads P imps j fn C hlen hI.shapes hj _ _ (argWords_length _ _ _) hcl hag oracle h w o clk,
-      hreads P imps j fn C hlen hI.shapes hj _ _ hcl (argWords_length _ _ _)
-        (fun i hr => (hag i hr).symm) oracle h w o clk⟩
+    -- the function reads every argument word, so the words are the C words
+    rw [List.ext_getElem? fun i => hag i rfl]
   -- the realization at the importer's entry, read from the frame of the part's own registers
   have hreal' := fun oracle ws rp h w vs env (E : IfaceEntry k e.conv ws rp h vs env) =>
     hreal oracle ws rp h w _ env (E.rebase P.k (by rw [E.cArgs_length, ← har]; exact h6))
@@ -228,11 +212,31 @@ theorem memberIface_at (hreads : AnswersReads.Statement) {o : Compile.Options} {
       events := fun oracle vs h w hw hpre =>
         Part.answers_events hI.extend (answerOf_spec (Part.answers_of_dom (fn := fn) hpre)) }
 
-/-- Piece P2d holds when an answer of a compiled part's call depends only on the words its function
-reads: it is `memberIface_at` at the function's arity, which `PartBuilt.exportArity` gives. -/
-theorem memberIface_holds (hreads : AnswersReads.Statement) {o : Compile.Options} :
-    MemberIface.Statement o := by
-  intro m sigs out P calleeSems imps _ _ hroot B hI e he sem j fn sg hj hex hn _ _ hshape hreal hstk k
-  exact memberIface_at hreads B hI hj hex (B.exportArity hroot he hj hn) hshape hreal hstk k
+variable {o : Compile.Options} in
+/-- Piece P2d holds: it is `memberIface_at` at the function's arity, which `PartBuilt.exportArity`
+gives. -/
+theorem memberIface_holds : MemberIface.Statement o := by
+  intro m out P calleeSems imps _ _ hroot B hI e he sem j fn sg hj hex hn _ _ hshape hreal hstk k
+  exact memberIface_at B hI hj hex (B.exportArity hroot he hj hn) hshape hreal hstk k
+
+/-- `MemberExport.Statement` follows from the open piece P2c, `MemberLin.Statement`, because the other
+pieces are proved. The member's function and recorded
+signature come from P2a. The function's open Lin call realizes the member within its body's steps
+(P2c), which the member's declared cost bounds by the interface's charge (`ExportCostOk`) at every
+meaning of the imports that meets their postconditions, and the recorded stack is within the
+member's static stack (P2e), which the export's ceiling covers. P2d then gives the interface. -/
+theorem memberExport_of_lin {o : Compile.Options} (hlin : MemberLin.Statement o) :
+    MemberExport.Statement o := by
+  intro m out P calleeSems imps hpart hc hroot hB hI hsafe e he hcost hstack
+  obtain ⟨j, fn, sg, hj, hex, hn, hsg, hsn, hshape⟩ := memberFn_holds o m out P calleeSems imps hpart hc hroot hB hI e he
+  obtain ⟨B, hBd, hcb⟩ := hcost
+  -- the body's steps are within the interface's charge, so the realization is within it
+  have hreal := (hlin m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn).bound
+    (bound' := fun _ env _ => min (e.conv.decl.callCost.atArgs env) e.conv.decl.callCost.ceil)
+    fun oracle env w hr => hcb oracle (calleeSems oracle) (hI.meets oracle) env w hr
+  exact ⟨P.exp imps j fn, Part.exp_mem imps hj hex, hn,
+    memberIface_holds m out P calleeSems imps hpart hc hroot hB hI e he _ j fn sg hj hex hn hsg hsn hshape hreal
+      (Nat.le_trans (hB.exportStack hroot he hsg hsn) hstack),
+    sg, hsg, hsn, hshape⟩
 
 end Millipede.Comp.X64

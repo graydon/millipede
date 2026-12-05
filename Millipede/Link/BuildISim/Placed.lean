@@ -56,8 +56,8 @@ theorem ImpsAt.shapes {m : ModSrcI} {P : Part} {calleeSems : Oracle → FEnv (If
 
 /-- A part that a module's compile built, without the entry function, meets its contracts wherever
 a link places it, with any machine imports that stand for the module's imports. -/
-theorem PartBuilt.placed {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P)
+theorem PartBuilt.placed {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m out P)
     {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
     (hI : ImpsAt m P calleeSems imps) (ht : P.s.top = none) : ModulePlaced P imps :=
   Part.modulePlaced B.compiled ht (by simpa using congrArg List.length hI.names) hI.shapes

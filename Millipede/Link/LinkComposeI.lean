@@ -112,12 +112,12 @@ theorem linkComposeI : LinkComposeI.Statement := by
   intro o build ms outs p img bs S hB hb hl hLM hmeet hext hroot himg hw
   -- one compiled part per module, from what each compile gives
   have key : ∀ i (hi : i < ms.length),
-      ∃ P : Part, BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) P :=
-    fun i hi => hB _ _ _ (hb.parts _ (List.getElem_mem hi)) (hb.noC _ (List.getElem_mem hi))
+      ∃ P : Part, BuiltPartI o ms[i] (outs[i]'(hb.length ▸ hi)) P :=
+    fun i hi => hB _ _ (hb.parts _ (List.getElem_mem hi)) (hb.noC _ (List.getElem_mem hi))
       (hb.built i ms[i] _ (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem _))
   let partOf : (i : Nat) → i < ms.length → Part := fun i hi => Classical.choose (key i hi)
   have hpart : ∀ i (hi : i < ms.length),
-      BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) (partOf i hi) :=
+      BuiltPartI o ms[i] (outs[i]'(hb.length ▸ hi)) (partOf i hi) :=
     fun i hi => Classical.choose_spec (key i hi)
   let parts := List.ofFn fun i : Fin ms.length => partOf i i.2
   have hlen : parts.length = ms.length := by simp [parts]
@@ -133,12 +133,12 @@ theorem linkComposeI : LinkComposeI.Statement := by
     have hi : i < ms.length := hb.length ▸ (List.getElem?_eq_some_iff.1 ho).1
     have hsg' : sg ∈ (outs[i]'(hb.length ▸ hi)).imports := by
       rw [(List.getElem?_eq_some_iff.1 ho).2]; exact hsg
-    have h := (hpart i hi).sigs sg hsg'
-    simp only [Mod.sigsOf] at h
-    obtain ⟨m', hm', hsg'⟩ := List.mem_flatMap.1 (List.mem_of_find?_eq_some h)
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hm'
-    simp only [List.length_take] at hj
-    exact ⟨j, _, by omega, by simp, hsg'⟩
+    -- the import is one of the module's interfaces, which resolves to an export of an earlier module
+    obtain ⟨x, hx, hxn⟩ := (hpart i hi).ifaced sg hsg'
+    obtain ⟨j, hj, e, he, hR⟩ := hl.resolves i hi x hx
+    obtain ⟨sg', hsg'', hn, -⟩ := (hpart j (Nat.lt_trans hj hi)).exported e he
+    exact ⟨j, _, hj, List.getElem?_eq_getElem (by rw [hb.length]; omega), sg', hsg'', by
+      rw [hn, hR.1.name, hxn]⟩
   -- the last module holds the root, and its part holds the entry function
   obtain ⟨i₀, hi₀, r, hlast, hr, hrootIs⟩ := hroot.last
   obtain ⟨ps, T, hpT⟩ : ∃ ps T, parts = ps ++ [T] := by
@@ -223,7 +223,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
         -- the signature module `i` recorded is the one the exporter exports, under the same options
         have hag := L.sigsAgree _ (hin i hi) _ (hin j hj') sg' hsg'' sgE hsgE (by rw [hsgEn, hn'])
         have ho : (partOf i hi).o = (partOf j hj').o := (hpart i hi).opts.trans (hpart j hj').opts.symm
-        rw [← hag]; show ImpShapeI (Compile.x64K (partOf i hi).o) _ _ _; rw [ho]; exact hsE
+        show ImpShapeI (Compile.x64K (partOf i hi).o) _ _ _; rw [ho]; exact hsE.ofAgree hag
       refine ⟨ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi)), ?_, ?_⟩
       · obtain ⟨ex, hex, hn, hk, -⟩ := hxs x hx f hxf
         exact ⟨ex, hex, hn, hk _⟩
@@ -284,7 +284,7 @@ meets every module's imports' postconditions and only appends events (`linkSems_
 machine half of the link (`linkComposeI`) and what each compile gives (`BuildISim.Statement`) do the
 rest. -/
 theorem modulesI_sound {o : Compile.Options}
-    {build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out} (hB : BuildISim.Statement o build)
+    {build : ModSrcI → Except String Mod.Out} (hB : BuildISim.Statement o build)
     {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image} {bs : List UInt8}
     (hb : ModulesBuiltI build ms outs) (hroot : RootOfI ms p) (hl : LinkSrcI ms)
     (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) (hw : x64Linux.fmt.write img = .ok bs) :

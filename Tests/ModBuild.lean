@@ -116,11 +116,16 @@ def unitImage (dir : String) : IO (Except String (List UInt8)) := do
   IO.FS.writeFile ".lake/test-modbuild.expect" s!"{expected}\n"
   return bs == ref
 
--- Built in the reverse order, the root module finds no signature for its imports.
-#guard_msgs (drop info) in
+-- Each unit compiles against its own interfaces, so the units built in the reverse order give the
+-- same outputs.
+/-- info: true -/
+#guard_msgs in
 #eval show IO Bool from do
   let .ok us ← readUnits ".lake/test-modbuild" | return false
-  return !(ModUnit.buildAll {} us.reverse).toBool
+  let .ok rev := ModUnit.buildAll {} us.reverse | return false
+  let .ok fwd := ModUnit.buildAll {} us | return false
+  let key := fun (o : Mod.Out) => (o.exports, o.imports, o.calls, o.frames, o.datas)
+  return rev.reverse.map key == fwd.map key
 
 /-! ## One module -/
 

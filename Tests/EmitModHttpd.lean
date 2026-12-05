@@ -51,7 +51,7 @@ def built : List ModSrcI := srcs.filter fun m => m.root.isSome || m.ownSigs.leng
 with its refusal when it is refused. -/
 def results : List (String × Except String (List Mod.Out)) :=
   (built.foldl (fun (outs, rs) m =>
-    match Mod.build {} m (Mod.sigsOf outs) with
+    match Mod.build {} m with
     | .ok os => (outs ++ os, rs ++ [(m.name, .ok os)])
     | .error e => (outs, rs ++ [(m.name, .error e)])) (([] : List Mod.Out), [])).2
 

@@ -26,7 +26,7 @@ open Millipede.Mod
 /-- Each module of `ms` imports only signatures that a module before it exports. -/
 def ImportsBefore (ms : List Mod.Out) : Prop :=
   ∀ (i : Nat) (m : Mod.Out), ms[i]? = some m → ∀ sg ∈ m.imports,
-    ∃ (j : Nat) (m' : Mod.Out), j < i ∧ ms[j]? = some m' ∧ sg ∈ m'.exports
+    ∃ (j : Nat) (m' : Mod.Out), j < i ∧ ms[j]? = some m' ∧ ∃ sg' ∈ m'.exports, sg'.name = sg.name
 
 /-- `Mod.linkImage` links modules that each import only from modules before them in the order
 given, so it returns the image of `Mod.linkInOrder`. Its checks make the exported names distinct,
@@ -44,8 +44,8 @@ theorem linkInOrder_of_linkImage {Tg : Mod.Tgt} {ms : List Mod.Out} {img : Image
   refine absurd ?_ hin
   simp only [Mod.inOrder, List.all_eq_true]
   intro x hx sg hsg
-  obtain ⟨j, m', hj, hm', hmem⟩ := hb x.2 x.1 (List.mem_zipIdx_iff_getElem?.1 hx) sg hsg
-  simp only [Mod.ownerIn, Mod.mapOfList_get hn (Mod.mem_expList hm' hmem)]
+  obtain ⟨j, m', hj, hm', sg', hmem, hname⟩ := hb x.2 x.1 (List.mem_zipIdx_iff_getElem?.1 hx) sg hsg
+  simp only [Mod.ownerIn, ← hname, Mod.mapOfList_get hn (Mod.mem_expList hm' hmem)]
   simpa using hj
 
 /-- In a list of modules that ends with one that holds the entry function, and of which exactly

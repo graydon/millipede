@@ -54,9 +54,9 @@ imports `Part.impsPre` calls each import on its precondition, never gets stuck, 
 root's events and reaches a reactor-step boundary after each reactor step of the root within the
 root's static bound for it (`ORuns`). It is open. -/
 def RootPre.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ r, m.root = some r → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
     ∀ (oracle : Oracle) (st : Millipede.Start), st.root.size = (viewP P.out P.passes).mainData →
@@ -86,9 +86,9 @@ guard `OApartWhile` and lends bytes of its blocks at each call of an import (`Ca
 meets the guard that the machine's placement gives (`OApartSafeWhile`, nothing lent read-only). It
 is open. -/
 def RootPlace.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ r, m.root = some r → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
     ∀ (oracle : Oracle) (st : Millipede.Start), st.root.size = (viewP P.out P.passes).mainData →
@@ -118,9 +118,9 @@ bytes of its blocks at each call of an import. `RootPlace.Statement` gives the p
 lending, `Part.apartPre` carries the guard to the view before the passes, where
 `RootPre.Statement` runs the root, and `RootPass.Statement` carries the run back. -/
 theorem rootOpen_of_pieces {o : Compile.Options} (hpre : RootPre.Statement o) (hpass : RootPass.Statement)
-    (hpl : RootPlace.Statement o) {m : ModSrcI} {sigs : String → Option Mod.Sig} {out : Mod.Out}
+    (hpl : RootPlace.Statement o) {m : ModSrcI} {out : Mod.Out}
     {P : Part} {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
-    (hpart : m.IsPart) (hc : m.cImports = []) (B : PartBuilt o m sigs out P) (hI : ImpsAt m P calleeSems imps)
+    (hpart : m.IsPart) (hc : m.cImports = []) (B : PartBuilt o m out P) (hI : ImpsAt m P calleeSems imps)
     (hown : OwnSafe m calleeSems) {r : LibRootI m.ownSigs} (hr : m.root = some r)
     (hsafe : ∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle)))
     (oracle : Oracle) (st : Millipede.Start) (hd : st.root.size = (viewP P.out P.passes).mainData)
@@ -136,10 +136,10 @@ theorem rootOpen_of_pieces {o : Compile.Options} (hpre : RootPre.Statement o) (h
   obtain ⟨fnT, hfnT⟩ := Part.top_fn MR htop
   have hne : P.passes.p ≠ [] := by intro h; rw [h] at hfnT; simp at hfnT
   obtain ⟨hmov, hlen, hS⟩ := Part.impsPre_moved B hI
-  obtain ⟨hA, hL⟩ := hpl m sigs out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd hG
+  obtain ⟨hA, hL⟩ := hpl m out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd hG
   rw [Part.view_init MR htop st] at hA hL ⊢
   -- the guard before the passes, the run there, and the run carried back through the passes
-  have OV := hpre m sigs out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd
+  have OV := hpre m out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd
     (Part.apartPre MR hne hlen hmov hS (fun _ _ => rfl) (fun _ _ => rfl) hA)
   exact ⟨hpass _ P _ _ _ oracle _ _ _ _ _ _ _ MR hne hlen hmov (hI.extend.before P.passes.maps) hI.extend
     (fun _ _ => rfl) (fun _ _ => rfl) OV, hL⟩
@@ -152,7 +152,7 @@ from the entry function's open stack bound, which `PartBuilt.rootStack` bounds b
 `LibRootI.stackBound` and `RootIs.stack` by the program's stack. -/
 theorem rootPart_of_pieces {o : Compile.Options} (hpre : RootPre.Statement o) (hpass : RootPass.Statement)
     (hpl : RootPlace.Statement o) : RootPart.Statement o := by
-  intro m sigs out P calleeSems imps hpart hc _ B hI r hr hown hsafe p entry sz hp hname hroom symTab Ctx
+  intro m out P calleeSems imps hpart hc _ B hI r hr hown hsafe p entry sz hp hname hroom symTab Ctx
     hst hld hh hplaced s₀ hctx hstart oracle
   have htop : P.s.top.isSome = true := by rw [B.top, hr]; rfl
   have hopen := rootOpen_of_pieces hpre hpass hpl hpart hc B hI hown hr hsafe

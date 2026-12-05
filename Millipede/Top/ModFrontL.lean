@@ -38,10 +38,10 @@ call by body that names one of the module's functions or imports.
 store zeroes, and an export that declares less stack than its body's static bound. The front refuses an export that records another convention than the member's types
 give, a term outside the lowered fragment,
 and a table in which a call is lowered at another signature than its callee's interface.
-`Mod.buildPart` also refuses an import whose recorded signature has another convention than its
-interface or more stack than its ceiling (`ModSrcI.firstSigOff`), an export without a compiled
-function of its name, and an export that another module could not call because its bound is not
-certified or it returns more than two words (`Mod.exportCallable`). Last it compares the stack the compile records for each function with
+`Mod.buildPart` compiles a part against the signatures that its imports' interfaces give
+(`ModSrcI.importDecls`, `Mod.Tgt.importSigs`), so no part reads another part's compile output. It
+refuses an export without a compiled function of its name and an export that another module could not
+call because it returns more than two words (`Mod.exportCallable`). Last it compares the stack the compile records for each function with
 the static stack the source allows (`Mod.stackLimits`): an export's, rounded up to whole words,
 with its member's stack under the imports' declared stacks, and in the root's part each function's
 with the root's bound. The part's contract promises the static stack, and no theorem relates the
@@ -329,6 +329,48 @@ pointer, which is then in `RA`, that zero the padding of the result in its calle
 def resultExit (retPtr : Bool) (r : Ty) : List Stmt :=
   if retPtr && !r.data.shape.padFree then padStores (Shape.padBits r.data.shape) (.slot RA) else []
 
+/-- What a member's lowering depends on besides its body: its symbol, the tail mode, the locations
+of its parameters, the watermark and destination of its result, its frame size, its return
+operands, the number of argument words a call passes, and the code around its body. This is data. -/
+structure _root_.Millipede.Flat.CallKey where
+  /-- the function's symbol -/
+  name : String
+  /-- the tail mode of the body -/
+  tm : Tl
+  /-- the locations of the parameters -/
+  locs : List Loc
+  /-- the watermark of the body's memory -/
+  n : Nat
+  /-- the destination of the result in the function's memory -/
+  d : Nat
+  /-- the frame size -/
+  fr : Nat
+  /-- the return operands -/
+  ret : List Operand
+  /-- the number of argument words a call passes -/
+  words : Nat
+  /-- whether the result comes back through a hidden pointer -/
+  sret : Bool
+  /-- the number of parameters, which the hidden pointer follows -/
+  sretQ : Nat
+  /-- the slot and number of the result words into which the function loads the `n - d` bytes at
+  `d` after its body, or `none` -/
+  loadRet : Option (Nat × Nat)
+  /-- the stores the function runs last, which zero the padding it leaves in its caller's memory -/
+  exit : List Stmt
+deriving DecidableEq
+
+/-- The code of the function of key `k` around its lowered body: the function sets `BP` to its own
+block, a function that returns its result as words loads them after its body, and a function that
+returns its result through a hidden pointer saves the pointer and copies its result, the
+`k.n - k.d` bytes at `k.d`, through it, and a function with exit stores runs them last. -/
+def _root_.Millipede.Flat.CallKey.code (k : CallKey) (body : Stmt) : Stmt :=
+  let inner := match k.loadRet with
+    | none => body
+    | some (K, nw) => .seq body (ldSlots (scalarWidth (k.n - k.d)) K (.slot BP) k.d nw)
+  let main : Stmt := .seq (.block BP) (if k.sret then sretBody k.sretQ (k.d - 8) k.d (k.n - k.d) inner else inner)
+  if k.exit.isEmpty then main else .seq main (k.exit.foldr .seq .skip)
+
 /-- The key of the function compiled for a member with call target `tg`, the reference shape `ref?`
 of its signature `s` and body `body`, which `Mod.addFn` adds. Each parameter arrives in one word as
 `tg.conv` says, and lives where `paramLocsSig` places it. The declared result, which is the whole
@@ -363,16 +405,16 @@ entry code moves each parameter's word to where the body keeps it and stores a w
 addresses to the function's own memory (`paramEntry`), and then it runs the body lowered by
 signature at the call targets `targets`, as its key `fnKey` says. -/
 def addFn (targets : List CallTarget) (tg : CallTarget) {fnSigs : List FSig} {s : FSig}
-    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret) (st : LSt) : Nat × LSt :=
+    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret) (t : Tab.FnTab) : Nat × Tab.FnTab :=
   let k := fnKey tg ref? body
-  addKeyM k (k.n + body.ownData)
-    (k.codeM (seqM (emitM (paramEntry tg.conv.wordParam body.wordParam s.params 0 0))
-      (lowerTA (targets := targets) [] body body.sbt k.tm ⟨k.locs, k.n, k.d⟩ (slotsIn k.locs)))) st
+  let r := Tab.hoistT (k.code (.seq (paramEntry tg.conv.wordParam body.wordParam s.params 0 0)
+    (lowerMA body body.sbt k.tm ⟨k.locs, k.n, k.d⟩ (slotsIn k.locs) targets))) t
+  Tab.addFnT ⟨k.name, k.fr, r.1, k.ret, k.words, k.n + body.ownData⟩ r.2
 
 /-- The compile of member `mem` of module `m`, which has the body `B`, into the table `st`: its
 index, or a refusal. -/
 def addMember (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (name : String) (B : BodyAt m.ownSigs s)
-    (st : LSt) : Except String (Nat × LSt) := do
+    (st : Tab.FnTab) : Except String (Nat × Tab.FnTab) := do
   unless B.body.memOk && B.body.certified do
     throw s!"module {m.name}: function {name} is outside the lowered fragment: {(B.body.memWhy).getD "a term without a certificate of its law"}"
   unless decide (REXT + s.params.length ≤ FR) do
@@ -381,7 +423,7 @@ def addMember (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (name : String) 
 
 /-- The own members of module `m` compiled into the table `st` in definition order, each with its
 symbol and index, or the first refusal. -/
-def addMembers (m : ModSrcI) (st : LSt) : Except String (List (String × Nat) × LSt) :=
+def addMembers (m : ModSrcI) (st : Tab.FnTab) : Except String (List (String × Nat) × Tab.FnTab) :=
   (FMem.all m.ownSigs).reverse.foldlM (fun (acc, st) ⟨_, mem⟩ =>
     match m.own.name? mem, m.own.body mem with
     | some n, some B => do
@@ -392,15 +434,12 @@ def addMembers (m : ModSrcI) (st : LSt) : Except String (List (String × Nat) ×
 /-- The main statement of the entry function of root `r` into the table form, at the call targets
 `targets`: the root's block, `init`, then the steps forever, each handing back the root in place
 when it can and through a temporary otherwise. -/
-def mainL {ownSigs : List FSig} (targets : List CallTarget) (r : LibRootI ownSigs) : LM :=
+def mainL {ownSigs : List FSig} (targets : List CallTarget) (r : LibRootI ownSigs) : Stmt :=
   let S := r.State.size
-  let step : LM :=
-    if r.step.Conf (.whole 0) then lowerTA (targets := targets) [] r.step r.step.sbt (.whole 0) ⟨[.own 0], S, 0⟩ (slotsIn [.own 0])
-    else seqM (lowerTA (targets := targets) [] r.step r.step.sbt .none ⟨[.own 0], S + S, S⟩ (slotsIn [.own 0]))
-      (emitM (copyM S 0 S))
-  seqM (emitM (.block BP))
-    (seqM (lowerTA (targets := targets) [] r.init r.init.sbt .none ⟨[], S, 0⟩ (slotsIn []))
-      (whileM (emitM .skip) (.imm 1) step))
+  let step : Stmt :=
+    if r.step.Conf (.whole 0) then lowerMA r.step r.step.sbt (.whole 0) ⟨[.own 0], S, 0⟩ (slotsIn [.own 0]) targets
+    else .seq (lowerMA r.step r.step.sbt .none ⟨[.own 0], S + S, S⟩ (slotsIn [.own 0]) targets) (copyM S 0 S)
+  .seq (.block BP) (.seq (lowerMA r.init r.init.sbt .none ⟨[], S, 0⟩ (slotsIn []) targets) (.while .skip (.imm 1) step))
 
 /-- The data bytes of the entry function of root `r`: the root, and the larger of `init`'s data and
 a step's data above a second copy of the root. -/
@@ -429,15 +468,15 @@ structure TableL where
 
 /-- The table of module `m` (`Mod.TableL`). -/
 def tableL (m : ModSrcI) : Except String TableL := do
-  let st0 : LSt := ⟨m.importFns.foldl (fun t f => (Tab.addFnT f t).2) ⟨#[], ∅⟩, ∅⟩
+  let st0 : Tab.FnTab := m.importFns.foldl (fun t f => (Tab.addFnT f t).2) ⟨#[], ∅⟩
   let (members, st) ← addMembers m st0
   match m.root with
-  | none => pure ⟨st.t.fns.toList, members, none⟩
+  | none => pure ⟨st.fns.toList, members, none⟩
   | some r =>
     unless r.init.memOk && r.step.memOk && r.init.certified && r.step.certified do
       throw s!"module {m.name}: the root program is outside the lowered fragment"
-    let rm := mainL m.targetsL r st
-    pure ⟨rm.2.t.fns.toList, members,
+    let rm := Tab.hoistT (mainL m.targetsL r) st
+    pure ⟨rm.2.fns.toList, members,
       some ⟨rm.1, FR + max r.init.slotNeed r.step.slotNeed, r.mainData⟩⟩
 
 /-- The functions `fns` named for the module's objects (`Tab.nameFns`), with the function numbered
@@ -460,8 +499,7 @@ def exportCanon {ownSigs : List FSig} (e : MemberI ownSigs) : Bool :=
 
 /-- The C argument words of export `e`: the result address when its result comes back through
 memory, and one word per parameter. -/
-def exportWords {ownSigs : List FSig} (e : MemberI ownSigs) : Nat :=
-  (if e.conv.decl.conv.retPtr then 1 else 0) + e.conv.decl.conv.kinds.length
+def exportWords {ownSigs : List FSig} (e : MemberI ownSigs) : Nat := e.conv.decl.conv.argWords
 
 /-- Whether export `e` takes at most six C argument words, which a call between modules passes in
 registers, and each function of `fns` of its name takes the fixed words and those. -/
@@ -498,25 +536,27 @@ def front (o : Compile.Options) (m : ModSrcI) : Except String Src :=
   | .error _ => frontOf m
 
 /-- Whether the compiled signature `sg` may be called from another module when it carries the name
-of one of the exports of `m`: its bound is certified and it returns at most two words. -/
+of one of the exports of `m`: it returns at most two words. -/
 def exportCallable (m : ModSrcI) (sg : Sig) : Bool :=
-  !m.exports.any (·.conv.decl.name == sg.name) || (sg.pot.isSome && decide (sg.rets ≤ 2))
+  !m.exports.any (·.conv.decl.name == sg.name) || decide (sg.rets ≤ 2)
 
 /-- The static stack that the source of a part allows its compiled functions, which the build
 checks the stacks of its compile output against (`StackLimits.check`). This is data. -/
 structure StackLimits where
   /-- the root's static bound, when the part holds the root, which every function must meet -/
   all : Option Nat
-  /-- each export's name with its member's static stack, which the export's recorded stack, rounded
-  up to whole words as an importer counts it, must meet -/
+  /-- each export's name with the smaller of its member's static stack and its declared ceiling,
+  which the export's recorded stack, rounded up to whole words as an importer counts it, must meet -/
   exports : List (String × Nat)
 
 /-- The static stacks of part `m`: the root's bound (`LibRootI.stackBound`) when it holds the root,
-and otherwise each export's member's (`ModSrcI.stacks`). -/
+and otherwise for each export the smaller of its member's static stack (`ModSrcI.stacks`) and its
+declared ceiling, so a part whose stack exceeds what its importers count it at is refused when it
+is compiled. -/
 def stackLimits (m : ModSrcI) : StackLimits :=
   match m.root with
   | some r => ⟨some (r.stackBound x64Linux.frameModel m.stacks), []⟩
-  | none => ⟨none, m.exports.map fun e => (e.conv.decl.name, m.stacks.get e.mem)⟩
+  | none => ⟨none, m.exports.map fun e => (e.conv.decl.name, min (m.stacks.get e.mem) e.conv.decl.stackCeil)⟩
 
 /-- Each function of compile output `out` that `limits` bounds, with the stack it records and its
 limit. -/
@@ -532,21 +572,18 @@ def StackLimits.check (limits : StackLimits) (mod : String) (out : Out) : Except
     let (n, c, b) := (((limits.checks out).find? fun c => decide (c.2.2 < c.2.1))).getD ("", 0, 0)
     throw s!"module {mod}: function {n} uses {c} bytes of stack, above its static bound of {b} bytes"
 
-/-- The compiler of one module for x64 Linux that lowers its library by signature: from options `o`,
-the module's source `m` and the signatures `sigs` of the functions that earlier modules export, it
-refuses an import whose signature has another convention than its interface or more stack than its
-interface's ceiling, compiles the unit that `Mod.front` gives with `Mod.compile`, refuses an export
+/-- The compiler of one module for x64 Linux that lowers its library by signature: from options `o`
+and the module's source `m`, it compiles the unit that `Mod.front` gives with `Mod.compile` against
+the signatures that the imports' interfaces give, refuses an export
 without a compiled function of its name or that another module could not call
 (`Mod.exportCallable`), records the declarations `m.decls` in the output and refuses a function
 whose recorded stack exceeds its source's static stack (`Mod.StackLimits.check`). -/
-def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
-  if let some n := m.firstSigOff sigs then
-    throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
+def buildPart (o : Compile.Options) (m : ModSrcI) : Except String Out := do
   let s ← front o m
-  let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs
-    else compileCalls (x64TgtC o) o (cCallsOkFns m.cImports) s sigs
+  let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s ((x64Tgt o).importSigs m.importDecls)
+    else compileCalls (x64TgtC o) o (cCallsOkFns m.cImports) s ((x64TgtC o).importSigs m.importDecls)
   unless out.exports.all (exportCallable m) && m.exportNames.all (fun n => out.exports.any (·.name == n)) do
-    throw s!"module {m.name}: an export has no compiled function, no certified bound or more than two result words"
+    throw s!"module {m.name}: an export has no compiled function or more than two result words"
   (stackLimits m).check m.name out
   pure (out.recordDecls m.decls)
 
@@ -577,24 +614,21 @@ def checkModule (m : ModSrcI) : Except String Unit := do
       e.mem.idx < c.2.idx || (m.own.locate c.2).isLeft) then
     throw s!"module {m.name}: inline function {(m.own.name? e.mem).getD "import"} calls an own function not defined before it"
 
-/-- The parts `ps` compiled in order by `Mod.buildPart` under options `o`, each against the
-signatures `sigs` and those that the parts before it export. -/
-def buildParts (o : Compile.Options) (ps : List ModSrcI) (sigs : String → Option Sig) :
-    Except String (List Out) :=
-  ps.foldlM (fun outs p => do pure (outs ++ [← buildPart o p fun n => (sigs n).orElse fun _ => sigsOf outs n])) []
+/-- The parts `ps` compiled by `Mod.buildPart` under options `o`, each on its own. -/
+def buildParts (o : Compile.Options) (ps : List ModSrcI) : Except String (List Out) :=
+  ps.mapM (buildPart o)
 
-/-- The compiler of one module for x64 Linux under options `o`, against the signatures `sigs` of
-the functions that earlier modules export: the module's checks (`Mod.checkModule`), then its parts
-(`ModSrcI.parts`) compiled in order. -/
-def build (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String (List Out) := do
+/-- The compiler of one module for x64 Linux under options `o`: the module's checks
+(`Mod.checkModule`), then its parts (`ModSrcI.parts`), each compiled on its own. -/
+def build (o : Compile.Options) (m : ModSrcI) : Except String (List Out) := do
   checkModule m
-  buildParts o m.parts sigs
+  buildParts o m.parts
 
 /-- The modules `ms` compiled under options `o`: each module's checks, then the parts of all of
-them compiled in order, each against the signatures that the parts before it export. -/
+them, each compiled on its own. -/
 def buildAll (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out) := do
   ms.forM checkModule
-  buildParts o (ms.flatMap ModSrcI.parts) fun _ => none
+  buildParts o (ms.flatMap ModSrcI.parts)
 
 /-- What a successful `Mod.frontOf` of module `m` gives as the unit `s`, from the table `tab` of
 `Mod.tableL` (proof-only evidence). -/
@@ -691,25 +725,18 @@ theorem front_exportWords {o : Compile.Options} {m : ModSrcI} {s : Src} (h : fro
 
 /-- A successful build compiled the unit of a successful front with `Mod.compile` and recorded the
 module's declarations in the compile's output. -/
-theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
-    (h : buildPart o m sigs = .ok out) (hc : m.cImports = []) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
-      compile (x64Tgt o) o s sigs = .ok out₀ ∧
+theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {out : Out}
+    (h : buildPart o m = .ok out) (hc : m.cImports = []) : ∃ s out₀, front o m = .ok s ∧
+      compile (x64Tgt o) o s ((x64Tgt o).importSigs m.importDecls) = .ok out₀ ∧
       (out₀.exports.all (exportCallable m) && m.exportNames.all (fun n => out₀.exports.any (·.name == n))) = true ∧
       out = out₀.recordDecls m.decls ∧ ((stackLimits m).checks out₀).all (fun c => decide (c.2.1 ≤ c.2.2)) = true := by
   unfold buildPart StackLimits.check at h
   simp only [hc, List.isEmpty_nil, ite_true, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
-  split at h; · cases h
-  rename_i hs
-  have hs0 : m.firstSigOff sigs = none := by
-    cases hs' : m.firstSigOff sigs
-    · rfl
-    · exact (hs _ hs').elim
-  refine ⟨hs0, ?_⟩
   cases hf : front o m with
   | error e => simp [hf] at h
   | ok s =>
     simp only [hf] at h
-    cases hc : compile (x64Tgt o) o s sigs with
+    cases hc : compile (x64Tgt o) o s ((x64Tgt o).importSigs m.importDecls) with
     | error e => simp [hc] at h
     | ok out₀ =>
       simp only [hc] at h

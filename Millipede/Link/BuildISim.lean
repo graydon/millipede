@@ -25,8 +25,7 @@ are read off `Mod.buildPart`.
   `front_top_isSome` for the entry function.
 - `buildISim_of_pieces`: `BuildISim.Statement` for `Mod.buildPart` from the two open pieces,
   `buildPart_built` and `PartBuilt.placed`.
-- `buildAll_built`: `Mod.buildAll` builds the modules' parts in order (`ModulesBuiltI`), from
-  `foldlM_snoc_get`.
+- `buildAll_built`: `Mod.buildAll` builds each of the modules' parts on its own (`ModulesBuiltI`).
 - `buildAll_checked`: each module that `Mod.buildAll` compiles passed `Mod.checkModule`.
 - `buildAll_sound`: the bytes of modules that `Mod.buildAll` compiles and `Mod.linkImage` links are
   sound for a program that the last module's root is, from `buildAll_built`, `partsLink`,
@@ -42,18 +41,18 @@ open Millipede.Mod
 /-- The compiled part of an own member of a module realizes the member's meaning at every meaning of
 its imports that its machine imports stand for (`ExportsRealize`). It is open. -/
 def MemberExport.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → ExportsRealize m P calleeSems imps
 
 /-- The compiled part of a module's root runs as the root's programs do at every meaning of its
 imports that its machine imports stand for (`RootRealizes`). It is open; `rootPart_of_pieces`
 proves it from the pieces of the root's open run. -/
 def RootPart.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root.isSome = true → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → m.root.isSome = true → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → RootRealizes m P calleeSems imps
 
 /-! ## What a compile of a part ran -/
@@ -62,8 +61,8 @@ def RootPart.Statement (o : Compile.Options) : Prop :=
 `Part.CompiledI` reads them. -/
 theorem Part.CompiledI.recordDecls {P : Part} (C : P.CompiledI) (decls : List (String × Mod.Decl)) :
     ({ P with out := P.out.recordDecls decls } : Part).CompiledI :=
-  ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.pins, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
-    C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.arity, C.cg, C.conv⟩
+  ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.fits, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
+    C.run.guard, C.run.hasMain, C.run.calls, C.run.opts, C.run.frames, C.run.datas⟩, C.sel, C.live, C.arity, C.cg, C.conv⟩
 
 /-- The unit of a successful front holds the entry function exactly when the module holds a root. -/
 theorem front_top_isSome {o : Compile.Options} {m : ModSrcI} {s : Src} (h : Mod.front o m = .ok s) :
@@ -85,10 +84,10 @@ theorem front_top_isSome {o : Compile.Options} {m : ModSrcI} {s : Src} (h : Mod.
 
 /-- A part without C functions that `Mod.buildPart` accepts is the compiled part of the compile it
 ran, with its output recording the module's declarations (`PartBuilt`). -/
-theorem buildPart_built {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : Mod.buildPart o m sigs = .ok out) (hc : m.cImports = []) :
-    ∃ P, PartBuilt o m sigs out P := by
-  obtain ⟨hoff, s, out₀, hs, hcomp, hx, rfl, hstk⟩ := Mod.buildPart_run h hc
+theorem buildPart_built {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} (h : Mod.buildPart o m = .ok out) (hc : m.cImports = []) :
+    ∃ P, PartBuilt o m out P := by
+  obtain ⟨s, out₀, hs, hcomp, hx, rfl, hstk⟩ := Mod.buildPart_run h hc
   obtain ⟨imps, -, hi, -, himp, -⟩ := compileCalls_ok hcomp
   -- the compile's imports are the signatures of the module's imports' names
   obtain ⟨m', hm', hf⟩ := Mod.front_ok hs
@@ -96,7 +95,7 @@ theorem buildPart_built {o : Compile.Options} {m : ModSrcI} {sigs : String → O
   have hnames : out₀.imports.map (·.name) = m.imports.map (·.decl.name) := by
     rw [himp, importSigs_names hi, F.imports]
     rcases hm' with rfl | rfl <;> rfl
-  refine ⟨{ Part.ofCompile o s out₀ with out := out₀.recordDecls m.decls }, rfl, rfl, hs, hoff,
+  refine ⟨{ Part.ofCompile o s out₀ with out := out₀.recordDecls m.decls }, rfl, rfl, hs,
     (Part.compiled_of_compile hcomp).recordDecls m.decls, front_top_isSome hs, fun x hx => ?_,
     fun sg hsg => ?_, fun sg hsg => importSigs_name hi (himp ▸ hsg), fun e he => ?_,
     fun c hc => by simpa using List.all_eq_true.1 hstk c hc⟩
@@ -117,13 +116,13 @@ the entry function and exports nothing, so each conjunct of `ModuleSimI` is one 
 theorem buildISim_of_pieces {o : Compile.Options} (hexport : MemberExport.Statement o)
     (hroot : RootPart.Statement o) :
     BuildISim.Statement o (Mod.buildPart o) := by
-  intro m sigs out hpart hc h
+  intro m out hpart hc h
   obtain ⟨P, B⟩ := buildPart_built h hc
   refine ⟨P, { B with sim := fun calleeSems imps hI => ?_ }⟩
   cases hr : m.root with
   | none =>
     exact ⟨B.placed hI,
-      hexport m sigs out P calleeSems imps hpart hc hr B hI, fun r h => by simp [hr] at h⟩
+      hexport m out P calleeSems imps hpart hc hr B hI, fun r h => by simp [hr] at h⟩
   | some r =>
     -- the root's part holds the entry function and exports nothing
     have htop : P.s.top.isSome = true := by rw [B.top, hr]; rfl
@@ -134,44 +133,9 @@ theorem buildISim_of_pieces {o : Compile.Options} (hexport : MemberExport.Statem
       · exact F.rootNoExports (by simp [ModSrcI.optimize, hr])
       · exact F.rootNoExports (by simp [hr])
     refine ⟨fun ht => by simp [ht] at htop, fun _ e he => by simp [hx] at he,
-      hroot m sigs out P calleeSems imps hpart hc (by simp [hr]) B hI⟩
+      hroot m out P calleeSems imps hpart hc (by simp [hr]) B hI⟩
 
 /-! ## The modules' parts built in order -/
-
-/-- A fold that appends to its accumulator the result of `f` on the accumulator and each element
-gives, at each element, `f`'s result on the outputs before it. -/
-theorem foldlM_snoc_get {α : Type 1} {β : Type} {f : List β → α → Except String β}
-    {g : List β → α → Except String (List β)}
-    (hg : ∀ outs x, g outs x = (f outs x).bind fun v => pure (outs ++ [v])) :
-    ∀ (xs : List α) (acc outs : List β), xs.foldlM g acc = .ok outs →
-      outs.length = acc.length + xs.length ∧ outs.take acc.length = acc ∧
-      ∀ i x out, xs[i]? = some x → outs[acc.length + i]? = some out →
-        f (outs.take (acc.length + i)) x = .ok out
-  | [], acc, outs, h => by
-    cases h
-    exact ⟨by simp, by simp, fun i x out hx => by simp at hx⟩
-  | x :: xs, acc, outs, h => by
-    simp only [List.foldlM_cons, hg, bind, Except.bind] at h
-    cases hf : f acc x with
-    | error e => simp [hf] at h
-    | ok y =>
-      simp only [hf, pure, Except.pure] at h
-      obtain ⟨hl, ht, hg⟩ := foldlM_snoc_get hg xs _ _ h
-      have ht' : outs.take acc.length = acc := by
-        have := congrArg (List.take acc.length) ht
-        simpa [List.take_take] using this
-      refine ⟨by simp [hl]; omega, ht', fun i z out hz ho => ?_⟩
-      cases i with
-      | zero =>
-        -- the first element's output is the one appended first
-        have hy : outs[acc.length]? = some y := by
-          have := congrArg (·[acc.length]?) ht
-          simpa [List.getElem?_take] using this
-        simp only [List.getElem?_cons_zero, Option.some.injEq, Nat.add_zero] at hz ho ⊢
-        rw [ho] at hy; cases hy; subst hz; rw [ht']; exact hf
-      | succ i =>
-        have := hg i z out (by simpa using hz) (by simpa [Nat.add_assoc, Nat.add_comm 1] using ho)
-        simpa [Nat.add_assoc, Nat.add_comm 1] using this
 
 /-- A part of a module keeps the module's C functions. -/
 theorem parts_cImports {src m : ModSrcI} (h : m ∈ src.parts) : m.cImports = src.cImports := by
@@ -205,7 +169,7 @@ theorem buildAll_checked {o : Compile.Options} {ms : List ModSrcI} {outs : List 
         · exact ih hck src hs
 
 /-- Modules without C functions that `Mod.buildAll` compiles give their parts built in order by
-`Mod.buildPart`, each against the signatures that the parts before it export. -/
+`Mod.buildPart`, each on its own. -/
 theorem buildAll_built {o : Compile.Options} {ms : List ModSrcI} {outs : List Mod.Out}
     (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = []) :
     ModulesBuiltI (Mod.buildPart o) (ms.flatMap ModSrcI.parts) outs := by
@@ -215,10 +179,9 @@ theorem buildAll_built {o : Compile.Options} {ms : List ModSrcI} {outs : List Mo
   | error e => simp [hck, bind, Except.bind] at h
   | ok u =>
     simp only [hck, bind, Except.bind] at h
-    obtain ⟨hl, -, hg⟩ := foldlM_snoc_get (f := fun outs p => Mod.buildPart o p fun n => (none : Option Mod.Sig).orElse fun _ => Mod.sigsOf outs n)
-      (fun _ _ => by simp only [Except.bind]) _ [] outs h
-    refine ⟨fun i m out hm ho => by simpa using hg i m out hm (by simpa using ho), by simpa using hl,
-      fun m hm => ?_, fun m hm => ?_⟩
+    refine ⟨fun i m out hm ho => ?_, Mod.length_mapM_ok h, fun m hm => ?_, fun m hm => ?_⟩
+    · obtain ⟨x, hx, hf⟩ := Mod.mapM_ok_get h i out ho
+      rw [hm] at hx; cases hx; exact hf
     · obtain ⟨src, hs, hm⟩ := List.mem_flatMap.1 hm
       rw [parts_cImports hm]; exact hc src hs
     · obtain ⟨src, hs, hm⟩ := List.mem_flatMap.1 hm
@@ -242,7 +205,7 @@ theorem buildAll_exportNames {o : Compile.Options} {ms : List ModSrcI} {outs : L
         exact (Mod.linkChecks_ok hck).2.1
     rw [Mod.expList_names] at this; simpa [List.map_flatMap] using this
   refine (nodup_flatMap_of_sub _ _ _ outs hB.length.symm (fun i h1 h2 => ?_) hnd).1
-  obtain ⟨-, s, out₀, -, -, hx, hout, -⟩ := Mod.buildPart_run
+  obtain ⟨s, out₀, -, -, hx, hout, -⟩ := Mod.buildPart_run
     (hB.built i _ _ (List.getElem?_eq_getElem h1) (List.getElem?_eq_getElem h2)) (hB.noC _ (List.getElem_mem h1))
   obtain ⟨m, -, hm⟩ := List.mem_flatMap.1 (List.getElem_mem h1)
   refine ⟨parts_exportNames_nodup hm, fun a ha => ?_⟩

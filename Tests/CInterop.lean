@@ -63,7 +63,7 @@ def srcRoot : ModSrcI := ModSrcI.ofProgram "croot" pC
 /-- The objects of the root module of `pC`, of module A of `Tests.Sep.C` and of module `lib`. -/
 def objects : Except String (List (String × ByteArray)) := do
   [srcRoot, Tests.ModSrcI.srcA, Tests.ModSrcL.srcLib].mapM fun m => do
-    pure (m.name, ← Mod.object (← Mod.build {} m fun _ => none))
+    pure (m.name, ← Mod.object (← Mod.build {} m))
 
 -- The objects are written for scripts/check/cinterop-check.sh.
 /-- info: true -/

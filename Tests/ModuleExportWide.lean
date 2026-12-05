@@ -32,7 +32,7 @@ def narrowOnly : ModSrcI :=
     members := Tests.Sep.Wide.modSrcI.members.map fun e =>
       if e.conv.decl.name == "Millipede.Tests.Sep.Wide.wide" then { e with exported := false } else e }
 
-#guard match Mod.buildPart {} Tests.Sep.Wide.modSrcI (fun _ => none) with
+#guard match Mod.buildPart {} Tests.Sep.Wide.modSrcI with
   | .error msg => msg == "module Tests.Sep.Wide: export Millipede.Tests.Sep.Wide.wide takes 7 \
       argument words, above the six that a call between modules passes"
   | .ok _ => false

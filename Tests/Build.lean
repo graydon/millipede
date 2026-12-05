@@ -23,7 +23,7 @@ def buildFor (o : Compile.Options) (p : Program) (t : Target) : Except String By
 /-- The compiled modules of program `p` for x64, built by `Mod.build` from one source module that
 imports nothing. -/
 def x64Out (o : Compile.Options) (p : Program) : Except String (List Mod.Out) :=
-  Mod.build o (ModSrcI.ofProgram "main" p) (fun _ => none)
+  Mod.build o (ModSrcI.ofProgram "main" p)
 
 /-- The image of `x64Out o p`, linked alone. -/
 def x64Image (o : Compile.Options) (p : Program) : Except String Image := do

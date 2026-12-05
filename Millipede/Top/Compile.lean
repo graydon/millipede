@@ -13,8 +13,8 @@ public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
 public import Millipede.Compile.Unit
-public import Millipede.Compile.LowerTab
 public import Millipede.Core.SiteFacts
+public import Millipede.Compile.Lower
 public import Millipede.Core.CohSig
 
 @[expose] public section

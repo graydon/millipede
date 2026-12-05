@@ -9,12 +9,12 @@ public import Millipede.Object.ModuleFile
 # Module build units
 
 A build unit is the part of compiling one module that the frontend does once, written to a file so
-that `mpc --build` can finish the compile without Lean. `Mod.build` checks each import's recorded
-signature against its interface, runs the front on the module's library and compiles the result
-with the backend, and then checks that every export can be called from another module. Only the
-first check reads the other modules' signatures, so `ModUnit.of` runs the front when the unit is
-written and keeps the front's lowered module, each import's name, convention and stack ceiling, the
-export names and the declarations. `ModUnit.build` runs the rest when the signatures are known.
+that `mpc --build` can finish the compile without Lean. `Mod.build` runs the front on the module's
+library, compiles the result with the backend against the signatures that its imports' interfaces
+give, and then checks that every export can be called from another module. `ModUnit.of` runs the
+front when the unit is written and keeps the front's lowered module, each import's name, convention
+and stack ceiling, the export names and the declarations, so `ModUnit.build` compiles a unit without
+any other unit's output.
 
 A Core function's body holds Lean propositions and cannot be written to a file, so the unit holds
 the lowered module, and the Core passes it ran under are fixed when the unit is written. The unit
@@ -22,11 +22,10 @@ also names the program and its safety theorem, for the ledger.
 
 Theorem map:
 - `Mod.front_opt`: the front reads only the Core passes of its options.
-- `ModUnit.firstOff_eq` and `ModUnit.callable_eq`: the stored imports and export names give the
-  checks of `Mod.build`.
+- `ModUnit.callable_eq`: the stored export names give the export check of `Mod.build`.
 - `ModUnit.build_eq`: building a unit that `ModUnit.of` wrote is `Mod.build` on the module, with the
-  backend options of the build and the Core passes of the write. It rests on the three lemmas
-  above. `ModUnit.buildAll_eq` lifts it to a list of modules compiled in order.
+  backend options of the build and the Core passes of the write. It rests on the two lemmas
+  above. `ModUnit.buildAll_eq` lifts it to a list of modules.
 - `ModUnitFile.read_write`: reading a unit file gives back the unit written.
 -/
 
@@ -66,26 +65,10 @@ end Mod
 
 namespace ModUnit
 
-/-- The first import among `imports` whose signature in `sigs` is missing, records another
-convention or records more stack than the import's ceiling. -/
-def firstOff (imports : List (String × SigConv × Nat)) (sigs : String → Option Mod.Sig) :
-    Option String :=
-  (imports.find? fun x => !((sigs x.1).any fun sg => sg.conv == x.2.1 && decide (sg.stack ≤ x.2.2))).map (·.1)
-
-/-- The interface data of the imports of module `m`. -/
-def importsOf (m : ModSrcI) : List (String × SigConv × Nat) :=
-  m.imports.map fun x => (x.decl.name, x.decl.conv, x.decl.stackCeil)
-
-/-- The stored imports find the import that `ModSrcI.firstSigOff` finds. -/
-theorem firstOff_eq (m : ModSrcI) (sigs : String → Option Mod.Sig) :
-    firstOff (importsOf m) sigs = m.firstSigOff sigs := by
-  simp only [firstOff, importsOf, ModSrcI.firstSigOff, List.find?_map, Option.map_map]
-  rfl
-
 /-- Whether the compiled signature `sg` may be called from another module when it carries one of
 the names `exports`, as `Mod.exportCallable` decides. -/
 def callable (exports : List String) (sg : Mod.Sig) : Bool :=
-  !exports.any (· == sg.name) || (sg.pot.isSome && decide (sg.rets ≤ 2))
+  !exports.any (· == sg.name) || decide (sg.rets ≤ 2)
 
 /-- The stored export names decide `Mod.exportCallable`. -/
 theorem callable_eq (m : ModSrcI) : callable m.exportNames = Mod.exportCallable m := by
@@ -99,30 +82,26 @@ def of (o : Compile.Options) (m : ModSrcI) (prog : String × String := ("", ""))
   unless m.cImports.isEmpty do
     throw s!"module {m.name}: a build unit does not record the declarations of C functions"
   let s ← Mod.front o m
-  pure { name := m.name, opt := o.opt, src := s, imports := importsOf m, exports := m.exportNames,
+  pure { name := m.name, opt := o.opt, src := s, imports := m.importDecls, exports := m.exportNames,
          decls := m.decls, stacks := Mod.stackLimits m, prog, thms }
 
 /-- Compiles unit `u` with the backend options of `o` and the unit's Core passes against the
-signatures `sigs`: the rest of `Mod.buildPart` after the front. -/
-def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig) :
-    Except String Mod.Out := do
+signatures its imports give: the rest of `Mod.buildPart` after the front. -/
+def build (u : ModUnit) (o : Compile.Options) : Except String Mod.Out := do
   let o := { o with opt := u.opt }
-  if let some n := firstOff u.imports sigs then
-    throw s!"module {u.name}: the signature of import {n} records another convention or more stack than its interface"
-  let out ← Mod.compile (Mod.x64Tgt o) o u.src sigs
+  let out ← Mod.compile (Mod.x64Tgt o) o u.src ((Mod.x64Tgt o).importSigs u.imports)
   unless out.exports.all (callable u.exports) && u.exports.all (fun n => out.exports.any (·.name == n)) do
-    throw s!"module {u.name}: an export has no compiled function, no certified bound or more than two result words"
+    throw s!"module {u.name}: an export has no compiled function or more than two result words"
   u.stacks.check u.name out
   pure (out.recordDecls u.decls)
 
 /-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.buildPart` on its part, with
 the backend options of `o'` and the Core passes of `o`. The front reads only the Core passes
-(`Mod.front_opt`) and ran when the unit was written, and the stored imports and export names give
-the checks that remain (`firstOff_eq`, `callable_eq`). -/
+(`Mod.front_opt`) and ran when the unit was written, and the stored export names give the check
+that remains (`callable_eq`). -/
 theorem build_eq {o : Compile.Options} {m : ModSrcI} {prog : String × String} {thms : List String}
-    {u : ModUnit} (h : of o m prog thms = .ok u) (o' : Compile.Options)
-    (sigs : String → Option Mod.Sig) :
-    u.build o' sigs = Mod.buildPart { o' with opt := o.opt } m sigs := by
+    {u : ModUnit} (h : of o m prog thms = .ok u) (o' : Compile.Options) :
+    u.build o' = Mod.buildPart { o' with opt := o.opt } m := by
   have hf := Mod.front_opt (o := o) (o' := { o' with opt := o.opt }) rfl m
   have hc : m.cImports.isEmpty = true := by
     cases hc : m.cImports.isEmpty
@@ -139,13 +118,12 @@ theorem build_eq {o : Compile.Options} {m : ModSrcI} {prog : String × String} {
   | ok s =>
     rw [hfr] at h
     cases h
-    simp only [firstOff_eq, callable_eq]
-    cases m.firstSigOff sigs <;> rfl
+    simp only [callable_eq]; rfl
 
-/-- The units `us` compiled in order by `ModUnit.build` with options `o`, each against the
-signatures that the units before it export, or the first refusal. -/
+/-- The units `us` compiled by `ModUnit.build` with options `o`, each on its own, or the first
+refusal. -/
 def buildAll (o : Compile.Options) (us : List ModUnit) : Except String (List Mod.Out) :=
-  us.foldlM (fun outs u => do pure (outs ++ [← u.build o (Mod.sigsOf outs)])) []
+  us.mapM (·.build o)
 
 /-- The units of the parts of the modules `ms` under options `o`, each with `prog` and `thms`,
 after each module's checks (`Mod.checkModule`). -/
@@ -166,14 +144,9 @@ theorem buildAll_eq {o : Compile.Options} {ms : List ModSrcI} {prog : String × 
   | error e => simp [hc, bind, Except.bind] at h
   | ok u =>
     simp only [hc, bind, Except.bind] at h ⊢
-    -- induction over the parts with the outputs so far as the accumulator
-    suffices ∀ acc : List Mod.Out, us.foldlM (fun outs u => do pure (outs ++ [← u.build o' (Mod.sigsOf outs)])) acc =
-        (ms.flatMap ModSrcI.parts).foldlM (fun outs p => do
-          pure (outs ++ [← Mod.buildPart { o' with opt := o.opt } p fun n => (none).orElse fun _ => Mod.sigsOf outs n])) acc from
-      this []
-    intro acc
+    -- induction over the parts
     generalize ms.flatMap ModSrcI.parts = ps at h
-    induction ps generalizing us acc with
+    induction ps generalizing us with
     | nil => simp only [List.mapM_nil, pure, Except.pure] at h; cases h; rfl
     | cons p ps ih =>
       simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
@@ -186,10 +159,7 @@ theorem buildAll_eq {o : Compile.Options} {ms : List ModSrcI} {prog : String × 
         | ok us' =>
           rw [hr] at h
           cases h
-          simp only [List.foldlM_cons, build_eq hm o', bind, Except.bind, Option.orElse]
-          cases Mod.buildPart { o' with opt := o.opt } p (Mod.sigsOf acc) with
-          | error e => rfl
-          | ok out => exact ih _ hr
+          simp only [List.mapM_cons, build_eq hm o', ih hr]
 
 end ModUnit
 

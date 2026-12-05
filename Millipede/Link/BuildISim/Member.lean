@@ -57,8 +57,8 @@ theorem endOf_congr {lent : List (UInt64 × Nat)} {h : UInt64 → UInt8} {n : Na
 
 /-- Allocation moves the arguments of the imports of a built part's view before the passes to its
 machine imports, and keeps each import's stack. -/
-theorem Part.impsPre_moved {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P)
+theorem Part.impsPre_moved {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m out P)
     {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
     (hI : ImpsAt m P calleeSems imps) :
     Alloc.ImpsMoved P.viewPre P.passes.maps (P.impsPre imps) (imps.map (Export.imp P.k)) ∧
@@ -92,9 +92,9 @@ the imports `Part.impsPre` returns within the steps of the member's body, every 
 that it makes meets the import's precondition, and from a running world the caller's outcome holds
 the member's result. It follows from `MemberFlat.Statement` (`memberPre_of_flat`). -/
 def MemberPre.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ e ∈ m.exports, ∀ B, m.own.body e.mem = some B → ∀ j fn, P.passes.p[j]? = some fn →
       P.name j = e.conv.decl.name →
@@ -128,9 +128,9 @@ the open Flat run of `body` ends (`OpenEndsAt`) at every placement of the blocks
 stay apart up to the end, the end's clock is within the steps of the member's body and, from a
 running world, the end holds the member's result. It is open. -/
 def MemberFlat.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ e ∈ m.exports, ∀ B, m.own.body e.mem = some B → ∀ j fn, P.passes.p[j]? = some fn →
       P.name j = e.conv.decl.name →
@@ -160,10 +160,10 @@ def MemberFlat.Statement (o : Compile.Options) : Prop :=
 body lifts to the open Lin call of the function (`OpenEndsAt.oreturns`), which keeps its blocks
 apart by `OApartWhile`, so the Flat run's clock and end are the call's. -/
 theorem memberPre_of_flat {o : Compile.Options} (hflat : MemberFlat.Statement o) : MemberPre.Statement o := by
-  intro m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
+  intro m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
     oracle ws rp h w vs env hE f hf
   obtain ⟨fimps, lfn, body, E, hM, hdata, hall⟩ :=
-    hflat m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
+    hflat m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
   obtain ⟨G, hA, hz, hrun⟩ := hall oracle ws rp h w vs env hE f hf
   refine ⟨G, hA, hz, fun so root bytes hsz hG => ?_⟩
   obtain ⟨n, R, hend⟩ := hrun so root bytes hsz
@@ -178,9 +178,9 @@ such placement the run also meets the guard `OApartWhile`, each call of an impor
 the run's blocks (`CallsLend`), and the run writes no shared byte (`SharedApart`). Two placements
 that meet the guard give the caller the same outcome. It is open. -/
 def MemberPlace.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
+  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m sigs out P →
+    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ e ∈ m.exports, ∀ j fn, P.passes.p[j]? = some fn → P.name j = e.conv.decl.name →
       ∀ oracle ws rp h w vs env, IfaceEntry P.k e.conv ws rp h vs env →
@@ -215,7 +215,7 @@ within the body's steps, and every placement gives the same outcome (`MemberPlac
 every answer's clock is that of a guarded placement, by `oreturns_unique` at its own placement. -/
 theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
     (hpl : MemberPlace.Statement o) : MemberLin.Statement o := by
-  intro m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
+  intro m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
   obtain ⟨hmov, hlen, hS⟩ := Part.impsPre_moved hB hI
   have hne : P.passes.p ≠ [] := fun h0 => by simp [h0] at hj
   intro oracle ws rp hp w vs env hE
@@ -235,9 +235,9 @@ theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
           (ws.take e.conv.words) rp hp
           (endOf (P.lent j (e.conv.cArgs ws rp)) hp ((P.passes.p[j]?.map (·.ret.length)).getD 0) o')) := by
     intro f hf so root bytes hsz hG
-    obtain ⟨G, hA, hz, hall⟩ := hpre m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
+    obtain ⟨G, hA, hz, hall⟩ := hpre m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
       oracle ws rp hp w vs env hE f hf
-    have hG' := ((hpl m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he j fn hj hn
+    have hG' := ((hpl m out P calleeSems imps hpart hc hroot hB hI hsafe e he j fn hj hn
       oracle ws rp hp w vs env hE f hf).2.1 so root bytes ⟨hsz, hG⟩).1
     obtain ⟨o', clk, hret, hmeet, hle, hans⟩ := hall so root bytes hsz
       (Part.apartPre hB.compiled.run hne hlen hmov hS hA hz hG')
@@ -245,7 +245,7 @@ theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
     exact ⟨o', clk', hret', hmeet', Nat.le_trans hle' hle, hans⟩
   refine ⟨?_, fun o clk ha => ?_⟩
   · -- the answer of the guarded placement with the largest clock, whose outcome every other gives
-    obtain ⟨⟨so, root, bytes, hsz, hG⟩, hfacts, hsame⟩ := hpl m sigs out P calleeSems imps hpart hc hroot hB hI
+    obtain ⟨⟨so, root, bytes, hsz, hG⟩, hfacts, hsame⟩ := hpl m out P calleeSems imps hpart hc hroot hB hI
       hsafe e he j fn hj hn oracle ws rp hp w vs env hE _ hE.args
     let guardedClock := fun c => ∃ so root bytes o₀,
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧

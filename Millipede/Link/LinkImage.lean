@@ -25,7 +25,7 @@ Theorem map.
 - `sigsAgree_of_link`: the import check and distinct exported names make the signatures agree.
 - `Part.entry_name`: the entry symbol names the entry module's entry function.
 - `LinkRun.stack_eq`: the stack a `LinkRun` reserves is the linked program's stack bound, from
-  `Run.fc_eq` and `stackOf_eq`.
+  `Run.fc_eq`, `Run.frames_eq` and `stackOf_eq`.
 - `LinkFacts.of_linkInOrder`: the linker's facts from the checks of `Mod.linkInOrder`, from all of
   the above.
 -/
@@ -41,12 +41,12 @@ bytes, no two objects define one name, no
 left-out function has the name of a linked object, and the linker returns the image `img`. -/
 def LinkRun (T : Tgt) (ms : List Mod.Out) (objs : List Obj) (sz : Nat) (img : Image) : Prop :=
   ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
-    keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
-    objs = keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ∧
+    keepFcOk (fcOf (fnsOf ms) ((framesOf ms).map (·.1))) (reachFc (fcOf (fnsOf ms) ((framesOf ms).map (·.1))) main) main = true ∧
+    objs = keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms) ((framesOf ms).map (·.1))) main)) ms ∧
     (objs.flatMap fun o => o.symbols.map (·.name)).Nodup ∧
-    (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms, ∀ sy ∈ ob.symbols,
+    (∀ ob ∈ droppedObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms) ((framesOf ms).map (·.1))) main)) ms, ∀ sy ∈ ob.symbols,
       sy.name ∉ objs.flatMap fun o => o.symbols.map (·.name)) ∧
-    sz = stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms)) ((fnsOf ms).map (·.1.data)) main ∧
+    sz = stackOf (T.target.frameModel.words T.k T.c) (fcOf (fnsOf ms) ((framesOf ms).map (·.1))) ((framesOf ms).map (·.2)) main ∧
     Link.link (T.linkCfg entrySym sz) objs = .ok img
 
 /-- A successful `Mod.linkInOrder` ran a `LinkRun`. -/
@@ -117,10 +117,10 @@ theorem LinkRun.entry_defined {T : Part} {ps : List Part} {Tg : Tgt} {objs : Lis
   obtain ⟨ob, hob, hsym⟩ := Part.fobj_symbols C hf
   rw [hfn] at hsym
   -- the link keeps the entry function's object, because `keepFcOk` keeps `main`
-  have hkm : reachFc (fcOf (fnsOf (outsOf (ps ++ [T])))) main main = true := by
+  have hkm : reachFc (fcOf (fnsOf (outsOf (ps ++ [T]))) ((framesOf (outsOf (ps ++ [T]))).map (·.1))) main main = true := by
     simp only [keepFcOk, Bool.and_eq_true] at hk; exact hk.1.1
   have hmem : ob ∈ keptObjs (keptName (fnsOf (outsOf (ps ++ [T])))
-      (reachFc (fcOf (fnsOf (outsOf (ps ++ [T])))) main)) (outsOf (ps ++ [T])) := by
+      (reachFc (fcOf (fnsOf (outsOf (ps ++ [T]))) ((framesOf (outsOf (ps ++ [T]))).map (·.1))) main)) (outsOf (ps ++ [T])) := by
     refine List.mem_flatMap.2 ⟨T.out, by simp [outsOf], ?_⟩
     refine List.mem_append_left _ (List.mem_filter.2 ⟨List.mem_of_getElem? hob, ?_⟩)
     have : entrySym ∈ ob.symbols.map (·.name) := by rw [hsym]; simp
@@ -149,11 +149,11 @@ theorem LinkRun.objects {parts : List Part} {o : Compile.Options} {objs : List O
     ⟨by simp [hP], by simp [outsOf, hP], by simp [pssOf, hP],
       ho P (List.mem_of_getElem? hP) ▸ (C P (List.mem_of_getElem? hP)).sel⟩
   have := R.objectsKept x64_renLaws (A := linkedProg parts (keptObjs (keptName (fnsOf (outsOf parts))
-      (reachFc (fcOf (fnsOf (outsOf parts))) main)) (outsOf parts)))
+      (reachFc (fcOf (fnsOf (outsOf parts)) ((framesOf (outsOf parts)).map (·.1))) main)) (outsOf parts)))
     (symRen := id) ?_ ?_ rfl hn
   · have e := renP_id (A := Millipede.X64.arch) (ren := Millipede.X64.SI.ren) x64_ren_id
       (linkedProg parts (keptObjs (keptName (fnsOf (outsOf parts))
-        (reachFc (fcOf (fnsOf (outsOf parts))) main)) (outsOf parts)))
+        (reachFc (fcOf (fnsOf (outsOf parts)) ((framesOf (outsOf parts)).map (·.1))) main)) (outsOf parts)))
     exact e ▸ this
   · -- a function of `linkedProg` is a selected function, kept because the link refuses its
     -- name otherwise
@@ -169,11 +169,11 @@ theorem LinkRun.objects {parts : List Part} {o : Compile.Options} {objs : List O
     refine Classical.byContradiction fun hk => ?_
     obtain ⟨ob, hob, hsym⟩ := Part.fobj_symbols (C P hP) hj
     have hd : ob ∈ droppedObjs (keptName (fnsOf (outsOf parts))
-        (reachFc (fcOf (fnsOf (outsOf parts))) main)) (outsOf parts) := by
+        (reachFc (fcOf (fnsOf (outsOf parts)) ((framesOf (outsOf parts)).map (·.1))) main)) (outsOf parts) := by
       refine List.mem_flatMap.2 ⟨P.out, by simp [outsOf]; exact ⟨P, hP, rfl⟩, List.mem_filter.2
         ⟨List.mem_of_getElem? hob, ?_⟩⟩
       have : (ob.symbols.map (·.name)).any (keptName (fnsOf (outsOf parts))
-          (reachFc (fcOf (fnsOf (outsOf parts))) main)) = false := by
+          (reachFc (fcOf (fnsOf (outsOf parts)) ((framesOf (outsOf parts)).map (·.1))) main)) = false := by
         rw [hsym]; simpa using hk
       simpa [List.any_map, Function.comp_def] using this
     obtain ⟨sy, hsy, hsn⟩ := List.mem_map.1 (hsym ▸ List.mem_singleton_self _)
@@ -189,8 +189,8 @@ theorem LinkRun.objects {parts : List Part} {o : Compile.Options} {objs : List O
 /-- What the link's import check gives: each import of a module among `parts` names an export of
 the same signature, which returns at most two words and has an instruction bound (proof-only). -/
 def ImportsChecked (parts : List Part) : Prop :=
-  ∀ m ∈ outsOf parts, ∀ s ∈ m.imports, ∃ i, (mapOfList (expList (outsOf parts)))[s.name]? = some (i, s) ∧
-    s.rets ≤ 2 ∧ s.pot.isSome = true
+  ∀ m ∈ outsOf parts, ∀ s ∈ m.imports, ∃ i s', (mapOfList (expList (outsOf parts)))[s.name]? = some (i, s') ∧
+    s'.Agree s ∧ s.rets ≤ 2
 
 /-- A name the map of a list of pairs maps to a value is paired with that value in the list. -/
 theorem mem_of_mapOfList {β : Type} {l : List (String × β)} {k : String} {v : β}
@@ -218,12 +218,12 @@ distinct: an export with an import's name is the one the check found, which equa
 theorem sigsAgree_of_link {parts : List Part} (himp : ImportsChecked parts)
     (hnd : ((expList (outsOf parts)).map (·.1)).Nodup) : SigsAgree parts := by
   intro P hP P' hP' sg hsg sg' hsg' hn
-  obtain ⟨i, hi, -⟩ := himp P.out (List.mem_map_of_mem hP) sg hsg
+  obtain ⟨i, s', hi, ha, -⟩ := himp P.out (List.mem_map_of_mem hP) sg hsg
   obtain ⟨k, hk⟩ := List.mem_iff_getElem?.1 hP'
   have hk' : (outsOf parts)[k]? = some P'.out := by simp [outsOf, hk]
   have h := mapOfList_get hnd (mem_expList hk' hsg')
   rw [hn, hi] at h
-  cases h; rfl
+  cases h; exact ha
 
 /-- Resolving modules after `ps` keeps every contract available after `ps`. -/
 theorem availOf_append : ∀ (avail : List Export) (ps qs : List Part),
@@ -246,7 +246,7 @@ theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.Comp
       ∃ e ∈ availOf [] ((ps ++ [T]).take m), e.name = sg.name := by
   intro m P hP sg hsg
   -- the check's lookup, and the order, place the export in module `i < m`
-  obtain ⟨i, hi, hrets, hpot⟩ := himp P.out (List.mem_map_of_mem (List.mem_of_getElem? hP)) sg hsg
+  obtain ⟨i, s', hi, hagr, hrets⟩ := himp P.out (List.mem_map_of_mem (List.mem_of_getElem? hP)) sg hsg
   have him : i < m := by
     have ho : (outsOf (ps ++ [T]))[m]? = some P.out := by
       simp only [outsOf, List.getElem?_map, hP, Option.map_some]
@@ -271,16 +271,22 @@ theorem imports_avail {ps : List Part} {T : Part} (C : ∀ P ∈ T :: ps, P.Comp
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hsg'
   have hj' := hj
   rw [C'.run.exports.choose_spec] at hj'
-  obtain ⟨-, -, fp, -, -, hfp, -, -, -, hr, -⟩ := expsOf_get hj'
+  obtain ⟨fo, hfo, -⟩ := expsOf_get hj'
+  obtain ⟨fp, hfp⟩ : ∃ fp, P'.passes.p[j]? = some fp := ⟨_, List.getElem?_eq_getElem (by
+    rw [(PassFacts.of C'.run.passes).lengths.2.2.1]; exact (List.getElem?_eq_some_iff.1 hfo).1)⟩
+  -- the compile's check `fitsSig` gives the export a certified entry and its type's result words
+  have hfit := C'.run.fits j s' fp hj hfp
+  simp only [ht P' hP'm, Option.isSome_none, Bool.false_and] at hfit
+  obtain ⟨v, hv, -⟩ := fitsSig_pot hfit
   have hpot' : (P'.passes.pot.get (P'.base + j) 0).isSome = true := by
-    simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map,
-      Option.map_eq_some_iff] at hj'
-    obtain ⟨_, -, rfl⟩ := hj'
-    simpa using hpot
+    simp [Part.base, hv]
+  have hrl : fp.ret.length = s'.rets := by
+    simp only [fitsSig, Bool.false_eq_true, ite_false, Bool.and_eq_true, beq_iff_eq] at hfit; exact hfit.1.1.1.2
+  have hsr : s'.rets = sg.rets := by rw [← hagr.1]
   have hex : P'.exported j fp = true := by
-    simp [Part.exported, ht P' hP'm, hpot', ← hr, hrets]
+    simp [Part.exported, ht P' hP'm, hpot', hrl, hsr, hrets]
   let imps := P'.out.imports.map (resolve (availOf [] ((ps ++ [T]).take i)))
-  refine ⟨P'.exp imps j fp, ?_, by simp [Part.exp, Part.name_eq hj]⟩
+  refine ⟨P'.exp imps j fp, ?_, by simp [Part.exp, Part.name_eq hj, hagr.name]⟩
   have hin : P'.exp imps j fp ∈ availOf [] ((ps ++ [T]).take (i + 1)) := by
     rw [List.take_add_one, hP', Option.toList_some, availOf_append_one]
     refine List.mem_append_right _ ?_
@@ -321,8 +327,8 @@ theorem LinkRun.stack_eq {o : Compile.Options} {srcs : List Src} {outs : List Mo
     rw [idxOf_get (by rw [fnsOf_names hcl]; exact hnd) (by rw [fnsOf_names hcl]; exact he)] at hmn
     exact (Option.some.inj hmn).symm
   subst hmain
-  rw [R.fc_eq hcl hnd, R.data_eq hcl, stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls]
-  rfl
+  rw [R.fc_eq hcl hnd, R.frames_eq, List.map_map]
+  exact (stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls).trans rfl
 
 /-- Every compiled module that `Mod.linkInOrder` links under the options `o` was compiled under `o`:
 the link compares each module's recorded target and options with its own, and a compiled module
@@ -355,7 +361,10 @@ theorem LinkFacts.of_linkInOrder {o : Compile.Options} {ps : List Part} {T : Par
     opts_of_linkInOrder hli (fun P hP => C P (mem_snoc.1 hP)) P (mem_snoc.2 hP)
   obtain ⟨objs, sz, hrun⟩ := linkRun_of_linkInOrder hli
   -- the link's checks give the import and export facts
-  obtain ⟨hcl, hnd, himp, -⟩ := linkInOrder_run hli
+  obtain ⟨hcl, hnd, himp0, -⟩ := linkInOrder_run hli
+  have himp : ImportsChecked (ps ++ [T]) := fun m hm sg hsg => by
+    obtain ⟨i, s', h1, h2, h3, h4⟩ := himp0 m hm sg hsg
+    exact ⟨i, s', h1, ⟨h2, h3⟩, h4⟩
   have hnd' : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup := by
     rw [← expList_names]; exact hnd
   have hag : SigsAgree (T :: ps) := fun P hP P' hP' =>

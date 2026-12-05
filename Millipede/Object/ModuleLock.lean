@@ -89,13 +89,13 @@ structure ModRunC (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (
     s.lin = .ok ps
   /-- the exports are the signatures the passes give, each with the calling convention the module
   records for its name -/
-  exports : ∃ conv : String → SigConv, out.exports = expsOf out.imports.length s.lin ps ps.pot.get
+  exports : ∃ conv : String → SigConv, out.exports = expsOf T out.imports.length s.lin
     (stacksOf (T.target.frameModel.words T.k T.c) out.imports ps.p) conv
   /-- every function's stack is within `maxStack` -/
   stackLe : ∀ sg ∈ out.exports, sg.stack ≤ maxStack
-  /-- every export's entry map passes the target's check `entryPinsOk` against its argument words
-  past the fixed ones -/
-  pins : ∀ j sg, out.exports[j]? = some sg → T.entryPinsOk (s.words.getD j 0 - Flat.FR) sg = true
+  /-- every compiled function fits the signature its type gives (`fitsSig`) -/
+  fits : ∀ j sg fp, out.exports[j]? = some sg → ps.p[j]? = some fp →
+    fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (out.imports.length + j) (s.words.getD j 0) fp sg = true
   base : out.imports.length = s.imports.length
   /-- each imported signature carries the name the module imports it by, which `importSigs`
   checks -/
@@ -109,6 +109,10 @@ structure ModRunC (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (
   calls : cOk ps.p = true
   /-- the module records the target and options it was compiled under -/
   opts : out.opts = T.opts
+  /-- the module records each function's frame for the link -/
+  frames : out.frames = ps.p.map (·.frame)
+  /-- the module records each function's data block for the link -/
+  datas : out.datas = ps.p.map (·.data)
 
 /-- What the compile of module `s` to `out` for Millipede's linker ran, which calls no C
 function. -/
@@ -125,32 +129,14 @@ theorem ModRun.noC {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : P
 theorem ModRunC.of_compileCalls {T : Tgt} {o : Compile.Options} {cOk : List Lin.Fn → Bool} {s : Src}
     {sigs : String → Option Sig} {out : Out} (h : compileCalls T o cOk s sigs = .ok out) :
     ∃ ps, ModRunC T o cOk s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hpin, hm, hg, hmain, hc, hopts⟩ := compileCalls_ok h
-  exact ⟨ps, ⟨hp, ⟨_, he⟩, hst, hpin, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
-    hmain, hc, hopts⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hst, hfit, hm, hg, hmain, hc, hopts, hfr, hda⟩ := compileCalls_ok h
+  exact ⟨ps, ⟨hp, ⟨_, he⟩, hst, hfit, importSigs_length hi, importSigs_names hi, importSigs_noEntry hi, hm, hg,
+    hmain, hc, hopts, hfr, hda⟩⟩
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps :=
   ModRunC.of_compileCalls h
 
-/-- In an x64 module compile, the entry map of every export with at most six argument words past the
-fixed ones pins each of them to its C argument register: each pair `(y, x)` has `y = FR + i` for an
-`i` below the number of those words and `x` the location of argument register `i`, with `k`
-preserved register locations. The compile's check `entryPinsOk` of the export's signature gives it
-(`ModRun.pins`), read at any number `base` of imports. -/
-theorem ModRun.entryPin {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun (x64Tgt o) o s out ps) {j : Nat} {sg : Sig} (hj : out.exports[j]? = some sg)
-    (base : Nat) (hq : argWordsAt s.words base (base + j) - Flat.FR ≤ 6) :
-    ∀ p ∈ sg.entry, Flat.FR ≤ p.1 ∧ p.1 - Flat.FR < argWordsAt s.words base (base + j) - Flat.FR ∧
-      p.2 = Compile.x64K o + Compile.x64Args.getD (p.1 - Flat.FR) 0 := by
-  have hw : argWordsAt s.words base (base + j) = s.words.getD j 0 := by simp [argWordsAt]; omega
-  have h := M.pins j sg hj
-  rw [hw] at hq ⊢
-  simp only [x64Tgt, entryPins, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
-    List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-  rcases h with h | h
-  · exact absurd (by simpa [Compile.x64Args] using hq) h
-  · intro p hp; have := h p hp; exact ⟨this.1.1, this.1.2, this.2⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
@@ -233,26 +219,63 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
-    ∃ fo fq fp, own[j]? = some fo ∧ ps.q[j]? = some fq ∧ ps.p[j]? = some fp ∧
-      sg.frame0 = fq.frame ∧ sg.frame = fp.frame ∧ sg.data = fp.data ∧ sg.rets = fp.ret.length ∧
-      sg.entry = RegAlloc.mapOf ps.maps (base + j) 0 ∧ sg.live = RegAlloc.liveAt ps.lv (base + j) 0 := by
+/-- Export `j` of a module is the signature that the type of its function `j` gives, with the
+stack `stk` gives the function. -/
+theorem expsOf_get {T : Tgt} {base : Nat} {own : List Lin.Fn} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf T base own stk conv)[j]? = some sg) :
+    ∃ fo, own[j]? = some fo ∧ sg = T.sigOf fo.name (conv fo.name) (stk.getD (base + j) 0) := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
-  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
-    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
+  cases h1 : own[j]? <;> simp [h1] at h
   subst h
-  exact ⟨_, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by rw [Nat.add_comm], by rw [Nat.add_comm]⟩
+  exact ⟨_, rfl, by simp [List.getD_eq_getElem?_getD]⟩
 
 /-- The stack that an exported signature records is the stack `stk` gives its function. -/
-theorem expsOf_stack {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat} {conv : String → SigConv}
-    {j : Nat} {sg : Sig} (h : (expsOf base own ps N stk conv)[j]? = some sg) :
+theorem expsOf_stack {T : Tgt} {base : Nat} {own : List Lin.Fn} {stk : List Nat} {conv : String → SigConv}
+    {j : Nat} {sg : Sig} (h : (expsOf T base own stk conv)[j]? = some sg) :
     sg.stack = stk.getD (base + j) 0 := by
-  simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
-  cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
-    simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
-  subst h
-  simp [Nat.add_comm]
+  obtain ⟨_, -, rfl⟩ := expsOf_get h
+  rfl
+
+/-- Each pair of the x64 entry map of a function with `q` argument words maps slot `FR + i`, for an
+`i` below `q`, to the location of C's argument register `i` past the `k` preserved locations. -/
+theorem x64Entry_mem {k q : Nat} {p : Nat × Nat} (h : p ∈ x64Entry k q) :
+    Flat.FR ≤ p.1 ∧ p.1 - Flat.FR < q ∧ p.2 = k + Compile.x64Args.getD (p.1 - Flat.FR) 0 := by
+  simp only [x64Entry, Compile.abiPins, List.mem_map, List.mem_filter, List.mem_range] at h
+  obtain ⟨⟨y, x⟩, ⟨⟨j, hj, he⟩, hc⟩, rfl⟩ := h
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl⟩ := he
+  -- a word past C's argument registers has no pair, so `j` indexes one
+  have h6 : j < Compile.x64Args.length := by
+    false_or_by_contra
+    simp_all [List.getD_eq_getElem?_getD]
+  refine ⟨by omega, by omega, ?_⟩
+  simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h6]
+
+/-- In an x64 module compile, the entry map of every compiled function pins each of its argument
+words to its C argument register: each pair `(y, x)` has `y = FR + i` for an `i` below the number of
+its argument words past the fixed ones and `x` the location of argument register `i`, with `k`
+preserved register locations. The compile's check `fitsSig` gives it (`ModRunC.fits`): the map's
+pairs are among those of the signature its type gives, which `x64Entry` builds. -/
+theorem ModRun.entryPin {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
+    (M : ModRun (x64Tgt o) o s out ps) {j : Nat} {sg : Sig} {fp : Lin.Fn}
+    (hj : out.exports[j]? = some sg) (hfp : ps.p[j]? = some fp) :
+    ∀ p ∈ RegAlloc.mapOf ps.maps (out.imports.length + j) 0, Flat.FR ≤ p.1 ∧
+      p.1 - Flat.FR < s.words.getD j 0 - Flat.FR ∧
+      p.2 = Compile.x64K o + Compile.x64Args.getD (p.1 - Flat.FR) 0 := by
+  have h := M.fits j sg fp hj hfp
+  obtain ⟨conv, he⟩ := M.exports
+  rw [he] at hj
+  obtain ⟨fo, -, rfl⟩ := expsOf_get hj
+  intro p hp
+  -- the entry function's map is empty, and any other function's pairs are the type's
+  unfold fitsSig at h
+  split at h
+  · simp [List.isEmpty_iff.1 h] at hp
+  simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.contains_iff_mem] at h
+  simp only [Tgt.sigOf, Sig.conv] at h
+  have hm := x64Entry_mem (h.1.1.2 p hp)
+  have hw : s.words.getD j 0 = Flat.FR + (conv fo.name).argWords := h.1.1.1.1
+  exact ⟨hm.1, by omega, hm.2.2⟩
 
 /-- The renumbering of module `s`, number `m` of `srcs`, into the program they make together. -/
 def atM (srcs : List Src) (m : Nat) (s : Src) : Nat → Nat :=
@@ -322,22 +345,17 @@ structure Run (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out
     pss[m]? = some ps → ModRun T o s out ps
   imports : ∀ (m : Nat) (s : Src) (out : Out) (g : Nat) (sg : Sig), srcs[m]? = some s →
     outs[m]? = some out → out.imports[g]? = some sg →
-    atM srcs m s g < offAt Src.len srcs m ∧ (outs.flatMap (·.exports))[atM srcs m s g]? = some sg
+    atM srcs m s g < offAt Src.len srcs m ∧
+      ∃ sg', (outs.flatMap (·.exports))[atM srcs m s g]? = some sg' ∧ sg'.Agree sg
 
-theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {stk : List Nat}
-    {conv : String → SigConv}
-    (hq : ps.q.length = own.length) (hp : ps.p.length = own.length) :
-    (expsOf base own ps N stk conv).map (·.name) = own.map (·.name) := by
+theorem expsOf_names {T : Tgt} {base : Nat} {own : List Lin.Fn} {stk : List Nat}
+    {conv : String → SigConv} :
+    (expsOf T base own stk conv).map (·.name) = own.map (·.name) := by
   simp only [expsOf, List.map_map]
   apply List.ext_getElem?
   intro j
   simp only [List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
-  cases h1 : own[j]? with
-  | none => simp [List.zip, List.getElem?_zipWith, h1]
-  | some f =>
-    have hj := (List.getElem?_eq_some_iff.1 h1).1
-    simp [List.zip, List.getElem?_zipWith, h1, List.getElem?_eq_getElem (show j < ps.q.length by omega),
-      List.getElem?_eq_getElem (show j < ps.p.length by omega)]
+  cases own[j]? <;> rfl
 
 end Millipede.Mod
 

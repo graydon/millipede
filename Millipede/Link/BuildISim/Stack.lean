@@ -32,11 +32,12 @@ open Millipede.Mod
 /-- The stack that the compiled part of an own member records for the member's export, rounded up to
 whole words as an import counts it (`Export.imp`), is within the member's static stack
 (`ModSrcI.stacks`), because the build checks it. -/
-theorem PartBuilt.exportStack {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P) (hr : m.root = none)
+theorem PartBuilt.exportStack {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m out P) (hr : m.root = none)
     {e : MemberI m.ownSigs} (he : e ∈ m.exports) {sg : Mod.Sig} (hsg : sg ∈ P.out.exports)
     (hn : sg.name = e.conv.decl.name) : 8 * ((sg.stack - 1) / 8 + 1) ≤ m.stacks.get e.mem := by
-  refine B.stack (sg.name, _, _) ?_
+  refine Nat.le_trans (B.stack (sg.name, _, min (m.stacks.get e.mem) e.conv.decl.stackCeil) ?_)
+    (Nat.min_le_left _ _)
   simp only [Mod.stackLimits, Mod.StackLimits.checks, hr, Option.toList_none, List.flatMap_nil,
     List.nil_append, List.flatMap_map]
   exact List.mem_flatMap.2 ⟨e, he, List.mem_map.2 ⟨sg, List.mem_filter.2 ⟨B.out ▸ hsg, by simp [hn]⟩, rfl⟩⟩
@@ -46,8 +47,8 @@ imports that stand for the module's imports (`ImpsAt`), is within the root's sta
 (`LibRootI.stackBound`) under the module's stacks. The bound is at most the entry function's
 recorded stack, since each import's stack is within its signature's (`Part.sig_stack_le`), and the
 build checks the recorded stack against the root's bound. -/
-theorem PartBuilt.rootStack {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} {P : Part} (B : PartBuilt o m sigs out P) {r : LibRootI m.ownSigs}
+theorem PartBuilt.rootStack {o : Compile.Options} {m : ModSrcI}
+    {out : Mod.Out} {P : Part} (B : PartBuilt o m out P) {r : LibRootI m.ownSigs}
     (hr : m.root = some r) {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
     (hI : ImpsAt m P calleeSems imps) :
     openBound P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (viewP P.out P.passes).main ≤

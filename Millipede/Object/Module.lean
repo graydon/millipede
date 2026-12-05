@@ -23,21 +23,20 @@ function comes after the functions it calls. A call into another module therefor
 callee's position among the imports, and the object refers to the callee by the callee's table
 name, which is its symbol. A function's numbers in other modules do not enter a module's compile.
 
-The backend reads of a callee only what its signature `Sig` records. These are the callee's table
-name, the number of words it returns, its frame before and after register allocation, the map
-from its parameters to their locations at its entry, the locations live at its entry, the bytes
-of its data block, and a bound
-on the instructions that may run from its entry before its own ticks pay for them, which the
-budget check of every caller adds at the call. The bound is recorded rounded up by `slack`, so
-that a small change in the callee's body keeps the recorded value, and the module that defines the
-function checks that its exact value is at most the recorded one. A function's signature depends
-only on its own body and its callees' signatures, so every caller calls the same body with the
-same convention. The module's compile also needs the options of the backend.
+The backend reads of a callee only what its signature `Sig` records, and a signature is a function
+of the callee's name, its convention `SigConv` and its stack bound alone (`Tgt.sigOf`), as in C. A
+caller places argument word `j` in the standard convention's argument register `j`, treats every
+argument register as read by the callee, and adds a fixed allowance `entryAllow` for the
+instructions that run from the callee's entry before its own ticks pay for them. The module that
+defines a function checks that its compiled code fits this signature (`fitsSig`): its entry map
+places each argument where the convention does, its result has the convention's number of words and
+its entry needs at most the allowance. A change of a function's body therefore never changes how it
+is called; it can only make its own module refuse it. The module's compile also needs the options
+of the backend.
 
 C calls a function of a module by the function's own code, because every Millipede function
-follows the x64 standard convention. A function that is not the entry function, whose entry the
-module's potentials certify, which returns at most two words and which reads at entry only word
-parameters in their argument registers also gets the global symbol `mpc_` and its name at the same
+follows the x64 standard convention. A function that is not the entry function and returns at most
+two words also gets the global symbol `mpc_` and its name at the same
 address, so C names it by an identifier and a C prototype of it is the function's source signature.
 A function with more result words is called only from Millipede code.
 
@@ -54,7 +53,7 @@ import that no module exports, a signature a module was compiled against that di
 its module exports, modules that import from one another in a cycle, a number of entry functions
 other than one, and modules compiled for another target or with other options. It orders the
 modules so that each comes after those it imports from, computes the stack bound from the frame,
-the data block and the calls of every function, which needs no recompiling, and marks the
+the data block and the calls of every function, which each module records beside its exports, and marks the
 functions that the entry reaches through calls. It links the object of each marked function and
 each module's object of buffers with Millipede's linker, so a function that nothing calls takes no
 space in the executable, and writes the executable.
@@ -66,17 +65,16 @@ open Lin (Instr)
 open RegAlloc (LocMap LiveSets)
 
 /-- The backend signature of a function, which is what a caller in another module reads of it.
-`frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
-its parameters at its entry, `live` the locations live at its entry, `zeros` the slots it writes a
-zero to at its entry, in which every caller passes zero, `data` the bytes of its data block,
-`pot` the recorded bound on the instructions that run from its entry before its ticks pay for them,
-rounded up by `sigPot`, or `none` when its entry is never reached, `source` the name of the
-source function it compiles, whose `requires` is the precondition a caller establishes, so an
-importer names that precondition without the callee's body, and `stack` the bytes of stack that a
-call of it uses at most, its return address included, with each function it imports counted at its
-own signature's `stack`. `kinds`, `sizes`, `ret` and `resSize` are its convention (`SigConv`): the
-kind of each parameter, the bytes of each referent, the way its declared result comes back and the
-result's bytes, which a caller in another module and C use. This is data. -/
+Every field but `stack` is a function of `name` and the convention (`Tgt.sigOf`). `rets` is the
+number of words it returns, `frame0` its argument area before register allocation and `frame` the
+register locations after it, `entry` the locations of its argument words at its entry, `live` the
+locations a caller passes, `zeros` the fixed slots, in which every caller passes zero, `pot` the
+fixed bound `entryAllow` on the instructions that run from its entry before its ticks pay for them,
+rounded up by `sigPot`, `source` the name of the source function it compiles, whose `requires` is
+the precondition a caller establishes, and `stack` the bytes of stack that a call of it uses at
+most, its return address included: the declared ceiling in an importer's signature and the compiled
+bound in the exporter's, which the link checks is at most the importer's. `kinds`, `sizes`, `ret`
+and `resSize` are its convention (`SigConv`). This is data. -/
 structure Sig where
   name : String
   rets : Nat
@@ -85,7 +83,6 @@ structure Sig where
   entry : List (Nat × Nat)
   live : List Nat
   zeros : List Nat
-  data : Nat
   pot : Option Int
   source : String
   stack : Nat
@@ -97,6 +94,15 @@ deriving Repr, DecidableEq, Inhabited
 
 /-- The convention signature `sg` records. -/
 def Sig.conv (sg : Sig) : SigConv := ⟨sg.kinds, sg.sizes, sg.ret, sg.resSize⟩
+
+/-- The signature `exp` that a module exports agrees with the signature `imp` that an importer
+compiled against: they are equal but for the stack, and the exporter's stack is within the
+importer's, which is the stack ceiling the importer's interface declares. This is proof-only. -/
+def Sig.Agree (exp imp : Sig) : Prop := { exp with stack := imp.stack } = imp ∧ exp.stack ≤ imp.stack
+
+/-- Agreeing signatures carry one name. -/
+theorem Sig.Agree.name {exp imp : Sig} (h : exp.Agree imp) : exp.name = imp.name := by
+  rw [← h.1]
 
 /-- The key under which a compiled module records the target and the options of its compile, and
 which the link compares with its own, so that every linked module was compiled for the link's
@@ -124,6 +130,23 @@ theorem over_le_sigPot (n : Nat) (v : Int) :
     (v.toNat : Int) + 8 + Sel.CallOps.resFuel n ≤ sigPot n v + n := by
   have := le_slack (max v 0 + 8 + ((Sel.CallOps.resFuel n : Int) - n))
   unfold sigPot; omega
+
+/-- The argument words of a function of convention `c`: the hidden result address when its result
+comes back through memory, then one word per parameter. -/
+def _root_.Millipede.SigConv.argWords (c : SigConv) : Nat :=
+  (if c.retPtr then 1 else 0) + c.kinds.length
+
+/-- The words a function of convention `c` returns: the result's address when the result comes back
+through memory, and otherwise one word per eight bytes of the result. -/
+def _root_.Millipede.SigConv.retWords (c : SigConv) : Nat :=
+  if c.retPtr then 1 else (c.resSize + 7) / 8
+
+/-- The instructions that a function may run from its entry before its own ticks pay for them,
+beyond those a caller's count of the call includes. Every caller adds this fixed allowance at a call,
+whatever the callee's body, and the module that defines a function refuses it when its entry needs
+more. It is 0, so a function whose ticks pay for its entry before they run costs a caller no more
+than the moves of its returned words. -/
+def entryAllow : Int := 0
 
 /-- What the assumption ledger of a linked program prints: the program's description, its safety
 theorem, its externs, and for each target the source's stack bound and the bounds on the
@@ -218,6 +241,12 @@ structure Out where
   expDecls : List (Option Decl) := []
   /-- the declaration that the module took each import to be, in the order of `imports` -/
   impDecls : List (Option Decl) := []
+  /-- the frame after allocation of each export, in the order of `exports`, which only the link reads
+  to bound the program's stack -/
+  frames : List Nat := []
+  /-- the bytes of the data block of each export, in the order of `exports`, which only the link
+  reads -/
+  datas : List Nat := []
 deriving Repr, Inhabited
 
 /-! ## Views -/
@@ -274,9 +303,32 @@ structure Tgt where
   opts : OptKey
   /-- whether C may call an exported function with the signature given -/
   cEntry : Sig → Bool
-  /-- whether the entry map of an exported function with the signature given and the number of
-  argument words given past the fixed ones places each argument word where a C caller passes it -/
-  entryPinsOk : Nat → Sig → Bool
+  /-- the standard convention's entry map of a function with the given number of argument words:
+  each pair maps slot `Flat.FR + j` to the location of argument register `j` -/
+  abiEntry : Nat → List (Nat × Nat)
+
+/-- The name of the source function that the table function `name` compiles: `name` without the
+suffix `#…` that marks an instance of a generic function, and empty for the entry function, which
+has no `requires`. -/
+def sourceOf (name : String) : String :=
+  if name == entrySym then "" else (name.splitOn "#").headD name
+
+/-- The signature of a function named `name` with convention `conv` that uses at most `stack` bytes
+of stack, which is all a caller reads of it: the convention's argument area before allocation and the
+register locations after it as frames, its argument words in the target's argument registers and all
+of them passed, zeros in the fixed slots, the fixed entry allowance and the convention's result
+words. -/
+def Tgt.sigOf (T : Tgt) (name : String) (conv : SigConv) (stack : Nat) : Sig :=
+  let entry := T.abiEntry conv.argWords
+  { name, rets := conv.retWords, frame0 := Flat.FR + conv.argWords, frame := T.k + T.c, entry,
+    live := entry.map (·.2), zeros := List.range Flat.FR, pot := some (sigPot conv.retWords entryAllow),
+    source := sourceOf name, stack, kinds := conv.kinds, sizes := conv.sizes, ret := conv.ret,
+    resSize := conv.resSize }
+
+/-- The signatures of the imports `imports`, each with its name, convention and stack ceiling, by
+name. -/
+def Tgt.importSigs (T : Tgt) (imports : List (String × SigConv × Nat)) : String → Option Sig :=
+  fun n => (imports.find? (·.1 == n)).map fun x => T.sigOf x.1 x.2.1 x.2.2
 
 /-- The check of the standard convention's arguments on function `i` of a view with live sets
 `lv`, whose code is `fn`: the locations live at its entry lie in the argument locations
@@ -291,31 +343,17 @@ def argsFn (k c : Nat) (lv : LiveSets) (i : Nat) (fn : Lin.Fn) : Bool :=
 neither a letter nor a digit replaced by `_`. -/
 def cName (n : String) : String := "mpc_" ++ n.map fun ch => if ch.isAlphanum then ch else '_'
 
-/-- Whether C may call a function with signature `s` under the x64 standard convention with `k`
-preserved register locations. The function is not the entry function, the module's potentials
-certify its entry, so C's call of it runs a bounded number of instructions, and it returns at most
-two words, so in `rax rdx`. Each pair of its entry map pins a word parameter `j` to the location of
-argument register `j`, and each location live at its entry holds exactly one such parameter, so a
-C call that passes the parameters in their argument registers enters the function's frame. -/
-def cCallable (k : Nat) (s : Sig) : Bool :=
-  let argAt := fun (y x : Nat) => decide (Flat.FR ≤ y) && decide (y - Flat.FR < Compile.x64Args.length) &&
-    x == k + Compile.x64Args.getD (y - Flat.FR) 0
-  s.name != entrySym && s.pot.isSome && decide (s.rets ≤ 2) &&
-    s.entry.all (fun (y, x) => argAt y x) &&
-    s.live.all fun x =>
-      match s.entry.filter (·.2 == x) with
-      | [(y, _)] => argAt y x
-      | _ => false
+/-- Whether C may call a function with signature `s`: it is not the entry function and returns at
+most two words, so in `rax rdx`. Its signature places its argument words in C's argument registers,
+so a C call enters it as a Millipede call does. -/
+def cCallable (s : Sig) : Bool :=
+  s.name != entrySym && decide (s.rets ≤ 2)
 
-/-- Whether the entry map of signature `s` of a function with `q` argument words past the fixed
-ones, under the x64 standard convention with `k` preserved register locations, pins each argument
-word to its C argument register, which a function with more words than C's argument registers is
-not asked. Each pair `(y, x)` of the map then has `y = FR + i` for some `i < q` and `x` the location
-of argument register `i`, so a caller that passes the words in C's argument registers enters the
-function with each word where the function reads it. -/
-def entryPins (k q : Nat) (s : Sig) : Bool :=
-  !decide (q ≤ Compile.x64Args.length) || s.entry.all fun (y, x) =>
-    decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) && x == k + Compile.x64Args.getD (y - Flat.FR) 0
+/-- The x64 entry map of a function with `q` argument words under `k` preserved register locations:
+argument word `j` in slot `Flat.FR + j` at the location of C's argument register `j`, for the words
+that have one. -/
+def x64Entry (k q : Nat) : List (Nat × Nat) :=
+  (Compile.abiPins Compile.x64Args Compile.x64Args.length (Flat.FR + q)).map fun (y, x) => (y, k + x)
 
 /-- The exports of `exps` that C may call by their C names under `cEntry`, leaving out every
 function whose C name another such function shares. -/
@@ -372,8 +410,8 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     costModel := X64.costModel
     linkCfg := Link.Config.x64Linux
     opts := ⟨"x64-linux", o⟩
-    cEntry := cCallable k
-    entryPinsOk := entryPins k }
+    cEntry := cCallable
+    abiEntry := x64Entry k }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
@@ -714,12 +752,6 @@ def callees (fn : Lin.Fn) : List Nat :=
 def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
   l.foldl (fun m (k, v) => m.insert k v) {}
 
-/-- The name of the source function that the table function `name` compiles: `name` without the
-suffix `#…` that marks an instance of a generic function, and empty for the entry function, which
-has no `requires`. -/
-def sourceOf (name : String) : String :=
-  if name == entrySym then "" else (name.splitOn "#").headD name
-
 /-- The largest stack in bytes that a module's compile accepts for a function, so that the stack
 of every exported function fits below the top of the address space with room to place it. -/
 def maxStack : Nat := 2 ^ 47
@@ -730,18 +762,29 @@ the module's functions `p` counts its frame, its data block and its deepest call
 def stacksOf (frameModel : FrameModel) (imps : List Sig) (p : List Lin.Fn) : List Nat :=
   Lin.needsFrom frameModel (imps.map fun sg => 8 * ((sg.stack - 1) / 8 + 1)) p
 
-/-- The signatures a module exports, from its own functions `own` and the functions after the
-branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
-the stacks `stk` and the conventions `conv` by name, numbered from `base`. -/
-def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) (stk : List Nat)
-    (conv : String → SigConv) : List Sig :=
-  ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
-    { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
-      entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      zeros := ps.zs.getD (i - base) [],
-      data := fp.data, pot := (N i 0).map (sigPot fp.ret.length),
-      source := sourceOf fo.name, stack := stk.getD i 0, kinds := (conv fo.name).kinds,
-      sizes := (conv fo.name).sizes, ret := (conv fo.name).ret, resSize := (conv fo.name).resSize : Sig }
+/-- The signatures a module exports, from its own functions `own`, with the stacks `stk` and the
+conventions `conv` by name, numbered from `base`: each is `T.sigOf` of its name and convention with
+its compiled stack. -/
+def expsOf (T : Tgt) (base : Nat) (own : List Lin.Fn) (stk : List Nat) (conv : String → SigConv) :
+    List Sig :=
+  own.zipIdx base |>.map fun (fo, i) => T.sigOf fo.name (conv fo.name) (stk.getD i 0)
+
+/-- Whether the compiled function `fp`, number `i` of the passes `ps` with the potentials `N`,
+which takes `ws` words, fits its signature `sg` under `k` preserved and `c` argument register
+locations. The entry function (`top`), which no function calls, has an empty entry map. Any other
+function takes the fixed words and the convention's argument words, returns the convention's
+number of words, has each pair of its entry map among the convention's, takes at least the frame
+words of the signature, so its stack covers what a caller's view counts for it, and needs at most
+the allowance `entryAllow` at its entry. -/
+def fitsSig (k c : Nat) (top : Bool) (ps : Passes) (N : Sel.Cert) (i ws : Nat) (fp : Lin.Fn)
+    (sg : Sig) : Bool :=
+  if top then (RegAlloc.mapOf ps.maps i 0).isEmpty else
+  ws == Flat.FR + sg.conv.argWords && fp.ret.length == sg.rets &&
+    (RegAlloc.mapOf ps.maps i 0).all (sg.entry.contains ·) &&
+    decide (Sel.frameW k c sg.frame ≤ Sel.frameW k c fp.frame) &&
+    (match N i 0 with
+      | some v => decide (v ≤ entryAllow)
+      | none => false)
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=
@@ -816,18 +859,20 @@ def compileCalls (T : Tgt) (o : Compile.Options) (cOk : List Lin.Fn → Bool) (s
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless cOk ps.p do
     throw s!"module {s.name}: a call of a C function that the module does not declare or that Millipede's linker would have to resolve"
-  let exps := expsOf imps.length s.lin ps ps.pot.get
+  let exps := expsOf T imps.length s.lin
     (stacksOf (T.target.frameModel.words T.k T.c) imps ps.p) s.convOf
   unless exps.all (fun sg => decide (sg.stack ≤ maxStack)) do
     throw s!"module {s.name}: the stack of {(exps.filter (fun sg => decide (maxStack < sg.stack))).map (·.name)} exceeds 2^47 bytes"
-  let badPins := (exps.zipIdx).filter fun (sg, j) => !T.entryPinsOk (ws.getD j 0 - Flat.FR) sg
-  unless badPins.isEmpty do
-    throw s!"module {s.name}: the register allocation does not keep each argument of {badPins.map (·.1.name)} in its C argument register at entry"
+  let unfit := ((exps.zip ps.p).zipIdx).filter fun ((sg, fp), j) =>
+    !fitsSig T.k T.c (s.top.isSome && j + 1 == ps.p.length) ps ps.pot.get (imps.length + j) (ws.getD j 0) fp sg
+  unless unfit.isEmpty do
+    throw s!"module {s.name}: the compiled code of {unfit.map (·.1.1.name)} does not fit the signature its type gives: other argument or result words, an argument away from its C argument register at entry, or more instructions at entry than the allowance"
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          hasMain := s.top.isSome,
          imports := imps, exports := exps, calls, fobjs, dobj, cNames := cNamesOf T.cEntry exps, info := s.info,
-         expDecls := exps.map fun sg => s.declOf sg.name, impDecls := s.imports.map s.declOf }
+         expDecls := exps.map fun sg => s.declOf sg.name, impDecls := s.imports.map s.declOf,
+         frames := ps.p.map (·.frame), datas := ps.p.map (·.data) }
 
 /-- Compiles module `s` for Millipede's linker, which resolves no symbol outside the modules, so the
 module calls no C function. -/
@@ -873,14 +918,17 @@ def inOrder (ms : List Out) (owner : String → Option Nat) : Bool :=
 /-- The functions of the modules `ms` in order, each with the names of its callees. -/
 def fnsOf (ms : List Out) : List (Sig × List String) := ms.flatMap fun m => m.exports.zip m.calls
 
+/-- The frame and the data block of each function of the modules `ms`, in the order of `fnsOf`. -/
+def framesOf (ms : List Out) : List (Nat × Nat) := ms.flatMap fun m => m.frames.zip m.datas
+
 /-- The numbers of the functions `fns` by name. -/
 def idxOf (fns : List (Sig × List String)) : Std.HashMap String Nat :=
   mapOfList ((fns.map (·.1.name)).zipIdx)
 
-/-- The frame and the callees of each of the functions `fns`. -/
-def fcOf (fns : List (Sig × List String)) : List (Nat × List Nat) :=
+/-- The frame of each of the functions `fns`, from `frames`, and its callees. -/
+def fcOf (fns : List (Sig × List String)) (frames : List Nat) : List (Nat × List Nat) :=
   let idx := idxOf fns
-  fns.map fun (s, cs) => (s.frame, cs.map fun n => idx.getD n 0)
+  (fns.zip frames).map fun ((_, cs), fr) => (fr, cs.map fun n => idx.getD n 0)
 
 /-- The functions that function `main` reaches through the callees `fc`, marked from the last
 function down, which is exact when every callee comes before its caller. -/
@@ -933,13 +981,15 @@ def droppedObjs (kept : String → Bool) (ms : List Out) : List Obj :=
 
 /-- The checks of the link of the compiled modules `ms` for target `T` that do not depend on the
 modules' order. Every module was compiled for `T` under its options from one program and has a
-list of callees for each function, exactly one module holds the entry function, no two modules
-export one name, each import names an export of the same signature, which returns at most two
-words and has an instruction bound, and the declaration that each import was taken to be is the
+list of callees, a frame and a data block for each function, exactly one module holds the entry
+function, no two modules export one name, each import names an export of the same name and
+convention whose compiled stack is at most the stack the import was taken to use, which returns at
+most two words, and the declaration that each import was taken to be is the
 one its export was built from. -/
 def linkChecks (T : Tgt) (ms : List Out) : Except String Unit := do
   let some first := ms.head? | throw "link: no modules"
-  unless (ms.all fun m => m.opts == T.opts && m.prog == first.prog && m.exports.length == m.calls.length) do
+  unless (ms.all fun m => m.opts == T.opts && m.prog == first.prog && m.exports.length == m.calls.length &&
+      m.frames.length == m.exports.length && m.datas.length == m.exports.length) do
     throw "link: modules of different programs, or compiled with other options"
   unless (ms.filter (·.hasMain)).length == 1 do
     throw "link: not exactly one module holds the entry function"
@@ -950,10 +1000,10 @@ def linkChecks (T : Tgt) (ms : List Out) : Except String Unit := do
       match exps[s.name]? with
       | none => throw s!"link: no module exports {s.name}, which {m.name} imports"
       | some (_, s') =>
-        unless s' == s do
-          throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
-        unless decide (s.rets ≤ 2) && s.pot.isSome do
-          throw s!"link: {m.name} imports {s.name}, which returns more than two words or has no instruction bound"
+        unless { s' with stack := s.stack } == s && decide (s'.stack ≤ s.stack) do
+          throw s!"link: {m.name} was compiled against a signature of {s.name} with another convention or less stack than its module exports"
+        unless decide (s.rets ≤ 2) do
+          throw s!"link: {m.name} imports {s.name}, which returns more than two words"
   let declOf := mapOfList (ms.flatMap fun m => (m.exports.zip m.expDecls).map fun (sg, d) => (sg.name, d))
   match (ms.flatMap fun m => ((m.imports.zip m.impDecls).filter fun (sg, d) =>
       (declOf[sg.name]?).getD none != d).map fun (sg, _) => (m.name, sg.name)).head? with
@@ -975,7 +1025,7 @@ def linkInOrder (T : Tgt) (ms : List Out) : Except String Image := do
   let fns := fnsOf ms
   let idx := idxOf fns
   let some main := idx[entrySym]? | throw "link: no entry function"
-  let fc := fcOf fns
+  let fc := fcOf fns ((framesOf ms).map (·.1))
   let marks := reachMarks fc main
   let keep := markedAt marks
   unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
@@ -986,7 +1036,7 @@ def linkInOrder (T : Tgt) (ms : List Out) : Except String Image := do
   let names := objs.flatMap fun o => o.symbols.map (·.name)
   unless (droppedObjs kept ms).all (·.symbols.all fun sy => !names.contains sy.name) do
     throw "link: a function left out of the link has the name of a linked object"
-  let stack := stackOf (T.target.frameModel.words T.k T.c) fc (fns.map (·.1.data)) main
+  let stack := stackOf (T.target.frameModel.words T.k T.c) fc ((framesOf ms).map (·.2)) main
   Link.link (T.linkCfg entrySym stack) objs
 
 /-- The modules of `ms` in the order that `orderMods` finds, in which each comes after the modules

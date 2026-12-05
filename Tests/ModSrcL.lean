@@ -67,7 +67,7 @@ def viewArgs (len len' : UInt64) : RArgs [Ty.u64.arr 4] [Ty.usize, Ty.u64.view 4
 -- `sum2`'s signature records its slice and the length word before it, so C calls it as
 -- `sum2(const uint64_t *s, size_t len)`.
 #guard ((do
-    let a ← Mod.build {} srcA fun _ => none
+    let a ← Mod.build {} srcA
     pure (((a.flatMap fun (o : Mod.Out) => o.exports).find? fun (sg : Mod.Sig) => sg.name == "Millipede.Tests.Sep.A.sum2").map fun (sg : Mod.Sig) =>
       (sg.conv.kinds, sg.conv.sizes))) |>.toOption) ==
   some (some (([.word, .slice false], [0, 8]) : List ParamKind × List Nat))
@@ -224,18 +224,24 @@ def storesParam : Flat.Tab.Stmt → Bool
 -- not the convention of its interface.
 /-- info: Except.error "module Tests.Sep.A: the interface of Millipede.Tests.Sep.A.sum2 names another member or has another convention than its types give" -/
 #guard_msgs in
-#eval (Mod.build {} { srcA with members := srcA.members.map fun e => { e with ref? := none } } fun _ => none).map
+#eval (Mod.build {} { srcA with members := srcA.members.map fun e => { e with ref? := none } }).map
   (·.map (·.name))
 
 -- An interface of `mix` that passes its word by reference is not the convention of its types.
 /-- info: Except.error "module Tests.Sep.A: the interface of Millipede.Tests.Sep.A.mix names another member or has another convention than its types give" -/
 #guard_msgs in
-#eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
-  fun _ => none).map (·.map (·.name))
+#eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)).map (·.map (·.name))
 
--- A call of `blend` in C whose interface takes its word by reference cannot be lowered: the
--- convention passes a word parameter as an address that the call site does not have.
-#guard !(do let outs ← Mod.buildAll {} [srcA, srcB]; Mod.build {} srcCRef (Mod.sigsOf outs)).toBool
+-- C compiled against an interface of `blend` that takes its word by reference does not link with
+-- B, whose `blend` takes the word in a register: the link compares the two conventions.
+#guard (Mod.build {} srcCRef).toBool
+/-- The link of A and B with C compiled against `blend` by reference. -/
+def linkCRef : Except String (List UInt8) := do
+  let outs ← Mod.buildAll {} [srcA, srcB]
+  let c ← Mod.build {} srcCRef
+  Mod.link (Mod.x64Tgt {}) (outs ++ c)
+
+#guard !linkCRef.toBool
 
 -- A call by body in `viaMain`'s root named as its function `viaStep` is refused; under a fresh name
 -- the module passes its checks.
@@ -273,8 +279,8 @@ def bumpNoStack : IfaceDecl := { bumpDecl with stackCeil := 0 }
 -- Each part's recorded stacks against its source's: `bump` rounded to words against its member's
 -- static stack, and the entry function against the root's bound.
 /-- info: Except.ok [("Millipede.Tests.RefExport.bump", 88, 208),
- ("main.Millipede.Tests.ModSrcL.mainStep", 192, 4328),
- ("mp_main", 288, 4512)] -/
+ ("main.Millipede.Tests.ModSrcL.mainStep", 4200, 4328),
+ ("mp_main", 4424, 4512)] -/
 #guard_msgs in
 #eval do
   let outs ← outsBump
@@ -288,7 +294,17 @@ def bumpNoStack : IfaceDecl := { bumpDecl with stackCeil := 0 }
   let some (p, out) := (srcLib.parts.zip outs).head? | throw "no part"
   (Mod.stackLimits p).check "lib" { out with exports := out.exports.map fun (sg : Mod.Sig) => { sg with stack := 1 <<< 20 } }
 
--- B built before A finds no signature for its imports.
-#guard !(Mod.buildAll {} [srcB, srcA, srcC]).toBool
+-- Each part compiles against its own interfaces, so B built before A gives B's and A's outputs
+-- of the build in order.
+/-- Whether the parts of B built before A's give the outputs that they give after A's. -/
+def orderFree : Except String Bool := do
+  let outs ← Mod.buildAll {} [srcB, srcA, srcC]
+  let ref ← Mod.buildAll {} [srcA, srcB, srcC]
+  let nB := srcB.parts.length
+  let nA := srcA.parts.length
+  let key := fun (outs : List Mod.Out) => outs.map fun o => (o.exports, o.imports, o.calls, o.frames, o.datas)
+  pure (key (outs.take nB) == key ((ref.drop nA).take nB) && key ((outs.drop nB).take nA) == key (ref.take nA))
+
+#guard orderFree == .ok true
 
 end Millipede.Tests.ModSrcL

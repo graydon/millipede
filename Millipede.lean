@@ -160,7 +160,6 @@ public import Millipede.Compile.Encode
 public import Millipede.Top.Refine
 public import Millipede.Compile.Hoist
 public import Millipede.Compile.SlotBind
-public import Millipede.Compile.LowerTab
 public import Millipede.Compile.LowerSig
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig

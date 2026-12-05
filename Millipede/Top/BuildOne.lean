@@ -29,13 +29,13 @@ def buildOne (o : Compile.Options) (p : Program) (t : Target) : Except String By
   if !Compile.checks p then throw Compile.checksMsg
   unless (p.init.calls ++ p.step.calls).isEmpty do
     throw "compile: a program that calls functions is built from its library (`mp_lib_src%`)"
-  let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" p) (fun _ => none))
+  let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" p))
   pure ⟨bs.toArray⟩
 
 /-- The bytes of the executable file for x64 Linux of the module `m`, which imports nothing and holds
 a root program, built by `Mod.build` under options `o` and linked alone. -/
 def buildSrc (o : Compile.Options) (m : ModSrcI) : Except String ByteArray := do
-  let bs ← link (x64Tgt o) (← build o m (fun _ => none))
+  let bs ← link (x64Tgt o) (← build o m)
   pure ⟨bs.toArray⟩
 
 /-- Writes the executable file of the module `m` for x64 Linux under options `o` to `out`, built by

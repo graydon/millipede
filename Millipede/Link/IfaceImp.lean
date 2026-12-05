@@ -173,18 +173,15 @@ that holds a root and no member. -/
 def _root_.Millipede.ModSrcI.IsPart (m : ModSrcI) : Prop :=
   ∃ src : ModSrcI, Mod.checkModule src = .ok () ∧ m ∈ src.parts
 
-/-- What a successful compile of module `m` against the signatures `sigMap` to the output `output`
-under the options `o` ran, read as the compiled part `P` (proof-only evidence). -/
-structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Option Mod.Sig)
-    (output : Mod.Out) (P : Part) : Prop where
+/-- What a successful compile of module `m` to the output `output` under the options `o` ran, read
+as the compiled part `P` (proof-only evidence). -/
+structure PartBuilt (o : Compile.Options) (m : ModSrcI) (output : Mod.Out) (P : Part) : Prop where
   /-- the part's output is the build's -/
   out : P.out = output
   /-- the part was compiled under `o` -/
   opts : P.o = o
   /-- the part's unit is the front's -/
   front : Mod.front o m = .ok P.s
-  /-- each import's recorded signature has its interface's convention and stack ceiling -/
-  sigOff : m.firstSigOff sigMap = none
   /-- the part is compiled, its library exports possibly taking references -/
   compiled : P.CompiledI
   /-- the part holds the entry function exactly when the module holds a root -/
@@ -193,8 +190,8 @@ structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Opt
   names : ∀ x ∈ m.imports, ∃ sg ∈ output.imports, sg.name = x.decl.name
   /-- each signature the part was compiled against is the signature of an import of the module -/
   ifaced : ∀ sg ∈ output.imports, ∃ x ∈ m.imports, x.decl.name = sg.name
-  /-- each signature the part was compiled against is the one `sigMap` gives its name -/
-  sigs : ∀ sg ∈ output.imports, sigMap sg.name = some sg
+  /-- each signature the part was compiled against is the one its interface's type gives -/
+  sigs : ∀ sg ∈ output.imports, (Mod.x64Tgt o).importSigs m.importDecls sg.name = some sg
   /-- each export of the module is a signature of the output of its name that another module may call -/
   exported : ∀ e ∈ m.exports, ∃ sg ∈ output.exports, sg.name = e.conv.decl.name ∧ Mod.exportCallable m sg = true
   /-- each function's recorded stack is within its source's static stack (`Mod.stackLimits`) -/
@@ -202,18 +199,17 @@ structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Opt
 
 /-- The compiled part `P` of module `m` with what it gives at every meaning of its imports
 (proof-only evidence). -/
-structure BuiltPartI (o : Compile.Options) (m : ModSrcI) (sigMap : String → Option Mod.Sig)
-    (output : Mod.Out) (P : Part) : Prop extends PartBuilt o m sigMap output P where
+structure BuiltPartI (o : Compile.Options) (m : ModSrcI) (output : Mod.Out) (P : Part) : Prop
+    extends PartBuilt o m output P where
   /-- what the part gives at every meaning of the module's imports -/
   sim : ModuleSimI m P
 
-/-- Every part `m` of a module (`ModSrcI.IsPart`) without C functions that `build` accepts against
-signatures `sigs` gives a compiled part of its output under the options `o`, with `ModuleSimI`
+/-- Every part `m` of a module (`ModSrcI.IsPart`) without C functions that `build` accepts gives a compiled part of its output under the options `o`, with `ModuleSimI`
 (`BuiltPartI`). A module that calls C functions is compiled for another target, which this claim
 does not cover. It is open for `Mod.buildPart`; Link/BuildISim.lean reduces it to its pieces. -/
 def BuildISim.Statement (o : Compile.Options)
-    (build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out), m.IsPart → m.cImports = [] →
-    build m sigs = .ok out → ∃ P : Part, BuiltPartI o m sigs out P
+    (build : ModSrcI → Except String Mod.Out) : Prop :=
+  ∀ (m : ModSrcI) (out : Mod.Out), m.IsPart → m.cImports = [] →
+    build m = .ok out → ∃ P : Part, BuiltPartI o m out P
 
 end Millipede.Comp.X64

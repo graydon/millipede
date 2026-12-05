@@ -175,15 +175,15 @@ theorem Layout.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : 
     obtain ⟨m', P', j, fn, hlt, hP', hj, hex, heq⟩ := availOf_take m _ hmem
     refine ⟨m', P', _, j, fn, hlt, by rw [linkMods_get, hP']; rfl, hj, hex, heq, ?_⟩
     obtain ⟨hs', ho', hp'⟩ := H.get m' P' hP'
-    obtain ⟨-, hG⟩ := R.imports m P.s P.out g sg hs ho hsg
+    obtain ⟨-, sgx, hG, hagx⟩ := R.imports m P.s P.out g sg hs ho hsg
     have hjl : j < P'.s.len := hlen hP' ▸ (List.getElem?_eq_some_iff.1 hj).1
     obtain ⟨sg', hsg'⟩ : ∃ sg', P'.out.exports[j]? = some sg' :=
       ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.len hs' ho']; exact hjl)⟩
     have hG' : (outs.flatMap (·.exports))[offAt Src.len srcs m' + j]? = some sg' := by
       rw [R.hOuts.off_eq, getElem?_flatMap (·.exports) (·.exports.length) outs (fun _ _ => rfl) m'
         P'.out j ho' (by rw [R.hOuts.len hs' ho']; exact hjl), hsg']
-    have hn : sg.name = sg'.name := by
-      rw [← hname, heq, ← Part.name_eq hsg']; rfl
+    have hn : sgx.name = sg'.name := by
+      rw [hagx.name, ← hname, heq, ← Part.name_eq hsg']; rfl
     rw [hren hP, hown hP']
     exact idx_of_name hnd hG hG' hn
   · -- distinct own numbers
@@ -286,8 +286,7 @@ theorem insSigs_outs : ∀ (outs : List Mod.Out) (h : Std.HashMap String Mod.Sig
 /-- Each signature that a compiled module exports carries the name of its own function. -/
 theorem Part.outs_names {P : Part} (C : P.CompiledI) :
     P.out.exports.map (·.name) = P.s.lin.map (·.name) := by
-  have L := (PassFacts.of C.run.passes).lengths
-  rw [C.run.exports.choose_spec, expsOf_names L.2.1 L.2.2.1]
+  rw [C.run.exports.choose_spec, expsOf_names]
 
 /-- A run of the module compiles over modules compiled one at a time: their sources, outputs and
 passes, in link order. -/
@@ -308,7 +307,8 @@ theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.CompiledI) (ha
     {m : Nat} {P : Part} (hP : parts[m]? = some P) {g : Nat} {sg : Mod.Sig}
     (hg : P.out.imports[g]? = some sg) :
     atM (srcsOf parts) m P.s g < offAt Src.len (srcsOf parts) m ∧
-      ((outsOf parts).flatMap (·.exports))[atM (srcsOf parts) m P.s g]? = some sg := by
+      ∃ sg', ((outsOf parts).flatMap (·.exports))[atM (srcsOf parts) m P.s g]? = some sg' ∧
+        sg'.Agree sg := by
   have hO : Outs (srcsOf parts) (outsOf parts) := ⟨by simp, fun m' s out hs ho => by
     obtain ⟨P', hP', rfl⟩ := map_get hs
     obtain ⟨P'', hP'', rfl⟩ := map_get ho
@@ -349,9 +349,8 @@ theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.CompiledI) (ha
     obtain ⟨m'', out'', j'', ho'', -, -, hx''⟩ := getElem?_flatMap_inv (fun o : Mod.Out => o.exports)
       (fun o : Mod.Out => o.exports.length) _ (fun _ _ => rfl) G x hG
     obtain ⟨P'', hP'', rfl⟩ := map_get ho''
-    rw [hag P hPm P'' (List.mem_of_getElem? hP'') sg (List.mem_of_getElem? hg) x
-      (List.mem_of_getElem? hx'') hxn] at hG
-    exact hG
+    exact ⟨x, hG, hag P hPm P'' (List.mem_of_getElem? hP'') sg (List.mem_of_getElem? hg) x
+      (List.mem_of_getElem? hx'') hxn⟩
 
 /-- Modules compiled one at a time under one set of options are the modules of a run of the module
 compiles, when their signatures agree and each import names an export of a module before it, as

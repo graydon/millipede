@@ -65,6 +65,14 @@ structure ImpShapeI (k c : Nat) (sg : Mod.Sig) (e : Export) : Prop where
   pot : ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k sg.frame + v + sg.rets
 
+/-- A function that has the shape of the signature `sg` its module exports has the shape of every
+signature that agrees with `sg`, which equals `sg` but for a stack at least `sg`'s. -/
+theorem ImpShapeI.ofAgree {k c : Nat} {sg sg' : Mod.Sig} {e : Export} (h : ImpShapeI k c sg e)
+    (ha : sg.Agree sg') : ImpShapeI k c sg' e := by
+  obtain ⟨heq, hle⟩ := ha
+  rw [← heq]
+  exact { h with stackLe := Nat.le_trans h.stackLe hle }
+
 /-- Each machine import among `imps` of the compiled part `P` can stand for every signature of its
 name that `P` was compiled against (proof-only). -/
 def ImpsShaped (P : Part) (imps : List Export) : Prop :=
