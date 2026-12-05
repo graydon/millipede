@@ -113,7 +113,7 @@ theorem case_arm {varTypes : List Ty} {a u : Ty} (eA : Exp fnSigs (a :: varTypes
     (hx : Data.reprBytes x (rd h₂ (shape.frameBase + n') a.size))
     (henv : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo)
     (hfe : FEnvRel f₁ env shape.locations shape.slotInfo)
-    (hs : eA.safe run.oracle cs.sems (.cons x env) w) :
+    (hs : eA.safeArgs run.oracle cs.sems (.cons x env) w) :
     MSimAt run bl ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩ cs.targets), k, f₁, h₁, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable) (eA.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
   have hbase := H.base
@@ -162,7 +162,7 @@ theorem case_slot {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (sp 
     slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
   have hb := H.size; have hbL := H.room; have hbase := H.base; have hab := H.live; have hs := H.safe
-  simp only [Exp.ownData] at hb hbL; simp only [Exp.safe] at hs
+  simp only [Exp.ownData] at hb hbL; simp only [Exp.safeArgs, Exp.safe] at hs
   obtain ⟨hLp, hLs, hLm, hLx⟩ := H.lawful.1
   have hmP := Nat.le_max_left (p.size + eP.ownData) (q.size + eQ.ownData)
   have hmQ := Nat.le_max_right (p.size + eP.ownData) (q.size + eQ.ownData)
@@ -250,7 +250,7 @@ theorem msound_case {varTypes : List Ty} {t p q u : Ty} (s : Atom varTypes t) (s
   | none =>
   simp only [lowerM, hso]
   have hb := H.size; have hbL := H.room; have hbase := H.base; have hab := H.live; have hs := H.safe
-  simp only [Exp.ownData] at hb hbL; simp only [Exp.safe] at hs
+  simp only [Exp.ownData] at hb hbL; simp only [Exp.safeArgs, Exp.safe] at hs
   obtain ⟨hLp, hLs, hLm, hLx⟩ := H.lawful.1
   have hmP := Nat.le_max_left (p.size + eP.ownData) (q.size + eQ.ownData)
   have hmQ := Nat.le_max_right (p.size + eP.ownData) (q.size + eQ.ownData)

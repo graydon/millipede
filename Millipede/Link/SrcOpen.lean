@@ -110,7 +110,7 @@ theorem mhyp_importArgs {run : RunSetting} {src : ExportSrc} (slots : src.SlotWo
     have hp := slots.inSlots i hi
     simp only [Exp.wordParam, Bool.and_eq_true] at hp
     exact ⟨by simpa using slots.inSlots i hi, hp.1.2⟩
-  exact ⟨hd, ⟨⟨penv, hd, H.safe⟩⟩⟩
+  exact ⟨hd, ⟨⟨penv, hd, Exp.safe_of_safeArgs _ _ _ _ H.safe⟩⟩⟩
 
 /-- The C argument words of parameters passed by value are their first words in reverse, because a
 Core function lists its parameters last first. -/
@@ -202,7 +202,7 @@ theorem ImpSrc.hookSound {k : Nat} {src : ExportSrc} {im : Imp} (hI : ImpSrc k s
   have hLA : LocsAgree E (movedArgs E vs) vs' := movedArgs_agree (agree_slotArgs hpin hA)
   have hmean : im.mean run.oracle (movedArgs E vs) h w = im.mean run.oracle vs' h w :=
     hr.mean _ _ _ _ _ hLA
-  have hcore := hI.core run.oracle ws h w vs' penv hA' hd H.safe H.notHalted
+  have hcore := hI.core run.oracle ws h w vs' penv hA' hd (Exp.safe_of_safeArgs _ _ _ _ H.safe) H.notHalted
   rw [← hmean] at hcore
   have hworld : (src.fn.body.exec run.oracle .nil run.costModel .nil .copy penv w).world =
       (src.fn.body.denote run.oracle .nil penv w).2 := Exp.exec_world _ _ _ _ _
@@ -212,7 +212,7 @@ theorem ImpSrc.hookSound {k : Nat} {src : ExportSrc} {im : Imp} (hI : ImpSrc k s
     by show (im.mean _ _ _ _).world = _; rw [hcore.world, hworld],
     by
       rw [hcm]
-      exact le_of_eq_of_le (hr.cost _ _ _ _ _ hLA) (hI.cost run.oracle ws h w vs' penv hA' hd H.safe),
+      exact le_of_eq_of_le (hr.cost _ _ _ _ _ hLA) (hI.cost run.oracle ws h w vs' penv hA' hd (Exp.safe_of_safeArgs _ _ _ _ H.safe)),
     fun hrun a _ => hcore.keeps hrun _, fun hrun => ?_⟩
   -- the value by the return convention gives the lowering's postcondition
   obtain ⟨fr, hret, hq⟩ := src.tq_of_retAt hI.slot.wordRet _ _ (hcore.rets hrun)

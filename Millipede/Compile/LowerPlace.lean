@@ -1287,7 +1287,7 @@ theorem msound_assign_slot {varTypes : List Ty} {t u : Ty} (m : Mem t varTypes) 
         (lowerM k tm (shape.code d) cs.targets)), kk, f, h, w, c, Blocks.any⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz u) varTypes shape.slotInfo shape.writable)
       ((Exp.assign (.var m) a k).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   have hs := H.safe
-  simp only [Exp.safe] at hs
+  simp only [Exp.safeArgs, Exp.safe] at hs
   obtain ⟨hts, hnw, -⟩ := H.sl.rel.get m hx
   rw [hnw]
   have hFR : FR ≤ x := H.sl.rel.ge m.idx x (Loc.holds_iff.2 ⟨x, Loc.base?_of_slot? hx, Nat.le_refl _, by
@@ -1328,7 +1328,7 @@ theorem msound_assign_field {varTypes : List Ty} {t u : Ty} (p : Place varTypes 
       ((Exp.assign p a k).exec run.oracle cs.sems run.costModel cs.costs tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, k0, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   have hs := H.safe
-  simp only [Exp.safe] at hs
+  simp only [Exp.safeArgs, Exp.safe] at hs
   have hL : l.Lawful := H.lawful.1.2
   obtain ⟨hfit, hss, hnn, hsz, hws, -⟩ := field_words m l H.sl.rel hρ hL ho h8 hts
   have hmin : min t.slotN (nn - lensOff l / 8) = t.slotN := by omega
@@ -1448,7 +1448,7 @@ theorem msound_assign {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a 
   have hb := H.size; have hbL := H.room; have hbase := H.base
   have hab := H.live; have hs := H.safe; have hl := H.lay
   simp only [Exp.ownData] at hb hbL
-  simp only [Exp.safe] at hs
+  simp only [Exp.safeArgs, Exp.safe] at hs
   have hmt := Nat.le_max_left t.size k.ownData
   have hnh := p.nh_of .write fun i H' h' => (H.hole i H' h').2.1
   have hVs : VS shape.slotInfo fun i => p.VSafe i && !a.isVar i := H.vs.mono fun i h => by

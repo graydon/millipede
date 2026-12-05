@@ -1995,7 +1995,7 @@ structure RefCalleeAt (run : RunSetting) (bc : Blocks) {varTypes ps os : List Ty
   /-- the body obeys the borrow rules -/
   frozen : body.Frozen
   /-- the body is safe from the parameters' values and this world -/
-  safe : body.safe run.oracle cs.sems env' w
+  safe : body.safeArgs run.oracle cs.sems env' w
   /-- the program has not halted -/
   notHalted : w.halted = false
   /-- the running block is the callee's own block -/
@@ -2345,7 +2345,8 @@ theorem callRef_backM {varTypes ps os : List Ty} {r u : Ty} {name : String} {req
     have hvs := H.vs x hx
     simp only [Exp.VSafe, Bool.and_eq_true] at hvs
     refine args.wholeEq_of run.oracle cs.sems env x body w (fun j hj => ?_)
-      (fun j hj => body.hbx_exact run.oracle cs.sems j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
+      (fun j hj => body.hbx_exact run.oracle cs.sems j _ hj _ w
+        (body.safe_of_safeArgs run.oracle _ _ (H.safe.2.2.1 _ _ H.safe.2.1)))
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
   rw [Exp.exec_val] at hv ⊢
@@ -2770,7 +2771,7 @@ theorem callRef_cont {varTypes ps os : List Ty} {r u : Ty} {e : Exp fnSigs varTy
     (hB : F BP = f BP) (hF : ∀ x, FR ≤ x → F x = f x)
     (hwb : MEnvRel m shape.frameBase (args.writeBack env outs) shape.locations shape.slotInfo)
     (hres : Data.reprBytes v (rd m (shape.frameBase + (shape.frameBytes + T)) r.size))
-    (hsk : k.safe run.oracle cs.sems (.cons v (args.writeBack env outs)) w') (hh : w'.halted = false)
+    (hsk : k.safeArgs run.oracle cs.sems (.cons v (args.writeBack env outs)) w') (hh : w'.halted = false)
     (kk : List Kont) (cl : Nat) :
     MSimAt run bl ⟨lowerM k tm.up ⟨.own (shape.frameBytes + T) :: shape.locations,
         shape.frameBytes + T + r.size, d⟩ cs.targets, kk, F, m, w', cl, Blocks.any⟩ kk
@@ -3008,7 +3009,7 @@ theorem callRef_word_cont {varTypes ps os : List Ty} {r u : Ty} {e : Exp fnSigs 
     (hB : F BP = f BP) (hF : ∀ x, FR ≤ x → F x = f x)
     (hwb : MEnvRel m₁ shape.frameBase (args.writeBack env outs) shape.locations shape.slotInfo)
     (hWR : WordsRel r v F REXT)
-    (hsk : k.safe run.oracle cs.sems (.cons v (args.writeBack env outs)) w') (hh : w'.halted = false)
+    (hsk : k.safeArgs run.oracle cs.sems (.cons v (args.writeBack env outs)) w') (hh : w'.halted = false)
     (kk : List Kont) (cl : Nat) :
     MSimAt run bl ⟨.seq (stSlots (scalarWidth r.size) (.slot BP) (shape.frameBytes + T) REXT r.slotN)
         (lowerM k tm.up ⟨.own (shape.frameBytes + T) :: shape.locations,

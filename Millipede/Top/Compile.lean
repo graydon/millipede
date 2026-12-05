@@ -14,7 +14,6 @@ public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
 public import Millipede.Compile.Unit
 public import Millipede.Compile.LowerTabFold
-public import Millipede.Opt.TabOpt
 public import Millipede.Compile.WfTab
 
 @[expose] public section
@@ -137,25 +136,6 @@ theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = l
   unfold lowerAtT lowerAt
   rw [checksT_eq h, Flat.lowerTab_eq h]
   cases Flat.lower p <;> rfl
-
-/-- `lowerAt` on the program of an optimiser state. -/
-def lowerAtSt {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Except String Lowered
-  | .tab tp _ => lowerAtT tp.table tp.prog
-  | .inl ip => match ip.tab0 with
-    | some tp => lowerAtT tp.1.table tp.1.prog
-    | none => lowerAt (Opt.inlProg ip.nl ip.tp.prog)
-  | .plain q => lowerAt q
-
-theorem lowerAtSt_eq {costModel : CostModel} {frameModel : FrameModel} (s : Opt.OptSt costModel frameModel) :
-    lowerAtSt s = lowerAt s.prog := by
-  cases s with
-  | tab tp => exact lowerAtT_eq tp.coh
-  | inl ip =>
-    simp only [lowerAtSt, Opt.OptSt.prog]
-    split
-    · rename_i tp _; rw [lowerAtT_eq tp.1.coh, tp.2]
-    · rfl
-  | plain => rfl
 
 end Compile
 

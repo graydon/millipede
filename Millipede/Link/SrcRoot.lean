@@ -150,7 +150,7 @@ theorem rootHyp {run : RunSetting} {ps : List Ty} {r : Ty} {body : Exp [] ps r} 
           sep := hsep
           bpOk := by simp [rootShape]
           envRel := rootMEnv env 0 0 hw0 hwp
-          safe := E.safe
+          safe := Exp.safeArgs_of_safe_nil _ _ _ _ E.safe
           notHalted := E.notHalted
           room := by simp only [rootShape]; rw [hcs]; simp only; omega
           vs := VS.of_none (paramS_ext _ _ _ _ _ _)

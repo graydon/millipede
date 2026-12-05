@@ -380,7 +380,8 @@ theorem rootRefHyp {run : RunSetting} {d : RefDef} {start : Start} {lent : List 
     fun a n mb hm => by
       rw [hs]; exact E.lentIn (List.mem_append_left _ hm)
   exact refCalleeHyp
-    { conf := E.conf, restr := E.restr, lawful := E.lawful, frozen := E.frozen, safe := E.safe
+    { conf := E.conf, restr := E.restr, lawful := E.lawful, frozen := E.frozen
+      safe := Exp.safeArgs_of_safe_nil _ _ _ _ E.safe
       notHalted := E.notHalted, size := E.size, sep := E.sep, bpOk := Frame.set_same _ _ _
       tempsCov := by rw [ht0]; exact Blocks.Covers.cur (Nat.le_refl _) (by simp [Blocks.lending, Blocks.start])
       tempsOut := by rw [ht0]; unfold Disj; simp only [Blocks.lending, Blocks.start]; omega

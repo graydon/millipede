@@ -147,7 +147,7 @@ theorem bump_iface (sem : Oracle → Env bumpConv.params → World → bumpConv.
       ∃ a rest x, ws = a :: rest ∧ env = .cons x .nil ∧ argWords k bumpMSig vs = [a] ∧
         rd h a.toNat 8 = natBytes 8 x.toNat ∧ a.toNat + 8 ≤ 2 ^ 64 := by
     intro ws rp h vs env he
-    obtain ⟨hA, hden, -, hnw, -, -⟩ := he
+    obtain ⟨hA, hden, -, hnw, -, -, -⟩ := he
     have hw1 : bumpConv.words = 1 := rfl
     have hk : bumpConv.kinds = [.ref true] := rfl
     rw [hw1, hk] at hden

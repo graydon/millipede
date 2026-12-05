@@ -245,7 +245,7 @@ theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownS
   -- the two interfaces differ only in how the split is written, which no entry reads
   have entry : ∀ ws rp hp vs env, IfaceEntry k ⟨d, _, _, split, e.conv.muts⟩ ws rp hp vs env →
       IfaceEntry k (e.conv.transport d hI) ws rp hp vs env :=
-    fun ws rp hp vs env E => ⟨E.args, E.denotes, E.disjoint, E.noWrap, E.resAligned, E.req⟩
+    fun ws rp hp vs env E => ⟨E.args, E.denotes, E.disjoint, E.noWrap, E.resAligned, E.wf, E.req⟩
   refine ⟨fun o ws rp hp w vs env E => h.pre o ws rp hp w vs env (entry _ _ _ _ _ E),
     fun o ws rp hp w vs env E hw => ?_,
     fun o ws rp hp w vs env E => h.cost o ws rp hp w vs env (entry _ _ _ _ _ E), h.stack, h.events⟩

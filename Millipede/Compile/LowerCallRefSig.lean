@@ -158,7 +158,7 @@ structure RefSigHookAnswers (c : SigConv) {ps os : List Ty} (modes : RModes ps o
 
 /-- The hook `hk` realizes the meaning `sem` of a function with parameters `ps` of modes `modes`,
 declared result `r`, precondition `req`, convention `c` and call charge `bound`. From every running
-entry whose parameter words `ws` and memory hold an environment `penv` that meets `req`, where a
+entry whose parameter words `ws` and memory hold a well-formed environment `penv` that meets `req`, where a
 reference parameter's word is the address of bytes that represent its referent, and whose writable
 ranges are apart from each other and from the shared referents, the hook answers as the meaning
 does (`RefSigHookAnswers`) within the charge at `penv`. This is proof-only evidence. -/
@@ -166,7 +166,7 @@ def RefSigHookSound (c : SigConv) {ps os : List Ty} {r : Ty} (modes : RModes ps 
     (req : Env ps → Prop) (sem : Env ps → World → (Ty.pair r (.tup os)).carrier × World)
     (bound : CallCost ps) (hk : CallHook) : Prop :=
   ∀ (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World),
-    ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
+    ArgsHold c.wordParam h penv ws 0 → penv.wf → req penv → w.halted = false →
     RefRangesApart (refLent c modes r penv ws rp) (modes.shrRanges penv ws 0) →
     RefSigHookAnswers c modes penv r hk (sem penv w) (min (bound.atArgs penv) bound.ceil)
       (refLent c modes r penv ws rp) ws rp (sigWords c ws rp) h w
@@ -773,7 +773,7 @@ theorem lowerCallRefSig_sound : LowerCallRefSig.Statement := by
   cases hrp : tg.conv.retPtr
   · -- the result's words come back in the scratch slots from `REXT` and are stored at the watermark
     simp only [Bool.false_eq_true, ite_false]
-    have AN := hS (args.denote env) (argWords f₁ ps 0) (f₁ RRES) h₁ w hold H.safe.2.1 H.notHalted
+    have AN := hS (args.denote env) (argWords f₁ ps 0) (f₁ RRES) h₁ w hold H.safe.2.1.1 H.safe.2.1.2 H.notHalted
       (hLR (f₁ RRES) fun e => by simp [hrp] at e).1
     rw [hO, ← sigOps_eval] at AN
     refine (MSimAt.tick H.notHalted (MSimAt.runs H.notHalted pass.runs pass.basePtr hkeep₁
@@ -834,7 +834,7 @@ theorem lowerCallRefSig_sound : LowerCallRefSig.Statement := by
       have hLR' := hLR (F₁ RRES) fun _ => hRn
       rw [← hws] at hLR' hback
       have AN := hS (args.denote env) (argWords F₁ ps 0) (F₁ RRES) h₁ w (by rw [hws]; exact hold)
-        H.safe.2.1 H.notHalted hLR'.1
+        H.safe.2.1.1 H.safe.2.1.2 H.notHalted hLR'.1
       rw [hO, ← sigOps_eval] at AN
       refine MSimAt.hook_step (r₂ := k.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb
           (.cons O.1.1 (args.writeBack env O.1.2)) O.2) hh hhk H.notHalted AN.pre AN.cost

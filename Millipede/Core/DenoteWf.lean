@@ -22,8 +22,11 @@ well-formed root.
 The headline theorem is `Exp.denote_wf`. Its cases rest on the lemmas of the first part of the
 file, one for each lens, constructor, split, argument list and primitive, and on
 `loopDenote_keeps` and `Data.wf_counter` for loops. `Exp.safeWf_of_safe` and `Exp.safe_of_safeWf`
-compare the obligations of `Exp.safe` with those of `Exp.safeWf`; the second uses `Exp.denote_wf`
-and `loopSafe_of_inv`. For programs, `Program.wf_run` applies `Exp.denote_wf` to every root,
+compare the obligations of `Exp.safe` with those of `Exp.safeWf`. `Exp.safeArgs` adds to those of
+`Exp.safe` that each call by signature has well-formed arguments, which a callee compiled on its own
+needs. `Exp.safeArgs_of_safeWf` uses `Exp.denote_wf` and `loopSafe_of_inv`, and gives both
+`Exp.safe_of_safeWf` and `Exp.safeArgs_of_safe`; `Exp.safeArgs_of_safe_nil` needs no premise for a
+term that makes no call by signature. For programs, `Program.wf_run` applies `Exp.denote_wf` to every root,
 `Program.safe_of_wf` follows from it, and `Program.safe_of_safeWf` combines it with
 `Exp.safe_of_safeWf`.
 -/
@@ -617,24 +620,45 @@ theorem loopSafe_of_inv {σ : Type} (P : σ → Prop) (N : Nat)
     have h := hb i acc w (by omega) ha hcd (hs.2 hcd).1
     exact ⟨h.1, ih _ _ _ (by omega) h.2 (hs.2 hcd).2⟩
 
-/-- Under a well-formed environment, the obligations of `Exp.safeWf` imply those of `Exp.safe`
+/-- The obligations of `Exp.safe` of `e` in `env` from world `w`, and at each call by signature
+that its arguments are well formed. -/
+abbrev Exp.safeArgs (oracle : Oracle) (calleeSems : FEnv fnSigs) {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) : Prop :=
+  e.safe oracle calleeSems env w true
+
+/-- The obligations of `Exp.safeArgs` include those of `Exp.safe`. -/
+theorem Exp.safe_of_safeArgs (oracle : Oracle) {calleeSems : FEnv fnSigs} {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safeArgs oracle calleeSems env w → e.safe oracle calleeSems env w := by
+  induction e with
+  | call m args => exact fun _ _ hs => hs.2
+  | callRef m args k ihk => exact fun _ _ hs => ⟨hs.1, hs.2.1.2, ihk _ _ hs.2.2⟩
+  | loop n cs init c body k ihc ihb ihk =>
+    exact fun env w hs => ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ => ihc _ _)
+      (fun _ _ _ => ihb _ _) _ _ _ _ hs.1, ihk _ _ hs.2⟩
+  | _ => intro env w hs; simp_all [Exp.safe, Exp.safeArgs] <;> grind
+
+/-- Under a well-formed environment, the obligations of `Exp.safeWf` imply those of `Exp.safeArgs`
 for a term that satisfies `Exp.WfOk`, because every argument it passes is well formed by
 `Exp.denote_wf`. -/
-theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+theorem Exp.safeArgs_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (hok : e.WfOk) : ∀ (env : Env varTypes) (w : World), env.wf → e.safeWf oracle calleeSems env w →
-      e.safe oracle calleeSems env w := by
+      e.safeArgs oracle calleeSems env w := by
+  -- each obligation carries over, and each value a binder receives is well formed by
+  -- `Exp.denote_wf`, which reads the obligations of `Exp.safe` that `Exp.safe_of_safeArgs` recovers
   induction e with
   | atom | prim | ok | err | ext | mk | read | guard => exact fun _ _ _ hs => hs
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro env w he hs
     have h₁ := ih₁ hok.1 env w he hs.1
-    exact ⟨h₁, ih₂ hok.2 _ _ ⟨Exp.denote_wf oracle hS e₁ hok.1 env w he h₁, he⟩ hs.2⟩
+    exact ⟨h₁, ih₂ hok.2 _ _
+      ⟨Exp.denote_wf oracle hS e₁ hok.1 env w he (e₁.safe_of_safeArgs oracle _ _ h₁), he⟩ hs.2⟩
   | ite c e₁ e₂ ih₁ ih₂ =>
     exact fun env w he hs =>
       ⟨fun h => ih₁ hok.1 env w he (hs.1 h), fun h => ih₂ hok.2 env w he (hs.2 h)⟩
   | callB _ body args ih =>
     exact fun env w he hs => ih hok.1 _ w (args.wf_denote he hok.2) (hs (args.wf_denote he hok.2))
-  | call m args => exact fun env w he hs => hs (args.wf_denote he hok)
+  | call m args => exact fun env w he hs => ⟨args.wf_denote he hok, hs (args.wf_denote he hok)⟩
   | match_ s eE eO ihE ihO =>
     intro env w he hs
     have hsw := s.wf_denote he hok.1
@@ -666,29 +690,32 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
     intro env w he hs
     have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
-    exact ⟨hs.1, hb, ihk hok.2.2 _ _
-      (Env.wf_cons _ _ |>.2 ⟨Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb, he⟩) hs.2.2⟩
+    exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2
+      ⟨Exp.denote_wf oracle hS body hok.2.1 _ w hbe (body.safe_of_safeArgs oracle _ _ hb), he⟩) hs.2.2⟩
   | borrowMut p body k ihb ihk =>
     intro env w he hs
     have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
-    have hv := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb)
+    have hv := (Data.wf_pair _ _).1
+      (Exp.denote_wf oracle hS body hok.2.1 _ w hbe (body.safe_of_safeArgs oracle _ _ hb))
     exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩
   | borrowMut2 p body k ihb ihk =>
     intro env w he hs
     have hp := (Data.wf_pair (p.get env).1 (p.get env).2).1 (p.wf_get he hok.1 (.inl hs.1))
     have hbe := Env.wf_cons _ _ |>.2 ⟨hp.2, Env.wf_cons _ _ |>.2 ⟨hp.1, he⟩⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
-    have hv := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hok.2.1 _ w hbe hb)
+    have hv := (Data.wf_pair _ _).1
+      (Exp.denote_wf oracle hS body hok.2.1 _ w hbe (body.safe_of_safeArgs oracle _ _ hb))
     exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩
   | callRefB _ req body args k ihb ihk =>
     intro env w he hs
     obtain ⟨hreq, ha, hbo, hko⟩ := hok
     have hw := args.wf_denote he ha hs.1
-    have hbody : ∀ env' w', req env' → body.safe oracle calleeSems env' w' :=
+    have hbody : ∀ env' w', req env' → body.safeArgs oracle calleeSems env' w' :=
       fun env' w' h => ihb hbo _ _ (hreq _ h) (hs.2.2.1 _ _ h)
     have hr := hs.2.1 hw
-    have hb := (Data.wf_pair _ _).1 (Exp.denote_wf oracle hS body hbo _ w hw (hbody _ _ hr))
+    have hb := (Data.wf_pair _ _).1
+      (Exp.denote_wf oracle hS body hbo _ w hw (body.safe_of_safeArgs oracle _ _ (hbody _ _ hr)))
     exact ⟨hs.1, hr, hbody,
       ihk hko _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack ha he hb.2⟩) hs.2.2.2⟩
   | callRef m args k ihk =>
@@ -696,7 +723,7 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
     have hw := args.wf_denote he hok.1 hs.1
     have hr := hs.2.1 hw
     have hb := (Data.wf_pair _ _).1 (hS.get m _ w hw hr)
-    exact ⟨hs.1, hr,
+    exact ⟨hs.1, ⟨hw, hr⟩,
       ihk hok.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack hok.1 he hb.2⟩) hs.2.2⟩
   | loop n cs init c body k ihc ihb ihk =>
     intro env w he hs
@@ -709,19 +736,46 @@ theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes :
     have h0 : Data.wf (init.denote env, cs.get env) :=
       (Data.wf_pair _ _).2 ⟨init.wf_denote he hi, cs.wf_get he⟩
     have hl := loopSafe_of_inv (fun st => Data.wf st) n
-      (fun i st w => c.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) _ _
+      (fun i st w => c.safeArgs oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safeArgs oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) _ _
       (fun i st w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i acc _ hin ha h => ihc hco _ _ (henv i acc hin ha) h)
       (fun i acc _ hin ha _ h => have hb := ihb hbo _ _ (henv i acc hin ha) h
-        ⟨hb, Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha) hb⟩)
+        ⟨hb, Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha) (body.safe_of_safeArgs oracle _ _ hb)⟩)
       n 0 _ w (by omega) h0 hs.1
     have hw := loopDenote_keeps (fun st => Data.wf st) n _ _ _ _
-      (fun i acc _ hin ha _ hbs => Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha) hbs)
+      (fun i acc _ hin ha _ hbs => Exp.denote_wf oracle hS body hbo _ _ (henv i acc hin ha)
+        (body.safe_of_safeArgs oracle _ _ hbs))
       n 0 _ w (by omega) h0 hl
     exact ⟨hl, ihk hko _ _ (Env.wf_cons _ _ |>.2
       ⟨((Data.wf_pair _ _).1 hw).1, cs.wf_set he ((Data.wf_pair _ _).1 hw).2⟩) hs.2⟩
+
+/-- Under a well-formed environment, the obligations of `Exp.safeWf` imply those of `Exp.safe`
+for a term that satisfies `Exp.WfOk`. -/
+theorem Exp.safe_of_safeWf (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (hok : e.WfOk) (env : Env varTypes) (w : World) (he : env.wf) (hs : e.safeWf oracle calleeSems env w) :
+    e.safe oracle calleeSems env w :=
+  e.safe_of_safeArgs oracle env w (e.safeArgs_of_safeWf oracle hS hok env w he hs)
+
+/-- In a well-formed environment, the obligations of `Exp.safe` of a term that satisfies
+`Exp.WfOk` give those of `Exp.safeArgs`, under callee meanings that return well-formed values. -/
+theorem Exp.safeArgs_of_safe (oracle : Oracle) (hS : calleeSems.WfOut) {varTypes : List Ty} {t : Ty}
+    (e : Exp fnSigs varTypes t) (hok : e.WfOk) (env : Env varTypes) (w : World) (he : env.wf)
+    (hs : e.safe oracle calleeSems env w) : e.safeArgs oracle calleeSems env w :=
+  e.safeArgs_of_safeWf oracle hS hok env w he (e.safeWf_of_safe oracle env w hs)
+
+/-- The obligations of `Exp.safe` of a term over no callee signatures are those of
+`Exp.safeArgs`, since such a term makes no call by signature. -/
+theorem Exp.safeArgs_of_safe_nil (oracle : Oracle) {calleeSems : FEnv []} {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle calleeSems env w → e.safeArgs oracle calleeSems env w := by
+  induction e with
+  | call m => exact nomatch m
+  | callRef m => exact nomatch m
+  | loop n cs init c body k ihc ihb ihk =>
+    exact fun env w hs => ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ => ihc _ _)
+      (fun _ _ _ => ihb _ _) _ _ _ _ hs.1, ihk _ _ hs.2⟩
+  | _ => intro env w hs; simp_all [Exp.safe, Exp.safeArgs] <;> grind
 
 /-! ## Functions -/
 

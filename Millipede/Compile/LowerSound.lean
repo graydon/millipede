@@ -159,7 +159,7 @@ theorem msound_callSig {run : RunSetting} {varTypes ps : List Ty} {r : Ty} {req 
         envRel := H.envRel, slots := H.sl.ok, frameRel := H.sl.rel,
         noHole := Args.noHole args fun i H' h' => H.hole i H' h',
         noExt := Args.noExt H.vs args fun i h => by simpa [Exp.VSafe] using h,
-        req := H.safe, notHalted := H.notHalted, room := by omega }
+        wf := H.safe.1, req := H.safe.2, notHalted := H.notHalted, room := by omega }
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts, in every run
 setting whose hooks fit the term's calls, a call with reference arguments included. -/

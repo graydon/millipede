@@ -900,7 +900,7 @@ theorem MHyp.cont (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
     (basePtr : frame BP = UInt64.ofNat shape.frameBase)
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo)
-    (safe : k.safe run.oracle cs.sems env' world) :
+    (safe : k.safeArgs run.oracle cs.sems env' world) :
     MHyp run bl k tm shape dest env' frame heap world cs :=
   have := H.size; have := H.room; have := A.mem
   ⟨A.conf, H.tmOk, A.restr, A.lawful, A.frozen, H.hole.sub A.avoids, H.lay, H.dn, H.away, H.base,
@@ -918,7 +918,7 @@ theorem MHyp.push (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ world
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo)
     (valueRep : Data.reprBytes v (rd heap (shape.frameBase + offset) s.size))
-    (safe : k.safe run.oracle cs.sems (.cons v env') world') (running : world'.halted = false) :
+    (safe : k.safeArgs run.oracle cs.sems (.cons v env') world') (running : world'.halted = false) :
     MHyp run bl k tm.up (shape.pushOwn s offset) dest (.cons v env') frame heap world' cs :=
   have := H.dn
   -- `omega` does not look into `shape.pushOwn`, so the arithmetic fields are stated first
@@ -951,7 +951,7 @@ theorem MHyp.pushSlot (H : MHyp run bl e₀ tm shape dest env frame₀ heap₀ w
     (heapRep : MEnvRel heap shape.frameBase env' shape.locations shape.slotInfo)
     (frameRep : FEnvRel frame env' shape.locations shape.slotInfo) (slotTy : s.slotTy = true)
     (valueRep : WordsRel s v frame (FR + slotsIn shape.locations))
-    (safe : k.safe run.oracle cs.sems (.cons v env') world') (running : world'.halted = false)
+    (safe : k.safeArgs run.oracle cs.sems (.cons v env') world') (running : world'.halted = false)
     (noAddr : k.noAddr 0 = true) :
     MHyp run bl k tm.up (shape.pushSlot s offset) dest (.cons v env') frame heap world' cs :=
   have := H.dn
@@ -1038,7 +1038,7 @@ theorem MHyp.ite {varTypes : List Ty} {t : Ty} {cnd : Atom varTypes .bool} {e₁
     (basePtr : frame' BP = UInt64.ofNat shape.frameBase) (keep : ∀ x, FR ≤ x → frame' x = frame x) :
     MHyp run bl (bif cnd.denote env then e₁ else e₂) tm shape dest env frame' heap world cs := by
   have hC := conf_ite H.conf
-  have hs := H.safe; simp only [Exp.safe] at hs
+  have hs := H.safe; simp only [Exp.safeArgs, Exp.safe] at hs
   cases hc : cnd.denote env <;> simp only [Bool.cond_false, Bool.cond_true]
   · exact H.cont
       { conf := hC.2, restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen.2,
@@ -1844,7 +1844,7 @@ theorem arm_step {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes)
     (henv : MEnvRel h shape.frameBase env shape.locations shape.slotInfo)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + n') p.size))
-    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    (hs : e.safeArgs run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨lowerM e tm.up ⟨.own n' :: shape.locations, n' + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) :=
   .unpush hnn (by omega) (ih.app (H.push A v hnn hroom hf henv hfe hv hs H.notHalted) k c)
@@ -1863,7 +1863,7 @@ theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes
     (hf : f BP = UInt64.ofNat shape.frameBase)
     (henv : MEnvRel h shape.frameBase env shape.locations shape.slotInfo)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
-    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    (hs : e.safeArgs run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨.seq X (lowerM e tm.up ⟨.slot n' (FR + slotsIn shape.locations) p.slotN :: shape.locations, n' + p.size, d⟩ cs.targets),
         k, f, h, w, c, Blocks.any⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
       (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
@@ -1885,7 +1885,7 @@ theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + ls + po) p.size))
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    (hs : e.safeArgs run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨.seq (copyM (ls + po) (shape.frameBytes + sz) p.size)
         (lowerM e tm.up ⟨.own (shape.frameBytes + sz) :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets), k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
@@ -1914,7 +1914,7 @@ theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes) t
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv : Data.reprBytes v (rd h (shape.frameBase + ls + po) p.size))
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    (hs : e.safeArgs run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨memArm e.slotBind p (FR + slotsIn shape.locations) BP (ls + po) (shape.frameBytes + sz)
         fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
@@ -1943,7 +1943,7 @@ theorem arm_slot {varTypes : List Ty} {p t : Ty} (e : Exp fnSigs (p :: varTypes)
     (hfe : FEnvRel f env shape.locations shape.slotInfo)
     (hv0 : p.size = 0 → Data.reprBytes v []) (hw : p.slotTy = true → WordsRel p v f src)
     (hroom : shape.frameBytes + sz + p.size + e.ownData ≤ bl.cur.size)
-    (hs : e.safe run.oracle cs.sems (.cons v env) w) :
+    (hs : e.safeArgs run.oracle cs.sems (.cons v env) w) :
     MSimAt run bl ⟨slotArm e.slotBind p (FR + slotsIn shape.locations) src cnt (shape.frameBytes + sz)
         fun l => lowerM e tm.up ⟨l :: shape.locations, shape.frameBytes + sz + p.size, d⟩ cs.targets, k, f, h, w, c, Blocks.any⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo t) (Prot shape.frameBase shape.frameBytes bl.cur.size d (tm.dsz t) varTypes shape.slotInfo shape.writable) (e.exec run.oracle cs.sems run.costModel cs.costs tm.up.hb (.cons v env) w) (SProt shape.locations shape.writable) := by
@@ -2052,7 +2052,7 @@ theorem match_slot {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.resu
     slot_scrut (run := run) (h := h) H.sl hso
   simp only [lowerM, hso]
   have hb := H.size; have hbL := H.room; have hs := H.safe
-  simp only [Exp.ownData] at hb hbL; simp only [Exp.safe] at hs
+  simp only [Exp.ownData] at hb hbL; simp only [Exp.safeArgs, Exp.safe] at hs
   have hmE := Nat.le_max_left (ε.size + eE.ownData) (α.size + eO.ownData)
   have hmO := Nat.le_max_right (ε.size + eE.ownData) (α.size + eO.ownData)
   have hS1 := rpo_ok ε α; have hS2 := rpo_err ε α
@@ -2112,7 +2112,7 @@ theorem msound_match {varTypes : List Ty} {ε α t : Ty} (s : Atom varTypes (.re
   | none =>
   simp only [lowerM, hso]
   have hb := H.size; have hbL := H.room; have hs := H.safe
-  simp only [Exp.ownData] at hb hbL; simp only [Exp.safe] at hs
+  simp only [Exp.ownData] at hb hbL; simp only [Exp.safeArgs, Exp.safe] at hs
   have hmE := Nat.le_max_left (ε.size + eE.ownData) (α.size + eO.ownData)
   have hmO := Nat.le_max_right (ε.size + eE.ownData) (α.size + eO.ownData)
   have hS1 := rpo_ok ε α; have hS2 := rpo_err ε α

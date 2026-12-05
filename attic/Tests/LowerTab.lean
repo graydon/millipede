@@ -149,31 +149,6 @@ def buildsWithin (what : String) (o : Compile.Options) (size : Nat) (bound : Nat
 #eval buildsWithin "module depth 24" noOpt 20000
 #eval buildsWithin "module depth 24 with the passes" {} 20000
 
-/-- Whether the optimiser's state is a program in a table. -/
-def isTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Bool
-  | .tab _ _ => true
-  | _ => false
-
-/-- The optimiser on the closed program of a library, through the library's table. -/
-def optLib (o : Opt.Config) {p : Program} (l : Compile.Lib p) : Opt.OptSt x64Linux.costModel x64Linux.frameModel :=
-  o.optimizeT x64Linux.costModel x64Linux.frameModel l.lp.closed l.T l.coh l.T_distinct
-
-#guard isTab (optLib Opt.Config.all eProg.compLib)
-
-/-- `inline` alone, the last candidate before the source. -/
-def inlOnly : Opt.Config := { on := ["inline"] }
-
-/-- Whether the optimiser's state is a program after `inline` that is lowered through a table. -/
-def inlTab {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Bool
-  | .inl ip => ip.tab0.isSome
-  | _ => false
-
--- after `inline` alone the doubling family is lowered through the table of the inlined bodies,
--- since `fold` changes none of them, and it compiles within a minute
-#guard inlTab (optLib inlOnly eProg.compLib)
--- The module path reads the program after `inline` alone from the table of inlined bodies too.
-#eval buildsWithin "module depth 24 with inline alone" { opt := inlOnly } 20000
-
 /-! ## The table path against the inline path -/
 
 /-- The table of the first call site of each name that `e` reaches, after the functions `T`. -/
@@ -211,16 +186,6 @@ def gTriName : String := (``gTri).toString
 #guard Examples.registry.all fun e =>
   sameTab (match e.lib with | some l => l.T | none => collectP e.prog) e.prog
 #guard allFuncs.all fun f => sameTab (collectP f.program) f.program
-/-- The module front's lowering of entry `e` for options `o` and target `t`, over the table of its
-library when it has one, is the inline path's: the lowering of the program that `Mod.optimized`
-gives. -/
-def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
-  match e.lib with
-  | some l => (Mod.optimizedL o t l.lp.closed [] (some l.progTab)).lowered ==
-      Compile.lowerAt (Mod.optimized o t e.prog [])
-  | none => true
-
-#guard Examples.registry.all fun e => sameFront e {} x64Linux
 
 -- the instances `reqspool` and `reqsbump` of a generic `mp program` get their libraries at the entry
 #guard ["reqspool", "reqsbump"].all fun n => (Examples.registry.find? (·.name == n)).any (·.lib.isSome)
@@ -444,14 +409,10 @@ mp program wProg (root : UInt64) init wInit step wStep
 /-- The driver's entry of `wProg`. -/
 def wEntry : Entry := mp_entry% "wprog" "" wProg
 
-#guard sameFront wEntry {} x64Linux
-#guard sameFront wEntry { opt := { on := ["inline"] } } x64Linux
-#guard sameFront wEntry { opt := { on := ["inline", "dce"] } } x64Linux
 
 /-- The optimised `wProg`. -/
 def wOpt : Program := Opt.Config.all.optimize x64Linux.costModel x64Linux.frameModel wProg
 
-#guard isTab (optLib Opt.Config.all wProg.compLib)
 -- `inline` replaced the calls of `wWrap`, so the optimised program calls `wBig` directly
 #guard !(collectP wOpt).any (·.name == (``wWrap).toString)
 

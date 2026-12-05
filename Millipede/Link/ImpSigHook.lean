@@ -68,7 +68,7 @@ through memory: the hook realizes the meaning from every such entry. This is pro
 def SigHookSoundAligned (c : SigConv) {ps : List Ty} {r : Ty} (req : Env ps → Prop)
     (sem : Env ps → World → r.carrier × World) (bound : CallCost ps) (hk : CallHook) : Prop :=
   ∀ (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World),
-    ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
+    ArgsHold c.wordParam h penv ws 0 → penv.wf → req penv → w.halted = false →
     Flat.RangesApart (sigLent c ps r ws rp) → (c.retPtr = true → Aligned r rp.toNat) →
     SigHookAnswers c r hk (sem penv w) (min (bound.atArgs penv) bound.ceil) (sigLent c ps r ws rp) rp
       (sigWords c ws rp) h w
@@ -78,7 +78,7 @@ theorem SigHookSoundAligned.toSound {c : SigConv} {ps : List Ty} {r : Ty} {req :
     {sem : Env ps → World → r.carrier × World} {bound : CallCost ps} {hk : CallHook}
     (h : SigHookSoundAligned c req sem bound hk) (hret : c.retPtr = false) :
     SigHookSound c req sem bound hk :=
-  fun penv ws rp hp w hA hq hw hR => h penv ws rp hp w hA hq hw hR (by simp [hret])
+  fun penv ws rp hp w hA hwf hq hw hR => h penv ws rp hp w hA hwf hq hw hR (by simp [hret])
 
 /-! ## Arguments -/
 
@@ -277,7 +277,7 @@ theorem ImpIface.sigHookAligned {k n : Nat} {E : RegAlloc.LocMap} {d : IfaceDecl
     (hE : ImpAtEntry k ((if d.conv.retPtr then 1 else 0) + d.fsig.params.length) E n im)
     (oracle : Oracle) :
     SigHookSoundAligned d.conv d.fsig.req (sem oracle) charge ((im.before E).hook oracle) := by
-  intro penv ws rp h w hA hreq hw hR hal
+  intro penv ws rp h w hA hwf hreq hw hR hal
   have hl : ws.length = d.fsig.params.length := Flat.ArgsHold.length hA
   -- the call's words denote the environment under the interface's kinds
   have hden : ArgsDenote h penv d.conv.kinds ws :=
@@ -300,6 +300,7 @@ theorem ImpIface.sigHookAligned {k n : Nat} {E : RegAlloc.LocMap} {d : IfaceDecl
       noWrap := fun b n m hm => hR.2 _ (mem_sigLent_of_lent hkinds (by rwa [htake] at hm))
       resAligned := fun hp => hal (by
         simpa [SigConv.retPtr, IfaceConv.way, IfaceConv.ofValue] using hp)
+      wf := hwf
       req := hreq }
   have hmean := hE.reads.mean oracle _ _ h w hLA
   have hcore := hI.core oracle ws rp h w vs' penv entry hw

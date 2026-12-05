@@ -136,7 +136,7 @@ theorem msound_let {varTypes : List Ty} {s t : Ty} (e₁ : Exp fnSigs varTypes s
   have hb := H.size; have hbL := H.room; have hbase := H.base
   have hab := H.live; have hdn := H.dn; have hs := H.safe
   simp only [Exp.ownData] at hb hbL
-  simp only [Exp.safe] at hs
+  simp only [Exp.safeArgs, Exp.safe] at hs
   have hm₁ := Nat.le_max_left e₁.ownData e₂.ownData
   have hm₂ := Nat.le_max_right e₁.ownData e₂.ownData
   have hna₁ : ∀ i, (Exp.let_ e₁ e₂).noAddr i = true → e₁.noAddr i = true := fun i h => by
@@ -174,7 +174,7 @@ theorem msound_let {varTypes : List Ty} {s t : Ty} (e₁ : Exp fnSigs varTypes s
       ⟨H.lay.mono (Nat.le_add_right shape.frameBytes s.size), H.base, by simp only; omega, H.sep,
         hab.mono (by simp only; omega) (by simp only; omega)⟩
       (Lay.away H.base (Nat.le_refl _) (by omega) H.lay hab) hm
-  have hsafe₂ : e₂.safe run.oracle cs.sems (.cons (e₁.exec run.oracle cs.sems run.costModel cs.costs .copy env w).val env)
+  have hsafe₂ : e₂.safeArgs run.oracle cs.sems (.cons (e₁.exec run.oracle cs.sems run.costModel cs.costs .copy env w).val env)
       (e₁.exec run.oracle cs.sems run.costModel cs.costs .copy env w).world := by
     rw [Exp.exec_val, Exp.exec_world]; exact hs.2
   by_cases hsb : e₂.slotBind = true

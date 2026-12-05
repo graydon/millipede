@@ -108,7 +108,8 @@ theorem stepCode_simH (p : Program) (run : RunSetting) (hH : MemHyp p) (hSS : MS
       { conf := hc, tmOk := rfl, restr := hH.stepRestr, lawful := hH.stepLawful
         frozen := hH.stepFrozen, hole := hhole, lay := hlay, dn := by simp [Tl.dsz]
         away := ⟨Or.inl (by simp [Tl.dsz]), Or.inl (by simp [Tl.dsz]), trivial⟩
-        base := hD, sep := hsep, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
+        base := hD, sep := hsep, bpOk := hfD, envRel := henv,
+        safe := Exp.safeArgs_of_safe_nil _ _ _ _ hsafe, notHalted := hw
         room := by dsimp only; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl
         live := hlive p.State.size (Nat.le_refl _) (by omega) }
@@ -129,7 +130,8 @@ theorem stepCode_simH (p : Program) (run : RunSetting) (hH : MemHyp p) (hSS : MS
         lawful := hH.stepLawful, frozen := hH.stepFrozen, hole := hhole, lay := hlay
         dn := by simp [Tl.dsz]
         away := ⟨Or.inr (by simp [Loc.off, Loc.size]), by simp [SI.Out, Disj, Tl.dsz], trivial⟩
-        base := hD, sep := hsep, bpOk := hfD, envRel := henv, safe := hsafe, notHalted := hw
+        base := hD, sep := hsep, bpOk := hfD, envRel := henv,
+        safe := Exp.safeArgs_of_safe_nil _ _ _ _ hsafe, notHalted := hw
         room := by dsimp only; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl
         live := hlive (p.State.size + p.State.size) (by omega) (by omega) }
@@ -195,7 +197,7 @@ theorem mreactor_stepH (p : Program) (run : RunSetting) (hH : MemHyp p)
         frozen := hH.initFrozen, hole := fun i H h => by simp at h, lay := trivial
         dn := by simp [Tl.dsz], away := trivial, base := rfl, sep := hsep
         bpOk := by simp [Frame.set_same]
-        envRel := trivial, safe := (hH.safe run.oracle).1, notHalted := rfl
+        envRel := trivial, safe := Exp.safeArgs_of_safe_nil _ _ _ _ (hH.safe run.oracle).1, notHalted := rfl
         room := hroom
         vs := fun i h => absurd (by cases i <;> rfl) h, sl := SlotHyp.of_none rfl fun _ => rfl
         live := trivial }

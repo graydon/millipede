@@ -169,11 +169,10 @@ are not affected.
 - `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that the compiled function of a part's
   member, called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`),
   with every callee an import hook. `fnSigWord_sim` and `fnSigMem_sim` (Millipede/Link/OwnRealizeMem.lean)
-  prove the callee's side for a result in slots and in memory. `SigFnRealizes` must also assume
-  well-formed arguments, because `OwnSafe` gives safety only at a well-formed environment. That premise
-  needs the interface's entry (`IfaceEntry`) to carry a well-formed environment too, so that a word
-  export can supply it, and then `SigHookSound` and the lowering of a call by signature must give it at
-  each call.
+  prove the callee's side for a result in slots and in memory. A callee realizes its meaning only from
+  well-formed arguments, so the statement assumes `OwnWf`, the bodies' `Exp.WfOk` and well-formed results
+  of the imports, from which `Exp.safeArgs_of_safe` gives the obligations that `lowerM_soundR` reads.
+  Nothing yet derives `OwnWf` for a module built by `mp def`.
 - `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
@@ -489,5 +488,5 @@ SrcRet, SrcOpen, SrcDom, SrcOpenLower, SrcOpenProg, SrcHoist, ExportCode) still 
 ImpSigHook, SrcStack, StackI, RootRunI, BuildLIFacts and ModulePlacedI read lemmas of those files
 (`slotArgs`, `EntryPin`, `openCalleeImps`, `expsOf_name_pot`, `ExportConv`); `Part.Compiled` with its
 word-only field stays because ModulePlacedI and RootRunI build it for word imports; and the optimiser
-keeps `Exp.buO` and the `imports` parameter of `Mod.optimized`, which Opt/Imports.lean, Opt/SiteLe.lean
-and the open-run layer read, although `Mod.build` passes no imports.
+keeps `Exp.buO` and the `imports` parameter of `Mod.optimized`, which the open-run layer reads,
+although `Mod.build` passes no imports.

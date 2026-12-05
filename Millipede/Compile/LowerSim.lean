@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerInv
+public import Millipede.Core.DenoteWf
 
 @[expose] public section
 
@@ -276,8 +277,9 @@ structure MHyp (run : RunSetting) (bl : Blocks) {varTypes : List Ty} {t : Ty} (e
   bpOk : frame BP = UInt64.ofNat shape.frameBase
   /-- memory represents the values of the variables that live in memory -/
   envRel : MEnvRel heap shape.frameBase env shape.locations shape.slotInfo
-  /-- the term is safe in this environment and world -/
-  safe : e.safe run.oracle cs.sems env world
+  /-- the term is safe in this environment and world, and each call by signature it makes has
+  well-formed arguments -/
+  safe : e.safeArgs run.oracle cs.sems env world
   /-- the program has not halted -/
   notHalted : world.halted = false
   /-- the frame and the memory the term needs above it fit in the running block -/

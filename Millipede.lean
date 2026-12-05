@@ -192,16 +192,7 @@ public import Millipede.Compile.LowerSig
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig
 public import Millipede.Compile.LowerSigEntry
-public import Millipede.Compile.CostTab
 public import Millipede.Compile.WfTab
-public import Millipede.Opt.Calls
-public import Millipede.Opt.Memo
-public import Millipede.Opt.TabPass
-public import Millipede.Opt.TabInline
-public import Millipede.Opt.TabOpt
-public import Millipede.Opt.Imports
-public import Millipede.Opt.SiteLe
-public import Millipede.Top.LedgerTab
 public import Millipede.Flow.Modular
 public import Millipede.Core.Sec
 public import Millipede.Format.Field

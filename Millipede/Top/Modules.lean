@@ -1,6 +1,5 @@
 module
 
-public import Millipede.Opt.SiteLe
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Driver
 public import Millipede.Object.Renumber
@@ -470,87 +469,6 @@ theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) (impo
   · exact o.opt.optimize_sim t.costModel t.frameModel p imports
   · exact Opt.Sim.refl p
 
-/-- A program that calls each function of `extras` with that function's body still does so after
-module compilation's Core passes, when the passes leave the bodies of the functions of `extras`
-as they are. -/
-theorem Mod.optimized_coh (o : Compile.Options) (t : Target) {p : Program} {extras : FnTable}
-    (h : p.Coh extras) : (Mod.optimized o t p (extras.map (·.name))).Coh extras := by
-  unfold Mod.optimized; split
-  · refine o.opt.optimize_coh t.costModel t.frameModel (fun n f hf => ?_) h
-    simp only [List.contains_iff_mem, List.mem_map]
-    exact ⟨f, List.mem_of_find?_eq_some hf, FnTable.get?_name hf⟩
-  · exact h
-
-/-- A property of call sites that holds of the call sites `sites` and of the functions `found`,
-and passes from a function to the call sites of its body, holds of every function that
-`coreDefsFrom` collects. -/
-theorem Mod.coreDefsFrom_all (P : FnDef → Prop) (hP : ∀ f, P f → ∀ g ∈ f.body.calls, P g) :
-    ∀ (fuel : Nat) (found sites : List FnDef), (∀ f ∈ found, P f) → (∀ f ∈ sites, P f) →
-      ∀ f ∈ Mod.coreDefsFrom fuel found sites, P f
-  | 0, found, _, hf, _ => by simpa [Mod.coreDefsFrom] using hf
-  | _ + 1, found, [], hf, _ => by simpa [Mod.coreDefsFrom] using hf
-  | fuel + 1, found, f :: sites, hf, hs => by
-    simp only [Mod.coreDefsFrom]
-    split
-    · exact Mod.coreDefsFrom_all P hP fuel found sites hf (fun g hg => hs g (.tail _ hg))
-    · refine Mod.coreDefsFrom_all P hP fuel _ _ (fun g hg => ?_) (fun g hg => ?_)
-      · rcases List.mem_append.mp hg with hg | hg
-        · exact hf g hg
-        · exact hs g (by simp_all)
-      · rcases List.mem_append.mp hg with hg | hg
-        · exact hs g (.tail _ hg)
-        · exact hP f (hs f (.head _)) g hg
-
-/-- Every function that the program after module compilation's Core passes calls refines a
-coherent table `R` that the source program `p` calls coherently (`FnDef.SiteLe`): where `R` defines
-its name, it is `R`'s function with a body that keeps the meaning of `R`'s body, when a division
-costs at least another primitive. The source program's call sites refine `R`
-(`Exp.sitesLe_of_coh`), the passes keep that (`Config.optimize_sitesLe`), and each function that
-`coreDefs` collects is a call site of the program or of a body it calls. -/
-theorem Mod.optimized_coreDefs_siteLe (o : Compile.Options) (t : Target)
-    (hcost : t.costModel.prim ≤ t.costModel.div) {p : Program} {R : FnTable} (h : p.Coh R)
-    (imports : List String) :
-    ∀ f ∈ Mod.coreDefs (Mod.optimized o t p imports), f.SiteLe t.costModel R := by
-  -- the source program's call sites refine `R`, and so do the optimised program's
-  have hp : p.SitesLe t.costModel R := ⟨Exp.sitesLe_of_coh h.1 _ h.2.1, Exp.sitesLe_of_coh h.1 _ h.2.2⟩
-  have hq : (Mod.optimized o t p imports).SitesLe t.costModel R := by
-    unfold Mod.optimized; split
-    · exact o.opt.optimize_sitesLe t.frameModel hcost hp
-    · exact hp
-  -- each collected function is a call site of `init`, `step` or a body they reach
-  intro f hf
-  refine (Mod.coreDefsFrom_all (fun f => f.SiteLe t.costModel R ∧ f.body.SitesLe t.costModel R)
-    (fun f hf g hg => (Exp.sitesLe_iff_calls f.body).1 hf.2 g hg) _ [] _ (by simp)
-    (fun g hg => ?_) f hf).1
-  rcases List.mem_append.mp hg with hg | hg
-  · exact (Exp.sitesLe_iff_calls _).1 hq.1 g hg
-  · exact (Exp.sitesLe_iff_calls _).1 hq.2 g hg
-
-/-- The program of entry `e` after the Core passes of the default options, in which the inliner
-leaves the entry's `noInline` callees called, at the cost and frame models of target `t`, with its
-lowered form. An entry with a library is optimised and lowered over the library's table, with
-each function of the library visited once. The units of target `t` are made from it. -/
-def Entry.optimized (e : Entry) (t : Target) : Program × Except String Compile.Lowered :=
-  let o := e.options {}
-  match e.lib with
-  | some l =>
-    let q := l.lp.closed
-    if o.opt.passes.isEmpty || !Compile.checksT l.T q then (q, Compile.lowerAtT l.T q)
-    else
-      let st := o.opt.optimizeT t.costModel t.frameModel q l.T l.coh l.T_distinct
-      (st.prog, Compile.lowerAtSt st)
-  | none => let q := Mod.optimized o t e.prog; (q, Compile.lowerAt q)
-
-/-- An entry without a library is optimised for target `t` as `Mod.optimized` optimises a
-program for `t`, at that target's cost and frame models. -/
-theorem Entry.optimized_eq (e : Entry) (t : Target) (h : e.lib = none) :
-    (e.optimized t).1 = Mod.optimized (e.options {}) t e.prog := by
-  simp only [Entry.optimized, h]
-
-/-- The lowered program of entry `e` after the Core passes at target `t`, as `Entry.optimized`
-gives it. -/
-def Entry.lowered (e : Entry) (t : Target) : Except String Compile.Lowered := (e.optimized t).2
-
 /-- The arguments that pass the variables of the context `ps`, in order, into a context `varTypes`
 that holds them where `f` says. -/
 def varArgs (varTypes : List Ty) : (ps : List Ty) → (∀ {t : Ty}, Mem t ps → Mem t varTypes) → Args varTypes ps
@@ -574,50 +492,6 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
         ⟨Flat.paramLocs f.body.wordParam f.params 0 0, Flat.ctxSize f.params, 0⟩ st).2
     else st) st0
   { l with tab := { l.tab with funs := Flat.Tab.nameFns st.t.fns.toList } }
-
-/-- The lowered program of entry `e` at target `t` with the functions `extras` added, as
-`Mod.withExtras` adds them. -/
-def Entry.loweredWith (e : Entry) (t : Target) (extras : FnTable) : Except String Compile.Lowered :=
-  (e.lowered t).map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)
-
-/-- The table names of the functions of entry `e`'s lowered programs with `extras` added, at every
-target that module compilation supports, each once, whose modules the caller finds. -/
-def Entry.tableNames (e : Entry) (extras : FnTable := []) : List String :=
-  (Mod.unitTargets.flatMap fun t => match e.loweredWith t extras with
-    | .ok l => l.tab.funs.map (·.name)
-    | .error _ => []).eraseDups
-
-/-- What the ledger of entry `e` prints. -/
-def Entry.info (e : Entry) : Mod.Info :=
-  { desc := e.desc, safeThm := e.safeThm, externs := e.externs,
-    facts := targets.map fun t => let f := e.facts t; (t.name, f.stack, f.cost0, f.cost1) }
-
-/-- The module units of a program and the unit of each table name, which the driver computes
-with. -/
-structure Mod.Units where
-  /-- the units, in the order of compilation -/
-  srcs : List Mod.Src
-  /-- the unit of each table name, a private copy's included -/
-  unit : String → String
-
-/-- The units of entry `e` at target `t` with the functions `extras` added, where `modOf` gives the
-module of each table name and `top` the module of the program. Each module holds a private copy of
-each function of another module that it calls and that is not on the entry's `noInline` list, as
-`Mod.privatize` makes them. With `separate` an instance has a unit of its own when `Mod.unitOf`
-gives it one. Without `copies` no module holds a copy, which is a seeded bug for the tests. -/
-def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : String)
-    (extras : FnTable := []) (separate : Bool := true) (copies : Bool := true) :
-    Except String Mod.Units :=
-  let (q, lowered) := e.optimized t
-  (lowered.map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)).bind fun l =>
-    let cp := if copies then Mod.privatize modOf top e.noInline l
-      else { lowered := l, owner := {}, orig := {} }
-    let modOf' := cp.modOf modOf
-    let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
-    (Mod.split unit top e.name e.info cp.lowered
-      (((e.lib.map (·.T)).getD []) ++ extras ++ Mod.coreDefs q)).bind fun srcs =>
-      (Mod.checkExportStack t.frameModel (extras ++ Mod.coreDefs e.prog) (extras ++ Mod.coreDefs q)
-        (srcs.flatMap fun s => s.fns.map (·.name))).map fun _ => { srcs, unit }
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
 def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
@@ -657,42 +531,6 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "== Trusted ==",
     "The Lean kernel and compiler, and the ISA, loader and system-call models of the target.",
     ""]
-
-/-- Writes the module units of entry `e` with the functions `extras` added for each target of
-`Mod.unitTargets` to the directory `dir/T`, named by the target `T`, because the Core passes run
-at each target's cost model. Each directory holds one file `NAME.mpm` for each module, where
-`mods` gives the module of each table name and `top` the module of the program, and the list
-`modules.txt` of the modules in the order of compilation, each line a module's name followed by
-the modules it calls into. An instance of a generic function has a unit of its own in its module's
-directory when `Mod.unitOf` gives it one, and is written only when a unit needs it, as
-`Mod.neededInstances` finds them; `instances.txt` lists each such unit followed by the units that
-call it. Without `separate` every instance is in its module's unit, and without `copies` no module
-holds a private copy (a seeded bug for the tests). It returns the number of units
-of the first target. -/
-def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
-    (extras : FnTable := []) (separate : Bool := true) (copies : Bool := true) :
-    IO (Except String Nat) := do
-  let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
-  let mut count : Option Nat := none
-  for t in Mod.unitTargets do
-    match e.split t (m.getD · top) top extras separate copies with
-    | .error err => return .error err
-    | .ok us =>
-      let insts := Mod.neededInstances us.srcs us.unit
-      let srcs := us.srcs.filter fun s => !s.name.any (· == '/') || insts.contains s.name
-      let tdir := System.FilePath.mk dir / t.name
-      IO.FS.createDirAll tdir
-      for s in srcs do
-        let f := tdir / (s.name ++ ".mpm")
-        if let some d := f.parent then IO.FS.createDirAll d
-        IO.FS.writeBinFile f ⟨(ModuleFile.write s).toArray⟩
-      IO.FS.writeFile (tdir / "modules.txt")
-        (String.join (srcs.map fun s => " ".intercalate (s.name :: s.deps) ++ "\n"))
-      IO.FS.writeFile (tdir / "instances.txt")
-        (String.join (insts.map fun u =>
-          " ".intercalate (u :: (srcs.filter (·.imports.any (us.unit · == u))).map (·.name)) ++ "\n"))
-      count := count <|> some srcs.length
-  return .ok (count.getD 0)
 
 /-! ## The program the modules make together -/
 

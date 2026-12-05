@@ -440,8 +440,8 @@ structure SigEntryAt (run : RunSetting) (bl : Blocks) (c : SigConv) {ps : List T
   bp : G BP = (bl.push (fnFrameSig c body).data).cur.base
   /-- the argument words arrive in the slots from `FR` -/
   arrived : Arrived G ws
-  /-- the body is safe at the parameters' values -/
-  safe : body.safe run.oracle cs.sems penv w
+  /-- the body is safe at the parameters' values, with well-formed call arguments -/
+  safe : body.safeArgs run.oracle cs.sems penv w
   /-- the program has not halted -/
   notHalted : w.halted = false
 

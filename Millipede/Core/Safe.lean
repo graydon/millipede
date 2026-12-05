@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Denote
+public import Millipede.Core.ValWf
 
 @[expose] public section
 
@@ -55,75 +56,84 @@ def loopSafe {σ : Type} (condS : UInt64 → σ → World → Prop) (bodyS : UIn
           (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).1
           (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).2)
 
-/-- The obligations of `e` when evaluated in `env` from world `w` under `oracle`. -/
-def Exp.safe (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Env varTypes → World → Prop
-  | _, _, .atom _, _, _ => True
-  | _, _, .let_ e₁ e₂, env, w =>
-    e₁.safe oracle calleeSems env w ∧ e₂.safe oracle calleeSems (.cons (e₁.denote oracle calleeSems env w).1 env) (e₁.denote oracle calleeSems env w).2
-  | _, _, .ite c e₁ e₂, env, w =>
-    ((c.denote env : Bool) = true → e₁.safe oracle calleeSems env w) ∧
-    ((c.denote env : Bool) = false → e₂.safe oracle calleeSems env w)
-  | _, _, .prim p args, env, _ => p.ok (args.denote env)
-  | _, _, .callB _ body args, env, w => body.safe oracle calleeSems (args.denote env) w
-  | _, _, .ok _, _, _ => True
-  | _, _, .err _, _, _ => True
-  | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
-    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safe oracle calleeSems (.cons e env) w) ∧
-    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safe oracle calleeSems (.cons a env) w)
-  | _, _, .ext _ args, env, _ => args.ok env
-  | _, _, .extMut sig args k, env, w =>
+/-- The obligations of `e` when evaluated in `env` from world `w` under `oracle`. With `argsWf`,
+each call by signature also needs well-formed arguments, because a callee compiled on its own
+realizes its meaning only from those. -/
+def Exp.safe (oracle : Oracle) (calleeSems : FEnv fnSigs) : {varTypes : List Ty} → {t : Ty} →
+    Exp fnSigs varTypes t → Env varTypes → World → (argsWf : Bool := false) → Prop
+  | _, _, .atom _, _, _, _ => True
+  | _, _, .let_ e₁ e₂, env, w, argsWf =>
+    e₁.safe oracle calleeSems (argsWf := argsWf) env w ∧ e₂.safe oracle calleeSems (argsWf := argsWf) (.cons (e₁.denote oracle calleeSems env w).1 env) (e₁.denote oracle calleeSems env w).2
+  | _, _, .ite c e₁ e₂, env, w, argsWf =>
+    ((c.denote env : Bool) = true → e₁.safe oracle calleeSems (argsWf := argsWf) env w) ∧
+    ((c.denote env : Bool) = false → e₂.safe oracle calleeSems (argsWf := argsWf) env w)
+  | _, _, .prim p args, env, _, _ => p.ok (args.denote env)
+  | _, _, .callB _ body args, env, w, argsWf => body.safe oracle calleeSems (argsWf := argsWf) (args.denote env) w
+  | _, _, .ok _, _, _, _ => True
+  | _, _, .err _, _, _, _ => True
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w, argsWf =>
+    (∀ e, (s.denote env : Except ε.carrier α.carrier) = .error e → eE.safe oracle calleeSems (argsWf := argsWf) (.cons e env) w) ∧
+    (∀ a, (s.denote env : Except ε.carrier α.carrier) = .ok a → eO.safe oracle calleeSems (argsWf := argsWf) (.cons a env) w)
+  | _, _, .ext _ args, env, _, _ => args.ok env
+  | _, _, .extMut sig args k, env, w, argsWf =>
     args.ok env ∧
-      k.safe oracle calleeSems (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (w.ask oracle (sig.call args env) sig.noreturn).1.result
         (args.fill env env (fitOut (sig.call args env).outCaps
           (w.ask oracle (sig.call args env) sig.noreturn).1.bytesOut)
           (w.ask oracle (sig.call args env) sig.noreturn).1.result2))
         (w.ask oracle (sig.call args env) sig.noreturn).2
-  | _, _, .mk _ _, _, _ => True
-  | _, _, .read p, env, _ => p.ok env
-  | _, _, .assign p a k, env, w => p.ok env ∧ k.safe oracle calleeSems (p.set env (a.denote env)) w
-  | _, _, .case s sp eP eQ, env, w =>
-    (∀ x, sp.split (s.denote env) = .inl x → eP.safe oracle calleeSems (.cons x env) w) ∧
-    (∀ y, sp.split (s.denote env) = .inr y → eQ.safe oracle calleeSems (.cons y env) w)
-  | _, _, .put p i a k, env, w =>
+  | _, _, .mk _ _, _, _, _ => True
+  | _, _, .read p, env, _, _ => p.ok env
+  | _, _, .assign p a k, env, w, argsWf => p.ok env ∧ k.safe oracle calleeSems (argsWf := argsWf) (p.set env (a.denote env)) w
+  | _, _, .case s sp eP eQ, env, w, argsWf =>
+    (∀ x, sp.split (s.denote env) = .inl x → eP.safe oracle calleeSems (argsWf := argsWf) (.cons x env) w) ∧
+    (∀ y, sp.split (s.denote env) = .inr y → eQ.safe oracle calleeSems (argsWf := argsWf) (.cons y env) w)
+  | _, _, .put p i a k, env, w, argsWf =>
     (p.ok env ∧ (p.get env : Slots _ _).isVacant (i.denote env).toNat = true) ∧
-      k.safe oracle calleeSems (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
-  | _, _, .take (dflt := _) p i k, env, w =>
+      k.safe oracle calleeSems (argsWf := argsWf) (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
+  | _, _, .take (dflt := _) p i k, env, w, argsWf =>
     (p.ok env ∧ (p.get env : Slots _ _).isFull (i.denote env).toNat = true) ∧
-      k.safe oracle calleeSems (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
-  | _, _, .borrowShr p body k, env, w =>
-    p.ok env ∧ body.safe oracle calleeSems (.cons (p.get env) env) w ∧
-      k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1 env)
+  | _, _, .borrowShr p body k, env, w, argsWf =>
+    p.ok env ∧ body.safe oracle calleeSems (argsWf := argsWf) (.cons (p.get env) env) w ∧
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1 env)
         (body.denote oracle calleeSems (.cons (p.get env) env) w).2
-  | _, _, .borrowMut p body k, env, w =>
-    p.ok env ∧ body.safe oracle calleeSems (.cons (p.get env) env) w ∧
-      k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1.1
+  | _, _, .borrowMut p body k, env, w, argsWf =>
+    p.ok env ∧ body.safe oracle calleeSems (argsWf := argsWf) (.cons (p.get env) env) w ∧
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (body.denote oracle calleeSems (.cons (p.get env) env) w).1.1
           (p.set env (body.denote oracle calleeSems (.cons (p.get env) env) w).1.2))
         (body.denote oracle calleeSems (.cons (p.get env) env) w).2
-  | _, _, .borrowMut2 p body k, env, w =>
-    p.ok env ∧ body.safe oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w ∧
-      k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1
+  | _, _, .borrowMut2 p body k, env, w, argsWf =>
+    p.ok env ∧ body.safe oracle calleeSems (argsWf := argsWf) (.cons (p.get env).2 (.cons (p.get env).1 env)) w ∧
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.1
           (p.set env (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).1.2))
         (body.denote oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env)) w).2
-  | _, _, .callRefB _ req body args k, env, w =>
-    args.ok env ∧ req (args.denote env) ∧ (∀ env' w', req env' → body.safe oracle calleeSems env' w') ∧
-      k.safe oracle calleeSems (.cons (body.denote oracle calleeSems (args.denote env) w).1.1
+  | _, _, .callRefB _ req body args k, env, w, argsWf =>
+    args.ok env ∧ req (args.denote env) ∧ (∀ env' w', req env' → body.safe oracle calleeSems (argsWf := argsWf) env' w') ∧
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (body.denote oracle calleeSems (args.denote env) w).1.1
           (args.writeBack env (body.denote oracle calleeSems (args.denote env) w).1.2))
         (body.denote oracle calleeSems (args.denote env) w).2
-  | _, _, .call (req := req) _ args, env, _ => req (args.denote env)
-  | _, _, .callRef (req := req) m args k, env, w =>
-    args.ok env ∧ req (args.denote env) ∧
-      k.safe oracle calleeSems (.cons (calleeSems.get m (args.denote env) w).1.1
+  | _, _, .call (req := req) _ args, env, _, argsWf =>
+    match argsWf with
+    | true => (args.denote env).wf ∧ req (args.denote env)
+    | false => req (args.denote env)
+  | _, _, .callRef (req := req) m args k, env, w, argsWf =>
+    args.ok env ∧
+      (match argsWf with
+        | true => (args.denote env).wf ∧ req (args.denote env)
+        | false => req (args.denote env)) ∧
+      k.safe oracle calleeSems (argsWf := argsWf) (.cons (calleeSems.get m (args.denote env) w).1.1
           (args.writeBack env (calleeSems.get m (args.denote env) w).1.2))
         (calleeSems.get m (args.denote env) w).2
-  | _, _, .guard _, _, _ => True
-  | _, _, .loop n cs init c body k, env, w =>
-    loopSafe (fun i st w => c.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+  | _, _, .guard _, _, _, _ => True
+  | _, _, .loop n cs init c body k, env, w, argsWf =>
+    loopSafe (fun i st w => c.safe oracle calleeSems (argsWf := argsWf) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safe oracle calleeSems (argsWf := argsWf) (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i st w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
       (init.denote env, cs.get env) w ∧
-    k.safe oracle calleeSems (.cons (loopDenote (fun i st w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+    k.safe oracle calleeSems (argsWf := argsWf) (.cons (loopDenote (fun i st w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
           (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).1.1
         (cs.set env (loopDenote (fun i st w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)

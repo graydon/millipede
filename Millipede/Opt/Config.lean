@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Opt.ShortC
+public import Millipede.Core.SiteFacts
 
 @[expose] public section
 
@@ -115,4 +116,37 @@ def Config.describe (o : Config) : String :=
 /-- The configuration with pass `n` switched off. -/
 def Config.off (o : Config) (n : String) : Config := { o with on := o.on.filter (· ≠ n) }
 
+/-! ## The callees left called across modules -/
+
+/-- The named functions that program `p` reaches, each once: the callees of `init` and `step` and,
+in turn, the callees of their bodies. -/
+def reachedFns (p : Program) : List FnDef :=
+  go 100000 (p.init.calls ++ p.step.calls) []
+where
+  go : Nat → List FnDef → List FnDef → List FnDef
+    | 0, _, acc => acc.reverse
+    | _ + 1, [], acc => acc.reverse
+    | fuel + 1, f :: todo, acc =>
+      if acc.any (·.name == f.name) then go fuel todo acc
+      else go fuel (f.body.calls ++ todo) (f :: acc)
+
+/-- The names of the functions that program `p` reaches. -/
+def reachedNames (p : Program) : List String := (reachedFns p).map (·.name)
+
+/-- The callees that `inline` leaves called in program `p`, whose functions sit in modules: each
+function that a function of another module calls, or that `init` or `step` calls from the
+program's module `top`, and that is not declared `inline`. `modOf n` is the module of the
+function named `n` and `inl n` says whether it is declared `inline`. -/
+def noInlineOf (p : Program) (modOf : String → String) (top : String) (inl : String → Bool) :
+    List String :=
+  let cross := fun (m : String) (cs : List FnDef) =>
+    cs.filterMap fun c => if modOf c.name != m && !inl c.name then some c.name else none
+  (cross top (p.init.calls ++ p.step.calls) ++
+    (reachedFns p).flatMap fun f => cross (modOf f.name) f.body.calls).eraseDups
+
 end Millipede.Opt
+
+/-- The function a table returns for a name has that name. -/
+theorem Millipede.FnTable.get?_name {T : FnTable} {n : String} {f : FnDef} (h : T.get? n = some f) :
+    f.name = n := by
+  simpa using List.find?_some h

@@ -423,7 +423,7 @@ structure LoopG (run : RunSetting) (bl : Blocks) (cs : Callees fnSigs) {varTypes
   condS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
-    c.safe run.oracle cs.sems (loopEnv fst E i st) w → w.halted = false →
+    c.safeArgs run.oracle cs.sems (loopEnv fst E i st) w → w.halted = false →
     MSimAt run bl ⟨lowerM c tmc ⟨loopρ lc la locs, a + 17 + s.size, a + 16⟩ cs.targets, K, f, h, w, clk, Blocks.any⟩ K
       (TQ tmc bp (a + 16) (loopρ lc la locs) (loopS bp a n S) .bool)
       (Prot bp (a + 17 + s.size) bl.cur.size (a + 16) (Tl.dsz .bool tmc) (.usize :: s :: varTypes) (loopS bp a n S)
@@ -432,14 +432,14 @@ structure LoopG (run : RunSetting) (bl : Blocks) (cs : Callees fnSigs) {varTypes
   bodyS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
     (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la locs) (loopS bp a n S) →
-    body.safe run.oracle cs.sems (loopEnv fst E i st) w → w.halted = false →
+    body.safeArgs run.oracle cs.sems (loopEnv fst E i st) w → w.halted = false →
     MSimAt run bl ⟨lowerM body tmb ⟨loopρ lc la locs, a + 17 + s.size, a + 17⟩ cs.targets, K, f, h, w, clk, Blocks.any⟩ K
       (TQ tmb bp (a + 17) (loopρ lc la locs) (loopS bp a n S) t)
       (Prot bp (a + 17 + s.size) bl.cur.size (a + 17) (tmb.dsz t) (.usize :: s :: varTypes) (loopS bp a n S)
         (wc :: true :: Wb)) (body.exec run.oracle cs.sems run.costModel cs.costs tmb.hb (loopEnv fst E i st) w)
       (SProt (loopρ lc la locs) (wc :: true :: Wb))
   step : ∀ (i : UInt64) (st : t.carrier) (w : World) (f f' : Frame) (h h' : Heap),
-    MEnvRel h bp (E st) locs S → FEnvRel f (E st) locs S → body.safe run.oracle cs.sems (loopEnv fst E i st) w →
+    MEnvRel h bp (E st) locs S → FEnvRel f (E st) locs S → body.safeArgs run.oracle cs.sems (loopEnv fst E i st) w →
     TQ tmb bp (a + 17) (loopρ lc la locs) (loopS bp a n S) t
       (body.exec run.oracle cs.sems run.costModel cs.costs tmb.hb (loopEnv fst E i st) w).val f' h' →
     (∀ x, Prot bp (a + 17 + s.size) bl.cur.size (a + 17) (tmb.dsz t) (.usize :: s :: varTypes)
@@ -465,8 +465,8 @@ def LoopAt (run : RunSetting) (bl : Blocks) (cs : Callees fnSigs) (loopCostModel
   ∀ (st : t.carrier) (f : Frame) (h : Heap) (w : World) (clk : Nat),
     f BP = UInt64.ofNat bp → FEnvRel f (E st) locs S → MEnvRel h bp (E st) locs S →
     CntAt lc bp a f h i → AccAt s la bp f h (fst st) → w.halted = false →
-    loopSafe (fun i st w => c.safe run.oracle cs.sems (loopEnv fst E i st) w)
-      (fun i st w => body.safe run.oracle cs.sems (loopEnv fst E i st) w)
+    loopSafe (fun i st w => c.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
+      (fun i st w => body.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
       (fun i st w => c.denote run.oracle cs.sems (loopEnv fst E i st) w)
       (fun i st w => body.denote run.oracle cs.sems (loopEnv fst E i st) w) mm i st w →
     MSimAt run bl ⟨.while (loopPreG N a lc la c tmc locs cs) (.slot RX) (loopBodyG a lc la body tmb locs cs), K, f, h,
@@ -631,9 +631,9 @@ theorem iter (G : LoopG run bl cs N c body fst E tmc tmb lc la wc bp n a locs S 
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i)
-    (hsb : body.safe run.oracle cs.sems (loopEnv fst E (UInt64.ofNat i) st) w)
-    (hsr : loopSafe (fun i st w => c.safe run.oracle cs.sems (loopEnv fst E i st) w)
-      (fun i st w => body.safe run.oracle cs.sems (loopEnv fst E i st) w)
+    (hsb : body.safeArgs run.oracle cs.sems (loopEnv fst E (UInt64.ofNat i) st) w)
+    (hsr : loopSafe (fun i st w => c.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
+      (fun i st w => body.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
       (fun i st w => c.denote run.oracle cs.sems (loopEnv fst E i st) w)
       (fun i st w => body.denote run.oracle cs.sems (loopEnv fst E i st) w) mm (i + 1)
       (body.exec run.oracle cs.sems run.costModel cs.costs tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
@@ -713,9 +713,9 @@ theorem test (G : LoopG run bl cs N c body fst E tmc tmb lc la wc bp n a locs S 
     (hv : TQ tmc bp (a + 16) (loopρ lc la locs) (loopS bp a n S) .bool b f h)
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
-    (hsafe : b = true → body.safe run.oracle cs.sems (loopEnv fst E (UInt64.ofNat i) st) w ∧
-      loopSafe (fun i st w => c.safe run.oracle cs.sems (loopEnv fst E i st) w)
-        (fun i st w => body.safe run.oracle cs.sems (loopEnv fst E i st) w)
+    (hsafe : b = true → body.safeArgs run.oracle cs.sems (loopEnv fst E (UInt64.ofNat i) st) w ∧
+      loopSafe (fun i st w => c.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
+        (fun i st w => body.safeArgs run.oracle cs.sems (loopEnv fst E i st) w)
         (fun i st w => c.denote run.oracle cs.sems (loopEnv fst E i st) w)
         (fun i st w => body.denote run.oracle cs.sems (loopEnv fst E i st) w) mm (i + 1)
         (body.exec run.oracle cs.sems run.costModel cs.costs tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
@@ -1414,7 +1414,8 @@ theorem loopG_of_loop {varTypes ts : List Ty} {s u : Ty} {N : Nat} {carry : Carr
     hbsc
     (fun x hx hxe => carry.exact_step hd hx _ i st.1 _ (by
       rw [Exp.exec_val]
-      exact Exp.hbx_exact run.oracle cs.sems body (x + 2) _ ((hV x hxe).2.2 (by simp [hx])) _ _ hsb))
+      exact Exp.hbx_exact run.oracle cs.sems body (x + 2) _ ((hV x hxe).2.2 (by simp [hx])) _ _
+        (body.safe_of_safeArgs run.oracle _ _ hsb)))
     (fun x hl' hx hn => hm x (loop_prot _ true (by omega) (by unfold InR; omega)
       (fun h2 => hn (InW.selW h2).2) (by omega) (by omega) (by omega) (by omega)) hl')
     fun j k' hk hj => hfk k' (H.sl.ok.holds j k' hk).1 ⟨j + 2, by simpa using hk, by
@@ -1475,7 +1476,7 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (carry : Carry 
     exact H.envRel.above H.layout fun x hl' hx => by
       rw [hm₃ _ (hl'.lt64 H.sep) (by unfold InR; omega), hH₁o _ hl' hx]
   have hs := H.safe
-  simp only [Exp.safe] at hs
+  simp only [Exp.safeArgs, Exp.safe] at hs
   let loopCostModel : CostModel := { run.costModel with iter := run.costModel.iter + s.words * run.costModel.word }
   have hfe₁ : FEnvRel f₃ (carry.set env (carry.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]; exact H.sl.rel.congr hfρ₃
@@ -1505,7 +1506,7 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (carry : Carry 
     (fun x hx => ⟨hx.wle hWb, hx⟩)
     (fun f₅ m₄ hf₅ _ hv _ hh => by
       obtain ⟨hacc₅, henv₅, hfeK⟩ := hv
-      have hsk : k.safe run.oracle cs.sems (.cons r₁.val.1 (carry.set env r₁.val.2)) r₁.world := by
+      have hsk : k.safeArgs run.oracle cs.sems (.cons r₁.val.1 (carry.set env r₁.val.2)) r₁.world := by
         rw [hls.val, hls.world]; exact hs.2
       rcases G.laOk with e | ⟨hts, e⟩
       · subst e

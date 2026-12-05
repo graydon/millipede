@@ -58,15 +58,15 @@ structure SigFnAnswers (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (g : Nat) (
 
 /-- Function `g` of the Lin program `P` with imports `I` realizes the meaning `sem` of a function
 with parameters `ps`, result `r`, precondition `req` and convention `c`, within the bound `bound`:
-from every running entry whose parameter words `ws` and memory hold an environment that meets
-`req`, whose lent ranges are apart, whose running block is `g`'s own block and whose run keeps the
+from every running entry whose parameter words `ws` and memory hold a well-formed environment
+that meets `req`, whose lent ranges are apart, whose running block is `g`'s own block and whose run keeps the
 blocks apart, the call answers as the meaning does (`SigFnAnswers`). This is proof-only. -/
 def SigFnRealizes (P : Lin.Prog) (I : ImpMap) (g : Nat) (c : SigConv) {ps : List Ty} {r : Ty}
     (req : Env ps → Prop) (sem : Oracle → Env ps → World → r.carrier × World)
     (bound : Oracle → Env ps → World → Nat) : Prop :=
   ∀ (oracle : Oracle) (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World)
     (b : Blocks),
-    ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
+    ArgsHold c.wordParam h penv ws 0 → penv.wf → req penv → w.halted = false →
     Flat.RangesApart (sigLent c ps r ws rp) →
     b.cur.size = (P.funs[g]?.map (·.data)).getD 0 →
     OApartWhile Millipede.X64.costModel P I oracle (linEntry g (Frame.ofList (sigWords c ws rp)) h w b) →
@@ -79,8 +79,8 @@ theorem SigFnRealizes.mono {P : Lin.Prog} {I : ImpMap} {g : Nat} {c : SigConv} {
     {bound bound' : Oracle → Env ps → World → Nat} (h : SigFnRealizes P I g c req sem bound)
     (hb : ∀ oracle env w, req env → bound oracle env w ≤ bound' oracle env w) :
     SigFnRealizes P I g c req sem bound' := by
-  intro oracle penv ws rp hp w b hA hreq hw hap hsz hsep
-  obtain ⟨hcalls, o, clk, hret, hclk, hrest⟩ := h oracle penv ws rp hp w b hA hreq hw hap hsz hsep
+  intro oracle penv ws rp hp w b hA hwf hreq hw hap hsz hsep
+  obtain ⟨hcalls, o, clk, hret, hclk, hrest⟩ := h oracle penv ws rp hp w b hA hwf hreq hw hap hsz hsep
   exact ⟨hcalls, o, clk, hret, Nat.le_trans hclk (hb oracle penv w hreq), hrest⟩
 
 /-- The imports `Ib` of a module before register allocation, one for each interface of `xs` in
@@ -105,8 +105,21 @@ def ImpSigHook.Statement : Prop :=
     imps.map (·.name) = P.out.imports.map (·.name) → ImpsIface P.k imps m.imports calleeSems →
     ImpsSigHook m.imports calleeSems (impsBefore P.passes.maps (imps.map (Export.imp P.k)))
 
+/-- The well-formedness facts of module `m` at the meanings `calleeSems` of its imports, which carry
+the library's safety at well-formed arguments (`OwnSafe`) to each call the bodies make, since a
+callee realizes its meaning only from well-formed arguments: every member's body passes well-formed
+literals and keeps values well formed (`Exp.WfOk`), and every import returns well-formed values
+from well-formed arguments. This is proof-only evidence. -/
+structure OwnWf (m : ModSrcI) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) : Prop where
+  /-- each member's body keeps values well formed -/
+  bodies : ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
+    B.body.WfOk
+  /-- each import returns well-formed values -/
+  imports : ∀ oracle, (calleeSems oracle).WfOut
+
 /-- In a module built by the body-free build, whose imports before allocation `Ib` realize the
-imports' meanings `calleeSems` (`ImpsSigHook`) and whose library is safe at them, the function
+imports' meanings `calleeSems` (`ImpsSigHook`) and whose library is safe and keeps values well
+formed at them (`OwnWf`), the function
 compiled for each member with a body realizes the member's meaning, called by signature at the
 member's target convention, within the steps of the member's body at the module's meaning and
 static bounds. Each part holds one member, whose body calls every other function as an import,
@@ -116,7 +129,7 @@ def OwnRealizes.Statement : Prop :=
     (L : BuildILayout m.ownSigs), BuildIFacts o m sigs out P L →
   ∀ (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (Ib : List Imp),
     (∀ oracle, (calleeSems oracle).Meets m.posts) → ImpsSigHook m.imports calleeSems Ib →
-    OwnSafe m calleeSems →
+    OwnSafe m calleeSems → OwnWf m calleeSems →
     ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
       SigFnRealizes (linP P) (Imp.ofList Ib) (L.linIdx n.idx) (L.targets.getD n.idx default).conv
         s.req (fun oracle => (m.own.sem oracle (calleeSems oracle)).get n)
@@ -160,14 +173,15 @@ theorem exportRealizes_of (hown : OwnRealizes.Statement) (hmach : ExportMachine.
     {imps : List Export} (hmeets : ∀ oracle, (calleeSems oracle).Meets m.posts)
     (hnames : imps.map (·.name) = P.out.imports.map (·.name))
     (hI : ImpsIface P.k imps m.imports calleeSems) (hshape : ImpsShaped P imps)
-    (hE : ImpsExtend (imps.map (Export.imp P.k) : ImpMap)) (hsafe : OwnSafe m calleeSems) :
+    (hE : ImpsExtend (imps.map (Export.imp P.k) : ImpMap)) (hsafe : OwnSafe m calleeSems)
+    (hwf : OwnWf m calleeSems) :
     ∀ e ∈ m.exports, ExportCostOk m e → m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
       ExportRealizes P imps e.conv fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem := by
   intro e he hcost hstack
   obtain ⟨B, hB, hc⟩ := hcost
   -- the export's function realizes its member within the steps of its body
   have hR := hown o m sigs out P L F calleeSems _ hmeets (hhook o m sigs out P L F calleeSems imps hnames hI)
-    hsafe e.mem B hB
+    hsafe hwf e.mem B hB
   obtain ⟨htg, hhb⟩ := F.exportTarget e he
   rw [htg, hhb] at hR
   -- the declared cost bounds those steps, and the machine step gives the machine export

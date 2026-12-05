@@ -14,8 +14,8 @@ simulate the Core call `.call m args`, whose meaning is the callee environment's
 `calleeSems.get m` and whose cost is the call's own charge plus `calleeCosts.get m`.
 
 The hook receives the call's argument words. Its contract (`SigHookSound`) speaks of every entry
-whose argument words and memory hold an environment of the callee's parameters (`ArgsHold`) that
-meets the callee's precondition, and whose writable lent ranges (`sigLent`) are apart and do not
+whose argument words and memory hold a well-formed environment of the callee's parameters
+(`ArgsHold`) that meets the callee's precondition, and whose writable lent ranges (`sigLent`) are apart and do not
 wrap. A word parameter's word holds its value, and any other parameter's word is the address of
 bytes that represent it. From such an entry the hook meets its own precondition, leaves the world
 of the callee's meaning, costs at most the callee's bound, keeps every byte outside the lent
@@ -24,7 +24,8 @@ ranges, and leaves the meaning's result in its returned words or at the result a
 
 `LowerCallSig.Statement` says that under that contract the lowered call simulates the Core call,
 from every call site that meets `CallSiteHyp`, the part of the lowering's hypotheses `MHyp` that a
-call reads. `lowerCallSig_sound` proves it. The argument passing runs as a plain call's does
+call reads. The arguments' well-formedness comes from the term's obligations in `MHyp`, which are
+those of `Exp.safeArgs`. `lowerCallSig_sound` proves it. The argument passing runs as a plain call's does
 (`sigArgs_runs`), which leaves the parameters in the argument words (`argsHold_of_words`) and its
 copies apart above the watermark (`copyRanges_temps`, `rangesApart_sigLent`). The call then runs
 in one step as its hook (`sigHook_step`), and the result is stored from the returned words or loaded
@@ -103,13 +104,14 @@ structure SigHookAnswers (c : SigConv) (r : Ty) (hk : CallHook) (out : r.carrier
 
 /-- The hook `hk` realizes the meaning `sem` of a function with parameters `ps`, result `r`,
 precondition `req`, convention `c` and call charge `bound`. From every running entry whose parameter
-words `ws` and memory hold an environment `penv` that meets `req`, and whose lent ranges are apart,
+words `ws` and memory hold a well-formed environment `penv` that meets `req`, and whose lent ranges
+are apart,
 the hook answers as the meaning does (`SigHookAnswers`) within the charge at `penv`, the smaller of
 `bound.atArgs penv` and `bound.ceil`. This is proof-only evidence. -/
 def SigHookSound (c : SigConv) {ps : List Ty} {r : Ty} (req : Env ps → Prop)
     (sem : Env ps → World → r.carrier × World) (bound : CallCost ps) (hk : CallHook) : Prop :=
   ∀ (penv : Env ps) (ws : List UInt64) (rp : UInt64) (h : Heap) (w : World),
-    ArgsHold c.wordParam h penv ws 0 → req penv → w.halted = false →
+    ArgsHold c.wordParam h penv ws 0 → penv.wf → req penv → w.halted = false →
     RangesApart (sigLent c ps r ws rp) →
     SigHookAnswers c r hk (sem penv w) (min (bound.atArgs penv) bound.ceil) (sigLent c ps r ws rp) rp (sigWords c ws rp) h w
 
@@ -144,6 +146,8 @@ structure CallSiteHyp (bl : Blocks) {varTypes ps : List Ty} (r : Ty) (req : Env 
   noHole : args.NoHole shape.slotInfo
   /-- no argument is a slice view -/
   noExt : args.NoExt shape.slotInfo
+  /-- the arguments are well formed -/
+  wf : (args.denote env).wf
   /-- the arguments meet the callee's precondition -/
   req : req (args.denote env)
   /-- the program has not halted -/
@@ -338,7 +342,7 @@ theorem sigHook_step {hooks : Callee → Option CallHook} (hh : run.hooks = some
     (hc : hooks (importCallee tg ps r) = some hk) (hS : SigHookSound tg.conv req sem bound hk)
     {penv : Env ps} {f₂ : Frame} {h₁ : Heap} {w : World} {cl dst : Nat} {c₂ : Stmt}
     {k : List Kont} {β : Type} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
-    (hargs : ArgsHold tg.conv.wordParam h₁ penv (argWords f₂ ps 0) 0) (hreq : req penv)
+    (hargs : ArgsHold tg.conv.wordParam h₁ penv (argWords f₂ ps 0) 0) (hwf : penv.wf) (hreq : req penv)
     (hw : w.halted = false)
     (hap : RangesApart (sigLent tg.conv ps r (argWords f₂ ps 0) (f₂ RRES)))
     (hprot : ∀ a, prot a → InLive bl a →
@@ -354,7 +358,7 @@ theorem sigHook_step {hooks : Callee → Option CallHook} (hh : run.hooks = some
     MSimAt run bl ⟨.seq (.call tg.sym (sigFrame tg.conv ps r) .skip (sigRet tg.conv r)
         (sigOps tg.conv ps) dst 0) c₂, k, f₂, h₁, w, cl, Blocks.any⟩ k Q prot
       ⟨r₂.val, r₂.world, min (bound.atArgs penv) bound.ceil + r₂.steps⟩ pf := by
-  have A := hS penv _ (f₂ RRES) h₁ w hargs hreq hw hap
+  have A := hS penv _ (f₂ RRES) h₁ w hargs hwf hreq hw hap
   rw [← sigOps_eval] at A
   have hkeep : (hk.out ((sigOps tg.conv ps).map (Operand.eval f₂)) h₁ w).world.halted = false →
       ∀ a, prot a → InLive bl a →
@@ -409,7 +413,7 @@ theorem lowerCallSig_sound : LowerCallSig.Statement := by
     have hdn : d + r.size ≤ shape.frameBytes := by simpa [Tl.dsz] using H.dn
     refine (MSimAt.tick (r := ⟨res.val, res.world, charge + 0⟩) H.notHalted
       (MSimAt.runs H.notHalted R.runs R.bp hkeep₁ ?_)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost, charge])
-    refine sigHook_step (r₂ := res) hh hc hS R.hold H.req H.notHalted
+    refine sigHook_step (r₂ := res) hh hc hS R.hold H.wf H.req H.notHalted
       (rangesApart_sigLent R.apart R.within (by omega) fun e => by simp [hrp] at e)
       (fun a ha hl => not_inR_sigLent R.within (by unfold Prot at ha; omega) fun e => by simp [hrp] at e)
       H.layout.sep (by decide) (fun x hx _ => Or.inr ?_) (fun _ => rfl) fun out hwo hx hret _ => ?_
@@ -455,7 +459,7 @@ theorem lowerCallSig_sound : LowerCallSig.Statement := by
       rw [Frame.set_same]; simp only [BinOp.eval, eval_slot, eval_imm, hb₁, ofNat_add_ofNat]
     have hRn : (UInt64.ofNat (shape.frameBase + d)).toNat = shape.frameBase + d := by
       rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-    refine sigHook_step (r₂ := res) hh hc hS (by rw [hws]; exact R.hold) H.req H.notHalted ?_ ?_
+    refine sigHook_step (r₂ := res) hh hc hS (by rw [hws]; exact R.hold) H.wf H.req H.notHalted ?_ ?_
       H.layout.sep (by decide) (fun x hx _ => Or.inr (by simp only [FR] at hx; simp [sigRet, hrp, REXT]; omega)) (fun _ => rfl)
       fun out hwo hx hret _ => ?_
     · rw [hws, hR]
@@ -469,7 +473,7 @@ theorem lowerCallSig_sound : LowerCallSig.Statement := by
     have hK : FR ≤ K := H.tmOk.1
     refine (MSimAt.tick (r := ⟨res.val, res.world, charge + 0⟩) H.notHalted
       (MSimAt.runs H.notHalted R.runs R.bp hkeep₁ ?_)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost, charge])
-    refine sigHook_step (r₂ := res) hh hc hS R.hold H.req H.notHalted
+    refine sigHook_step (r₂ := res) hh hc hS R.hold H.wf H.req H.notHalted
       (rangesApart_sigLent R.apart R.within (by omega) fun e => by simp [hrp] at e)
       (fun a ha hl => not_inR_sigLent R.within (by unfold Prot at ha; omega) fun e => by simp [hrp] at e)
       H.layout.sep (by simp only [BP, FR] at hK ⊢; omega) (fun x _ hp => Or.inl (SProt.lt_word H.tmOk hp))
@@ -495,7 +499,7 @@ theorem lowerCallSig_sound : LowerCallSig.Statement := by
     have hRn : (UInt64.ofNat (shape.frameBase + (shape.frameBytes + tempBytes tg.conv.wordParam ps 0))).toNat =
         shape.frameBase + (shape.frameBytes + tempBytes tg.conv.wordParam ps 0) := by
       rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-    refine sigHook_step (r₂ := res) hh hc hS (by rw [hws]; exact R.hold) H.req H.notHalted ?_ ?_
+    refine sigHook_step (r₂ := res) hh hc hS (by rw [hws]; exact R.hold) H.wf H.req H.notHalted ?_ ?_
       H.layout.sep (by decide) (fun x hx _ => Or.inr (by simp only [FR] at hx; simp [sigRet, hrp, REXT]; omega)) (fun _ => rfl)
       fun out hwo hx hret _ => ?_
     · rw [hws, hR]

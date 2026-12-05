@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.LedgerTab
+public import Millipede.Top.Ledger
 public import Millipede.Object.ElfRel.Write
 
 @[expose] public section
@@ -72,26 +72,6 @@ def Opt.Config.fromEnv : IO Opt.Config := do
 
 /-- The bytes of the data block of `main` of the entry's program. -/
 def Entry.mainData (e : Entry) : Nat := e.prog.mainData
-
-/-- The ledger's facts of the entry's program for target `t`, computed with its library's table
-when it has one. -/
-def Entry.facts (e : Entry) (t : Target) : Ledger.Facts :=
-  match e.lib with
-  | some l => Ledger.Facts.ofT l.T e.prog t
-  | none => Ledger.Facts.of e.prog t
-
-/-- The extern symbols of the entry's program, computed with its library's table when it has
-one. -/
-def Entry.externs (e : Entry) : List String :=
-  match e.lib with
-  | some l => e.prog.externsT l.T
-  | none => e.prog.externs
-
-/-- The C functions of the entry's program, computed with its library's table when it has one. -/
-def Entry.cExts (e : Entry) : List (String × CExt) :=
-  match e.lib with
-  | some l => e.prog.cExtsT l.T
-  | none => e.prog.cExts
 
 /-- How the program of a unit with C functions `cs` and Lin stack bound `stack` bounds its stack
 when it runs from a system linker's executable: by `stack` bytes when every C function declares
