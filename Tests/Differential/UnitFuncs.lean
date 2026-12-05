@@ -1,9 +1,9 @@
 module
 
 public import Tests.Differential.Funcs
-public import Millipede.Lib.Units
+public import Examples.Lib.Units
 meta import Tests.Differential.Funcs
-meta import Millipede.Lib.Units
+meta import Examples.Lib.Units
 
 @[expose] public section
 

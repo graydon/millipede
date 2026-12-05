@@ -27,3 +27,14 @@ public import Examples.Httpd.Amplify
 public import Examples.Httpd.FindCost
 public import Examples.Httpd.ReqCost
 public import Examples.Httpd.FillCost
+public import Examples.Top.Examples
+public import Examples.Lib.Bump
+public import Examples.Lib.ByteBuf
+public import Examples.Lib.Units
+public import Examples.Top.Requests
+public import Examples.Top.Tally
+public import Examples.Top.Behaviour
+public import Examples.Format.Serve
+public import Examples.Format.ServeCode
+public import Examples.Lib.Utf8
+public import Examples.Lib.SliceView

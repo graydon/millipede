@@ -295,7 +295,7 @@ Surface and tooling:
   fields by the label of its condition.
 - The HTTP server in Examples/Httpd/ has no refinement theorem. `classify` and the router have no
   contract about their result, and the responder and the buffer operations have contracts about
-  bounds only. The machine of Millipede/Format/Serve.lean does not describe the server, because it
+  bounds only. The machine of Examples/Format/Serve.lean does not describe the server, because it
   reads the whole input before it answers and writes each response in one call.
 - Whether an endorsement's reason and cited theorem justify trusting its results is not checked,
   only that they are given, that the theorem mentions the endorser or a function it calls.
@@ -426,7 +426,7 @@ The following duplication is kept on purpose, except the first item, which is to
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
-  Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
+  Examples/Format/Serve.lean, because its machine is stated over the abstract store.
 - In Millipede/Link, `rc_match_with` (OpenRun.lean) restates `rc_match_of` with a property of the
   machine steps carried along, and `Part.passesForever` (SrcLock.lean) and
   `PassBoundary.chain` each walk the pass chain. They are to be merged.

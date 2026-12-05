@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Format.Serve
+public import Examples.Format.Serve
 public import Millipede.Compile.LowerExt
 
 @[expose] public section
@@ -8,7 +8,7 @@ public import Millipede.Compile.LowerExt
 /-!
 # Servers over formats: the shared code
 
-The code that every server of `Millipede/Format/Serve.lean` shares: the system calls it makes, and
+The code that every server of `Examples/Format/Serve.lean` shares: the system calls it makes, and
 `fill`, which reads more input into the buffer of 256 bytes. The contract of `fill` is one read of
 the protocol, the call `Serve.readCall` and what its reply does to the buffer (`ReadStepA`), and
 `ReadStepA.view` turns it into the step of a server's view.

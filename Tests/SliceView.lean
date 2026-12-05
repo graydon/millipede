@@ -1,9 +1,9 @@
 module
 
 public import Examples.Httpd.ReqLine
-public import Millipede.Lib.SliceView
+public import Examples.Lib.SliceView
 meta import Examples.Httpd.ReqLine
-meta import Millipede.Lib.SliceView
+meta import Examples.Lib.SliceView
 -- A proof below unfolds functions of these modules.
 import all Examples.Httpd.ReqLine
 import all Examples.Httpd.Text

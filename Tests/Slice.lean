@@ -1,12 +1,12 @@
 module
 
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Top.Compile
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.Compile
 -- The checks below evaluate functions defined in these modules.
 import all Millipede.Lib.Slice
-import all Millipede.Lib.ByteBuf
+import all Examples.Lib.ByteBuf
 
 @[expose] public section
 

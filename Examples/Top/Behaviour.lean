@@ -1,10 +1,10 @@
 module
 
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 public import Millipede.Top.Trace
 public import Millipede.Compile.LowerExt
 
-import all Millipede.Top.Examples
+import all Examples.Top.Examples
 
 @[expose] public section
 
@@ -23,7 +23,7 @@ the two statements.
   it writes the first `n` bytes of its buffer, reversed, to file descriptor 1, and the next round
   follows. When the read delivered `n` bytes, which is what a kernel does, the write is exactly
   those bytes reversed (`RevChunks.Rounds`, `revProg_rounds`). The contract of `revStep` is one
-  round (`RevChunks.round`, in Millipede/Top/Examples.lean), proved there by the automatic
+  round (`RevChunks.round`, in Examples/Top/Examples.lean), proved there by the automatic
   attempt, and `revProg_events` follows from it without unfolding `revStep`.
 
 The trace records what the program asked for. A `write` event holds the bytes the program passed,

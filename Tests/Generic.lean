@@ -1,15 +1,15 @@
 module
 
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 public import Millipede.Top.BuildOne
 public import Millipede.Top.BuildOne
 public import Millipede.Meta.EmitUnit
-meta import Millipede.Lib.Bump
+meta import Examples.Lib.Bump
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.BuildOne
 meta import Millipede.Meta.EmitUnit
 -- `outside8` is checked by evaluating the bump arena's operations, which have no `wf` theorem.
-import all Millipede.Lib.Bump
+import all Examples.Lib.Bump
 
 @[expose] public section
 

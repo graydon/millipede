@@ -2,12 +2,12 @@ module
 
 public import Millipede.Meta.EmitUnit
 public import Millipede.Meta.EmitMod
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 public import Millipede.Top.BuildOne
 public import Tests.EmitModSep
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Meta.EmitMod
-meta import Millipede.Top.Examples
+meta import Examples.Top.Examples
 meta import Millipede.Top.BuildOne
 meta import Tests.EmitModSep
 

@@ -2,13 +2,13 @@ module
 
 public import Tests.Differential.DoFuncs
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 meta import Tests.Differential.DoFuncs
 meta import Millipede.Lib.Pool
-meta import Millipede.Lib.Bump
+meta import Examples.Lib.Bump
 -- The generic functions below are checked by evaluating the arenas' operations.
 import all Millipede.Lib.Pool
-import all Millipede.Lib.Bump
+import all Examples.Lib.Bump
 
 @[expose] public section
 

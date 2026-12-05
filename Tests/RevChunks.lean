@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Top.Examples
-meta import Millipede.Top.Examples
+public import Examples.Top.Examples
+meta import Examples.Top.Examples
 
 @[expose] public section
 

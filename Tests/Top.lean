@@ -2,16 +2,16 @@ module
 
 public import Millipede.Top.Ledger
 public import Millipede.Top.BuildOne
-public import Millipede.Top.Examples
-public import Millipede.Top.Behaviour
+public import Examples.Top.Examples
+public import Examples.Top.Behaviour
 public import Tests.Lin
 meta import Millipede.Top.Ledger
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.Examples
-meta import Millipede.Top.Behaviour
+meta import Examples.Top.Examples
+meta import Examples.Top.Behaviour
 meta import Tests.Lin
 -- The checks below evaluate programs whose functions are defined in these modules.
-import all Millipede.Top.Examples
+import all Examples.Top.Examples
 
 @[expose] public section
 

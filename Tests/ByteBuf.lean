@@ -1,10 +1,10 @@
 module
 
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Compile
 public import Tests.RevChunks
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.BuildOne
 meta import Millipede.Top.Compile
 meta import Tests.RevChunks

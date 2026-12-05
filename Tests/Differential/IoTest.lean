@@ -1,10 +1,10 @@
 module
 
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Top.BuildOne
 public import Tests.Differential.Harness
 public import Tests.ByteBuf
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.BuildOne
 meta import Tests.Differential.Harness
 meta import Tests.ByteBuf

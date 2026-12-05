@@ -1,11 +1,11 @@
 module
 
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Units
+public import Examples.Lib.Units
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 meta import Millipede.Lib.Pool
-meta import Millipede.Lib.Units
+meta import Examples.Lib.Units
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
 

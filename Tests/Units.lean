@@ -1,12 +1,12 @@
 module
 
-public import Millipede.Lib.Units
+public import Examples.Lib.Units
 public import Millipede.Top.BuildOne
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 public import Millipede.Top.Compile
-meta import Millipede.Lib.Units
+meta import Examples.Lib.Units
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.Examples
+meta import Examples.Top.Examples
 meta import Millipede.Top.Compile
 
 @[expose] public section

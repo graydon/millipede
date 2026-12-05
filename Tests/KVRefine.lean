@@ -2,11 +2,11 @@ module
 
 public import Tests.KVSpec
 public import Tests.FormatKVSrv
-public import Millipede.Top.Behaviour
+public import Examples.Top.Behaviour
 public import Millipede.Top.Compile
 meta import Tests.KVSpec
 meta import Tests.FormatKVSrv
-meta import Millipede.Top.Behaviour
+meta import Examples.Top.Behaviour
 -- A proof below evaluates the server's `init`.
 import all Tests.FormatKVSrv
 

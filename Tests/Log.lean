@@ -1,19 +1,19 @@
 module
 
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Top.BuildOne
 public import Millipede.Lib.Cap
 public import Millipede.Top.Compile
 public import Millipede.Top.NoCalls
 public import Tests.RevChunks
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.BuildOne
 meta import Millipede.Lib.Cap
 meta import Millipede.Top.Compile
 meta import Millipede.Top.NoCalls
 meta import Tests.RevChunks
 -- The program's check of its capabilities reads the bodies of its functions.
-import all Millipede.Lib.ByteBuf
+import all Examples.Lib.ByteBuf
 
 @[expose] public section
 

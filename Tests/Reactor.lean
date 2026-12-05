@@ -1,13 +1,13 @@
 module
 
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Units
-public import Millipede.Top.Tally
+public import Examples.Lib.Units
+public import Examples.Top.Tally
 meta import Millipede.Lib.Pool
-meta import Millipede.Lib.Units
-meta import Millipede.Top.Tally
+meta import Examples.Lib.Units
+meta import Examples.Top.Tally
 -- A proof below unfolds the step of `tally`.
-import all Millipede.Top.Tally
+import all Examples.Top.Tally
 
 @[expose] public section
 

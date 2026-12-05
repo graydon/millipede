@@ -2,7 +2,7 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 
 @[expose] public section
 

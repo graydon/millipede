@@ -80,7 +80,6 @@ public import Millipede.Opt.RefSite
 public import Millipede.Opt.Rules
 public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
-public import Millipede.Top.Examples
 public import Millipede.Top.Ledger
 public import Millipede.Top.Driver
 public import Millipede.Target.X64.Le32
@@ -106,7 +105,6 @@ public import Millipede.Compile.LowerProg
 public import Millipede.Lib.Linear
 public import Millipede.Lib.Bitmap
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
 public import Millipede.Compile.LowerOf
 public import Millipede.Compile.LowerLawful
 public import Millipede.Core.Lawful
@@ -114,7 +112,6 @@ public import Millipede.Compile.HandBack
 public import Millipede.Compile.LowerView
 public import Millipede.Compile.LowerStack
 public import Millipede.Lib.Slice
-public import Millipede.Lib.ByteBuf
 public import Millipede.Compile.LowerLoop
 public import Millipede.Compile.LowerPairRef
 public import Millipede.Compile.LowerSubView
@@ -123,11 +120,8 @@ public import Millipede.Compile.LowerOccs
 public import Millipede.Meta.Spec
 public import Millipede.Meta.Contracts
 public import Millipede.Meta.Program
-public import Millipede.Lib.Units
 public import Millipede.Lib.Alloc
 public import Millipede.Meta.Prove
-public import Millipede.Top.Requests
-public import Millipede.Top.Tally
 public import Millipede.Analysis.Domain
 public import Millipede.Analysis.Analyze
 public import Millipede.Analysis.Transfer
@@ -159,7 +153,6 @@ public import Millipede.Format.Theorems
 public import Millipede.Format.Code
 public import Millipede.Top.NoCalls
 public import Millipede.Top.Trace
-public import Millipede.Top.Behaviour
 public import Millipede.Target.CallArgs
 public import Millipede.Object.ElfRel.Format
 public import Millipede.Object.ElfRel.Write
@@ -194,8 +187,6 @@ public import Millipede.Flow.Modular
 public import Millipede.Core.Sec
 public import Millipede.Format.Field
 public import Millipede.Format.Cost
-public import Millipede.Format.Serve
-public import Millipede.Format.ServeCode
 public import Millipede.Core.CostContract
 public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
@@ -225,8 +216,6 @@ public import Millipede.Object.ModuleStart
 public import Millipede.Object.ModuleLink
 public import Millipede.Object.Prune
 public import Millipede.Meta.SiteName
-public import Millipede.Lib.Utf8
-public import Millipede.Lib.SliceView
 public import Millipede.Object.PruneSel
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode

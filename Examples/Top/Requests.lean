@@ -3,10 +3,10 @@ module
 public import Millipede.Meta.MpDef
 public import Millipede.Top.Statement
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 -- The programs declared here read the bodies of all their functions.
 import all Millipede.Lib.Pool
-import all Millipede.Lib.Bump
+import all Examples.Lib.Bump
 
 @[expose] public section
 
@@ -26,7 +26,7 @@ The contracts of `Reqs.serve`, `Reqs.init` and `Reqs.step` and the safety of `Re
 proved once, for every `A : Alloc UInt64` with `3 ≤ A.cap`, from the interface's contracts alone.
 `ReqsPool.prog` applies the module to the bitmap pool and `ReqsBump.prog` to the bump arena, so
 their safety is `Reqs.prog.safe` applied, and `reqsPool_sound` and `reqsBump_sound` in
-Millipede/Top/Examples.lean carry it to the bytes of each built as one module.
+Examples/Top/Examples.lean carry it to the bytes of each built as one module.
 -/
 
 namespace Millipede.Examples

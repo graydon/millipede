@@ -532,7 +532,7 @@ mp def logInit (fs : Fs) : LogRoot := { fs := fs, inb := ByteBuf.new }
 A quantity is a word tagged with a unit, such as a count of bytes or of milliseconds. Units are
 grouped into dimensions, and only units of one dimension can be converted into each other. A
 dimension is declared with `mp dimension`, and a unit with `mp unit`, which gives the unit's
-dimension and its size in base units. `Millipede/Lib/Units.lean` declares the standard ones:
+dimension and its size in base units. `Examples/Lib/Units.lean` declares the standard ones:
 
 ```lean
 mp dimension Size

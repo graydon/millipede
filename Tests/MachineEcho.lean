@@ -1,10 +1,10 @@
 module
 
 public import Millipede.Top.Refine
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 public import Millipede.Top.Compile
 meta import Millipede.Top.Refine
-meta import Millipede.Top.Examples
+meta import Examples.Top.Examples
 
 @[expose] public section
 

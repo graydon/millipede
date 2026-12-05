@@ -64,7 +64,7 @@ once for each target, and everything above it is shared.
 | `Millipede/RegAlloc/` | the register allocator, its checker, the live sets the selectors use |
 | `Millipede/Target/` | the machine, ISA, ABI and target interfaces, the parts of selection, and in `X64/` the ISA's model, laws, selector and proof |
 | `Millipede/Object/` | `Obj`, `Image`, the linker, the ELF writer and its loader model, and ELF relocatable objects |
-| `Millipede/Lib/` | the allocator interface, arenas, a byte buffer, slice loops, UTF-8 validation, decoding and encoding, and capability tokens written in Millipede, and the standard units |
+| `Millipede/Lib/`, `Examples/Lib/` | the allocator interface, the pool, slice loops and capability tokens written in Millipede (Millipede/Lib); arenas, a byte buffer, UTF-8 validation, decoding and encoding and the standard units (Examples/Lib) |
 | `Millipede/Format/` | format descriptions, their parser and writer with theorems, and Millipede code for their leaves |
 | `Millipede/Top/` | the statement, `compile` and its backends, the soundness theorems, the driver's entries, examples, the ledger |
 | `Mpc.lean`, `Tests/`, `scripts/` | the driver, the Lean tests, and scripts that build and run binaries |
@@ -469,8 +469,8 @@ code is proved to refine an abstract key-value store for every behaviour of its 
 carried to the bytes. An HTTP server in Examples/Httpd is proved safe, and its parsers of the
 request line and the headers are proved to return what their specifications say.
 
-Where this lives: `Millipede/Meta/Iface.lean`; `Millipede/Lib/`: Alloc, Pool, Bump, Bitmap,
-ByteBuf, Slice; `Millipede/Top/`: Requests, Tally; `Millipede/Format/`: Model, Theorems
+Where this lives: `Millipede/Meta/Iface.lean`; `Millipede/Lib/`: Alloc, Pool, Bitmap, Slice; `Examples/Lib/`: Bump,
+ByteBuf; `Examples/Top/`: Requests, Tally; `Millipede/Format/`: Model, Theorems
 (`Fmt.parse_write`, `Fmt.valid_iff`), Code; `Millipede/Meta/FormatGen.lean`;
 `Tests/FormatKVSrv.lean` (`srvStep.spec`), `Tests/KVRefine.lean` (`kvsrv_refines`);
 [modules.md](../design/modules.md).

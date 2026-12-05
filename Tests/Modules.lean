@@ -1,16 +1,16 @@
 module
 
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
-public import Millipede.Top.Requests
-public import Millipede.Top.Examples
+public import Examples.Lib.Bump
+public import Examples.Top.Requests
+public import Examples.Top.Examples
 meta import Millipede.Lib.Pool
-meta import Millipede.Lib.Bump
-meta import Millipede.Top.Requests
+meta import Examples.Lib.Bump
+meta import Examples.Top.Requests
 -- The reports and the checks below read the bodies of the programs' functions.
 import all Millipede.Lib.Pool
-import all Millipede.Lib.Bump
-import all Millipede.Top.Requests
+import all Examples.Lib.Bump
+import all Examples.Top.Requests
 
 @[expose] public section
 

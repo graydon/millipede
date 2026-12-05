@@ -2,8 +2,10 @@ module
 
 public import Millipede
 public import Millipede.Top.BuildOne
+public import Examples.Top.Examples
 meta import Millipede
 meta import Millipede.Top.BuildOne
+meta import Examples.Top.Examples
 
 @[expose] public section
 

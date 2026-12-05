@@ -6,7 +6,7 @@ runs, and proof burden.
 How they are produced: `scripts/measure/measure.sh` (static: instruction lines of the executable segment
 of the ELF, by objdump; dynamic: instructions executed under `qemu-x86_64
 -one-insn-per-tb -d exec`) and `scripts/agent/census.lean` (safety proofs; usage in its header). The programs measured are the `mpc` instances
-(`Examples.registry`, Millipede/Top/Examples.lean), the differential suite's one-case harnesses
+(`Examples.registry`, Examples/Top/Examples.lean), the differential suite's one-case harnesses
 (Tests/Differential/) and the cost programs.
 
 ## Generated code and instruction counts

@@ -1,18 +1,18 @@
 module
 
-public import Millipede.Format.ServeCode
+public import Examples.Format.ServeCode
 public import Millipede.Meta.FormatGen
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
-public import Millipede.Top.Behaviour
+public import Examples.Top.Behaviour
 public import Millipede.Top.Compile
-meta import Millipede.Format.ServeCode
+meta import Examples.Format.ServeCode
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
-meta import Millipede.Top.Behaviour
+meta import Examples.Top.Behaviour
 -- A proof below unfolds functions of these modules.
-import all Millipede.Format.ServeCode
+import all Examples.Format.ServeCode
 -- The static cost of a generated parser reads the bodies of the library's parsers.
 import all Millipede.Format.Leaves
 import all Millipede.Format.Seq

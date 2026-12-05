@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 public import Millipede.Meta.EmitUnit
-meta import Millipede.Top.Examples
+meta import Examples.Top.Examples
 meta import Millipede.Meta.EmitUnit
 
 @[expose] public section

@@ -1,12 +1,12 @@
 module
 
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 meta import Millipede.Lib.Pool
-meta import Millipede.Lib.Bump
+meta import Examples.Lib.Bump
 -- The checks below evaluate functions defined in these modules.
 import all Millipede.Lib.Pool
-import all Millipede.Lib.Bump
+import all Examples.Lib.Bump
 
 @[expose] public section
 

@@ -1,9 +1,9 @@
 module
 
 public import Tests.FormatKV
-public import Millipede.Format.Serve
+public import Examples.Format.Serve
 meta import Tests.FormatKV
-meta import Millipede.Format.Serve
+meta import Examples.Format.Serve
 
 @[expose] public section
 
@@ -24,7 +24,7 @@ is the one given here, for every oracle, and carries that to the compiled bytes.
   carries the request's id. `kvAnswer` answers the request at the front of some bytes, decoded
   by `Fmt.parse reqFmt`, with the store after it and the bytes of the response,
   `Fmt.write respFmt`.
-* The server is one of the servers of Millipede/Format/Serve.lean, whose protocol `kvProto`
+* The server is one of the servers of Examples/Format/Serve.lean, whose protocol `kvProto`
   answers as `kvAnswer` does from the empty store. Such a server first reads its input. It keeps
   a buffer of 256 bytes, of which the first `len` are input, and asks
   `read(0, buf + len, 256 - len)`. The oracle answers with a count `k` and the bytes it

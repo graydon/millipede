@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 public import Millipede.Lib.Slice
 
 @[expose] public section

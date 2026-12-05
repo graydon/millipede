@@ -1,17 +1,17 @@
 module
 
 public import Millipede.Lib.Slice
-public import Millipede.Lib.SliceView
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.SliceView
+public import Examples.Lib.ByteBuf
 public import Tests.Top
 public import Tests.RevChunks
 -- A caller at an implementation checks the Core terms of the operations and of the generic
 -- callees, which these modules keep to themselves.
 import all Millipede.Lib.Slice
-import all Millipede.Lib.ByteBuf
+import all Examples.Lib.ByteBuf
 meta import Millipede.Lib.Slice
-meta import Millipede.Lib.SliceView
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.SliceView
+meta import Examples.Lib.ByteBuf
 meta import Tests.Top
 meta import Tests.RevChunks
 

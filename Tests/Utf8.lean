@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Lib.Utf8
+public import Examples.Lib.Utf8
 public import Tests.Build
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Top.Compile
 public import Tests.Host
-meta import Millipede.Lib.Utf8
+meta import Examples.Lib.Utf8
 meta import Tests.Build
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Top.Compile
 meta import Tests.Host
 

@@ -1,8 +1,8 @@
 module
 
-public import Millipede.Lib.ByteBuf
+public import Examples.Lib.ByteBuf
 public import Millipede.Compile.RefDef
-meta import Millipede.Lib.ByteBuf
+meta import Examples.Lib.ByteBuf
 meta import Millipede.Compile.RefDef
 
 @[expose] public section

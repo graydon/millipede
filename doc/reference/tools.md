@@ -94,7 +94,7 @@ program's theorems and the entry function's stack.
 
 `mp_entry% "name" "description" p` is a term that makes an entry of the registry from the
 program `p` and its proof `p.safe`. It refuses a program whose `p.safe` is not proved, naming what is missing,. The registry
-is `Examples.registry` in `Millipede/Top/Examples.lean`:
+is `Examples.registry` in `Examples/Top/Examples.lean`:
 
 ```lean
 mp_entry% "exit42" "exit(42)" exit42

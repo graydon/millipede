@@ -13,7 +13,7 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Core/` | types, layouts, terms, the value and instrumented semantics, the borrow checker, obligations, cost, stack and footprint, quantities |
 | `Millipede/Analysis/` | the verified interval analyser and its soundness |
 | `Millipede/Meta/` | the elaborators: `mp def`, `deriving Data`, contracts, `mp program`, interfaces, units, the proof tactics, `#audit` and the `#mp_` commands |
-| `Millipede/Lib/` | code written in Millipede with its proofs: pool and bump arenas, the allocator interface, byte buffers, bitmaps, slice helpers, UTF-8 validation, decoding and encoding, units |
+| `Millipede/Lib/` | code written in Millipede with its proofs that the format code builds on: the pool, the allocator interface, bitmaps, slice helpers and the capability tokens |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, the Flat, Lin and Asm representations, `lower`, `linearize` and `assemble`, and their proofs |
 | `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof |
@@ -31,7 +31,7 @@ The rest of the repository is laid out as follows.
 | `Mpc.lean` | the compiler backend `mpc`, which compiles build units and module units |
 | `attic/` | the whole-program compiler, its proofs, tests and scripts, which nothing builds; attic/README.md says why they are kept |
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
-| `Examples/` | programs of several modules; `Examples/Httpd/` is an HTTP server |
+| `Examples/` | programs written in the language: `Examples/Lib/` (bump arenas, byte buffers, UTF-8 validation, units), `Examples/Format/` (the key-value server's format code), `Examples/Top/` (the registry of programs) and `Examples/Httpd/` (an HTTP server) |
 | `scripts/` | the gate and its entry points, with `check/` (script-level tests), `targets/` (per-target checks), `measure/` (benchmarks and hashes) and `agent/` (inspection tools) |
 | `doc/` | the design, the reference, the guides, status, roadmap and measurements |
 | `scratch/` | experiments, ignored by git |

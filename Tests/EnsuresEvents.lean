@@ -3,11 +3,11 @@ module
 public import Millipede.Meta.MpDef
 public import Millipede.Top.Trace
 public import Millipede.Meta.Reach
-public import Millipede.Top.Examples
+public import Examples.Top.Examples
 meta import Millipede.Meta.MpDef
 meta import Millipede.Top.Trace
 meta import Millipede.Meta.Reach
-meta import Millipede.Top.Examples
+meta import Examples.Top.Examples
 
 @[expose] public section
 
@@ -377,7 +377,7 @@ mp def exitThenGreet ensures events = [exitEvent 0] ∧ exited : Unit :=
 example := @exitThenGreet.spec
 
 /-- A contract may name an imported call or event: the automatic attempt unfolds
-`Examples.exitEvent`, defined in Millipede/Top/Examples.lean. -/
+`Examples.exitEvent`, defined in Examples/Top/Examples.lean. -/
 mp def exitImported ensures events = [Examples.exitEvent 2] ∧ exited : Unit :=
   let _x := sysExit 2
   ()

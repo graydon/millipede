@@ -4,18 +4,23 @@ public import Millipede.Meta.MpDef
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Driver
 public import Millipede.Lib.Pool
-public import Millipede.Lib.Bump
+public import Examples.Lib.Bump
 public import Millipede.Lib.Slice
-public import Millipede.Top.Requests
-public import Millipede.Top.Tally
+public import Examples.Top.Requests
+public import Examples.Top.Tally
+meta import Millipede.Lib.Pool
+meta import Examples.Lib.Bump
+meta import Millipede.Lib.Slice
+meta import Examples.Top.Requests
+meta import Examples.Top.Tally
 public import Millipede.Meta.EntryCheck
 public import Millipede.Meta.EmitMod
 -- The programs declared here read the bodies of all their functions.
 import all Millipede.Lib.Pool
-import all Millipede.Lib.Bump
+import all Examples.Lib.Bump
 import all Millipede.Lib.Slice
-import all Millipede.Top.Requests
-import all Millipede.Top.Tally
+import all Examples.Top.Requests
+import all Examples.Top.Tally
 
 @[expose] public section
 
@@ -32,12 +37,12 @@ This file defines small reactors that the test scripts build and run. They are t
 * `revchunks` keeps a byte buffer as its root. Each step reads up to 16 bytes into the buffer,
   reverses them in place through a slice passed to the library loop `Slice.reverse`, and writes
   them out, and the program exits with status 0 at the end of its input.
-* `pooltally`, defined in `Millipede/Top/Tally.lean`, keeps a pool, a stack of up to 8 linear keys
+* `pooltally`, defined in `Examples/Top/Tally.lean`, keeps a pool, a stack of up to 8 linear keys
   and a total in its root. For each input byte it allocates a node with the unchecked `alloc!`,
   first freeing the newest key when 8 are held. At the end of its input it frees one key per step,
   adding the freed node's value to the total, and then exits with the sum of its input bytes
   modulo 256 as its status.
-* `reqspool` and `reqsbump`, defined in `Millipede/Top/Requests.lean`, are one client of the
+* `reqspool` and `reqsbump`, defined in `Examples/Top/Requests.lean`, are one client of the
   allocator interface, proved once and instantiated with the bitmap pool and the bump arena.
 
 `Examples.registry` lists the driver's entries, each with a name, a description, the program and
@@ -138,7 +143,7 @@ library loop `Slice.reverse`, which swaps the cells in place, and writes them ou
 input, when `read` returns 0, the program exits with status 0, and on an error, a count above 16,
 with status 1. No byte is copied between the buffer, the helper and the externs, since every slice
 is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its
-trace is, for every oracle, is `revProg_events` in `Millipede/Top/Behaviour.lean`, and
+trace is, for every oracle, is `revProg_events` in `Examples/Top/Behaviour.lean`, and
 `revProg_behaviour` there carries it to the bytes built as one module. -/
 
 /-- `read(fd, buf, cap)` into a mutable byte slice, which returns the count read or `-errno`. -/

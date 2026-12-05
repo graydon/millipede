@@ -3,13 +3,13 @@ module
 public import Tests.FormatKV
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
-public import Millipede.Format.ServeCode
+public import Examples.Format.ServeCode
 meta import Tests.FormatKV
 meta import Millipede.Meta.EmitUnit
 meta import Millipede.Top.BuildOne
-meta import Millipede.Format.ServeCode
+meta import Examples.Format.ServeCode
 -- A proof below unfolds functions of these modules.
-import all Millipede.Format.ServeCode
+import all Examples.Format.ServeCode
 
 @[expose] public section
 
@@ -21,7 +21,7 @@ request per step and writes the response, and it exits with 0 at the end of the 
 at the first malformed request. Building this file writes the image `.lake/kvsrv-x64`, which
 `scripts/check/format-check.sh` runs on sample and generated inputs.
 
-The server is one of the servers of Millipede/Format/Serve.lean, and it shares their code for
+The server is one of the servers of Examples/Format/Serve.lean, and it shares their code for
 reading and for the system calls. Its answer to one request is `fmtAnswer reqFmt respFmt kvServe`,
 where `kvServe` answers a request value from the store's slots. The contract of `handle` says
 that it answers the request at the position as that answer does. The contract of `srvStep` is

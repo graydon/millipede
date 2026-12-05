@@ -9,7 +9,7 @@ capability tokens are built, and the rest is a plan.
 A program reaches the outside world only through extern calls, each declared with
 `mp extern`. The only externs are the system calls `read`, `write` and `exit`, which the
 compiled code makes directly with the kernel's convention on Linux. Two of the declarations in
-Millipede/Top/Examples.lean show the form.
+Examples/Top/Examples.lean show the form.
 
 ```lean
 mp extern "write" sysWrite (fd : UInt64) (buf : Bytes) : UInt64

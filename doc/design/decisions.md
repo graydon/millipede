@@ -107,7 +107,7 @@ Part of the design ([index](README.md)).
 ### 17. Units are declared
 
 - **Context.** Units should be the program's own vocabulary, not a fixed list.
-- **Decision.** Units are declared dimensions with scales: `mp dimension D`, `mp unit u : D := k`; the standard ones are a library (Millipede/Lib/Units.lean).
+- **Decision.** Units are declared dimensions with scales: `mp dimension D`, `mp unit u : D := k`; the standard ones are a library (Examples/Lib/Units.lean).
 - **Consequence.** [units.md](units.md).
 
 ### 18. Proof burden: a signal, not a gate
@@ -175,7 +175,7 @@ Part of the design ([index](README.md)).
 - **Context.** A module written as a syntax template (`mp module M (params) where … mp end`, re-elaborated per `mp instance I := M args`) is checked and proved only per instance. The owner: the module system "doesn't actually use checked Lean terms and types for modularity", to be fixed "before it becomes a big thing".
 - **Decision.** Generic code is ordinary Lean under `variable` binders: every declaration `mp def` generates is one Lean term over the variables, proved once; `deriving Data` covers parameterised structures and enums; interfaces are Lean structures of Core functions, normal forms and contracts (`mp interface`); implementations are values (`mp implementation`); instances are applications. There is no template mechanism (`mp module`, `mp end`, `mp instance`, `@[mp_interface]`).
 - **Route taken.** Core, `compile` and `compile_sound` see only closed programs, so generic code needs no change to them.
-- **Consequence.** [modules.md](modules.md); Millipede/Meta/Iface.lean, Millipede/Lib/Alloc.lean, Pool.lean, Bump.lean, Millipede/Top/Requests.lean, Tally.lean; Tests/Generic.lean, Tests/Modules.lean.
+- **Consequence.** [modules.md](modules.md); Millipede/Meta/Iface.lean, Millipede/Lib/Alloc.lean, Pool.lean, Bump.lean, Examples/Top/Requests.lean, Tally.lean; Tests/Generic.lean, Tests/Modules.lean.
 
 ### 30. Liveness-aware registers: a register's role may change within a function
 

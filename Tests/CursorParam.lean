@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Lib.SliceView
-meta import Millipede.Lib.SliceView
+public import Examples.Lib.SliceView
+meta import Examples.Lib.SliceView
 
 @[expose] public section
 
