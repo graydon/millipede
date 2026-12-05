@@ -21,7 +21,8 @@ marks of the source's run (`ORuns`) to the target's.
 - `OSim.advance` feeds `OSim.reachRel`: from related states the target's run grows or halts, by
   induction on the progress index, so it reaches every length or halts at a state related to one of
   the source's run. `OSim.forever` concludes from it that the target's run is never stuck and calls
-  each import on its precondition.
+  each import on its precondition at a call matched by one of the source, so `OSim.keepLend`
+  carries the lending of the calls.
 - `OSim.marks`: a refinement that keeps boundaries carries `OMarks`, the target's marks chosen one
   at a time by `seq_of_next`, each by `OSim.follow`. `OSim.trace` carries `OTrace` by
   `OSim.reachRel`, and `OSim.keep` puts the three together into `ORuns`.
@@ -31,8 +32,9 @@ marks of the source's run (`ORuns`) to the target's.
   boundaries, because it keeps the reactor loop's test `jz 1` at the related position with no
   activation suspended. `Branch.progress`, `EntryCopy.progress` and `Alloc.progress` are their
   progress indices.
-- `PassBoundary.chain`: the passes carry `ORuns` from the view before them to the allocated view, by
-  `OSim.keep` per pass and `ORuns.of_prefix` for the entry copies.
+- `PassBoundary.chain`: the passes carry `ORuns` and `CallsLend` from the view before them to the
+  allocated view, by `OSim.keep` and `OSim.keepLend` per pass and `ORuns.of_prefix` and
+  `CallsLend.of_prefix` for the entry copies.
 -/
 
 namespace Millipede.Comp.X64
@@ -112,21 +114,23 @@ namespace OSim
 variable {P P' : Lin.Prog} {I I' : ImpMap}
 
 /-- From states `s` and `t` reached by the two runs and related at index `m`, with the target's
-first `N` steps covered, the runs reach related states with the target's run longer and covered,
-or halted. The proof is by induction on the index: a call of an import and a step matched by a
+first `N` steps covered and matched by the source's first `k`, the runs reach related states with
+the target's run longer, covered and matched, or halted. The proof is by induction on the index: a call of an import and a step matched by a
 step lengthen the target's run, and any other step lowers the index. -/
 theorem advance (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : State}
     (hC : CallsMeet costModel P I oracle s₀)
     (hrun : ∀ k, ∃ s, (osem costModel P I).run oracle s₀ k = some s) :
     ∀ (m k N : Nat) {s t : State}, G.idx m s t → (osem costModel P I).run oracle s₀ k = some s →
       (osem costModel P' I').run oracle t₀ N = some t → Covered costModel P' I' oracle t₀ N →
+      L.Matched oracle s₀ t₀ k N →
       ∃ k' N' s' t', (osem costModel P I).run oracle s₀ k' = some s' ∧
         (osem costModel P' I').run oracle t₀ N' = some t' ∧ L.R s' t' ∧
-        Covered costModel P' I' oracle t₀ N' ∧ (N < N' ∨ t'.world.halted = true) := by
+        Covered costModel P' I' oracle t₀ N' ∧ L.Matched oracle s₀ t₀ k' N' ∧
+        (N < N' ∨ t'.world.halted = true) := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m IH =>
-  intro k N s t hI hk hr hcov
+  intro k N s t hI hk hr hcov hM
   have hR := G.to_R hI
   cases hw : s.world.halted
   · -- the source's next state
@@ -144,13 +148,20 @@ theorem advance (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : Sta
         simp [ostep, htw, hi']
       have hpk := hC k s im args d hk hw hi
       refine ⟨k + 1, N + 1, _, _, by rw [Sem.run_succ_right, hk]; simp [osem, ostep, hw, hi],
-        by rw [Sem.run_add_of hr]; exact Sem.run_one hto, hR' hpk, ?_, .inl (by omega)⟩
-      intro m' hm u im₂ args₂ d₂ hu huw hiu
-      rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
-      · exact hcov m' hm u im₂ args₂ d₂ hu huw hiu
-      · rw [hr] at hu; cases hu
-        rw [hi'] at hiu; cases hiu
-        exact hp hpk
+        by rw [Sem.run_add_of hr]; exact Sem.run_one hto, hR' hpk, ?_, ?_, .inl (by omega)⟩
+      · intro m' hm u im₂ args₂ d₂ hu huw hiu
+        rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
+        · exact hcov m' hm u im₂ args₂ d₂ hu huw hiu
+        · rw [hr] at hu; cases hu
+          rw [hi'] at hiu; cases hiu
+          exact hp hpk
+      · -- the new call is matched by the source's call at step `k`
+        intro m' hm u im₂ args₂ d₂ hu huw hiu
+        rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
+        · obtain ⟨j, hj, H⟩ := hM m' hm u im₂ args₂ d₂ hu huw hiu
+          exact ⟨j, by omega, H⟩
+        · rw [hr] at hu; cases hu
+          exact ⟨k, Nat.lt_succ_self k, s, im, args, d, hk, hw, hi, hR⟩
     | none =>
       -- any other step: a quiet run of the target that steps or lowers the index
       rw [ostep_of_quiet (fun _ => hi)] at hs'
@@ -161,19 +172,29 @@ theorem advance (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : Sta
         rw [ostep_of_quiet (fun _ => hi)]; exact hs'
       have hr'' : (osem costModel P' I').run oracle t₀ (N + n) = some t' := by
         rw [Sem.run_add_of hr]; exact hr'
+      -- the quiet run makes no call
+      have hnew : ∀ m₂, N ≤ m₂ → m₂ < N + n → ∀ u, (osem costModel P' I').run oracle t₀ m₂ = some u →
+          u.world.halted = false → impAt P' I' u = none := fun m₂ h1 h2 u hu huw => by
+        obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le h1
+        rw [Sem.run_add_of hr] at hu
+        exact hq e (by omega) u hu huw
       have hcov' : Covered costModel P' I' oracle t₀ (N + n) := by
         intro m₂ hm u im₂ args₂ d₂ hu huw hiu
         by_cases hlt : m₂ < N
         · exact hcov m₂ hlt u im₂ args₂ d₂ hu huw hiu
-        · obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
-          rw [Sem.run_add_of hr] at hu
-          rw [hq e (by omega) u hu huw] at hiu; cases hiu
+        · rw [hnew m₂ (by omega) hm u hu huw] at hiu; cases hiu
+      have hM' : L.Matched oracle s₀ t₀ (k + 1) (N + n) := by
+        intro m₂ hm u im₂ args₂ d₂ hu huw hiu
+        by_cases hlt : m₂ < N
+        · obtain ⟨j, hj, H⟩ := hM m₂ hlt u im₂ args₂ d₂ hu huw hiu
+          exact ⟨j, by omega, H⟩
+        · rw [hnew m₂ (by omega) hm u hu huw] at hiu; cases hiu
       rcases hn with hn | hm'
-      · exact ⟨k + 1, N + n, s', t', hk', hr'', G.to_R hI', hcov', .inl (by omega)⟩
-      · obtain ⟨k₂, N₂, s₂, t₂, h1, h2, h3, h4, h5⟩ := IH m' hm' (k + 1) (N + n) hI' hk' hr'' hcov'
-        exact ⟨k₂, N₂, s₂, t₂, h1, h2, h3, h4, h5.imp (fun h => by omega) _root_.id⟩
+      · exact ⟨k + 1, N + n, s', t', hk', hr'', G.to_R hI', hcov', hM', .inl (by omega)⟩
+      · obtain ⟨k₂, N₂, s₂, t₂, h1, h2, h3, h4, h4', h5⟩ := IH m' hm' (k + 1) (N + n) hI' hk' hr'' hcov' hM'
+        exact ⟨k₂, N₂, s₂, t₂, h1, h2, h3, h4, h4', h5.imp (fun h => by omega) _root_.id⟩
   · -- a halted source: the target is halted too
-    exact ⟨k, N, s, t, hk, hr, hR, hcov, .inr (by rw [L.world hR]; exact hw)⟩
+    exact ⟨k, N, s, t, hk, hr, hR, hcov, hM, .inr (by rw [L.world hR]; exact hw)⟩
 
 /-- From related starts, with the source's run never stuck and its calls of imports on their
 preconditions, the target's run reaches every length, or a halted state, at a state related to a
@@ -184,17 +205,18 @@ theorem reachRel (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : St
     (hrun : ∀ k, ∃ s, (osem costModel P I).run oracle s₀ k = some s) :
     ∀ B, ∃ k N s t, (osem costModel P I).run oracle s₀ k = some s ∧
       (osem costModel P' I').run oracle t₀ N = some t ∧ L.R s t ∧
-      Covered costModel P' I' oracle t₀ N ∧ (B ≤ N ∨ t.world.halted = true)
-  | 0 => ⟨0, 0, s₀, t₀, rfl, rfl, h₀, fun m hm => absurd hm (Nat.not_lt_zero _), .inl (Nat.le_refl _)⟩
+      Covered costModel P' I' oracle t₀ N ∧ L.Matched oracle s₀ t₀ k N ∧ (B ≤ N ∨ t.world.halted = true)
+  | 0 => ⟨0, 0, s₀, t₀, rfl, rfl, h₀, fun m hm => absurd hm (Nat.not_lt_zero _),
+      fun m hm => absurd hm (Nat.not_lt_zero _), .inl (Nat.le_refl _)⟩
   | B + 1 => by
-    obtain ⟨k, N, s, t, hk, hr, hR, hcov, hB⟩ := reachRel L G h₀ hC hrun B
+    obtain ⟨k, N, s, t, hk, hr, hR, hcov, hM, hB⟩ := reachRel L G h₀ hC hrun B
     by_cases hle : B + 1 ≤ N
-    · exact ⟨k, N, s, t, hk, hr, hR, hcov, .inl hle⟩
+    · exact ⟨k, N, s, t, hk, hr, hR, hcov, hM, .inl hle⟩
     · rcases hB with hB | hh
       · obtain ⟨m, hI⟩ := G.of_R hR
-        obtain ⟨k', N', s', t', h1, h2, h3, h4, h5⟩ := advance L G hC hrun m k N hI hk hr hcov
-        exact ⟨k', N', s', t', h1, h2, h3, h4, h5.imp (fun h => by omega) _root_.id⟩
-      · exact ⟨k, N, s, t, hk, hr, hR, hcov, .inr hh⟩
+        obtain ⟨k', N', s', t', h1, h2, h3, h4, h4', h5⟩ := advance L G hC hrun m k N hI hk hr hcov hM
+        exact ⟨k', N', s', t', h1, h2, h3, h4, h4', h5.imp (fun h => by omega) _root_.id⟩
+      · exact ⟨k, N, s, t, hk, hr, hR, hcov, hM, .inr hh⟩
 
 /-- From related starts, with the source's run never stuck and its calls of imports on their
 preconditions, the target's run reaches every length with its calls covered, or a halted state,
@@ -203,18 +225,21 @@ theorem reach (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : State
     (hC : CallsMeet costModel P I oracle s₀)
     (hrun : ∀ k, ∃ s, (osem costModel P I).run oracle s₀ k = some s) (B : Nat) :
     ∃ N t, (osem costModel P' I').run oracle t₀ N = some t ∧
-      Covered costModel P' I' oracle t₀ N ∧ (B ≤ N ∨ t.world.halted = true) := by
-  obtain ⟨-, N, -, t, -, hr, -, hcov, hB⟩ := reachRel L G h₀ hC hrun B
-  exact ⟨N, t, hr, hcov, hB⟩
+      Covered costModel P' I' oracle t₀ N ∧ (∃ k, L.Matched oracle s₀ t₀ k N) ∧
+      (B ≤ N ∨ t.world.halted = true) := by
+  obtain ⟨k, N, -, t, -, hr, -, hcov, hM, hB⟩ := reachRel L G h₀ hC hrun B
+  exact ⟨N, t, hr, hcov, ⟨k, hM⟩, hB⟩
 
 /-- From related starts, with the source's open run never stuck and its calls of imports on their
-preconditions, the target's open run is never stuck and its calls of imports meet their
-preconditions, although the runs may never end. `OSim.reach` gives a covered run of the target of
-every length, or one that halts, after which the run stays at the halted state. -/
+preconditions, the target's open run is never stuck, its calls of imports meet their
+preconditions and each of them is matched by a call of the source, although the runs may never end.
+`OSim.reach` gives a covered run of the target of every length, or one that halts, after which the
+run stays at the halted state. -/
 theorem forever (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : State} (h₀ : L.R s₀ t₀)
     (hC : CallsMeet costModel P I oracle s₀)
     (hrun : ∀ k, ∃ s, (osem costModel P I).run oracle s₀ k = some s) :
-    CallsMeet costModel P' I' oracle t₀ ∧ ∀ n, ∃ t, (osem costModel P' I').run oracle t₀ n = some t := by
+    CallsMeet costModel P' I' oracle t₀ ∧ (∀ n, ∃ t, (osem costModel P' I').run oracle t₀ n = some t) ∧
+      ∀ n, ∃ k, L.Matched oracle s₀ t₀ k n := by
   -- a run of length `N` is defined at every earlier length, and stays at a halted state after
   have hlen : ∀ n N t, (osem costModel P' I').run oracle t₀ N = some t →
       (n ≤ N ∨ t.world.halted = true) → ∃ u, (osem costModel P' I').run oracle t₀ n = some u ∧
@@ -228,8 +253,8 @@ theorem forever (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : Sta
     · have hh := hB.resolve_left hle
       obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hle)
       exact ⟨t, by rw [Sem.run_add_of hr]; exact ostep_run_halted hh d, fun _ => rfl⟩
-  refine ⟨fun n u im args d hu huw hiu => ?_, fun n => ?_⟩
-  · obtain ⟨N, t, hr, hcov, hB⟩ := reach L G h₀ hC hrun (n + 1)
+  refine ⟨fun n u im args d hu huw hiu => ?_, fun n => ?_, fun n => ?_⟩
+  · obtain ⟨N, t, hr, hcov, -, hB⟩ := reach L G h₀ hC hrun (n + 1)
     rcases hB with hB | hh
     · exact hcov n (by omega) u im args d hu huw hiu
     · by_cases hlt : n < N
@@ -237,9 +262,17 @@ theorem forever (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : Sta
       · obtain ⟨u', hu', he⟩ := hlen n N t hr (.inr hh)
         rw [hu] at hu'; cases hu'
         rw [he (by omega)] at huw; rw [hh] at huw; cases huw
-  · obtain ⟨N, t, hr, -, hB⟩ := reach L G h₀ hC hrun n
+  · obtain ⟨N, t, hr, -, -, hB⟩ := reach L G h₀ hC hrun n
     obtain ⟨u, hu, -⟩ := hlen n N t hr hB
     exact ⟨u, hu⟩
+  · -- a call before `N` is matched, and past `N` the run stays at the halted state `t`
+    obtain ⟨N, t, hr, -, ⟨k, hM⟩, hB⟩ := reach L G h₀ hC hrun n
+    refine ⟨k, fun m hm u im args d hu huw hiu => ?_⟩
+    by_cases hlt : m < N
+    · exact hM m hlt u im args d hu huw hiu
+    · obtain ⟨u', hu', he⟩ := hlen m N t hr (.inr (hB.resolve_left (by omega)))
+      rw [hu] at hu'; cases hu'
+      rw [he (by omega), hB.resolve_left (by omega)] at huw; cases huw
 
 end OSim
 
@@ -329,7 +362,7 @@ theorem trace (L : OSim costModel P P' I I') (G : L.Progress) {s₀ t₀ : State
     (hrun' : ∀ k, ∃ t, (osem costModel P' I').run oracle t₀ k = some t)
     (hT : OTrace costModel P I oracle s₀ events) : OTrace costModel P' I' oracle t₀ events := by
   intro n
-  obtain ⟨k, N, s, t, hk, hr, hR, -, hB⟩ := L.reachRel G h₀ hC hrun n
+  obtain ⟨k, N, s, t, hk, hr, hR, -, -, hB⟩ := L.reachRel G h₀ hC hrun n
   obtain ⟨m, hm⟩ := hT k
   -- the related state has the source state's events
   have ht : t.world.events <+: events m := by
@@ -352,7 +385,16 @@ theorem keep (L : OSim costModel P P' I I') (G : L.Progress) (hB : L.KeepsBounda
     (hI' : ImpsExtend I') (h₀ : L.R s₀ t₀) (O : ORuns costModel P I oracle s₀ events bound) :
     ORuns costModel P' I' oracle t₀ events bound :=
   have F := L.forever G h₀ O.meet O.run
-  ⟨F.1, F.2, L.marks hB h₀ O.meet O.marks, L.trace G h₀ O.meet O.run hI' F.1 F.2 O.trace⟩
+  ⟨F.1, F.2.1, L.marks hB h₀ O.meet O.marks, L.trace G h₀ O.meet O.run hI' F.1 F.2.1 O.trace⟩
+
+/-- An open refinement with a progress index that keeps the block state carries the lending of the
+calls of imports of a run with `ORuns` forward, because each call of the target is matched by one
+of the source (`OSim.forever`). -/
+theorem keepLend (L : OSim costModel P P' I I') (G : L.Progress) (K : L.KeepsBlocks) {s₀ t₀ : State}
+    (h₀ : L.R s₀ t₀) (O : ORuns costModel P I oracle s₀ events bound)
+    (hL : CallsLend costModel P I oracle s₀) : CallsLend costModel P' I' oracle t₀ := fun m u hu huw => by
+  obtain ⟨k, hM⟩ := (L.forever G h₀ O.meet O.run).2.2 (m + 1)
+  exact hM.lends K (fun j x _ hx hxw => hL j x hx hxw) m u (Nat.lt_succ_self m) hu huw
 
 /-- The identity refinement keeps boundaries. -/
 theorem keepsBoundary_id (P : Lin.Prog) (I : ImpMap) : (OSim.id (costModel := costModel) P I).KeepsBoundary :=
@@ -553,57 +595,85 @@ end Alloc
 
 /-! ## The passes in sequence -/
 
-/-- The passes carry `ORuns` from the view of a compiled module before them to the allocated view.
-Let the imports `I'` of the allocated view be the imports `I` of the view before the passes moved
-to the allocation's entry maps. When the open run of function `g` of the view before the passes,
-from frame `f`, never gets stuck, meets the preconditions of the imports it calls and reaches a
-reactor-step boundary at each mark within the clock bound `bound`, then so does the open run of
-`g` in the allocated view from every frame `f'` that agrees with `f` under `g`'s entry map, with
-the same events at its marks and within the same events throughout, when both sets of imports
-extend the events and `f` is zero in each slot that `g` zeroes at its entry.
+/-- The lending of the calls of imports holds across a quiet prefix of the run, which calls no
+import. -/
+theorem CallsLend.of_prefix {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {t₀ t₁ : State} {a : Nat}
+    (hr : (osem costModel P I).run oracle t₀ a = some t₁) (hq : Quiet costModel P I oracle t₀ a)
+    (hL : CallsLend costModel P I oracle t₁) : CallsLend costModel P I oracle t₀ := by
+  intro m u hu huw im args d hi
+  by_cases hlt : m < a
+  · rw [hq m hlt u hu huw] at hi; cases hi
+  obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
+  rw [Sem.run_add_of hr] at hu
+  exact hL e u hu huw im args d hi
 
-The proof follows `Part.passesForever`, carrying the marks through each pass with `OSim.keep`,
-since each pass keeps boundaries. The entry copies are a quiet prefix that does not tick
-(`ORuns.of_prefix`), and a halted world keeps every run at its entry (`ORuns.halted`). -/
+/-- The passes carry the reactor-step boundaries and the lending of one open run of a compiled
+module's function. Let the imports `I'` of the allocated view be the imports `I` of the view before
+the passes moved to the allocation's entry maps, with stacks no smaller. When the open run of
+function `g` before the passes from frame `f` never gets stuck, meets the preconditions of the
+imports it calls, lends bytes of its blocks at each such call and reaches a reactor-step boundary
+at each mark within the clock bound `bound`, then so does the open run of `g` in the allocated view
+from every frame `f'` that agrees with `f` under `g`'s entry map, with the same events at its marks
+and within the same events throughout, when both sets of imports extend the events and `f` is zero
+in each slot that `g` zeroes at its entry.
+
+The proof carries the marks through each pass with `OSim.keep` and the lending with
+`OSim.keepLend`, since each pass keeps boundaries and the block state. The entry copies are a quiet
+prefix that does not tick (`ORuns.of_prefix`, `CallsLend.of_prefix`), and a halted world keeps
+every run at its entry (`ORuns.halted`). -/
 theorem PassBoundary.chain {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {f f' : Frame}
     {h : Heap} {w : World} {b : Blocks} {events : Nat → List Event} {bound : Nat → Nat}
     (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) (hp : P.passes.p ≠ []) (hlen : I.length = P.base)
     (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
+    (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hE : ImpsExtend (I : ImpMap)) (hE' : ImpsExtend (I' : ImpMap))
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) f f')
     (hz : ∀ y ∈ P.zerosAt.getD g [], f y = 0)
-    (O : ORuns costModel P.viewPre I oracle (linEntry g f h w b) events bound) :
-    ORuns costModel (viewP P.out P.passes) I' oracle (linEntry g f' h w b) events bound := by
+    (O : ORuns costModel P.viewPre I oracle (linEntry g f h w b) events bound)
+    (hL : CallsLend costModel P.viewPre I oracle (linEntry g f h w b)) :
+    ORuns costModel (viewP P.out P.passes) I' oracle (linEntry g f' h w b) events bound ∧
+      CallsLend costModel (viewP P.out P.passes) I' oracle (linEntry g f' h w b) := by
   cases hw : w.halted
-  case true => exact ORuns.halted (s₀ := linEntry g f h w b) (by simpa [linEntry] using hw) rfl O
+  case true => exact ⟨ORuns.halted (s₀ := linEntry g f h w b) (by simpa [linEntry] using hw) rfl O,
+    callsLend_halted hw⟩
   have hlin : P.s.lin ≠ [] := by
     obtain ⟨-, -, hl, -, -⟩ := (Part.facts hC).lengths
     rintro h0; rw [h0] at hl; exact hp (List.eq_nil_of_length_eq_zero hl)
+  -- one pass carries both facts
+  have step : ∀ {P₁ P₂ : Lin.Prog} {I₁ I₂ : ImpMap} (L : OSim costModel P₁ P₂ I₁ I₂), L.Progress →
+      L.KeepsBoundary → L.KeepsBlocks → ImpsExtend I₂ → ∀ {s₀ t₀}, L.R s₀ t₀ →
+      ORuns costModel P₁ I₁ oracle s₀ events bound ∧ CallsLend costModel P₁ I₁ oracle s₀ →
+      ORuns costModel P₂ I₂ oracle t₀ events bound ∧ CallsLend costModel P₂ I₂ oracle t₀ :=
+    fun L G hB K hE₂ _ _ h₀ H => ⟨L.keep G hB hE₂ h₀ H.1, L.keepLend G K h₀ H.1 H.2⟩
   -- the identity operations
-  have h₁ : ORuns costModel (P.viewAt P.passes.f1) I oracle (linEntry g f h w b) events bound := by
-    rw [Part.viewPre_eq] at O
+  have h₁ : ORuns costModel (P.viewAt P.passes.f1) I oracle (linEntry g f h w b) events bound ∧
+      CallsLend costModel (P.viewAt P.passes.f1) I oracle (linEntry g f h w b) := by
+    rw [Part.viewPre_eq] at O hL
     have e := Part.viewAt_f1 hC
     cases hid : P.o.idOps <;> simp only [hid] at e <;> rw [e]
-    · exact (OSim.id _ _).keep (OSim.Progress.id _ _) (OSim.keepsBoundary_id _ _) hE rfl O
-    · exact (OSim.idOps _ _).keep (OSim.Progress.idOps _ _) (OSim.keepsBoundary_idOps _ _) hE rfl O
+    · exact step (OSim.id _ _) (OSim.Progress.id _ _) (OSim.keepsBoundary_id _ _) (OSim.keeps_id _ _) hE rfl ⟨O, hL⟩
+    · exact step (OSim.idOps _ _) (OSim.Progress.idOps _ _) (OSim.keepsBoundary_idOps _ _) (OSim.keeps_idOps _ _)
+        hE rfl ⟨O, hL⟩
   -- the branch pass
-  have h₂ : ORuns costModel (P.viewAt P.passes.qb) I oracle (linEntry g f h w b) events bound := by
+  have h₂ : ORuns costModel (P.viewAt P.passes.qb) I oracle (linEntry g f h w b) events bound ∧
+      CallsLend costModel (P.viewAt P.passes.qb) I oracle (linEntry g f h w b) := by
     cases hb : Mod.branchesOn P.o
     · rw [(Part.facts hC).noBranch hb]
-      exact (OSim.id _ _).keep (OSim.Progress.id _ _) (OSim.keepsBoundary_id _ _) hE rfl h₁
+      exact step (OSim.id _ _) (OSim.Progress.id _ _) (OSim.keepsBoundary_id _ _) (OSim.keeps_id _ _) hE rfl h₁
     · have hc := RegAlloc.Branch.checked_of (P.branch_check hC hb hlin)
-      exact (Branch.osim hc I).keep (Branch.progress hc I) (Branch.keepsBoundary hc I) hE
+      exact step (Branch.osim hc I) (Branch.progress hc I) (Branch.keepsBoundary hc I) (Branch.keeps hc I) hE
         (Branch.osim_entry hc g f h w b) h₁
   -- the entry instructions: a quiet prefix, then a run related to the one without them
   let Vb := P.viewAt P.passes.qb
   obtain ⟨t₁, hr₁, hq₁, hc₁, hR₁⟩ := EntryCopy.osim_entry (costModel := costModel)
     (cp := P.copiesAt) (zs := P.zerosAt) (P := Vb) (I := I) (oracle := oracle) g f h w b hw
     (fun y hy _ => hz y hy)
-  have h₃ := ((EntryCopy.osim P.copiesAt P.zerosAt Vb I).keep (EntryCopy.progress P.copiesAt P.zerosAt Vb I)
-    (EntryCopy.keepsBoundary _ _ _ _) hE hR₁ h₂).of_prefix hE hr₁ hq₁ (by rw [hc₁]; rfl)
+  have h₃ := step (EntryCopy.osim P.copiesAt P.zerosAt Vb I) (EntryCopy.progress P.copiesAt P.zerosAt Vb I)
+    (EntryCopy.keepsBoundary _ _ _ _) (EntryCopy.keeps _ _ _ _) hE hR₁ h₂
+  have h₃' := And.intro (h₃.1.of_prefix hE hr₁ hq₁ (by rw [hc₁]; rfl)) (CallsLend.of_prefix hr₁ hq₁ h₃.2)
   -- the allocation
   obtain ⟨hck, hI'⟩ := Part.allocMoved hC hp hlen hI
-  exact (Alloc.osim hck hI').keep (Alloc.progress hck hI') (Alloc.keepsBoundary hck hI') hE'
-    (Alloc.osim_entry hA) h₃
+  exact step (Alloc.osim hck hI') (Alloc.progress hck hI') (Alloc.keepsBoundary hck hI') (Alloc.keeps hck hI' hS) hE'
+    (Alloc.osim_entry hA) h₃'
 
 end Millipede.Comp.X64

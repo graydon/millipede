@@ -21,19 +21,17 @@ bound, which the build checks (`PartBuilt.rootStack`).
 The open run splits along the passes as a member's call does. `RootPre.Statement` is the run of the
 view before the passes, where each import reads the words that the allocation moves into its
 registers (`Part.impsPre`); its proof runs the lowered `init` and `step` by the body simulation that
-a member's call uses. The passes carry the marks of such a run to the allocated view
-(`PassBoundary.chain`). `RootPlace.Statement` holds the fact of the allocated view that the passes
-do not carry: each call of an import lends bytes of the run's blocks, so the guard that the
-machine's placement gives implies the plain guard. Both pieces are open.
+a member's call uses. `RootPlace.Statement` says that each call of an import in that run lends bytes
+of the run's blocks, so the guard that a placement gives implies the plain guard. The passes carry
+the guard back from the allocated view and the marks and the lending of the run forward to it
+(`Part.apartPre`, `PassBoundary.chain`). Both pieces are open.
 
 ## Theorem map
 
-- `OApartSafeWhile.apart`: the machine's guard gives the plain guard of a run that lends in its
-  blocks and writes no shared byte.
 - `ImpsExtend.before`: imports that extend the events still do when moved back from the entry maps.
 - `rootOpen_of_pieces`: the open run of a root part's entry function in the allocated view runs the
   root (`ORuns`) and lends in its blocks, from the two pieces, `Part.impsPre_moved`,
-  `Part.apartPre` and `PassBoundary.chain`.
+  `Part.apartPre`, `OApartSafeWhile.apart` and `PassBoundary.chain`.
 - `rootPart_of_pieces`: `RootPart.Statement` from the two pieces, by `EntryCtx.sound` with
   `rootOpen_of_pieces`, `RootIs` and `PartBuilt.rootStack`.
 -/
@@ -67,10 +65,12 @@ def RootPre.Statement (o : Compile.Options) : Prop :=
       ORuns Millipede.X64.costModel P.viewPre (P.impsPre imps) oracle (P.rootEntry st)
         (r.events oracle (m.own.sem oracle (calleeSems oracle))) (r.stepCost Millipede.X64.costModel m.costs)
 
-/-- Piece P3a-place: in the root part that the build accepts, the open run of the entry function in
-the allocated view, from every start whose root block holds the entry function's data, lends bytes
-of its blocks at each call of an import (`CallsLend`) when it meets the guard that the machine's
-placement gives (`OApartSafeWhile`, nothing lent read-only). It is open. -/
+/-- Piece P3a-place: in the root part that the build accepts, the open run of the entry function
+before the passes, from every start whose root block holds the entry function's data, lends bytes
+of its blocks at each call of an import (`CallsLend`) when it meets the guard that a placement of
+the blocks gives (`OApartSafeWhile` with no ranges). Its proof is the body simulation of
+`RootPre.Statement`, in which the lowered code passes only addresses inside the run's blocks. It is
+open. -/
 def RootPlace.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
@@ -78,21 +78,10 @@ def RootPlace.Statement (o : Compile.Options) : Prop :=
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
     ∀ r, m.root = some r → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
     ∀ (oracle : Oracle) (st : Millipede.Start), st.root.size = (viewP P.out P.passes).mainData →
-      OApartSafeWhile Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
-        ((viewP P.out P.passes).init st) [] →
-      CallsLend Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
-        ((viewP P.out P.passes).init st)
+      OApartSafeWhile Millipede.X64.costModel P.viewPre (P.impsPre imps) oracle (P.rootEntry st) [] →
+      CallsLend Millipede.X64.costModel P.viewPre (P.impsPre imps) oracle (P.rootEntry st)
 
 /-! ## The root part from its pieces -/
-
-/-- The guard that a machine's placement gives implies the plain guard of a run that lends bytes of
-its blocks at each call of an import and writes no byte of the shared ranges, because those are
-the two clauses by which the machine's guard is weaker. -/
-theorem OApartSafeWhile.apart {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State}
-    {sh : List (UInt64 × Nat)} (hG : OApartSafeWhile Millipede.X64.costModel P I oracle s₀ sh)
-    (hL : CallsLend Millipede.X64.costModel P I oracle s₀) (hS : SharedApart P I oracle s₀ sh) :
-    OApartWhile Millipede.X64.costModel P I oracle s₀ :=
-  fun n s hr hpre => hG n s hr hpre (fun m x _ hx hw => hL m x hx hw) (hS.writes n)
 
 /-- Imports that extend the events still do so when each is moved back from an entry map
 (`impsBefore`), since the moved import reads the same arguments for its meaning and its
@@ -107,9 +96,10 @@ theorem ImpsExtend.before {I : List Imp} (maps : Array (Array RegAlloc.LocMap))
 /-- In the root part that the build accepts, when every member and the root meet their obligations,
 the open run of the entry function in the allocated view from every start whose root block holds
 the entry function's data and whose run meets the machine's guard runs the root (`ORuns`) and lends
-bytes of its blocks at each call of an import. `RootPlace.Statement` gives the lending and with it the
-plain guard (`OApartSafeWhile.apart`), `Part.apartPre` carries the guard to the view before the passes, where
-`RootPre.Statement` runs the root, and `PassBoundary.chain` carries the run back. -/
+bytes of its blocks at each call of an import. `Part.apartPre` carries the guard to the view before
+the passes, where `RootPlace.Statement` gives the lending and with it the plain guard
+(`OApartSafeWhile.apart`), `RootPre.Statement` runs the root, and `PassBoundary.chain` carries the
+run and the lending back. -/
 theorem rootOpen_of_pieces {o : Compile.Options} (hpre : RootPre.Statement o)
     (hpl : RootPlace.Statement o) {m : ModSrcI} {out : Mod.Out}
     {P : Part} {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {imps : List Export}
@@ -129,14 +119,14 @@ theorem rootOpen_of_pieces {o : Compile.Options} (hpre : RootPre.Statement o)
   obtain ⟨fnT, hfnT⟩ := Part.top_fn MR htop
   have hne : P.passes.p ≠ [] := by intro h; rw [h] at hfnT; simp at hfnT
   obtain ⟨hmov, hlen, hS⟩ := Part.impsPre_moved B hI
-  have hL := hpl m out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd hG
-  have hA := hG.apart hL SharedApart.nil
-  rw [Part.view_init MR htop st] at hA hL ⊢
-  -- the guard before the passes, the run there, and the run carried back through the passes
+  rw [Part.view_init MR htop st] at hG ⊢
+  -- the guard before the passes, the lending and the run there, both carried back through the passes
+  have hGpre := Part.apartPre MR hne hlen hmov hS (fun _ _ => rfl) (fun _ _ => rfl) hG fun _ => WritesApartWhile.nil
+  have hL := hpl m out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd hGpre
   have OV := hpre m out P calleeSems imps hpart hc B hI hown r hr hsafe oracle st hd
-    (Part.apartPre MR hne hlen hmov hS (fun _ _ => rfl) (fun _ _ => rfl) hA)
-  exact ⟨PassBoundary.chain MR hne hlen hmov (hI.extend.before P.passes.maps) hI.extend
-    (fun _ _ => rfl) (fun _ _ => rfl) OV, hL⟩
+    (hGpre.apart hL fun _ => WritesApartWhile.nil)
+  exact PassBoundary.chain MR hne hlen hmov hS (hI.extend.before P.passes.maps) hI.extend
+    (fun _ _ => rfl) (fun _ _ => rfl) OV hL
 
 /-- `RootPart.Statement` follows from the two open pieces of the root's open run. The loader's start
 and the link's facts make an `EntryCtx`, whose calls of imports meet their preconditions and lend

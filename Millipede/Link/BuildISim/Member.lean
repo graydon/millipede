@@ -21,9 +21,9 @@ allocation would move into its registers (`impsBefore`). The passes are open ref
 `MemberLin.Statement` splits along that route into two pieces. `MemberPre.Statement` is the
 realization before the passes: from every frame related to the caller's, the open call returns
 within the body's steps with the member's result. `MemberPlace.Statement`, which is open, holds the
-facts of the allocated view that the passes do not carry: some placement of the blocks meets the
-guard, the guard gives the run's guard without its clauses on lent bytes and writes, the run lends
-and writes as its contract allows, and every placement's run ends alike.
+remaining facts: some placement of the blocks meets the guard of the allocated view, the run writes
+no shared byte, each call of an import before the passes lends bytes of the run's blocks, so that
+the guard implies the plain guard, and every placement's run ends alike.
 
 `MemberPre.Statement` follows from `MemberFlat.Statement`, the open Flat run of the function's body.
 That run is read in the view `Part.viewTab`, whose import functions are the linearized callees of
@@ -44,8 +44,9 @@ stubs of the view before the passes have no code. `MemberFlat.Statement` splits 
 - `memberPre_of_flat`: `MemberPre.Statement` from `MemberFlat.Statement`, the open Flat run of the
   function's body, lifted to the open Lin call by `OpenEndsAt.oreturns` in `Part.viewTab` and
   carried to the view before the passes by `SameOwn`.
-- `memberLin_of_pieces`: `MemberLin.Statement` from the two pieces, through `Part.apartPre` and
-  `Part.allocCall` at each placement and `oreturns_unique` for the answer's clock and outcome.
+- `memberLin_of_pieces`: `MemberLin.Statement` from the two pieces, through `Part.apartPre`,
+  `OApartSafeWhile.apart` and `Part.allocCall` at each placement and `oreturns_unique` for the
+  answer's clock and outcome.
 -/
 
 namespace Millipede.Comp.X64
@@ -304,10 +305,12 @@ theorem memberPre_of_flat {o : Compile.Options} (hflat : MemberFlat.Statement o)
 
 /-- Piece P2c-place: in a member part that the build accepts, the open call of the function of an
 export's name in the allocated view, from a frame `f` with the interface's C argument words in
-their registers, has a placement of its blocks that meets the guard `OApartSafeWhile`. At every
-such placement the run also meets the guard `OApartWhile`, each call of an import lends bytes of
-the run's blocks (`CallsLend`), and the run writes no shared byte (`SharedApart`). Two placements
-that meet the guard give the caller the same outcome. It is open. -/
+their registers, has a placement of its blocks that meets the guard `OApartSafeWhile`, and at
+every such placement the run writes no shared byte (`SharedApart`). Before the passes, from every
+frame that the function's entry map relates to `f` and that is zero where the entry zeroes, each
+call of an import lends bytes of the run's blocks (`CallsLend`) at every placement whose run meets
+the guard `OApartSafeWhile` with no ranges. Two placements that meet the guard of the allocated
+view give the caller the same outcome. It is open. -/
 def MemberPlace.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
@@ -326,9 +329,13 @@ def MemberPlace.Statement (o : Compile.Options) : Prop :=
         OApartSafeWhile Millipede.X64.costModel V I oracle (entry so root bytes) (P.shared j cargs)
       (∃ so root bytes, guarded so root bytes) ∧
       (∀ so root bytes, guarded so root bytes →
-        OApartWhile Millipede.X64.costModel V I oracle (entry so root bytes) ∧
-        CallsLend Millipede.X64.costModel V I oracle (entry so root bytes) ∧
         SharedApart V I oracle (entry so root bytes) (P.shared j cargs)) ∧
+      (∀ G, RegAlloc.Agree (RegAlloc.mapOf P.passes.maps (P.base + j) 0) G f →
+        (∀ y ∈ P.zerosAt.getD (P.base + j) [], G y = 0) →
+        ∀ so root bytes, root.size = (Sel.calleeFn V (P.base + j)).data →
+        let pre := linEntry (P.base + j) G (rootFill h root bytes) w (P.blocksAt j cargs h so root)
+        OApartSafeWhile Millipede.X64.costModel P.viewPre (P.impsPre imps) oracle pre [] →
+        CallsLend Millipede.X64.costModel P.viewPre (P.impsPre imps) oracle pre) ∧
       ∀ so root bytes so' root' bytes' o₁ clk₁ o₂ clk₂, guarded so root bytes → guarded so' root' bytes' →
         OReturns Millipede.X64.costModel V I oracle (P.base + j) f (rootFill h root bytes) w
           (P.blocksAt j cargs h so root) o₁ clk₁ →
@@ -338,9 +345,10 @@ def MemberPlace.Statement (o : Compile.Options) : Prop :=
           endOf (P.lent j cargs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o₁
 
 /-- `MemberLin.Statement` follows from its two pieces. At each placement that meets the guard of
-the allocated view, `MemberPlace.Statement` gives the plain guard, which `Part.apartPre` carries to
-the view before the passes; `MemberPre.Statement` returns there within the body's steps, and
-`Part.allocCall` carries the return and the imports' preconditions to the allocated view. The
+the allocated view, `Part.apartPre` carries the guard to the view before the passes, where
+`MemberPlace.Statement` gives the lending and with it the plain guard (`OApartSafeWhile.apart`);
+`MemberPre.Statement` returns there within the body's steps, and `Part.allocCall` carries the
+return, the imports' preconditions and the lending to the allocated view. The
 answer's clock is the largest among the guarded placements, which exists because every clock is
 within the body's steps, and every placement gives the same outcome (`MemberPlace.Statement`);
 every answer's clock is that of a guarded placement, by `oreturns_unique` at its own placement. -/
@@ -360,6 +368,8 @@ theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
           (P.base + j) f (rootFill hp root bytes) w (P.blocksAt j (e.conv.cArgs ws rp) hp so root) o' clk ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
           (linEntry (P.base + j) f (rootFill hp root bytes) w (P.blocksAt j (e.conv.cArgs ws rp) hp so root)) ∧
+        CallsLend Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
+          (linEntry (P.base + j) f (rootFill hp root bytes) w (P.blocksAt j (e.conv.cArgs ws rp) hp so root)) ∧
         clk ≤ (B.body.exec oracle ((m.own.sem oracle (calleeSems oracle)).pull B.fnRen)
           Millipede.X64.costModel (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps ∧
         (w.halted = false → IfaceAnswers e.conv ((m.own.sem oracle (calleeSems oracle)).get e.mem env w)
@@ -368,15 +378,17 @@ theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
     intro f hf so root bytes hsz hG
     obtain ⟨G, hA, hz, hall⟩ := hpre m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
       oracle ws rp hp w vs env hE f hf
-    have hG' := ((hpl m out P calleeSems imps hpart hc hroot hB hI hsafe e he j fn hj hn
-      oracle ws rp hp w vs env hE f hf).2.1 so root bytes ⟨hsz, hG⟩).1
+    have PL := hpl m out P calleeSems imps hpart hc hroot hB hI hsafe e he j fn hj hn oracle ws rp hp w vs env hE f hf
+    -- the guard before the passes, the lending there, the return there and its carry back
+    have hGpre := Part.apartPre hB.compiled.run hne hlen hmov hS hA hz hG (PL.2.1 so root bytes ⟨hsz, hG⟩).writes
+    have hLpre := PL.2.2.1 G hA hz so root bytes hsz hGpre
     obtain ⟨o', clk, hret, hmeet, hle, hans⟩ := hall so root bytes hsz
-      (Part.apartPre hB.compiled.run hne hlen hmov hS hA hz hG')
-    obtain ⟨clk', hle', hret', hmeet'⟩ := Part.allocCall hB.compiled.run hne hlen hmov hS hA hz hret hmeet
-    exact ⟨o', clk', hret', hmeet', Nat.le_trans hle' hle, hans⟩
+      (hGpre.apart hLpre fun _ => WritesApartWhile.nil)
+    obtain ⟨clk', hle', hret', hmeet', hlend'⟩ := Part.allocCall hB.compiled.run hne hlen hmov hS hA hz hret hmeet hLpre
+    exact ⟨o', clk', hret', hmeet', hlend', Nat.le_trans hle' hle, hans⟩
   refine ⟨?_, fun o clk ha => ?_⟩
   · -- the answer of the guarded placement with the largest clock, whose outcome every other gives
-    obtain ⟨⟨so, root, bytes, hsz, hG⟩, hfacts, hsame⟩ := hpl m out P calleeSems imps hpart hc hroot hB hI
+    obtain ⟨⟨so, root, bytes, hsz, hG⟩, hshared, -, hsame⟩ := hpl m out P calleeSems imps hpart hc hroot hB hI
       hsafe e he j fn hj hn oracle ws rp hp w vs env hE _ hE.args
     let guardedClock := fun c => ∃ so root bytes o₀,
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
@@ -386,20 +398,20 @@ theorem memberLin_of_pieces {o : Compile.Options} (hpre : MemberPre.Statement o)
       OReturns Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
         (P.base + j) (Flat.Frame.ofList vs) (rootFill hp root bytes) w (P.blocksAt j (e.conv.cArgs ws rp) hp so root) o₀ c
     have hbound : ∀ c, guardedClock c → c ≤ _ := fun c ⟨so, root, bytes, o₀, hsz, hG, hr⟩ => by
-      obtain ⟨o', clk', hret', -, hle, -⟩ := run_at _ hE.args so root bytes hsz hG
+      obtain ⟨o', clk', hret', -, -, hle, -⟩ := run_at _ hE.args so root bytes hsz hG
       exact (oreturns_unique hr hret').2.2.1 ▸ hle
-    obtain ⟨o₀, clk₀, hret₀, -, -, -⟩ := run_at _ hE.args so root bytes hsz hG
+    obtain ⟨o₀, clk₀, hret₀, -, -, -, -⟩ := run_at _ hE.args so root bytes hsz hG
     obtain ⟨c, ⟨so, root, bytes, o₀, hsz, hG, hret₀⟩, hmax⟩ :=
       Nat.exists_greatest_of_le _ hbound ⟨clk₀, so, root, bytes, o₀, hsz, hG, hret₀⟩
     refine ⟨endOf (P.lent j (e.conv.cArgs ws rp)) hp ((P.passes.p[j]?.map (·.ret.length)).getD 0) o₀,
       c, _, hE.args, ⟨so, root, bytes, hsz, hG, o₀, hret₀⟩, fun so' root' bytes' hsz' hG' => ?_⟩
-    obtain ⟨o', clk', hret', hmeet', -, -⟩ := run_at _ hE.args so' root' bytes' hsz' hG'
-    obtain ⟨-, hlend, hsh⟩ := hfacts so' root' bytes' ⟨hsz', hG'⟩
+    obtain ⟨o', clk', hret', hmeet', hlend, -, -⟩ := run_at _ hE.args so' root' bytes' hsz' hG'
+    have hsh := hshared so' root' bytes' ⟨hsz', hG'⟩
     have hend := hsame so root bytes so' root' bytes' o₀ c o' clk' ⟨hsz, hG⟩ ⟨hsz', hG'⟩ hret₀ hret'
     exact ⟨o', clk', hmax clk' ⟨so', root', bytes', o', hsz', hG', hret'⟩, hret', hmeet', hlend, hsh, hend.symm⟩
   · -- an answer is the answer at its own placement
     obtain ⟨f, hf, ⟨so, root, bytes, hsz, hG, o₀, hret₀⟩, hall⟩ := ha
-    obtain ⟨o₁, clk₁, hret₁, -, hle, hans⟩ := run_at f hf so root bytes hsz hG
+    obtain ⟨o₁, clk₁, hret₁, -, -, hle, hans⟩ := run_at f hf so root bytes hsz hG
     obtain ⟨o', clk', -, hret', -, -, -, rfl⟩ := hall so root bytes hsz hG
     obtain ⟨-, -, hc₀, -⟩ := oreturns_unique hret₁ hret₀
     obtain ⟨hb, hw, -, hr⟩ := oreturns_unique hret₁ hret'

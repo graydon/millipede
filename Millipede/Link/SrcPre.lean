@@ -132,6 +132,8 @@ structure Imp.ReadsAt (E : RegAlloc.LocMap) (n : Nat) (im : Imp) : Prop where
   `n` words -/
   rets : ∀ oracle vs h w, w.halted = false → im.pre oracle vs h w →
     (im.mean oracle vs h w).world.halted = false → (im.mean oracle vs h w).rets.length = n
+  /-- the ranges lent to the import are read only from the words at the locations of `E` -/
+  lends : ∀ vs vs', LocsAgree E vs vs' → im.data vs = im.data vs' ∧ im.shared vs = im.shared vs'
 
 /-- Each import reads its argument words at the locations of the entry map of its signature in
 `sigs` and returns as many words as the signature records. This is proof-only. -/

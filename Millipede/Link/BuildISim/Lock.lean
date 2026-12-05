@@ -18,10 +18,11 @@ the callee's entry map, so the imports of the allocated view are those of the vi
 passes moved to these locations (`Alloc.ImpsMoved`).
 
 The passes are open refinements (`OSim`), whose relations keep the block state, and each call of an
-import is matched by a call of an import whose stack is no smaller (`OSim.KeepsBlocks`). An open
-refinement of that kind carries the guard `OApartWhile` backwards, from the allocated view, where
-the contract assumes it of the machine's placement of the blocks, to the view before the passes,
-where the source proof uses it (`OSim.apartBack`).
+import is matched by a call of an import whose stack is no smaller and that is lent bytes of the
+blocks when the source's call is (`OSim.KeepsBlocks`). An open refinement of that kind carries the
+guard `OApartSafeWhile` backwards, from the allocated view, where the contract assumes it of the
+machine's placement of the blocks, to the view before the passes, where the source proof uses it
+(`OSim.apartBack`), and carries the lending of the calls forwards (`OSim.callsLend_pre`).
 
 Theorem map:
 - `Part.viewAt_q`: the view after the entry instructions is `EntryCopy.insert` of the view after
@@ -31,13 +32,17 @@ Theorem map:
 - `OSim.KeepsBlocks.trans` and one instance per pass (`OSim.keeps_id`, `OSim.keeps_idOps`,
   `Branch.keeps`, `EntryCopy.keeps`, `Alloc.keeps`).
 - `OSim.followUpTo`: `OSim.follow` for a run whose calls of imports meet their preconditions only
-  up to its end; `OSim.apartBack` from it.
+  up to its end, with each call of the target matched by one of the source (`OSim.Matched`), whose
+  lending `OSim.Matched.lends` carries; `OSim.apartBack` and `OSim.callsLend_pre` from it.
+- `OApartSafeWhile.apart`: the machine's guard gives the plain guard of a run that lends bytes of its
+  blocks and writes no byte of the guard's ranges; `OApartSafeWhile.of_quiet` moves the guard past
+  a quiet prefix.
 - `Part.passesEntry`: the composed refinement of the four passes relates an entry before the passes
   to a state that the allocated entry reaches by a quiet run, from `Part.front_osim`,
   `EntryCopy.osim_entry` and `OSim.steps`.
 - `Part.allocCall`: an open call that ends before the passes ends in the allocated view, by
-  `OSim.oreturns_pre` and `OSim.callsMeet_pre`; `Part.apartPre`: the allocated view's guard gives
-  the guard before the passes, by `OSim.apartBack`.
+  `OSim.oreturns_pre`, `OSim.callsMeet_pre` and `OSim.callsLend_pre`; `Part.apartPre`: the
+  allocated view's guard gives the guard before the passes, by `OSim.apartBack`.
 -/
 
 namespace Millipede.Comp.X64
@@ -195,8 +200,8 @@ theorem Part.retLen_viewAt (P : Part) (fs fs' : List Lin.Fn) {g : Nat} (hg : g <
 /-! ## Refinements that keep the block state -/
 
 /-- An open refinement keeps the block state: related states have the same blocks, and a call of an
-import of the source is matched by a call of an import whose stack is no smaller. This is
-proof-only evidence. -/
+import of the source is matched by a call of an import whose stack is no smaller and that is lent
+bytes of the blocks when the source's call is. This is proof-only evidence. -/
 structure OSim.KeepsBlocks {P P' : Lin.Prog} {I I' : ImpMap} (L : OSim costModel P P' I I') :
     Prop where
   /-- related states have the same blocks -/
@@ -204,6 +209,27 @@ structure OSim.KeepsBlocks {P P' : Lin.Prog} {I I' : ImpMap} (L : OSim costModel
   /-- the target's import at a call has a stack at least the source's -/
   stack : ∀ {s t im args d im' args' d'}, L.R s t → s.world.halted = false →
     impAt P I s = some (im, args, d) → impAt P' I' t = some (im', args', d') → im.stack ≤ im'.stack
+  /-- the target's import at a call is lent bytes of the blocks when the source's is -/
+  lends : ∀ {s t im args d im' args' d'}, L.R s t → s.world.halted = false →
+    impAt P I s = some (im, args, d) → impAt P' I' t = some (im', args', d') →
+    im.LendsIn (args.map (Operand.eval s.frame)) s.blocks →
+    im'.LendsIn (args'.map (Operand.eval t.frame)) t.blocks
+
+/-- An import lent the same ranges on other words is lent bytes of the same blocks. -/
+theorem Imp.LendsIn.of_eq {im im' : Imp} {vs vs' : List UInt64} {b : Blocks}
+    (hd : im'.data vs' = im.data vs) (hs : im'.shared vs' = im.shared vs) (h : im.LendsIn vs b) :
+    im'.LendsIn vs' b :=
+  ⟨by simpa only [Imp.Lent, Imp.Owned, hd, hs] using h.inBlocks,
+    by simpa only [Imp.Owned, hd, hs] using h.apart⟩
+
+/-- Two calls at one state of one program call one import on the same operands, so the call from a
+state with the same frame and blocks is lent bytes of them when the other is. -/
+theorem impAt_lends {P : Lin.Prog} {I : ImpMap} {u s t : Lin.State} {im im' : Imp} {args args' : List Operand}
+    {d d' : Nat} (h : impAt P I u = some (im, args, d)) (h' : impAt P I u = some (im', args', d'))
+    (hf : t.frame = s.frame) (hb : t.blocks = s.blocks)
+    (hl : im.LendsIn (args.map (Operand.eval s.frame)) s.blocks) :
+    im'.LendsIn (args'.map (Operand.eval t.frame)) t.blocks := by
+  rw [h] at h'; cases h'; rwa [hf, hb]
 
 /-- Two refinements that keep the block state compose to one. -/
 theorem OSim.KeepsBlocks.trans {P P' P'' : Lin.Prog} {I I' I'' : ImpMap}
@@ -213,6 +239,9 @@ theorem OSim.KeepsBlocks.trans {P P' P'' : Lin.Prog} {I I' I'' : ImpMap}
   stack := fun ⟨_, h₁, h₂⟩ hw hi hi'' => by
     obtain ⟨_, _, _, hi', -⟩ := L₁.call (oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩) h₁ hw hi
     exact Nat.le_trans (K₁.stack h₁ hw hi hi') (K₂.stack h₂ (by rw [L₁.world h₁]; exact hw) hi' hi'')
+  lends := fun ⟨_, h₁, h₂⟩ hw hi hi'' hl => by
+    obtain ⟨_, _, _, hi', -⟩ := L₁.call (oracle := ⟨fun _ _ => ⟨0, [], 0⟩⟩) h₁ hw hi
+    exact K₂.lends h₂ (by rw [L₁.world h₁]; exact hw) hi' hi'' (K₁.lends h₁ hw hi hi' hl)
 
 /-- Two calls at one state of one program call one import. -/
 theorem impAt_same {P : Lin.Prog} {I : ImpMap} {s : Lin.State} {im im' : Imp} {args args' : List Operand}
@@ -223,11 +252,28 @@ theorem impAt_same {P : Lin.Prog} {I : ImpMap} {s : Lin.State} {im im' : Imp} {a
 theorem OSim.keeps_id (P : Lin.Prog) (I : ImpMap) : (OSim.id (costModel := costModel) P I).KeepsBlocks where
   blocks h := h ▸ rfl
   stack h _ hi hi' := by subst h; exact impAt_same hi hi'
+  lends h _ hi hi' hl := by subst h; exact impAt_lends hi hi' rfl rfl hl
 
 theorem OSim.keeps_idOps (P : Lin.Prog) (I : ImpMap) :
     (OSim.idOps (costModel := costModel) P I).KeepsBlocks where
   blocks h := h ▸ rfl
   stack h _ hi hi' := by subst h; rw [impAt_idOps] at hi'; exact impAt_same hi hi'
+  lends h _ hi hi' hl := by subst h; rw [impAt_idOps] at hi'; exact impAt_lends hi hi' rfl rfl hl
+
+/-- A state of the branch pass related to a source state at a call of an import is the source
+state up to its clock, so it makes the same call. -/
+theorem Branch.callSame {P P' : Lin.Prog} {FS : Array (Array (List RegAlloc.Branch.Fact))}
+    (hc : RegAlloc.Branch.Checked P P' FS) {I : ImpMap} {s t : Lin.State} {im : Imp} {args : List Operand}
+    {d : Nat} (hR : (Branch.osim (costModel := costModel) hc I).R s t) (hi : impAt P I s = some (im, args, d)) :
+    impAt P' I t = some (im, args, d) ∧ t = { s with clock := t.clock } := by
+  obtain ⟨_, u, hH, _, hA⟩ := hR
+  obtain ⟨fn, g, hf, hc', -⟩ := impAt_eq_some.1 hi
+  have hu := Branch.hops_zero hH hf hc' (.inr ⟨_, _, _, rfl⟩); subst u
+  obtain ⟨fn', hf', hok⟩ := hc.fn _ _ hf
+  obtain ⟨hc'', hcl, -⟩ := Branch.same_rw hok hc' (.inr ⟨_, _, _, rfl⟩)
+  have ht := Branch.agree_eq hA (by simpa [RegAlloc.Branch.clean] using hcl)
+  refine ⟨?_, ht⟩
+  rw [ht]; unfold impAt at hi ⊢; rw [hf] at hi; rw [hf']; simpa [hc', hc''] using hi
 
 /-- The branch pass keeps the block state: a related state at a call is the source state up to its
 clock, so it calls the same import. -/
@@ -235,22 +281,19 @@ theorem Branch.keeps {P P' : Lin.Prog} {FS : Array (Array (List RegAlloc.Branch.
     (hc : RegAlloc.Branch.Checked P P' FS) (I : ImpMap) :
     (Branch.osim (costModel := costModel) hc I).KeepsBlocks where
   blocks := fun ⟨_, _, hH, _, hA⟩ => hA.blocks.trans (by rw [hH.same])
-  stack := fun {s t im args d im' args' d'} ⟨_, u, hH, _, hA⟩ _ hi hi' => by
-    obtain ⟨fn, g, hf, hc', -⟩ := impAt_eq_some.1 hi
-    have hu := Branch.hops_zero hH hf hc' (.inr ⟨_, _, _, rfl⟩); subst u
-    obtain ⟨fn', hf', hok⟩ := hc.fn _ _ hf
-    obtain ⟨hc'', hcl, -⟩ := Branch.same_rw hok hc' (.inr ⟨_, _, _, rfl⟩)
-    have ht := Branch.agree_eq hA (by simpa [RegAlloc.Branch.clean] using hcl)
-    -- the target is the source up to its clock, at the same call
-    have hit : impAt P' I t = some (im, args, d) := by
-      rw [ht]; unfold impAt at hi ⊢; rw [hf] at hi; rw [hf']; simpa [hc', hc''] using hi
+  stack := fun hR _ hi hi' => by
+    obtain ⟨hit, -⟩ := Branch.callSame hc hR hi
     exact impAt_same hit hi'
+  lends := fun hR _ hi hi' hl => by
+    obtain ⟨hit, ht⟩ := Branch.callSame hc hR hi
+    exact impAt_lends hit hi' (by rw [ht]) (by rw [ht]) hl
 
 /-- The entry copies keep the block state, and related states call the same import. -/
 theorem EntryCopy.keeps (cp : Nat → List Nat) (zs : List (List Nat)) (P : Lin.Prog) (I : ImpMap) :
     (EntryCopy.osim (costModel := costModel) cp zs P I).KeepsBlocks where
   blocks h := h.blocks
   stack h _ hi hi' := by rw [EntryCopy.impAt_rel h] at hi'; exact impAt_same hi hi'
+  lends h _ hi hi' hl := by rw [EntryCopy.impAt_rel h] at hi'; exact impAt_lends hi hi' h.frame h.blocks hl
 
 /-- Allocation keeps the block state when each moved import has a stack at least the original's,
 because a call of an import is a call of the same function at the same position. -/
@@ -267,25 +310,70 @@ theorem Alloc.keeps {P P' : Lin.Prog} {maps : Array (Array RegAlloc.LocMap)}
     rw [hR.fn, hf'] at hf₂; cases hf₂
     rw [hR.pc, hci'] at hc₂; cases hc₂
     exact hS g im im' hg hg₂
+  lends := fun {s t im args d im' args' d'} hR hw hi hi' hl => by
+    replace hR : RegAlloc.Rel P maps s t := hR.resolve_right fun h => by rw [h.1] at hw; cases hw
+    obtain ⟨fn, g, hf, hci, hg⟩ := impAt_eq_some.1 hi
+    obtain ⟨fn', a', d₀, hf', hci', ha, -⟩ := Alloc.call_target hc hf hci
+    obtain ⟨fn₂, g₂, hf₂, hc₂, hg₂⟩ := impAt_eq_some.1 hi'
+    rw [hR.fn, hf'] at hf₂; cases hf₂
+    rw [hR.pc, hci'] at hc₂; cases hc₂
+    -- the moved import is lent the same ranges on the moved words
+    obtain ⟨im₂, hg₂', hmv⟩ := hI.some g im hg
+    rw [hg₂] at hg₂'; cases hg₂'
+    obtain ⟨-, -, -, -, hd, hs⟩ := hmv ⟨fun _ _ => ⟨0, [], 0⟩⟩ _ _ s.mem s.world (RegAlloc.argsOk_agree hR.frame ha)
+    rw [hR.blocks]; exact hl.of_eq hd hs
 
 /-! ## The guard carried backwards -/
+
+/-- A run writes no byte of no range. -/
+theorem WritesApartWhile.nil {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State} {d : Nat} :
+    WritesApartWhile costModel P I oracle s₀ [] d := fun _ _ _ _ _ => ⟨by simp, by simp⟩
+
+/-- The guard that a machine's placement gives implies the plain guard of a run that lends bytes of
+its blocks at each call of an import and writes no byte of the ranges `sh`, because those are the
+two clauses by which the machine's guard is weaker. -/
+theorem OApartSafeWhile.apart {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State}
+    {sh : List (UInt64 × Nat)} (hG : OApartSafeWhile costModel P I oracle s₀ sh)
+    (hL : CallsLend costModel P I oracle s₀) (hW : ∀ d, WritesApartWhile costModel P I oracle s₀ sh d) :
+    OApartWhile costModel P I oracle s₀ :=
+  fun n s hr hpre => hG n s hr hpre (fun m x _ hx hw => hL m x hx hw) (hW n)
 
 namespace OSim
 
 variable {P P' : Lin.Prog} {I I' : ImpMap} {oracle : Oracle}
 
+/-- Each call of an import that the open run of `P'` from `t₀` makes in a running world in its first
+`N` steps is related to a call of an import that the open run of `P` from `s₀` makes in a running
+world in its first `k` steps (proof-only). -/
+def Matched (L : OSim costModel P P' I I') (oracle : Oracle) (s₀ t₀ : Lin.State) (k N : Nat) : Prop :=
+  ∀ m < N, ∀ u im' args' d', (osem costModel P' I').run oracle t₀ m = some u → u.world.halted = false →
+    impAt P' I' u = some (im', args', d') →
+    ∃ j < k, ∃ x im args d, (osem costModel P I).run oracle s₀ j = some x ∧ x.world.halted = false ∧
+      impAt P I x = some (im, args, d) ∧ L.R x u
+
+/-- Under a refinement that keeps the block state, the matched calls of `P'` lend bytes of their
+blocks when the calls of `P` in the first `k` steps do. -/
+theorem Matched.lends {L : OSim costModel P P' I I'} (K : L.KeepsBlocks) {s₀ t₀ : Lin.State} {k N : Nat}
+    (hM : L.Matched oracle s₀ t₀ k N)
+    (hL : ∀ j x, j < k → (osem costModel P I).run oracle s₀ j = some x → x.world.halted = false → LendsAt P I x) :
+    ∀ m u, m < N → (osem costModel P' I').run oracle t₀ m = some u → u.world.halted = false →
+      LendsAt P' I' u := fun m u hm hu huw im' args' d' hi' => by
+  obtain ⟨j, hj, x, im, args, d, hx, hxw, hi, hR⟩ := hM m hm u im' args' d' hu huw hi'
+  exact K.lends hR hxw hi hi' (hL j x hj hx hxw im args d hi)
+
 /-- `OSim.follow` for a run of `P` whose calls of imports meet their preconditions before its end
 only: the state the run of `P` reaches is related to one that the run of `P'` reaches, whose calls
-of imports before it meet theirs. -/
+of imports before it meet theirs and are matched by calls of `P` before its end. -/
 theorem followUpTo (L : OSim costModel P P' I I') {s₀ t₀ : Lin.State} (h₀ : L.R s₀ t₀) :
     ∀ (k : Nat) {s : Lin.State}, (osem costModel P I).run oracle s₀ k = some s →
       (∀ m x im args d, m < k → (osem costModel P I).run oracle s₀ m = some x →
         x.world.halted = false → impAt P I x = some (im, args, d) →
         im.pre oracle (args.map (Operand.eval x.frame)) x.mem x.world) →
-      ∃ t N, (osem costModel P' I').run oracle t₀ N = some t ∧ L.R s t ∧ Covered costModel P' I' oracle t₀ N
+      ∃ t N, (osem costModel P' I').run oracle t₀ N = some t ∧ L.R s t ∧
+        Covered costModel P' I' oracle t₀ N ∧ L.Matched oracle s₀ t₀ k N
   | 0, s, h, _ => by
     cases h
-    exact ⟨t₀, 0, rfl, h₀, fun m hm => absurd hm (Nat.not_lt_zero _)⟩
+    exact ⟨t₀, 0, rfl, h₀, fun m hm => absurd hm (Nat.not_lt_zero _), fun m hm => absurd hm (Nat.not_lt_zero _)⟩
   | k + 1, s', h, hC => by
     rw [Sem.run_succ_right] at h
     cases hk : (osem costModel P I).run oracle s₀ k with
@@ -293,7 +381,7 @@ theorem followUpTo (L : OSim costModel P P' I I') {s₀ t₀ : Lin.State} (h₀ 
     | some s =>
       rw [hk] at h
       change ostep costModel P I oracle s = some s' at h
-      obtain ⟨t, N, hr, hR, hcov⟩ := followUpTo L h₀ k hk fun m x im args d hm => hC m x im args d (by omega)
+      obtain ⟨t, N, hr, hR, hcov, hM⟩ := followUpTo L h₀ k hk fun m x im args d hm => hC m x im args d (by omega)
       cases hw : s.world.halted
       · cases hi : impAt P I s with
         | some x =>
@@ -305,59 +393,115 @@ theorem followUpTo (L : OSim costModel P P' I I') {s₀ t₀ : Lin.State} (h₀ 
           have hto : ostep costModel P' I' oracle t = some (im'.exec oracle args' d' t) := by
             simp [ostep, htw, hi']
           have hpk := hC k s im args d (Nat.lt_succ_self k) hk hw hi
-          refine ⟨_, N + 1, by rw [Sem.run_add_of hr]; exact Sem.run_one hto, hR' hpk, ?_⟩
-          intro m hm u im₂ args₂ d₂ hu huw hiu
-          rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
-          · exact hcov m hm u im₂ args₂ d₂ hu huw hiu
-          · rw [hr] at hu; cases hu
-            rw [hi'] at hiu; cases hiu
-            exact hp hpk
+          refine ⟨_, N + 1, by rw [Sem.run_add_of hr]; exact Sem.run_one hto, hR' hpk, ?_, ?_⟩
+          · intro m hm u im₂ args₂ d₂ hu huw hiu
+            rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
+            · exact hcov m hm u im₂ args₂ d₂ hu huw hiu
+            · rw [hr] at hu; cases hu
+              rw [hi'] at hiu; cases hiu
+              exact hp hpk
+          · -- the new call is matched by the source's call at step `k`
+            intro m hm u im₂ args₂ d₂ hu huw hiu
+            rcases Nat.lt_succ_iff_lt_or_eq.1 hm with hm | rfl
+            · obtain ⟨j, hj, H⟩ := hM m hm u im₂ args₂ d₂ hu huw hiu
+              exact ⟨j, by omega, H⟩
+            · rw [hr] at hu; cases hu
+              exact ⟨k, Nat.lt_succ_self k, s, im, args, d, hk, hw, hi, hR⟩
         | none =>
           -- any other step: a quiet run of `P'`
           rw [ostep_of_quiet (fun _ => hi)] at h
           obtain ⟨t', n, hr', hq, hR', -⟩ := L.step hR hw hi h
-          refine ⟨t', N + n, by rw [Sem.run_add_of hr]; exact hr', hR', ?_⟩
-          intro m hm u im₂ args₂ d₂ hu huw hiu
-          by_cases hlt : m < N
-          · exact hcov m hlt u im₂ args₂ d₂ hu huw hiu
-          · obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
+          -- the quiet run makes no call
+          have hnew : ∀ m, N ≤ m → m < N + n → ∀ u, (osem costModel P' I').run oracle t₀ m = some u →
+              u.world.halted = false → impAt P' I' u = none := fun m h1 h2 u hu huw => by
+            obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le h1
             rw [Sem.run_add_of hr] at hu
-            rw [hq e (by omega) u hu huw] at hiu; cases hiu
+            exact hq e (by omega) u hu huw
+          refine ⟨t', N + n, by rw [Sem.run_add_of hr]; exact hr', hR', fun m hm u im₂ args₂ d₂ hu huw hiu => ?_,
+            fun m hm u im₂ args₂ d₂ hu huw hiu => ?_⟩
+          · by_cases hlt : m < N
+            · exact hcov m hlt u im₂ args₂ d₂ hu huw hiu
+            · rw [hnew m (by omega) hm u hu huw] at hiu; cases hiu
+          · by_cases hlt : m < N
+            · obtain ⟨j, hj, H⟩ := hM m hlt u im₂ args₂ d₂ hu huw hiu
+              exact ⟨j, by omega, H⟩
+            · rw [hnew m (by omega) hm u hu huw] at hiu; cases hiu
       · -- a halted state stutters
         simp [ostep, hw] at h; subst h
-        exact ⟨t, N, hr, hR, hcov⟩
+        exact ⟨t, N, hr, hR, hcov, fun m hm u im₂ args₂ d₂ hu huw hiu => by
+          obtain ⟨j, hj, H⟩ := hM m hm u im₂ args₂ d₂ hu huw hiu
+          exact ⟨j, by omega, H⟩⟩
 
-/-- A refinement that keeps the block state carries the guard `OApartWhile` from a state of `P'`
-back to a related state of `P`. A state of the run of `P` whose earlier calls of imports meet their
-preconditions is related to a state of the run of `P'` whose earlier calls meet theirs
-(`followUpTo`), where the guard holds; the two have the same blocks, and a call of an import of `P`
-there is matched by one of `P'` whose stack is no smaller. -/
+/-- A refinement that keeps the block state carries the guard `OApartSafeWhile` with no ranges
+from a state of `P'` back to a related state of `P`. A state of the run of `P` whose earlier calls of
+imports meet their preconditions and lend bytes of their blocks is related to a state of the run of
+`P'` whose earlier calls meet theirs (`followUpTo`) and lend bytes of theirs, because each is
+matched by a call of `P` (`Matched.lends`), so the guard holds there; the two states have the same
+blocks, and a call of an import of `P` there is matched by one of `P'` whose stack is no smaller. -/
 theorem apartBack (L : OSim costModel P P' I I') (K : L.KeepsBlocks) {s₀ t₀ : Lin.State}
-    (h₀ : L.R s₀ t₀) (hA : OApartWhile costModel P' I' oracle t₀) :
-    OApartWhile costModel P I oracle s₀ := by
-  intro n s hs hpre
-  obtain ⟨t, N, ht, hR, hcov⟩ := L.followUpTo h₀ n hs hpre
-  have hG := hA N t ht fun m x im args d hm hx hxw hix => hcov m hm x im args d hx hxw hix
+    (h₀ : L.R s₀ t₀) (hA : OApartSafeWhile costModel P' I' oracle t₀ []) :
+    OApartSafeWhile costModel P I oracle s₀ [] := by
+  intro n s hs hpre hlend _
+  obtain ⟨t, N, ht, hR, hcov, hM⟩ := L.followUpTo h₀ n hs hpre
+  have hG := hA N t ht (fun m x im args d hm hx hxw hix => hcov m hm x im args d hx hxw hix)
+    (hM.lends K hlend) WritesApartWhile.nil
   refine ⟨K.blocks hR ▸ hG.1, fun hw im args d hi data hd => ?_⟩
   obtain ⟨im', args', d', hi', -⟩ := L.call (oracle := oracle) hR hw hi
   have hp := hG.2 (by rw [L.world hR]; exact hw) im' args' d' hi' data
     (Nat.le_trans hd (K.stack hR hw hi hi'))
   rwa [K.blocks hR] at hp
 
+/-- From related states, a refinement that keeps the block state carries the lending of the calls
+of imports forward over a run that starts with a quiet run of `P'` and ends: when the open call of
+`P` ends and its calls of imports meet their preconditions and lend bytes of their blocks, the calls
+of `P'` lend bytes of theirs. Up to the end each call of `P'` is matched by a call of `P`
+(`followUpTo`), and after it the run of `P'` stays where it stopped. -/
+theorem callsLend_pre (L : OSim costModel P P' I I') (K : L.KeepsBlocks) {g g' : Nat} {f f' : Frame}
+    {h : Heap} {w : World} {b : Blocks} {o : Outcome} {clk n₀ : Nat} {t₁ : Lin.State}
+    (hpre : (osem costModel P' I').run oracle (linEntry g' f' h w b) n₀ = some t₁)
+    (hq : Quiet costModel P' I' oracle (linEntry g' f' h w b) n₀)
+    (h₀ : L.R (linEntry g f h w b) t₁)
+    (hret : OReturns costModel P I oracle g f h w b o clk)
+    (hC : CallsMeet costModel P I oracle (linEntry g f h w b))
+    (hL : CallsLend costModel P I oracle (linEntry g f h w b)) :
+    CallsLend costModel P' I' oracle (linEntry g' f' h w b) := by
+  obtain ⟨n, s, hr, -, -, -, hend⟩ := hret
+  obtain ⟨t, N, hr', hR, -, hM⟩ := L.followUpTo h₀ n hr fun m x im args d _ hx hxw hix => hC m x im args d hx hxw hix
+  have hft : OFinal P' t := L.final hR (hend.imp _root_.id fun ⟨fn, a, b, c, _⟩ => ⟨fn, a, b, c⟩)
+  intro m u hu huw im args d hiu
+  -- the quiet start calls no import
+  by_cases hm0 : m < n₀
+  · rw [hq m hm0 u hu huw] at hiu; cases hiu
+  obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hm0)
+  rw [Sem.run_add_of hpre] at hu
+  by_cases hlt : m < N
+  · exact hM.lends K (fun j x _ hx hxw => hL j x hx hxw) m u hlt hu huw im args d hiu
+  · -- past the end the run of `P'` stays at a state where it stops, which calls no import
+    obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
+    rw [Sem.run_add_of hr'] at hu
+    obtain rfl := orun_from_final hft hu
+    rcases hft with hh | ⟨fn, -, hf, hi⟩
+    · rw [hh] at huw; cases huw
+    · simp [impAt, hf, hi] at hiu
+
 end OSim
 
-/-- The guard `OApartWhile` from a state holds after a quiet run from it, because the quiet run
-calls no import. -/
-theorem OApartWhile.of_quiet {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {t₀ t₁ : Lin.State} {a : Nat}
-    (hr : (osem costModel P I).run oracle t₀ a = some t₁) (hq : Quiet costModel P I oracle t₀ a)
-    (hA : OApartWhile costModel P I oracle t₀) : OApartWhile costModel P I oracle t₁ := by
-  intro n s hs hpre
-  refine hA (a + n) s (by rw [Sem.run_add_of hr]; exact hs) fun m x im args d hm hx hxw hix => ?_
-  by_cases hlt : m < a
-  · rw [hq m hlt x hx hxw] at hix; cases hix
-  · obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
+/-- The guard `OApartSafeWhile` from a state whose run writes no byte of the ranges `sh` holds with
+no ranges after a quiet run from it, because the quiet run calls no import. -/
+theorem OApartSafeWhile.of_quiet {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {t₀ t₁ : Lin.State} {a : Nat}
+    {sh : List (UInt64 × Nat)} (hr : (osem costModel P I).run oracle t₀ a = some t₁)
+    (hq : Quiet costModel P I oracle t₀ a) (hA : OApartSafeWhile costModel P I oracle t₀ sh)
+    (hW : ∀ d, WritesApartWhile costModel P I oracle t₀ sh d) : OApartSafeWhile costModel P I oracle t₁ [] := by
+  intro n s hs hpre hlend _
+  refine hA (a + n) s (by rw [Sem.run_add_of hr]; exact hs) (fun m x im args d hm hx hxw hix => ?_)
+    (fun m x hm hx hxw im args d hix => ?_) (hW _)
+  all_goals
+    by_cases hlt : m < a
+    · rw [hq m hlt x hx hxw] at hix; cases hix
+    obtain ⟨e, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hlt)
     rw [Sem.run_add_of hr] at hx
-    exact hpre e x im args d (by omega) hx hxw hix
+  · exact hpre e x im args d (by omega) hx hxw hix
+  · exact hlend e x (by omega) hx hxw im args d hix
 
 /-! ## The passes of a compiled module -/
 
@@ -439,14 +583,24 @@ theorem Part.passesEntry {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle
     kf.trans ((EntryCopy.keeps _ _ _ _).trans (Alloc.keeps hck hI' hS)), hr₂, hq₂,
     by simp only [linEntry] at hc₂; omega, ⟨_, ef _ _ _ _ _, t₁, hR₁, hR₂⟩⟩
 
+/-- The open run of a halted entry makes no call of an import in a running world, so it lends
+bytes of its blocks at every call. -/
+theorem callsLend_halted {P : Lin.Prog} {I : ImpMap} {oracle : Oracle} {g : Nat} {f : Frame} {h : Heap}
+    {w : World} {b : Blocks} (hw : w.halted = true) : CallsLend costModel P I oracle (linEntry g f h w b) :=
+  fun n s hs hsw => by
+    rw [ostep_run_halted (by simpa [linEntry] using hw) n] at hs; cases hs
+    simp [linEntry, hw] at hsw
+
 /-- The passes keep one open call of a function of a compiled module. Let the imports `I'` of the
 allocated view be the imports `I` of the view before the passes moved to the allocation's entry
 maps, with stacks no smaller, and let the frame `f` agree with the frame `G` under function `g`'s
-entry map, where `G` is zero in each slot that `g` zeroes at its entry. When the open call of `g` before the passes from `G` ends and every call of an import
-that it makes meets the import's precondition, then the open call of `g` in the allocated view from
+entry map, where `G` is zero in each slot that `g` zeroes at its entry. When the open call of `g`
+before the passes from `G` ends and every call of an import that it makes meets the import's
+precondition and lends bytes of its blocks, then the open call of `g` in the allocated view from
 `f`, with the same heap, world and blocks, ends with the same outcome, after ticks worth no more,
-and every call of an import that it makes meets the import's precondition too. A halted world stops
-both calls at their entry; otherwise `Part.passesEntry` gives the related states. -/
+and every call of an import that it makes meets the import's precondition and lends bytes of its
+blocks too. A halted world stops both calls at their entry; otherwise `Part.passesEntry` gives the
+related states. -/
 theorem Part.allocCall {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
     {h : Heap} {w : World} {b : Blocks} {o : Outcome} {clk : Nat} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
@@ -454,38 +608,44 @@ theorem Part.allocCall {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} 
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
     (hz : ∀ y ∈ P.zerosAt.getD g [], G y = 0)
     (hret : OReturns costModel P.viewPre I oracle g G h w b o clk)
-    (hmeet : CallsMeet costModel P.viewPre I oracle (linEntry g G h w b)) :
+    (hmeet : CallsMeet costModel P.viewPre I oracle (linEntry g G h w b))
+    (hlend : CallsLend costModel P.viewPre I oracle (linEntry g G h w b)) :
     ∃ clk', clk' ≤ clk ∧ OReturns costModel (viewP P.out P.passes) I' oracle g f h w b o clk' ∧
-      CallsMeet costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) := by
+      CallsMeet costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) ∧
+      CallsLend costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) := by
   cases hw : w.halted
   case true =>
     obtain ⟨h₁, h₂⟩ := oreturns_halted (P' := viewP P.out P.passes) (I' := I') (g' := g) (f' := f) hw hret
-    exact ⟨clk, Nat.le_refl _, h₁, h₂⟩
-  obtain ⟨L, t, n, -, hr, hq, hc, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hz hw
+    exact ⟨clk, Nat.le_refl _, h₁, h₂, callsLend_halted hw⟩
+  obtain ⟨L, t, n, K, hr, hq, hc, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hz hw
   obtain ⟨clk', hle, hO⟩ := L.oreturns_pre hr hc h₀ hret hmeet
-  exact ⟨clk', hle, hO, L.callsMeet_pre hr hq h₀ hret hmeet⟩
+  exact ⟨clk', hle, hO, L.callsMeet_pre hr hq h₀ hret hmeet, L.callsLend_pre K hr hq h₀ hret hmeet hlend⟩
 
 /-- The guard of the allocated view gives the guard of the view before the passes: under the
 hypotheses of `Part.allocCall`, when the open run of `g` in the allocated view from `f` satisfies
-`OApartWhile`, so does the open run of `g` before the passes from `G`. A halted world stops the run
-at its entry, whose blocks are the same in both; otherwise `OSim.apartBack` carries the guard from
-the state that `Part.passesEntry` relates to the entry. -/
+`OApartSafeWhile` for the ranges `sh` and writes no byte of them, the open run of `g` before the
+passes from `G` satisfies `OApartSafeWhile` with no ranges. A halted world stops the run at its
+entry, whose blocks are the same in both; otherwise `OSim.apartBack` carries the guard from the
+state that `Part.passesEntry` relates to the entry, past the quiet entry instructions
+(`OApartSafeWhile.of_quiet`). -/
 theorem Part.apartPre {P : Part} {I I' : List Imp} {g : Nat} {oracle : Oracle} {G f : Frame}
-    {h : Heap} {w : World} {b : Blocks} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
+    {h : Heap} {w : World} {b : Blocks} {sh : List (UInt64 × Nat)} (hC : ModRun (x64Tgt P.o) P.o P.s P.out P.passes)
     (hp : P.passes.p ≠ []) (hlen : I.length = P.base) (hI : Alloc.ImpsMoved P.viewPre P.passes.maps I I')
     (hS : ∀ g im im', Imp.ofList I g = some im → Imp.ofList I' g = some im' → im.stack ≤ im'.stack)
     (hA : RegAlloc.Agree (RegAlloc.mapOf P.passes.maps g 0) G f)
     (hz : ∀ y ∈ P.zerosAt.getD g [], G y = 0)
-    (hG : OApartWhile costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b)) :
-    OApartWhile costModel P.viewPre I oracle (linEntry g G h w b) := by
+    (hG : OApartSafeWhile costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) sh)
+    (hW : ∀ d, WritesApartWhile costModel (viewP P.out P.passes) I' oracle (linEntry g f h w b) sh d) :
+    OApartSafeWhile costModel P.viewPre I oracle (linEntry g G h w b) [] := by
   cases hw : w.halted
   case true =>
     -- both runs stay at their entries, which have the same blocks
-    have h0 := hG 0 _ rfl fun _ _ _ _ _ hlt => absurd hlt (Nat.not_lt_zero _)
-    intro n s hs _
+    have h0 := hG 0 _ rfl (fun _ _ _ _ _ hlt => absurd hlt (Nat.not_lt_zero _))
+      (fun _ _ hlt => absurd hlt (Nat.not_lt_zero _)) (hW 0)
+    intro n s hs _ _ _
     rw [ostep_run_halted (by simpa [linEntry] using hw) n] at hs; cases hs
     exact ⟨h0.1, fun hw' => by simp [linEntry, hw] at hw'⟩
   obtain ⟨L, t, n, K, hr, hq, -, h₀⟩ := Part.passesEntry (oracle := oracle) (b := b) hC hp hlen hI hS hA hz hw
-  exact L.apartBack K h₀ (OApartWhile.of_quiet hr hq hG)
+  exact L.apartBack K h₀ (OApartSafeWhile.of_quiet hr hq hG hW)
 
 end Millipede.Comp.X64

@@ -373,13 +373,14 @@ variable {P P' : Lin.Prog} {maps : Array (Array LocMap)}
 moved to the locations of the callee's entry map `E`: on argument words that agree under `E` it
 has the same meaning and cost, its precondition holds when `im`'s does, and a call from a running
 world that meets `im`'s precondition and leaves the world running returns `n` words, the callee's
-count in the program before allocation. This is proof-only. -/
+count in the program before allocation, and it is lent the same ranges. This is proof-only. -/
 def ImpMoved (E : LocMap) (n : Nat) (im im' : Imp) : Prop :=
   ∀ oracle (vs vs' : List UInt64) h w, Agree E (Frame.ofList vs) (Frame.ofList vs') →
     im'.mean oracle vs' h w = im.mean oracle vs h w ∧ im'.cost oracle vs' h w = im.cost oracle vs h w ∧
     (im.pre oracle vs h w → im'.pre oracle vs' h w) ∧
     (w.halted = false → im.pre oracle vs h w → (im.mean oracle vs h w).world.halted = false →
-      (im.mean oracle vs h w).rets.length = n)
+      (im.mean oracle vs h w).rets.length = n) ∧
+    im'.data vs' = im.data vs ∧ im'.shared vs' = im.shared vs
 
 /-- The imports `I'` of the allocated program `P'` are the imports `I` of `P` moved to the entry
 maps `maps` of the allocation, function by function. This is proof-only. -/
@@ -504,7 +505,7 @@ def osim (hc : Checked P P' maps) {I I' : ImpMap} (hI : ImpsMoved P maps I I') :
     obtain ⟨fn', args', d', hf', hci', ha, hr⟩ := call_target hc hf hci
     obtain ⟨im', hg', hmv⟩ := hI.some g im hg
     have hA := argsOk_agree hR.frame ha
-    obtain ⟨hmean, hcost, hpre, hlen⟩ := hmv oracle _ _ s.mem s.world hA
+    obtain ⟨hmean, hcost, hpre, hlen, -⟩ := hmv oracle _ _ s.mem s.world hA
     have hit : impAt P' I' t = some (im', args', d') := by
       unfold impAt; rw [hR.fn, hf', hR.pc]; simp [hci', hg']
     refine ⟨im', args', d', hit, fun hp => ?_, ?_, ?_⟩

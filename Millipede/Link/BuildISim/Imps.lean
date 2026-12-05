@@ -13,8 +13,8 @@ public import Millipede.Link.BuildISim.PassOpen
 Register allocation moves the argument words of each call of an import to the locations of the
 callee's entry map, so an import of the allocated view reads its words where that map puts them.
 When an import reads its words only there (`Imp.ReadsAt`), the same import seen before allocation
-reads the words of its call placed by the map (`Imp.before`), and allocation moves the arguments
-from it to the allocated import (`Alloc.ImpMoved`). This gives the imports of a module's view before
+reads the words of its call placed by the map and is lent the ranges they give (`Imp.before`), and
+allocation moves the arguments from it to the allocated import (`Alloc.ImpMoved`). This gives the imports of a module's view before
 the passes from the module's own imports. An export that the link gives a module for an import
 reads its words only there, because it reads only words its signature marks live at entry and
 the compile checks that each such location is one of the entry map's (`Mod.entryMapped`).
@@ -55,12 +55,14 @@ theorem movedArgs_agree {E : RegAlloc.LocMap} {vs vs' : List UInt64}
   rw [hc, h p hp]
 
 /-- The import `im` of the allocated program seen before allocation: it runs `im` on the call's
-words placed by the entry map `E`. This is data, which only proofs read. -/
+words placed by the entry map `E`, and is lent the ranges that `im` is lent on those words. This is data, which only proofs read. -/
 noncomputable def Imp.before (E : RegAlloc.LocMap) (im : Imp) : Imp where
   mean oracle vs h w := im.mean oracle (movedArgs E vs) h w
   cost oracle vs h w := im.cost oracle (movedArgs E vs) h w
   stack := im.stack
   pre oracle vs h w := im.pre oracle (movedArgs E vs) h w
+  data vs := im.data (movedArgs E vs)
+  shared vs := im.shared (movedArgs E vs)
 
 /-- An import that reads its words only at the locations of its entry map `E` and returns `n`
 words is the allocation's move of the import `Imp.before E` it makes. -/
@@ -69,7 +71,7 @@ theorem Imp.before_moved {E : RegAlloc.LocMap} {n : Nat} {im : Imp} (hr : im.Rea
   intro oracle vs vs' h w hA
   have hl := movedArgs_agree hA
   exact ⟨(hr.mean _ _ _ _ _ hl).symm, (hr.cost _ _ _ _ _ hl).symm, hr.pre _ _ _ _ _ hl,
-    fun hw hp => hr.rets _ _ _ _ hw hp⟩
+    fun hw hp => hr.rets _ _ _ _ hw hp, (hr.lends _ _ hl).1.symm, (hr.lends _ _ hl).2.symm⟩
 
 /-- The imports before allocation of the imports `I` of an allocation with entry maps `maps`. This
 is data, which only proofs read. -/
@@ -120,7 +122,8 @@ theorem ImpShape.readsAt {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} {sg 
       ∃ p ∈ sg.entry, p.2 = k + Compile.x64Args.getD j 0 :=
     fun j hj hr => hs.liveMapped sg hsg _ (hs.reads sg hsg j hj hr)
   refine ⟨fun oracle vs vs' h w hA => ?_, fun oracle vs vs' h w hA => ?_,
-    fun oracle vs vs' h w hA hp => ?_, fun oracle vs h w hw hp _ => ?_⟩
+    fun oracle vs vs' h w hA hp => ?_, fun oracle vs h w hw hp _ => ?_,
+    fun vs vs' hA => by simp only [Export.imp, argWords_congr hE hA, and_self]⟩
   · simp only [Export.imp, argWords_congr hE hA]
   · simp only [Export.imp, argWords_congr hE hA]
   · simpa only [Export.imp, argWords_congr hE hA] using hp

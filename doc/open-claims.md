@@ -141,13 +141,17 @@ are not affected.
   `Imp.before` of the entry map, so a bridge to `Imp.bySig` at `x64Entry`), the exit code to give
   `IfaceAnswers`, and `FLib.optimize_body_steps` for the optimised body's steps.
 - `MemberPlace.Statement` — Millipede/Link/BuildISim/Member.lean — that in the allocated view some
-  placement of the member's blocks meets the guard `OApartSafeWhile`, that a guarded run meets
-  `OApartWhile`, `CallsLend` and `SharedApart`, and that two guarded placements give the caller the
-  same outcome (`endOf`). The last clause does not follow from `IfaceAnswers` at every placement:
-  `IfaceAnswers` fixes neither the bytes of a copy passed by address, which is lent writable with no
-  promised value, nor padding that `RetAt`/`OutsDenote` do not read, and `endOf` reports every byte
-  of the writable lent ranges. It needs that the compiled run's writes to lent ranges do not depend
-  on the placement, from the body's simulation.
+  placement of the member's blocks meets the guard `OApartSafeWhile` and a guarded run writes no
+  shared byte (`SharedApart`), that before the passes the run lends bytes of its blocks at each call
+  of an import (`CallsLend`) under the guard with no ranges, and that two guarded placements give
+  the caller the same outcome (`endOf`). The lending needs the body simulation of
+  `MemberRun.Statement` (the lowered code passes addresses inside its blocks); `Part.apartPre` and
+  `Part.allocCall` carry it through the passes. The last clause does not follow from `IfaceAnswers`:
+  it fixes neither the bytes of a copy passed by address nor padding that `RetAt`/`OutsDenote` do
+  not read, while `endOf` reports every byte of the writable lent ranges. `endOf` cannot report
+  fewer bytes, because `ModuleAbi` equates the machine's memory after the call with the outcome's
+  bytes and a `Meaning` is a function, so the clause needs that the compiled run's writes to lent
+  ranges do not depend on the placement, from the body's simulation.
 - `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
   meaning and leaves out slice parameters, and both are fixed in the caller's contract
   `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). Its entry gives a slice argument's whole
@@ -171,12 +175,11 @@ are not affected.
   `LibRootI.stepCost` per step (`ORuns`). It needs the body simulation that `MemberPre.Statement`
   needs, applied to the lowered `init` and `step` (`Mod.mainL`), and the reactor loop's boundary
   marks.
-- `RootPlace.Statement` — Millipede/Link/BuildISim/Root.lean — that the root's open run in the
-  allocated view, under the machine's guard `OApartSafeWhile`, lends bytes of its blocks at each call
-  of an import (`CallsLend`); `OApartSafeWhile.apart` derives the plain guard `OApartWhile` from it.
-  It needs the body simulation of `RootPre.Statement` to show that the lowered `init` and `step` pass
-  addresses within the run's blocks, carried through the passes, whose relations keep the blocks but
-  whose `Alloc.ImpMoved` does not yet say that a moved import lends the same bytes.
+- `RootPlace.Statement` — Millipede/Link/BuildISim/Root.lean — that the root's open run before the
+  passes, under the guard `OApartSafeWhile` with no ranges, lends bytes of its blocks at each call of
+  an import (`CallsLend`). It needs the body simulation of `RootPre.Statement` to show that the
+  lowered `init` and `step` pass addresses within the run's blocks. The passes carry the guard back
+  (`Part.apartPre`) and the lending forward (`PassBoundary.chain`).
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
   its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
   of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of
