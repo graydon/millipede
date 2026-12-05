@@ -353,6 +353,14 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
   for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, a hypothesis until the build
   lowers the library itself), and takes the safety of every member's body, which `ModuleSimI` does not give.
+- `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
+  its stack bounds read: the function a call of each member reaches, and that each own member's and
+  the entry function's bound before the passes is within its count with each callee at its own bound.
+  From them `BuildIStackFacts.export_stack_le` and `root_openBound_le` prove the stack parts of
+  `ModuleSimI`. They wait for the build's shape, and the members' fact does not hold of `addFnSig`
+  as it is: its own block holds the result (`fnFrameSig.data` adds `r.size`), which `Exp.callStack`
+  leaves out, so a member with a large result uses more stack than its count; a function of no
+  parameters that returns two words already uses eight bytes more.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through

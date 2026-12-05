@@ -363,3 +363,4 @@ public import Millipede.Link.ImpSigHook
 public import Millipede.Link.FnSigEntry
 public import Millipede.Link.BuildIFactsHyp
 public import Millipede.Link.ExportRealize
+public import Millipede.Link.StackI
