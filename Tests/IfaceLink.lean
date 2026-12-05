@@ -101,12 +101,10 @@ def useI : ModSrcI where
 theorem nil_eq (a : FEnv []) : a = .nil := by cases a; rfl
 
 /-- `libI`'s export of `bump` meets its interface. Its member means what `bump.exp` means, by
-`bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. Its
-body meets its obligations by `bump.lsafe`, which `mp def` proves. Its body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
+`bump.close_eq`, and that meaning, which kernel reduction computes, meets the postcondition. Its body's run takes at most the body's static cost (`Exp.exec_steps_le`), which is the declared charge,
 and its stack bytes are the declared bytes. -/
 theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
   refine ExportIfaceOk.of_closed _ bump.exp (fun oracle calleeSems => ?_) (fun oracle env w _ => ?_)
-    ⟨_, rfl, fun oracle calleeSems _ env w hwf _ => ?_⟩
     ⟨_, rfl, fun oracle calleeSems _ env w _ => Nat.le_trans (Exp.exec_steps_le _ _ _ _ _) ?_⟩ ?_
   · -- the member is `bump.lexp` under the meaning of `bump.closure`'s no callees
     funext env w
@@ -119,14 +117,12 @@ theorem bump_meets : ExportIfaceOk libI ⟨bumpConv, .here⟩ := by
       cases rest
       show bumpPost (.cons x .nil) w _
       simp only [bumpPost]; exact ⟨rfl, rfl⟩
-  · -- the body's obligations, which `mp def` proves as `bump.lsafe`
-    rw [nil_eq (FEnv.pull _ _)]
-    exact bump.lsafe oracle .nil ⟨FEnv.halts_nil, fun m => nomatch m⟩ env w ⟨hwf, trivial⟩
   · simp [IfaceDecl.callCost, bumpConv, bumpDecl, IfaceConv.ofRef, CostExp.evalArgs] <;> exact Nat.le_refl _
   · decide
 
 /-- The two modules fit together: `useI`'s import resolves to `libI`'s export, whose interface is
-the import's, and the export meets its interface. -/
+the import's, the export meets its interface, and `bump`'s body meets its obligations by
+`bump.lsafe`, which `mp def` proves. -/
 theorem linkSrc : LinkSrcI [libI, useI] where
   resolves i hi x hx := by
     match i, hi with
@@ -141,6 +137,18 @@ theorem linkSrc : LinkSrcI [libI, useI] where
     · obtain rfl := List.mem_singleton.1 he
       exact bump_meets
     · exact absurd he List.not_mem_nil
+  ownSafe m hm calleeSems _ := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    intro s n B hB oracle env w hwf _
+    rcases hm with rfl | rfl
+    · -- `libI`'s one body is `bump`'s, whose obligations `mp def` proves
+      cases n with
+      | here =>
+        cases hB
+        rw [nil_eq (FEnv.pull _ _)]
+        exact bump.lsafe oracle .nil ⟨FEnv.halts_nil, fun m => nomatch m⟩ env w ⟨hwf, trivial⟩
+      | there n => nomatch n
+    · simp [useI, FLib.body] at hB
 
 /-- At the link's meaning, `useI`'s import of `bump`, called from any world, leaves its
 referent 5 larger and the world unchanged. It is `bump`'s postcondition, which the link's meaning

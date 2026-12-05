@@ -328,17 +328,22 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   (Millipede/Top/ModFrontI.lean) proves it for `Mod.buildIW`, which refuses a module with C functions or
   a library module with an export that takes a reference. The interface link reads `Part.CompiledI`
   instead, which admits reference exports; its proof for the body-free build waits for that build.
-- `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module a body-free build accepts
-  gives a compiled part (`BuiltPartI`, `Part.CompiledI`) with `ModuleSimI`: at every meaning of its
-  imports that meets their postconditions, the module meets its contracts wherever a link places it
-  (`ModulePlaced`), each export whose body runs within its declared charge and stack meets its
+- `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module without C functions that a
+  body-free build accepts gives a compiled part (`BuiltPartI`, `Part.CompiledI`) with `ModuleSimI`: at
+  every meaning of its imports that meets their postconditions and only appends events, with machine
+  imports that meet the interfaces and have the shapes of the recorded signatures, references included
+  (`ImpsShaped`, Millipede/Link/ImpShapeI.lean), a module without the entry function meets its contracts
+  wherever a link places it (`ModulePlaced`), each export whose body runs within its declared charge and stack meets its
   interface within them at the module's meaning, and the root module runs every program whose events,
   step bounds and stack bound (`LibRootI.stackBound`) cover the root's, where the root charges each
   import its declared charge and stack. It needs the body-free build over the general lowering
   (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
-  compiled layout that the proof of the build must confirm.
+  compiled layout that the proof of the build must confirm. The machine proof of a module that calls an
+  import taking a reference needs siblings of the word-only `ImpShape` facts (`ownsNone`,
+  `sharesNone`). Modules that call C functions are left out until C interop compiles them to the same
+  target.
 - `ImpSigHook.Statement` — Millipede/Link/ExportRealize.lean — that imports meeting their interfaces
   (`ImpsIface`) give hooks that realize their meanings before register allocation. `ImpIface.sigHook`
   (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning
@@ -352,7 +357,7 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
   for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, a hypothesis until the build
-  lowers the library itself), and takes the safety of every member's body, which `ModuleSimI` does not give.
+  lowers the library itself), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
 - `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
   its stack bounds read: the function a call of each member reaches, and that each own member's and
   the entry function's bound before the passes is within its count with each callee at its own bound.

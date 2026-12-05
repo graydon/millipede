@@ -41,9 +41,9 @@ abbrev stepSig : FSig := ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env =>
 /-- The modes of `A.sum2`'s parameters: its length word owned and its slice shared. -/
 abbrev sum2Modes : RModes [Ty.usize, Ty.u64.view 4] [] := .own (.shr .nil)
 
-/-- The interface of a function of one word with symbol `n`. -/
+/-- The interface of a function of one word with symbol `n`, which declares at most 4096 bytes of stack. -/
 def wordDecl (n : String) : IfaceDecl :=
-  { name := n, fsig := wordSig, post := fun _ _ _ => True, decl := ⟨n, 0⟩, ceil := 0, stackCeil := 0 }
+  { name := n, fsig := wordSig, post := fun _ _ _ => True, decl := ⟨n, 0⟩, ceil := 0, stackCeil := 4096 }
 
 /-- The interface of a function of one word with symbol `n`, whose result is its whole Core result. -/
 def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
@@ -53,7 +53,7 @@ def wordIface (n : String) : IfaceConv := .ofValue (wordDecl n)
 def ifMix := wordIface "Millipede.Tests.Sep.A.mix"
 def ifTwist : IfaceConv := .ofValue
   { name := "Millipede.Tests.Sep.A.twist", fsig := word2Sig, post := fun _ _ _ => True,
-    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩, ceil := 0, stackCeil := 0 }
+    decl := ⟨"Millipede.Tests.Sep.A.twist", 0⟩, ceil := 0, stackCeil := 4096 }
 def ifKeep := wordIface "Millipede.Tests.Sep.A.keep"
 def ifBig := wordIface "Millipede.Tests.Sep.A.big"
 def ifExtra := wordIface "Millipede.Tests.Sep.A.extra"
@@ -61,7 +61,7 @@ def ifExtra := wordIface "Millipede.Tests.Sep.A.extra"
 def sum2Decl : IfaceDecl :=
   { name := "Millipede.Tests.Sep.A.sum2", fsig := sum2Sig, post := fun _ _ _ => True,
     conv := SigConv.ofModes sum2Modes Ty.u64, decl := ⟨"Millipede.Tests.Sep.A.sum2", 0⟩,
-    ceil := 0, stackCeil := 0 }
+    ceil := 0, stackCeil := 4096 }
 def ifSum2 : IfaceConv := .ofRef sum2Decl rfl
 def ifAddN3 := wordIface "Millipede.Tests.Sep.A.addN$3"
 def ifAddN5 := wordIface "Millipede.Tests.Sep.A.addN$5"
@@ -239,11 +239,24 @@ def srcBWide : ModSrcI :=
 #eval (Mod.frontI {} srcCRef).map (·.name)
 
 -- B's view of `twist` with another convention than A records is refused at B's build.
-/-- info: Except.error "module Tests.Sep.B: the signature of import Millipede.Tests.Sep.A.twist records another convention than its interface" -/
+/-- info: Except.error "module Tests.Sep.B: the signature of import Millipede.Tests.Sep.A.twist records another convention or more stack than its interface" -/
 #guard_msgs in
 #eval show Except String String from do
   let outs ← Mod.buildAllI {} [srcA]
   (Mod.buildI {} srcBWide (Mod.sigsOf outs)).map (·.name)
+
+/-- B with an interface of `twist` that declares no stack. -/
+def srcBNoStack : ModSrcI :=
+  { srcB with
+    imports := [ifAddN3, ifMix, { ifTwist with decl := { ifTwist.decl with stackCeil := 0 } }]
+    stubs := .cons (.val (0 : UInt64)) (.cons (.val (0 : UInt64)) (.cons (.val (0 : UInt64)) .nil)) }
+
+-- B's view of `twist` with a smaller stack ceiling than the stack A records is refused at B's build.
+/-- info: Except.error "module Tests.Sep.B: the signature of import Millipede.Tests.Sep.A.twist records another convention or more stack than its interface" -/
+#guard_msgs in
+#eval show Except String String from do
+  let outs ← Mod.buildAllI {} [srcA]
+  (Mod.buildI {} srcBNoStack (Mod.sigsOf outs)).map (·.name)
 
 -- B built before A finds no signature for its imports.
 #guard !(Mod.buildAllI {} [srcB, srcA, srcC]).toBool

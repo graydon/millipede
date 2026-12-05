@@ -26,7 +26,7 @@ back through the result. The convention compiled for each export must be its int
 (`ModSrcI.exportConvOk`), and the convention at which each import's call sites are lowered must be
 the import's interface's (`ModSrcI.firstStubOff`). A slice parameter must be followed by its length.
 `Mod.buildI` also refuses an import whose recorded signature has another convention than its
-interface (`ModSrcI.firstSigOff`).
+interface or records more stack than the interface's ceiling (`ModSrcI.firstSigOff`).
 
 ## Theorem map
 
@@ -81,10 +81,13 @@ def inPlaceOk (m : ModSrcI) (n : String) : Bool :=
     | some d => d.body.memOk
     | none => x.outs.isEmpty && x.decl.conv == SigConv.ofTypes x.decl.fsig.params x.decl.fsig.ret
 
-/-- The first import whose signature in `sigs` is missing or records another convention than the
-import's interface, if any. -/
+/-- The first import whose signature in `sigs` is missing, records another convention than the
+import's interface, or records more stack than the interface's ceiling, if any. The compile charges
+an import the stack its signature records, so this check keeps each export's recorded stack within
+the stack that the module's interfaces declare. -/
 def firstSigOff (m : ModSrcI) (sigs : String → Option Mod.Sig) : Option String :=
-  (m.imports.find? fun x => (sigs x.decl.name).map Mod.Sig.conv != some x.decl.conv).map (·.decl.name)
+  (m.imports.find? fun x => !((sigs x.decl.name).any fun sg =>
+    sg.conv == x.decl.conv && decide (sg.stack ≤ x.decl.stackCeil))).map (·.decl.name)
 
 end ModSrcI
 
@@ -122,12 +125,13 @@ def frontI (o : Compile.Options) (m : ModSrcI) : Except String Src :=
 
 /-- The compiler of one module for x64 Linux from its own functions and its imports' interfaces:
 from options `o`, the module's source `m` and the signatures `sigs` of the functions that earlier
-modules export, it refuses an import whose signature has another convention than its interface,
+modules export, it refuses an import whose signature has another convention than its interface or
+more stack than its interface's ceiling,
 compiles the unit that `Mod.frontI` gives with `Mod.compile`, or with `Mod.compileC` when the
 module declares C functions, and records the declarations `m.decls` in the output. -/
 def buildI (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
-    throw s!"module {m.name}: the signature of import {n} records another convention than its interface"
+    throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
   let s ← frontI o m
   let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs else compileC o m.cImports s sigs
   pure (out.recordDecls m.decls)

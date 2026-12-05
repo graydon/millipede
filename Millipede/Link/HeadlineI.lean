@@ -31,6 +31,8 @@ and states the headline `modulesI_sound` at the meaning `linkSems`.
   interfaces' postconditions when each member meets its interface.
 - `linkSems_meets`: the link's meaning of each module's imports meets their postconditions, by
   strong induction in link order from `ExportIfaceOk`, `FLib.sem_halts` and `FnMeets.transport`.
+- `linkSems_extends`: the link's meaning of each module's imports only appends events, by the same
+  induction from `FLib.sem_extends` and `FEnv.ofMem_extends`.
 - `linkSems_meaning`: the link's meaning is a `LinkMeaning`.
 - `ImpIface.of_resolves` and `MeansExport.realizes`: the per-import step, in which an import that
   means an earlier export gets that export's machine contract at its own interface, from
@@ -82,6 +84,15 @@ theorem FEnv.ofMem_meets : (xs : List IfaceConv) →
     | here => exact (h x List.mem_cons_self).post env w hq
     | there m => exact ih.2 m env w hq
 
+/-- An environment built one member per interface extends the events when each member does. -/
+theorem FEnv.ofMem_extends : (xs : List IfaceConv) →
+    (F : ∀ x ∈ xs, Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → (oracle : Oracle) →
+    (∀ x hx env w, w.events <+: (F x hx oracle env w).2.events) → (FEnv.ofMem xs F oracle).Extends
+  | [], _, _, _ => trivial
+  | _ :: xs, F, oracle, h =>
+    ⟨h _ List.mem_cons_self, FEnv.ofMem_extends xs (fun y hy => F y (List.mem_cons_of_mem _ hy)) oracle
+      (fun y hy => h y (List.mem_cons_of_mem _ hy))⟩
+
 /-- `P` holds of each member of the environment `sems` of interfaces `xs` and its interface. -/
 def FEnv.AllOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop) :
     (xs : List IfaceConv) → (Oracle → FEnv (IfaceConv.sigs xs)) → Prop
@@ -89,6 +100,17 @@ def FEnv.AllOf (P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.
   | x :: xs, sems =>
     P x (fun oracle => match sems oracle with | .cons f _ => f) ∧
       FEnv.AllOf P xs (fun oracle => match sems oracle with | .cons _ fs => fs)
+
+/-- Each interface among `xs` has a meaning of which `P` holds, when `P` holds of each member. -/
+theorem FEnv.AllOf.exists_of_mem
+    {P : ∀ x : IfaceConv, (Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World) → Prop} :
+    {xs : List IfaceConv} → {sems : Oracle → FEnv (IfaceConv.sigs xs)} → FEnv.AllOf P xs sems →
+      ∀ x ∈ xs, ∃ f, P x f
+  | [], _, _, _, hx => nomatch hx
+  | _ :: _, _, ⟨h, hs⟩, x, hx => by
+    rcases List.mem_cons.1 hx with rfl | hx
+    · exact ⟨_, h⟩
+    · exact hs.exists_of_mem x hx
 
 /-- `P` holds of each member of an environment built one member per interface when it holds of
 each member's meaning. -/
@@ -118,13 +140,18 @@ def MeansExport (x : IfaceConv) (f : Oracle → Env x.params → World → x.dec
     f = e.conv.transportSem hR.1 fun oracle => (m'.own.sem oracle (sems oracle)).get e.mem
 
 /-- The modules' sources fit together (proof-only evidence): every import resolves to an export of
-an earlier module, and every export meets its published interface. -/
+an earlier module, every export meets its published interface, and every module's members meet
+their obligations. -/
 structure LinkSrcI (ms : List ModSrcI) : Prop where
   /-- each import resolves to an export of an earlier module -/
   resolves : ∀ i (hi : i < ms.length), ∀ x ∈ ms[i].imports,
     ∃ j, ∃ hj : j < i, ResolvesIn x (ms[j]'(Nat.lt_trans hj hi))
   /-- each export meets its published interface -/
   meets : ∀ m ∈ ms, ∀ e ∈ m.exports, ExportIfaceOk m e
+  /-- the members of each module meet their obligations at every meaning of its imports that meets
+  their postconditions -/
+  ownSafe : ∀ m ∈ ms, ∀ calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports),
+    (∀ oracle, (calleeSems oracle).Meets m.posts) → OwnSafe m calleeSems
 
 /-- The meanings `S` of the modules' imports are the link's: each import of module `i` means what the
 export it resolves to, of an earlier module `j`, means at `S j`, read across the interfaces' equal
@@ -175,6 +202,22 @@ theorem linkSems_meets {ms : List ModSrcI} (hl : LinkSrcI ms) :
     have hj := Nat.lt_trans (existsProp_fst hr) hi
     exact FnMeets.transport he.2.1 ((hl.meets _ (List.getElem_mem hj) _ he.1).meets oracle _ (ih _ (existsProp_fst hr) hj oracle))
 
+/-- The link's meaning of each module's imports only appends events under every oracle. By strong
+induction in link order: each import means an earlier module's export at the link's meaning of that
+module's imports, which only appends events, so the exporter's library does too
+(`FLib.sem_extends`), and reading it across the interfaces keeps its world. -/
+theorem linkSems_extends {ms : List ModSrcI} (hl : LinkSrcI ms) :
+    ∀ i (hi : i < ms.length) oracle, (linkSems hl i hi oracle).Extends := by
+  intro i
+  induction i using Nat.strongRecOn with
+  | _ i ih =>
+    intro hi oracle
+    rw [linkSems]
+    refine FEnv.ofMem_extends _ _ oracle fun x hx env w => ?_
+    have hr := Classical.choose_spec (hl.resolves i hi x hx)
+    have hj := Nat.lt_trans (existsProp_fst hr) hi
+    exact (FLib.sem_extends oracle (ih _ (existsProp_fst hr) hj oracle) _).get _ _ w
+
 /-- The link's meaning is a `LinkMeaning`, because each import means what its chosen export does. -/
 theorem linkSems_meaning {ms : List ModSrcI} (hl : LinkSrcI ms) : LinkMeaning ms (linkSems hl) := by
   intro i hi
@@ -214,17 +257,19 @@ theorem ImpIface.of_resolves {x : IfaceConv} {m' : ModSrcI} {e : ExportI m'.ownS
 /-- The per-import step of a link: an import whose meaning is an export's of an earlier module
 (`MeansExport`), when that module's compiled part realizes each of its exports at its meaning,
 has a machine export of its name in that part that meets the import's interface at the import's
-meaning within the import's declared bounds, as an import of every module. -/
+meaning within the import's declared bounds, as an import of every module, and has the shape of a
+signature of that name that the part exports. -/
 theorem MeansExport.realizes {x : IfaceConv}
     {f : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {m' : ModSrcI}
     {sems : Oracle → FEnv (IfaceConv.sigs m'.imports)} (hM : MeansExport x f m' sems) {P : Part}
     {imps : List Export}
     (hR : ∀ e ∈ m'.exports, ExportRealizes P imps e.conv fun oracle => (m'.own.sem oracle (sems oracle)).get e.mem) :
     ∃ ex ∈ (moduleOf P imps).exps, ex.name = x.decl.name ∧
-      ∀ k, ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k) := by
+      (∀ k, ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k)) ∧
+      ∃ sg ∈ P.out.exports, sg.name = x.decl.name ∧ ∀ k, ImpShapeI k (Compile.x64C P.o) sg ex := by
   obtain ⟨e, he, hRe, rfl⟩ := hM
-  obtain ⟨ex, hex, hn, hk⟩ := (hR e he).iface hRe.1
-  exact ⟨ex, hex, hn, fun k => ImpIface.of_resolves hRe (hk k)⟩
+  obtain ⟨ex, hex, hn, hk, hs⟩ := (hR e he).iface hRe.1
+  exact ⟨ex, hex, hn, fun k => ImpIface.of_resolves hRe (hk k), hs⟩
 
 /-- A property of each member of an environment of interfaces `xs` gives every weaker one that may
 read that the interface is among `xs`. -/
@@ -262,7 +307,7 @@ theorem LinkMeaning.impsIface {ms : List ModSrcI}
     (k : Nat) : ImpsIface k imps ms[i].imports (S i hi) := by
   refine ImpsIface.of_allOf k imps _ _ (FEnv.AllOf.mono_mem (fun x _ f hx => ?_) (hS i hi))
   obtain ⟨j, hj, hM⟩ := hx
-  obtain ⟨ex, hex, hn, hk⟩ := hM.realizes (hR j hj)
+  obtain ⟨ex, hex, hn, hk, -⟩ := hM.realizes (hR j hj)
   exact ⟨ex, hsub j hj ex hex, hn, hk k⟩
 
 /-! ## The headline -/
@@ -297,7 +342,7 @@ structure RootOfI (ms : List ModSrcI) (p : Program) : Prop where
 
 /-- The machine half of the link of modules compiled by interface: modules built in link order,
 each a compiled part with `ModuleSimI`, under a meaning of the link at which every module's imports
-meet their postconditions, with the last module's root a program `p` at that meaning, linked by
+meet their postconditions and only append events, with the last module's root a program `p` at that meaning, linked by
 `Mod.linkImage` and written as an ELF file, give bytes sound for `p`. It places each module's
 machine imports at the exports of the earlier modules, which realize their meanings
 (`ExportRealizes.iface`), and runs the root module by `RootRuns`. `linkComposeI` proves it. -/
@@ -306,7 +351,8 @@ def LinkComposeI.Statement : Prop :=
     (ms : List ModSrcI) (outs : List Mod.Out) (p : Program) (img : Image) (bs : List UInt8)
     (S : (i : Nat) → (hi : i < ms.length) → Oracle → FEnv (IfaceConv.sigs ms[i].imports)),
     BuildISim.Statement o build → ModulesBuiltI build ms outs → LinkSrcI ms → LinkMeaning ms S →
-    (∀ i hi oracle, (S i hi oracle).Meets ms[i].posts) → RootOfI ms p →
+    (∀ i hi oracle, (S i hi oracle).Meets ms[i].posts) → (∀ i hi oracle, (S i hi oracle).Extends) →
+    RootOfI ms p →
     Mod.linkImage (Mod.x64Tgt o) outs = .ok img → x64Linux.fmt.write img = .ok bs →
     SoundFor x64Linux p bs
 

@@ -170,6 +170,7 @@ public import Millipede.RegAlloc.Live
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
 public import Millipede.Core.Effects
+public import Millipede.Core.FEnvExtends
 public import Millipede.Lib.Cap
 public import Millipede.Meta.Cap
 public import Millipede.Format.Model

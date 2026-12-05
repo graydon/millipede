@@ -14,8 +14,9 @@ written as an ELF file, give bytes sound for a program that the last module's ro
 of the link. Each module imports, for each signature it was compiled against, the export of that
 name among the modules before it (`resolve`). At a meaning of the link each such import is the
 export that the import's interface resolves to, because the exported names of a link are distinct,
-so it meets the interface, and `ModuleSimI` of each module gives that its exports meet their
-contracts wherever they are placed and realize their meanings. The root module runs the program
+so it meets the interface and has the shape of the signature the importer recorded, which is the
+exporter's because the link's signatures of a function agree. `ModuleSimI` of each module then gives
+that its exports meet their contracts wherever they are placed and realize their meanings. The root module runs the program
 by `RootRuns`, and `LinkFacts.soundI` concludes. `modulesI_sound` is the headline at the link's
 meaning `linkSems`.
 
@@ -24,9 +25,10 @@ meaning `linkSems`.
 - `exps_mem_availOf`: the exports of a module are available to every later module.
 - `availOf_unique`: two contracts available in a link with the same name are equal, from the
   distinct exported names (`idx_of_name`) and the places of the modules' functions.
-- `linkComposeI`: from `ImpsIface.of_allOf` and `MeansExport.realizes` by strong induction in link
-  order, `PlacedAlong.of_get`, `SnocLink.openBound_le` and `LinkFacts.soundI`.
-- `modulesI_sound`: the headline, from `linkComposeI`, `linkSems_meaning` and `linkSems_meets`.
+- `linkComposeI`: from `ImpsIface.of_allOf`, `MeansExport.realizes` and `SigsAgree` by strong
+  induction in link order, `PlacedAlong.of_get`, `SnocLink.openBound_le` and `LinkFacts.soundI`.
+- `modulesI_sound`: the headline, from `linkComposeI`, `linkSems_meaning`, `linkSems_meets` and
+  `linkSems_extends`.
 -/
 
 namespace Millipede.Comp.X64
@@ -101,16 +103,18 @@ compiled part per module (`BuiltPartI`), and the link's checks give the linker's
 order, each module's imports, resolved by name among the earlier modules' exports, meet their
 interfaces at the link's meaning within their declared bounds: each interface means an earlier
 export (`LinkMeaning`), whose body runs within the bounds its interface declares (`ExportIfaceOk`),
-so that module's part realizes it within them (`ModuleSimI`, `MeansExport.realizes`), and that
-export is the one of its name available (`availOf_unique`). Then every library module meets its contracts wherever it is
+so that module's part realizes it within them (`ModuleSimI`, `MeansExport.realizes`), that
+export is the one of its name available (`availOf_unique`), and it has the shape of the signature
+the importer recorded, which is the exporter's (`SigsAgree`). Then every library module meets its contracts wherever it is
 placed, the root module runs `p` by `RootRuns` within a stack that the link reserves
 (`SnocLink.openBound_le`), and `LinkFacts.soundI` concludes. -/
 theorem linkComposeI : LinkComposeI.Statement := by
-  intro o build ms outs p img bs S hB hb hl hLM hmeet hroot himg hw
+  intro o build ms outs p img bs S hB hb hl hLM hmeet hext hroot himg hw
   -- one compiled part per module, from what each compile gives
   have key : ∀ i (hi : i < ms.length),
       ∃ P : Part, BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) P :=
-    fun i hi => hB _ _ _ (hb.built i ms[i] _ (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem _))
+    fun i hi => hB _ _ _ (hb.noC _ (List.getElem_mem hi))
+      (hb.built i ms[i] _ (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem _))
   let partOf : (i : Nat) → i < ms.length → Part := fun i hi => Classical.choose (key i hi)
   have hpart : ∀ i (hi : i < ms.length),
       BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) (partOf i hi) :=
@@ -178,30 +182,63 @@ theorem linkComposeI : LinkComposeI.Statement := by
     intro i hi
     simp only [impsAt, List.map_map]
     exact List.map_congr_left fun sg hsg => (resolve_mem (hres i _ (hget i hi) sg hsg)).2
-  -- in link order, each module's imports meet their interfaces at the link's meaning
+  -- every part is one of the link's, and an import's recorded signature is its exporter's
+  have hin : ∀ i (hi : i < ms.length), partOf i hi ∈ partOf i₀ hi₀ :: ps := fun i hi =>
+    mem_snoc.1 (hpT ▸ List.mem_of_getElem? (hget i hi))
+  have hrname : ∀ (av : List Export) (a b : Mod.Sig), a.name = b.name → resolve av a = resolve av b :=
+    fun av a b h => by simp only [resolve, h]
+  -- in link order, each module's imports meet their interfaces at the link's meaning and have the
+  -- shapes of the signatures it recorded
   have himps : ∀ i (hi : i < ms.length),
-      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) := by
+      ImpsIface (partOf i hi).k (impsAt i hi) ms[i].imports (S i hi) ∧ ImpsShaped (partOf i hi) (impsAt i hi) := by
     intro i
     induction i using Nat.strongRecOn with
     | _ i ih =>
       intro hi
-      refine ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi))
-      obtain ⟨j, hj, hM⟩ := hxf
-      have hj' : j < ms.length := Nat.lt_trans hj hi
-      have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hnames j hj') (ih j hj hj')
-      -- the exporter's exports run within their declared bounds, so they realize their meanings
-      have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
-      obtain ⟨ex, hex, hn, hk⟩ := hM.realizes fun e he => hsim.2.1 e he (hok e he).safe (hok e he).cost (hok e he).stack
-      -- the export is available to module `i`, and it is the one of its name there
-      obtain ⟨sg, hsg, hsgn⟩ := (hpart i hi).names x hx
-      have hsg' : sg ∈ (partOf i hi).out.imports := by rw [(hpart i hi).out]; exact hsg
-      have hav : ex ∈ availOf [] (parts.take i) := exps_mem_availOf (hget j hj') hex i hj
-      obtain ⟨hrm, hrn⟩ := resolve_mem (hres i _ (hget i hi) sg hsg')
-      have heq : resolve (availOf [] (parts.take i)) sg = ex :=
-        availOf_unique R hnd i hrm hav (by rw [hrn, hsgn, hn])
-      exact ⟨ex, List.mem_map.2 ⟨sg, hsg', heq⟩, hn, hk _⟩
+      -- each import means an earlier export, which the import resolves to
+      have hxs : ∀ x ∈ ms[i].imports, ∀ f, (∃ j, ∃ hj : j < i,
+          MeansExport x f (ms[j]'(Nat.lt_trans hj hi)) (S j (Nat.lt_trans hj hi))) →
+          ∃ ex ∈ impsAt i hi, ex.name = x.decl.name ∧
+            (∀ k, ImpIface k x f x.decl.callCost x.decl.stackCeil (ex.imp k)) ∧
+            ∀ sg ∈ (partOf i hi).out.imports, sg.name = x.decl.name →
+              ImpShapeI (partOf i hi).k (Compile.x64C (partOf i hi).o) sg ex := by
+        intro x hx f ⟨j, hj, hM⟩
+        have hj' : j < ms.length := Nat.lt_trans hj hi
+        have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hext j hj') (hnames j hj')
+          (ih j hj hj').1 (ih j hj hj').2
+        -- the exporter's exports run within their declared bounds, so they realize their meanings
+        have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
+        obtain ⟨ex, hex, hn, hk, sgE, hsgE, hsgEn, hsE⟩ :=
+          hM.realizes fun e he => hsim.2.1 (hl.ownSafe _ (List.getElem_mem hj') _ (hmeet j hj')) e he
+            (hok e he).cost (hok e he).stack
+        -- the export is available to module `i`, and it is the one of its name there
+        obtain ⟨sg, hsg, hsgn⟩ := (hpart i hi).names x hx
+        have hsg' : sg ∈ (partOf i hi).out.imports := by rw [(hpart i hi).out]; exact hsg
+        have hav : ex ∈ availOf [] (parts.take i) := exps_mem_availOf (hget j hj') hex i hj
+        obtain ⟨hrm, hrn⟩ := resolve_mem (hres i _ (hget i hi) sg hsg')
+        have heq : resolve (availOf [] (parts.take i)) sg = ex :=
+          availOf_unique R hnd i hrm hav (by rw [hrn, hsgn, hn])
+        refine ⟨ex, List.mem_map.2 ⟨sg, hsg', heq⟩, hn, hk, fun sg' hsg'' hn' => ?_⟩
+        -- the signature module `i` recorded is the one the exporter exports, under the same options
+        have hag := L.sigsAgree _ (hin i hi) _ (hin j hj') sg' hsg'' sgE hsgE (by rw [hsgEn, hn'])
+        have ho : (partOf i hi).o = (partOf j hj').o := (hpart i hi).opts.trans (hpart j hj').opts.symm
+        rw [← hag, ho]; exact hsE _
+      refine ⟨ImpsIface.of_allOf _ _ _ _ (FEnv.AllOf.mono_mem (fun x hx f hxf => ?_) (hLM i hi)), ?_⟩
+      · obtain ⟨ex, hex, hn, hk, -⟩ := hxs x hx f hxf
+        exact ⟨ex, hex, hn, hk _⟩
+      · -- each machine import is the one its signature's interface resolves to
+        intro e he sg hsg hn
+        obtain ⟨x, hxm, hxn⟩ := (hpart i hi).ifaced sg (by rw [← (hpart i hi).out]; exact hsg)
+        obtain ⟨f, hf⟩ := (hLM i hi).exists_of_mem x hxm
+        obtain ⟨ex, hex, hexn, -, hs⟩ := hxs x hxm f hf
+        obtain ⟨sg₀, hsg₀, rfl⟩ := List.mem_map.1 he
+        obtain ⟨sg₁, hsg₁, rfl⟩ := List.mem_map.1 hex
+        have h₀ := (resolve_mem (hres i _ (hget i hi) sg₀ hsg₀)).2
+        have h₁ := (resolve_mem (hres i _ (hget i hi) sg₁ hsg₁)).2
+        rw [hrname _ sg₀ sg₁ (by rw [← h₀, ← h₁, ← hn, hexn]; exact hxn.symm)]
+        exact hs sg hsg hxn.symm
   have hsimAt := fun i (hi : i < ms.length) =>
-    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hnames i hi) (himps i hi)
+    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hext i hi) (hnames i hi) (himps i hi).1 (himps i hi).2
   have htake : ∀ m ≤ ps.length, parts.take m = ps.take m := fun m hm => by
     rw [hpT, List.take_append_of_le_length hm]
   -- every library module meets its contracts wherever it is placed
@@ -211,7 +248,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
     have hP' : parts[m]? = some P := by rw [hpT, List.getElem?_append_left hm]; exact hP
     rw [hget m hmi] at hP'; cases hP'
     rw [← htake m (Nat.le_of_lt hm)]
-    exact (hsimAt m hmi).1
+    exact (hsimAt m hmi).1 (ht _ (List.mem_of_getElem? hP))
   -- the root module runs `p` within the stack the link reserves
   have hroom := SL.openBound_le htop (by
     simpa using Run.linkRen_main SL.run (s := (partOf i₀ hi₀).s) (out := (partOf i₀ hi₀).out) (by simp) (by simp)
@@ -226,8 +263,9 @@ theorem linkComposeI : LinkComposeI.Statement := by
 
 /-- Modules compiled one at a time by a body-free build, whose sources fit together and whose last
 module holds a root that `p` is at the link's meaning, linked by `Mod.linkImage` and written as an
-ELF file, give bytes sound for `p`. The link's meaning `linkSems` composes the modules in link order
-and meets every module's imports' postconditions (`linkSems_meets`, `linkSems_meaning`), and the
+ELF file, give bytes sound for `p`. The link's meaning `linkSems` composes the modules in link order,
+meets every module's imports' postconditions and only appends events (`linkSems_meets`,
+`linkSems_meaning`, `linkSems_extends`), and the
 machine half of the link (`linkComposeI`) and what each compile gives (`BuildISim.Statement`) do the
 rest. -/
 theorem modulesI_sound {o : Compile.Options}
@@ -236,6 +274,7 @@ theorem modulesI_sound {o : Compile.Options}
     (hb : ModulesBuiltI build ms outs) (hroot : RootOfI ms p) (hl : LinkSrcI ms)
     (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux p bs :=
-  linkComposeI o build ms outs p img bs (linkSems hl) hB hb hl (linkSems_meaning hl) (linkSems_meets hl) hroot himg hw
+  linkComposeI o build ms outs p img bs (linkSems hl) hB hb hl (linkSems_meaning hl) (linkSems_meets hl)
+    (linkSems_extends hl) hroot himg hw
 
 end Millipede.Comp.X64

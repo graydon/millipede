@@ -93,14 +93,6 @@ def ImpsSigHook : (xs : List IfaceConv) → (Oracle → FEnv (IfaceConv.sigs xs)
     ImpsSigHook xs (fun oracle => match sems oracle with | .cons _ fs => fs) Ib
   | _ :: _, _, [] => False
 
-/-- Every member of module `m` with a body meets its obligations at the meaning `calleeSems` of
-the imports: from every environment that meets its precondition and every world, its body is safe
-with each call read from the module's meaning. This is proof-only. -/
-def OwnSafe (m : ModSrcI) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) : Prop :=
-  ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
-    ∀ (oracle : Oracle) (env : Env s.params) (w : World), s.req env →
-      B.body.safe oracle ((m.own.sem oracle (calleeSems oracle)).pull B.fnRen) env w
-
 /-- The machine imports `imps` of a module built by the body-free build, which meet the imports'
 interfaces at the meaning `calleeSems`, are, before register allocation, hooks that realize those
 meanings within the declared charges. This is the bridge from `ImpIface` to `SigHookSound`; it is
@@ -153,7 +145,7 @@ def ExportMachine.Statement : Prop :=
 meaning, at every meaning of the imports that meets their postconditions and every machine imports
 that meet the imports' interfaces there, when the library is safe, the member runs within its
 declared charge and its stack is within the declared stack. This is the export conjunct of
-`ModuleSimI`, with the library's safety (`OwnSafe`) in place of the export's own.
+`ModuleSimI`.
 
 The imports become hooks (`ImpSigHook.Statement`), under which the export's function realizes its
 member within the steps of its body (`OwnRealizes.Statement`). The declared cost bounds those steps

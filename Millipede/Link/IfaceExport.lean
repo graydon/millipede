@@ -20,8 +20,9 @@ environment that meets the imports' postconditions (`FEnv.Meets`).
 
 An export meets its interface (`ExportIfaceOk`) when, at every such environment, the member's meaning
 leaves a halted world unchanged and meets the interface's postcondition from every world whose arguments
-meet its precondition, its body's obligations hold there (`ExportSafe`), and its body runs within the charge and the stack bytes that the interface
-declares. A module's own functions are charged under its imports' declared charges
+meet its precondition, and its body runs within the charge and the stack bytes that the interface
+declares. The obligations of a module's bodies are the module's to meet as a whole (`OwnSafe`),
+because an export's body calls the module's other members. A module's own functions are charged under its imports' declared charges
 (`ModSrcI.costs`) and stack bytes (`ModSrcI.stacks`). A module with no imports has one environment, and there the
 member's meaning is the meaning of the member's closed body, which `mp def` proves equal to its
 `f.exp` (`f.close_eq`) and describes by `f.exp_denote`.
@@ -33,8 +34,8 @@ member's meaning is the meaning of the member's closed body, which `mp def` prov
 - `FLib.sem_get_closure`: a library without imports means at each member what the member's closed
   body means, from `FLib.closure_sem` and `Closure.sem_get`.
 - `ExportIfaceOk.of_closed`: an export of a module without imports meets its interface when its
-  member's closed body is a term whose meaning meets the postcondition and it meets its obligations
-  and runs within the declared bounds, from the two above.
+  member's closed body is a term whose meaning meets the postcondition and it runs within the
+  declared bounds, from the two above.
 -/
 
 namespace Millipede.Comp.X64
@@ -88,26 +89,22 @@ def ExportCostOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop :=
           (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps ≤
           min (e.conv.decl.callCost.atArgs env) e.conv.decl.callCost.ceil
 
-/-- The member of export `e` of module `m` meets its obligations: it is one of the module's bodies,
-and at every meaning of the imports that meets their postconditions, from well-formed arguments
-that meet the precondition and any world, the body's obligations hold with each call read from the
-module's meaning. `mp def` proves this of a function's term as `f.lsafe`. This is proof-only. -/
-def ExportSafe (m : ModSrcI) (e : ExportI m.ownSigs) : Prop :=
-  ∃ B, m.own.body e.mem = some B ∧
-    ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
-      ∀ env w, env.wf → e.conv.decl.fsig.req env →
-        B.body.safe oracle ((m.own.sem oracle calleeSems).pull B.fnRen) env w
+/-- Every member of module `m` meets its obligations at the meaning `calleeSems` of the imports:
+each member with a body, from well-formed arguments that meet its precondition and any world, has
+its body's obligations hold with each call read from the module's meaning. `mp def` proves this of
+a function's term as `f.lsafe`. This is proof-only. -/
+def OwnSafe (m : ModSrcI) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) : Prop :=
+  ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
+    ∀ (oracle : Oracle) (env : Env s.params) (w : World), env.wf → s.req env →
+      B.body.safe oracle ((m.own.sem oracle (calleeSems oracle)).pull B.fnRen) env w
 
 /-- Export `e` of module `m` meets its interface (proof-only evidence): at every oracle and every
 environment of the imports that meets their postconditions its member's meaning meets the
-interface and its member's obligations hold, and its member runs within the declared charge and
-stack. -/
+interface, and its member runs within the declared charge and stack. -/
 structure ExportIfaceOk (m : ModSrcI) (e : ExportI m.ownSigs) : Prop where
   /-- the member's meaning meets the interface -/
   meets : ∀ (oracle : Oracle) (calleeSems : FEnv (IfaceConv.sigs m.imports)), calleeSems.Meets m.posts →
     FnMeets e.conv.decl ((m.own.sem oracle calleeSems).get e.mem)
-  /-- the member's obligations hold -/
-  safe : ExportSafe m e
   /-- the member runs within the declared charge -/
   cost : ExportCostOk m e
   /-- the member's stack bytes per call are within the declared bytes -/
@@ -146,9 +143,9 @@ theorem ExportIfaceOk.of_closed {m : ModSrcI} (e : ExportI m.ownSigs)
       fun env w => exp.denote oracle .nil env w)
     (hpost : ∀ oracle env w, e.conv.decl.fsig.req env →
       e.conv.decl.post env w (exp.denote oracle .nil env w))
-    (hsafe : ExportSafe m e) (hcost : ExportCostOk m e)
+    (hcost : ExportCostOk m e)
     (hstack : m.stacks.get e.mem ≤ e.conv.decl.stackCeil) : ExportIfaceOk m e := by
-  refine ⟨fun oracle calleeSems _ => ?_, hsafe, hcost, hstack⟩
+  refine ⟨fun oracle calleeSems _ => ?_, hcost, hstack⟩
   rw [hsem oracle calleeSems]
   exact ⟨fun env w hw => Exp.denote_halted oracle FEnv.halts_nil exp env w hw,
     fun env w hr => hpost oracle env w hr⟩
