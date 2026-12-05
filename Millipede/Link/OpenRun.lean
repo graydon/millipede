@@ -204,20 +204,18 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   /-- every function without code has no data, as the stubs of a module's imports have none -/
   stubData : ∀ (g' : Nat) (gf : Lin.Fn), P.funs[g']? = some gf → gf.code = [] → gf.data = 0
 
-/-- Every call of an import at Lin state `s` passes argument words whose owned bytes lie in live
-blocks of `s`. -/
-def OwnedLive (k : Nat) (P : Lin.Prog) (es : List Export) (s : Lin.State) : Prop :=
+/-- Every call of an import at Lin state `s` lends bytes that lie in blocks of `s` (`LentIn`). -/
+def ImpLentIn (k : Nat) (P : Lin.Prog) (es : List Export) (s : Lin.State) : Prop :=
   ∀ fn g args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
-    ∀ y, e.sig.Owned (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) y →
-      ∃ blk ∈ s.blocks.live, Memory.InRange blk.base blk.size y
+    LentIn e (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) s.blocks.live s.blocks.lent
 
 /-- What every state of the open run gives a call of an import under oracle `oracle`: its stack with
-the import's stack is within the open bound, the bytes the import owns lie in live blocks, and a
+the import's stack is within the open bound, the bytes lent to the import lie in blocks, and a
 call in a running world meets the import's precondition. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (oracle : Oracle)
     (s : Lin.State) : Prop :=
   odepth (Millipede.X64.frameModel.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
-  OwnedLive k P es s ∧
+  ImpLentIn k P es s ∧
   ∀ im args d, s.world.halted = false → impAt P (es.map (Export.imp k)) s = some (im, args, d) →
     im.pre oracle (args.map (Flat.Operand.eval s.frame)) s.mem s.world
 

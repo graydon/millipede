@@ -112,13 +112,15 @@ def SharedApart (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : Lin.State)
       ∀ x ∈ im.data (args.map (Flat.Operand.eval s.frame)), ∀ y ∈ shared, RangesApart x y)
 
 /-- Every running state of the open run of `P` with the imports `I` from `s₀` before step `d`
-writes no byte of the ranges `sh`: its store's bytes and its extern call's output buffers are apart
-from each of them. -/
+writes no byte of the ranges `sh`: its store's bytes, its extern call's output buffers and, at a
+call of an import, the ranges the import may write are apart from each of them. -/
 def WritesApartWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
     (s₀ : Lin.State) (sh : List (UInt64 × Nat)) (d : Nat) : Prop :=
   ∀ n x, n < d → (osem costModel P I).run oracle s₀ n = some x → x.world.halted = false →
-    ∀ fn i, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some i →
-      ∀ w ∈ writesOf x.frame i, ∀ y ∈ sh, RangesApart w y
+    (∀ fn i, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some i →
+      ∀ w ∈ writesOf x.frame i, ∀ y ∈ sh, RangesApart w y) ∧
+    (∀ im args d, impAt P I x = some (im, args, d) →
+      ∀ w ∈ im.data (args.map (Flat.Operand.eval x.frame)), ∀ y ∈ sh, RangesApart w y)
 
 /-- Every state of the open run of `P` with the imports `I` from `s₀` satisfies the guard `OSepAt`
 while every earlier call of an import in a running world meets the import's precondition and every
@@ -146,7 +148,8 @@ theorem OApartWhile.safe {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {or
 @[simp] theorem oApartSafeWhile_nil {costModel : CostModel} {P : Lin.Prog} {I : ImpMap}
     {oracle : Oracle} {s₀ : Lin.State} :
     OApartSafeWhile costModel P I oracle s₀ [] = OApartWhile costModel P I oracle s₀ :=
-  propext ⟨fun h n s hr hpre => h n s hr hpre (fun _ _ _ _ _ _ _ _ _ _ _ _ hy => by simp at hy),
+  propext ⟨fun h n s hr hpre => h n s hr hpre (fun _ _ _ _ _ => ⟨fun _ _ _ _ _ _ _ hy => by simp at hy,
+    fun _ _ _ _ _ _ _ hy => by simp at hy⟩),
     OApartWhile.safe []⟩
 
 /-- A run writes no byte of no range. -/
@@ -521,6 +524,12 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   overLe : ∀ oracle vs h w, e.over ≤ e.sig.cost oracle vs h w
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k sg.frame + v + sg.rets
+
+/-- An import that can stand for a signature lends no byte, so every call of it lends bytes that lie
+in blocks. -/
+theorem ImpShape.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShape k c out g e)
+    {vs : List UInt64} {live lent : List Block} : LentIn e vs live lent :=
+  LentIn.ofNone (h.ownsNone vs) (h.sharesNone vs)
 
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/

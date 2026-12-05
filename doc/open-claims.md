@@ -349,10 +349,21 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
-  compiled layout that the proof of the build must confirm. The machine proof of a module that calls an
-  import taking a reference needs siblings of the word-only `ImpShape` facts (`ownsNone`,
-  `sharesNone`). Modules that call C functions are left out until C interop compiles them to the same
+  compiled layout that the proof of the build must confirm. The placed conjunct is proved for a module
+  whose imports take only words (`Part.modulePlacedW`, Millipede/Link/ModulePlacedI.lean), and the shape of
+  an export for exports that read only their lent bytes (`BuildIFacts.exportShape`). Modules that call C functions are left out until C interop compiles them to the same
   target.
+- `ModulePlacedRef.Statement` — Millipede/Link/ModulePlacedI.lean — that a compiled part without the
+  entry function meets `ModulePlaced` when its imports take references. The machine call of such an
+  import is proved (`callSymAt_at` over `ImpLent`, `orc_imp` over `ImpLentIn`). Blocked on the open
+  run's invariant that each byte an import call lends lies in a live or a lent block and no shared
+  byte is owned (`ImpLentIn`), which an export's answer does not give, and then on `ImpShape` and
+  `Part.meetsQuiet_of` taking imports that lend. The premise that each word lending a range is live
+  at the import's entry is what `Mod.stubAtAbi` gives once `Mod.buildL` views imports by it.
+- `ExpReadLent.Statement` — Millipede/Link/ModulePlacedI.lean — that an export of a compiled part reads
+  only the bytes lent to it (`Part.ExpReadI`). `Part.expReadI_words` proves it when every signature takes
+  only words; with references, the move of the export's open run between memories (`Part.expsRead`) must
+  keep the lent bytes and the imports' lent bytes.
 - `ImpSigHook.Statement` — Millipede/Link/ExportRealize.lean — that imports meeting their interfaces
   (`ImpsIface`) give hooks that realize their meanings before register allocation. `ImpIface.sigHook`
   (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning

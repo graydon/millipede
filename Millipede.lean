@@ -366,6 +366,7 @@ public import Millipede.Link.FnSigEntry
 public import Millipede.Link.BuildIFactsHyp
 public import Millipede.Link.ExportRealize
 public import Millipede.Link.StackI
+public import Millipede.Link.ModulePlacedI
 public import Millipede.Link.ExportMachine
 public import Millipede.Link.OwnRealize
 public import Millipede.Link.OpenRunsAt

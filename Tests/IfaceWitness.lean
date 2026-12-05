@@ -224,7 +224,7 @@ theorem bump_shape : ImpShapeI (Compile.x64K {}) (Compile.x64C {}) sgBump bumpEx
   data args := by cases args <;> rfl
   shared args := by cases args <;> rfl
   fits := ⟨by decide, by decide⟩
-  onOwned := by
+  onLent := Export.OnOwned.onLent (e := bumpExp) (by
     intro oracle vs h h' w hl hown _ _
     match vs, hl with
     | [a], _ =>
@@ -233,8 +233,9 @@ theorem bump_shape : ImpShapeI (Compile.x64K {}) (Compile.x64C {}) sgBump bumpEx
         rd_congr fun i hi => hown _ (bump_owned.2 ⟨i, hi, rfl⟩)
       refine ⟨rfl, rfl, fun y hy => ?_, rfl⟩
       simp only [bumpExp, bumpMean, bumped, hrd]
-      exact wr_congr (hown y hy) _ _
-  preOnOwned _ _ _ _ _ _ _ := Iff.rfl
+      exact wr_congr (hown y hy) _ _) (fun args => by cases args <;> rfl)
+  preOnLent := Export.PreOnOwned.preOnLent (e := bumpExp) (fun _ _ _ _ _ _ _ => Iff.rfl)
+    (fun args => by cases args <;> rfl)
   keeps := by
     intro oracle vs h w y hy
     match vs with

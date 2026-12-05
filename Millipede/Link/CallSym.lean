@@ -27,10 +27,12 @@ rounded up to whole words as the stack. The statement asks of each callee, in `I
 the caller's relation needs to survive the call. The callee's symbol is the one the call block
 names, its results fit the result registers and number the Lin function's returned words, the
 locations of the argument words it reads are live at its entry, its meaning and its bound read only
-the bytes it owns, and its meaning leaves every other byte as it was. The statement asks that the
-bytes the callee owns lie in live blocks of the caller, where the Lin memory is the machine's, so
-the import's bound is the same at the machine's entry of the call and at the Lin state, and the
-statement charges it at the Lin state, as the open semantics does.
+the bytes lent to it, and its meaning leaves every other byte as it was. The statement asks that
+each byte lent to the callee lie in a live block of the caller or outside the stack region, in
+memory lent to the caller, where the machine holds Lin's byte (`ImpLent`), so the import's bound
+is the same at the machine's entry of the call and at the Lin state, and the statement charges it
+at the Lin state, as the open semantics does. On return every byte outside the region is the
+callee's outcome byte where it owns the byte and is kept elsewhere.
 
 Theorem map. `callSymAt_at` proves `CallSymAt.At` by composing these lemmas, and the bytes outside
 the stack region by running the result moves again from the memory with write permission kept only
@@ -137,6 +139,57 @@ def Export.PreOnOwned (e : Export) : Prop :=
 def Export.Keeps (e : Export) : Prop :=
   ∀ oracle vs (h : Flat.Heap) w y, ¬ e.sig.Owned vs y → (e.mean oracle vs h w).bytes y = h y
 
+/-- A byte that a call with argument words `args` lends a function of signature `sg`: one of its
+writable lent ranges, which it owns, or one of its read-only shared ranges. -/
+def Sig.Lent (sg : Sig) (args : List UInt64) (a : UInt64) : Prop :=
+  sg.Owned args a ∨ ∃ r ∈ sg.shared args, Memory.InRange r.1 r.2 a
+
+/-- The meaning and the bound of export `e`, called with its number of argument words from two
+memories that agree on the bytes lent to it and both meet its precondition, read only those bytes,
+and its meaning writes the bytes it owns alike. An export that takes `&T` reads its shared range, so
+this, and not `Export.OnOwned`, is what such an export meets. -/
+def Export.OnLent (e : Export) : Prop :=
+  ∀ oracle (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+    (∀ y, e.sig.Lent vs y → h y = h' y) → e.sig.pre oracle vs h w → e.sig.pre oracle vs h' w →
+    (e.mean oracle vs h w).rets = (e.mean oracle vs h' w).rets ∧
+    (e.mean oracle vs h w).world = (e.mean oracle vs h' w).world ∧
+    (∀ y, e.sig.Owned vs y → (e.mean oracle vs h w).bytes y = (e.mean oracle vs h' w).bytes y) ∧
+    e.sig.cost oracle vs h w = e.sig.cost oracle vs h' w
+
+/-- The precondition of export `e`, called with its number of argument words, reads only the bytes
+lent to it. -/
+def Export.PreOnLent (e : Export) : Prop :=
+  ∀ oracle (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+    (∀ y, e.sig.Lent vs y → h y = h' y) → (e.sig.pre oracle vs h w ↔ e.sig.pre oracle vs h' w)
+
+/-- A function lent no read-only range is lent exactly the bytes it owns. -/
+theorem Sig.lent_iff_owned {sg : Sig} {args : List UInt64} (hs : sg.shared args = []) (a : UInt64) :
+    sg.Lent args a ↔ sg.Owned args a := by
+  simp [Sig.Lent, hs]
+
+/-- An export lent no read-only range that reads only the bytes lent to it reads only those it owns. -/
+theorem Export.OnLent.onOwned {e : Export} (h : e.OnLent) (hs : ∀ args, e.sig.shared args = []) :
+    e.OnOwned := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
+  ho y ((Sig.lent_iff_owned (hs vs) y).1 hy)
+
+/-- An export lent no read-only range whose precondition reads only the bytes lent to it reads only
+those it owns. -/
+theorem Export.PreOnLent.preOnOwned {e : Export} (h : e.PreOnLent) (hs : ∀ args, e.sig.shared args = []) :
+    e.PreOnOwned := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
+  ho y ((Sig.lent_iff_owned (hs vs) y).1 hy)
+
+/-- An export whose meaning reads only the bytes it owns reads only the bytes lent to it, when it
+is lent no read-only range. -/
+theorem Export.OnOwned.onLent {e : Export} (h : e.OnOwned) (hs : ∀ args, e.sig.shared args = []) :
+    e.OnLent := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
+  ho y ((Sig.lent_iff_owned (hs vs) y).2 hy)
+
+/-- An export whose precondition reads only the bytes it owns reads only the bytes lent to it, when
+it is lent no read-only range. -/
+theorem Export.PreOnOwned.preOnLent {e : Export} (h : e.PreOnOwned) (hs : ∀ args, e.sig.shared args = []) :
+    e.PreOnLent := fun oracle vs h₁ h₂ w hl ho => h oracle vs h₁ h₂ w hl fun y hy =>
+  ho y ((Sig.lent_iff_owned (hs vs) y).2 hy)
+
 /-- Export `e` can stand for function `g` of the selected module `P`, whose stack region starts at
 `lo`, with `k` preserved register locations, under the symbol assignment `symTab`, in memories that
 satisfy `Ctx`. -/
@@ -152,16 +205,68 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (symTab : String → Optio
   its signature, which holds the pinned locations of the words the callee reads -/
   reads : ∀ j, j < e.sig.args → e.sig.reads j = true →
     RegAlloc.Live.liveIn (lf.live P) g 0 (k + Compile.x64Args.getD j 0) = true
-  onOwned : e.OnOwned
-  /-- the precondition reads only the bytes the callee owns, so a call that meets it at the Lin
+  /-- the meaning and the bound read only the bytes lent to the callee -/
+  onLent : e.OnLent
+  /-- the precondition reads only the bytes lent to the callee, so a call that meets it at the Lin
   state meets it at the machine's entry of the call -/
-  preOnOwned : e.PreOnOwned
+  preOnLent : e.PreOnLent
   keeps : e.Keeps
   /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
   export's bound is its open clock plus that part -/
   overLe : ∀ oracle vs h w, e.over ≤ e.sig.cost oracle vs h w
-  /-- the callee is lent no read-only range, because an importer lends its imports only words -/
-  sharesNone : ∀ vs, e.sig.shared vs = []
+
+/-- Where the bytes that a call with argument words `vs` lends a callee of signature `sg` lie in the
+caller's machine memory `m`, whose stack region of `N` words starts at `lo` (proof-only evidence).
+Each lent byte lies in one of the caller's live blocks, which the region holds, or outside the
+region, in memory that was lent to the caller in turn, where it is readable, lies below `2 ^ 47`
+and is writable when the callee owns it. No byte is both shared and owned. -/
+structure ImpLent (sg : Sig) (vs : List UInt64) (live : List Block) (lo N : Nat) (m : Memory) :
+    Prop where
+  /-- each lent byte lies in a live block or outside the stack region -/
+  place : ∀ y, sg.Lent vs y →
+    (∃ blk ∈ live, Memory.InRange blk.base blk.size y) ∨ ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y
+  /-- each lent byte outside the stack region is readable and lies below `2 ^ 47` -/
+  outside : ∀ y, sg.Lent vs y → ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
+    m.readable y = true ∧ y.toNat < 2 ^ 47
+  /-- each owned byte outside the stack region is writable -/
+  writable : ∀ y, sg.Owned vs y → ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m.writable y = true
+  /-- no shared byte is owned -/
+  apart : ∀ y, sg.Shared vs y → ¬ sg.Owned vs y
+
+/-- `ImpLent` reads only the permissions of memory, so it moves to a memory with the same pages. -/
+theorem ImpLent.frame {sg : Sig} {vs : List UInt64} {live : List Block} {lo N : Nat} {m m' : Memory}
+    (h : ImpLent sg vs live lo N m) (hF : Memory.Frame m m') : ImpLent sg vs live lo N m' where
+  place := h.place
+  outside y hy ho := by
+    refine ⟨?_, (h.outside y hy ho).2⟩
+    have r := (h.outside y hy ho).1
+    simp only [Memory.readable, Memory.permAt, Memory.page] at r ⊢
+    rw [hF.1, hF.2.1]; exact r
+  writable y hy ho := by rw [Sel.writable_frame hF]; exact h.writable y hy ho
+  apart := h.apart
+
+/-- The bytes that a call of import `e` with argument words `vs` lends lie in the blocks of a Lin
+state, whose live blocks are `live` and whose blocks lent to the run are `lent` (proof-only
+evidence): each lies in one of those blocks, and no byte is both shared and owned. -/
+structure LentIn (e : Export) (vs : List UInt64) (live lent : List Block) : Prop where
+  /-- each lent byte lies in a live or a lent block -/
+  inBlocks : ∀ y, e.sig.Lent vs y →
+    (∃ blk ∈ live, Memory.InRange blk.base blk.size y) ∨ ∃ blk ∈ lent, Memory.InRange blk.base blk.size y
+  /-- no shared byte is owned -/
+  apart : ∀ y, e.sig.Shared vs y → ¬ e.sig.Owned vs y
+
+/-- A call that lends no byte lends bytes that lie in any blocks. -/
+theorem LentIn.ofNone {e : Export} {vs : List UInt64} {live lent : List Block}
+    (hown : ∀ y, ¬ e.sig.Owned vs y) (hsh : e.sig.shared vs = []) : LentIn e vs live lent where
+  inBlocks y hy := hy.elim (fun h => absurd h (hown y)) fun ⟨r, hr, _⟩ => by simp [hsh] at hr
+  apart y _ := hown y
+
+/-- A byte outside the stack region of `N` words from `lo` lies below it or above it. -/
+theorem outside_region {lo N : Nat} (hN : lo + 8 * N < 2 ^ 64) {y : UInt64}
+    (hy : ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y) : y.toNat < lo ∨ lo + 8 * N ≤ y.toNat := by
+  refine Classical.byContradiction fun hc => hy ?_
+  simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
+  have := y.toNat_lt; rw [Nat.mod_eq_of_lt (a := lo) (by omega)]; omega
 
 
 /-! ## Runs and stack arithmetic -/
@@ -395,25 +500,29 @@ end Heap
 /-- A machine state just after the call of an import meets the import's precondition. The call
 pushed the return address into stack word `j - 1`, just below the caller's frame at word `j`, which
 is a multiple of 16 bytes from address 0, so the callee's stack bytes lie below that word in the
-stack region. The bytes the callee owns lie in live blocks of the caller, from word `j` up, so they
-are apart from the stack bytes and the return address. -/
+stack region. Each byte lent to the callee lies in a live block of the caller, from word `j` up, or
+outside the region, as `ImpLent` says, so it is apart from the stack bytes and the return address. -/
 theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} {lo N j : Nat}
     {live : List Block} (hrip : t.regs.rip = ag) (hsp : t.regs.gpr .rsp = Sel.wa lo (j - 1))
     (hj : 0 < j) (hjN : j ≤ N) (hR : Sel.Region t.mem lo N) (hal : (lo + 8 * j) % 16 = 0)
     (hstk : sg.stack ≤ 8 * j) (hlen : vs.length = sg.args) (h6 : sg.args ≤ 6)
     (hargv : ∀ i (h : i < vs.length), sg.reads i = true → t.regs.gpr (argReg i) = vs[i])
-    (hown : ∀ y, sg.Owned vs y → ∃ blk ∈ live, Memory.InRange blk.base blk.size y)
+    (hL : ImpLent sg vs live lo N t.mem)
     (hpl : ∀ blk ∈ live, lo + 8 * j ≤ blk.base.toNat ∧ blk.base.toNat + blk.size ≤ lo + 8 * N)
     (hblk : ∀ blk ∈ live, ∀ y, Memory.InRange blk.base blk.size y →
       t.mem.readable y = true ∧ t.mem.writable y = true)
-    (hrun : t.world.halted = false) (hsh : sg.shared vs = []) : Pre sg ag vs t := by
+    (hrun : t.world.halted = false) : Pre sg ag vs t := by
   have htop := hR.top
   have hspn : (t.regs.gpr .rsp).toNat = lo + 8 * (j - 1) := by rw [hsp]; exact wa_toNat (by omega)
-  -- an owned byte lies from word `j` up
-  have hownN : ∀ y, sg.Owned vs y → lo + 8 * j ≤ y.toNat := fun y hy => by
-    obtain ⟨blk, hb, hin⟩ := hown y hy
-    have := hpl blk hb
-    have := toNat_inRange (by omega) hin; omega
+  -- a lent byte lies from word `j` up or outside the region, below `2 ^ 47`
+  have hfar : ∀ y, sg.Lent vs y → (lo + 8 * j ≤ y.toNat ∨ y.toNat < lo ∨ lo + 8 * N ≤ y.toNat) ∧
+      y.toNat < 2 ^ 47 := fun y hy => by
+    rcases hL.place y hy with ⟨blk, hb, hin⟩ | ho
+    · have := hpl blk hb
+      have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega
+    · have := outside_region (by omega) ho; have := (hL.outside y hy ho).2; omega
+  have hownN : ∀ y, sg.Owned vs y → lo + 8 * j ≤ y.toNat ∨ y.toNat < lo ∨ lo + 8 * N ≤ y.toNat :=
+    fun y hy => (hfar y (.inl hy)).1
   -- a stack byte lies in the region below word `j - 1`
   have hscr : ∀ y, sg.Scratch (t.regs.gpr .rsp) y → lo ≤ y.toNat ∧ y.toNat < lo + 8 * (j - 1) := by
     intro y hy
@@ -443,27 +552,37 @@ theorem importPre {sg : Sig} {ag : UInt64} {vs : List UInt64} {t : MState Regs} 
       top := by rw [hspn]; omega
       rw := fun y hy => by
         rcases hy with hy | hy
-        · obtain ⟨blk, hb, hin⟩ := hown y hy; exact hblk blk hb y hin
+        · rcases hL.place y (.inl hy) with ⟨blk, hb, hin⟩ | ho
+          · exact hblk blk hb y hin
+          · exact ⟨(hL.outside y (.inl hy) ho).1, hL.writable y hy ho⟩
         · have := hscr y hy; exact hrw y (by omega) (by omega)
       apart := fun y hy ho => by have := hscr y hy; have := hownN y ho; omega
       retApart := fun i hi => ⟨fun ho => by have := hownN _ ho; have := hret i hi; omega,
         fun hs => by have := hscr _ hs; have := hret i hi; omega⟩
       running := hrun
-      lent := LentPre.of_noShared hsh fun y ho => by
-        obtain ⟨blk, hb, hin⟩ := hown y ho
-        have := hpl blk hb
-        have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega }
+      lent :=
+        { readable := fun y hy => by
+            rcases hL.place y (.inr hy) with ⟨blk, hb, hin⟩ | ho
+            · exact (hblk blk hb y hin).1
+            · exact (hL.outside y (.inr hy) ho).1
+          apart := hL.apart
+          window := fun y hy => by
+            have := (hfar y (.inr hy)).1
+            refine ⟨fun hs => by have := hscr y hs; omega, fun hin => ?_⟩
+            have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega
+          canon := fun y hy => (hfar y (hy.elim .inr .inl)).2 } }
 
 /-- The memory after the call of an import holds Lin's heap after the call in every live block,
 and every other byte from the caller's frame up as before the call, when the callee wrote its
 owned bytes as its meaning does, kept every other byte from word `j` up, owns only bytes of live
-blocks and leaves the bytes it does not own as they were in Lin's heap. This gives `matchAt_heap`
-its premises. -/
+blocks or outside the region and leaves the bytes it does not own as they were in Lin's heap. This
+gives `matchAt_heap` its premises. -/
 theorem importHeap {owned : UInt64 → Prop} {m m' : Memory} {h h' : Flat.Heap} {live : List Block}
     {lo N j : Nat} (hN : lo + 8 * N < 2 ^ 64) (hF : Memory.Frame m m')
     (hB : ∀ blk ∈ live, Sel.BlockOk m h blk.base blk.size)
     (hpl : ∀ blk ∈ live, lo + 8 * j ≤ blk.base.toNat ∧ blk.base.toNat + blk.size ≤ lo + 8 * N)
-    (hownIn : ∀ y, owned y → ∃ blk ∈ live, Memory.InRange blk.base blk.size y)
+    (hownIn : ∀ y, owned y →
+      (∃ blk ∈ live, Memory.InRange blk.base blk.size y) ∨ ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y)
     (hown : ∀ y, owned y → m'.bytes y = h' y)
     (hother : ∀ y, ¬ owned y → lo + 8 * j ≤ y.toNat → m'.bytes y = m.bytes y)
     (hkeepL : ∀ y, ¬ owned y → h' y = h y) :
@@ -471,7 +590,7 @@ theorem importHeap {owned : UInt64 → Prop} {m m' : Memory} {h h' : Flat.Heap} 
     (∀ y : UInt64, lo + 8 * j ≤ y.toNat → y.toNat < lo + 8 * N →
       (∀ blk ∈ live, y.toNat < blk.base.toNat ∨ blk.base.toNat + blk.size ≤ y.toNat) →
       m'.bytes y = m.bytes y) := by
-  refine ⟨fun blk hb t ht => ?_, fun y h1 _ h3 => hother y (fun ho => ?_) h1⟩
+  refine ⟨fun blk hb t ht => ?_, fun y h1 h2 h3 => hother y (fun ho => ?_) h1⟩
   · -- a byte of a block: owned, the meaning's; otherwise kept by both
     obtain ⟨r, w, e⟩ := hB blk hb t ht
     have := hpl blk hb
@@ -482,12 +601,13 @@ theorem importHeap {owned : UInt64 → Prop} {m m' : Memory} {h h' : Flat.Heap} 
     by_cases ho : owned (blk.base + UInt64.ofNat t)
     · exact hown _ ho
     · rw [hother _ ho (by omega), e, hkeepL _ ho]
-  · -- an owned byte lies in a live block, which `y` misses
-    obtain ⟨blk, hb, hin⟩ := hownIn y ho
-    have := hpl blk hb
-    have := toNat_inRange (by omega) hin
-    unfold Memory.InRange at hin
-    have := h3 blk hb; omega
+  · -- an owned byte lies in a live block, which `y` misses, or outside the region, which holds `y`
+    rcases hownIn y ho with ⟨blk, hb, hin⟩ | hout
+    · have := hpl blk hb
+      have := toNat_inRange (by omega) hin
+      unfold Memory.InRange at hin
+      have := h3 blk hb; omega
+    · have := outside_region hN hout; omega
 
 /-- A byte of a related block is readable, writable and Lin's byte. -/
 theorem blockOk_at {m : Memory} {h : Flat.Heap} {base y : UInt64} {size : Nat}
@@ -701,8 +821,9 @@ def CallSymAt.At (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Mill
       Ctx m.mem → Sel.MatchAt C P AP symTab lo N s m fn f a j → Sel.RunAt Millipede.X64.linux run s (m, t) →
       (m.regs.gpr .rsp).toNat % 16 = 0 →
       fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
-      (∀ y, e.sig.Owned (argWords k e.sig vs) y →
-        ∃ blk ∈ s.blocks.live, Memory.InRange blk.base blk.size y) →
+      ImpLent e.sig (argWords k e.sig vs) s.blocks.live lo N m.mem →
+      (∀ y, e.sig.Lent (argWords k e.sig vs) y → ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
+        m.mem.bytes y = s.mem y) →
       (e.imp k).pre oracle vs s.mem s.world →
       odepth C.frameModel P I s ≤ (needsOpen C.frameModel I P).getD (C.root P) 0 →
       ostep costModel P I oracle s = some s' →
@@ -713,7 +834,10 @@ def CallSymAt.At (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Mill
         ((∃ s'', (C.flex P).R s' s'' ∧ Sel.RunAt Millipede.X64.linux run s'' (m', t + n) ∧
             ∃ fn' f' a' j', Sel.MatchAt C P AP symTab lo N s'' m' fn' f' a' j') ∧
           ((e.imp k).mean oracle vs s.mem s.world).rets.length = e.sig.rets ∧
-          (∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m'.mem.bytes y = m.mem.bytes y) ∨
+          (∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → ¬ e.sig.Owned (argWords k e.sig vs) y →
+            m'.mem.bytes y = m.mem.bytes y) ∧
+          (∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → e.sig.Owned (argWords k e.sig vs) y →
+            m'.mem.bytes y = ((e.imp k).mean oracle vs s.mem s.world).bytes y) ∨
           (s'.world.halted = true ∧ m'.world = s'.world ∧
             n + (Millipede.X64.fpEntry.length + 1 + min k (Sel.calleeFrame P g)) ≤
               (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
@@ -738,7 +862,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
     {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} {avoid : UInt64 → Bool} :
     CallSymAt.At k c mb P AP symTab lo N Ctx es bt lf avoid := by
   intro hk hCtx hsel hwf C I hNB hImp hQuiet hsized hstub
-  intro oracle costModel m₀ s s' m t fn f a j g args d e vs run hc hM hR hal16 hi he hown hpreL hdep hstep
+  intro oracle costModel m₀ s s' m t fn f a j g args d e vs run hc hM hR hal16 hi he hLent hlin hpreL hdep hstep
   have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
     (ms := Sel.fnSym P.main)
   have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf)
@@ -838,25 +962,34 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
   have hup2 : ∀ y : UInt64, lo + 8 * j ≤ y.toNat → t₂.mem.bytes y = m.mem.bytes y := fun y h1 => by
     rw [hby2 y (fun hin => by
       have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega), hmem1]
+  -- so are the bytes outside the region
+  have hout2 : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → t₂.mem.bytes y = m.mem.bytes y :=
+    fun y hy => by
+      have := outside_region hN64 hy
+      rw [hby2 y (fun hin => by
+        have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega), hmem1]
   have hpre : Pre e.sig ag (argWords k e.sig vs) t₂ :=
     importPre hrip2 hsp2 hj0 hjN hR2
       (by have h16 := hal16; rw [show m.regs.gpr .rsp = Sel.wa lo j from hM.sp, hwaj] at h16; exact h16)
-      hj8 (argWords_length _ _ _) hfits.1 hargv hown hpl
+      hj8 (argWords_length _ _ _) hfits.1 hargv (hLent.frame hF02) hpl
       (fun blk hb y hy => by
         obtain ⟨r, w, -⟩ := blockOk_at (hBk blk hb) hy
         refine ⟨?_, by rw [Sel.writable_frame hF02]; exact w⟩
         simp only [Memory.readable, Memory.permAt, Memory.page] at r ⊢
         rw [hF02.1, hF02.2.1]; exact r)
-      (by rw [hw2, hw1]; exact hM.halted) (hok.sharesNone _)
-  have hagree : ∀ y, e.sig.Owned (argWords k e.sig vs) y → t₂.mem.bytes y = s.mem y := fun y hy => by
-    obtain ⟨blk, hb, hin⟩ := hown y hy
-    have := hpl blk hb
-    have := toNat_inRange (by omega) hin
-    unfold Memory.InRange at hin
-    rw [hup2 y (by omega)]; exact (blockOk_at (hBk blk hb) hin).2.2
+      (by rw [hw2, hw1]; exact hM.halted)
+  -- the machine holds Lin's bytes at every lent byte: in a live block, by the relation, and
+  -- outside the region, as the premise says
+  have hagree : ∀ y, e.sig.Lent (argWords k e.sig vs) y → t₂.mem.bytes y = s.mem y := fun y hy => by
+    rcases hLent.place y hy with ⟨blk, hb, hin⟩ | ho
+    · have := hpl blk hb
+      have := toNat_inRange (by omega) hin
+      unfold Memory.InRange at hin
+      rw [hup2 y (by omega)]; exact (blockOk_at (hBk blk hb) hin).2.2
+    · rw [hout2 y ho]; exact hlin y hy ho
   have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
   have hpreM : e.sig.pre oracle (argWords k e.sig vs) t₂.mem.bytes t₂.world := by
-    rw [hw2', hok.preOnOwned oracle _ t₂.mem.bytes s.mem s.world (argWords_length _ _ _) hagree]
+    rw [hw2', hok.preOnLent oracle _ t₂.mem.bytes s.mem s.world (argWords_length _ _ _) hagree]
     exact hpreL
   obtain ⟨n₃, t₃, c₃, hrun3, ⟨hcost3, hstk3, hpost3⟩, hq3A⟩ :=
     hquiet oracle _ t₂ (hCtx _ _ hF02 hc) hpre hpreM
@@ -930,8 +1063,8 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil] at hcnt
   have hcf : Sel.calleeFrame P g = gf.frame := by simp [Sel.calleeFrame, hgf]
   rw [hcf]
-  -- the import's outcome in Lin is the machine's, because both read the same owned bytes
-  have hon := hok.onOwned oracle _ t₂.mem.bytes s.mem s.world (argWords_length _ _ _) hagree
+  -- the import's outcome in Lin is the machine's, because both read the same lent bytes
+  have hon := hok.onLent oracle _ t₂.mem.bytes s.mem s.world (argWords_length _ _ _) hagree
     (hw2' ▸ hpreM) hpreL
   have hov := hok.overLe oracle (argWords k e.sig vs) s.mem s.world
   rw [hw2'] at hpost3 hcost3
@@ -1003,7 +1136,7 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
         (by simp only [UInt64.ofNat_add, UInt64.add_assoc] at hx ⊢; exact hx))
     -- the memory after the call holds Lin's heap after the call
     obtain ⟨hblk₁, hkeep₁⟩ := importHeap (owned := e.sig.Owned (argWords k e.sig vs))
-      (h' := (e.mean oracle (argWords k e.sig vs) s.mem s.world).bytes) hN64 hF03 hBk hpl hown
+      (h' := (e.mean oracle (argWords k e.sig vs) s.mem s.world).bytes) hN64 hF03 hBk hpl (fun y hy => hLent.place y (.inl hy))
       (fun y hy => (hP.owned y hy).trans (hon.2.2.1 y hy))
       (fun y hno hy => by
         rw [hP.other y hno (fun hs => by
@@ -1109,52 +1242,46 @@ theorem callSymAt_at {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog 
       Or.inl ⟨⟨s'', hRR, ⟨hRA.state, hb ▸ hRA.oracle, hb ▸ hRA.calls⟩, fn, f, a, j, hM''⟩, ?_, ?_⟩, L.all,
       Sel.machRun_state_add hR.state L.run, hcntN _ (by omega), hE123.add L123.run hES⟩
     · rw [← hon.1]; exact hP.len
-    -- the bytes outside the region: kept by the `call`, by the import, which owns only bytes of
-    -- live blocks, and by the result moves, which store only inside the region
-    intro y hy
-    have hyo : y.toNat < lo ∨ lo + 8 * N ≤ y.toNat := by
-      refine Classical.byContradiction fun hc => hy ?_
-      simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_ofNat']
-      have := y.toNat_lt; rw [Nat.mod_eq_of_lt (a := lo) (by omega)]; omega
-    have h2 : t₂.mem.bytes y = m.mem.bytes y := by
-      rw [hby2 y (fun hin => by
-        have := toNat_inRange (by omega) hin; unfold Memory.InRange at hin; omega), hmem1]
-    have h3 : t₃.mem.bytes y = m.mem.bytes y := by
-      rw [hP.other y (fun ho => by
-          obtain ⟨blk, hb, hin⟩ := hown y ho
-          have := hpl blk hb
-          have := toNat_inRange (by omega) hin
-          unfold Memory.InRange at hin; omega)
-        (fun hs => by have := scratch_range hsp2 (by omega) hN64 (by omega) y hs; omega)]
-      exact h2
-    -- the result moves run from the memory with write permission kept only on the region too
-    have hnR := Memory.restrict_narrow t₃.mem (footW lo N)
-    have hR3N : Sel.Region (t₃.mem.restrict (footW lo N)) lo N := by
-      refine ⟨fun i hi => ⟨by rw [hnR.readable]; exact (hR3.rw i hi).1, ?_⟩, hR3.top⟩
-      simp only [Memory.restrict_writable, (hR3.rw i hi).2, Bool.true_and, footW,
-        decide_eq_true_eq, UInt64.toNat_ofNat']
-      rw [Nat.mod_eq_of_lt (by omega)]
-      omega
-    obtain ⟨m₄N, hr₄N, hs₄N, -⟩ := hL.res.run_retW (oracle := oracle) (a := a) hO hE
-      (List.mem_of_getElem? hM.hfn) hok'
-      (Nat.le_trans (Nat.add_le_add_left (C.fw_call fn _ _ _ (List.mem_of_getElem? hi)) j) hM.room) hdst
-      (Nat.le_of_not_lt hnr) hrw (t := { t₃ with mem := t₃.mem.restrict (footW lo N) }) hR3N hsp3
-      trivial hh3 trivial
-    obtain ⟨hrunSN, -⟩ := Sel.Ops.run_ops (oracle := oracle) (t := { t₃ with mem := t₃.mem.restrict (footW lo N) })
-      hO asmLaws laws (t + (al.length + 1 + c₃))
-      (by obtain ⟨i1, i2, i3, i4, i5⟩ := hc₃
-          exact ⟨i1, i2, i3, i4, hnR.codeAt _ _ (Sel.codeAt_frame hM.wx hF03 _ _ i5)⟩)
-      hrip3.symm (Memory.restrict_wx hwx3 _) hs₄N hr₄N
-    obtain ⟨m', hrw', hn'⟩ := run_narrow _ hnR hrunSN
-    have heq := hrunS.symm.trans hrw'
-    have h4 : m₄.mem = m' := by
-      injection heq with h; injection h with h1; rw [h1]
-    rw [h4]
-    show m'.bytes y = m.mem.bytes y
-    rw [← congrFun hn'.bytes y, (run_frame _ _ _ hrunSN).2.2 y (by
-      simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-      exact Or.inr (by omega))]
-    exact h3
+    -- the bytes outside the region: the result moves store only inside the region, so each is
+    -- the import's return byte, which is the meaning's byte when the import owns it, and which the
+    -- `call` and the import keep otherwise
+    have h34 : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m₄.mem.bytes y = t₃.mem.bytes y := by
+      intro y hy
+      have hyo := outside_region hN64 hy
+      -- the result moves run from the memory with write permission kept only on the region too
+      have hnR := Memory.restrict_narrow t₃.mem (footW lo N)
+      have hR3N : Sel.Region (t₃.mem.restrict (footW lo N)) lo N := by
+        refine ⟨fun i hi => ⟨by rw [hnR.readable]; exact (hR3.rw i hi).1, ?_⟩, hR3.top⟩
+        simp only [Memory.restrict_writable, (hR3.rw i hi).2, Bool.true_and, footW,
+          decide_eq_true_eq, UInt64.toNat_ofNat']
+        rw [Nat.mod_eq_of_lt (by omega)]
+        omega
+      obtain ⟨m₄N, hr₄N, hs₄N, -⟩ := hL.res.run_retW (oracle := oracle) (a := a) hO hE
+        (List.mem_of_getElem? hM.hfn) hok'
+        (Nat.le_trans (Nat.add_le_add_left (C.fw_call fn _ _ _ (List.mem_of_getElem? hi)) j) hM.room) hdst
+        (Nat.le_of_not_lt hnr) hrw (t := { t₃ with mem := t₃.mem.restrict (footW lo N) }) hR3N hsp3
+        trivial hh3 trivial
+      obtain ⟨hrunSN, -⟩ := Sel.Ops.run_ops (oracle := oracle) (t := { t₃ with mem := t₃.mem.restrict (footW lo N) })
+        hO asmLaws laws (t + (al.length + 1 + c₃))
+        (by obtain ⟨i1, i2, i3, i4, i5⟩ := hc₃
+            exact ⟨i1, i2, i3, i4, hnR.codeAt _ _ (Sel.codeAt_frame hM.wx hF03 _ _ i5)⟩)
+        hrip3.symm (Memory.restrict_wx hwx3 _) hs₄N hr₄N
+      obtain ⟨m', hrw', hn'⟩ := run_narrow _ hnR hrunSN
+      have heq := hrunS.symm.trans hrw'
+      have h4 : m₄.mem = m' := by
+        injection heq with h; injection h with h1; rw [h1]
+      rw [h4]
+      show m'.bytes y = t₃.mem.bytes y
+      rw [← congrFun hn'.bytes y, (run_frame _ _ _ hrunSN).2.2 y (by
+        simp only [Memory.restrict_writable, footW, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+        exact Or.inr (by omega))]
+      rfl
+    refine ⟨fun y hy hno => ?_, fun y hy ho => ?_⟩
+    · rw [h34 y hy, hP.other y hno (fun hs => by
+          have := outside_region hN64 hy
+          have := scratch_range hsp2 (by omega) hN64 (by omega) y hs; omega)]
+      exact hout2 y hy
+    · rw [h34 y hy, hP.owned y ho]; exact hon.2.2.1 y ho
 
 
 open Millipede.X64 in

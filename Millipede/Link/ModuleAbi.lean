@@ -105,7 +105,8 @@ theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   refine ⟨?_, hsh.fits, ⟨_, P.view_stub hg hsg, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.onOwned, hsh.preOnOwned, hsh.keeps, hsh.overLe, hsh.sharesNone⟩
+    hsh.onOwned.onLent hsh.sharesNone, hsh.preOnOwned.preOnLent hsh.sharesNone, hsh.keeps,
+    hsh.overLe⟩
   · intro a ha
     rw [Part.symAt_fnSym, Part.fwd_imp hg hsh] at ha
     exact hh a ha
@@ -615,7 +616,7 @@ theorem Part.meetsQuiet_of {P : Part}
       OInv P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (P.base + j) oracle x :=
     fun n x hx hpre => ⟨odepth_le _ _ (Part.callsDown M (by simp [hI])) oracle (g := P.base + j)
       (by simp [hI]) _ _ _ _ n x hx,
-      fun _ g' _ _ e _ _ he y hy => absurd hy ((hshape g' e he).ownsNone _ y), hpre⟩
+      fun _ g' _ _ e _ _ he => (hshape g' e he).lentNone, hpre⟩
   -- the answer from the machine's own placement, which meets the guard `OSepAt` while the calls of
   -- imports meet their preconditions: the states before satisfy `OInv`, and the state's stack with
   -- the import's is within the open bound, so the push of a block within the import's stack keeps
@@ -629,7 +630,7 @@ theorem Part.meetsQuiet_of {P : Part}
   have hsp := (s.regs.gpr .rsp).toNat_lt
   obtain ⟨e, t, hrt, hcost, hall, hend', hheap, hob⟩ := ocall_ext_footL H hg hv hE hc' hL hfr
     (fun n x _ hx => hinvOf n x hx (fun im a' d' hw hi => hcalls n x im a' d' hx hw hi))
-    (fun n x _ hx hh => (hshared n x hx hh).1) hrun
+    (fun n x _ hx hh => hshared n x hx hh) hrun
     (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩)
   have hrt : msem.run oracle (s, 0) e = some t := hrt
   have hwa : Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) = s.regs.gpr .rsp + 8 :=

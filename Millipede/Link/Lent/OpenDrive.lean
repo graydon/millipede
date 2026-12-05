@@ -70,14 +70,17 @@ theorem holds_of_memOk {b : Blocks} {fr : Flat.Frame} {i : Lin.Instr} (hm : i.me
     exact holds_of_extMemOk hm a ha x hx
   | _ => simp [Millipede.X64.linWrites]
 
-/-- Lin state `s`'s instruction writes no byte of the ranges `sh`. -/
-def WritesApartAt (P : Lin.Prog) (sh : List (UInt64 × Nat)) (s : Lin.State) : Prop :=
-  ∀ fn i, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some i →
-    ∀ w ∈ writesOf s.frame i, ∀ y ∈ sh, RangesApart w y
+/-- Lin state `s` writes no byte of the ranges `sh`: neither its instruction nor, at a call of an
+import of `I`, the ranges the import may write. -/
+def WritesApartAt (P : Lin.Prog) (I : ImpMap) (sh : List (UInt64 × Nat)) (s : Lin.State) : Prop :=
+  (∀ fn i, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some i →
+    ∀ w ∈ writesOf s.frame i, ∀ y ∈ sh, RangesApart w y) ∧
+  (∀ im args d, impAt P I s = some (im, args, d) →
+    ∀ w ∈ im.data (args.map (Flat.Operand.eval s.frame)), ∀ y ∈ sh, RangesApart w y)
 
 /-- A state writes no byte of an empty list of ranges. -/
-theorem WritesApartAt.nil {P : Lin.Prog} {s : Lin.State} : WritesApartAt P [] s :=
-  fun _ _ _ _ _ _ _ h => nomatch h
+theorem WritesApartAt.nil {P : Lin.Prog} {I : ImpMap} {s : Lin.State} : WritesApartAt P I [] s :=
+  ⟨fun _ _ _ _ _ _ _ h => (nomatch h), fun _ _ _ _ _ _ _ h => (nomatch h)⟩
 
 /-- Blocks are apart when their live blocks are apart and lie in the stack region of `N` words
 from `lo`, and their lent blocks are apart, below `2 ^ 47` and apart from the region. -/
@@ -149,7 +152,7 @@ region, and a lent one that the write touches is not read-only. -/
 theorem writesIn_of {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.State}
     (hR : LentRel k c mb P A symTab lo N bt lf wr oracle m₀ s t) (hl : s.blocks.lent = lent)
     (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
-    (hap : WritesApartAt P sh s) (hs : Lin.step costModel P oracle s = some s') :
+    {I : ImpMap} (hap : WritesApartAt P I sh s) (hs : Lin.step costModel P oracle s = some s') :
     WritesIn P lo N wr s := by
   obtain ⟨⟨-, u, hu, -, fn₀, f₀, a₀, j₀, hMu⟩, hLO, -⟩ := hR
   have hbu : u.blocks = (Sel.strip s).blocks := ((oC k c mb lf bt).flex P).blocks hu
@@ -169,20 +172,24 @@ theorem writesIn_of {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.S
     have hyb := inRange_of_inDataN hd hy
     rw [hl] at hblk
     rcases hcov blk hblk with hsh | hwr
-    · exact absurd hyb (hap fn i hf hi x (by rw [writesOf_eq]; exact hx) _ hsh y hy)
+    · exact absurd hyb (hap.1 fn i hf hi x (by rw [writesOf_eq]; exact hx) _ hsh y hy)
     · exact .inr ⟨_, hwr, hyb⟩
 
 /-- A call of an import from a state related by `LentRel` is matched by the call block, the callee
 and the result moves, to a state related by `ORc` to the open semantics' next state, and the
 machine clock plus the potential grows by at most the advance of the Lin clock. The machine runs at
-least one instruction. The proof is
-`orc_imp`'s on the state without lent blocks; the import owns only bytes of live blocks, inside the
-stack region, and `callSymAt_at` keeps the machine's bytes outside it, so the lent blocks stay related
-and the machine still holds Lin's bytes outside the region. -/
+least one instruction. The proof is `callSymAt_at`'s on the state without lent blocks. Each byte lent
+to the import lies in a live block, inside the stack region, or in a lent block outside it, where the
+machine holds Lin's byte, and an owned byte of a lent block lies in a range lent writable, because the
+call writes no byte of a range lent read-only. On return the machine holds the import's outcome at
+the bytes it owns and keeps every other byte outside the region, as Lin does, so the lent blocks stay
+related. -/
 theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt avoid)
     {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {m : State} (cy : Nat)
     (hM : LentRel k c mb P A symTab lo N bt lf wr oracle m₀ s (m, cy)) (hl : s.blocks.lent = lent)
     (hp : Sel.PotOk P Ct s) (hc : Ctx m.mem) (hinv : OInv k c P es (botRoot P bt) oracle s)
+    (hcov : ∀ blk ∈ lent, (blk.base, blk.size) ∈ sh ∨ (blk.base, blk.size) ∈ wr)
+    (hap : WritesApartAt P (es.map (Export.imp k)) sh s)
     {im : Imp} {args : List Flat.Operand} {d : Nat}
     (himp : impAt P (es.map (Export.imp k)) s = some (im, args, d))
     (hs : ostep costModel P (es.map (Export.imp k)) oracle s = some s') :
@@ -216,11 +223,38 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
   have hagree := args_flex hck hu' hf hi
   simp only [Sel.strip_frame] at hagree
   have hvals := argWords_live (k := k) hok.reads hagree
-  have hown : ∀ y, e.sig.Owned (argWords k e.sig (args.map (Flat.Operand.eval u.frame))) y →
-      ∃ blk ∈ u.blocks.live, Memory.InRange blk.base blk.size y := by
-    rw [← hvals, hbu]; exact hinv.2.1 fn₀ g' args d e hf hi he
   obtain ⟨humem, -⟩ := R_mem hu'
   simp only [Sel.strip_mem] at humem
+  -- the bytes lent to the import: a byte of a live block lies in the region, and a byte of a lent
+  -- block lies outside it, where the machine holds Lin's byte
+  have hLin := hinv.2.1 fn₀ g' args d e hf hi he
+  have hliveIn : ∀ blk ∈ s.blocks.live, ∀ y, Memory.InRange blk.base blk.size y →
+      Memory.InRange (UInt64.ofNat lo) (8 * N) y := fun blk hblk y hr =>
+    inWin_of (by omega) (reach_win_of hMu blk (by rw [hbu]; exact Blocks.mem_reach_of_live hblk))
+      (by simp [Lin.inDataN]) hr
+  have hlentOut : ∀ y, e.sig.Lent (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) y →
+      ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
+      ∃ blk ∈ s.blocks.lent, Memory.InRange blk.base blk.size y := fun y hy ho =>
+    (hLin.inBlocks y hy).resolve_left fun ⟨blk, hb, hr⟩ => ho (hliveIn blk hb y hr)
+  have hLent : ImpLent e.sig (argWords k e.sig (args.map (Flat.Operand.eval u.frame))) u.blocks.live
+      lo N m.mem := by
+    rw [← hvals, hbu]
+    exact
+      { place := fun y hy => (hLin.inBlocks y hy).imp id fun ⟨blk, hb, hr⟩ => (hLO.at htop hb hr).2.2.1
+        outside := fun y hy ho =>
+          let ⟨_, hb, hr⟩ := hlentOut y hy ho
+          ⟨(hLO.at htop hb hr).1, (hLO.at htop hb hr).2.2.2⟩
+        writable := fun y hy ho => by
+          obtain ⟨blk, hb, hr⟩ := hlentOut y (.inl hy) ho
+          rcases hcov blk (hl ▸ hb) with hsh | hwr
+          · -- an owned byte lies in a range the import may write, apart from every shared range
+            obtain ⟨x, hx, hxy⟩ := hy
+            exact absurd hr (hap.2 _ args d himp x hx _ hsh y hxy)
+          · exact hLO.writableAt hwr hr
+        apart := hLin.apart }
+  have hlinU : ∀ y, e.sig.Lent (argWords k e.sig (args.map (Flat.Operand.eval u.frame))) y →
+      ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y → m.mem.bytes y = u.mem y := fun y _ ho => by
+    rw [humem]; exact hMO y ho
   have hpre : (e.imp k).pre oracle (args.map (Flat.Operand.eval u.frame)) u.mem u.world := by
     have h := hinv.2.2 (e.imp k) args d hrun himp
     simp only [Export.imp] at h ⊢
@@ -241,7 +275,7 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
     (callSymAt_at (k := k) (c := c) (mb := mb) (P := P) (AP := A) (symTab := symTab) (lo := lo)
       (N := N) (Ctx := Ctx) (es := es) (bt := bt) (lf := lf) (avoid := avoid))
       H.kc H.stable H.sel H.wf (by rw [root_oC]; exact H.room) H.imps H.quiet H.size H.stubData
-      oracle costModel m₀ u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hRA hal hiu he hown hpre hdep hstepu
+      oracle costModel m₀ u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hRA hal hiu he hLent hlinU hpre hdep hstepu
   have hmc := hrd oracle _ _ hagree s.mem s.world
   have hcost : (e.imp k).cost oracle (args.map (Flat.Operand.eval u.frame)) u.mem u.world =
       (e.imp k).cost oracle (args.map (Flat.Operand.eval s.frame)) s.mem s.world := by
@@ -268,30 +302,25 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
   have hclk : ((e.imp k).exec oracle args d s).clock =
       s.clock + (e.imp k).cost oracle (args.map (Flat.Operand.eval s.frame)) s.mem s.world := rfl
   have hFr := run_frame n _ _ hrunm
-  rcases hout with ⟨⟨s'', hR'', hRA'', fn', f', a', j', hM''⟩, hlen, hkeep⟩ | ⟨hh, hwm, hnh⟩
-  · -- the import returned: the next state is related, with the lent blocks and the bytes outside
-    -- the region kept on both sides, because the import owns only bytes inside the region
+  rcases hout with ⟨⟨s'', hR'', hRA'', fn', f', a', j', hM''⟩, hlen, hkeepN, hkeepO⟩ | ⟨hh, hwm, hnh⟩
+  · -- the import returned: the next state is related, and outside the region the machine holds the
+    -- outcome's byte where the import owns the byte and keeps it elsewhere, as Lin does
     have hR1 : RegAlloc.Live.R P (lf.live P)
         (Sel.strip ((e.imp k).exec oracle args d s)) ((e.imp k).exec oracle args d u) :=
       imp_flex hck hu' hf hi hrd oracle (by rw [hlen, hrl])
-    have hownW : ∀ y, e.sig.Owned (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) y →
-        Memory.InRange (UInt64.ofNat lo) (8 * N) y := fun y ho => by
-      obtain ⟨blk, hblk, hr⟩ := hinv.2.1 fn₀ g' args d e hf hi he y ho
-      have hw := reach_win_of hMu blk (by rw [hbu]; exact Blocks.mem_reach_of_live hblk)
-      exact inWin_of (by omega) hw (by simp [Lin.inDataN]) hr
-    have hkeepB : ∀ y, ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y →
-        m'.mem.bytes y = m.mem.bytes y ∧ ((e.imp k).exec oracle args d s).mem y = s.mem y :=
-      fun y hy => ⟨hkeep y hy, by
-        simp only [Imp.exec, Export.imp]
-        exact hok.keeps _ _ _ _ _ fun ho => hy (hownW y ho)⟩
+    have hMem : Sel.MemOut lo N ((e.imp k).exec oracle args d s) m'.mem := fun y hy => by
+      simp only [Imp.exec, Export.imp]
+      by_cases ho : e.sig.Owned (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) y
+      · rw [hkeepO y hy (hvals ▸ ho)]
+        simp only [Export.imp]; rw [← hvals, humem, hwu]
+      · rw [hkeepN y hy (hvals ▸ ho), hok.keeps _ _ _ _ _ ho]; exact hMO y hy
     have hn' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
         (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost oracle
           (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - (fpEntry.length + 1) := by
       rw [← hcost]; omega
     refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm, hpos,
       Or.inl ⟨⟨⟨hd, s'', ((oC k c mb lf bt).flex P).trans hR1 hR'', hRA'', fn', f', a', j', hM''⟩,
-          Sel.lentOk_keep htop hLO rfl hFr hkeepB,
-          fun y hy => by rw [(hkeepB y hy).1, (hkeepB y hy).2]; exact hMO y hy⟩, hl,
+          Sel.LentOk.ofMemOut htop hLO rfl hFr hMem, hMem⟩, hl,
         ⟨by simp [Imp.exec, hw], hp.2⟩, by simp [Sel.pot, Imp.exec, hw], H.stable _ _ hFr hc⟩,
       ?_, (hall.mono fun x hx => by rw [root_oC] at hx; exact hx), hobN⟩
     rw [hpot, hclk]; push_cast; omega
@@ -324,7 +353,7 @@ theorem orc_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
     {oracle : Oracle} {m₀ : State} {s s' : Lin.State} {t : M.State} {q : Int}
     (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q)
     (hsp : OSp k c P es (botRoot P bt) lo N t.1) (hinv : OInv k c P es (botRoot P bt) oracle s)
-    (hap : s.world.halted = false → WritesApartAt P sh s)
+    (hap : s.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh s)
     (hs : ostep costModel P (es.map (Export.imp k)) oracle s = some s') :
     ∃ n t' q', M.run oracle t n = some t' ∧
       ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
@@ -339,7 +368,7 @@ theorem orc_step (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
     | some x =>
       obtain ⟨im, args, d⟩ := x
       -- a call of an import runs at least the call instruction
-      obtain ⟨n, t', q', h1, hn, h2, h3, h4, h5⟩ := orc_imp H cy hM hl hp hc hinv himp hs
+      obtain ⟨n, t', q', h1, hn, h2, h3, h4, h5⟩ := orc_imp H cy hM hl hp hc hinv hcov (hap hrun) himp hs
       exact ⟨n, t', q', h1, h2, h3, h4, h5, fun _ h => absurd h (by omega)⟩
     | none =>
       -- a step of the module's own code, by the one-step simulation with lent blocks
@@ -376,7 +405,7 @@ theorem orc_upto (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
       ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q →
       OSp k c P es (botRoot P bt) lo N t.1 →
       (∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle s n = some x →
-        OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x)) →
+        OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x)) →
       (osem costModel P (es.map (Export.imp k))).run oracle s d = some s' →
       ∃ e t' q', M.run oracle t e = some t' ∧
         ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s' t' q' ∧
@@ -426,7 +455,7 @@ theorem orc_sep (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1) (h0 : s₀.world.halted = false) :
     ∀ n s, (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s →
       (∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
-        OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x)) →
+        OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x)) →
       s.blocks.Sep := by
   intro n
   induction n with
@@ -471,7 +500,7 @@ theorem orc_hook (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt a
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1)
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s)
     (hinv : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
-      OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
+      OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x))
     (hdep : odepth (frameModel.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es (botRoot P bt))
     (hs : s.world.halted = false) {im : Imp} {args : List Flat.Operand} {d : Nat}
     (himp : impAt P (es.map (Export.imp k)) s = some (im, args, d)) :
@@ -523,7 +552,7 @@ theorem openRunAt (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt 
     (hR : ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s₀ t₀ q₀)
     (hsp : OSp k c P es (botRoot P bt) lo N t₀.1)
     (hinv : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n' = some x →
-      OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
+      OInv k c P es (botRoot P bt) oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x))
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some s) :
     ∃ t q, ORc k c mb P A symTab lo N lf Ctx Ct bt wr lent oracle m₀ s t q ∧
       (s.world.halted = false →
@@ -548,7 +577,7 @@ theorem orun_extL {ra : UInt64} {regs : Nat → UInt64}
     (hM : LentRel k c mb P A symTab lo N (.ext g ra regs) lf wr oracle m₀ s₀ (m, cy))
     (hl : s₀.blocks.lent = lent) (hp : PotOk P Ct s₀) (hc : Ctx m.mem) (hsp : OSp k c P es g lo N m)
     (hinv : ∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle s₀ n = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x))
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle s₀ d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) :
@@ -747,7 +776,7 @@ theorem ocall_extL {m₀ : State}
     {d : Nat} {s : Lin.State}
     (hinv : ∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x))
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) d = some s)
     (hend : s.world.halted = true ∨
@@ -782,7 +811,7 @@ theorem ocall_runAtL {m₀ : State}
     {n : Nat} {s : Lin.State}
     (hinv : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n' = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x))
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x))
     (hrun : (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n = some s)
     (hs : s.world.halted = false) :
@@ -827,7 +856,7 @@ theorem ocall_narrowL {m₀ : State}
     {d : Nat}
     (hinv : ∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x)) :
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x)) :
     ∀ n x, n ≤ d → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n = some x →
       (osem costModel P (es.map (Export.imp k))).run oracle
@@ -919,7 +948,7 @@ theorem ocall_ext_footL : OCallExtFootL.Statement := by
     hLE fr hfr d s hinv hap hrun hend
   have hinv' : ∀ n x, n < d → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x) :=
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x) :=
     fun n x hn hx => ⟨hinv n x hn hx, fun hw => hap n x hn hx hw⟩
   have hnar := ocall_narrowL H hg hv hE hc hLE hfr hinv'
   have hE' := extEntry_restrictL (wr := wr) hE
@@ -932,7 +961,7 @@ theorem ocall_ext_footL : OCallExtFootL.Statement := by
   obtain ⟨e, t, hr, hle, hall, hendR, hmo, hob⟩ := ocall_extL (m₀ := mN) (by subst hmN; exact H)
     hLE.cover hg hv hE' hc hLE' (by subst hmN; exact hfr)
     (hyps_withOracle (Q := fun x => OInv k c P es g oracle x ∧
-        (x.world.halted = false → WritesApartAt P sh x)) (fun _ h => h)
+        (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x)) (fun _ h => h)
       (fun n x hn hx => (hnar n x hn hx).1) (by rw [hrun]; rfl) hinv')
     hrunN hend
   subst hmN
@@ -959,7 +988,7 @@ theorem ocall_sepL : OCallSepL.Statement := by
     hLE fr hfr n s hinv hap hrun
   have hinv' : ∀ n' x, n' < n → (osem costModel P (es.map (Export.imp k))).run oracle
       (extLinL k c mb lf P A symTab lo N g oracle m₀ fr lent) n' = some x →
-      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P sh x) :=
+      OInv k c P es g oracle x ∧ (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x) :=
     fun n' x hn hx => ⟨hinv n' x hn hx, fun hw => hap n' x hn hx hw⟩
   have hnar := ocall_narrowL H hg hv hE hc hLE hfr hinv'
   have hE' := extEntry_restrictL (wr := wr) hE
@@ -972,7 +1001,7 @@ theorem ocall_sepL : OCallSepL.Statement := by
   obtain ⟨m₁, -, -, hR, hsp1, -⟩ := ocall_beginL H' hg hv hE' hc hLE' (by subst hmN; exact hfr)
     (oracle := oracle)
   have hinvN := hyps_withOracle (Q := fun x => OInv k c P es g oracle x ∧
-      (x.world.halted = false → WritesApartAt P sh x)) (fun _ h => h)
+      (x.world.halted = false → WritesApartAt P (es.map (Export.imp k)) sh x)) (fun _ h => h)
     (fun n' x hn hx => (hnar n' x hn hx).1) (by rw [hrun]; rfl) hinv'
   have hrunN := (hnar n s (Nat.le_refl _) hrun).1
   have hsep := orc_sep H' hLE.cover hLE.sep hR hsp1 hE'.running n _ hrunN hinvN

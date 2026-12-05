@@ -21,8 +21,8 @@ namespace Millipede.Comp.X64
 /-- Machine function `e` can stand for an import that the compiled module recorded with signature
 `sg`, with frames starting at slot `k` and `c` caller-saved register locations (proof-only evidence).
 Its name and returned words are the signature's, and the ranges its contract owns and shares are the
-lent and shared ranges of the signature's convention. Its contract reads only the bytes it owns,
-leaves every other byte as it was and returns the signature's number of words. Each argument word
+lent and shared ranges of the signature's convention. Its contract reads only the bytes lent to it,
+leaves every byte it does not own as it was and returns the signature's number of words. Each argument word
 it reads is live at its entry in the signature or a word that a lent range depends on, its stack
 covers the signature's frame and stays within the stack the signature records, and the signature's
 frame, returned words, entry live set and entry potential fit x64 and the caller's budget. -/
@@ -37,10 +37,10 @@ structure ImpShapeI (k c : Nat) (sg : Mod.Sig) (e : Export) : Prop where
   shared : ∀ args, e.sig.shared args = sg.conv.shared args
   /-- the contract fits the argument and result registers -/
   fits : e.sig.Fits
-  /-- the meaning reads only the bytes the function owns -/
-  onOwned : e.OnOwned
-  /-- the precondition reads only the bytes the function owns -/
-  preOnOwned : e.PreOnOwned
+  /-- the meaning reads only the bytes lent to the function -/
+  onLent : e.OnLent
+  /-- the precondition reads only the bytes lent to the function -/
+  preOnLent : e.PreOnLent
   /-- the meaning leaves every byte the function does not own as it was -/
   keeps : e.Keeps
   /-- from an entry that meets the precondition the function returns its number of words -/

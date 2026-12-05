@@ -112,4 +112,48 @@ theorem lentOk_keep {lo N : Nat} (hN : lo + 8 * N ≤ 2 ^ 47) {wr : List (UInt64
     have := h.writable r hr t ht
     simp only [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact this
 
+/-- A byte of a lent block is readable, holds Lin's byte, lies outside the stack region of `N`
+words from `lo` and lies below `2 ^ 47`. -/
+theorem LentOk.at {lo N : Nat} (hN : lo + 8 * N ≤ 2 ^ 47) {wr : List (UInt64 × Nat)} {s : Lin.State}
+    {m : Memory} (h : LentOk lo N wr s m) {blk : Block} (hb : blk ∈ s.blocks.lent) {y : UInt64}
+    (hy : Memory.InRange blk.base blk.size y) :
+    m.readable y = true ∧ m.bytes y = s.mem y ∧ ¬ Memory.InRange (UInt64.ofNat lo) (8 * N) y ∧
+      y.toNat < 2 ^ 47 := by
+  have hc := h.canon blk hb
+  have hy' := hy
+  unfold Memory.InRange at hy'
+  have hb1 := h.bytes blk hb _ hy'
+  have ho := lent_outside hN (h.apart blk hb) hc hy'
+  rw [UInt64.ofNat_toNat, show blk.base + (y - blk.base) = y by grind] at hb1 ho
+  refine ⟨hb1.1, hb1.2, ho, ?_⟩
+  have hsum : y.toNat = (blk.base + (y - blk.base)).toNat := by
+    rw [show blk.base + (y - blk.base) = y by grind]
+  rw [hsum, UInt64.toNat_add]
+  exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (by omega)
+
+/-- A byte of a writable lent range is writable. -/
+theorem LentOk.writableAt {lo N : Nat} {wr : List (UInt64 × Nat)} {s : Lin.State} {m : Memory}
+    (h : LentOk lo N wr s m) {r : UInt64 × Nat} (hr : r ∈ wr) {y : UInt64}
+    (hy : Memory.InRange r.1 r.2 y) : m.writable y = true := by
+  unfold Memory.InRange at hy
+  have := h.writable r hr _ hy
+  rwa [UInt64.ofNat_toNat, show r.1 + (y - r.1) = y by grind] at this
+
+/-- The lent blocks stay related across steps that keep them and every permission, when the
+machine then holds Lin's byte at every address outside the stack region. -/
+theorem LentOk.ofMemOut {lo N : Nat} (hN : lo + 8 * N ≤ 2 ^ 47) {wr : List (UInt64 × Nat)}
+    {s s' : Lin.State} {m m' : Memory} (h : LentOk lo N wr s m)
+    (hl : s'.blocks.lent = s.blocks.lent) (hF : Memory.Frame m m') (hout : MemOut lo N s' m') :
+    LentOk lo N wr s' m' where
+  bytes blk hb t ht := by
+    rw [hl] at hb
+    refine ⟨?_, hout _ (lent_outside hN (h.apart blk hb) (h.canon blk hb) ht)⟩
+    have hr := (h.bytes blk hb t ht).1
+    simp only [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact hr
+  apart blk hb := h.apart blk (hl ▸ hb)
+  canon blk hb := h.canon blk (hl ▸ hb)
+  writable r hr t ht := by
+    have := h.writable r hr t ht
+    simp only [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]; exact this
+
 end Millipede.Sel

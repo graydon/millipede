@@ -242,11 +242,11 @@ theorem Part.entryDepth {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
       odepth (Millipede.X64.frameModel.words T.k (Compile.x64C T.o)) (viewP T.out T.passes)
           (imps.map (Export.imp T.k)) x ≤
         openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ∧
-      OwnedLive T.k (viewP T.out T.passes) imps x := by
+      ImpLentIn T.k (viewP T.out T.passes) imps x := by
   have MR := C.run
   rw [Part.view_init MR ht, Part.view_main MR ht]
   exact fun n x hx => ⟨odepth_le _ _ (Part.callsDown MR (by simp [hI])) oracle (by simp [hI]) _ _ _ _
-    n x hx, fun _ g' _ _ e _ _ he y hy => absurd hy ((hshape g' e he).ownsNone _ y)⟩
+    n x hx, fun _ g' _ _ e _ _ he => (hshape g' e he).lentNone⟩
 
 /-- Every state of the open run of the entry module's view from an initial state satisfies `OInv`
 when every call of an import that the run makes meets the import's precondition (`Part.entryDepth`
@@ -289,7 +289,8 @@ theorem EntryCtx.apart {T : Part} {imps : List Export}
       oracle (mainLin T.k (Compile.x64C T.o) T.o.sel (.fixed T.passes.lv) (viewP T.out T.passes)
         T.selProg (T.symAt symTab) lo N oracle s₀) n' = some x →
       OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x ∧
-        (x.world.halted = false → WritesApartAt (viewP T.out T.passes) [] x) :=
+        (x.world.halted = false →
+          WritesApartAt (viewP T.out T.passes) (imps.map (Export.imp T.k)) [] x) :=
     fun n' x hn hx => ⟨⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
       (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
       fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩, fun _ => .nil⟩

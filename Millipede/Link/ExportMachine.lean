@@ -36,7 +36,7 @@ chosen answer, whatever it is, has the meaning's result within the declared char
   bound (`oreturns_unique` at the answer's own placement); `Part.answers_args` moves both between
   the export's argument words and the words a C caller passes.
 - `exportWord_iface`: the export meets the interface as an import of any module (`ImpIface`).
-- `Part.impShapeI_exp`: the export can stand for its own signature as an import of a module compiled
+- `ExportWordSite.impShapeI`: the export can stand for its own signature as an import of a module compiled
   under the same options, from `Part.impShape_exp`.
 - `exportRealizes_words`: the headline, `ExportRealizes` for the export that `BuildIFacts` names, with
   its stack from `BuildIStackFacts.export_stack_le` and its shape at the module's own register slots.
@@ -630,7 +630,7 @@ theorem exportWord_iface (S : ExportWordSite P imps x j fn)
 import that another module compiled under the same options recorded with the export's own signature
 `sg`. The export reads no byte (`Part.expRead_of`, `Part.dom_move`), so `Part.impShape_exp` gives its
 shape against `sg`, and the ranges it owns and shares are its convention's, which is `sg`'s. -/
-theorem Part.impShapeI_exp (S : ExportWordSite P imps x j fn) {sg : Mod.Sig}
+theorem ExportWordSite.impShapeI (S : ExportWordSite P imps x j fn) {sg : Mod.Sig}
     (hsg : P.out.exports[j]? = some sg) : ImpShapeI P.k (Compile.x64C P.o) sg (P.exp imps j fn) := by
   have C := S.compiled
   have hw := S.convWords
@@ -645,7 +645,8 @@ theorem Part.impShapeI_exp (S : ExportWordSite P imps x j fn) {sg : Mod.Sig}
     show (P.conv j).lent args = _; rw [hconv]
   have hshared : ∀ args, (P.exp imps j fn).sig.shared args = sg.conv.shared args := fun args => by
     show (P.conv j).shared args = _; rw [hconv]
-  exact ⟨hn, hr, hdata, hshared, I.fits, I.onOwned, I.preOnOwned, I.keeps, I.retsLen,
+  exact ⟨hn, hr, hdata, hshared, I.fits, I.onOwned.onLent I.sharesNone,
+    I.preOnOwned.preOnLent I.sharesNone, I.keeps, I.retsLen,
     fun i hi hr => .inl (I.reads sg hg i hi hr), I.stack sg hg, I.stackLe sg hg, I.fit sg hg,
     I.entryLive sg hg, I.liveMapped sg hg, I.overLe, I.pot sg hg⟩
 
@@ -656,7 +657,7 @@ stack, and it is a word export (`ExportWordSite`). The build names the export's 
 (`BuildIFacts.exports`), which is one of the module's exports, under the interface's name. The
 export's stack is within its member's (`BuildIStackFacts.export_stack_le`), and
 `exportWord_iface` gives the interface's contract. The export can stand for its own signature as an
-import of a module compiled under the same options (`Part.impShapeI_exp`). -/
+import of a module compiled under the same options (`ExportWordSite.impShapeI`). -/
 theorem exportRealizes_words {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
     {out : Mod.Out} {L : BuildILayout m.ownSigs} (F : BuildIFacts o m sigs out P L)
     {calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)} {e : ExportI m.ownSigs} (he : e ∈ m.exports)
@@ -682,6 +683,6 @@ theorem exportRealizes_words {o : Compile.Options} {m : ModSrcI} {sigs : String 
   obtain ⟨sg, hsg⟩ := Part.export_sig F.run hfn
   exact ⟨P.exp imps j fn, Part.exp_mem_exps hfn hex, hname,
     exportWord_iface S hR hE (Nat.le_trans hst hstack), sg, List.mem_of_getElem? hsg,
-    (Part.name_eq hsg).symm.trans hname, Part.impShapeI_exp S hsg⟩
+    (Part.name_eq hsg).symm.trans hname, ExportWordSite.impShapeI S hsg⟩
 
 end Millipede.Comp.X64
