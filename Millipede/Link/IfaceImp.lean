@@ -26,13 +26,11 @@ charge's ceiling, and its stack bound counts the import's declared bytes (`ModSr
 `ModSrcI.stacks`). An export realizes its meaning within its own declared bounds when its body runs
 within them, which `ExportIfaceOk` proves at the source.
 
-`BuildISim.Statement build` is the claim that every module without C functions that `build`
-accepts gives a compiled part with `ModuleSimI`. It is open. It needs the lowering of a call by signature to simulate the
-call at every meaning of the callee that its hook realizes, and the body-free build to give a
-compiled part (`Part.CompiledI`, whose library exports may take references). The safety of the
-module's own bodies is not the build's to decide, so `ModuleSimI` takes it as a premise for the
-whole library, because an export's body calls the module's other members; `mp def` discharges it for
-a function's term as `f.lsafe` (`OwnSafe`).
+`BuildISim.Statement o build` is the claim that every part of a module (`ModSrcI.IsPart`) without
+C functions that `build` accepts gives a compiled part with `ModuleSimI`. Link/BuildISim.lean
+reduces it for `Mod.buildPart` to three open pieces, one per conjunct of `ModuleSimI` and kind of
+part. The safety of the module's own bodies is not the build's to decide, so `ModuleSimI` takes it
+as a premise (`OwnSafe`).
 
 ## Theorem map
 
@@ -135,40 +133,72 @@ def RootRuns (P : Part) (imps : List Export) {ownSigs : List FSig} (r : LibRootI
     openBound P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (viewP P.out P.passes).main ≤ sz →
     EntryPlacedSound p P imps entry sz
 
-/-- What the compiled part `P` of module `m` gives at every meaning of its imports. Take a meaning
-`calleeSems` of the imports that meets their postconditions and only appends events under every
-oracle, and a list `imps` of machine-level imports, one for each signature `P` was compiled against
-and of its name, that meet the imports' interfaces at it within their declared bounds and have the
-shapes of those signatures, references included (`ImpsShaped`), and that only append events when
-called on their preconditions (`ImpsExtend`). Then the module, when it does not
-hold the entry function, meets its contracts wherever it is placed; when every member meets its
-obligations at that meaning (`OwnSafe`), each export whose member runs within its declared bounds
-realizes its member's meaning within them; and
-the root, if any, runs as its programs do when its obligations and every member's hold at that
-meaning, with each
-import charged its declared charge and stack and each own member its body's (`ModSrcI.costs`,
+/-- The machine-level imports `imps` of the compiled part `P` of module `m` stand for the module's
+imports at their meaning `calleeSems` (proof-only evidence). The meaning meets the imports'
+postconditions and only appends events under every oracle, and the machine imports, one for each
+signature `P` was compiled against and of its name, meet the imports' interfaces at it within their
+declared bounds, have the shapes of those signatures, references included, and only append events
+when called on their preconditions. -/
+structure ImpsAt (m : ModSrcI) (P : Part) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports))
+    (imps : List Export) : Prop where
+  /-- the imports' meaning meets their postconditions -/
+  meets : ∀ oracle, (calleeSems oracle).Meets m.posts
+  /-- the imports' meaning only appends events -/
+  grows : ∀ oracle, (calleeSems oracle).Extends
+  /-- the machine imports carry the names of the signatures the part was compiled against -/
+  names : imps.map (·.name) = P.out.imports.map (·.name)
+  /-- the machine imports meet the imports' interfaces within their declared bounds -/
+  iface : ImpsIface P.k imps m.imports calleeSems
+  /-- the machine imports have the shapes of the signatures the part was compiled against -/
+  shaped : ImpsShaped P imps
+  /-- the machine imports only append events -/
+  extend : ImpsExtend (imps.map (Export.imp P.k) : ImpMap)
+
+/-- When every member of module `m` meets its obligations at the imports' meaning `calleeSems`
+(`OwnSafe`), each export of the compiled part `P`, with machine imports `imps`, whose member runs
+within its declared bounds realizes its member's meaning within them. This is proof-only. -/
+def ExportsRealize (m : ModSrcI) (P : Part) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports))
+    (imps : List Export) : Prop :=
+  OwnSafe m calleeSems → ∀ e ∈ m.exports, ExportCostOk m e → m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
+    ExportRealizes P imps e.conv fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem
+
+/-- The root of module `m`, if any, runs in its compiled part `P` with machine imports `imps` as its
+programs do when its obligations and every member's hold at the imports' meaning `calleeSems`, with
+each import charged its declared charge and stack and each own member its body's (`ModSrcI.costs`,
 `ModSrcI.stacks`). This is proof-only. -/
+def RootRealizes (m : ModSrcI) (P : Part) (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports))
+    (imps : List Export) : Prop :=
+  ∀ r, m.root = some r → OwnSafe m calleeSems → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
+    RootRuns P imps r (fun oracle => m.own.sem oracle (calleeSems oracle)) m.costs m.stacks
+
+/-- What the compiled part `P` of module `m` gives at every meaning `calleeSems` of its imports and
+machine imports `imps` that stand for them (`ImpsAt`): the part, when it does not hold the entry
+function, meets its contracts wherever it is placed; its exports realize their members' meanings
+(`ExportsRealize`); and its root runs as its programs do (`RootRealizes`). This is proof-only. -/
 def ModuleSimI (m : ModSrcI) (P : Part) : Prop :=
   ∀ (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    (∀ oracle, (calleeSems oracle).Meets m.posts) → (∀ oracle, (calleeSems oracle).Extends) →
-    imps.map (·.name) = P.out.imports.map (·.name) →
-    ImpsIface P.k imps m.imports calleeSems → ImpsShaped P imps →
-    ImpsExtend (imps.map (Export.imp P.k) : ImpMap) →
-    (P.s.top = none → ModulePlaced P imps) ∧
-    (OwnSafe m calleeSems → ∀ e ∈ m.exports, ExportCostOk m e → m.stacks.get e.mem ≤ e.conv.decl.stackCeil →
-      ExportRealizes P imps e.conv fun oracle => (m.own.sem oracle (calleeSems oracle)).get e.mem) ∧
-    (∀ r, m.root = some r → OwnSafe m calleeSems → (∀ oracle, r.Safe oracle (m.own.sem oracle (calleeSems oracle))) →
-      RootRuns P imps r (fun oracle => m.own.sem oracle (calleeSems oracle))
-      m.costs m.stacks)
+    ImpsAt m P calleeSems imps →
+    (P.s.top = none → ModulePlaced P imps) ∧ ExportsRealize m P calleeSems imps ∧
+      RootRealizes m P calleeSems imps
 
-/-- The compiled part `P` of module `m`, built against the signatures `sigMap` to the output `output` under
-the options `o` (proof-only evidence). -/
-structure BuiltPartI (o : Compile.Options) (m : ModSrcI) (sigMap : String → Option Mod.Sig)
+/-- Module `m` is one of the parts (`ModSrcI.parts`) of a module that passed `Mod.checkModule`, which
+are the only modules `Mod.build` compiles: a module whose one member calls only imports, or a module
+that holds a root and no member. -/
+def _root_.Millipede.ModSrcI.IsPart (m : ModSrcI) : Prop :=
+  ∃ src : ModSrcI, Mod.checkModule src = .ok () ∧ m ∈ src.parts
+
+/-- What a successful compile of module `m` against the signatures `sigMap` to the output `output`
+under the options `o` ran, read as the compiled part `P` (proof-only evidence). -/
+structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Option Mod.Sig)
     (output : Mod.Out) (P : Part) : Prop where
   /-- the part's output is the build's -/
   out : P.out = output
   /-- the part was compiled under `o` -/
   opts : P.o = o
+  /-- the part's unit is the front's -/
+  front : Mod.front o m = .ok P.s
+  /-- each import's recorded signature has its interface's convention and stack ceiling -/
+  sigOff : m.firstSigOff sigMap = none
   /-- the part is compiled, its library exports possibly taking references -/
   compiled : P.CompiledI
   /-- the part holds the entry function exactly when the module holds a root -/
@@ -179,16 +209,21 @@ structure BuiltPartI (o : Compile.Options) (m : ModSrcI) (sigMap : String → Op
   ifaced : ∀ sg ∈ output.imports, ∃ x ∈ m.imports, x.decl.name = sg.name
   /-- each signature the part was compiled against is the one `sigMap` gives its name -/
   sigs : ∀ sg ∈ output.imports, sigMap sg.name = some sg
+
+/-- The compiled part `P` of module `m` with what it gives at every meaning of its imports
+(proof-only evidence). -/
+structure BuiltPartI (o : Compile.Options) (m : ModSrcI) (sigMap : String → Option Mod.Sig)
+    (output : Mod.Out) (P : Part) : Prop extends PartBuilt o m sigMap output P where
   /-- what the part gives at every meaning of the module's imports -/
   sim : ModuleSimI m P
 
-/-- Every module `m` without C functions that `build` accepts against signatures `sigs` gives a
-compiled part of its output under the options `o`, with `ModuleSimI` (`BuiltPartI`). A module that
-calls C functions is compiled for another target, which this claim does not cover. This is the
-claim `Mod.buildI_sim` of the body-free build; it is open. -/
+/-- Every part `m` of a module (`ModSrcI.IsPart`) without C functions that `build` accepts against
+signatures `sigs` gives a compiled part of its output under the options `o`, with `ModuleSimI`
+(`BuiltPartI`). A module that calls C functions is compiled for another target, which this claim
+does not cover. It is open for `Mod.buildPart`; Link/BuildISim.lean reduces it to its pieces. -/
 def BuildISim.Statement (o : Compile.Options)
     (build : ModSrcI → (String → Option Mod.Sig) → Except String Mod.Out) : Prop :=
-  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out), m.cImports = [] →
+  ∀ (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out), m.IsPart → m.cImports = [] →
     build m sigs = .ok out → ∃ P : Part, BuiltPartI o m sigs out P
 
 end Millipede.Comp.X64

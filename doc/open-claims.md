@@ -9,7 +9,8 @@ An open statement is a `def X.Statement : Prop` with no proof, listed on a line 
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
 - `Mod.build` — Millipede/Top/ModFrontL.lean — no theorem derives, for a module that `Mod.build`
-  compiles, the per-part facts that `modulesI_sound` takes (`BuildISim.Statement` below), including the
+  compiles, the per-part facts that `modulesI_sound` takes (`BuildISim.Statement`, open in the three
+  pieces `MemberPlaced`, `MemberExport` and `RootPart` below), including the
   stack bound of each part. They are to be proved over calls by signature, taking the meaning, safety and
   charge of each inlined import (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`) from the body
   its interface carries.
@@ -17,7 +18,9 @@ a theorem proves it or when it is listed here.
   each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
   gives that list's `LinkSrcI` and `RootOfI` from the modules'. An own member's interface
   (`ModSrcI.memberIface`) is its `f.iface`, the contract `mp def` proved, with ceilings raised to the
-  module's static bounds; what is missing is the theorem that each member part meets that interface
+  module's static bounds. Raising an exported member's ceilings breaks `ResolvesTo` for an importer in
+  another module whenever the static bound exceeds the declared one, so exported members should keep
+  their declared ceilings. What is missing is the theorem that each member part meets that interface
   (`ExportIfaceOk` of the part's one export from the member's `f.lsafe` and `f.spec`) and that a
   caller part's `OwnSafe` holds under its callees' interfaces, which `f.lsafe` states for `f.lexp`.
   A hand-written module that gives a member no interface still gets one whose postcondition always
@@ -123,20 +126,25 @@ are not affected.
   function without inferred bounds, gets `none` as its cost and stack bounds; a contract about events gets
   the default postcondition `True`; a bound is written only for a function without references. The
   inferred bounds are not yet proved to bound the compiled code (that is the link's `ExportIfaceOk`).
-- `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that each module without C functions that a
-  body-free build accepts gives a compiled part (`BuiltPartI`, `Part.CompiledI`) with `ModuleSimI`: at
-  every meaning of its imports that meets their postconditions and only appends events, with machine
-  imports that meet the interfaces and have the shapes of the recorded signatures, references included
-  (`ImpsShaped`, Millipede/Link/ImpShapeI.lean), a module without the entry function meets its contracts
-  wherever a link places it (`ModulePlaced`), each export whose body runs within its declared charge and stack meets its
-  interface within them at the module's meaning, and the root module runs every program whose events,
-  step bounds and stack bound (`LibRootI.stackBound`) cover the root's, where the root charges each
-  import its declared charge and stack. It needs the body-free build over the general lowering
-  (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
-  called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
-  return address and the body's own data, and the calls inside) are a conservative reading of the
-  compiled layout that the proof of the build must confirm. Modules that call C
-  functions are left out until C interop compiles them to the same target.
+- `BuildISim.Statement` — Millipede/Link/IfaceImp.lean — that every part of a module that the build
+  accepts gives a compiled part with `ModuleSimI`; `buildISim_of_pieces` proves it for `Mod.buildPart`
+  from the three open pieces below.
+- `MemberPlaced.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
+  meets its contracts wherever a link places it. `Part.modulePlaced` covers a part whose function and
+  callees take only words; a member or callee that takes references needs the machine contracts of
+  lent and shared ranges (`ImpShapeI`) in place of the word-only `ImpShape`.
+- `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
+  realizes the member's meaning within its declared charge and stack (`ExportRealizes`). It needs the
+  bridge from an import's machine contract (`ImpIface`) to the hook that `lowerCallSig_sound` and
+  `lowerCallRefSig_sound` take, the simulation of the member's compiled function (entry moves, body,
+  exit stores) under those hooks, and the proof that the stack a part records for its export is
+  within `Exp.callStack`, which is a conservative reading of the compiled layout.
+- `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
+  every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
+  with each import charged its declared charge and stack. It needs the open run of the entry function
+  against the imports' hooks and its stack bound. `buildISim_of_pieces` derives
+  `BuildISim.Statement` for `Mod.buildPart` from these three; modules that call C functions are left
+  out until C interop compiles them to the same target.
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
   its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
   of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of

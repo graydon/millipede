@@ -113,7 +113,7 @@ theorem linkComposeI : LinkComposeI.Statement := by
   -- one compiled part per module, from what each compile gives
   have key : ∀ i (hi : i < ms.length),
       ∃ P : Part, BuiltPartI o ms[i] (Mod.sigsOf (outs.take i)) (outs[i]'(hb.length ▸ hi)) P :=
-    fun i hi => hB _ _ _ (hb.noC _ (List.getElem_mem hi))
+    fun i hi => hB _ _ _ (hb.parts _ (List.getElem_mem hi)) (hb.noC _ (List.getElem_mem hi))
       (hb.built i ms[i] _ (List.getElem?_eq_getElem hi) (List.getElem?_eq_getElem _))
   let partOf : (i : Nat) → i < ms.length → Part := fun i hi => Classical.choose (key i hi)
   have hpart : ∀ i (hi : i < ms.length),
@@ -205,8 +205,8 @@ theorem linkComposeI : LinkComposeI.Statement := by
               ImpShapeI (partOf i hi).k (Compile.x64C (partOf i hi).o) sg ex := by
         intro x hx f ⟨j, hj, hM⟩
         have hj' : j < ms.length := Nat.lt_trans hj hi
-        have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') (hmeet j hj') (hext j hj') (hnames j hj')
-          (ih j hj hj').1 (ih j hj hj').2.1 (ih j hj hj').2.2
+        have hsim := (hpart j hj').sim (S j hj') (impsAt j hj') ⟨hmeet j hj', hext j hj', hnames j hj',
+          (ih j hj hj').1, (ih j hj hj').2.1, (ih j hj hj').2.2⟩
         -- the exporter's exports run within their declared bounds, so they realize their meanings
         have hok := fun e he => hl.meets _ (List.getElem_mem hj') e he
         obtain ⟨ex, hex, hn, hk, sgE, hsgE, hsgEn, hsE⟩ :=
@@ -251,8 +251,8 @@ theorem linkComposeI : LinkComposeI.Statement := by
         rw [hrname _ sg₀ sg₁ (by rw [← h₁, hexn]; exact hxn.symm)] at hpre ⊢
         exact (hk _).events oracle vs h w hw hpre
   have hsimAt := fun i (hi : i < ms.length) =>
-    (hpart i hi).sim (S i hi) (impsAt i hi) (hmeet i hi) (hext i hi) (hnames i hi) (himps i hi).1 (himps i hi).2.1
-    (himps i hi).2.2
+    (hpart i hi).sim (S i hi) (impsAt i hi) ⟨hmeet i hi, hext i hi, hnames i hi, (himps i hi).1, (himps i hi).2.1,
+    (himps i hi).2.2⟩
   have htake : ∀ m ≤ ps.length, parts.take m = ps.take m := fun m hm => by
     rw [hpT, List.take_append_of_le_length hm]
   -- every library module meets its contracts wherever it is placed

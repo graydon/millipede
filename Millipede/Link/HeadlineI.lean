@@ -323,6 +323,8 @@ structure ModulesBuiltI (build : ModSrcI → (String → Option Mod.Sig) → Exc
   length : outs.length = ms.length
   /-- no module calls a C function -/
   noC : ∀ m ∈ ms, m.cImports = []
+  /-- each module is a part of a module that passed its checks -/
+  parts : ∀ m ∈ ms, m.IsPart
 
 /-- The last of the modules `ms` holds a root that program `p` is at every meaning of the link
 (proof-only evidence): at every `LinkMeaning` whose imports meet their postconditions the root's

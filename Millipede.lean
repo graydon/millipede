@@ -267,6 +267,7 @@ public import Millipede.Link.IfaceImp
 public import Millipede.Link.HeadlineI
 public import Millipede.Link.LinkPlacedI
 public import Millipede.Link.LinkComposeI
+public import Millipede.Link.BuildISim
 public import Millipede.Core.StackSig
 public import Millipede.Top.ModSrcI
 public import Millipede.Top.ModFrontI
