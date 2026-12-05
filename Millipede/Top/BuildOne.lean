@@ -43,8 +43,7 @@ def buildOne (o : Compile.Options) (p : Program) (t : Target) (tab : Option (Pro
     Except String ByteArray := do
   if t.name == x64Linux.name then
     if !Compile.checks p then throw Compile.checksMsg
-    let out ← build o (ModSrcI.ofProgram "main" p) (fun _ => none)
-    let bs ← link (x64Tgt o) [out]
+    let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" p) (fun _ => none))
     pure ⟨bs.toArray⟩
   else
     let some T := Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
@@ -62,8 +61,7 @@ def buildLib (o : Compile.Options) {p : Program} (l : Compile.Lib p) (t : Target
     Except String ByteArray := do
   if t.name == x64Linux.name then
     if !Compile.checksT l.T l.lp.closed then throw Compile.checksMsg
-    let out ← build o (ModSrcI.ofProgram "main" l.lp.closed) (fun _ => none)
-    let bs ← link (x64Tgt o) [out]
+    let bs ← link (x64Tgt o) (← build o (ModSrcI.ofProgram "main" l.lp.closed) (fun _ => none))
     pure ⟨bs.toArray⟩
   else
     buildOne o l.lp.closed t (some l.progTab)

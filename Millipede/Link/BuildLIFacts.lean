@@ -25,12 +25,11 @@ that the front compiled, which is the optimised module or the source.
   function of a member of its symbol (`Mod.MemberAt`), and each member with a body has an entry.
   `Mod.tableL_inv` adds that the imports' callees come first, and `Mod.tableLFacts` collects both
   for the table of a module that passed the front, with the number `Mod.layoutL` gives each member.
-- `resolveOwn_get` places a compiled function of the table in the resolved table at its renamed
-  number, and `nameL_name` reads the symbol that `Mod.nameL` gives it.
+- `nameL_name` reads the symbol that `Mod.nameL` gives a function of the table.
 - `ModSrcI.targetsL_import` and `ModSrcI.targetsL_conv` read the call targets: an import member's is
   its interface's, and every target of an own symbol has the member's convention, which the unit
   records (`Mod.FrontShape.convOf`).
-- `Mod.build_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
+- `Mod.buildPart_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
   (`Part.ofBuild`) and the layout of a front's table. The members' compile steps come from
   `Mod.addMember_cases`, and each export is the compiled function of its member, which the build's
   check `Mod.exportCallable` makes exported. `Part.compiled_of_compile` with
@@ -188,16 +187,6 @@ theorem FMem.all_get : ∀ {fnSigs : List FSig} {s : FSig} (mem : FMem s fnSigs)
     (FMem.all fnSigs)[mem.idx]? = some ⟨s, mem⟩
   | _ :: _, _, .here => rfl
   | _ :: _, _, .there mem => by simp [FMem.all, FMem.idx, FMem.all_get mem]
-
-/-- Two members at one index are the same member. -/
-theorem FMem.eq_of_idx : ∀ {fnSigs : List FSig} {s s' : FSig} (a : FMem s fnSigs) (b : FMem s' fnSigs),
-    a.idx = b.idx → (⟨s, a⟩ : (s : FSig) × FMem s fnSigs) = ⟨s', b⟩
-  | _ :: _, _, _, .here, .here, _ => rfl
-  | _ :: _, _, _, .there a, .there b, h => by
-    have := FMem.eq_of_idx a b (by simpa [FMem.idx] using h)
-    cases this; rfl
-  | _ :: _, _, _, .here, .there b, h => by simp [FMem.idx] at h
-  | _ :: _, _, _, .there a, .here, h => by simp [FMem.idx] at h
 
 /-- A member of a library has a name exactly when it has a body. -/
 theorem FLib.name?_isSome {importSigs : List FSig} : ∀ {fnSigs : List FSig} (L : FLib importSigs fnSigs)
@@ -359,46 +348,7 @@ theorem tableL_inv {m : ModSrcI} {tab : TableL} (h : tableL m = .ok tab) (hnd : 
 
 end Mod
 
-/-! ## Resolving and naming the table -/
-
-/-- Renaming the calls of a function keeps whether it is an empty callee. -/
-@[simp] theorem isImport_mapCalls (f : Tab.Fn) (π : Nat → Nat) :
-    ({ f with body := f.body.mapCalls π } : Tab.Fn).isImport = f.isImport := by
-  cases f with
-  | mk name frame body ret words data =>
-    cases body <;> rfl
-
-/-- A compiled function of the table, which is no empty callee, stays where calls of it go, at its
-number among the kept functions. -/
-theorem resolveOwn_get {fns : List Tab.Fn} {i : Nat} {f : Tab.Fn} (hf : fns[i]? = some f)
-    (hi : f.isImport = false) : resolveTarget fns i = i ∧
-      (resolveOwn fns)[resolveIdx fns i]? = some { f with body := f.body.mapCalls (resolveIdx fns) } := by
-  have ht : resolveTarget fns i = i := by simp [resolveTarget, hf, hi]
-  refine ⟨ht, ?_⟩
-  have hk : resolveKeep fns i = true := by simp [resolveKeep, ht]
-  -- the kept pairs below `i` come first, then `i` itself
-  have key : ∀ (l : List Tab.Fn) (k j : Nat), l[j]? = some f → resolveKeep fns (k + j) = true →
-      ((l.zipIdx k).filter (resolveKeep fns ·.2))[((List.range' k j).filter (resolveKeep fns)).length]? =
-        some (f, k + j) := by
-    intro l
-    induction l with
-    | nil => intro k j h; simp at h
-    | cons a l ih =>
-      intro k j h hkj
-      cases j with
-      | zero =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
-        simp_all [List.zipIdx_cons]
-      | succ j =>
-        have := ih (k + 1) j (by simpa using h) (by rwa [show k + 1 + j = k + (j + 1) by omega])
-        rw [show k + 1 + j = k + (j + 1) by omega] at this
-        simp only [List.zipIdx_cons, List.filter_cons, List.range'_succ]
-        split <;> simp_all
-  have := key fns 0 i hf (by simpa using hk)
-  simp only [resolveOwn, resolveIdx, ht, List.getElem?_map, List.range_eq_range']
-  rw [show (0 : Nat) + i = i by omega] at this
-  simp at this ⊢
-  simp [this]
+/-! ## Naming the table -/
 
 /-- Naming keeps the number of functions. -/
 @[simp] theorem nameL_length (fns : List Tab.Fn) (names : List (String × Nat)) :
@@ -804,7 +754,7 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     intro e he
     have hok := S.exportsOk e he
     simp only [exportOk, Bool.and_eq_true, beq_iff_eq] at hok
-    obtain ⟨⟨⟨hn, hconv⟩, houts⟩, -⟩ := hok
+    obtain ⟨⟨hn, hconv⟩, houts⟩ := hok
     refine ⟨?_, ?_⟩
     · simp [layoutL, List.getD_eq_getElem?_getD, ModSrcI.targetsL_get, hn, hconv]
     · simp only [layoutL]
@@ -813,17 +763,17 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     intro e he
     have hok := S.exportsOk e he
     simp only [exportOk, Bool.and_eq_true, beq_iff_eq] at hok
-    obtain ⟨⟨⟨hn, hconv⟩, -⟩, -⟩ := hok
+    obtain ⟨⟨hn, hconv⟩, -⟩ := hok
     obtain ⟨hmem, hat⟩ := T.member e.mem _ hn
     obtain ⟨-, -, r, -, -, -, -, ⟨fn, hfn, hfname, hfimp⟩, hpre⟩ := hat.step
     have hj0 : tab.funs[(layoutL m' tab).fnOf e.mem.idx]? = some fn := by
       rw [← prefix_getElem? hpre (List.getElem?_eq_some_iff.1 hfn).1, hfn]
-    obtain ⟨-, hres⟩ := resolveOwn_get hj0 hfimp
-    generalize hR : resolveIdx tab.funs ((layoutL m' tab).fnOf e.mem.idx) = R at hres
-    -- the resolved table holds the imports' callees below the member's function
+    have hres := hj0
+    generalize hR : (layoutL m' tab).fnOf e.mem.idx = R at hres
+    -- the table holds the imports' callees below the member's function
     have hnR : m'.imports.length ≤ R := by
       refine Nat.le_of_not_lt fun hlt => ?_
-      have h1 : (resolveOwn tab.funs)[R]? = m'.importFns[R]? := by
+      have h1 : tab.funs[R]? = m'.importFns[R]? := by
         rw [← S.importFns, List.getElem?_take_of_lt hlt]
       rw [hres] at h1
       simp only [ModSrcI.importFns, List.getElem?_map] at h1
@@ -834,21 +784,18 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
         have := congrArg (Option.map Tab.Fn.isImport) h1
         simp [importFn_isImport, hfimp] at this
     -- the named table gives the member's function the interface's name
-    have hRlt : R < (resolveOwn tab.funs).length := (List.getElem?_eq_some_iff.1 hres).1
-    have hname : (nameL (resolveOwn tab.funs) (tab.members.map fun (n, j) => (n, resolveIdx tab.funs j)))[R]?.map
-        (·.name) = some e.conv.decl.name := by
-      refine nameL_name hRlt (List.mem_map.2 ⟨_, hmem, by simp [hR]⟩) ?_
-      intro p hp hpR
-      obtain ⟨⟨n', j'⟩, hq, rfl⟩ := List.mem_map.1 hp
+    have hRlt : R < tab.funs.length := (List.getElem?_eq_some_iff.1 hres).1
+    have hname : (nameL tab.funs tab.members)[R]?.map (·.name) = some e.conv.decl.name := by
+      refine nameL_name hRlt (hR ▸ hmem) ?_
+      intro p hq hpR
+      obtain ⟨n', j'⟩ := p
       obtain ⟨x, hx⟩ := T.entries _ hq
-      obtain ⟨-, -, r', -, -, -, -, ⟨fn', hfn', hfname', hfimp'⟩, hpre'⟩ := hx.step
-      have hj' : tab.funs[j']? = some fn' := by
+      obtain ⟨-, -, r', -, -, -, -, ⟨fn', hfn', hfname', -⟩, hpre'⟩ := hx.step
+      have hres' : tab.funs[j']? = some fn' := by
         rw [← prefix_getElem? hpre' (List.getElem?_eq_some_iff.1 hfn').1, hfn']
-      obtain ⟨-, hres'⟩ := resolveOwn_get hj' hfimp'
       simp only at hpR
       rw [hpR, hres] at hres'
       have := congrArg (·.name) (Option.some.inj hres')
-      simp only at this
       have h' : fn'.name = n' := hfname'
       rw [← h', ← this, hfname]
     -- the compile's signature of that function
@@ -911,16 +858,16 @@ theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : 
     · exact (Part.name_eq (P := { Part.ofCompile o s out₀ with out := out₀.recordDecls m.decls }) hsg).trans hsgn
     · show ((out₀.exports[_]?).map Mod.Sig.conv).getD {} = _
       rw [hsg, Option.map_some, Option.getD_some, expsOf_conv hsg', hsgn, S.convOf hn hmem, hconv]
-    · show resolveIdx tab.funs _ = out₀.imports.length + _
+    · show (layoutL m' tab).fnOf e.mem.idx = out₀.imports.length + _
       rw [hR, himp, hbase]; omega
 
 /-- Every successful `Mod.build` gives, for the module `m'` its front compiled, which is the
 optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
-theorem Mod.build_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : build o m sigs = .ok out) :
+theorem Mod.buildPart_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} (h : buildPart o m sigs = .ok out) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.build_run h
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
   obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall

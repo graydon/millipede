@@ -8,18 +8,21 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-- `Mod.build_buildIFacts` (Millipede/Link/BuildLIFacts.lean) gives
+- `Mod.buildPart_buildIFacts` (Millipede/Link/BuildLIFacts.lean) gives
   `BuildIFacts` of the module the front compiled, which is the optimised module or the source; the export
   and root statements speak of the source module, so their consumer must carry meaning, safety and
   `ExportCostOk` from the source to the optimised module (`ModSrcI.optimize_sem`, `ModSrcI.optimize_safe`,
-  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). `Mod.build_buildIStackFacts`
+  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). `Mod.buildPart_buildIStackFacts`
   (Millipede/Link/BuildLStack.lean) gives `BuildIStackFacts` of the same part from
-  `BuildLStack.Statement`, and only for a module whose calls by body name none of its functions and
-  imports (`ModSrcI.ByBodyFresh`), which the front does not check yet. Without that check the facts
-  can fail: a call by body hoists its callee under the callee's name, and the build sends a call by
-  signature of a member to the first compiled function of the member's symbol, so when a member's
-  body calls by body a function named like another member, calls of that member may reach the
-  callee of the call by body, whose code and stack are not the member's.
+  `BuildLStack.Statement`, for a part whose calls by body name none of its functions and imports
+  (`ModSrcI.ByBodyFresh`). `Mod.checkModule` refuses a module with such a call (`ModSrcI.byBodyClash`),
+  but no theorem yet carries that check to the parts' `ByBodyFresh`.
+- `modulesI_sound` (Millipede/Link/LinkComposeI.lean) composes the parts that `Mod.buildPart` compiles,
+  each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
+  gives that list's `LinkSrcI` and `RootOfI` from the modules': an own member's interface
+  (`ModSrcI.memberIface`) has a postcondition that always holds, so a caller part's `OwnSafe`, which
+  quantifies over every meaning that meets its imports' postconditions, needs the member's meaning
+  itself as the contract, and its charge is the member's ceiling at every argument.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
@@ -61,11 +64,13 @@ are not affected.
   the run of the server against a reference (attic/scripts/check/httpd-check.sh, with
   attic/Examples/Httpd/Image.lean) is disabled.
 - A program over a library of `mp program` is compiled by `Mod.build` as its closed program
-  (`ModSrcI.ofProgram`), so a callee is lowered at each call path rather than once as a member. The
-  library itself has no reference views, and as members without them `pooltally` and `reqspool`
-  compiled to code that crashed (scripts/check/registry-check.sh), so a source of the library's
-  members waits for the views that `#mp_emit_mod` builds from the functions' modes. `revchunks` is
-  left out of the registry because `Mod.build` refuses its `&mut` slice view passed by signature.
+  (`ModSrcI.ofProgram`), so a callee is lowered at each call path rather than once as a member. As
+  members, the library's functions have no reference views, so a call with reference arguments of a
+  member, such as `pop`'s call of `free` in `pooltally`, is lowered as a reference call while the
+  member is compiled at the convention of its types, and the front of the caller's part refuses the
+  call. A source of the library's members waits for views built from the functions' modes, as
+  `#mp_emit_mod` builds them. `revchunks` is left out of the registry because `Mod.build` refuses its
+  `&mut` slice view passed by signature.
 - A call that needs more than six argument words, counting its parameters and the hidden result
   pointer of a result larger than two words, is refused, because the backend passes no word on the
   stack. The convention of a type (`Ty.wordAt`, Millipede/Core/Iface.lean) and the x64 contract
@@ -167,29 +172,18 @@ are not affected.
   (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning
   in words, with at most six words; results through memory need `SigHookSound` to say the result
   address is aligned.
-- `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that each own member's compiled function,
-  called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`). It follows
-  from `OwnStep.Statement` by `ownRealizes_of_step`.
-- `OwnStep.Statement` — Millipede/Link/OwnRealize.lean — that a member's compiled function realizes its
-  member when the functions of the members after it do. `fnSigWord_sim` and `fnSigMem_sim`
-  (Millipede/Link/OwnRealizeMem.lean) prove the callee's side for a result in slots and in memory. An own
-  call is reasoned about as an import call, so the step goes through `OwnUnit.Statement` and
-  `OwnCompose.Statement`. `SigFnRealizes` must also assume well-formed arguments, because `OwnSafe` gives
-  safety only at a well-formed environment. That premise needs the interface's entry (`IfaceEntry`) to
-  carry a well-formed environment too, so that a word export can supply it, and then `SigHookSound` and
-  the lowering of a call by signature must give it at each call.
-- `OwnUnit.Statement` — Millipede/Link/OwnUnit.lean — that a member's function realizes its member in the
-  open run whose map of imports holds the module's imports and a hook for each later member. Blocked on
-  the lift of the open Flat run to the Lin call with that map (`ImpsMatch`, `Lin.orel_run`), which
-  `unresolved_orun_linked` and `resolveOwn_ostep` (Millipede/Link/OwnImps.lean) prepare.
-- `OwnCompose.Statement` — Millipede/Link/OwnUnit.lean — that the units compose in library order at the
-  machine, each member's machine function meeting its contract once the later members' do, which gives
-  each member's `Imp` and every export's contract. Blocked on the machine step for one function
-  (`ExportMachine.Statement`) and on a machine contract for members that are not exported.
+- `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that the compiled function of a part's
+  member, called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`),
+  with every callee an import hook. `fnSigWord_sim` and `fnSigMem_sim` (Millipede/Link/OwnRealizeMem.lean)
+  prove the callee's side for a result in slots and in memory. `SigFnRealizes` must also assume
+  well-formed arguments, because `OwnSafe` gives safety only at a well-formed environment. That premise
+  needs the interface's entry (`IfaceEntry`) to carry a well-formed environment too, so that a word
+  export can supply it, and then `SigHookSound` and the lowering of a call by signature must give it at
+  each call.
 - `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
-  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, which `Mod.build_buildIFacts`
+  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, which `Mod.buildPart_buildIFacts`
   proves of `Mod.build`), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
   `exportRealizes_words` (Millipede/Link/ExportMachine.lean) proves it for an export whose parameters and
   result are words and whose interface has no `&mut` parameter, from facts that `BuildIFacts` lacks: the
@@ -213,10 +207,8 @@ are not affected.
   functions and imports, have open bounds before the passes within `Exp.callStack` and
   `LibRootI.stackBound`, each callee at its function's bound. The frames and blocks are proved within
   Core's counts (`addFnSig_frame_le`, `refMember_frame_le`, `mainL_frame_le`). What remains is the
-  calls: the bound of the hoisted code through `Flat.LT.Sim` and `resolveOwn`, as `hoist_needsOpen_le`
-  bounds it for a renumbered program, and `Flat.lowerM_callBytesSig` with each member's and import's
-  symbol hooked at its function's bound, which needs that the first compiled function of each
-  member's symbol is the member's own.
+  calls: the bound of the hoisted code through `Flat.LT.Sim`, as `hoist_needsOpen_le` bounds it for a
+  renumbered program, and `Flat.lowerM_callBytesSig` with each import's symbol hooked at its bound.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through
@@ -248,10 +240,7 @@ Millipede/Compile/LowerSigSim.lean, and `lowerCallRefSig_sound`). `addFnSig`
 its convention whatever its body chooses; the run of its entry spill is proved
 (`paramEntry_reaches`, Millipede/Compile/LowerSigEntry.lean), but the body's simulation hypotheses
 are not yet derived from the caller's argument words, so no theorem says the function meets its
-signature's contract. `resolveOwn` sends a call of a function of the module to the compiled
-function of its name, and the resolved table steps as the table in which each such callee is the
-compiled function (`resolveOwn_step`, Millipede/Compile/ResolveOwn.lean); no module compile uses
-either yet. Table coherence has two predicates, `Exp.Coh` over closed terms and `Exp.CohS`
+signature's contract. Table coherence has two predicates, `Exp.Coh` over closed terms and `Exp.CohS`
 (Millipede/Core/CohSig.lean) over `Exp fnSigs`, because Top/ and Link/ proofs unfold `Exp.Coh`;
 they merge when those proofs move to `Exp.CohS`. Over libraries these gaps remain:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies

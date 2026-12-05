@@ -54,7 +54,7 @@ mp program mbProg (root : UInt64) init mbInit step mbStep
 /-- The sources of the program's three modules, in the order of their imports. -/
 def srcs : List ModSrcI := [Tests.Sep.A.modSrcI, Tests.Sep.B.modSrcI, Tests.ModBuild.modSrcI]
 
-/-- info: Except.ok 3 -/
+/-- info: Except.ok 11 -/
 #guard_msgs in
 #eval ModUnit.writeAll {} ".lake/test-modbuild" srcs
   ("Millipede.Tests.ModBuild.mbProg", "") ["Millipede.Tests.ModBuild.mbProg.safe"]
@@ -88,9 +88,19 @@ def unitImage (dir : String) : IO (Except String (List UInt8)) := do
     let outs ← ModUnit.buildAll {} us
     ModUnit.link {} us outs
 
--- The units are the three modules in the order of compilation, each with its imports, and the root
--- module comes last.
-/-- info: Except.ok [("Tests.Sep.A", 0), ("Tests.Sep.B", 2), ("Tests.ModBuild", 2)] -/
+-- The units are the parts of the three modules in the order of compilation, each with its imports,
+-- and the root's part comes last.
+/-- info: Except.ok [("Millipede.Tests.Sep.A.big", 0),
+ ("Millipede.Tests.Sep.A.extra", 0),
+ ("Millipede.Tests.Sep.A.keep", 0),
+ ("Millipede.Tests.Sep.A.mix", 0),
+ ("Millipede.Tests.Sep.A.sum2", 0),
+ ("Millipede.Tests.Sep.A.twist", 1),
+ ("Tests.Sep.B.Millipede.Tests.Sep.A.addN$3", 0),
+ ("Millipede.Tests.Sep.B.blend", 3),
+ ("Tests.ModBuild.Millipede.Tests.ModBuild.mbInit", 0),
+ ("Tests.ModBuild.Millipede.Tests.ModBuild.mbStep", 2),
+ ("Tests.ModBuild", 4)] -/
 #guard_msgs in
 #eval show IO _ from do
   return (← readUnits ".lake/test-modbuild").map (·.map fun u => (u.name, u.imports.length))

@@ -58,9 +58,9 @@ theorem FLib.name?_liftImp {importSigs : List FSig} :
 
 /-- The interface of member `i` of the interfaces' signatures is the interface at its index. -/
 theorem _root_.Millipede.Comp.X64.IfaceConv.getElem?_at : ∀ (xs : List IfaceConv) {s : FSig} (i : FMem s (IfaceConv.sigs xs)),
-    xs[i.idx]? = some (Comp.X64.IfaceConv.at xs i)
+    xs[i.idx]? = some (IfaceConv.at xs i).1
   | _ :: _, _, .here => rfl
-  | _ :: xs, _, .there i => by simpa [FMem.idx, Comp.X64.IfaceConv.at] using Comp.X64.IfaceConv.getElem?_at xs i
+  | _ :: xs, _, .there i => by simpa [FMem.idx, IfaceConv.at] using Comp.X64.IfaceConv.getElem?_at xs i
 
 namespace ModSrcI
 
@@ -85,7 +85,7 @@ theorem stackIdx_liftImp (m : ModSrcI) (tab : Mod.TableL) {s : FSig} (i : FMem s
 is one of the interface's name. -/
 theorem stackIdx_imp (m : ModSrcI) (tab : Mod.TableL) {imports : List Mod.Sig}
     (h : imports.map (·.name) = m.imports.map (·.decl.name)) {s : FSig} (i : FMem s (IfaceConv.sigs m.imports)) :
-    ∃ sg, imports[m.stackIdx tab (m.own.liftImp i)]? = some sg ∧ sg.name = (Comp.X64.IfaceConv.at m.imports i).decl.name := by
+    ∃ sg, imports[m.stackIdx tab (m.own.liftImp i)]? = some sg ∧ sg.name = (IfaceConv.at m.imports i).1.decl.name := by
   rw [stackIdx_liftImp]
   have h2 := congrArg (·[i.idx]?) h
   simp only [List.getElem?_map, Comp.X64.IfaceConv.getElem?_at, Option.map_some] at h2
@@ -213,26 +213,6 @@ theorem mainL_frame_le (frameModel : FrameModel) {ownSigs : List FSig} (r : LibR
 
 /-! ## Calls by body -/
 
-/-- The names of the callees that term `e` calls by body, its own calls and those inside the
-bodies it calls. This is data. -/
-def Exp.byBodyNames {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List String
-  | _, _, .let_ e₁ e₂ => e₁.byBodyNames ++ e₂.byBodyNames
-  | _, _, .ite _ e₁ e₂ => e₁.byBodyNames ++ e₂.byBodyNames
-  | _, _, .match_ _ eE eO => eE.byBodyNames ++ eO.byBodyNames
-  | _, _, .extMut _ _ kont => kont.byBodyNames
-  | _, _, .callB name body _ => name :: body.byBodyNames
-  | _, _, .put _ _ _ kont => kont.byBodyNames
-  | _, _, .take (dflt := _) _ _ kont => kont.byBodyNames
-  | _, _, .borrowShr _ body kont => body.byBodyNames ++ kont.byBodyNames
-  | _, _, .borrowMut _ body kont => body.byBodyNames ++ kont.byBodyNames
-  | _, _, .borrowMut2 _ body kont => body.byBodyNames ++ kont.byBodyNames
-  | _, _, .assign _ _ kont => kont.byBodyNames
-  | _, _, .case _ _ eP eQ => eP.byBodyNames ++ eQ.byBodyNames
-  | _, _, .callRefB name _ body _ kont => name :: (body.byBodyNames ++ kont.byBodyNames)
-  | _, _, .loop _ _ _ c body kont => c.byBodyNames ++ body.byBodyNames ++ kont.byBodyNames
-  | _, _, .callRef _ _ kont => kont.byBodyNames
-  | _, _, _ => []
-
 /-- No call by body in module `m`, in a member's body or in the root, names one of the module's
 own functions or imports. This is proof-only. -/
 def ModSrcI.ByBodyFresh (m : ModSrcI) : Prop :=
@@ -276,11 +256,11 @@ def BuildLStack.Statement : Prop :=
 /-- Every successful `Mod.build` gives, for the module `m'` its front compiled, a compiled part
 with the facts `BuildIFacts`, and, when `m'`'s calls by body name none of its functions and
 imports, the facts `BuildIStackFacts` of the same part, given `BuildLStack.Statement`. -/
-theorem Mod.build_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : build o m sigs = .ok out) :
+theorem Mod.buildPart_buildIStackFacts (hstack : BuildLStack.Statement) {o : Compile.Options} {m : ModSrcI}
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : buildPart o m sigs = .ok out) :
     ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
       BuildIFacts o m' sigs out P L ∧ P.CompiledI ∧ (m'.ByBodyFresh → Nonempty (BuildIStackFacts m' P)) := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.build_run h
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildPart_run h
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
   obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall

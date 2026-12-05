@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Top.ModFrontI
+public import Millipede.Core.CallStack
 
 @[expose] public section
 
@@ -8,40 +9,45 @@ public import Millipede.Top.ModFrontI
 # The compiler of one module, lowering its library by signature
 
 `Mod.build` compiles one module from a `ModSrcI` and from the signatures that the earlier modules'
-compiles recorded for their exports, without reading any body of another module. Every call, of an
-own member or of an import, is lowered by the callee's signature and convention (`callSigCode`, and
-for a call with reference arguments its sibling in `Flat.lowerMA`), and every own member of the
-module's library is compiled once, as a function whose entry and result follow the convention its
-types give it.
+compiles recorded for their exports, without reading any body of another module. It splits the
+module into parts (`ModSrcI.parts`): one for each own member, in definition order, and one for the
+root program. A member's part is a module of its own whose imports are the interfaces of the
+member's callees and which exports the member, so a call of an own member is lowered and linked
+exactly as a call of an import is. An own member that the module does not export gets an interface
+of its own (`ModSrcI.memberIface`) under a symbol prefixed with the module's name, at the convention
+its types give and with the module's static charge and stack for it. The parts are compiled in
+order by `Mod.buildPart`, each against the signatures of the parts before it.
 
-`Mod.front` is the part before the backend. It first optimises the library and the root with the
-local Core passes (`ModSrcI.optimize` at `Mod.libOptL`), which inline no call, and compiles the source module when the optimised one is refused.
-It then builds the table of the module's functions in four steps. The empty callee of each import
-(`Flat.importFn`) takes the first numbers. Each own member follows in definition order: a member
-without a reference view by `Flat.addFnSig` at its type convention (`SigConv.ofTypes`), and a member
-with one by `Mod.addRefMember`, which takes each reference parameter as the address of its referent
-and writes the `&mut` referents in place, at the convention of its modes (`SigConv.ofModes`). Each
-function that returns its result through memory, or has `&mut` referents, ends with the stores that
-zero their padding. The root's `init` and `step` form the entry function. A call by signature hoists
-an empty callee of the callee's symbol, so last `Flat.resolveOwn` sends each call of an own member to
-the compiled function and drops the empty callee.
+`Mod.front` is the part of `Mod.buildPart` before the backend. It first optimises the library and
+the root with the local Core passes (`ModSrcI.optimize` at `Mod.libOptL`), which inline no call, and
+compiles the source part when the optimised one is refused. It then builds the table of the part's
+functions. The empty callee of each import (`Flat.importFn`) takes the first numbers. The member
+follows: a member without a reference view by `Flat.addFnSig` at its type convention
+(`SigConv.ofTypes`), and a member with one by `Mod.addRefMember`, which takes each reference
+parameter as the address of its referent and writes the `&mut` referents in place, at the
+convention of its modes (`SigConv.ofModes`). A function that returns its result through memory, or
+has `&mut` referents, ends with the stores that zero their padding. The root's `init` and `step`
+form the entry function.
 
-The front refuses a module that declares C functions, a root module that exports, a module whose own
-functions or imports share a name, an export whose interface names another member or records another
-convention than the member's types give, an export that may leave padding in its caller's memory
-that no exit store zeroes, a term outside the lowered fragment, and a table in which a call of an
-import is lowered at another signature than its interface's. `Mod.build` also refuses an import whose
-recorded signature has another convention than its interface or more stack than its ceiling
-(`ModSrcI.firstSigOff`) and an export that another module could not call because its bound is not
-certified or it returns more than two words (`Mod.exportCallable`).
+`Mod.checkModule` refuses a module that declares C functions, a root module that exports, a module
+whose own functions or imports share a name, an export whose interface names another member, and a
+call by body that names one of the module's functions or imports.
+`Mod.checkModule` also refuses an export that may leave padding in its caller's memory that no exit
+store zeroes. The front refuses an export that records another convention than the member's types
+give, a term outside the lowered fragment,
+and a table in which a call is lowered at another signature than its callee's interface.
+`Mod.buildPart` also refuses an import whose recorded signature has another convention than its
+interface or more stack than its ceiling (`ModSrcI.firstSigOff`) and an export that another module
+could not call because its bound is not certified or it returns more than two words
+(`Mod.exportCallable`).
 
 ## Theorem map
 
-`Mod.build_run` says what a successful build ran: the front of the optimised or the source module
-(`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`. `Mod.frontOf_shape` is the inversion of a successful front: the
-unit's functions are the resolved table without the imports' callees, its imports are the interfaces'
-names, the table begins with the imports' callees, and each own member's function is the one its
-compile step made. `Mod.front_top` says that a module with a root program keeps the entry function.
+`Mod.buildPart_run` says what a successful build of a part ran: the front of the optimised or the
+source part (`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`.
+`Mod.frontOf_shape` is the inversion of a successful front: the unit's functions are the table
+without the imports' callees, its imports are the interfaces' names, and the table begins with the
+imports' callees. `Mod.front_top` says that a part with a root program keeps the entry function.
 -/
 
 namespace Millipede
@@ -74,6 +80,65 @@ theorem FRen.targets_getD {fnSigs : List FSig} (targets : List CallTarget) :
   | _, .cons _ ρ, _, .there c => by
     simpa [FRen.targets, FMem.idx, FRen.get] using FRen.targets_getD targets ρ c
 
+/-- Two members of one signature list at the same index are the same member. -/
+theorem FMem.eq_of_idx : ∀ {fnSigs : List FSig} {s s' : FSig} (a : FMem s fnSigs) (b : FMem s' fnSigs),
+    a.idx = b.idx → (⟨s, a⟩ : (s : FSig) × FMem s fnSigs) = ⟨s', b⟩
+  | _ :: _, _, _, .here, .here, _ => rfl
+  | _ :: _, _, _, .there a, .there b, h => by
+    have := FMem.eq_of_idx a b (by simpa [FMem.idx] using h)
+    cases this; rfl
+  | _ :: _, _, _, .here, .there b, h => by simp [FMem.idx] at h
+  | _ :: _, _, _, .there a, .here, h => by simp [FMem.idx] at h
+
+/-- Where member `mem` of a library lives: among the imports, or as the own member of a name. -/
+def FLib.locate {importSigs : List FSig} : {fnSigs : List FSig} → {s : FSig} → FLib importSigs fnSigs →
+    FMem s fnSigs → FMem s importSigs ⊕ String
+  | _, _, .nil, i => .inl i
+  | _, _, .cons _ n _ _ _, .here => .inr n
+  | _, _, .cons L _ _ _ _, .there i => L.locate i
+
+/-- The interface at member `i` of the signatures of the interfaces `xs`, with its signature. -/
+def IfaceConv.at : (xs : List IfaceConv) → {s : FSig} → FMem s (IfaceConv.sigs xs) →
+    {x : IfaceConv // x.decl.fsig = s}
+  | x :: _, _, .here => ⟨x, rfl⟩
+  | _ :: xs, _, .there i => IfaceConv.at xs i
+
+/-! ## Declared bounds -/
+
+/-- The charges that interfaces `xs` declare, aligned with their signatures. -/
+def IfaceConv.costs : (xs : List IfaceConv) → CostEnv (IfaceConv.sigs xs)
+  | [] => .nil
+  | x :: xs => .cons x.decl.callCost (IfaceConv.costs xs)
+
+/-- The stack bytes per call that interfaces `xs` declare, aligned with their signatures. -/
+def IfaceConv.stacks : (xs : List IfaceConv) → StackEnv (IfaceConv.sigs xs)
+  | [] => .nil
+  | x :: xs => .cons x.decl.stackCeil (IfaceConv.stacks xs)
+
+/-- The stack bytes of each member of `fnSigs` read through the renaming `fnRen` into `fnSigs'`. -/
+def StackEnv.pull {fnSigs' : List FSig} (stacks : StackEnv fnSigs') :
+    {fnSigs : List FSig} → FRen fnSigs fnSigs' → StackEnv fnSigs
+  | _, .nil => .nil
+  | _, .cons m fnRen => .cons (stacks.get m) (stacks.pull fnRen)
+
+/-- The stack bytes of one call of each member of a library (`Exp.callStack`), under the stack bytes
+of the members before it and of the imports' `stacks`. -/
+def FLib.stacks {importSigs : List FSig} (frameModel : FrameModel) :
+    {fnSigs : List FSig} → FLib importSigs fnSigs → StackEnv importSigs → StackEnv fnSigs
+  | _, .nil, stacks => stacks
+  | _, .cons L _ _ fnRen b, stacks => .cons (b.callStack frameModel ((L.stacks frameModel stacks).pull fnRen))
+      (L.stacks frameModel stacks)
+
+/-- The charge for one call of each function of module `m`, under the x64 cost model: each import's
+declared charge (`IfaceConv.costs`) and each own member's static bound under them (`FLib.cost`). -/
+def ModSrcI.costs (m : ModSrcI) : CostEnv m.ownSigs :=
+  m.own.cost Millipede.X64.costModel (IfaceConv.costs m.imports)
+
+/-- The stack bytes of one call of each function of module `m`, under the x64 frame model: each
+import's declared bytes (`IfaceConv.stacks`) and each own member's under them (`FLib.stacks`). -/
+def ModSrcI.stacks (m : ModSrcI) : StackEnv m.ownSigs :=
+  m.own.stacks x64Linux.frameModel (IfaceConv.stacks m.imports)
+
 namespace ModSrcI
 
 /-- The reference view of the member numbered `i`, if the module has one. -/
@@ -104,6 +169,122 @@ def importFns (m : ModSrcI) : List Tab.Fn :=
 
 /-- The names of the module's own members, in index order. -/
 def ownNames (m : ModSrcI) : List String := (FMem.all m.ownSigs).filterMap fun ⟨_, mem⟩ => m.own.name? mem
+
+/-- The names of the callees that term `e` calls by body, its own calls and those inside the
+bodies it calls. This is data. -/
+def _root_.Millipede.Exp.byBodyNames {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → List String
+  | _, _, .let_ e₁ e₂ => e₁.byBodyNames ++ e₂.byBodyNames
+  | _, _, .ite _ e₁ e₂ => e₁.byBodyNames ++ e₂.byBodyNames
+  | _, _, .match_ _ eE eO => eE.byBodyNames ++ eO.byBodyNames
+  | _, _, .extMut _ _ kont => kont.byBodyNames
+  | _, _, .callB name body _ => name :: body.byBodyNames
+  | _, _, .put _ _ _ kont => kont.byBodyNames
+  | _, _, .take (dflt := _) _ _ kont => kont.byBodyNames
+  | _, _, .borrowShr _ body kont => body.byBodyNames ++ kont.byBodyNames
+  | _, _, .borrowMut _ body kont => body.byBodyNames ++ kont.byBodyNames
+  | _, _, .borrowMut2 _ body kont => body.byBodyNames ++ kont.byBodyNames
+  | _, _, .assign _ _ kont => kont.byBodyNames
+  | _, _, .case _ _ eP eQ => eP.byBodyNames ++ eQ.byBodyNames
+  | _, _, .callRefB name _ body _ kont => name :: (body.byBodyNames ++ kont.byBodyNames)
+  | _, _, .loop _ _ _ c body kont => c.byBodyNames ++ body.byBodyNames ++ kont.byBodyNames
+  | _, _, .callRef _ _ kont => kont.byBodyNames
+  | _, _, _ => []
+
+/-- The first name that a call by body in module `m`, in a member's body or in the root, gives its
+callee and that is the name of one of the module's own functions or imports, if any. -/
+def byBodyClash (m : ModSrcI) : Option String :=
+  let names := m.ownNames ++ m.imports.map (·.decl.name)
+  let bodies := (FMem.all m.ownSigs).flatMap fun ⟨_, mem⟩ =>
+    ((m.own.body mem).map (·.body.byBodyNames)).getD []
+  let root := ((m.root.map fun r => r.init.byBodyNames ++ r.step.byBodyNames)).getD []
+  (bodies ++ root).find? (· ∈ names)
+
+/-! ## Members as parts -/
+
+/-- The symbol of own member `n`: its name when the module exports it, and otherwise the name after
+the module's name, so that the members of different modules have distinct symbols. -/
+def memberSym (m : ModSrcI) (n : String) : String :=
+  if m.exports.any (·.conv.decl.name == n) then n else m.name ++ "." ++ n
+
+/-- The interface under which the other parts of module `m` call own member `mem` named `n`. An
+exported member's is its published interface. Any other member's has the member's symbol, the
+convention its types give, a postcondition that always holds, and the module's static charge and
+stack for it (`ModSrcI.costs`, `ModSrcI.stacks`), split as its reference view says when it has one. -/
+def memberIface (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) :
+    {x : IfaceConv // x.decl.fsig = s} :=
+  match he : m.exports.find? (·.mem.idx == mem.idx) with
+  | some e => ⟨e.conv, congrArg Sigma.fst (FMem.eq_of_idx e.mem mem (by simpa using List.find?_some he))⟩
+  | none =>
+    let decl (fsig : FSig) : IfaceDecl :=
+      { name := m.memberSym n, fsig, post := fun _ _ _ => True, conv := m.typeConv mem,
+        decl := (m.decls.lookup n).getD ⟨n, 0⟩, ceil := (m.costs.get mem).ceil,
+        stackCeil := m.stacks.get mem }
+    match hv : m.refAt mem.idx with
+    | some v => ⟨.ofRef (decl ⟨v.params, .pair v.ret (.tup v.outs), v.req⟩) v.modes rfl,
+        congrArg Sigma.fst (FMem.eq_of_idx v.mem mem (by simpa using List.find?_some hv))⟩
+    | none => ⟨.ofValue (decl s), rfl⟩
+
+/-- The interface of member `mem` of the signatures of module `m`: an import's own interface, or
+the interface of an own member (`ModSrcI.memberIface`). -/
+def ifaceAt (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) : {x : IfaceConv // x.decl.fsig = s} :=
+  match m.own.locate mem with
+  | .inl i => IfaceConv.at m.imports i
+  | .inr n => m.memberIface mem n
+
+/-- The interfaces of the callees of a body, renamed into the signatures of module `m` by `fnRen`. -/
+def calleeIfaces (m : ModSrcI) : {bodySigs : List FSig} → FRen bodySigs m.ownSigs →
+    {xs : List IfaceConv // IfaceConv.sigs xs = bodySigs}
+  | _, .nil => ⟨[], rfl⟩
+  | _, .cons mem fnRen =>
+    let x := m.ifaceAt mem
+    let xs := m.calleeIfaces fnRen
+    ⟨x.1 :: xs.1, by simp only [IfaceConv.sigs, x.2, xs.2]⟩
+
+/-- The declarations of module `m`, each own member's also under its symbol. -/
+def partDecls (m : ModSrcI) : List (String × Mod.Decl) :=
+  m.decls.map (fun (n, d) => (m.memberSym n, d)) ++ m.decls
+
+/-- The part of module `m` that holds own member `mem`, named `n`, with body `B`: a module whose
+imports are the interfaces of the body's callees, whose one member is the body under the member's
+symbol, and which exports it under the member's interface. -/
+def memberPart (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) (B : BodyAt m.ownSigs s) :
+    ModSrcI :=
+  let xs := m.calleeIfaces B.fnRen
+  let self := m.memberIface mem n
+  { name := self.1.decl.name
+    imports := xs.1
+    ownSigs := s :: IfaceConv.sigs xs.1
+    own := .cons .nil self.1.decl.name s (by rw [xs.2]; exact FRen.id _) B.body
+    exports := [⟨self.1, by rw [self.2]; exact .here⟩]
+    root := none
+    cImports := []
+    decls := m.partDecls
+    refs := match hv : m.refAt mem.idx with
+      | some v => [⟨v.params, v.outs, v.ret, v.req, v.modes, by
+          have h : (⟨v.params, .pair v.ret (.tup v.outs), v.req⟩ : FSig) = s :=
+            congrArg Sigma.fst (FMem.eq_of_idx v.mem mem (by simpa using List.find?_some hv))
+          rw [h]; exact .here⟩]
+      | none => [] }
+
+/-- The part of module `m` that holds its root program `r`: a module whose imports are the
+interfaces of all the module's members and imports and which holds the root. -/
+def rootPart (m : ModSrcI) (r : LibRootI m.ownSigs) : ModSrcI :=
+  let xs := m.calleeIfaces (FRen.id m.ownSigs)
+  { name := m.name
+    imports := xs.1
+    ownSigs := IfaceConv.sigs xs.1
+    own := .nil
+    exports := []
+    root := some (by rw [xs.2]; exact r)
+    cImports := []
+    decls := m.partDecls }
+
+/-- The parts of module `m`: one per own member, in definition order, then the root's part. -/
+def parts (m : ModSrcI) : List ModSrcI :=
+  ((FMem.all m.ownSigs).reverse.filterMap fun ⟨_, mem⟩ =>
+    match m.own.name? mem, m.own.body mem with
+    | some n, some B => some (m.memberPart mem n B)
+    | _, _ => none) ++ (m.root.map m.rootPart).toList
 
 end ModSrcI
 
@@ -245,14 +426,17 @@ def nameL (fns : List Tab.Fn) (names : List (String × Nat)) : List Tab.Fn :=
   names.foldl (fun fs (n, j) => fs.modify j fun f => { f with name := n }) (Tab.nameFns fns)
 
 /-- Whether the export `e` of module `m` is the member its interface names, at the convention its
-types give, hands back `&mut` referents exactly when the member's reference view has some, and
-leaves no padding in its caller's memory that its exit stores do not zero. -/
+types give, and hands back `&mut` referents exactly when the member's reference view has some. -/
 def exportOk (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
   m.own.name? e.mem == some e.conv.decl.name && e.conv.decl.conv == m.typeConv e.mem &&
-    e.conv.outs.isEmpty == ((m.refAt e.mem.idx).map (·.outs.isEmpty)).getD true &&
-    match m.refAt e.mem.idx with
-    | some v => v.outs.all referentCanon && resultCanon v.ret
-    | none => resultCanon e.conv.decl.fsig.ret
+    e.conv.outs.isEmpty == ((m.refAt e.mem.idx).map (·.outs.isEmpty)).getD true
+
+/-- Whether the export `e` of module `m` leaves no padding in its caller's memory that its exit
+stores do not zero. -/
+def exportCanon (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
+  match m.refAt e.mem.idx with
+  | some v => v.outs.all referentCanon && resultCanon v.ret
+  | none => resultCanon e.conv.decl.fsig.ret
 
 /-- The unit of module `m` before the backend, without the Core passes (`Mod.front` adds them). -/
 def frontOf (m : ModSrcI) : Except String Src := do
@@ -264,16 +448,13 @@ def frontOf (m : ModSrcI) : Except String Src := do
   unless names.Nodup do
     throw s!"module {m.name}: two of its functions or imports have the same name"
   if let some e := m.exports.find? (!exportOk m ·) then
-    throw s!"module {m.name}: export {e.conv.decl.name} is another member, has another convention than its types give, or may leave padding in its caller's memory"
+    throw s!"module {m.name}: export {e.conv.decl.name} is another member or has another convention than its types give"
   let tab ← tableL m
   let n := m.imports.length
-  let fns := resolveOwn tab.funs
-  unless fns.take n == m.importFns && (fns.drop n).all (!·.isImport) do
-    throw s!"module {m.name}: a call of an import is lowered at another signature than its interface's"
-  let named := nameL fns (tab.members.map fun (s, j) => (s, resolveIdx tab.funs j))
-  pure { prog := "program", name := m.name, fns := named.drop n, imports := m.imports.map (·.decl.name),
-         deps := [], top := tab.top.map fun t => { t with main := t.main.mapCalls (resolveIdx tab.funs) },
-         info := none, decls := m.decls,
+  unless tab.funs.take n == m.importFns && (tab.funs.drop n).all (!·.isImport) do
+    throw s!"module {m.name}: a call is lowered at another signature than its callee's interface"
+  pure { prog := "program", name := m.name, fns := (nameL tab.funs tab.members).drop n,
+         imports := m.imports.map (·.decl.name), deps := [], top := tab.top, info := none, decls := m.decls,
          convs := tab.members.map fun (s, _) => (s, ((m.targetsL.find? (·.sym == s)).map (·.conv)).getD {}) }
 
 /-- The library optimiser of a module compiled under options `o`: the enabled local passes at the
@@ -298,7 +479,7 @@ refuses an import whose signature has another convention than its interface or m
 interface's ceiling, compiles the unit that `Mod.front` gives with `Mod.compile`, refuses an export
 that another module could not call (`Mod.exportCallable`) and records the declarations `m.decls` in
 the output. -/
-def build (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
+def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
     throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
   let s ← front o m
@@ -307,10 +488,43 @@ def build (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : E
     throw s!"module {m.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls m.decls)
 
-/-- The modules `ms` compiled in order by `Mod.build` under options `o`, each against the
-signatures that the modules before it export, or the first refusal. -/
-def buildAll (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out) :=
-  ms.foldlM (fun outs m => do pure (outs ++ [← build o m (sigsOf outs)])) []
+/-- The checks of module `m` as a whole, before its parts are compiled: it declares no C functions,
+it holds a root program only if it exports nothing, its own functions and imports have distinct
+names, each export's interface names its member and leaves no padding in its caller's memory
+(`Mod.exportCanon`), and no call by body names one of its functions
+or imports (`ModSrcI.byBodyClash`). -/
+def checkModule (m : ModSrcI) : Except String Unit := do
+  unless m.cImports.isEmpty do
+    throw s!"module {m.name}: it declares C functions, which this build does not compile"
+  if m.root.isSome && !m.exports.isEmpty then
+    throw s!"module {m.name}: the module with the root program exports"
+  unless (m.ownNames ++ m.imports.map (·.decl.name)).Nodup do
+    throw s!"module {m.name}: two of its functions or imports have the same name"
+  if let some e := m.exports.find? fun e => m.own.name? e.mem != some e.conv.decl.name then
+    throw s!"module {m.name}: export {e.conv.decl.name} is another member"
+  if let some e := m.exports.find? (!exportCanon m ·) then
+    throw s!"module {m.name}: export {e.conv.decl.name} may leave padding in its caller's memory"
+  if let some n := m.byBodyClash then
+    throw s!"module {m.name}: a call by body names {n}, which is one of its functions or imports"
+
+/-- The parts `ps` compiled in order by `Mod.buildPart` under options `o`, each against the
+signatures `sigs` and those that the parts before it export. -/
+def buildParts (o : Compile.Options) (ps : List ModSrcI) (sigs : String → Option Sig) :
+    Except String (List Out) :=
+  ps.foldlM (fun outs p => do pure (outs ++ [← buildPart o p fun n => (sigs n).orElse fun _ => sigsOf outs n])) []
+
+/-- The compiler of one module for x64 Linux under options `o`, against the signatures `sigs` of
+the functions that earlier modules export: the module's checks (`Mod.checkModule`), then its parts
+(`ModSrcI.parts`) compiled in order. -/
+def build (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String (List Out) := do
+  checkModule m
+  buildParts o m.parts sigs
+
+/-- The modules `ms` compiled under options `o`: each module's checks, then the parts of all of
+them compiled in order, each against the signatures that the parts before it export. -/
+def buildAll (o : Compile.Options) (ms : List ModSrcI) : Except String (List Out) := do
+  ms.forM checkModule
+  buildParts o (ms.flatMap ModSrcI.parts) fun _ => none
 
 /-- What a successful `Mod.frontOf` of module `m` gives as the unit `s`, from the table `tab` of
 `Mod.tableL` (proof-only evidence). -/
@@ -325,17 +539,16 @@ structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   nodup : (m.ownNames ++ m.imports.map (·.decl.name)).Nodup
   /-- every export is its interface's member at its type convention, and leaves no padding -/
   exportsOk : ∀ e ∈ m.exports, exportOk m e = true
-  /-- the resolved table begins with the imports' callees -/
-  importFns : (resolveOwn tab.funs).take m.imports.length = m.importFns
-  /-- no other function of the resolved table is the empty callee of a call by signature -/
-  noStub : ∀ f ∈ (resolveOwn tab.funs).drop m.imports.length, f.isImport = false
+  /-- the table begins with the imports' callees -/
+  importFns : tab.funs.take m.imports.length = m.importFns
+  /-- no other function of the table is the empty callee of a call by signature -/
+  noStub : ∀ f ∈ tab.funs.drop m.imports.length, f.isImport = false
   /-- the unit's imports are the interfaces' names -/
   imports : s.imports = m.imports.map (·.decl.name)
-  /-- the unit's functions are the resolved table, named, without the imports' callees -/
-  fns : s.fns = (nameL (resolveOwn tab.funs) (tab.members.map fun (n, j) => (n, resolveIdx tab.funs j))).drop
-    m.imports.length
-  /-- the unit's entry function is the table's, with its calls resolved -/
-  top : s.top = tab.top.map fun t => { t with main := t.main.mapCalls (resolveIdx tab.funs) }
+  /-- the unit's functions are the table, named, without the imports' callees -/
+  fns : s.fns = (nameL tab.funs tab.members).drop m.imports.length
+  /-- the unit's entry function is the table's -/
+  top : s.top = tab.top
   /-- the unit records for each own member's symbol the convention of its call target -/
   convs : s.convs = tab.members.map fun (n, _) => (n, ((m.targetsL.find? (·.sym == n)).map (·.conv)).getD {})
 
@@ -393,11 +606,11 @@ theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = 
 
 /-- A successful build compiled the unit of a successful front with `Mod.compile` and recorded the
 module's declarations in the compile's output. -/
-theorem build_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
-    (h : build o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
+theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
+    (h : buildPart o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
       compile (x64Tgt o) o s sigs = .ok out₀ ∧ out₀.exports.all (exportCallable m) = true ∧
       out = out₀.recordDecls m.decls := by
-  unfold build at h
+  unfold buildPart at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h; · cases h
   rename_i hs

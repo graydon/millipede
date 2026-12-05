@@ -35,8 +35,18 @@ part of an array to `A.sum2`, as the address of the view's first cell. -/
 def outsL (o : Compile.Options) : Except String (List Mod.Out) :=
   Mod.buildAll o [srcA, srcB, srcC]
 
--- The number of exported symbols and of imports of each module.
-/-- info: Except.ok [("Tests.Sep.A", 8, 0), ("Tests.Sep.B", 1, 3), ("Tests.Sep.C", 2, 6)] -/
+-- The number of exported symbols and of imports of each part.
+/-- info: Except.ok [("Millipede.Tests.Sep.A.mix", 1, 0),
+ ("Millipede.Tests.Sep.A.twist", 1, 1),
+ ("Millipede.Tests.Sep.A.keep", 1, 0),
+ ("Millipede.Tests.Sep.A.big", 1, 0),
+ ("Millipede.Tests.Sep.A.extra", 1, 0),
+ ("Millipede.Tests.Sep.A.sum2", 1, 0),
+ ("Millipede.Tests.Sep.A.addN$3", 1, 0),
+ ("Millipede.Tests.Sep.A.addN$5", 1, 0),
+ ("Millipede.Tests.Sep.B.blend", 1, 3),
+ ("Tests.Sep.C.Millipede.Tests.Sep.C.cStep", 1, 6),
+ ("Tests.Sep.C", 1, 7)] -/
 #guard_msgs in
 #eval (outsL {}).map (·.map fun o => (o.name, o.exports.length, o.imports.length))
 
@@ -58,7 +68,7 @@ def viewArgs (len len' : UInt64) : RArgs [Ty.u64.arr 4] [Ty.usize, Ty.u64.view 4
 -- `sum2(const uint64_t *s, size_t len)`.
 #guard ((do
     let a ← Mod.build {} srcA fun _ => none
-    pure ((a.exports.find? fun (sg : Mod.Sig) => sg.name == "Millipede.Tests.Sep.A.sum2").map fun (sg : Mod.Sig) =>
+    pure (((a.flatMap fun (o : Mod.Out) => o.exports).find? fun (sg : Mod.Sig) => sg.name == "Millipede.Tests.Sep.A.sum2").map fun (sg : Mod.Sig) =>
       (sg.conv.kinds, sg.conv.sizes))) |>.toOption) ==
   some (some (([.word, .slice false], [0, 8]) : List ParamKind × List Nat))
 
@@ -190,7 +200,7 @@ def storesParam : Flat.Tab.Stmt → Bool
 #guard !(addVia.lexp.wordParam 1)
 #guard (SigConv.ofModes (.mut (.own .nil) : RModes [Ty.u64, Ty.u64] [Ty.u64]) Ty.unit).wordParam 1
 -- so its function stores the arriving word to its own bytes at entry
-#guard ((Mod.frontOf srcVia).toOption.bind fun s =>
+#guard ((srcVia.parts.filterMap fun p => (Mod.frontOf p).toOption).findSome? fun s =>
   (s.fns.find? (·.name == "Millipede.Tests.ModSrcL.addVia")).map (storesParam ·.body)) == some true
 
 /-! ## The images -/
@@ -215,19 +225,27 @@ def storesParam : Flat.Tab.Stmt → Bool
 
 -- Without its reference view `sum2` is compiled at the convention of its types, which is not the
 -- convention of its interface.
-/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2 is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
+/-- info: Except.error "module Millipede.Tests.Sep.A.sum2: export Millipede.Tests.Sep.A.sum2 is another member or has another convention than its types give" -/
 #guard_msgs in
-#eval (Mod.build {} { srcA with refs := [] } fun _ => none).map (·.name)
+#eval (Mod.build {} { srcA with refs := [] } fun _ => none).map (·.map (·.name))
 
 -- An interface of `mix` that passes its word by reference is not the convention of its types.
-/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.mix is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
+/-- info: Except.error "module Millipede.Tests.Sep.A.mix: export Millipede.Tests.Sep.A.mix is another member or has another convention than its types give" -/
 #guard_msgs in
 #eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
-  fun _ => none).map (·.name)
+  fun _ => none).map (·.map (·.name))
 
 -- A call of `blend` in C whose interface takes its word by reference cannot be lowered: the
 -- convention passes a word parameter as an address that the call site does not have.
 #guard !(do let outs ← Mod.buildAll {} [srcA, srcB]; Mod.build {} srcCRef (Mod.sigsOf outs)).toBool
+
+-- A call by body in `viaMain`'s root named as its function `viaStep` is refused; under a fresh name
+-- the module passes its checks.
+def viaMainCalling (n : String) : ModSrcI :=
+  { srcViaMain with root := some ⟨Ty.u64, .callB n (C.cInit.lexp.rename .nil) .nil,
+      .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩ }
+#guard !(Mod.checkModule (viaMainCalling "Millipede.Tests.ModSrcL.viaStep")).toBool
+#guard (Mod.checkModule (viaMainCalling "fresh")).toBool
 
 -- B built before A finds no signature for its imports.
 #guard !(Mod.buildAll {} [srcB, srcA, srcC]).toBool

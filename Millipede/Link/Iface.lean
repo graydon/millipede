@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.ModSrcI
+public import Millipede.Top.ModFrontL
 public import Millipede.Link.SrcConv
 public import Millipede.Core.StackSig
 
@@ -144,16 +144,6 @@ namespace Millipede.Comp.X64
 open Millipede.Flat
 
 /-! ## The bounds an interface declares -/
-
-/-- The charges that interfaces `xs` declare, aligned with their signatures. -/
-def _root_.Millipede.IfaceConv.costs : (xs : List IfaceConv) → CostEnv (IfaceConv.sigs xs)
-  | [] => .nil
-  | x :: xs => .cons x.decl.callCost (IfaceConv.costs xs)
-
-/-- The stack bytes per call that interfaces `xs` declare, aligned with their signatures. -/
-def _root_.Millipede.IfaceConv.stacks : (xs : List IfaceConv) → StackEnv (IfaceConv.sigs xs)
-  | [] => .nil
-  | x :: xs => .cons x.decl.stackCeil (IfaceConv.stacks xs)
 
 /-- The exporter's declared charge, at arguments read across from the importer's, is within the
 importer's declared charge, when the exporter's interface implies the importer's and the arguments

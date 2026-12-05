@@ -125,37 +125,11 @@ def addFnSig (T : FnTable) (targets : List CallTarget) (tg : CallTarget) {ps : L
   let added := Tab.addFnT ⟨tg.sym, frame, rb.1, ret, (sigOps tg.conv ps).length, fr.data⟩ rb.2.t
   (added.1, { rb.2 with t := added.2 })
 
-/-! ## Calls of the module's own functions -/
+/-! ## Empty callees -/
 
 /-- The function is the callee that a call by signature hoists, whose body is empty, rather than
 a function the module compiled, whose body opens its block. -/
 def _root_.Millipede.Flat.Tab.Fn.isImport (fn : Tab.Fn) : Bool := fn.body == .skip && fn.data == 0
-
-/-- The index that a call of function `i` of the functions `fns` goes to once own-module calls are
-resolved: the first compiled function of the same name when function `i` is a callee hoisted for a
-call by signature and the module compiles a function of that name, and `i` otherwise. -/
-def resolveTarget (fns : List Tab.Fn) (i : Nat) : Nat :=
-  match fns[i]? with
-  | some fn =>
-    if fn.isImport then (fns.findIdx? fun g => g.name == fn.name && !g.isImport).getD i else i
-  | none => i
-
-/-- Function `i` stays in the resolved table, because no call is sent away from it. -/
-def resolveKeep (fns : List Tab.Fn) (i : Nat) : Bool := resolveTarget fns i == i
-
-/-- The index in the resolved table of the function that a call of function `i` goes to: the
-number of kept functions below its target. -/
-def resolveIdx (fns : List Tab.Fn) (i : Nat) : Nat :=
-  ((List.range (resolveTarget fns i)).filter (resolveKeep fns)).length
-
-/-- The functions `fns` of a module's table with each call of a function of the module resolved
-to that function. A call by signature of a function that the module itself compiles names the
-empty callee that the lowering hoisted for it, so the table holds that name twice. Each such callee
-is dropped (`resolveKeep`), every call of it goes to the compiled function of the same name
-(`resolveTarget`), and every other index moves down over the dropped callees (`resolveIdx`). -/
-def resolveOwn (fns : List Tab.Fn) : List Tab.Fn :=
-  (fns.zipIdx.filter (resolveKeep fns ·.2)).map fun (fn, _) =>
-    { fn with body := fn.body.mapCalls (resolveIdx fns) }
 
 end Flat
 

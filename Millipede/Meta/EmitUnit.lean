@@ -11,11 +11,11 @@ public meta import Millipede.Top.ModUnit
 /-!
 # `#mp_emit_unit`
 
-`#mp_emit_unit p "dir"` writes the build unit of a program with a proof of its safety to the
-directory `dir`, as the file `main.mpb` and the list `modules.txt` that names it, which
-`lake exe mpc --build` reads. The program is one module named `main` that imports and exports
-nothing: `ModSrcI.ofProgram` of the closed program of the program's library when `mp program` made
-one, and of the program otherwise. The command refuses a program without `p.safe` as
+`#mp_emit_unit p "dir"` writes the build units of a program with a proof of its safety to the
+directory `dir`, one file for each part of the program's module and the list `modules.txt` that
+names them, which `lake exe mpc --build` reads. The program is one module named `main` that imports
+and exports nothing: `ModSrcI.ofProgram` of the closed program of the program's library when
+`mp program` made one, and of the program otherwise. The command refuses a program without `p.safe` as
 `mp_entry%` does, naming the missing theorem, and a program proved safe only for 32-bit sizes,
 because x64 Linux has 64-bit sizes. The front runs with the Core passes that the options
 `mp.opt.<pass>` leave on, and a program that `Mod.build`'s front refuses is refused here, writing

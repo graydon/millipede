@@ -52,30 +52,6 @@ structure FnMeets (d : IfaceDecl) (sem : Env d.fsig.params → World → d.fsig.
 
 /-! ## Declared bounds -/
 
-/-- The stack bytes of each member of `fnSigs` read through the renaming `fnRen` into `fnSigs'`. -/
-def _root_.Millipede.StackEnv.pull {fnSigs' : List FSig} (stacks : StackEnv fnSigs') :
-    {fnSigs : List FSig} → FRen fnSigs fnSigs' → StackEnv fnSigs
-  | _, .nil => .nil
-  | _, .cons m fnRen => .cons (stacks.get m) (stacks.pull fnRen)
-
-/-- The stack bytes of one call of each member of a library (`Exp.callStack`), under the stack bytes
-of the members before it and of the imports' `stacks`. -/
-def _root_.Millipede.FLib.stacks {importSigs : List FSig} (frameModel : FrameModel) :
-    {fnSigs : List FSig} → FLib importSigs fnSigs → StackEnv importSigs → StackEnv fnSigs
-  | _, .nil, stacks => stacks
-  | _, .cons L _ _ fnRen b, stacks => .cons (b.callStack frameModel ((L.stacks frameModel stacks).pull fnRen))
-      (L.stacks frameModel stacks)
-
-/-- The charge for one call of each function of module `m`, under the x64 cost model: each import's
-declared charge (`IfaceConv.costs`) and each own member's static bound under them (`FLib.cost`). -/
-def _root_.Millipede.ModSrcI.costs (m : ModSrcI) : CostEnv m.ownSigs :=
-  m.own.cost Millipede.X64.costModel (IfaceConv.costs m.imports)
-
-/-- The stack bytes of one call of each function of module `m`, under the x64 frame model: each
-import's declared bytes (`IfaceConv.stacks`) and each own member's under them (`FLib.stacks`). -/
-def _root_.Millipede.ModSrcI.stacks (m : ModSrcI) : StackEnv m.ownSigs :=
-  m.own.stacks x64Linux.frameModel (IfaceConv.stacks m.imports)
-
 /-- The member of export `e` of module `m` runs within the charge its interface declares: it is
 one of the module's bodies, and at every meaning of the imports that meets their postconditions,
 from arguments that meet the precondition, the body's instrumented run, with each import charged

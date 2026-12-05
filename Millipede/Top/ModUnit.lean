@@ -99,7 +99,7 @@ def of (o : Compile.Options) (m : ModSrcI) (prog : String × String := ("", ""))
          decls := m.decls, prog, thms }
 
 /-- Compiles unit `u` with the backend options of `o` and the unit's Core passes against the
-signatures `sigs`: the rest of `Mod.build` after the front. -/
+signatures `sigs`: the rest of `Mod.buildPart` after the front. -/
 def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig) :
     Except String Mod.Out := do
   let o := { o with opt := u.opt }
@@ -110,17 +110,17 @@ def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig)
     throw s!"module {u.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls u.decls)
 
-/-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.build` on its module, with
+/-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.buildPart` on its part, with
 the backend options of `o'` and the Core passes of `o`. The front reads only the Core passes
 (`Mod.front_opt`) and ran when the unit was written, and the stored imports and export names give
 the checks that remain (`firstOff_eq`, `callable_eq`). -/
 theorem build_eq {o : Compile.Options} {m : ModSrcI} {prog : String × String} {thms : List String}
     {u : ModUnit} (h : of o m prog thms = .ok u) (o' : Compile.Options)
     (sigs : String → Option Mod.Sig) :
-    u.build o' sigs = Mod.build { o' with opt := o.opt } m sigs := by
+    u.build o' sigs = Mod.buildPart { o' with opt := o.opt } m sigs := by
   have hf := Mod.front_opt (o := o) (o' := { o' with opt := o.opt }) rfl m
   unfold of at h
-  unfold build Mod.build
+  unfold build Mod.buildPart
   -- the front ran when the unit was written, and the unit holds its result
   rw [← hf]
   cases hfr : Mod.front o m with
@@ -136,41 +136,49 @@ signatures that the units before it export, or the first refusal. -/
 def buildAll (o : Compile.Options) (us : List ModUnit) : Except String (List Mod.Out) :=
   us.foldlM (fun outs u => do pure (outs ++ [← u.build o (Mod.sigsOf outs)])) []
 
-/-- The units of the modules `ms` under options `o`, each with `prog` and `thms`. -/
+/-- The units of the parts of the modules `ms` under options `o`, each with `prog` and `thms`,
+after each module's checks (`Mod.checkModule`). -/
 def ofAll (o : Compile.Options) (ms : List ModSrcI) (prog : String × String := ("", ""))
-    (thms : List String := []) : Except String (List ModUnit) :=
-  ms.mapM fun m => of o m prog thms
+    (thms : List String := []) : Except String (List ModUnit) := do
+  ms.forM Mod.checkModule
+  (ms.flatMap ModSrcI.parts).mapM fun m => of o m prog thms
 
 /-- Building the units of modules in order is `Mod.buildAll` on the modules, with the backend
 options of the build and the Core passes of the write. -/
 theorem buildAll_eq {o : Compile.Options} {ms : List ModSrcI} {prog : String × String}
     {thms : List String} {us : List ModUnit} (h : ofAll o ms prog thms = .ok us)
     (o' : Compile.Options) : buildAll o' us = Mod.buildAll { o' with opt := o.opt } ms := by
-  unfold buildAll Mod.buildAll
-  -- induction over the modules with the outputs so far as the accumulator
-  suffices ∀ acc : List Mod.Out, us.foldlM (fun outs u => do pure (outs ++ [← u.build o' (Mod.sigsOf outs)])) acc =
-      ms.foldlM (fun outs m => do pure (outs ++ [← Mod.build { o' with opt := o.opt } m (Mod.sigsOf outs)])) acc from
-    this []
-  intro acc
-  induction ms generalizing us acc with
-  | nil =>
-    simp only [ofAll, List.mapM_nil, pure, Except.pure] at h
-    cases h; rfl
-  | cons m ms ih =>
-    simp only [ofAll, List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
-    cases hm : of o m prog thms with
-    | error e => rw [hm] at h; cases h
-    | ok u =>
-      rw [hm] at h
-      cases hr : List.mapM (fun m => of o m prog thms) ms with
-      | error e => rw [hr] at h; cases h
-      | ok us' =>
-        rw [hr] at h
-        cases h
-        simp only [List.foldlM_cons, build_eq hm o', bind, Except.bind]
-        cases Mod.build { o' with opt := o.opt } m (Mod.sigsOf acc) with
-        | error e => rfl
-        | ok out => exact ih hr _
+  unfold ofAll at h
+  unfold buildAll Mod.buildAll Mod.buildParts
+  -- the checks passed when the units were written
+  cases hc : ms.forM Mod.checkModule with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok u =>
+    simp only [hc, bind, Except.bind] at h ⊢
+    -- induction over the parts with the outputs so far as the accumulator
+    suffices ∀ acc : List Mod.Out, us.foldlM (fun outs u => do pure (outs ++ [← u.build o' (Mod.sigsOf outs)])) acc =
+        (ms.flatMap ModSrcI.parts).foldlM (fun outs p => do
+          pure (outs ++ [← Mod.buildPart { o' with opt := o.opt } p fun n => (none).orElse fun _ => Mod.sigsOf outs n])) acc from
+      this []
+    intro acc
+    generalize ms.flatMap ModSrcI.parts = ps at h
+    induction ps generalizing us acc with
+    | nil => simp only [List.mapM_nil, pure, Except.pure] at h; cases h; rfl
+    | cons p ps ih =>
+      simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at h
+      cases hm : of o p prog thms with
+      | error e => rw [hm] at h; cases h
+      | ok u =>
+        rw [hm] at h
+        cases hr : List.mapM (fun m => of o m prog thms) ps with
+        | error e => rw [hr] at h; cases h
+        | ok us' =>
+          rw [hr] at h
+          cases h
+          simp only [List.foldlM_cons, build_eq hm o', bind, Except.bind, Option.orElse]
+          cases Mod.buildPart { o' with opt := o.opt } p (Mod.sigsOf acc) with
+          | error e => rfl
+          | ok out => exact ih _ hr
 
 end ModUnit
 

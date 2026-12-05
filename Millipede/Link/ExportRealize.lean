@@ -109,8 +109,8 @@ def ImpSigHook.Statement : Prop :=
 imports' meanings `calleeSems` (`ImpsSigHook`) and whose library is safe at them, the function
 compiled for each member with a body realizes the member's meaning, called by signature at the
 member's target convention, within the steps of the member's body at the module's meaning and
-static bounds. The proof is by induction over the library, since a member's body calls only the
-members before it, with `resolveOwn_step` sending each own call to its function; it is open. -/
+static bounds. Each part holds one member, whose body calls every other function as an import,
+so the claim is about that one function with each callee a hook (`ImpsSigHook`); it is open. -/
 def OwnRealizes.Statement : Prop :=
   ∀ (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
     (L : BuildILayout m.ownSigs), BuildIFacts o m sigs out P L →

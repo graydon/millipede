@@ -18,8 +18,8 @@ with the imports' empty callees and that the unit's functions are the resolved t
 ## Theorem map
 
 - `Mod.tableL_top`: the table has an entry function exactly when the module has a root.
-- `Mod.build_facts` is the headline: every successful build gives a part with `BuildLFacts`. It
-  reads `Mod.build_run`, `Mod.front_ok` and `Mod.frontOf_shape` (Top/ModFrontL) for the unit and
+- `Mod.buildPart_facts` is the headline: every successful build gives a part with `BuildLFacts`. It
+  reads `Mod.buildPart_run`, `Mod.front_ok` and `Mod.frontOf_shape` (Top/ModFrontL) for the unit and
   `ModRun.of_compile` for the compile, which stays a run when the output records the declarations.
 - `BuildLFacts.names` and `BuildLFacts.ifaced` are the import conjuncts of `BuiltPartI`.
 -/
@@ -82,9 +82,9 @@ theorem BuildLFacts.ifaced {o : Compile.Options} {m : ModSrcI} {sigMap : String 
 /-- Every successful `Mod.build` gives a part with `BuildLFacts`: the unit of the front, the
 output with the module's declarations recorded and the passes of the compile. The compile's run is
 `ModRun.of_compile`; recording declarations changes no field the run reads. -/
-theorem Mod.build_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : build o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
-  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.build_run h
+theorem Mod.buildPart_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} (h : buildPart o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
+  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.buildPart_run h
   obtain ⟨ps, M⟩ := ModRun.of_compile hc
   obtain ⟨m', hm', hf'⟩ := Mod.front_ok hf
   obtain ⟨tab, S⟩ := Mod.frontOf_shape hf'
@@ -104,6 +104,6 @@ theorem Mod.build_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → O
     rw [himp]; exact fun sg h => Mod.importSigs_name hI h
   · -- the unit's entry function is the table's, which the module has exactly when it has a root
     show s.top.isSome = _
-    rw [S.top, Option.isSome_map, Mod.tableL_top S.table, him.2.2]
+    rw [S.top, Mod.tableL_top S.table, him.2.2]
 
 end Millipede.Comp.X64

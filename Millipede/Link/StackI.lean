@@ -303,17 +303,12 @@ open Millipede.Mod
 
 /-! ## Imports within their interfaces' stacks -/
 
-/-- The interface of member `i` of the signatures of interfaces `xs`. -/
-def IfaceConv.at : (xs : List IfaceConv) → {s : FSig} → FMem s (IfaceConv.sigs xs) → IfaceConv
-  | x :: _, _, .here => x
-  | _ :: xs, _, .there i => IfaceConv.at xs i
-
 /-- Imports that meet interfaces `xs` hold, for each interface, an import of its name whose stack
 is within the interface's `stackCeil`, which `IfaceConv.stacks` gives it. -/
 theorem ImpsIface.stack_le {k : Nat} {imps : List Export} :
     ∀ {xs : List IfaceConv} {sems : Oracle → FEnv (IfaceConv.sigs xs)}, ImpsIface k imps xs sems →
       ∀ {s : FSig} (i : FMem s (IfaceConv.sigs xs)),
-        ∃ e ∈ imps, e.name = (IfaceConv.at xs i).decl.name ∧ (e.imp k).stack ≤ (IfaceConv.stacks xs).get i
+        ∃ e ∈ imps, e.name = (IfaceConv.at xs i).1.decl.name ∧ (e.imp k).stack ≤ (IfaceConv.stacks xs).get i
   | _ :: _, _, ⟨⟨e, he, hn, hI⟩, _⟩, _, .here => ⟨e, he, hn, hI.stack⟩
   | _ :: _, _, ⟨_, h⟩, _, .there i => ImpsIface.stack_le h i
 
@@ -377,7 +372,7 @@ structure BuildIStackFacts (m : ModSrcI) (P : Part) where
   fnIdx : ∀ {s : FSig}, FMem s m.ownSigs → Nat
   /-- an import member reaches the import of its interface's name -/
   imp : ∀ {s : FSig} (i : FMem s m.importSigs), ∃ sg, P.out.imports[fnIdx (m.own.liftImp i)]? = some sg ∧
-    sg.name = (IfaceConv.at m.imports i).decl.name
+    sg.name = (IfaceConv.at m.imports i).1.decl.name
   /-- the module's imports have distinct names -/
   nodup : (P.out.imports.map (·.name)).Nodup
   /-- each own member's function has its bound before the passes within its body's count, each

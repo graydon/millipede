@@ -50,13 +50,16 @@ def imageCross : Except String (List UInt8) := do
 
 -- A compiles alone and B against A's signatures. B compiles its own copy of the instance
 -- `A.addN$3`, because a module that calls an instance of a generic function compiles it.
-/-- info: Except.ok [("Tests.Sep.A",
-  ["Millipede.Tests.Sep.A.big", "Millipede.Tests.Sep.A.extra", "Millipede.Tests.Sep.A.keep",
-   "Millipede.Tests.Sep.A.mix", "Millipede.Tests.Sep.A.sum2", "Millipede.Tests.Sep.A.twist"],
-  []),
- ("Tests.Sep.B",
-  ["Millipede.Tests.Sep.A.addN$3", "Millipede.Tests.Sep.B.blend"],
-  ["Millipede.Tests.Sep.A.mix", "Millipede.Tests.Sep.A.twist"])] -/
+/-- info: Except.ok [("Millipede.Tests.Sep.A.big", ["Millipede.Tests.Sep.A.big"], []),
+ ("Millipede.Tests.Sep.A.extra", ["Millipede.Tests.Sep.A.extra"], []),
+ ("Millipede.Tests.Sep.A.keep", ["Millipede.Tests.Sep.A.keep"], []),
+ ("Millipede.Tests.Sep.A.mix", ["Millipede.Tests.Sep.A.mix"], []),
+ ("Millipede.Tests.Sep.A.sum2", ["Millipede.Tests.Sep.A.sum2"], []),
+ ("Millipede.Tests.Sep.A.twist", ["Millipede.Tests.Sep.A.twist"], ["Millipede.Tests.Sep.A.mix"]),
+ ("Tests.Sep.B.Millipede.Tests.Sep.A.addN$3", ["Tests.Sep.B.Millipede.Tests.Sep.A.addN$3"], []),
+ ("Millipede.Tests.Sep.B.blend",
+  ["Millipede.Tests.Sep.B.blend"],
+  ["Tests.Sep.B.Millipede.Tests.Sep.A.addN$3", "Millipede.Tests.Sep.A.mix", "Millipede.Tests.Sep.A.twist"])] -/
 #guard_msgs (whitespace := lax) in
 #eval outsAB.map (·.map fun o => (o.name, o.exports.map (·.name), o.imports.map (·.name)))
 

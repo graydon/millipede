@@ -193,7 +193,6 @@ public import Millipede.Compile.LowerTab
 public import Millipede.Compile.LowerTabProof
 public import Millipede.Compile.LowerTabFold
 public import Millipede.Compile.LowerSig
-public import Millipede.Compile.ResolveOwn
 public import Millipede.Compile.LowerSigSim
 public import Millipede.Compile.LowerCallRefSig
 public import Millipede.Compile.LowerSigEntry
@@ -319,8 +318,6 @@ public import Millipede.Link.RootRunI
 public import Millipede.Top.ModFrontL
 public import Millipede.Link.BuildLFacts
 public import Millipede.Link.OwnRealizeMem
-public import Millipede.Link.OwnImps
-public import Millipede.Link.OwnUnit
 public import Millipede.Link.BuildLIFacts
 public import Millipede.Link.BuildLStack
 public import Millipede.Link.OptCost

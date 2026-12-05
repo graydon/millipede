@@ -13,12 +13,11 @@ imported body. Its front lowers a table of functions in which each import takes 
 function numbers as the empty callee of a call by signature (`Flat.importFn`), and each member of
 the module's library that has a body follows: a member without a reference view as the function
 `Mod.addFnSigExit` makes of it, and a member with one as the function `Mod.addRefMember` makes of
-it. A call of an own member names the member's symbol, so `Flat.resolveOwn` sends it to the
-compiled function, and `Mod.nameL` gives each member's function the member's symbol. The passes
-and the object then run as for every module (`ModRun`).
+it. `Mod.nameL` gives each member's function the member's symbol. The passes and the object then
+run as for every module (`ModRun`).
 
 `BuildILayout` is the data of that table and `BuildIFacts` the facts about it and the part `P`
-that the compile gives. `Mod.build_buildIFacts` (Link/BuildLIFacts) proves them of every
+that the compile gives. `Mod.buildPart_buildIFacts` (Link/BuildLIFacts) proves them of every
 successful build; the export proofs take them as a hypothesis. This file proves nothing.
 -/
 
@@ -27,7 +26,7 @@ namespace Millipede.Comp.X64
 open Millipede.Flat Millipede.Mod
 
 /-- The table that the body-free front lowers for a module whose library has the signatures
-`ownSigs`, before the calls of own members are resolved. This is data. -/
+`ownSigs`. This is data. -/
 structure BuildILayout (ownSigs : List FSig) where
   /-- the functions, the imports' empty callees at the first numbers -/
   funs : List Tab.Fn
@@ -41,9 +40,8 @@ structure BuildILayout (ownSigs : List FSig) where
   hbOf : Nat → Hb
 
 /-- The number, in the module's Lin view, of the function compiled for library member `i` of the
-layout `L`: its number in the table once own calls are resolved, the imports counted first. -/
-def BuildILayout.linIdx {ownSigs : List FSig} (L : BuildILayout ownSigs) (i : Nat) : Nat :=
-  resolveIdx L.funs (L.fnOf i)
+layout `L`: its number in the table, the imports counted first. -/
+def BuildILayout.linIdx {ownSigs : List FSig} (L : BuildILayout ownSigs) (i : Nat) : Nat := L.fnOf i
 
 /-- The Lin program of a compiled part before register allocation, as the open runs see it: the
 imports' stubs at the first numbers, as `viewP` places them after allocation, then the module's
@@ -94,10 +92,9 @@ structure BuildIFacts (o : Compile.Options) (m : ModSrcI) (sigMap : String → O
         (addRefMember (FRen.targets L.targets Bv.fnRen) (L.targets.getD n.idx default).sym v.modes Bv.body
           st).2.t.fns[(addRefMember (FRen.targets L.targets Bv.fnRen) (L.targets.getD n.idx default).sym
           v.modes Bv.body st).1]?
-  /-- the module's functions are the table with own calls resolved and each member's function named
-  by its symbol, without the imports' callees -/
-  fns : P.s.fns = (nameL (resolveOwn L.funs) (L.named.map fun (n, j) => (n, resolveIdx L.funs j))).drop
-    m.imports.length
+  /-- the module's functions are the table with each member's function named by its symbol,
+  without the imports' callees -/
+  fns : P.s.fns = (nameL L.funs L.named).drop m.imports.length
   /-- each export's member is called at the interface's symbol and convention, and hands back its
   result as the export's cost names -/
   exportTarget : ∀ e ∈ m.exports,

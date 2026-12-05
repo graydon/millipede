@@ -49,17 +49,18 @@ def built : List ModSrcI := srcs.filter fun m => m.root.isSome || m.ownSigs.leng
 
 /-- Each module built by `Mod.build` against the signatures of the modules before it that built,
 with its refusal when it is refused. -/
-def results : List (String × Except String Mod.Out) :=
+def results : List (String × Except String (List Mod.Out)) :=
   (built.foldl (fun (outs, rs) m =>
     match Mod.build {} m (Mod.sigsOf outs) with
-    | .ok o => (outs ++ [o], rs ++ [(m.name, .ok o)])
+    | .ok os => (outs ++ os, rs ++ [(m.name, .ok os)])
     | .error e => (outs, rs ++ [(m.name, .error e)])) (([] : List Mod.Out), [])).2
 
 /-- The functions of each module's unit before the backend, for a module whose front succeeds.
 The front reads no signature of another module, so it shows each module's own refusal even when a
 module before it is refused. -/
 def unitFns : List (String × Except String (List String)) := built.map fun m =>
-  (m.name, (Mod.front {} m).map fun (s : Mod.Src) => s.fns.map fun (f : Flat.Tab.Fn) => f.name)
+  (m.name, (m.parts.mapM (Mod.front {})).map fun ss => ss.flatMap fun (s : Mod.Src) =>
+    s.fns.map fun (f : Flat.Tab.Fn) => f.name)
 
 -- The sizes of each source: its exports, its imports and its reference views.
 /-- info: [("Examples.Httpd.Bytes", 4, 0, 0), ("Examples.Httpd.Text", 0, 0, 0), ("Examples.Httpd.InBuf", 0, 0, 0),
@@ -71,22 +72,21 @@ def unitFns : List (String × Except String (List String)) := built.map fun m =>
 
 -- Each module that holds a function or the program, built in order: its output's export and
 -- import counts, or the refusal.
-/-- info: ["Examples.Httpd.Bytes: ok, 4 exports, 0 imports", "Examples.Httpd.Decimal: ok, 1 exports, 0 imports",
-  "Examples.Httpd.Content: ok, 26 exports, 0 imports", "Examples.Httpd.ReqLine: ok, 5 exports, 0 imports",
-  "Examples.Httpd.Headers: ok, 6 exports, 0 imports",
-  "Examples.Httpd.Response: module Examples.Httpd.Response: function Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
-  "Examples.Httpd.Server: module Examples.Httpd.Server: the signature of import Httpd.bodyLen records another convention or more stack than its interface",
+/-- info: ["Examples.Httpd.Bytes: ok, 4 parts", "Examples.Httpd.Decimal: ok, 1 parts", "Examples.Httpd.Content: ok, 26 parts",
+  "Examples.Httpd.ReqLine: ok, 5 parts", "Examples.Httpd.Headers: ok, 6 parts",
+  "Examples.Httpd.Response: module Examples.Httpd.Response.Httpd.OutBuf.putDec$512: function Examples.Httpd.Response.Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
+  "Examples.Httpd.Server: module Httpd.apply: the signature of import Httpd.bodyLen records another convention or more stack than its interface",
   "Examples.Httpd.Main: module Examples.Httpd.Main: the signature of import Httpd.initR records another convention or more stack than its interface"] -/
 #guard_msgs (whitespace := lax) in
 #eval results.map fun (n, r) => match r with
-  | .ok o => s!"{n}: ok, {o.exports.length} exports, {o.imports.length} imports"
+  | .ok os => s!"{n}: ok, {os.length} parts"
   | .error e => s!"{n}: {e}"
 
 -- Each module's front on its own: the number of functions of its unit, or its refusal.
 /-- info: ["Examples.Httpd.Bytes: front ok, 4 functions", "Examples.Httpd.Decimal: front ok, 1 functions",
   "Examples.Httpd.Content: front ok, 26 functions", "Examples.Httpd.ReqLine: front ok, 5 functions",
   "Examples.Httpd.Headers: front ok, 6 functions",
-  "Examples.Httpd.Response: module Examples.Httpd.Response: function Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
+  "Examples.Httpd.Response: module Examples.Httpd.Response.Httpd.OutBuf.putDec$512: function Examples.Httpd.Response.Httpd.OutBuf.putDec$512 is outside the lowered fragment: a `&mut` slice view passed to a function by its signature",
   "Examples.Httpd.Server: front ok, 45 functions", "Examples.Httpd.Main: front ok, 0 functions"] -/
 #guard_msgs (whitespace := lax) in
 #eval unitFns.map fun (n, r) => match r with

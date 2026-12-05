@@ -7,21 +7,15 @@ public import Millipede.Compile.LowerSound
 @[expose] public section
 
 /-!
-# Own members of a module compiled by interface realize their meanings
+# The function of a member answers its calls
 
-A module compiled by the body-free build calls its own members by signature, so the function
-compiled for each member must answer such a call as the member's meaning does (`SigFnRealizes`). A
-member's body calls only the members after it in the library, so the claim for every member
-follows by induction over the library from one step, `OwnStep.Statement`: the function of a member
-realizes its member when the functions of the members after it do. The step is open. This file
-proves the induction and the callee's side of the step for a function whose body computes its
-result into the slots that the convention returns. An own call is reasoned about as an import call,
-so the step is reached through the units of Link/OwnUnit.lean.
+Each member of a module is compiled as a part of its own, and every call of it, from its module or
+another, goes by signature, so the function compiled for a member must answer such a call as the
+member's meaning does (`SigFnRealizes`, `OwnRealizes.Statement`). This file proves the callee's side
+of that claim for a function whose body computes its result into the slots that the convention
+returns.
 
 Theorem map:
-- `FLib.body_callee_idx`: a member's body calls only members after it, by `FRen.get_weaken`.
-- `ownRealizes_of_step`: `OwnRealizes.Statement` from `OwnStep.Statement`, by strong induction on
-  the number of members after a member (`FMem.idx_lt`).
 - `Reaches.unique`: code without calls (`Stmt.CallFree`) reaches one frame and one memory, because
   its run keeps its blocks (`nextN_callFree`, `stepHN_callFree`) and stays where it ends
   (`nextN_done`, `stepHN_done`).
@@ -34,92 +28,6 @@ Theorem map:
 - `sigRetAt_retSlots`: slots that hold the value give the returned words that `SigRetAt` asks of a
   result in words.
 -/
-
-namespace Millipede
-
-/-- Weakening a renaming sends each member one place further along. -/
-theorem FRen.get_weaken {s s' : FSig} : ∀ {fnSigs fnSigs' : List FSig} (ρ : FRen fnSigs fnSigs')
-    (c : FMem s fnSigs), (ρ.weaken (s' := s')).get c = .there (ρ.get c)
-  | _, _, .cons _ _, .here => rfl
-  | _, _, .cons _ ρ, .there c => FRen.get_weaken ρ c
-
-/-- A member's position is below the length of its list. -/
-theorem FMem.idx_lt {s : FSig} : ∀ {fnSigs : List FSig} (n : FMem s fnSigs), n.idx < fnSigs.length
-  | _, .here => by simp [FMem.idx]
-  | _, .there n => by simp only [FMem.idx, List.length_cons]; have := n.idx_lt; omega
-
-/-- A member's body calls only members after it in the library: the library is built by adding
-each member at the head of the list its body is typed against. -/
-theorem FLib.body_callee_idx {importSigs : List FSig} : ∀ {fnSigs : List FSig}
-    (L : FLib importSigs fnSigs) {s : FSig} (n : FMem s fnSigs) (B : BodyAt fnSigs s),
-    L.body n = some B → ∀ {s' : FSig} (c : FMem s' B.bodySigs), n.idx < (B.fnRen.get c).idx
-  | _, .nil, _, _, _, h, _, _ => by simp [FLib.body] at h
-  | _, .cons L _ _ fnRen b, _, .here, B, h, _, c => by
-    simp only [FLib.body, Option.some.injEq] at h; subst h
-    simp only [FRen.get_weaken, FMem.idx]; omega
-  | _, .cons L _ _ _ _, _, .there n, B, h, _, c => by
-    simp only [FLib.body, Option.map_eq_some_iff] at h
-    obtain ⟨B₀, hB₀, rfl⟩ := h
-    have := FLib.body_callee_idx L n B₀ hB₀ c
-    have h2 : B₀.weaken.fnRen.get c = .there (B₀.fnRen.get c) := FRen.get_weaken B₀.fnRen c
-    rw [h2]; simp only [FMem.idx]; omega
-
-end Millipede
-
-namespace Millipede.Comp.X64
-
-open Millipede.Flat Millipede.Mod
-
-/-- The function compiled for member `n` of module `m`, whose body is `B`, realizes the member's
-meaning at the imports' meaning `calleeSems` within the steps of its body, called by signature at
-the member's target convention in the Lin program of the part `P` before register allocation, with
-the imports `Ib` (`SigFnRealizes`). This is proof-only. -/
-def MemberRealizes (m : ModSrcI) (P : Part) (L : BuildILayout m.ownSigs)
-    (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (Ib : List Imp) {s : FSig}
-    (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s) : Prop :=
-  SigFnRealizes (linP P) (Imp.ofList Ib) (L.linIdx n.idx) (L.targets.getD n.idx default).conv
-    s.req (fun oracle => (m.own.sem oracle (calleeSems oracle)).get n)
-    (fun oracle env w => (B.body.exec oracle ((m.own.sem oracle (calleeSems oracle)).pull B.fnRen)
-      Millipede.X64.costModel (m.costs.pull B.fnRen) (L.hbOf n.idx) env w).steps)
-
-/-- One step of the induction over a module's library: in a module built by the body-free build,
-whose imports before allocation realize their meanings and whose library is safe, the function of
-a member with a body realizes the member when the function of every member after it does. The
-members after it are the only members its body calls (`FLib.body_callee_idx`). It is open. An own
-call is lowered by the callee's signature and reasoned about as a call of an import, by a hook that
-realizes the callee's meaning, so the step follows the units of Link/OwnUnit.lean: the member's
-function realizes its member when each later member is such a hook (`OwnUnit.Statement`), and the
-units compose at the machine, where a callee's contract does not depend on where its block is placed
-(`OwnCompose.Statement`). The step also needs `SigFnRealizes` to assume well-formed arguments, since
-`OwnSafe` gives a member's safety only at a well-formed environment. -/
-def OwnStep.Statement : Prop :=
-  ∀ (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Mod.Sig) (out : Mod.Out) (P : Part)
-    (L : BuildILayout m.ownSigs), BuildIFacts o m sigs out P L →
-  ∀ (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (Ib : List Imp),
-    (∀ oracle, (calleeSems oracle).Meets m.posts) → ImpsSigHook m.imports calleeSems Ib →
-    OwnSafe m calleeSems →
-    ∀ {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s), m.own.body n = some B →
-      (∀ {s' : FSig} (n' : FMem s' m.ownSigs) (B' : BodyAt m.ownSigs s'), n.idx < n'.idx →
-        m.own.body n' = some B' → MemberRealizes m P L calleeSems Ib n' B') →
-      MemberRealizes m P L calleeSems Ib n B
-
-/-- Every own member's function realizes its member once each step of the induction over the
-library does: by strong induction on the number of members after a member. -/
-theorem ownRealizes_of_step (hstep : OwnStep.Statement) : OwnRealizes.Statement := by
-  intro o m sigs out P L F calleeSems Ib hmeets hhook hsafe
-  -- the claim for every member at most `d` places from the end of the list
-  suffices hd : ∀ d {s : FSig} (n : FMem s m.ownSigs) (B : BodyAt m.ownSigs s),
-      m.ownSigs.length - n.idx ≤ d → m.own.body n = some B → MemberRealizes m P L calleeSems Ib n B from
-    by intro s n B hB; exact hd _ n B (Nat.le_refl _) hB
-  intro d
-  induction d with
-  | zero => intro s n B hd; have := n.idx_lt; omega
-  | succ d ih =>
-    intro s n B hd hB
-    exact hstep o m sigs out P L F calleeSems Ib hmeets hhook hsafe n B hB
-      fun n' B' hlt hB' => ih n' B' (by omega) hB'
-
-end Millipede.Comp.X64
 
 namespace Millipede.Flat
 

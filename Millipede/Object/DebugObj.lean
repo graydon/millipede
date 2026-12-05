@@ -16,7 +16,7 @@ A function's line table has a row for its `mp def` command at its first instruct
 for each statement where the statement's code starts. `mp def` records the line of each node of
 the function's Core term in pre-order, lowering starts each node's code with a cost tick, in the
 same order, and selection compiles a tick to no code, so the offset of the block that the tick of
-node `k` is selected to is where node `k`'s code starts. `Mod.buildDbg` repeats the module
+node `k` is selected to is where node `k`'s code starts. `Mod.codeOf` repeats the module
 compile's steps up to selection to give that offset for each Lin instruction (`FnCode`), and
 `rowsOf` pairs the ticks with the node lines, keeping one row per offset.
 
@@ -221,13 +221,5 @@ def codeOf (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option S
     let offs := (sizes.foldl (fun (acc : List Nat × Nat) n => (acc.1 ++ [acc.2], acc.2 + n))
       ([], start)).1
     pure { sym := fn.name, code := fn.code, offs, size := start + sizes.sum }
-
-/-- Builds module `m` as `build` does, and also gives the selected code of its functions for its
-line table, on the target that `build` chooses. -/
-def buildDbg (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) :
-    Except String (Out × List Debug.FnCode) := do
-  let out ← build o m sigs
-  let s ← front o m
-  pure (out, ← codeOf (x64Tgt o) o s sigs)
 
 end Millipede.Mod
