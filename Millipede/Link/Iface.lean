@@ -69,13 +69,14 @@ theorem maskKinds_nil_isMut : (ks : List ParamKind) → ∀ k ∈ maskKinds ks [
     exact ⟨readOnly_isMut k, maskKinds_nil_isMut ks⟩
 
 /-- Parameters none of whose kinds is writable include no `&mut` parameter. -/
-theorem _root_.Millipede.mutParams_readOnly : ∀ (ts : List Ty) (ks : List ParamKind) (ws : List UInt64),
-    (∀ k ∈ ks, k.isMut = false) → mutParams ts ks ws = []
-  | [], _, _, _ => by simp [mutParams]
-  | _ :: _, [], _, _ => by simp [mutParams]
-  | _ :: ts, k :: ks, ws, hk => by
+theorem _root_.Millipede.mutParams_readOnly : ∀ (ts : List Ty) (ks : List ParamKind) (ws : List UInt64)
+    (prev : UInt64), (∀ k ∈ ks, k.isMut = false) → mutParams ts ks ws prev = []
+  | [], _, _, _, _ => by simp [mutParams]
+  | _ :: _, [], _, _, _ => by simp [mutParams]
+  | _ :: _, _ :: _, [], _, _ => by simp [mutParams]
+  | _ :: ts, k :: ks, _ :: ws, _, hk => by
     simp only [mutParams, hk k List.mem_cons_self, Bool.false_eq_true, ↓reduceIte, List.nil_append]
-    exact mutParams_readOnly ts ks _ fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
+    exact mutParams_readOnly ts ks _ _ fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
 
 variable (x : IfaceConv)
 
@@ -112,7 +113,7 @@ def resRange (rp : UInt64) : List (Nat × Nat × Bool) :=
 /-- The ranges a call lends its callee, each with whether the callee may write it: the ranges of the
 reference and slice parameters, then the result's range. -/
 def lent (ws : List UInt64) (rp : UInt64) : List (Nat × Nat × Bool) :=
-  refRanges x.params x.kinds ws ++ x.resRange rp
+  refRanges x.params x.kinds ws 0 ++ x.resRange rp
 
 /-- The outcome `out` of a call with result address `rp` holds the declared result `v`: in its
 returned words, as the one returned word `rp` with the bytes at `rp` representing `v`, or, for a
@@ -175,7 +176,7 @@ structure IfaceAnswers (x : IfaceConv) (r : x.decl.fsig.ret.carrier × World) (w
   rets : out.world.halted = false → x.RetAt (x.split r.1).1 rp out
   /-- a running call leaves each `&mut` parameter's final value at its range -/
   writes : out.world.halted = false →
-    OutsDenote out.bytes (mutParams x.params x.outKinds ws) x.outs (x.split r.1).2
+    OutsDenote out.bytes (mutParams x.params x.outKinds ws 0) x.outs (x.split r.1).2
   /-- a running call keeps every byte outside the writable lent ranges -/
   keeps : out.world.halted = false → ∀ a : UInt64,
     (∀ b n, (b, n, true) ∈ x.lent ws rp → ¬ InR b n a.toNat) → out.bytes a = h a
@@ -189,7 +190,7 @@ structure IfaceEntry (k : Nat) (x : IfaceConv) (ws : List UInt64) (rp : UInt64) 
   /-- the frame holds the C argument words in the argument registers -/
   args : ArgsAt k (x.cArgs ws rp) (Flat.Frame.ofList vs)
   /-- the parameter words denote the environment -/
-  denotes : ArgsDenote h env x.kinds (ws.take x.words)
+  denotes : ArgsDenote h env x.kinds (ws.take x.words) 0
   /-- the writable lent ranges are apart -/
   disjoint : MutDisjoint (x.lent (ws.take x.words) rp)
   /-- no lent range runs past the top of the address space -/

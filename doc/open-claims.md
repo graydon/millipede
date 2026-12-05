@@ -142,17 +142,17 @@ are not affected.
 - `MemberLin.Statement` — Millipede/Link/BuildISim/Sim.lean — that the open Lin call of a member's
   function realizes the member within its body's steps (`LinRealizes`). It needs the open Flat run of
   the code `Mod.addFn` compiles (entry moves, body, exit stores) under the imports' hooks, which
-  `ImpIface.sigHook` gives for calls by value and `RefSigHook.Statement` states for calls with
-  references, and the lift of an open Flat call through linearization and the four passes to the
+  `ImpIface.sigHook` gives for calls by value and `refSigHook` for calls with references, and the lift of an open Flat call through linearization and the four passes to the
   allocated view, which no theorem on main gives.
 - `MemberIface.Statement` — Millipede/Link/BuildISim/Sim.lean — that the machine export of a function
   whose open Lin call realizes an interface meets it (`ImpIface`). It needs `Part.exps_hold` and
   `lentAbi` read at the interface's entries, with the recorded stack related to the open bound.
-- `RefSigHook.Statement` — Millipede/Link/BuildISim/Hook.lean — that an import meeting an interface
-  with `&mut` outputs is a hook that `lowerCallRefSig_sound` accepts. It needs an induction over the
-  modes relating the interface's lent ranges and output bytes to `RModes.mutRanges`, `shrRanges` and
-  `FinalAt`. A shared slice is out of reach because `ParamDenotes` reads a slice from two words while
-  `ParamKind.slice` takes one, so no `IfaceEntry` holds one (Millipede/Link/SrcPre.lean).
+- `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
+  meaning, that each `&mut` final value keeps full the cells its value had full, because
+  `IfaceAnswers` states only the final values' bytes. It belongs in `IfaceAnswers.writes`, proved by
+  the export side from the Core function's semantics. `refSigHook` and `ImpIface.sigHook` also leave
+  out slice parameters, because a call by signature holds a slice's whole referent and promises
+  neither the alignment nor the view (`ViewOK`) that the interface's entry asks of a slice.
 - `ExportStack.Statement` — Millipede/Link/BuildISim/Stack.lean — that the stack a compiled part
   records for its export is within `Exp.callStack`. No theorem relates the frame the register
   allocator lays out to the source's count of slots, data and calls. A check in the compile that

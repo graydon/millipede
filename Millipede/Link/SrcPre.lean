@@ -15,15 +15,15 @@ caller can check: every argument denotes a value, the values meet the source fun
 
 Each parameter has a kind, which says how its value arrives. A word parameter is a scalar of one or
 eight bytes passed in one argument word, which holds the value zero-extended. A reference `&` or
-`&mut` is one argument word holding the address of the value's bytes. A slice is two argument
-words, the address of its first cell and the number of cells it views. A slice denotes a value only
+`&mut` is one argument word holding the address of the value's bytes. A slice is passed in two
+argument words, as in C: its own word holds the address of its first cell, and the word of the
+parameter before it in the list, its hidden length, holds the number of cells it views. Every
+parameter takes one word, and a slice reads its length from its neighbour's. A slice denotes a value only
 when its address is aligned for the referent's type, while a reference may hold any address, because
 the lowering reads and writes a referent byte by byte. A compiled module exports only functions whose parameters and
 result are words (`ExportSrc.SlotWords`).
 
 Theorem map:
-- `decode?_eq_some`, `decode?_isSome`: the noncomputable decode returns a denoted environment, and
-  it returns one exactly when one exists.
 - `ParamDenotes.slotRel`: a word parameter's denoted value is the one the lowering's frame relation
   `SlotRel` reads from the slot that holds the word (from `wordsRel_one`).
 - `refDenotes_iff_varRel` (from `rd_getD`) and `ParamDenotes.ref_varRel`: a reference's denoted
@@ -80,78 +80,29 @@ def ParamDenotes (h : Heap) (t : Ty) :
   | .slice _, [a, n], v => Aligned t a.toNat ∧ SliceDenotes h t a.toNat n.toNat v
   | _, _, _ => False
 
+/-- The words a parameter of kind `k` with word `w` is read from, when `prev` is the word of the
+parameter before it: a slice's address and its length, and otherwise the parameter's own word. This
+is data. -/
+def _root_.Millipede.ParamKind.argWords (k : ParamKind) (prev w : UInt64) : List UInt64 :=
+  match k with
+  | .slice _ => [w, prev]
+  | _ => [w]
+
 /-- The environment `env` of parameters `ps` with kinds `ks` that the argument words `ws` and memory
-`h` denote: each parameter in turn takes its kind's number of words from the front of `ws`, and
-they use up `ws`. -/
+`h` denote, one word per parameter, when `prev` is the word before the first (0 at a call). -/
 def ArgsDenote (h : Heap) :
-    {ps : List Ty} → Env ps → List ParamKind → List UInt64 → Prop
-  | _, .nil, [], ws => ws = []
-  | _, .cons (t := t) v env, k :: ks, ws =>
-      ParamDenotes h t k (ws.take k.words) v ∧ ArgsDenote h env ks (ws.drop k.words)
-  | _, _, _, _ => False
+    {ps : List Ty} → Env ps → List ParamKind → List UInt64 → UInt64 → Prop
+  | _, .nil, [], [], _ => True
+  | _, .cons (t := t) v env, k :: ks, w :: ws, prev =>
+      ParamDenotes h t k (k.argWords prev w) v ∧ ArgsDenote h env ks ws w
+  | _, _, _, _, _ => False
 
 /-- The byte ranges that the reference and slice parameters lend, in parameter order, each with
-whether it is `&mut`. -/
-def refRanges : List Ty → List ParamKind → List UInt64 → List (Nat × Nat × Bool)
-  | t :: ts, k :: ks, ws =>
-      ((k.range t (ws.take k.words)).map fun r => (r.1, r.2, k.isMut)).toList ++
-        refRanges ts ks (ws.drop k.words)
-  | _, _, _ => []
-
-/-- Every parameter has its argument words: one kind per parameter, and as many words as each kind
-reads. -/
-def KindsFit : List Ty → List ParamKind → List UInt64 → Prop
-  | [], [], _ => True
-  | _ :: ts, k :: ks, ws => k.words ≤ ws.length ∧ KindsFit ts ks (ws.drop k.words)
-  | _, _, _ => False
-
-/-- Denoted arguments have one kind per parameter and the words each kind reads. -/
-theorem ArgsDenote.kindsFit {h : Heap} :
-    ∀ {ps : List Ty} (env : Env ps) (ks : List ParamKind) (ws : List UInt64),
-      ArgsDenote h env ks ws → KindsFit ps ks ws
-  | _, .nil, [], _, _ => trivial
-  | _, .nil, _ :: _, _, hd => by simp [ArgsDenote] at hd
-  | _, .cons _ _, [], _, hd => by simp [ArgsDenote] at hd
-  | _, .cons (t := t) v env, k :: ks, ws, hd => by
-    refine ⟨?_, ArgsDenote.kindsFit env ks _ hd.2⟩
-    have h1 := hd.1
-    cases k <;> rcases ws with _ | ⟨w1, _ | ⟨w2, ws⟩⟩ <;>
-      simp_all [ParamDenotes, ParamKind.words]
-
-/-- Parameters whose kinds fit their words take at most those words, and have one kind each. -/
-theorem KindsFit.length_le : ∀ {ps : List Ty} {ks : List ParamKind} {ws : List UInt64},
-    KindsFit ps ks ws → ks.length = ps.length ∧ (ks.map ParamKind.words).sum ≤ ws.length
-  | [], [], _, _ => by simp
-  | _ :: _, k :: _, ws, ⟨h1, h2⟩ => by
-    have := KindsFit.length_le h2
-    simp only [List.length_drop] at this
-    simp only [List.length_cons, List.map_cons, List.sum_cons]
-    omega
-  | [], _ :: _, _, h => h.elim
-  | _ :: _, [], _, h => h.elim
-
-/-- The decode of the arguments: an environment they denote, chosen, and `none` when there is none.
-It is noncomputable, because `Data.repr` is a relation. -/
-noncomputable def decode? (h : Heap) (ps : List Ty) (ks : List ParamKind)
-    (ws : List UInt64) : Option (Env ps) :=
-  open Classical in
-  if hx : ∃ env : Env ps, ArgsDenote h env ks ws then some (Classical.choose hx) else none
-
-/-- The decode returns only denoted environments. -/
-theorem decode?_eq_some {h : Heap} {ps : List Ty} {ks : List ParamKind}
-    {ws : List UInt64} {env : Env ps} (he : decode? h ps ks ws = some env) :
-    ArgsDenote h env ks ws := by
-  unfold decode? at he
-  split at he
-  · cases he; exact Classical.choose_spec ‹_›
-  · cases he
-
-/-- The decode succeeds exactly when some environment is denoted. -/
-theorem decode?_isSome {h : Heap} {ps : List Ty} {ks : List ParamKind}
-    {ws : List UInt64} :
-    (decode? h ps ks ws).isSome = true ↔ ∃ env : Env ps, ArgsDenote h env ks ws := by
-  unfold decode?
-  split <;> simp_all
+whether it is `&mut`, when `prev` is the word before the first parameter's. -/
+def refRanges : List Ty → List ParamKind → List UInt64 → UInt64 → List (Nat × Nat × Bool)
+  | t :: ts, k :: ks, w :: ws, prev =>
+      ((k.range t (k.argWords prev w)).map fun r => (r.1, r.2, k.isMut)).toList ++ refRanges ts ks ws w
+  | _, _, _, _ => []
 
 /-! ## Agreement with the lowering's relations -/
 
@@ -291,11 +242,11 @@ words `vs` and memory `h`. It reads the first `src.words` words, in the order of
 is proof-only evidence. -/
 structure SrcPre (src : ExportSrc) (vs : List UInt64) (h : Heap) : Prop where
   /-- the arguments denote an environment -/
-  denotes : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words)
+  denotes : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) 0
   /-- every environment they denote meets the source precondition -/
-  requires : ∀ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) → src.requires env
+  requires : ∀ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) 0 → src.requires env
   /-- the `&mut` ranges are apart from each other and from every other lent range -/
-  disjoint : MutDisjoint (refRanges src.fn.params src.kinds (vs.take src.words))
+  disjoint : MutDisjoint (refRanges src.fn.params src.kinds (vs.take src.words) 0)
 
 /-- The safety precondition of an export with source `src`, called with argument words `vs` and
 memory `h` in world `w`, with the oracle `oracle`: the arguments denote an environment from which
@@ -305,7 +256,7 @@ each call of an import from the environment its call passes. This is proof-only 
 structure SafePre (src : ExportSrc) (oracle : Oracle) (vs : List UInt64) (h : Heap) (w : World) :
     Prop where
   /-- the arguments denote an environment, and the body is safe from it -/
-  entry : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) ∧
+  entry : ∃ env : Env src.fn.params, ArgsDenote h env src.kinds (vs.take src.words) 0 ∧
     src.fn.body.safe oracle .nil env w
 
 /-- The source precondition of a function whose obligations follow from its `requires` gives its
@@ -317,12 +268,15 @@ theorem SrcPre.safePre {src : ExportSrc} {vs : List UInt64} {h : Heap} (hreq : s
 
 /-- An export whose parameters are all words lends no range, whatever its argument words. -/
 theorem ExportSrc.SlotWords.refRanges_nil {src : ExportSrc} (slots : src.SlotWords)
-    (vs : List UInt64) : refRanges src.fn.params src.kinds vs = [] := by
+    (vs : List UInt64) : refRanges src.fn.params src.kinds vs 0 = [] := by
   rw [slots.byValue]
   generalize src.fn.params = ps
-  induction ps generalizing vs with
+  generalize (0 : UInt64) = prev
+  induction ps generalizing vs prev with
   | nil => rfl
-  | cons t ts ih => simp only [wordKinds, List.map_cons, refRanges, ParamKind.range] at ih ⊢; simp [ih]
+  | cons t ts ih =>
+    cases vs <;> simp only [wordKinds, List.map_cons, refRanges, ParamKind.range] at ih ⊢
+    simp [ih]
 
 /-- The outcome `out` of a call of an export with source `src` holds the value `v` in its returned
 words: the little-endian chunks of bytes that represent `v`, one word per slot of the result type.
@@ -351,7 +305,7 @@ argument registers of the frame `vs`. This is proof-only evidence. -/
 def ImpCore (k : Nat) (src : ExportSrc) (im : Imp) : Prop :=
   ∀ oracle (ws : List UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
     ArgsAt k (cArgWords src.kinds ws) (Flat.Frame.ofList vs) →
-    ArgsDenote h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+    ArgsDenote h env src.kinds (ws.take src.words) 0 → src.fn.body.safe oracle .nil env w →
     w.halted = false →
     CoreAnswers src oracle env h w (im.mean oracle vs h w)
 
@@ -363,7 +317,7 @@ proof-only evidence. -/
 def ImpCost (k : Nat) (src : ExportSrc) (im : Imp) : Prop :=
   ∀ oracle (ws : List UInt64) h w (vs : List UInt64) (env : Env src.fn.params),
     ArgsAt k (cArgWords src.kinds ws) (Flat.Frame.ofList vs) →
-    ArgsDenote h env src.kinds (ws.take src.words) → src.fn.body.safe oracle .nil env w →
+    ArgsDenote h env src.kinds (ws.take src.words) 0 → src.fn.body.safe oracle .nil env w →
     im.cost oracle vs h w ≤
       (src.fn.body.exec oracle .nil Millipede.X64.costModel .nil .copy env w).steps
 

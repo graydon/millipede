@@ -109,14 +109,14 @@ def ExportConv.resRange (x : ExportConv) (rp : UInt64) : List (Nat × Nat × Boo
 /-- The ranges a call lends its callee, each with whether the callee may write it: the ranges of
 the reference and slice parameters, then the result's range. -/
 def ExportConv.lent (x : ExportConv) (ws : List UInt64) (rp : UInt64) : List (Nat × Nat × Bool) :=
-  refRanges x.src.fn.params x.src.kinds ws ++ x.resRange rp
+  refRanges x.src.fn.params x.src.kinds ws 0 ++ x.resRange rp
 
-/-- The `&mut` parameters among parameters `ps` of kinds `ks` with words `ws`: the type, kind and
-words of each, in parameter order. -/
-def mutParams : List Ty → List ParamKind → List UInt64 → List (Ty × ParamKind × List UInt64)
-  | t :: ts, k :: ks, ws =>
-      (if k.isMut then [(t, k, ws.take k.words)] else []) ++ mutParams ts ks (ws.drop k.words)
-  | _, _, _ => []
+/-- The `&mut` parameters among parameters `ps` of kinds `ks` with words `ws`, when `prev` is the
+word before the first: the type, kind and words (`ParamKind.argWords`) of each, in parameter order. -/
+def mutParams : List Ty → List ParamKind → List UInt64 → UInt64 → List (Ty × ParamKind × List UInt64)
+  | t :: ts, k :: ks, w :: ws, prev =>
+      (if k.isMut then [(t, k, k.argWords prev w)] else []) ++ mutParams ts ks ws w
+  | _, _, _, _ => []
 
 /-- Memory `h` holds the values `vs` of types `os` at the `&mut` parameters `ms`, one value per
 parameter in order, each as its kind denotes it. -/
@@ -149,7 +149,7 @@ structure CoreAnswersC (x : ExportConv) (oracle : Oracle) (env : Env x.src.fn.pa
     x.RetAt (x.split (x.src.fn.body.denote oracle .nil env w).1).1 rp out
   /-- a running call leaves each `&mut` parameter's final value at its range -/
   writes : out.world.halted = false →
-    OutsDenote out.bytes (mutParams x.src.fn.params x.src.kinds ws) x.outs
+    OutsDenote out.bytes (mutParams x.src.fn.params x.src.kinds ws 0) x.outs
       (x.split (x.src.fn.body.denote oracle .nil env w).1).2
   /-- a running call keeps every byte outside the writable lent ranges -/
   keeps : out.world.halted = false → ∀ a : UInt64,
@@ -160,9 +160,9 @@ words `vs`, result address `rp` and memory `h`. It reads the first `src.words` w
 proof-only evidence. -/
 structure SrcPreC (x : ExportConv) (vs : List UInt64) (rp : UInt64) (h : Heap) : Prop where
   /-- the arguments denote an environment -/
-  denotes : ∃ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words)
+  denotes : ∃ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) 0
   /-- every environment they denote meets the source precondition -/
-  requires : ∀ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) →
+  requires : ∀ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) 0 →
     x.src.requires env
   /-- the writable lent ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (x.lent (vs.take x.src.words) rp)
@@ -179,7 +179,7 @@ the fourth. This is proof-only evidence. -/
 structure SafePreC (x : ExportConv) (oracle : Oracle) (vs : List UInt64) (rp : UInt64) (h : Heap)
     (w : World) : Prop where
   /-- the arguments denote an environment from which the body is safe -/
-  entry : ∃ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) ∧
+  entry : ∃ env : Env x.src.fn.params, ArgsDenote h env x.src.kinds (vs.take x.src.words) 0 ∧
     x.src.fn.body.safe oracle .nil env w
   /-- the writable lent ranges are apart from each other and from every other lent range -/
   disjoint : MutDisjoint (x.lent (vs.take x.src.words) rp)
@@ -204,7 +204,7 @@ structure ConvEntry (k : Nat) (x : ExportConv) (oracle : Oracle) (ws : List UInt
   /-- the frame holds the C argument words in the argument registers -/
   args : ArgsAt k (x.cArgs ws rp) (Flat.Frame.ofList vs)
   /-- the parameter words denote the environment -/
-  denotes : ArgsDenote h env x.src.kinds (ws.take x.src.words)
+  denotes : ArgsDenote h env x.src.kinds (ws.take x.src.words) 0
   /-- the writable lent ranges are apart -/
   disjoint : MutDisjoint (x.lent (ws.take x.src.words) rp)
   /-- no lent range runs past the top of the address space -/
@@ -256,12 +256,14 @@ structure ImpSrcC (k : Nat) (x : ExportConv) (im : Imp) : Prop where
 /-! ## Word-only exports -/
 
 /-- Parameters that are all words have no `&mut` parameter. -/
-theorem mutParams_wordKinds : ∀ (ps : List Ty) (ws : List UInt64), mutParams ps (wordKinds ps) ws = []
-  | [], _ => rfl
-  | _ :: ts, ws => by
+theorem mutParams_wordKinds : ∀ (ps : List Ty) (ws : List UInt64) (prev : UInt64),
+    mutParams ps (wordKinds ps) ws prev = []
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | _ :: ts, _ :: ws, _ => by
     simp only [wordKinds, List.map_cons, mutParams, ParamKind.isMut, Bool.false_eq_true, ↓reduceIte,
       List.nil_append]
-    exact mutParams_wordKinds ts _
+    exact mutParams_wordKinds ts _ _
 
 /-- A word-only export lends no range. -/
 theorem ExportConv.ofWords_lent {src : ExportSrc} (slots : src.SlotWords) (ws : List UInt64)
@@ -277,7 +279,7 @@ theorem CoreAnswers.toConv {src : ExportSrc} (slots : src.SlotWords) {oracle : O
   world := K.world
   rets hr := K.rets hr
   writes _ := by
-    show OutsDenote _ (mutParams src.fn.params src.kinds ws) [] _
+    show OutsDenote _ (mutParams src.fn.params src.kinds ws 0) [] _
     rw [slots.byValue, mutParams_wordKinds]; trivial
   keeps hr a _ := K.keeps hr a
 

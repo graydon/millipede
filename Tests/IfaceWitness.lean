@@ -156,7 +156,7 @@ theorem bump_iface (sem : Oracle → Env bumpConv.params → World → bumpConv.
     | cons x env' =>
       cases env'
       rcases ws with _ | ⟨a, rest⟩
-      · simp [ArgsDenote, ParamDenotes] at hden
+      · simp [ArgsDenote] at hden
       · have hc : bumpConv.cArgs (a :: rest) rp = [a] := rfl
         have hl : bumpConv.lent ((a :: rest).take bumpConv.words) rp = [(a.toNat, 8, true)] := rfl
         rw [hc] at hA
@@ -165,7 +165,7 @@ theorem bump_iface (sem : Oracle → Env bumpConv.params → World → bumpConv.
         · have := hA 0 (by simp)
           show [vs.getD (k + Compile.x64Args.getD 0 0) 0] = [a]
           exact congrArg (· :: []) this
-        · simp only [ArgsDenote, ParamDenotes, List.take, ParamKind.words] at hden
+        · simp only [List.take, ArgsDenote, ParamDenotes, ParamKind.argWords] at hden
           exact refDenotes_u64.1 hden.1
   refine ⟨fun _ _ _ _ _ _ _ _ => trivial, ?_, ?_, (by show 8 * ((88 - 1) / 8 + 1) ≤ bumpDecl.stackCeil; decide), ?_⟩
   · intro oracle ws rp h w vs env he hw
