@@ -15,7 +15,8 @@ A compiled module is compiled against signatures of the functions it imports, an
 each import the contract that the exporting module's compile gives the function of that name.
 When both modules were compiled under the same options and the linker found the import's
 signature equal to the export's, that contract has every property of `ImpShape` that the proof of
-the importing module reads. `Part.impShape_exp` proves this for one export.
+the importing module reads. `Part.impShapeI_exp` (Link/BuildISim/Export.lean) proves this for one
+export.
 
 Most properties come from what the exporter's compile ran and checked. The export keeps every byte
 it does not own because the outcome it answers has the bytes of the entry there (`Part.exp_keeps`),
@@ -220,78 +221,6 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   rw [hv] at hf; cases hf
   rw [hrets]
   simp [Part.sig]
-
-/-- Each export of a compiled module that takes only words can stand for an import of another module
-compiled under the same options against the export's own signature, when the
-export reads only the bytes lent to it and the exporter's own imports can stand for the signatures
-its compile read. The signature records the
-frame, returned words, live set, stack and potential that the exporter's compile computed, and the
-export's contract takes its stack and words read from the same computation, so its stack is within
-the recorded one (`Part.sig_stack_le`). -/
-theorem Part.impShape_exp {P : Part} (C : P.CompiledI) {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
-    (hw : (P.conv j).Words) (hread : P.ExpReadI imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
-    (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
-    ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
-  have MR := C.run
-  have hsg' := hsg
-  rw [MR.exports.choose_spec] at hsg'
-  obtain ⟨-, -, fp, -, -, hp, -, hfr, -, hrets, hent, hlv⟩ := expsOf_get hsg'
-  rw [hj] at hp; cases hp
-  have hpot := expsOf_pot hsg'
-  have hr2 : fn.ret.length ≤ 2 := by
-    simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex; exact hex.1.1
-  have h6 := C.ar j fn hj hex
-  have hsame : ∀ sg', out.imports[g]? = some sg' → sg' = sg := fun sg' h => by
-    rw [hg] at h; cases h; rfl
-  refine
-    { sig := ⟨sg, hg, Part.name_eq hsg, hrets.symm⟩
-      fits := ⟨h6, hr2⟩
-      onLent := hread.onLent
-      preOnLent := hread.preOnLent
-      keeps := P.exp_keeps imps j fn
-      retsLen := Part.exp_retsLen hj
-      overLe := fun _ _ _ _ => Nat.le_add_left _ _
-      reads := fun sg' h i _ hr => by
-        rw [hsame sg' h, hlv]
-        simpa [Part.exp, Part.sig, SigConv.lendsAt_words hw] using hr
-      stackLe := fun sg' h => by
-        rw [hsame sg' h]
-        exact (Part.sig_stack_le MR hI hshape hsg).1
-      stack := fun sg' h => by
-        rw [hsame sg' h, hfr]
-        have hst := (P.sig_stack hI hj).1
-        simp only [Part.exp]
-        rw [hst, Lin.fnNeed]
-        exact Nat.le_trans (Nat.le_add_right _ (8 * fn.dataW)) (Nat.le_add_right _ _)
-      fit := fun sg' h => by
-        rw [hsame sg' h, hfr, hrets]
-        exact ⟨by have := Part.frame_lt C.sel hj; omega, hr2⟩
-      entryLive := fun sg' h x hx => by
-        rw [hsame sg' h, hlv] at hx
-        obtain ⟨-, -, -, -, -, hargs⟩ := MR.emit_inv
-        have hA := argsFn_of (by simpa [x64Tgt] using hargs) hj
-        simp only [argsFn, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hA
-        exact hA.1 x hx
-      liveMapped := fun sg' h x hx => by
-        rw [hsame sg' h, hlv] at hx
-        rw [hsame sg' h, hent]
-        have F := Mod.PassFacts.of MR.passes
-        have hjl : j < P.passes.q.length := by
-          rw [F.lengths.2.1, ← F.lengths.2.2.1]; exact (List.getElem?_eq_some_iff.1 hj).1
-        exact Mod.entryMapped_spec F.entry hjl hx
-      pot := fun sg' h v hv => by
-        rw [hsame sg' h] at hv ⊢
-        rw [hpot] at hv
-        obtain ⟨v₀, hv₀, rfl⟩ := Option.map_eq_some_iff.1 hv
-        have hent1 := Millipede.X64.entryIs_length_le (Millipede.X64.abiW P.k (Compile.x64C P.o) fn)
-          (Millipede.X64.saveBase P.k (Compile.x64C P.o) fn) (Sel.abiSaveList P.k (viewP P.out P.passes) fn)
-        have hsv := Sel.abiSaveList_length_le P.k (viewP P.out P.passes) fn
-        have hov := over_le_sigPot sg.rets v₀
-        simp only [Part.exp, C.cg, Part.cgOf, hj, hv₀, Option.getD_some]
-        rw [hfr]
-        omega }
 
 /-- The view of a compiled module's own function `j` checks against the module's live sets, and
 each import that can stand for its signature reads only the argument words of locations live at

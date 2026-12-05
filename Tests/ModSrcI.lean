@@ -99,7 +99,8 @@ def srcA : ModSrcI where
 
 /-! ## Module B -/
 
-def ifBlend := wordIface "Millipede.Tests.Sep.B.blend"
+/-- `blend`'s interface, which declares the stack of its three calls of A's functions. -/
+def ifBlend : IfaceConv := .ofValue { wordDecl "Millipede.Tests.Sep.B.blend" with stackCeil := 8192 }
 
 /-- The source of module B, whose `blend` calls A's `addN$3`, `mix` and `twist` by interface. -/
 def srcB : ModSrcI where

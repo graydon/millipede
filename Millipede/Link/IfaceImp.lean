@@ -209,6 +209,8 @@ structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Opt
   ifaced : ∀ sg ∈ output.imports, ∃ x ∈ m.imports, x.decl.name = sg.name
   /-- each signature the part was compiled against is the one `sigMap` gives its name -/
   sigs : ∀ sg ∈ output.imports, sigMap sg.name = some sg
+  /-- each export of the module is a signature of the output of its name that another module may call -/
+  exported : ∀ e ∈ m.exports, ∃ sg ∈ output.exports, sg.name = e.conv.decl.name ∧ Mod.exportCallable m sg = true
 
 /-- The compiled part `P` of module `m` with what it gives at every meaning of its imports
 (proof-only evidence). -/

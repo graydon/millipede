@@ -84,7 +84,7 @@ ran, with its output recording the module's declarations (`PartBuilt`). -/
 theorem buildPart_built {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
     {out : Mod.Out} (h : Mod.buildPart o m sigs = .ok out) (hc : m.cImports = []) :
     ∃ P, PartBuilt o m sigs out P := by
-  obtain ⟨hoff, s, out₀, hs, hcomp, -, rfl⟩ := Mod.buildPart_run h hc
+  obtain ⟨hoff, s, out₀, hs, hcomp, hx, rfl⟩ := Mod.buildPart_run h hc
   obtain ⟨imps, -, hi, -, himp, -⟩ := compileCalls_ok hcomp
   -- the compile's imports are the signatures of the module's imports' names
   obtain ⟨m', hm', hf⟩ := Mod.front_ok hs
@@ -94,11 +94,15 @@ theorem buildPart_built {o : Compile.Options} {m : ModSrcI} {sigs : String → O
     rcases hm' with rfl | rfl <;> rfl
   refine ⟨{ Part.ofCompile o s out₀ with out := out₀.recordDecls m.decls }, rfl, rfl, hs, hoff,
     (Part.compiled_of_compile hcomp).recordDecls m.decls, front_top_isSome hs, fun x hx => ?_,
-    fun sg hsg => ?_, fun sg hsg => importSigs_name hi (himp ▸ hsg)⟩
+    fun sg hsg => ?_, fun sg hsg => importSigs_name hi (himp ▸ hsg), fun e he => ?_⟩
   · have hm : x.decl.name ∈ out₀.imports.map (·.name) := hnames ▸ List.mem_map_of_mem hx
     simpa [Mod.Out.recordDecls] using hm
   · have hm : sg.name ∈ m.imports.map (·.decl.name) := hnames ▸ List.mem_map_of_mem hsg
     simpa [eq_comm] using hm
+  · -- the build checked that each export has a callable signature of its name
+    simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at hx
+    obtain ⟨sg, hsg, hn⟩ := hx.2 _ (List.mem_map_of_mem (f := (·.conv.decl.name)) he)
+    exact ⟨sg, hsg, hn, hx.1 sg hsg⟩
 
 /-! ## `BuildISim.Statement` from its pieces -/
 

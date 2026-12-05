@@ -108,8 +108,8 @@ def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig)
   if let some n := firstOff u.imports sigs then
     throw s!"module {u.name}: the signature of import {n} records another convention or more stack than its interface"
   let out ← Mod.compile (Mod.x64Tgt o) o u.src sigs
-  unless out.exports.all (callable u.exports) do
-    throw s!"module {u.name}: an export has no certified bound or returns more than two words"
+  unless out.exports.all (callable u.exports) && u.exports.all (fun n => out.exports.any (·.name == n)) do
+    throw s!"module {u.name}: an export has no compiled function, no certified bound or more than two result words"
   pure (out.recordDecls u.decls)
 
 /-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.buildPart` on its part, with

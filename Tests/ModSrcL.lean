@@ -245,6 +245,15 @@ def viaMainCalling (n : String) : ModSrcI :=
 #guard !(Mod.checkModule (viaMainCalling "Millipede.Tests.ModSrcL.viaStep")).toBool
 #guard (Mod.checkModule (viaMainCalling "fresh")).toBool
 
+/-- `bump`'s interface with no stack. -/
+def bumpNoStack : IfaceDecl := { bumpDecl with stackCeil := 0 }
+
+-- An export that declares less stack than its body's static bound is refused.
+/-- info: Except.error "module lib: export Millipede.Tests.RefExport.bump declares 0 bytes of stack, below its static bound of 208 bytes" -/
+#guard_msgs in
+#eval Mod.checkModule { srcLib with
+  members := [{ conv := .ofRef bumpNoStack (.mut .nil) rfl, mem := .here, ref? := some ⟨Ty.unit, _, .mut .nil, rfl⟩ }] }
+
 -- B built before A finds no signature for its imports.
 #guard !(Mod.buildAll {} [srcB, srcA, srcC]).toBool
 

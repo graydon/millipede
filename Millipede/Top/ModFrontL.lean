@@ -35,13 +35,13 @@ root's `init` and `step` form the entry function.
 whose own functions or imports share a name, an export whose interface names another member, and a
 call by body that names one of the module's functions or imports.
 `Mod.checkModule` also refuses an export that may leave padding in its caller's memory that no exit
-store zeroes. The front refuses an export that records another convention than the member's types
+store zeroes, and an export that declares less stack than its body's static bound. The front refuses an export that records another convention than the member's types
 give, a term outside the lowered fragment,
 and a table in which a call is lowered at another signature than its callee's interface.
 `Mod.buildPart` also refuses an import whose recorded signature has another convention than its
-interface or more stack than its ceiling (`ModSrcI.firstSigOff`) and an export that another module
-could not call because its bound is not certified or it returns more than two words
-(`Mod.exportCallable`). Each part of a module that declares C functions carries the declarations and
+interface or more stack than its ceiling (`ModSrcI.firstSigOff`), an export without a compiled
+function of its name, and an export that another module could not call because its bound is not
+certified or it returns more than two words (`Mod.exportCallable`). Each part of a module that declares C functions carries the declarations and
 compiles on the target `Mod.x64TgtC`, which selects each C call as a System V `call` of the
 function's symbol, and `Mod.cCallsOkFns` checks the calls against the declarations.
 
@@ -218,10 +218,13 @@ def memberSym (m : ModSrcI) (n : String) : String :=
   if m.exports.any (·.conv.decl.name == n) then n else m.name ++ "." ++ n
 
 /-- The interface under which the other parts of module `m` call own member `mem` named `n`: the
-member's own interface under the member's symbol, with ceilings at least the module's static charge
-and stack for it (`ModSrcI.costs`, `ModSrcI.stacks`), which the interface may leave at zero when its
-function has no bound of its own. A member that a hand-written module gives no interface gets one
-whose postcondition always holds, at the convention its types give and with those ceilings. -/
+member's own interface under the member's symbol. An exported member keeps its declared ceilings,
+which other modules import: `Mod.checkModule` refuses a declared stack below the static one, and the
+member's proof of its contract bounds its steps by the declared charge. A member the
+module keeps to itself gets ceilings at least the module's static charge and stack for it
+(`ModSrcI.costs`, `ModSrcI.stacks`), so its interface may leave them at zero. A member that a
+hand-written module gives no interface gets one whose postcondition always holds, at the convention
+its types give and with the static ceilings. -/
 def memberIface (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) :
     {x : IfaceConv // x.decl.fsig = s} :=
   match he : m.memberAt mem.idx with
@@ -229,8 +232,9 @@ def memberIface (m : ModSrcI) {s : FSig} (mem : FMem s m.ownSigs) (n : String) :
     let d := e.conv.decl
     ⟨{ e.conv with decl := { d with
         name := m.memberSym n
-        ceil := max d.ceil (m.costs.get mem).ceil
-        stackCeil := max d.stackCeil (m.stacks.get mem) } }, memberAt_sig he⟩
+        ceil := if e.exported then d.ceil else max d.ceil (m.costs.get mem).ceil
+        stackCeil := if e.exported then d.stackCeil else max d.stackCeil (m.stacks.get mem) } },
+      memberAt_sig he⟩
   | none => ⟨.ofValue (IfaceDecl.mk (m.memberSym n) s (fun _ _ _ => True) (SigConv.ofTypes s.params s.ret)
       ((m.decls.lookup n).getD ⟨n, 0⟩) none none (m.costs.get mem).ceil (m.stacks.get mem) none), rfl⟩
 
@@ -473,7 +477,8 @@ def exportCallable (m : ModSrcI) (sg : Sig) : Bool :=
 the module's source `m` and the signatures `sigs` of the functions that earlier modules export, it
 refuses an import whose signature has another convention than its interface or more stack than its
 interface's ceiling, compiles the unit that `Mod.front` gives with `Mod.compile`, refuses an export
-that another module could not call (`Mod.exportCallable`) and records the declarations `m.decls` in
+without a compiled function of its name or that another module could not call
+(`Mod.exportCallable`) and records the declarations `m.decls` in
 the output. -/
 def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
@@ -481,15 +486,16 @@ def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig)
   let s ← front o m
   let out ← if m.cImports.isEmpty then compile (x64Tgt o) o s sigs
     else compileCalls (x64TgtC o) o (cCallsOkFns m.cImports) s sigs
-  unless out.exports.all (exportCallable m) do
-    throw s!"module {m.name}: an export has no certified bound or returns more than two words"
+  unless out.exports.all (exportCallable m) && m.exportNames.all (fun n => out.exports.any (·.name == n)) do
+    throw s!"module {m.name}: an export has no compiled function, no certified bound or more than two result words"
   pure (out.recordDecls m.decls)
 
 /-- The checks of module `m` as a whole, before its parts are compiled: it holds a root program only
 if it exports nothing, its own functions and imports have distinct names, each own function's
 interface names its member at the convention its types give (`Mod.memberOk`), each export leaves no
 padding in its caller's memory
-(`Mod.exportCanon`), and no call by body names one of its functions
+(`Mod.exportCanon`), each export declares at least its static stack (`ModSrcI.stacks`), and no call
+by body names one of its functions
 or imports (`ModSrcI.byBodyClash`). -/
 def checkModule (m : ModSrcI) : Except String Unit := do
   if m.root.isSome && !m.exports.isEmpty then
@@ -500,6 +506,8 @@ def checkModule (m : ModSrcI) : Except String Unit := do
     throw s!"module {m.name}: the interface of {e.conv.decl.name} names another member or has another convention than its types give"
   if let some e := m.exports.find? (!exportCanon ·) then
     throw s!"module {m.name}: export {e.conv.decl.name} may leave padding in its caller's memory"
+  if let some e := m.exports.find? fun e => !decide (m.stacks.get e.mem ≤ e.conv.decl.stackCeil) then
+    throw s!"module {m.name}: export {e.conv.decl.name} declares {e.conv.decl.stackCeil} bytes of stack, below its static bound of {m.stacks.get e.mem} bytes"
   if let some n := m.byBodyClash then
     throw s!"module {m.name}: a call by body names {n}, which is one of its functions or imports"
 
@@ -598,7 +606,8 @@ theorem front_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : front o m = 
 module's declarations in the compile's output. -/
 theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
     (h : buildPart o m sigs = .ok out) (hc : m.cImports = []) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
-      compile (x64Tgt o) o s sigs = .ok out₀ ∧ out₀.exports.all (exportCallable m) = true ∧
+      compile (x64Tgt o) o s sigs = .ok out₀ ∧
+      (out₀.exports.all (exportCallable m) && m.exportNames.all (fun n => out₀.exports.any (·.name == n))) = true ∧
       out = out₀.recordDecls m.decls := by
   unfold buildPart at h
   simp only [hc, List.isEmpty_nil, ite_true, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h

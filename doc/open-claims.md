@@ -17,10 +17,9 @@ a theorem proves it or when it is listed here.
 - `modulesI_sound` (Millipede/Link/LinkComposeI.lean) composes the parts that `Mod.buildPart` compiles,
   each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
   gives that list's `LinkSrcI` and `RootOfI` from the modules'. An own member's interface
-  (`ModSrcI.memberIface`) is its `f.iface`, the contract `mp def` proved, with ceilings raised to the
-  module's static bounds. Raising an exported member's ceilings breaks `ResolvesTo` for an importer in
-  another module whenever the static bound exceeds the declared one, so exported members should keep
-  their declared ceilings. What is missing is the theorem that each member part meets that interface
+  (`ModSrcI.memberIface`) is its `f.iface`, the contract `mp def` proved. An exported member keeps its
+  declared ceilings, which importers in other modules import, and a member the module keeps to itself
+  has its ceilings raised to the module's static bounds. What is missing is the theorem that each member part meets that interface
   (`ExportIfaceOk` of the part's one export from the member's `f.lsafe` and `f.spec`) and that a
   caller part's `OwnSafe` holds under its callees' interfaces, which `f.lsafe` states for `f.lexp`.
   A hand-written module that gives a member no interface still gets one whose postcondition always
@@ -133,12 +132,18 @@ are not affected.
   realizes the member's meaning within its declared charge and stack (`ExportRealizes`).
   `memberExport_of_pieces` (Millipede/Link/BuildISim/Sim.lean) proves it from `MemberFn.Statement`,
   `MemberLin.Statement`, `MemberIface.Statement` and `ExportStack.Statement`.
+- `ExportLentLive.Statement` — Millipede/Link/BuildISim/Export.lean — that each argument word a lent
+  range of an export depends on is live at the entry the part records for it, because an importer
+  moves only those words into their registers. The compile records the body's entry live set, which
+  need not hold a reference parameter the body never reads, so the compile must add those words to it.
 - `MemberFn.Statement` — Millipede/Link/BuildISim/Sim.lean — that an export of a member part has an
-  exported function of its name and a recorded signature whose shape (`ImpShapeI`) its machine export
-  has. The shape asks that each argument word a lent range depends on is live at the entry the part
-  records for the export, because an importer moves only those words into their registers; the
-  compile records the body's entry live set, which need not hold a reference parameter the body never
-  reads, so the compile must add those words to it or pass every argument word by signature.
+  exported function of its name whose machine export has the shape of its recorded signature.
+  `memberFn_of_lentLive` (Millipede/Link/BuildISim/Export.lean) proves it from
+  `ExportLentLive.Statement`.
+- `RModes.KeepsFull` of an export — Millipede/Link/Iface.lean — that each `&mut` final value of an
+  export keeps full the cells its value had full, which the hook of a call with references takes. The
+  export side must carry it in `IfaceAnswers.writes`, proved from the Core function's meaning; no
+  theorem gives it yet.
 - `MemberLin.Statement` — Millipede/Link/BuildISim/Sim.lean — that the open Lin call of a member's
   function realizes the member within its body's steps (`LinRealizes`). It needs the open Flat run of
   the code `Mod.addFn` compiles (entry moves, body, exit stores) under the imports' hooks, which
