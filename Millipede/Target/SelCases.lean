@@ -50,13 +50,6 @@ theorem spWin_of_eq {A : Asm.Arch} {w : Nat} {t x : MState A.isa.Regs}
     (h : A.isa.sp x.regs = A.isa.sp t.regs) : SpWin w t x := by
   simp [SpWin, h]
 
-theorem SpWin.zero {A : Asm.Arch} {t x : MState A.isa.Regs} (h : SpWin 0 t x) :
-    A.isa.sp x.regs = A.isa.sp t.regs := by
-  have h0 : (A.isa.sp t.regs - A.isa.sp x.regs).toNat = 0 := by simp only [SpWin] at h; omega
-  rw [UInt64.toNat_sub] at h0
-  have := (A.isa.sp t.regs).toNat_lt; have := (A.isa.sp x.regs).toNat_lt
-  apply UInt64.toNat_inj.mp; omega
-
 /-- Function `g` of `P`, when it exists, has code. Every function of a whole program has code. In
 the program the compiler builds for one module, the functions of other modules that the module
 calls have none, and a call of such a function is matched by the callee's contract instead. -/
@@ -149,14 +142,6 @@ theorem ownEntry_of_callAt {t : MState A.isa.Regs}
   · simp [ownEntry, hh]
 
 variable {P AP symTab} in
-/-- A direct call whose target is the address of no own function, such as a call of a C function
-placed apart from the program's symbols, is not a counted entry. -/
-theorem ownEntry_of_target {t : MState A.isa.Regs} {x : UInt64} (hcall : A.isa.callAt t = some x)
-    (hx : ∀ g ∈ AP.funs.take P.funs.length, symTab g.name ≠ some x) :
-    ownEntry P AP symTab t = false := by
-  simp only [ownEntry, hcall, Bool.and_eq_false_iff, List.any_eq_false, beq_iff_eq]
-  exact .inr hx
-
 /-- The fact `X`, together with `Y` when `own` is set. A case of a Lin step states that its leg runs
 own code as such a `Y`, so a selector whose cases do not prove it sets `own` to `false`. -/
 def AndOwn (own : Bool) (X Y : Prop) : Prop :=
@@ -800,11 +785,6 @@ theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
   obtain ⟨hpos, m', h1, h2, h3, h4, h5⟩ := h oracle costModel s m c fn f a j ins (hQ oracle hO) (by omega) hM hi hp
   exact ⟨_, m', h1, Or.inr ⟨h2, h3⟩, fun h => absurd h (by omega),
     RunAll.mono (fun _ h => spBound_of_win hM hw h) h4, rfl, h5⟩
-
-theorem HaltOk.step {pred : Lin.Instr → Prop} {own : Bool}
-    (h : HaltOk abi C P AP symTab lo N cnt pred 0 (fun _ => True) own) :
-    StepOk abi C P AP symTab lo N cnt pred own :=
-  h.stepW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- `LocalOkK` with a window `w`, under oracles of `Q`, gives `StepOkAt` on the same conditions
 as `HaltOk.stepW`. -/

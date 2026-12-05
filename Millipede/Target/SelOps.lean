@@ -94,14 +94,6 @@ def storeIs (w : Flat.Width) (o : Operand) (off : UInt64) : Operand → List A.i
 def memPre (o : Operand) (off : UInt64) : List A.isa.Instr :=
   (O.src O.r0 o).1 ++ O.binOps .add O.r0 (O.src O.r0 o).2 (.imm off)
 
-/-- The code of an index `o + off` for an access through a base register: `o` in its register
-(`src`) when `off = 0`, and otherwise `r0 := o + off` (`memPre`). -/
-def ixCode (o : Operand) (off : UInt64) : List A.isa.Instr :=
-  if off = 0 then (O.src O.r0 o).1 else O.memPre o off
-
-/-- The register that holds the index after `ixCode o off`. -/
-def ixReg (o : Operand) (off : UInt64) : O.Reg := if off = 0 then (O.src O.r0 o).2 else O.r0
-
 /-- Puts the data address of the Lin address `o + off` into `r0`, which is `o + off` itself
 because Lin's addresses are the machine's. -/
 def memAt (o : Operand) (off : UInt64) : List A.SInstr :=

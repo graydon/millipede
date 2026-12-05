@@ -36,10 +36,6 @@ theorem frameW_le (k c F : Nat) : frameW k c F ≤ F := by unfold frameW; omega
 theorem slot_lt_frameW {k c F x : Nat} (hx : x < F) (hk : k + c ≤ x) : x - c < frameW k c F := by
   unfold frameW; omega
 
-/-- A save word lies in its frame. -/
-theorem save_lt_frameW {k c F x : Nat} (hx : x < min k F) : x < frameW k c F := by
-  unfold frameW; omega
-
 theorem frameW_mono (k c : Nat) {a b : Nat} (h : a ≤ b) : frameW k c a ≤ frameW k c b := by
   unfold frameW; omega
 
@@ -274,24 +270,6 @@ def id (Q : Prog) (k c : Nat) : Lock Q Q k c := LockStep.lock
     stackBytes := fun frameModel => Sel.stackBytes_words_le frameModel k c Q
     wf := fun h => h
     mainData := rfl }
-
-/-- A refinement whose frames fit in the words of `(k, c)` fits in those of any `(k', c')` that
-give no frame more words. -/
-def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ Sel.frameW k c F) :
-    Lock Q Q' k' c' where
-  Idx := L.Idx
-  lt := L.lt
-  ltWf := L.ltWf
-  R := L.R
-  init := L.init
-  step := L.step
-  world := L.world
-  blocks := L.blocks
-  boundary := L.boundary
-  stackBytes frameModel := Nat.le_trans (Sel.stackBytes_mono (frameModel₁ := frameModel.words k' c') (frameModel₂ := frameModel.words k c)
-    (fun F => frameModel.mono (h F)) Q') (L.stackBytes frameModel)
-  wf := L.wf
-  mainData := L.mainData
 
 /-- The refinement as a forward simulation with factor `1`: some target steps for each step, or
 none while the index decreases. -/

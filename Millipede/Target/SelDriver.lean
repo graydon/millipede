@@ -26,10 +26,6 @@ def fnSym (i : Nat) : String := "mp_f" ++ toString i
 /-- The symbol of the constant buffer of the extern call at position `pc` of function `i`. -/
 def dataSym (i pc : Nat) : String := "mp_d" ++ toString i ++ "_" ++ toString pc
 
-/-- The symbol `mp_mem`, which object renaming keeps unchanged and which the x64 selection does
-not emit. -/
-def memSym : String := "mp_mem"
-
 /-- What an ISA supplies to the driver. -/
 structure Selector (A : Asm.Arch) where
   /-- The block of the Lin instruction at position `pc` of function `i`, whose code is `fn`, and
@@ -224,16 +220,6 @@ theorem select_spec {AP : Asm.Prog A} (h : select D P = .ok AP) :
       exact ⟨f, by simpa [List.getElem?_append_left hlt] using hf, by simpa using hs⟩
   · cases h
 
-/-- The writable regions of `select`'s output are the selector's extra regions. -/
-theorem select_bss {AP : Asm.Prog A} (h : select D P = .ok AP) :
-    AP.bss = D.extraBss := by
-  simp only [select, bind, Except.bind] at h
-  split at h
-  · split at h
-    · cases h
-    · cases h; rfl
-  · cases h
-
 /-! ## Falling back to fewer register locations -/
 
 section Fallback
@@ -253,35 +239,6 @@ def kcUsed (k c : Nat) (P : Lin.Prog) (mb : F) : Nat × Nat :=
 /-- The selection that `compile` runs, which is `sel` at `kcUsed sel k c P`. -/
 def selectFb (k c : Nat) (P : Lin.Prog) (mb : F) : Except String α :=
   sel (kcUsed sel k c P mb).1 (kcUsed sel k c P mb).2 P mb
-
-/-- `selectFb` together with `kcUsed`, with each selection run once. -/
-def selKc (k c : Nat) (P : Lin.Prog) (mb : F) : Except String α × (Nat × Nat) :=
-  match sel k c P mb with
-  | .ok A => (.ok A, (k, c))
-  | .error _ => match sel k 0 P mb with
-    | .ok A => (.ok A, (k, 0))
-    | .error _ => (sel 0 0 P mb, (0, 0))
-
-theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : F) :
-    selKc sel k c P mb = (selectFb sel k c P mb, kcUsed sel k c P mb) := by
-  unfold selKc selectFb kcUsed
-  split
-  · rename_i A h; simp [h]
-  · split
-    · rename_i A h; simp [h]
-    · rfl
-
-theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : F) :
-    (kcUsed sel k c P mb).1 ≤ k ∧ (kcUsed sel k c P mb).2 ≤ c := by
-  unfold kcUsed; split
-  · exact ⟨Nat.le_refl _, Nat.le_refl _⟩
-  · split <;> exact ⟨by omega, by omega⟩
-
-theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : F} (h : (sel k c P mb).isOk = true) :
-    kcUsed sel k c P mb = (k, c) := by
-  unfold kcUsed; split
-  · rfl
-  · rename_i e he; rw [he] at h; cases h
 
 end Fallback
 

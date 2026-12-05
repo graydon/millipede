@@ -131,14 +131,6 @@ def callAt (s : MState isa.Regs) : Option UInt64 :=
   | some (i, n) => isa.callTarget i n s.regs
   | none => none
 
-/-- The law of `callTarget`: a direct call moves `pc` to its target. This is proof-only evidence,
-kept apart from `Laws` so that an ISA without a call model need not prove it. -/
-structure CallLaws : Prop where
-  /-- executing a direct call leaves `pc` at its target -/
-  exec_call : ∀ (trap : MState isa.Regs → Option (MState isa.Regs)) (i : isa.Instr) (n : Nat)
-    (s s' : MState isa.Regs) (t : UInt64), isa.callTarget i n s.regs = some t →
-    isa.exec trap i n s = some s' → isa.pc s'.regs = t
-
 variable {isa}
 
 /-- If the encoding of `i` sits, executable, at `pc`, the machine decodes `i`. -/
@@ -148,12 +140,6 @@ theorem fetchDecode_codeAt (hl : isa.Laws) {i : isa.Instr} {bs : List UInt8}
   unfold fetchDecode
   rw [Memory.fetch_codeAt bs s.mem _ _ hc (hl.encode_length i bs he).2]
   exact hl.decode_encode i bs _ he
-
-/-- If the encoding of `i` sits, executable, at `pc`, the call target there is `i`'s. -/
-theorem callAt_codeAt (hl : isa.Laws) {i : isa.Instr} {bs : List UInt8}
-    {s : MState isa.Regs} (he : isa.encode i = some bs)
-    (hc : s.mem.CodeAt (isa.pc s.regs) bs) : isa.callAt s = isa.callTarget i bs.length s.regs := by
-  simp only [callAt, fetchDecode_codeAt hl he hc]
 
 /-- A machine step respects memory permissions and only extends the trace. -/
 theorem step_respects (hl : isa.Laws) {trap : MState isa.Regs → Option (MState isa.Regs)}

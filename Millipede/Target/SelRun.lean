@@ -250,26 +250,6 @@ theorem codeAt_append : ∀ (m : Memory) (a : UInt64) (xs ys : List UInt8),
       rw [add_one_ofNat]; rfl]
     exact h5
 
-/-- Code made of 512-byte chunks, each a function padded with zeros, holds function `n` at
-`512 n`. -/
-theorem codeAt_chunks {m : Memory} : ∀ (L : List (List UInt8)) (a : UInt64),
-    (∀ f ∈ L, f.length ≤ 512) → m.CodeAt a (L.map fun f => f ++ List.replicate (512 - f.length) 0).flatten →
-    ∀ n f, L[n]? = some f → m.CodeAt (a + UInt64.ofNat (512 * n)) f
-  | [], _, _, _, _, _, h => by simp at h
-  | f₀ :: L, a, hl, hc, n, f, hf => by
-    rw [List.map_cons, List.flatten_cons] at hc
-    obtain ⟨h₁, h₂⟩ := codeAt_append _ _ _ _ hc
-    have hlen : (f₀ ++ List.replicate (512 - f₀.length) 0).length = 512 := by
-      have := hl f₀ List.mem_cons_self; simp; omega
-    cases n with
-    | zero =>
-      cases hf
-      simpa using (codeAt_append _ _ _ _ h₁).1
-    | succ n =>
-      rw [hlen] at h₂
-      have := codeAt_chunks L _ (fun g hg => hl g (List.mem_cons_of_mem _ hg)) h₂ n f (by simpa using hf)
-      rwa [UInt64.add_assoc, ← UInt64.ofNat_add, show 512 + 512 * n = 512 * (n + 1) by omega] at this
-
 /-- An instruction that, as executed, falls through and keeps the stack pointer. -/
 def Straight (abi : Abi A.isa) (oracle : Oracle) (i : A.isa.Instr) : Prop :=
   ∀ s s', A.isa.exec (abi.trap oracle) i (ilen i) s = some s' →
@@ -546,27 +526,5 @@ theorem label_addr {f : Asm.Fn A} {symTab : String → Option UInt64} {a : UInt6
     (hl : l ≤ f.blocks.length) :
     f.refAddr symTab a (.label l) = some (a + UInt64.ofNat (f.labelOff l)) := by
   simp [Asm.Fn.refAddr, hl]
-
-/-- A system call made from `u`, which asks for the same call with the same output buffers from the
-same world as `t` and whose memory agrees with that of `t` outside `S`, has the result word and
-the world of the call made from `t`, and its memory agrees with that call's outside `S`. -/
-theorem trap_agree {isa : Isa} (abi : Abi isa) {oracle : Oracle} {S : UInt64 → Prop}
-    {t u : MState isa.Regs} {r : isa.Regs} {mem' : Memory} {w' : World}
-    (h : abi.trap oracle t = some ⟨r, mem', w'⟩) (hc : abi.sysCall u = abi.sysCall t)
-    (ho : abi.sysOut u = abi.sysOut t) (hw : u.world = t.world) (hm : Agree S t.mem u.mem) :
-    ∃ v mem'', r = abi.sysRet v t.regs ∧ abi.trap oracle u = some ⟨abi.sysRet v u.regs, mem'', w'⟩ ∧
-      Agree S mem' mem'' := by
-  unfold Abi.trap at h ⊢
-  rw [hc, ho, hw]
-  cases e : abi.sysCall t with
-  | none => rw [e] at h; cases h
-  | some p =>
-    rw [e] at h
-    simp only at h ⊢
-    obtain ⟨m, hm', he⟩ := Option.map_eq_some_iff.mp h
-    simp only [MState.mk.injEq] at he
-    obtain ⟨hr, rfl, rfl⟩ := he
-    obtain ⟨m'', h'', hA⟩ := hm.writeAll _ _ m hm'
-    exact ⟨_, m'', hr.symm, by rw [h'']; rfl, hA⟩
 
 end Millipede.Sel

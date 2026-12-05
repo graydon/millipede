@@ -101,17 +101,6 @@ theorem bytesFrom_congr (m m' : Memory) : ∀ (n : Nat) (a : UInt64),
     simp only [bytesFrom, h0]
     rw [bytesFrom_congr m m' n (a + 1) (fun i hi => by rw [add_one_ofNat]; exact h (i + 1) (by omega))]
 
-/-- Bytes that memory holds at `a` are the bytes read from `a`. -/
-theorem bytesFrom_eq (m : Memory) : ∀ (l : List UInt8) (a : UInt64),
-    (∀ i < l.length, m.bytes (a + UInt64.ofNat i) = l.getD i 0) → bytesFrom m a l.length = l
-  | [], _, _ => rfl
-  | x :: l, a, h => by
-    have h0 := h 0 (by simp)
-    rw [add_ofNat_zero] at h0
-    simp only [List.length_cons, bytesFrom, h0, List.getD_cons_zero]
-    rw [bytesFrom_eq m l (a + 1) fun i hi => by
-      rw [add_one_ofNat]; simpa using h (i + 1) (by simp; omega)]
-
 /-! ## The stack region -/
 
 /-- The stack region is `8 * N` readable and writable bytes from `lo`, below `2^47`, which is
@@ -502,71 +491,6 @@ namespace Agree
 variable {S : UInt64 → Prop}
 
 theorem refl (m : Memory) : Agree S m m := ⟨rfl, rfl, fun _ _ => rfl⟩
-
-theorem trans {m₁ m₂ m₃ : Memory} (h₁ : Agree S m₁ m₂) (h₂ : Agree S m₂ m₃) : Agree S m₁ m₃ :=
-  ⟨h₂.1.trans h₁.1, h₂.2.1.trans h₁.2.1, fun a ha => (h₂.2.2 a ha).trans (h₁.2.2 a ha)⟩
-
-theorem permAt {m m' : Memory} (h : Agree S m m') (a : UInt64) : m'.permAt a = m.permAt a := by
-  unfold Memory.permAt Memory.page; rw [h.1, h.2.1]
-
-theorem set {m m' : Memory} (h : Agree S m m') (a : UInt64) (b : UInt8) :
-    Agree S (m.set a b) (m'.set a b) :=
-  ⟨h.1, h.2.1, fun x hx => by
-    simp only [Memory.set]; split
-    · rfl
-    · exact h.2.2 x hx⟩
-
-/-- The same store succeeds in both memories and keeps them in agreement. -/
-theorem write : ∀ {m m' : Memory}, Agree S m m' → ∀ (bs : List UInt8) (a : UInt64) (m₁ : Memory),
-    m.write a bs = some m₁ → ∃ m₁', m'.write a bs = some m₁' ∧ Agree S m₁ m₁'
-  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
-  | m, m', h, b :: bs, a, m₁, e => by
-    simp only [Memory.write] at e ⊢
-    have hw : m'.writable a = m.writable a := by unfold Memory.writable; rw [h.permAt]
-    rw [hw]
-    split at e
-    · rename_i hw'
-      simp only [hw', ite_true]
-      exact write (h.set a b) bs (a + 1) m₁ e
-    · cases e
-
-theorem writeAll : ∀ {m m' : Memory}, Agree S m m' → ∀ (as : List UInt64) (bss : List (List UInt8))
-    (m₁ : Memory), m.writeAll as bss = some m₁ → ∃ m₁', m'.writeAll as bss = some m₁' ∧ Agree S m₁ m₁'
-  | m, m', h, a :: as, bs :: bss, m₁, e => by
-    simp only [Memory.writeAll] at e ⊢
-    obtain ⟨m₂, h₂, e⟩ := Option.bind_eq_some_iff.mp e
-    obtain ⟨m₂', h₂', hA⟩ := write h bs a m₂ h₂
-    rw [h₂', Option.bind_some]
-    exact writeAll hA as bss m₁ e
-  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
-  | _, _, h, _ :: _, [], _, e => by cases e; exact ⟨_, rfl, h⟩
-
-/-- A read of bytes outside `S` gives the same bytes in both memories. -/
-theorem read {m m' : Memory} (h : Agree S m m') : ∀ (n : Nat) (a : UInt64),
-    (∀ i, i < n → ¬ S (a + UInt64.ofNat i)) → m'.read a n = m.read a n
-  | 0, _, _ => rfl
-  | n + 1, a, hS => by
-    simp only [Memory.read]
-    have hr : m'.readable a = m.readable a := by unfold Memory.readable; rw [h.permAt]
-    have h0 : m'.bytes a = m.bytes a := h.2.2 a (by simpa using hS 0 (by omega))
-    rw [hr, h0, read h n (a + 1) fun i hi => by
-      have := hS (i + 1) (by omega)
-      have e : a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
-        rw [UInt64.ofNat_add, UInt64.add_comm (UInt64.ofNat i), ← UInt64.add_assoc]; rfl
-      rwa [e]]
-
-/-- Memories that agree outside no byte are equal. -/
-theorem eq {m m' : Memory} (h : Agree (fun _ => False) m m') : m' = m := by
-  obtain ⟨h1, h2, h3⟩ := h
-  cases m; cases m'
-  simp only at h1 h2 h3
-  subst h1 h2
-  congr; funext a; exact h3 a id
-
-/-- Memories that agree outside bytes that are writable in the first form a frame. -/
-theorem frame {m m' : Memory} (h : Agree S m m')
-    (hS : ∀ y, S y → m.writable y = true) : Memory.Frame m m' :=
-  ⟨h.1, h.2.1, fun a ha => h.2.2 a fun hs => by rw [hS a hs] at ha; cases ha⟩
 
 end Agree
 

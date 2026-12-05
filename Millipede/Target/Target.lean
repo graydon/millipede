@@ -45,11 +45,6 @@ structure Target where
   /-- The width of a size in bits, so the target's largest size `Word.max` is `2^wordBits - 1`. -/
   wordBits : Nat := 64
 
-/-- The proof obligations of a target. -/
-structure Target.Laws (t : Target) : Prop where
-  isa : t.isa.Laws
-  fmt : t.fmt.Laws
-
 namespace Target
 
 variable (t : Target)
@@ -65,25 +60,6 @@ def sem : Sem where
   clock s := s.2
 
 variable {t}
-
-/-- With the ISA laws, the machine only extends the trace and counts up. -/
-theorem sem_mono (hl : t.isa.Laws) : t.sem.Mono where
-  events oracle s s' h := by
-    simp only [sem] at h ⊢
-    split at h
-    · cases h; exact List.prefix_refl _
-    · cases hs : t.isa.step (t.abi.trap oracle) s.1 with
-      | none => rw [hs] at h; cases h
-      | some s₁ =>
-        rw [hs] at h; cases h
-        exact (t.abi.step_respects hl oracle hs).2
-  clock oracle s s' h := by
-    simp only [sem] at h ⊢
-    split at h
-    · cases h; exact Nat.le_refl _
-    · cases hs : t.isa.step (t.abi.trap oracle) s.1 with
-      | none => rw [hs] at h; cases h
-      | some s₁ => rw [hs] at h; cases h; exact Nat.le_succ _
 
 end Target
 

@@ -651,12 +651,6 @@ theorem loc_inj {k c x y : Nat} (hk : KC k c) (hx : x < k + c) (hy : y < k + c)
   · exact absurd h.symm (preg_ne_creg _ _)
   · have := creg_inj (by unfold maxC; omega) (by unfold maxC; omega) h; omega
 
-/-- A preserved location's register is no caller-saved location's. -/
-theorem preg_ne_loc {k x y : Nat} (hy : k ≤ y) : preg x ≠ loc k y := by
-  unfold loc; split
-  · omega
-  · exact preg_ne_creg _ _
-
 theorem preg_mem (y : Nat) : preg y ∈ [Reg.rbx, .r12, .r13, .r14, .r15] := by
   unfold preg; split <;> simp
 
@@ -934,10 +928,6 @@ section Match
 variable {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
   {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
-/-- In a related state, `rip` is at the label of the Lin instruction. -/
-theorem MatchAt.rip (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) :
-    m.regs.rip = a + UInt64.ofNat (f.labelOff s.pc) := Sel.MatchAt.rip hM
-
 /-- A slot of the running frame lies in the region. -/
 theorem MatchAt.roomW (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) {x : Nat}
     (hx : x < fn.frame) (hk : k + c ≤ x) : j + x - (k + c) < N := by
@@ -962,23 +952,12 @@ structure FetchW (lo N j : Nat) (m t : State) : Prop where
   sp : t.regs.gpr .rsp = m.regs.gpr .rsp
   halted : t.world.halted = false
 
-/-- What an operand fetch needs of a state `t` reached inside the block of a related state `m`
-whose frame starts at word `j`. The state `t` keeps the region, `m`'s words from `j` on, `m`'s
-`rsp` and `m`'s location registers, and it has not halted. -/
-structure Fetch (k c lo N j : Nat) (m t : State) : Prop extends FetchW lo N j m t where
-  regs : ∀ x, x < k + c → t.regs.gpr (loc k x) = m.regs.gpr (loc k x)
-
 /-- A register location holds its Lin value in a state that keeps its register. -/
 theorem reg_of_keep (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) {t : State} {y : Nat}
     (hy : y < fn.frame) (hyk : y < k + c) (h : t.regs.gpr (loc k y) = m.regs.gpr (loc k y)) :
     t.regs.gpr (loc k y) = s.frame y := by
   rw [h]
   have := loc_val hM hy; rw [ite_eq_left hyk] at this; exact this
-
-/-- In a state that satisfies `Fetch`, a register location holds its Lin value. -/
-theorem Fetch.reg (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) {t : State} (hF : Fetch k c lo N j m t)
-    {y : Nat} (hy : y < fn.frame) (hyk : y < k + c) : t.regs.gpr (loc k y) = s.frame y :=
-  reg_of_keep hM hy hyk (hF.regs y hyk)
 
 /-- `ldI` loads an immediate or a slot operand that is not a register location into `r`. -/
 theorem exec_ldI_loc (hM : MatchAt (bt := bt) (lf := lf) k c mb pl P AP symTab lo N s m fn f a j) (hsm : fn.frame + fn.dataW < 2 ^ 24)
@@ -1523,24 +1502,6 @@ theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : se
     · cases h
     · rename_i hn; simpa using hn
 
-/-- An accepted selection with caller-saved locations passed the clobber check. -/
-theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
-    Sel.ClobOk (conv k c mb pl bt .of) P := by
-  unfold select at h; split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · rename_i hc
-    rcases hc with rfl | hc
-    · exact Or.inr fun ins y => by
-        simp only [conv, RegAlloc.Alloc.Classes.across, cls, Nat.add_zero, Bool.and_eq_false_iff,
-          decide_eq_false_iff_not]; omega
-    · exact Or.inl hc
-  · cases h
-
 /-- What the proofs read of an accepted x64 selection of `P` into `AP` on platform `pl` with the
 live sets `lf` (evidence only): the shared driver's selection with the selector of those live sets,
 the argument check and the clobber check. An accepted whole-program selection gives it with
@@ -1858,10 +1819,6 @@ theorem stTo_ok {k c x : Nat} {r : Reg} : ∀ i ∈ stTo k c x r, i ≠ .syscall
     · simp
     · simp only [List.mem_singleton, forall_eq]; exact ⟨nofun, rfl, by simp [Instr.writes]⟩
   · simp only [List.mem_singleton, forall_eq]; exact ⟨nofun, rfl, by simp [Instr.writes]⟩
-
-theorem straight_src {oracle : Oracle} {k c : Nat} {r : Reg} (hr : r ≠ .rsp) (o : Operand) :
-    ∀ i ∈ (src k c r o).1, Sel.Straight (A := arch) linux oracle i := fun i hi =>
-  straight_writes (src_ok k c r o i hi).2.1 (by rw [(src_ok k c r o i hi).2.2.2]; simpa using hr)
 
 /-- Instructions that are not `syscall`, do not branch, and write only free registers keep the
 convention. -/
@@ -2220,28 +2177,6 @@ theorem ops_run_mv {oracle : Oracle} {t : State} {d r : Reg} (hd : d ≠ .rsp)
   ⟨_, by simp [runIs, hh]; exact rfl, by simp, by simp, by simp [Ne.symm hd], trivial, by simp,
     fun r' h => by simp [h]⟩
 
-/-- Running the moves `ms` one after the other, as `mov` instructions, sets the registers as the
-sequence `Sel.PMove.run` says; with `Sel.PMove.seq_run` this is a parallel move. -/
-theorem run_moves {oracle : Oracle} : ∀ (ms : List (Reg × Reg)) {t : State}, (∀ p ∈ ms, p.1 ≠ .rsp) →
-    t.world.halted = false →
-    ∃ t', runIs (A := arch) linux oracle (ms.map fun p => .movRR p.1 p.2) t = some t' ∧
-      t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
-      ∀ r, t'.regs.gpr r = Sel.PMove.run t.regs.gpr ms r
-  | [], t, _, _ => ⟨t, rfl, rfl, rfl, rfl, fun _ => rfl⟩
-  | (d, s) :: ms, t, hd, hh => by
-    obtain ⟨t₁, h1, m1, w1, x1, -, g1, o1⟩ :=
-      ops_run_mv (oracle := oracle) (r := s) (hd (d, s) (List.mem_cons_self ..)) hh
-    obtain ⟨t₂, h2, m2, w2, x2, g2⟩ :=
-      run_moves (oracle := oracle) ms (fun p hp => hd p (List.mem_cons_of_mem _ hp)) (w1 ▸ hh)
-    have he : t₁.regs.gpr = Sel.PMove.step t.regs.gpr d s := funext fun r => by
-      by_cases hr : r = d
-      · subst hr; simp only [Sel.PMove.step, ite_true]; exact g1
-      · simp only [Sel.PMove.step, hr, ite_false]; exact o1 r hr
-    refine ⟨t₂, ?_, m2.trans m1, w2.trans w1, x2.trans x1, fun r => ?_⟩
-    · show runIs (A := arch) linux oracle ([.movRR d s] ++ ms.map fun p => .movRR p.1 p.2) t = some t₂
-      rw [runIs_append, h1]; exact h2
-    · rw [g2, he]; rfl
-
 
 theorem emit_eq (k c : Nat) {pl : Plat} : (selOps k c mb pl).emit = emit k c := by
   funext p; rcases p with ⟨d | d, r | r⟩ <;> rfl
@@ -2264,14 +2199,6 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
   · simp only [selInstr]
     by_cases hc : pl.lenChk (2 ^ 47) = true <;> simp only [hc, ite_true, Bool.false_eq_true, ite_false,
       true_and, false_and, reduceCtorEq] <;> cases memTail k c _ o l <;> simp [eq_comm]
-
-theorem straight_rdPre {oracle : Oracle} (x : Nat) : ∀ i ∈ rdPre x, Sel.Straight (A := arch) linux oracle i := by
-  simp only [rdPre, List.mem_cons, List.mem_nil_iff, or_false]
-  rintro i (rfl | rfl | rfl | rfl) <;> exact straight_of (by simp)
-
-theorem straight_rdFix {oracle : Oracle} (x : Nat) : ∀ i ∈ rdFix x, Sel.Straight (A := arch) linux oracle i := by
-  simp only [rdFix, List.mem_cons, List.mem_nil_iff, or_false]
-  rintro i (rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;> exact straight_of (by simp)
 
 /-- `syscall` is straight-line code. -/
 theorem straightC_syscall {k c : Nat} {oracle : Oracle} :
@@ -2526,12 +2453,6 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
 
 
 end ExtLawsX
-
-/-- `selOps_extP` on Linux. -/
-theorem selOps_ext {k c : Nat} (hk : KC k c) :
-    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo (P := Ps))
-      (fun P => instrs k c mb lvo P 0 0) :=
-  selOps_extP hk platOk_linux
 
 /-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
 location to itself and a silent jump. -/

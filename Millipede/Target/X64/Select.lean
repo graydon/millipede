@@ -191,7 +191,7 @@ def linux : Abi isa where
 /-! ## Selection -/
 
 /- The symbols `mp_f<i>` and `mp_d<i>_<pc>` are shared with arm64. -/
-export Sel (fnSym dataSym memSym padArgs isC cArgs)
+export Sel (fnSym dataSym)
 /-- The memory operand of frame slot `x`: `[rsp + 8x]`. -/
 def slotMem (x : Nat) : Mem := .base .rsp (UInt32.ofNat (8 * x))
 
@@ -866,20 +866,6 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     else .ok (.op (.lea (dreg k c x) (.base .rsp (UInt32.ofNat (8 * dataOff k c fn)))) ::
       ops (fin k c x (dreg k c x)), [])
 
-/-- The selector accepts a call of a C function only in a program that passes the platform's
-check `align`. -/
-theorem alignOk_of_selInstr {lvo : Option RegAlloc.LiveSets} {i pc : Nat} {fn : Lin.Fn}
-    {sym : String} {nr : Bool} {d : Nat} {args : List Flat.ExtArg} {n : Nat}
-    {r : List SI × List (String × List UInt8)}
-    (h : selInstr k c mb lvo P i pc fn (.ext sym nr d args (some n)) pl = .ok r) :
-    pl.align P = true := by
-  simp only [selInstr] at h
-  split at h
-  · split at h
-    · assumption
-    · cases h
-  · cases h
-
 /-- A function is accepted when its frame and data block are addressable with 32-bit
 displacements and its returned words fit the return registers. -/
 def fnOk (fn : Lin.Fn) : Bool := fn.frame + fn.dataW < 2 ^ 24 && fn.ret.length ≤ 8
@@ -1018,23 +1004,6 @@ abbrev kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}
 abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   Sel.selectFb (fun k c P mb => select k c P mb pl) k c P mb
-
-/-- `selectFb` together with `kcUsed`, with each selection run once. -/
-abbrev selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
-    Except String (Asm.Prog arch) × (Nat × Nat) :=
-  Sel.selKc (fun k c P mb => select k c P mb pl) k c P mb
-
-theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) (pl : Plat := {}) :
-    selKc k c P mb pl = (selectFb k c P mb pl, kcUsed k c P mb pl) :=
-  Sel.selKc_eq (fun k c P mb => select k c P mb pl) k c P mb
-
-theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) (pl : Plat := {}) :
-    (kcUsed k c P mb pl).1 ≤ k ∧ (kcUsed k c P mb pl).2 ≤ c :=
-  Sel.kcUsed_le (fun k c P mb => select k c P mb pl) k c P mb
-
-theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} {pl : Plat}
-    (h : (select k c P mb pl).isOk = true) : kcUsed k c P mb pl = (k, c) :=
-  Sel.kcUsed_of_ok (fun k c P mb => select k c P mb pl) h
 
 
 end Millipede.X64

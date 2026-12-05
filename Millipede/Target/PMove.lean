@@ -62,11 +62,6 @@ def seq (tmp : R) : Nat → List (R × R) → Option (List (R × R))
     | some (mv, rest) => (mv :: ·) <$> seq tmp n rest
     | none => if ms.all (fun p => p.1 = p.2) then some [] else none
 
-theorem run_append (f : R → V) (l₁ l₂ : List (R × R)) : run f (l₁ ++ l₂) = run (run f l₁) l₂ := by
-  induction l₁ generalizing f with
-  | nil => rfl
-  | cons p l ih => obtain ⟨d, s⟩ := p; exact ih _
-
 omit [DecidableEq R] in
 theorem mem_unique {ms : List (R × R)} (hnd : (ms.map (·.1)).Nodup) {r s s' : R}
     (h1 : (r, s) ∈ ms) (h2 : (r, s') ∈ ms) : s = s' := by

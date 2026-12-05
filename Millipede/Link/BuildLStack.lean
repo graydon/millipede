@@ -25,9 +25,6 @@ call by body, whose stack is not the member's.
 
 - `FLib.liftImp_idx`, `FLib.name?_liftImp` and `IfaceConv.getElem?_at` place an import member after
   the own members, at its index among the imports, which `ModSrcI.stackIdx_liftImp` reads.
-- `addFn_frame_le` and `mainL_frame_le`: the frame and block of the function compiled for a
-  member and for the root are within the frame and block that Core counts for them
-  (`Exp.callStack`, `LibRootI.stackBound`).
 - `Mod.build_buildIStackFacts` is the headline: with `BuildLStack.Statement`, every successful
   build gives `BuildIStackFacts` of the module its front compiled, at the part and the facts of
   `Mod.buildIFacts_of_front`.
@@ -94,62 +91,6 @@ theorem stackIdx_imp (m : ModSrcI) (tab : Mod.TableL) {imports : List Mod.Sig}
   | some sg => simp only [hx, Option.map_some] at h2; exact ⟨sg, rfl, Option.some.inj h2⟩
 
 end ModSrcI
-
-/-! ## Frames and blocks within Core's counts -/
-
-/-- The parameters of a function compiled by its convention take at most a frame slot each. -/
-theorem slotsIn_paramLocsSig (cw bw : Nat → Bool) : ∀ (ps : List Ty) (o j : Nat),
-    slotsIn (paramLocsSig cw bw ps o j) ≤ ps.length
-  | [], _, _ => by simp [paramLocsSig, slotsIn]
-  | t :: ts, o, j => by
-    simp only [paramLocsSig, slotsIn, List.length_cons]
-    generalize (o + if cw j = true then t.size else 8) = o'
-    have := slotsIn_paramLocsSig cw bw ts o' (j + 1)
-    split <;> (try split) <;> simp only [Loc.nw] <;> omega
-
-/-- The frame and block of the function that `Mod.addFn` compiles for a member of signature `s`
-with body `body` are within the frame and own block that `Exp.callStack` counts for the body, when
-each word parameter of the convention is at most a word and a result that comes back in words takes
-at most the frame slots Core counts for it. The frame holds the argument words, the parameters'
-slots and the body's slots, and the block the parameters' words, the result and the body's data. -/
-theorem addFn_frame_le (frameModel : FrameModel) {fnSigs : List FSig} (tg : CallTarget) {s : FSig}
-    (ref? : Option (RefShape s)) (body : Exp fnSigs s.params s.ret)
-    (hw : ∀ j, tg.conv.wordParam j = true → (s.params.getD j .unit).size ≤ 8)
-    (hr : tg.conv.retPtr = false → s.ret.slotN ≤ s.ret.slotW) :
-    frameModel.frame (fnKey tg ref? body).fr + 8 * (((fnKey tg ref? body).n + body.ownData + 7) / 8) ≤
-      frameModel.frame (frameWords (calleeWords body)) + body.ownBlock := by
-  have hl := paramWords_true_len s.params 0
-  have hp := paramSlotW_ge_length s.params
-  have hn := body.slotNeed_le_slotWords
-  have hs := slotsIn_paramLocsSig tg.conv.wordParam body.wordParam s.params 0 0
-  have hf := ptrFrame_le tg.conv.wordParam s.params 0 (fun i h => hw i (by simpa using h))
-  -- the declared result is at most the Core result, which it is without a reference shape
-  have hsz : ((ref?.map (·.ret)).getD s.ret).size ≤ s.ret.size := by
-    cases ref? with
-    | none => exact Nat.le_refl _
-    | some v => have := Ty.size_le_pair v.ret (.tup v.outs); simpa [v.hret] using this
-  -- the frame: a result in slots is the Core result, kept there only without a reference shape
-  have hfr : frameModel.frame (fnKey tg ref? body).fr ≤ frameModel.frame (frameWords (calleeWords body)) :=
-    frameModel.mono (by
-      simp only [fnKey, calleeWords, frameWords, FR, scratchWords, sigOps, callOpsB, List.length_append,
-        List.length_replicate]
-      cases ref? <;> cases hrp : tg.conv.retPtr <;>
-        simp only [ite_true, ite_false, Bool.false_eq_true, List.length_singleton, List.length_nil,
-          Option.map_none, Option.getD_none, Bool.not_false, Bool.true_and, Bool.not_true, Bool.false_and] <;>
-        (try split) <;> (try have := hr hrp) <;> simp_all <;> omega)
-  have hd : 8 * (((fnKey tg ref? body).n + body.ownData + 7) / 8) ≤ body.ownBlock := by
-    simp only [Exp.ownBlock, fnKey]
-    split <;> omega
-  omega
-
-/-- The frame and block of the entry function of root `r` are within the frame and block that
-`LibRootI.stackBound` counts for it. -/
-theorem mainL_frame_le (frameModel : FrameModel) {ownSigs : List FSig} (r : LibRootI ownSigs) :
-    frameModel.frame (FR + max r.init.slotNeed r.step.slotNeed) ≤
-      frameModel.frame (frameWords (max r.init.slotWords r.step.slotWords)) :=
-  frameModel.mono (by
-    have := r.init.slotNeed_le_slotWords; have := r.step.slotNeed_le_slotWords
-    simp only [frameWords, FR, scratchWords]; omega)
 
 /-! ## Calls by body -/
 

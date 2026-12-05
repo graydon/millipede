@@ -325,17 +325,6 @@ theorem frameOk_spec {k c : Nat} (h : frameOk k c P P' = true) {i : Nat} {fn fn'
   rw [hf'] at hb; cases hb
   simpa using hok
 
-theorem Checked.retLen (hc : Checked P P' maps) (g : Nat) : retLen P' g = retLen P g := by
-  unfold RegAlloc.retLen
-  cases h : P.funs[g]? with
-  | none =>
-    have : P'.funs[g]? = none := by
-      rw [List.getElem?_eq_none_iff] at h ⊢; rw [hc.len]; exact h
-    simp [this]
-  | some fn =>
-    obtain ⟨fn', h', hok⟩ := hc.fn g fn h
-    simp [h', (fnOk_spec hok).1]
-
 /-! ## The relation -/
 
 variable (P maps) in

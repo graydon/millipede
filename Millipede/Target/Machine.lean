@@ -253,11 +253,4 @@ grows. -/
 def MState.Respects {Regs : Type} (s s' : MState Regs) : Prop :=
   Memory.Frame s.mem s'.mem ∧ s.world.events <+: s'.world.events
 
-theorem MState.Respects.refl {Regs : Type} (s : MState Regs) : s.Respects s :=
-  ⟨Memory.Frame.refl _, List.prefix_refl _⟩
-
-theorem MState.Respects.trans {Regs : Type} {s₁ s₂ s₃ : MState Regs}
-    (h₁ : s₁.Respects s₂) (h₂ : s₂.Respects s₃) : s₁.Respects s₃ :=
-  ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
-
 end Millipede

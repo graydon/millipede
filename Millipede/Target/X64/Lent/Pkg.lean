@@ -35,14 +35,6 @@ inductive Reach (P : Lin.Prog) (oracle : Oracle) : Lin.State → Lin.State → P
   | step {s s₁ s' : Lin.State} (costModel : CostModel) :
       Lin.step costModel P oracle s = some s₁ → Reach P oracle s₁ s' → Reach P oracle s s'
 
-/-- A run under one cost model reaches its end. -/
-theorem Reach.of_run {oracle : Oracle} {costModel : CostModel} :
-    ∀ (n : Nat) {s s' : Lin.State}, (Lin.sem costModel P).run oracle s n = some s' → Reach P oracle s s'
-  | 0, _, _, h => by cases h; exact .refl _
-  | n + 1, _, _, h => by
-    obtain ⟨s₁, hs, h⟩ := Sem.run_succ_some h
-    exact .step costModel hs (Reach.of_run n h)
-
 /-- Every running state that Lin's steps of `P` reach from `s` writes only in the stack region of
 `N` words from `lo` or in the writable lent ranges `wr`. -/
 def WritesInAll (P : Lin.Prog) (lo N : Nat) (wr : List (UInt64 × Nat)) (oracle : Oracle)

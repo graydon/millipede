@@ -63,9 +63,6 @@ def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : P
     fun P =>
       ((P.funs[P.main]?).map fun fn => (abiEntry (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length).getD 1⟩
 
-/-- A potential certificate. -/
-abbrev Cert := Sel.Cert
-
 /-- The budget check at x64's counts, with the register locations actually used and the cost
 model `costModel`. -/
 def budgetOk (k c : Nat) (costModel : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=

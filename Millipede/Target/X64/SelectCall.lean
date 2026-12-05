@@ -69,18 +69,6 @@ theorem selInstr_extC {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, rfl, rfl, rfl⟩)))
   · cases h
 
-/-- On a platform that refuses calls of C functions, every extern call the selector accepts is a
-system call of one of the five shapes. -/
-theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
-    {x : Nat} {args : List Flat.ExtArg} {cs : Option Nat} {b : List SI}
-    {d : List (String × List UInt8)} {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String}
-    {Ps : Lin.Prog} (hc : pl.cCalls = false)
-    (h : (selector k c mb lvo pl ms Ps).instr P i pc fn (.ext sym nr x args cs) = .ok (b, d)) :
-    cs = none ∧ Sel.ExtShape sym nr args := by
-  rcases selInstr_extC h with h | ⟨h, -⟩
-  · exact h
-  · rw [hc] at h; cases h
-
 /-- The selected block of `block x` in a function with data: `lea` of `rsp + 8 * dataOff` into
 `x`'s register, then the store into `x`'s slot when `x` is not a register location. -/
 theorem sel_block {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String} {Ps : Lin.Prog}
@@ -421,14 +409,6 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {oracle : Oracle} {so : Stack
       MatchAt (bt := .main) (lf := .of) k c mb {} P A symTab lo N
         (P.init ((conv k c mb {} .main .of).start P lo so m₀.mem.bytes (rootWord k c P N))) m₁ fn f a j :=
   sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy
-
-/-- x64's package for the shared simulation on platform `pl`. Related states satisfy `MatchAt`, the
-loader provides `InitP`, the stack pointer stays within `P.stackBytes frameModel` and the window of
-the system-call code of the top, and a Lin step takes `instrs` machine instructions. -/
-noncomputable abbrev pkgP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
-    (symTab : String → Option UInt64) (lo N : Nat) : Sel.SimPkg (A := arch) linux P :=
-  Sel.pkg linux (conv k c mb pl) P A symTab lo N (RegAlloc.Live.flex P) (InitP pl k c P A symTab lo N)
-    (counts k c mb (RegAlloc.Live.of P) pl) (rootWord k c P N)
 
 /-- `main`'s frame, which the loader places just below the top word of the stack region, ends
 below `2 ^ 64` when the region does. -/

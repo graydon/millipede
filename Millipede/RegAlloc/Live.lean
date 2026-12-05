@@ -104,14 +104,6 @@ caller-saves convention needs. -/
 def keepLive (lvo : Option LiveSets) (i pc d n : Nat) (x : Nat) : Bool :=
   lvo.isNone || (liveIn lvo i (pc + 1) x && !(decide (d ≤ x) && decide (x < d + n)))
 
-theorem keepCall_of_keepLive {lvo : Option LiveSets} {i pc F d n : Nat} {args : List Operand}
-    {x : Nat} (h : keepLive lvo i pc d n x = true) : keepCall lvo i pc F d n args x = true := by
-  simp only [keepLive, Bool.or_eq_true] at h
-  simp only [keepCall, Bool.or_eq_true]
-  rcases h with h | h
-  · exact Or.inl (Or.inl (Or.inl h))
-  · exact Or.inl (Or.inr h)
-
 /-! ## Callee entry sets in the argument locations
 
 A convention that passes argument `j` in location `k + j` needs each function's entry live set to
@@ -404,15 +396,6 @@ theorem R_callLive (P : Prog) {lvo : Option LiveSets} {g i pc d : Nat} {cf cf' f
       simp only [keepLive, liveIn, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true',
         Bool.and_eq_false_iff, decide_eq_false_iff_not, List.contains_iff_mem, hx, true_and]
       exact Or.inr (by rw [← hl] at *; omega)
-
-/-- `R_callLive` for the save set `keepCall` of the caller-saves convention. -/
-theorem R_call (P : Prog) {lvo : Option LiveSets} {g i pc d F : Nat} {args : List Operand}
-    {cf cf' fr fr' : Frame} {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat} {bl : Blocks}
-    (hc : ∀ x, liveIn lvo g 0 x = true → cf' x = cf x)
-    (h : ∀ x, keepCall lvo i pc F d (retLen P g) args x = true → fr' x = fr x) :
-    R P lvo ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk, bl⟩
-      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk, bl⟩ :=
-  R_callLive P hc fun x hx => h x (keepCall_of_keepLive hx)
 
 /-! ## The argument limit
 

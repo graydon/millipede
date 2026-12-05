@@ -62,11 +62,6 @@ def calleeFn (P : Lin.Prog) (g : Nat) : Lin.Fn := (P.funs[g]?).getD default
 theorem calleeFrame_eq_fn (P : Lin.Prog) (g : Nat) : calleeFrame P g = (calleeFn P g).frame := by
   unfold calleeFrame calleeFn; cases P.funs[g]? <;> rfl
 
-/-- A location below `k` and the frame size of function `g` has a save word in `g`'s frame. -/
-theorem save_lt_of {k c : Nat} {P : Lin.Prog} {g x : Nat} (h : x < min k (calleeFrame P g)) :
-    x < frameW k c (calleeFn P g).frame :=
-  save_lt_frameW (calleeFrame_eq_fn P g ▸ h)
-
 theorem calleeFn_eq {P : Lin.Prog} {g : Nat} {fn : Lin.Fn} (h : P.funs[g]? = some fn) :
     calleeFn P g = fn := by
   simp [calleeFn, h]
@@ -225,10 +220,6 @@ def Conv.botTop {A : Asm.Arch} (C : Conv A) : Nat :=
   | .main => C.dtop
   | .ext _ _ _ => 0
 
-theorem Conv.need_main {A : Asm.Arch} {C : Conv A} (h : C.bot = .main) (P : Lin.Prog) :
-    C.need P = P.stackBytes C.frameModel := by
-  simp [Conv.need, Conv.root, h, Lin.Prog.stackBytes]
-
 /-! ## States equal up to dead locations -/
 
 /-- The self-simulation of a program up to the locations dead under the convention's live sets. -/
@@ -249,15 +240,6 @@ theorem Conv.lra_of_call {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} {pc g d : Nat
 /-- Whether a function's code contains a call. A function without one may keep its return address
 in a register. -/
 def hasCall (fn : Lin.Fn) : Bool := fn.code.any fun | .call .. => true | _ => false
-
-theorem hasCall_of_mem {fn : Lin.Fn} {g d : Nat} {args : List Operand}
-    (h : Lin.Instr.call g args d ∈ fn.code) : hasCall fn = true :=
-  List.any_eq_true.2 ⟨_, h, rfl⟩
-
-/-- A call saves every register location of the caller that is below the callee's frame size,
-whether or not the callee writes it. -/
-def Conv.Full {A : Asm.Arch} (C : Conv A) : Prop :=
-  ∀ P g x, x < C.k → x < calleeFrame P g → C.saves P g x = true
 
 /-- An instruction that falls through, keeps the stack pointer, the register invariant
 `C.regOk` and the return-address register. -/
@@ -301,16 +283,9 @@ theorem runIs_ra {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {oracle : Oracle}
 /-- A register view: the value of each register location. -/
 abbrev RegView := Nat → UInt64
 
-/-- The view with location `x` set to `v`. -/
-def RegView.set (rv : RegView) (x : Nat) (v : UInt64) : RegView := fun y => if y = x then v else rv y
-
 section Rel
 variable {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A) (symTab : String → Option UInt64)
   (lo N : Nat)
-
-/-- Slots `0 … F-1` of a frame are the stack words `j, j+1, …`. -/
-def SlotsOk (m : Memory) (j F : Nat) (fr : Flat.Frame) : Prop :=
-  ∀ x, x < F → word m lo (j + x) = fr x
 
 /-- `v` is the return address of the call to `g` that suspended activation `a`, which is
 `retOff` bytes after the label of its call block. -/
@@ -390,12 +365,6 @@ theorem locsOk_congr {k c sb : Nat} {rv : RegView} {m m' : Memory} {j F : Nat} {
   · exact this
   · rw [hc x hx (by omega)]; exact this
 
-/-- The function of a suspended activation makes a call, so it stores its return address. -/
-theorem RetOk.lra {a : Lin.Act} {g : Nat} {v : UInt64} (h : RetOk C P AP symTab a g v) :
-    C.lra (calleeFn P a.fn) = false := by
-  obtain ⟨fa, _, _, _, h1, _, h3, _⟩ := h
-  rw [calleeFn_eq h1]; exact C.lra_of_call h3
-
 /-- `retVal` depends on memory only through the words of the activation above its words. -/
 theorem retVal_congr {m m' : Memory} {g j : Nat} {r : UInt64}
     (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < j + C.next (calleeFn P g) →
@@ -464,11 +433,6 @@ theorem BotOk.congr {m m' : Memory} {g j : Nat} {rv : RegView} {r : UInt64}
 theorem Conv.slot_word (C : Conv A) (fn : Lin.Fn) (x : Nat) (hx : x < fn.frame)
     (hk : C.k + C.c ≤ x) : x - C.slotB < C.off fn ∧ C.slotB ≤ x :=
   ⟨C.fw_slot fn x hx hk, Nat.le_trans C.slotB_le hk⟩
-
-/-- A slot's word lies below the data block of its activation. -/
-theorem Conv.slot_lt (C : Conv A) {P : Lin.Prog} {g x : Nat} (hx : x < calleeFrame P g)
-    (hk : C.k + C.c ≤ x) : x - C.slotB < C.off (calleeFn P g) :=
-  C.fw_slot _ _ (calleeFrame_eq_fn P g ▸ hx) hk
 
 /-- The suspended caller's frame after a call that keeps location `x` in its save word, which
 `sv` names, only when `keep x`. With the callee's save words from word `j'` on, an unsaved
