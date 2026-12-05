@@ -33,12 +33,13 @@ parameters in frame slots than its types give, an export that may leave padding 
 that no exit store zeroes, a term outside the lowered fragment, and a table in which a call of an
 import is lowered at another signature than its interface's. `Mod.buildL` also refuses an import whose
 recorded signature has another convention than its interface or more stack than its ceiling
-(`ModSrcI.firstSigOff`).
+(`ModSrcI.firstSigOff`) and an export that another module could not call because its bound is not
+certified or it returns more than two words (`Mod.exportCallable`).
 
 ## Theorem map
 
 `Mod.buildL_run` says what a successful build ran: the front of the optimised or the source module
-(`Mod.frontL_ok`), then `Mod.compile`. `Mod.frontLOf_shape` is the inversion of a successful front: the
+(`Mod.frontL_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`. `Mod.frontLOf_shape` is the inversion of a successful front: the
 unit's functions are the resolved table without the imports' callees, its imports are the interfaces'
 names, the table begins with the imports' callees, and each own member's function is the one its
 compile step made. `Mod.frontL_top` says that a module with a root program keeps the entry function.
@@ -248,9 +249,11 @@ def nameL (fns : List Tab.Fn) (names : List (String × Nat)) : List Tab.Fn :=
   names.foldl (fun fs (n, j) => fs.modify j fun f => { f with name := n }) (Tab.nameFns fns)
 
 /-- Whether the export `e` of module `m` is the member its interface names, at the convention its
-types give, and leaves no padding in its caller's memory that its exit stores do not zero. -/
+types give, hands back `&mut` referents exactly when the member's reference view has some, and
+leaves no padding in its caller's memory that its exit stores do not zero. -/
 def exportOk (m : ModSrcI) (e : ExportI m.ownSigs) : Bool :=
   m.own.name? e.mem == some e.conv.decl.name && e.conv.decl.conv == m.typeConv e.mem &&
+    e.conv.outs.isEmpty == ((m.refAt e.mem.idx).map (·.outs.isEmpty)).getD true &&
     match m.refAt e.mem.idx with
     | some v => v.outs.all referentCanon && resultCanon v.ret
     | none => resultCanon e.conv.decl.fsig.ret
@@ -288,16 +291,24 @@ def frontL (o : Compile.Options) (m : ModSrcI) : Except String Src :=
   | .ok s => .ok s
   | .error _ => frontLOf m
 
+/-- Whether the compiled signature `sg` may be called from another module when it carries the name
+of one of the exports of `m`: its bound is certified and it returns at most two words. -/
+def exportCallable (m : ModSrcI) (sg : Sig) : Bool :=
+  !m.exports.any (·.conv.decl.name == sg.name) || (sg.pot.isSome && decide (sg.rets ≤ 2))
+
 /-- The compiler of one module for x64 Linux that lowers its library by signature: from options `o`,
 the module's source `m` and the signatures `sigs` of the functions that earlier modules export, it
 refuses an import whose signature has another convention than its interface or more stack than its
-interface's ceiling, compiles the unit that `Mod.frontL` gives with `Mod.compile` and records the
-declarations `m.decls` in the output. -/
+interface's ceiling, compiles the unit that `Mod.frontL` gives with `Mod.compile`, refuses an export
+that another module could not call (`Mod.exportCallable`) and records the declarations `m.decls` in
+the output. -/
 def buildL (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
     throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
   let s ← frontL o m
   let out ← compile (x64Tgt o) o s sigs
+  unless out.exports.all (exportCallable m) do
+    throw s!"module {m.name}: an export has no certified bound or returns more than two words"
   pure (out.recordDecls m.decls)
 
 /-- The modules `ms` compiled in order by `Mod.buildL` under options `o`, each against the
@@ -329,6 +340,8 @@ structure FrontLShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
     m.imports.length
   /-- the unit's entry function is the table's, with its calls resolved -/
   top : s.top = tab.top.map fun t => { t with main := t.main.mapCalls (resolveIdx tab.funs) }
+  /-- the unit records for each own member's symbol the convention of its call target -/
+  convs : s.convs = tab.members.map fun (n, _) => (n, ((m.targetsL.find? (·.sym == n)).map (·.conv)).getD {})
 
 /-- A successful `Mod.frontLOf` is the unit of its table, after its checks passed (`FrontLShape`). -/
 theorem frontLOf_shape {m : ModSrcI} {s : Src} (h : frontLOf m = .ok s) : ∃ tab, FrontLShape m s tab := by
@@ -367,7 +380,7 @@ theorem frontLOf_shape {m : ModSrcI} {s : Src} (h : frontLOf m = .ok s) : ∃ ta
     · rename_i hi
       cases h
       simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at hi
-      refine ⟨tab, ht, by simpa using hc, fun h' => ?_, hn, he, hi.1, hi.2, rfl, rfl, rfl⟩
+      refine ⟨tab, ht, by simpa using hc, fun h' => ?_, hn, he, hi.1, hi.2, rfl, rfl, rfl, rfl⟩
       cases hx : m.exports with
       | nil => rfl
       | cons e es => simp [hx, h'] at hr
@@ -386,7 +399,8 @@ theorem frontL_ok {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontL o m 
 module's declarations in the compile's output. -/
 theorem buildL_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Sig} {out : Out}
     (h : buildL o m sigs = .ok out) : m.firstSigOff sigs = none ∧ ∃ s out₀, frontL o m = .ok s ∧
-      compile (x64Tgt o) o s sigs = .ok out₀ ∧ out = out₀.recordDecls m.decls := by
+      compile (x64Tgt o) o s sigs = .ok out₀ ∧ out₀.exports.all (exportCallable m) = true ∧
+      out = out₀.recordDecls m.decls := by
   unfold buildL at h
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h; · cases h
@@ -404,7 +418,10 @@ theorem buildL_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Option
     | error e => simp [hc] at h
     | ok out₀ =>
       simp only [hc] at h
-      exact ⟨s, out₀, rfl, hc, by cases h; rfl⟩
+      split at h
+      · rename_i hx
+        exact ⟨s, out₀, rfl, hc, hx, by cases h; rfl⟩
+      · cases h
 
 /-- A module with a root program that passed the front keeps the entry function in its unit. -/
 theorem frontL_top {o : Compile.Options} {m : ModSrcI} {s : Src} (h : frontL o m = .ok s)

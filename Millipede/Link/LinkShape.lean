@@ -8,8 +8,9 @@ public import Millipede.Link.ModuleAbi
 # The shape of each import in a link of compiled modules
 
 A successful module compile gives its part the evidence `Part.Compiled` that the link theorems
-take (`Part.compiled_of_compile`, for the part `Part.ofCompile` that reruns the compile's passes
-and selection), because every field is a check the compile ran.
+take (`Part.compiled_of_compile` gives `Part.CompiledI`, for the part `Part.ofCompile` that reruns
+the compile's passes and selection, and `Part.CompiledI.toCompiled` adds that a module without the
+entry function takes only words), because every field is a check the compile ran.
 
 A compiled module is compiled against signatures of the functions it imports, and the link gives
 each import the contract that the exporting module's compile gives the function of that name.
@@ -102,16 +103,15 @@ noncomputable def Part.ofCompile (o : Compile.Options) (s : Mod.Src) (out : Mod.
     fun j => ((out.exports[j]?).map Mod.Sig.conv).getD {}⟩
   { P with cg := P.cgOf P.passes.pot.get }
 
-/-- A successful x64 compile of a module gives the evidence `Part.Compiled` for its part
-`Part.ofCompile`. The run is `ModRun.of_compile` and the selection is the one the compile's emit
+/-- A successful x64 compile of a module gives the evidence `Part.CompiledI` for its part
+`Part.ofCompile`, whatever its functions take. The run is `ModRun.of_compile` and the selection is the one the compile's emit
 ran. A location live at a function's entry is one of the six argument registers by the compile's
 argument check; when the function has at most six argument words it is moreover the location of an
 entry pair by `entryMapped`, which the compile's check `entryPinsOk` pins to the register of an
 argument word below the function's count. -/
 theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
-    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out)
-    (hw : s.top = none → ∀ sg ∈ out.exports, sg.conv.Words) :
-    (Part.ofCompile o s out).Compiled := by
+    {sigs : String → Option Mod.Sig} {out : Mod.Out} (h : Mod.compile (x64Tgt o) o s sigs = .ok out) :
+    (Part.ofCompile o s out).CompiledI := by
   -- the compile ran the passes `ps` and the selection `sel`, which the part reruns
   obtain ⟨ps, M⟩ := ModRun.of_compile h
   obtain ⟨sel, hsel, -, -, -, hargs⟩ := M.emit_inv
@@ -122,12 +122,7 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
     simp only [Part.ofCompile, M.passes, hsel]
   rw [hP]
   have F := PassFacts.of M.passes
-  refine ⟨M, hsel, fun j x hx => ?_, fun j fn _ _ => by dsimp only; omega, rfl, rfl, fun ht j => by
-    -- a function past the signatures has the default convention, which takes only words
-    show (((out.exports[j]?).map Mod.Sig.conv).getD {}).Words
-    cases hsg : out.exports[j]? with
-    | none => exact SigConv.words_default
-    | some sg => exact hw ht sg (List.mem_of_getElem? hsg)⟩
+  refine ⟨M, hsel, fun j x hx => ?_, fun j fn _ _ => by dsimp only; omega, rfl, rfl⟩
   change x ∈ RegAlloc.liveAt ps.lv (out.imports.length + j) 0 at hx
   show ∃ i, i < min 6 (s.words.getD j 0 - Flat.FR) ∧ x = Compile.x64K o + Compile.x64Args.getD i 0
   -- a function past the module's own has no live set
@@ -161,6 +156,18 @@ theorem Part.compiled_of_compile {o : Compile.Options} {s : Mod.Src}
     obtain ⟨i, hi, he⟩ := hall (x - Compile.x64K o) (by omega)
     exact ⟨i, by omega, by rw [he]; omega⟩
 
+/-- A compiled part whose signatures, when it holds no entry function, record functions that take
+only words, is a compiled part as the word-only link theorems read it: a function past the
+signatures has the default convention, which takes only words. -/
+theorem Part.CompiledI.toCompiled {P : Part} (C : P.CompiledI)
+    (hw : P.s.top = none → ∀ sg ∈ P.out.exports, sg.conv.Words) : P.Compiled :=
+  ⟨C.run, C.sel, C.live, C.ar, C.cg, C.conv, fun ht j => by
+    show (P.conv j).Words
+    rw [C.conv]
+    cases hsg : P.out.exports[j]? with
+    | none => simpa [hsg] using SigConv.words_default
+    | some sg => simpa [hsg] using hw ht sg (List.mem_of_getElem? hsg)⟩
+
 /-- Part `P` is the part of a successful x64 compile of its module (proof-only evidence). -/
 structure Part.OfCompile (P : Part) : Prop where
   /-- the module's compile, against some signatures of its imports, returned `P.out` -/
@@ -174,7 +181,7 @@ structure Part.OfCompile (P : Part) : Prop where
 /-- The part of a successful x64 compile has the evidence `Part.Compiled`. -/
 theorem Part.OfCompile.compiled {P : Part} (h : P.OfCompile) : P.Compiled := by
   obtain ⟨⟨_, hc⟩, he, hw⟩ := h
-  rw [he]; exact Part.compiled_of_compile hc hw
+  rw [he]; exact (Part.compiled_of_compile hc).toCompiled hw
 
 /-- The frame and data words of each own function of a compiled module fit x64's limit, which the
 selector checked when it selected the function. -/

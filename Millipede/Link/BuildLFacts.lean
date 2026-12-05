@@ -84,7 +84,7 @@ output with the module's declarations recorded and the passes of the compile. Th
 `ModRun.of_compile`; recording declarations changes no field the run reads. -/
 theorem Mod.buildL_facts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
     {out : Mod.Out} (h : buildL o m sigs = .ok out) : ∃ P : Part, BuildLFacts o m sigs out P := by
-  obtain ⟨-, s, out₀, hf, hc, rfl⟩ := Mod.buildL_run h
+  obtain ⟨-, s, out₀, hf, hc, -, rfl⟩ := Mod.buildL_run h
   obtain ⟨ps, M⟩ := ModRun.of_compile hc
   obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
   obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'

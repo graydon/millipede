@@ -46,11 +46,16 @@ a theorem proves it or when it is listed here.
   slice's length from the following parameter's word, as `SigConv.ranges` does.
 - `Mod.buildL` (Millipede/Top/ModFrontL.lean) refuses a call with reference arguments by signature
   that passes a view of part of an array, so module C of `Tests.Sep.C` is still compiled by
-  `Mod.buildI` in Tests/ModSrcL.lean. Its facts (`BuildLFacts`, Millipede/Link/BuildLFacts.lean) do
-  not yet discharge `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean), which needs three changes to
-  fit the build: an import's empty callee has the interface's declared result type `x.res`, the
-  unit's functions are the resolved table with the own members renamed to their symbols (`Mod.nameL`),
-  and a member with a reference view is compiled by `Mod.addRefMember`, not `addFnSig`.
+  `Mod.buildI` in Tests/ModSrcL.lean. `Mod.buildL_buildIFacts` (Millipede/Link/BuildLIFacts.lean) gives
+  `BuildIFacts` of the module the front compiled, which is the optimised module or the source; the export
+  and root statements speak of the source module, so their consumer must carry meaning, safety and
+  `ExportCostOk` from the source to the optimised module (`ModSrcI.optimize_sem`, `ModSrcI.optimize_safe`,
+  and for cost `LibOpt.optimize_cost.Statement`). `BuildIStackFacts` (Millipede/Link/StackI.lean) is not
+  yet proved for `Mod.buildL`: its `own` and `root` fields need the open bound before the passes of each
+  member's function (`addFnSigExit`, `addRefMember`) and of the entry function (`Mod.mainL`) within
+  `Exp.callStack` and `LibRootI.stackBound`, from `hoist_needsOpen_le` over the hoisted table
+  (`Flat.LT.Sim`), `lowerM_callBytesSig` with each own symbol hooked at its function's bound, and the
+  renaming of own calls by `resolveOwn`.
 - `importConvHook.Statement` — Millipede/Link/BuildConvs.lean — that the hook of a reference import
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
@@ -373,8 +378,8 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
 - `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
   member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
   through register allocation, selection and the object. `exportRealizes_of` composes the three statements
-  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, a hypothesis until the build
-  lowers the library itself), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
+  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, which `Mod.buildL_buildIFacts`
+  proves of `Mod.buildL`), and takes the safety of every member's body (`OwnSafe`), as `ModuleSimI` does.
   `exportRealizes_words` (Millipede/Link/ExportMachine.lean) proves it for an export whose parameters and
   result are words and whose interface has no `&mut` parameter, from facts that `BuildIFacts` lacks: the
   module's checks (`Part.Compiled`), imports that stand for their signatures (`ImpShape`), the export's

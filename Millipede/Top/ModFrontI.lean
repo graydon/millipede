@@ -237,7 +237,7 @@ theorem buildIW_compiled (o : Compile.Options) (sigs : String → Option Sig) :
         · have htop := frontI_top hf hr
           rw [ht] at htop; cases htop
         · exact Sig.wordsOnly_words (List.all_eq_true.1 hw sg (by simpa [Out.recordDecls] using hsg))
-      exact ⟨_, rfl, (Comp.X64.Part.compiled_of_compile hcomp hwords).recordDecls m.decls⟩
+      exact ⟨_, rfl, ((Comp.X64.Part.compiled_of_compile hcomp).toCompiled hwords).recordDecls m.decls⟩
     · cases h
 
 end Mod

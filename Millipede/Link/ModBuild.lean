@@ -157,7 +157,7 @@ def BuildParts.Statement : Prop :=
 /-- A module that `Mod.compile` accepts is a compiled part: the part that `Part.ofCompile` reads
 off the compile, by `Part.compiled_of_compile`. -/
 theorem buildParts : BuildParts.Statement := fun o s _ out h hw =>
-  ⟨Part.ofCompile o s out, rfl, rfl, rfl, Part.compiled_of_compile h hw, rfl⟩
+  ⟨Part.ofCompile o s out, rfl, rfl, rfl, (Part.compiled_of_compile h).toCompiled hw, rfl⟩
 
 /-- Each module of `ms` imports only signatures that a module before it exports. -/
 def ImportsBefore (ms : List Mod.Out) : Prop :=
