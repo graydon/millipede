@@ -177,7 +177,11 @@ partial def step (simple : Bool) (t : Taint) : G (List Instr × Taint) := do
     let d ← word
     let a ← word
     pure ([.movRI s v, .movRI .rdx (d % v), .movRI .rax a, .div s], ⟨true, true, true, true⟩)
-  | 16 => do pure ([.shiftCL (← pick [Shift.shl, Shift.shr]) (← reg)], { t with of := true })
+  | 16 => do
+    let op ← pick [Shift.shl, Shift.shr]
+    let d ← reg
+    let k ← word
+    pure ([if k % 2 = 0 then .shiftCL op d else .shiftI op d (k >>> 1).toUInt8], { t with of := true })
   | 17 => do pure ([.setcc ((← pick Cond.all)) (← reg)], t)   -- flags are read below
   | 18 => do pure ([.movzx (← reg) (← reg)], t)
   | 19 => do
@@ -377,21 +381,21 @@ def enc (bug : Nat) : Instr → List UInt8
   | .lea d (.base b disp) =>
     if bug = 4 then encode (.lea d (.base b (disp &&& 0x7FFFFFFF))) else encode (.lea d (.base b disp))
   | i =>
-    -- bug 9: a SIB byte with scale 2 instead of 1 (the SIB byte precedes the 32-bit displacement);
+    -- bug 9: a SIB byte with scale 2 instead of 1 (the SIB byte precedes the displacement);
     -- bug 10: the immediate of a byte store one too large
-    match i with
-    | .store8I m v => if bug = 10 then encode (.store8I m (v + 1)) else encode i
-    | .storeI m v => if bug = 9 then sibBug (encode i) 9 else encode i
-    | _ => let bs := encode i
-      if bug = 9 && hasSib i then bs.set (bs.length - 5) (bs[bs.length - 5]! ||| 0x40) else bs
+    match i, sibOff i with
+    | .store8I m v, _ => if bug = 10 then encode (.store8I m (v + 1)) else encode i
+    | _, some k => let bs := encode i
+      if bug = 9 && bs.length ≥ k then bs.set (bs.length - k) (bs[bs.length - k]! ||| 0x40) else bs
+    | _, none => encode i
 where
-  /-- The SIB byte of a `storeI`, which precedes the displacement and the immediate. -/
-  sibBug (bs : List UInt8) (k : Nat) : List UInt8 :=
-    if bs.length ≥ k then bs.set (bs.length - k) (bs[bs.length - k]! ||| 0x40) else bs
-  hasSib : Instr → Bool
-    | .load _ (.sib ..) | .load8 _ (.sib ..) | .store (.sib ..) _ | .store8 (.sib ..) _
-    | .lea _ (.sib ..) => true
-    | _ => false
+  /-- The number of bytes from the SIB byte of `i` to its end: the SIB byte, the displacement and
+  the immediate of a `storeI`. -/
+  sibOff : Instr → Option Nat
+    | .load _ (.sib b _ d) | .load8 _ (.sib b _ d) | .store (.sib b _ d) _ | .store8 (.sib b _ d) _
+    | .lea _ (.sib b _ d) => some ((dispBytes b d).2.length + 1)
+    | .storeI (.sib b _ d) _ | .storeI (.base b d) _ => some ((dispBytes b d).2.length + 5)
+    | _ => none
 
 /-- The program, which is all the sequences followed by `exit(0)`. -/
 def program (seqs : List (List Instr)) : List Instr :=

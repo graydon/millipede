@@ -91,25 +91,59 @@ theorem parseModRM_reg (reg : UInt8) (r : Reg) (x : Bool) (rest : List UInt8) (h
   have := r.lo_lt
   simp [encModRM, parseModRM, RM.hi, modrm_mod, modrm_reg, modrm_rm, h, this]
 
+/-- A memory ModRM byte is never the `rip`-relative form, which is `mod = 00, r/m = 101`. -/
+theorem modrm_ne_rip {md reg rm : UInt8} (h1 : md < 4) (h2 : reg < 8) (h3 : rm < 8)
+    (h5 : md = 0 → rm ≠ 5) : modrm md reg rm ≠ modrm 0 reg 5 := by
+  intro he
+  have e1 : modrm md reg rm >>> 6 = modrm 0 reg 5 >>> 6 := by rw [he]
+  have e2 : modrm md reg rm &&& 7 = modrm 0 reg 5 &&& 7 := by rw [he]
+  rw [modrm_mod _ _ _ h1 h2 h3, modrm_mod _ _ _ (by decide) h2 (by decide)] at e1
+  rw [modrm_rm _ _ _ h1 h2 h3, modrm_rm _ _ _ (by decide) h2 (by decide)] at e2
+  exact h5 e1 e2
+
+/-- `dispBytes` chooses `mod` 0, 1 or 2, chooses 0 only for a base other than `rbp` and `r13`,
+and `getDisp` reads its displacement back. -/
+theorem dispBytes_spec (b : Reg) (d : UInt32) (rest : List UInt8) :
+    (dispBytes b d).1 < 3 ∧ ((dispBytes b d).1 = 0 → b.lo ≠ 5) ∧
+      getDisp (dispBytes b d).1 ((dispBytes b d).2 ++ rest) = some (d, rest) := by
+  unfold dispBytes; split
+  · rename_i h; exact ⟨by decide, fun _ => h.2, by simp [getDisp, h.1]⟩
+  split
+  · rename_i h; exact ⟨by simp, by simp, by simpa [getDisp, fitsI8] using h⟩
+  · exact ⟨by simp, by simp, by simp [getDisp]⟩
+
 /-- A memory operand, with its SIB byte and displacement, is read back, for any 3-bit `reg`
 field. -/
 theorem parseModRM_mem (reg : UInt8) (m : Mem) (rest : List UInt8) (h : reg < 8) :
     parseModRM (RM.mem m).xhi (RM.mem m).hi (encModRM reg (.mem m) ++ rest) =
       some (reg, .mem m, rest) := by
   rcases m with ⟨b, d⟩ | d | ⟨b, ⟨i, hi⟩, d⟩
-  · have := b.lo_lt
+  · obtain ⟨hmd, h5, hg⟩ := dispBytes_spec b d rest
+    have := b.lo_lt
+    simp only [encModRM]
+    generalize (dispBytes b d).1 = md at *
+    have h4' : md < 4 := UInt8.lt_trans hmd (by decide)
+    have h3 : md ≠ 3 := UInt8.ne_of_lt hmd
+    have hr := modrm_ne_rip h4' h this h5
     by_cases h4 : b.lo = 4
     · have e : Reg.ofBits b.hi 4 = b := by rw [← h4]; simp
       have e1 : ((0x24 : UInt8) >>> 3) &&& 7 = 4 := by decide
       have e2 : (0x24 : UInt8) &&& 7 = 4 := by decide
       have e3 : Reg.ofBits false 4 = .rsp := rfl
-      simp [encModRM, parseModRM, sibMem, RM.hi, RM.xhi, modrm_mod, modrm_reg, modrm_rm, h, h4, e,
-        e1, e2, e3]
-    · simp [encModRM, parseModRM, RM.hi, modrm_mod, modrm_reg, modrm_rm, h, this, h4]
+      rw [h4] at hr
+      simp [parseModRM, sibMem, RM.hi, RM.xhi, modrm_mod, modrm_reg, modrm_rm, h, h4, h4', h3, hr, hg,
+        e, e1, e2, e3]
+    · simp [parseModRM, RM.hi, modrm_mod, modrm_reg, modrm_rm, h, this, h4, h4', h3, hr, hg]
   · simp [encModRM, parseModRM, modrm_mod, modrm_reg, h]
-  · have := b.lo_lt
+  · obtain ⟨hmd, -, hg⟩ := dispBytes_spec b d rest
+    have := b.lo_lt
     have := i.lo_lt
-    simp [encModRM, parseModRM, sibMem, RM.hi, RM.xhi, modrm_mod, modrm_reg, modrm_rm, *]
+    simp only [encModRM]
+    generalize (dispBytes b d).1 = md at *
+    have h4' : md < 4 := UInt8.lt_trans hmd (by decide)
+    have h3 : md ≠ 3 := UInt8.ne_of_lt hmd
+    have hr := modrm_ne_rip h4' h (by decide : (4 : UInt8) < 8) (fun _ => by decide)
+    simp [parseModRM, sibMem, RM.hi, RM.xhi, modrm_mod, modrm_reg, modrm_rm, *]
 
 attribute [local simp] parseModRM_reg parseModRM_mem Reg.lo_lt Alu.digit_lt Shift.digit_lt
 
@@ -154,7 +188,17 @@ theorem parse_encode (i : Instr) (rest : List UInt8) : parse (encode i ++ rest) 
   case store8 m s => exact parse_store8 m s rest
   case store8I m v => exact parse_store8I m v rest
   case setcc c d => cases c <;> cases d <;> rfl
-  case movRI d _ | push d | pop d => cases d <;> simp [encode, parse, isRex, parseBody, rex] <;> rfl
+  case push d | pop d => cases d <;> simp [encode, parse, isRex, parseBody, rex] <;> rfl
+  case movRI d imm =>
+    simp only [encode]; split
+    · rename_i h0; cases d <;> simp +decide [parse, parseBody, Rex.none, rexOf, h0]
+    split
+    · rename_i h1; simpa +decide [encW, parse, parseBody, parseModRMReg, fitsI32] using h1
+    · cases d <;> simp [parse, isRex, parseBody, rex] <;> rfl
+  case aluRI op d imm =>
+    simp only [encode]; split
+    · rename_i h0; simpa +decide [encW, parse, parseBody, parseModRMReg, fitsI8] using h0
+    · simp +decide [encW, parse, parseBody, parseModRMReg]
   case jcc c _ => cases c <;> simp +decide [Cond.code, encode, parse, parseBody] <;> rfl
   case aluRR op _ _ =>
     cases op <;> simp +decide [encode, encW, parse, parseBody, parseModRMReg, Alu.rr, Alu.ofRR]
@@ -186,15 +230,19 @@ theorem decode_spec {bs : List UInt8} {i : Instr} {n : Nat} (h : decode bs = som
 /-- A ModRM encoding, with its SIB byte and displacement, is 1 to 6 bytes long. -/
 theorem encModRM_length (reg : UInt8) (rm : RM) :
     1 ≤ (encModRM reg rm).length ∧ (encModRM reg rm).length ≤ 6 := by
+  have hd : ∀ b d, (dispBytes b d).2.length ≤ 4 := by
+    intro b d; unfold dispBytes; repeat' split
+    all_goals simp [le32]
   rcases rm with r | (⟨b, d⟩ | d | ⟨b, i, d⟩) <;> simp [encModRM, le32]
-  split <;> simp
+  · have := hd b d; split <;> simp <;> omega
+  · exact hd b d
 
 /-- Every encoding is 1 to 15 bytes long. -/
 theorem encode_length (i : Instr) : 0 < (encode i).length ∧ (encode i).length ≤ 15 := by
   cases i <;> simp [encode, encW, le32, le64] <;>
     first
     | (have := encModRM_length; grind)
-    | (split <;> simp)
+    | ((repeat' split) <;> simp [encModRM])
 
 /-- A decoded instruction uses at least one and at most the available bytes. -/
 theorem decode_length {bs : List UInt8} {i : Instr} {n : Nat} (h : decode bs = some (i, n)) :
@@ -242,8 +290,8 @@ theorem exec_respects (trap : State → Option State) (i : Instr) (n : Nat) (s s
 /-- The general-purpose registers an instruction may write, apart from those `syscall` writes,
 whose effect the ABI defines. -/
 def Instr.writes : Instr → List Reg
-  | .movRR d _ | .movRI d _ | .load d _ | .load8 d _ | .lea d _ | .imul d _ | .shiftCL _ d | .setcc _ d
-  | .movzx d _ => [d]
+  | .movRR d _ | .movRI d _ | .load d _ | .load8 d _ | .lea d _ | .imul d _ | .shiftCL _ d | .shiftI _ d _
+  | .setcc _ d | .movzx d _ => [d]
   | .aluRR op d _ | .aluRI op d _ => if op.writes then [d] else []
   | .div _ => [.rax, .rdx]
   | .call _ | .ret | .push _ => [.rsp]
@@ -257,7 +305,7 @@ def Instr.stores : Instr → Bool
 
 /-- Whether the instruction may change the flags. -/
 def Instr.setsFlags : Instr → Bool
-  | .aluRR _ _ _ | .aluRI _ _ _ | .imul _ _ | .shiftCL _ _ => true
+  | .aluRR _ _ _ | .aluRI _ _ _ | .imul _ _ | .shiftCL _ _ | .shiftI _ _ _ => true
   | _ => false
 
 /-- Whether the instruction transfers control other than by falling through. -/

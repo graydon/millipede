@@ -61,9 +61,6 @@ end Regs
 /-- The x64 machine state. -/
 abbrev State := MState Regs
 
-/-- Sign-extends 32 bits to 64. -/
-def sext32 (x : UInt32) : UInt64 := UInt64.ofBitVec (x.toBitVec.signExtend 64)
-
 /-- Bit 63. -/
 def msb (x : UInt64) : Bool := x >>> 63 == 1
 
@@ -149,6 +146,8 @@ def exec (trap : State → Option State) (i : Instr) (len : Nat) (s : State) : O
   let r := s.regs
   let next := r.rip + UInt64.ofNat len
   let fin (r' : Regs) : Option State := some (s.withRegs { r' with rip := next })
+  let shiftBy (op : Shift) (d : Reg) (c : UInt64) : Option State :=
+    if c = 0 then fin r else let (v, f) := op.eval (r.gpr d) c; fin { r.set d v with flags := f }
   match i with
   | .movRR d src => fin (r.set d (r.gpr src))
   | .movRI d imm => fin (r.set d imm)
@@ -186,12 +185,8 @@ def exec (trap : State → Option State) (i : Instr) (len : Nat) (s : State) : O
     else if n / dv < 2 ^ 64 then
       fin ((r.set .rax (UInt64.ofNat (n / dv))).set .rdx (UInt64.ofNat (n % dv)))
     else none
-  | .shiftCL op d =>
-    let c := r.gpr .rcx &&& 63
-    if c = 0 then fin r
-    else
-      let (v, f) := op.eval (r.gpr d) c
-      fin { r.set d v with flags := f }
+  | .shiftCL op d => shiftBy op d (r.gpr .rcx &&& 63)
+  | .shiftI op d n => shiftBy op d (n.toUInt64 &&& 63)
   | .setcc c d =>
     fin (r.set d ((r.gpr d &&& ~~~0xFF) ||| (if c.eval r.flags then 1 else 0)))
   | .movzx d src => fin (r.set d (r.gpr src &&& 0xFF))

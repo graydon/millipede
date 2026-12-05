@@ -16,7 +16,7 @@ accepts it only if those bytes are exactly what `bs` starts with.
 So `decode` accepts only the canonical encodings of the subset, and `decode bs = some (i, n)`
 implies `bs = encode i ++ bs.drop n`. Every other byte sequence decodes to `none`, which leaves
 the machine stuck. This includes other instructions, prefixes, and alternative encodings such as
-`8B` for a register move or `83` for a small immediate.
+`8B` for a register move or `81` for a small immediate.
 -/
 
 namespace Millipede.X64
@@ -52,6 +52,15 @@ def get64 : List UInt8 → Option (UInt64 × List UInt8)
       (b6.toUInt64 <<< 48) ||| (b7.toUInt64 <<< 56), rest)
   | _ => none
 
+/-- Reads the displacement of a ModRM byte with field `mod`: none for 0, one sign-extended byte
+for 1, and four bytes otherwise. -/
+def getDisp (md : UInt8) (bs : List UInt8) : Option (UInt32 × List UInt8) :=
+  if md = 0 then some (0, bs)
+  else if md = 1 then match bs with
+    | b :: rest => some (sext8 b, rest)
+    | [] => none
+  else get32 bs
+
 /-- The memory operand of a SIB byte `s` with a displacement: `[base + disp]` when the index field
 names no index (`rsp`), else `[base + index + disp]`. The scale is ignored. -/
 def sibMem (rexX rexB : Bool) (s : UInt8) (d : UInt32) : Mem :=
@@ -65,18 +74,16 @@ def parseModRM (rexX rexB : Bool) : List UInt8 → Option (UInt8 × RM × List U
   | [] => none
   | m :: rest =>
     if m >>> 6 = 3 then some ((m >>> 3) &&& 7, .reg (Reg.ofBits rexB (m &&& 7)), rest)
-    else if m >>> 6 = 2 then
-      if m &&& 7 = 4 then
-        match rest with
-        | [] => none
-        | sb :: rest' =>
-          (get32 rest').map fun p => ((m >>> 3) &&& 7, .mem (sibMem rexX rexB sb p.1), p.2)
-      else
-        (get32 rest).map fun p =>
-          ((m >>> 3) &&& 7, .mem (.base (Reg.ofBits rexB (m &&& 7)) p.1), p.2)
     else if m = modrm 0 ((m >>> 3) &&& 7) 5 then
       (get32 rest).map fun p => ((m >>> 3) &&& 7, .mem (.rip p.1), p.2)
-    else none
+    else if m &&& 7 = 4 then
+      match rest with
+      | [] => none
+      | sb :: rest' =>
+        (getDisp (m >>> 6) rest').map fun p => ((m >>> 3) &&& 7, .mem (sibMem rexX rexB sb p.1), p.2)
+    else
+      (getDisp (m >>> 6) rest).map fun p =>
+        ((m >>> 3) &&& 7, .mem (.base (Reg.ofBits rexB (m &&& 7)) p.1), p.2)
 
 /-- A ModRM operand that must be a register. -/
 def parseModRMReg (rexB : Bool) (bs : List UInt8) : Option (UInt8 × Reg) :=
@@ -123,6 +130,7 @@ def parseBody (x : Rex) : List UInt8 → Option Instr
     else if op = 0xC7 then
       match parseModRM x.x x.b rest with
       | some (0, .mem m, rest') => (get32 rest').map fun p => .storeI m p.1
+      | some (0, .reg d, rest') => (get32 rest').map fun p => .movRI d (sext32 p.1)
       | _ => none
     else if op = 0xC6 then
       match parseModRM x.x x.b rest with
@@ -137,14 +145,23 @@ def parseBody (x : Rex) : List UInt8 → Option Instr
       | some (dg, .reg d, rest') =>
         (Alu.ofDigit dg).bind fun a => (get32 rest').map fun p => .aluRI a d p.1
       | _ => none
+    else if op = 0x83 then
+      match parseModRM x.x x.b rest with
+      | some (dg, .reg d, b :: _) => (Alu.ofDigit dg).map fun a => .aluRI a d (sext8 b)
+      | _ => none
     else if op = 0xF7 then
       match parseModRMReg x.b rest with
       | some (6, s) => some (.div s)
       | _ => none
     else if op = 0xD3 then
       (parseModRMReg x.b rest).bind fun p => (Shift.ofDigit p.1).map fun sh => .shiftCL sh p.2
+    else if op = 0xC1 then
+      match parseModRM x.x x.b rest with
+      | some (dg, .reg d, n :: _) => (Shift.ofDigit dg).map fun sh => .shiftI sh d n
+      | _ => none
     else if op >>> 3 = 0x17 then
-      (get64 rest).map fun p => .movRI (Reg.ofBits x.b op) p.1
+      if x.w then (get64 rest).map fun p => .movRI (Reg.ofBits x.b op) p.1
+      else (get32 rest).map fun p => .movRI (Reg.ofBits x.b op) p.1.toUInt64
     else if op >>> 3 = 0x0A then some (.push (Reg.ofBits x.b op))
     else if op >>> 3 = 0x0B then some (.pop (Reg.ofBits x.b op))
     else if op = 0xE9 then (get32 rest).map fun p => .jmp p.1

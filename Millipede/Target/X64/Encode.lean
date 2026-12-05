@@ -15,10 +15,15 @@ decoder accepts nothing but these canonical choices:
   index register from `r8` to `r15`.
 * A register-to-register `mov` and the ALU operations use the `r/m, reg` opcodes such as `89`
   and `01`.
-* A memory operand always uses `mod = 10` with a 32-bit displacement, as `[base+disp32]` with the
-  SIB byte `24` when the base is `rsp` or `r12`, as `[base+index+disp32]` with a SIB byte of
-  scale 1, or `mod = 00, r/m = 101` as `[rip+disp32]`.
-* An ALU immediate always uses `81 /digit` with a 32-bit immediate, never `83 ib`.
+* A memory operand is `[base+disp]` with the SIB byte `24` when the base is `rsp` or `r12`,
+  `[base+index+disp]` with a SIB byte of scale 1, or `mod = 00, r/m = 101` as `[rip+disp32]`. The
+  displacement takes no bytes (`mod = 00`) when it is 0 and the base is not `rbp` or `r13`, one
+  byte (`mod = 01`) when it is the sign extension of its low byte, and four (`mod = 10`) otherwise.
+* An ALU immediate uses `83 /digit ib` when it is the sign extension of its low byte and
+  `81 /digit id` otherwise.
+* `movRI` uses `B8+r id`, with the prefix `41` only for `r8` to `r15`, when the value is below
+  `2^32`, `REX.W C7 /0 id` when it is the sign extension of its low 32 bits, and `REX.W B8+r io`
+  otherwise.
 * `store8`, encoded `88 /r`, carries a REX prefix with `W = 0` exactly when it is needed, for
   `spl bpl sil dil`, `r8b` to `r15b` or a base or index register from `r8` to `r15`, so the byte register
   is always the low byte of the named register and never `ah ch dh bh`.
@@ -59,12 +64,32 @@ def RM.xhi : RM → Bool
   | .mem (.sib _ i _) => i.1.hi
   | _ => false
 
+/-- Sign-extends 32 bits to 64. -/
+def sext32 (x : UInt32) : UInt64 := UInt64.ofBitVec (x.toBitVec.signExtend 64)
+
+/-- Sign-extends 8 bits to 32. -/
+def sext8 (x : UInt8) : UInt32 := UInt32.ofBitVec (x.toBitVec.signExtend 32)
+
+/-- Whether `v` is the sign extension of its low 32 bits, so that an instruction's 32-bit
+immediate can stand for it. -/
+def fitsI32 (v : UInt64) : Bool := sext32 v.toUInt32 == v
+
+/-- Whether `v` is the sign extension of its low byte, so that an 8-bit field can hold it. -/
+def fitsI8 (v : UInt32) : Bool := sext8 v.toUInt8 == v
+
+/-- The `mod` field and the displacement bytes of a displacement `d` from base register `b`:
+none for 0, unless the base is `rbp` or `r13`, whose `mod = 00` form means something else, one
+byte when `d` fits in one, and four otherwise. -/
+def dispBytes (b : Reg) (d : UInt32) : UInt8 × List UInt8 :=
+  if d = 0 ∧ b.lo ≠ 5 then (0, []) else if fitsI8 d then (1, [d.toUInt8]) else (2, le32 d)
+
 /-- The ModRM byte, the optional SIB byte and the displacement, for the 3-bit field `reg`. -/
 def encModRM (reg : UInt8) : RM → List UInt8
   | .reg r => [modrm 3 reg r.lo]
-  | .mem (.base b d) => modrm 2 reg b.lo :: ((if b.lo = 4 then [0x24] else []) ++ le32 d)
+  | .mem (.base b d) =>
+    modrm (dispBytes b d).1 reg b.lo :: ((if b.lo = 4 then [0x24] else []) ++ (dispBytes b d).2)
   | .mem (.rip d) => modrm 0 reg 5 :: le32 d
-  | .mem (.sib b i d) => modrm 2 reg 4 :: modrm 0 i.1.lo b.lo :: le32 d
+  | .mem (.sib b i d) => modrm (dispBytes b d).1 reg 4 :: modrm 0 i.1.lo b.lo :: (dispBytes b d).2
 
 /-- A `REX.W` instruction with opcode bytes `opc` and a ModRM operand, whose `reg` field is
 `8 * regHi + reg`. -/
@@ -112,7 +137,10 @@ def Reg.needsRex8 (r : Reg) : Bool := r.hi || decide (4 ≤ r.lo)
 /-- The encoder, which gives the canonical bytes of each instruction. -/
 def encode : Instr → List UInt8
   | .movRR d s => encW [0x89] s.hi s.lo (.reg d)
-  | .movRI d imm => rex true false false d.hi :: (0xB8 + d.lo) :: le64 imm
+  | .movRI d imm =>
+    if imm.toUInt32.toUInt64 = imm then (if d.hi then [0x41] else []) ++ (0xB8 + d.lo) :: le32 imm.toUInt32
+    else if fitsI32 imm then encW [0xC7] false 0 (.reg d) ++ le32 imm.toUInt32
+    else rex true false false d.hi :: (0xB8 + d.lo) :: le64 imm
   | .load d m => encW [0x8B] d.hi d.lo (.mem m)
   | .store m s => encW [0x89] s.hi s.lo (.mem m)
   | .load8 d m => encW [0x0F, 0xB6] d.hi d.lo (.mem m)
@@ -126,10 +154,13 @@ def encode : Instr → List UInt8
       0xC6 :: (encModRM 0 (.mem m) ++ [imm])
   | .lea d m => encW [0x8D] d.hi d.lo (.mem m)
   | .aluRR op d s => encW [op.rr] s.hi s.lo (.reg d)
-  | .aluRI op d imm => encW [0x81] false op.digit (.reg d) ++ le32 imm
+  | .aluRI op d imm =>
+    if fitsI8 imm then encW [0x83] false op.digit (.reg d) ++ [imm.toUInt8]
+    else encW [0x81] false op.digit (.reg d) ++ le32 imm
   | .imul d s => encW [0x0F, 0xAF] d.hi d.lo (.reg s)
   | .div s => encW [0xF7] false 6 (.reg s)
   | .shiftCL op d => encW [0xD3] false op.digit (.reg d)
+  | .shiftI op d n => encW [0xC1] false op.digit (.reg d) ++ [n]
   | .setcc c d =>
     (if d.needsRex8 then [rex false false false d.hi] else []) ++
       [0x0F, 0x90 + c.code, modrm 3 0 d.lo]

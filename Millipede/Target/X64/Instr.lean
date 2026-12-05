@@ -16,7 +16,7 @@ The following table gives each instruction's assembly and encoding.
 | constructor | assembly (Intel syntax) | encoding |
 |---|---|---|
 | `movRR d s` | `mov d, s` | `REX.W 89 /r` (mod = 11) |
-| `movRI d imm` | `movabs d, imm64` | `REX.W B8+r io` |
+| `movRI d imm` | `mov d32, imm32`, `mov d, imm32` or `movabs d, imm64` | `[REX] B8+r id`, `REX.W C7 /0 id` or `REX.W B8+r io` |
 | `load d m` | `mov d, QWORD PTR m` | `REX.W 8B /r` |
 | `store m s` | `mov QWORD PTR m, s` | `REX.W 89 /r` |
 | `load8 d m` | `movzx d, BYTE PTR m` | `REX.W 0F B6 /r` (memory operand) |
@@ -25,10 +25,11 @@ The following table gives each instruction's assembly and encoding.
 | `store8I m imm` | `mov BYTE PTR m, imm8` | `[REX] C6 /0 ib` |
 | `lea d m` | `lea d, m` | `REX.W 8D /r` |
 | `aluRR op d s` | `add/or/and/sub/xor/cmp d, s` | `REX.W 01/09/21/29/31/39 /r` |
-| `aluRI op d imm` | `op d, imm32` (sign-extended) | `REX.W 81 /0,1,4,5,6,7 id` |
+| `aluRI op d imm` | `op d, imm` (sign-extended) | `REX.W 83 /0,1,4,5,6,7 ib` or `REX.W 81 /… id` |
 | `imul d s` | `imul d, s` | `REX.W 0F AF /r` |
 | `div s` | `div s` (unsigned `rdx:rax / s`) | `REX.W F7 /6` |
 | `shiftCL op d` | `shl/shr d, cl` | `REX.W D3 /4, /5` |
+| `shiftI op d n` | `shl/shr d, n` | `REX.W C1 /4, /5 ib` |
 | `setcc c d` | `setCC d8` | `[REX] 0F 90+cc /0` |
 | `movzx d s` | `movzx d, s8` | `REX.W 0F B6 /r` |
 | `jcc c rel` | `jCC rel32` | `0F 80+cc cd` |
@@ -38,12 +39,13 @@ The following table gives each instruction's assembly and encoding.
 | `push r` / `pop r` | `push r` / `pop r` | `[41] 50+r` / `[41] 58+r` |
 | `syscall` | `syscall` | `0F 05` |
 
-A memory operand is `[base + disp32]` for any base register, always encoded with a 32-bit
-displacement and mod = 10 and with the SIB byte `24` for `rsp` and `r12`, `[base + index + disp32]`
-with a SIB byte of scale 1 for any base and any index but `rsp` (mod = 10, `REX.X` the index's high
-bit), or `[rip + disp32]`, relative to the end of the instruction. Immediates and displacements are
-stored at their encoded width, with a `UInt32` sign-extended where the hardware does so, so every
-instruction is encodable.
+A memory operand is `[base + disp]` for any base register, with the SIB byte `24` for `rsp` and
+`r12`, `[base + index + disp]` with a SIB byte of scale 1 for any base and any index but `rsp`
+(`REX.X` the index's high bit), or `[rip + disp32]`, relative to the end of the instruction. The
+encoder picks the shortest form of each immediate and displacement: a `mov` of a value below
+`2^32` writes the 32-bit register, which zero-extends, an ALU immediate or a displacement that is
+the sign extension of its low byte takes one byte, and a displacement 0 takes none unless the base
+is `rbp` or `r13`. Every instruction is encodable.
 
 The condition codes are the 14 that depend only on CF, ZF, SF and OF. The parity conditions are
 not modelled, since PF is not part of the state.
@@ -163,6 +165,8 @@ inductive Instr
   | imul (dst src : Reg)
   | div (src : Reg)
   | shiftCL (op : Shift) (dst : Reg)
+  /-- A shift by the constant count `cnt mod 64`. -/
+  | shiftI (op : Shift) (dst : Reg) (cnt : UInt8)
   | setcc (c : Cond) (dst : Reg)
   | movzx (dst src : Reg)
   | jcc (c : Cond) (rel : UInt32)

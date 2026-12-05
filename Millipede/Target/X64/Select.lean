@@ -93,7 +93,7 @@ in the function's own frame. With
 `off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
 `movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
 register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
-`movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
+`mov r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
 same address and stores `b` or its low byte from its register. A function with data keeps its
 block above its slots and save words, so `block x` is `lea x, [rsp + 8w]` with `w` the words below
 the block, so no register holds a base address and all five preserved registers can be locations.
@@ -346,10 +346,6 @@ def stWR : Flat.Width → Reg → Mem → Instr
   | .w8, r, m => .store8 m r
   | .w64, r, m => .store m r
 
-/-- Whether `v` is the sign extension of its low 32 bits, so that an instruction's 32-bit
-immediate can stand for it. -/
-def fitsI32 (v : UInt64) : Bool := sext32 v.toUInt32 == v
-
 /-- `d := n op imm`: `mov d, n` unless `d` is `n`, then `op d, imm32`. -/
 def aluI (op : Alu) (d n : Reg) (i : UInt32) : List Instr :=
   (if d = n then [] else [.movRR d n]) ++ [.aluRI op d i]
@@ -357,16 +353,16 @@ def aluI (op : Alu) (d n : Reg) (i : UInt32) : List Instr :=
 /-- `d := (n c imm)`: `cmp n, imm32`, `setcc`, `movzx`. -/
 def cmpI (c : Cond) (d n : Reg) (i : UInt32) : List Instr := [.aluRI .cmp n i, .setcc c d, .movzx d d]
 
-/-- `d := n shift w` for a constant count `w`: `mov rcx, w` and `shiftR`, after copying `n` into
-`rax` when `n` is `rcx`. -/
+/-- `d := n shift w` for a constant count `w`: `mov d, n` unless `d` is `n`, then a shift of `d`
+by the immediate `w mod 64`. -/
 def shiftI (op : Shift) (d n : Reg) (w : UInt64) : List Instr :=
-  (if n = .rcx then [.movRR .rax .rcx] else []) ++ [.movRI .rcx w] ++
-    shiftR op d (if n = .rcx then .rax else n) .rcx
+  (if d = n then [] else [.movRR d n]) ++ [.shiftI op d (w &&& 63).toUInt8]
 
 /-- The immediate form of `d := n op w`, for `w` a sign-extended 32-bit
 value: an addition into another register by `lea d, [n + imm32]`; `add sub and or xor` by
 `op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by `cmp n, imm32`, `setcc` and
-`movzx`; a multiplication by 1 and an addition of 0 are copies; a shift is `shiftI`. -/
+`movzx`; a multiplication by 1 and an addition of 0 are copies; a shift, and a multiplication by
+another power of two, is `shiftI`. -/
 def binImm (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
   if fitsI32 w then
     match op with
@@ -380,7 +376,9 @@ def binImm (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
     | .ne => some (cmpI .ne d n w.toUInt32)
     | .ult => some (cmpI .b d n w.toUInt32)
     | .ule => some (cmpI .be d n w.toUInt32)
-    | .mul => if w = 1 then some [.movRR d n] else none
+    | .mul => if w = 1 then some [.movRR d n]
+        else if (1 : UInt64) <<< w.toNat.log2.toUInt64 = w then some (shiftI .shl d n w.toNat.log2.toUInt64)
+        else none
     | .shl => some (shiftI .shl d n w)
     | .shr => some (shiftI .shr d n w)
     | _ => none

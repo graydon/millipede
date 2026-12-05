@@ -63,14 +63,14 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 | program | executed mp | O1 | O2 | mp / O1 | code mp | O1 | mp / O1 |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| upper | 1,167,205 | 649,594 | 599,983 | 1.80 | 1,057 | 242 | 4.37 |
-| revchunks | 67,379 | 22,806 | 21,528 | 2.95 | 675 | 246 | 2.74 |
-| frame | 182,961 | 59,759 | 59,742 | 3.06 | 1,554 | 356 | 4.37 |
-| kvsrv | 32,441 | 3,573 | 3,247 | 9.08 | 10,708 | 1,088 | 9.84 |
-| httpd-pipelined | 282,891 | 60,827 | 64,690 | 4.65 | 43,087 | 4,373 | 9.85 |
-| httpd-mixed | 105,602 | 32,049 | 30,289 | 3.30 | 43,087 | 4,373 | 9.85 |
+| upper | 1,167,205 | 649,594 | 599,983 | 1.80 | 753 | 242 | 3.11 |
+| revchunks | 65,075 | 22,806 | 21,528 | 2.85 | 445 | 246 | 1.81 |
+| frame | 182,961 | 59,759 | 59,742 | 3.06 | 1,159 | 356 | 3.26 |
+| kvsrv | 32,213 | 3,573 | 3,247 | 9.02 | 8,433 | 1,088 | 7.75 |
+| httpd-pipelined | 282,870 | 60,827 | 64,690 | 4.65 | 33,546 | 4,373 | 7.67 |
+| httpd-mixed | 105,554 | 32,049 | 30,289 | 3.29 | 33,546 | 4,373 | 7.67 |
 
-The instruction count is 1.8 to 9.1 times that of `gcc -O1` and the code is 2.7 to 9.9 times larger. The worst program, `kvsrv`, spends its hottest loop in a function that reads eight bytes of a slice into a word, from either end. Each iteration tests the loop bound and then the slice bound, tests the direction flag again although it never changes, builds the address in one of two arms, multiplies by `0x100` loaded with `movabs` instead of shifting, and ends with a `jmp` to the test at the top. The function stores its result into a field of its frame and reloads it before returning.
+The instruction count is 1.8 to 9.0 times that of `gcc -O1` and the code is 1.8 to 7.8 times larger. The worst program, `kvsrv`, spends its hottest loop in a function that reads eight bytes of a slice into a word, from either end. Each iteration tests the loop bound and then the slice bound, tests the direction flag again although it never changes, builds the address in one of two arms, adds the byte into a register other than the accumulator's and copies the sum back, and ends with a `jmp` to the test at the top. The function stores its result into a field of its frame and reloads it before returning.
 
 ## Register allocation
 

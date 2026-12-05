@@ -261,6 +261,12 @@ theorem mask63 (y : UInt64) : (y &&& 63) % 64 = y % 64 := by
   rw [this, Nat.and_two_pow_sub_one_eq_mod]
   simp
 
+/-- A multiplication by `2^k` is a shift left by `k`. -/
+theorem mul_shl (x k : UInt64) : x * ((1 : UInt64) <<< k) = x <<< k := by
+  apply UInt64.toBitVec_inj.1
+  simp only [UInt64.toBitVec_mul, UInt64.toBitVec_shiftLeft, UInt64.toBitVec_one, BitVec.shiftLeft_eq']
+  rw [BitVec.shiftLeft_eq_mul_twoPow, BitVec.shiftLeft_eq_mul_twoPow, BitVec.one_mul]
+
 /-- x64 masks a shift count to 6 bits, as Lean's `UInt64` shifts do. -/
 theorem shl_mask (x y : UInt64) : x <<< (y &&& 63) = x <<< y := by
   rw [UInt64.shiftLeft_eq_shiftLeft_mod x (y &&& 63), UInt64.shiftLeft_eq_shiftLeft_mod x y,
@@ -1085,26 +1091,20 @@ def Shift.op : Shift → BinOp
   | .shl => .shl
   | .shr => .shr
 
-/-- A shift by `cl` sets `d` to the Lin shift of `d` by `rcx`, since x64 masks the count to six
-bits as Lean's shifts do. -/
-theorem exec_shift {trap : State → Option State} {t : State} (op : Shift) {d : Reg} {n : Nat} :
-    ∃ t', exec trap (.shiftCL op d) n t = some t' ∧
-      t'.regs.gpr = (t.regs.set d (op.op.eval (t.regs.gpr d) (t.regs.gpr .rcx))).gpr ∧
+/-- A shift by `cl`, or by an immediate count `c`, sets `d` to the Lin shift of `d` by `rcx` or
+`c`, since x64 masks the count to six bits as Lean's shifts do. -/
+theorem exec_shift {trap : State → Option State} {t : State} (op : Shift) {d : Reg} {n : Nat}
+    {i : Instr} {c : UInt64}
+    (hi : i = .shiftCL op d ∧ c = t.regs.gpr .rcx ∨ ∃ k : UInt8, i = .shiftI op d k ∧ c = k.toUInt64) :
+    ∃ t', exec trap i n t = some t' ∧
+      t'.regs.gpr = (t.regs.set d (op.op.eval (t.regs.gpr d) c)).gpr ∧
       t'.mem = t.mem ∧ t'.world = t.world := by
-  simp only [exec]
-  split
-  · rename_i h0
-    refine ⟨_, rfl, ?_, rfl, rfl⟩
-    funext r
-    simp only [State.withRegs_regs, Regs.set]
-    split
-    · subst r
-      cases op
-      · show _ = _ <<< _; rw [← shl_mask, h0, UInt64.shiftLeft_zero]
-      · show _ = _ >>> _; rw [← shr_mask, h0, UInt64.shiftRight_zero]
-    · rfl
-  · refine ⟨_, rfl, ?_, rfl, rfl⟩
-    cases op <;> simp [Shift.eval, Shift.op, BinOp.eval, shl_mask, shr_mask, State.withRegs, Regs.set]
+  -- both forms run the same masked shift, which changes nothing when the masked count is 0
+  rcases hi with ⟨rfl, rfl⟩ | ⟨k, rfl, rfl⟩ <;> simp only [exec] <;> split <;>
+    refine ⟨_, rfl, ?_, rfl, rfl⟩ <;> rename_i h0 <;> funext r <;>
+    simp only [State.withRegs_regs, Regs.set] <;> split <;> (try rfl) <;> subst r <;> cases op <;>
+    simp only [Shift.eval, Shift.op, BinOp.eval, shl_mask, shr_mask] <;>
+    first | rw [← shl_mask, h0, UInt64.shiftLeft_zero] | rw [← shr_mask, h0, UInt64.shiftRight_zero]
 
 /-- `mov d, r` unless `d` is `r` sets `d` to `r` and keeps every other register, memory and the
 world. -/
@@ -1135,7 +1135,7 @@ theorem shiftR_correct {oracle : Oracle} (op : Shift) {s : State} {d n m : Reg} 
   · obtain ⟨s₁, h1, ha1, hk1, hw1⟩ := run_mvIf' (oracle := oracle) (s := s) .rax n hh
     obtain ⟨s₂, h2, hc2, hk2, hw2⟩ := run_mvIf' (oracle := oracle) (s := s₁) .rcx m (by rw [hw1]; exact hh)
     obtain ⟨s₃, e3, g3, -, w3⟩ := exec_shift (trap := linux.trap oracle) (t := s₂) op (d := .rax)
-      (n := (encode (.shiftCL op .rax)).length)
+      (n := (encode (.shiftCL op .rax)).length) (i := .shiftCL op .rax) (Or.inl ⟨rfl, rfl⟩)
     obtain ⟨s₄, h4, hd4, -, -⟩ := run_mvIf (oracle := oracle) (s := s₃) d .rax (by rw [w3, hw2, hw1]; exact hh)
     have hr : runIs (A := arch) linux oracle ((if n = .rax then [] else [.movRR .rax n]) ++
         (if m = .rcx then [] else [.movRR .rcx m]) ++
@@ -1158,33 +1158,28 @@ theorem shiftR_correct {oracle : Oracle} (op : Shift) {s : State} {d n m : Reg} 
       · exact hk1 n hn
     obtain ⟨s₂, h2, hv2, hk2, hw2⟩ := run_mvIf (oracle := oracle) (s := s₁) d n (by rw [hw1]; exact hh)
     obtain ⟨s₃, e3, g3, -, w3⟩ := exec_shift (trap := linux.trap oracle) (t := s₂) op (d := d)
-      (n := (encode (.shiftCL op d)).length)
+      (n := (encode (.shiftCL op d)).length) (i := .shiftCL op d) (Or.inl ⟨rfl, rfl⟩)
     refine ⟨s₃, by rw [runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some]
                    exact runIs_one (by rw [hw2, hw1]; exact hh) e3, ?_⟩
     simp [g3, hv2, hn1, hk2 .rcx (Ne.symm hc.2), hc1]
 
-/-- `shiftI` sets `d` to `n` shifted by `w`. -/
+/-- `shiftI` sets `d` to `n` shifted by `w`: it copies `n` into `d` and shifts `d` by `w mod 64`,
+which is the shift by `w`. -/
 theorem shiftI_correct {oracle : Oracle} (op : Shift) {s : State} {d n : Reg} {w : UInt64}
     (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux oracle (shiftI op d n w) s = some s' ∧
       s'.regs.gpr d = op.op.eval (s.regs.gpr n) w := by
-  obtain ⟨s₁, h1, hv1, hw1⟩ : ∃ s₁ : State, runIs (A := arch) linux oracle
-      ((if n = .rcx then [.movRR .rax .rcx] else []) ++ [.movRI .rcx w]) s = some s₁ ∧
-      s₁.regs.gpr (if n = .rcx then .rax else n) = s.regs.gpr n ∧ s₁.regs.gpr .rcx = w ∧
-      s₁.world = s.world := by
-    by_cases hn : n = .rcx
-    · subst hn
-      refine ⟨(s.upd .rax (s.regs.gpr .rcx) (encode (.movRR .rax .rcx)).length).upd .rcx w
-        (encode (.movRI .rcx w)).length, ?_, by simp, by simp, rfl⟩
-      rw [ite_eq_left rfl, List.singleton_append, runIs_cons' hh exec_mv]
-      exact runIs_one (by simpa using hh) rfl
-    · refine ⟨s.upd .rcx w (encode (.movRI .rcx w)).length, ?_, by simp [hn], by simp, rfl⟩
-      rw [ite_eq_right hn, List.nil_append]
-      exact runIs_one hh rfl
-  obtain ⟨s₂, h2, hv2⟩ := shiftR_correct (oracle := oracle) op (s := s₁) (d := d)
-    (n := if n = .rcx then .rax else n) (m := .rcx) (by decide) (by rw [hw1.2]; exact hh)
-  refine ⟨s₂, by unfold shiftI; rw [runIs_append, h1, Option.bind_some]; exact h2, ?_⟩
-  rw [hv2, hv1, hw1.1]
+  obtain ⟨s₁, h1, hv1, -, hw1⟩ := run_mvIf (oracle := oracle) (s := s) d n hh
+  obtain ⟨s₂, e2, g2, -, -⟩ := exec_shift (trap := linux.trap oracle) (t := s₁) op (d := d)
+    (n := (encode (.shiftI op d (w &&& 63).toUInt8)).length) (Or.inr ⟨(w &&& 63).toUInt8, rfl, rfl⟩)
+  refine ⟨s₂, by unfold shiftI; rw [runIs_append, h1, Option.bind_some]
+                 exact runIs_one (by rw [hw1]; exact hh) e2, ?_⟩
+  have hc : (w &&& 63).toUInt8.toUInt64 = w &&& 63 := by
+    apply UInt64.toNat_inj.1
+    simp only [UInt8.toNat_toUInt64, UInt64.toNat_toUInt8, UInt64.toNat_and]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt Nat.and_le_right (by decide))
+  rw [g2, Regs.set_gpr_same, hv1, hc]
+  cases op <;> simp [Shift.op, BinOp.eval, shl_mask, shr_mask]
 
 /-- The condition `binR` sets for a comparison. -/
 def cmpCond : BinOp → Cond
@@ -1312,6 +1307,15 @@ theorem binImm_correct {oracle : Oracle} {op : BinOp} {d n : Reg} {w : UInt64}
       split at h
       · rename_i h1; subst h1; cases h
         exact ⟨_, runIs_one hh exec_mv, by simp [binRes_of (op := .mul) rfl, BinOp.eval]⟩
+      split at h
+      · -- a multiplication by `2^k` is the shift by `k`
+        rename_i hk; cases h; rw [binRes_of rfl]
+        obtain ⟨s', h1, h2⟩ := shiftI_correct (oracle := oracle) .shl (d := d) (n := n)
+          (w := w.toNat.log2.toUInt64) hh
+        refine ⟨s', h1, ?_⟩
+        rw [h2]; show _ = s.regs.gpr n * w
+        conv => rhs; rw [← hk]
+        rw [mul_shl]; rfl
       · cases h
     case shl => cases h; rw [binRes_of rfl]; exact shiftI_correct .shl hh
     case shr => cases h; rw [binRes_of rfl]; exact shiftI_correct .shr hh
@@ -1651,8 +1655,8 @@ theorem binImm_okIn {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
   unfold binImm at h
   by_cases hm : fitsI32 w = true
   · simp only [hm, ite_true] at h
-    cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (try split at h) <;>
-      (try cases h) <;> (try subst h) <;> (try simp only [aluI, cmpI, shiftI, shiftR]) <;>
+    cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (repeat' split at h) <;>
+      (try cases h) <;> (try subst h) <;> (try simp only [aluI, cmpI, shiftI]) <;>
       (repeat' split) <;>
       simp [Instr.okIn, Instr.writes, Instr.branches, Instr.stores, Alu.writes, Reg.scratch, binKill]
   · simp only [hm] at h; cases h
@@ -1662,7 +1666,7 @@ theorem binImm_pos {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
   unfold binImm at h
   by_cases hm : fitsI32 w = true
   · simp only [hm, ite_true] at h
-    cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (try split at h) <;>
+    cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (repeat' split at h) <;>
       (try cases h) <;> (try subst h) <;> (repeat' split) <;> simp [aluI, cmpI, shiftI] <;> omega
   · simp only [hm] at h; cases h
 

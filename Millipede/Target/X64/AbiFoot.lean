@@ -208,7 +208,7 @@ theorem exec_narrow {trap : State → Option State} (ht : TrapNarrow trap) {i : 
       split at he
       · rw [ite_eq_left ‹_›]; cases he; exact ⟨m, rfl, h⟩
       · cases he
-  | shiftCL op d =>
+  | shiftCL op d | shiftI op d _ =>
     simp only [exec, State.withRegs] at he ⊢
     split at he
     · rw [ite_eq_left ‹_›]; cases he; exact ⟨m, rfl, h⟩

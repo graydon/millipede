@@ -28,15 +28,17 @@ example : encode (.movRR .rax .rbx) = [0x48, 0x89, 0xD8] := by decide
 example : encode (.movRR .r8 .r15) = [0x4D, 0x89, 0xF8] := by decide
 example : encode (.movRI .r9 0x1122334455667788) =
     [0x49, 0xB9, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11] := by decide
-example : encode (.load .rax (.base .rbp 0xFFFFFFF8)) = [0x48, 0x8B, 0x85, 0xF8, 0xFF, 0xFF, 0xFF] := by
+example : encode (.movRI .r9 5) = [0x41, 0xB9, 5, 0, 0, 0] := by decide
+example : encode (.movRI .rax 0xFFFFFFFFFFFFFFFF) = [0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF] := by decide
+example : encode (.load .rax (.base .rbp 0xFFFFFFF8)) = [0x48, 0x8B, 0x45, 0xF8] := by
   decide
-example : encode (.store (.base .rsp 16) .rax) = [0x48, 0x89, 0x84, 0x24, 0x10, 0, 0, 0] := by
+example : encode (.store (.base .rsp 16) .rax) = [0x48, 0x89, 0x44, 0x24, 0x10] := by
   decide
-example : encode (.store (.base .r12 0) .r13) = [0x4D, 0x89, 0xAC, 0x24, 0, 0, 0, 0] := by decide
+example : encode (.store (.base .r12 0) .r13) = [0x4D, 0x89, 0x2C, 0x24] := by decide
 example : encode (.lea .rsi (.rip 0x10)) = [0x48, 0x8D, 0x35, 0x10, 0, 0, 0] := by decide
 example : encode (.aluRR .sub .rsp .rcx) = [0x48, 0x29, 0xCC] := by decide
-example : encode (.aluRI .add .rsp 0x10) = [0x48, 0x81, 0xC4, 0x10, 0, 0, 0] := by decide
-example : encode (.aluRI .cmp .r11 5) = [0x49, 0x81, 0xFB, 5, 0, 0, 0] := by decide
+example : encode (.aluRI .add .rsp 0x10) = [0x48, 0x83, 0xC4, 0x10] := by decide
+example : encode (.aluRI .cmp .r11 0x1000) = [0x49, 0x81, 0xFB, 0, 0x10, 0, 0] := by decide
 example : encode (.imul .r8 .rcx) = [0x4C, 0x0F, 0xAF, 0xC1] := by decide
 example : encode (.div .r11) = [0x49, 0xF7, 0xF3] := by decide
 example : encode (.shiftCL .shr .rax) = [0x48, 0xD3, 0xE8] := by decide
@@ -52,39 +54,43 @@ example : encode (.push .rbp) = [0x55] := by decide
 example : encode (.push .r12) = [0x41, 0x54] := by decide
 example : encode (.pop .r15) = [0x41, 0x5F] := by decide
 example : encode .syscall = [0x0F, 0x05] := by decide
-example : encode (.load8 .rax (.base .rbx 0)) = [0x48, 0x0F, 0xB6, 0x83, 0, 0, 0, 0] := by decide
-example : encode (.store8 (.base .rbx 0) .rcx) = [0x88, 0x8B, 0, 0, 0, 0] := by decide
-example : encode (.store8 (.base .rbx 0) .rsi) = [0x40, 0x88, 0xB3, 0, 0, 0, 0] := by decide
-example : encode (.store8 (.base .r12 4) .rax) = [0x41, 0x88, 0x84, 0x24, 4, 0, 0, 0] := by decide
+example : encode (.load8 .rax (.base .rbx 0)) = [0x48, 0x0F, 0xB6, 0x03] := by decide
+example : encode (.store8 (.base .rbx 0) .rcx) = [0x88, 0x0B] := by decide
+example : encode (.store8 (.base .rbx 0) .rsi) = [0x40, 0x88, 0x33] := by decide
+example : encode (.store8 (.base .r12 4) .rax) = [0x41, 0x88, 0x44, 0x24, 4] := by decide
 /-- `88 B3` is rejected, because without REX register 6 is `dh`, which is not modelled. -/
-example : decode [0x88, 0xB3, 0, 0, 0, 0] = none := by decide
-example : decode [0x40, 0x88, 0xB3, 0, 0, 0, 0] = some (.store8 (.base .rbx 0) .rsi, 7) := by
+example : decode [0x88, 0x33] = none := by decide
+example : decode [0x40, 0x88, 0x33] = some (.store8 (.base .rbx 0) .rsi, 3) := by
   decide
 
 example : decode [0x48, 0x89, 0xD8, 0xC3] = some (.movRR .rax .rbx, 3) := by decide
-example : decode [0x4D, 0x89, 0xAC, 0x24, 0, 0, 0, 0] = some (.store (.base .r12 0) .r13, 8) := by
+example : decode [0x4D, 0x89, 0x2C, 0x24] = some (.store (.base .r12 0) .r13, 4) := by
   decide
 example : decode [0x41, 0x54] = some (.push .r12, 2) := by decide
 -- `[base + index + disp32]`: `REX.B` the base's and `REX.X` the index's high bit, scale 1
-example : encode (.load .rax (.sib .r11 ⟨.rbx, nofun⟩ 8)) = [0x49, 0x8B, 0x84, 0x1B, 8, 0, 0, 0] := by
+example : encode (.load .rax (.sib .r11 ⟨.rbx, nofun⟩ 8)) = [0x49, 0x8B, 0x44, 0x1B, 8] := by
   decide
-example : encode (.store8 (.sib .rax ⟨.r12, nofun⟩ 0) .rcx) = [0x42, 0x88, 0x8C, 0x20, 0, 0, 0, 0] := by
+example : encode (.store8 (.sib .rax ⟨.r12, nofun⟩ 0) .rcx) = [0x42, 0x88, 0x0C, 0x20] := by
   decide
-example : decode [0x42, 0x88, 0x8C, 0x20, 0, 0, 0, 0] = some (.store8 (.sib .rax ⟨.r12, nofun⟩ 0) .rcx, 8) := by
+example : decode [0x42, 0x88, 0x0C, 0x20] = some (.store8 (.sib .rax ⟨.r12, nofun⟩ 0) .rcx, 4) := by
   decide
 -- a SIB byte with scale 2 is not canonical
-example : decode [0x49, 0x8B, 0x84, 0x5B, 8, 0, 0, 0] = none := by decide
+example : decode [0x49, 0x8B, 0x44, 0x5B, 8] = none := by decide
 
 /-! ## 2. Rejections -/
 
 /-- `mov rax, rbx` in its `8B` form, which is not canonical. -/
 example : decode [0x48, 0x8B, 0xC3] = none := by decide
-/-- `add rax, 1` with an 8-bit immediate, the `83` form, which is not canonical. -/
-example : decode [0x48, 0x83, 0xC0, 0x01] = none := by decide
-/-- `mov rax, [rbp-8]` with an 8-bit displacement. -/
-example : decode [0x48, 0x8B, 0x45, 0xF8] = none := by decide
-/-- `[rsp+disp32]` with a SIB byte other than `24`. -/
-example : decode [0x48, 0x89, 0x84, 0x20, 0x10, 0, 0, 0] = none := by decide
+/-- `add rax, 1` with a 32-bit immediate, which is not canonical since one byte holds it. -/
+example : decode [0x48, 0x81, 0xC0, 0x01, 0, 0, 0] = none := by decide
+/-- `mov rax, [rbp-8]` with a 32-bit displacement, which is not canonical since one byte holds it. -/
+example : decode [0x48, 0x8B, 0x85, 0xF8, 0xFF, 0xFF, 0xFF] = none := by decide
+/-- `mov rax, [rbx]` with an 8-bit displacement 0, which is not canonical. -/
+example : decode [0x48, 0x8B, 0x43, 0] = none := by decide
+/-- `movabs rax, 5`, which is not canonical since `mov eax, 5` sets the same value. -/
+example : decode [0x48, 0xB8, 5, 0, 0, 0, 0, 0, 0, 0] = none := by decide
+/-- `[rsp+disp8]` with a SIB byte other than `24`. -/
+example : decode [0x48, 0x89, 0x44, 0x20, 0x10] = none := by decide
 /-- `rex sete al`, with a superfluous REX prefix. -/
 example : decode [0x40, 0x0F, 0x94, 0xC0] = none := by decide
 /-- `push rax` with a superfluous REX prefix. -/
@@ -223,22 +229,31 @@ def hexByte (b : UInt8) : String :=
   let s := String.ofList (Nat.toDigits 16 b.toNat)
   if s.length = 1 then "0" ++ s else s
 
+/-- A displacement from base `b` as objdump prints it, which is nothing when it is not encoded. -/
+def dispText (b : Reg) (d : UInt32) : String :=
+  let v := (sext32 d).toBitVec.toInt
+  if (dispBytes b d).1 = 0 then "" else if v < 0 then "-" ++ hex v.natAbs else "+" ++ hex v.toNat
+
+/-- The name of the low 32 bits of the register. -/
+def name32 (r : Reg) : String :=
+  match r with
+  | .rax => "eax" | .rcx => "ecx" | .rdx => "edx" | .rbx => "ebx"
+  | .rsp => "esp" | .rbp => "ebp" | .rsi => "esi" | .rdi => "edi"
+  | r => r.name ++ "d"
+
 /-- A memory operand as objdump prints it, plus the `# target` comment for rip-relative ones. -/
 def memText (next : UInt64) : Mem → String × String
-  | .base b d =>
-    let v := (sext32 d).toBitVec.toInt
-    (s!"[{b.name}" ++ (if v < 0 then "-" ++ hex v.natAbs else "+" ++ hex v.toNat) ++ "]", "")
+  | .base b d => (s!"[{b.name}" ++ dispText b d ++ "]", "")
   | .rip d => (s!"[rip+{hex (sext32 d).toNat}]", s!" # {hex (next + sext32 d).toNat}")
-  | .sib b i d =>
-    let v := (sext32 d).toBitVec.toInt
-    (s!"[{b.name}+{i.1.name}*1" ++ (if v < 0 then "-" ++ hex v.natAbs else "+" ++ hex v.toNat) ++ "]",
-      "")
+  | .sib b i d => (s!"[{b.name}+{i.1.name}*1" ++ dispText b d ++ "]", "")
 
 /-- Intel-syntax text of `i` as objdump prints it, `next` being the next instruction's
 address. -/
 def text (next : UInt64) : Instr → String
   | .movRR d s => s!"mov {d.name},{s.name}"
-  | .movRI d imm => s!"movabs {d.name},{hex imm.toNat}"
+  | .movRI d imm =>
+    if imm.toUInt32.toUInt64 = imm then s!"mov {name32 d},{hex imm.toNat}"
+    else if fitsI32 imm then s!"mov {d.name},{hex imm.toNat}" else s!"movabs {d.name},{hex imm.toNat}"
   | .load d m => let (t, c) := memText next m; s!"mov {d.name},QWORD PTR {t}{c}"
   | .store m s => let (t, c) := memText next m; s!"mov QWORD PTR {t},{s.name}{c}"
   | .load8 d m => let (t, c) := memText next m; s!"movzx {d.name},BYTE PTR {t}{c}"
@@ -252,6 +267,8 @@ def text (next : UInt64) : Instr → String
   | .div s => s!"div {s.name}"
   | .shiftCL .shl d => s!"shl {d.name},cl"
   | .shiftCL .shr d => s!"shr {d.name},cl"
+  | .shiftI .shl d n => s!"shl {d.name},{hex n.toNat}"
+  | .shiftI .shr d n => s!"shr {d.name},{hex n.toNat}"
   | .setcc c d => s!"set{c.name} {d.name8}"
   | .movzx d s => s!"movzx {d.name},{s.name8}"
   | .jcc c rel => s!"j{c.name} {hex (next + sext32 rel).toNat}"
@@ -273,7 +290,8 @@ def idxs : List Idx := Reg.all.filterMap fun r => if h : r = .rsp then none else
 def sample : List Instr :=
   (Reg.all.flatMap fun d => Reg.all.map fun s => .movRR d s) ++
   (Reg.all.map fun d => .movRI d 0x1122334455667788) ++
-  [.movRI .rax 0, .movRI .rcx 0xFFFFFFFFFFFFFFFF] ++
+  [.movRI .rax 0, .movRI .rcx 0xFFFFFFFFFFFFFFFF, .movRI .r9 5, .movRI .r15 0xFFFFFFFF,
+    .movRI .rdx 0xFFFFFFFF80000000, .movRI .r12 0x80000000] ++
   (Reg.all.flatMap fun b => [Instr.load .rax (.base b 0x10), .store (.base b 0xFFFFFFF8) .r9,
     .load b (.base .rsp 8), .store (.base .rbp 0) b, .lea b (.base b 0x80000000)]) ++
   (imm32s.flatMap fun d => [Instr.load .r13 (.rip d), .store (.rip d) .rdx, .lea .rdi (.rip d),
@@ -297,7 +315,7 @@ def sample : List Instr :=
   (Alu.all.flatMap fun op => imm32s.map fun imm => Instr.aluRI op .r10 imm) ++
   (Alu.all.flatMap fun op => Reg.all.map fun d => Instr.aluRI op d 0x10) ++
   (Reg.all.flatMap fun d => [Instr.imul d (Reg.all.getD ((d.num + 3) % 16) .rax), .div d,
-    .shiftCL .shl d, .shiftCL .shr d, .movzx d (Reg.all.getD ((d.num + 7) % 16) .rax),
+    .shiftCL .shl d, .shiftCL .shr d, .shiftI .shl d 8, .shiftI .shr d 63, .movzx d (Reg.all.getD ((d.num + 7) % 16) .rax),
     .push d, .pop d]) ++
   (Cond.all.flatMap fun c => Reg.all.map fun d => Instr.setcc c d) ++
   (Cond.all.flatMap fun c => [Instr.jcc c 0, .jcc c 0xFFFFFF00, .jcc c 0x1000]) ++
