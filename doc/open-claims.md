@@ -266,6 +266,12 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+An import's interface contract gives the hook of a call by signature (`ImpIface.sigHook`,
+Millipede/Link/ImpSigHook.lean) only for an interface without `&mut` outputs whose parameters are
+words or references, with at most six argument words and a result in words. A result through
+memory needs an aligned result address, which `SigHookSound` does not promise, so that case is
+proved as `SigHookSoundAligned` and waits for `SigHookSound` to carry the alignment.
+
 Debug information is partial. Only x64 keeps a frame-pointer chain, since arm64 code writes no
 `x29` record. A function's line table places its statements only when its selected code has a
 cost tick for each node of its Core term, so a function that a Core pass rewrote, such as one
@@ -333,6 +339,20 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
   compiled layout that the proof of the build must confirm.
+- `ImpSigHook.Statement` — Millipede/Link/ExportRealize.lean — that imports meeting their interfaces
+  (`ImpsIface`) give hooks that realize their meanings before register allocation. `ImpIface.sigHook`
+  (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning
+  in words, with at most six words; results through memory need `SigHookSound` to say the result
+  address is aligned.
+- `OwnRealizes.Statement` — Millipede/Link/ExportRealize.lean — that each own member's compiled function,
+  called by signature, realizes its member's meaning within its body's steps (`SigFnRealizes`). It needs
+  the run of a function from its entry (`fnSigEntry_mhyp`) through `lowerM_soundR` to its return, and
+  an induction over the library's order with `resolveOwn_step` for own calls.
+- `ExportMachine.Statement` — Millipede/Link/ExportRealize.lean — that an export's function realizing its
+  member before register allocation gives the machine export that meets the interface (`ExportRealizes`),
+  through register allocation, selection and the object. `exportRealizes_of` composes the three statements
+  for a build described by `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean, a hypothesis until the build
+  lowers the library itself), and takes the safety of every member's body, which `ModuleSimI` does not give.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through

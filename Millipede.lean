@@ -359,3 +359,7 @@ public import Millipede.Object.ModuleIfaceView
 public import Millipede.Target.X64.Models
 public import Millipede.Object.Slack
 public import Millipede.Core.CallStack
+public import Millipede.Link.ImpSigHook
+public import Millipede.Link.FnSigEntry
+public import Millipede.Link.BuildIFactsHyp
+public import Millipede.Link.ExportRealize
