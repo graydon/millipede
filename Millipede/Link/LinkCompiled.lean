@@ -44,7 +44,7 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
     obtain ⟨hP, ht⟩ := hsub P List.mem_cons_self
     have hlen : (P.out.imports.map (resolve avail)).length = P.base := by simp
     have hshape : ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
-        ImpShape P.k (Compile.x64C P.o) P.out g e := by
+        ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
       intro g e he
       simp only [List.getElem?_map, Option.map_eq_some_iff] at he
       obtain ⟨sg, hsg, rfl⟩ := he
@@ -58,7 +58,8 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
       obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
       have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
       exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, (C P hP).words ht j,
-        Part.expsRead (C P hP) _ j fn ((C P hP).words ht j) hlen hshape hj hex, hshape⟩
+        Part.expsRead (C P hP).toI _ j fn hlen (ImpShapeW.toAll hshape) hj hex,
+        ImpShapeW.toAll hshape⟩
 
 /-- A quiet run that passes no state of `avoid` passes no state of a smaller predicate `avoid'`. -/
 theorem QuietAt.mono {addr : UInt64} {Ctx : Memory → Prop}
@@ -209,7 +210,7 @@ theorem resolve_shapes {all : List Part} {o : Compile.Options} (C : ∀ P ∈ al
     {avail : List Export} (hav : ∀ e ∈ avail, ExpOf all e)
     (hi : ∀ sg ∈ P.out.imports, ∃ e ∈ avail, e.name = sg.name) :
     ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
-      ImpShape P.k (Compile.x64C P.o) P.out g e := by
+      ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
   intro g e he
   simp only [List.getElem?_map, Option.map_eq_some_iff] at he
   obtain ⟨sg, hsg, rfl⟩ := he
@@ -235,7 +236,7 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
       (∀ e ∈ avail, ExpOf all e) → Resolves avail ps →
       (∀ e ∈ avail, QuietHolds symTab Ctx (fun t => sitesOf symTab (ps ++ later) t.regs.rip) e) →
       (∀ N ∈ modulesOf avail ps, ∃ P ∈ ps, N = moduleOf P N.imps ∧ N.imps.length = P.base ∧
-        (∀ g e, N.imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) ∧
+        (∀ g e, N.imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e) ∧
         ∀ e ∈ N.imps, QuietHolds symTab Ctx (fun t => P.site symTab t.regs.rip) e) ∧
       ∀ e ∈ availOf avail ps, QuietHolds symTab Ctx (fun t => sitesOf symTab later t.regs.rip) e
   | _, [], _, _, _, _, _, _, hqa => ⟨by simp [modulesOf], by simpa [availOf] using hqa⟩
@@ -261,7 +262,7 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
     have hexp : ∀ e ∈ (moduleOf P imps).exps,
         QuietHolds symTab Ctx (fun t => sitesOf symTab (ps ++ later) t.regs.rip) e :=
       Part.exps_quiet (sitesOf symTab (ps ++ later)) (C P hP).run (C P hP).sel ht (C P hP).cg
-        (C P hP).live (C P hP).ar (List.length_map _) hshape hst hre
+        (C P hP).live (C P hP).ar (List.length_map _) (ImpShapeW.toAll hshape) hst hre
         (fun m h => hl m h P List.mem_cons_self) (hdist P List.mem_cons_self) hout
         fun e he => (hqa e (himps e he)).mono fun t h => by
           simp only [sitesOf, Part.site, List.cons_append, List.any_cons, Bool.or_eq_true] at h ⊢
@@ -277,7 +278,8 @@ theorem link_quiet {all : List Part} {o : Compile.Options}
           have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
           exact ⟨P, hP, _, j, fn, hj, hex, by simp, rfl,
             ((C P hP).words ht) j,
-            Part.expsRead (C P hP) _ j fn ((C P hP).words ht j) (by simp) hshape hj hex, hshape⟩)
+            Part.expsRead (C P hP).toI _ j fn (by simp) (ImpShapeW.toAll hshape) hj hex,
+            ImpShapeW.toAll hshape⟩)
         hr
         (fun e he => (List.mem_append.1 he).elim (fun he => (hqa e he).mono fun t h => hmono _ h)
           fun he => hexp e he)
@@ -312,7 +314,7 @@ theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
     (hres : Resolves [] ps) (ht : ∀ P ∈ ps, P.s.top = none)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) :
     (topImps ps T).length = T.base ∧
-      ∀ g e, (topImps ps T)[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e := by
+      ∀ g e, (topImps ps T)[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e := by
   refine ⟨by simp [topImps], fun g e he => ?_⟩
   simp only [topImps, List.getElem?_map, Option.map_eq_some_iff] at he
   obtain ⟨sg, hsg, rfl⟩ := he
@@ -432,7 +434,7 @@ theorem link_avail_holds {ps later : List Part} {o : Compile.Options}
   obtain ⟨P', hP', hNP, hlen, hsh, hq'⟩ := hquiet.1 N hN
   have hpl : P'.Placed N.imps symTab Ctx := { distinct := hdist P' hP', quiet := hq' }
   rw [hNP]
-  exact Part.exps_hold (Part.abi (C P' (sub P' hP')) (ht P' hP') N.imps hlen hsh) (C P' (sub P' hP')).ar
+  exact Part.exps_hold (Part.abi (C P' (sub P' hP')) (ht P' hP') N.imps hlen (ImpShapeW.toAll hsh)) (C P' (sub P' hP')).ar
     hst hre (hl · · P' hP') himps hpl
 
 open Millipede.X64 in

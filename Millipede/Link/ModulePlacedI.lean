@@ -15,69 +15,69 @@ describes (`ImpShapeI`). This module proves what the machine gives such a module
 places it, its exports meet their contracts (`ModulePlaced`), and each of its exports has the shape
 of the signature the module exports for it, so it can stand for an import of another module.
 
-Both are proved when the calls lend no memory. A module whose imports all take only words calls
-each of them as the word-only machinery of `Part.exps_hold` expects, because a word-only signature
-lends no range, so its import owns no byte and shares none (`ImpShapeI.toImpShape`). An export's
-shape holds for every convention except that its meaning reads only the bytes lent to it, which is
-proved for exports that take only words. The cases with references are open claims, stated below
-with what blocks them.
+Both hold for imports and exports that take references, when every argument word that lends a range
+to an import is live at the import's entry in the module's view (`ImpsLendLive`). An import then
+reads only argument words live at its entry, so an import shaped by its signature can stand for the
+signature's stub (`ImpShapeI.toImpShape`). Each call of an import lends bytes of the caller's blocks
+because an export's answer says so of every call it makes (`CallsLend`), and an export reads only
+the bytes lent to it because its open run reads only its blocks and bytes it wrote
+(`Part.expsRead`).
 
 ## Theorem map
 
-- `ImpShapeI.toImpShape`: an import shaped by a word-only signature has the word-only `ImpShape`.
-- `ImpsShaped.impShape`: every import of a part whose imported signatures take only words has
-  `ImpShape` at its index, from `ImpShapeI.toImpShape`.
-- `Part.modulePlacedW`: a compiled part without the entry function whose imported signatures take
-  only words meets `ModulePlaced`, from `ImpsShaped.impShape`, `Part.abiFor_of`, `Part.exps_hold`
-  and `Part.exps_quiet`. `ModulePlacedRef.Statement` is the claim for imports that take references.
-- `Part.exp_keepsI`, `Part.sig_stack_leI`: an export keeps every byte it does not own, and its
-  stack is within the stack its signature records, for every convention.
+- `ImpShapeI.toImpShape`: an import shaped by its signature, whose lending words are live at the
+  signature's entry, has `ImpShape`.
+- `ImpsShaped.impShape`: every import of a part has `ImpShape` at its index, from
+  `ImpShapeI.toImpShape`.
+- `Part.modulePlacedI`: a compiled part without the entry function meets `ModulePlaced`, from
+  `ImpsShaped.impShape`, `Part.abiFor_of`, `Part.exps_hold` and `Part.exps_quiet`.
+- `Part.sig_stack_leI`: an export's stack is within the stack its signature records.
 - `Part.impShapeI_exp`: an export of a compiled part that reads only the bytes lent to it
-  (`Part.ExpReadI`) has the shape of its exported signature, from the two lemmas above.
-- `Part.expReadI_words`: an export of a part all of whose signatures take only words reads only
-  the bytes lent to it, from `Part.expsRead`. `ExpReadLent.Statement` is the claim for references.
+  (`Part.ExpReadI`) has the shape of its exported signature, from `Part.exp_keeps` and
+  `Part.sig_stack_leI`.
+- `Part.expReadI`: each export of a compiled part reads only the bytes lent to it, from
+  `Part.expsRead` and `ImpsShaped.impShape`.
 - `BuildIFacts.exportShape`: each export of the body-free build has a machine export of its name
-  with the shape of a signature the part exports, the shape part of `ExportRealizes`.
+  with the shape of a signature the part exports, the shape part of `ExportRealizes`, from
+  `Part.impShapeI_exp` and `Part.expReadI`.
 -/
 
 namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
-/-! ## Imports that take only words -/
+/-! ## Imports shaped by their signatures -/
 
-/-- An import shaped by a signature that takes only words owns no byte, since the convention lends
-it no range. -/
-theorem ImpShapeI.ownsNone {k c : Nat} {sg : Mod.Sig} {e : Export} (h : ImpShapeI k c sg e)
-    (hw : sg.conv.Words) (args : List UInt64) (a : UInt64) : ¬ e.sig.Owned args a := by
-  simp [Sig.Owned, h.data, SigConv.lent, SigConv.ranges_words hw]
+/-- Every argument word that lends a range to an import of part `P` is live at the import's entry in
+the signature `P` recorded for it, so the call block moves the word into its register. The view of
+an import from its convention alone (`Mod.stubAtAbi`) gives this. This is proof-only. -/
+def ImpsLendLive (P : Part) : Prop :=
+  ∀ sg ∈ P.out.imports, ∀ j, sg.conv.lendsAt j = true → P.k + Compile.x64Args.getD j 0 ∈ sg.live
 
-/-- An import shaped by a signature that takes only words shares no range. -/
-theorem ImpShapeI.sharesNone {k c : Nat} {sg : Mod.Sig} {e : Export} (h : ImpShapeI k c sg e)
-    (hw : sg.conv.Words) (args : List UInt64) : e.sig.shared args = [] := by
-  simp [h.shared, SigConv.shared, SigConv.ranges_words hw]
+/-- A part whose imported signatures take only words lends through no argument word. -/
+theorem ImpsLendLive.of_words {P : Part} (hw : ∀ sg ∈ P.out.imports, sg.conv.Words) : ImpsLendLive P :=
+  fun sg hsg j hj => by rw [SigConv.lendsAt_words (hw sg hsg)] at hj; cases hj
 
-/-- An import shaped by a signature that takes only words, which a module recorded as its import
-`g`, has the word-only shape `ImpShape` at `g`: it owns and shares no byte, so the bytes lent to it
-are the bytes it owns, and no argument word lends a range, so each word it reads is live at the
-signature's entry. -/
+/-- An import shaped by a signature, which a module recorded as its import `g` and whose lending
+argument words are live at the signature's entry, has the shape `ImpShape` at `g`: each word it
+reads is live at the signature's entry, because the signature's shape makes it live or a lending
+word. -/
 theorem ImpShapeI.toImpShape {k c : Nat} {sg : Mod.Sig} {e : Export} (h : ImpShapeI k c sg e)
-    (hw : sg.conv.Words) {out : Mod.Out} {g : Nat} (hg : out.imports[g]? = some sg) :
+    (hlive : ∀ j, sg.conv.lendsAt j = true → k + Compile.x64Args.getD j 0 ∈ sg.live)
+    {out : Mod.Out} {g : Nat} (hg : out.imports[g]? = some sg) :
     ImpShape k c out g e := by
   have hsame : ∀ sg', out.imports[g]? = some sg' → sg' = sg := fun sg' h' => by
     rw [hg] at h'; exact (Option.some.inj h').symm
   exact
     { sig := ⟨sg, hg, h.name, h.rets⟩
-      ownsNone := h.ownsNone hw
-      sharesNone := h.sharesNone hw
       fits := h.fits
-      onOwned := h.onLent.onOwned (h.sharesNone hw)
-      preOnOwned := h.preOnLent.preOnOwned (h.sharesNone hw)
+      onLent := h.onLent
+      preOnLent := h.preOnLent
       keeps := h.keeps
       retsLen := h.retsLen
       reads := fun sg' h' j hj hr => by
         rw [hsame sg' h']
-        exact (h.reads j hj hr).resolve_right (by simp [SigConv.lendsAt_words hw])
+        exact (h.reads j hj hr).elim id (hlive j)
       stack := fun sg' h' => hsame sg' h' ▸ h.stack
       stackLe := fun sg' h' => hsame sg' h' ▸ h.stackLe
       fit := fun sg' h' => hsame sg' h' ▸ h.fit
@@ -102,89 +102,40 @@ theorem imps_named {P : Part} {imps : List Export}
   exact ⟨_, List.getElem?_eq_getElem hg, hx⟩
 
 /-- Each machine import of a part, named as its imported signatures and shaped by them, has the
-word-only shape at its index when every imported signature takes only words. -/
+shape `ImpShape` at its index when the lending argument words of the signatures are live at their
+entries. -/
 theorem ImpsShaped.impShape {P : Part} {imps : List Export}
     (hn : imps.map (·.name) = P.out.imports.map (·.name)) (hs : ImpsShaped P imps)
-    (hw : ∀ sg ∈ P.out.imports, sg.conv.Words) :
+    (hl : ImpsLendLive P) :
     ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e := by
   intro g e he
   obtain ⟨sg, hsg, hname⟩ := (imps_named hn).2 g e he
   have hm := List.mem_of_getElem? hsg
-  exact (hs e (List.mem_of_getElem? he) sg hm hname.symm).toImpShape (hw sg hm) hsg
+  exact (hs e (List.mem_of_getElem? he) sg hm hname.symm).toImpShape (hl sg hm) hsg
 
-/-- A compiled part without the entry function whose imported signatures take only words meets
-its contracts wherever a link places it, with machine imports named and shaped by those
-signatures. This is the placed conjunct of `ModuleSimI` for such a module. The imports have the
-word-only shape (`ImpsShaped.impShape`), so the part's exports hold by `Part.exps_hold` and run
-outside `avoid` by `Part.exps_quiet`, as in `Part.modulePlaced`. -/
-theorem Part.modulePlacedW {P : Part} (C : P.CompiledI) (ht : P.s.top = none) {imps : List Export}
+/-- A compiled part without the entry function meets its contracts wherever a link places it, with
+machine imports named and shaped by its imported signatures, references included, when every
+argument word that lends a range to an import is live at the import's entry. This is the placed
+conjunct of `ModuleSimI`. The imports have the shape `ImpShape` (`ImpsShaped.impShape`), so the
+part's exports hold by `Part.exps_hold` and run outside `avoid` by `Part.exps_quiet`. Each call of
+an import lends bytes that lie in the caller's live or lent blocks because the export's answer says
+so of every call it makes, which is what `orc_imp` needs to run the call on the machine. -/
+theorem Part.modulePlacedI {P : Part} (C : P.CompiledI) (ht : P.s.top = none) {imps : List Export}
     (hn : imps.map (·.name) = P.out.imports.map (·.name)) (hs : ImpsShaped P imps)
-    (hw : ∀ sg ∈ P.out.imports, sg.conv.Words) : ModulePlaced P imps := by
+    (hl : ImpsLendLive P) : ModulePlaced P imps := by
   have hI := (imps_named hn).1
-  have hshape := hs.impShape hn hw
-  intro symTab Ctx avoid hst hre hl hdist hown himps
+  have hshape := hs.impShape hn hl
+  intro symTab Ctx avoid hst hre hlo hdist hown himps
   have hpl : P.Placed imps symTab Ctx :=
     { distinct := hdist
       quiet := fun e he => (himps e he).2.mono fun t h => by simp [Part.site, h] }
-  have hh := Part.exps_hold (Part.abiFor_of C.run C.sel ht C.cg C.live hI hshape) C.ar hst hre hl
+  have hh := Part.exps_hold (Part.abiFor_of C.run C.sel ht C.cg C.live hI hshape) C.ar hst hre hlo
     (fun e he => (himps e he).1) hpl
-  have hq := Part.exps_quiet avoid C.run C.sel ht C.cg C.live C.ar hI hshape hst hre hl hdist hown
+  have hq := Part.exps_quiet avoid C.run C.sel ht C.cg C.live C.ar hI hshape hst hre hlo hdist hown
     (fun e he => (himps e he).2)
   exact fun e he => ⟨hh e he, hq e he⟩
 
-/-- Each compiled part without the entry function meets its contracts wherever a link places it,
-with machine imports named and shaped by its imported signatures, references included, when every
-argument word that lends a range to an import is live at the import's entry in the part's view.
-`Part.modulePlacedW` proves it when every imported signature takes only words; the claim is open
-for imports that take references. The machine call of such an import is proved: `callSymAt_at` runs
-a call whose lent bytes lie in the caller's live blocks or outside its stack region (`ImpLent`), and
-`orc_imp` keeps the caller's lent blocks related across it when the open run's invariant `OInv`
-places each lent byte in a live or a lent block (`ImpLentIn`). What is missing is that invariant
-for the open run of an export, which the export's answer does not give: `Part.meetsQuiet_of` gets it
-from imports that lend nothing (`ImpShape.lentNone`), and the shape `ImpShape` it takes still asks
-that. The call block moves an argument word into its register only when its location is live at
-the import's entry, which the last premise asks and the view of an import from its convention alone
-(`Mod.stubAtAbi`) gives. This is proof-only. -/
-def ModulePlacedRef.Statement : Prop :=
-  ∀ (P : Part) (imps : List Export), P.CompiledI → P.s.top = none →
-    imps.map (·.name) = P.out.imports.map (·.name) → ImpsShaped P imps →
-    (∀ sg ∈ P.out.imports, ∀ j, sg.conv.lendsAt j = true → P.k + Compile.x64Args.getD j 0 ∈ sg.live) →
-    ModulePlaced P imps
-
 /-! ## The shape of an export -/
-
-/-- Export `j` of compiled part `P`, with code `fn` and imports `imps`, reads only the bytes lent
-to it: its meaning, bound and precondition agree on two memories that agree on those bytes. This is
-proof-only. -/
-structure Part.ExpReadI (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) : Prop where
-  /-- the meaning and the bound read only the lent bytes on entries that meet the precondition -/
-  onLent : (P.exp imps j fn).OnLent
-  /-- the precondition reads only the lent bytes -/
-  preOnLent : (P.exp imps j fn).PreOnLent
-
-/-- The meaning of each export of a compiled part leaves every byte it does not own as it was,
-because the outcome it answers keeps the entry's bytes outside the writable lent ranges, and so
-does the meaning of an entry without an answer. -/
-theorem Part.exp_keepsI (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) :
-    (P.exp imps j fn).Keeps := by
-  intro oracle vs h w y hy
-  simp only [Part.exp, Answers.mean, answerOf]
-  split
-  · rename_i hx
-    obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := Classical.choose_spec hx
-    obtain ⟨o', -, -, -, -, -, ho⟩ := H so root bytes hsz hap
-    rw [ho]
-    unfold endOf
-    split
-    · rfl
-    · simp only [Outcome.keep]
-      split
-      · rename_i hin
-        simp only [List.any_eq_true, decide_eq_true_eq] at hin
-        obtain ⟨r, hr, hin⟩ := hin
-        exact absurd ⟨r, hr, hin⟩ hy
-      · rfl
-  · rfl
 
 /-- The stack of export `j` of a compiled module is within the stack its signature records, when
 each import's stack is within the stack recorded for its signature. -/
@@ -253,7 +204,7 @@ theorem Part.impShapeI_exp {P : Part} (C : P.CompiledI) {imps : List Export}
       fits := ⟨h6, hr2⟩
       onLent := hread.onLent
       preOnLent := hread.preOnLent
-      keeps := P.exp_keepsI imps j fn
+      keeps := P.exp_keeps imps j fn
       retsLen := Part.exp_retsLen hj
       overLe := fun _ _ _ _ => Nat.le_add_left _ _
       reads := fun i _ hr => by
@@ -293,50 +244,26 @@ theorem Part.impShapeI_exp {P : Part} (C : P.CompiledI) {imps : List Export}
         rw [hfr]
         omega }
 
-/-- Each export of a compiled part all of whose imported and exported signatures take only words, reads only the bytes lent to it, with machine imports named and shaped
-by the imported signatures. Such an export is lent no byte, and `Part.expsRead` shows that it reads
-none. -/
-theorem Part.expReadI_words {P : Part} (C : P.CompiledI) {imps : List Export}
+/-- Each export of a compiled part reads only the bytes lent to it, with machine imports named and
+shaped by the part's imported signatures, when every argument word that lends a range to an import
+is live at the import's entry (`Part.expsRead` with `ImpsShaped.impShape`). -/
+theorem Part.expReadI {P : Part} (C : P.CompiledI) {imps : List Export}
     (hn : imps.map (·.name) = P.out.imports.map (·.name)) (hs : ImpsShaped P imps)
-    (hwI : ∀ sg ∈ P.out.imports, sg.conv.Words) (hwE : ∀ sg ∈ P.out.exports, sg.conv.Words)
-    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true) :
-    P.ExpReadI imps j fn := by
-  -- every function's convention is an exported signature's or the default, which takes only words
-  have hW : P.Words := fun i => by
-    rw [C.conv]
-    show (((P.out.exports[i]?).map Mod.Sig.conv).getD {}).Words
-    cases h : P.out.exports[i]? with
-    | none => exact ⟨fun _ hk => by simp at hk, by decide⟩
-    | some sg => exact hwE sg (List.mem_of_getElem? h)
-  have C' : P.Compiled := ⟨C.run, C.sel, C.live, C.ar, C.cg, C.conv, fun _ => hW⟩
-  have hR := Part.expsRead C' imps j fn (hW j) (imps_named hn).1 (hs.impShape hn hwI) hj hex
-  exact ⟨hR.onOwned.onLent (P.exp_sharesNone imps (hW j) fn),
-    hR.preOnOwned.preOnLent (P.exp_sharesNone imps (hW j) fn)⟩
-
-/-- Each export of a compiled part without the entry function reads only the bytes lent to it,
-with machine imports named and shaped by the part's imported signatures. `Part.expReadI_words`
-proves it when every signature takes only words; the claim is open for references. The word-only
-proof (`Part.expsRead`) moves the export's open run between two memories that agree on no byte,
-using that every import is blind (`ImpShape.blind`) and that the run reads only bytes it wrote or
-the root block fills; with references the run also reads the lent blocks, so the move must keep the
-lent bytes and the imports' lent bytes, which those memories share. This is proof-only. -/
-def ExpReadLent.Statement : Prop :=
-  ∀ (P : Part) (imps : List Export), P.CompiledI → P.s.top = none →
-    imps.map (·.name) = P.out.imports.map (·.name) → ImpsShaped P imps →
-    ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpReadI imps j fn
+    (hl : ImpsLendLive P) {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn)
+    (hex : P.exported j fn = true) : P.ExpReadI imps j fn :=
+  Part.expsRead C imps j fn (imps_named hn).1 (hs.impShape hn hl) hj hex
 
 /-- Each export of a module that the body-free build compiled has, among the part's machine
 exports, one of its interface's name with the shape of a signature of that name the part exports,
-when the part's exports read only the bytes lent to them and the machine imports are named and
-shaped by the imported signatures. This is the shape part of `ExportRealizes`. The build compiles
-the export as function `j` of the part under the interface's name (`BuildIFacts.exports`), whose
-signature the part exports at `j`, and `Part.impShapeI_exp` gives the shape. -/
+when the machine imports are named and shaped by the imported signatures and every argument word
+that lends a range to an import is live at the import's entry. This is the shape part of
+`ExportRealizes`. The build compiles the export as function `j` of the part under the interface's
+name (`BuildIFacts.exports`), whose signature the part exports at `j`, and `Part.impShapeI_exp`
+gives the shape, with the export reading only its lent bytes by `Part.expReadI`. -/
 theorem BuildIFacts.exportShape {o : Compile.Options} {m : ModSrcI} {sigMap : String → Option Mod.Sig}
     {output : Mod.Out} {P : Part} {L : BuildILayout m.ownSigs} (F : BuildIFacts o m sigMap output P L)
     (C : P.CompiledI) {imps : List Export} (hn : imps.map (·.name) = P.out.imports.map (·.name))
-    (hs : ImpsShaped P imps)
-    (hread : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpReadI imps j fn)
-    {e : ExportI m.ownSigs} (he : e ∈ m.exports) :
+    (hs : ImpsShaped P imps) (hl : ImpsLendLive P) {e : ExportI m.ownSigs} (he : e ∈ m.exports) :
     ∃ ex ∈ (moduleOf P imps).exps, ex.name = e.conv.decl.name ∧
       ∃ sg ∈ P.out.exports, sg.name = e.conv.decl.name ∧ ImpShapeI P.k (Compile.x64C P.o) sg ex := by
   obtain ⟨j, fn, hj, hex, hname, -, -⟩ := F.exports e he
@@ -353,6 +280,6 @@ theorem BuildIFacts.exportShape {o : Compile.Options} {m : ModSrcI} {sigMap : St
     simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter]
     exact ⟨(fn, j), ⟨List.mem_zipIdx_iff_getElem?.2 (by simpa using hj), hex⟩, rfl⟩
   refine ⟨_, hmem, hname, sg, List.mem_of_getElem? hsg, (Part.name_eq hsg).symm.trans hname,
-    Part.impShapeI_exp C (imps_named hn).1 (hs.stack hn) hj hex (hread j fn hj hex) hsg⟩
+    Part.impShapeI_exp C (imps_named hn).1 (hs.stack hn) hj hex (Part.expReadI C hn hs hl hj hex) hsg⟩
 
 end Millipede.Comp.X64

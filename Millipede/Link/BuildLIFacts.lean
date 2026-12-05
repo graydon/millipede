@@ -29,7 +29,8 @@ that the front compiled, which is the optimised module or the source.
 - `ModSrcI.targetsL_import` and `ModSrcI.targetsL_conv` read the call targets: an import member's is
   its interface's, and every target of an own symbol has the member's convention, which the unit
   records (`Mod.FrontLShape.convOf`).
-- `Mod.buildL_buildIFacts` is the headline. The members' compile steps come from
+- `Mod.buildL_buildIFacts` is the headline, from `Mod.buildIFacts_of_front`, which names the part
+  (`Part.ofBuild`) and the layout of a front's table. The members' compile steps come from
   `Mod.addMember_cases`, and each export is the compiled function of its member, which the build's
   check `Mod.exportCallable` makes exported. `Part.compiled_of_compile` with
   `Part.CompiledI.recordDecls` gives the compiled part.
@@ -730,15 +731,22 @@ theorem Part.CompiledI.recordDecls {P : Part} (C : P.CompiledI) (decls : List (S
   ⟨⟨C.run.passes, C.run.exports, C.run.stackLe, C.run.pins, C.run.base, C.run.names, C.run.noEntry, C.run.emit,
     C.run.guard, C.run.hasMain, C.run.noC, C.run.opts⟩, C.sel, C.live, C.ar, C.cg, C.conv⟩
 
-/-- Every successful `Mod.buildL` gives, for the module `m'` its front compiled, which is the
-optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
-theorem Mod.buildL_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
-    {out : Mod.Out} (h : buildL o m sigs = .ok out) :
-    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
-      BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
-  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildL_run h
-  obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
-  obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'
+/-- The part of a compile of the unit `s` to `out₀`, whose output records the declarations
+`decls`. This is data. -/
+noncomputable abbrev Part.ofBuild (o : Compile.Options) (s : Mod.Src) (out₀ : Mod.Out)
+    (decls : List (String × Mod.Decl)) : Part :=
+  { Part.ofCompile o s out₀ with out := out₀.recordDecls decls }
+
+/-- A module `m'` that passed the front as the unit `s` with the table `tab`, where `m'` is the
+module `m` optimised or `m` itself, and whose unit compiled to `out₀` with every export callable,
+gives the part of that compile, whose output records `m`'s declarations, the facts `BuildIFacts` at
+the layout `layoutL m' tab`. The part is compiled. -/
+theorem Mod.buildIFacts_of_front {o : Compile.Options} {m m' : ModSrcI} {sigs : String → Option Mod.Sig}
+    {s : Mod.Src} {out₀ : Mod.Out} {tab : TableL} (hm' : m' = m.optimize (libOptL o) ∨ m' = m)
+    (S : FrontLShape m' s tab) (hc : compile (x64Tgt o) o s sigs = .ok out₀)
+    (hcall : out₀.exports.all (exportCallable m) = true) :
+    BuildIFacts o m' sigs (out₀.recordDecls m.decls) (Part.ofBuild o s out₀ m.decls) (layoutL m' tab) ∧
+      (Part.ofBuild o s out₀ m.decls).CompiledI := by
   have T := tableLFacts S
   have C : ({ Part.ofCompile o s out₀ with out := out₀.recordDecls m.decls } : Part).CompiledI :=
     (Part.compiled_of_compile hc).recordDecls m.decls
@@ -746,7 +754,7 @@ theorem Mod.buildL_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : Strin
   have hex : m'.exports.map (·.conv.decl.name) = m.exports.map (·.conv.decl.name) := by
     rcases hm' with rfl | rfl <;> rfl
   obtain ⟨imps, ps, hI, hps, himp, hexps, -⟩ := Mod.compile_ok hc
-  refine ⟨m', _, layoutL m' tab, hm', ⟨rfl, rfl, S.noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
+  refine ⟨⟨rfl, rfl, S.noC, C.run, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, C⟩
   · -- the imported signatures carry the unit's import names, the interfaces' names
     obtain ⟨_, M⟩ := ModRun.of_compile hc
     show out₀.imports.map (·.name) = _
@@ -904,6 +912,18 @@ theorem Mod.buildL_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : Strin
       rw [hsg, Option.map_some, Option.getD_some, expsOf_conv hsg', hsgn, S.convOf hn hmem, hconv]
     · show resolveIdx tab.funs _ = out₀.imports.length + _
       rw [hR, himp, hbase]; omega
+
+/-- Every successful `Mod.buildL` gives, for the module `m'` its front compiled, which is the
+optimised or the source module, a compiled part and a table with the facts `BuildIFacts`. -/
+theorem Mod.buildL_buildIFacts {o : Compile.Options} {m : ModSrcI} {sigs : String → Option Mod.Sig}
+    {out : Mod.Out} (h : buildL o m sigs = .ok out) :
+    ∃ (m' : ModSrcI) (P : Part) (L : BuildILayout m'.ownSigs), (m' = m.optimize (libOptL o) ∨ m' = m) ∧
+      BuildIFacts o m' sigs out P L ∧ P.CompiledI := by
+  obtain ⟨-, s, out₀, hf, hc, hcall, rfl⟩ := Mod.buildL_run h
+  obtain ⟨m', hm', hf'⟩ := Mod.frontL_ok hf
+  obtain ⟨tab, S⟩ := Mod.frontLOf_shape hf'
+  obtain ⟨F, C⟩ := Mod.buildIFacts_of_front hm' S hc hcall
+  exact ⟨m', _, _, hm', F, C⟩
 
 end Comp.X64
 

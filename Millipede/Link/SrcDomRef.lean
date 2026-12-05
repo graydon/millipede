@@ -398,7 +398,7 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
     {extras : FnTable} {refs : List RefDef} {p : Program} {parts : List Part} {P : Part} {f : FnDef}
     {d : RefDef} {j : Nat} {I : List Imp} (X : ExportOpenRef o modOf top extras refs p parts P f d j I)
     (hpin : ∀ q ∈ RegAlloc.mapOf P.passes.maps (P.base + j) 0, EntryPin P.k d.params.length q)
-    {oracle : Oracle} {env : Env d.params} {G f' : Frame} {h : Heap} {w : World}
+    (hI0 : ∀ g im, Imp.ofList I g = some im → im.LendsNone) {oracle : Oracle} {env : Env d.params} {G f' : Frame} {h : Heap} {w : World}
     (E : RefCEntry d oracle env G h w) (hf : ArgsAt P.k (slotArgs G d.params.length).reverse f')
     (hplace : ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
@@ -428,7 +428,7 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
         ⟨S.padOk, fun h => absurd h (by simp [hrp])⟩ hA
     obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace
     obtain ⟨s₀, -, -, -, -, E₀⟩ := run so₀ root₀ bytes₀ hsz₀ hA₀
-    refine Part.dom_of_ends s₀.mem (X.shared_nil G)
+    refine Part.dom_of_ends s₀.mem (X.shared_nil G) hI0
       (clk := (d.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !d.outs.isEmpty) env w).steps)
       (w' := (d.body.exec oracle .nil Millipede.X64.costModel .nil (Hb.of !d.outs.isEmpty) env w).world)
       (rets := (refKey d).ret.map (·.eval s₀.frame)) hf ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩
@@ -459,7 +459,7 @@ theorem srcPreDomRef {o : Compile.Options} {modOf : String → String} {top : St
         y.toNat hin
       simpa using e
   · -- a halted world ends every placement's call at its entry
-    refine Part.dom_of_ends h (X.shared_nil G) (clk := 0) (w' := w) (rets := []) hf hplace
+    refine Part.dom_of_ends h (X.shared_nil G) hI0 (clk := 0) (w' := w) (rets := []) hf hplace
       fun so root bytes hsz hA => ?_
     have hO : OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f'
         (rootFill h root bytes) w (P.blocksAt j (slotArgs G d.params.length).reverse h so root)

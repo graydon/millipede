@@ -53,15 +53,16 @@ the first answer ends the run, and the end and the calls move forward (`oreturns
 `callsMeet_flex`). -/
 theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
     (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e)
     {oracle : Oracle} {vs vs' : List UInt64} {h : Flat.Heap} {w : World} {o : Outcome} {clk : Nat}
     (hlen : vs'.length ≤ 6)
     (hread : ∀ i, i < P.ar j → P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
       ∃ v, vs[i]? = some v ∧ vs'[i]? = some v)
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk) :
     P.answers (imps.map (Export.imp P.k)) j oracle vs' h w o clk := by
-  obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
-  simp only [Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at ha ⊢
+  obtain ⟨hlv, hIF⟩ := P.viewFlex C.toI hne hI fun g e he => (hshape g e he).toImpShape
+  simp only [Part.answers, P.blocksAt_words hw, P.shared_words hw,
+    oApartSafeWhile_nil (ImpShapeW.lendsNoneAll hshape)] at ha ⊢
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := ha
   obtain ⟨f', hf'⟩ := argsAt_exists P.k vs' hlen
   -- the two frames agree at the live argument registers
@@ -74,17 +75,17 @@ theorem Part.answers_args {P : Part} {imps : List Export} {j : Nat} (C : P.Compi
     rw [hf i hi1, hf' i hi2, e1, e2]
   refine ⟨f', hf', ⟨so, root, bytes, hsz, ?_⟩, fun so' root' bytes' hsz' hap' => ?_⟩
   · -- the placement that reaches the clock, from the second frame
-    obtain ⟨o₁, c₁, -, hr₁, hc₁, -, -⟩ := hall so root bytes hsz hap
+    obtain ⟨o₁, c₁, -, hr₁, hc₁, -, -, -⟩ := hall so root bytes hsz hap
     exact ⟨oapart_flex hlv hIF hag hap hc₁ hr₁, o₀, oreturns_flex_of hlv hIF hag hr₀ hc₁⟩
   · -- any placement from the second frame is one from the first
-    obtain ⟨o', clk', hle, hr, hc, -, ho⟩ :=
+    obtain ⟨o', clk', hle, hr, hc, -, -, ho⟩ :=
       hall so' root' bytes' hsz' (oapart_flex_back hlv hIF hag hap')
     have hr' := hr
     obtain ⟨n, e, hn, -, -, -, hend⟩ := hr'
     refine ⟨o', clk', hle, oreturns_flex_of hlv hIF hag hr hc,
       callsMeet_flex hIF (orel_entry hlv hag _ _ _) hc hn
         (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)),
-      SharedApart.nil, by simpa [P.lent_words hw] using ho⟩
+      callsLend_none (ImpShapeW.lendsNoneAll hshape), SharedApart.nil, by simpa [P.lent_words hw] using ho⟩
 
 /-- The allocation's entry map of an own function of a compiled module is the one its exported
 signature records. -/
@@ -212,9 +213,9 @@ structure SrcLink (ms : List (Part × List Export)) (extrasOf : Nat → FnTable)
   order : Mod.inOrder (ms.map (·.1.out)) (linkOwner (ms.map (·.1.out))) = true
   /-- each module has one import per imported signature -/
   len : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → imps.length = P.base
-  /-- each import can stand for its signature -/
+  /-- each import can stand for its signature and is lent no byte -/
   shape : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
-    ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e
+    ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e
   /-- each import resolves to an earlier module's export with a source -/
   resolves : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) →
     ∀ (g : Nat) (e : Export) (sg : Mod.Sig), imps[g]? = some e →
@@ -257,7 +258,7 @@ structure ExportSite.Src (x : ExportSite) (k : Nat) (src : ExportSrc) (entry : R
   /-- the module's imports meet their contracts -/
   impsSrc : ImpsFromSrc x.part.k x.extras x.part.out.imports (imps.map (Export.imp x.part.k))
   /-- each import can stand for its signature -/
-  shape : ∀ g e, imps[g]? = some e → ImpShape x.part.k (Compile.x64C x.part.o) x.part.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShapeW x.part.k (Compile.x64C x.part.o) x.part.out g e
   /-- one import per imported signature -/
   len : imps.length = x.part.base
   /-- the export's function after the passes -/
@@ -282,7 +283,7 @@ theorem ExportSite.Src.toOpen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
   { split := S.ok.split, mem := S.ok.mem, compiled := S.compiled, code := S.ok.code, refs := S.ok.source.refs,
     coh := S.ok.coh,
     slot := S.slot, words := S.words, exp := ⟨x.sig, S.ok.exp, S.ok.name⟩, imps := S.impsSrc,
-    read := impsReadSig_of S.shape, pins := S.pins, len := by simp [S.len] }
+    read := impsReadSig_of fun g e he => (S.shape g e he).toImpShape, pins := S.pins, len := by simp [S.len] }
 
 /-- An export with a source answers from C's argument words `ws` of an environment the words
 denote and from which its body is safe, passed in the argument registers of the frame `vs`. Its
@@ -330,12 +331,13 @@ theorem ExportSite.Src.answer {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
   have hb : (calleeTm src.fn.body).hb = .copy := by unfold calleeTm; split <;> rfl
   -- the answer's clock and outcome, at a placement that reaches the clock
   have hans' := hans
-  simp only [Part.answers, x.part.blocksAt_words S.words, x.part.shared_words S.words, oApartSafeWhile_nil] at hans'
+  simp only [Part.answers, x.part.blocksAt_words S.words, x.part.shared_words S.words,
+    oApartSafeWhile_nil (ImpShapeW.lendsNoneAll S.shape)] at hans'
   obtain ⟨f₁, hf₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hans'
   obtain ⟨out, clk', hO, -, hle, hcore⟩ := exportAnswer X S.stack hpin hsafe hG hf₁ hsz hap
   rw [hb] at hle hcore
   obtain ⟨-, hwo, hclk, hrets⟩ := oreturns_unique hr₀ hO
-  obtain ⟨o', c', -, hr', -, -, ho⟩ := hall so root bytes hsz hap
+  obtain ⟨o', c', -, hr', -, -, -, ho⟩ := hall so root bytes hsz hap
   obtain ⟨-, hw', -, hrets'⟩ := oreturns_unique hr₀ hr'
   refine ⟨o, clk, Part.answers_args S.compiled S.words X.passes_ne S.len S.shape ?_ ?_ hans, hclk ▸ hle,
     fun hw => ?_⟩
@@ -388,10 +390,11 @@ theorem ExportSite.Src.chosen {x : ExportSite} {k : Nat} {src : ExportSrc} {entr
     A.1.rets = o.rets ∧ A.1.world = o.world ∧ A.2 = clk ∧ ∀ a, A.1.bytes a = h a := by
   intro A
   have hspec : x.part.answers _ x.j oracle _ h w A.1 A.2 := answerOf_spec ⟨o, clk, ha⟩
-  obtain ⟨e1, e2, e3⟩ := Part.answers_agree S.compiled S.words S.toOpen.passes_ne S.len S.shape
-    (by simp [argWords_length, Part.exp, Part.sig]) hspec ha
+  obtain ⟨e1, e2, e3, -⟩ := Part.answers_agree S.compiled.toI S.toOpen.passes_ne S.len
+    (fun g e he => (S.shape g e he).toImpShape) (by simp [argWords_length, Part.exp, Part.sig])
+    (fun y hy => by simp [Part.LentAt, x.part.lent_words S.words, x.part.shared_words S.words] at hy) hspec ha
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := hspec
-  obtain ⟨o', c', -, -, -, -, ho⟩ := hall so root bytes hsz hap
+  obtain ⟨o', c', -, -, -, -, -, ho⟩ := hall so root bytes hsz hap
   exact ⟨e1, e2, e3, fun a => by rw [ho, x.part.lent_words S.words, endOf_bytes_nil]⟩
 
 /-- Every compiled export with a source gives the outcome its Core function gives: the outcome half
@@ -537,7 +540,7 @@ theorem Part.answers_events {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle
     {vs : List UInt64} {h : Heap} {w : World} {o : Outcome} {clk : Nat} (hI : ImpsExtend I)
     (ha : P.answers I j oracle vs h w o clk) : w.events <+: o.world.events := by
   obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, hall⟩ := ha
-  obtain ⟨o', -, -, ⟨n, s, hrun, -, -, hsw, -⟩, hC, -, rfl⟩ := hall so root bytes hsz hap
+  obtain ⟨o', -, -, ⟨n, s, hrun, -, -, hsw, -⟩, hC, -, -, rfl⟩ := hall so root bytes hsz hap
   have := CallsMeet.events hI hC (a := 0) (by rw [Sem.run_zero]) n s (by rw [Nat.zero_add]; exact hrun)
   simpa [Outcome.keep, ← hsw, linEntry] using this
 

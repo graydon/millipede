@@ -20,19 +20,23 @@ the importing module reads. `Part.impShape_exp` proves this for one export, and
 `impShape_of_expOf` for an export of any of the link's modules.
 
 Most properties come from what the exporter's compile ran and checked. The export keeps every byte
-because the outcome it answers has the bytes of the entry (`Part.exp_keeps`), and on its domain it
-returns the function's number of words because the domain gives a placement of the blocks, from
-which the open call returns from the function it entered (`Part.exp_retsLen`). The rest, that on
-entries meeting its precondition the export's meaning and bound read no byte of memory and that the
-precondition reads none, is `Part.ExpsRead`, which `Part.expsRead` proves of each compiled module.
-`Part.expRead_of` reduces it to the domain reading no byte (`Part.dom_move`, with the guard moved
-back by `oapart_back`), because two answers agree
-(`Part.answers_agree`, each clock at most the other by `Part.answers_le`): the open run reads only bytes of the root block, which the placement fills,
-or bytes it wrote itself (`writtenBeforeRead_root`), so `oreturns_agree`, whose imports are blind by
-`ImpShape.blind`, moves the first answer's run to the second memory, with the guard by
-`oapart_agree`, and `oreturns_flex` moves it to the second frame, with the guard by `oapart_flex`.
-The guard moves back between frames that agree at the live locations by `oapart_flex_back`, on
-`orun_flex_pre`, and an end moves forward by `oreturns_flex_of`.
+it does not own because the outcome it answers has the bytes of the entry there (`Part.exp_keeps`),
+and on its domain it returns the function's number of words because the domain gives a placement of
+the blocks, from which the open call returns from the function it entered (`Part.exp_retsLen`). The
+rest, that the export's meaning, bound and precondition read only the bytes lent to it, is
+`Part.ExpsRead`, which `Part.expsRead` proves of each compiled module for any convention.
+
+`Part.expRead_of` reduces it to two facts. The domain moves between memories that agree on the lent
+bytes (`Part.dom_move`), and two answers from such memories agree (`Part.answers_agree`, each clock
+at most the other by `Part.answers_le`). Both rest on the open run reading only bytes of the root
+block, which a placement fills alike, bytes of the blocks its caller lends, on which the memories
+agree, or bytes it wrote itself, when each call of an import lends bytes of its blocks
+(`readsIn_lent`, `writtenBeforeRead_lent`). Each import reads only the bytes lent to it
+(`ImpShape.onLentImp`), so `oreturns_agree` moves an answer's run to the second memory, with the
+guard by `oaps_agree`, and `oreturns_flex` moves it to the second frame, with the guard by
+`oaps_flex`. The guard of a placement from the second memory moves back by `oaps_back`. For an
+export that takes only words, the guard moves back between frames that agree at the live locations
+by `oapart_flex_back`, on `orun_flex_pre`, and an end moves forward by `oreturns_flex_of`.
 -/
 
 namespace Millipede.Comp.X64
@@ -210,27 +214,37 @@ theorem Part.name_eq {P : Part} {j : Nat} {sg : Mod.Sig}
   simp only [List.length_map, Nat.add_sub_cancel_left]
   rw [(List.getElem?_eq_some_iff.1 hsg).2]
 
-/-- What the link proofs take of the export of a compiled module's own function `j` with code `fn`
-and imports `imps`, beyond what its compile checked (proof-only evidence): on entries that meet its
-precondition its meaning and bound read no byte of memory, and its precondition reads none. -/
-structure Part.ExpRead (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) : Prop where
-  /-- the meaning and the bound read no byte on entries that meet the precondition -/
-  onOwned : (P.exp imps j fn).OnOwned
-  /-- the precondition reads no byte -/
-  preOnOwned : (P.exp imps j fn).PreOnOwned
+/-- Export `j` of compiled part `P`, with code `fn` and imports `imps`, reads only the bytes lent
+to it: its meaning, bound and precondition agree on two memories that agree on those bytes. This is
+proof-only. -/
+structure Part.ExpReadI (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) : Prop where
+  /-- the meaning and the bound read only the lent bytes on entries that meet the precondition -/
+  onLent : (P.exp imps j fn).OnLent
+  /-- the precondition reads only the lent bytes -/
+  preOnLent : (P.exp imps j fn).PreOnLent
 
-/-- The meaning of each export of a function that takes only words leaves every byte as it was,
-because the outcome it answers keeps the bytes of the entry outside the lent ranges, of which there
-are none, and so does the meaning of an entry without an answer. -/
-theorem Part.exp_keeps (P : Part) (imps : List Export) {j : Nat} (hw : (P.conv j).Words)
-    (fn : Lin.Fn) : (P.exp imps j fn).Keeps := by
-  intro oracle vs h w y _
+/-- The meaning of each export of a compiled part leaves every byte it does not own as it was,
+because the outcome it answers keeps the entry's bytes outside the writable lent ranges, and so
+does the meaning of an entry without an answer. -/
+theorem Part.exp_keeps (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) :
+    (P.exp imps j fn).Keeps := by
+  intro oracle vs h w y hy
   simp only [Part.exp, Answers.mean, answerOf]
   split
   · rename_i hx
     obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := Classical.choose_spec hx
-    obtain ⟨o', -, -, -, -, -, ho⟩ := H so root bytes hsz hap
-    rw [ho, P.lent_words hw, endOf_bytes_nil]
+    obtain ⟨o', -, -, -, -, -, -, ho⟩ := H so root bytes hsz hap
+    rw [ho]
+    unfold endOf
+    split
+    · rfl
+    · simp only [Outcome.keep]
+      split
+      · rename_i hin
+        simp only [List.any_eq_true, decide_eq_true_eq] at hin
+        obtain ⟨r, hr, hin⟩ := hin
+        exact absurd ⟨r, hr, hin⟩ hy
+      · rfl
   · rfl
 
 /-- On its domain, the meaning of an export of a compiled module returns the function's number of
@@ -245,7 +259,7 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   simp only [Part.exp, Answers.mean]
   generalize answerOf (P.answers (imps.map (Export.imp P.k)) j) oracle vs h w = p at hs
   obtain ⟨f, -, ⟨so, root, bytes, hsz, hap, -⟩, H⟩ := hs
-  obtain ⟨o', -, -, ⟨n, s, hr, -, -, hwo, hend⟩, -, -, hp⟩ := H so root bytes hsz hap
+  obtain ⟨o', -, -, ⟨n, s, hr, -, -, hwo, hend⟩, -, -, -, hp⟩ := H so root bytes hsz hap
   rw [hp]
   by_cases hh : o'.world.halted = true
   · rw [endOf_rets_halted hh]; simp [Part.sig, hj]
@@ -259,18 +273,19 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   rw [hrets]
   simp [Part.sig]
 
-/-- Each export of a compiled module can stand for an import of another module compiled under the
-same options against the export's own signature, when the export reads no byte of memory and the
-exporter's own imports can stand for the signatures its compile read. The signature records the
+/-- Each export of a compiled module that takes only words can stand for an import of another module
+compiled under the same options against the export's own signature, and is lent no byte, when the
+export reads only the bytes lent to it and the exporter's own imports can stand for the signatures
+its compile read. The signature records the
 frame, returned words, live set, stack and potential that the exporter's compile computed, and the
 export's contract takes its stack and words read from the same computation, so its stack is within
 the recorded one (`Part.sig_stack_le`). -/
 theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
     {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
-    (hw : (P.conv j).Words) (hread : P.ExpRead imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
+    (hw : (P.conv j).Words) (hread : P.ExpReadI imps j fn) {out : Mod.Out} {g : Nat} {sg : Mod.Sig}
     (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
-    ImpShape P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
+    ImpShapeW P.k (Compile.x64C P.o) out g (P.exp imps j fn) := by
   have MR := C.run
   have hsg' := hsg
   rw [MR.exports.choose_spec] at hsg'
@@ -287,9 +302,9 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
       ownsNone := P.exp_ownsNone imps hw fn
       sharesNone := P.exp_sharesNone imps hw fn
       fits := ⟨h6, hr2⟩
-      onOwned := hread.onOwned
-      preOnOwned := hread.preOnOwned
-      keeps := P.exp_keeps imps hw fn
+      onLent := hread.onLent
+      preOnLent := hread.preOnLent
+      keeps := P.exp_keeps imps j fn
       retsLen := Part.exp_retsLen hj
       overLe := fun _ _ _ _ => Nat.le_add_left _ _
       reads := fun sg' h i _ hr => by
@@ -335,7 +350,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {imps : List Export} (hI :
 /-- The view of a compiled module's own function `j` checks against the module's live sets, and
 each import that can stand for its signature reads only the argument words of locations live at
 its entry and returns its stub's number of words, when the module has functions. -/
-theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.passes.p ≠ []) {imps : List Export} (hI : imps.length = P.base)
+theorem Part.viewFlex {P : Part} (C : P.CompiledI) (hne : P.passes.p ≠ []) {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
     (RegAlloc.LiveFn.fixed P.passes.lv).live (viewP P.out P.passes) = some P.passes.lv ∧
       ImpsFlex (viewP P.out P.passes) (.fixed P.passes.lv) (imps.map (Export.imp P.k)) := by
@@ -388,19 +403,18 @@ def SigsAgree (ps : List Part) : Prop :=
 
 /-- Export `e` is the export of an own function of a module among `all` that takes only words, built
 with as many imports as that module has, each of which can stand for the signature that module's
-compile read, and it reads no byte of memory on the entries that meet its precondition (proof-only). -/
+compile read, and it reads only the bytes lent to it (proof-only). -/
 def ExpOf (all : List Part) (e : Export) : Prop :=
   ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.passes.p[j]? = some fn ∧
     P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp imps j fn ∧ (P.conv j).Words ∧
-    P.ExpRead imps j fn ∧ ∀ g e', imps[g]? = some e' → ImpShape P.k (Compile.x64C P.o) P.out g e'
+    P.ExpReadI imps j fn ∧ ∀ g e', imps[g]? = some e' → ImpShape P.k (Compile.x64C P.o) P.out g e'
 
-/-- Each export of compiled module `P` reads no byte of memory on the entries that meet its
-precondition, with any imports that can stand for the signatures `P` was compiled against
-(proof-only). -/
+/-- Each export of compiled module `P` reads only the bytes lent to it, with any imports that can
+stand for the signatures `P` was compiled against (proof-only). -/
 def Part.ExpsRead (P : Part) : Prop :=
-  ∀ (imps : List Export) (j : Nat) (fn : Lin.Fn), (P.conv j).Words → imps.length = P.base →
+  ∀ (imps : List Export) (j : Nat) (fn : Lin.Fn), imps.length = P.base →
     (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
-    P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpRead imps j fn
+    P.passes.p[j]? = some fn → P.exported j fn = true → P.ExpReadI imps j fn
 
 /-- An export of a module among `all` that carries the name of an import signature of a module
 among `all` can stand for that import, when every module of `all` is compiled under options `o`
@@ -408,7 +422,7 @@ and their signatures agree. -/
 theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all, P.Compiled)
     (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) {P : Part} (hP : P ∈ all) {g : Nat}
     {sg : Mod.Sig} (hg : P.out.imports[g]? = some sg) {e : Export} (he : ExpOf all e)
-    (hn : e.name = sg.name) : ImpShape P.k (Compile.x64C P.o) P.out g e := by
+    (hn : e.name = sg.name) : ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
   obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hw, hread, hsh⟩ := he
   have MR := (C P' hP').run
   have hlen : P'.out.exports.length = P'.passes.p.length := by
@@ -422,52 +436,179 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
     (by rw [← Part.name_eq hsg']; exact hn)
   subst heq
   have h := Part.impShape_exp (C P' hP') hI hsh hj hex hw hread hg hsg'
-  show ImpShape (Compile.x64K P.o) (Compile.x64C P.o) P.out g _
+  show ImpShapeW (Compile.x64K P.o) (Compile.x64C P.o) P.out g _
   rw [ho P hP, ← ho P' hP']
   exact h
 
-/-! ## Answers from memories that agree on the bytes read -/
+/-! ## Answers from memories that agree on the lent bytes -/
 
-/-- The import of an export that can stand for an import of a compiled module is blind: the export
-owns no byte, so its precondition and, under it, its returned words, world and cost read no byte,
-and its outcome keeps every byte. -/
-theorem ImpShape.blind {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (hs : ImpShape k c out g e) :
-    (e.imp k).Blind := by
-  intro oracle vs h h' w
+/-- The import of an export that can stand for an import of a compiled module reads only the bytes
+a call lends it: its precondition, and under it its returned words, world, cost and owned bytes,
+agree on two memories that agree on those bytes, and its outcome keeps every byte it does not own. -/
+theorem ImpShape.onLentImp {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (hs : ImpShape k c out g e) :
+    (e.imp k).OnLent := by
+  intro oracle vs h h' w hag
   have hl := argWords_length k e.sig vs
-  have hno : ∀ y, e.sig.Owned (argWords k e.sig vs) y → h y = h' y := fun y hy => absurd hy (hs.ownsNone _ y)
-  have hpre := hs.preOnOwned oracle _ h h' w hl hno
-  refine ⟨hpre, funext fun y => hs.keeps oracle _ h w y (hs.ownsNone _ y), fun hp => ?_⟩
-  obtain ⟨hr, hw, -, hc⟩ := hs.onOwned oracle _ h h' w hl hno hp (hpre.1 hp)
+  have hpre := hs.preOnLent oracle _ h h' w hl hag
+  refine ⟨hpre, fun y hy => hs.keeps oracle _ h w y hy, fun hp => ?_⟩
+  obtain ⟨hr, hw, hb, hc⟩ := hs.onLent oracle _ h h' w hl hag hp (hpre.1 hp)
   simp only [Export.imp]
-  exact ⟨hr.symm, hw.symm, by rw [hc]⟩
+  exact ⟨hr.symm, hw.symm, by rw [hc], fun y hy => (hb y hy).symm⟩
 
-/-- The guard of the open run holds on the second run when it holds on the first. -/
-theorem oapart_agree {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {W : UInt64 → Prop} {s₀ : Lin.State} {m : Flat.Heap} (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, W y → s₀.mem y = m y)
-    (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀)
-    (hap : OApartWhile cm V I oracle s₀) : OApartWhile cm V I oracle { s₀ with mem := m } := by
-  intro n u hu _
+/-- The imports of a list whose members can stand for a compiled module's imports read only the
+bytes lent to them. -/
+theorem ImpShape.onLentAll {k c : Nat} {out : Mod.Out} {imps : List Export}
+    (h : ∀ g e, imps[g]? = some e → ImpShape k c out g e) :
+    ∀ g im, Imp.ofList (imps.map (Export.imp k)) g = some im → im.OnLent := by
+  intro g im him
+  obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp k = im := by
+    simpa [List.getElem?_map] using him
+  exact (h g e he).onLentImp
+
+/-- A byte that a call with argument words `vs` lends the module's own function `j`: a byte of one
+of its writable lent ranges or of one of its shared ranges. This is the export's `Sig.Lent`. -/
+def Part.LentAt (P : Part) (j : Nat) (vs : List UInt64) (y : UInt64) : Prop :=
+  (∃ r ∈ P.lent j vs, Memory.InRange r.1 r.2 y) ∨ ∃ r ∈ P.shared j vs, Memory.InRange r.1 r.2 y
+
+/-- A byte of a block that a call lends the module's own function `j` is a byte lent to it. -/
+theorem Part.lentBlocks_lent {P : Part} {j : Nat} {vs : List UInt64} {y : UInt64}
+    {blk : Millipede.Block} (hb : blk ∈ P.lentBlocks j vs) (hy : Memory.InRange blk.base blk.size y) :
+    P.LentAt j vs y := by
+  simp only [Part.lentBlocks, List.mem_filterMap] at hb
+  obtain ⟨r, hr, he⟩ := hb
+  split at he
+  · cases he
+  cases he
+  cases hw : r.2.2
+  · exact .inr ⟨(r.1, r.2.1), by simp only [Part.shared, SigConv.shared, List.mem_filterMap]; exact ⟨r, hr, by simp [hw]⟩, hy⟩
+  · exact .inl ⟨(r.1, r.2.1), by simp only [Part.lent, SigConv.lent, List.mem_filterMap]; exact ⟨r, hr, by simp [hw]⟩, hy⟩
+
+/-- A byte lent to the module's own function `j` lies in one of the blocks the call lends it, since
+a range with a byte is not empty. -/
+theorem Part.lent_lentBlocks {P : Part} {j : Nat} {vs : List UInt64} {y : UInt64} (h : P.LentAt j vs y) :
+    ∃ blk ∈ P.lentBlocks j vs, Memory.InRange blk.base blk.size y := by
+  have key : ∀ r ∈ (P.conv j).ranges vs, Memory.InRange r.1 r.2.1 y →
+      ∃ blk ∈ P.lentBlocks j vs, Memory.InRange blk.base blk.size y := by
+    intro r hr hy
+    have hne : r.2.1 ≠ 0 := by unfold Memory.InRange at hy; omega
+    exact ⟨⟨r.1, r.2.1, r.1⟩, by simp only [Part.lentBlocks, List.mem_filterMap]; exact ⟨r, hr, by simp [hne]⟩, hy⟩
+  rcases h with ⟨r, hr, hy⟩ | ⟨r, hr, hy⟩
+  · simp only [Part.lent, SigConv.lent, List.mem_filterMap] at hr
+    obtain ⟨r', hr', he⟩ := hr
+    split at he
+    · cases he; exact key r' hr' hy
+    · cases he
+  · simp only [Part.shared, SigConv.shared, List.mem_filterMap] at hr
+    obtain ⟨r', hr', he⟩ := hr
+    split at he
+    · cases he
+    · cases he; exact key r' hr' hy
+
+/-- The bytes that the open run of the module's own function `j` from a placement with root block
+`root` reads before it writes them: those of the root block and of the blocks its caller lends. -/
+def Part.Reads (P : Part) (j : Nat) (vs : List UInt64) (root : Millipede.Block) (y : UInt64) : Prop :=
+  Memory.InRange root.base root.size y ∨ ∃ blk ∈ P.lentBlocks j vs, Memory.InRange blk.base blk.size y
+
+/-- A placement fills the root block alike in two heaps that agree on the bytes lent to function `j`,
+so the filled heaps agree on every byte the run reads before writing it. -/
+theorem Part.fill_agree {P : Part} {j : Nat} {vs : List UInt64} {h h' : Flat.Heap}
+    (hag : ∀ y, P.LentAt j vs y → h y = h' y) (root : Millipede.Block) (bytes : Nat → UInt8) :
+    ∀ y, P.Reads j vs root y → rootFill h root bytes y = rootFill h' root bytes y := by
+  intro y hy
+  by_cases hin : (y - root.base).toNat < root.size
+  · rw [rootFill_inside hin, rootFill_inside hin]
+  · rcases hy with hy | ⟨blk, hb, hy⟩
+    · exact absurd hy hin
+    · simp only [rootFill, Millipede.Fill.initBlock, hin, ↓reduceIte]
+      exact hag y (Part.lentBlocks_lent hb hy)
+
+/-- A byte of a range of the list is a byte that some range of the list holds. -/
+theorem any_inRange {L : List (UInt64 × Nat)} {y : UInt64} (h : ∃ r ∈ L, Memory.InRange r.1 r.2 y) :
+    L.any (fun r => (y - r.1).toNat < r.2) = true := by
+  obtain ⟨r, hr, hin⟩ := h
+  exact List.any_eq_true.2 ⟨r, hr, by simpa [Memory.InRange] using hin⟩
+
+/-- A byte that some range of the list holds is a byte of one of its ranges. -/
+theorem inRange_of_any {L : List (UInt64 × Nat)} {y : UInt64}
+    (h : L.any (fun r => (y - r.1).toNat < r.2) = true) : ∃ r ∈ L, Memory.InRange r.1 r.2 y := by
+  obtain ⟨r, hr, hin⟩ := List.any_eq_true.1 h
+  exact ⟨r, hr, by simpa [Memory.InRange] using hin⟩
+
+/-- The run writes no byte of the ranges `sh` at every step before any bound when it writes none at
+any running state. -/
+theorem SharedApart.writes {V : Lin.Prog} {I : ImpMap} {oracle : Oracle} {s₀ : Lin.State}
+    {sh : List (UInt64 × Nat)} (h : SharedApart V I oracle s₀ sh) (n : Nat) :
+    WritesApartWhile Millipede.X64.costModel V I oracle s₀ sh n :=
+  fun n' x _ hx hw => h n' x hx hw
+
+/-- The run from a memory that agrees with `s₀`'s on the bytes `W`, from which the first run reads
+only bytes of `W` or bytes it wrote, writes no byte of the ranges `sh` when the first run writes
+none, because each of its states is the first run's with another memory. -/
+theorem sharedApart_agree {V : Lin.Prog} {I : ImpMap} {oracle : Oracle} {W : UInt64 → Prop}
+    {s₀ : Lin.State} {m : Flat.Heap} {sh : List (UInt64 × Nat)}
+    (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
+    (hwbr : WrittenBeforeRead Millipede.X64.costModel V I oracle W s₀)
+    (hC : CallsMeet Millipede.X64.costModel V I oracle s₀) (hS : SharedApart V I oracle s₀ sh) :
+    SharedApart V I oracle { s₀ with mem := m } sh := by
+  intro n u hu hw
   obtain ⟨x, hx, hux⟩ := run_agree_some hI hW hwbr hC hu
-  rw [hux]
-  exact hap n x hx fun k y im args d _ hy hw hi => hC k y im args d hy hw hi
+  have hw' : x.world.halted = false := by rw [hux] at hw; exact hw
+  rw [hux]; exact hS n x hx hw'
+
+section agree
+variable {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+  {W : UInt64 → Prop} {s₀ : Lin.State} {m : Flat.Heap}
+
+/-- The guard of the open run holds on the run from a memory that agrees with `s₀`'s on the bytes
+`W` when it holds on the first run, which reads only bytes of `W` or bytes it wrote and all of whose
+calls of imports meet their preconditions and lend bytes in its blocks. Each state of the second run
+is the first run's with another memory, and the guard and its premises read no memory. -/
+theorem oaps_agree {sh : List (UInt64 × Nat)} (hI : ∀ g im, I g = some im → im.OnLent)
+    (hW : ∀ y, W y → s₀.mem y = m y) (hwbr : WrittenBeforeRead cm V I oracle W s₀)
+    (hC : CallsMeet cm V I oracle s₀) (hL : CallsLend cm V I oracle s₀)
+    (hap : OApartSafeWhile cm V I oracle s₀ sh) : OApartSafeWhile cm V I oracle { s₀ with mem := m } sh := by
+  intro n u hu _ _ hwr
+  obtain ⟨x, hx, hux⟩ := run_agree_some hI hW hwbr hC hu
+  -- the first run writes no byte of `sh` before `n`, as the second does
+  have hS : OSepAt V I x := hap n x hx (fun k y im args d _ hy hw hi => hC k y im args d hy hw hi)
+    (fun k y _ hy hw => hL k y hy hw) fun k y hk hy hw => by
+      obtain ⟨u', hu', hyu⟩ := run_agree_fwd hI hW hwbr hC hy
+      have := hwr k u' hk hu' (by rw [hyu]; exact hw)
+      rw [hyu] at this; exact this
+  rw [hux]; exact hS
 
 /-- The guard of the open run holds on the first run when it holds on the second, which starts from
-another memory that agrees with the first on the bytes `W`, from which the first run reads only
-bytes of `W` or bytes it wrote. Up to a state at which the guard is asked, every earlier call of
-the first run meets its import's precondition, so by `orun_agree` the second run is the first with
-another memory up to that state, its calls meet their preconditions too because the imports are
-blind, and the guard, which reads no memory, carries back. -/
-theorem oapart_back {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    {W : UInt64 → Prop} {s₀ : Lin.State} {m : Flat.Heap} (hI : ∀ g im, I g = some im → im.Blind)
-    (hW : ∀ y, W y → s₀.mem y = m y) (hwbr : WrittenBeforeRead cm V I oracle W s₀)
-    (hap : OApartWhile cm V I oracle { s₀ with mem := m }) : OApartWhile cm V I oracle s₀ := by
-  intro n x hx hpre
+another memory that agrees with the first on the bytes `W`, from which the first run reads, at each
+state whose calls lend bytes in its blocks, only bytes of `W` or bytes it wrote. Up to a state at
+which the guard is asked, every earlier call of the first run meets its import's precondition and
+lends bytes in its blocks, so by `orun_agree` the second run is the first with another memory up to
+that state, its calls meet their preconditions too because the imports read only lent bytes, and the
+guard, which reads no memory, carries back. -/
+theorem oaps_back {sh : List (UInt64 × Nat)} (hI : ∀ g im, I g = some im → im.OnLent)
+    (hW : ∀ y, W y → s₀.mem y = m y)
+    (hrd : ∀ k x, (osem cm V I).run oracle s₀ k = some x → x.world.halted = false → LendsAt V I x →
+      ∀ y, stepReadsI V I x y → W y ∨ WrittenBy cm V I oracle s₀ k y)
+    (hap : OApartSafeWhile cm V I oracle { s₀ with mem := m } sh) : OApartSafeWhile cm V I oracle s₀ sh := by
+  intro n x hx hpre hlend hwr
   -- up to step `n` the second run is the first with another memory
   have hag : ∀ k, k ≤ n → MemAgree (fun y => W y ∨ WrittenBy cm V I oracle s₀ k y)
       ((osem cm V I).run oracle s₀ k) ((osem cm V I).run oracle { s₀ with mem := m } k) :=
-    fun k _ => orun_agree hI k s₀ m W hW (fun j y _ hy hw z hz => hwbr j y hy hw z hz)
+    fun k hk => orun_agree hI k s₀ m W hW
+      (fun j y hj hy hw z hz => hrd j y hy hw (hlend j y (by omega) hy hw) z hz)
       (fun j y im args d hj hy hw hi => hpre j y im args d (by omega) hy hw hi)
+  -- each earlier state of the second run is the first run's, with memories agreeing on its reads
+  have hpair : ∀ k y', k < n → (osem cm V I).run oracle { s₀ with mem := m } k = some y' →
+      ∃ y, (osem cm V I).run oracle s₀ k = some y ∧ y' = { y with mem := y'.mem } ∧
+        (y.world.halted = false → ∀ z, stepReadsI V I y z → y.mem z = y'.mem z) := by
+    intro k y' hk hy'
+    have hk' := hag k (by omega)
+    rw [hy'] at hk'
+    revert hk'
+    cases hy : (osem cm V I).run oracle s₀ k with
+    | none => simp [MemAgree]
+    | some y =>
+      intro hk'
+      exact ⟨y, rfl, hk'.1, fun hw z hz => hk'.2 z (hrd k y hy hw (hlend k y hk hy hw) z hz)⟩
   have hn := hag n (Nat.le_refl n)
   rw [hx] at hn
   revert hn
@@ -475,33 +616,41 @@ theorem oapart_back {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracl
   | none => simp [MemAgree]
   | some u =>
     intro hn
-    -- the second run's earlier calls meet their preconditions, which read no byte
-    have hS := hap n u hu fun k y' im args d hk hy' hw hi => by
-      have hk' := hag k (by omega)
-      rw [hy'] at hk'
-      revert hk'
-      cases hy : (osem cm V I).run oracle s₀ k with
-      | none => simp [MemAgree]
-      | some y =>
-        intro hk'
-        have hi' : impAt V I y = some (im, args, d) := by rw [hk'.1] at hi; exact hi
-        have hw' : y.world.halted = false := by rw [hk'.1] at hw; exact hw
+    have hS := hap n u hu
+      (fun k y' im args d hk hy' hw hi => by
+        -- the calls of the second run meet their preconditions, which read only lent bytes
+        obtain ⟨y, hy, hyy, hrdy⟩ := hpair k y' hk hy'
+        have hi' : impAt V I y = some (im, args, d) := by rw [hyy] at hi; exact hi
+        have hw' : y.world.halted = false := by rw [hyy] at hw; exact hw
         obtain ⟨-, g, -, -, hg⟩ := impAt_eq_some.1 hi'
-        rw [congrArg Lin.State.frame hk'.1, congrArg Lin.State.world hk'.1]
-        exact ((hI g im hg oracle _ y.mem y'.mem y.world).1).1 (hpre k y im args d hk hy hw' hi')
+        rw [congrArg Lin.State.frame hyy, congrArg Lin.State.world hyy]
+        exact ((hI g im hg oracle _ y.mem y'.mem y.world
+          fun z hz => hrdy hw' z (.inr ⟨im, args, d, hi', hz⟩)).1).1 (hpre k y im args d hk hy hw' hi'))
+      (fun k y' hk hy' hw => by
+        obtain ⟨y, hy, hyy, -⟩ := hpair k y' hk hy'
+        have hw' : y.world.halted = false := by rw [hyy] at hw; exact hw
+        rw [hyy]; exact hlend k y hk hy hw')
+      (fun k y' hk hy' hw => by
+        obtain ⟨y, hy, hyy, -⟩ := hpair k y' hk hy'
+        have hw' : y.world.halted = false := by rw [hyy] at hw; exact hw
+        rw [hyy]; exact hwr k y hk hy hw')
     rw [hn.1] at hS; exact hS
 
-/-- The guard of the open run holds from a frame that agrees on the locations live at the entry when
-it holds from the first frame, whose call returns and whose calls of imports meet their
-preconditions. Up to the first run's end the two runs stay related by `ORel`, which keeps the
-function, position, world and block state that the guard reads, and after the end the second run
-stays where it stopped. -/
-theorem oapart_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
+end agree
+
+/-- Every state of the open run from a frame that agrees with `f` on the locations live at the entry
+satisfies the guard `OSepAt` when every state of the run from `f` does, whose call returns and whose
+calls of imports meet their preconditions. Up to the first run's end the two runs stay related by
+`ORel`, which keeps the function, position, world and block state that the guard reads, and after
+the end the second run stays where it stopped. -/
+theorem osep_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
     {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv) (hI : ImpsFlex P lf I) {oracle : Oracle}
     {g : Nat} {f f' : Flat.Frame} (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Flat.Heap}
     {w : World} {b : Blocks} {o : Outcome} {clk : Nat}
-    (hap : OApartWhile cm P I oracle (linEntry g f h w b)) (hC : CallsMeet cm P I oracle (linEntry g f h w b))
-    (hr : OReturns cm P I oracle g f h w b o clk) : OApartWhile cm P I oracle (linEntry g f' h w b) := by
+    (hsepx : ∀ k x, (osem cm P I).run oracle (linEntry g f h w b) k = some x → OSepAt P I x)
+    (hC : CallsMeet cm P I oracle (linEntry g f h w b))
+    (hr : OReturns cm P I oracle g f h w b o clk) :
+    ∀ n u, (osem cm P I).run oracle (linEntry g f' h w b) n = some u → OSepAt P I u := by
   obtain ⟨N, e, hN, -, -, -, hend⟩ := hr
   have he : OFinal P e := hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
   have hR0 := orel_entry hlv hag h w b
@@ -514,9 +663,7 @@ theorem oapart_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAllo
       rw [R_blocks hR, impAt_congr hf hp, hw]
       exact hx
     · exact ⟨hb ▸ hx.1, fun hy => by rw [hw, hh] at hy; cases hy⟩
-  have hsepx : ∀ k x, (osem cm P I).run oracle (linEntry g f h w b) k = some x → OSepAt P I x :=
-    fun k x hx => hap k x hx fun m y im args d _ hy hw hi => hC m y im args d hy hw hi
-  intro n u hu _
+  intro n u hu
   rcases Nat.le_total n N with hn | hn
   · -- before the end, the second run's state is related to the first's
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
@@ -531,144 +678,187 @@ theorem oapart_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAllo
     rw [orun_from_final (hRe.final he) hu]
     exact hsep e y' hRe (hsepx N e hN)
 
-/-- Two answers of an export of a compiled module from entries with the same words, oracle and
-world agree on the returned words and the world, and the first answer's clock is at most the
+/-- The guard `OApartWhile` holds from a frame that agrees on the locations live at the entry when it
+holds from the first frame, whose call returns and whose calls of imports meet their preconditions
+(`osep_flex`). -/
+theorem oapart_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
+    {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv) (hI : ImpsFlex P lf I) {oracle : Oracle}
+    {g : Nat} {f f' : Flat.Frame} (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Flat.Heap}
+    {w : World} {b : Blocks} {o : Outcome} {clk : Nat}
+    (hap : OApartWhile cm P I oracle (linEntry g f h w b)) (hC : CallsMeet cm P I oracle (linEntry g f h w b))
+    (hr : OReturns cm P I oracle g f h w b o clk) : OApartWhile cm P I oracle (linEntry g f' h w b) :=
+  fun n u hu _ => osep_flex hlv hI hag
+    (fun k x hx => hap k x hx fun m y im args d _ hy hw hi => hC m y im args d hy hw hi) hC hr n u hu
+
+/-- The guard `OApartSafeWhile` holds from a frame that agrees on the locations live at the entry
+when it holds from the first frame, whose call returns, whose calls of imports meet their
+preconditions and lend bytes in its blocks, and which writes no byte of the ranges `sh`
+(`osep_flex`). -/
+theorem oaps_flex {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
+    {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv) (hI : ImpsFlex P lf I) {oracle : Oracle}
+    {g : Nat} {f f' : Flat.Frame} (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Flat.Heap}
+    {w : World} {b : Blocks} {o : Outcome} {clk : Nat} {sh : List (UInt64 × Nat)}
+    (hap : OApartSafeWhile Millipede.X64.costModel P I oracle (linEntry g f h w b) sh)
+    (hC : CallsMeet Millipede.X64.costModel P I oracle (linEntry g f h w b))
+    (hL : CallsLend Millipede.X64.costModel P I oracle (linEntry g f h w b))
+    (hS : SharedApart P I oracle (linEntry g f h w b) sh)
+    (hr : OReturns Millipede.X64.costModel P I oracle g f h w b o clk) :
+    OApartSafeWhile Millipede.X64.costModel P I oracle (linEntry g f' h w b) sh :=
+  fun n u hu _ _ _ => osep_flex hlv hI hag
+    (fun k x hx => hap k x hx (fun m y im args d _ hy hw hi => hC m y im args d hy hw hi)
+      (fun m y _ hy hw => hL m y hy hw) (hS.writes k)) hC hr n u hu
+
+/-- Two answers of export `j` of a compiled module from entries with the same words, oracle and
+world, from memories that agree on the bytes lent to the export, agree on the returned words, the
+world and the bytes of the writable lent ranges, and the first answer's clock is at most the
 second's. The first answer's clock is reached from a placement, which serves the run from the second
 memory with the first frame: that run reads only bytes of the root block, which the placement fills
-alike in both memories, or bytes it wrote itself (`writtenBeforeRead_root`), so `oreturns_agree`
-ends it alike. Then `oreturns_flex` ends the run from the second frame alike, and the second answer
-bounds that run's clock. -/
-theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
-    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+alike in both memories, bytes of the lent blocks, on which the memories agree, or bytes it wrote
+itself (`writtenBeforeRead_lent`), so `oreturns_agree` ends it alike. Then `oreturns_flex` ends the
+run from the second frame alike, and the second answer bounds that run's clock. -/
+theorem Part.answers_le {P : Part} {imps : List Export} {j : Nat} (C : P.CompiledI)
+    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {oracle : Oracle} {vs : List UInt64}
-    {h h' : Flat.Heap} {w : World} {o o' : Outcome} {clk clk' : Nat} (hlen : vs.length = P.ar j)
+    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World} {o o' : Outcome}
+    {clk clk' : Nat} (hlen : vs.length = P.ar j) (hag : ∀ y, P.LentAt j vs y → h y = h' y)
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk)
     (ha' : P.answers (imps.map (Export.imp P.k)) j oracle vs h' w o' clk') :
-    o.rets = o'.rets ∧ o.world = o'.world ∧ clk ≤ clk' := by
-  have hblind : ∀ g im, Imp.ofList (imps.map (Export.imp P.k)) g = some im → im.Blind := by
-    intro g im him
-    obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
-      simpa [List.getElem?_map] using him
-    exact (hshape g e he).blind
-  simp only [Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at ha ha'
+    o.rets = o'.rets ∧ o.world = o'.world ∧ clk ≤ clk' ∧
+      ∀ y, (∃ r ∈ P.lent j vs, Memory.InRange r.1 r.2 y) → o.bytes y = o'.bytes y := by
+  have hOn := ImpShape.onLentAll hshape
   -- the placement that reaches the first answer's clock
   obtain ⟨f₁, hA₁, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall₁⟩ := ha
   obtain ⟨f₂, hA₂, -, hall₂⟩ := ha'
-  obtain ⟨p₁, c₁, -, hr₁, hc₁, -, rfl⟩ := hall₁ so root bytes hsz hap
+  obtain ⟨p₁, c₁, -, hr₁, hc₁, hl₁, hs₁, rfl⟩ := hall₁ so root bytes hsz hap
   have hc₁eq : c₁ = clk := (oreturns_unique hr₀ hr₁).2.2.1
-  have hwb := writtenBeforeRead_root Millipede.X64.costModel (viewP P.out P.passes)
-    (imps.map (Export.imp P.k)) oracle (P.base + j) f₁ (rootFill h root bytes) w (rootStart h so root)
-  -- the two filled memories agree on the root block
-  have hW : ∀ y, (y - root.base).toNat < root.size → rootFill h root bytes y = rootFill h' root bytes y :=
-    fun y hy => by rw [rootFill_inside hy, rootFill_inside hy]
+  have hwb := writtenBeforeRead_lent (st := rootStart (rootFill h root bytes) so root)
+    (lent := P.lentBlocks j vs) hl₁
+  have hW := Part.fill_agree hag root bytes
   -- the first frame from the second memory
-  obtain ⟨q, hrq, hqr, hqw⟩ := oreturns_agree (h' := rootFill h' root bytes) hblind hW hwb hc₁ hr₁
-  have hC' := callsMeet_agree (m := rootFill h' root bytes) hblind hW hwb hc₁
-  have hap' := oapart_agree (m := rootFill h' root bytes) hblind hW hwb hc₁ hap
+  obtain ⟨q, hrq, hqr, hqw, hqb⟩ := oreturns_agree (h' := rootFill h' root bytes) hOn hW hwb hc₁ hr₁
+  have hC' := callsMeet_agree (m := rootFill h' root bytes) hOn hW hwb hc₁
+  have hL' := callsLend_agree (m := rootFill h' root bytes) hOn hW hwb hc₁ hl₁
+  have hS' := sharedApart_agree (m := rootFill h' root bytes) hOn hW hwb hc₁ hs₁
+  have hap' := oaps_agree (m := rootFill h' root bytes) hOn hW hwb hc₁ hl₁ hap
   -- the second frame from the second memory
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
-  have hag : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, f₁ x = f₂ x := by
+  have hagf : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, f₁ x = f₂ x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
     rw [hA₁ i (by omega), hA₂ i (by omega)]
-  have hap₂ := oapart_flex hlv hIF hag hap' hC' hrq
-  obtain ⟨p₂, c₂, hle₂, hr₂, -, -, rfl⟩ := hall₂ so root bytes hsz hap₂
-  obtain ⟨hclk, -, hw, hrets⟩ := oreturns_flex hlv hIF hag hrq hC' hr₂
-  refine ⟨?_, by simp only [endOf_world]; rw [hw, hqw], by omega⟩
-  -- both runs halt, with zero words, or both return the same words
-  cases hh : p₁.world.halted
-  · have hh₂ : p₂.world.halted = false := by rw [hw, hqw]; exact hh
-    rw [endOf_rets_running hh, endOf_rets_running hh₂, hrets (by rw [hqw]; exact hh), hqr]
-  · have hh₂ : p₂.world.halted = true := by rw [hw, hqw]; exact hh
-    rw [endOf_rets_halted hh, endOf_rets_halted hh₂]
+  have hap₂ := oaps_flex hlv hIF hagf hap' hC' hL' hS' hrq
+  obtain ⟨p₂, c₂, hle₂, hr₂, -, -, -, rfl⟩ := hall₂ so root bytes hsz hap₂
+  obtain ⟨hclk, hb, hw, hrets⟩ := oreturns_flex hlv hIF hagf hrq hC' hr₂
+  refine ⟨?_, by simp only [endOf_world]; rw [hw, hqw], by omega, fun y hy => ?_⟩
+  · -- both runs halt, with zero words, or both return the same words
+    cases hh : p₁.world.halted
+    · have hh₂ : p₂.world.halted = false := by rw [hw, hqw]; exact hh
+      rw [endOf_rets_running hh, endOf_rets_running hh₂, hrets (by rw [hqw]; exact hh), hqr]
+    · have hh₂ : p₂.world.halted = true := by rw [hw, hqw]; exact hh
+      rw [endOf_rets_halted hh, endOf_rets_halted hh₂]
+  · -- a halted run keeps the entry's bytes, and a returning one the run's, which agree
+    have hh₂ : p₂.world.halted = p₁.world.halted := by rw [hw, hqw]
+    unfold endOf
+    rw [hh₂]
+    split
+    · exact hag y (.inl hy)
+    · simp only [Outcome.keep, any_inRange hy, ↓reduceIte]
+      rw [hb]
+      exact (hqb y (.inr (Part.lent_lentBlocks (.inl hy)))).symm
 
-/-- Two answers of an export of a compiled module from entries with the same words, oracle and
-world agree on the returned words, the world and the clock, because each clock is at most the
-other (`Part.answers_le`). -/
-theorem Part.answers_agree {P : Part} {imps : List Export} {j : Nat} (C : P.Compiled)
-    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+/-- Two answers of export `j` of a compiled module from entries with the same words, oracle and
+world, from memories that agree on the bytes lent to the export, agree on the returned words, the
+world, the clock and the bytes of the writable lent ranges, because each clock is at most the other
+(`Part.answers_le`). -/
+theorem Part.answers_agree {P : Part} {imps : List Export} {j : Nat} (C : P.CompiledI)
+    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {oracle : Oracle} {vs : List UInt64}
-    {h h' : Flat.Heap} {w : World} {o o' : Outcome} {clk clk' : Nat} (hlen : vs.length = P.ar j)
+    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World} {o o' : Outcome}
+    {clk clk' : Nat} (hlen : vs.length = P.ar j) (hag : ∀ y, P.LentAt j vs y → h y = h' y)
     (ha : P.answers (imps.map (Export.imp P.k)) j oracle vs h w o clk)
     (ha' : P.answers (imps.map (Export.imp P.k)) j oracle vs h' w o' clk') :
-    o.rets = o'.rets ∧ o.world = o'.world ∧ clk = clk' := by
-  obtain ⟨hr, hwd, hle⟩ := Part.answers_le C hw hne hI hshape hlen ha ha'
-  exact ⟨hr, hwd, Nat.le_antisymm hle (Part.answers_le C hw hne hI hshape hlen ha' ha).2.2⟩
+    o.rets = o'.rets ∧ o.world = o'.world ∧ clk = clk' ∧
+      ∀ y, (∃ r ∈ P.lent j vs, Memory.InRange r.1 r.2 y) → o.bytes y = o'.bytes y := by
+  obtain ⟨hr, hwd, hle, hb⟩ := Part.answers_le C hne hI hshape hlen hag ha ha'
+  exact ⟨hr, hwd, Nat.le_antisymm hle
+    (Part.answers_le C hne hI hshape hlen (fun y hy => (hag y hy).symm) ha' ha).2.2.1, hb⟩
 
-/-- An export of a compiled module, with imports that can stand for its signatures, reads no byte on
-the entries that meet its precondition when its domain reads no byte. The precondition is the
-domain, so entries from two memories both have answers, which agree (`Part.answers_agree`), and the
-export owns no byte. -/
-theorem Part.expRead_of {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn} (C : P.Compiled)
-    (hw : (P.conv j).Words) (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    (hdom : ∀ oracle (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = P.ar j →
-      P.Dom (imps.map (Export.imp P.k)) j oracle vs h w → P.Dom (imps.map (Export.imp P.k)) j oracle vs h' w) :
-    P.ExpRead imps j fn := by
-  refine ⟨fun oracle vs h h' w hlen _ hp hp' => ?_, fun oracle vs h h' w hlen _ =>
-    ⟨hdom oracle vs h h' w hlen, hdom oracle vs h' h w hlen⟩⟩
-  -- the answers chosen from the two memories agree, and the export owns no byte
-  simp only [Part.exp, Part.sig] at hlen hp hp' ⊢
-  obtain ⟨hr, hwd, hc⟩ := Part.answers_agree C hw hne hI hshape hlen (answerOf_spec hp) (answerOf_spec hp')
-  refine ⟨hr, hwd, fun y hy => ?_, ?_⟩
-  · obtain ⟨r, hr, -⟩ := hy; simp [P.lent_words hw] at hr
-  · simp only [Answers.cost] at hc ⊢; rw [hc]
-
-/-- The domain of an export of a compiled module reads no byte: an entry with the same words, oracle
-and world from another memory is in the domain too, with the same answer's clock. Every placement
-fills the root block alike in both memories, and the open run reads only bytes of the root block or
-bytes it wrote itself (`writtenBeforeRead_root`). So the first memory's placement that reaches the
-clock moves to the second memory (`oreturns_agree`, `oapart_agree`), and the guard of any placement
-from the second memory moves back to the first (`oapart_back`), where the first answer ends the run,
-which then moves forward again. -/
+/-- The domain of export `j` of a compiled module reads only the bytes lent to it: an entry with
+the same words, oracle and world from another memory that agrees on those bytes is in the domain
+too, with the same answer's clock. Every placement fills the root block alike in both memories, and
+the open run reads only bytes of the root block, of the lent blocks or bytes it wrote itself
+(`readsIn_lent`). So the first memory's placement that reaches the clock moves to the second memory
+(`oreturns_agree`, `oaps_agree`), and the guard of any placement from the second memory moves back to
+the first (`oaps_back`), where the first answer ends the run, which then moves forward again. -/
 theorem Part.dom_move {P : Part} {imps : List Export} {j : Nat}
     (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World} (hw : (P.conv j).Words)
+    {oracle : Oracle} {vs : List UInt64} {h h' : Flat.Heap} {w : World}
+    (hag : ∀ y, P.LentAt j vs y → h y = h' y)
     (hd : P.Dom (imps.map (Export.imp P.k)) j oracle vs h w) :
     P.Dom (imps.map (Export.imp P.k)) j oracle vs h' w := by
-  have hblind : ∀ g im, Imp.ofList (imps.map (Export.imp P.k)) g = some im → im.Blind := by
-    intro g im him
-    obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
-      simpa [List.getElem?_map] using him
-    exact (hshape g e he).blind
-  -- the two filled memories agree on the root block
-  have hW : ∀ (root : Millipede.Block) (bytes : Nat → UInt8) (hA hB : Flat.Heap) y,
-      (y - root.base).toNat < root.size → rootFill hA root bytes y = rootFill hB root bytes y :=
-    fun root bytes hA hB y hy => by rw [rootFill_inside hy, rootFill_inside hy]
-  simp only [Part.Dom, Part.answers, P.blocksAt_words hw, P.shared_words hw, oApartSafeWhile_nil] at hd ⊢
+  have hOn := ImpShape.onLentAll hshape
   obtain ⟨o, clk, f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := hd
-  refine ⟨{ o with bytes := h' }, clk, f, hf, ⟨so, root, bytes, hsz, ?_⟩, fun so' root' bytes' hsz' hap' => ?_⟩
+  refine ⟨o.keep (P.lent j vs) h', clk, f, hf, ⟨so, root, bytes, hsz, ?_⟩,
+    fun so' root' bytes' hsz' hap' => ?_⟩
   · -- the placement that reaches the clock, from the second memory
-    have hwb := writtenBeforeRead_root Millipede.X64.costModel (viewP P.out P.passes)
-      (imps.map (Export.imp P.k)) oracle (P.base + j) f (rootFill h root bytes) w (rootStart h so root)
-    obtain ⟨-, -, -, hr₁, hc₁, -, -⟩ := hall so root bytes hsz hap
-    obtain ⟨q, hrq, -, -⟩ := oreturns_agree (h' := rootFill h' root bytes) hblind (hW root bytes h h') hwb hc₁ hr₀
-    exact ⟨oapart_agree (m := rootFill h' root bytes) hblind (hW root bytes h h') hwb hc₁ hap, q, hrq⟩
+    obtain ⟨-, -, -, -, hc₁, hl₁, -, -⟩ := hall so root bytes hsz hap
+    have hwb := writtenBeforeRead_lent (st := rootStart (rootFill h root bytes) so root)
+      (lent := P.lentBlocks j vs) hl₁
+    have hW := Part.fill_agree hag root bytes
+    obtain ⟨q, hrq, -⟩ := oreturns_agree (h' := rootFill h' root bytes) hOn hW hwb hc₁ hr₀
+    exact ⟨oaps_agree (m := rootFill h' root bytes) hOn hW hwb hc₁ hl₁ hap, q, hrq⟩
   · -- any placement from the second memory is one from the first, where the answer ends the run
-    have hwb := writtenBeforeRead_root Millipede.X64.costModel (viewP P.out P.passes)
-      (imps.map (Export.imp P.k)) oracle (P.base + j) f (rootFill h root' bytes') w (rootStart h so' root')
-    have hapb := oapart_back (m := rootFill h' root' bytes') hblind (hW root' bytes' h h') hwb hap'
-    obtain ⟨o', clk', hle, hr, hc, -, rfl⟩ := hall so' root' bytes' hsz' hapb
-    obtain ⟨o₂, hr₂, hrets, hworld⟩ := oreturns_agree (h' := rootFill h' root' bytes') hblind
-      (hW root' bytes' h h') hwb hc hr
-    refine ⟨o₂, clk', hle, hr₂, callsMeet_agree (m := rootFill h' root' bytes') hblind
-      (hW root' bytes' h h') hwb hc, SharedApart.nil, ?_⟩
-    -- the two ends have the same words and world, and the outcome keeps the second entry's bytes
-    rw [P.lent_words hw]
-    cases o₂; cases o'
-    simp only at hrets hworld
+    have hW := Part.fill_agree hag root' bytes'
+    have hapb := oaps_back (m := rootFill h' root' bytes') hOn hW
+      (fun k x hx _ hL y hy => readsIn_lent Millipede.X64.costModel (viewP P.out P.passes)
+        (imps.map (Export.imp P.k)) oracle (P.base + j) f (rootFill h root' bytes') w
+        (rootStart (rootFill h root' bytes') so' root') (P.lentBlocks j vs) k x hx hL y hy) hap'
+    obtain ⟨o', clk', hle, hr, hc, hl, hs, rfl⟩ := hall so' root' bytes' hsz' hapb
+    have hwb := writtenBeforeRead_lent (st := rootStart (rootFill h root' bytes') so' root')
+      (lent := P.lentBlocks j vs) hl
+    obtain ⟨o₂, hr₂, hrets, hworld, hbytes⟩ := oreturns_agree (h' := rootFill h' root' bytes') hOn hW hwb hc hr
+    refine ⟨o₂, clk', hle, hr₂, callsMeet_agree hOn hW hwb hc, callsLend_agree hOn hW hwb hc hl,
+      sharedApart_agree hOn hW hwb hc hs, ?_⟩
+    -- the two ends have the same words and world, and agree on the bytes of the writable lent ranges
+    obtain ⟨r₂, b₂, w₂⟩ := o₂
+    obtain ⟨r', b', w'⟩ := o'
+    simp only at hrets hworld hbytes
     subst hrets hworld
     unfold endOf
-    split <;> simp [Outcome.keep]
+    split
+    · simp only [Outcome.keep, Outcome.mk.injEq, true_and, and_true]
+      funext y
+      split
+      · rename_i hin; exact hag y (.inl (inRange_of_any hin))
+      · rfl
+    · simp only [Outcome.keep, Outcome.mk.injEq, true_and, and_true]
+      funext y
+      split
+      · rename_i hin
+        try rw [if_pos hin]
+        exact (hbytes y (.inr (Part.lent_lentBlocks (.inl (inRange_of_any hin))))).symm
+      · rfl
 
-/-- Each export of a compiled module reads no byte on the entries that meet its precondition, by
-`Part.expRead_of` with the domain moved between memories by `Part.dom_move`. -/
-theorem Part.expsRead {P : Part} (C : P.Compiled) : P.ExpsRead := by
-  intro imps j fn hw hI hshape hfn _
+/-- An export of a compiled module, with imports that can stand for its signatures, reads only the
+bytes lent to it. Its precondition is its domain, which moves between two memories that agree on
+those bytes (`Part.dom_move`), and on that domain the answers chosen from the two memories agree
+(`Part.answers_agree`). -/
+theorem Part.expRead_of {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn} (C : P.CompiledI)
+    (hne : P.passes.p ≠ []) (hI : imps.length = P.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
+    P.ExpReadI imps j fn := by
+  refine ⟨fun oracle vs h h' w hlen hag hp hp' => ?_, fun oracle vs h h' w _ hag =>
+    ⟨Part.dom_move hshape hag, Part.dom_move hshape fun y hy => (hag y hy).symm⟩⟩
+  simp only [Part.exp, Part.sig] at hp hp' ⊢
+  simp only [Part.exp, Part.sig] at hlen
+  obtain ⟨hr, hwd, hc, hb⟩ := Part.answers_agree C hne hI hshape hlen hag (answerOf_spec hp) (answerOf_spec hp')
+  exact ⟨hr, hwd, hb, by simp only [Answers.cost]; rw [hc]⟩
+
+/-- Each export of a compiled module reads only the bytes lent to it (`Part.expRead_of`). -/
+theorem Part.expsRead {P : Part} (C : P.CompiledI) : P.ExpsRead := by
+  intro imps j fn hI hshape hfn _
   have hne : P.passes.p ≠ [] := by rintro h; rw [h] at hfn; simp at hfn
-  exact Part.expRead_of C hw hne hI hshape fun _ _ _ _ _ _ hd => Part.dom_move hshape hw hd
+  exact Part.expRead_of C hne hI hshape
 
 /-- A run of the open semantics from states related by `ORel` is matched by a run of the same
 length to related states, when every call of an import that the first run makes before its last

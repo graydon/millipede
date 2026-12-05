@@ -288,7 +288,7 @@ structure ExportWordSite (P : Part) (imps : List Export) (x : IfaceConv) (j : Na
   /-- the module's compile ran its passes and checks -/
   compiled : P.Compiled
   /-- each import can stand for its signature -/
-  shape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e
   /-- one import per imported signature -/
   len : imps.length = P.base
   /-- the export's function after the passes -/
@@ -315,6 +315,11 @@ structure ExportWordSite (P : Part) (imps : List Export) (x : IfaceConv) (j : Na
 namespace ExportWordSite
 
 variable {P : Part} {imps : List Export} {x : IfaceConv} {j : Nat} {fn : Lin.Fn}
+
+/-- Each import can stand for its signature. -/
+theorem shapeG (S : ExportWordSite P imps x j fn) :
+    ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e :=
+  fun g e he => (S.shape g e he).toImpShape
 
 /-- The export takes only words and returns no result through memory. -/
 theorem convWords (S : ExportWordSite P imps x j fn) : (P.conv j).Words :=
@@ -430,7 +435,7 @@ theorem exportWord_run (S : ExportWordSite P imps x j fn)
     · rfl
   -- the passes' facts
   have hI : (imps.map (Export.imp P.k)).length = P.base := by simp [S.len]
-  have hmoved := Part.impsBefore_moved S.compiled.run hI (impsReadSig_of S.shape)
+  have hmoved := Part.impsBefore_moved S.compiled.run hI (impsReadSig_of S.shapeG)
   have hlenPre : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
     simp [impsBefore, S.len]
   have hS := fun g im im'
@@ -476,13 +481,13 @@ theorem exportWord_dom (S : ExportWordSite P imps x j fn)
   obtain ⟨f, hf⟩ := argsAt_exists P.k ws.reverse (by simp [hlenW]; exact S.six)
   obtain ⟨sg, hsg⟩ := Part.export_sig S.compiled.run S.get
   have hwds := S.convWords
-  have hplace := Part.placement S.compiled S.len S.shape hsg oracle f h w
+  have hplace := Part.placement S.compiled S.len S.shapeG hsg oracle f h w
   cases hw : w.halted
   · -- a running world: every placement returns with the meaning's world and words
     haveI := S.canon
     obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace
     obtain ⟨o₀, -, -, -, -, hwo₀, hr₀⟩ := exportWord_run S hR hd hreq hw hf hsz₀ hA₀
-    refine Part.dom_of_ends h (P.shared_words hwds _) (clk := bound oracle env w)
+    refine Part.dom_of_ends h (P.shared_words hwds _) (ImpShapeW.lendsNoneAll S.shape) (clk := bound oracle env w)
       (w' := (sem oracle env w).2) (rets := o₀.rets) hf
       ⟨so₀, root₀, bytes₀, hsz₀, by rw [P.blocksAt_words hwds]; exact hA₀⟩ fun so root bytes hsz hA => ?_
     simp only [P.blocksAt_words hwds] at hA ⊢
@@ -495,7 +500,7 @@ theorem exportWord_dom (S : ExportWordSite P imps x j fn)
     have hrun₀ : o₀.world.halted = false := by rw [hwo₀, ← hwo']; exact hrun
     exact ⟨fn', hfn, hrr.symm.trans (sigRetAt_rets S.retPtr (hr hrun) (hr₀ hrun₀))⟩
   · -- a halted world ends every placement's call at its entry
-    refine Part.dom_of_ends h (P.shared_words hwds _) (clk := 0) (w' := w) (rets := []) hf
+    refine Part.dom_of_ends h (P.shared_words hwds _) (ImpShapeW.lendsNoneAll S.shape) (clk := 0) (w' := w) (rets := []) hf
       (by simpa only [P.blocksAt_words hwds] using hplace) fun so root bytes hsz hA => ?_
     have hO : OReturns Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k)) oracle
         (P.base + j) f (rootFill h root bytes) w (P.blocksAt j ws.reverse h so root)
@@ -525,14 +530,14 @@ theorem exportWord_answer (S : ExportWordSite P imps x j fn)
         SigRetAt x.decl.conv x.decl.fsig.ret (sem oracle env w).1 0 ⟨o.rets, o.bytes, o.world⟩) ∧
       o.bytes = h := by
   have hwds := S.convWords
-  simp only [Part.answers, P.blocksAt_words hwds, P.shared_words hwds, oApartSafeWhile_nil,
-    P.lent_words hwds] at ha
+  simp only [Part.answers, P.blocksAt_words hwds, P.shared_words hwds,
+    oApartSafeWhile_nil (ImpShapeW.lendsNoneAll S.shape), P.lent_words hwds] at ha
   obtain ⟨f, hf, ⟨so, root, bytes, hsz, hap, o₀, hr₀⟩, hall⟩ := ha
   -- the run from the placement that reaches the clock
   obtain ⟨o₁, clk₁, hr₁, -, hle, hwo, hres⟩ := exportWord_run S hR hd hreq hw hf hsz hap
   obtain ⟨-, -, hc, -⟩ := oreturns_unique hr₀ hr₁
   -- the outcome is the end of that run
-  obtain ⟨o', _, -, hr', -, -, ho⟩ := hall so root bytes hsz hap
+  obtain ⟨o', _, -, hr', -, -, -, ho⟩ := hall so root bytes hsz hap
   obtain ⟨-, hwd, -, hrets⟩ := oreturns_unique hr₁ hr'
   refine ⟨hc ▸ hle, by rw [ho, endOf_world, hwd, hwo], fun hrun => ?_, by rw [ho, endOf_bytes_nil]⟩
   have hrun' : o'.world.halted = false := by rw [ho, endOf_world] at hrun; exact hrun
@@ -628,16 +633,15 @@ theorem exportWord_iface (S : ExportWordSite P imps x j fn)
 
 /-- A word export of a compiled module, whose imports can stand for its signatures, can stand for an
 import that another module compiled under the same options recorded with the export's own signature
-`sg`. The export reads no byte (`Part.expRead_of`, `Part.dom_move`), so `Part.impShape_exp` gives its
+`sg`. The export reads only the bytes lent to it (`Part.expRead_of`), so `Part.impShape_exp` gives its
 shape against `sg`, and the ranges it owns and shares are its convention's, which is `sg`'s. -/
 theorem ExportWordSite.impShapeI (S : ExportWordSite P imps x j fn) {sg : Mod.Sig}
     (hsg : P.out.exports[j]? = some sg) : ImpShapeI P.k (Compile.x64C P.o) sg (P.exp imps j fn) := by
   have C := S.compiled
   have hw := S.convWords
-  have hread := Part.expRead_of (fn := fn) C hw S.passes_ne S.len S.shape
-    (fun _ _ _ _ _ _ hd => Part.dom_move S.shape hw hd)
+  have hread := Part.expRead_of (j := j) (fn := fn) C.toI S.passes_ne S.len S.shapeG
   have hg : ({ P.out with imports := [sg] } : Mod.Out).imports[0]? = some sg := rfl
-  have I := Part.impShape_exp C S.len S.shape S.get S.exported hw hread hg hsg
+  have I := Part.impShape_exp C S.len S.shapeG S.get S.exported hw hread hg hsg
   obtain ⟨sg', hsg', hn, hr⟩ := I.sig
   cases hsg'
   have hconv : P.conv j = sg.conv := by rw [C.conv]; simp [hsg]
@@ -645,8 +649,7 @@ theorem ExportWordSite.impShapeI (S : ExportWordSite P imps x j fn) {sg : Mod.Si
     show (P.conv j).lent args = _; rw [hconv]
   have hshared : ∀ args, (P.exp imps j fn).sig.shared args = sg.conv.shared args := fun args => by
     show (P.conv j).shared args = _; rw [hconv]
-  exact ⟨hn, hr, hdata, hshared, I.fits, I.onOwned.onLent I.sharesNone,
-    I.preOnOwned.preOnLent I.sharesNone, I.keeps, I.retsLen,
+  exact ⟨hn, hr, hdata, hshared, I.fits, I.onLent, I.preOnLent, I.keeps, I.retsLen,
     fun i hi hr => .inl (I.reads sg hg i hi hr), I.stack sg hg, I.stackLe sg hg, I.fit sg hg,
     I.entryLive sg hg, I.liveMapped sg hg, I.overLe, I.pot sg hg⟩
 

@@ -62,7 +62,7 @@ def EntryOwnStack.Statement : Prop :=
     (parts : List Part) (T : Part) (imps : List Export),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
     T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT (extras.map (·.name))).Coh extras → imps.length = T.base →
-    (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
+    (∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e) →
     ImpsStack extras T.out.imports (imps.map (Export.imp T.k)) →
     openBound T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main ≤
       pT.stackOwn x64Linux.frameModel

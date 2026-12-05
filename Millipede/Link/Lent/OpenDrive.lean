@@ -227,7 +227,7 @@ theorem orc_imp (H : OpenHyp k c mb P A symTab lo N lf Ctx es costModel Ct bt av
   simp only [Sel.strip_mem] at humem
   -- the bytes lent to the import: a byte of a live block lies in the region, and a byte of a lent
   -- block lies outside it, where the machine holds Lin's byte
-  have hLin := hinv.2.1 fn₀ g' args d e hf hi he
+  have hLin := hinv.2.1 hrun fn₀ g' args d e hf hi he
   have hliveIn : ∀ blk ∈ s.blocks.live, ∀ y, Memory.InRange blk.base blk.size y →
       Memory.InRange (UInt64.ofNat lo) (8 * N) y := fun blk hblk y hr =>
     inWin_of (by omega) (reach_win_of hMu blk (by rw [hbu]; exact Blocks.mem_reach_of_live hblk))

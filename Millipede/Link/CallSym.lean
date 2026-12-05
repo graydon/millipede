@@ -84,7 +84,8 @@ def Export.imp (k : Nat) (e : Export) : Imp :=
     cost := fun oracle vs h w => e.sig.cost oracle (argWords k e.sig vs) h w - e.over
     stack := 8 * ((e.sig.stack - 1) / 8 + 1)
     pre := fun oracle vs h w => e.sig.pre oracle (argWords k e.sig vs) h w
-    data := fun vs => e.sig.data (argWords k e.sig vs) }
+    data := fun vs => e.sig.data (argWords k e.sig vs)
+    shared := fun vs => e.sig.shared (argWords k e.sig vs) }
 
 /-- The stack of an import is a whole number of words. -/
 theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := ⟨_, rfl⟩
@@ -260,6 +261,17 @@ theorem LentIn.ofNone {e : Export} {vs : List UInt64} {live lent : List Block}
     (hown : ∀ y, ¬ e.sig.Owned vs y) (hsh : e.sig.shared vs = []) : LentIn e vs live lent where
   inBlocks y hy := hy.elim (fun h => absurd h (hown y)) fun ⟨r, hr, _⟩ => by simp [hsh] at hr
   apart y _ := hown y
+
+/-- The bytes that a call of import `e` lends lie in the blocks of a Lin state when, in the open
+semantics, the call of `e`'s import lends bytes in those blocks. -/
+theorem Imp.LendsIn.lentIn {k : Nat} {e : Export} {vs : List UInt64} {b : Blocks}
+    (h : (e.imp k).LendsIn vs b) : LentIn e (argWords k e.sig vs) b.live b.lent where
+  inBlocks y hy := by
+    obtain ⟨blk, hb, hin⟩ := h.inBlocks y hy
+    rcases List.mem_append.1 hb with hb | hb
+    · exact .inl ⟨blk, hb, hin⟩
+    · exact .inr ⟨blk, hb, hin⟩
+  apart y hs ho := h.apart y hs ho
 
 /-- A byte outside the stack region of `N` words from `lo` lies below it or above it. -/
 theorem outside_region {lo N : Nat} (hN : lo + 8 * N < 2 ^ 64) {y : UInt64}

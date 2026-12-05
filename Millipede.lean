@@ -303,6 +303,7 @@ public import Millipede.Target.X64.AbiLaws
 public import Millipede.RegAlloc.EntryCopy
 public import Millipede.Core.LibMap
 public import Millipede.Opt.LibInline
+public import Millipede.Opt.CostLe
 public import Millipede.Opt.Lib
 public import Millipede.Top.ModOpt
 public import Millipede.Compile.CCheck
@@ -377,3 +378,5 @@ public import Millipede.Link.OwnRealizeMem
 public import Millipede.Link.OwnImps
 public import Millipede.Link.OwnUnit
 public import Millipede.Link.BuildLIFacts
+public import Millipede.Link.BuildLStack
+public import Millipede.Link.OptCost

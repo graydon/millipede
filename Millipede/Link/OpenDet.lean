@@ -478,19 +478,19 @@ theorem orun_root {costModel : CostModel} {P : Lin.Prog} {I : List Imp} {oracle 
 
 /-! ## Runs from memories that agree on the bytes they read
 
-An open run whose every load and extern input reads a byte of a set `W` or a byte that the run
-wrote earlier does not depend on the other bytes of memory. `ostep_agree` proves this for one step
-and `orun_agree` for a run, with the bytes written so far added to the bytes the two memories
-agree on. A step's written bytes are those of a store, of the block of an own function's call,
-which the stack oracle fills, and of an extern's output, and an import is blind when it neither
-reads nor writes a byte. `oreturns_agree` gives the open call from a memory that agrees on `W` the
-clock, returned words and world of the call from the first memory.
+An open run whose every load, extern input and byte lent to an import is a byte of a set `W` or a
+byte that the run wrote earlier does not depend on the other bytes of memory, when each import reads
+only the bytes lent to it (`Imp.OnLent`). `ostep_agree` proves this for one step and `orun_agree`
+for a run, with the bytes written so far added to the bytes the two memories agree on. A step's
+written bytes are those of a store, of the block of an own function's call, which the stack oracle
+fills, of an extern's output and the bytes an import owns. `oreturns_agree` gives the open call from
+a memory that agrees on `W` the clock, returned words and world of the call from the first memory.
 
-Every open run from an entry whose only block is its root reads only bytes of the root block or
-bytes it wrote earlier (`writtenBeforeRead_root`). A step reads only bytes of reachable blocks,
-because Lin gets stuck on any other access (`stepReads_reach`), and each block the run reaches is
-the root or a callee's block, which the stack oracle wrote whole when the call placed it
-(`ostep_live`). -/
+An open run from an entry whose blocks are its root and the blocks its caller lends reads, at each
+state whose calls of imports lend bytes in its blocks, only bytes of those blocks or bytes it wrote
+earlier (`readsIn_lent`). A step reads only bytes of reachable blocks, because Lin gets stuck on any
+other access (`stepReads_reach`), and each block the run reaches is the root, a lent block or a
+callee's block, which the stack oracle wrote whole when the call placed it (`ostep_live`). -/
 
 /-- A byte lies in the `n` bytes from `a` when it is `a` plus a number below `n`. -/
 theorem inRange_iff {a y : UInt64} {n : Nat} :
@@ -661,34 +661,42 @@ def stepReads (V : Lin.Prog) (s : State) : UInt64 → Prop :=
         extReads s.frame args y
     | _ => fun _ => False
 
+/-- The bytes that the step of program `V` with the imports `I` at state `s` reads: those of its
+own instruction (`stepReads`) and, at a call of an import, the bytes the call lends the import. -/
+def stepReadsI (V : Lin.Prog) (I : ImpMap) (s : State) (y : UInt64) : Prop :=
+  stepReads V s y ∨ ∃ im args d, impAt V I s = some (im, args, d) ∧ im.Lent (args.map (Operand.eval s.frame)) y
+
 /-- The bytes that the step of program `V` with the imports `I` at state `s` writes with contents
-that do not depend on the memory: those of a store, the block of an own function's call, which the
-stack oracle fills, and the bytes an extern call writes. -/
+that two memories agreeing on the bytes the step reads give alike: those of a store, the block of
+an own function's call, which the stack oracle fills, the bytes an extern call writes and the bytes
+a call of an import owns. -/
 def stepWrites (V : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s : State) : UInt64 → Prop :=
   match V.funs[s.fn]? with
   | none => fun _ => False
   | some fn =>
     match fn.code[s.pc]? with
     | some (.store w a off _) => Memory.InRange (a.eval s.frame + off) w.bytes
-    | some (.call g _ _) =>
+    | some (.call g args _) =>
       match I g with
-      | some _ => fun _ => False
+      | some im => im.Owned (args.map (Operand.eval s.frame))
       | none =>
         let own := (V.funs[g]?.map (·.data)).getD 0
         Memory.InRange (s.blocks.calleeBase own) own
     | some (.ext sym nr _ args _) => extWrites oracle sym nr args s.frame s.mem s.world
     | _ => fun _ => False
 
-/-- Import `im` reads no byte and writes none (proof-only): its precondition reads no byte, its
-outcome has the bytes of the entry, and on entries that meet the precondition its returned words,
-world and cost do not depend on the memory. A compiled export owns no byte, so its import is
-blind. -/
-def Imp.Blind (im : Imp) : Prop :=
-  ∀ oracle vs (h h' : Heap) w, (im.pre oracle vs h w ↔ im.pre oracle vs h' w) ∧
-    (im.mean oracle vs h w).bytes = h ∧
+/-- Import `im` reads only the bytes a call lends it and writes only those it owns (proof-only).
+From two memories that agree on the lent bytes its precondition holds alike, and on entries that
+meet it its returned words, world and cost are alike and so are the owned bytes of its outcome,
+which keeps every other byte of its entry. -/
+def Imp.OnLent (im : Imp) : Prop :=
+  ∀ oracle vs (h h' : Heap) w, (∀ y, im.Lent vs y → h y = h' y) →
+    (im.pre oracle vs h w ↔ im.pre oracle vs h' w) ∧
+    (∀ y, ¬ im.Owned vs y → (im.mean oracle vs h w).bytes y = h y) ∧
     (im.pre oracle vs h w → (im.mean oracle vs h' w).rets = (im.mean oracle vs h w).rets ∧
       (im.mean oracle vs h' w).world = (im.mean oracle vs h w).world ∧
-      im.cost oracle vs h' w = im.cost oracle vs h w)
+      im.cost oracle vs h' w = im.cost oracle vs h w ∧
+      ∀ y, im.Owned vs y → (im.mean oracle vs h' w).bytes y = (im.mean oracle vs h w).bytes y)
 
 /-- Two results of steps or runs differ at most in memory, and their memories agree on the bytes
 `A`: both are stuck, or both reach states that differ only in memory. -/
@@ -699,12 +707,12 @@ def MemAgree (A : UInt64 → Prop) : Option State → Option State → Prop
 
 /-- One step of the open semantics from two states that differ only in memory, whose memories
 agree on the bytes `A` and on the bytes the step reads, reaches states that differ only in memory
-and agree on `A` and on the bytes the step writes, when the imports are blind and a call of an
-import meets its precondition. -/
+and agree on `A` and on the bytes the step writes, when each import reads only the bytes lent to it
+and a call of an import meets its precondition. -/
 theorem ostep_agree {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    (hI : ∀ g im, I g = some im → im.Blind) {A : UInt64 → Prop} {s : State} {m : Heap}
+    (hI : ∀ g im, I g = some im → im.OnLent) {A : UInt64 → Prop} {s : State} {m : Heap}
     (hA : ∀ y, A y → s.mem y = m y)
-    (hrd : s.world.halted = false → ∀ y, stepReads V s y → s.mem y = m y)
+    (hrd : s.world.halted = false → ∀ y, stepReadsI V I s y → s.mem y = m y)
     (hpre : ∀ im args d, s.world.halted = false → impAt V I s = some (im, args, d) →
       im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world) :
     MemAgree (fun y => A y ∨ (s.world.halted = false ∧ stepWrites V I oracle s y))
@@ -716,18 +724,23 @@ theorem ostep_agree {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracl
   have hia : impAt V I { s with mem := m } = impAt V I s := rfl
   cases himp : impAt V I s with
   | some x =>
-    -- a call of an import: the outcome has each entry's bytes and agrees otherwise
+    -- a call of an import: the outcomes agree on what the call returns and owns, and keep the rest
     obtain ⟨im, args, d⟩ := x
     obtain ⟨fn, g, hf, hc, hg⟩ := impAt_eq_some.1 himp
-    obtain ⟨-, hb, hrest⟩ := hI g im hg oracle (args.map (Operand.eval s.frame)) s.mem m s.world
-    obtain ⟨hr, hwo, hco⟩ := hrest (hpre im args d hw himp)
-    have hb' := (hI g im hg oracle (args.map (Operand.eval s.frame)) m s.mem s.world).2.1
+    have hL : ∀ y, im.Lent (args.map (Operand.eval s.frame)) y → s.mem y = m y :=
+      fun y hy => hrd hw y (.inr ⟨im, args, d, himp, hy⟩)
+    obtain ⟨-, hk, hrest⟩ := hI g im hg oracle (args.map (Operand.eval s.frame)) s.mem m s.world hL
+    obtain ⟨hr, hwo, hco, hown⟩ := hrest (hpre im args d hw himp)
+    have hk' := (hI g im hg oracle (args.map (Operand.eval s.frame)) m s.mem s.world
+      fun y hy => (hL y hy).symm).2.1
     simp only [ostep, hw, Bool.false_eq_true, ↓reduceIte, hia, himp, MemAgree, Imp.exec]
-    refine ⟨by simp only [hr, hwo, hco, hb'], fun y hy => ?_⟩
-    simp only [hb, hb']
-    rcases hy with hy | ⟨-, hy⟩
-    · exact hA y hy
-    · simp only [stepWrites, hf, hc, hg] at hy
+    refine ⟨by simp only [hr, hwo, hco], fun y hy => ?_⟩
+    by_cases ho : im.Owned (args.map (Operand.eval s.frame)) y
+    · exact (hown y ho).symm
+    · rw [hk y ho, hk' y ho]
+      rcases hy with hy | ⟨-, hy⟩
+      · exact hA y hy
+      · simp only [stepWrites, hf, hc, hg] at hy; exact absurd hy ho
   | none =>
     -- every other step is Lin's, and each instruction is checked on its own
     cases hf : V.funs[s.fn]? with
@@ -740,7 +753,7 @@ theorem ostep_agree {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracl
         · simp [ostep, hw, hia, himp, Lin.step, hf, hc, hm', MemAgree]
         have hm : i.memOk s.blocks s.frame = true := by simpa using hm'
         simp only [ostep, hw, Bool.false_eq_true, ↓reduceIte, hia, himp, Lin.step, hf, hc, hm]
-        have hR : ∀ y, stepReads V s y → s.mem y = m y := hrd hw
+        have hR : ∀ y, stepReads V s y → s.mem y = m y := fun y hy => hrd hw y (.inl hy)
         simp only [stepReads, hf, hc] at hR
         simp only [stepWrites, hf, hc]
         cases i
@@ -787,7 +800,7 @@ because the stack oracle fills it. -/
 def WrittenBeforeRead (cm : CostModel) (V : Lin.Prog) (I : ImpMap) (oracle : Oracle)
     (W : UInt64 → Prop) (s₀ : State) : Prop :=
   ∀ k x, (osem cm V I).run oracle s₀ k = some x → x.world.halted = false →
-    ∀ y, stepReads V x y → W y ∨ WrittenBy cm V I oracle s₀ k y
+    ∀ y, stepReadsI V I x y → W y ∨ WrittenBy cm V I oracle s₀ k y
 
 /-- A byte the first `n + 1` steps write is written by the first step or by the first `n` steps
 of the run from the state the first step reaches. -/
@@ -806,14 +819,14 @@ theorem writtenBy_succ {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Or
 
 /-- Two open runs of `n` steps from states that differ only in memory, whose memories agree on
 the bytes `A`, reach states that differ only in memory and agree on `A` and on every byte the run
-wrote, when the imports are blind, every byte the first run reads lies in `A` or was written
-earlier, and each of its calls of an import meets the import's precondition. The proof is
+wrote, when each import reads only the bytes lent to it, every byte the first run reads, the bytes
+its calls lend included, lies in `A` or was written earlier, and each of its calls of an import meets the import's precondition. The proof is
 `ostep_agree` at each step, with the bytes the step writes added to `A`. -/
 theorem orun_agree {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
-    (hI : ∀ g im, I g = some im → im.Blind) :
+    (hI : ∀ g im, I g = some im → im.OnLent) :
     ∀ (n : Nat) (s : State) (m : Heap) (A : UInt64 → Prop), (∀ y, A y → s.mem y = m y) →
       (∀ k x, k < n → (osem cm V I).run oracle s k = some x → x.world.halted = false →
-        ∀ y, stepReads V x y → A y ∨ WrittenBy cm V I oracle s k y) →
+        ∀ y, stepReadsI V I x y → A y ∨ WrittenBy cm V I oracle s k y) →
       (∀ k x im args d, k < n → (osem cm V I).run oracle s k = some x → x.world.halted = false →
         impAt V I x = some (im, args, d) → im.pre oracle (args.map (Operand.eval x.frame)) x.mem x.world) →
       MemAgree (fun y => A y ∨ WrittenBy cm V I oracle s n y)
@@ -872,7 +885,7 @@ variable {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
 /-- The open run from `s₀`, which reads only bytes in `W` or written earlier and whose calls of
 imports meet their preconditions, and the run from a memory that agrees with `s₀`'s on `W`, reach
 at each step states that differ only in memory and agree on `W` and on every byte written. -/
-theorem orun_agree_of (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, W y → s₀.mem y = m y)
+theorem orun_agree_of (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
     (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀) (n : Nat) :
     MemAgree (fun y => W y ∨ WrittenBy cm V I oracle s₀ n y)
       ((osem cm V I).run oracle s₀ n) ((osem cm V I).run oracle { s₀ with mem := m } n) :=
@@ -880,7 +893,7 @@ theorem orun_agree_of (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, W
     (fun k x im args d _ hx hw hi => hC k x im args d hx hw hi)
 
 /-- A state of the second run is the first run's state at the same step with another memory. -/
-theorem run_agree_some (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, W y → s₀.mem y = m y)
+theorem run_agree_some (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
     (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀) {n : Nat}
     {u : State} (hu : (osem cm V I).run oracle { s₀ with mem := m } n = some u) :
     ∃ x, (osem cm V I).run oracle s₀ n = some x ∧ u = { x with mem := u.mem } := by
@@ -891,26 +904,66 @@ theorem run_agree_some (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, 
   | none => simp [MemAgree]
   | some x => exact fun h => ⟨x, rfl, h.1⟩
 
-/-- The calls of imports of the second run meet their preconditions, which read no byte. -/
-theorem callsMeet_agree (hI : ∀ g im, I g = some im → im.Blind) (hW : ∀ y, W y → s₀.mem y = m y)
+/-- At each step the second run's state is the first's with a memory that agrees with the first's on
+the bytes the first run's step reads. -/
+theorem run_agree_reads (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
+    (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀) {n : Nat}
+    {u : State} (hu : (osem cm V I).run oracle { s₀ with mem := m } n = some u) :
+    ∃ x, (osem cm V I).run oracle s₀ n = some x ∧ u = { x with mem := u.mem } ∧
+      (x.world.halted = false → ∀ y, stepReadsI V I x y → x.mem y = u.mem y) := by
+  have h := orun_agree_of hI hW hwbr hC n
+  rw [hu] at h
+  revert h
+  cases hx : (osem cm V I).run oracle s₀ n with
+  | none => simp [MemAgree]
+  | some x => exact fun h => ⟨x, rfl, h.1, fun hw y hy => h.2 y (hwbr n x hx hw y hy)⟩
+
+/-- At each step the first run's state has a counterpart in the second run, the same state with
+another memory. -/
+theorem run_agree_fwd (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
+    (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀) {n : Nat}
+    {x : State} (hx : (osem cm V I).run oracle s₀ n = some x) :
+    ∃ u, (osem cm V I).run oracle { s₀ with mem := m } n = some u ∧ u = { x with mem := u.mem } := by
+  have h := orun_agree_of hI hW hwbr hC n
+  rw [hx] at h
+  revert h
+  cases (osem cm V I).run oracle { s₀ with mem := m } n with
+  | none => simp [MemAgree]
+  | some u => exact fun h => ⟨u, rfl, h.1⟩
+
+/-- The calls of imports of the second run meet their preconditions, which read only the bytes lent
+to the import, on which the two runs' memories agree. -/
+theorem callsMeet_agree (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
     (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀) :
     CallsMeet cm V I oracle { s₀ with mem := m } := by
   intro n u im args d hu hw hi
-  obtain ⟨x, hx, hux⟩ := run_agree_some hI hW hwbr hC hu
+  obtain ⟨x, hx, hux, hrd⟩ := run_agree_reads hI hW hwbr hC hu
   have hi' : impAt V I x = some (im, args, d) := by rw [hux] at hi; exact hi
   have hw' : x.world.halted = false := by rw [hux] at hw; exact hw
   obtain ⟨-, g, -, -, hg⟩ := impAt_eq_some.1 hi'
   rw [congrArg State.frame hux, congrArg State.world hux]
-  exact ((hI g im hg oracle _ x.mem u.mem x.world).1).1 (hC n x im args d hx hw' hi')
+  exact ((hI g im hg oracle _ x.mem u.mem x.world
+    fun y hy => hrd hw' y (.inr ⟨im, args, d, hi', hy⟩)).1).1 (hC n x im args d hx hw' hi')
+
+/-- The calls of imports of the second run lend bytes in its blocks, as the first run's do, because
+the two runs' states differ only in memory. -/
+theorem callsLend_agree (hI : ∀ g im, I g = some im → im.OnLent) (hW : ∀ y, W y → s₀.mem y = m y)
+    (hwbr : WrittenBeforeRead cm V I oracle W s₀) (hC : CallsMeet cm V I oracle s₀)
+    (hL : CallsLend cm V I oracle s₀) : CallsLend cm V I oracle { s₀ with mem := m } := by
+  intro n u hu hw
+  obtain ⟨x, hx, hux, -⟩ := run_agree_reads hI hW hwbr hC hu
+  have hw' : x.world.halted = false := by rw [hux] at hw; exact hw
+  rw [hux]; exact hL n x hx hw'
 
 /-- The open call of function `g` from heap `h`, which reads only bytes in `W` or written earlier
 and whose calls of imports meet their preconditions, ends from a heap that agrees with `h` on `W`
-with the same clock, returned words and world. -/
-theorem oreturns_agree (hI : ∀ g im, I g = some im → im.Blind) {g : Nat} {f : Frame} {h h' : Heap}
+with the same clock, returned words and world, and with a memory that agrees on `W`. -/
+theorem oreturns_agree (hI : ∀ g im, I g = some im → im.OnLent) {g : Nat} {f : Frame} {h h' : Heap}
     {w : World} {b : Blocks} {o : Outcome} {clk : Nat} (hW : ∀ y, W y → h y = h' y)
     (hwbr : WrittenBeforeRead cm V I oracle W (linEntry g f h w b))
     (hC : CallsMeet cm V I oracle (linEntry g f h w b)) (hr : OReturns cm V I oracle g f h w b o clk) :
-    ∃ o₂ : Outcome, OReturns cm V I oracle g f h' w b o₂ clk ∧ o₂.rets = o.rets ∧ o₂.world = o.world := by
+    ∃ o₂ : Outcome, OReturns cm V I oracle g f h' w b o₂ clk ∧ o₂.rets = o.rets ∧ o₂.world = o.world ∧
+      ∀ y, W y → o₂.bytes y = o.bytes y := by
   obtain ⟨n, s, hn, hc, hm, hw, he⟩ := hr
   have hx := orun_agree_of (m := h') hI hW hwbr hC n
   rw [hn] at hx
@@ -922,8 +975,9 @@ theorem oreturns_agree (hI : ∀ g im, I g = some im → im.Blind) {g : Nat} {f 
     intro hx
     change MemAgree _ _ ((osem cm V I).run oracle (linEntry g f h' w b) n) at hx
     rw [ht] at hx
-    obtain ⟨he', -⟩ := hx
-    refine ⟨⟨o.rets, t.mem, o.world⟩, ⟨n, t, ht, ?_, rfl, ?_, ?_⟩, rfl, rfl⟩
+    obtain ⟨he', hag⟩ := hx
+    refine ⟨⟨o.rets, t.mem, o.world⟩, ⟨n, t, ht, ?_, rfl, ?_, ?_⟩, rfl, rfl,
+      fun y hy => by rw [← hm]; exact (hag y (.inl hy)).symm⟩
     · rw [he']; exact hc
     · rw [he']; exact hw
     · rw [he']; exact he
@@ -1027,17 +1081,29 @@ theorem writtenBy_mono {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Or
   let ⟨k, x, hk, hx, hw, hwr⟩ := h
   ⟨k, x, by omega, hx, hw, hwr⟩
 
-/-- The open run from an entry whose only block is `root` reads only bytes of `root` or bytes it
-wrote earlier. A step reads only bytes of reachable blocks, because Lin gets stuck on any other
-access, and the run starts with no lent blocks and pushes only blocks whose bytes the stack oracle
-writes, so every reachable block is the root or was written whole when it was pushed. -/
-theorem writtenBeforeRead_root (cm : CostModel) (V : Lin.Prog) (I : ImpMap) (oracle : Oracle)
-    (g : Nat) (f : Frame) (h : Heap) (w : World) (st : Millipede.Start) :
-    WrittenBeforeRead cm V I oracle (Memory.InRange st.root.base st.root.size)
-      (linEntry g f h w (Blocks.start st)) := by
-  let s₀ := linEntry g f h w (Blocks.start st)
-  -- every reached state has no lent block, and each of its live blocks is the root or written
-  have inv : ∀ k x, (osem cm V I).run oracle s₀ k = some x → x.blocks.lent = [] ∧
+/-- A byte that a step reads, at a state whose calls of imports lend bytes in its blocks, lies in a
+block that the state reaches. -/
+theorem stepReadsI_reach {V : Lin.Prog} {I : ImpMap} {s : State} {y : UInt64} (hL : LendsAt V I s)
+    (h : stepReadsI V I s y) : ∃ blk ∈ s.blocks.reach, Memory.InRange blk.base blk.size y := by
+  rcases h with h | ⟨im, args, d, hi, hy⟩
+  · exact stepReads_reach h
+  · exact (hL im args d hi).inBlocks y hy
+
+/-- The open run from an entry whose blocks are the root block `root` and the lent blocks `lent`
+reads, at each running state whose calls of imports lend bytes in its blocks, only bytes of `root`,
+bytes of a lent block or bytes it wrote earlier. A step reads only bytes of reachable blocks, because
+Lin gets stuck on any other access and the state's calls lend only such bytes, and the run keeps
+its lent blocks and pushes only blocks whose bytes the stack oracle writes, so every reachable block
+is the root, a lent block or a block written whole when it was pushed. -/
+theorem readsIn_lent (cm : CostModel) (V : Lin.Prog) (I : ImpMap) (oracle : Oracle)
+    (g : Nat) (f : Frame) (h : Heap) (w : World) (st : Millipede.Start) (lent : List Block) :
+    ∀ k x, (osem cm V I).run oracle (linEntry g f h w { Blocks.start st with lent := lent }) k = some x →
+      LendsAt V I x → ∀ y, stepReadsI V I x y →
+      (Memory.InRange st.root.base st.root.size y ∨ ∃ blk ∈ lent, Memory.InRange blk.base blk.size y) ∨
+        WrittenBy cm V I oracle (linEntry g f h w { Blocks.start st with lent := lent }) k y := by
+  let s₀ := linEntry g f h w { Blocks.start st with lent := lent }
+  -- every reached state keeps the lent blocks, and each of its live blocks is the root or written
+  have inv : ∀ k x, (osem cm V I).run oracle s₀ k = some x → x.blocks.lent = lent ∧
       ∀ blk ∈ x.blocks.live, blk = st.root ∨
         ∀ y, Memory.InRange blk.base blk.size y → WrittenBy cm V I oracle s₀ k y := by
     intro k
@@ -1058,13 +1124,24 @@ theorem writtenBeforeRead_root (cm : CostModel) (V : Lin.Prog) (I : ImpMap) (ora
         rcases hstep blk hb with hb | ⟨hw, hwr⟩
         · exact (hlive blk hb).imp_right fun H y hy => writtenBy_mono (Nat.le_succ k) (H y hy)
         · exact .inr fun y hy => ⟨k, x, Nat.lt_succ_self k, hx, hw, hwr y hy⟩
-  intro k x hx _ y hy
-  obtain ⟨blk, hb, hin⟩ := stepReads_reach hy
+  intro k x hx hL y hy
+  obtain ⟨blk, hb, hin⟩ := stepReadsI_reach hL hy
   obtain ⟨hl, hlive⟩ := inv k x hx
-  have hb' : blk ∈ x.blocks.live := by
-    simpa [Blocks.reach, hl] using hb
-  rcases hlive blk hb' with rfl | H
-  · exact .inl hin
-  · exact .inr (H y hin)
+  rcases List.mem_append.1 hb with hb' | hb'
+  · rcases hlive blk hb' with rfl | H
+    · exact .inl (.inl hin)
+    · exact .inr (H y hin)
+  · rw [hl] at hb'; exact .inl (.inr ⟨blk, hb', hin⟩)
+
+/-- The open run from an entry whose blocks are the root block and the lent blocks `lent`, all of
+whose calls of imports lend bytes in its blocks, reads only bytes of the root, bytes of a lent block
+or bytes it wrote earlier (`readsIn_lent`). -/
+theorem writtenBeforeRead_lent {cm : CostModel} {V : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {g : Nat} {f : Frame} {h : Heap} {w : World} {st : Millipede.Start} {lent : List Block}
+    (hL : CallsLend cm V I oracle (linEntry g f h w { Blocks.start st with lent := lent })) :
+    WrittenBeforeRead cm V I oracle
+      (fun y => Memory.InRange st.root.base st.root.size y ∨ ∃ blk ∈ lent, Memory.InRange blk.base blk.size y)
+      (linEntry g f h w { Blocks.start st with lent := lent }) :=
+  fun k x hx hw y hy => readsIn_lent cm V I oracle g f h w st lent k x hx (hL k x hx hw) y hy
 
 end Millipede.Comp.X64

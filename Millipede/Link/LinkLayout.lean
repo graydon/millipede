@@ -34,7 +34,7 @@ structure LinkMod.Ok (x : LinkMod) : Prop where
   compiled : x.1.Compiled
   top : x.1.s.top = none
   len : x.2.length = x.1.base
-  shape : ∀ g e, x.2[g]? = some e → ImpShape x.1.k (Compile.x64C x.1.o) x.1.out g e
+  shape : ∀ g e, x.2[g]? = some e → ImpShapeW x.1.k (Compile.x64C x.1.o) x.1.out g e
 
 /-- Program `Q` holds the functions of the compiled modules `ms` in link order, and
 `renumbering m` numbers the view of module `m` in `Q`
@@ -420,7 +420,7 @@ theorem linkMods_shape {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ 
       ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
     (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none)
     {m : Nat} {P : Part} {imps : List Export} (hx : (linkMods parts)[m]? = some (P, imps)) :
-    ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e := by
+    ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e := by
   rw [linkMods_get] at hx
   obtain ⟨P', hP, hx⟩ := Option.map_eq_some_iff.1 hx
   cases hx

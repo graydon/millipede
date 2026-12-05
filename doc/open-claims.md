@@ -8,10 +8,6 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/check/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-- `LibOpt.optimize_cost.Statement` — Millipede/Opt/Lib.lean — that the library optimiser never raises
-  a member's static step bound (`FLib.cost`) at any bounds of the imports. Each pass is proved to keep
-  a run's steps (`Pass.StepsOk`, `LibOpt.body_steps`); the static bound `Exp.cost` needs the same
-  per-pass lemmas, starting with the static form of `Exp.subst_steps`.
 - `ModulesSound.Statement` — Millipede/Link/Headline.lean — that modules compiled alone by
   `Mod.build` link to bytes sound for the root program: `modules_sound_words` (Millipede/Link/ModBuild.lean)
   proves it when every exported function is word-only (`LinkWords`: no reference view, at most six
@@ -50,12 +46,14 @@ a theorem proves it or when it is listed here.
   `BuildIFacts` of the module the front compiled, which is the optimised module or the source; the export
   and root statements speak of the source module, so their consumer must carry meaning, safety and
   `ExportCostOk` from the source to the optimised module (`ModSrcI.optimize_sem`, `ModSrcI.optimize_safe`,
-  and for cost `LibOpt.optimize_cost.Statement`). `BuildIStackFacts` (Millipede/Link/StackI.lean) is not
-  yet proved for `Mod.buildL`: its `own` and `root` fields need the open bound before the passes of each
-  member's function (`addFnSigExit`, `addRefMember`) and of the entry function (`Mod.mainL`) within
-  `Exp.callStack` and `LibRootI.stackBound`, from `hoist_needsOpen_le` over the hoisted table
-  (`Flat.LT.Sim`), `lowerM_callBytesSig` with each own symbol hooked at its function's bound, and the
-  renaming of own calls by `resolveOwn`.
+  and for cost `ExportCostOk.optimizeL` in Millipede/Link/OptCost.lean). `Mod.buildL_buildIStackFacts`
+  (Millipede/Link/BuildLStack.lean) gives `BuildIStackFacts` of the same part from
+  `BuildLStack.Statement`, and only for a module whose calls by body name none of its functions and
+  imports (`ModSrcI.ByBodyFresh`), which the front does not check yet. Without that check the facts
+  can fail: a call by body hoists its callee under the callee's name, and the build sends a call by
+  signature of a member to the first compiled function of the member's symbol, so when a member's
+  body calls by body a function named like another member, calls of that member may reach the
+  callee of the call by body, whose code and stack are not the member's.
 - `importConvHook.Statement` — Millipede/Link/BuildConvs.lean — that the hook of a reference import
   answers at every call site, including views of some of a slice's cells: `importRefHook` proves
   it only at call sites with whole views (`RefHookSoundW`) and for kinds without slices or copies
@@ -349,21 +347,20 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   (`lowerCallSig_sound` gives the call step) and `MpDef.LSafe.Statement`. The stack bytes it counts for a function
   called by signature (`Exp.callStack`: frame, an own block of at most two words per parameter, the
   return address and the body's own data, and the calls inside) are a conservative reading of the
-  compiled layout that the proof of the build must confirm. The placed conjunct is proved for a module
-  whose imports take only words (`Part.modulePlacedW`, Millipede/Link/ModulePlacedI.lean), and the shape of
-  an export for exports that read only their lent bytes (`BuildIFacts.exportShape`). Modules that call C functions are left out until C interop compiles them to the same
-  target.
-- `ModulePlacedRef.Statement` — Millipede/Link/ModulePlacedI.lean — that a compiled part without the
-  entry function meets `ModulePlaced` when its imports take references. The machine call of such an
-  import is proved (`callSymAt_at` over `ImpLent`, `orc_imp` over `ImpLentIn`). Blocked on the open
-  run's invariant that each byte an import call lends lies in a live or a lent block and no shared
-  byte is owned (`ImpLentIn`), which an export's answer does not give, and then on `ImpShape` and
-  `Part.meetsQuiet_of` taking imports that lend. The premise that each word lending a range is live
-  at the import's entry is what `Mod.stubAtAbi` gives once `Mod.buildL` views imports by it.
-- `ExpReadLent.Statement` — Millipede/Link/ModulePlacedI.lean — that an export of a compiled part reads
-  only the bytes lent to it (`Part.ExpReadI`). `Part.expReadI_words` proves it when every signature takes
-  only words; with references, the move of the export's open run between memories (`Part.expsRead`) must
-  keep the lent bytes and the imports' lent bytes.
+  compiled layout that the proof of the build must confirm. The placed conjunct (`Part.modulePlacedI`,
+  Millipede/Link/ModulePlacedI.lean) and the shape of an export (`BuildIFacts.exportShape`) are proved for
+  imports and exports that take references, under the premise `ImpsLendLive` below. Modules that call C
+  functions are left out until C interop compiles them to the same target.
+- `ImpsLendLive` — Millipede/Link/ModulePlacedI.lean — the premise of `Part.modulePlacedI`,
+  `Part.expReadI` and `BuildIFacts.exportShape` that each argument word lending a range to an import is
+  live at the import's entry in the signature the part recorded, so the call block moves the word into its
+  register and the import reads only words live at its entry. `Mod.stubAtAbi` gives it once `Mod.buildL`
+  views imports by it.
+- `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when
+  its imports are lent no byte. An export's answer says that each call of an import it makes lends bytes
+  of its live or lent blocks (`CallsLend`), which the machine needs to run the call, so a source proof of
+  an export whose imports take references must show that its compiled calls pass addresses of live
+  variables or lent ranges.
 - `ImpSigHook.Statement` — Millipede/Link/ExportRealize.lean — that imports meeting their interfaces
   (`ImpsIface`) give hooks that realize their meanings before register allocation. `ImpIface.sigHook`
   (Millipede/Link/ImpSigHook.lean) proves it for one import without `&mut` outputs or slices, returning
@@ -410,14 +407,15 @@ stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.s
   `RootPartFacts`, one fact that `ModuleSimI`'s premises do not give: the word shape `ImpShape` of each
   import (a module that imports a function taking a reference needs `ImpShapeI` siblings of the entry's
   start).
-- `BuildIStackFacts` — Millipede/Link/StackI.lean — the two facts of the body-free build's shape that
-  its stack bounds read: the function a call of each member reaches, and that each own member's and
-  the entry function's bound before the passes is within its count with each callee at its own bound.
-  From them `BuildIStackFacts.export_stack_le` and `root_openBound_le` prove the stack parts of
-  `ModuleSimI`. They wait for the build's shape, and the members' fact does not hold of `addFnSig`
-  as it is: its own block holds the result (`fnFrameSig.data` adds `r.size`), which `Exp.callStack`
-  leaves out, so a member with a large result uses more stack than its count; a function of no
-  parameters that returns two words already uses eight bytes more.
+- `BuildLStack.Statement` — Millipede/Link/BuildLStack.lean — that each own member's function and the
+  entry function of a module that passed `Mod.buildL`'s front, and whose calls by body name none of its
+  functions and imports, have open bounds before the passes within `Exp.callStack` and
+  `LibRootI.stackBound`, each callee at its function's bound. The frames and blocks are proved within
+  Core's counts (`addFnSig_frame_le`, `refMember_frame_le`, `mainL_frame_le`). What remains is the
+  calls: the bound of the hoisted code through `Flat.LT.Sim` and `resolveOwn`, as `hoist_needsOpen_le`
+  bounds it for a renumbered program, and `Flat.lowerM_callBytesSig` with each member's and import's
+  symbol hooked at its function's bound, which needs that the first compiled function of each
+  member's symbol is the member's own.
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `fnSigs` have a
 meaning, a safety condition and a cost. The lowered code of a call by signature is charged the stack
 that a `StackEnv` gives its callee (`lowerM_callBytes`, Millipede/Compile/LowerStack.lean, through

@@ -66,7 +66,7 @@ structure EntryCtx (T : Part) (imps : List Export)
   compiled : T.Compiled
   top : T.s.top.isSome = true
   len : imps.length = T.base
-  shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e
   stable : Stable Ctx
   loaded : ∀ m, Ctx m → (entryModule T imps).asm.Loaded symTab m ∧ m.WxorX
   holds : ∀ e ∈ imps, Holds symTab Ctx e
@@ -130,7 +130,7 @@ theorem EntryCtx.estart {T : Part} {imps : List Export}
     obtain ⟨fn, hfn⟩ := Part.top_fn MR E.top
     rintro h; simp [h] at hfn
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), T.out.imports[g]? = some sg →
-      ∃ e, imps[g]? = some e ∧ ImpShape T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
+      ∃ e, imps[g]? = some e ∧ ImpShapeW T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [E.len]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, E.shape _ _ (List.getElem?_eq_getElem hg)⟩
   have hsel := Part.selectedWith MR C.sel hne
@@ -164,10 +164,10 @@ theorem EntryCtx.estart {T : Part} {imps : List Export}
       stable := E.stable
       imps := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
+        exact Part.impOk MR hne hg' (E.shape g e he).toImpShape (E.holds e (List.mem_of_getElem? he))
       quiet := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        rw [T.symAt_fnSym, Part.fwd_imp hg' (E.shape g e he)]
+        rw [T.symAt_fnSym, Part.fwd_imp hg' (E.shape g e he).toImpShape]
         exact E.placed.quiet e (List.mem_of_getElem? he)
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (E.shape g e he).sig
@@ -235,7 +235,7 @@ within the entry function's open bound, because the module's functions call only
 them, and its live blocks own no bytes of an import, because each import owns none. -/
 theorem Part.entryDepth {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
     {imps : List Export} (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     {oracle : Oracle} {st : Millipede.Start} :
     ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
       ((viewP T.out T.passes).init st) n = some x →
@@ -253,14 +253,14 @@ when every call of an import that the run makes meets the import's precondition 
 gives the rest of `OInv`). -/
 theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
     {imps : List Export} (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     {oracle : Oracle} {st : Millipede.Start}
     (hcalls : CallsMeet Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))
       oracle ((viewP T.out T.passes).init st)) :
     ∀ n x, (osem Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k))).run oracle
       ((viewP T.out T.passes).init st) n = some x →
       OInv T.k (Compile.x64C T.o) (viewP T.out T.passes) imps (viewP T.out T.passes).main oracle x :=
-  fun n x hx => ⟨(Part.entryDepth C ht hI hshape n x hx).1, (Part.entryDepth C ht hI hshape n x hx).2,
+  fun n x hx => ⟨(Part.entryDepth C ht hI hshape n x hx).1, fun _ => (Part.entryDepth C ht hI hshape n x hx).2,
     fun im args d hw hi => hcalls n x im args d hx hw hi⟩
 
 open Millipede.X64 in
@@ -292,7 +292,7 @@ theorem EntryCtx.apart {T : Part} {imps : List Export}
         (x.world.halted = false →
           WritesApartAt (viewP T.out T.passes) (imps.map (Export.imp T.k)) [] x) :=
     fun n' x hn hx => ⟨⟨(Part.entryDepth E.compiled E.top E.len E.shape n' x hx).1,
-      (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
+      fun _ => (Part.entryDepth E.compiled E.top E.len E.shape n' x hx).2,
       fun im args d hw hi => hpre n' x im args d hn hx hw hi⟩, fun _ => .nil⟩
   exact ⟨orc_sep S.hyp (by simp) .nil hR hsp h0 n s hrun hinv, fun hw im args d hi data hd =>
     (orc_hook S.hyp (by simp) .nil hR hsp hrun hinv

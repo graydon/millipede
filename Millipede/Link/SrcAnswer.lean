@@ -246,7 +246,8 @@ theorem srcPreDom {o : Compile.Options} {modOf : String → String} {top : Strin
     (hstk : ∀ (g : Nat) (im : Imp) (sg : Mod.Sig) (f : FnDef), I[g]? = some im → P.out.imports[g]? = some sg →
       extras.get? sg.name = some f → (callFrame f.body).data ≤ im.stack)
     (hpin : ∀ q ∈ RegAlloc.mapOf P.passes.maps (P.base + j) 0, EntryPin P.k src.fn.params.length q)
-    (hdet : src.RetsDet) {oracle : Oracle} {env : Env src.fn.params} {G f : Frame} {h : Heap} {w : World}
+    (hdet : src.RetsDet) (hI0 : ∀ g im, Imp.ofList I g = some im → im.LendsNone)
+    {oracle : Oracle} {env : Env src.fn.params} {G f : Frame} {h : Heap} {w : World}
     (hsafe : src.fn.body.safe oracle .nil env w) (hG : EnvWords G env)
     (hf : ArgsAt P.k (slotArgs G src.fn.params.length).reverse f)
     (hplace : ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
@@ -259,7 +260,7 @@ theorem srcPreDom {o : Compile.Options} {modOf : String → String} {top : Strin
   have hplace' := hplace
   obtain ⟨so₀, root₀, bytes₀, hsz₀, hA₀⟩ := hplace'
   obtain ⟨out₀, -, -, -, -, hcore₀⟩ := exportAnswer X hstk hpin hsafe hG hf hsz₀ hA₀
-  refine Part.dom_of_ends h (P.shared_words X.words _) (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
+  refine Part.dom_of_ends h (P.shared_words X.words _) hI0 (clk := r.steps) (w' := if w.halted then w else r.world) (rets := out₀.rets)
     hf (by simpa only [P.blocksAt_words X.words] using hplace) fun so root bytes hsz hA => ?_
   simp only [P.blocksAt_words X.words] at hA ⊢
   -- each apart placement ends within the Core steps
@@ -298,7 +299,7 @@ placement that `srcPreDom` asks for is `Part.placement`, from the export's stack
 theorem srcPreDom_placed {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {src : ExportSrc} {j : Nat}
     {imps : List Export} (X : ExportOpen o modOf top extras p parts P src j (imps.map (Export.imp P.k)))
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e)
     (hstk : ∀ (g : Nat) (im : Imp) (sg : Mod.Sig) (f : FnDef), (imps.map (Export.imp P.k))[g]? = some im →
       P.out.imports[g]? = some sg → extras.get? sg.name = some f → (callFrame f.body).data ≤ im.stack)
     (hpin : ∀ q ∈ RegAlloc.mapOf P.passes.maps (P.base + j) 0, EntryPin P.k src.fn.params.length q)
@@ -308,6 +309,7 @@ theorem srcPreDom_placed {o : Compile.Options} {modOf : String → String} {top 
     P.Dom (imps.map (Export.imp P.k)) j oracle (slotArgs G src.fn.params.length).reverse h w := by
   obtain ⟨sg, hsg, -⟩ := X.exp
   have hI : imps.length = P.base := by simpa using X.len
-  exact srcPreDom X hstk hpin hdet hsafe hG hf (Part.placement X.compiled hI hshape hsg oracle f h w)
+  exact srcPreDom X hstk hpin hdet (ImpShapeW.lendsNoneAll hshape) hsafe hG hf
+    (Part.placement X.compiled hI (fun g e he => (hshape g e he).toImpShape) hsg oracle f h w)
 
 end Millipede.Comp.X64

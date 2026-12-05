@@ -110,7 +110,7 @@ def EntryOpen.Statement : Prop :=
     (pT : Program) (parts : List Part) (T : Part) (imps : List Export) (entry : String) (sz : Nat),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
     T.s.top.isSome = true → pT.Safe → (Mod.optimized o x64Linux pT (extras.map (·.name))).Coh extras → imps.length = T.base →
-    (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
+    (∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e) →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports →
     ImpsStack extras T.out.imports (imps.map (Export.imp T.k)) →
@@ -555,7 +555,7 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
     (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hI : ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)))
     (hpins : ImpsPinned T.k extras T.out.imports)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     (himps : imps.length = T.base) (hcoh : extras.Coh)
     (hci : (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT (extras.map (·.name))).step.Coh extras)
     (oracle : Oracle) (hroot : st.root.size = l.mainData)
@@ -572,7 +572,7 @@ theorem entryOpenProg {o : Compile.Options} {modOf : String → String} {top : S
         ((Mod.optimized o x64Linux pT (extras.map (·.name))).stepSteps oracle Millipede.X64.costModel)) := by
   intro Q J
   -- the imports' hooks fit the added functions
-  have hread := impsReadSig_of hshape
+  have hread := impsReadSig_of (ImpShapeW.toAll hshape)
   obtain ⟨l₁, hl₁, hall⟩ := driverSplit_openChecked hsplit
   rw [hl] at hl₁; cases hl₁
   have hmem : T.s ∈ srcsOf parts := by simpa [srcsOf] using List.mem_map_of_mem (f := (·.s)) hT
@@ -664,7 +664,7 @@ theorem entryCalls_of_coh {o : Compile.Options} {modOf : String → String} {top
     (hl : Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l)
     (hI : ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)))
     (hpins : ImpsPinned T.k extras T.out.imports)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e)
     (himps : imps.length = T.base) (hcoh : extras.Coh)
     (hci : (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras) (hcs : (Mod.optimized o x64Linux pT (extras.map (·.name))).step.Coh extras)
     (oracle : Oracle) (hroot : st.root.size = l.mainData)
@@ -675,7 +675,7 @@ theorem entryCalls_of_coh {o : Compile.Options} {modOf : String → String} {top
       oracle ((viewP T.out T.passes).init st) := by
   obtain ⟨hQ, hQrun, -⟩ := entryOpenProg hsplit hT hC htop hsafe hl hI hpins hshape himps hcoh hci hcs
     oracle hroot hstk hA
-  exact (Part.entryOfOpen hsplit hT hC htop hl (by simp [himps]) (impsReadSig_of hshape) hQ hQrun).1
+  exact (Part.entryOfOpen hsplit hT hC htop hl (by simp [himps]) (impsReadSig_of (ImpShapeW.toAll hshape)) hQ hQrun).1
 
 /-- The entry module `T` of the driver's split of a safe source program `pT`, whose imports meet
 their contracts and pin their parameters, calls each import on its precondition at every step of
@@ -690,7 +690,7 @@ def EntryCalls.Statement : Prop :=
     Compile.lowerAt (Mod.optimized o x64Linux pT (extras.map (·.name))) = .ok l →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports →
-    (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
+    (∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e) →
     imps.length = T.base → st.root.size = l.mainData →
     ImpsBlock extras T.out.imports (imps.map (Export.imp T.k)) →
     OApartWhile Millipede.X64.costModel (viewP T.out T.passes) (imps.map (Export.imp T.k)) oracle
@@ -783,7 +783,7 @@ def EntryRuns.Statement : Prop :=
     (parts : List Part) (T : Part) (imps : List Export) (oracle : Oracle) (st : Millipede.Start),
     Mod.driverSplit o modOf top extras pT x64Linux = .ok (srcsOf parts) → T ∈ parts → T.Compiled →
     T.s.top.isSome = true → pT.Safe → imps.length = T.base →
-    (∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e) →
+    (∀ g e, imps[g]? = some e → ImpShapeW T.k (Compile.x64C T.o) T.out g e) →
     ImpsFromSrc T.k extras T.out.imports (imps.map (Export.imp T.k)) →
     ImpsPinned T.k extras T.out.imports → ImpsBlock extras T.out.imports (imps.map (Export.imp T.k)) →
     extras.Coh → (Mod.optimized o x64Linux pT (extras.map (·.name))).init.Coh extras →
@@ -826,7 +826,7 @@ theorem entryRuns : EntryRuns.Statement := by
     hcoh hci hcs hE hroot hA
   obtain ⟨l, hl, -⟩ := driverSplit_openChecked hsplit
   have hd := entryData o modOf top extras pT parts T l hsplit hT hC htop hl
-  have hr := impsReadSig_of hshape
+  have hr := impsReadSig_of (ImpShapeW.toAll hshape)
   have hlen' : (imps.map (Export.imp T.k)).length = T.base := by simp [hlen]
   -- the open run of `openProg` runs the optimized program
   obtain ⟨hQ, -, hO⟩ := entryOpenProg hsplit hT hC htop hsafe hl hI hpins hshape hlen hcoh hci hcs

@@ -91,7 +91,7 @@ structure RootPartFacts (m : ModSrcI) (P : Part) (imps : List Export)
   /-- the machine imports meet the module's interfaces within their declared bounds -/
   iface : ImpsIface P.k imps m.imports calleeSems
   /-- each machine import stands for the signature at its number, lending no memory -/
-  shape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShapeW P.k (Compile.x64C P.o) P.out g e
   /-- each machine import, called from a running world on its precondition, extends the events -/
   extend : ImpsExtend (imps.map (Export.imp P.k) : ImpMap)
 
@@ -126,7 +126,7 @@ theorem rootViewRuns (hroot : RootOpenRuns.Statement) (hhook : ImpSigHook.Statem
     simpa using congrArg List.length R.names
   obtain ⟨fnT, hfnT⟩ := Part.top_fn hC.run R.top
   have hp : P.passes.p ≠ [] := by intro h; rw [h] at hfnT; simp at hfnT
-  have hmoved := Part.impsBefore_moved hC.run hlen (impsReadSig_of R.shape)
+  have hmoved := Part.impsBefore_moved hC.run hlen (impsReadSig_of (ImpShapeW.toAll R.shape))
   have hlenB : (impsBefore P.passes.maps (imps.map (Export.imp P.k))).length = P.base := by
     simp [impsBefore, hlen]
   rw [Part.view_init hC.run R.top st] at hA ⊢

@@ -123,33 +123,37 @@ def WritesApartWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle
       ∀ w ∈ im.data (args.map (Flat.Operand.eval x.frame)), ∀ y ∈ sh, RangesApart w y)
 
 /-- Every state of the open run of `P` with the imports `I` from `s₀` satisfies the guard `OSepAt`
-while every earlier call of an import in a running world meets the import's precondition and every
-earlier running state writes no byte of the ranges `sh`. A machine keeps its placement of the
-blocks apart only while the run writes no byte of a range lent read-only, because a store to
-read-only memory stops it, so this is what a machine's placement gives when `sh` are the shared
-ranges. -/
+while every earlier call of an import in a running world meets the import's precondition and lends
+bytes that lie in the state's blocks, and every earlier running state writes no byte of the ranges
+`sh`. A machine keeps its placement of the blocks apart only while the run writes no byte of a range
+lent read-only, because a store to read-only memory stops it, and only while each call of an import
+lends bytes of blocks it placed or was lent, so this is what a machine's placement gives when `sh`
+are the shared ranges. -/
 def OApartSafeWhile (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle)
     (s₀ : Lin.State) (sh : List (UInt64 × Nat)) : Prop :=
   ∀ n s, (osem costModel P I).run oracle s₀ n = some s →
     (∀ m x im args d, m < n → (osem costModel P I).run oracle s₀ m = some x →
       x.world.halted = false → impAt P I x = some (im, args, d) →
       im.pre oracle (args.map (Flat.Operand.eval x.frame)) x.mem x.world) →
+    (∀ m x, m < n → (osem costModel P I).run oracle s₀ m = some x → x.world.halted = false →
+      LendsAt P I x) →
     WritesApartWhile costModel P I oracle s₀ sh n →
     OSepAt P I s
 
-/-- The guard `OApartWhile` gives `OApartSafeWhile` for any ranges, whose clause on writes it does
-not need. -/
+/-- The guard `OApartWhile` gives `OApartSafeWhile` for any ranges, whose clauses on lent bytes and
+writes it does not need. -/
 theorem OApartWhile.safe {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
     {s₀ : Lin.State} (sh : List (UInt64 × Nat)) (h : OApartWhile costModel P I oracle s₀) :
     OApartSafeWhile costModel P I oracle s₀ sh :=
-  fun n s hr hpre _ => h n s hr hpre
+  fun n s hr hpre _ _ => h n s hr hpre
 
-/-- With no ranges, `OApartSafeWhile` is `OApartWhile`, because a run writes no byte of no range. -/
-@[simp] theorem oApartSafeWhile_nil {costModel : CostModel} {P : Lin.Prog} {I : ImpMap}
-    {oracle : Oracle} {s₀ : Lin.State} :
+/-- With no ranges and imports that are lent no byte, `OApartSafeWhile` is `OApartWhile`, because
+a run writes no byte of no range and every call lends bytes in any blocks. -/
+theorem oApartSafeWhile_nil {costModel : CostModel} {P : Lin.Prog} {I : ImpMap}
+    {oracle : Oracle} {s₀ : Lin.State} (hI : ∀ g im, I g = some im → im.LendsNone) :
     OApartSafeWhile costModel P I oracle s₀ [] = OApartWhile costModel P I oracle s₀ :=
-  propext ⟨fun h n s hr hpre => h n s hr hpre (fun _ _ _ _ _ => ⟨fun _ _ _ _ _ _ _ hy => by simp at hy,
-    fun _ _ _ _ _ _ _ hy => by simp at hy⟩),
+  propext ⟨fun h n s hr hpre => h n s hr hpre (fun _ x _ _ _ => lendsAt_none hI x)
+    (fun _ _ _ _ _ => ⟨fun _ _ _ _ _ _ _ hy => by simp at hy, fun _ _ _ _ _ _ _ hy => by simp at hy⟩),
     OApartWhile.safe []⟩
 
 /-- A run writes no byte of no range. -/
@@ -263,8 +267,9 @@ guard `OSepAt` while its calls of imports meet their preconditions and it writes
 shared ranges (`OApartSafeWhile`). The clock is reached from one
 placement and bounds the clock from every other, so it is unique, and the machine's own placement,
 which is one of them, returns within it. An entry from which no placement exists answers nothing.
-The open run starts with the blocks the caller lends the function as its lent blocks, and writes
-no byte of its shared ranges (`SharedApart`). The outcome is `endOf` the run's: its bytes are those
+The open run starts with the blocks the caller lends the function as its lent blocks, each call of
+an import that it makes lends bytes that lie in its blocks (`CallsLend`), and it writes no byte of
+its shared ranges (`SharedApart`). The outcome is `endOf` the run's: its bytes are those
 at entry outside the writable lent ranges, which is all that the contract lets a caller observe,
 because the function writes only its stack and those ranges, and a call that halts gives the
 halted world with zero words and the entry's bytes, so the outcome is unique. -/
@@ -285,6 +290,7 @@ def answers (I : List Imp) (j : Nat) : Answers :=
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h₀ w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
+        CallsLend Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) ∧
         SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h₀ w b) (P.shared j vs) ∧
         o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o'
 
@@ -306,6 +312,7 @@ theorem answers_own {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64
       ∃ o' clk', clk' ≤ clk ∧
         OReturns Millipede.X64.costModel (viewP P.out P.passes) I oracle (P.base + j) f h w b o' clk' ∧
         CallsMeet Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) ∧
+        CallsLend Millipede.X64.costModel (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) ∧
         SharedApart (viewP P.out P.passes) I oracle (linEntry (P.base + j) f h w b) (P.shared j vs) ∧
         o = endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) o' := by
   obtain ⟨f, hf, ⟨so, root, bytes, -, hsep, -⟩, H⟩ := ha
@@ -486,29 +493,22 @@ def Export.RetsLen (e : Export) : Prop :=
 /-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved and `c`
 caller-saved register locations (a proof-only predicate). The export carries the name of the
 signature the module was compiled against and returns its number of words, and it fits the
-registers. Its meaning,
-bound and precondition read only the bytes it owns, its meaning leaves every other byte as it was,
-and from an entry that meets its precondition it returns the signature's number of words. The
-location of each argument word the export reads is live at its entry in that signature, and its
-stack with its return address covers the frame of that signature. The part of its bound that a
-caller's budget pays is within the bound. Last come three facts of the signature: its frame and
-returned words fit x64's limits, its entry live set lies in the caller-saved locations, and its
-recorded entry potential pays for the moves of its returned words and for the part of the export's
-bound beyond the entry sequence and save stores that a caller's count of the call includes.
-
-When the module was compiled against the export's own signature under the same options, a
-module's export has every property but `onOwned` and `preOnOwned` from what its own module computed
-and checked, and it owns no bytes. -/
+registers. Its meaning, bound and precondition read only the bytes lent to it, its meaning leaves
+every byte it does not own as it was, and from an entry that meets its precondition it returns the
+signature's number of words. The location of each argument word the export reads is live at its
+entry in that signature, and its stack with its return address covers the frame of that signature.
+The part of its bound that a caller's budget pays is within the bound. Last come three facts of the
+signature: its frame and returned words fit x64's limits, its entry live set lies in the
+caller-saved locations, and its recorded entry potential pays for the moves of its returned words
+and for the part of the export's bound beyond the entry sequence and save stores that a caller's
+count of the call includes. -/
 structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
-  /-- the import owns no bytes, because every parameter of a compiled export is a word -/
-  ownsNone : ∀ args a, ¬ e.sig.Owned args a
-  /-- the import is lent no read-only range, because every parameter of a compiled export is a
-  word -/
-  sharesNone : ∀ args, e.sig.shared args = []
   fits : e.sig.Fits
-  onOwned : e.OnOwned
-  preOnOwned : e.PreOnOwned
+  /-- the meaning and the bound read only the bytes lent to the export -/
+  onLent : e.OnLent
+  /-- the precondition reads only the bytes lent to the export -/
+  preOnLent : e.PreOnLent
   keeps : e.Keeps
   retsLen : e.RetsLen
   reads : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → e.sig.reads j = true →
@@ -525,11 +525,49 @@ structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop whe
   pot : ∀ sg, out.imports[g]? = some sg → ∀ v, sg.pot = some v →
     (Sel.CallOps.resFuel sg.rets : Int) + e.over ≤ Millipede.X64.fpEntry.length + 1 + min k sg.frame + v + sg.rets
 
-/-- An import that can stand for a signature lends no byte, so every call of it lends bytes that lie
-in blocks. -/
-theorem ImpShape.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShape k c out g e)
+/-- An import that can stand for a signature and is lent no byte (proof-only): it owns no byte and
+shares no range, as an export of a module whose functions take only words. -/
+structure ImpShapeW (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop
+    extends ImpShape k c out g e where
+  /-- the import owns no byte -/
+  ownsNone : ∀ args a, ¬ e.sig.Owned args a
+  /-- the import is lent no read-only range -/
+  sharesNone : ∀ args, e.sig.shared args = []
+
+/-- An import lent no byte reads no byte with its meaning and bound. -/
+theorem ImpShapeW.onOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
+    e.OnOwned := h.onLent.onOwned h.sharesNone
+
+/-- An import lent no byte reads no byte with its precondition. -/
+theorem ImpShapeW.preOnOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
+    e.PreOnOwned := h.preOnLent.preOnOwned h.sharesNone
+
+/-- The open semantics' import of an import lent no byte is lent no byte. -/
+theorem ImpShapeW.lendsNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
+    (e.imp k).LendsNone := by
+  rintro vs y (⟨r, hr, hin⟩ | ⟨r, hr, -⟩)
+  · exact h.ownsNone _ y ⟨r, hr, hin⟩
+  · simp [Export.imp, h.sharesNone] at hr
+
+/-- An import lent no byte lends bytes that lie in any blocks. -/
+theorem ImpShapeW.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e)
     {vs : List UInt64} {live lent : List Block} : LentIn e vs live lent :=
   LentIn.ofNone (h.ownsNone vs) (h.sharesNone vs)
+
+/-- Each import of a list that can stand for its signature and is lent no byte can stand for it. -/
+theorem ImpShapeW.toAll {k c : Nat} {out : Mod.Out} {imps : List Export}
+    (h : ∀ g e, imps[g]? = some e → ImpShapeW k c out g e) :
+    ∀ g e, imps[g]? = some e → ImpShape k c out g e :=
+  fun g e he => (h g e he).toImpShape
+
+/-- The imports of a list whose members are lent no byte are lent no byte. -/
+theorem ImpShapeW.lendsNoneAll {k c : Nat} {out : Mod.Out} {imps : List Export}
+    (h : ∀ g e, imps[g]? = some e → ImpShapeW k c out g e) :
+    ∀ g im, Imp.ofList (imps.map (Export.imp k)) g = some im → im.LendsNone := by
+  intro g im him
+  obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp k = im := by
+    simpa [List.getElem?_map] using him
+  exact (h g e he).lendsNone
 
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/

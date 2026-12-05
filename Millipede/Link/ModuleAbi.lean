@@ -105,7 +105,7 @@ theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.passes) {
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   refine ⟨?_, hsh.fits, ⟨_, P.view_stub hg hsg, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.onOwned.onLent hsh.sharesNone, hsh.preOnOwned.preOnLent hsh.sharesNone, hsh.keeps,
+    hsh.onLent, hsh.preOnLent, hsh.keeps,
     hsh.overLe⟩
   · intro a ha
     rw [Part.symAt_fnSym, Part.fwd_imp hg hsh] at ha
@@ -457,7 +457,7 @@ theorem lentSep_of {P : Part} {I : ImpMap} {j : Nat} {oracle : Oracle} {vs : Lis
       (linEntry (P.base + j) f h w (P.blocksAt j vs h so root)) sh) :
     (P.lentBlocks j vs).Pairwise Block.Apart := by
   have := (hA 0 _ rfl (fun _ _ _ _ _ hm => absurd hm (Nat.not_lt_zero _))
-    (fun _ _ hn => absurd hn (Nat.not_lt_zero _))).1.1
+    (fun _ _ hm => absurd hm (Nat.not_lt_zero _)) (fun _ _ hn => absurd hn (Nat.not_lt_zero _))).1.1
   simp only [Blocks.reach, linEntry, Part.blocksAt, List.pairwise_append] at this
   exact this.2.1
 
@@ -604,8 +604,8 @@ theorem Part.meetsQuiet_of {P : Part}
   -- the lent blocks at entry: from the precondition, and pairwise apart because some placement
   -- keeps the blocks apart at entry
   have hL := Part.lentEntry_of (hsgdef ▸ hp) (hsgdef ▸ hsw) (lentSep_of hsep₁)
-  -- a state of the open run whose calls of imports meet their preconditions satisfies `OInv`:
-  -- its stack is within the open bound and no import owns bytes
+  -- a state of the open run whose calls of imports meet their preconditions and lend bytes in its
+  -- blocks satisfies `OInv`, because its stack is within the open bound
   have hinvOf : ∀ n x, (osem Millipede.X64.costModel (viewP P.out P.passes) (imps.map (Export.imp P.k))).run
       oracle (extLinL P.k (Compile.x64C P.o) P.o.sel (.fixed P.passes.lv) (viewP P.out P.passes) P.selProg
         (P.symAt symTab) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.base + j) oracle s f
@@ -613,23 +613,25 @@ theorem Part.meetsQuiet_of {P : Part}
       (∀ im args' d', x.world.halted = false →
         impAt (viewP P.out P.passes) (imps.map (Export.imp P.k)) x = some (im, args', d') →
         im.pre oracle (args'.map (Flat.Operand.eval x.frame)) x.mem x.world) →
+      (x.world.halted = false → LendsAt (viewP P.out P.passes) (imps.map (Export.imp P.k)) x) →
       OInv P.k (Compile.x64C P.o) (viewP P.out P.passes) imps (P.base + j) oracle x :=
-    fun n x hx hpre => ⟨odepth_le _ _ (Part.callsDown M (by simp [hI])) oracle (g := P.base + j)
-      (by simp [hI]) _ _ _ _ n x hx,
-      fun _ g' _ _ e _ _ he => (hshape g' e he).lentNone, hpre⟩
+    fun n x hx hpre hlend => ⟨odepth_le _ _ (Part.callsDown M (by simp [hI])) oracle (g := P.base + j)
+      (by simp [hI]) _ _ _ _ n x hx, fun hw => (hlend hw).impLentIn, hpre⟩
   -- the answer from the machine's own placement, which meets the guard `OSepAt` while the calls of
-  -- imports meet their preconditions: the states before satisfy `OInv`, and the state's stack with
+  -- imports meet their preconditions and lend bytes in blocks: the states before satisfy `OInv`,
+  -- and the state's stack with
   -- the import's is within the open bound, so the push of a block within the import's stack keeps
   -- the blocks apart there
-  obtain ⟨o', clk', hle, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, hcalls, hshared, rfl⟩ := hans _ _ rfl
-    (fun n x hx hpre hsafe => by
+  obtain ⟨o', clk', hle, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, hcalls, hlends, hshared, rfl⟩ :=
+    hans _ _ rfl (fun n x hx hpre hlend hsafe => by
       have h := ocall_sepL H hg hv hE hc' hL hfr (fun n' y hn hy => hinvOf n' y hy
-        (fun im a' d' hw hi => hpre n' y im a' d' hn hy hw hi)) hsafe hx
+        (fun im a' d' hw hi => hpre n' y im a' d' hn hy hw hi) (hlend n' y hn hy)) hsafe hx
       exact ⟨h.1, h.2 (odepth_le _ _ (Part.callsDown M (by simp [hI])) oracle (g := P.base + j)
         (by simp [hI]) _ _ _ _ n x hx)⟩)
   have hsp := (s.regs.gpr .rsp).toNat_lt
   obtain ⟨e, t, hrt, hcost, hall, hend', hheap, hob⟩ := ocall_ext_footL H hg hv hE hc' hL hfr
-    (fun n x _ hx => hinvOf n x hx (fun im a' d' hw hi => hcalls n x im a' d' hx hw hi))
+    (fun n x _ hx => hinvOf n x hx (fun im a' d' hw hi => hcalls n x im a' d' hx hw hi)
+      (hlends n x hx))
     (fun n x _ hx hh => hshared n x hx hh) hrun
     (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩)
   have hrt : msem.run oracle (s, 0) e = some t := hrt

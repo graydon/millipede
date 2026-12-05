@@ -79,8 +79,9 @@ units as a function of the oracle, the argument words, the memory and the world 
 its stack, counted as a Lin activation's stack is, its return address included.
 Its precondition says which entries its meaning and cost describe: the open semantics runs the
 meaning at every call, and what a call outside the precondition does is not the callee's. Its data
-gives the ranges it may write, from its argument words, so that a caller can show that a call
-writes none of the ranges lent to the caller only to read. -/
+gives the ranges it may write and its shared ranges the ones it may only read, both from its
+argument words, so that a caller can show that a call writes none of the ranges lent to the caller
+only to read and that every byte a call lends lies in one of the caller's blocks. -/
 structure Imp where
   mean : Meaning
   cost : Oracle → List UInt64 → Heap → World → Nat
@@ -88,6 +89,33 @@ structure Imp where
   pre : Oracle → List UInt64 → Heap → World → Prop := fun _ _ _ _ => True
   /-- the address ranges the import may write, as a function of the argument words -/
   data : List UInt64 → List (UInt64 × Nat) := fun _ => []
+  /-- the address ranges the import may only read, as a function of the argument words -/
+  shared : List UInt64 → List (UInt64 × Nat) := fun _ => []
+
+/-- A byte that a call of import `im` with argument words `vs` may write: one of its data ranges. -/
+def Imp.Owned (im : Imp) (vs : List UInt64) (y : UInt64) : Prop :=
+  ∃ r ∈ im.data vs, Memory.InRange r.1 r.2 y
+
+/-- A byte that a call of import `im` with argument words `vs` lends it: one it may write or one of
+its shared ranges. -/
+def Imp.Lent (im : Imp) (vs : List UInt64) (y : UInt64) : Prop :=
+  im.Owned vs y ∨ ∃ r ∈ im.shared vs, Memory.InRange r.1 r.2 y
+
+/-- The bytes that a call of import `im` with argument words `vs` lends lie in blocks that the
+block state `b` reaches, and no byte is both shared and owned (proof-only). -/
+structure Imp.LendsIn (im : Imp) (vs : List UInt64) (b : Blocks) : Prop where
+  /-- each lent byte lies in a reachable block -/
+  inBlocks : ∀ y, im.Lent vs y → ∃ blk ∈ b.reach, Memory.InRange blk.base blk.size y
+  /-- no shared byte is owned -/
+  apart : ∀ y, (∃ r ∈ im.shared vs, Memory.InRange r.1 r.2 y) → ¬ im.Owned vs y
+
+/-- Import `im` is lent no byte by any call. -/
+def Imp.LendsNone (im : Imp) : Prop := ∀ vs y, ¬ im.Lent vs y
+
+/-- A call that lends no byte lends bytes that lie in any blocks. -/
+theorem Imp.LendsNone.lendsIn {im : Imp} (h : im.LendsNone) (vs : List UInt64) (b : Blocks) :
+    im.LendsIn vs b :=
+  ⟨fun y hy => absurd hy (h vs y), fun y hs ho => h vs y (.inl ho)⟩
 
 /-- The imports of a program's open semantics by function number: function `g` is an import with
 meaning `im` when the map gives `some im`, and a function of the program otherwise. -/
@@ -171,6 +199,33 @@ def CallsMeet (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Orac
     Prop :=
   ∀ n s im args d, (osem costModel P I).run oracle s₀ n = some s → s.world.halted = false →
     impAt P I s = some (im, args, d) → im.pre oracle (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- At state `s`, a call of an import lends bytes that lie in the blocks `s` reaches. -/
+def LendsAt (P : Lin.Prog) (I : ImpMap) (s : State) : Prop :=
+  ∀ im args d, impAt P I s = some (im, args, d) → im.LendsIn (args.map (Operand.eval s.frame)) s.blocks
+
+/-- Every call of an import that the open run from `s₀` makes in a running world lends bytes that
+lie in the blocks of its state. -/
+def CallsLend (costModel : CostModel) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (s₀ : State) :
+    Prop :=
+  ∀ n s, (osem costModel P I).run oracle s₀ n = some s → s.world.halted = false → LendsAt P I s
+
+/-- Every state lends in blocks when no import is lent a byte. -/
+theorem lendsAt_none {P : Lin.Prog} {I : ImpMap} (hI : ∀ g im, I g = some im → im.LendsNone)
+    (s : State) : LendsAt P I s := by
+  intro im args d hi
+  unfold impAt at hi
+  split at hi
+  · cases hi
+  split at hi
+  · obtain ⟨im', h1, h2⟩ := Option.map_eq_some_iff.1 hi
+    cases h2; exact (hI _ _ h1).lendsIn _ _
+  · cases hi
+
+/-- Every call lends in blocks when no import is lent a byte. -/
+theorem callsLend_none {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {oracle : Oracle}
+    {s₀ : State} (hI : ∀ g im, I g = some im → im.LendsNone) : CallsLend costModel P I oracle s₀ :=
+  fun _ s _ _ => lendsAt_none hI s
 
 /-- Lin state `s` of program `P` is at a reactor-step boundary: it has halted, or it has no
 activation suspended and is at the reactor loop's test `jz 1`. -/

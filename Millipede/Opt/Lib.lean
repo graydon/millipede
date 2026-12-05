@@ -2,6 +2,7 @@ module
 
 public import Millipede.Opt.LibInline
 public import Millipede.Opt.Config
+public import Millipede.Opt.CostLe
 
 @[expose] public section
 
@@ -19,18 +20,23 @@ of another module's code, and its laws hold at every meaning of the imports.
 `FLib.optimize lo L` rewrites the bodies in order, each against the library before it as already
 optimised, so a body inlines the optimised bodies of its callees. The optimised library has the
 meaning of the source library and is safe where the source is, at every meaning of the imports.
-Each optimised body takes at most the steps of the source body under the meaning and the static
-costs of the optimised library before it. That the static step bound of each member does not grow
-is `LibOpt.optimize_cost.Statement`, which is open.
+When no local pass adds steps or raises a static bound, each optimised member has at most the
+static step bound of its source member, and its body takes at most the source body's steps, each
+under its own library's meaning and bounds, at any meaning and bounds of the imports.
 
 ## Theorem map
 
-`FLib.optimize_sem` and `FLib.optimize_safe` are the headlines. They rest on `FLib.mapP_sem` and
+`FLib.optimize_sem`, `FLib.optimize_safe`, `FLib.optimize_cost` and `FLib.optimize_body_steps` are
+the headlines. They rest on `FLib.mapP_sem` and
 `FLib.mapP_safe`, which lift a body rewrite that sees the rewritten library before the body, and on
 `LibOpt.body_sem` and `LibOpt.body_safe`, which combine `inlineBody_sem` and `Exp.inlineL_safe` of
 LibInline.lean with `LibOpt.run_denote` and `LibOpt.run_safe`, the laws of the local passes from
 `Opt.Pass`. `LibOpt.body_steps` bounds a body's steps from `Exp.inlineL_steps` and
 `LibOpt.run_stepsLe`, which rests on `Pass.StepsOk` of each pass (Steps.lean).
+`FLib.optimize_cost` bounds each member's charge from `LibOpt.body_cost`, which combines
+`Exp.inlineL_cost` with `LibOpt.run_costLe` over `Pass.CostOk` of each pass (CostLe.lean), and
+`Exp.cost_mono`. `FLib.optimize_body_steps` combines `LibOpt.body_steps`, `FLib.optimize_sem` and
+`FLib.optimize_cost` into a bound on each member's steps against the source library.
 -/
 
 namespace Millipede.Opt
@@ -58,6 +64,12 @@ theorem runPasses_safe : ∀ (Ps : List Pass) {varTypes : List Ty} {t : Ty} (e :
   | P :: Ps, _, _, e, env, w, h => runPasses_safe Ps (P.run e) env w (P.safe oracle e env w h)
 
 end
+
+theorem runPasses_costLe {costModel : CostModel} {fnSigs : List FSig} :
+    ∀ (Ps : List Pass), (∀ P ∈ Ps, P.CostOk costModel) →
+    ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t), (runPasses Ps e).CostLe costModel e
+  | [], _, _, _, e => Exp.CostLe.refl costModel e
+  | P :: Ps, h, _, _, e => (runPasses_costLe Ps (fun Q hQ => h Q (.tail _ hQ)) (P.run e)).trans (h P (.head _) e)
 
 theorem runPasses_stepsLe {costModel : CostModel} {fnSigs : List FSig} :
     ∀ (Ps : List Pass), (∀ P ∈ Ps, P.StepsOk costModel) →
@@ -106,6 +118,13 @@ theorem run_stepsLe (lo : LibOpt) {costModel : CostModel} (hP : ∀ P ∈ lo.pas
   induction lo.rounds generalizing e with
   | zero => exact Exp.StepsLe.refl costModel e
   | succ n ih => exact (runPasses_stepsLe _ hP _).trans (ih e)
+
+theorem run_costLe (lo : LibOpt) {costModel : CostModel} (hP : ∀ P ∈ lo.passes, P.CostOk costModel)
+    {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : (lo.run e).CostLe costModel e := by
+  unfold run
+  induction lo.rounds generalizing e with
+  | zero => exact Exp.CostLe.refl costModel e
+  | succ n ih => exact (runPasses_costLe _ hP _).trans (ih e)
 
 variable {importSigs : List FSig}
 
@@ -160,6 +179,47 @@ theorem body_steps (lo : LibOpt) (oracle : Oracle) (calleeSems : FEnv importSigs
   · rw [body_true lo L B hi]
     exact Nat.le_trans (run_stepsLe lo hP _ oracle _ _ hb env w)
       (inlineBody_steps oracle calleeSems costModel calleeCosts₀ L B hb env w)
+
+/-- Under the library's static cost environment, the inlined body of a call has at most the
+call's static bound, which charges the callee's bound. -/
+theorem inlineCall_cost (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {fnSigs : List FSig}
+    (L : FLib importSigs fnSigs) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs)
+    (args : Args varTypes ps) (e : Exp fnSigs varTypes r) (h : inlineCall L m args = some e) (hb : Hb) :
+    e.cost costModel (L.cost costModel calleeCosts₀) hb ≤ (Exp.call m args).cost costModel (L.cost costModel calleeCosts₀) hb := by
+  obtain ⟨B, hB, hok, hsub⟩ := inlineCall_spec h
+  rw [Exp.subst_cost costModel _ _ _ e hsub hb]
+  refine Nat.le_trans (B.term.cost_le_copy costModel _ hb (fun _ => hok)) ?_
+  rw [BodyAt.term, Exp.rename_cost]
+  simp only [Exp.cost, FLib.body_cost costModel L m calleeCosts₀ B hB, CallCost.const]
+  omega
+
+/-- Inlining the calls of the library's own functions never raises the static bound under the
+library's static cost environment. -/
+theorem _root_.Millipede.Exp.inlineL_cost (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {fnSigs : List FSig}
+    (L : FLib importSigs fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hb : Hb) :
+    (e.inlineL L).cost costModel (L.cost costModel calleeCosts₀) hb ≤ e.cost costModel (L.cost costModel calleeCosts₀) hb := by
+  refine bu_cost_of costModel _ (inlineRuleL L) (fun e hb => ?_) e hb
+  cases e <;> simp only [inlineRuleL] <;> try exact Nat.le_refl _
+  rename_i args m
+  cases h : inlineCall L m args with
+  | none => exact Nat.le_refl _
+  | some e => exact inlineCall_cost costModel calleeCosts₀ L m args e h hb
+
+/-- An optimised body has at most the static bound of the source body, both under the static
+costs of the library before it, when every local pass never raises a static bound. -/
+theorem body_cost (lo : LibOpt) (costModel : CostModel) (hP : ∀ P ∈ lo.passes, P.CostOk costModel)
+    (calleeCosts₀ : CostEnv importSigs) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s)
+    (hb : Hb) :
+    (lo.body L B).body.cost costModel ((L.cost costModel calleeCosts₀).pull (lo.body L B).fnRen) hb ≤
+      B.body.cost costModel ((L.cost costModel calleeCosts₀).pull B.fnRen) hb := by
+  cases hi : lo.inline
+  · rw [LibOpt.body_false lo L B hi]; exact lo.run_costLe hP _ _ hb
+  · rw [LibOpt.body_true lo L B hi]
+    -- the inlined body sits in `fnSigs` under the identity renaming
+    simp only [CostEnv.pull_id]
+    refine Nat.le_trans (lo.run_costLe hP _ _ hb) (Nat.le_trans (Exp.inlineL_cost costModel calleeCosts₀ L _ hb) ?_)
+    rw [BodyAt.term, Exp.rename_cost]
+    exact Nat.le_refl _
 
 /-- A term over the library `L`, such as a root program's step, optimised by `lo`: its calls of
 `L`'s functions inlined when `lo.inline` holds, and then the local passes run. -/
@@ -239,14 +299,59 @@ theorem _root_.Millipede.FLib.optimize_safe (lo : LibOpt) (oracle : Oracle) (cal
   FLib.mapP_safe oracle calleeSems _ (lo.body_sem oracle calleeSems)
     (fun L B hL hB => lo.body_safe oracle calleeSems L B hL hB) L hL
 
-/-- The optimiser never raises the static step bound of a library member at any bounds of the
-imports. This is open: each pass is proved to keep a run's steps (`Pass.StepsOk`), and the static
-bound of a term (`Exp.cost`) needs the same per-pass lemmas. -/
-def LibOpt.optimize_cost.Statement : Prop :=
-  ∀ (lo : LibOpt) (costModel : CostModel), (∀ P ∈ lo.passes, P.StepsOk costModel) →
-    ∀ {importSigs fnSigs : List FSig} (L : FLib importSigs fnSigs) (calleeCosts : CostEnv importSigs) {s : FSig}
-      (m : FMem s fnSigs) (env : Env s.params),
-      (((L.optimize lo).cost costModel calleeCosts).get m).atArgs env ≤ ((L.cost costModel calleeCosts).get m).atArgs env
+/-- The optimiser never raises the charge of a library member, at any charges of the imports,
+when every local pass never raises a static bound. The proof goes member by member: an optimised
+body has at most the source body's bound under the optimised library before it
+(`LibOpt.body_cost`), and that library's charges are at most the source library's by induction,
+so the source body's bound does not grow under them (`Exp.cost_mono`). -/
+theorem _root_.Millipede.FLib.optimize_cost (lo : LibOpt) (costModel : CostModel) (hP : ∀ P ∈ lo.passes, P.CostOk costModel)
+    {fnSigs : List FSig} (L : FLib importSigs fnSigs) (calleeCosts : CostEnv importSigs) :
+    ((L.optimize lo).cost costModel calleeCosts).Le (L.cost costModel calleeCosts) := by
+  induction L with
+  | nil => exact CostEnv.Le.refl _
+  | cons L n s fnRen b ih =>
+    simp only [FLib.optimize, FLib.mapP, FLib.cost] at ih ⊢
+    exact CostEnv.Le.consts (Nat.le_trans (lo.body_cost costModel hP calleeCosts (L.mapP lo.body) ⟨_, fnRen, b⟩ .copy)
+      (b.cost_mono costModel (ih.pull fnRen) .copy)) ih
+
+/-- Each optimised member's body takes at most the steps of its source body, each run under the
+meaning and the static charges of its own library, at any meaning and charges of the imports,
+when every local pass never adds steps and never raises a static bound. The optimised body takes
+at most the source body's steps under the optimised library (`LibOpt.body_steps`), which has the
+source's meaning (`FLib.optimize_sem`) and no larger charges (`FLib.optimize_cost`). -/
+theorem _root_.Millipede.FLib.optimize_body_steps (lo : LibOpt) (costModel : CostModel)
+    (hS : ∀ P ∈ lo.passes, P.StepsOk costModel) (hC : ∀ P ∈ lo.passes, P.CostOk costModel)
+    {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (m : FMem s fnSigs) (B : BodyAt fnSigs s)
+    (hB : L.body m = some B) :
+    ∃ B', (L.optimize lo).body m = some B' ∧ ∀ (oracle : Oracle) (calleeSems : FEnv importSigs)
+      (calleeCosts : CostEnv importSigs) (hb : Hb) (env : Env s.params) (w : World),
+      (B'.body.exec oracle (((L.optimize lo).sem oracle calleeSems).pull B'.fnRen) costModel
+          (((L.optimize lo).cost costModel calleeCosts).pull B'.fnRen) hb env w).steps ≤
+        (B.body.exec oracle ((L.sem oracle calleeSems).pull B.fnRen) costModel
+          ((L.cost costModel calleeCosts).pull B.fnRen) hb env w).steps := by
+  induction L with
+  | nil => cases hB
+  | cons L n s' fnRen b ih =>
+    cases m with
+    | here =>
+      -- the member's own body, against the optimised library before it
+      simp only [FLib.body, Option.some.injEq] at hB; subst hB
+      refine ⟨_, rfl, fun oracle calleeSems calleeCosts hb env w => ?_⟩
+      simp only [FLib.optimize, FLib.mapP, FLib.sem, FLib.cost, FEnv.pull_weaken, CostEnv.pull_weaken]
+      have hsem := FLib.optimize_sem lo oracle calleeSems L
+      simp only [FLib.optimize] at hsem
+      refine Nat.le_trans (lo.body_steps oracle calleeSems costModel hS calleeCosts (L.mapP lo.body) ⟨_, fnRen, b⟩ hb env w) ?_
+      rw [hsem]
+      exact b.exec_steps_mono oracle _ costModel (CostEnv.Le.pull (FLib.optimize_cost lo costModel hC L calleeCosts) fnRen) hb env w
+    | there m =>
+      -- a member before it, whose body is weakened past the new member
+      simp only [FLib.body, Option.map_eq_some_iff] at hB
+      obtain ⟨B₀, h₀, rfl⟩ := hB
+      obtain ⟨B₀', h₀', hle⟩ := ih m B₀ h₀
+      refine ⟨B₀'.weaken, ?_, fun oracle calleeSems calleeCosts hb env w => ?_⟩
+      · simp only [FLib.optimize, FLib.mapP, FLib.body] at h₀' ⊢; rw [h₀']; rfl
+      · simp only [FLib.optimize, FLib.mapP, BodyAt.weaken, FLib.sem, FLib.cost, FEnv.pull_weaken, CostEnv.pull_weaken]
+        exact hle oracle calleeSems calleeCosts hb env w
 
 /-! ## The optimiser that a configuration selects -/
 

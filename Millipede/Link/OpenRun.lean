@@ -209,13 +209,22 @@ def ImpLentIn (k : Nat) (P : Lin.Prog) (es : List Export) (s : Lin.State) : Prop
   ∀ fn g args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
     LentIn e (argWords k e.sig (args.map (Flat.Operand.eval s.frame))) s.blocks.live s.blocks.lent
 
+/-- Every call of an import at a Lin state lends bytes in the state's blocks (`ImpLentIn`) when the
+open semantics' call of the import's meaning lends them there (`LendsAt`). -/
+theorem LendsAt.impLentIn {k : Nat} {P : Lin.Prog} {es : List Export} {s : Lin.State}
+    (h : LendsAt P (es.map (Export.imp k)) s) : ImpLentIn k P es s := by
+  intro fn g args d e hf hc he
+  have hi : impAt P (es.map (Export.imp k)) s = some (e.imp k, args, d) := by
+    simp [impAt, hf, hc, List.getElem?_map, he]
+  exact (h _ _ _ hi).lentIn
+
 /-- What every state of the open run gives a call of an import under oracle `oracle`: its stack with
-the import's stack is within the open bound, the bytes lent to the import lie in blocks, and a
-call in a running world meets the import's precondition. -/
+the import's stack is within the open bound, and a call in a running world lends bytes that lie in
+blocks and meets the import's precondition. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (oracle : Oracle)
     (s : Lin.State) : Prop :=
   odepth (Millipede.X64.frameModel.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
-  ImpLentIn k P es s ∧
+  (s.world.halted = false → ImpLentIn k P es s) ∧
   ∀ im args d, s.world.halted = false → impAt P (es.map (Export.imp k)) s = some (im, args, d) →
     im.pre oracle (args.map (Flat.Operand.eval s.frame)) s.mem s.world
 

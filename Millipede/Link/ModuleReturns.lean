@@ -83,7 +83,7 @@ guard `OSepAt` while its calls of imports meet their preconditions, and the open
 placement reaches its end within the clock `clk`, with the world `w'` and, unless the world has
 halted, the returned words `rets`, and every call of an import that it makes meets the import's
 precondition, and a running end's memory holds the bytes `lent` in the export's writable lent
-ranges, when the export has no shared lent range. The outcome is `endOf` such an end, as `answers` asks: a
+ranges, when the export has no shared lent range and its imports are lent no byte. The outcome is `endOf` such an end, as `answers` asks: a
 returning end gives those words, the bytes `lent` in the writable lent ranges and the bytes at entry
 elsewhere, and a halted one zeros and the entry's bytes. A function lent no range meets the
 condition on the bytes with any `lent`.
@@ -92,7 +92,8 @@ The answer's clock is the largest clock with which a placement's run ends. The c
 `clk`, so a least bound exists, and it is reached: otherwise one less would bound them too. -/
 theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : List UInt64}
     {h : Heap} {w : World} {f : Frame} {clk : Nat} {w' : World} {rets : List UInt64}
-    (lent : UInt64 → UInt8) (hs : P.shared j vs = []) (hf : ArgsAt P.k vs f)
+    (lent : UInt64 → UInt8) (hs : P.shared j vs = []) (hI0 : ∀ g im, Imp.ofList I g = some im → im.LendsNone)
+    (hf : ArgsAt P.k vs f)
     (hplace : ∃ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
       root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data ∧
       OApartWhile Millipede.X64.costModel (viewP P.out P.passes) I oracle
@@ -174,10 +175,10 @@ theorem dom_of_ends {P : Part} {I : List Imp} {j : Nat} {oracle : Oracle} {vs : 
   obtain ⟨so₀, root₀, bytes₀, hsz₀, hap₀, o₀, hr₀⟩ := hreach
   refine ⟨endOf (P.lent j vs) h ((P.passes.p[j]?.map (·.ret.length)).getD 0) ⟨r, lent, w'⟩, top, f, hf, ⟨so₀, root₀, bytes₀, hsz₀, hap₀.safe _, o₀, hr₀⟩,
     fun so root bytes hsz hap => ?_⟩
-  -- no range is shared, so the guard is `OApartWhile`
-  rw [hs, oApartSafeWhile_nil] at hap
+  -- no range is shared and no import is lent a byte, so the guard is `OApartWhile`
+  rw [hs, oApartSafeWhile_nil hI0] at hap
   obtain ⟨m, c, -, hr, hC, hlb⟩ := hret so root bytes hsz hap
-  refine ⟨⟨r, m, w'⟩, c, htop c ⟨so, root, bytes, hsz, hap, _, hr⟩, hr, hC,
+  refine ⟨⟨r, m, w'⟩, c, htop c ⟨so, root, bytes, hsz, hap, _, hr⟩, hr, hC, callsLend_none hI0,
     by rw [hs]; exact SharedApart.nil, ?_⟩
   -- a halted end gives zero words and the entry's bytes, a returning one the words `rets` and the
   -- bytes `lent` in the writable lent ranges, which the end's memory holds there
