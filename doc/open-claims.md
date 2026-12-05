@@ -297,10 +297,12 @@ Millipede/Compile/Lower.lean, SlotBind.lean, LowerTab.lean) is defined over `Exp
 each `.call` as a call of the callee's symbol by its convention (`callSigCode`), with the target of
 each member from a table `targets`. A `.call` never computes its result into slots (`Exp.Conf`). A
 `callRef` by signature passes each argument in one word as the callee's convention says, a reference
-argument as the address of its place, a shared slice as the address of its first cell, of which the
-callee reads only the full cells, and the callee writes the `&mut` referents in place; a `&mut`
-slice by signature is refused, because the signature does not say that the callee hands the view
-back with its occupancy unchanged; the
+argument as the address of its place, and a shared slice as the address of its first cell after
+its owned length parameter's word, of which the callee reads as many cells as the length word says;
+a view passed by signature must have its own length atom as that argument (`RArgs.lensOk`). The
+callee writes the `&mut` referents in place. A `&mut` slice by signature is refused: the length
+word is an input only, so the signature does not say that the callee hands the view back with its
+occupancy unchanged, and supporting it needs a hand-back condition in the contract; the
 contract of its hook is `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). The memory
 refinement of the lowering (`lowerM_sound`, Millipede/Compile/LowerSound.lean) holds at every
 `fnSigs`, for a call by signature, with or without reference arguments, whose open run hooks its

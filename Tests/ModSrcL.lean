@@ -40,6 +40,28 @@ def outsL (o : Compile.Options) : Except String (List Mod.Out) :=
 #guard_msgs in
 #eval (outsL {}).map (·.map fun o => (o.name, o.exports.length, o.imports.length))
 
+/-! ## The length of a view passed by signature
+
+A view `a[0..2]` passed to a slice parameter by signature must follow its own length atom, because
+the callee reads as many cells as that length word says. The seeded bug passes the length 3 with
+a view of two cells, which the memory lowering refuses. -/
+
+/-- The arguments `(len, &a[0..len'])` of a call of a function with a slice of four words, over the
+local array `a`. -/
+def viewArgs (len len' : UInt64) : RArgs [Ty.u64.arr 4] [Ty.usize, Ty.u64.view 4] [] :=
+  .own (.lit len) (.shr (.range (.var .here) (.lit 0) (.lit len')) .nil)
+
+#guard (viewArgs 2 2).lensOk none
+#guard !(viewArgs 3 2).lensOk none
+
+-- `sum2`'s signature records its slice and the length word before it, so C calls it as
+-- `sum2(const uint64_t *s, size_t len)`.
+#guard ((do
+    let a ← Mod.build {} srcA fun _ => none
+    pure ((a.exports.find? fun (sg : Mod.Sig) => sg.name == "Millipede.Tests.Sep.A.sum2").map fun (sg : Mod.Sig) =>
+      (sg.conv.kinds, sg.conv.sizes))) |>.toOption) ==
+  some (some (([.word, .slice false], [0, 8]) : List ParamKind × List Nat))
+
 /-! ## `bump` across two modules -/
 
 /-- The signature of `bump`, which returns the final value of its `&mut` word. -/
