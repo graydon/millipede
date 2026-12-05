@@ -78,7 +78,6 @@ public import Millipede.Opt.RefSite
 public import Millipede.Opt.Rules
 public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
-public import Millipede.Top.Ledger
 public import Millipede.Top.Driver
 public import Millipede.Target.X64.Le32
 public import Millipede.Compile.Lower
@@ -174,7 +173,6 @@ public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost
 public import Millipede.Opt.Steps
 public import Millipede.Object.Renumber
-public import Millipede.Object.ModuleSplit
 public import Millipede.RegAlloc.ModCongr
 public import Millipede.Object.ModuleBlocks
 public import Millipede.Object.ModuleLock

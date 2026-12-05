@@ -26,12 +26,12 @@ public import Millipede.Link.EntryStart
 public import Millipede.Link.EntryStack
 public import Millipede.Link.LinkFacts
 public import Millipede.Link.SrcPre
+public import Millipede.Link.ModuleReturns
 public import Millipede.Link.LinkImage
 public import Millipede.Link.ModBuild
 public import Tests.OpenLin
 public import Tests.ModuleOf
 
-public import Millipede.Link.SrcConv
 public import Millipede.Link.BuildISim.Hook
 public import Millipede.Link.BuildISim.Stack
 public import Millipede.Link.BuildISim.Sim

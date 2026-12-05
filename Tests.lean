@@ -91,13 +91,10 @@ public import Tests.Widths
 public import Tests.OptLib
 public import Tests.LibProgram
 public import Tests.LowerSig
-public import Tests.Sep.Private
 public import Tests.StackOracle
 public import Tests.StackBlocks
 public import Tests.FrameBlocks
 public import Tests.Sep.Cross
-public import Tests.ModuleExportStack
-public import Tests.Link.SrcConv
 public import Tests.ModBuild
 public import Tests.Iface
 public import Tests.IfaceLink

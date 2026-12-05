@@ -174,7 +174,7 @@ from the elaborator to the ELF writer, is proved, or its output is checked by th
 proved checker.
 
 Where this lives: [trust.md](../design/trust.md), [limits.md](../design/limits.md);
-`Millipede/Top/Ledger.lean`; Section 24.
+`Millipede/Top/ModUnit.lean`; Section 24.
 
 ### 3.2 Planned
 

@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Link.OpenLin
-public import Millipede.Object.ModuleSplit
 public import Millipede.Object.ModuleLink
 public import Millipede.Top.Compile
 public import Millipede.Target.X64.AbiFoot

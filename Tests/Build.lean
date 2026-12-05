@@ -45,18 +45,4 @@ def x64ObjOf (o : Compile.Options) (p : Program) : Except String (Obj × Link.Co
   let l ← Compile.lowerAt p
   x64Obj o l.tab l.mainData
 
-/-- The program that `Mod.driverSplit` splits `p` into with the module assignment `modOf` and the
-top module `top`, compiled module by module with `Mod.compileAll` and linked, with the checks that
-each export keeps its source's stack bound and frame. -/
-def splitCompile (o : Compile.Options) (modOf : String → String) (top : String)
-    (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
-  let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
-  let srcs ← Mod.driverSplit o modOf top extras p t
-  Mod.checkExportStack t.frameModel (extras ++ Mod.coreDefs p)
-    (extras ++ Mod.coreDefs (Mod.optimized o t p (extras.map (·.name)))) (srcs.flatMap fun s => s.fns.map (·.name))
-  let outs ← Mod.compileAll T o srcs
-  Mod.checkExportFrame (extras ++ Mod.coreDefs p) outs
-  let bs ← Mod.link T outs
-  pure ⟨bs.toArray⟩
-
 end Millipede.Tests

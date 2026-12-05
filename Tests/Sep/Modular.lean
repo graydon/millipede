@@ -10,86 +10,19 @@ meta import Millipede.Object.ModuleProof
 @[expose] public section
 
 /-!
-# The compiler that compiles module by module, in process
+# One module compiled in process
 
-`Tests.splitCompile` checks that the program the modules make together renumbers the linearized
-program before it compiles the modules, and then links them. This file runs it on the program of
-Tests/Sep/C.lean, with each function in the module named by its declaration's namespace, on both
-targets and under several settings of the options. It shows that the check refuses a numbering
-that does not renumber the program, and that the link keeps the order of compilation, in which
-each module comes after the modules it imports from, and reorders the modules otherwise. Under the
-standard convention a function that nothing in its module calls takes its word parameters in the
-System V argument registers, and a function whose parameter is live across a call compiles because
-its module copies the parameter at the function's entry. Such a function also has its C name, a
-second symbol at its address through which C calls it. A program whose entry function has a data
-block compiles module by module, and the check refuses an entry function without those bytes.
-A function that calls another of its module many times still comes after it in the module. A
-module's signature records the stack each function uses with its imports counted at their recorded
-stacks, and the compile refuses a function whose stack exceeds 2^47 bytes.
+A module of one function, `add2`, which nothing in its module calls, compiles on x64 with its two
+word parameters pinned to the System V argument registers, because the pins follow the argument
+words its source records, and the compile refuses it when the source records too few. The
+function's signature names its source function, and C calls it through a second global symbol, its
+C name. A module that imports `add2` records the stack of each of its functions with the import
+counted at its recorded stack, and the compile refuses a function whose stack exceeds 2^47 bytes.
 -/
 
 namespace Millipede.Tests.Sep.Modular
 
 open Millipede
-
-/-- The namespace of a table name, which serves as its module. -/
-def modOfName (n : String) : String :=
-  let parts := (siteBase n).splitOn "."
-  ".".intercalate (parts.take (parts.length - 1))
-
-/-- The options `o` with every function that another module calls kept from the inliner, as if no
-function were declared `inline`, so that no module gets a private copy of another's function and
-every such call stays a call between modules. -/
-def acrossAll (o : Compile.Options) : Compile.Options :=
-  { o with opt := { o.opt with noInline := Opt.noInlineOf C.prog modOfName "top" fun _ => false } }
-
-/-- Whether the modules of `C.prog` renumber its linearized program, when `zero` sets the entry
-function's data block to no bytes, as a module path that drops `main`'s data would. -/
-def entryDataFolds (zero : Bool) : Bool :=
-  match Compile.lowerAt C.prog with
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
-    | .ok srcs =>
-      let srcs := if zero then srcs.map fun s => { s with top := s.top.map ({ · with data := 0 }) } else srcs
-      Mod.foldCheck l (Mod.combined srcs).1 id
-    | .error _ => false
-  | .error _ => false
-
--- `main` of `C.prog` has a data block, the module path gives the entry function its bytes and the
--- program compiles module by module; an entry function without them does not renumber the
--- program, so the module path refuses it.
-#guard C.prog.mainData > 0
-
--- A function that calls another function of its module twenty times comes after it in the
--- module, because the walk that orders a module's functions reads each call once and runs until
--- it has placed every function.
-#guard Mod.ownOrder (fun i => if i = 0 then "g" else "f")
-  (fun i => if i = 1 then List.replicate 20 0 else []) [0, 1] == [0, 1]
-
-/-- Whether the modules come in order and whether they link, in the order of compilation and
-reversed. -/
-def orderOn (t : Target) : List Bool :=
-  match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
-    | .ok srcs => match Mod.compileAll T {} srcs with
-      | .ok outs =>
-        let ok := fun ms : List Mod.Out =>
-          Mod.inOrder ms fun n => ((Mod.mapOfList (Mod.expList ms))[n]?).map (·.1)
-        [ok outs, ok outs.reverse, (Mod.link T outs).toBool, (Mod.link T outs.reverse).toBool]
-      | .error _ => []
-    | .error _ => []
-  | _, _ => []
-
-/-- The linearized program and the program its modules make together, with the numbering. -/
-def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
-  match Compile.lowerAt C.prog with
-  | .error _ => none
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog), Mod.tableNames l.tab.funs.toArray with
-    | .ok srcs, .ok names =>
-      let (Q, idx) := Mod.combined srcs
-      let renumbering := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
-        else idx.getD Mod.entrySym 0
-      some (Lin.linearizeTab l.tab l.mainData, Q, renumbering)
-    | _, _ => none
 
 /-- A module of one function, `add2`, which adds its two word parameters and which nothing in the
 module calls, where every call of it passes the `w` argument words that the source records. -/
@@ -142,27 +75,6 @@ def add2CSyms (w : Nat) : List (String × Nat × Nat) :=
 #guard match add2CSyms (Flat.FR + 2) with
   | [(n, s, off), (c, s', off')] => n == "add2" && c == "mpc_add2" && s == s' && off == off'
   | _ => false
-
-/-- On target `t` under the standard convention, the passes of module A, which holds `twist`,
-whose first parameter is live across its call of `mix`: whether an entry copy was inserted,
-whether the allocation passes the convention's argument check, and whether an allocation of the
-functions without the copies would pass it. -/
-def twistCopies (t : Target) : List Bool :=
-  let o : Compile.Options := {}
-  match Mod.Tgt.of? t o, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs C.prog) with
-    | .ok (sA :: _) =>
-      let ws := Mod.argWordsAt sA.words 0
-      match Mod.passes T o (fun _ => none) 0 ws sA.lin with
-      | .ok ps =>
-        let a := Mod.attempt T o (fun _ => none) 0 ps.qb { T.cls with words := some ws }
-        [ps.q != ps.qb, T.argsOk ps.lv 0 ps.p, a.2.2.2 && T.argsOk a.2.2.1 0 a.1]
-      | .error _ => []
-    | _ => []
-  | _, _ => []
-
--- Under the standard convention the program compiles module by module on both targets. In module
--- A the copy at `twist`'s entry is what lets the allocation pass the argument check.
 
 /-- `add2`'s signature, compiled with its recorded argument words, with its recorded stack set to
 `n` bytes. -/

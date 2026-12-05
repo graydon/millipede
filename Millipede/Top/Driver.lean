@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Ledger
+public import Millipede.Top.Compile
 public import Millipede.Object.ElfRel.Write
 
 @[expose] public section
@@ -10,7 +10,7 @@ public import Millipede.Object.ElfRel.Write
 
 The soundness theorems take `p.Safe` as a premise, so the image of a program whose obligations are
 not proved carries no guarantee. The drivers therefore compile only an `Entry`, which cannot be
-built without that proof, and the ledger they write names the theorem.
+built without that proof.
 -/
 
 namespace Millipede
@@ -69,19 +69,6 @@ def Opt.Config.fromEnv : IO Opt.Config := do
   | .some s => match Opt.Config.parse s with
     | .ok o => return o
     | .error e => throw (IO.userError e)
-
-/-- The bytes of the data block of `main` of the entry's program. -/
-def Entry.mainData (e : Entry) : Nat := e.prog.mainData
-
-/-- How the program of a unit with C functions `cs` and Lin stack bound `stack` bounds its stack
-when it runs from a system linker's executable: by `stack` bytes when every C function declares
-its stack, and otherwise by the system linker's default stack, naming the C functions without a
-declared stack. -/
-def objStackText (cs : List (String × CExt)) (stack : Nat) : String :=
-  match cs.filter (·.2.stack.isNone) with
-  | [] => s!"at most {stack} bytes"
-  | undeclared => s!"no bound: the object relies on the system linker's default stack, because " ++
-    s!"{", ".intercalate (undeclared.map (·.1))} declare{if undeclared.length == 1 then "s" else ""} no stack"
 
 /-- The options `o` with the entry's callees that the Core inliner leaves called. -/
 def Entry.options (e : Entry) (o : Compile.Options) : Compile.Options :=

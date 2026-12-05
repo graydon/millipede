@@ -1,9 +1,7 @@
 module
 
-public import Millipede.Top.Modules
-public import Tests.Sep.Modular
-meta import Millipede.Top.Modules
-meta import Tests.Sep.Modular
+public import Millipede.Object.Module
+meta import Millipede.Object.Module
 
 @[expose] public section
 
@@ -13,44 +11,17 @@ meta import Tests.Sep.Modular
 An x64 module compile refuses a module when the entry map of one of its exports with at most six
 argument words past the fixed ones holds a pair that is not a pin, that is, a pair that does not
 take argument word `i`, below the number of those words, to the location of C's argument register
-`i`. The program of Tests/Sep/C.lean compiles module by module, and its function `A.sum2` has a
-nonempty entry map, every pair of which is a pin. A target whose check expects the argument
-registers one location higher refuses the same modules with the check's message, so a compile
-that dropped the check would be caught. The check itself refuses a pair whose word is the number
-of words or beyond, a pair at another argument register and a slot kept in itself, and it asks
-nothing of a function with seven argument words.
+`i`. The check refuses a pair whose word is the number of words or beyond, a pair at another
+argument register and a slot kept in itself, and it asks nothing of a function with seven argument
+words.
 -/
 
 namespace Millipede.Tests.ModuleEntryPins
 
 open Millipede
 
-/-- The modules of Tests/Sep/C.lean. -/
-def srcs : List Mod.Src :=
-  match Compile.lowerAt Sep.C.prog with
-  | .ok l => match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ l (Mod.coreDefs Sep.C.prog) with
-    | .ok srcs => srcs
-    | .error _ => []
-  | .error _ => []
-
-/-- The x64 target under the default options. -/
-def target : Mod.Tgt := Mod.x64Tgt {}
-
-/-- The number `k` of preserved register locations of `target`. -/
+/-- The number `k` of preserved register locations of the x64 target under the default options. -/
 def k : Nat := Compile.x64K {}
-
-/-- Each export of the compiled modules with its argument words past the fixed ones, its entry map
-and whether `entryPins` passes it. -/
-def pins (T : Mod.Tgt) : Except String (List (String × Nat × List (Nat × Nat) × Bool)) := do
-  let outs ← Mod.compileAll T {} srcs
-  pure <| (srcs.zip outs).flatMap fun (s, out) =>
-    out.exports.zipIdx.map fun (sg, j) =>
-      let q := s.words.getD j 0 - Flat.FR
-      (sg.name, q, sg.entry, Mod.entryPins k q sg)
-
--- Every export passes, and `A.sum2` pins its two argument words.
-
--- A target that expects each argument register one location higher refuses the modules.
 
 /-- A signature whose entry map is `entry`. -/
 def sigOf (entry : List (Nat × Nat)) : Mod.Sig := { (default : Mod.Sig) with entry }

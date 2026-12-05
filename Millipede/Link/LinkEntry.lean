@@ -8,8 +8,7 @@ public import Millipede.Object.Renumber
 /-!
 # The entry module of a link of separately compiled x64 modules
 
-Modules compiled one at a time make, in link order, one allocated Lin program, which refines the
-linearized source program when the modules are a split of it (`SplitOf`). `SnocLink` collects what
+Modules compiled one at a time make, in link order, one allocated Lin program. `SnocLink` collects what
 a link of modules and a last module that holds the entry function knows of its modules, and
 `SnocLink.of` proves it from the facts the linker checks. `Run.linkRen_main` places the entry
 function at that program's entry, and `SnocLink.openBound_le` shows that the entry function's open
@@ -19,21 +18,6 @@ bound, which the imports' contracts give, is at most that program's stack bound.
 namespace Millipede.Comp.X64
 
 open Millipede.Mod
-
-/-- Modules `srcs` are a split of program `p` (proof-only): `p` passes the checks of the compiler
-and is safe, the program the modules make together renumbers into `p`'s linearized program under
-a numbering that covers only functions it holds, and that program is well formed. The renumbering
-runs from the modules' program to the linearized one, so a module may hold a private copy of a
-function of another module, which the numbering sends to the function it copies. `compileModular`
-checks these facts of the program it optimises when it splits that program into modules, as
-`compileModular_spec` shows. -/
-structure SplitOf (p : Program) (srcs : List Src) : Prop where
-  checks : Compile.checks p = true
-  safe : p.Safe
-  lower : ∃ fp ρ cov, Flat.lower p = .ok fp ∧
-    Lin.Renum (combined srcs).1 (Lin.linearize fp p.mainData) ρ cov ∧
-    ∀ j, cov j = true → j < (combined srcs).1.funs.length
-  wf : (combined srcs).1.Wf
 
 /-- In the program that modules make together after allocation, the entry function of the last
 module, which holds it, is the program's entry. -/

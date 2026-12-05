@@ -66,25 +66,6 @@ are not affected.
   because an export's contract answers only from a placement of its blocks, which exists only for a
   stack that fits below the top of the address space.
 - A reference to a pair of elements is refused when it is used other than through its fields.
-- A module split refuses an export, a function that another module calls, that returns its result
-  in words and whose result type has padding, such as a struct of a byte and a word, or whose
-  result type the function table does not give (`Mod.split`, Millipede/Top/Modules.lean), because
-  the padding bytes of a result may differ between stack placements and an export's contract needs
-  returned words that are its encoding. `Mod.split_firstPadded` states that a successful split has
-  neither among its exports (`Mod.exportNames`). An export whose result goes through a hidden
-  result pointer may have padding, which the lowering builds in the callee's frame with byte stores
-  and copies out by whole words, so the padding holds stale stack bytes that differ between stack
-  placements. A result type without
-  padding is `Data.Canonical`, so its value fixes its words, when it is built (`Ty.Built`,
-  Millipede/Core/Data.lean). `mp def` proves the types of each function built (`f.built`,
-  Millipede/Core/Built.lean) and warns of a type with a hand-written `Data` instance, which need
-  not be built because the universe of `Data` instances is open (Tests/BuiltTypes.lean).
-- A program compiled module by module refuses an export whose optimised definition has a larger
-  Core stack charge than its source or keeps in words a parameter or result that its source does
-  not (`Mod.checkExportStack`), and an export whose recorded stack does not hold its source's block
-  (`Mod.checkExportFrame`, both Millipede/Top/Modules.lean), because a module that imports the
-  function assumes its source definition. The frame check runs only in the in-process split of the
-  tests (`Tests.splitCompile`).
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
 - A `&mut` argument through a `Slots` cell is refused when the cell is not reached by certified
@@ -500,7 +481,7 @@ theorems below left the build with them, each with what replaces it.
   module path.
   The proofs that the link's pruning of unreached functions preserves selection and the budget
   (`Mod.x64_select_keepOnly`, `Mod.x64_budget_keepOnly`, `Lin.Renum.lockAfter`, `Lin.Renum.lockBack`)
-  are deleted, and the pruning is tested by Tests/Sep/Modular.lean. The ELF relocatable reader model
+  are deleted. The ELF relocatable reader model
   and the ELF laws `Elf.write_ok`, `Elf.load_wxorx` and `Elf.parse_disjoint` are deleted;
   scripts/targets/elfrel-check.sh reads the written objects with system tools.
 - `ModUnit.build_eq` and `ModUnit.buildAll_eq` are restated over `Mod.build`; the stub form

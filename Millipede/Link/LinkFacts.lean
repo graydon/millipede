@@ -1,67 +1,22 @@
 module
 
 public import Millipede.Link.LinkEntry
-public import Millipede.Object.ModuleSplit
 public import Millipede.Object.ModuleLink
 public import Millipede.Top.Compile
 
 @[expose] public section
 
 /-!
-# The driver's split and the linker's facts
+# The linker's facts
 
-`Mod.driverSplit` (Millipede/Top/Modules.lean) is the front half of `compileModular`: the modules
-it splits a program into, after the checks that `compileModular` runs on them. `Mod.driverSplit_spec`
-shows that these modules are a split (`SplitOf`) of an optimisation of the source program.
 `LinkFacts` collects what the linker checks or establishes of a link of compiled modules, and
 `LinkFacts.namesNodup` and `LinkFacts.bss` give the forms of two of these facts that
 `LinkFacts.soundI` takes.
 
 Theorem map:
-- `Mod.driverSplit_spec`: from `Mod.foldCheck_spec` and the optimiser's simulation.
 - `LinkFacts.namesNodup`: the exported names of the link's modules are distinct.
 - `LinkFacts.bss`: the entry module's code reserves no zero-initialised region.
 -/
-
-namespace Millipede
-
-open Millipede.Mod
-
-/-- The modules that `Mod.driverSplit` gives for a safe program `p` are a split of a program that
-the optimiser's simulation relates to `p`, namely the optimised program. The proof reads the
-driver's checks with `Mod.foldCheck_spec`, and the optimised program is safe by the simulation. -/
-theorem Mod.driverSplit_spec {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {t : Target} {srcs : List Src}
-    (h : Mod.driverSplit o modOf top extras p t = .ok srcs) (hs : p.Safe) :
-    ∃ q : Program, q.Sim t.costModel t.frameModel p ∧ Comp.X64.SplitOf q srcs := by
-  have hsim := Mod.optimized_sim o t p (extras.map (·.name))
-  unfold Mod.driverSplit at h
-  generalize Mod.optimized o t p (extras.map (·.name)) = q at h hsim
-  obtain ⟨l, hl, h⟩ := Link.bind_ok h
-  unfold Compile.lowerAt at hl
-  cases hm : Compile.checks q with
-  | false => simp [hm] at hl; cases hl
-  | true =>
-    simp only [hm, Bool.true_eq_false, ↓reduceIte] at hl
-    obtain ⟨fp, hfp, hl⟩ := Link.bind_ok hl
-    cases hl
-    obtain ⟨-, -, h⟩ := Link.bind_ok h
-    obtain ⟨srcs', -, h⟩ := Link.bind_ok h
-    -- the two checks of the driver; a failed one throws
-    by_cases hck : Mod.foldCheck ⟨Flat.hoist fp, q.mainData⟩ (Mod.combined srcs').1
-        (Mod.privatize modOf top o.opt.noInline
-          (Mod.withExtras [] extras ⟨Flat.hoist fp, q.mainData⟩)).origOf = true
-    · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
-      · simp only [hck, hlast, ↓reduceIte] at h
-        replace h : srcs' = srcs := by
-          revert h; (repeat' split) <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-        subst h
-        obtain ⟨ρ, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
-        exact ⟨q, hsim, ⟨hm, Opt.Sim.safe hsim hs, ⟨fp, ρ, cov, hfp, hR, hin⟩, hQ⟩⟩
-      · simp [hck, hlast, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-    · simp [hck, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-
-end Millipede
 
 namespace Millipede.Comp.X64
 

@@ -1,11 +1,9 @@
 module
 
-public import Millipede.Top.Ledger
 public import Millipede.Meta.EmitMod
 public import Millipede.Top.BuildOne
 public import Examples.Top.Examples
 public import Tests.Lin
-meta import Millipede.Top.Ledger
 meta import Millipede.Meta.EmitMod
 meta import Millipede.Top.BuildOne
 meta import Examples.Top.Examples

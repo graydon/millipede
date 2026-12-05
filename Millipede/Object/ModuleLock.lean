@@ -398,4 +398,11 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
+/-- The Lin program that the modules `srcs` make together, in their order: each module's functions
+follow those of the modules before it, a call names its callee's number in this program, and the
+entry function comes last. With it come the numbers of the functions by name. -/
+def combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
+  let (funs, idx) := renumber srcs (srcs.map (·.lin))
+  ({ funs, main := funs.length - 1 }, idx)
+
 end Millipede.Mod

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Top.ModFrontL
-public import Millipede.Link.SrcConv
+public import Millipede.Link.SrcPre
 public import Millipede.Core.StackSig
 
 @[expose] public section
@@ -24,15 +24,13 @@ parameters returns the pair of its declared result and the tuple of those parame
 and the convention leaves the final values at the addresses the caller lent and returns the
 declared result in words, or through a hidden result pointer, or not at all. `IfaceConv` adds to an
 interface the split of its Core result into the two parts, and `IfaceAnswers` says that an outcome
-holds a given Core result under the convention, which is `CoreAnswersC` with the result given rather
-than computed from a body.
+holds a given Core result under the convention.
 
 ## Theorem map
 
 - `IfaceConv.transport` and `ImpIface.transport`: an import that meets the exporter's interface
   meets every interface the exporter's implies (`IfaceDecl.Implies`), with the meaning read through
   the equal types.
-- `ImpIface.mono`: larger bounds keep the contract.
 - `IfaceDecl.Implies.charge`: the exporter's declared charge is within the importer's, which with
   `ImpIface.transport` carries an export's machine contract to its importer's declared bounds.
 -/
@@ -53,30 +51,8 @@ def maskKinds : List ParamKind → List Bool → List ParamKind
   | k :: ks, [] => k.readOnly :: maskKinds ks []
   | k :: ks, m :: ms => (if m then k else k.readOnly) :: maskKinds ks ms
 
-/-- Masking kinds by their own writability leaves them unchanged. -/
-theorem maskKinds_isMut : (ks : List ParamKind) → maskKinds ks (ks.map ParamKind.isMut) = ks
-  | [] => rfl
-  | k :: ks => by cases k <;> simp [maskKinds, ParamKind.readOnly, ParamKind.isMut, maskKinds_isMut ks] <;> grind
-
 /-- A read-only kind is not writable. -/
 theorem readOnly_isMut (k : ParamKind) : k.readOnly.isMut = false := by cases k <;> rfl
-
-/-- Kinds masked by no flags are all read-only. -/
-theorem maskKinds_nil_isMut : (ks : List ParamKind) → ∀ k ∈ maskKinds ks [], k.isMut = false
-  | [] => by simp [maskKinds]
-  | k :: ks => by
-    simp only [maskKinds, List.mem_cons, forall_eq_or_imp]
-    exact ⟨readOnly_isMut k, maskKinds_nil_isMut ks⟩
-
-/-- Parameters none of whose kinds is writable include no `&mut` parameter. -/
-theorem _root_.Millipede.mutParams_readOnly : ∀ (ts : List Ty) (ks : List ParamKind) (ws : List UInt64)
-    (prev : UInt64), (∀ k ∈ ks, k.isMut = false) → mutParams ts ks ws prev = []
-  | [], _, _, _, _ => by simp [mutParams]
-  | _ :: _, [], _, _, _ => by simp [mutParams]
-  | _ :: _, _ :: _, [], _, _ => by simp [mutParams]
-  | _ :: ts, k :: ks, _ :: ws, _, hk => by
-    simp only [mutParams, hk k List.mem_cons_self, Bool.false_eq_true, ↓reduceIte, List.nil_append]
-    exact mutParams_readOnly ts ks _ _ fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
 
 variable (x : IfaceConv)
 
@@ -225,16 +201,6 @@ structure ImpIface (k : Nat) (x : IfaceConv)
   events : ∀ oracle vs h (w : World), w.halted = false → im.pre oracle vs h w →
     w.events <+: (im.mean oracle vs h w).world.events
 
-/-- Larger bounds keep an import's contract: a charge at least as large wherever the precondition
-holds, and a larger stack. -/
-theorem ImpIface.mono {k : Nat} {x : IfaceConv}
-    {sem : Oracle → Env x.params → World → x.decl.fsig.ret.carrier × World} {charge charge' : CallCost x.params}
-    {stack stack' : Nat} {im : Imp} (h : ImpIface k x sem charge stack im)
-    (hc : ∀ env, x.decl.fsig.req env → min (charge.atArgs env) charge.ceil ≤ min (charge'.atArgs env) charge'.ceil)
-    (hs : stack ≤ stack') : ImpIface k x sem charge' stack' im :=
-  ⟨h.pre, h.core, fun o ws rp hp w vs env he => Nat.le_trans (h.cost o ws rp hp w vs env he) (hc env he.req),
-    Nat.le_trans h.stack hs, h.events⟩
-
 /-! ## Transport along `IfaceDecl.Implies` -/
 
 /-- An import that meets the exporter's interface meets the importer's interface `d` that it
@@ -268,16 +234,5 @@ theorem ImpIface.transport {k : Nat} {x : IfaceConv} {d : IfaceDecl} (hI : x.dec
       exact ⟨a.world, a.rets, a.writes, a.keeps⟩,
     fun o ws rp hp w vs env e => Nat.le_trans (h.cost o ws rp hp w vs env (entry ws rp hp vs env e))
       (hcost env e.req), Nat.le_trans h.stack hs, h.events⟩
-
-/-! ## The contract of a Core body as an interface's -/
-
-/-- The interface of a Core function with convention `x`, precondition `x.src.requires`,
-postcondition `post`, declaration `decl` and the calling convention `conv`, whose kinds and result
-way are `x`'s. -/
-def ExportConv.iface (x : ExportConv)
-    (post : Env x.src.fn.params → World → x.src.fn.ret.carrier × World → Prop) (decl : Mod.Decl)
-    (conv : SigConv) : IfaceConv :=
-  ⟨⟨x.src.fn.name, ⟨x.src.fn.params, x.src.fn.ret, x.src.requires⟩, post, conv, decl, none, none, 0, 0, none⟩,
-    x.res, x.outs, x.split, x.src.kinds.map ParamKind.isMut⟩
 
 end Millipede.Comp.X64
