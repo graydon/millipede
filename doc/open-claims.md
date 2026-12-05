@@ -44,6 +44,13 @@ a theorem proves it or when it is listed here.
   C and across modules. It needs the export run over `ExportConv` for by-value code and for
   `refRootCode` with slice extents, and `ParamDenotes` (Millipede/Link/SrcPre.lean) to read a
   slice's length from the following parameter's word, as `SigConv.ranges` does.
+- `Mod.buildL` (Millipede/Top/ModFrontL.lean) refuses a call with reference arguments by signature
+  that passes a view of part of an array, so module C of `Tests.Sep.C` is still compiled by
+  `Mod.buildI` in Tests/ModSrcL.lean. Its facts (`BuildLFacts`, Millipede/Link/BuildLFacts.lean) do
+  not yet discharge `BuildIFacts` (Millipede/Link/BuildIFactsHyp.lean), which needs three changes to
+  fit the build: an import's empty callee has the interface's declared result type `x.res`, the
+  unit's functions are the resolved table with the own members renamed to their symbols (`Mod.nameL`),
+  and a member with a reference view is compiled by `Mod.addRefMember`, not `addFnSig`.
 - `LowerCallRefSig.Statement` — Millipede/Compile/LowerCallRefSig.lean — that a call with
   reference arguments by signature simulates the Core call when the run hooks its callee with a hook
   that meets `RefSigHookSound`. `Exp.HookOkR` takes the claim as a conjunct at each such call, so

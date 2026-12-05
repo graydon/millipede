@@ -59,6 +59,8 @@ stages=(
   "scripts/check/modbuild-check.sh --selftest"
   "scripts/check/modsrci-check.sh"   # Tests.Sep.C's modules compiled by Mod.buildI from their imports' interfaces, linked and run
   "scripts/check/modsrci-check.sh --selftest"
+  "scripts/check/modsrcl-check.sh"   # modules compiled by Mod.buildL, every call by signature, linked and run
+  "scripts/check/modsrcl-check.sh --selftest"
   "scripts/check/genmod-check.sh"   # instances of generic functions emitted in the defining module, called from other modules and from C
   "scripts/check/genmod-check.sh --selftest"
   "scripts/check/debug-check.sh"   # DWARF of a module object: llvm-dwarfdump --verify, gdb breaks at a source line and prints a struct field

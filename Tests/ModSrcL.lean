@@ -1,0 +1,139 @@
+module
+
+public import Millipede.Top.ModFrontL
+public import Tests.ModSrcI
+public import Tests.RefExport
+meta import Millipede.Top.ModFrontL
+meta import Tests.ModSrcI
+meta import Tests.RefExport
+
+@[expose] public section
+
+/-!
+# Modules whose libraries are lowered by signature
+
+`Mod.buildAllL` compiles modules A and B of `Tests.Sep.C`, written by hand as `ModSrcI`s in
+`Tests.ModSrcI`, with every call by signature and every own function compiled once at the convention
+its types give. A exports the reference function `sum2`. Module C, whose step passes a view of part
+of an array to `sum2`, is compiled by `Mod.buildI` against their signatures. A second program of two modules exports `RefExport.bump`, whose `&mut` parameter is
+updated in place, from module `lib` and calls it from the root of module `main`. The images are
+written to `.lake/test-modsrcl`, and scripts/check/modsrcl-check.sh runs each and checks its exit
+status.
+-/
+
+namespace Millipede.Tests.ModSrcL
+
+open Millipede Tests.Sep Tests.ModSrcI
+
+set_option mp.autoSafe false
+
+/-! ## The modules of `Tests.Sep.C` -/
+
+/-- The outputs of modules A and B of `Tests.Sep.C` under options `o`, then of C compiled by
+`Mod.buildI` against their signatures, because C passes a view of part of an array to `A.sum2`,
+which a call with reference arguments by signature does not lower yet. -/
+def outsL (o : Compile.Options) : Except String (List Mod.Out) := do
+  let ab ← Mod.buildAllL o [srcA, srcB]
+  pure (ab ++ [← Mod.buildI o srcC (Mod.sigsOf ab)])
+
+-- A compiles each of its eight functions once, and B its one.
+/-- info: Except.ok [("Tests.Sep.A", 8, 0), ("Tests.Sep.B", 1, 3), ("Tests.Sep.C", 2, 6)] -/
+#guard_msgs in
+#eval (outsL {}).map (·.map fun o => (o.name, o.exports.length, o.imports.length))
+
+-- C's step passes a view of part of an array to `sum2`, which the lowering by signature refuses.
+/-- info: Except.error "module Tests.Sep.C: function Millipede.Tests.Sep.C.cStep is outside the lowered fragment: a slice view passed to a function of another module" -/
+#guard_msgs in
+#eval (Mod.buildAllL {} [srcA, srcB, srcC]).map (·.length)
+
+/-! ## `bump` across two modules -/
+
+/-- The signature of `bump`, which returns the final value of its `&mut` word. -/
+abbrev bumpSig : FSig := ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ RefExport.bump.req env⟩
+
+/-- The interface of `bump`: its word passed by reference and updated in place. -/
+def bumpDecl : IfaceDecl :=
+  { name := "Millipede.Tests.RefExport.bump", fsig := bumpSig, post := fun _ _ _ => True,
+    conv := SigConv.ofModes (.mut .nil : RModes [Ty.u64] [Ty.u64]) Ty.unit,
+    decl := ⟨"Millipede.Tests.RefExport.bump", 0⟩, ceil := 0, stackCeil := 4096 }
+
+/-- `bump`'s interface with the split of its result. -/
+def ifBump : IfaceConv := .ofRef bumpDecl rfl
+
+/-- The module that exports `bump`. -/
+def srcLib : ModSrcI where
+  name := "lib"
+  imports := []
+  ownSigs := _
+  own := (FLib.nil (importSigs := [])).cons "Millipede.Tests.RefExport.bump" bumpSig .nil RefExport.bump.lexp
+  exports := [⟨ifBump, .here⟩]
+  root := none
+  cImports := []
+  decls := []
+  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
+  stubs := .nil
+
+/-- Bumps the root by `bump` and exits with it once it reaches 20. -/
+mp def mainStep (r : &mut UInt64) : Unit := do
+  RefExport.bump (&mut r)
+  if r == 20 then
+    let _x := C.sepExit r
+    ()
+  else ()
+
+/-- The root module, which calls `bump` by its interface from its step. -/
+def srcMain : ModSrcI where
+  name := "main"
+  imports := [ifBump]
+  ownSigs := _
+  own := FLib.nil.cons "Millipede.Tests.ModSrcL.mainStep"
+    ⟨[Ty.u64], Ty.unit.pair (Ty.tup [Ty.u64]), fun env => env.wf ∧ mainStep.req env⟩ (.cons .here .nil) mainStep.lexp
+  exports := []
+  root := some ⟨Ty.u64, C.cInit.lexp.rename .nil,
+    .callRef .here (.mut (.var .here) .nil) (.atom (.var (.there .here)))⟩
+  cImports := []
+  decls := []
+  refs := [⟨_, _, Ty.unit, _, .mut .nil, .here⟩]
+  stubs := .cons (.ref (.mut .nil) () rfl) .nil
+
+/-- The outputs of `lib` and `main`. -/
+def outsBump : Except String (List Mod.Out) := Mod.buildAllL {} [srcLib, srcMain]
+
+/-! ## The images -/
+
+-- The images are written for scripts/check/modsrcl-check.sh, each with the exit status it must give.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let .ok sep := (outsL {}).bind (Mod.link (Mod.x64Tgt {})) | return false
+  let .ok sepN := (outsL optNone).bind (Mod.link (Mod.x64Tgt optNone)) | return false
+  let .ok bump := outsBump.bind (Mod.link (Mod.x64Tgt {})) | return false
+  IO.FS.createDirAll ".lake/test-modsrcl"
+  IO.FS.writeBinFile ".lake/test-modsrcl/sep" ⟨sep.toArray⟩
+  IO.FS.writeBinFile ".lake/test-modsrcl/sepN" ⟨sepN.toArray⟩
+  IO.FS.writeBinFile ".lake/test-modsrcl/bump" ⟨bump.toArray⟩
+  IO.FS.writeFile ".lake/test-modsrcl/expected" s!"sep {C.expected}\nsepN {C.expected}\nbump 20\n"
+  return true
+
+/-! ## Refusals -/
+
+-- Without its reference view `sum2` is compiled at the convention of its types, which is not the
+-- convention of its interface.
+/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.sum2 is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
+#guard_msgs in
+#eval (Mod.buildL {} { srcA with refs := [] } fun _ => none).map (·.name)
+
+-- An interface of `mix` that passes its word by reference is not the convention of its types.
+/-- info: Except.error "module Tests.Sep.A: export Millipede.Tests.Sep.A.mix is another member, has another convention than its types give, or may leave padding in its caller's memory" -/
+#guard_msgs in
+#eval (Mod.buildL {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)
+  fun _ => none).map (·.name)
+
+-- A call of `blend` in C whose interface takes its word by reference cannot be lowered: the
+-- convention passes a word parameter as an address that the call site does not have.
+#guard !(do let outs ← Mod.buildAllL {} [srcA, srcB]; Mod.buildL {} srcCRef (Mod.sigsOf outs)).toBool
+
+-- B built before A finds no signature for its imports.
+#guard !(Mod.buildAllL {} [srcB, srcA, srcC]).toBool
+
+end Millipede.Tests.ModSrcL
