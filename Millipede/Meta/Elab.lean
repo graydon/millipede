@@ -46,6 +46,11 @@ The fourth stage generates the following declarations.
   otherwise, and its `&mut` parameters are extra results.
 - `f.exp_run` or `f.exp_denoteM`, and `f.exp_denote`, the equations between the meaning of
   `f.exp` and `f`.
+- `f.lexp`, the term that calls each callee by its signature, and `f.calleeVals` for a pure
+  function or `f.calleeSems` for an effectful one, which give each callee's meaning as its normal
+  form. `f.lexp_run` or `f.lexp_denoteM`, and `f.lexp_denote`, state that the meaning of `f.lexp`
+  under them is `f`. Both normal forms are computed and must agree, which checks the term that
+  calls by signature against the body form until the body form is deleted.
 - `f.wf`, proved by kernel evaluation of the fast checker `Exp.chk` on `f.exp` and by the `wf`
   theorems of the callees at its call sites.
 - `f.isPure` when the term calls no extern and `f` is generated, `f.total` when the term has no

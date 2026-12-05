@@ -364,6 +364,10 @@ structure ByNameTerm where
   delta : Expr
   term : Expr
   closure : Expr
+  /-- The signature of each callee, in the order of `delta`. -/
+  sigs : Array Expr
+  /-- The term `g.exp a…` of each callee, in the order of `delta`, which names the callee. -/
+  bodies : Array Expr
 
 /-- Emits a term that calls its callees by name, each callee once in the signatures, in the order
 of their site names. -/
@@ -400,7 +404,7 @@ def emitByName (ctx : Ctx) (e : AExp) : MetaM ByNameTerm := do
     K := mkAppN (mkConst ``Closure.cons) #[s, tails[i+1]!, n, body, K]
   let term := r.1.replaceFVars (#[Expr.fvar delta] ++ cs.map (Expr.fvar ·.2.2.2))
     (#[tails[0]!] ++ mems)
-  return { delta := tails[0]!, term, closure := K }
+  return { delta := tails[0]!, term, closure := K, sigs := cs.map (·.1), bodies := cs.map (·.2.2.1) }
 
 /-! ## The simp-normal form -/
 
@@ -461,6 +465,15 @@ def denoteMLemmas : List Name :=
    ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2, ``Exp.denoteM_callRef,
    ``Exp.denoteM_guard, ``Exp.denoteM_loop, ``Exp.denoteM_loop_nil]
 
+/-- Lemmas for the `Id` view of a term that calls by signature. -/
+def runSigLemmas : List Name :=
+  (runLemmas.filter (· ∉ [``Exp.run_call, ``Exp.run_callRef])) ++ [``Exp.run_callSig, ``Exp.run_callRefSig]
+
+/-- Lemmas for the `StateM World` view of a term that calls by signature. -/
+def denoteMSigLemmas : List Name :=
+  (denoteMLemmas.filter (· ∉ [``Exp.denoteM_call, ``Exp.denoteM_callRef])) ++
+    [``Exp.denoteM_callSig, ``Exp.denoteM_callRefSig]
+
 /-- `Env.get env m` with as many leading `Env.cons` of `env` dropped as `m` has `Mem.there`, which
 is the value at `m` when `m` ends in `Mem.here` within them. One step of this procedure does what
 `Env.get_there` does in as many steps as the variable's depth. -/
@@ -476,6 +489,29 @@ dsimproc_decl envGetReduce (Env.get _ _) := fun e => do
     steps := steps + 1
   if steps == 0 then return .continue
   return .visit (mkApp4 (mkConst ``Env.get) t varTypes env m)
+
+/-- The entry of a callee environment at a member, `PEnv.get` or `FEnv.get` of a chain of
+`cons` at a chain of `FMem.there` ending in `FMem.here`, applied to the remaining arguments. It
+reads the entry syntactically, since a callee's normal form has its own result type, such as
+`Id (UInt64 × Unit)`, which unifies with the signature's carrier only by unfolding. -/
+def calleeGetReduce (e : Expr) : MetaM Simp.DStep := do
+  let args := e.getAppArgs
+  unless args.size ≥ 5 do return .continue
+  let mut (env, m) := (args[2]!, args[3]!)
+  while env.getAppNumArgs == 4 do
+    if m.isAppOfArity ``FMem.here 2 then
+      return .visit ((mkAppN (env.getArg! 2) (args.extract 4 args.size)).headBeta)
+    unless m.isAppOfArity ``FMem.there 4 do break
+    (env, m) := (env.getArg! 3, m.getArg! 3)
+  return .continue
+
+dsimproc_decl penvGetReduce (PEnv.get _ _ _) := fun e => do
+  unless e.isAppOf ``PEnv.get do return .continue
+  calleeGetReduce e
+
+dsimproc_decl fenvGetReduce (FEnv.get _ _ _) := fun e => do
+  unless e.isAppOf ``FEnv.get do return .continue
+  calleeGetReduce e
 
 /-- `Env.set env m v` with the leading `Env.cons` of `env` down to the binder at `m` rebuilt
 around the new value, which is what `Env.set_there` and `Env.set_here` do in as many steps as the
@@ -508,7 +544,7 @@ def rewriteLemmas : List Name :=
   [``Exp.run_let, ``Exp.run_assign, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr,
    ``Exp.run_borrowMut, ``Exp.run_borrowMut2, ``Exp.run_callRef, ``Exp.denoteM_let, ``Exp.denoteM_assign,
    ``Exp.denoteM_put, ``Exp.denoteM_take, ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2,
-   ``Exp.denoteM_callRef, ``Exp.denoteM_extMut]
+   ``Exp.denoteM_callRef, ``Exp.denoteM_extMut, ``Exp.run_callRefSig, ``Exp.denoteM_callRefSig]
 
 /-- Run `x` with a bound on the depth of recursion that a long function body does not reach.
 `simp` and `whnf` recurse through a term to a depth that grows with its nesting, so a loop body of
@@ -544,6 +580,8 @@ def simpWith (e : Expr) (lemmas unfolds : List Name) (hyps : Array Expr := #[]) 
     (congrTheorems := ← getSimpCongrTheorems)
   let procs ← (← Simp.getSimprocs).add ``envGetReduce (post := false)
   let procs ← procs.add ``envSetReduce (post := false)
+  let procs ← procs.add ``penvGetReduce (post := false)
+  let procs ← procs.add ``fenvGetReduce (post := false)
   let (r, _) ← withDeepRecursion (simp e ctx (simprocs := #[procs]))
   return r
 
@@ -669,5 +707,30 @@ def normalFormOfExp (e : Expr) (callees : Array CalleeEq) (lhsOf stmtOf : Expr �
     let prf := ShareCommon.shareCommon' (← mkLambdaFVars (ns ++ news ++ gHs) prf)
     return (nf, mkAppN prf (bs ++ olds ++ callees.map (·.eq)))
 
+/-- The normal form of the view `lhsOf e fns` of a Core term `e` that calls by signature, where
+`fns` are the normal forms of its callees, rewritten by `post`, and a proof that the view
+`stmtOf e fns`, definitionally equal to `lhsOf e fns`, equals it. As in `normalFormOfExp`, every
+loop bound and every callee's normal form is a local while `simp` runs, so the kernel checks the
+proof without unfolding a callee or evaluating a loop. -/
+def normalFormOfLexp (e : Expr) (fns : Array Expr) (lhsOf stmtOf : Expr → Array Expr → MetaM Expr)
+    (lemmas unfolds : List Name) (post : Expr → MetaM Expr) : MetaM (Expr × Expr) := do
+  let found ← IO.mkRef (#[] : Array Expr)
+  e.forEach fun s => do
+    if s.isAppOfArity ``Exp.loop 11 then
+      let b := s.getArg! 5
+      unless b.hasLooseBVars || b.isFVar || (← found.get).contains b do
+        found.modify (·.push b)
+  let bs ← found.get
+  let fns := fns.foldl (fun acc f => if acc.contains f then acc else acc.push f) #[]
+  withLocalDeclsDND (bs.mapIdx fun i _ => (Name.mkSimple s!"n{i}", mkConst ``Nat)) fun ns => do
+  let fnDecls ← fns.mapM fun f => return (`g, ← inferType f)
+  withLocalDeclsDND fnDecls fun gFs => do
+    let e' := abstractLoopBounds bs ns e
+    let (nf, prf) ← normalForm (← lhsOf e' gFs) lemmas unfolds
+    let nf ← post nf
+    let prf ← mkExpectedTypeHint (← instantiateMVars prf) (← mkEq (← stmtOf e' gFs) nf)
+    let nf := nf.replaceFVars (ns ++ gFs) (bs ++ fns)
+    let prf := ShareCommon.shareCommon' (← mkLambdaFVars (ns ++ gFs) prf)
+    return (nf, mkAppN prf (bs ++ fns))
 
 end Millipede.Meta

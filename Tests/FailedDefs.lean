@@ -32,7 +32,7 @@ error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.fSt
 error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.fStep.exp_denoteM' has type
   true = true
 but it is expected to have type
-  ∀ (oracle : Oracle) (s : UInt64), Exp.denoteM oracle fStep.exp (Env.cons s Env.nil) = fStep oracle s
+  ∀ (oracle : Oracle) (s : UInt64), Exp.denoteM oracle FEnv.nil fStep.exp (Env.cons s Env.nil) = fStep oracle s
 -/
 #guard_msgs in
 set_option mp.selftest.badProof "exp_denoteM" in

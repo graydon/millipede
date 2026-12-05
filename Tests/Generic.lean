@@ -241,7 +241,7 @@ example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n 
 /-- The equation between the Core term and the normal form holds once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (b : GBump T n) (v : T),
-    (GBump.alloc!.exp T n hn).run (.cons v (.cons b .nil)) = GBump.alloc! T n hn b v :=
+    (GBump.alloc!.exp T n hn).run .nil (.cons v (.cons b .nil)) = GBump.alloc! T n hn b v :=
   @GBump.alloc!.exp_run
 
 /-! ## 4. Instances by application -/

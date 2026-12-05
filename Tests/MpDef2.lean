@@ -72,6 +72,14 @@ example (oracle : Oracle) (w : World) (p : Pt) :
     norm1.exp.denote oracle .nil (.cons p .nil) w = ((norm1 p).run, w) := norm1.exp_denote oracle w p
 example : norm1.fn.wf = true := norm1.wf
 
+/-- A caller's term that calls by signature means its normal form under its callees' normal forms. -/
+mp def normTwice (p : Pt) : UInt64 := norm1 p +% norm1 p
+example (oracle : Oracle) (w : World) (p : Pt) :
+    normTwice.lexp.denote oracle normTwice.calleeVals.toF (.cons p .nil) w = ((normTwice p).run, w) :=
+  normTwice.lexp_denote oracle w p
+example (p : Pt) : normTwice.lexp.run normTwice.calleeVals (.cons p .nil) = normTwice p :=
+  normTwice.lexp_run p
+
 /-- `let mut` and `p := v` on a field. -/
 mp def moveRight (p0 : Pt) (d : UInt64) : Pt := do
   let mut p := p0

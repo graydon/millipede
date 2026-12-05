@@ -204,14 +204,14 @@ theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls 
     · exact hn ev hm
 
 /-- `true` if no extern call occurs in `e`, including inside the bodies of called functions. A call
-by name is not pure, because its callee's body is not part of `e`. -/
+by signature counts as pure, so a pure term is pure when its callees are. -/
 def Exp.isPure : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.isPure && e₂.isPure
   | _, _, .ite _ e₁ e₂ => e₁.isPure && e₂.isPure
   | _, _, .prim _ _ => true
   | _, _, .callB _ body _ => body.isPure
-  | _, _, .call _ _ => false
+  | _, _, .call _ _ => true
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.isPure && eO.isPure
@@ -227,7 +227,7 @@ def Exp.isPure : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
   | _, _, .borrowMut _ body k => body.isPure && k.isPure
   | _, _, .borrowMut2 _ body k => body.isPure && k.isPure
   | _, _, .callRefB _ _ body _ k => body.isPure && k.isPure
-  | _, _, .callRef _ _ _ => false
+  | _, _, .callRef _ _ k => k.isPure
   | _, _, .guard _ => true
   | _, _, .loop _ _ _ c body k => c.isPure && body.isPure && k.isPure
 

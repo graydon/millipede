@@ -199,7 +199,7 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
     ← `(Lean.Parser.Command.structSimpleBinder| $xF:ident : $fnTy),
     ← `(Lean.Parser.Command.structSimpleBinder| $x:ident : $(← all (← `(Id $resC)))),
     ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_run"):ident :
-      $(← all (← `(Millipede.Exp.run $body $env = $call)))),
+      $(← all (← `(Millipede.Exp.run .nil $body $env = $call)))),
     ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_req"):ident :
       ∀ env, $reqEnv → $reqFn env),
     ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_safe"):ident : $safe),
