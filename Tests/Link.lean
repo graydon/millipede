@@ -25,7 +25,6 @@ End to end, Core programs are lowered, compiled by the x64 backend, linked and r
 model from the image's initial state. Their traces equal the source's, and the ELF writer
 accepts their images, which have no writable segment because a reactor's root lives on the
 stack.
-The same objects and a program are also linked for arm64, with 64 KiB pages.
 -/
 
 namespace Millipede.Tests.Link
@@ -219,29 +218,9 @@ namespace Millipede.Tests.Link
 open Millipede Millipede.Link Millipede.Sel Millipede.Flat Millipede.Lin Millipede.Tests.Core
   Millipede.Tests.Lower Millipede.Tests.Lin Millipede.Tests.Select
 
-/-! ## arm64 Linux
+/-! ## Refusals -/
 
-Linked for arm64, every segment of the small objects starts on a 64 KiB boundary and is padded
-to whole 64 KiB pages. The image is valid for arm64 Linux and the arm64 ELF writer accepts it.
-A Core program compiled by the arm64 backend has three segments `r-x`, `r--` and `rw-`, with the
-data region zeroed at `mp_mem`. -/
-
-/-- The arm64 linker settings for the small objects. -/
-def cfgA (entry : String := "main") : Config := Config.a64Linux entry 4096
-
-#guard (link (cfgA) [o1, o2]).toOption.map (fun img => img.segments.map (·.vaddr)) ==
-  some [0x400000, 0x410000, 0x420000]
-#guard (link (cfgA) [o1, o2]).toOption.map (fun img => img.segments.map (·.memSize)) ==
-  some [65536, 65536, 65536]
--- The relocations are patched as on x64 at the 64 KiB layout, where `buf` is at 0x420008. The
--- trailing zeros of the read-write segment are not in its bytes, and its `memSize` keeps the page.
-#guard (link (cfgA) [o1, o2]).toOption.map (fun img => (img.segments.getD 2 default).bytes) ==
-  some [0x08, 0x00, 0x42]
-#guard (link (cfgA) [o1, o2]).toOption.map (fun img =>
-  (List.range 8).map fun i => img.byteAt (0x420000 + UInt64.ofNat i)) ==
-  some [0x08, 0x00, 0x42, 0, 0, 0, 0, 0]
--- Refusals do not depend on the target.
-#guard err (cfgA) [o1] == "link: unresolved symbol or malformed relocation"
-#guard err { cfgA with base := 0x401000 } [o1, o2] == "link: base address not page-aligned"
+#guard err (cfg) [o1] == "link: unresolved symbol or malformed relocation"
+#guard err { cfg with base := 0x400800 } [o1, o2] == "link: base address not page-aligned"
 
 end Millipede.Tests.Link

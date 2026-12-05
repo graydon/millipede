@@ -100,7 +100,7 @@ info: #audit: 1 declarations checked, 1 failed
 #audit Seeded.badAx
 
 /--
-error: #audit: 'Seeded.viaCompiler' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules Millipede.Target.A64.Word, Millipede.Target.A64.Decode
+error: #audit: 'Seeded.viaCompiler' depends on a compiler-trust axiom (ofReduceBool) introduced outside the modules allowed to use `bv_decide`
 ---
 info: #audit: theorems depending on Lean.ofReduceBool: [Seeded.viaCompiler]
 ---
@@ -160,13 +160,13 @@ error: #audit: 'Seeded.incomplete' depends on sorryAx (an incomplete proof)
 ---
 error: #audit: 'Seeded.usesAx' depends on non-standard axioms [Seeded.badAx]
 ---
-error: #audit: 'Seeded.viaCompiler' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules Millipede.Target.A64.Word, Millipede.Target.A64.Decode
+error: #audit: 'Seeded.viaCompiler' depends on a compiler-trust axiom (ofReduceBool) introduced outside the modules allowed to use `bv_decide`
 ---
 error: #audit: 'Seeded.forged._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its asserted checker run evaluates to false
 ---
 error: #audit: '_private.Tests.Audit.0.Seeded.disguised._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its type is not an equation
 ---
-error: #audit: '_private.Tests.Audit.0.Seeded.viaCompiler._native.bv_decide.ax_1_5' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules Millipede.Target.A64.Word, Millipede.Target.A64.Decode
+error: #audit: '_private.Tests.Audit.0.Seeded.viaCompiler._native.bv_decide.ax_1_5' depends on a compiler-trust axiom (ofReduceBool) introduced outside the modules allowed to use `bv_decide`
 ---
 info: #audit: theorems depending on Lean.ofReduceBool: [Seeded.viaCompiler]
 ---

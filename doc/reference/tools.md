@@ -45,7 +45,7 @@ overflow obligations and other partial operations, and whether `f.safe` is prove
 
 For a program, the report gives the size of the root, the static footprint, the entry function's data block `p.mainData`, the
 stack bound and the number of instructions of `init` and of each step, and the size of the
-compiled image, first for x64 and then for arm64. The instruction counts are bounds computed from
+compiled image. The instruction counts are bounds computed from
 the cost model, not measurements. The report then lists each function the program calls, with
 its stack bound on each target and how its obligations and contract were established. The status
 is one of `none`, for a function with nothing to prove, `automatic`, `mp_auto`, `by hand` or

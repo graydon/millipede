@@ -14,11 +14,7 @@ capping a run-time value. No function calls itself, directly or through another,
 allocated while the program runs. The program reaches the world only through the system calls
 `read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
 call C. Programs outside this class cannot be written, and the theorem says nothing about them.
-The theorem is proved for the Linux targets and for arm64 macOS. For x64
-Windows it is proved for the oracles whose results the Windows functions can report, because
-every failed call there returns `2^64 - 1`. `WriteFile` and `ReadFile` take a 32-bit length, so
-the Windows selector refuses a program whose data region or constant buffer has `2^31` bytes or
-more.
+The theorem is proved for x64 Linux.
 
 ## Correctness is refinement of the source trace
 
@@ -98,8 +94,8 @@ which the compiler computes from the selected code after register allocation, is
 and stated as the open `ModuleStack.Statement`.
 
 The backend checks the instruction budget of each program and refuses one whose selected code
-exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel` and
-`A64.costModel` are counts of each target's selected code, with a margin of 10% on those taken from the
+exceeds it, and the proof of the instruction clause uses that check. The weights of `X64.costModel`
+are counts of the selected code, with a margin of 10% on those taken from the
 test programs; scripts/agent/kappa.lean checks that no test program is refused.
 scripts/check/bound-check.sh compares the bounds of registered programs with runs under qemu-x86_64 and
 qemu-aarch64, which execute the bytes independently of the Lean models.
@@ -120,10 +116,8 @@ tests compare them with the real thing. scripts/targets/cosim.sh runs random ins
 host's x64 processor. The sequences use every
 addressing form that the selector emits and a new seed on each run, and seeded bugs in the
 encoder and in the model's flags, shift counts and division must each be caught.
-scripts/targets/a64-cosim.sh runs random sequences under qemu-aarch64, which is itself a model of arm64 and does not check
-the alignment of `sp`, including `read`,
-`write` and `exit` system calls on pipes. The system-call models are also exercised by every
-compiled test program, natively for x64 and under qemu for arm64, but Linux was never made to
+`write` and `exit` system calls on pipes. The system-call model is also exercised by every
+compiled test program, natively, but Linux was never made to
 return a short write or `EINTR` to them.
 
 A system linker that links Millipede's relocatable objects is trusted. The x64 Linux object of a
@@ -153,12 +147,11 @@ checker and tested, and no theorem states them.
 ## Code size and speed
 
 The compiler favours code that is simple to prove over code that is small or fast. Against
-`gcc -O2` on the audit's filter `upper`, its code is 1.0 KB on x64 and 0.6 KB on arm64 against
-gcc's 0.24 KB, and it executes 2.0 (x64) and 1.8 (arm64) times as many instructions
+`gcc -O2` on the audit's filter `upper`, its code is 1.0 KB on x64 against
+gcc's 0.24 KB, and it executes 2.0 times as many instructions
 ([../measurements.md](../measurements.md)). The slice's address and length are loaded from memory in every
 iteration. A constructor of 64 bytes or more that fills an
 array with a literal, or takes a large variable from memory, is written by a loop, so the variant
 of the filter with a 64 KiB buffer has almost the same code as the 64-byte one (2.9 against
-2.8 KB on x64) instead of 3.3 MB. Images pad each segment to a page in the file: arm64 files are
-128 or 192 KiB whatever their code, because the loader model takes 64 KiB pages, and x64 files
+2.8 KB on x64) instead of 3.3 MB. x64 files
 are a 4 KiB header page plus the code and data rounded up to 4 KiB pages.

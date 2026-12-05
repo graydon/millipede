@@ -288,7 +288,7 @@ def registry : List Entry :=
 /-- Writes the executable file of every entry of the registry for each target of `ts`, built as
 one module by `Mod.buildOne` over the entry's library when it has one, to `dir/NAME` for x64 Linux
 and to `dir/NAME.T` for another target `T`. -/
-def writeImages (dir : System.FilePath) (ts : List Target := [x64Linux, arm64Linux]) : IO Unit := do
+def writeImages (dir : System.FilePath) (ts : List Target := [x64Linux]) : IO Unit := do
   IO.FS.createDirAll dir
   for e in registry do
     for t in ts do

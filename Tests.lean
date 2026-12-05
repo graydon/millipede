@@ -51,7 +51,6 @@ public import Tests.Differential.OverflowFuncs
 public import Tests.Differential.AbiFuncs
 public import Tests.Differential.RefRetFuncs
 public import Tests.Reactor
-public import Tests.A64
 public import Tests.Tutorial
 public import Tests.DoNotation
 public import Tests.Driver
@@ -126,17 +125,7 @@ public import Tests.BackOk
 public import Tests.RaStats
 public import Tests.Usize
 public import Tests.UsizeWf
-public import Tests.RV64
-public import Tests.RV64CoSim
-public import Tests.Thumb
-public import Tests.ThumbCoSim
-public import Tests.X86
-public import Tests.X86CoSim
-public import Tests.M68k
-public import Tests.M68kCoSim
 public import Tests.IfaceSlice
-public import Tests.RV32
-public import Tests.RV32CoSim
 public import Tests.Cursor
 public import Tests.CursorParam
 public import Tests.CostSum

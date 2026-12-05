@@ -173,30 +173,6 @@ def Config.x64Linux : Config where
   maxAddr := 2 ^ 47 - 2 ^ 12
   maxStack := 2 ^ 22
 
-/-- Linux on AArch64, with `EM_AARCH64` (183), segments laid out in 64 KiB pages and extended to
-whole pages, which kernels with 4, 16 or 64 KiB pages map alike, an `mmap_min_addr` of 64 KiB, a
-user space of at least 39 bits, which is the smallest common configuration of 4 KiB pages and 3
-levels, and at most 4 MiB of stack. -/
-def Config.a64Linux : Config where
-  machine := 183
-  osPageBits := 16
-  minAddr := 0x10000
-  maxAddr := 2 ^ 39 - 2 ^ 16
-  maxStack := 2 ^ 22
-  fullPages := true
-
-/-- Linux on RV64, with `EM_RISCV` (243), 4 KiB pages, which is the only page size of RISC-V
-Linux, an `mmap_min_addr` of 64 KiB, a user space of 38 bits, which is that of Sv39, the smallest
-configuration, and at most 4 MiB of stack. The header flags are 0, which declares the soft-float
-ABI and no compressed instructions, and that fits code that uses no floating point and no
-compressed instructions. -/
-def Config.rv64Linux : Config where
-  machine := 243
-  osPageBits := 12
-  minAddr := 0x10000
-  maxAddr := 2 ^ 38 - 2 ^ 12
-  maxStack := 2 ^ 22
-
 /-! ### ELF header -/
 
 /-- The fields of the ELF header after `e_ident`, all little-endian. -/

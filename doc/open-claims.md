@@ -20,9 +20,6 @@ a theorem proves it or when it is listed here.
   signature of a member to the first compiled function of the member's symbol, so when a member's
   body calls by body a function named like another member, calls of that member may reach the
   callee of the call by body, whose code and stack are not the member's.
-- `A64.abiOps_laws.Statement` — Millipede/Target/A64/SelBProof.lean — the call and return laws of the arm64 module selector. The result moves' laws are proved (`A64.CSel.resLaws`, Millipede/Target/A64/SelBAbi.lean). The law `run_call` is blocked in the shared layer: it asks that the state at `bl` be at a direct call (`isa.callAt t = some ag`), but arm64's `isa` has no `callTarget`, because `Isa.Laws.call_sp` (Millipede/Target/Isa.lean) requires a direct call to move the stack pointer and `bl` does not, and `RunBefore.of_keep` derives `NoCall` from an unchanged stack pointer. The runs of the entry and of the return tail also wait.
-- `A64.cCostModel` — Millipede/Target/A64/SelB.lean — not calibrated: scripts/agent/kappa.lean calibrates the whole-program backends' models, and its weights are the larger of `X64.costModel`'s and `A64.costModel`'s. Only its atom weight is set for arm64, to cover `main`'s entry, which saves the preserved registers its code changes.
-- `A64.abiOps_ownLaws.Statement` — Millipede/Target/A64/SelBProof.lean — the laws of calls into and returns from the running module on arm64; waits for the arm64 instance of `X64.abiOps_ownLaws`.
 - `ExportLowered.Statement` — Millipede/Link/SrcOpenLower.lean — that a function the driver lowers
   from the optimised program and a module exports has the facts `ExportCode` of an added function,
   so that its export can be named by `ExportFn.lowered`: the driver's checks on the optimised
@@ -121,7 +118,7 @@ are not affected.
 - `compile` refuses a call of a C function (`mp extern c`), because Millipede's linker resolves
   no symbol outside the program; `Compile.objectC`, which `mpc --object` runs, compiles the program to an object for
   the system linker on x64 Linux, whose run is proved sound under an assumption about what the
-  system linker and the loader do. Arm64 and RV64 refuse C calls, and `Mod.build` refuses a module
+  system linker and the loader do. `Mod.build` refuses a module
   that declares C functions; calls of C functions from modules and calls of a module's exports from
   C are to be rebuilt on `Mod.build` as imports and exports by signature. A C function that returns two
   words declares its second word as a `&mut UInt64` parameter, and the result type
@@ -130,67 +127,6 @@ are not affected.
   has no output slice, and an event does not record the second word, so a trace shows a two-word
   call's first word only. A constant buffer of
   2^64 bytes or more passed to a C function is refused, because its length must fit a word.
-- On arm64, a frame and data block of 2^20 words or more, data more than 4 GiB from the code, a
-  constant `write` buffer of 2^32 bytes or more and calls of C functions are refused, and C may
-  not call an arm64 module's exports. On x64 the frame limit is 2^24 slots.
-
-Other refusals follow from the design or a resource limit: terms the borrow checker rejects,
-building blocks without a certificate, forms outside the language, the limits of the 64-bit
-targets and of the cost model, externs other than `write`, `read` and `exit`, and brands for
-each arena value.
-
-## Not built
-
-Each of the following is described in the design or a plan and does not exist in the code.
-
-An import's interface contract gives the hook of a call by signature (`ImpIface.sigHook`,
-Millipede/Link/ImpSigHook.lean) only for an interface without `&mut` outputs whose parameters are
-words or references, with at most six argument words and a result in words. A result through
-memory needs an aligned result address, which `SigHookSound` does not promise, so that case is
-proved as `SigHookSoundAligned` and waits for `SigHookSound` to carry the alignment.
-
-Debug information is partial. Only x64 keeps a frame-pointer chain, since arm64 code writes no
-`x29` record. A function's line table places its statements only when its selected code has a
-cost tick for each node of its Core term, so a function that a Core pass rewrote, such as one
-inlined into or a generic instance whose term differs from its source, gets one row, at its first
-instruction. Type entries describe structures, arrays, integers and references, while an enum is a
-structure without members and a parameter after one that is not a single word has no location.
-A program that Millipede's linker links gets its debug information in a separate debug file,
-which the debugger must be told to load, because the executable has no section headers.
-
-A function declared `inline` is not inlined into a module that imports it: `Mod.front` keeps
-every import from the inliner, and no annotation lets an import opt in.
-No compiled export meets the general convention `ImpSrcC` with a `&mut` parameter or a result in
-memory, because the meaning of a module's export reports the bytes at entry for every address, so
-a callee's writes to the ranges its caller lends never reach the caller. The word-only contract
-is a special case (`ImpSrc.toConv`).
-The module front does not refuse an export whose parameters cannot cross a module boundary, which
-the field `ImpSrcC.fit` (`ExportSrc.ParamsFit`) of that contract asks. It should refuse every
-exported function with a parameter `&T` or `&mut T` whose type has `T.data.shape = .slots _ _`, and
-the compile check should give `ownSlots`, that `body.wordParam j` holds of every owned parameter
-`j`, as the entry of a reference function already needs (`RefRootEntry.ownWords`).
-An export's signature marks as read every argument word that a lent range depends on, live at
-entry or not (`SigConv.lendsAt`), so a caller of an export with reference parameters must pass
-those words in their registers. The module compile does not yet keep them live at the callee's
-entry, which `ImpShape.reads` asks of an import, so `Part.impShape_exp` covers word-only exports.
-
-The test of the call count seeds the bug in `Blocks.push`, not in a mutant
-Lin step.
-
-A callee that returns through a hidden result pointer computes the result in its own memory and
-copies it through the pointer when it returns, where the plan has it compute the result straight
-into the caller's destination.
-
-arm64 Linux is compiled module by module only, by the selector of Millipede/Target/A64/SelB.lean,
-whose call laws are the open `A64.abiOps_*` statements above. The RV64, Windows and macOS
-selectors are out of the default build and gate, in the library `MillipedeOther`, which
-`scripts/check-all.sh` builds and which may fail to build, and they have no module target. Bringing a
-target back means moving it to the standard convention as x64 is, with its laws restated over a
-`prep` that may refuse, its mutant and differential stages green under the recalibrated cost
-model, and its module compilation where x64 has one, and then moving its modules, tests and
-stages from `MillipedeOther` and the `other` stages of scripts/check/run-tests.sh back into
-`Millipede`, `Tests` and the gate.
-
 - `MpDef.LSafe.Statement` — Millipede/Core/Iface.lean — that `f.lexp` meets its obligations under every
   callee environment that meets the callees' postconditions. `mp def` proves it as `f.lsafe` for a function
   without calls (from `f.Safe`) and otherwise by `mp_safe` with each callee's postcondition as a hypothesis,
@@ -328,10 +264,6 @@ they merge when those proofs move to `Exp.CohS`. Over libraries these gaps remai
 - `BodyMap` and `Exp.mapCalls` rewrite the bodies that `callB` carries and go with it.
 
 Surface and tooling:
-- On arm64, programs of the differential suite, `addClamp` and `mEnumArr` among them, select
-  under the standard convention to more instructions per reactor step than `A64.costModel` charges, with
-  the Core passes off or on, so `compile` refuses them, until the cost model is calibrated again
-  (`scripts/agent/kappa.lean`).
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -512,13 +444,10 @@ Each of the following is provable but not proved automatically.
 ## Redundancy kept
 
 The following duplication is kept on purpose, except the first item, which is to be merged.
-- `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
-  Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
 - Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and
   everything else of selection, the call and return cases among it, is shared in Millipede/Target/.
-- `scripts/check/differential.sh` and `scripts/check/differential-a64.sh` share only `scripts/check/difflib.sh`.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - The key-value server keeps its own machine, trace, simulation and read loop in

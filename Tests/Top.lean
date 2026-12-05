@@ -173,8 +173,6 @@ def narrowProg : Program where
 #guard match Mod.buildOne {} Examples.exit42 { x64Linux with name := "riscv64-linux" } with
   | .error _ => true
   | .ok _ => false
--- arm64 Linux has a module backend.
-#guard (Mod.Tgt.of? arm64Linux {}).isSome
 
 
 #guard (Mod.buildOne {} Examples.PoolTally.prog x64Linux).toBool

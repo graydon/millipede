@@ -169,7 +169,7 @@ The tests are in `Tests/Driver.lean`.
 |---|---|
 | ``refused: `p.safe` is not proved. … Missing: …`` | prove what the message names |
 | ``refused: `p.safe` depends on [sorryAx] …`` | the proof is incomplete or has errors |
-| `unknown target 'arm65' (known: x64-linux, arm64-linux)` | `mpc --target` or `MP_TARGET` names no target |
+| `unknown target 'arm65' (known: x64-linux)` | `mpc --target` or `MP_TARGET` names no target |
 | ``compile refused `p`: …`` | the compiler cannot translate a construct of the program, named in the message |
 | ``compile: the unit u is proved safe only for 64-bit sizes, and the target t has 32-bit sizes: …`` | the program has only `p.safe64`, and the message names the chain of `requires` that needs 64-bit sizes (`Tests/Widths.lean`) |
 | ``refused: `p.safe64` is not a proof of `p.Safe` at the widths of the entry`` | an entry claims widths that its proof does not cover |

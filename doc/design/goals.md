@@ -2,8 +2,8 @@
 
 Millipede is an experiment and a proof of concept in the design of low-level programming
 languages. It consists of a small language embedded in Lean 4, a compiler from that language to
-static x64, arm64 and RV64 Linux executables and to x64 Windows and arm64 macOS executables, and a
-proof in Lean that the compiler is correct for the Linux targets and arm64 macOS.
+static x64 Linux executables and a
+proof in Lean that the compiler is correct for them.
 
 ## Motivation and hypotheses
 

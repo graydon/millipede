@@ -13,9 +13,6 @@ name = "Tests"
 name = "Examples"
 
 [[lean_lib]]
-name = "MillipedeOther"
-
-[[lean_lib]]
 name = "MillipedeLink"
 
 [[lean_exe]]
@@ -29,7 +26,3 @@ root = "Tests.Differential.Main"
 [[lean_exe]]
 name = "cosim"
 root = "Tests.CoSim.Main"
-
-[[lean_exe]]
-name = "a64cosim"
-root = "Tests.A64CoSim.Main"

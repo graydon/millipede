@@ -254,7 +254,7 @@ be decoded.
 **stuttering.** What a halted program does: it steps to itself, unchanged.
 
 **target.** An ISA model, the model of the operating system on that ISA and an executable format.
-The targets are x64 Linux, arm64 Linux, x64 Windows and arm64 macOS.
+The target is x64 Linux.
 
 **token.** A value of size zero, linear and sealed, whose type names a capability class. Holding
 one gives a function the authority to call the externs of its class.

@@ -72,10 +72,9 @@ def under (p m : Name) : Bool := p.isPrefixOf m
 /-- The modules of the trusted models, which `#audit_ledger` lists. -/
 def trustedMods : List Name := [`Millipede.Target, `Millipede.Object]
 
-/-- The modules whose theorems may use `bv_decide`, which are the encode and decode lemmas of
-arm64. A use anywhere else is an `#audit` error. -/
-def bvDecideMods : List Name :=
-  [`Millipede.Target.A64.Word, `Millipede.Target.A64.Decode]
+/-- The modules whose theorems may use `bv_decide`, which are none today, so a use anywhere is
+an `#audit` error. -/
+def bvDecideMods : List Name := []
 
 /-- Whether the declaration is part of the Millipede library or of the current file. -/
 def isOurs (env : Environment) (n : Name) : Bool :=
@@ -246,7 +245,7 @@ def auditOne (n : Name) (r : Report) : CommandElabM Report := do
   | .reduceBool ok =>
     if ci.isTheorem then r := { r with reduceBool := r.reduceBool.push n }
     if ok then pure r else
-      logError m!"#audit: '{n}' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules {", ".intercalate (bvDecideMods.map toString)}"
+      logError m!"#audit: '{n}' depends on a compiler-trust axiom (ofReduceBool) introduced outside the modules allowed to use `bv_decide`"
       return { r with errors := r.errors + 1 }
   | .bad axs =>
     if axs.contains ``sorryAx then

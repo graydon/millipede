@@ -102,9 +102,6 @@ deriving DecidableEq, Repr
 /-- The x86-64 numbers: `read` 0, `write` 1, `exit` 60. -/
 def LinuxNums.x64 : LinuxNums := ⟨0, 1, 60⟩
 
-/-- The AArch64 numbers, from the generic table: `read` 63, `write` 64, `exit` 93. -/
-def LinuxNums.a64 : LinuxNums := ⟨63, 64, 93⟩
-
 /-- Where an ISA's Linux system-call convention keeps the call number, the arguments and the
 result. -/
 structure LinuxRegs (isa : Isa) where
@@ -135,10 +132,5 @@ def Abi.linux {isa : Isa} (pageBits : Nat) (stackTop : UInt64)
     else none
   sysOut s := if R.nr s.regs = n.read then [R.arg 1 s.regs] else []
   sysRet := R.setRet
-
-/-- The AArch64 Linux stack top of the model, `2^39 - 2^16`, which is below the end of the
-smallest common user address space of 39 bits and aligned to 64 KiB. As on x64, address
-randomisation is not modelled, and compiled code never observes addresses. -/
-def Abi.a64LinuxStackTop : UInt64 := 0x7fffff0000
 
 end Millipede

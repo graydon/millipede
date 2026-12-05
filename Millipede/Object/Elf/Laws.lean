@@ -18,8 +18,7 @@ the segments of any file the loader accepts lie in address order on pairwise dis
 `load_wxorx` that the loaded memory is W^X.
 
 `Elf.format c abi` is the `Format isa abi` value and `Elf.laws` proves its `Format.Laws`.
-`Elf.x64Linux abi` is the instance for x86-64 Linux, and `Elf.a64Linux abi` the one for AArch64
-Linux.
+`Elf.x64Linux abi` is the instance for x86-64 Linux.
 -/
 
 namespace Millipede.Elf
@@ -209,14 +208,6 @@ theorem laws (c : Config) {isa : Isa} (abi : Abi isa) : (format c abi).Laws wher
 def x64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.x64Linux abi
 
 theorem x64Linux_laws {isa : Isa} (abi : Abi isa) : (x64Linux abi).Laws := laws _ abi
-
-/-- Static ELF64 for AArch64 Linux. -/
-def a64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.a64Linux abi
-
-/-- Static ELF64 for RV64 Linux. -/
-def rv64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.rv64Linux abi
-
-theorem rv64Linux_laws {isa : Isa} (abi : Abi isa) : (rv64Linux abi).Laws := laws _ abi
 
 /-! ### Accepted files: segments are disjoint, memory is W^X -/
 

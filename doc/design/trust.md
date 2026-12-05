@@ -98,8 +98,7 @@ compiled code, and the kernel does not check it (`BuildOneAccepts.Statement`, op
 ## What the proof assumes
 
 The soundness theorems depend on Lean's three standard axioms, propext, Classical.choice and
-Quot.sound, and on nothing else. The tactic `bv_decide` is used only for lemmas about encoding and
-decoding arm64 instructions, in two modules, and adds its axioms to them alone. No other axiom is used, and no proof in the library is left
+Quot.sound, and on nothing else. The tactic `bv_decide` is used nowhere. No other axiom is used, and no proof in the library is left
 unfinished with `sorry`. The command `#audit` checks this over the whole library, and
 scripts/check/audit.sh prints the axioms each headline theorem depends on and fails if any other
 appears.
@@ -120,15 +119,13 @@ following parts of the argument are trusted:
 
 - the statement itself, which a reader must check says what they want;
 - Lean's kernel, which checks every proof;
-- for arm64, the lemmas proved by `bv_decide`, whose proofs are checked by code that Lean compiles rather
-  than by the kernel alone;
 - Lean's compiler and runtime, because the bytes come from running the compiler as compiled code,
   while the theorem is about it as a Lean function. The compiled code runs array and
   hash-map versions of `hoist`, of the backend's lookups of functions by index, of the allocation
   checker, of the budget check and of the linker's symbol resolution, and it selects instructions
   once for the selection, the budget check and the linker settings, all of which `@[csimp]`
   lemmas prove equal to the list definitions;
-- the models of the instruction sets x64, arm64 and RV64, each restricted to the instructions
+- the model of the x64 instruction set, restricted to the instructions
   Millipede emits;
 - the loader models, which say what state a Linux process starts in when it is given an ELF
   file. The model puts the stack at a fixed address, while Linux chooses a random one. Compiled
@@ -185,21 +182,16 @@ Each trusted model is backed by tests that compare it with the real thing. Each 
 below except scripts/targets/x64-encode-check.sh is shown to catch seeded bugs, either with a
 `--selftest` option or with corrupted inputs. The table names the tests for each trusted part.
 
-| trusted part | x64 | arm64 |
-|---|---|---|
-| instruction-set model | scripts/targets/cosim.sh runs random instruction sequences, with every addressing form the selector emits, on the host's x64 processor and compares the registers, flags and memory with the model | scripts/targets/a64-cosim.sh runs random instruction sequences under `qemu-aarch64`, some with system calls, and compares the registers, flags, memory, faults, output and exit code with the model |
-| instruction encodings | scripts/targets/x64-encode-check.sh checks that GNU objdump reads the bytes as the model does | scripts/targets/a64-encode-check.sh checks the bytes against `llvm-mc` and objdump |
-| loader model | scripts/targets/elf-check.sh checks files with `readelf`, runs them natively and under `qemu-x86_64`, and checks that corrupted files are refused | scripts/targets/a64-elf-check.sh checks files with `readelf`, `eu-elflint`, ld.lld and GNU ld; scripts/targets/loader-a64.sh compares the model's initial state with that of `qemu-aarch64` under gdb |
-| PE32+ loader model and the model of kernel32.dll | scripts/targets/pe-check.sh compares files with `llvm-readobj` and with files made by `lld-link`, runs them under wine, and checks that corrupted files are refused; no file has run on Windows, and wine accepts files that Windows refuses | none |
-| Mach-O loader model and the macOS system-call model | none | scripts/targets/macho-check.sh checks files with `llvm-readobj`, `llvm-otool`, `llvm-objdump`, an independent Python checker that recomputes the signature, and ld64.lld, and checks that corrupted files are refused; the three good files ran as expected on an arm64 Mac once, by hand |
-| system linker on Millipede's relocatable objects, not modelled | scripts/targets/elfrel-check.sh links three programs with GNU ld and ld.lld, runs them natively and compares them with Millipede's own executables; the files are checked with `readelf`, `llvm-readobj`, an independent Python reader and the section flags GNU as gives | the same with GNU ld and ld.lld, run under `qemu-aarch64`; a C object calls into Millipede code and a hand-made object calls a C function on both machines |
-| system-call model | scripts/check/registry-check.sh and scripts/check/differential.sh run compiled programs natively | `MP_TARGET=arm64-linux scripts/check/registry-check.sh` and scripts/check/differential-a64.sh run compiled programs under `qemu-aarch64` |
-| Lean's compiler | the differential suites compare compiled functions with independent reference implementations | the same suites, compiled for arm64 |
+| trusted part | x64 |
+|---|---|
+| instruction-set model | scripts/targets/cosim.sh runs random instruction sequences, with every addressing form the selector emits, on the host's x64 processor and compares the registers, flags and memory with the model |
+| instruction encodings | scripts/targets/x64-encode-check.sh checks that GNU objdump reads the bytes as the model does |
+| loader model | scripts/targets/elf-check.sh checks files with `readelf`, runs them natively and under `qemu-x86_64`, and checks that corrupted files are refused |
+| system linker on Millipede's relocatable objects, not modelled | scripts/targets/elfrel-check.sh links three programs with GNU ld and ld.lld, runs them natively and compares them with Millipede's own executables; the files are checked with `readelf`, `llvm-readobj`, an independent Python reader and the section flags GNU as gives |
+| system-call model | scripts/check/registry-check.sh and scripts/check/differential.sh run compiled programs natively |
+| Lean's compiler | the differential suites compare compiled functions with independent reference implementations |
 
-The host is an x86_64 Linux machine, so arm64 code runs under the emulator `qemu-aarch64` rather
-than on arm64 hardware. The arm64 models are therefore compared with qemu, which is itself a model
-of the processor and of Linux and does not check the alignment of `sp`. The x64 models are
-compared with real hardware and a real kernel.
+The host is an x86_64 Linux machine, so the x64 models are compared with real hardware and a real kernel.
 
 One further test runs the whole pipeline. Tests/Top.lean compiles a set of example programs for
 both targets, loads the bytes with the loader model, runs the machine model, and checks the

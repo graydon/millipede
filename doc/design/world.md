@@ -8,8 +8,7 @@ capability tokens are built, and the rest is a plan.
 
 A program reaches the outside world only through extern calls, each declared with
 `mp extern`. The only externs are the system calls `read`, `write` and `exit`, which the
-compiled code makes directly with the kernel's convention on Linux and through a routine that
-calls the system library on Windows and macOS. Two of the declarations in
+compiled code makes directly with the kernel's convention on Linux. Two of the declarations in
 Millipede/Top/Examples.lean show the form.
 
 ```lean

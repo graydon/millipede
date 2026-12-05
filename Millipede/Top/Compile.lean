@@ -5,7 +5,6 @@ public import Millipede.Compile.LowerLawful
 public import Millipede.Compile.Hoist
 public import Millipede.Compile.AssembleProof
 public import Millipede.Target.X64.Budget
-public import Millipede.Target.A64.SelB
 public import Millipede.Object.Link
 public import Millipede.Object.Elf.Laws
 public import Millipede.Opt.Config
@@ -24,8 +23,7 @@ public import Millipede.Compile.WfTab
 # Targets, compiler options and the steps shared by every compile
 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
-loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`, and `arm64Linux`
-does the same for arm64. `Compile.Options` holds the settings of one compile: the Core passes to run,
+loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`. `Compile.Options` holds the settings of one compile: the Core passes to run,
 the register budget and the backend improvements that can be turned off.
 
 The module compiler (`Mod.build`) runs the steps defined here on each function of a module.
@@ -49,16 +47,6 @@ def x64Linux : Target where
   fmt := Elf.x64Linux X64.linux
   costModel := X64.costModel
   frameModel := X64.frameModel
-
-/-- The arm64 Linux target, which bundles the arm64 ISA model, the Linux system-call ABI, static
-ELF64 with 64 KiB layout pages and the frame model of the C convention. -/
-def arm64Linux : Target where
-  name := "arm64-linux"
-  isa := A64.isa
-  abi := A64.linux
-  fmt := Elf.a64Linux A64.linux
-  costModel := A64.cCostModel
-  frameModel := A64.cFrameModel
 
 namespace Compile
 
@@ -227,7 +215,7 @@ def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog 
   Compile.prep o (Compile.x64Cls o (Compile.x64C o))
 
 /-- The known targets, which `mpc --target` and `MP_TARGET` accept by name. -/
-def targets : List Target := [x64Linux, arm64Linux]
+def targets : List Target := [x64Linux]
 
 /-- The target named `n`, or `none` for an unknown name, which every driver refuses. -/
 def Target.ofName? (n : String) : Option Target := targets.find? (·.name == n)

@@ -16,9 +16,9 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Lib/` | code written in Millipede with its proofs: pool and bump arenas, the allocator interface, byte buffers, bitmaps, slice helpers, UTF-8 validation, decoding and encoding, units |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, the Flat, Lin and Asm representations, `lower`, `linearize` and `assemble`, and their proofs |
-| `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof, and the arm64 selector |
-| `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by every instruction set, the budget check; `X64/`, `A64/` and `RV64/` for each target's instruction set, and `RV32/`, `Thumb/`, `X86/` and `M68k/` for the models without a selector |
-| `Millipede/Object/` | relocatable objects, images, the linker, and the writers and loader models of each format: `Elf/`, `Pe/`, and `MachO/` with SHA-256, and the writer and reader model of ELF relocatable objects in `ElfRel/` |
+| `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof |
+| `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by every instruction set, the budget check; `X64/` for the instruction set |
+| `Millipede/Object/` | relocatable objects, images, the linker, and the writers and loader models of each format: `Elf/`, and the writer and reader model of ELF relocatable objects in `ElfRel/` |
 | `Millipede/Extern/` | extern events and oracles |
 | `Millipede/Top/` | the module compiler's driver and front, the soundness of a module build, the registered example programs, the assumption ledger |
 
@@ -49,8 +49,8 @@ The script-level tests are listed in `scripts/check/run-tests.sh`, which builds 
 with one lake process, writes the images of the format servers and the HTTP server once with
 `scripts/check/gen-images.sh`, and then runs the stages concurrently. A script that runs Lean code loads
 the precompiled library with `--load-dynlib`, so the library's functions run natively rather than
-in the interpreter. The stages include the differential suites for each Linux target, the co-simulations of the instruction-set models, the encoder, ELF
-and Mach-O cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/check/audit.sh checks that no
+in the interpreter. The stages include the differential suite, the co-simulation of the instruction-set model, the encoder and ELF
+cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/check/audit.sh checks that no
 proof uses `sorry` or an unexpected axiom, prints the axioms of the headline theorems, and checks
 that every unproved claim is listed in [../open-claims.md](../open-claims.md).
 
@@ -69,5 +69,5 @@ lake exe mpc --build .lake/test-modbuild -o prog
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
-`arm64-linux`. `scripts/check/units.sh` builds each registered program as one module and writes
+another target. `scripts/check/units.sh` builds each registered program as one module and writes
 its executable file to `.lake/images`.

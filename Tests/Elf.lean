@@ -18,10 +18,9 @@ The corruptions include a bad magic number, a wrong class or machine, a missing 
 stack header, a segment both writable and executable, misaligned offsets, a truncated file and
 overlapping segments.
 
-For arm64 Linux, with 64 KiB pages and whole-page segments, an `exit(42)` image round-trips,
-and images and files that break an arm64 rule are refused. `emit` writes the x64 files for
+`emit` writes the x64 files for
 `scripts/targets/elf-check.sh`, which checks them with `readelf` and runs them under `qemu-x86_64`. The
-x64 checks are kernel evaluations, and the arm64 checks run by compiled evaluation with `#guard`.
+checks are kernel evaluations.
 -/
 
 namespace Millipede.Elf.Tests
@@ -123,49 +122,6 @@ theorem corruptions_refused :
 /-- Each corruption really changes the file, so the test is not vacuous. -/
 theorem corruptions_differ :
     corruptions.all (fun c => c.2 != helloBytes && c.2 != twoBytes) = true := by decide +kernel
-
-/-! ### arm64 Linux -/
-
-/-- The arm64 stack top. -/
-def a64top : UInt64 := 0x7fffff0000
-
-/-- `exit(42)` as `movz x0, #42; movz x8, #93; svc #0`. -/
-def a64Exit : List UInt8 :=
-  [0x40, 0x05, 0x80, 0xd2, 0xa8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4]
-
-/-- One read-execute 64 KiB page at `0x400000`, with 12 bytes of code and the rest zero. -/
-def a64Hello : Image where
-  segments := [{ vaddr := 0x400000, bytes := a64Exit, memSize := 65536, perm := Perm.rx }]
-  entry := 0x400000
-  stackSize := 8192
-
-/-- The bytes of an image written for arm64 Linux, or none when the writer refuses it. -/
-def a64BytesOf (img : Image) : List UInt8 :=
-  match write Config.a64Linux 16 a64top img with
-  | .ok bs => bs
-  | .error _ => []
-
-def a64HelloBytes : List UInt8 := a64BytesOf a64Hello
-
-#guard a64HelloBytes.length = 2 * 65536
-#guard natOfBytes ((a64HelloBytes.drop 18).take 2) = 183
-#guard parse Config.a64Linux 16 a64top a64HelloBytes == some a64Hello
-
--- The writer refuses a segment that is not whole 64 KiB pages, and a layout with 4 KiB pages.
-#guard (write Config.a64Linux 16 a64top { a64Hello with
-  segments := [{ vaddr := 0x400000, bytes := a64Exit, memSize := 4096, perm := Perm.rx }] }).toBool = false
-#guard (write Config.a64Linux 12 a64top a64Hello).toBool = false
-
-/-- arm64 corruptions, each refused by the loader model and each a real change. -/
-def a64Corruptions : List (String × List UInt8) :=
-  [ ("machine-x64", patchBytes a64HelloBytes 18 (le 62 2)),
-    ("tail-nonzero", patchBytes a64HelloBytes (65536 + 12) [0x90]),
-    ("filesz-gt-memsz", patchBytes a64HelloBytes (64 + 32) (le 65537 8)),
-    ("memsz-part-page", patchBytes a64HelloBytes (64 + 40) (le 4096 8)),
-    ("offset-4k", patchBytes a64HelloBytes (64 + 8) (le 0x1000 8)) ]
-
-#guard a64Corruptions.all fun c => (parse Config.a64Linux 16 a64top c.2).isNone
-#guard a64Corruptions.all fun c => c.2 != a64HelloBytes
 
 /-! ### Files for `scripts/targets/elf-check.sh` -/
 

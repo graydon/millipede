@@ -116,7 +116,7 @@ name before writing a file. -/
 #guard (Target.ofOption (some "arm65")).toBool == false
 #guard (Target.ofOption (some "arm64")).toBool == false
 #guard (Target.ofOption (some "a64")).toBool == false
-#guard ((Target.ofOption (some "arm64-linux")).toOption.map (·.name)) == some "arm64-linux"
+#guard (Target.ofOption (some "arm64-linux")).toBool == false
 #guard ((Target.ofOption none).toOption.map (·.name)) == some "x64-linux"
 
 /-! ## A proved program's unit names its safety theorem -/

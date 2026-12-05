@@ -27,7 +27,7 @@ the C calling convention, imports, exports, a driver option that writes relocata
 platform bindings with the portable layer of [design/world.md](design/world.md).
 
 The exit test is one program, a bounded line filter with a specification, that runs from the
-same source on x64 Linux, arm64 Linux, arm64 macOS and x64 Windows. A second test is a
+same source on x64 Linux. A second test is a
 crash-recovery invariant proved for a small log.
 
 ## Formats and servers

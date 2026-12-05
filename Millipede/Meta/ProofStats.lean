@@ -10,7 +10,7 @@ public import Lean
 `#proof_stats` measures the proof library of every `Millipede.*` module in the environment, layer
 by layer, and prints the result as tab-separated lines that `scripts/measure/proof-map.sh` turns
 into a row of doc/measurements/proof-map.tsv. A layer is the directory below `Millipede/`, such as
-`Link`, except that `Link/C`, `Link/Lent`, `Target/X64`, `Target/A64` and `Target/RV64` are layers
+`Link`, except that `Link/C`, `Link/Lent`, and `Target/X64` are layers
 of their own.
 
 The command counts, for each layer, its files and lines, its public and private theorems, and the
@@ -47,7 +47,7 @@ open Lean Elab Command Meta
 
 /-- The layers that are a subdirectory of a top-level directory below `Millipede/`. -/
 def splitLayers : List (String × String) :=
-  [("Link", "C"), ("Link", "Lent"), ("Target", "X64"), ("Target", "A64"), ("Target", "RV64")]
+  [("Link", "C"), ("Link", "Lent"), ("Target", "X64")]
 
 /-- The layer of a module, if the module is below `Millipede`. A module `Millipede.Link.C.X` is in
 layer `Link/C`, and a module `Millipede.Link.X` or `Millipede.Link` in layer `Link`. -/

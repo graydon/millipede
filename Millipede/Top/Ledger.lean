@@ -94,7 +94,7 @@ def LedgerTarget.of (_t : Target) : LedgerTarget :=
       "  - the stack is the PT_GNU_STACK p_memsz bytes (rounded up to pages, at most 4 MiB) directly below",
       "    0x7ffffffff000; address randomisation is not modelled (Linux grows the stack on demand up to RLIMIT_STACK);",
       "  - segments start at or above mmap_min_addr = 0x10000 and end below the user-space top 2^47 - 2^12;"],
-    trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this theorem depends on" }
+    trustedEnc := "none; no theorem uses bv_decide" }
 
 /-- What the ledger says about the program, computed from the source by `Ledger.Facts.of`: its
 extern symbols, the size of `main`'s data block, its stack bound, the instructions of its reactor steps 0

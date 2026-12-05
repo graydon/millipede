@@ -26,10 +26,8 @@ the processor do with the file, where the correctness theorem makes its claims. 
 stops at the first stage that fails.
 
 The stages after `lower` are grouped as a backend, one per target, so that the targets share
-everything before it. The backends of the three Linux targets differ in the registers that
-allocation may use, in selection, the budget check, the assembler and the linker settings. The
-backends of x64 Windows and arm64 macOS select each system call as a call of a routine that makes
-the platform's call, and are otherwise those of Linux. A target also fixes the width of a size,
+everything before it. The backends of different targets differ in the registers that
+allocation may use, in selection, the budget check, the assembler and the linker settings. A target also fixes the width of a size,
 and the driver refuses a unit whose program is not proved safe at that width.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
