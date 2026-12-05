@@ -23,8 +23,8 @@ a normal form have none either. -/
 
 register_option mp.normalForm : Bool := {
   defValue := true
-  descr := "`mp def` defines the normal form `f` and proves `f.exp_run` / `f.exp_denoteM` / \
-    `f.exp_denote` (callers with a normal form need it)"
+  descr := "`mp def` defines the normal form `f` and proves `f.lexp_run` / `f.lexp_denoteM` / \
+    `f.lexp_denote` (callers with a normal form need it)"
 }
 
 register_option mp.autoSafe : Bool := {
@@ -196,7 +196,7 @@ def invCandidates (loops : Array (Array String)) (muts : Array String) (req? ens
 its normal-form equation `runEq : f.exp.run env = f xs` at the parameters `xs` and from
 `isPurePrf : f.exp.isPure = true`, and state `f.exp.denoteM oracle env = pure (f xs).run`, for
 effectful callers, and `f.exp.denote oracle env w = ((f xs).run, w)`. `expC` is the Core term at the
-variables over which the theorems are abstracted. Both `mp def` and `mp interface` use it. -/
+variables over which the theorems are abstracted. `mp interface` uses it for each operation. -/
 def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Expr)
     (xs : Array Expr) : TermElabM Unit := do
   let gvs ← genVarsRef.get
@@ -740,38 +740,33 @@ def addWf (d : DefSite) (expVal : Expr) (bundleName : Name) (wfLhs : Expr) : Ter
     if let some prf ← genericWf wfProp prf gvs then addThm wfName wfProp prf
   addDocStringCore wfName s!"`{short}` passes the linearity and borrow checker (kernel `decide`)."
 
-/-- The callees of a definition that have an `exp_run` or `exp_denoteM` equation, as `normalFormOfExp` takes them. It is data the elaborator computes with. -/
-structure CalleeEqs where
-  /-- The equations, one per distinct callee. -/
-  eqs : Array CalleeEq
-  /-- Each callee at an implementation with the term that calls its specialisation. -/
-  ats : Array (FnInfo × Expr)
-
-/-- The callees of the definition `d` that have an equation, with the specialisations of those that are generic functions at an implementation. -/
-def calleeEqs (d : DefSite) : TermElabM CalleeEqs := do
-  let declName := d.declName
-  let body := d.body
-  let isPure := d.isPure
+/-- The callees of the definition `d` that are generic functions at an implementation, each with
+the term that calls its specialisation, which replaces the call in the normal form. -/
+def calleeAts (d : DefSite) : TermElabM (Array (FnInfo × Expr)) := do
   let env1 ← getEnv
-  let mut callees : Array CalleeEq := #[]
+  let mut seen : Array Expr := #[]
   let mut atCount : NameMap Nat := {}
   let mut ats : Array (FnInfo × Expr) := #[]
-  for g in body.callees do
-    let eqN := if isPure then `exp_run else `exp_denoteM
-    unless env1.contains (g.declName ++ eqN) && env1.contains g.declName do continue
-    let c : CalleeEq := { exp := g.const `exp, fn := g.const .anonymous, eq := g.const eqN }
-    if callees.any (·.exp == c.exp) then continue
-    -- A generic callee at an implementation is called through its specialisation.
+  for g in d.body.callees do
+    unless env1.contains g.declName do continue
+    let e ← instantiateMVars (g.const `exp)
+    if seen.contains e then continue
+    seen := seen.push e
     if ← atImplementation g then
       let k := (atCount.find? g.declName).getD 0 + 1
       atCount := atCount.insert g.declName k
-      ats := ats.push (g, ← specialiseCallee declName g c.fn k)
-    callees := callees.push c
-  return { eqs := callees, ats }
+      ats := ats.push (g, ← specialiseCallee d.declName g (g.const .anonymous) k)
+  return ats
 
+/-- The callee of `d` named by each signature of its term by name, in the order of the signatures. -/
+def sigCallees (d : DefSite) (bn : ByNameTerm) : TermElabM (Array FnInfo) :=
+  bn.bodies.mapM fun b => do
+    let some g ← d.body.callees.findM? (fun g => return (← instantiateMVars (g.const `exp)) == b)
+      | throwError "internal error: a callee of `{d.short}`"
+    pure g
 
-/-- Add `f.isPure` and the denotation facts of a pure definition, whose `f.exp_run` is `eqName` at the parameters `xs`. -/
-def addPureFacts (d : DefSite) (expVal : Expr) (eqName : Name) (xs : Array Expr) : TermElabM Unit := do
+/-- Add `f.isPure`, which says that the Core term of the pure definition `d` calls no extern. -/
+def addPureFacts (d : DefSite) (expVal : Expr) : TermElabM Unit := do
   let declName := d.declName
   let short := d.short
   let nameStx := d.nameStx
@@ -781,7 +776,6 @@ def addPureFacts (d : DefSite) (expVal : Expr) (eqName : Name) (xs : Array Expr)
   let body := d.body
   let expT := d.expT
   let gcn := d.gcn
-  -- `f.exp_denoteM` for effectful callers, `pure (f x y).run`, and `f.exp_denote`.
   do
     let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
       (mkConst ``Bool.true)
@@ -791,7 +785,7 @@ def addPureFacts (d : DefSite) (expVal : Expr) (eqName : Name) (xs : Array Expr)
     let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
     let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
       withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil varTypes expT (gcn expName))
-    let isPurePrf ← if let some hS := sitesPure? then do
+    discard <| if let some hS := sitesPure? then do
         let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil varTypes expT (gcn expName))
         addThm (declName ++ `isPure) isPureEq
           (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, varTypes, expT, gcn expName, nilB, h, hS])
@@ -824,10 +818,36 @@ def addPureFacts (d : DefSite) (expVal : Expr) (eqName : Name) (xs : Array Expr)
           pure (gcn (declName ++ `isPure))
         | .error m => throwErrorAt nameStx "`{short}` is not shown pure generically:\n{m}"
 
-    addPureDenotes declName short.toString (gcn expName) isPurePrf (mkAppN (gcn eqName) xs) xs
 
+/-- The tactic that proves `f.closure_sem`: the meaning of each closed callee body, read off the
+callee's `g.exp_denote` at the components of the argument environment, is the callee's entry.
+Each entry's proof ends at a term headed by the callee's normal form `g`, as the entry is, so that
+the kernel compares the arguments of `g` and never unfolds `g`, whose loops it would run. -/
+def closureSemTac (callerPure : Bool) (callees : Array FnInfo) : TermElabM Syntax := do
+  let mut tac ← `(tactic| intro oracle)
+  for g in callees do
+    let n := g.psOs.1.length
+    let names : List (TSyntax `term) :=
+      (List.range n).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
+    let pat ← names.foldlM (fun acc x => `(Millipede.Env.cons $x $acc)) (← `(Millipede.Env.nil))
+    let den ← exprToSyntax (g.const `exp_denote)
+    let args := names.toArray
+    let entry ← if !g.isPure then
+        `(fun env w => by match env with
+          | $pat:term => exact ($den oracle w $args*).trans (Millipede.StateT.run_eq_app _ _))
+      else if callerPure then
+        `(fun env w => by match env with
+          | $pat:term => exact ($den oracle w $args*).trans (Millipede.Id.run_pair _ _))
+      else `(fun env w => by match env with | $pat:term => exact $den oracle w $args*)
+    let step ← `(tactic| refine Millipede.FEnv.cons_congr $entry ?_)
+    tac ← `(tactic| ($tac; $step))
+  `(tactic| ($tac; rfl))
 
-/-- Add the simp-normal form `f` of the definition, with the equation that `f.exp` runs as `f` and the facts derived from it. -/
+/-- Add the simp-normal form `f` of the definition, computed from `f.lexp` under the normal forms
+of its callees, with `f.calleeVals` or `f.calleeSems`, the equations `f.lexp_run` or
+`f.lexp_denoteM` and `f.lexp_denote`, and the facts about `f.exp` derived from them through
+`f.close_eq`: `f.closure_sem`, `f.exp_denote` and, for a pure definition, `f.isPure` and
+`f.exp_run`. -/
 def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Unit := do
   let delta ← instantiateMVars bn.delta
   let term ← instantiateMVars bn.term
@@ -841,7 +861,6 @@ def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Un
   let short := d.short
   let params := d.params
   let body := d.body
-  let gvs := d.gvs
   let isPure := d.isPure
   let varTypes := d.varTypes
   let info0 := d.info0
@@ -850,9 +869,6 @@ def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Un
   let expSTy := d.expSTy
   let gcn := d.gcn
   let paramDecls := d.paramDecls
-  -- The simp-normal form.
-  let calleeLemmas := body.callees.map fun (g : FnInfo) =>
-    if isPure then g.declName ++ `exp_run else g.declName ++ `exp_denoteM
   let dataConsts := body.dataTerms.filterMap fun e => e.getAppFn.constName?
   -- The split chain of a `match` on an enum folds into `E.mpMatch`, which stays folded and is
   -- then delta-expanded to a `match`.
@@ -865,49 +881,23 @@ def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Un
     | .str _ s => s.startsWith "test" && (lookupAdt env0 n.getPrefix).isSome
     | _ => false
   let enums := (dataConsts.filter isSplit).map (·.getPrefix) |>.eraseDups
-  let lemmas := commonLemmas ++ (if isPure then runLemmas else denoteMLemmas) ++ calleeLemmas ++
+  let lemmas := commonLemmas ++ (if isPure then runLemmas else denoteMLemmas) ++
     enums.map (· ++ `mpMatch_eq) ++ ((dataConsts.filter isTest).eraseDups.map (· ++ `fold))
-  -- The normal form starts from the value of `f.exp`, so `f.exp` is not unfolded: an equation
-  -- lemma of it would state the body in the module's public part.
   let unfolds := commonUnfolds ++ body.externs ++ dataConsts.filter (!isSplit ·)
   let retCarrier := expSTy.carrier
   let stateM (α : Expr) := mkApp2 (mkConst ``StateM [0]) (mkConst ``World) α
   let resTy := if isPure then mkApp (mkConst ``Id [0]) retCarrier else stateM retCarrier
   let expT := info0.expTyExpr
   let expX := info0.expTyX.toTy
-  -- `f` and `f.exp_run` or `f.exp_denoteM`.
   let oracleDecls : List (Name × Expr) := if isPure then [] else [(`oracle, mkConst ``Oracle)]
   if doNf then withLocalDeclsDND (oracleDecls ++ paramDecls).toArray fun xs => do
     let oracleVar? := if isPure then none else some xs[0]!
     let pxs := if isPure then xs else xs.extract 1 xs.size
     let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
-    let lhsOf (t e : Expr) := match oracleVar? with
-      | none => mkAppN (mkConst ``Exp.run) #[fsigNil, mkConst ``PEnv.nil, varTypes, t, e, env]
-      | some oracle => mkAppN (mkConst ``Exp.denoteM) #[fsigNil, oracle, fenvNil, varTypes, t, e, env]
-    let lhs := lhsOf expT (gcn expName)
-    let { eqs := callees, ats } ← calleeEqs d
-    let (nf, prf) ← normalFormOfExp (← instantiateMVars expVal) callees (lhsOf expX) (lhsOf expT)
-      (lemmas.filter fun n => !callees.any (·.eq.getAppFn.constName? == some n)) unfolds fun nf => do if enums.isEmpty then pure nf else
-        Core.betaReduce (← deltaExpand nf fun n => enums.any (· ++ `mpMatch == n))
-    if mentionsCore nf then
-      throwErrorAt nameStx "internal error: the denotation of `{short}` did not reach a \
-        normal form:{indentExpr nf}"
-    let nf := ats.foldl (fun nf (g, gAt) => callAt g gAt nf) nf
-    let fTy ← mkForallFVars xs resTy
-    let fVal ← mkLambdaFVars xs nf
-    addDef declName fTy fVal (expose := mp.inlineDef.get opts)
-    Term.addTermInfo' nameStx (gcn declName) (isBinder := true)
-    addDocString' declName Syntax.missing doc?
-    let fApp := mkAppN (gcn declName) xs
-    let eqName := declName ++ (if isPure then `exp_run else `exp_denoteM)
-    let eqTy ← mkForallFVars xs (← mkEq lhs fApp)
-    addThm eqName eqTy (← mkLambdaFVars xs prf)
-    addDocStringCore eqName s!"The monadic view of `{short}.exp` is `{short}`."
-    -- The normal form of `f.lexp` under the normal forms of the callees, which is `f` again.
-    let fns ← bn.bodies.mapM fun b => do
-      let some g ← body.callees.findM? (fun g => return (← instantiateMVars (g.const `exp)) == b)
-        | throwError "internal error: a callee of `{short}`"
-      pure (g.const .anonymous)
+    let ats ← calleeAts d
+    -- The callee environment, whose entry for a callee `g` is `g` at the arguments.
+    let callees ← sigCallees d bn
+    let fns := callees.map (·.const .anonymous)
     let envName := declName ++ (if isPure then `calleeVals else `calleeSems)
     let lexpC := gcn (declName ++ `lexp)
     let envVal ← match oracleVar? with
@@ -928,24 +918,27 @@ def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Un
     let envFor (gFs : Array Expr) : MetaM Expr := do
       let gs := fns.map fun f => gFs[(uniq.idxOf? f).getD 0]!
       calleeEnvTerm d bn gs oracleVar?
-    let lemmasSig := commonLemmas ++ (if isPure then runSigLemmas else denoteMSigLemmas) ++
-      enums.map (· ++ `mpMatch_eq) ++ ((dataConsts.filter isTest).eraseDups.map (· ++ `fold))
-    let (nfL, prfL) ← normalFormOfLexp lexpVal uniq
+    -- `f` and `f.lexp_run` or `f.lexp_denoteM`.
+    let (nf, prf) ← normalFormOfLexp lexpVal uniq
       (fun e gFs => do return viewOf expX e (← envFor gFs))
       (fun e gFs => do return viewOf expT e (← envFor gFs))
-      lemmasSig unfolds fun nf => do if enums.isEmpty then pure nf else
+      lemmas unfolds fun nf => do if enums.isEmpty then pure nf else
         Core.betaReduce (← deltaExpand nf fun n => enums.any (· ++ `mpMatch == n))
-    let nfL := ats.foldl (fun nf (g, gAt) => callAt g gAt nf) nfL
-    unless nfL == nf do
-      unless ← withReducible (isDefEq nfL nf) do
-        throwErrorAt nameStx "internal error: the normal form of `{short}.lexp` differs from \
-          that of `{short}.exp`:{indentExpr nfL}\nand{indentExpr nf}"
+    if mentionsCore nf then
+      throwErrorAt nameStx "internal error: the denotation of `{short}` did not reach a \
+        normal form:{indentExpr nf}"
+    let nf := ats.foldl (fun nf (g, gAt) => callAt g gAt nf) nf
+    addDef declName (← mkForallFVars xs resTy) (← mkLambdaFVars xs nf)
+      (expose := mp.inlineDef.get opts)
+    Term.addTermInfo' nameStx (gcn declName) (isBinder := true)
+    addDocString' declName Syntax.missing doc?
+    let fApp := mkAppN (gcn declName) xs
     let envC := match oracleVar? with
       | none => gcn envName
       | some oracle => mkApp (gcn envName) oracle
     let lEqName := declName ++ (if isPure then `lexp_run else `lexp_denoteM)
     addThm lEqName (← mkForallFVars xs (← mkEq (viewOf expT lexpC envC) fApp))
-      (← mkLambdaFVars xs prfL)
+      (← mkLambdaFVars xs prf)
     addDocStringCore lEqName s!"The monadic view of `{short}.lexp`, under the normal forms of its \
       callees, is `{short}`."
     -- `f.lexp_denote`: the denotation of `f.lexp` under the callees' meanings is `f`.
@@ -968,26 +961,57 @@ def addNormalForm (d : DefSite) (expVal : Expr) (bn : ByNameTerm) : TermElabM Un
           let h₂ ← mkCongrArg motive (mkAppN (gcn lEqName) xs)
           pure (F, ← mkAppM ``Prod.mk #[runF, w], ← mkEqTrans h₁ h₂)
       let den := mkAppN (mkConst ``Exp.denote) #[bn.delta, oracleD, F, varTypes, expT, lexpC, env, w]
+      let binders := #[oracleD, w] ++ pxs
       let dName := declName ++ `lexp_denote
-      let binders := if oracleVar?.isSome then #[] else #[oracleL]
-      addThm dName (← mkForallFVars (binders ++ #[w] ++ xs) (← mkEq den rhs))
-        (← mkLambdaFVars (binders ++ #[w] ++ xs) prf)
+      addThm dName (← mkForallFVars binders (← mkEq den rhs)) (← mkLambdaFVars binders prf)
       addDocStringCore dName s!"The denotation of `{short}.lexp` under the normal forms of its \
         callees is `{short}`."
+      -- `f.closure_sem`: the closed callee bodies mean the callees' entries, so that the facts
+      -- about `f.lexp` carry to `f.exp`, which callers and `mp program` still read.
+      let semTy ← withLocalDeclD `oracle (mkConst ``Oracle) fun o => do
+        let FO := if isPure then F else mkApp (gcn envName) o
+        mkForallFVars #[o] (← mkEq (mkAppN (mkConst ``Closure.sem)
+          #[o, bn.delta, gcn (declName ++ `closure)]) FO)
+      let semName := declName ++ `closure_sem
+      match ← tryProveE semTy (← closureSemTac isPure callees) with
+      | .ok p => addThm semName semTy p
+      | .error m => throwErrorAt nameStx "internal error: `{short}.closure_sem`:\n{m}"
+      addDocStringCore semName s!"The closed callee bodies of `{short}` mean what its callees' \
+        normal forms mean (generated by `mp def`)."
+      -- `f.exp_denote`, through `f.close_eq` and `f.closure_sem`.
+      let denE := mkAppN (mkConst ``Exp.denote) #[fsigNil, oracleD, fenvNil, varTypes, expT, gcn expName, env, w]
+      let names : List (TSyntax `term) :=
+        (List.range pxs.size).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
+      let args := names.toArray
+      let c (n : Name) : TermElabM Term := exprToSyntax (gcn (declName ++ n))
+      let (closeEq, closSem, lexpDen) := (← c `close_eq, ← c `closure_sem, ← c `lexp_denote)
+      let rwT ← `(tactic| rw [← Millipede.Exp.denote_of_close $closeEq, $closSem:term])
+      let exT ← `(tactic| exact $lexpDen oracle w $args*)
+      let eTac ← `(tactic| (intro oracle w $args*; $rwT; $exT))
+      let eTy ← mkForallFVars binders (← mkEq denE rhs)
+      let eName := declName ++ `exp_denote
+      match ← tryProveE eTy eTac with
+      | .ok p => addThm eName eTy p
+      | .error m => throwErrorAt nameStx "internal error: `{short}.exp_denote`:\n{m}"
+      addDocStringCore eName s!"The denotation of `{short}.exp` is `{short}`."
     if isPure then
-      addPureFacts d expVal eqName xs
-    else
-      let oracle := xs[0]!
-      withLocalDeclD `w (mkConst ``World) fun w => do
-        let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, oracle, fenvNil, varTypes, expT, gcn expName, env, w]
-        let rhsD := mkAppN (mkConst ``StateT.run [0, 0])
-          #[mkConst ``World, mkConst ``Id [0], retCarrier, fApp, w]
-        let prfD := mkAppN (mkConst ``Exp.denote_of_denoteM_eq)
-          #[fsigNil, fenvNil, oracle, varTypes, expT, gcn expName, env, fApp, mkAppN (gcn eqName) xs, w]
-        let dName := declName ++ `exp_denote
-        addThm dName (← mkForallFVars (#[oracle, w] ++ pxs) (← mkEq den rhsD))
-          (← mkLambdaFVars (#[oracle, w] ++ pxs) prfD)
-        addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`."
+      addPureFacts d expVal
+      -- `f.exp_run`, read off `f.exp_denote` at one oracle and world, since a pure term's
+      -- denotation is its evaluation.
+      let lhs := mkAppN (mkConst ``Exp.run) #[fsigNil, mkConst ``PEnv.nil, varTypes, expT, gcn expName, env]
+      let rTy ← mkForallFVars xs (← mkEq lhs (mkAppN (gcn declName) xs))
+      let names : List (TSyntax `term) :=
+        (List.range xs.size).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
+      let args := names.toArray
+      let c (n : Name) : TermElabM Term := exprToSyntax (gcn (declName ++ n))
+      let (isPureT, expDen) := (← c `isPure, ← c `exp_denote)
+      let pf ← `(Millipede.Exp.run_of_denote (calleeVals := Millipede.PEnv.nil) _ $isPureT _
+          ⟨fun _ _ => ⟨0, [], 0⟩⟩ ⟨[], false⟩ _ ($expDen ⟨fun _ _ => ⟨0, [], 0⟩⟩ ⟨[], false⟩ $args*))
+      let rTac ← if args.isEmpty then `(tactic| exact $pf) else `(tactic| (intro $args*; exact $pf))
+      match ← tryProveE rTy rTac with
+      | .ok p => addThm (declName ++ `exp_run) rTy p
+      | .error m => throwErrorAt nameStx "internal error: `{short}.exp_run`:\n{m}"
+      addDocStringCore (declName ++ `exp_run) s!"The `Id` view of `{short}.exp` is `{short}`."
 
 /-- The statement of `f.SafeGoal`, the obligations of the definition under its `requires`. -/
 def safeGoalType (d : DefSite) : TermElabM Expr := do

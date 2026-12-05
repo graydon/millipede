@@ -2,13 +2,11 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Format.Code
-public import Examples.Httpd.Policy
 public import Millipede.Meta.Cost
 public import Examples.Httpd.CostLib
 public import Millipede.Target.X64.Select
 meta import Millipede.Meta.MpDef
 meta import Millipede.Format.Code
-meta import Examples.Httpd.Policy
 meta import Millipede.Meta.Cost
 meta import Examples.Httpd.CostLib
 
@@ -36,7 +34,6 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
-mp policy httpdPol
 
 set_option experimental.vcgen true
 

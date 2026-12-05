@@ -1,7 +1,6 @@
 module
 
 public import Examples.Httpd.Spec
-public import Examples.Httpd.Policy
 
 @[expose] public section
 
@@ -24,7 +23,6 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
-mp policy httpdPol
 
 set_option experimental.vcgen true
 
@@ -32,10 +30,9 @@ set_option experimental.vcgen true
 mp extern "read" ibRead (fd : UInt64) (buf : &mut [U8]) : UInt64
 
 /-- An input buffer of `cap` bytes: those from `start` up to `len` are the bytes read and not yet
-used. The bytes are a client's, so they are untrusted; the positions and the end flag come from the
-counts `read` returns. -/
+used. -/
 structure InBuf (cap : Nat) where
-  bytes : Sec .untrusted (Arr UInt8 cap)
+  bytes : Arr UInt8 cap
   start : UInt64
   len : UInt64
   eof : Bool

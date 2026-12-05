@@ -18,7 +18,7 @@ cd "$(dirname "$0")/../.."
 source scripts/host.sh
 OUT=.lake/bench
 MPC="${MPC:-.lake/build/bin/mpc}"
-PROGS="${BENCH_PROGS:-upper revchunks frame kvsrv httpd}"
+PROGS="${BENCH_PROGS:-upper revchunks frame httpd}"
 mkdir -p "$OUT/mp" "$OUT/c" "$OUT/run"
 fail=0
 declare -A INS=([upper]=upper [revchunks]=revchunks [frame]=frame [kvsrv]="kvsrv kvsrv-bad"

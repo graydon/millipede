@@ -54,7 +54,7 @@ namespace Millipede.Analysis
 
 open Millipede
 
-variable {varTypes : List Ty}
+variable {fnSigs : List FSig} {varTypes : List Ty}
 
 /-! ## Interval transfer functions -/
 
@@ -417,7 +417,7 @@ def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → P
 def _root_.Millipede.Prim.isNuw {ps : List Ty} {r : Ty} (p : Prim ps r) : Bool := !p.total
 
 /-- The number of obligated primitives of a term, not counting callee bodies. -/
-def _root_.Millipede.Exp.nuwCount : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat
+def _root_.Millipede.Exp.nuwCount : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .let_ e₁ e₂ => e₁.nuwCount + e₂.nuwCount
   | _, _, .ite _ e₁ e₂ => e₁.nuwCount + e₂.nuwCount
   | _, _, .prim p _ => if p.isNuw then 1 else 0
@@ -431,11 +431,12 @@ def _root_.Millipede.Exp.nuwCount : {varTypes : List Ty} → {t : Ty} → Exp []
   | _, _, .borrowMut _ body k => body.nuwCount + k.nuwCount
   | _, _, .borrowMut2 _ body k => body.nuwCount + k.nuwCount
   | _, _, .callRefB _ _ _ _ k => k.nuwCount
+  | _, _, .callRef _ _ k => k.nuwCount
   | _, _, .loop _ _ _ c body k => c.nuwCount + body.nuwCount + k.nuwCount
   | _, _, _ => 0
 
 /-- `e` unchanged, with none of its obligated primitives relaxed. -/
-def keep {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) : Exp [] varTypes t × List Bool :=
+def keep {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Exp fnSigs varTypes t × List Bool :=
   (e, List.replicate e.nuwCount false)
 
 /-! ## The analyser -/
@@ -446,8 +447,8 @@ their wrapping twins, together with a flag per obligated primitive of `e` in ord
 the elaborator rebuilds the relaxed term. With `deep` a call is analysed through the callee's
 body, and without it the result of a call is unknown and its obligations are not certified, which
 is how a term whose callees' bodies the kernel cannot see is analysed. -/
-def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → AEnv varTypes →
-    Res varTypes × (Exp [] varTypes t × List Bool)
+def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → AEnv varTypes →
+    Res varTypes × (Exp fnSigs varTypes t × List Bool)
   | _, _, .atom a, A => (⟨true, A.atomV a, []⟩, keep (.atom a))
   | _, _, .let_ e₁ e₂, A =>
     let r₁ := e₁.anR deep A
@@ -472,6 +473,8 @@ def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} �
       (⟨(body.anR deep ⟨argsAVals A args, []⟩).1.ok, (body.anR deep ⟨argsAVals A args, []⟩).1.v.plain,
         []⟩, keep (.callB f body args))
     else (⟨false, {}, []⟩, keep (.callB f body args))
+  -- Not certified, since the obligation is the callee's `requires`, and the result is unknown.
+  | _, _, .call m args, _ => (⟨false, {}, []⟩, keep (.call m args))
   | _, _, .ok a, _ => (⟨true, {}, []⟩, keep (.ok a))
   | _, _, .err a, _ => (⟨true, {}, []⟩, keep (.err a))
   | _, _, .match_ s eE eO, A =>
@@ -525,6 +528,9 @@ def _root_.Millipede.Exp.anR (deep : Bool) : {varTypes : List Ty} → {t : Ty} �
     let r := k.anR deep ((A.kill (RArgs.mutRoots args)).push {})
     (⟨false, r.1.unshift.v.forget (RArgs.mutRoots args), []⟩,
       (.callRefB name req body args r.2.1, r.2.2))
+  | _, _, .callRef m args k, A =>
+    let r := k.anR deep ((A.kill (RArgs.mutRoots args)).push {})
+    (⟨false, r.1.unshift.v.forget (RArgs.mutRoots args), []⟩, (.callRef m args r.2.1, r.2.2))
   | _, _, .guard g, _ => (⟨true, {}, []⟩, keep (.guard g))
   | _, _, .loop n cs init c body k, A =>
     (loopAn n cs (A.atomV init) (fun B => (c.anR deep B).1) (fun B => (body.anR deep B).1)
@@ -546,14 +552,14 @@ where
     | _, .cons a as => A.atomV a :: argsAVals' A as
 
 /-- The analysis of `e` from `A`, the first component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.an (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (A : AEnv varTypes) :
+abbrev _root_.Millipede.Exp.an (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (A : AEnv varTypes) :
     Res varTypes :=
   (e.anR deep A).1
 
 /-- `e` with the obligated primitives that the analyser certifies from `A` relaxed to their
 wrapping twins, and the flags, the second component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.relax (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t)
-    (A : AEnv varTypes) : Exp [] varTypes t × List Bool :=
+abbrev _root_.Millipede.Exp.relax (deep : Bool) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+    (A : AEnv varTypes) : Exp fnSigs varTypes t × List Bool :=
   (e.anR deep A).2
 
 /-! ## The hypothesis on hand-back constructors -/
@@ -562,7 +568,7 @@ abbrev _root_.Millipede.Exp.relax (deep : Bool) {varTypes : List Ty} {t : Ty} (e
 through `let`, `if` and assignments down to a constructor of kind `tuple`, build the tuple of
 their arguments. -/
 def _root_.Millipede.Exp.TailsOk {s : Ty} {ts : List Ty} :
-    {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → t = .pair s (.tup ts) → Prop
+    {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → t = .pair s (.tup ts) → Prop
   | _, _, .let_ _ e₂, ht => e₂.TailsOk ht
   | _, _, .ite _ e₁ e₂, ht => e₁.TailsOk ht ∧ e₂.TailsOk ht
   | _, _, .assign _ _ k, ht => k.TailsOk ht
@@ -572,7 +578,7 @@ def _root_.Millipede.Exp.TailsOk {s : Ty} {ts : List Ty} :
   | _, _, _, _ => True
 
 /-- Every loop's body satisfies `TailsOk`, which `rfl` proves for the terms of `mp def`. -/
-def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Prop
+def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Prop
   | _, _, .let_ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
   | _, _, .ite _ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
   | _, _, .callB _ body _ => cond deep (body.LoopsOk deep) True
@@ -586,6 +592,7 @@ def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {varTypes : List Ty} → {t : T
   | _, _, .put _ _ _ k => k.LoopsOk deep
   | _, _, .take (dflt := _) _ _ k => k.LoopsOk deep
   | _, _, .callRefB _ _ _ _ k => k.LoopsOk deep
+  | _, _, .callRef _ _ k => k.LoopsOk deep
   | _, _, .loop _ _ _ c body k => c.LoopsOk deep ∧ body.LoopsOk deep ∧ body.TailsOk rfl ∧ k.LoopsOk deep
   | _, _, _ => True
 

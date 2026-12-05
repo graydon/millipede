@@ -41,16 +41,15 @@ The fourth stage generates the following declarations.
   function, whose result type `T × (M₁ × … × Unit)` adds the final values of its `&mut`
   parameters, last parameter first, and which also gets `f.req` and `f.fnRef`. Any other function
   gets `f.fn`.
-- `f`, the simp-normal form of the meaning of `f.exp`, which is an ordinary Lean function. It
-  lives in `Id` when no extern call is reached and in `StateM World` with an oracle argument
-  otherwise, and its `&mut` parameters are extra results.
-- `f.exp_run` or `f.exp_denoteM`, and `f.exp_denote`, the equations between the meaning of
-  `f.exp` and `f`.
 - `f.lexp`, the term that calls each callee by its signature, and `f.calleeVals` for a pure
   function or `f.calleeSems` for an effectful one, which give each callee's meaning as its normal
-  form. `f.lexp_run` or `f.lexp_denoteM`, and `f.lexp_denote`, state that the meaning of `f.lexp`
-  under them is `f`. Both normal forms are computed and must agree, which checks the term that
-  calls by signature against the body form until the body form is deleted.
+  form.
+- `f`, the simp-normal form of the meaning of `f.lexp` under those meanings, which is an ordinary
+  Lean function. It lives in `Id` when no extern call is reached and in `StateM World` with an
+  oracle argument otherwise, and its `&mut` parameters are extra results. `f.lexp_run` or
+  `f.lexp_denoteM`, and `f.lexp_denote`, state that the meaning of `f.lexp` is `f`.
+- `f.closure_sem`, `f.exp_denote` and, for a pure function, `f.exp_run`, which carry these facts
+  to `f.exp`, the term closed under its callees' terms, through `f.close_eq`.
 - `f.wf`, proved by kernel evaluation of the fast checker `Exp.chk` on `f.exp` and by the `wf`
   theorems of the callees at its call sites.
 - `f.isPure` when the term calls no extern and `f` is generated, `f.total` when the term has no
@@ -76,7 +75,7 @@ The normal form is computed by `simp` with the fixed lemma set of `Millipede.Met
 synthesised again and a second pass proves the two forms equal. Finally the carriers of tuple
 types are expanded to nested products, so that `vcgen` and `simp` can use a callee's specification
 at its declared type. The normal form is computed with every loop bound and callee abstracted
-(`normalFormOfExp`), so that the kernel's check of the equation does not evaluate a loop. The
+(`normalFormOfLexp`), so that the kernel's check of the equation does not evaluate a loop. The
 rewrite of a construct that has a continuation, such as a `let`, is a step of the proof, so the
 kernel checks the equation without evaluating the meaning of the continuation at each step.
 

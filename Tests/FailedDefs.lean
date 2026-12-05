@@ -14,7 +14,7 @@ meta import Millipede.Meta.EmitUnit
 rejects is an error of the `mp def` itself. The function is then not registered:
 a caller, `mp program`, `#mp_emit_unit` and `mp_entry%` all refuse it, and `#audit`
 rejects the theorem, which Lean keeps as a constant that depends on itself. The test-only option
-`mp.selftest.badProof` gives the generated theorems of one name, such as `exp_denoteM`, a proof the
+`mp.selftest.badProof` gives the generated theorems of one name, such as `lexp_denoteM`, a proof the
 kernel rejects.
 -/
 
@@ -27,15 +27,16 @@ mp extern noreturn "exit" ex (code : UInt64) : UInt64
 mp def fInit : UInt64 := 0
 
 /--
-error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.fStep.exp_denoteM`; its error follows
+error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.fStep.lexp_denoteM`; its error follows
 ---
-error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.fStep.exp_denoteM' has type
+error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.fStep.lexp_denoteM' has type
   true = true
 but it is expected to have type
-  ∀ (oracle : Oracle) (s : UInt64), Exp.denoteM oracle FEnv.nil fStep.exp (Env.cons s Env.nil) = fStep oracle s
+  ∀ (oracle : Oracle) (s : UInt64),
+    Exp.denoteM oracle (fStep.calleeSems oracle) fStep.lexp (Env.cons s Env.nil) = fStep oracle s
 -/
 #guard_msgs in
-set_option mp.selftest.badProof "exp_denoteM" in
+set_option mp.selftest.badProof "lexp_denoteM" in
 mp def fStep (s : &mut UInt64) : Unit := do
   s := s +% 1
   let _x := ex s

@@ -51,6 +51,18 @@ theorem PEnv.toF_get {s : FSig} : {fnSigs : List FSig} → (calleeVals : PEnv fn
   | _, .cons _ _, .here, _, _ => rfl
   | _, .cons _ S, .there m, env, w => PEnv.toF_get S m env w
 
+/-- `Id.run y` paired with `s` is `y` paired with `s`, stated for a generic `y`, so that an
+instance needs no unfolding. -/
+theorem Id.run_pair {α σ : Type} (y : Id α) (s : σ) : (Id.run y, s) = ((y : α), s) := rfl
+
+/-- A state-monad action run from `s` is the action applied to `s`, stated for a generic action. -/
+theorem StateT.run_eq_app {σ α : Type} (y : StateT σ Id α) (s : σ) : y.run s = y s := rfl
+
+/-- Two callee environments with pointwise equal heads and equal tails are equal. -/
+theorem FEnv.cons_congr {s : FSig} {f g : Env s.params → World → s.ret.carrier × World}
+    {S T : FEnv fnSigs} (h : ∀ env w, f env w = g env w) (hS : S = T) : FEnv.cons f S = FEnv.cons g T := by
+  rw [funext fun env => funext (h env), hS]
+
 /-! ## Pure evaluation -/
 
 /-- The pure loop driver, which uses no world and mirrors `loopDenote`. It is structural on the
@@ -198,6 +210,13 @@ theorem Exp.denote_of_isPure (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e 
       (fun i a w => ihb h.1.2 (.cons i (.cons a.1 (cs.set env a.2))) w)]
     exact ihk h.2 _ _
 
+/-- The `Id` view of a pure term is the result of its denotation at any one oracle and world. -/
+theorem Exp.run_of_denote {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.isPure = true)
+    (env : Env varTypes) (oracle : Oracle) (w : World) (v : Id t.carrier)
+    (hd : e.denote oracle calleeVals.toF env w = (Id.run v, w)) : e.run calleeVals env = v := by
+  rw [Exp.denote_of_isPure calleeVals oracle e h] at hd
+  exact congrArg Prod.fst hd
+
 /-! ### Rewrite lemmas for `Exp.run`, the simp set of `mp def` for pure terms -/
 
 theorem Exp.run_atom {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) (env : Env varTypes) :
@@ -336,10 +355,6 @@ theorem Exp.run_loop_nil {varTypes : List Ty} {s u : Ty} (n : Nat) (init : Atom 
   simp only [Exp.run, Exp.eval, Carry.get, Carry.set, pure_bind, List.range_eq_range']
   erw [loopEval_unit, ← h]; rfl
 
-theorem Exp.run_call {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp fnSigs ps r)
-    (args : Args varTypes ps) (env : Env varTypes) :
-    (Exp.callB name body args).run calleeVals env = body.run calleeVals (args.denote env) := rfl
-
 theorem Exp.run_ok {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes α) (env : Env varTypes) :
     (Exp.ok (ε := ε) a).run calleeVals env = pure (Except.ok (a.denote env)) := rfl
 
@@ -401,17 +416,11 @@ theorem Exp.run_borrowMut2 {varTypes : List Ty} {t u v : Ty} (p : Place varTypes
       (do let r ← body.run calleeVals (.cons (p.get env).2 (.cons (p.get env).1 env))
           k.run calleeVals (.cons r.1 (p.set env r.2))) := rfl
 
-theorem Exp.run_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
-    (env : Env varTypes) :
-    (Exp.callRefB name req body args k).run calleeVals env =
-      (do let x ← body.run calleeVals (args.denote env); k.run calleeVals (.cons x.1 (args.writeBack env x.2))) := rfl
-
-theorem Exp.run_callSig {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs)
+theorem Exp.run_call {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs)
     (args : Args varTypes ps) (env : Env varTypes) :
     (Exp.call m args).run calleeVals env = (calleeVals.get m (args.denote env) : Id r.carrier) := rfl
 
-theorem Exp.run_callRefSig {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+theorem Exp.run_callRef {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
     (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (env : Env varTypes) :
     (Exp.callRef m args k).run calleeVals env =
@@ -684,10 +693,6 @@ theorem Exp.denoteM_loop_nil (oracle : Oracle) {varTypes : List Ty} {s u : Ty} (
   simp only [Exp.denoteM, Exp.denote, Carry.get, Carry.set]
   erw [loopDenote_unit]; rfl
 
-theorem Exp.denoteM_call (oracle : Oracle) {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp fnSigs ps r)
-    (args : Args varTypes ps) (env : Env varTypes) :
-    (Exp.callB name body args).denoteM oracle calleeSems env = body.denoteM oracle calleeSems (args.denote env) := rfl
-
 theorem Exp.denoteM_ok (oracle : Oracle) {varTypes : List Ty} {ε α : Ty} (a : Atom varTypes α) (env : Env varTypes) :
     (Exp.ok (ε := ε) a).denoteM oracle calleeSems env = pure (Except.ok (a.denote env)) := rfl
 
@@ -765,18 +770,11 @@ theorem Exp.denoteM_borrowMut2 (oracle : Oracle) {varTypes : List Ty} {t u v : T
       (do let r ← body.denoteM oracle calleeSems (.cons (p.get env).2 (.cons (p.get env).1 env))
           k.denoteM oracle calleeSems (.cons r.1 (p.set env r.2))) := rfl
 
-theorem Exp.denoteM_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} (name : String)
-    (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
-    (k : Exp fnSigs (r :: varTypes) u) (env : Env varTypes) :
-    (Exp.callRefB name req body args k).denoteM oracle calleeSems env =
-      (do let x ← body.denoteM oracle calleeSems (args.denote env)
-          k.denoteM oracle calleeSems (.cons x.1 (args.writeBack env x.2))) := rfl
-
-theorem Exp.denoteM_callSig (oracle : Oracle) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
+theorem Exp.denoteM_call (oracle : Oracle) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
     (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) (env : Env varTypes) :
     (Exp.call m args).denoteM oracle calleeSems env = calleeSems.get m (args.denote env) := rfl
 
-theorem Exp.denoteM_callRefSig (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+theorem Exp.denoteM_callRef (oracle : Oracle) {varTypes ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
     (m : FMem ⟨ps, .pair r (.tup os), req⟩ fnSigs) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (env : Env varTypes) :
     (Exp.callRef m args k).denoteM oracle calleeSems env =

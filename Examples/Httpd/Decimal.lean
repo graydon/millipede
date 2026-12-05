@@ -4,7 +4,7 @@ public import Examples.Httpd.OutBuf
 public import Examples.Httpd.Spec
 public import Millipede.Lib.Slice
 meta import Millipede.Lib.Slice
--- The flow checker walks the body of `Slice.reverse`, which is checked under no policy.
+-- The static cost bounds of Examples/Httpd/ServeCost.lean read the body of `Slice.reverse`.
 import all Millipede.Lib.Slice
 
 @[expose] public section
@@ -23,7 +23,6 @@ namespace Httpd
 
 open Millipede Millipede.Format Millipede.Lib Std.WP
 
-mp policy httpdPol
 
 set_option experimental.vcgen true
 

@@ -465,15 +465,6 @@ def denoteMLemmas : List Name :=
    ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2, ``Exp.denoteM_callRef,
    ``Exp.denoteM_guard, ``Exp.denoteM_loop, ``Exp.denoteM_loop_nil]
 
-/-- Lemmas for the `Id` view of a term that calls by signature. -/
-def runSigLemmas : List Name :=
-  (runLemmas.filter (· ∉ [``Exp.run_call, ``Exp.run_callRef])) ++ [``Exp.run_callSig, ``Exp.run_callRefSig]
-
-/-- Lemmas for the `StateM World` view of a term that calls by signature. -/
-def denoteMSigLemmas : List Name :=
-  (denoteMLemmas.filter (· ∉ [``Exp.denoteM_call, ``Exp.denoteM_callRef])) ++
-    [``Exp.denoteM_callSig, ``Exp.denoteM_callRefSig]
-
 /-- `Env.get env m` with as many leading `Env.cons` of `env` dropped as `m` has `Mem.there`, which
 is the value at `m` when `m` ends in `Mem.here` within them. One step of this procedure does what
 `Env.get_there` does in as many steps as the variable's depth. -/
@@ -544,7 +535,7 @@ def rewriteLemmas : List Name :=
   [``Exp.run_let, ``Exp.run_assign, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr,
    ``Exp.run_borrowMut, ``Exp.run_borrowMut2, ``Exp.run_callRef, ``Exp.denoteM_let, ``Exp.denoteM_assign,
    ``Exp.denoteM_put, ``Exp.denoteM_take, ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_borrowMut2,
-   ``Exp.denoteM_callRef, ``Exp.denoteM_extMut, ``Exp.run_callRefSig, ``Exp.denoteM_callRefSig]
+   ``Exp.denoteM_callRef, ``Exp.denoteM_extMut]
 
 /-- Run `x` with a bound on the depth of recursion that a long function body does not reach.
 `simp` and `whnf` recurse through a term to a depth that grows with its nesting, so a loop body of
@@ -652,64 +643,9 @@ partial def abstractLoopBounds (bs ns : Array Expr) (e : Expr) : Expr :=
     let j ← bs.idxOf? args[5]!
     some (mkAppN e.getAppFn ((args.map (abstractLoopBounds bs ns)).set! 5 ns[j]!))
 
-/-- A callee of a function, as its normal form is computed: the callee's Core term `g.exp` and
-its normal form `g`, both at the generic arguments of the call, and the equation between their
-views (`g.exp_run` or `g.exp_denoteM`) at the same arguments. -/
-structure CalleeEq where
-  exp : Expr
-  fn : Expr
-  eq : Expr
-
-/-- The normal form of the view `lhsOf e` of a Core term `e`, rewritten by `post`, and a proof
-that the view `stmtOf e`, definitionally equal to `lhsOf e`, equals it.
-
-Both are computed with every loop bound of `e` replaced by a local `n : Nat`, and every callee by
-locals for its term, its normal form and the equation between them, which `simp` uses in place of
-the callee's lemma. The proof is a function of these locals applied to the bounds and the callees.
-The kernel checks its body, including the definitional steps that `simp`, `post` and `stmtOf`
-leave, with the locals opaque: `forIn (upto n)` does not reduce and a callee does not unfold, so
-the cost of the check does not depend on the bound of any loop, the function's own or a callee's.
-With the literal bound and the callee's definition, the kernel can evaluate the loop symbolically
-whenever it compares two terms that differ by unfolding around it, at a cost that grows with the
-bound. -/
-def normalFormOfExp (e : Expr) (callees : Array CalleeEq) (lhsOf stmtOf : Expr → Expr)
-    (lemmas unfolds : List Name) (post : Expr → MetaM Expr) : MetaM (Expr × Expr) := do
-  let found ← IO.mkRef (#[] : Array Expr)
-  e.forEach fun s => do
-    if s.isAppOfArity ``Exp.loop 11 then
-      let b := s.getArg! 5
-      unless b.hasLooseBVars || b.isFVar || (← found.get).contains b do
-        found.modify (·.push b)
-  let bs ← found.get
-  -- A callee called twice, at the same generic arguments, is abstracted once.
-  let callees := callees.foldl (fun acc c => if acc.any (·.exp == c.exp) then acc else acc.push c)
-    #[]
-  let mut cDecls : Array (Name × Expr) := #[]
-  for c in callees do
-    cDecls := cDecls.push (`gExp, ← inferType c.exp)
-  withLocalDeclsDND (bs.mapIdx fun i _ => (Name.mkSimple s!"n{i}", mkConst ``Nat)) fun ns =>
-  withLocalDeclsDND cDecls fun gEs => do
-  let fnDecls ← callees.mapM fun c => return (`g, ← inferType c.fn)
-  withLocalDeclsDND fnDecls fun gFs => do
-  let olds := callees.map (·.exp) ++ callees.map (·.fn)
-  let news := gEs ++ gFs
-  let abs (t : Expr) : Expr := t.replace fun s => (olds.idxOf? s).map (news[·]!)
-  let hDecls ← callees.mapM fun c => return (`gEq, abs (← instantiateMVars (← inferType c.eq)))
-  withLocalDeclsDND hDecls fun gHs => do
-    let e' := abs (abstractLoopBounds bs ns e)
-    let (nf, prf) ← normalForm (lhsOf e') lemmas unfolds gHs
-    let nf ← post nf
-    -- The statement over the locals, so that the kernel compares the proof's type with it while
-    -- the bounds and callees are still opaque.
-    let prf ← mkExpectedTypeHint (← instantiateMVars prf) (← mkEq (stmtOf e') nf)
-    let nf := nf.replaceFVars (ns ++ news) (bs ++ olds)
-    -- One copy of each repeated subterm, which the kernel then checks once.
-    let prf := ShareCommon.shareCommon' (← mkLambdaFVars (ns ++ news ++ gHs) prf)
-    return (nf, mkAppN prf (bs ++ olds ++ callees.map (·.eq)))
-
 /-- The normal form of the view `lhsOf e fns` of a Core term `e` that calls by signature, where
 `fns` are the normal forms of its callees, rewritten by `post`, and a proof that the view
-`stmtOf e fns`, definitionally equal to `lhsOf e fns`, equals it. As in `normalFormOfExp`, every
+`stmtOf e fns`, definitionally equal to `lhsOf e fns`, equals it. Every
 loop bound and every callee's normal form is a local while `simp` runs, so the kernel checks the
 proof without unfolding a callee or evaluating a loop. -/
 def normalFormOfLexp (e : Expr) (fns : Array Expr) (lhsOf stmtOf : Expr → Array Expr → MetaM Expr)

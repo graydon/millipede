@@ -155,7 +155,7 @@ def deepFor (expName : Name) : MetaM Bool := do
 /-- The counts of overflow obligations and of other partial operations of a term, from
 `Exp.oblCount` reduced, for reports. -/
 def oblCounts (deep : Bool) (Γ expT e : Expr) : MetaM (Nat × Nat) := do
-  let r ← withTransparency .all <| reduce (mkApp4 (mkConst ``Exp.oblCount) (toExpr deep) Γ expT e)
+  let r ← withTransparency .all <| reduce (mkApp5 (mkConst ``Exp.oblCount) fsigNil (toExpr deep) Γ expT e)
   if r.isAppOfArity ``Prod.mk 4 then
     if let (some a, some b) := (r.appFn!.appArg!.nat?, r.appArg!.nat?) then return (a, b)
     if let (.lit (.natVal a), .lit (.natVal b)) := (r.appFn!.appArg!, r.appArg!) then return (a, b)
@@ -269,14 +269,14 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
   let kTrue (b : Expr) : MetaM Bool := return Kernel.isDefEqGuarded (← getEnv) {} b (mkConst ``Bool.true)
   -- Skip a term it cannot help with, which has no overflow obligation and an operation it never
   -- certifies.
-  unless ← kTrue (mkApp4 (mkConst ``Exp.anWorth) dE Γ expT expC) do return .none
+  unless ← kTrue (mkApp5 (mkConst ``Exp.anWorth) fsigNil dE Γ expT expC) do return .none
   -- The hand-back constructors of loop bodies, with nothing to prove by the kernel when there is
   -- no loop.
-  let hasLoop := mkApp4 (mkConst ``Exp.hasLoop) dE Γ expT expC
+  let hasLoop := mkApp5 (mkConst ``Exp.hasLoop) fsigNil dE Γ expT expC
   let hL? ← if Kernel.isDefEqGuarded (← getEnv) {} hasLoop (mkConst ``Bool.false) then
-      pure (some (mkApp5 (mkConst ``Exp.loopsOk_of_hasLoop) dE Γ expT expC
-        (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.false))))
-    else Millipede.Meta.tryProve (mkApp4 (mkConst ``Exp.LoopsOk) dE Γ expT expC) (← loopsOkTac expName)
+      pure (some (mkAppN (mkConst ``Exp.loopsOk_of_hasLoop) #[fsigNil, dE, Γ, expT, expC,
+        mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.false)]))
+    else Millipede.Meta.tryProve (mkApp5 (mkConst ``Exp.LoopsOk) fsigNil dE Γ expT expC) (← loopsOkTac expName)
   let some hL := hL? | do
     if trace then logInfo m!"analyser: `{declName}`: could not prove `LoopsOk`"
     return .none
@@ -311,7 +311,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     let hI ← holdsPrf items.toList env
     -- The kernel's verdict, computed synchronously. The declarations below are checked again,
     -- possibly asynchronously.
-    let safeBy := mkApp5 (mkConst ``Exp.safeBy) dE Γ expT isList expC
+    let safeBy := mkAppN (mkConst ``Exp.safeBy) #[fsigNil, dE, Γ, expT, isList, expC]
     let ok := Kernel.isDefEqGuarded (← getEnv) {} safeBy (mkConst ``Bool.true)
     let (nOv, nOther) ← if trace then oblCounts deep Γ expT expC else pure (0, 0)
     if ok then
@@ -329,11 +329,11 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
         (kernel evaluation of `Exp.safeBy`)."
       let body := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, Γ, expT, expC, env, w,
         mkAppN (mkConst ``Exp.safe_of_safeBy)
-          #[dE, Γ, expT, isList, expC, hL, mkConst anName, oracle, env, w, hI]]
+          #[fsigNil, dE, fenvNil, Γ, expT, isList, expC, hL, mkConst anName, oracle, env, w, hI]]
       return .full (← mkLambdaFVars ys body)
     -- Partial certification relaxes the overflow obligations it certifies.
     let aEnv := mkApp2 (mkConst ``AEnv.ofItvs) Γ isList
-    let relax := mkApp5 (mkConst ``Exp.relax) dE Γ expT expC aEnv
+    let relax := mkAppN (mkConst ``Exp.relax) #[fsigNil, dE, Γ, expT, expC, aEnv]
     let flagsE := mkApp3 (mkConst ``Prod.snd [1, 0]) (mkApp3 (mkConst ``Exp) fsigNil Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
     let some flags := kernelBools (← getEnv) flagsE | return .none
@@ -375,7 +375,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
         mkAppN p ys]
       let inner := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, oracle, Γ, expT, expC, env, w,
         mkAppN (mkConst ``Exp.safe_of_relax)
-          #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, oracle, env, w, hI, hR]]
+          #[fsigNil, dE, fenvNil, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, oracle, env, w, hI, hR]]
       mkLambdaFVars #[p] (← mkLambdaFVars ys inner)
     return .relaxed goalR expRName conv
 where

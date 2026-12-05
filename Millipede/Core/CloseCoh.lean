@@ -123,4 +123,9 @@ theorem FLib.closure_cons_of {fnSigs bodySigs : List FSig} {L : FLib [] fnSigs} 
     (L.cons n s fnRen b).closure = .cons n c Kc := by
   simp only [FLib.closure, hL, hρ, hc]
 
+theorem Exp.denote_of_close {fnSigs : List FSig} {K : Closure fnSigs} {varTypes : List Ty} {t : Ty}
+    {e : Exp fnSigs varTypes t} {c : Exp [] varTypes t} (hc : e.close K = c) (oracle : Oracle) (env : Env varTypes)
+    (w : World) : e.denote oracle (K.sem oracle) env w = c.denote oracle .nil env w := by
+  rw [← hc, Exp.close_denote]
+
 end Millipede

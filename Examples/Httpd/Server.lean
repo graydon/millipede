@@ -35,9 +35,7 @@ of moving the bytes behind it, and a `read` moves the bytes not yet used to the 
 byte is moved at most once.
 
 `classify` is the only function that reads the input's bytes, and its result `Dec` is all that
-`apply` learns of them. Its result is labelled untrusted, and the policy `httpdPol`, in force in
-every module of the server, makes it the endorser whose decision is trusted;
-Examples/Httpd/Flow.lean states what the program's check proves. A few of its tests can never fail,
+`apply` learns of them. A few of its tests can never fail,
 since the positions they test come from searches that stay within their bounds; they stand in for
 proofs of those bounds, which the automatic attempts did not find.
 -/
@@ -46,7 +44,6 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
-mp policy httpdPol
 
 set_option experimental.vcgen true
 
@@ -88,7 +85,7 @@ hold no end of the header block. The search for that end starts at `start`, so a
 few more bytes examines only those. The request's header block ends at `hdrEnd`, its request line
 at `lineEnd` with the LF at `lf`. Once the header block is complete the decision is made, and
 `send` says whether the whole request, body included, has arrived. -/
-mp def classify (s : &Sec .untrusted [UInt8; 1024]) (start : UInt64) : Sec .untrusted Dec := do
+mp def classify (s : &[UInt8; 1024]) (start : UInt64) : Dec := do
   let n := s.len.toUInt64
   let st := if start <= n then start else 0
   let blank := st +% findEnd (&s[st.toUsize...<s.len])

@@ -23,7 +23,6 @@ namespace Httpd
 
 open Millipede
 
-mp policy httpdPol
 
 /-- `mp_text n := "s"` defines `n` as an `mp def inline` returning the bytes of `s`, `n.bytes`, and
 the length `nLen`. -/

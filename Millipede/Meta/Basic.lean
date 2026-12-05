@@ -273,7 +273,7 @@ structure FnInfo where
   isRef : Bool
   /-- Whether the generated `f.Safe` theorem exists, which means the obligations were proved. -/
   hasSafe : Bool := true
-  /-- Whether the normal form `f` and its equations `f.exp_run` or `f.exp_denoteM` exist, which
+  /-- Whether the normal form `f` and its equations `f.lexp_run` or `f.lexp_denoteM` exist, which
   they do unless `mp.normalForm` is off. -/
   hasNf : Bool := true
   /-- For a generic definition, the number of `variable`s that every generated declaration takes

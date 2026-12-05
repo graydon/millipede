@@ -109,7 +109,7 @@ def jumps32Ref (x : UInt64) : UInt64 := Id.run do
 example : [0, 1, 5, 0x5555, 0xffffff, 123456789, 0xfedcba9876543210].all fun x =>
     (jumps32 x).run == jumps32Ref x := by decide
 
--- The proof of `jumps32.exp_run` rewrites the `let`s of the term with `Exp.run_let`, at least
+-- The proof of `jumps32.lexp_run` rewrites the `let`s of the term with `Exp.run_let`, at least
 -- as many times as there are distinct ones.
 open Lean in
 run_cmd do
@@ -119,9 +119,9 @@ run_cmd do
     let r ← IO.mkRef 0
     v.forEach fun s => if s.isAppOf c then r.modify (· + 1) else pure ()
     r.get
-  let lets ← count ``jumps32.exp ``Exp.let_
-  let rws ← count ``jumps32.exp_run ``Exp.run_let
+  let lets ← count ``jumps32.lexp ``Exp.let_
+  let rws ← count ``jumps32.lexp_run ``Exp.run_let
   unless lets ≤ rws do
-    throwError "`jumps32.exp_run` rewrites with `Exp.run_let` {rws} times, for {lets} `let`s"
+    throwError "`jumps32.lexp_run` rewrites with `Exp.run_let` {rws} times, for {lets} `let`s"
 
 end Millipede.Tests.LongBodies

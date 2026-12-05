@@ -14,8 +14,6 @@ public import Examples.Httpd.Response
 public import Examples.Httpd.Server
 public import Examples.Httpd.Main
 public import Examples.Httpd.ScanCheck
-public import Examples.Httpd.Flow
-public import Examples.Httpd.Policy
 public import Examples.Httpd.LineCost
 public import Examples.Httpd.HeaderCost
 public import Examples.Httpd.ParseCost
@@ -33,7 +31,5 @@ public import Examples.Lib.ByteBuf
 public import Examples.Lib.Units
 public import Examples.Top.Requests
 public import Examples.Top.Tally
-public import Examples.Format.Serve
-public import Examples.Format.ServeCode
 public import Examples.Lib.Utf8
 public import Examples.Lib.SliceView

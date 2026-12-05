@@ -2,7 +2,6 @@ module
 
 public import Millipede.Meta.MpDef
 public import Millipede.Format.Code
-public import Examples.Httpd.Policy
 meta import Millipede.Meta.MpDef
 meta import Millipede.Format.Code
 
@@ -28,7 +27,6 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
-mp policy httpdPol
 
 set_option experimental.vcgen true
 
