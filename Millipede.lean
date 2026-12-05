@@ -261,6 +261,7 @@ public import Millipede.Link.LinkPlacedI
 public import Millipede.Link.LinkComposeI
 public import Millipede.Link.BuildISim
 public import Millipede.Link.BuildISim.Placed
+public import Millipede.Link.BuildISim.Parts
 public import Millipede.Link.BuildISim.Export
 public import Millipede.Core.StackSig
 public import Millipede.Top.ModSrcI

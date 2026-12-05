@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.LinkComposeI
 public import Millipede.Link.BuildISim.Placed
+public import Millipede.Link.BuildISim.Parts
 
 @[expose] public section
 
@@ -26,8 +27,10 @@ are read off `Mod.buildPart`.
   `buildPart_built` and `PartBuilt.placed`.
 - `buildAll_built`: `Mod.buildAll` builds the modules' parts in order (`ModulesBuiltI`), from
   `foldlM_snoc_get`.
+- `buildAll_checked`: each module that `Mod.buildAll` compiles passed `Mod.checkModule`.
 - `buildAll_sound`: the bytes of modules that `Mod.buildAll` compiles and `Mod.linkImage` links are
-  sound for a program that the last part's root is, from `buildAll_built` and `modulesI_sound`.
+  sound for a program that the last module's root is, from `buildAll_built`, `partsLink` and
+  `PartsRoot.Statement` (Link/BuildISim/Parts) and `modulesI_sound`.
 -/
 
 namespace Millipede.Comp.X64
@@ -179,31 +182,38 @@ theorem parts_cImports {src m : ModSrcI} (h : m ∈ src.parts) : m.cImports = sr
     · cases h
   · rfl
 
+/-- Modules that `Mod.buildAll` compiles each passed their checks. -/
+theorem buildAll_checked {o : Compile.Options} {ms : List ModSrcI} {outs : List Mod.Out}
+    (h : Mod.buildAll o ms = .ok outs) : ∀ m ∈ ms, Mod.checkModule m = .ok () := by
+  unfold Mod.buildAll at h
+  cases hck : ms.forM Mod.checkModule with
+  | error e => simp [hck, bind, Except.bind] at h
+  | ok u =>
+    clear h
+    induction ms with
+    | nil => simp
+    | cons a ms ih =>
+      simp only [List.forM, bind, Except.bind] at hck
+      cases ha : Mod.checkModule a with
+      | error e => simp [ha] at hck
+      | ok v =>
+        simp only [ha] at hck
+        intro src hs
+        rcases List.mem_cons.1 hs with rfl | hs
+        · exact ha
+        · exact ih hck src hs
+
 /-- Modules without C functions that `Mod.buildAll` compiles give their parts built in order by
 `Mod.buildPart`, each against the signatures that the parts before it export. -/
 theorem buildAll_built {o : Compile.Options} {ms : List ModSrcI} {outs : List Mod.Out}
     (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = []) :
     ModulesBuiltI (Mod.buildPart o) (ms.flatMap ModSrcI.parts) outs := by
+  have hchk := buildAll_checked h
   unfold Mod.buildAll Mod.buildParts at h
   cases hck : ms.forM Mod.checkModule with
   | error e => simp [hck, bind, Except.bind] at h
   | ok u =>
     simp only [hck, bind, Except.bind] at h
-    -- every module passed its checks
-    have hchk : ∀ src ∈ ms, Mod.checkModule src = .ok () := by
-      clear h
-      induction ms with
-      | nil => simp
-      | cons a ms ih =>
-        simp only [List.forM, bind, Except.bind] at hck
-        cases ha : Mod.checkModule a with
-        | error e => simp [ha] at hck
-        | ok v =>
-          simp only [ha] at hck
-          intro src hs
-          rcases List.mem_cons.1 hs with rfl | hs
-          · exact ha
-          · exact ih (fun m hm => hc m (List.mem_cons_of_mem _ hm)) hck src hs
     obtain ⟨hl, -, hg⟩ := foldlM_snoc_get (f := fun outs p => Mod.buildPart o p fun n => (none : Option Mod.Sig).orElse fun _ => Mod.sigsOf outs n)
       (fun _ _ => by simp only [Except.bind]) _ [] outs h
     refine ⟨fun i m out hm ho => by simpa using hg i m out hm (by simpa using ho), by simpa using hl,
@@ -215,14 +225,15 @@ theorem buildAll_built {o : Compile.Options} {ms : List ModSrcI} {outs : List Mo
 
 /-- Modules without C functions that `Mod.buildAll` compiles under options `o`, linked by
 `Mod.linkImage` and written as an ELF file, give bytes sound for a program `p` that the root of the
-last of their parts is at the link's meaning, when the parts fit together (`LinkSrcI`) and
-`BuildISim.Statement` holds for `Mod.buildPart`. -/
+last module is at the link's meaning, when the modules fit together and their functions meet their
+contracts (`SrcLinkI`), and `BuildISim.Statement` and `PartsRoot.Statement` hold. -/
 theorem buildAll_sound {o : Compile.Options} (hB : BuildISim.Statement o (Mod.buildPart o))
-    {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image} {bs : List UInt8}
-    (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = [])
-    (hroot : RootOfI (ms.flatMap ModSrcI.parts) p) (hl : LinkSrcI (ms.flatMap ModSrcI.parts))
+    (hP : PartsRoot.Statement) {ms : List ModSrcI} {outs : List Mod.Out} {p : Program} {img : Image}
+    {bs : List UInt8} (h : Mod.buildAll o ms = .ok outs) (hc : ∀ m ∈ ms, m.cImports = [])
+    (hs : SrcLinkI ms) (hroot : RootSrcI ms p)
     (himg : Mod.linkImage (Mod.x64Tgt o) outs = .ok img) (hw : x64Linux.fmt.write img = .ok bs) :
     SoundFor x64Linux p bs :=
-  modulesI_sound hB (buildAll_built h hc) hroot hl himg hw
+  modulesI_sound hB (buildAll_built h hc) (hP o ms outs img p h himg hs hroot)
+    (partsLink (buildAll_checked h) hs) himg hw
 
 end Millipede.Comp.X64

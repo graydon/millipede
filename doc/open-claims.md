@@ -14,16 +14,15 @@ a theorem proves it or when it is listed here.
   stack bound of each part. They are to be proved over calls by signature, taking the meaning, safety and
   charge of each inlined import (`InlTable.Means`, `InlTable.Safe`, `InlTable.Charged`) from the body
   its interface carries.
-- `modulesI_sound` (Millipede/Link/LinkComposeI.lean) composes the parts that `Mod.buildPart` compiles,
-  each a `ModSrcI` (`ModSrcI.parts`), so it applies to the list of the modules' parts. No theorem yet
-  gives that list's `LinkSrcI` and `RootOfI` from the modules'. An own member's interface
-  (`ModSrcI.memberIface`) is its `f.iface`, the contract `mp def` proved. An exported member keeps its
-  declared ceilings, which importers in other modules import, and a member the module keeps to itself
-  has its ceilings raised to the module's static bounds. What is missing is the theorem that each member part meets that interface
-  (`ExportIfaceOk` of the part's one export from the member's `f.lsafe` and `f.spec`) and that a
-  caller part's `OwnSafe` holds under its callees' interfaces, which `f.lsafe` states for `f.lexp`.
-  A hand-written module that gives a member no interface still gets one whose postcondition always
-  holds.
+- `PartsRoot.Statement` — Millipede/Link/BuildISim/Parts.lean — that a program that the root of the
+  last source module is at the link of the sources (`RootSrcI`) is the root of the last part at the
+  link of the parts (`RootOfI`). It needs the parts' meaning of each own function to equal the source
+  module's (`FLib.sem`), by induction in link order, with each import resolving to one export because
+  the link refuses two exports of one name. `partsLink` proves the parts' `LinkSrcI` from the
+  per-function facts in `SrcLinkI`: each member part's contract (`ExportIfaceOk`, its `f.spec` with
+  its declared charge and stack) and `f.lsafe` as `MpDef.LSafe.Statement` of its term. `SrcLinkI` also
+  asks that no two interfaces of a module name one own function and that each inline function calls
+  only functions defined before it; `Mod.checkModule` does not check either yet, and should.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.costModel`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
