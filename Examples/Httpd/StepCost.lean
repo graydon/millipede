@@ -4,7 +4,7 @@ public import Examples.Httpd.ClassifyCost
 public import Examples.Httpd.ServeCost
 public import Examples.Httpd.Main
 public import Millipede.Opt.Steps
-public import Millipede.Top.Sound
+public import Millipede.Top.Compile
 -- The bound reads the bodies of the step and of the two functions it inlines.
 import all Examples.Httpd.Server
 import all Examples.Httpd.Main

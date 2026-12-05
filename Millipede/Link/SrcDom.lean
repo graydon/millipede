@@ -155,13 +155,6 @@ theorem ExportFn.refs {x : ExportSite} {f : FnDef} :
   | .added hx => fun _ hn => ⟨f, List.mem_of_find?_eq_some hx, hn⟩
   | .lowered _ _ _ refs _ _ => refs
 
-/-- A table whose functions `T₁` come first reads a function of `T₁` by its name through
-`Mod.resultDef`. -/
-theorem resultDef_append_of_get {T₁ T₂ : FnTable} {n : String} {f : FnDef} (h : T₁.get? n = some f) :
-    Mod.resultDef (T₁ ++ T₂) n = some f := by
-  simp only [Mod.resultDef, FnTable.get?, List.find?_append] at h ⊢
-  rw [h]; rfl
-
 /-- Every import `g` of a module whose frames start at slot `k`, whose signature is `sigs[g]`, is
 the compiled export of the added function of `extras` that the signature names. Its precondition
 follows from that function's safety precondition and its outcome is one the function gives

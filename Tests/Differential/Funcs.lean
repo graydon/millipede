@@ -1,10 +1,10 @@
 module
 
 public import Millipede.Meta.MpDef
-public import Millipede.Top.Sound
+public import Millipede.Top.Compile
 public import Millipede.Top.Examples
 meta import Millipede.Meta.MpDef
-meta import Millipede.Top.Sound
+meta import Millipede.Top.Compile
 meta import Millipede.Top.Examples
 
 @[expose] public section

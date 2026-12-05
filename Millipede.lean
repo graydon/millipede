@@ -68,7 +68,6 @@ public import Millipede.Target.SelMem
 public import Millipede.Target.SelRun
 public import Millipede.Target.Budget
 public import Millipede.Target.SelSim
-public import Millipede.Target.SelLower
 public import Millipede.Target.SelFrame
 public import Millipede.Target.SelBlocks
 public import Millipede.Target.PMove
@@ -81,8 +80,6 @@ public import Millipede.Opt.RefSite
 public import Millipede.Opt.Rules
 public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
-public import Millipede.Top.Sound
-public import Millipede.Target.X64.Pipeline
 public import Millipede.Top.Examples
 public import Millipede.Top.Ledger
 public import Millipede.Top.Driver

@@ -10,73 +10,11 @@ public import Millipede.Compile.LowerCalls
 /-!
 # The open statements of the link proof under the final calling convention
 
-The link proof composes modules that each call the others by the C ABI. It rests on two facts that
-are stated here, so that the modules that cite them need not import their proofs, and proved in
-Millipede/Link/X64Call.lean and SrcRoot.lean.
-
-- `X64.CallExt.Statement`: a function of the selected program entered by an outside caller runs
-  along its Lin run, which starts from the function's own block placed by `Conv.startOf` at
-  `extRootWord`, with the stack oracle of the machine run from the entry, to the end `ExtEnd`.
-- `Flat.lowerEntry.Statement`: the lowering of a function whose parameters and result are words,
-  run from the root block of a start as its own block, reaches the Core result.
-
-Each statement is checked on a concrete instance where its parts are decidable.
+The link proof relies on one fact stated here, so that the modules that cite it need not import its
+proof, and proved in Millipede/Link/SrcRoot.lean. `Flat.lowerEntry.Statement` says that the lowering
+of a function whose parameters and result are words, run from the root block of a start as its own
+block, reaches the Core result.
 -/
-
-namespace Millipede.X64
-
-open Sel
-
-/-- A call of function `g` of the selected program under the standard convention from outside the
-program. From an `ExtEntry` state, whenever the Lin run of `g` from a frame that agrees with the
-location registers on every location live at `g`'s entry, the bytes of memory and the world, and
-the start rooted at `g`'s own block at word `extRootWord` with the stack oracle of the program's
-machine run from the entry, reaches `ret` with nothing suspended or halts, the machine runs to the
-end that `ExtEnd` describes. Every state of the run is within the stack bound, and the machine
-executes at most `g`'s entry sequence, the certified potential of `g`'s entry, the Lin clock and
-eight more instructions. -/
-def CallExt.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : Lin.Prog) (A : Asm.Prog arch)
-    (symTab : String → Option UInt64) (lo N g : Nat) (fn : Lin.Fn) (costModel : CostModel)
-    (Ct : Sel.Cert) (v : Int) (oracle : Oracle) (m₀ : State) (fr : Flat.Frame) (d : Nat)
-    (s : Lin.State) (cy : Nat),
-    KC k c → SelectedWith k c mb lf P A → P.Wf → (∀ g, Sel.HasCode P g) →
-    Sel.budgetOk (counts k c mb (lf.live P)) costModel P Ct = true →
-    P.funs[g]? = some fn → (Lin.needs (frameModel.words k c) P.funs).getD g 0 ≤ 8 * N →
-    Ct g 0 = some v → ExtEntry k c mb P A symTab lo N g m₀ →
-    (∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true → x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) →
-    let ra := word m₀.mem lo (N - 1)
-    let regs := fun x => m₀.regs.gpr (keptReg x)
-    let C := conv k c mb {} (.ext g ra regs) lf
-    (Lin.sem costModel P).run oracle ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0,
-        Blocks.start (C.startOf P lo g (Sel.ownRun linux C P A symTab oracle m₀).oracle m₀.mem.bytes
-          (extRootWord k c P g N))⟩ d = some s →
-    (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) →
-    ∃ e t, M.run oracle (m₀, cy) e = some t ∧
-      (t.2 : Int) ≤ cy + ((entryIs (abiW k c fn) (saveBase k c fn) (Sel.abiSaveList k P fn)).length) + v + s.clock + 8 ∧
-      RunAll oracle (SpBound C P lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P lo N g ra regs s t.1
-
-/-- An export of 24 data bytes and an 8-location frame, called from outside a program whose entry
-is another function. -/
-def extDemo : Lin.Prog :=
-  { funs := [{ name := "main", frame := 0, code := [.ret], ret := [] },
-             { name := "x", frame := 8, code := [.ret], ret := [], data := 24 }], main := 0 }
-
-/-- The export's frame ends just below the saved frame-pointer word `N - 2` of a 64-word window,
-and its block of 24 bytes, at word `extRootWord + dataOff`, lies inside that frame. -/
-example : extRootWord 3 2 extDemo 1 64 + abiW 3 2 (calleeFn extDemo 1) = 62 ∧
-    8 * (extRootWord 3 2 extDemo 1 64 + dataOff 3 2 (calleeFn extDemo 1)) + 24 ≤
-      8 * (extRootWord 3 2 extDemo 1 64 + abiW 3 2 (calleeFn extDemo 1)) := by decide
-
-/-- The start rooted at the export has the export's block as its root block, at the frame's data
-words, with its `below` at the frame word. -/
-example (so : StackOracle) (h : Flat.Heap) :
-    ((conv 3 2 {}).startOf extDemo 0 1 so h (extRootWord 3 2 extDemo 1 64)).root =
-      ⟨Sel.wa 0 (extRootWord 3 2 extDemo 1 64 + dataOff 3 2 (calleeFn extDemo 1)), 24,
-        Sel.wa 0 (extRootWord 3 2 extDemo 1 64)⟩ := rfl
-
-end Millipede.X64
 
 namespace Millipede.Flat
 

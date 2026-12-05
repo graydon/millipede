@@ -747,20 +747,6 @@ theorem rcRun_all {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts 
       rw [hs'] at hd
       exact rcRun_all hS hb hQ d (Or.inr ⟨hh, hw, rfl⟩) hsp hd
 
-/-- At a reactor-step boundary the potential is `0`. -/
-theorem rcRun_boundary {costModel : CostModel} (hS : S.Laws) (hb : budgetOk S.counts costModel P N = true)
-    {u : Lin.State} {t : (M abi).State} {q : Int} (hR : RcRun S N oracle m₀ u t q)
-    (hbd : u.world.halted = false → u.stack = [] ∧
-      ∃ fn l, P.funs[u.fn]? = some fn ∧ fn.code[u.pc]? = some (.jz (.imm 1) l)) : q = 0 := by
-  rcases hR with ⟨hM, hp, rfl⟩ | ⟨_, _, rfl⟩
-  · obtain ⟨hst, fn, l, hf, hi⟩ := hbd (hS.run _ _ _ _ hM).1
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hp.1
-    have hok := (budgetOk_spec hb).2 u.fn fn hf u.pc _ hi v hv
-    have h1 : ((1 : UInt64) = 0) = False := by decide
-    simp only [instrOk, h1, ite_false, Bool.and_eq_true, decide_eq_true_eq] at hok
-    rw [pot_eq hv, hst, hok.2]; rfl
-  · rfl
-
 end Rc
 
 end Millipede.Sel

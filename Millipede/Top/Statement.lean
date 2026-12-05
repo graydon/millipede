@@ -36,7 +36,7 @@ The proof works with `Program.sem p oracle costModel`, the source semantics at t
 steps, as a `Sem` whose state `k` is the number of reactor steps done, with `init` as step 0. Its
 trace is `p.events oracle (k-1)` and its clock is the sum of the steps that the source semantics
 takes in the reactor steps done, which each stay within the static step bound. The passes'
-simulations compose with `FwdSim.comp`, and `Top/Sound.lean` assembles them.
+simulations compose with `FwdSim.comp`.
 
 `SoundFor t p bs` is the conclusion of the statement for one program and one list of bytes, with
 no compiler in it, so a corollary stated over it applies to the bytes of any compile, whole

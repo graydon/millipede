@@ -379,44 +379,6 @@ theorem oreturns_flex {costModel : CostModel} {P : Lin.Prog} {I : List Imp}
   simp only [RegAlloc.instrOk] at hins
   exact RegAlloc.opsOk_eval hR'.frame hins
 
-/-- The calls of imports that a run makes from a state related by `ORel` to the start of a run
-that stops meet the imports' preconditions when the calls of the run that stops do. Up to the
-stop the two runs stay related, and related states call one import with the same live argument
-words, memory and world; after the stop the second run stays where it stopped. -/
-theorem callsMeet_flex {costModel : CostModel} {P : Lin.Prog} {I : List Imp}
-    {lf : RegAlloc.LiveFn} (hI : ImpsFlex P lf I) {oracle : Oracle} {s u e : State} {n : Nat}
-    (hR : ORel P lf s u) (hC : CallsMeet costModel P I oracle s) (hn : (osem costModel P I).run oracle s n = some e)
-    (he : OFinal P e) : CallsMeet costModel P I oracle u := by
-  have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
-    fun lv h => lf.ok P lv h
-  -- the calls of the second run up to the stop are calls of related states
-  have hle : ∀ m y im args d, m ≤ n → (osem costModel P I).run oracle u m = some y → y.world.halted = false →
-      impAt P I y = some (im, args, d) → im.pre oracle (args.map (Operand.eval y.frame)) y.mem y.world := by
-    intro m y im args d hm hy hyw hi
-    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (S := osem costModel P I) hm (by rw [hn]; rfl))
-    obtain ⟨y', hy', hRxy⟩ := orun_flex hI m hR hC hx
-    rw [hy] at hy'; cases hy'
-    rcases hRxy with hRxy | ⟨hh, hw, -, -⟩
-    · obtain ⟨hfu, hpcu, hwu⟩ := (RegAlloc.Live.flex P lf).same hRxy
-      have hix : impAt P I x = some (im, args, d) := by rw [← impAt_congr hfu hpcu]; exact hi
-      obtain ⟨fn, g, hf, hc, hI'⟩ := impAt_eq_some.1 hix
-      have hxw : x.world.halted = false := by rw [← hwu]; exact hyw
-      have hp := hC m x im args d hx hxw hix
-      obtain ⟨hmem, -⟩ := R_mem hRxy
-      rw [hmem, hwu, ← ((hI g im hI').1 oracle _ _ (args_flex hck hRxy hf hc) x.mem x.world).2.2]
-      exact hp
-    · rw [hw, hh] at hyw; cases hyw
-  intro m y im args d hy hyw hi
-  rcases Nat.le_total m n with hm | hm
-  · exact hle m y im args d hm hy hyw hi
-  · -- after the stop the second run stays at its state at the stop
-    obtain ⟨y', hy', hRe⟩ := orun_flex hI n hR hC hn
-    obtain ⟨d', rfl⟩ := Nat.exists_eq_add_of_le hm
-    rw [Sem.run_add_of hy'] at hy
-    rw [orun_from_final (hRe.final he) hy] at hyw hi ⊢
-    exact hle n y' im args d (Nat.le_refl _) hy' hyw hi
-
 /-! ## The function that returns -/
 
 /-- The activations `st` under a running function `f` come down to `root` at the bottom: `f` is

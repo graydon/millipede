@@ -3,7 +3,7 @@ module
 public import Tests.KVSpec
 public import Tests.FormatKVSrv
 public import Millipede.Top.Behaviour
-public import Millipede.Top.Sound
+public import Millipede.Top.Compile
 meta import Tests.KVSpec
 meta import Tests.FormatKVSrv
 meta import Millipede.Top.Behaviour

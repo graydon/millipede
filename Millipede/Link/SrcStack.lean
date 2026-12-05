@@ -405,16 +405,6 @@ theorem Exp.stackHooks_of {frameModel : FrameModel} {hooks : String → Option N
     simp only [Exp.StackHooks, Exp.Coh, Exp.refCallees, List.mem_append] at he hr ⊢
     all_goals first | trivial | (and_intros <;> apply_assumption <;> first | exact he | exact he.1 | exact he.2 | exact he.2.1 | exact he.2.2 | (intro n hn; apply hr; simp [hn]))
 
-/-- The frame of the callee that a call of a word-returning `body` lowers to is within the frame
-that Core charges the call. -/
-theorem calleeOf_frame_le (frameModel : FrameModel) {ps : List Ty} {r : Ty} (name : String)
-    (body : Exp [] ps r) (hwr : body.wordRet = true) :
-    frameModel.frame (Flat.calleeOf name body).frame ≤ frameModel.frame (frameWords (calleeWords body)) := by
-  have := Flat.callee_frame_le_word frameModel body (k := Flat.FR) (by
-    simp only [Exp.wordRet, Bool.and_eq_true] at hwr; exact hwr.1)
-  simp only [Flat.calleeOf, hwr, ↓reduceIte]
-  simpa [Flat.slotsIn_paramLocs] using this
-
 /-! ## The passes keep the open bound -/
 
 /-- A pass that rewrites function `fn` into `fn'` makes its frame cost no more under `frameModel'`
@@ -543,18 +533,6 @@ theorem needsOpen_view_le {frameModel frameModel' : FrameModel} {I : List Imp} {
     have hn : ¬ i < base := by omega
     simp only [hn, ite_false] at hf hf'
     exact h _ _ _ hf hf'
-
-/-- The open bound depends on the imports only through their declared stacks, which moving an
-import's arguments keeps. -/
-theorem needsOpen_impsBefore (frameModel : FrameModel) (maps : Array (Array RegAlloc.LocMap))
-    (I : List Imp) (V : Lin.Prog) :
-    needsOpen frameModel (impsBefore maps I) V = needsOpen frameModel I V := by
-  have hs : (impsBefore maps I).map (·.stack) = I.map (·.stack) := by
-    apply List.ext_getElem (by simp [impsBefore])
-    intro n h1 h2
-    simp [impsBefore, Imp.before]
-  simp only [needsOpen, hs]
-  rw [show (impsBefore maps I).length = I.length by simp [impsBefore]]
 
 /-- The open bound of a compiled export of a module of the driver's split, after the passes, is at
 most its bound before them counted in whole frames: identity operations, the branch pass and the

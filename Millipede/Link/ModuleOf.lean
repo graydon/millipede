@@ -183,10 +183,6 @@ theorem endOf_rets_running {lent : List (UInt64 × Nat)} {h : UInt64 → UInt8} 
     (hh : o'.world.halted = false) : (endOf lent h n o').rets = o'.rets := by
   simp [endOf, hh, Outcome.keep]
 
-/-- With no writable lent range, every end keeps the entry's bytes. -/
-theorem endOf_bytes_nil (h : UInt64 → UInt8) (n : Nat) (o' : Outcome) : (endOf [] h n o').bytes = h := by
-  unfold endOf; split <;> simp [Outcome.keep]
-
 namespace Part
 
 variable (P : Part)
@@ -246,16 +242,6 @@ def Words : Prop := ∀ j, (P.conv j).Words
 /-- A function that takes only words is lent no range. -/
 theorem lent_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) : P.lent j vs = [] :=
   SigConv.lent_words hw vs
-
-/-- A function that takes only words is lent no shared range. -/
-theorem shared_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) : P.shared j vs = [] := by
-  simp [shared, SigConv.shared, SigConv.ranges_words hw]
-
-/-- A function that takes only words starts from the root block alone. -/
-theorem blocksAt_words {j : Nat} (hw : (P.conv j).Words) (vs : List UInt64) (h : Flat.Heap)
-    (so : StackOracle) (root : Millipede.Block) :
-    P.blocksAt j vs h so root = Blocks.start (rootStart h so root) := by
-  simp [blocksAt, lentBlocks, SigConv.ranges_words hw, Blocks.start]
 
 /-- What the open Lin call of the module's own function `j` answers, with the imports `I`: from a
 frame with the argument words in their pinned locations, the outcome with which it returns from
@@ -542,13 +528,6 @@ theorem ImpShapeW.onOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h 
 theorem ImpShapeW.preOnOwned {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
     e.PreOnOwned := h.preOnLent.preOnOwned h.sharesNone
 
-/-- The open semantics' import of an import lent no byte is lent no byte. -/
-theorem ImpShapeW.lendsNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e) :
-    (e.imp k).LendsNone := by
-  rintro vs y (⟨r, hr, hin⟩ | ⟨r, hr, -⟩)
-  · exact h.ownsNone _ y ⟨r, hr, hin⟩
-  · simp [Export.imp, h.sharesNone] at hr
-
 /-- An import lent no byte lends bytes that lie in any blocks. -/
 theorem ImpShapeW.lentNone {k c : Nat} {out : Mod.Out} {g : Nat} {e : Export} (h : ImpShapeW k c out g e)
     {vs : List UInt64} {live lent : List Block} : LentIn e vs live lent :=
@@ -559,15 +538,6 @@ theorem ImpShapeW.toAll {k c : Nat} {out : Mod.Out} {imps : List Export}
     (h : ∀ g e, imps[g]? = some e → ImpShapeW k c out g e) :
     ∀ g e, imps[g]? = some e → ImpShape k c out g e :=
   fun g e he => (h g e he).toImpShape
-
-/-- The imports of a list whose members are lent no byte are lent no byte. -/
-theorem ImpShapeW.lendsNoneAll {k c : Nat} {out : Mod.Out} {imps : List Export}
-    (h : ∀ g e, imps[g]? = some e → ImpShapeW k c out g e) :
-    ∀ g im, Imp.ofList (imps.map (Export.imp k)) g = some im → im.LendsNone := by
-  intro g im him
-  obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp k = im := by
-    simpa [List.getElem?_map] using him
-  exact (h g e he).lendsNone
 
 /-- The stack that the open semantics counts for an import that can stand for a signature covers
 the frame of the signature's stub. -/

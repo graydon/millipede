@@ -136,15 +136,6 @@ structure LentPre (sg : Sig) (args : List UInt64) (s : MState Regs) : Prop where
   /-- every shared or owned byte lies below `2^47` -/
   canon : ∀ a, sg.Shared args a ∨ sg.Owned args a → a.toNat < 2 ^ 47
 
-/-- A call that lends no shared range and whose owned bytes lie below `2^47` meets `LentPre`. -/
-theorem LentPre.of_noShared {sg : Sig} {args : List UInt64} {s : MState Regs}
-    (hs : sg.shared args = []) (hown : ∀ a, sg.Owned args a → a.toNat < 2 ^ 47) :
-    LentPre sg args s where
-  readable a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
-  apart a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
-  window a ha := by obtain ⟨r, hr, -⟩ := ha; simp [hs] at hr
-  canon a ha := ha.elim (fun ⟨r, hr, _⟩ => by simp [hs] at hr) (hown a)
-
 /-- Machine state `s` is at the entry of a call of the code at `m` with signature `sg` and
 argument words `args`. -/
 structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : Prop where

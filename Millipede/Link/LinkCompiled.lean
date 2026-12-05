@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Object.FnDistinct
 public import Millipede.Link.LinkShape
 
 @[expose] public section

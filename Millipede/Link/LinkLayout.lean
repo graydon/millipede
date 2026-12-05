@@ -410,11 +410,4 @@ theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves avai
   | _, _ :: _, ⟨hi, _⟩, 0, _, h => by cases h; exact hi
   | _, _ :: _, ⟨_, hr⟩, m + 1, P, h => Resolves.get hr m P h
 
-/-- The outputs of the modules of a link are the outputs of its compiled modules. -/
-theorem linkMods_outs (parts : List Part) : (linkMods parts).map (·.1.out) = outsOf parts := by
-  apply List.ext_getElem?
-  intro i
-  simp only [List.getElem?_map, linkMods_get, outsOf, Option.map_map]
-  rfl
-
 end Millipede.Comp.X64

@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Compile.LowerStack
 public import Millipede.Link.SrcLin
 public import Millipede.Link.OpenRenum
 public import Millipede.Link.SrcPass
@@ -662,18 +663,6 @@ structure OpenProgFacts (V Q : Lin.Prog) (I J : ImpMap) (renumbering : Nat → N
   /-- the function at the new number has the block size `dataSize` -/
   data : ∃ lfn : Lin.Fn, Q.funs[renumbering g]? = some lfn ∧ lfn.data = dataSize
 
-/-- The export's function in the view has the block size of its function in the program, because
-renumbering keeps a function's block. -/
-theorem OpenProgFacts.dataPre {V Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat → Nat}
-    {keep : Nat → Bool} {g : Nat} {body : Stmt} {ret : List Operand} {frame dataSize : Nat}
-    (F : OpenProgFacts V Q I J renumbering keep g body ret frame dataSize) :
-    (V.funs[g]?.map (·.data)).getD 0 = dataSize := by
-  obtain ⟨fn, hfn⟩ := Option.isSome_iff_exists.1 (F.renum.exists_fn _ F.kept)
-  obtain ⟨n, hq⟩ := F.renum.funs _ _ F.kept hfn
-  obtain ⟨lfn, hl, hd⟩ := F.data
-  rw [hq] at hl; cases hl
-  simpa [hfn, Lin.Fn.renN] using hd
-
 /-- For an export of a compiled module of the driver whose function has the facts `ExportCode`, the
 module's view before the passes renumbers into `openProg`, which holds the export's body compiled
 at the new number of the export's function and a self-jump. The table lowering holds the export's
@@ -913,57 +902,5 @@ theorem openProg_impsMatch {o : Compile.Options} {modOf : String → String} {to
   obtain ⟨l', hl', hall⟩ := driverSplit_openChecked hsplit
   rw [hl] at hl'; cases hl'
   exact impsMatch_named (P := openProg extras l) (Mod.openCheck_named (hall P.s (List.mem_map_of_mem hP)).check I)
-
-/-- In a module of the driver's split, a function `gf` of `openProg` that holds an import `im` of
-the renumbered imports is the function at the new number of an import `g` of the module, and it
-has the block size of the frame of each added function that returns words and that the import's
-signature names. The function there has the import's name, which no other function of `openProg`
-shares (`Mod.openCheck_import`, `Mod.openCheck_named`), and the added function's table function
-has a name that names it (`driverSplit_hoist`, `openProg_agrees`), so they are one. -/
-theorem openProg_impData {o : Compile.Options} {modOf : String → String} {top : String}
-    {extras : FnTable} {p : Program} {parts : List Part} {P : Part} {l : Compile.Lowered}
-    (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (parts.map (·.s))) (hP : P ∈ parts)
-    (run : Mod.ModRun (Mod.x64Tgt P.o) P.o P.s P.out P.passes) (hcoh : extras.Coh)
-    (hl : Compile.lowerAt (Mod.optimized o x64Linux p (extras.map (·.name))) = .ok l)
-    {J : ImpMap} {n : Nat} {im : Imp} {gf : Lin.Fn}
-    (hn : openImps (openRenOf modOf top o extras l P.s) P.s.imports.length J n = some im)
-    (hgf : (openProg extras l).funs[n]? = some gf) :
-    ∃ g sg, J g = some im ∧ P.out.imports[g]? = some sg ∧
-      ∀ f : FnDef, extras.get? sg.name = some f → f.body.wordRet = true →
-        gf.data = (callFrame f.body).data := by
-  -- the driver's check of the module
-  obtain ⟨l', hl', hall⟩ := driverSplit_openChecked hsplit
-  rw [hl] at hl'; cases hl'
-  have C := hall P.s (List.mem_map_of_mem hP)
-  -- the import at `n`, and the uniqueness of its function's name
-  obtain ⟨fn₂, hfn₂, -, huniq⟩ := Mod.openCheck_named C.check J n im hn
-  have hfn₂' : (openProg extras l).funs[n]? = some fn₂ := hfn₂
-  rw [hfn₂'] at hgf; cases hgf
-  unfold openImps at hn
-  cases hfind : (List.range P.s.imports.length).find?
-      (fun g' => openRenOf modOf top o extras l P.s g' == n) with
-  | none => rw [hfind] at hn; cases hn
-  | some g =>
-  rw [hfind] at hn
-  have hglt : g < P.s.imports.length := List.mem_range.1 (List.mem_of_find?_eq_some hfind)
-  have hgn : openRenOf modOf top o extras l P.s g = n := by simpa using List.find?_some hfind
-  obtain ⟨sg, hg⟩ : ∃ sg, P.out.imports[g]? = some sg :=
-    ⟨_, List.getElem?_eq_getElem (by rw [run.base]; exact hglt)⟩
-  refine ⟨g, sg, hn, hg, fun f hx hwr => ?_⟩
-  -- the function at the import's new number has the import's name
-  obtain ⟨fn, hfn, hname, -⟩ := Mod.openCheck_import C.check hglt
-  have hfn' : (openProg extras l).funs[n]? = some fn := by rw [← hgn]; exact hfn
-  rw [hfn'] at hfn₂'; cases hfn₂'
-  have hsg : P.s.imports.getD g "" = sg.name := by
-    rw [← run.names]; simp [hg]
-  -- the added function's table function, at the same number
-  have hfname : f.name = sg.name := FnTable.get?_name hx
-  obtain ⟨g', fn', fs, hfs, hg', -, -, hn', -, -, -, hd'⟩ :=
-    driverSplit_hoist hsplit hcoh (hfname ▸ hx) hwr l
-  obtain ⟨lfn, hlfn, -, -, -, hno, hld⟩ := openProg_agrees hfs g' fn' hg'
-  by_cases heq : g' = n
-  · rw [heq, hfn'] at hlfn; cases hlfn
-    exact hld.trans hd'
-  · exact absurd (by rw [hname, hsg, ← hfname, ← hn']; exact hno) (huniq g' lfn heq hlfn)
 
 end Millipede.Comp.X64

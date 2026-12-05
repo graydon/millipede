@@ -372,27 +372,6 @@ theorem Part.viewFlex {P : Part} (C : P.CompiledI) (hne : P.passes.p ≠ []) {im
     rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
     exact hsh.retsLen oracle _ h w (argWords_length _ _ _) hw hpre
 
-/-- The cost of an export of a compiled module in a caller's open semantics is the clock that the
-contract chooses for the export's own open call, because the part of its bound that the caller's
-budget pays is the constant of that bound. -/
-theorem Part.exp_imp_cost (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) (k : Nat)
-    (oracle : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World) :
-    ((P.exp imps j fn).imp k).cost oracle vs h w =
-      (answerOf (P.answers (imps.map (Export.imp P.k)) j) oracle
-        (argWords k (P.exp imps j fn).sig vs) h w).2 := by
-  simp [Export.imp, Part.exp, Part.sig, Answers.cost]
-
-/-- On the export's domain, the export's meaning and cost in a caller's open semantics are an
-outcome and the clock that the export's open call answers from its argument words. -/
-theorem Part.exp_imp_answers (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) (k : Nat)
-    (oracle : Oracle) (vs : List UInt64) (h : Flat.Heap) (w : World)
-    (hx : ∃ o clk, P.answers (imps.map (Export.imp P.k)) j oracle
-      (argWords k (P.exp imps j fn).sig vs) h w o clk) :
-    P.answers (imps.map (Export.imp P.k)) j oracle (argWords k (P.exp imps j fn).sig vs) h w
-      (((P.exp imps j fn).imp k).mean oracle vs h w) (((P.exp imps j fn).imp k).cost oracle vs h w) := by
-  rw [P.exp_imp_cost]
-  exact answerOf_spec hx
-
 /-! ## Every import of a link of compiled modules -/
 
 /-- Any import signature and any export signature of the compiled modules `ps` that carry one name
@@ -644,18 +623,6 @@ theorem osep_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.
     rw [Sem.run_add_of hy'] at hu
     rw [orun_from_final (hRe.final he) hu]
     exact hsep e y' hRe (hsepx N e hN)
-
-/-- The guard `OApartWhile` holds from a frame that agrees on the locations live at the entry when it
-holds from the first frame, whose call returns and whose calls of imports meet their preconditions
-(`osep_flex`). -/
-theorem oapart_flex {cm : CostModel} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
-    {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv) (hI : ImpsFlex P lf I) {oracle : Oracle}
-    {g : Nat} {f f' : Flat.Frame} (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Flat.Heap}
-    {w : World} {b : Blocks} {o : Outcome} {clk : Nat}
-    (hap : OApartWhile cm P I oracle (linEntry g f h w b)) (hC : CallsMeet cm P I oracle (linEntry g f h w b))
-    (hr : OReturns cm P I oracle g f h w b o clk) : OApartWhile cm P I oracle (linEntry g f' h w b) :=
-  fun n u hu _ => osep_flex hlv hI hag
-    (fun k x hx => hap k x hx fun m y im args d _ hy hw hi => hC m y im args d hy hw hi) hC hr n u hu
 
 /-- The guard `OApartSafeWhile` holds from a frame that agrees on the locations live at the entry
 when it holds from the first frame, whose call returns, whose calls of imports meet their

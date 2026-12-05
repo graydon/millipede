@@ -5,7 +5,7 @@ public import Millipede.Meta.FormatGen
 public import Millipede.Meta.EmitUnit
 public import Millipede.Top.BuildOne
 public import Millipede.Top.Behaviour
-public import Millipede.Top.Sound
+public import Millipede.Top.Compile
 meta import Millipede.Format.ServeCode
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.EmitUnit

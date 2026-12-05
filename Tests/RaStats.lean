@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.Sound
+public import Millipede.Top.Compile
 public import Millipede.RegAlloc.Alloc
 
 @[expose] public section

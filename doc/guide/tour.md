@@ -531,7 +531,7 @@ optimised program, `compile` tries ever shorter prefixes of the list of passes. 
 differential suite the passes remove about a fifth of the static instructions.
 
 Where this lives: `Millipede/Opt/`: Pass (`Pass.apply`), Rewrite (`Pass.bu`), Subst
-(`Exp.subst_denote`), Rules, Config; `Millipede/Top/Sound.lean` (`Program.Sim`); figures in
+(`Exp.subst_denote`), Rules, Config; figures in
 [measurements.md](../measurements.md).
 
 ### 13.2 Planned
