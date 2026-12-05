@@ -131,7 +131,7 @@ are not affected.
 - `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
   realizes the member's meaning within its declared charge and stack (`ExportRealizes`).
   `memberExport_of_pieces` (Millipede/Link/BuildISim/Sim.lean) proves it from `MemberFn.Statement`,
-  `MemberLin.Statement`, `MemberIface.Statement` and `ExportStack.Statement`.
+  `MemberLin.Statement` and `MemberIface.Statement`.
 - `ExportLentLive.Statement` — Millipede/Link/BuildISim/Export.lean — that each argument word a lent
   range of an export depends on is live at the entry the part records for it, because an importer
   moves only those words into their registers. The compile records the body's entry live set, which
@@ -158,16 +158,10 @@ are not affected.
   the export side from the Core function's semantics. `refSigHook` and `ImpIface.sigHook` also leave
   out slice parameters, because a call by signature holds a slice's whole referent and promises
   neither the alignment nor the view (`ViewOK`) that the interface's entry asks of a slice.
-- `ExportStack.Statement` — Millipede/Link/BuildISim/Stack.lean — that the stack a compiled part
-  records for its export is within `Exp.callStack`. No theorem relates the frame the register
-  allocator lays out to the source's count of slots, data and calls. A check in the compile that
-  compares the two numbers it already computes would give it.
-- `RootStack.Statement` — Millipede/Link/BuildISim/Stack.lean — that the open bound of a root part's
-  entry function is within `LibRootI.stackBound`. It is blocked as `ExportStack.Statement` is.
 - `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
   every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
   with each import charged its declared charge and stack. It needs the open run of the entry function
-  against the imports' hooks and `RootStack.Statement`. `buildISim_of_pieces` derives
+  against the imports' hooks. `buildISim_of_pieces` derives
   `BuildISim.Statement` for `Mod.buildPart` from these two; modules that call C functions are left
   out until C interop compiles them to the same target.
 - `Part.dom_of_ends` — Millipede/Link/ModuleReturns.lean — puts an entry in an export's domain only when

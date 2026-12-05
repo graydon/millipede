@@ -254,6 +254,24 @@ def bumpNoStack : IfaceDecl := { bumpDecl with stackCeil := 0 }
 #eval Mod.checkModule { srcLib with
   members := [{ conv := .ofRef bumpNoStack (.mut .nil) rfl, mem := .here, ref? := some ⟨Ty.unit, _, .mut .nil, rfl⟩ }] }
 
+-- Each part's recorded stacks against its source's: `bump` rounded to words against its member's
+-- static stack, and the entry function against the root's bound.
+/-- info: Except.ok [("Millipede.Tests.RefExport.bump", 88, 208),
+ ("main.Millipede.Tests.ModSrcL.mainStep", 192, 4328),
+ ("mp_main", 288, 4512)] -/
+#guard_msgs in
+#eval do
+  let outs ← outsBump
+  pure ((srcLib.parts ++ srcMain.parts).zip outs |>.flatMap fun (p, out) => (Mod.stackLimits p).checks out)
+
+-- An output whose export records more stack than its member's static stack is refused.
+/-- info: Except.error "module lib: function Millipede.Tests.RefExport.bump uses 1048576 bytes of stack, above its static bound of 208 bytes" -/
+#guard_msgs in
+#eval do
+  let outs ← outsBump
+  let some (p, out) := (srcLib.parts.zip outs).head? | throw "no part"
+  (Mod.stackLimits p).check "lib" { out with exports := out.exports.map fun (sg : Mod.Sig) => { sg with stack := 1 <<< 20 } }
+
 -- B built before A finds no signature for its imports.
 #guard !(Mod.buildAll {} [srcB, srcA, srcC]).toBool
 

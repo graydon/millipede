@@ -15,11 +15,12 @@ interface's contract with the member's result, within the steps of the member's 
 (`LinRealizes`). The machine export of the function then meets the interface, because the link
 proofs carry an open Lin call to the machine (`Part.exps_hold`, `lentAbi`).
 
-`MemberExport.Statement` splits along that route into four pieces, each open here and stated of
-every member part that the build accepts. `MemberFn.Statement` finds the member's function and its
+`MemberExport.Statement` splits along that route into four pieces, stated of every member part
+that the build accepts. `MemberFn.Statement` finds the member's function and its
 recorded signature (piece P2a), `MemberLin.Statement` is the realization by the open Lin call
 (piece P2c), `MemberIface.Statement` carries a realization within the interface's charge to the
-machine export (piece P2d), and `ExportStack.Statement` bounds the recorded stack (piece P2e).
+machine export (piece P2d), and `PartBuilt.exportStack` bounds the recorded stack (piece P2e).
+The first three are open.
 
 ## Theorem map
 
@@ -115,13 +116,13 @@ def MemberIface.Statement (o : Compile.Options) : Prop :=
       8 * ((sg.stack - 1) / 8 + 1) ≤ x.decl.stackCeil →
       ∀ k, ImpIface k x sem x.decl.callCost x.decl.stackCeil ((P.exp imps j fn).imp k)
 
-/-- `MemberExport.Statement` follows from its four pieces. The member's function and recorded
+/-- `MemberExport.Statement` follows from its three open pieces and `PartBuilt.exportStack`. The member's function and recorded
 signature come from P2a. The function's open Lin call realizes the member within its body's steps
 (P2c), which the member's declared cost bounds by the interface's charge (`ExportCostOk`) at every
 meaning of the imports that meets their postconditions, and the recorded stack is within the
 member's static stack (P2e), which the export's ceiling covers. P2d then gives the interface. -/
 theorem memberExport_of_pieces {o : Compile.Options} (hfn : MemberFn.Statement o)
-    (hlin : MemberLin.Statement o) (hif : MemberIface.Statement o) (hstk : ExportStack.Statement o) :
+    (hlin : MemberLin.Statement o) (hif : MemberIface.Statement o) :
     MemberExport.Statement o := by
   intro m sigs out P calleeSems imps hpart hc hroot hB hI hsafe e he hcost hstack
   obtain ⟨j, fn, sg, hj, hex, hn, hsg, hsn, hshape⟩ := hfn m sigs out P calleeSems imps hpart hc hroot hB hI e he
@@ -132,7 +133,7 @@ theorem memberExport_of_pieces {o : Compile.Options} (hfn : MemberFn.Statement o
     fun oracle env w hr => hcb oracle (calleeSems oracle) (hI.meets oracle) env w hr
   exact ⟨P.exp imps j fn, Part.exp_mem imps hj hex, hn,
     hif m sigs out P calleeSems imps hpart hc hroot hB hI e.conv _ j fn sg hj hex hn hsg hsn hshape hreal
-      (Nat.le_trans (hstk m sigs out P hpart hc hroot hB e he sg hsg hsn) hstack),
+      (Nat.le_trans (hB.exportStack hroot he hsg hsn) hstack),
     sg, hsg, hsn, hshape⟩
 
 end Millipede.Comp.X64

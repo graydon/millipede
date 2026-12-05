@@ -41,14 +41,19 @@ and a table in which a call is lowered at another signature than its callee's in
 `Mod.buildPart` also refuses an import whose recorded signature has another convention than its
 interface or more stack than its ceiling (`ModSrcI.firstSigOff`), an export without a compiled
 function of its name, and an export that another module could not call because its bound is not
-certified or it returns more than two words (`Mod.exportCallable`). Each part of a module that declares C functions carries the declarations and
+certified or it returns more than two words (`Mod.exportCallable`). Last it compares the stack the compile records for each function with
+the static stack the source allows (`Mod.stackLimits`): an export's, rounded up to whole words,
+with its member's stack under the imports' declared stacks, and in the root's part each function's
+with the root's bound. The part's contract promises the static stack, and no theorem relates the
+register allocator's frames to it, so the build refuses a part whose compiled stack is larger. Each part of a module that declares C functions carries the declarations and
 compiles on the target `Mod.x64TgtC`, which selects each C call as a System V `call` of the
 function's symbol, and `Mod.cCallsOkFns` checks the calls against the declarations.
 
 ## Theorem map
 
 `Mod.buildPart_run` says what a successful build of a part without C functions ran: the front of the optimised or the
-source part (`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable`.
+source part (`Mod.front_ok`), then `Mod.compile`, whose exports passed `Mod.exportCallable` and whose
+stacks passed `Mod.StackLimits.check`.
 `Mod.frontOf_shape` is the inversion of a successful front: the unit's functions are the table
 without the imports' callees, its imports are the interfaces' names, and the table begins with the
 imports' callees. `Mod.front_top` says that a part with a root program keeps the entry function.
@@ -399,8 +404,17 @@ def mainL {ownSigs : List FSig} (targets : List CallTarget) (r : LibRootI ownSig
 
 /-- The data bytes of the entry function of root `r`: the root, and the larger of `init`'s data and
 a step's data above a second copy of the root. -/
-def LibRootI.mainData {ownSigs : List FSig} (r : LibRootI ownSigs) : Nat :=
+def _root_.Millipede.LibRootI.mainData {ownSigs : List FSig} (r : LibRootI ownSigs) : Nat :=
   r.State.size + max r.init.ownData (r.State.size + r.step.ownData)
+
+/-- The static stack bound of a root whose library members use the stack bytes `stacks` per call,
+as `Program.stackOwn` counts a program's: the frame of `init` or a step, the entry function's own
+block rounded up to whole words, and the calls inside `init` or a step with their frames and own
+blocks. -/
+def _root_.Millipede.LibRootI.stackBound {ownSigs : List FSig} (r : LibRootI ownSigs) (frameModel : FrameModel)
+    (stacks : StackEnv ownSigs) : Nat :=
+  frameModel.frame (frameWords (max r.init.slotWords r.step.slotWords)) + 8 * ((r.mainData + 7) / 8) +
+    max (r.init.ownStackBytesSig frameModel stacks) (r.step.ownStackBytesSig frameModel stacks)
 
 /-- The unfinished table of module `m`: the imports' callees at the first numbers, each own member's
 function, and the entry function's main statement when the module has a root, or the first refusal.
@@ -424,7 +438,7 @@ def tableL (m : ModSrcI) : Except String TableL := do
       throw s!"module {m.name}: the root program is outside the lowered fragment"
     let rm := mainL m.targetsL r st
     pure ⟨rm.2.t.fns.toList, members,
-      some ⟨rm.1, FR + max r.init.slotNeed r.step.slotNeed, LibRootI.mainData r⟩⟩
+      some ⟨rm.1, FR + max r.init.slotNeed r.step.slotNeed, r.mainData⟩⟩
 
 /-- The functions `fns` named for the module's objects (`Tab.nameFns`), with the function numbered
 `j` of each pair `(n, j)` of `names` named `n`, so each own member keeps its symbol. -/
@@ -473,13 +487,43 @@ of one of the exports of `m`: its bound is certified and it returns at most two 
 def exportCallable (m : ModSrcI) (sg : Sig) : Bool :=
   !m.exports.any (·.conv.decl.name == sg.name) || (sg.pot.isSome && decide (sg.rets ≤ 2))
 
+/-- The static stack that the source of a part allows its compiled functions, which the build
+checks the stacks of its compile output against (`StackLimits.check`). This is data. -/
+structure StackLimits where
+  /-- the root's static bound, when the part holds the root, which every function must meet -/
+  all : Option Nat
+  /-- each export's name with its member's static stack, which the export's recorded stack, rounded
+  up to whole words as an importer counts it, must meet -/
+  exports : List (String × Nat)
+
+/-- The static stacks of part `m`: the root's bound (`LibRootI.stackBound`) when it holds the root,
+and otherwise each export's member's (`ModSrcI.stacks`). -/
+def stackLimits (m : ModSrcI) : StackLimits :=
+  match m.root with
+  | some r => ⟨some (r.stackBound x64Linux.frameModel m.stacks), []⟩
+  | none => ⟨none, m.exports.map fun e => (e.conv.decl.name, m.stacks.get e.mem)⟩
+
+/-- Each function of compile output `out` that `limits` bounds, with the stack it records and its
+limit. -/
+def StackLimits.checks (limits : StackLimits) (out : Out) : List (String × Nat × Nat) :=
+  (limits.all.toList.flatMap fun b => out.exports.map fun sg => (sg.name, sg.stack, b)) ++
+  limits.exports.flatMap fun x =>
+    (out.exports.filter (·.name == x.1)).map fun sg => (sg.name, 8 * ((sg.stack - 1) / 8 + 1), x.2)
+
+/-- Refuses compile output `out` of module `mod` when a function's recorded stack exceeds its limit,
+naming the first such function with both numbers. -/
+def StackLimits.check (limits : StackLimits) (mod : String) (out : Out) : Except String Unit := do
+  unless (limits.checks out).all (fun c => decide (c.2.1 ≤ c.2.2)) do
+    let (n, c, b) := (((limits.checks out).find? fun c => decide (c.2.2 < c.2.1))).getD ("", 0, 0)
+    throw s!"module {mod}: function {n} uses {c} bytes of stack, above its static bound of {b} bytes"
+
 /-- The compiler of one module for x64 Linux that lowers its library by signature: from options `o`,
 the module's source `m` and the signatures `sigs` of the functions that earlier modules export, it
 refuses an import whose signature has another convention than its interface or more stack than its
 interface's ceiling, compiles the unit that `Mod.front` gives with `Mod.compile`, refuses an export
 without a compiled function of its name or that another module could not call
-(`Mod.exportCallable`) and records the declarations `m.decls` in
-the output. -/
+(`Mod.exportCallable`), records the declarations `m.decls` in the output and refuses a function
+whose recorded stack exceeds its source's static stack (`Mod.StackLimits.check`). -/
 def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig) : Except String Out := do
   if let some n := m.firstSigOff sigs then
     throw s!"module {m.name}: the signature of import {n} records another convention or more stack than its interface"
@@ -488,6 +532,7 @@ def buildPart (o : Compile.Options) (m : ModSrcI) (sigs : String → Option Sig)
     else compileCalls (x64TgtC o) o (cCallsOkFns m.cImports) s sigs
   unless out.exports.all (exportCallable m) && m.exportNames.all (fun n => out.exports.any (·.name == n)) do
     throw s!"module {m.name}: an export has no compiled function, no certified bound or more than two result words"
+  (stackLimits m).check m.name out
   pure (out.recordDecls m.decls)
 
 /-- The checks of module `m` as a whole, before its parts are compiled: it holds a root program only
@@ -608,8 +653,8 @@ theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Opt
     (h : buildPart o m sigs = .ok out) (hc : m.cImports = []) : m.firstSigOff sigs = none ∧ ∃ s out₀, front o m = .ok s ∧
       compile (x64Tgt o) o s sigs = .ok out₀ ∧
       (out₀.exports.all (exportCallable m) && m.exportNames.all (fun n => out₀.exports.any (·.name == n))) = true ∧
-      out = out₀.recordDecls m.decls := by
-  unfold buildPart at h
+      out = out₀.recordDecls m.decls ∧ ((stackLimits m).checks out₀).all (fun c => decide (c.2.1 ≤ c.2.2)) = true := by
+  unfold buildPart StackLimits.check at h
   simp only [hc, List.isEmpty_nil, ite_true, bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
   split at h; · cases h
   rename_i hs
@@ -628,7 +673,10 @@ theorem buildPart_run {o : Compile.Options} {m : ModSrcI} {sigs : String → Opt
       simp only [hc] at h
       split at h
       · rename_i hx
-        exact ⟨s, out₀, rfl, hc, hx, by cases h; rfl⟩
+        cases hk : ((stackLimits m).checks out₀).all (fun c => decide (c.2.1 ≤ c.2.2)) <;>
+          simp only [hk, ite_true, ite_false, Bool.false_eq_true, Bool.not_true] at h
+        · cases h
+        · cases h; exact ⟨s, out₀, rfl, hc, hx, rfl, hk⟩
       · cases h
 
 /-- A module with a root program that passed the front keeps the entry function in its unit. -/

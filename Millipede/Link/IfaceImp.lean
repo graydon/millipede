@@ -88,20 +88,6 @@ def _root_.Millipede.LibRootI.stepCost {ownSigs : List FSig} (r : LibRootI ownSi
   | 0 => r.init.cost costModel calleeCosts .copy
   | _ + 1 => r.step.cost costModel calleeCosts (if r.step.tailVar 0 then .whole 0 else .copy)
 
-/-- The bytes of the entry function's own block, as `Program.mainData` counts them: the root, and the
-larger of `init`'s own data and `step`'s own data above a temporary of the root's size. -/
-def _root_.Millipede.LibRootI.mainData {ownSigs : List FSig} (r : LibRootI ownSigs) : Nat :=
-  r.State.size + max r.init.ownData (r.State.size + r.step.ownData)
-
-/-- The static stack bound of a root whose library members use the stack bytes `stacks` per call,
-as `Program.stackOwn` counts a program's: the frame of `init` or a step, the entry function's own
-block rounded up to whole words, and the calls inside `init` or a step with their frames and own
-blocks. -/
-def _root_.Millipede.LibRootI.stackBound {ownSigs : List FSig} (r : LibRootI ownSigs) (frameModel : FrameModel)
-    (stacks : StackEnv ownSigs) : Nat :=
-  frameModel.frame (frameWords (max r.init.slotWords r.step.slotWords)) + 8 * ((r.mainData + 7) / 8) +
-    max (r.init.ownStackBytesSig frameModel stacks) (r.step.ownStackBytesSig frameModel stacks)
-
 /-- The obligations of root `r` hold under oracle `oracle` with every call read from `sems`: those
 of `init` from the initial world, and those of each step from the root and world after the steps
 before it, as `Program.Safe` asks of a program. This is proof-only. -/
@@ -211,6 +197,8 @@ structure PartBuilt (o : Compile.Options) (m : ModSrcI) (sigMap : String → Opt
   sigs : ∀ sg ∈ output.imports, sigMap sg.name = some sg
   /-- each export of the module is a signature of the output of its name that another module may call -/
   exported : ∀ e ∈ m.exports, ∃ sg ∈ output.exports, sg.name = e.conv.decl.name ∧ Mod.exportCallable m sg = true
+  /-- each function's recorded stack is within its source's static stack (`Mod.stackLimits`) -/
+  stack : ∀ c ∈ (Mod.stackLimits m).checks output, c.2.1 ≤ c.2.2
 
 /-- The compiled part `P` of module `m` with what it gives at every meaning of its imports
 (proof-only evidence). -/

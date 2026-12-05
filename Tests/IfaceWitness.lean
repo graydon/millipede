@@ -280,7 +280,7 @@ compiled the unit of its front, whose imports are the signatures that `sigsBump`
 (`Mod.importSigs_name`), and `sigsBump` gives only `sgBump`. -/
 theorem useR_imports {out : Mod.Out} (hb : Mod.buildPart {} useR sigsBump = .ok out) :
     ∀ sg ∈ out.imports, sg = sgBump := by
-  obtain ⟨-, s, out₀, -, hc, -, rfl⟩ := Mod.buildPart_run hb rfl
+  obtain ⟨-, s, out₀, -, hc, -, rfl, -⟩ := Mod.buildPart_run hb rfl
   obtain ⟨imps, -, hI, -, himp, -⟩ := Mod.compile_ok hc
   intro sg hsg
   have h := Mod.importSigs_name hI (by simpa [Mod.Out.recordDecls, himp] using hsg)

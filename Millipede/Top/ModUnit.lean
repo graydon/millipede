@@ -47,6 +47,8 @@ structure ModUnit where
   exports : List String
   /-- the declaration that each own function and each import was built from, by table name -/
   decls : List (String × Mod.Decl)
+  /-- the static stacks the module's source allows its compiled functions -/
+  stacks : Mod.StackLimits
   /-- the program's name and description, for the ledger -/
   prog : String × String := ("", "")
   /-- the theorems the ledger names -/
@@ -98,7 +100,7 @@ def of (o : Compile.Options) (m : ModSrcI) (prog : String × String := ("", ""))
     throw s!"module {m.name}: a build unit does not record the declarations of C functions"
   let s ← Mod.front o m
   pure { name := m.name, opt := o.opt, src := s, imports := importsOf m, exports := m.exportNames,
-         decls := m.decls, prog, thms }
+         decls := m.decls, stacks := Mod.stackLimits m, prog, thms }
 
 /-- Compiles unit `u` with the backend options of `o` and the unit's Core passes against the
 signatures `sigs`: the rest of `Mod.buildPart` after the front. -/
@@ -110,6 +112,7 @@ def build (u : ModUnit) (o : Compile.Options) (sigs : String → Option Mod.Sig)
   let out ← Mod.compile (Mod.x64Tgt o) o u.src sigs
   unless out.exports.all (callable u.exports) && u.exports.all (fun n => out.exports.any (·.name == n)) do
     throw s!"module {u.name}: an export has no compiled function, no certified bound or more than two result words"
+  u.stacks.check u.name out
   pure (out.recordDecls u.decls)
 
 /-- Building a unit that `ModUnit.of` wrote under options `o` is `Mod.buildPart` on its part, with
@@ -211,25 +214,47 @@ theorem decImp_encImp (x : String × SigConv × Nat) (r : List UInt8) :
     decImp (encImp x r) = .ok (x, r) := by
   simp [decImp, encImp, Dec.bind, decStr_encStr, decConv_encConv, decNat_encNat, Dec.pure]
 
+/-- A function's name and stack limit. -/
+def encLimit (x : String × Nat) (r : List UInt8) : List UInt8 := encStr x.1 (encNat x.2 r)
+
+/-- Reads a function's name and stack limit. -/
+def decLimit : Dec (String × Nat) :=
+  Dec.bind decStr fun n => Dec.bind decNat fun k => Dec.pure (n, k)
+
+/-- A part's stack limits. -/
+def encStackLimits (l : Mod.StackLimits) (r : List UInt8) : List UInt8 :=
+  encOpt encNat l.all (encList encLimit l.exports r)
+
+/-- Reads a part's stack limits. -/
+def decStackLimits : Dec Mod.StackLimits :=
+  Dec.bind (decOpt decNat) fun all => Dec.bind (decList decLimit) fun exports => Dec.pure ⟨all, exports⟩
+
+theorem decStackLimits_encStackLimits (l : Mod.StackLimits) (r : List UInt8) :
+    decStackLimits (encStackLimits l r) = .ok (l, r) := by
+  have hl : ∀ (x : String × Nat) r, decLimit (encLimit x r) = .ok (x, r) := fun x r => by
+    simp [decLimit, encLimit, Dec.bind, decStr_encStr, decNat_encNat, Dec.pure]
+  simp [decStackLimits, encStackLimits, Dec.bind, Dec.pure,
+    decOpt_encOpt _ (fun a _ r => decNat_encNat a r), decList_encList _ (fun x _ r => hl x r)]
+
 /-- A unit's fields. -/
 def encUnit (u : ModUnit) (r : List UInt8) : List UInt8 :=
   encStr u.name (encOptConfig u.opt (encSrc u.src (encList encImp u.imports
-    (encList encStr u.exports (encList encNamedDecl u.decls (encStr u.prog.1 (encStr u.prog.2
-    (encList encStr u.thms r))))))))
+    (encList encStr u.exports (encList encNamedDecl u.decls (encStackLimits u.stacks
+    (encStr u.prog.1 (encStr u.prog.2 (encList encStr u.thms r)))))))))
 
 /-- Reads a unit's fields. -/
 def decUnit : Dec ModUnit :=
   Dec.bind decStr fun name => Dec.bind decOptConfig fun opt => Dec.bind decSrc fun src =>
   Dec.bind (decList decImp) fun imports => Dec.bind (decList decStr) fun exports =>
-  Dec.bind (decList decNamedDecl) fun decls => Dec.bind decStr fun p1 => Dec.bind decStr fun p2 =>
-  Dec.bind (decList decStr) fun thms =>
-  Dec.pure ⟨name, opt, src, imports, exports, decls, (p1, p2), thms⟩
+  Dec.bind (decList decNamedDecl) fun decls => Dec.bind decStackLimits fun stacks =>
+  Dec.bind decStr fun p1 => Dec.bind decStr fun p2 => Dec.bind (decList decStr) fun thms =>
+  Dec.pure ⟨name, opt, src, imports, exports, decls, stacks, (p1, p2), thms⟩
 
 theorem decUnit_encUnit (u : ModUnit) (r : List UInt8) : decUnit (encUnit u r) = .ok (u, r) := by
   simp [decUnit, encUnit, Dec.bind, decStr_encStr, decOptConfig_encOptConfig, decSrc_encSrc,
     decList_encList _ (fun x _ r => decImp_encImp x r),
     decList_encList _ (fun x _ r => decNamedDecl_encNamedDecl x r),
-    decList_encList _ (fun x _ r => decStr_encStr x r), Dec.pure]
+    decList_encList _ (fun x _ r => decStr_encStr x r), decStackLimits_encStackLimits, Dec.pure]
 
 /-- The build unit file of `u`. -/
 def write (u : ModUnit) : List UInt8 := writeWith 0x42 encUnit u
