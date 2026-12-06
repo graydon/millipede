@@ -673,6 +673,63 @@ theorem readSymbol_bytes {obj : Object} {nameOffset : Nat} {sym : Symbol}
       objectIndex_succ inObject, pure, Except.pure, bind, Except.bind]
     cases isTextSection obj place.1 <;> cases sym.global <;> simp
 
+/-- A relocation reads the same from the bytes after its offset. -/
+theorem readReloc_drop (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
+    readReloc file kept sectionIdx offset = readReloc (file.drop offset) kept sectionIdx 0 := by
+  simp [readReloc, readLe_eq, List.drop_drop]
+
+/-- A relocation takes `entrySize` bytes. -/
+theorem relocBytes_length (obj : Object) (reloc : Reloc) :
+    (relocBytes obj reloc).length = entrySize := by
+  simp [relocBytes, leInt64, Linker.length_le, entrySize]
+
+/-- The entry the writer gives a relocation of a well-formed object reads back as the relocation
+with its symbol renumbered in the order of the symbol table. -/
+theorem readReloc_bytes {obj : Object} {reloc : Reloc} (rest : List UInt8)
+    (fits : reloc.sectionIdx < obj.sections.length ∧ reloc.symbol < obj.symbols.length ∧
+      reloc.offset < 2 ^ 64 ∧ -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63)
+    (symbols : obj.symbols.length < 2 ^ 32) :
+    readReloc (relocBytes obj reloc ++ rest) ((List.range obj.symbols.length).map (· + 1))
+        reloc.sectionIdx 0 =
+      .ok { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol } := by
+  obtain ⟨-, named, offset, low, high⟩ := fits
+  have position : (symbolOrder obj).idxOf reloc.symbol < obj.symbols.length := by
+    rw [← symbolOrder_length]; exact List.idxOf_lt_length_of_mem (mem_symbolOrder named)
+  have type : relocType obj reloc < 2 ^ 32 := by
+    simp only [relocType]; split <;> (try split) <;> (try split) <;> decide
+  have offset' : reloc.offset < 18446744073709551616 := offset
+  have info' : elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc <
+      18446744073709551616 := by simp only [elfSymbolIndex]; omega
+  have addend' : reloc.addend % 18446744073709551616 < 18446744073709551616 := by omega
+  have offsetField : readLe (relocBytes obj reloc ++ rest) 0 8 = reloc.offset := by
+    simp [readLe_eq, relocBytes, take_le_append, Linker.leValue_le, offset']
+  have infoField : readLe (relocBytes obj reloc ++ rest) 8 8 =
+      elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc := by
+    simp [readLe_eq, relocBytes, drop_le_append, take_le_append, Linker.leValue_le, info']
+  have addendField : readLe (relocBytes obj reloc ++ rest) 16 8 =
+      (reloc.addend % 2 ^ 64).toNat := by
+    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
+      addend']
+  have symbolField : (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) / 2 ^ 32 =
+      (symbolOrder obj).idxOf reloc.symbol + 1 := by
+    simp only [elfSymbolIndex]; omega
+  have typeField : (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) % 2 ^ 32 =
+      relocType obj reloc := by omega
+  have addendBack : (if (reloc.addend % 2 ^ 64).toNat < 2 ^ 63 then
+      ((reloc.addend % 2 ^ 64).toNat : Int) else ((reloc.addend % 2 ^ 64).toNat : Int) - 2 ^ 64) =
+      reloc.addend := by split <;> omega
+  have kept : ((List.range obj.symbols.length).map (· + 1)).contains
+      ((symbolOrder obj).idxOf reloc.symbol + 1) = true := by simp; omega
+  simp only [readReloc, Nat.zero_add, offsetField, infoField, addendField, symbolField, typeField,
+    kept, idxOf_succ_range position, addendBack, Bool.not_true, Bool.false_eq_true, ite_false]
+  -- the relocation type names the kind back
+  cases kind : reloc.kind
+  · obtain written | written : relocType obj reloc = 2 ∨ relocType obj reloc = 4 := by
+      simp only [relocType, kind]; split <;> (try split) <;> decide
+    all_goals rw [written]; cases reloc; simp_all; rfl
+  · rw [show relocType obj reloc = 1 by simp [relocType, kind, rX86_64_64]]
+    cases reloc; simp_all; rfl
+
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj
