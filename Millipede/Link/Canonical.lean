@@ -47,6 +47,8 @@ def decodeParam (width : Core.Width) (mem : Memory) : ParamClass → Core.Ty →
   | .none, _, [] => some .unit
   | .word bytes, ty, [word] =>
     if bytes = ty.size width then ty.decode width (natToBytes word bytes) else none
+  | .wide, ty, [low, high] =>
+    ty.decode width (natToBytes low width.bytes ++ natToBytes high width.bytes)
   | .ref, .ref _ target, [addr] => target.decode width (mem.readBytes addr (target.size width))
   | .slice, .slice _ elem, [addr, len] =>
     (Core.Ty.arr elem len).decode width (mem.readBytes addr ((Core.Ty.arr elem len).size width))
@@ -256,6 +258,21 @@ theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : Par
       have sized : size = ty.size width := classSize size rfl
       simp only [decodeParam, sized, if_true]
       rw [← natToBytes_mod, ← sized, represents, sized, ← length, natToBytes_bytesToNat, decoded]
+    · cases represents
+  · -- a scalar of two words: the words' low bytes are the encoding's two halves
+    rename_i low high
+    split at represents
+    · rename_i bytes encoded
+      simp only [Bool.and_eq_true, beq_iff_eq] at represents
+      obtain ⟨⟨length, lowIs⟩, highIs⟩ := represents
+      obtain ⟨-, decoded⟩ := Core.Layout.roundTrip width ty value bytes encoded
+      have lowBytes := natToBytes_bytesToNat (bytes.take width.bytes)
+      have highBytes := natToBytes_bytesToNat (bytes.drop width.bytes)
+      simp only [List.length_take, List.length_drop, length,
+        show min width.bytes (2 * width.bytes) = width.bytes by omega,
+        show 2 * width.bytes - width.bytes = width.bytes by omega] at lowBytes highBytes
+      rw [decodeParam, ← natToBytes_mod, lowIs, lowBytes, ← natToBytes_mod, highIs, highBytes,
+        List.take_append_drop, decoded]
     · cases represents
   · rename_i exclusive target addr
     split at represents
