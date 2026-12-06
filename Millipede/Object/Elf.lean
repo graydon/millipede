@@ -6,12 +6,10 @@ public import Millipede.Core.Memory
 /-!
 # ELF writer
 
-The writer gives the bytes of an ELF64 file for Linux on the object's machine, x86-64, AArch64 or RISC-V 64,
-either a relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked
-`Obj.Image`. The model of each
-file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and `writeRelocatable`
-and `writeExecutable` give the same bytes as a `ByteArray`, which `writeRelocatable_data` and
-`writeExecutable_data` state.
+The writer gives the bytes of an ELF64 file for Linux on the object's machine, either a
+relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked `Obj.Image`.
+The model of each file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and
+`writeRelocatable` and `writeExecutable` give the same bytes as a `ByteArray`.
 
 A relocatable object holds its sections in order, then one `.rela` section for each section with
 relocations, an empty `.note.GNU-stack` that asks for a stack that is not executable, the symbol
@@ -255,33 +253,55 @@ def symbolBytes (obj : Object) (nameOffset : Nat) (sym : Symbol) : List UInt8 :=
   le 4 nameOffset ++ le 1 (symbolInfo obj sym) ++ le 1 0 ++ le 2 shndx ++ le 8 place.2 ++
     le 8 sym.size
 
+/-- The sections of an object that have relocations, with their indices. -/
+def withRelocs (obj : Object) : List (Nat × Section) :=
+  ((List.range obj.sections.length).zip obj.sections).filter fun entry =>
+    obj.relocs.any fun reloc => reloc.sectionIdx = entry.1
+
+/-- The `.rela` section the writer gives a section of an object with relocations. Its link is the
+symbol table, which follows the relocation sections and `.note.GNU-stack`. -/
+def relaEntry (obj : Object) (entry : Nat × Section) : SectionEntry :=
+  let body : List UInt8 :=
+    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes obj)).flatten
+  { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40,
+    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1, align := 8,
+    entsize := entrySize, body := body, size := body.length }
+
+/-- The symbols of an object in the order of its symbol table. -/
+def orderedSymbols (obj : Object) : List Symbol :=
+  (symbolOrder obj).map fun index => obj.symbols.getD index default
+
+/-- The string table of an object's symbol names. -/
+def symbolNames (obj : Object) : StringTable :=
+  StringTable.build ((orderedSymbols obj).map Symbol.name)
+
+/-- The symbol table of an object's file. -/
+def symbolTable (obj : Object) : List UInt8 :=
+  zeros entrySize ++ ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map
+    fun entry => symbolBytes obj ((symbolNames obj).offset entry.1) entry.2).flatten
+
+/-- The section names' table of an object's file. -/
+def sectionNames (obj : Object) : StringTable :=
+  StringTable.build ((obj.sections.map objectSection ++ (withRelocs obj).map (relaEntry obj)).map
+    SectionEntry.name ++ [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
+
+/-- The sections of an object's file that follow its relocation sections. -/
+def tailSections (obj : Object) : List SectionEntry :=
+  [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
+     size := 0 },
+   { name := ".symtab", type := shtSymtab, flags := 0,
+     link := obj.sections.length + (withRelocs obj).length + 3,
+     info := 1 + localCount obj, align := 8, entsize := entrySize, body := symbolTable obj,
+     size := (symbolTable obj).length },
+   { name := ".strtab", type := shtStrtab, flags := 0, align := 1,
+     body := (symbolNames obj).bytes, size := (symbolNames obj).bytes.length },
+   { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
+     body := (sectionNames obj).bytes, size := (sectionNames obj).bytes.length }]
+
 /-- The ELF sections of an object after the null section: its own sections, one `.rela` section
-for each of them with relocations, `.note.GNU-stack`, `.symtab`, `.strtab` and `.shstrtab`. The
-section names are filled in by `relocatableBytes`. -/
-def relocatableSections (obj : Object) : List SectionEntry :=
-  let own : List SectionEntry := obj.sections.map objectSection
-  let indexed : List (Nat × Section) := (List.range obj.sections.length).zip obj.sections
-  let withRelocs : List (Nat × Section) :=
-    indexed.filter fun entry => obj.relocs.any fun reloc => reloc.sectionIdx = entry.1
-  let symtabIndex : Nat := obj.sections.length + withRelocs.length + 2
-  let rela : List SectionEntry := withRelocs.map fun entry =>
-    let body : List UInt8 :=
-      ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes obj)).flatten
-    { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40, link := symtabIndex,
-      info := entry.1 + 1, align := 8, entsize := entrySize, body := body, size := body.length }
-  let ordered : List Symbol := (symbolOrder obj).map fun index => obj.symbols.getD index default
-  let names : StringTable := StringTable.build (ordered.map Symbol.name)
-  let symbols : List UInt8 := zeros entrySize ++
-    ((List.range ordered.length).zip ordered |>.map fun entry =>
-      symbolBytes obj (names.offset entry.1) entry.2).flatten
-  own ++ rela ++
-    [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
-       size := 0 },
-     { name := ".symtab", type := shtSymtab, flags := 0, link := symtabIndex + 1,
-       info := 1 + localCount obj, align := 8, entsize := entrySize, body := symbols,
-       size := symbols.length },
-     { name := ".strtab", type := shtStrtab, flags := 0, align := 1, body := names.bytes,
-       size := names.bytes.length }]
+for each of them with relocations, `.note.GNU-stack`, `.symtab`, `.strtab` and `.shstrtab`. -/
+def fileSections (obj : Object) : List SectionEntry :=
+  obj.sections.map objectSection ++ ((withRelocs obj).map (relaEntry obj) ++ tailSections obj)
 
 /-- A section placed in the file: the section and the offset of its contents. This is data. -/
 structure PlacedSection where
@@ -316,26 +336,31 @@ def sectionHeaderBytes (nameOffset : Nat) (placed : PlacedSection) : List UInt8 
     le 8 entry.size ++ le 4 entry.link ++ le 4 entry.info ++ le 8 (max entry.align 1) ++
     le 8 entry.entsize
 
-/-- The bytes of the ELF relocatable object of an object. This is the model that
-`writeRelocatable` is proved equal to. -/
+/-- The sections of an object's file as the writer places them after the file header. -/
+def placedFile (obj : Object) : List PlacedSection :=
+  placeSections fileHeaderSize (fileSections obj)
+
+/-- The file offset of an object's section header table, after the sections' contents. -/
+def headersOffset (obj : Object) : Nat :=
+  alignUp (placedEnd fileHeaderSize (placedFile obj)) 8
+
+/-- The section header table of an object's file, the null header first. -/
+def headerTable (obj : Object) : List UInt8 :=
+  zeros sectionHeaderSize ++ ((List.range (placedFile obj).length).zip (placedFile obj) |>.map
+    fun entry => sectionHeaderBytes ((sectionNames obj).offset entry.1) entry.2).flatten
+
+/-- The file header the writer gives an object. -/
+def relocatableHeader (obj : Object) : FileHeader :=
+  { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
+    shoff := headersOffset obj,
+    shnum := (placedFile obj).length + 1, shstrndx := (placedFile obj).length }
+
+/-- The bytes of the ELF relocatable object of an object: its file header, its sections' contents
+and its section headers. This is the model that `writeRelocatable` is proved equal to. -/
 def relocatableBytes (obj : Object) : List UInt8 :=
-  let sections : List SectionEntry := relocatableSections obj
-  let sectionNames : StringTable :=
-    StringTable.build (sections.map SectionEntry.name ++ [".shstrtab"])
-  let shstrtab : SectionEntry :=
-    { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-      body := sectionNames.bytes, size := sectionNames.bytes.length }
-  let placed : List PlacedSection := placeSections fileHeaderSize (sections ++ [shstrtab])
-  let contentEnd : Nat := placedEnd fileHeaderSize placed
-  let shoff : Nat := alignUp contentEnd 8
-  let headers : List UInt8 :=
-    zeros sectionHeaderSize ++
-      ((List.range placed.length).zip placed |>.map fun entry =>
-        sectionHeaderBytes (sectionNames.offset entry.1) entry.2).flatten
-  let header : FileHeader :=
-    { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0, shoff := shoff,
-      shnum := placed.length + 1, shstrndx := placed.length }
-  header.bytes ++ placedBodies fileHeaderSize placed ++ zeros (shoff - contentEnd) ++ headers
+  (relocatableHeader obj).bytes ++
+    (placedBodies fileHeaderSize (placedFile obj) ++
+      zeros (headersOffset obj - placedEnd fileHeaderSize (placedFile obj)) ++ headerTable obj)
 
 /-- The bytes of the ELF relocatable object of an object. -/
 def writeRelocatable (obj : Object) : ByteArray :=

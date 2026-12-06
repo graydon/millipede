@@ -102,43 +102,6 @@ theorem _root_.Millipede.Elf.StringTable.build_holds (names : List String) :
 
 /-! ## Where the writer puts the sections -/
 
-/-- The section names' table of an object's file. -/
-def sectionNames (obj : Object) : StringTable :=
-  StringTable.build ((relocatableSections obj).map SectionEntry.name ++ [".shstrtab"])
-
-/-- The sections of an object's file after the null section, the section names' table last. -/
-def fileSections (obj : Object) : List SectionEntry :=
-  relocatableSections obj ++
-    [{ name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-       body := (sectionNames obj).bytes, size := (sectionNames obj).bytes.length }]
-
-/-- The sections of an object's file as the writer places them. -/
-def placedFile (obj : Object) : List PlacedSection :=
-  placeSections fileHeaderSize (fileSections obj)
-
-/-- The file offset of an object's section header table. -/
-def headersOffset (obj : Object) : Nat :=
-  alignUp (placedEnd fileHeaderSize (placedFile obj)) 8
-
-/-- The section header table of an object's file. -/
-def headerTable (obj : Object) : List UInt8 :=
-  zeros sectionHeaderSize ++ ((List.range (placedFile obj).length).zip (placedFile obj) |>.map
-    fun entry => sectionHeaderBytes ((sectionNames obj).offset entry.1) entry.2).flatten
-
-/-- The file header the writer gives an object. -/
-def relocatableHeader (obj : Object) : FileHeader :=
-  { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
-    shoff := headersOffset obj,
-    shnum := (placedFile obj).length + 1, shstrndx := (placedFile obj).length }
-
-/-- A relocatable file is its file header, its sections' contents and its section headers. -/
-theorem relocatableBytes_eq (obj : Object) :
-    relocatableBytes obj = (relocatableHeader obj).bytes ++
-      (placedBodies fileHeaderSize (placedFile obj) ++
-        zeros (headersOffset obj - placedEnd fileHeaderSize (placedFile obj)) ++
-        headerTable obj) := by
-  simp only [relocatableBytes, List.append_assoc]; rfl
-
 /-- Placing sections keeps them in order. -/
 theorem placeSections_entries (pos : Nat) (entries : List SectionEntry) :
     (placeSections pos entries).map PlacedSection.entry = entries := by
@@ -186,7 +149,7 @@ theorem relocatableBytes_section {obj : Object} {placed : PlacedSection}
   obtain ⟨before, tail, split, length⟩ := placedBodies_split mem
   refine ⟨(relocatableHeader obj).bytes ++ before, tail ++ (zeros (headersOffset obj -
     placedEnd fileHeaderSize (placedFile obj)) ++ headerTable obj), ?_, ?_⟩
-  · rw [relocatableBytes_eq, placedFile, split]; simp
+  · rw [relocatableBytes, placedFile, split]; simp
   · simp [FileHeader.bytes_length]; omega
 
 /-- An object's section header table starts at the offset its file header names. -/
@@ -194,7 +157,7 @@ theorem relocatableBytes_drop_headers (obj : Object) :
     (relocatableBytes obj).drop (headersOffset obj) = headerTable obj := by
   have ends := placedBodies_length fileHeaderSize (fileSections obj)
   have aligned := Linker.le_alignUp (placedEnd fileHeaderSize (placedFile obj)) 8
-  rw [relocatableBytes_eq, ← List.append_assoc, ← List.append_assoc]
+  rw [relocatableBytes, ← List.append_assoc, ← List.append_assoc]
   apply List.drop_left'
   simp [FileHeader.bytes_length, zeros, placedFile] at ends aligned ⊢
   simp [headersOffset, placedFile]
@@ -276,53 +239,6 @@ theorem sectionHeaders_relocatableBytes {obj : Object}
     rw [readSectionHeader_bytes _ _ _ (fits k inRange)]
     simp [List.getD_eq_getElem?_getD, inRange]
 
-/-! ## The sections of a relocatable file -/
-
-/-- The sections of an object that have relocations, with their indices. -/
-def withRelocs (obj : Object) : List (Nat × Section) :=
-  ((List.range obj.sections.length).zip obj.sections).filter fun entry =>
-    obj.relocs.any fun reloc => reloc.sectionIdx = entry.1
-
-/-- The `.rela` section the writer gives a section of an object with relocations. -/
-def relaEntry (obj : Object) (entry : Nat × Section) : SectionEntry :=
-  let body : List UInt8 :=
-    ((obj.relocs.filter fun reloc => reloc.sectionIdx = entry.1).map (relocBytes obj)).flatten
-  { name := ".rela" ++ entry.2.name, type := shtRela, flags := 0x40,
-    link := obj.sections.length + (withRelocs obj).length + 2, info := entry.1 + 1, align := 8,
-    entsize := entrySize, body := body, size := body.length }
-
-/-- The symbols of an object in the order of its symbol table. -/
-def orderedSymbols (obj : Object) : List Symbol :=
-  (symbolOrder obj).map fun index => obj.symbols.getD index default
-
-/-- The string table of an object's symbol names. -/
-def symbolNames (obj : Object) : StringTable :=
-  StringTable.build ((orderedSymbols obj).map Symbol.name)
-
-/-- The symbol table of an object's file. -/
-def symbolTable (obj : Object) : List UInt8 :=
-  zeros entrySize ++ ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj) |>.map
-    fun entry => symbolBytes obj ((symbolNames obj).offset entry.1) entry.2).flatten
-
-/-- The sections of an object's file that follow its relocation sections. -/
-def tailSections (obj : Object) : List SectionEntry :=
-  [{ name := ".note.GNU-stack", type := shtProgbits, flags := 0, align := 1, body := [],
-     size := 0 },
-   { name := ".symtab", type := shtSymtab, flags := 0,
-     link := obj.sections.length + (withRelocs obj).length + 3,
-     info := 1 + localCount obj, align := 8, entsize := entrySize, body := symbolTable obj,
-     size := (symbolTable obj).length },
-   { name := ".strtab", type := shtStrtab, flags := 0, align := 1,
-     body := (symbolNames obj).bytes, size := (symbolNames obj).bytes.length },
-   { name := ".shstrtab", type := shtStrtab, flags := 0, align := 1,
-     body := (sectionNames obj).bytes, size := (sectionNames obj).bytes.length }]
-
-/-- An object's file holds its own sections, then its relocation sections, then the rest. -/
-theorem fileSections_eq (obj : Object) :
-    fileSections obj = obj.sections.map objectSection ++
-      ((withRelocs obj).map (relaEntry obj) ++ tailSections obj) := by
-  simp only [fileSections, relocatableSections, List.append_assoc]; rfl
-
 /-! ## Indices -/
 
 /-- The indices below `n` that satisfy a predicate true exactly from `m` to `m + r` are those. -/
@@ -371,12 +287,13 @@ theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)
       ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
       bind, Except.bind]
 
-/-- A section with relocations is one of the object's sections, at its index. -/
-theorem withRelocs_mem {obj : Object} {entry : Nat × Section} (mem : entry ∈ withRelocs obj) :
-    entry.1 < obj.sections.length ∧ obj.sections[entry.1]? = some entry.2 := by
-  obtain ⟨zipped, -⟩ := List.mem_filter.mp mem
+/-- The section of each relocation section is one of the object's sections. -/
+theorem withRelocs_getD_lt {obj : Object} {j : Nat} (below : j < (withRelocs obj).length) :
+    ((withRelocs obj).getD j default).1 < obj.sections.length := by
+  obtain ⟨zipped, -⟩ := List.mem_filter.mp (List.getElem_mem below)
   obtain ⟨i, inRange, found⟩ := List.mem_iff_getElem.mp zipped
-  subst found; simp at inRange ⊢; omega
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem below, Option.getD_some, ← found]
+  simp at inRange ⊢; omega
 
 /-- The relocation sections of an object number at most its sections. -/
 theorem withRelocs_length_le (obj : Object) : (withRelocs obj).length ≤ obj.sections.length := by
@@ -389,17 +306,8 @@ theorem withRelocs_length_le (obj : Object) : (withRelocs obj).length ≤ obj.se
 theorem placedFile_length (obj : Object) :
     (placedFile obj).length = obj.sections.length + (withRelocs obj).length + 4 := by
   rw [placedFile, ← List.length_map (f := PlacedSection.entry), placeSections_entries,
-    fileSections_eq]
+    fileSections]
   simp [tailSections]; omega
-
-/-- The `k`-th placed section of an object's file holds the `k`-th section. -/
-theorem placedFile_getElem_entry {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
-    (placedFile obj)[k].entry = (fileSections obj)[k]'(by
-      rw [← placeSections_entries fileHeaderSize (fileSections obj)]; simpa [placedFile]) := by
-  have := placeSections_entries fileHeaderSize (fileSections obj)
-  simp only [placedFile] at inRange ⊢
-  conv => rhs; arg 1; rw [← this]
-  simp
 
 /-- The `k`-th section of an object's file: one of its own sections, a relocation section or
 one of the four that follow them. -/
@@ -409,7 +317,7 @@ theorem fileSections_getD (obj : Object) (k : Nat) :
       else if k < obj.sections.length + (withRelocs obj).length then
         relaEntry obj ((withRelocs obj).getD (k - obj.sections.length) default)
       else (tailSections obj).getD (k - obj.sections.length - (withRelocs obj).length) default := by
-  rw [fileSections_eq]
+  rw [fileSections]
   simp only [List.getD_eq_getElem?_getD]
   split
   · rw [List.getElem?_append_left (by simpa)]; simp_all
@@ -432,22 +340,35 @@ theorem fileSections_getD_tail (obj : Object) (t : Nat) :
   · omega
   congr 1; omega
 
+/-- The `k`-th placed section of an object's file holds the `k`-th section. -/
+theorem placedFile_entry {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+    (placedFile obj)[k].entry = (fileSections obj).getD k default := by
+  have := congrArg (·[k]?) (placeSections_entries fileHeaderSize (fileSections obj))
+  simp only [placedFile] at inRange ⊢
+  rw [List.getElem?_map, List.getElem?_eq_getElem inRange] at this
+  rw [List.getD_eq_getElem?_getD, ← this]; rfl
+
+/-- An object's file places each of its sections. -/
+theorem fileSections_length (obj : Object) :
+    (fileSections obj).length = (placedFile obj).length := by
+  simpa [placedFile] using
+    (congrArg List.length (placeSections_entries fileHeaderSize (fileSections obj))).symm
+
 /-- The section headers of an object's file after the null header. -/
 def fileHeaders (obj : Object) : List SectionHeader :=
   (List.range (placedFile obj).length).map fun k =>
     ((placedFile obj).getD k default).header ((sectionNames obj).offset k)
 
-/-- The `k`-th section header of an object's file holds the `k`-th section's type, flags,
-link, information and alignment. -/
-theorem fileHeaders_getD {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+/-- The `k`-th section header of an object's file holds the `k`-th section's fields, the offset of
+its name and the offset of its contents. -/
+theorem fileHeader_eq {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
     (fileHeaders obj).getD k default =
-      ((placedFile obj).getD k default).header ((sectionNames obj).offset k) ∧
-    ((placedFile obj).getD k default).entry = (fileSections obj).getD k default := by
-  refine ⟨by simp [fileHeaders, List.getD_eq_getElem?_getD, inRange], ?_⟩
-  have := congrArg (·[k]?) (placeSections_entries fileHeaderSize (fileSections obj))
-  simp only [List.getElem?_map] at this
-  simp only [List.getD_eq_getElem?_getD, placedFile, ← this]
-  cases (placeSections fileHeaderSize (fileSections obj))[k]? <;> rfl
+      let sec : SectionEntry := (fileSections obj).getD k default
+      { name := (sectionNames obj).offset k, type := sec.type, flags := sec.flags,
+        offset := (placedFile obj)[k].offset, size := sec.size, link := sec.link,
+        info := sec.info, align := max sec.align 1 } := by
+  rw [← placedFile_entry inRange]
+  simp [fileHeaders, List.getD_eq_getElem?_getD, inRange, PlacedSection.header]
 
 /-! ## Symbols -/
 
@@ -502,26 +423,30 @@ theorem _root_.Millipede.Elf.StringTable.offset_lt {table : StringTable} {names 
 /-- The section names' table holds the name of each section of an object's file. -/
 theorem sectionNames_holds (obj : Object) :
     (sectionNames obj).Holds ((fileSections obj).map SectionEntry.name) := by
-  have := StringTable.build_holds ((relocatableSections obj).map SectionEntry.name ++ [".shstrtab"])
-  simpa [fileSections, sectionNames] using this
+  have := StringTable.build_holds ((obj.sections.map objectSection ++
+    (withRelocs obj).map (relaEntry obj)).map SectionEntry.name ++
+      [".note.GNU-stack", ".symtab", ".strtab", ".shstrtab"])
+  simpa [fileSections, tailSections, sectionNames] using this
 
 /-- The contents of each section of an object's file lie in the file. -/
 theorem fileSections_body_le {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
     (placedFile obj)[k].offset + ((fileSections obj).getD k default).body.length ≤
       (relocatableBytes obj).length := by
   obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
-  have := (fileHeaders_getD inRange).2
-  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inRange, Option.getD_some]
-    at this
-  rw [List.getD_eq_getElem?_getD, ← this, split]; simp; omega
+  rw [← placedFile_entry inRange, split]; simp; omega
+
+/-- The contents of each of the four sections after the relocation sections lie in the file. -/
+theorem tail_body_le (obj : Object) {t : Nat} (small : t < 4) :
+    ((tailSections obj).getD t default).body.length ≤ (relocatableBytes obj).length := by
+  have := fileSections_body_le (obj := obj) (k := obj.sections.length + (withRelocs obj).length + t)
+    (by rw [placedFile_length]; omega)
+  rw [fileSections_getD_tail] at this; omega
 
 /-- The symbols of a well-formed object number fewer than `2^32`, because the symbol table lies
 in the file. -/
 theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     obj.symbols.length < 2 ^ 32 := by
-  have := fileSections_body_le (obj := obj)
-    (k := obj.sections.length + (withRelocs obj).length + 1) (by rw [placedFile_length]; omega)
-  rw [fileSections_getD_tail] at this
+  have := tail_body_le obj (t := 1) (by decide)
   simp [tailSections, symbolTable_length, entrySize] at this
   have := wellFormed.file
   omega
@@ -538,18 +463,11 @@ theorem fileHeaders_fit {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
   have locals := List.length_filter_le (fun sym => !elfGlobal sym) obj.symbols
   -- the section's contents and the section names' table lie in the file
   have inFile := fileSections_body_le inRange
-  have namesInFile := fileSections_body_le (obj := obj)
-    (k := obj.sections.length + (withRelocs obj).length + 3) (by omega)
-  rw [fileSections_getD_tail] at namesInFile
+  have namesInFile := tail_body_le obj (t := 3) (by decide)
   simp [tailSections] at namesInFile
   have nameIn := StringTable.offset_lt (sectionNames_holds obj) k
-    (by rw [List.length_map, ← placeSections_entries fileHeaderSize (fileSections obj)]
-        simpa [placedFile] using inRange)
-  have entry := (fileHeaders_getD inRange).2
-  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem inRange, Option.getD_some]
-    at entry
-  rw [← List.getD_eq_getElem?_getD] at entry
-  simp only [SectionHeader.Fits, PlacedSection.header, entry]
+    (by simpa [fileSections_length] using inRange)
+  simp only [SectionHeader.Fits, PlacedSection.header, placedFile_entry inRange]
   refine ⟨by omega, ?_⟩
   rw [fileSections_getD] at inFile ⊢
   split
@@ -563,27 +481,27 @@ theorem fileHeaders_fit {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
       simp_all [sectionFlags, shtNobits, shtProgbits] <;> omega
   · split
     · -- a relocation section
-      rename_i own rela
-      have := (withRelocs_mem (obj := obj) (entry := (withRelocs obj).getD (k -
-        obj.sections.length) default) (by
-          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
-          exact List.getElem_mem _)).1
+      have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
       simp_all [relaEntry, shtRela]; omega
     · -- one of the four that follow
-      obtain ⟨t, rfl⟩ : ∃ t, k = obj.sections.length + (withRelocs obj).length + t :=
-        ⟨k - obj.sections.length - (withRelocs obj).length, by omega⟩
-      have small : t < 4 := by omega
-      clear inFile
-      have inFile := fileSections_body_le inRange
-      rw [fileSections_getD_tail] at inFile
-      have index : obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
-          (withRelocs obj).length = t := by omega
-      rw [index]
+      rename_i notOwn notRela
+      simp only [notOwn, notRela, ↓reduceIte] at inFile
+      have small : k - obj.sections.length - (withRelocs obj).length < 4 := by omega
+      generalize k - obj.sections.length - (withRelocs obj).length = t at small inFile ⊢
       rcases t with _ | _ | _ | _ | t
       all_goals simp_all [tailSections, shtProgbits, shtSymtab, shtStrtab, localCount,
         symbolTable_length, entrySize] <;> omega
 
 /-! ## The sections read back -/
+
+/-- The bytes of an object's file from a section's offset start with the section's contents. -/
+theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+    ∃ rest, (relocatableBytes obj).drop ((fileHeaders obj).getD k default).offset =
+      ((fileSections obj).getD k default).body ++ rest := by
+  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
+  refine ⟨tail, ?_⟩
+  simp only [fileHeader_eq inRange]
+  rw [← placedFile_entry inRange, split, ← length, List.append_assoc, List.drop_left]
 
 /-- The contents the reader takes for a section of an object's file are the section's, when its
 size is its contents' length. -/
@@ -592,31 +510,31 @@ theorem contents_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile
       ((fileSections obj).getD k default).body.length) :
     contents (relocatableBytes obj) ((fileHeaders obj).getD k default) =
       ((fileSections obj).getD k default).body := by
-  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
-  have ⟨header, entry⟩ := fileHeaders_getD inRange
-  have placed : (placedFile obj).getD k default = (placedFile obj)[k] := by
-    simp [List.getD_eq_getElem?_getD, inRange]
-  rw [placed] at header entry
-  rw [header, contents, PlacedSection.header]
-  simp only
-  rw [entry, sized, ← entry, split, ← length, List.append_assoc, List.drop_left, List.take_left]
+  obtain ⟨rest, dropped⟩ := drop_section inRange
+  rw [contents, dropped, fileHeader_eq inRange]; simp only [sized, List.take_left]
+
+/-- The contents the reader takes for each of the four sections after the relocation sections. -/
+theorem contents_tail (obj : Object) {t : Nat} (small : t < 4) :
+    contents (relocatableBytes obj)
+        ((fileHeaders obj).getD (obj.sections.length + (withRelocs obj).length + t) default) =
+      ((tailSections obj).getD t default).body := by
+  rw [contents_fileHeaders (by rw [placedFile_length]; omega) (by
+    rw [fileSections_getD_tail]
+    rcases t with _ | _ | _ | _ | _ <;> first | omega | simp [tailSections]),
+    fileSections_getD_tail]
 
 /-- Only the object's own sections are loaded. -/
 theorem isLoaded_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
     isLoaded ((fileHeaders obj).getD k default) = decide (k < obj.sections.length) := by
   have total := placedFile_length obj
-  rw [(fileHeaders_getD inRange).1]
-  simp only [isLoaded, PlacedSection.header, (fileHeaders_getD inRange).2, fileSections_getD]
+  simp only [fileHeader_eq inRange, isLoaded, fileSections_getD]
   split
   · simp only [objectSection]; split <;> cases (obj.sections.getD k default).kind <;>
       simp_all [sectionFlags, shtNobits, shtProgbits]
   · split
     · simp_all [relaEntry, shtRela, shtProgbits, shtNobits]
-    · obtain ⟨t, rfl⟩ : ∃ t, k = obj.sections.length + (withRelocs obj).length + t :=
-        ⟨k - obj.sections.length - (withRelocs obj).length, by omega⟩
-      have index : obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
-          (withRelocs obj).length = t := by omega
-      rw [index]
+    · have small : k - obj.sections.length - (withRelocs obj).length < 4 := by omega
+      generalize k - obj.sections.length - (withRelocs obj).length = t at small ⊢
       rcases t with _ | _ | _ | _ | t
       all_goals simp_all [tailSections]; try omega
 
@@ -634,6 +552,10 @@ theorem loaded_relocatableBytes (obj : Object) :
     (fun k inRange => by rw [isLoaded_fileHeaders inRange]; simp)]
   simp [Nat.add_comm]
 
+/-- An object's section keeps its name in the file. -/
+theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
+  unfold objectSection; split <;> rfl
+
 /-- Each of an object's own sections reads back with its name, kind, alignment at least one and
 bytes. -/
 theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
@@ -645,48 +567,27 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
              bytes := if header.type = shtNobits then zeros header.size
                       else contents (relocatableBytes obj) header } : Except String Section) =
       .ok { obj.sections[k] with align := max obj.sections[k].align 1 } := by
-  have total := placedFile_length obj
-  have inRange : k < (placedFile obj).length := by omega
+  have inRange : k < (placedFile obj).length := by have := placedFile_length obj; omega
   obtain ⟨noZero, -, -, zeroed⟩ := wellFormed.sections _ (List.getElem_mem own)
-  have ⟨header, entry⟩ := fileHeaders_getD inRange
   have sec : (fileSections obj).getD k default = objectSection obj.sections[k] := by
     rw [fileSections_getD]; simp [List.getD_eq_getElem?_getD, own]
   -- the name is the `k`-th of the section names' table
-  obtain ⟨tail, named⟩ := (sectionNames_holds obj).2 k (by
-    rw [List.length_map, ← placeSections_entries fileHeaderSize (fileSections obj)]
-    simpa [placedFile] using inRange)
-  have name : (sectionNames obj).offset k = ((fileHeaders obj).getD k default).name := by
-    rw [header]; rfl
-  simp only [List.getElem_map] at named
-  have nameIs : ∀ inside : k < (fileSections obj).length,
-      ((fileSections obj)[k]'inside).name = obj.sections[k].name := by
-    intro inside
-    rw [show (fileSections obj)[k] = (fileSections obj).getD k default by
-      simp [List.getD_eq_getElem?_getD, inside], sec]
-    simp only [objectSection]; split <;> rfl
-  rw [nameIs, name] at named
-  simp only [readName_of_drop ⟨tail, named⟩ noZero]
+  obtain ⟨tail, named⟩ := (sectionNames_holds obj).2 k
+    (by simpa [fileSections_length] using inRange)
+  rw [List.getElem_map, List.getElem_eq_getD default, sec, objectSection_name] at named
   -- the kind, alignment and bytes come from the section
-  have fields : ((fileHeaders obj).getD k default).type = (objectSection obj.sections[k]).type ∧
-      ((fileHeaders obj).getD k default).flags = sectionFlags obj.sections[k].kind ∧
-      ((fileHeaders obj).getD k default).align = max obj.sections[k].align 1 ∧
-      ((fileHeaders obj).getD k default).size = obj.sections[k].bytes.length := by
-    rw [header]; simp only [PlacedSection.header, entry, sec, objectSection]
-    split <;> simp
-  simp only [sectionKind, fields]
   cases kind : obj.sections[k].kind
   case bss =>
     have zeros : zeros obj.sections[k].bytes.length = obj.sections[k].bytes :=
       (List.eq_replicate_iff.mpr ⟨rfl, zeroed kind⟩).symm
-    simp [objectSection, kind, sectionFlags, shtNobits, zeros, pure, Except.pure,
-      bind, Except.bind]
+    simp only [fileHeader_eq inRange, sec]
+    simp [readName_of_drop ⟨tail, named⟩ noZero, sectionKind, objectSection, kind, sectionFlags,
+      shtNobits, zeros, pure, Except.pure, bind, Except.bind]
   all_goals
-    have body := contents_fileHeaders inRange (by rw [sec]; simp [objectSection, kind])
-    rw [sec] at body
-    simp only [objectSection, kind] at body
-    rw [body]
-    simp [objectSection, kind, sectionFlags, shtNobits, shtProgbits, pure, Except.pure, bind,
-      Except.bind]
+    simp only [contents_fileHeaders inRange (by rw [sec]; simp [objectSection, kind])]
+    simp only [fileHeader_eq inRange, sec]
+    simp [readName_of_drop ⟨tail, named⟩ noZero, sectionKind, objectSection, kind, sectionFlags,
+      shtNobits, shtProgbits, pure, Except.pure, bind, Except.bind]
 
 /-! ## Symbols and relocations read back -/
 
@@ -751,40 +652,24 @@ theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
   obtain ⟨nameFits, named, fits, count⟩ := entryFits
   simp only at nameFits named fits count ⊢
   obtain ⟨placed, size, noZero⟩ := fits
-  have info : symbolInfo obj sym < 2 ^ 8 := by
-    simp only [symbolInfo]; split <;> (try split) <;> (try split) <;> simp
-  -- every field reads back
   have nameFits' : nameOffset < 4294967296 := nameFits
-  have info' : symbolInfo obj sym < 256 := info
   have size' : sym.size < 18446744073709551616 := size
-  have name : readLe (symbolBytes obj nameOffset sym ++ rest) 0 4 = nameOffset := by
-    simp [readLe_eq, symbolBytes, take_le_append, Linker.leValue_le, nameFits']
-  have infoField : readLe (symbolBytes obj nameOffset sym ++ rest) 4 1 = symbolInfo obj sym := by
-    simp [readLe_eq, symbolBytes, drop_le_append, info', le_one, Core.Layout.bytesToNat]
-  have sizeField : readLe (symbolBytes obj nameOffset sym ++ rest) 16 8 = sym.size := by
-    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, size',
-      le_one]
   rw [readSymbol]
-  simp only [name, readName_of_drop named noZero, infoField, sizeField, Nat.zero_add]
   cases defined : sym.def? with
   | none =>
-    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = 0 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        le_one]
-    simp [shndx, symbolInfo, elfGlobal, defined, pure, Except.pure, bind, Except.bind]
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+      Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
+      Nat.mod_eq_of_lt size', readName_of_drop named noZero, pure, Except.pure, bind, Except.bind]
   | some place =>
     obtain ⟨inObject, offset⟩ := placed place defined
     have offset' : place.2 < 18446744073709551616 := offset
     have index' : place.1 + 1 < 65536 := by omega
-    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = place.1 + 1 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        index', le_one]
-    have value : readLe (symbolBytes obj nameOffset sym ++ rest) 8 8 = place.2 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        offset', le_one]
     have notCommon : ¬ place.1 + 1 ≥ 0xff00 := by omega
-    simp [shndx, value, symbolInfo, elfGlobal, defined, notCommon,
-      objectIndex_succ inObject, pure, Except.pure, bind, Except.bind]
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+      Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
+      Nat.mod_eq_of_lt size', readName_of_drop named noZero, Nat.mod_eq_of_lt offset',
+      Nat.mod_eq_of_lt index', notCommon, objectIndex_succ inObject, pure, Except.pure, bind,
+      Except.bind]
     cases isTextSection obj place.1 <;> cases sym.global <;> simp
 
 /-- A relocation reads the same from the bytes after its offset. -/
@@ -843,15 +728,6 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
   have info' : elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc <
       18446744073709551616 := by simp only [elfSymbolIndex]; omega
   have addend' : reloc.addend % 18446744073709551616 < 18446744073709551616 := by omega
-  have offsetField : readLe (relocBytes obj reloc ++ rest) 0 8 = reloc.offset := by
-    simp [readLe_eq, relocBytes, take_le_append, Linker.leValue_le, offset']
-  have infoField : readLe (relocBytes obj reloc ++ rest) 8 8 =
-      elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc := by
-    simp [readLe_eq, relocBytes, drop_le_append, take_le_append, Linker.leValue_le, info']
-  have addendField : readLe (relocBytes obj reloc ++ rest) 16 8 =
-      (reloc.addend % 2 ^ 64).toNat := by
-    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
-      addend']
   have symbolField : (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) / 2 ^ 32 =
       (symbolOrder obj).idxOf reloc.symbol + 1 := by
     simp only [elfSymbolIndex]; omega
@@ -863,7 +739,13 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
   have kept : ((List.range obj.symbols.length).map (· + 1)).contains
       ((symbolOrder obj).idxOf reloc.symbol + 1) = true := by simp; omega
   -- the relocation type names the kind back
-  simp only [readReloc, Nat.zero_add, offsetField, infoField, addendField, symbolField, typeField,
+  have fields : readLe (relocBytes obj reloc ++ rest) 0 8 = reloc.offset ∧
+      readLe (relocBytes obj reloc ++ rest) 8 8 =
+        elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc ∧
+      readLe (relocBytes obj reloc ++ rest) 16 8 = (reloc.addend % 2 ^ 64).toNat := by
+    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
+      offset', info', addend']
+  simp only [readReloc, Nat.zero_add, fields, symbolField, typeField,
     (relocKindOf_relocType hasKind).1, kept, idxOf_succ_range position, addendBack,
     Bool.not_true, Bool.false_eq_true, ite_false]
   rfl
@@ -876,14 +758,6 @@ theorem map_range_getD {α : Type} [Inhabited α] (items : List α) :
   apply List.ext_getElem (by simp)
   intro k _ _; simp_all [List.getD_eq_getElem?_getD]
 
-/-- Each section header holds its section's type, link, information and size. -/
-theorem fileHeaders_entry {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
-    ((fileHeaders obj).getD k default).type = ((fileSections obj).getD k default).type ∧
-    ((fileHeaders obj).getD k default).link = ((fileSections obj).getD k default).link ∧
-    ((fileHeaders obj).getD k default).info = ((fileSections obj).getD k default).info ∧
-    ((fileHeaders obj).getD k default).size = ((fileSections obj).getD k default).size := by
-  have ⟨header, entry⟩ := fileHeaders_getD inRange
-  rw [header]; simp only [PlacedSection.header, entry]; simp
 
 /-- The symbol table is the first section of its type, after the relocation sections. -/
 theorem find_symtab (obj : Object) :
@@ -898,11 +772,11 @@ theorem find_symtab (obj : Object) :
     find?_range (j := obj.sections.length + (withRelocs obj).length + 1) (by omega)]
   · have null : decide ((default : SectionHeader).type = shtSymtab) = false := by decide
     simp only [null, Option.map_some]
-  · simp only [Function.comp, (fileHeaders_entry (by omega : obj.sections.length +
-      (withRelocs obj).length + 1 < (placedFile obj).length)).1, fileSections_getD_tail]
+  · simp only [Function.comp, fileHeader_eq (by omega : obj.sections.length +
+      (withRelocs obj).length + 1 < (placedFile obj).length), fileSections_getD_tail]
     simp [tailSections]
   · intro k before
-    simp only [Function.comp, (fileHeaders_entry (by omega : k < (placedFile obj).length)).1,
+    simp only [Function.comp, fileHeader_eq (by omega : k < (placedFile obj).length),
       fileSections_getD]
     split
     · simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtSymtab]
@@ -926,35 +800,17 @@ theorem filter_rela (obj : Object) :
   · have null : decide ((default : SectionHeader).type = shtRela) = false := by decide
     simp [null, Function.comp_def]
   · intro k inRange
-    simp only [Function.comp, (fileHeaders_entry inRange).1, (fileHeaders_entry inRange).2.2.1,
-      fileSections_getD]
+    simp only [Function.comp, fileHeader_eq inRange, fileSections_getD]
     split
     · simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtRela] <;> omega
     · split
-      · have := (withRelocs_mem (obj := obj) (entry := (withRelocs obj).getD
-          (k - obj.sections.length) default) (by
-            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
-            exact List.getElem_mem _)).1
+      · have := withRelocs_getD_lt (obj := obj) (j := k - obj.sections.length) (by omega)
         simp only [List.getD_eq_getElem?_getD] at this
         simp [relaEntry, this]; omega
-      · obtain ⟨t, rfl⟩ : ∃ t, k = obj.sections.length + (withRelocs obj).length + t :=
-          ⟨k - obj.sections.length - (withRelocs obj).length, by omega⟩
-        rw [show obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
-          (withRelocs obj).length = t by omega]
+      · have small : k - obj.sections.length - (withRelocs obj).length < 4 := by omega
+        generalize k - obj.sections.length - (withRelocs obj).length = t at small ⊢
         rcases t with _ | _ | _ | _ | t
         all_goals simp [tailSections, shtProgbits, shtSymtab, shtStrtab, shtRela]; try omega
-
-/-- The bytes of an object's file from a section's offset start with the section's contents. -/
-theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
-    ∃ rest, (relocatableBytes obj).drop ((fileHeaders obj).getD k default).offset =
-      ((fileSections obj).getD k default).body ++ rest := by
-  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
-  have ⟨header, entry⟩ := fileHeaders_getD inRange
-  have placed : (placedFile obj).getD k default = (placedFile obj)[k] := by
-    simp [List.getD_eq_getElem?_getD, inRange]
-  rw [placed] at header entry
-  refine ⟨tail, ?_⟩
-  rw [header, PlacedSection.header, ← entry, split, ← length, List.append_assoc, List.drop_left]
 
 /-- The symbol table reads back as each symbol in its order, numbered from one, with its ELF
 binding. -/
@@ -975,23 +831,21 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   have count := wellFormed.count
   have inRange : obj.sections.length + (withRelocs obj).length + 1 < (placedFile obj).length := by
     omega
-  have ⟨type, link, info, size⟩ := fileHeaders_entry inRange
-  rw [fileSections_getD_tail] at type link info size
-  simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at link size
+  have header := fileHeader_eq inRange
+  rw [fileSections_getD_tail] at header
+  simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at header
   -- the symbol names' table is the section after the symbol table
   have names : contents (relocatableBytes obj)
       ((default :: fileHeaders obj).getD symtab.link default) = (symbolNames obj).bytes := by
-    have := contents_fileHeaders (obj := obj) (k := obj.sections.length +
-      (withRelocs obj).length + 2) (by omega) (by rw [fileSections_getD_tail]; rfl)
-    rw [fileSections_getD_tail] at this
+    have := contents_tail obj (t := 2) (by decide)
     simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at this
-    simp only [symtab, link, List.getD_cons_succ, this]
+    simp only [symtab, header, List.getD_cons_succ, this]
   obtain ⟨rest, table⟩ := drop_section inRange
   rw [fileSections_getD_tail] at table
   simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at table
   have entries : (List.range (symtab.size / entrySize)).drop 1 =
       (List.range obj.symbols.length).map (· + 1) := by
-    simp only [symtab, size, symbolTable_length, entrySize,
+    simp only [symtab, header, symbolTable_length, entrySize,
       Nat.mul_div_cancel _ (by decide : 0 < 24),
       List.range_succ_eq_map, List.drop_one, List.tail_cons]
   rw [names, entries]
@@ -1021,9 +875,7 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   have nameFits : (symbolNames obj).offset j < 2 ^ 32 := by
     have inTable := StringTable.offset_lt (StringTable.build_holds
       ((orderedSymbols obj).map Symbol.name)) j (by simpa using ordered)
-    have inFile := fileSections_body_le (obj := obj)
-      (k := obj.sections.length + (withRelocs obj).length + 2) (by omega)
-    rw [fileSections_getD_tail] at inFile
+    have inFile := tail_body_le obj (t := 2) (by decide)
     simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at inFile
     have := wellFormed.file
     simp only [symbolNames] at inFile ⊢
@@ -1077,13 +929,13 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     simp only [show ¬obj.sections.length + j < obj.sections.length by omega,
       show obj.sections.length + j < obj.sections.length + (withRelocs obj).length by omega,
       ite_false, ite_true, Nat.add_sub_cancel_left]
-  obtain ⟨-, -, info, size⟩ := fileHeaders_entry inRange
+  have header := fileHeader_eq inRange
   obtain ⟨rest, table⟩ := drop_section inRange
-  rw [entry] at info size table
-  have section' := (withRelocs_mem (obj := obj) (entry := (withRelocs obj).getD j default) (by
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem below]; exact List.getElem_mem _)).1
-  simp only [relaEntry] at info size table
-  rw [info, objectIndex_succ section', size, length_flatten_records _ (relocBytes_length obj),
+  rw [entry] at header table
+  simp only [relaEntry] at header table
+  simp only [header] at table ⊢
+  rw [objectIndex_succ (withRelocs_getD_lt below), length_flatten_records _ (relocBytes_length obj),
+
     Nat.mul_div_cancel _ (by decide : 0 < entrySize)]
   simp only [bind, Except.bind]
   rw [mapM_ok_of_mem (g := fun i => { ((obj.relocs.filter fun reloc => reloc.sectionIdx =
@@ -1129,11 +981,7 @@ theorem relocsOf_withRelocs (obj : Object) :
     | cons idx rest ih =>
       by_cases some : obj.relocs.any fun reloc => reloc.sectionIdx = idx
       · simp [some, ih]
-      · simp only [Bool.not_eq_true] at some
-        have none : relocsOf obj idx = [] := by
-          simp only [List.any_eq_false, decide_eq_true_eq] at some
-          simpa [relocsOf] using some
-        simp [some, ih, none]
+      · simp_all [relocsOf, List.filter_eq_nil_iff]
   have regroup : (List.range (withRelocs obj).length).map (fun j =>
       relocsOf obj ((withRelocs obj).getD j default).1) =
         ((withRelocs obj).map Prod.fst).map (relocsOf obj) := by
@@ -1155,19 +1003,19 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     have : 0 < (headerTable obj).length := by simp [headerTable, zeros, sectionHeaderSize]
     rw [List.length_drop] at *; omega
   have magic : (relocatableBytes obj).take 8 = ident.take 8 := by
-    rw [relocatableBytes_eq, FileHeader.read_magic]
+    rw [relocatableBytes, FileHeader.read_magic]
   have fileType : readLe (relocatableBytes obj) 16 2 = 1 := by
-    rw [relocatableBytes_eq, FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl
+    rw [relocatableBytes, FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl
   have machine : Machine.ofNumber (readLe (relocatableBytes obj) 18 2) = some obj.machine := by
-    rw [relocatableBytes_eq, FileHeader.read_machine]; exact Machine.ofNumber_number _
+    rw [relocatableBytes, FileHeader.read_machine]; exact Machine.ofNumber_number _
   have shoff : readLe (relocatableBytes obj) 40 8 = headersOffset obj := by
-    rw [relocatableBytes_eq, FileHeader.read_shoff _ _ (by
+    rw [relocatableBytes, FileHeader.read_shoff _ _ (by
       simp only [relocatableHeader]; have := wellFormed.file; omega)]; rfl
   have shnum : readLe (relocatableBytes obj) 60 2 = (placedFile obj).length + 1 := by
-    rw [relocatableBytes_eq, FileHeader.read_shnum _ _ (by simp only [relocatableHeader]; omega)]
+    rw [relocatableBytes, FileHeader.read_shnum _ _ (by simp only [relocatableHeader]; omega)]
     rfl
   have shstrndx : readLe (relocatableBytes obj) 62 2 = (placedFile obj).length := by
-    rw [relocatableBytes_eq,
+    rw [relocatableBytes,
       FileHeader.read_shstrndx _ _ (by simp only [relocatableHeader]; omega)]; rfl
   have headers : (List.range ((placedFile obj).length + 1)).map (fun i =>
         readSectionHeader (relocatableBytes obj) (headersOffset obj + i * sectionHeaderSize)) =
@@ -1176,10 +1024,7 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   have names : contents (relocatableBytes obj)
       ((default :: fileHeaders obj).getD (placedFile obj).length default) =
         (sectionNames obj).bytes := by
-    have := contents_fileHeaders (obj := obj) (k := obj.sections.length +
-      (withRelocs obj).length + 3) (by omega) (by rw [fileSections_getD_tail]; rfl)
-    rw [fileSections_getD_tail] at this
-    rw [total, List.getD_cons_succ, this]; rfl
+    rw [total, List.getD_cons_succ, contents_tail obj (t := 3) (by decide)]; rfl
   simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers, names,
     loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
   -- the object's own sections read back
