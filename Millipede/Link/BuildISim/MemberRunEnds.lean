@@ -78,13 +78,36 @@ def _root_.Millipede.MemberI.ConvFits {ownSigs : List FSig} (e : MemberI ownSigs
   | none => e.conv = IfaceConv.ofValue e.conv.decl
   | some v => e.conv = IfaceConv.ofRef e.conv.decl v.modes v.hret
 
+/-- What the build checked of the function `j` that it compiled for member `mem` of the module `mc`
+as compiled, the optimised one or the source, with body `B` and interface `x` (proof-only
+evidence). The lowering's hypotheses at the body's entry rest on these facts, and they hold only of
+the module that the front compiled, so the entry speaks of that module alone. -/
+structure MemberBuiltAt (P : Part) (mc : ModSrcI) (x : IfaceConv) {s : FSig} (mem : FMem s mc.ownSigs)
+    (B : BodyAt mc.ownSigs s) (j : Nat) : Prop where
+  /-- the body lies in the lowered fragment -/
+  memOk : B.body.memOk = true
+  /-- each building block of the body carries a certificate of its law -/
+  certified : B.body.certified = true
+  /-- the body is well formed, so it obeys the block and borrow rules -/
+  wf : B.body.wf = true
+  /-- the parameters' words pass through the fixed slots -/
+  slots : REXT + s.params.length ≤ Flat.FR
+  /-- the function's own block holds the key's frame and the body's own memory -/
+  data : (memberKey mc mem x.decl.name B).n + B.body.ownData ≤
+    (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data
+  /-- the function's recorded convention is the interface's -/
+  conv : P.conv j = x.decl.conv
+  /-- the interface's convention is the one the member's types give -/
+  typeConv : x.decl.conv = mc.typeConv mem
+
 /-- Piece P2c-run-entry: in a member part that the build accepts, when every member meets its
 obligations, from a running world the prologue of the key's code (`.block BP`, the save and shift
 of `sretBody`) and the entry moves `paramEntry` of the compiled member reach its lowered body with
 the lowering's hypotheses (`MemberAt`), and the key's tail mode hands back the result as the
-interface's `&mut` outputs say. The safety of an optimised body (`MHyp.safe`) comes from
-`ModSrcI.optimize_safe` at the imports' inline bodies (`ImportsInline`). It is open; its proof retargets the entry proof `fnSigEntry_mhyp`
-of the deleted Link/FnSigEntry.lean to the key `fnKey`. -/
+interface's `&mut` outputs say, when the member's function is the one the build compiled
+(`MemberBuiltAt`). The safety of an optimised body (`MHyp.safe`) comes from
+`ModSrcI.optimize_safe` at the imports' inline bodies (`ImportsInline`). It is open. `params_mhyp` (MemberEntry.lean) proves
+the part of the entry moves for a block state whose running block is the function's. -/
 def MemberEntry.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
@@ -92,6 +115,7 @@ def MemberEntry.Statement (o : Compile.Options) : Prop :=
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems → ImportsInline m calleeSems →
     ∀ e ∈ m.exports, ∀ j fn, P.passes.p[j]? = some fn → P.name j = e.conv.decl.name →
       ∀ own', (own' = (m.optimize (Mod.libOpt o)).own ∨ own' = m.own) → ∀ B', own'.body e.mem = some B' →
+      MemberBuiltAt P { m with own := own' } e.conv e.mem B' j →
       ∀ oracle (hh : (calleeSems oracle).Halts) ws rp h w vs env, IfaceEntry P.k e.conv ws rp h vs env →
       w.halted = false →
       ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
@@ -144,10 +168,11 @@ def MemberExit.Statement (o : Compile.Options) : Prop :=
           Flat.ReachLG run s₂ (MemberEnd P j e.conv (r.val, r.world) r.steps ws rp h w k.ret G)
 
 /-- `MemberEnds.Statement` with two more facts of the imports' meaning that `ImpsAt` does not yet
-carry and one fact of the module: the imports' meaning leaves a halted world unchanged, which the
-lowering's callees (`Flat.Callees.halts`) need, the imports' inline bodies agree with it
-(`ImportsInline`), which `MemberOpt.Statement` needs, and each export's interface splits the
-result as its reference shape says (`MemberI.ConvFits`), which `MemberExit.Statement` needs. -/
+carry and one fact of the module, for the function that the build compiled (`MemberBuiltAt`):
+the imports' meaning leaves a halted world unchanged, which the lowering's callees
+(`Flat.Callees.halts`) need, the imports' inline bodies agree with it (`ImportsInline`), which
+`MemberOpt.Statement` needs, and each export's interface splits the result as its reference shape
+says (`MemberI.ConvFits`), which `MemberExit.Statement` needs. -/
 def MemberEndsH.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
@@ -157,6 +182,7 @@ def MemberEndsH.Statement (o : Compile.Options) : Prop :=
     ∀ e ∈ m.exports, ∀ B, m.own.body e.mem = some B → ∀ j fn, P.passes.p[j]? = some fn →
       P.name j = e.conv.decl.name →
       ∀ own', (own' = (m.optimize (Mod.libOpt o)).own ∨ own' = m.own) → ∀ B', own'.body e.mem = some B' →
+      MemberBuiltAt P { m with own := own' } e.conv e.mem B' j →
       ∀ oracle ws rp h w vs env, IfaceEntry P.k e.conv ws rp h vs env →
       ∀ (so : StackOracle) (root : Millipede.Block) (bytes : Nat → UInt8),
         root.size = (Sel.calleeFn (viewP P.out P.passes) (P.base + j)).data →
@@ -179,12 +205,12 @@ result, and `MemberOpt` makes that result and its steps the source member's. -/
 theorem memberEnds_of_pieces {o : Compile.Options} (hentry : MemberEntry.Statement o)
     (hexit : MemberExit.Statement o) (hhooks : CalleeHooks.Statement o) (hopt : MemberOpt.Statement o) :
     MemberEndsH.Statement o := by
-  intro m out P calleeSems imps hpart hc hroot hB hI hsafe hinl hhalts hfits e he B hBd j fn hj hn own' hown B' hB'
+  intro m out P calleeSems imps hpart hc hroot hB hI hsafe hinl hhalts hfits e he B hBd j fn hj hn own' hown B' hB' hbuilt
     oracle ws rp h w vs env hE so root bytes hsz
   cases hw : w.halted
   · -- the entry reaches the body, the body runs to its end, and the exit reaches the member's end
     obtain ⟨hhb, hent⟩ := hentry m out P calleeSems imps hpart hc hroot hB hI hsafe hinl e he j fn hj hn
-      own' hown B' hB' oracle (hhalts oracle) ws rp h w vs env hE hw so root bytes hsz
+      own' hown B' hB' hbuilt oracle (hhalts oracle) ws rp h w vs env hE hw so root bytes hsz
     obtain ⟨hval, hsteps⟩ := hopt m out P calleeSems imps hpart hc hroot hB hI hinl e he B hBd own' hown B' hB' oracle env w
     refine ReachLG.bind hent fun s₁ ⟨shape, A⟩ => ?_
     have sim := lowerM_sound _ B'.body A.memOk

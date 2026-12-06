@@ -139,7 +139,10 @@ are not affected.
   which is proved, and `MemberEnds.Statement`, which is open because the proved
   `memberEnds_of_pieces` (Link/BuildISim/MemberRunEnds.lean) gives only `MemberEndsH.Statement`,
   which also assumes that the imports' meanings halt and `ImportsInline`; neither premise is in
-  `ImpsAt`, so both must come from the link's facts about the exporters.
+  `ImpsAt`, so both must come from the link's facts about the exporters. Its `∀ own'` is too
+  strong: the entry holds only of the module that the front compiled (`MemberBuiltAt`), so
+  `MemberRun.Statement` and `MemberEnds.Statement` must take `MemberBuiltAt` for that `own'`, and
+  `MemberCode.Statement` must give it.
 - `MemberEnds.Statement` — Millipede/Link/BuildISim/MemberRun.lean — that the open Flat run of
   `memberStmt` from `memberArgFrame` reaches `MemberEnd`. It follows from `MemberEndsH.Statement`
   once the imports' meanings are known to halt and `ImportsInline` holds, neither of which `ImpsAt`
@@ -156,9 +159,24 @@ are not affected.
   The elaborator emits only `ofValue`/`ofRef`; making it structural (a field of `MemberI` in
   Top/ModSrcI.lean, or `IfaceConv` computed from the declaration and the modes) discharges it. The
   same gap sits under `CalleeHooks.Statement` for imports (`Part.importSigHook` takes `ofValue`).
+  with those two premises and `MemberBuiltAt`; `memberEnds_of_pieces` proves it from
+  `MemberEntry.Statement`, `MemberExit.Statement`, `CalleeHooks.Statement` and
+  `MemberOpt.Statement`.
+- `MemberBuiltAt` — Millipede/Link/BuildISim/MemberRunEnds.lean — the facts the build checked of
+  the compiled member (`memOk`, `certified`, the slot bound, the function's data and convention)
+  plus `wf`, which `Mod.addMember` (Top/ModFrontL.lean) does not check yet: the lowering's `Restr`
+  and `Frozen` follow from `Exp.restr_of_wf` and `Exp.frozen_of_wf`, so the front needs
+  `unless B.body.wf` next to its `memOk && certified` check. `MemberCode.Statement` should conclude
+  `MemberBuiltAt` for the `own'` it picks.
 - `MemberEntry.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that the prologue of
-  `CallKey.code` and `paramEntry` reach the lowering's hypotheses `MHyp` from `memberArgFrame`; the
-  old `fnSigEntry_mhyp` (git `e094984d^`, Link/FnSigEntry.lean) is the template.
+  `CallKey.code` and `paramEntry` reach the lowering's hypotheses `MHyp` from `memberArgFrame`.
+  `params_mhyp` (Link/BuildISim/MemberEntry.lean) proves the entry moves' part from `ParamsAt` and
+  `ParamsBodyOk`. Left: the prologue (`.block BP`, the store and `shiftDown` of `sretBody`) up to
+  `Arrived`; `ParamsAt` from `IfaceEntry` (`ArgsDenote` to `ArgsHold` over `rootFill`, the copies
+  as `Part.lentBlocks` at `MemberBuiltAt.conv`, `Blocks.Sep` from the reach's guard); `ParamsBodyOk`
+  from `MemberBuiltAt` and `fnKey`'s tail mode; `safeArgs` from `OwnSafe` or
+  `ModSrcI.optimize_safe`; and the members with a reference shape, whose `&mut` parameters the tail
+  mode hands back in place, which `params_mhyp` does not cover.
 - `MemberExit.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that from the body's
   postcondition the exit code and the pending return reach `MemberEnd` with `IfaceAnswers`. For a
   result in words the code side is proved (`fnKey_rest_words`, MemberExit.lean); left there: the
