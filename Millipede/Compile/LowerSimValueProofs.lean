@@ -160,15 +160,8 @@ theorem Holds.scalar_lt {width : Width} {homeOf : Path → Option PathHome}
     {fst : Flat.State width.bits} {cell : Cell} {s : Scalar} {n : Nat}
     (h : Holds width homeOf fst cell (.scalar s n)) : n < s.size width := by
   unfold Holds at h
-  split at h
-  · simp at h
-  · obtain ⟨admits, -⟩ := h
-    cases hty : cell.ty <;> simp_all [Ty.admits]
-    obtain ⟨rfl, lt⟩ := admits; exact lt
-  · split at h <;> simp_all
-  · obtain ⟨bytes, enc, -⟩ := h
-    cases hty : cell.ty <;> simp_all [Ty.encodeIn, Ty.encode]
-    obtain ⟨⟨rfl, lt⟩, -⟩ := enc; exact lt
+  repeat' split at h
+  all_goals cases hty : cell.ty <;> simp_all [Ty.admits, Ty.encodeIn, Ty.encode] <;> grind
 
 /-- An atom whose value is a scalar has a number below its type's size. -/
 theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}

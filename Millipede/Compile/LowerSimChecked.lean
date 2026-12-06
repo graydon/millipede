@@ -189,11 +189,6 @@ theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
   cases ty <;> simp [Layout.payloadOffset, TyList.shapes, Ty.shape, Layout.maxAlign, Scalar.bytes,
     Width.bytes, Layout.roundUp]
 
-
-/-- The bytes of zero are zeros. -/
-theorem natBytes_zero (count : Nat) : Memory.natBytes 0 count = Layout.zeros count := by
-  simp [Memory.natBytes, Layout.zeros, List.map_const']
-
 /-- A store at a slot's address plus an offset that does not wrap writes the word's bytes. -/
 theorem Reaches.storeAt {ctx : Flat.Ctx 64} {st : Flat.State 64} {acc : Flat.Width} {a o : Nat}
     {src : Flat.Operand} (fits : (st.frame.slots a).toNat + o < 2 ^ 64)
@@ -306,18 +301,8 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
     refine ⟨Memory.natBytes 1 8 ++ Memory.natBytes 0 8, ?_, ?_⟩
     · simp only [Ty.encodeIn, TyList.encodeAtIn, Option.map_some, Layout.enumBytes,
         pay, size, Width.bytes]
-      rw [natBytes_zero]; simp [Layout.zeros]
+      simp [Memory.natBytes, Layout.zeros, List.map_const']
     · exact Reaches.seqs_cons zs (Reaches.ite_true (by simpa using badNe) t₀)
-
-/-- The checker gives a checked operation the type `Result () ty`, for a type with arithmetic. -/
-theorem typed_checked {ctx : Check.Ctx} {op : CheckedOp} {s : Scalar} {lhs rhs : Atom}
-    {ty : Option Ty} (h : Check.typeOf ctx (.checked op s lhs rhs) = .ok ty) :
-    ty = some (.result .unit (.scalar s)) := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨-, -, -, -, rest⟩ := h
-  split at rest
-  · simpa [pure, Except.pure] using rest.symm
-  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
 /-- A checked operation simulates, by the lemmas about its computation and `checked_tail`. -/
 theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
@@ -329,7 +314,13 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨⟨c₁, a⟩, m₁, h₁, ⟨c₂, b⟩, m₂, h₂, rest⟩ := lowered
-  have chkTy := typed_checked before.typed
+  have chkTy : chk.ty = some (.result .unit (.scalar ty)) := by
+    have h := before.typed
+    simp only [Check.typeOf, except_bind_ok] at h
+    obtain ⟨-, -, -, -, rest⟩ := h
+    split at rest
+    · simpa [pure, Except.pure] using rest.symm
+    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
   have coreWidth := before.inv.runOk.coreWidth
   have hw := before.inv.scopeWidth
   simp only [Exp.eval, coreWidth] at eval
