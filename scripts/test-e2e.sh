@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The end-to-end test. `millipede-e2e` builds each example program of
-# Millipede/Tests/E2EPrograms.lean for x86-64 Linux, from its Core modules to an executable
-# linked by Millipede's linker. This script runs each executable and checks its exit status and
+# Millipede/Tests/E2EPrograms.lean for x86-64 Linux: each Core module is compiled on its own by
+# Driver.compileUnit against the declarations of the modules before it, and the units are linked
+# by Millipede's linker with Link.linkUnits. One program, `multi`, has three modules. This script runs each executable and checks its exit status and
 # its output against the ones the program's source behaviour gives, then links the same
 # relocatable objects with `gcc -nostdlib` and checks that executable too. A program the build refuses fails the test
 # with the build's message. Seeding a wrong exit status in the source of `countdown`, such as

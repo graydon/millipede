@@ -3,9 +3,20 @@
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
 `Millipede.Link.Compose.x64_headline` proves it from the open claims below. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
-Millipede's own assembler. `scripts/test-e2e.sh` compiles two Core programs to executables, links
-each with Millipede's linker and with `gcc -nostdlib`, runs them on the host and compares their
-exit status and output with the source's behaviour in `Millipede/Tests/E2EPrograms.lean`.
+Millipede's own assembler.
+
+The compiler works one module at a time. `Millipede.Driver.compileUnit` compiles one module
+against the declarations of the functions it imports, `Millipede.Core.Decl`, and gives a
+`CompiledUnit`, the module's object and the declarations of its exports.
+`Millipede.Link.linkUnits` links units, reading their objects and interfaces only, and takes the
+program's stack and step bounds from the declarations of `init` and `step`. The source meaning of
+a program is extended one module at a time by `Millipede.Link.moduleEnv`, and
+`Millipede.Link.Separate` relates the two. `scripts/test-e2e.sh` compiles four Core programs,
+one of them of three modules, to executables, links each with Millipede's linker and with
+`gcc -nostdlib`, runs them on the host and compares their exit status and output with the
+source's behaviour in `Millipede/Tests/E2EPrograms.lean`. The same file checks that an edit of a
+body that keeps the module's declarations leaves an importer's object byte-identical, and that a
+call at a signature other than its declaration's is refused.
 
 ## Open assumptions of the headline
 
@@ -39,11 +50,15 @@ the call environment in which the functions of a program are to be composed.
 
 ## Gaps
 
-The step bound is a generous bound against denial of service rather than a count. The build
-takes `X64.costModel`'s instructions per Core node times `Core.Fn.costBound`, adds the reactor's
-own instructions, rounds up to a power of two, and refuses a program whose selected code for
-some function is longer than the model allows for one pass over its body. The bound is not yet
-part of a function's declaration. The x86-64 target starts its machine with no entries of C
+The step bound is a generous bound against denial of service rather than a count. Each
+function's declared cost is `Core.Fn.costBound` under `X64.costModel`, chosen by the widest type
+its module names, with each callee's declared cost in place of its name, rounded up to a power
+of two. The compile of a module refuses it when the selected code of some function is longer
+than the model allows for one pass over its body. The link adds the reactor's own instructions
+to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
+function's frame and the largest declared stack of its callees, not rounded. A function that
+calls C, directly or through a callee, has a declaration marked unbounded, and a program whose
+`init` or `step` is unbounded has no stack or step bound. The x86-64 target starts its machine with no entries of C
 functions, so a program that calls C is stuck at the call.
 
 `Core.Exp.loop` takes its static bound `limit` as a number, so it cannot express a loop bounded
