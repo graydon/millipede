@@ -77,9 +77,7 @@ theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : fiel
   · rw [List.append_assoc, List.getElem?_append_left (by simp; omega), List.getElem?_take]
     simp [hp]
   · rw [List.getElem?_append_right (by simp [hfield]; omega), List.getElem?_drop]
-    congr 1
-    simp [hfield]
-    omega
+    congr 1; simp [hfield]; omega
 
 /-- A fold of patches, each of which keeps the length and the bytes outside its field, keeps
 every byte outside all the fields. -/
@@ -94,15 +92,12 @@ theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
   induction relocs generalizing init with
   | nil => simp at h; simp [h]
   | cons reloc rest ih =>
-    simp only [List.foldlM_cons] at h
-    cases hstep : f init reloc with
-    | none => simp [hstep] at h
-    | some mid =>
-      simp only [hstep, Option.bind_eq_bind, Option.bind_some] at h
-      obtain ⟨hlen, hkeep⟩ := hf init reloc mid hstep (hfit reloc (by simp))
-      obtain ⟨hlen', hkeep'⟩ := ih mid h (fun r hr => hlen ▸ hfit r (by simp [hr]))
-        (fun r hr => hp r (by simp [hr]))
-      exact ⟨hlen'.trans hlen, hkeep'.trans (hkeep p (hp reloc (by simp)))⟩
+    simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨mid, hstep, h⟩ := h
+    obtain ⟨hlen, hkeep⟩ := hf init reloc mid hstep (hfit reloc (by simp))
+    obtain ⟨hlen', hkeep'⟩ := ih mid h (fun r hr => hlen ▸ hfit r (by simp [hr]))
+      (fun r hr => hp r (by simp [hr]))
+    exact ⟨hlen'.trans hlen, hkeep'.trans (hkeep p (hp reloc (by simp)))⟩
 
 /-! ## Plain instructions -/
 

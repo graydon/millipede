@@ -284,7 +284,8 @@ theorem trans {regs regs' : List Reg} {words words' : List Nat} {first second th
     Writes (regs ++ regs') (words ++ words') first third :=
   ⟨fun r h => by simp only [List.mem_append, not_or] at h; rw [two.regs r h.2, one.regs r h.1],
     fun r h => two.defRegs r (one.defRegs r h), fun a h => by
-      rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))],
+      rw [two.bytes a (fun w hw => h w (by simp [hw])),
+        one.bytes a (fun w hw => h w (by simp [hw]))],
     two.regions.trans one.regions, fun h => two.defined (one.defined h), two.world.trans one.world,
     two.exitStatus.trans one.exitStatus⟩
 
@@ -607,7 +608,8 @@ theorem Agrees.of_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.St
         rw [MachState.stored_mem, hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
         exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
-        rw [MachState.stored_mem, hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
+        rw [MachState.stored_mem,
+          hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
         exact agrees.savedKept a inSaved
       world := agrees.world.trans world.symm
       stackWritable := ⟨below, by simpa using agrees.stackWritable.2⟩
@@ -675,7 +677,8 @@ theorem mem_liveOutOf {code : List (Instr Nat)} {live : Array (List Nat)} {pc x 
     {instr : Instr Nat} (h : x ∈ liveOutOf code live pc instr) :
     ∃ slots ∈ live.toList, x ∈ slots := by
   unfold liveOutOf at h
-  suffices ∀ (qs : List Nat) (init : List Nat), x ∈ qs.foldl (fun acc q => unionSorted (live.getD q []) acc) init →
+  suffices ∀ (qs : List Nat) (init : List Nat),
+      x ∈ qs.foldl (fun acc q => unionSorted (live.getD q []) acc) init →
       x ∈ init ∨ ∃ slots ∈ live.toList, x ∈ slots by simpa using this _ _ h
   intro qs
   induction qs with
@@ -755,11 +758,14 @@ theorem defsOf_instrIndex (instr : Lin.Instr (Loc Reg)) :
     Backend.defsOf (instrIndex instr) = (Backend.defsOf instr).map locIndex := by
   cases instr <;> simp [instrIndex, Backend.defsOf]
 
+theorem Reg.num_inj {r r' : Reg} (h : r.num = r'.num) : r = r' := by
+  cases r <;> cases r' <;> simp_all [Reg.num]
+
 /-- Distinct locations have distinct numbers. -/
 theorem locIndex_inj {loc loc' : Loc Reg} (h : locIndex loc = locIndex loc') : loc = loc' := by
   have numLt (r : Reg) : r.num < 16 := by cases r <;> decide
   cases loc <;> cases loc' <;> simp only [locIndex] at h
-  · congr 1; cases ‹Reg› <;> cases ‹Reg› <;> simp_all [Reg.num]
+  · rw [Reg.num_inj h]
   all_goals first | (congr 1; omega) | (have := numLt ‹Reg›; omega)
 
 /-- A location is among the numbered ones exactly when its number is. -/
