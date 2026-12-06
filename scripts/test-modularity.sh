@@ -68,6 +68,20 @@ for file in $files; do
   done
 done
 
+# loading modules at run time outside the elaborator and the audit's reader of claims
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  printf '%s\n' "$file" | grep -qE "$import_exempt" && continue
+  for pattern in "${import_patterns[@]}"; do
+    hits=$(grep -nE "$pattern" "$file" 2>/dev/null || true)
+    if [ -n "$hits" ]; then
+      echo "modularity: modules loaded at run time ('$pattern') in $file:"
+      echo "$hits"
+      status=1
+    fi
+  done
+done
+
 if [ "$status" = 0 ]; then
   echo "modularity: ok"
 else

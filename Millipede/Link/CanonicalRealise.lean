@@ -151,7 +151,7 @@ signature is `sig` and whose results are representable, realises the meaning the
 environment gives `sym`, as `X64.Realises` asks of a callee. A canonical call is a Core call of
 represented arguments, whose result the code's run represents, and `represents_agree` shows that
 the run's outcome and the canonical one agree wherever the exit can see. -/
-theorem realisesCore_canonical {env : X64.MachEnv} {code : List X64.CodePiece} {addr need : Nat}
+theorem realisesCore_canonical {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
     {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
     (realises : RealisesCore env code addr need cost sig (core sym)) :

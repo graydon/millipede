@@ -352,7 +352,7 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
         (by simp [destWrites])
       cases target with
       | fresh => exact absurd hn ((h.fresh rfl).1 addr (by simp [destSlots]) c hc)
-      | place path => exact (h.place path rfl).2 c hc hn
+      | place path => exact .inl ((h.place path rfl).2 c hc hn)
     | _ => simp [destReads] at mem
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
     h.fits, fun fresh => ?_, fun path place => ?_⟩, kept⟩
@@ -518,10 +518,10 @@ theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {allo
       obtain ⟨bytes, a₄, bytesOk, w, a₅, accessOk, rfl, rfl⟩ := loadOk
       obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
       rw [inv.scopeWidth] at bytesOk
-      have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), true⟩ := by
+      have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), v.writable⟩ := by
         unfold varCell; rw [home]
-      have spans := inv.spans _ (List.mem_of_getElem? cell) ⟨run.dataAddr + off, v.ty.size width, true⟩
-        (by rw [vc]; rfl)
+      have spans := inv.spans _ (List.mem_of_getElem? cell)
+        ⟨run.dataAddr + off, v.ty.size width, v.writable⟩ (by rw [vc]; rfl)
       rw [vc] at holds
       obtain ⟨enc, encOk, readOk⟩ := holds
       -- the variable is a scalar of the atom's type, whose bytes are its number's

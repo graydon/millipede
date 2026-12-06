@@ -12,5 +12,7 @@ public import Millipede.Link.CanonicalRealise
 public import Millipede.Link.Machine
 public import Millipede.Link.Stub
 public import Millipede.Link.Reactor
+public import Millipede.Link.Compiled
+public import Millipede.Link.Steps
 public import Millipede.Link.Realise
 public import Millipede.Link.Built

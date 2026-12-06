@@ -29,17 +29,6 @@ def syscallArgRegs : List Reg := [.rdi, .rsi, .rdx, .r10, .r8, .r9]
 convention, in order. They differ from a system call's in the fourth, which is `rcx`. -/
 def cArgRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
-/-- The number of argument words of each modelled Linux system call. -/
-def linuxSyscallArity : Nat → Option Nat
-  | 0 => some 3
-  | 1 => some 3
-  | 60 => some 1
-  | 231 => some 1
-  | _ => none
-
-/-- Whether a system call ends the process. -/
-def linuxSyscallExits (number : Nat) : Bool := number = 60 || number = 231
-
 /-- What a system call leaves behind on the machine: the result word for `rax`, the memory and
 the world after it, and the exit status when it ends the process. This is data. -/
 structure SyscallEffect where

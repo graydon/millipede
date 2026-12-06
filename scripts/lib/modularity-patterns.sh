@@ -27,6 +27,9 @@ patterns=(
   'Link\.build\b'
   # a registry record that carries a Core body into importers
   'core : Fn[[:space:]]*$'
+  # a premise of a module's theorem about every symbol of the program or every unit of a run
+  'ProgramCode\.Ok\b|program\.Ok\b'
+  '∀ decl ∈ CompiledUnit\.exports run\.units'
 )
 
 # Meta code, which can write the elaborator's registries or build terms the proof checks do not
@@ -57,4 +60,21 @@ meta_patterns=(
   '`\((command|term|doElem|attr|attrKind|ident|num|str|stx|prec|prio|declId|declModifiers|Lean\.[A-Za-z.]+)\|'
   '`\([[:space:]]*(@\[|public|private|def|theorem|abbrev|instance|noncomputable|protected|structure|inductive|namespace|section|attribute|set_option|#|mp[[:space:]])'
   '@\[[^]]*\b(macro|term_parser|command_parser|builtin_[a-z_]+|delab|app_unexpander|command_elab|term_elab)\b'
+  # elaborator code run in place, through `#eval` or a `by_elab` term, which can elaborate commands
+  # from strings or load another module's private part (`importModules` is refused by
+  # `import_patterns` below, in every Lean file but the elaborator and the audit's own reader)
+  '#eval|\bby_elab\b'
+  '\belabCommand\b|\brunParserCategory\b|enableInitializersExecution|\bimportAll\b'
+  '\bLean\.Elab\b|^[[:space:]]*open\b.*\bElab\b'
+  '\bunsafe(Base|E)?IO\b|\bunsafeCast\b'
+)
+
+# Loading modules at run time, which reads what an `import` would not show when combined with the
+# patterns above, is refused in every Lean file except the elaborator and the audit's own reader
+# of claims, scripts/lib/Statements.lean, a script outside the build that loads the public part of
+# the library to list its `…Statement` definitions. The scanners apply these patterns to Lean
+# files whose path does not match `import_exempt`.
+import_exempt='^(Millipede/Meta/|scripts/lib/Statements\.lean$)'
+import_patterns=(
+  '\b(with)?[Ii]mportModules\b|\breadModuleData\b'
 )

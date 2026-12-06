@@ -23,6 +23,8 @@ every buffer Lin may write is visible to Lin.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Writing the answer of a call of C -/
@@ -85,7 +87,7 @@ theorem MachState.writeBuffers_eq (args : List Nat) :
 
 /-- Every buffer a call of C reads or writes is accessible on the machine when it is in Lin's
 view. -/
-theorem MemView.accessible {linMem machMem : Memory} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.accessible {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
     (access : buffers.accessible args linMem = true) : buffers.accessible args machMem = true := by
   simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access ⊢
@@ -96,7 +98,7 @@ theorem MemView.accessible {linMem machMem : Memory} {hidden : Nat → Bool}
       view.writable _ (Memory.writable_of_writable (access.2 buf hbuf) lt)
 
 /-- The bytes a readable buffer in Lin's view holds are the machine's. -/
-theorem MemView.readBytes {linMem machMem : Memory} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.readBytes {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {addr count : Nat}
     (readable : linMem.readable addr count = true) :
     machMem.readBytes addr count = linMem.readBytes addr count := by
@@ -106,7 +108,7 @@ theorem MemView.readBytes {linMem machMem : Memory} {hidden : Nat → Bool}
   exact view.agree _ (view.readable _ (Memory.readable_byte readable (by simpa using hi))).2
 
 /-- A byte of a buffer Lin may write is not hidden. -/
-theorem MemView.buffer_visible {linMem machMem : Memory} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.buffer_visible {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
     (access : buffers.accessible args linMem = true) {buf : Buffer} (written : buf ∈ buffers.writes)
     {a : Nat} (inside : buf.addr args ≤ a ∧ a < buf.addr args + buf.len) : hidden a = false :=

@@ -24,12 +24,14 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. `break`, `continue`, sequences and conditionals are proved, by
-`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim` and
-`Millipede.Lower.Sim.ite_sim`, from the lemmas of `Compile/LowerSimFresh.lean`, which carry
-`Inv`, the destination and what a part keeps across the parts of a term, and of
-`Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
-`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope.
+hold. `break`, `continue`, sequences, conditionals and `return` are proved, by
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
+`Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`, from the lemmas of
+`Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
+parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
+`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
+`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
+`Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
 
 - `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
   `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
@@ -60,15 +62,12 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. Blocked by an
-  induction over `Core.Exp.iterate` against the Flat loop, and by the counter in a slot: the
-  counter's slot is its cell's home, and `Keeps` keeps only the slots of no cell or of a
-  reference across the body, so the counter is not known to survive it. Marking the cells of
-  counters, parameters and payloads, which the checks never let a term write, as not writable
-  and keeping their slots in `Keeps` would close this.
-- `Millipede.Lower.Sim.Ret.Statement`: `return` returns words that represent the atom's value.
-  Blocked by lemmas that `bytesToWord` reads a little-endian number and `copyBytes` copies bytes,
-  from which `emitReturn`'s words satisfy `Lower.resultRepresents` for each result class.
+- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. A counter,
+  parameter or payload variable is not writable, `Lower.Var.writable`, and `Keeps` keeps the
+  slots of cells that are not writable, so the counter's slot survives the body. Blocked by the
+  induction over `Core.Exp.iterate` against the Flat loop, for which
+  `Millipede.Lower.Sim.Ends.loop` runs the Flat side and `Inv.push` and `Inv.pop` enter and leave
+  the counter's scope each iteration.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
@@ -80,14 +79,35 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
-  `Millipede.Inline.callees`, pass the checks and the environment gives each of them the meaning
-  of its own body. It needs the checks to refuse a call that is passed two exclusive references
-  to one place, because such a call writes back through both references in turn while the
-  inlined body writes through each at once, which is what `Millipede.Borrow.NoAlias.Statement`
-  states. `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined,
-  and on a call with two arguments in a context where only the callee means its body, and shows
-  on `fromPair` and `repoint` that inlining changes a call passed two references to one place and
-  that the checks refuse both functions.
+  `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
+  its own body, the arguments hold no reference, and the functions the body and those `inline`
+  functions call give back no reference when passed none, `Millipede.Inline.RefFree`.
+  `Millipede.Inline.statement_of_call` proves it from the two claims below, by
+  `Millipede.Inline.inlineExp_eval`, which follows the run of the body.
+  `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined and on a
+  call with two arguments in a context where only the callee means its body, and shows on
+  `pickLast` that it fails for an argument of an array type that holds a slice.
+- `Millipede.Inline.Call.Statement`: the substitute for a call of a function that passes the
+  checks, whose symbol means its body and whose callees give back no reference when passed none,
+  runs as the call, to the same signal, cells and world, when the call passes a reference for
+  each reference parameter and values without references. The substitute copies the values the
+  references point at, runs the body on parameters that borrow the copies, and assigns the copies
+  back, so its proof needs no fact about the caller. Blocked by the fact that a checked body runs
+  the same way when its frame sits higher in the store, with every reference moved by the same
+  number of levels, which holds of any run whose calls pass values without references, and by
+  the invariant of the next claim applied to the callee's own run, which says its calls do; and
+  by following the substitute's copies and write-back against `Core.State.writeBack`.
+  `Millipede/Tests/FrontInline.lean` checks it on calls of `bump` and `sub2`, and shows on
+  `fromPair` and `repoint` that a substitute keeps the result of a call passed two references to
+  one place.
+- `Millipede.Inline.RefArgs.Statement`: in every run of a function that passes the checks, from
+  arguments without references and with callees that give back none when passed none, each call
+  passes a reference value for each reference parameter and values without references. Blocked
+  by an invariant of runs: a variable of a reference, a slice or a double borrow's pair holds
+  one, whose references name cells below its own whose types hold no reference, every other cell
+  holds no reference, and the value of a block points below the variables it binds, which is
+  what the borrow checker's `escape` ensures. `Millipede/Tests/FrontInline.lean` shows on
+  `clobber` that the statement fails for an argument that holds a slice.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
   arguments without references and when the functions its body calls give back no reference
   when passed none, every call is passed exclusive references and slices that overlap no other argument

@@ -30,7 +30,7 @@ def config : Loader.LoadConfig :=
 start configuration of the tests, or `none` when it does not exit. -/
 def exitStatus (objects : List Object) (fuel : Nat) : Option Nat := do
   let image ← (Linker.link objects { entry := "_start" }).toOption
-  let loaded ← (Loader.load config (Elf.executableBytes image)).toOption
+  let loaded ← (Loader.load .x86_64 config (Elf.executableBytes image)).toOption
   let env : X64.MachEnv :=
     Loader.machEnv loaded [] .linux fun _ _ => { result := 0, bytesOut := [] }
   match X64.run env fuel (Loader.initialState loaded) with

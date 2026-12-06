@@ -5,12 +5,13 @@ public import Millipede.Object.Loader
 /-!
 # ELF reader
 
-The reader gives the `Obj.Object` of an ELF64 x86-64 relocatable file, so that Millipede's linker
+The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64 or AArch64, so that
+Millipede's linker
 can take objects from disk. It reads the sections that are loaded, which are those with the
 `SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations of
 the loaded sections, and it ignores every other section. A symbol of a kind the linker does not
-know, such as a common or absolute symbol, and a relocation of a type other than the three the
-writer emits are refused. The symbols of source files and of sections that are not loaded are
+know, such as a common or absolute symbol, and a relocation of a type other than those the
+writer emits for the file's machine are refused. The symbols of source files and of sections that are not loaded are
 dropped.
 
 The writer puts the local symbols first, makes every import global and groups the relocations by
@@ -97,17 +98,25 @@ def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (off
     else pure (some ((← objectIndex loaded shndx), value))
   pure (some { name := name, def? := def?, global := info / 16 ≠ 0, size := size })
 
-/-- The relocation whose 24 bytes start at `offset`, in the object section `sectionIdx`, given
-the ELF indices of the symbols kept. -/
-def readReloc (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
+/-- The kind of the relocation of an ELF type on a machine, among those the writer emits. -/
+def relocKindOf : Machine → Nat → Option RelocKind
+  | .x86_64, 1 => some .abs64
+  | .x86_64, 2 => some .pc32
+  | .x86_64, 4 => some .pc32
+  | .aarch64, 257 => some .abs64
+  | .aarch64, 261 => some .pc32
+  | .aarch64, 283 => some .call26
+  | _, _ => none
+
+/-- The relocation whose 24 bytes start at `offset`, in the object section `sectionIdx` of a file
+for `machine`, given the ELF indices of the symbols kept. -/
+def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
     Except String Reloc := do
   let info : Nat := readLe file (offset + 8) 8
   let kind : RelocKind ←
-    match info % 2 ^ 32 with
-    | 1 => pure .abs64
-    | 2 => pure .pc32
-    | 4 => pure .pc32
-    | type => throw s!"relocation type {type} is not supported"
+    match relocKindOf machine (info % 2 ^ 32) with
+    | some kind => pure kind
+    | none => throw s!"relocation type {info % 2 ^ 32} is not supported"
   if !kept.contains (info / 2 ^ 32) then throw "a relocation names a symbol that is not kept"
   let addend : Nat := readLe file (offset + 16) 8
   pure { sectionIdx := sectionIdx, offset := readLe file offset 8,
@@ -115,11 +124,13 @@ def readReloc (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
          kind := kind,
          addend := if addend < 2 ^ 63 then addend else (addend : Int) - 2 ^ 64 }
 
-/-- The object of an ELF64 x86-64 relocatable file, or a message saying why it is refused. -/
+/-- The object of an ELF64 relocatable file for x86-64 or AArch64, or a message saying why it is
+refused. -/
 def readRelocatable (file : List UInt8) : Except String Object := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
   if readLe file 16 2 ≠ 1 then throw "not a relocatable file"
-  if readLe file 18 2 ≠ machineX86_64 then throw "not an x86-64 file"
+  let some machine := Machine.ofNumber (readLe file 18 2)
+    | throw "not an x86-64 or AArch64 file"
   let shoff : Nat := readLe file 40 8
   let shnum : Nat := readLe file 60 2
   let headers : List SectionHeader :=
@@ -145,8 +156,8 @@ def readRelocatable (file : List UInt8) : Except String Object := do
   let relocs : List (List Reloc) ← relaSections.mapM fun rela => do
     let sectionIdx : Nat ← objectIndex loaded rela.info
     (List.range (rela.size / entrySize)).mapM fun i =>
-      readReloc file kept sectionIdx (rela.offset + i * entrySize)
-  pure { sections := sections, symbols := read.map Prod.snd, relocs := relocs.flatten }
+      readReloc machine file kept sectionIdx (rela.offset + i * entrySize)
+  pure { sections := sections, symbols := read.map Prod.snd, relocs := relocs.flatten, machine }
 
 /-- The object as the writer stores it: local symbols first, every import global, the
 relocations grouped by section in section order and renumbered with the symbols, and every
@@ -159,7 +170,8 @@ def normalize (obj : Object) : Object :=
       { sym with global := elfGlobal sym },
     relocs := (List.range obj.sections.length).flatMap fun sectionIdx =>
       (obj.relocs.filter fun reloc => reloc.sectionIdx = sectionIdx).map fun reloc =>
-        { reloc with symbol := order.idxOf reloc.symbol } }
+        { reloc with symbol := order.idxOf reloc.symbol },
+    machine := obj.machine }
 
 /-- An object the writer stores faithfully, so that reading its file gives it back. Every index
 names something in the object, no name holds a zero byte, a zero-initialised section holds only
@@ -179,6 +191,8 @@ structure WellFormed (obj : Object) : Prop where
   relocs : ∀ reloc ∈ obj.relocs, reloc.sectionIdx < obj.sections.length ∧
       reloc.symbol < obj.symbols.length ∧ reloc.offset < 2 ^ 64 ∧
       -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63
+  /-- each relocation is of a kind the object's machine has -/
+  relocKinds : ∀ reloc ∈ obj.relocs, obj.machine.hasReloc reloc.kind
   /-- the section headers, at most two per section and five more, number fewer than `2^16` -/
   count : 2 * obj.sections.length + 5 < 2 ^ 16
   /-- the file is shorter than `2^32` bytes -/

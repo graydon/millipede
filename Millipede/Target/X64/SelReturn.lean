@@ -18,6 +18,8 @@ at entry back.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Pops -/

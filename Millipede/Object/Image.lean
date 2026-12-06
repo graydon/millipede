@@ -38,6 +38,8 @@ structure Image where
   /-- whether the image may be loaded at any page-aligned address, which makes it an `ET_DYN`
   executable; otherwise it is loaded where its addresses say, as an `ET_EXEC` -/
   positionIndependent : Bool
+  /-- the machine the code is for -/
+  machine : Machine := .x86_64
   deriving DecidableEq, Repr, Inhabited
 
 end Millipede.Obj

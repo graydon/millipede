@@ -7,7 +7,9 @@ meta import Millipede.Compile.LowerSim
 # The simulation relation of lower on compiled examples
 
 This file evaluates `Lower.Sim.Inv`, and the premises and conclusion of `Lower.Sim.ExpSim`, on
-runs of `kindOf`, `bump` and `twice`. `invB` is `Inv` as a check, with every universally
+runs of `kindOf`, `bump` and `twice`, and on returns of a narrow scalar from a slot, of a structure
+of two words from the data block and of a structure of three words through the hidden pointer,
+by `same8`, `pair` and `wide`. `invB` is `Inv` as a check, with every universally
 quantified address restricted to a window that covers the memory in use, and `beforeB` and
 `finishB` are the parts of `Before` and `Finish` that a run decides.
 
@@ -25,6 +27,8 @@ reads, borrows, structures, calls, `let`, assignment, sequences, conditionals, l
 The suite catches seeded bugs: making `Lower.resolvePlace` give `.mem n 1` for a dereference
 makes the checks of `bump` and `twice` fail, and so does making the target cell of a reference
 parameter read-only in `targetCells`, because an exclusive reference to it then has no word.
+Taking a narrow argument's word as it came, without the mask of `Lower.lowerParams`, makes the
+check of `same8` fail, because the slot then holds bits above the byte.
 -/
 
 namespace Millipede.Tests.LowerSimCheck
@@ -58,7 +62,7 @@ def sliceHoldsB (homeOf : Path → Option PathHome) (fst : Flat.State 64) (n : N
 def holdsB (homeOf : Path → Option PathHome) (fst : Flat.State 64) (cell : Cell) (v : Val) :
     Bool :=
   match cell.place with
-  | .none => v == .unit
+  | .none => cell.ty == .unit && v == .unit
   | .slot n =>
     cell.ty.admits .w64 v &&
       match wordOf homeOf cell.ty v with
@@ -179,7 +183,8 @@ def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (de
     (fst₀ fst : Flat.State 64) : Bool :=
   let cells := cellsOf run scope
   (List.range alloc.nextSlot).all (fun n =>
-    cells.any (fun c => c.slots.contains n && !c.isRef) || (destWrites dest).contains n ||
+    cells.any (fun c => c.slots.contains n && !c.isRef && c.writable) ||
+      (destWrites dest).contains n ||
       fst.frame.slots n == fst₀.frame.slots n) &&
   (window.filter fun a => run.dataAddr ≤ a && a < run.dataAddr + alloc.dataTop).all fun a =>
     cells.any (fun c => match c.span .w64 with
@@ -286,7 +291,7 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
       let inBound := walk ctx bound scope boundChk hd .fresh a₁ st.tick
       match runM (lowerExp scope bound hd) a₁, bound.eval ctx st.tick with
       | some (_, a₂), some ⟨.normal v, st'⟩ =>
-        here :: inBound ++ walk ctx body (scope.push ⟨ty, home⟩) bodyChk dest target a₂
+        here :: inBound ++ walk ctx body (scope.push ⟨ty, home, true⟩) bodyChk dest target a₂
           (st'.push v)
       | _, _ => here :: inBound
     | none => [here]
@@ -339,7 +344,7 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
     match runM preamble a, lo.evalScalar ctx.width st.cells ty,
         hi.evalScalar ctx.width st.cells ty with
     | some (home, a₁), some l, some h =>
-      let inner : Scope := { scope.push ⟨.scalar ty, home⟩ with inLoop := true }
+      let inner : Scope := { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true }
       here :: walkIterate (fun i s =>
           (walk ctx body inner bodyChk .none .fresh a₁ (s.push (.scalar ty i)),
             (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop))
@@ -451,7 +456,8 @@ def setup (input : CallInput) : Option Call := do
 /-- The scope agrees with the checker's context, as `Agrees` says. -/
 def agreesB (scope : Scope) (ctx : Check.Ctx) : Bool :=
   ctx.width.bits == scope.width.bits && ctx.vars.map (·.ty) == scope.vars.map (·.ty) &&
-    ctx.inLoop == scope.inLoop && ctx.result == scope.resultTy
+    ctx.inLoop == scope.inLoop && ctx.result == scope.resultTy &&
+    (ResultClass.ofTy scope.width scope.resultTy).toOption == some scope.result
 
 /-- `Before`'s decidable parts at a point whose Flat state is `fst`. -/
 def beforeB (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
@@ -564,10 +570,36 @@ def memRef : Memory := mem0.writeNat 16384 8 41
 def callOf (f : Fn) (vals : List Val) (words : List Nat) (mem : Memory) : Option Call :=
   setup ⟨coreCtx, flatCtx, free, f, 8192, vals, words, mem⟩
 
+/-- `same8 (x : UInt8) : UInt8`, which returns its narrow argument from a slot. -/
+def same8 : Fn where
+  name := "same8"
+  sig := ⟨[.u8], .u8⟩
+  body := .ret (.var 0)
+
+/-- A structure of a word and a byte, which returns in two words. -/
+def wordByte : Ty := .struct (TyList.ofList [.u64, .u8]) false
+
+/-- `pair (x : UInt64) : wordByte`, which returns `(x, 7)` from the data block. -/
+def pair : Fn where
+  name := "pair"
+  sig := ⟨[.u64], wordByte⟩
+  body := .letIn wordByte (.mk wordByte [.var 0, .lit .u8 7]) (.ret (.var 0))
+
+/-- A structure of three words, which returns through the hidden pointer. -/
+def triple : Ty := .struct (TyList.ofList [.u64, .u64, .u64]) false
+
+/-- `wide (x : UInt64) : triple`, which returns `(x, x, 9)` through the hidden pointer. -/
+def wide : Fn where
+  name := "wide"
+  sig := ⟨[.u64], triple⟩
+  body := .letIn triple (.mk triple [.var 0, .var 0, .lit .u64 9]) (.ret (.var 0))
+
 /-- The calls of the tests. -/
 def calls : List (Option Call) :=
   [40, 91, 123, 7].map (fun c => callOf kindOf [.u64 c] [c] mem0) ++
-    [callOf bump [.u64 41] [16384] memRef, callOf twice [.u64 40] [40] mem0]
+    [callOf bump [.u64 41] [16384] memRef, callOf twice [.u64 40] [40] mem0,
+      callOf same8 [.u8 255] [0x1ff] mem0, callOf pair [.u64 41] [41] mem0,
+      callOf wide [.u64 41] [16384, 41] mem0]
 
 -- every call is set up and passes every check at every point
 #guard calls.all fun call => match call with

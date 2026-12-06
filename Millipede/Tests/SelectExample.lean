@@ -27,6 +27,7 @@ call environment means what `cCallMeaning` gives, which the checks evaluate on s
 namespace Millipede.X64.Tests.SelectExample
 
 open Millipede.Tests.SelectSamples
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-- Where the examples place their code and `c_triple`. -/
 def placement : Placement :=
@@ -114,7 +115,7 @@ def linRun (fn : Lin.Fn (Lin.Loc Reg)) (bytes : List UInt8) (args : List (BitVec
   let frame := Frame.ofFn fn
   let dataAddr := dataAddrAt frame entryRsp
   Lin.Fn.run { oracle, syscalls := SyscallSpec.linux, calls, dataAddr, junk := fun _ _ => 0,
-               clobbered := Backend.x64Regs.callClobbers } fn args
+               clobbered := X64.regConv.callClobbers } fn args
     (withMachineBlock (linMem bytes) (entryMem bytes) dataAddr frame.dataBytes) [] 200
 
 /-- The checks of the premises and the conclusion on one sample and its arguments. -/

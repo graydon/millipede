@@ -18,7 +18,10 @@ type `R`, which `f` sets up once and `g` updates again and again, each with the 
 `(&mut R) → Unit`. Its code is the compiled units of the modules `A` and `B`, and of the current
 module when it ends with `mp unit`, in that order. It defines `p : Link.ProgramEntry`, the
 program's name, root and entry symbols, and `mp build p "path"` links the units with
-`Link.linkUnits` for x86-64 Linux and writes the executable. A program is declared in a module,
+`Link.linkUnits` for x86-64 Linux and writes the executable. Before the link,
+`Driver.withInstances` compiles each instance of a generic function that the units call, once, in
+the unit that defines the function, and `mp build` writes each instance's object beside the
+executable. A program is declared in a module,
 which imports the listed modules as any caller does. The link reads each unit's object, which a
 module publishes only to a file that sees its private part, so `mp build` runs in a separate file
 that only links: a file that is not a module, which imports the program's module, and which
@@ -105,8 +108,8 @@ syntax mpCObjects := &" c " "[" str,* "]"
 /-- The mark of a build that links units whose theorems are not all proved. -/
 syntax mpUnproved := &" unproved"
 
-/-- `mp build p "path"` links the program `p` and writes the executable at `path` and the object
-of its entry at `path.entry.o`. `mp build p "path" c ["sys.o"]` links the C objects first. -/
+/-- `mp build p "path"` links the program `p` and writes the executable at `path`, the object of
+its entry at `path.entry.o`, and the object of its `i`th instance at `path.inst<i>.o`. `mp build p "path" c ["sys.o"]` links the C objects first. -/
 syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? : command
 
 /-- The declaration record of a reactor function, checked to have the signature
@@ -175,8 +178,8 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
-  | some { interface, unproved, object := some object, .. } =>
-    return ({ interface, object }, unproved)
+  | some { interface, unproved, object := some object, generics, instances, .. } =>
+    return ({ interface, object, generics, instances }, unproved)
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
@@ -196,10 +199,18 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
   let cUnits ← cPaths.toList.mapM fun (cPath : String) => do
     let object ← Emit.readObjectFile ⟨cPath⟩
     return ({ object, interface := { name := cPath, exports := [] } } : CompiledUnit)
-  match Link.linkUnits X64.linuxToolchain (cUnits ++ linked.map (·.1)) declared.entry with
+  -- the instances the units call, each compiled once after the unit that defines it
+  let units ← match Driver.withInstances X64.linuxToolchain (cUnits ++ linked.map (·.1)) with
+    | .ok units => pure units
+    | .error msg => throwErrorAt stx "the program is refused: {msg}"
+  match Link.linkUnits X64.linuxToolchain units declared.entry with
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
   | .ok built =>
     Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
+    let given : List String := (cUnits ++ linked.map (·.1)).map (·.interface.name)
+    let instanceUnits := units.filter fun unit => !given.contains unit.interface.name
+    for (unit, i) in instanceUnits.zipIdx do
+      Emit.writeObjectFile (path ++ s!".inst{i}.o") unit.object
     if let some entry := built.objects.getLast? then
       Emit.writeObjectFile (path ++ ".entry.o") entry
 

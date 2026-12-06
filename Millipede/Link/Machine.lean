@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.Program
 public import Millipede.Target.X64.SelRunsIn
+public import Millipede.Target.X64.Toolchain
 
 /-!
 # Runs of the x86-64 machine

@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Meta.Registry
+public import Millipede.Meta.Generic
 public import Millipede.Meta.Ops
 public meta import Lean
-public meta import Millipede.Meta.Registry
+public meta import Millipede.Meta.Generic
 public meta import Millipede.Meta.Ops
 
 /-!
@@ -112,7 +112,7 @@ def evalStaticNat (stx : Term) : CheckM Nat := do
   let e ← withoutErrToSorry <| elabTermEnsuringType stx (some (mkConst ``Nat))
   synthesizeSyntheticMVarsNoPostponing
   let e ← withRef stx <| reduceStatic e
-  match e.nat? <|> e.rawNatLit? with
+  match (e.nat? <|> e.rawNatLit?).filter (· < Core.Generic.holeBase) <|> (← sizeHole? e) with
   | some n => pure n
   | none => throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
 
@@ -128,6 +128,7 @@ def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
 or an enum, whose fields and constructors' fields are Millipede types. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
+  if let some ty ← paramTy? e then return ty
   if e.isConstOf ``UInt64 then return .u64
   if e.isConstOf ``UInt8 then return .u8
   if e.isConstOf ``Bool then return .bool
@@ -137,7 +138,7 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   match e.getAppFn.constName?, args.size with
   | some ``Millipede.Arr, 2 | some ``Vector, 2 =>
     let n ← reduceStatic args[1]!
-    let some n := n.nat? <|> n.rawNatLit?
+    let some n := (n.nat? <|> n.rawNatLit?).filter (· < Core.Generic.holeBase) <|> (← sizeHole? n)
       | throwError "the length of an array must be known before the program runs, but it is{indentExpr n}"
     return .arr (← mtyOfExpr args[0]!) n
   | some ``Millipede.Result, 2 => return .result (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
@@ -221,6 +222,8 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) :=
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if s == .bool then throwErrorAt stx "a numeral is not a Bool"
   if v < scalarBound s then return .lit s v
+  -- a size parameter, which only a section variable gives
+  if s == .usize && stx.isNatLit?.isNone && (← sizeParamName? v).isSome then return .lit s v
   throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
 
 /-- The Millipede function or extern that an identifier names: a Lean constant with a record, or
@@ -462,6 +465,8 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
     return e
   if let some e ← ctorApp? ctx id #[] expected then
     return e
+  if let some n ← (try sizeHole? (← elabTerm id none) catch _ => pure none) then
+    return ← scalarLit id .usize n
   throwErrorAt id "unknown variable `{name}`"
 
 /-- Check `e.f` for an expression `e`. -/
@@ -530,6 +535,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
   let fnName := info.name
   if args.size != info.params.length then
     throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
+  if !info.generic.isEmpty then
+    return ← genericCall stx info args fun a ty => checkExpr ctx a ty
   let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
   return .call info.name info.callee info.sig args info.result
 
@@ -730,6 +737,8 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
         throwErrorAt hi "the upper bound of a loop must be known before the program runs; \
           a bound known only at run time is written `min e N`"
       pure (← scalarLit hi s n, n)
+  if inclusive && Core.Generic.holeBase ≤ limit then
+    throwErrorAt hi "a loop up to a size parameter is written `lo...<n`"
   let (hiE, limit) :=
     if inclusive then (Ex.bin .add s hiE (.lit s 1), limit + 1) else (hiE, limit)
   let (v, bodyCtx) ← bindVar { ctx with inLoop := true } x (.scalar s) false

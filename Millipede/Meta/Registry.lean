@@ -54,6 +54,12 @@ structure FnDecl where
   /-- whether the function is marked `inline`, so that its module's interface publishes its
   body -/
   inline : Bool := false
+  /-- the parameters of a generic function, each with the name of its Lean variable, in order;
+  empty for a function that is not generic -/
+  generic : List (Name × Core.GenericParam) := []
+  /-- the bound on the instructions of one call of an instance of a generic function, a linear
+  function in the named quantities of `Core.Generic.quantity` -/
+  genericCost : Core.LinExpr := { const := 0, terms := [] }
   deriving Inhabited
 
 /-- The local record of a function of the current module: its declaration, its Core term and the
@@ -67,6 +73,11 @@ structure LocalFn extends FnDecl where
   proved : Bool
   /-- the generated theorems not proved yet, among `spec`, `denote_eq`, `safe` and `contract` -/
   openClaims : List Name := []
+  /-- whether the normal form tests a `requires` clause, which a function that is not generic and
+  has one does -/
+  hasRequires : Bool := false
+  /-- the instances of generic functions the body calls -/
+  instances : List Core.Instance := []
   deriving Inhabited
 
 /-- Whether the constant `n` is defined by the imported module `m`. -/

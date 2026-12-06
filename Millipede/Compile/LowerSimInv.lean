@@ -73,12 +73,12 @@ structure Cell where
 /-- The cell of a variable of a frame whose data block is at `dataAddr`. -/
 def varCell (dataAddr : Nat) (v : Var) : Cell :=
   match v.home with
-  | .none => ⟨v.ty, .none, true⟩
+  | .none => ⟨v.ty, .none, v.writable⟩
   | .slot n =>
     match v.ty with
-    | .slice _ _ => ⟨v.ty, .pair n, true⟩
-    | _ => ⟨v.ty, .slot n, true⟩
-  | .frame off => ⟨v.ty, .mem (dataAddr + off), true⟩
+    | .slice _ _ => ⟨v.ty, .pair n, v.writable⟩
+    | _ => ⟨v.ty, .slot n, v.writable⟩
+  | .frame off => ⟨v.ty, .mem (dataAddr + off), v.writable⟩
 
 /-- The slots a cell occupies. -/
 def Cell.slots (cell : Cell) : List Nat :=
@@ -220,12 +220,13 @@ def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.S
     fst.frame.slots n = BitVec.ofNat width.bits (home.addr + start * elem.size width) ∧
     fst.frame.slots (n + 1) = BitVec.ofNat width.bits len
 
-/-- Whether the Flat state `fst` holds the value `v` of a cell: a word in its slot, a slice's
-address and length in its two slots, or the value's bytes in memory. -/
+/-- Whether the Flat state `fst` holds the value `v` of a cell: `()` in a cell of type `Unit`,
+which lives nowhere, a word in its slot, a slice's address and length in its two slots, or the
+value's bytes in memory. -/
 def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (cell : Cell) (v : Val) : Prop :=
   match cell.place with
-  | .none => v = .unit
+  | .none => cell.ty = .unit ∧ v = .unit
   | .slot n =>
     cell.ty.admits width v = true ∧
       ∃ w, wordOf homeOf cell.ty v = some w ∧ fst.frame.slots n = BitVec.ofNat width.bits w
@@ -470,14 +471,16 @@ def destWrites : Dest → List Nat
   | _ => []
 
 /-- What the code of a term of type `ty` leaves alone, from `fst₀` before it to `fst` after it:
-every slot allocated before it that is neither the destination's nor a cell's other than a
-reference's, and every byte of the data block below its top that lies in no cell and not at the
+every slot allocated before it that is neither the destination's nor a writable cell's other than
+a reference's, and every byte of the data block below its top that lies in no cell and not at the
 destination. The term's own temporaries lie above both, so a term after it finds what it left
 there. This is proof-only evidence. -/
 structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
     (dest : Dest) (fst₀ fst : Flat.State width.bits) : Prop where
-  /-- the slots of no cell but a reference's and not of the destination keep their words -/
-  slots : ∀ n, n < alloc.nextSlot → (∀ c ∈ cellsOf run scope, n ∈ c.slots → c.isRef = true) →
+  /-- the slots of no writable cell but a reference's and not of the destination keep their
+  words -/
+  slots : ∀ n, n < alloc.nextSlot →
+    (∀ c ∈ cellsOf run scope, n ∈ c.slots → c.isRef = true ∨ c.writable = false) →
     n ∉ destWrites dest → fst.frame.slots n = fst₀.frame.slots n
   /-- the bytes of the data block of no cell and not of the destination keep their values -/
   bytes : ∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
@@ -577,6 +580,8 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   inLoop : ctx.inLoop = scope.inLoop
   /-- the result type is the scope's -/
   result : ctx.result = scope.resultTy
+  /-- the scope's result class is the result type's -/
+  resultClass : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result
 
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/

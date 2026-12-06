@@ -183,6 +183,31 @@ def ExpList.ofList : List Exp → ExpList
   | [] => .nil
   | e :: es => .cons e (ExpList.ofList es)
 
+/-- A parameter of a generic function: a type or a size, named as the program names it. -/
+inductive GenericParam where
+  /-- a type parameter, which stands for a type that is not linear -/
+  | type (name : String)
+  /-- a size parameter, which stands for a number known before the program runs -/
+  | size (name : String)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An argument of an instance of a generic function, given for one of its parameters. -/
+inductive GenericArg where
+  /-- the type given for a type parameter -/
+  | type (ty : Ty)
+  /-- the number given for a size parameter -/
+  | size (n : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An instance of a generic function that a module calls: the generic function's symbol and an
+argument for each of its parameters. This is data. -/
+structure Instance where
+  /-- the symbol of the generic function -/
+  generic : String
+  /-- the arguments, one for each parameter, in order -/
+  args : List GenericArg
+  deriving DecidableEq, Repr, Inhabited
+
 /-- A Millipede function as Core: its symbol, its signature and its body. The body sees the
 parameters as variables, the last parameter at index 0. This is data the compiler
 translates. -/
@@ -195,6 +220,10 @@ structure Fn where
   body : Exp
   /-- whether the function publishes its body for inlining -/
   inline : Bool := false
+  /-- the parameters of a generic function, empty for one that is not generic; the signature and
+  body name type parameter `k` as `Generic.typeHole k` and size parameter `k` as
+  `Generic.sizeHole k`, and the function is compiled only as its instances -/
+  params : List GenericParam := []
 
 /-- A Millipede module as Core: its functions in order of definition, and the signatures of the
 functions it imports. A function calls only functions before it or imports. This is data, the
@@ -206,5 +235,8 @@ structure Module where
   fns : List Fn
   /-- the imported functions, by symbol, with their signatures -/
   imports : List (String × Sig)
+  /-- the instances of generic functions, of this module or imported, that the functions call,
+  each under the symbol `Generic.instanceSymbol` gives it -/
+  instances : List Instance := []
 
 end Millipede.Core

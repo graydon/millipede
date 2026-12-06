@@ -39,6 +39,7 @@ open Lean Elab Command Term Meta
 open Millipede.Core
 
 deriving instance ToExpr for Core.LinExpr
+deriving instance ToExpr for Core.GenericDecl
 deriving instance ToExpr for Core.Decl
 deriving instance ToExpr for Core.Interface
 
@@ -53,6 +54,10 @@ structure PublishedUnit where
   unproved : List Name
   /-- the relocatable object, present in the module itself and in a file that only links -/
   object : Option Obj.Object
+  /-- the bodies of the module's generic functions, present where the object is -/
+  generics : List Core.Fn := []
+  /-- the instances of generic functions the module calls, present where the object is -/
+  instances : List Core.Instance := []
   deriving Inhabited
 
 /-- The extension of published units, by module. An importing module sees the interface of each
@@ -65,7 +70,8 @@ initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap Publish
     addImportedFn := fun _ => {}
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
-        entries.toArray.map fun unit => { unit with object := none }
+        entries.toArray.map fun unit =>
+          { unit with object := none, generics := [], instances := [] }
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
   } fun _ m unit => unit.moduleName == m
 
@@ -85,7 +91,9 @@ def findPublishedDecl? (env : Environment) (sym : String) : Option Decl := do
 /-- The declarations of the functions that a module imports, from the interfaces of the units of
 the modules that define them. -/
 def importDecls (env : Environment) (coreModule : Core.Module) : Except String (List Decl) :=
-  coreModule.imports.mapM fun (sym, _) =>
+  let generics := coreModule.instances.map (·.generic) |>.eraseDups |>.filter fun sym =>
+    !coreModule.fns.any (·.name == sym)
+  (coreModule.imports.map (·.1) ++ generics).mapM fun sym =>
     match findPublishedDecl? env sym with
     | some decl => .ok decl
     | none => .error s!"`{sym}` has no published declaration; the module that defines it ends \
@@ -115,7 +123,8 @@ def compileCurrentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
 def currentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
   let env ← getEnv
   match findUnit? env env.mainModule with
-  | some { interface, object := some object, .. } => return { interface, object }
+  | some { interface, object := some object, generics, instances, .. } =>
+    return { interface, object, generics, instances }
   | _ => compileCurrentUnit ref
 
 /-- `mp unit` compiles the current module and publishes its unit. -/
@@ -138,7 +147,7 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
       (expose := true)
   modifyEnv fun env => unitExt.addEntry env
     { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
-      object := some unit.object }
+      object := some unit.object, generics := unit.generics, instances := unit.instances }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
   let path := stx[3].isStrLit?.getD ""
