@@ -64,7 +64,7 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
   · cases h; exact .inl ⟨rfl, rfl⟩
   · cases h; rename_i s
     have small : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
-    rw [if_pos (by omega)]
+    simp only [show s.bytes width ≤ width.bytes by omega, ↓reduceIte]
     exact .inr (.inl ⟨_, rfl, rfl, rfl, small, rfl⟩)
   · split at h <;> cases h
     exact .inr (.inr (.inl ⟨_, _, rfl, rfl, Bool.eq_false_iff.2 ‹_›⟩))

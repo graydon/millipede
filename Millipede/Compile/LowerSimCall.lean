@@ -180,4 +180,92 @@ theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig 
       (Nat.pow_le_pow_right (by decide)
         (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)))
 
+/-! ## The hidden result buffer -/
+
+/-- What the code of a call's hidden result pointer leaves for the code after the call: nothing
+when the result does not go through one, and else a fresh buffer of the data block above the
+term's storage, whose address its pointer word and a slot `t₀` hold, and the code that copies
+the result from it to the destination, lowered from `mid`. Proof-only evidence. -/
+def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig : Sig) (a₁ a₂ : Alloc)
+    (fst : Flat.State width.bits) (cls : ResultClass) (dest : Dest) (hidden : Hidden) : Prop :=
+  match cls with
+  | .hidden bytes => hidden.dest = .none ∧ ∃ t₀ mid off,
+      copy scope.width sig.result (.mem t₀ 0) dest mid = .ok (hidden.copyOut, a₂) ∧
+      t₀ < mid.nextSlot ∧ a₁.nextSlot ≤ mid.nextSlot ∧
+      hidden.words.map (fun op => (op.eval fst.frame).toNat) = [run.dataAddr + off] ∧
+      (fst.frame.slots t₀).toNat = run.dataAddr + off ∧ a₁.dataTop ≤ off ∧
+      off + bytes ≤ a₂.dataTop ∧ sig.result.size width = bytes
+  | _ => hidden = ⟨.skip, [], .skip, dest⟩ ∧ a₂ = a₁
+
+/-- The code of a call's hidden result pointer changes only temporaries and leaves words that
+`HiddenWords` accepts, a fresh buffer when the result goes through one. -/
+theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a₂ : Alloc}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope a₁ st fst) {sig : Sig}
+    {cls : ResultClass} {dest : Dest} {hidden : Hidden}
+    (clsOk : ResultClass.ofTy width sig.result = .ok cls)
+    (lowered : hiddenOf scope sig cls dest a₁ = .ok (hidden, a₂))
+    (fits : a₂.dataMax ≤ run.dataBytes) :
+    ∃ fst', Reaches run.flat hidden.code fst fst' ∧ OnlyFresh a₁ fst fst' ∧
+      (∀ op ∈ hidden.words, ∀ n, op = .slot n → n < a₂.nextSlot) ∧
+      HiddenWords run scope fst'.mem cls (hidden.words.map fun op => (op.eval fst'.frame).toNat) ∧
+      HiddenAfter run scope sig a₁ a₂ fst' cls dest hidden := by
+  obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
+  have growsH := (by grows : Grows (hiddenOf scope sig cls dest)) _ _ _ lowered
+  cases cls with
+  | hidden bytes =>
+    have bits := inv.runOk.bits
+    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
+    subst h
+    have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
+    simp only [hiddenOf, M.bind_ok, M.pure_ok] at lowered
+    obtain ⟨⟨c, d, src⟩, a₃, tempOk, ⟨b, o⟩, a₄, memOk, t, a₅, tOk, out, a₆, copyOk, ⟨rfl⟩, rfl⟩ :=
+      lowered
+    rw [inv.scopeWidth] at tempOk copyOk
+    -- the buffer is fresh bytes of the data block, whose address goes to two fresh slots
+    have tempEq : tempFor width sig.result = (do
+        let off ← allocData width sig.result
+        let t ← freshSlot
+        return (.frameAddr t off, .mem t 0, .mem t 0)) := by
+      cases hty : sig.result <;> rw [hty] at big noRef <;>
+        simp_all [tempFor, Lower.Ty.holdsRef, Ty.size, Ty.shape]
+      rename_i s; cases s <;> simp [Scalar.bytes, bytes8] at big
+    rw [tempEq] at tempOk
+    simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at tempOk
+    obtain ⟨off, a', offOk, _, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := tempOk
+    simp only [memDest, M.pure_ok, Prod.mk.injEq] at memOk
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := memOk
+    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk
+    obtain ⟨lo, top, slotsEq⟩ := allocData_ok offOk
+    dsimp only at copyOk
+    have growsCopy := grows_copy _ _ _ _ _ _ _ copyOk
+    -- the buffer is new storage of the data block
+    have home : FreshHome run a₁ a₆ ⟨sig.result, .frame off, true⟩ :=
+      ⟨growsH, fits, by simp [varCell, Cell.slots], fun o h => by
+        cases h; exact ⟨lo, show off + sig.result.size width ≤ a₆.dataTop by
+          have := growsCopy.top; simp at this; omega⟩⟩
+    obtain ⟨apart, -, fitsH, -, writable, -⟩ := home.span inv (s := ⟨run.dataAddr + off,
+      sig.result.size width, true⟩) (by simp [varCell, Cell.span])
+    simp only at fitsH writable
+    have hLt : run.dataAddr + off < 2 ^ width.bits := by omega
+    let fst₁ : Flat.State width.bits := { fst with frame := (fst.frame.set a'.nextSlot
+      (BitVec.ofNat width.bits (fst.frame.dataAddr + off))) }
+    have t₀Eq : (fst₁.frame.slots a'.nextSlot).toNat = run.dataAddr + off := by
+      simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt]
+    have reach := (Reaches.frameAddr (ctx := run.flat) fst a'.nextSlot off).seq
+      (Reaches.bin fst₁ (a'.nextSlot + 1) .add (.slot a'.nextSlot) (.imm 0))
+    refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _),
+      fun op h n e => ?_, ?_, ?_⟩
+    · simp at h; subst h; cases e; have := growsCopy.slots; simp at this; omega
+    · refine ⟨run.dataAddr + off, by simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], fitsH, ?_,
+        fun c hc t ht => by rw [Span.disjoint_comm]; exact apart c hc t ht⟩
+      simpa [fst₁] using writable
+    · refine ⟨rfl, a'.nextSlot, _, off, by rw [inv.scopeWidth]; exact copyOk, by simp; omega,
+        by simp [slotsEq]; omega, by
+        simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], by simpa [fst₁] using t₀Eq, lo,
+        by have := growsCopy.top; simp at this; omega, rfl⟩
+  | _ =>
+    obtain ⟨⟨rfl⟩, rfl⟩ := M.pure_ok.1 lowered
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp, by simp [HiddenWords],
+      by simp [HiddenAfter]⟩
+
 end Millipede.Lower.Sim
