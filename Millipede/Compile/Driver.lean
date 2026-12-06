@@ -39,19 +39,38 @@ def corePasses (_module : Core.Module) : Except String Core.Module :=
 def lowerModule (_width : Core.Width) (_module : Core.Module) : Except String Flat.Module :=
   .error "lower is not built yet"
 
-/-- Compile a Flat module to a relocatable object: `linearize`, then the target's branch pass and
-register allocation, then its selection and encoding. -/
-def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object := do
+/-- What compiling one module gives: the module after register allocation, from which the build
+computes the stack each function needs, and the relocatable object. This is data. -/
+structure Compiled (toolchain : Toolchain) where
+  /-- the module after the branch pass and register allocation -/
+  allocated : Lin.Module (Lin.Loc toolchain.Reg)
+  /-- the relocatable object -/
+  object : Obj.Object
+
+/-- Compile a Flat module: `linearize`, then the target's branch pass and register allocation,
+then its selection and encoding. -/
+def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
+    Except String (Compiled toolchain) := do
   let linModule : Lin.Module Nat := linearize flatModule
   let allocated ← stage "allocate" (toolchain.allocate linModule)
-  stage "emit" (toolchain.emit allocated)
+  let object ← stage "emit" (toolchain.emit allocated)
+  return { allocated, object }
 
-/-- Compile a Core module to a relocatable object, or refuse it with a message naming the stage
-that refused. -/
-def compileModule (toolchain : Toolchain) (module : Core.Module) : Except String Obj.Object := do
+/-- Compile a Core module, or refuse it with a message naming the stage that refused. -/
+def compileModuleParts (toolchain : Toolchain) (module : Core.Module) :
+    Except String (Compiled toolchain) := do
   let checked ← stage "check" (checkModule module)
   let rewritten ← stage "core passes" (corePasses checked)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
-  compileFlat toolchain flatModule
+  compileFlatParts toolchain flatModule
+
+/-- Compile a Flat module to a relocatable object. -/
+def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object :=
+  (compileFlatParts toolchain flatModule).map Compiled.object
+
+/-- Compile a Core module to a relocatable object, or refuse it with a message naming the stage
+that refused. -/
+def compileModule (toolchain : Toolchain) (module : Core.Module) : Except String Obj.Object :=
+  (compileModuleParts toolchain module).map Compiled.object
 
 end Millipede.Driver

@@ -25,3 +25,9 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Sim.ForwardSim.BoundedBy.costRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Sim.ForwardSim.BoundedBy.costRun
+
+/-- info: 'Millipede.Link.Compose.headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.headline
+
+/-- info: 'Millipede.Link.Compose.x64_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.x64_headline

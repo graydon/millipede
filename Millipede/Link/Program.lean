@@ -150,6 +150,29 @@ def startModule (width : Core.Width) (program : Program) : Flat.Module where
   fns := [mainFn width program]
   externs := [program.init, program.step]
 
+/-- The symbols a Lin function calls. -/
+def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
+  fn.code.filterMap fun
+    | .call sym _ _ => some sym
+    | _ => none
+
+/-- The largest of some numbers, or `none` when one of them is unknown. -/
+def maxKnown : List (Option Nat) → Option Nat
+  | [] => some 0
+  | none :: _ => none
+  | some n :: rest => (maxKnown rest).map (max n)
+
+/-- The stack each function of a list needs, in bytes, its own frame and the most any of its
+callees needs. A function calls only functions before it, so each callee's need is known when it
+is defined in the list, and a call of any other symbol, such as a C function, makes the need
+unknown. The result lists the functions last first. -/
+def stackNeeds {L : Type} (frameBytes : Lin.Fn L → Nat) (fns : List (Lin.Fn L)) :
+    List (String × Option Nat) :=
+  fns.foldl (fun known fn =>
+    let callees : List (Option Nat) := (calledSymbols fn).map fun sym =>
+      ((known.find? (·.1 = sym)).map (·.2)).join
+    (fn.name, (maxKnown callees).map (frameBytes fn + ·)) :: known) []
+
 /-- What `build` gives for a program. This is data. -/
 structure Build where
   /-- the relocatable object of each module, then of the start module and of the entry stub -/
@@ -158,6 +181,12 @@ structure Build where
   image : Obj.Image
   /-- the bytes of the executable -/
   executable : List UInt8
+  /-- the bytes of stack the program needs below the stack pointer it starts with, when every
+  function it calls is compiled by Millipede -/
+  stackBound : Option Nat
+  /-- the most instructions one call of `init` or `step` runs; not computed yet, because the cost
+  model is not built -/
+  stepBound : Option Nat
 
 /-- Compile and link a program for a toolchain, or refuse it with a message. The reactor's
 functions must have the reactor's signature and the root a starting value. -/
@@ -171,11 +200,15 @@ def build (toolchain : Toolchain) (program : Program) : Except String Build := d
         throw s!"build: {sym} does not have the signature (&mut root) → Unit"
   if (program.rootStart toolchain.width).isNone then
     throw "build: the root's type has no value whose bytes are all zero"
-  let moduleObjects ← program.modules.mapM (Driver.compileModule toolchain)
-  let startObject ← Driver.compileFlat toolchain (startModule toolchain.width program)
+  let modules ← program.modules.mapM (Driver.compileModuleParts toolchain)
+  let start ← Driver.compileFlatParts toolchain (startModule toolchain.width program)
   let stub ← toolchain.entryStub mainSymbol
-  let objects : List Obj.Object := moduleObjects ++ [startObject, stub]
+  let objects : List Obj.Object := modules.map (·.object) ++ [start.object, stub]
   let image ← toolchain.objectFormat.link objects { entry := toolchain.entrySymbol }
-  return { objects, image, executable := toolchain.objectFormat.writeExecutable image }
+  let allocatedFns := (modules ++ [start]).flatMap (·.allocated.fns)
+  let needs := stackNeeds toolchain.frameBytes allocatedFns
+  return { objects, image, executable := toolchain.objectFormat.writeExecutable image,
+           stackBound := ((needs.find? (·.1 = mainSymbol)).map (·.2)).join,
+           stepBound := none }
 
 end Millipede.Link
