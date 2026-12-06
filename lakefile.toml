@@ -9,6 +9,7 @@ experimental.module = true
 
 [[lean_lib]]
 name = "Millipede"
+precompileModules = true
 
 [[lean_exe]]
 name = "millipede-link"
