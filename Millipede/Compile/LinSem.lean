@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LinSyntax
-public import Millipede.Compile.Syscall
+public import Millipede.Compile.FlatSem
 
 /-!
 # The semantics of Lin
@@ -14,9 +14,12 @@ and Lin over `Loc R` after it, and in the width of a word.
 A jump goes to the index of its label in the function's code. A call names a symbol, and its
 meaning comes from the call environment of the setting, so a call to a function of the same
 module is run exactly as a call to an import. After a call every location the setting marks as
-clobbered holds the setting's junk word, which models the caller-saved registers of a machine,
-and before allocation no location is clobbered. A system call is made as `SyscallSpec.perform`
-says, which every level shares.
+clobbered holds a junk word, which models the caller-saved registers of a machine, and before
+allocation no location is clobbered. The junk words differ from call to call, because the state
+counts the calls and system calls made so far and the setting gives junk words for each count. A
+system call is made as `SyscallSpec.perform` says and destroys no location. Words, accesses,
+calls and system calls mean what they mean in Flat, through `Millipede.Compile.Syscall`, and a
+`tick` charges cost as in Flat.
 
 `step` gives the next configuration or `none` when the function is stuck, `runSteps` runs a
 number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`.
@@ -39,12 +42,12 @@ structure Setting (L : Type) (width : Nat) where
   /-- the meaning of every symbol a call may name -/
   calls : CallEnv width
   /-- the address of byte 0 of the frame's data block, which the stack oracle chooses -/
-  frameBase : Word width
+  dataAddr : Nat
   /-- the locations a call destroys, which are the caller-saved registers after allocation -/
   clobbered : L → Bool
-  /-- the word a location holds at entry, when it is not a parameter, and after a call that
-  destroys it -/
-  junk : L → Word width
+  /-- the word a location holds at entry, when it is not a parameter, at count 0, and the word a
+  destroyed location holds after the call that brings the count of calls to `count` -/
+  junk : (count : Nat) → L → Word width
 
 /-- The state of a running Lin function. This is data. -/
 structure State (L : Type) (width : Nat) where
@@ -56,9 +59,15 @@ structure State (L : Type) (width : Nat) where
   mem : Memory
   /-- the events so far -/
   world : World
+  /-- the cost units charged so far by `tick` -/
+  cost : Nat
+  /-- the number of calls and system calls made so far, which picks the junk words of the next
+  call -/
+  calls : Nat
 
-/-- What a function leaves when it returns. This is data. -/
-abbrev Returned (width : Nat) := CallOutcome width
+/-- What a function leaves when it returns: what its caller sees and the cost it charged, as for
+Flat. This is data. -/
+abbrev Returned (width : Nat) := Flat.Returned width
 
 /-- A configuration of a run: a running state, or the outcome of a function that has
 returned. -/
@@ -128,7 +137,7 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
     | .mov dst src => some (state.next (setVal state.vals dst (eval src)))
     | .bin dst op lhs rhs => some (state.next (setVal state.vals dst (op.eval (eval lhs) (eval rhs))))
     | .frameAddr dst offset =>
-      some (state.next (setVal state.vals dst (setting.frameBase + BitVec.ofNat width offset)))
+      some (state.next (setVal state.vals dst (BitVec.ofNat width (setting.dataAddr + offset))))
     | .load dst width' addr offset =>
       (loadWord width state.mem width'.bytes (effectiveAddr (eval addr) offset)).map fun value =>
         state.next (setVal state.vals dst value)
@@ -140,25 +149,28 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
       | none => none
       | some outcome =>
         let survived : L → Word width := fun l =>
-          if setting.clobbered l then setting.junk l else state.vals l
+          if setting.clobbered l then setting.junk (state.calls + 1) l else state.vals l
         (setVals survived dsts outcome.results).map fun vals =>
-          .running { pc := state.pc + 1, vals, mem := outcome.mem, world := outcome.world }
+          .running { state with pc := state.pc + 1, vals, mem := outcome.mem,
+                                world := outcome.world, calls := state.calls + 1 }
     | .syscall args dst =>
       match setting.syscalls.perform setting.oracle state.world state.mem
           (Operand.evalList state.vals args) with
       | none => none
       | some outcome =>
         (setVals state.vals [dst] outcome.results).map fun vals =>
-          .running { pc := state.pc + 1, vals, mem := outcome.mem, world := outcome.world }
+          .running { state with pc := state.pc + 1, vals, mem := outcome.mem,
+                                world := outcome.world, calls := state.calls + 1 }
     | .label _ => some (state.next state.vals)
-    | .tick _ => some (state.next state.vals)
+    | .tick n => some (.running { state with pc := state.pc + 1, cost := state.cost + n })
     | .jmp l => state.jump code l
     | .jnz cond l => if eval cond ≠ 0 then state.jump code l else some (state.next state.vals)
     | .jcmp cmp lhs rhs l =>
       if cmp.eval (eval lhs) (eval rhs) then state.jump code l else some (state.next state.vals)
     | .ret vals =>
-      some (.returned { results := Operand.evalList state.vals vals, mem := state.mem,
-                        world := state.world })
+      some (.returned { outcome := { results := Operand.evalList state.vals vals,
+                                     mem := state.mem, world := state.world },
+                        cost := state.cost })
 
 /-- Run `steps` instructions from a configuration. A returned configuration stays as it is, and
 the run is `none` when it gets stuck. -/
@@ -172,11 +184,12 @@ def runSteps (setting : Setting L width) (code : List (Instr L)) :
     | some config => runSteps setting code steps config
 
 /-- The state at a function's entry: the first instruction, the argument words in the parameter
-locations, the junk word everywhere else, and the caller's memory and world. It is `none` when
+locations, the junk words of count 0 everywhere else, and the caller's memory and world. It is `none` when
 the number of arguments is not the number of parameters. -/
 def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) : Option (State L width) :=
-  (setVals setting.junk fn.params args).map fun vals => { pc := 0, vals, mem, world }
+  (setVals (setting.junk 0) fn.params args).map fun vals =>
+    { pc := 0, vals, mem, world, cost := 0, calls := 0 }
 
 /-- Run a function from its entry for at most `steps` instructions. -/
 def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
@@ -184,10 +197,11 @@ def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (m
   (fn.entry setting args mem world).bind fun state => runSteps setting fn.code steps (.running state)
 
 /-- A function called with `args` on `mem` and `world` runs from its entry to a `ret` that leaves
-`outcome`. -/
+`out`, with as many result words as the function has results. -/
 def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
-    (world : World) (outcome : Returned width) : Prop :=
-  ∃ steps : Nat, fn.run setting args mem world steps = some (.returned outcome)
+    (world : World) (out : Returned width) : Prop :=
+  (∃ steps : Nat, fn.run setting args mem world steps = some (.returned out)) ∧
+    out.outcome.results.length = fn.results
 
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/
 theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first second : Nat)
