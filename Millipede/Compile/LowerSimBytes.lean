@@ -887,14 +887,15 @@ structure CopyLoop.At {w : Nat} (copy : ByteCopy) (c : CopyLoop) (st₀ st : Fla
   /-- no other slot has changed -/
   same : SameBut c.temps st₀.frame st.frame
 
-/-- One iteration of the loop, while words are left: the test passes, the piece copies the next
-word, and the addresses and the counter advance, so the body branches back by `br 0`. -/
-theorem CopyLoop.iterate {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State w} {i : Nat}
-    (ready : c.Ready copy st₀) (at_ : c.At copy st₀ st i) (left : i < c.words) :
-    ∃ st', Ends ctx c.body st (.branch 0 st') ∧ c.At copy st₀ st' (i + 1) := by
+/-- The loop copies its words: from a state where it has made no iteration, it falls through to
+one where it has made them all. The body runs `Ends.loop`'s induction: while words are left, the
+test passes, the piece copies the next word and the addresses and the counter advance, so the body
+branches back by `br 0`, and once the test fails it leaves by `br 1`. -/
+theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State w}
+    (ready : c.Ready copy st₀) (start : c.At copy st₀ st 0) :
+    ∃ st', Reaches ctx (.block (.loop c.body)) st st' ∧ c.At copy st₀ st' c.words := by
   obtain ⟨bits, ok, inside, srcAt, dstAt, distinct⟩ := ready
   subst bits
-  obtain ⟨mem, world, cost, src, dst, counter, same⟩ := at_
   simp only [CopyLoop.temps, List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false,
     List.nodup_nil, not_or] at distinct
   obtain ⟨⟨tSrc, tDst, tCounter, tTest⟩, ⟨srcDst, srcCounter, srcTest⟩, ⟨dstCounter, dstTest⟩,
@@ -902,83 +903,62 @@ theorem CopyLoop.iterate {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State
   have fits := ok.srcFits
   have dstFits := ok.dstFits
   have wordsFit : c.words < 2 ^ 64 := by omega
-  -- the test passes
-  let st₁ : Flat.State 64 := { st with frame := st.frame.set c.test 1 }
-  have tested : Reaches ctx (.bin c.test .ult (.slot c.counter) (.imm c.words)) st st₁ := by
-    have := Reaches.bin (ctx := ctx) st c.test .ult (.slot c.counter) (.imm c.words)
-    simp only [Flat.BinOp.eval, Flat.Operand.eval, counter, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt (Nat.lt_trans left wordsFit), Nat.mod_eq_of_lt wordsFit, left,
-      ↓reduceIte] at this
-    exact this
-  have passed : Reaches ctx (.ite (.slot c.test) .skip (.br 1)) st₁ st₁ :=
-    Reaches.ite_true (by simp [st₁, Flat.Operand.eval]) (Reaches.skip st₁)
-  -- the piece copies the next word
-  have srcAt' : (st₁.frame.slots c.src).toNat + c.srcOffset = copy.src + 8 * i := by
-    simp only [st₁, Frame.set_slots, srcTest, ite_false, src, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by omega)]; omega
-  have dstAt' : (st₁.frame.slots c.dst).toNat + c.dstOffset = copy.dst + 8 * i := by
-    simp only [st₁, Frame.set_slots, dstTest, ite_false, dst, BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by omega)]; omega
-  obtain ⟨frame', copied, same'⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy) (st := st₁)
-    (r := ⟨c.temp, c.src, c.srcOffset, c.dst, c.dstOffset, 8 * i, 8⟩)
-    ⟨rfl, ok, by dsimp only; omega, mem, srcAt', dstAt', Ne.symm tSrc, Ne.symm tDst⟩
-  rw [show PiecesRun.code _ = [.load c.temp .w8 (.slot c.src) c.srcOffset,
-    .store .w8 (.slot c.dst) c.dstOffset (.slot c.temp)] by simp [PiecesRun.code, pieces]] at copied
-  have kept : ∀ n, n ≠ c.temp → n ≠ c.test → frame'.slots n = st.frame.slots n := fun n t e => by
-    rw [same'.2 n (by simpa using t)]; simp [st₁, e]
-  -- the addresses and the counter advance, and the body branches back
-  refine ⟨_, Ends.seqs_cons tested (Ends.seqs_cons passed (Ends.seqs_cons copied
-    (Ends.seqs_cons (Reaches.bin _ _ _ _ _) (Ends.seqs_cons (Reaches.bin _ _ _ _ _)
-      (Ends.seqs_cons (Reaches.bin _ _ _ _ _) (Ends.br _ 0)))))), ?_⟩
-  refine ⟨by simp [Nat.mul_add], world, cost, ?_, ?_, ?_, ?_⟩
-  · simp only [Frame.set_slots, srcCounter, srcDst, src, ite_false, Flat.Operand.eval,
-      Flat.BinOp.eval, BitVec.ofNat_add_ofNat, kept _ (Ne.symm tSrc) srcTest]
-    congr 1
-  · simp only [Frame.set_slots, dstCounter, Ne.symm srcDst, dst, ite_false, Flat.Operand.eval,
-      Flat.BinOp.eval, BitVec.ofNat_add_ofNat, kept _ (Ne.symm tDst) dstTest]
-    congr 1
-  · simp only [Frame.set_slots, Ne.symm srcCounter, Ne.symm dstCounter, counter, ite_false,
-      ite_true, Flat.Operand.eval, Flat.BinOp.eval, BitVec.ofNat_add_ofNat,
-      kept _ (Ne.symm tCounter) counterTest]
-  · have base : SameBut c.temps st₀.frame frame' := ⟨same'.1.trans same.1, fun n out => by
-      simp only [CopyLoop.temps, List.mem_cons, List.not_mem_nil, or_false, not_or] at out
-      rw [kept n out.1 out.2.2.2.2, same.2 n (by simp [CopyLoop.temps]; omega)]⟩
-    exact ((base.set (by simp [CopyLoop.temps]) _).set (by simp [CopyLoop.temps]) _).set
-      (by simp [CopyLoop.temps]) _
-
-/-- The loop copies its words: from a state where it has made no iteration, it falls through to
-one where it has made them all. The body runs `Ends.loop`'s induction, with `CopyLoop.iterate`
-for each iteration, and leaves by `br 1` once the test fails. -/
-theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State w}
-    (ready : c.Ready copy st₀) (start : c.At copy st₀ st 0) :
-    ∃ st', Reaches ctx (.block (.loop c.body)) st st' ∧ c.At copy st₀ st' c.words := by
-  have bits := ready.bits
-  subst bits
-  have wordsFit : c.words < 2 ^ 64 := by have := ready.ok.srcFits; have := ready.inside; omega
   obtain ⟨out, ends, st', rfl, at_⟩ := Ends.loop (ctx := ctx) (body := c.body)
     (fun i st' => c.At copy st₀ st' i)
     (fun out => ∃ st', out = .branch 1 st' ∧ c.At copy st₀ st' c.words) c.words
-    (fun i st' le at_ => by
-      rcases Nat.lt_or_eq_of_le le with lt | rfl
-      · exact .inl ⟨lt, CopyLoop.iterate ready at_ lt⟩
+    (fun i st le at_ => by
+      obtain ⟨mem, world, cost, src, dst, counter, same⟩ := at_
+      -- the test compares the counter with the number of words
+      let st₁ : Flat.State 64 :=
+        { st with frame := st.frame.set c.test (if i < c.words then 1 else 0) }
+      have tested : Reaches ctx (.bin c.test .ult (.slot c.counter) (.imm c.words)) st st₁ := by
+        have := Reaches.bin (ctx := ctx) st c.test .ult (.slot c.counter) (.imm c.words)
+        simp only [Flat.BinOp.eval, Flat.Operand.eval, counter, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt wordsFit] at this
+        exact this
+      rcases Nat.lt_or_eq_of_le le with left | rfl
+      rotate_left
       · -- the test fails and the body leaves by `br 1`
-        have distinct := ready.distinct
-        simp only [CopyLoop.temps, List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false,
-          List.nodup_nil, not_or] at distinct
-        obtain ⟨-, ⟨-, -, srcTest⟩, ⟨-, dstTest⟩, counterTest, -⟩ := distinct
-        let st₁ : Flat.State 64 := { st' with frame := st'.frame.set c.test 0 }
-        have tested : Reaches ctx (.bin c.test .ult (.slot c.counter) (.imm c.words)) st' st₁ := by
-          have := Reaches.bin (ctx := ctx) st' c.test .ult (.slot c.counter) (.imm c.words)
-          simp only [Flat.BinOp.eval, Flat.Operand.eval, at_.counter, BitVec.toNat_ofNat,
-            Nat.mod_eq_of_lt wordsFit, Nat.lt_irrefl, ↓reduceIte] at this
-          exact this
         refine .inr ⟨.branch 1 st₁, Ends.seqs_cons tested (Ends.seqs_stop
           (Ends.ite_false (by simp [st₁, Flat.Operand.eval]) (Ends.br st₁ 1)) (by simp)),
-          by simp, st₁, rfl, { at_ with
-            src := by simp only [st₁, Frame.set_slots, srcTest, ite_false]; exact at_.src
-            dst := by simp only [st₁, Frame.set_slots, dstTest, ite_false]; exact at_.dst
-            counter := by simp only [st₁, Frame.set_slots, counterTest, ite_false]; exact at_.counter
-            same := at_.same.set (by simp [CopyLoop.temps]) _ }⟩)
+          by simp, st₁, rfl, mem, world, cost, ?_, ?_, ?_, same.set (by simp [CopyLoop.temps]) _⟩
+        all_goals simpa [st₁, srcTest, dstTest, counterTest]
+      refine .inl ⟨left, ?_⟩
+      have passed : Reaches ctx (.ite (.slot c.test) .skip (.br 1)) st₁ st₁ :=
+        Reaches.ite_true (by simp [st₁, Flat.Operand.eval, left]) (Reaches.skip st₁)
+      -- the piece copies the next word
+      have srcAt' : (st₁.frame.slots c.src).toNat + c.srcOffset = copy.src + 8 * i := by
+        simp only [st₁, Frame.set_slots, srcTest, ite_false, src, BitVec.toNat_ofNat]
+        rw [Nat.mod_eq_of_lt (by omega)]; omega
+      have dstAt' : (st₁.frame.slots c.dst).toNat + c.dstOffset = copy.dst + 8 * i := by
+        simp only [st₁, Frame.set_slots, dstTest, ite_false, dst, BitVec.toNat_ofNat]
+        rw [Nat.mod_eq_of_lt (by omega)]; omega
+      obtain ⟨frame', copied, same'⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy) (st := st₁)
+        (r := ⟨c.temp, c.src, c.srcOffset, c.dst, c.dstOffset, 8 * i, 8⟩)
+        ⟨rfl, ok, by dsimp only; omega, mem, srcAt', dstAt', Ne.symm tSrc, Ne.symm tDst⟩
+      rw [show PiecesRun.code _ = [.load c.temp .w8 (.slot c.src) c.srcOffset,
+        .store .w8 (.slot c.dst) c.dstOffset (.slot c.temp)] by simp [PiecesRun.code, pieces]] at copied
+      have kept : ∀ n, n ≠ c.temp → n ≠ c.test → frame'.slots n = st.frame.slots n := fun n t e => by
+        rw [same'.2 n (by simpa using t)]; simp [st₁, e]
+      -- the addresses and the counter advance, and the body branches back
+      refine ⟨_, Ends.seqs_cons tested (Ends.seqs_cons passed (Ends.seqs_cons copied
+        (Ends.seqs_cons (Reaches.bin _ _ _ _ _) (Ends.seqs_cons (Reaches.bin _ _ _ _ _)
+          (Ends.seqs_cons (Reaches.bin _ _ _ _ _) (Ends.br _ 0)))))), ?_⟩
+      refine ⟨by simp [Nat.mul_add], world, cost, ?_, ?_, ?_, ?_⟩
+      · simp only [Frame.set_slots, srcCounter, srcDst, src, ite_false, Flat.Operand.eval,
+          Flat.BinOp.eval, BitVec.ofNat_add_ofNat, kept _ (Ne.symm tSrc) srcTest]
+        congr 1
+      · simp only [Frame.set_slots, dstCounter, Ne.symm srcDst, dst, ite_false, Flat.Operand.eval,
+          Flat.BinOp.eval, BitVec.ofNat_add_ofNat, kept _ (Ne.symm tDst) dstTest]
+        congr 1
+      · simp only [Frame.set_slots, Ne.symm srcCounter, Ne.symm dstCounter, counter, ite_false,
+          ite_true, Flat.Operand.eval, Flat.BinOp.eval, BitVec.ofNat_add_ofNat,
+          kept _ (Ne.symm tCounter) counterTest]
+      · have base : SameBut c.temps st₀.frame frame' := ⟨same'.1.trans same.1, fun n out => by
+          simp only [CopyLoop.temps, List.mem_cons, List.not_mem_nil, or_false, not_or] at out
+          rw [kept n out.1 out.2.2.2.2, same.2 n (by simp [CopyLoop.temps]; omega)]⟩
+        exact ((base.set (by simp [CopyLoop.temps]) _).set (by simp [CopyLoop.temps]) _).set
+          (by simp [CopyLoop.temps]) _)
     0 st (Nat.zero_le _) start
   exact ⟨st', (Ends.block ends : Ends ctx _ st (.normal st')).2, at_⟩
 
