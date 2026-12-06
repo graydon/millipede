@@ -53,6 +53,13 @@ do what a C compiler would do, and preserve modularity.
   outside `Millipede/Meta/`, because it is the only way an ordinary module could write the
   elaborator's registries or hide a term from the proof checks.
 - Agents never push or bundle; the owner publishes.
+- The elaborator's registries keep an imported entry only when it comes from the module that owns
+  it: a unit from the module of that name, a declaration or contract record from the module that
+  defines the function's `f.sig`. A function's declaration is read only from its own module's
+  unit. So no module can forge another's interface, bounds or contract.
+- A structure or inductive whose fields mention another Millipede function counts as a statement
+  about that function, so a proof cannot reach a body's consequence through a projection. This is
+  conservative: such a type is refused even where it is only used as a type.
 
 ## Semantics and proofs
 
