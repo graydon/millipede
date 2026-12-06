@@ -190,11 +190,9 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   obtain ⟨_, hpty, hrest⟩ := bind_eq_ok hb
   obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hrest
   obtain ⟨⟨⟩, hacc, -⟩ := bind_eq_ok hacc
-  simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar, Ghost.borrowCtx,
-    bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hpty
-  subst hpty
   simp only [readTargets, Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar,
-    Ghost.borrowCtx, rootPath, bind, Except.bind, pure, Except.pure] at hb'
+    Ghost.borrowCtx, rootPath, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hpty hb'
+  subst hpty
   simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hout
   obtain ⟨v, hv, rfl⟩ := hout
   have hinv := hgood.inv.tick
@@ -220,10 +218,8 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
         fun l hl hlive hne hroot => access_var_ok hacc l hl (by simp [hlive]) hne hroot⟩ hcell
     · exact List.mem_append_right _ (hh ▸ mem_heldBy hl)
     · simp [hexc, level]
-    · simp only [List.mem_append] at ht
-      rcases ht with ht | ht
-      · split at ht <;> simp_all [level, Ghost.borrowCtx]
-        omega
+    · rcases List.mem_append.mp ht with ht | ht
+      · split at ht <;> simp_all [level]; omega
       · exact Nat.le_trans (heldBy_le (fun l hl => (hinv.scope l hl).2) ht) (Nat.le_of_lt hlvl)
 
 /-- An atom keeps the invariant: a literal and `()` hold no reference, and a variable is
@@ -232,17 +228,12 @@ theorem atom_keeps (ctx : Ctx) : ∀ a : Atom, Keeps ctx (.atom a)
   | .var idx => var_keeps ctx idx
   | .lit .. | .unit => keeps_of_refFree_value (fun _ _ => by simp [cvisits])
       (fun _ st out _ h => by
-        simp only [Exp.eval, Atom.eval] at h
-        (try split at h) <;> simp at h
-        subst h
-        exact ⟨rfl, _, rfl, rfl⟩)
+        simp only [Exp.eval, Atom.eval] at h; (try split at h) <;> simp at h
+        subst h; exact ⟨rfl, _, rfl, rfl⟩)
       (fun c loans live t h => by simp [borrowExp, pure, Except.pure] at h; exact h)
       (fun c t h => by
-        simp only [Check.typeOf] at h
         obtain ⟨_, hty, h⟩ := bind_eq_ok h
-        refine ⟨_, pure_eq_ok h, ?_⟩
         simp only [Check.atomTy] at hty
-        (try split at hty) <;> cases hty
-        rfl)
+        (try split at hty) <;> cases hty <;> exact ⟨_, pure_eq_ok h, rfl⟩)
 
 end Millipede.Borrow.NoAlias
