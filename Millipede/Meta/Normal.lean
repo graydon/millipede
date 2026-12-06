@@ -359,7 +359,7 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
       return #[← `(doElem| if $c.term then $t)]
     let e ← mkDoSeq (← nfBlock ctx e)
     return #[← `(doElem| if $c.term then $t else $e)]
-  | .loop _ name s lo hi limit body => nfLoop ctx name s lo hi limit body
+  | loop@(.loop ..) => nfLoop ctx loop
   | .brk => do
     let some carried := ctx.loop? | return #[← `(doElem| break)]
     return #[← `(doElem| return Millipede.Loop.Step.brk $(← carriedTuple carried))]
@@ -416,8 +416,8 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
 body is a function of the counter and the carried state, then the carried variables' final values,
 and the function's return when the loop returned. A bound `min e n` is read once, before the loop,
 which runs up to `n` and leaves when the counter reaches `e`, as the Core loop does. -/
-partial def nfLoop (ctx : NfCtx) (name : Name) (s : Core.Scalar) (lo hi : Ex) (limit : Nat)
-    (body : List St) : MetaM (Array (TSyntax `doElem)) := do
+partial def nfLoop (ctx : NfCtx) (loop : St) : MetaM (Array (TSyntax `doElem)) := do
+  let .loop _ name s lo hi limit body := loop | throwError "not a loop"
   let ty ← scalarTerm s
   let carried := loopCarried body
   let tuple ← carriedTuple carried
@@ -446,8 +446,8 @@ partial def nfLoop (ctx : NfCtx) (name : Name) (s : Core.Scalar) (lo hi : Ex) (l
   let resultTy ← if hasReturn body then pure ctx.result else `(Empty)
   let loTerm := lo.term
   let lam ← `(fun ($counter : $ty) $state:ident => do $bodySeq)
-  let runTerm ← `(@Millipede.Loop.run $ty $resultTy _ _ $loTerm $hiTerm $(quote limit) $tuple
-      $lam)
+  let runTerm ← `(@Millipede.Loop.run $ty $resultTy _ _ (Millipede.Range.mk $loTerm $hiTerm)
+      $(quote limit) $tuple $lam)
   let run ← `(doElem| let $r:ident ← $runTerm:term)
   let after ← restoreCarried carried (← `($r:ident.2)) false
   -- a `return` inside the loop returns from the function, or from the enclosing loop's iteration

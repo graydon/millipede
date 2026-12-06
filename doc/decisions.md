@@ -103,6 +103,16 @@ do what a C compiler would do, and preserve modularity.
   an assignment nested in a value; reading a reference twice out of a pair. These close the holes
   that broke the inliner's and lowering's statements.
 
+- The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
+  for step over the variables the loop assigns, so one simulation lemma proved by induction covers
+  every loop. The normal form tests the loop's static bound as the Core term does, because without
+  the test a loop over more counter values than its bound returns in the normal form while the
+  Core term is stuck, and `denote_eq` would be false. A loop without `return` returns `Empty`.
+- `mp def` reports an error when it cannot prove `f.denote_eq`, since the symbolic evaluation
+  covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
+  attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
+  theorem unproved with a message rather than failing the command.
+
 ## Bounds
 
 - Cost and stack bounds are loose linear bounds in symbolic inputs and part of the declaration, as

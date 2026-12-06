@@ -993,7 +993,7 @@ its normal form, Core term, signature, contract, cost, statements and contract t
 def reservedNames (name : Name) : List Name :=
   [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost,
     name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
-    name ++ `Agrees, name ++ `DenoteEq, name ++ `denote_eq ++ `Statement, name ++ `spec,
+    name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le]
 
 /-- Refuse to declare the function `name` when any name it would create is already taken, public

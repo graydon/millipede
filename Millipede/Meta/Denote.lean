@@ -131,7 +131,7 @@ partial def splitHyps : TacticM Unit := do
 `∀ xs world, (g xs).isSome = true → m (encoded xs) world = (g xs).map …`, is a hypothesis, add
 what the agreement says of this call, `∀ world, m (encoded xs) world = some …`, and drop the
 fact. -/
-def instantiateCalls : TacticM Unit := withMainContext do
+partial def instantiateCalls : TacticM Unit := withMainContext do
   let lctx ← getLCtx
   -- the agreements, by the function whose normal form their last premise names
   let mut agreements : Array (Name × Expr) := #[]
@@ -165,7 +165,8 @@ def instantiateCalls : TacticM Unit := withMainContext do
       ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize,
       ``Millipede.Data.toVal_unit]),*] at $call:ident))
     replaceMainGoal [← (← getMainGoal).clear decl.fvarId]
-    return
+    -- the next call, in the context that now has this one's agreement
+    return ← instantiateCalls
 
 /-! ## Loops -/
 
@@ -279,7 +280,7 @@ def loopStep : TacticM Bool := withMainContext do
       if decl.isImplementationDetail then return none
       let ty ← instantiateMVars decl.type
       let some (_, lhs, _) := ty.eq? | return none
-      return if lhs.isAppOfArity ``Millipede.Loop.run 9 then some decl else none
+      return if lhs.isAppOfArity ``Millipede.Loop.run 8 then some decl else none
     | throwError "no fact about the normal form's loop matches the Core loop{indentExpr evalLoop}"
   let ctx := evalLoop.getArg! 0
   let loopArgs := (evalLoop.getArg! 1).getAppArgs
@@ -294,7 +295,7 @@ def loopStep : TacticM Bool := withMainContext do
   let some (_, runLhs, _) := hrun.type.eq? | return false
   let runArgs := runLhs.getAppArgs
   let β := runArgs[2]!
-  let (lo, hi, init, body) := (runArgs[4]!, runArgs[5]!, runArgs[7]!, runArgs[8]!)
+  let (range, limit, init, body) := (runArgs[4]!, runArgs[5]!, runArgs[6]!, runArgs[7]!)
   -- the carried cells, in the order of their levels, which is the order the normal form carries
   let writes := (termWrites cells 1 loopArgs[4]!).eraseDups.toArray.qsort (· > ·)
   let count ← carriedCount β writes.size
@@ -308,15 +309,19 @@ def loopStep : TacticM Bool := withMainContext do
       cells' := cells'.set! i (← mkAppM ``Millipede.Data.toVal #[part])
     mkLambdaFVars #[s] (← mkListLit (mkConst ``Core.Val) cells'.toList)
   let frame ← mkAppM ``Millipede.Loop.Frame.mk #[cellsOf, world]
-  let agreesTy ← mkAppM ``Millipede.Loop.Agrees
-    #[ctx, loopArgs[0]!, loopArgs[1]!, loopArgs[2]!, loopArgs[4]!, st, frame, lo, hi, init, body]
+  let core ← mkAppM ``Millipede.Loop.CoreLoop.mk
+    #[ctx, loopArgs[0]!, loopArgs[1]!, loopArgs[2]!, loopArgs[4]!]
+  let nf ← mkAppM ``Millipede.Loop.NfLoop.mk #[range, limit, init, body]
+  let agreesTy ← mkAppM ``Millipede.Loop.Agrees #[core, st, frame, nf]
   -- the proof of the loop does not see the fact about the normal form's loop, which it consumes
   let agrees ← withLCtx ((← getLCtx).erase hrun.fvarId) (← getLocalInstances) do
     mkFreshExprSyntheticOpaqueMVar agreesTy
   let proof ← mkAppM ``Millipede.Loop.eval_agrees #[agrees, hrun.toExpr]
   let some (_, _, result) := hrun.type.eq? | return false
   let result := result.appArg!
-  let goal ← goal.assert `__mp_agree (← inferType proof) proof
+  -- stated of the loop as the goal has it, which the lemma's statement unfolds to
+  let agreeTy ← mkAppM ``Millipede.Loop.ExitAgrees #[frame, result, evalLoop]
+  let goal ← goal.assert `__mp_agree agreeTy proof
   let (_, goal) ← goal.intro1P
   let goal ← goal.clear hrun.fvarId
   -- the ways the loop ends: normally, or with a `return`

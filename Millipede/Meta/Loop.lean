@@ -5,8 +5,8 @@ public import Millipede.Meta.Data
 /-!
 # Loops in the normal form
 
-The normal form of a Millipede loop is `Loop.run lo hi limit init body`, which runs `body` once for
-each counter value from `lo` up to but not including `hi`, threading the values of the variables
+The normal form of a Millipede loop is `Loop.run range limit init body`, which runs `body` once
+for each counter value of `range`, from its lower bound up to but not including its upper one, threading the values of the variables
 that the loop assigns, its carried state, from `init`. It mirrors the Core loop step for step:
 `Loop.iterate` is `Core.Exp.iterate` over the carried state instead of a Core state, and an
 iteration ends in a `Loop.Step` that plays the part of a Core signal. A loop that would run more
@@ -53,13 +53,13 @@ def iterate {ρ β : Type} (body : Nat → β → Option (Step ρ β)) :
     | some (.ret v s') => some (some v, s')
     | none => none
 
-/-- The loop `for i in lo...<hi` over the carried state `init`, which is stuck when it would run
+/-- The loop `for i in range` over the carried state `init`, which is stuck when it would run
 more than `limit` times. -/
-def run {α ρ β : Type} [Counter α] (lo hi : α) (limit : Nat) (init : β)
+def run {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) : Option (Option ρ × β) :=
-  if Scalar.toNat hi - Scalar.toNat lo ≤ limit then
-    iterate (fun i s => body (Counter.ofNat i) s) (Scalar.toNat hi - Scalar.toNat lo)
-      (Scalar.toNat lo) init
+  if Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit then
+    iterate (fun i s => body (Counter.ofNat i) s) (Scalar.toNat range.hi - Scalar.toNat range.lo)
+      (Scalar.toNat range.lo) init
   else none
 
 /-- One iteration of a loop as a step of Lean's `forIn`, over the pair of the value of a `return`
@@ -93,11 +93,11 @@ theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Optio
 
 /-- A loop is a `forIn` over its range's counter values, after the test of its static bound, so
 `vcgen` proves it with an invariant. -/
-@[spec] theorem run_eq {α ρ β : Type} [Counter α] (lo hi : α) (limit : Nat) (init : β)
+@[spec] theorem run_eq {α ρ β : Type} [Counter α] (range : Range α) (limit : Nat) (init : β)
     (body : α → β → Option (Step ρ β)) :
-    run lo hi limit init body =
-      if Scalar.toNat hi - Scalar.toNat lo ≤ limit then
-        forIn (Range.mk lo hi).toList (none, init) (forStep body)
+    run range limit init body =
+      if Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit then
+        forIn range.toList (none, init) (forStep body)
       else throw () := by
   simp only [run, Range.toList, forIn_forStep]
   rfl
@@ -175,43 +175,66 @@ theorem iterate_agrees {ρ β : Type} [Data ρ] {frame : Frame β} {nf : Nat →
       | (simp only [Option.some.injEq] at h; subst h
          first | exact ⟨_, rfl, hstep⟩ | exact ⟨_, by rw [hstep.1], hstep.2⟩)
 
-/-- What the proof of one Core loop `for i in loA...<hiA` with body `coreBody` from the state `st`
-needs: its bounds evaluate to the normal form's, every iteration agrees, and `st` holds the
-initial carried state. This is proof-only evidence. -/
-structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (ctx : Ctx) (ty : Core.Scalar) (loA hiA : Atom)
-    (coreBody : Exp) (st : State) (frame : Frame β) (lo hi : α) (init : β)
-    (body : α → β → Option (Step ρ β)) : Prop where
+/-- A Core loop, but for its static bound, which is the normal form's, and what it is evaluated
+against. This is data. -/
+structure CoreLoop where
+  /-- what the loop is evaluated against -/
+  ctx : Ctx
+  /-- the counter's type -/
+  ty : Core.Scalar
+  /-- the lower bound -/
+  lo : Atom
+  /-- the upper bound -/
+  hi : Atom
+  /-- the body, whose counter is index 0 -/
+  body : Exp
+
+/-- A loop of the normal form: `Loop.run range limit init body`. This is data. -/
+structure NfLoop (α ρ β : Type) where
+  /-- the counter values -/
+  range : Range α
+  /-- the static bound on the number of iterations -/
+  limit : Nat
+  /-- the carried state before the loop -/
+  init : β
+  /-- one iteration -/
+  body : α → β → Option (Step ρ β)
+
+/-- What the proof of a Core loop from the state `st` needs: its bounds evaluate to the normal
+form's, every iteration agrees, and `st` holds the initial carried state. This is proof-only
+evidence. -/
+structure Agrees {α ρ β : Type} [Counter α] [Data ρ] (core : CoreLoop) (st : State)
+    (frame : Frame β) (nf : NfLoop α ρ β) : Prop where
   /-- the Core loop's lower bound is the normal form's -/
-  evalLo : loA.evalScalar ctx.width st.cells ty = some (Scalar.toNat lo)
+  evalLo : core.lo.evalScalar core.ctx.width st.cells core.ty = some (Scalar.toNat nf.range.lo)
   /-- the Core loop's upper bound is the normal form's -/
-  evalHi : hiA.evalScalar ctx.width st.cells ty = some (Scalar.toNat hi)
+  evalHi : core.hi.evalScalar core.ctx.width st.cells core.ty = some (Scalar.toNat nf.range.hi)
   /-- each iteration of the normal form agrees with the Core body's for the same counter -/
-  steps : ∀ (c : α) (s : β) (st' : State), Scalar.toNat lo ≤ Scalar.toNat c →
-    Scalar.toNat c < Scalar.toNat hi → frame.Holds s st' → ∀ step, body c s = some step →
+  steps : ∀ (c : α) (s : β) (st' : State), Scalar.toNat nf.range.lo ≤ Scalar.toNat c →
+    Scalar.toNat c < Scalar.toNat nf.range.hi → frame.Holds s st' → ∀ step, nf.body c s = some step →
     StepAgrees frame step
-      ((coreBody.eval ctx (st'.push (.scalar ty (Scalar.toNat c)))).map Outcome.pop)
+      ((core.body.eval core.ctx (st'.push (.scalar core.ty (Scalar.toNat c)))).map Outcome.pop)
   /-- the state before the loop holds the initial carried state -/
-  init : frame.Holds init st
+  init : frame.Holds nf.init st
 
 /-- **A loop of the normal form agrees with its Core loop.** When the bounds, the iterations and
 the initial state agree, the result of the normal form's loop and the outcome of the Core loop
 agree. The counter value `i` of a Core iteration is the normal form's `Counter.ofNat i`, which
 stands for `i` because it is below the upper bound, so `iterate_agrees` applies. -/
-theorem eval_agrees {α ρ β : Type} [Counter α] [Data ρ] {ctx : Ctx} {ty : Core.Scalar} {loA hiA : Atom}
-    {limit : Nat} {coreBody : Exp} {st : State} {frame : Frame β} {lo hi : α} {init : β}
-    {body : α → β → Option (Step ρ β)} {result : Option ρ × β}
-    (agrees : Agrees ctx ty loA hiA coreBody st frame lo hi init body)
-    (h : run lo hi limit init body = some result) :
-    ExitAgrees frame result (Exp.eval ctx (.loop ty loA hiA limit coreBody) st) := by
+theorem eval_agrees {α ρ β : Type} [Counter α] [Data ρ] {core : CoreLoop} {st : State}
+    {frame : Frame β} {nf : NfLoop α ρ β} {result : Option ρ × β}
+    (agrees : Agrees core st frame nf) (h : run nf.range nf.limit nf.init nf.body = some result) :
+    ExitAgrees frame result
+      (Exp.eval core.ctx (.loop core.ty core.lo core.hi nf.limit core.body) st) := by
   simp only [run] at h
   split at h
   · rename_i hlimit
     simp only [Exp.eval, agrees.evalLo, agrees.evalHi, hlimit, ite_true]
-    refine iterate_agrees (lo := Scalar.toNat lo) (hi := Scalar.toNat hi) ?_ _ _ init _ result
-      (Nat.le_refl _) (Nat.le_refl _) ⟨agrees.init.1, agrees.init.2⟩ h
+    refine iterate_agrees (lo := Scalar.toNat nf.range.lo) (hi := Scalar.toNat nf.range.hi) ?_ _ _
+      nf.init _ result (Nat.le_refl _) (Nat.le_refl _) ⟨agrees.init.1, agrees.init.2⟩ h
     -- an iteration at counter value `i` is the normal form's at `Counter.ofNat i`
     intro i s st' hlo hlt hold step hstep
-    have hc : Scalar.toNat (Counter.ofNat i : α) = i := Counter.toNat_ofNat i hi hlt
+    have hc : Scalar.toNat (Counter.ofNat i : α) = i := Counter.toNat_ofNat i nf.range.hi hlt
     have := agrees.steps (Counter.ofNat i) s st' (by rw [hc]; exact hlo) (by rw [hc]; exact hlt)
       hold step hstep
     rwa [hc] at this
