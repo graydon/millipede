@@ -1004,13 +1004,14 @@ theorem wordAddr_nat (rspValue : BitVec 64) (d : Nat) :
     apply BitVec.eq_of_toNat_eq; simp
   simp [wordAddr, this, BitVec.toNat_add]
 
-/-- Registers other than `rsp` and `r11`, and words of the frame, are spots laid out as
+/-- Registers other than `rsp` and the scratch register, and words of the frame, are spots laid out as
 `SpotsApart` says. Two words at different displacements below `2^31` do not overlap even when
 one of them wraps around the end of the address space. -/
-theorem SpotsApart.frame (rspValue : BitVec 64) (spots : List Spot)
-    (regs : ∀ r, Spot.reg r ∈ spots → r ≠ .rsp ∧ r ≠ .r11)
-    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) : SpotsApart .r11 rspValue spots where
-  scratchNotRsp := by decide
+theorem SpotsApart.frame {scratch : Reg} (rspValue : BitVec 64) (spots : List Spot)
+    (regs : ∀ r, Spot.reg r ∈ spots → r ≠ .rsp ∧ r ≠ scratch)
+    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) (scratchOk : scratch ≠ .rsp := by decide) :
+    SpotsApart scratch rspValue spots where
+  scratchNotRsp := scratchOk
   regs := regs
   base m h := (mems m h).1
   apart m m' h h' ne := by
@@ -1193,7 +1194,7 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
     intro s hs; simpa [known, params] using hs
   -- the spots are laid out as the frame lays them out
   have apart : SpotsApart .r11 body spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, List.mem_append, List.mem_singleton] at hr
       rcases hr with (hr | hr) | hr

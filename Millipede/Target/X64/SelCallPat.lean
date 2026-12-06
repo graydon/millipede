@@ -329,7 +329,7 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
     obtain ⟨i, lt, e, -⟩ := mem_stackArgMoves hm
     exact ⟨i, by rw [srcsLen] at lt; exact lt, e⟩
   have apart : SpotsApart .r11 frameAt.rsp spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, known, List.mem_append, List.mem_map, List.mem_singleton] at hr
       rcases hr with ((⟨l, hl, e⟩ | hout) | ⟨r', hr', e⟩) | e
@@ -578,7 +578,7 @@ theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : Ma
   have few := ready.count.2
   have noWrap : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes < 2 ^ 64 := ready.inFrame.noWrap
   have apart : SpotsApart .r11 frameAt.rsp spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
         or_false] at hr

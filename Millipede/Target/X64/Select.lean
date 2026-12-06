@@ -20,3 +20,4 @@ public import Millipede.Target.X64.SelReturn
 public import Millipede.Target.X64.SelStep
 public import Millipede.Target.X64.SelCCall
 public import Millipede.Target.X64.SelCallPat
+public import Millipede.Target.X64.SelSyscall

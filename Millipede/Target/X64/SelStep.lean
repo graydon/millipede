@@ -1418,23 +1418,25 @@ theorem spot_isReg {fn : Lin.Fn (Loc Reg)} (dst : Loc Reg) (r : Reg) :
 /-- A register the pattern at `pc` must give back is live before the instruction, so it holds
 its Lin word, and it is not the destination. -/
 theorem StepAt.keptHeld {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
-    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {r : Reg}
-    (keep : (SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) r = true) :
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg}
+    (defs : Backend.defsOf instr = [dst])
+    (falls : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) = [lin.pc + 1])
+    {r : Reg} (keep : (SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) r = true) :
     mach.regs r = some (lin.vals (.reg r)) ∧ dst ≠ .reg r := by
   have both : (SelCtx.ofFn fn).live.regLiveAfter lin.pc r = true ∧
       ((SelCtx.ofFn fn).spot dst).isReg r = false := by simpa [SelCtx.keeps] using keep
   have notDst : dst ≠ .reg r := fun e => by
     have := (spot_isReg (fn := fn) dst r).mpr e; simp_all
   have live : ((SelCtx.ofFn fn).live.liveBefore (lin.pc + 1)).contains (locIndex (.reg r)) := by
-    have code : (SelCtx.ofFn fn).live.code[lin.pc]? = some (instrIndex (.bin dst op lhs rhs)) := by
+    have code : (SelCtx.ofFn fn).live.code[lin.pc]? = some (instrIndex instr) := by
       simp [SelCtx.ofFn, liveInfo, h.get]
-    simpa [LiveInfo.regLiveAfter, code, LiveInfo.liveAfter, Backend.successors, instrIndex,
-      locIndex] using both.1
-  rcases (liveAt (select_ok h.sel) h.get).after _ (by
-      simp [successors_next _ _ (.bin dst op lhs rhs) trivial]) _ live with isDef | before
-  · simp only [Backend.defsOf, List.mem_singleton] at isDef; exact absurd isDef.symm notDst
+    have := both.1
+    simp only [LiveInfo.regLiveAfter, code, LiveInfo.liveAfter, falls, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil] at this
+    simpa [locIndex] using this
+  rcases (liveAt (select_ok h.sel) h.get).after _ (by simp [falls]) _ live with isDef | before
+  · rw [defs, List.mem_singleton] at isDef; exact absurd isDef.symm notDst
   · exact ⟨h.agrees.live _ before, notDst⟩
 
 /-- Moving the count into `rcx` and shifting `r11` by it computes Lin's shift in `r11`. -/
@@ -1520,7 +1522,7 @@ theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
   | true =>
     -- `rcx` is live after and not the destination: it waits in `r10`
     simp only [ite_true] at shape
-    obtain ⟨original, rcxNotDst⟩ := h.keptHeld hkeep.symm
+    obtain ⟨original, rcxNotDst⟩ := h.keptHeld rfl (successors_next _ _ _ trivial) hkeep.symm
     have rcxHeld : m1.regs .rcx = some (lin.vals (.reg .rcx)) := by
       rw [writes1.regs _ (by decide)]; exact original
     let m2 : MachState := { m1.setReg .r10 (lin.vals (.reg .rcx)) with rip := m1.rip }
@@ -1634,12 +1636,12 @@ theorem step_binRan {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
 
 /-- A function that divides has its save slots. -/
 theorem StepAt.saveSlots {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
-    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) (hop : op = .udiv ∨ op = .urem) :
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat)
+    (needs : needsSaveSlots instr = true) :
     (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length := by
   have : fn.code.any needsSaveSlots = true :=
-    List.any_eq_true.mpr ⟨_, List.mem_of_getElem? h.get, by rcases hop with rfl | rfl <;> rfl⟩
+    List.any_eq_true.mpr ⟨_, List.mem_of_getElem? h.get, needs⟩
   simp [SelCtx.ofFn, Frame.ofFn, this]
 
 /-- The address of the save slot of a register. -/
@@ -1800,7 +1802,7 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
         mach' := by
   obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
   have lhsOk := h.operandOk lhs lhsUsed
-  have slots := h.saveSlots hop
+  have slots := h.saveSlots (by rcases hop with rfl | rfl <;> rfl)
   have inFrame := h.agrees.inFrame
   let ctx := SelCtx.ofFn fn
   let kept : List Reg := [Reg.rax, .rdx].filter (ctx.keeps lin.pc (ctx.spot dst))
@@ -1818,7 +1820,7 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
   have inKept : ∀ r ∈ kept, (r = .rax ∨ r = .rdx) ∧ mach.regs r = some (lin.vals (.reg r)) ∧
       dst ≠ .reg r := fun r hr => by
     simp only [kept, List.mem_filter, List.mem_cons, List.mem_nil_iff, or_false] at hr
-    exact ⟨hr.1, h.keptHeld hr.2⟩
+    exact ⟨hr.1, h.keptHeld rfl (successors_next _ _ _ trivial) hr.2⟩
   have keptNodup : kept.Nodup := (List.filter_sublist).nodup (by decide)
   have keptRegs : ∀ r ∈ kept, r ≠ .rsp ∧ r ≠ .r11 ∧ r ≠ .r10 := fun r hr => by
     rcases (inKept r hr).1 with rfl | rfl <;> decide

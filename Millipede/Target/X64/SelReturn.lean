@@ -193,7 +193,7 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
   have usesOk : ∀ l ∈ uses, locOk fn l = true := fun l hl => live_locOk selOk (reads l hl)
   have resultReg : ∀ r ∈ resultRegs, r = .rax ∨ r = .rdx := by simp [resultRegs]
   have apart : SpotsApart .r11 frameAt.rsp spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, known, List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil,
         or_false] at hr
