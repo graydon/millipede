@@ -24,13 +24,13 @@ because a C caller leaves the bytes above them unspecified. A result of at most 
 bytes read as two such numbers. A wider result is written through the hidden pointer, the first
 argument word.
 
-What a call may change is fixed too. A function's data block is a region of memory that exists
-from its entry to its return, placed by the stack oracle in the free stack, a set of addresses
-that no region of the caller's memory covers. Outside the free stack a callee writes only the
-targets of its exclusive references and slices and its hidden result buffer, and it leaves the
-regions as they were, so what it leaves there is determined by its result and final values. `Realises` packs these conditions for one Core meaning and
-one Flat meaning, and `Lower.Statement` says that a lowered function realises its Core function
-whenever its callees realise theirs.
+What a call may change is fixed too. A function's data block is a region of memory that exists from
+its entry to its return, placed by the stack oracle in the free stack, a set of addresses that no
+region of the caller's memory covers. Outside the free stack a callee writes only the targets of its
+exclusive references and slices and its hidden result buffer, and it leaves the regions as they
+were, so what it leaves there is determined by its result and final values. `Realises` packs these
+conditions for one Core meaning and one Flat meaning, and `Lower.Statement` says that a lowered
+function realises its Core function whenever its callees realise theirs.
 
 The predicates that read only finite data are `Bool` functions, so they are checked on compiled
 examples by evaluation, as `Tests/FrontLowerCorrect.lean` does for `kindOf` and `twice`.
@@ -83,7 +83,8 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
     | none => ⟨false, none⟩
   | .ref, .ref exclusive target, [addr] =>
     match target.encode width v with
-    | some bytes => ⟨holdsBytes mem addr bytes exclusive, some ⟨addr, bytes.length, exclusive⟩⟩
+    | some bytes =>
+      ⟨holdsBytes mem addr bytes exclusive, some ⟨addr, bytes.length, exclusive⟩⟩
     | none => ⟨false, none⟩
   | .slice, .slice exclusive elem, [addr, len] =>
     match v with
@@ -106,7 +107,8 @@ structure ArgsView where
 
 /-- How the words `words` represent the Core arguments `vals` of parameters of types `tys` and
 classes `classes`, in memory `mem`. -/
-def argsView (width : Width) (mem : Memory) : List ParamClass → List Ty → List Val → List Nat →
+def argsView (width : Width) (mem : Memory) :
+    List ParamClass → List Ty → List Val → List Nat →
     ArgsView
   | [], [], [], [] => ⟨true, []⟩
   | cls :: classes, ty :: tys, v :: vals, words =>
@@ -238,7 +240,8 @@ def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning
       (∀ a, free a = true → (mem.regions.any fun region => region.contains a) = false) →
       core vals world = some r →
       ∃ out, flat world words mem out ∧
-        Represents width free sig conv words mem (callView width sig conv vals words mem).spans r out
+        Represents width free sig conv words mem
+          (callView width sig conv vals words mem).spans r out
 
 /-- A Flat environment realises a Core environment for the symbols and signatures a module
 calls: each callee's Flat meaning realises its Core meaning, with the free stack `free`. -/

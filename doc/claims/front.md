@@ -8,9 +8,10 @@ compiled examples before any proof is attempted.
   the free stack and every environment whose callees, C functions and system calls realise their
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
-  slices, and changes no other byte its caller can reach. The proof is blocked by the simulation
-  lemmas of each Core construct against its Flat code, which need a relation between the Core
-  store and the frame's slots and data block.
+  slices, and changes no other byte outside the free stack. The binary operations are proved by
+  `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`. The rest of the proof is
+  blocked by the simulation lemmas of places, memory copies, control and calls against their Flat
+  code, which need a relation between the Core store and the frame's slots and data block.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every

@@ -471,7 +471,8 @@ def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) := do
     return (.frameAddr t off, .mem t 0, .mem t 0)
 
 /-- The words of one argument of a call, with the code that computes them. -/
-def argWords (scope : Scope) (cls : ParamClass) (a : Atom) : M (Flat.Stmt × List Flat.Operand) := do
+def argWords (scope : Scope) (cls : ParamClass) (a : Atom) :
+    M (Flat.Stmt × List Flat.Operand) := do
   match cls with
   | .none => return (.skip, [])
   | .ref => let (c, op) ← atomOperand scope a; return (c, [op])
@@ -567,7 +568,8 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
     | .words 2 bytes, [r1, r2] =>
       match dest' with
       | .mem a o => do
-        pure (.seq (← wordToBytes 8 (.slot r1) a o) (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
+        let low ← wordToBytes 8 (.slot r1) a o
+        pure (.seq low (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
       | _ => pure .skip
     | _, _ => pure .skip
   return seqs [argCode, hiddenCode, callStmt, maskCode, resultCode]
@@ -605,7 +607,8 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
     -- the result word `r` and whether the operation does not fit, `bad`
     let compute ← match op with
       | .add => pure (seqs [.bin r .add a b,
-          if limit + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a else .bin bad .ult (.imm limit) (.slot r)])
+          if limit + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
+          else .bin bad .ult (.imm limit) (.slot r)])
       | .sub => pure (seqs [.bin r .sub a b, .bin bad .ult a b])
       | .mul =>
         if limit + 1 = 2 ^ 64 then do
@@ -678,7 +681,8 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
   | .len p, dest => do
     let r ← resolvePlace scope p
     match r.ty, r.loc with
-    | .slice _ _, .pair f => return seqs [.tick 1, ← copy scope.width .usize (.word (.slot (f + 1))) dest]
+    | .slice _ _, .pair f =>
+      return seqs [.tick 1, ← copy scope.width .usize (.word (.slot (f + 1))) dest]
     | .arr _ n, _ => return seqs [.tick 1, ← copy scope.width .usize (.word (.imm n)) dest]
     | _, _ => refuse "the length of a value that is not an array or a slice"
   | .mk ty args, dest => do
@@ -779,7 +783,8 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
     return seqs [.tick 1, c, ← emitReturn scope src]
 /-- Lower the arms of a `match` from constructor `k` on, as a chain of tests of the tag; the
 last arm runs without a test. Each arm binds a copy of the payload at `payload`. -/
-def lowerArms (scope : Scope) (payloads : TyList) : ExpList → Nat → Flat.Operand → Src → Dest →
+def lowerArms (scope : Scope) (payloads : TyList) :
+    ExpList → Nat → Flat.Operand → Src → Dest →
     M Flat.Stmt
   | .nil, _, _, _, _ => refuse "a match without arms"
   | .cons arm rest, k, tag, payload, dest => do
@@ -836,7 +841,8 @@ def lowerParams (width : Width) (body : Exp) :
         if borrowed then do
           let off ← allocData width ty
           let t ← freshSlot
-          pure (⟨ty, .frame off⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+          let store ← wordToBytes bytes (.slot slot) t 0
+          pure (⟨ty, .frame off⟩, seqs [.frameAddr t off, store])
         else if bytes < width.bytes then
           -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared
           pure (⟨ty, .slot slot⟩, .bin slot .band (.slot slot) (.imm (2 ^ (8 * bytes) - 1)))

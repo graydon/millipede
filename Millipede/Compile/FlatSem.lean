@@ -54,7 +54,8 @@ def Frame.set {width : Nat} (frame : Frame width) (n : Nat) (value : Word width)
   { frame with slots := fun k => if k = n then value else frame.slots k }
 
 /-- Set the named slots to the values of a list, pairwise, the first pair first. -/
-def Frame.setAll {width : Nat} (frame : Frame width) : List Nat → List (Word width) → Frame width
+def Frame.setAll {width : Nat} (frame : Frame width) :
+    List Nat → List (Word width) → Frame width
   | n :: ns, v :: vs => (frame.set n v).setAll ns vs
   | _, _ => frame
 
@@ -116,7 +117,8 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
   | .call sym args dsts =>
     finishCall st dsts (ctx.env sym st.world (args.map (·.eval st.frame)) st.mem)
   | .syscall args dst =>
-    finishCall st [dst] (ctx.syscalls.perform ctx.oracle st.world st.mem (args.map (·.eval st.frame)))
+    finishCall st [dst]
+      (ctx.syscalls.perform ctx.oracle st.world st.mem (args.map (·.eval st.frame)))
   | .ret vals => .ret (vals.map (·.eval st.frame)) st
   | .br depth => .branch depth st
   | .tick n => .normal { st with cost := st.cost + n }
@@ -239,8 +241,9 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
-theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt) (st : State width)
-    (h : exec ctx fuel s st ≠ .outOfFuel) : exec ctx (fuel + extra) s st = exec ctx fuel s st := by
+theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : Stmt)
+    (st : State width) (h : exec ctx fuel s st ≠ .outOfFuel) :
+    exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl
   | succ k ih =>

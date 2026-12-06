@@ -66,17 +66,20 @@ def moveVar (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx : Nat
   let lvl := level ctx idx
   if linearAt ctx lvl then
     if let some base := loopBase then
-      if lvl < base then throw s!"variable {idx} is linear, bound outside a loop and moved inside it"
+      if lvl < base then
+        throw s!"variable {idx} is linear, bound outside a loop and moved inside it"
     return lvl :: moved
   else return moved
 
 /-- Move the variable of an atom. -/
-def moveAtom (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) : Atom → Except String Moved
+def moveAtom (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) :
+    Atom → Except String Moved
   | .var idx => moveVar ctx loopBase moved idx
   | _ => .ok moved
 
 /-- Move the variables of a list of atoms in order. -/
-def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) : Moved → List Atom → Except String Moved
+def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) :
+    Moved → List Atom → Except String Moved
   | moved, [] => .ok moved
   | moved, a :: as => do moveAtoms ctx loopBase (← moveAtom ctx loopBase moved a) as
 

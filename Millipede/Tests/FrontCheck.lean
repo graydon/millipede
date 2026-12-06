@@ -156,7 +156,8 @@ def copiedRef : Fn where
     .seq (.call (.fn "swap") ⟨[.ref true .u64, .ref true .u64], .unit⟩ [.var 1, .var 0]) <|
     .ret (.var 2)
 
-#guard refuses copiedRef "borrowed exclusively" [("swap", ⟨[.ref true .u64, .ref true .u64], .unit⟩)]
+#guard refuses copiedRef "borrowed exclusively"
+  [("swap", ⟨[.ref true .u64, .ref true .u64], .unit⟩)]
 
 /-! ## Assignment and types -/
 

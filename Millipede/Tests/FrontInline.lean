@@ -80,7 +80,8 @@ def meaningOf (f : Fn) (args : List Val) : Option (Val × List Val × World) :=
 #guard Lower.stmtCallees ((Lower.lowerFn .w64 twiceInlined).toOption.get!.body) == []
 #guard meaningOf twiceInlined [.u64 40] == meaningOf twice [.u64 40]
 #guard meaningOf twiceInlined [.u64 40] == some (.u64 42, [], [])
-#guard (Check.fn .w64 [] twiceInlined).toOption.isSome && (Borrow.fn .w64 twiceInlined).toOption.isSome
+#guard (Check.fn .w64 [] twiceInlined).toOption.isSome &&
+  (Borrow.fn .w64 twiceInlined).toOption.isSome
 
 -- the arguments of an inlined call are bound in order
 #guard meaningOf { addBoth with body := Inline.inlineExp [sub2] addBoth.body } [.u64 10, .u64 3]

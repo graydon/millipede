@@ -167,7 +167,8 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
   case eq | ne =>
     by_cases hab : a = b
     · simp [hab]
-    · have hne : ¬BitVec.ofNat 64 a = BitVec.ofNat 64 b := fun e => hab ((ofNat_eq_iff a b ha' hb').mp e)
+    · have hne : ¬BitVec.ofNat 64 a = BitVec.ofNat 64 b :=
+        fun e => hab ((ofNat_eq_iff a b ha' hb').mp e)
       simp [hab, hne]
   case lt | le =>
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
@@ -177,7 +178,8 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
 theorem exec_binCode (ctx : Flat.Ctx 64) (fuel : Nat) (op : Core.BinOp) (ty : Scalar)
     (t : Nat) (a b : Flat.Operand) (st : Flat.State 64) :
     Flat.exec ctx (fuel + 2) (binCode .w64 op ty t a b) st =
-      .normal { st with frame := st.frame.set t (binWord op ty (a.eval st.frame) (b.eval st.frame)) } := by
+      .normal { st with
+        frame := st.frame.set t (binWord op ty (a.eval st.frame) (b.eval st.frame)) } := by
   rcases hm : binOpOf .w64 op ty with ⟨fop, _ | m⟩ <;>
     simp [binCode, binWord, hm, Flat.exec, Flat.execSimple, Flat.Frame.set, Flat.Operand.eval]
   -- the mask reads back the slot it masks
