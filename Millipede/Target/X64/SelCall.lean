@@ -10,8 +10,8 @@ public import Millipede.Target.X64.SelEntry
 The facts about a call that `call_pattern` in `SelCallPat.lean` joins. `call_step` decodes the
 patched `call` as a call of the symbol's address, and `calleeEntry_ok` shows that the state it
 leaves is an entry under the C convention. `live_after_call` says what is live after Lin's call,
-`spot_over_call` that such a location keeps its word on the machine, and `agrees_after_callee`
-and `agrees_after_call` rebuild `Agrees` after the callee returns and the result moves run.
+and `agrees_after_callee` and `agrees_after_call` rebuild `Agrees` after the callee returns and
+the result moves run, a kept location holding its word across the call.
 -/
 
 @[expose] public section
