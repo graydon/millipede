@@ -906,7 +906,7 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     if info.effectful && info.generic.isEmpty then
       let hidden := mkCIdent (hiddenName env (coreName env info.name))
       tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
-        $(mkCIdent (info.name ++ `specs)) $core $hidden))
+        $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
     if denoteProved && specProved then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     if let (true, some triple) := (denoteProved, triple?) then

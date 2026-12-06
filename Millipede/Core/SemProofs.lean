@@ -365,32 +365,22 @@ theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
   grind
 
 /-- The only value admitted by `Unit` is `()`. -/
-theorem Ty.admits_unit_iff {width : Width} {v : Val} : Ty.unit.admits width v = true ↔ v = .unit := by
+theorem Ty.admits_unit_iff {width : Width} {v : Val} :
+    Ty.unit.admits width v = true ↔ v = .unit := by
   cases v <;> simp [Ty.admits]
 
-/-- A conditional evaluates its condition's number and runs the branch it selects. Unlike the
-equation of `Exp.eval`, the form is an `if` on the number, which `simp` splits on the condition
-that gave the number. -/
-theorem Exp.eval_ite (ctx : Ctx) (cond : Atom) (thenBranch elseBranch : Exp) (st : State) :
-    Exp.eval ctx (.ite cond thenBranch elseBranch) st =
-      (cond.evalScalar ctx.width st.cells .bool).bind fun n =>
-        if n = 1 then thenBranch.eval ctx st.tick
-        else if n = 0 then elseBranch.eval ctx st.tick else none := by
-  rw [Exp.eval]
-  rcases cond.evalScalar ctx.width st.cells .bool with _ | _ | _ | n <;> simp
-
 /-- A loop whose body, at every counter value the loop reaches and from every state with the cells
-the loop starts with, finishes normally and keeps those cells, finishes normally and keeps them,
-whatever the body does to the world. -/
+the loop starts with, finishes without `return` and keeps those cells, finishes normally and keeps
+them, whatever the body does to the world. -/
 theorem Exp.iterate_keeps_cells {body : Nat → State → Option Outcome} {count counter : Nat}
     {st : State}
     (step : ∀ k s, counter ≤ k → k < counter + count → s.cells = st.cells →
-      ∃ v s', body k s = some ⟨.normal v, s'⟩ ∧ s'.cells = st.cells) :
+      ∃ o, body k s = some o ∧ o.state.cells = st.cells ∧ ∀ v, o.signal ≠ .ret v) :
     ∃ s', Exp.iterate body count counter st = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells := by
   -- induction on the count, from any state with the loop's cells
   suffices h : ∀ count counter (s : State), s.cells = st.cells →
       (∀ k s', counter ≤ k → k < counter + count → s'.cells = st.cells →
-        ∃ v s'', body k s' = some ⟨.normal v, s''⟩ ∧ s''.cells = st.cells) →
+        ∃ o, body k s' = some o ∧ o.state.cells = st.cells ∧ ∀ v, o.signal ≠ .ret v) →
       ∃ s', Exp.iterate body count counter s = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells from
     h count counter st rfl step
   intro count
@@ -398,8 +388,13 @@ theorem Exp.iterate_keeps_cells {body : Nat → State → Option Outcome} {count
   | zero => intro _ s same _; exact ⟨s, rfl, same⟩
   | succ count ih =>
     intro counter s same steps
-    obtain ⟨v, s', ran, kept⟩ := steps counter s (by omega) (by omega) same
-    obtain ⟨s'', rest, kept'⟩ := ih (counter + 1) s' kept fun k s₁ lo hi => steps k s₁ (by omega) (by omega)
-    exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
+    obtain ⟨⟨signal, s'⟩, ran, kept, notRet⟩ := steps counter s (by omega) (by omega) same
+    obtain ⟨s'', rest, kept'⟩ :=
+      ih (counter + 1) s' kept fun k s₁ lo hi => steps k s₁ (by omega) (by omega)
+    cases signal with
+    | normal v => exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
+    | cont => exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
+    | brk => exact ⟨s', by simp [Exp.iterate, ran], kept⟩
+    | ret v => exact absurd rfl (notRet v)
 
 end Millipede.Core
