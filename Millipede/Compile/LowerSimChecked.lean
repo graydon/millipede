@@ -189,14 +189,6 @@ theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
   cases ty <;> simp [Layout.payloadOffset, TyList.shapes, Ty.shape, Layout.maxAlign, Scalar.bytes,
     Width.bytes, Layout.roundUp]
 
-/-- A store at a slot's address plus an offset that does not wrap writes the word's bytes. -/
-theorem Reaches.storeAt {ctx : Flat.Ctx 64} {st : Flat.State 64} {acc : Flat.Width} {a o : Nat}
-    {src : Flat.Operand} (fits : (st.frame.slots a).toNat + o < 2 ^ 64)
-    (writable : st.mem.writable ((st.frame.slots a).toNat + o) acc.bytes = true) :
-    Reaches ctx (.store acc (.slot a) o src) st
-      { st with mem := st.mem.writeNat ((st.frame.slots a).toNat + o) acc.bytes (src.eval st.frame).toNat } :=
-  Reaches.store (effectiveAddr_ofNat fits rfl) writable
-
 /-- A conditional whose condition is zero runs its else branch. -/
 theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a b : Flat.Stmt}
     {st st' : Flat.State w} (zero : cond.eval st.frame = 0) (h : Reaches ctx b st st') :
@@ -220,89 +212,60 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
         fst { fst with mem := fst.mem.writeBytes ((fst.frame.slots addr).toNat + off) enc } := by
   have word : ty.bytes ⟨64, valid⟩ = 8 ∨ ty.bytes ⟨64, valid⟩ = 1 := by
     cases ty <;> simp [Scalar.bytes, Width.bytes]
-  generalize hbase : (fst.frame.slots addr).toNat = base at fits writable
-  have w₀ : fst.mem.writable (base + off) 8 = true := by
-    simpa using writable_within writable (start := 0) (len := 8) (by omega)
-  have w₈ : fst.mem.writable (base + off + 8) 8 = true := writable_within writable (by omega)
-  have wk : fst.mem.writable (base + off + 8) acc.bytes = true :=
-    writable_within writable (start := 8) (len := acc.bytes) (by rw [accBytes]; omega)
-  -- the zeros
-  have z₁ := Reaches.storeAt (ctx := ctx) (st := fst) (acc := .w8) (o := off + 0) (src := .imm 0)
-    (by rw [hbase]; omega) (by rw [hbase]; exact w₀)
-  have z₂ := Reaches.storeAt (ctx := ctx)
-    (st := { fst with mem := fst.mem.writeNat (base + off) 8 0 })
-    (acc := .w8) (o := off + 8) (src := .imm 0) (by rw [hbase]; omega)
-    (by rw [hbase]; exact w₈)
-  simp only [hbase, Nat.add_zero, Operand.eval_imm, BitVec.toNat_ofNat, Nat.zero_mod,
-    Flat.Width.bytes] at z₁ z₂
-  -- the zeros are one write of sixteen zero bytes
-  have len8 : ∀ n, (Memory.natBytes n 8).length = 8 := fun n => by simp
-  have zeroed : (fst.mem.writeNat (base + off) 8 0).writeNat (base + (off + 8)) 8 0 =
-      fst.mem.writeBytes (base + off) (Memory.natBytes 0 8 ++ Memory.natBytes 0 8) := by
-    simp only [Memory.writeNat]
-    rw [← Nat.add_assoc, ← writeBytes_append, len8]
-  rw [zeroed] at z₂
-  have zs := Reaches.seqs_cons (ss := [_]) z₁ z₂
-  let Z : Flat.State 64 := { fst with
-    mem := fst.mem.writeBytes (base + off) (Memory.natBytes 0 8 ++ Memory.natBytes 0 8) }
-  have tag : ∀ t, (fst.mem.writeBytes (base + off) (Memory.natBytes 0 8 ++
-      Memory.natBytes 0 8)).writeNat (base + off) 8 t =
-      fst.mem.writeBytes (base + off) (Memory.natBytes t 8 ++ Memory.natBytes 0 8) := fun t => by
-    have := writeBytes_inside fst.mem (base + off) 0 (Memory.natBytes 0 8 ++ Memory.natBytes 0 8)
-      (Memory.natBytes t 8) (by simp)
-    simp only [Nat.add_zero, List.take_zero, List.nil_append, len8] at this
-    simp only [Memory.writeNat, this]
-    simp
-  have tagAt : ∀ t, Reaches ctx (.store .w8 (.slot addr) off (.imm t)) Z
-      { Z with mem := Z.mem.writeNat (base + off) 8 (t % 2 ^ 64) } := fun t => by
-    have := Reaches.storeAt (ctx := ctx) (st := Z) (acc := .w8) (o := off) (src := .imm t)
-      (show (fst.frame.slots addr).toNat + off < 2 ^ 64 by rw [hbase]; omega)
-      (show (fst.mem.writeBytes _ _).writable _ _ = true by
-        simp only [writable_writeBytes]; rw [hbase]; exact w₀)
-    simpa [Z, hbase, Flat.Width.bytes] using this
-  -- the shape of the `Result`: a tag word, then the payload at offset 8, sixteen bytes in all
+  generalize hbase : (fst.frame.slots addr).toNat = base at fits writable ⊢
+  -- every store writes a word's bytes inside the sixteen
+  have store : ∀ (st : Flat.State 64) (acc : Flat.Width) (k : Nat) (src : Flat.Operand),
+      st.frame = fst.frame → st.mem.regions = fst.mem.regions → k + acc.bytes ≤ 16 →
+      Reaches ctx (.store acc (.slot addr) (off + k) src) st
+        { st with mem := st.mem.writeNat (base + off + k) acc.bytes (src.eval st.frame).toNat } :=
+    fun st acc k src fr rg le => by
+      have w := writable_within writable (start := k) (len := acc.bytes) le
+      have : 0 < acc.bytes := by cases acc <;> decide
+      have := Reaches.store (ctx := ctx) (st := st) (base := .slot addr) (offset := off + k)
+        (src := src) (width := acc) (effectiveAddr_ofNat (base := base) (by omega)
+          (by simp [fr, hbase])) (by simpa [Memory.writable, rg, Nat.add_assoc] using w)
+      simpa [Nat.add_assoc] using this
+  have z := Reaches.seqs_cons (ss := [_]) (store fst .w8 0 (.imm 0) rfl rfl (by decide))
+    (store _ .w8 8 (.imm 0) rfl rfl (by decide))
+  have app := writeBytes_append fst.mem (base + off) (Memory.natBytes 0 8) (Memory.natBytes 0 8)
+  simp only [Memory.natBytes_length] at app
+  simp only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.zero_mod, Flat.Width.bytes, Nat.add_zero,
+    Memory.writeNat, app] at z
   have pay := result_payload (valid := valid) ty
   have size : (Layout.enumShape ⟨64, valid⟩ (TyList.shapes ⟨64, valid⟩
       (.cons (.scalar ty) (.cons .unit .nil)))).size = 16 := result_size ty
-  have kle : ty.bytes ⟨64, valid⟩ ≤ 8 := by rcases word with h | h <;> omega
+  have zero8 : Memory.natBytes 0 8 = Layout.zeros 8 := by decide
   rcases result with ⟨n, rfl, nlt, badZ, rW⟩ | ⟨rfl, badNe⟩
   · -- `ok`: the tag 0, then the word's bytes at offset 8
     have nSmall : n < 2 ^ 64 := Nat.lt_of_lt_of_le nlt (Scalar.size_le_64 rfl ty)
-    have t₀ := tagAt 0
-    have t₁ := Reaches.storeAt (ctx := ctx)
-      (st := { Z with mem := Z.mem.writeNat (base + off) 8 (0 % 2 ^ 64) }) (acc := acc)
-      (o := off + 8) (src := .slot r)
-      (show (fst.frame.slots addr).toNat + (off + 8) < 2 ^ 64 by rw [hbase]; omega)
-      (show ((fst.mem.writeBytes (base + off) (Memory.natBytes 0 8 ++ Memory.natBytes 0 8)).writeNat
-          (base + off) 8 (0 % 2 ^ 64)).writable ((fst.frame.slots addr).toNat + (off + 8))
-          acc.bytes = true by
-        simp only [Memory.writeNat, writable_writeBytes]; rw [hbase, ← Nat.add_assoc]; exact wk)
-    simp only [Z, Operand.eval_slot, rW, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nSmall, hbase,
-      accBytes, Nat.zero_mod, tag 0] at t₁ t₀
     refine ⟨Memory.natBytes 0 8 ++ Memory.natBytes n (ty.bytes ⟨64, valid⟩) ++
       Layout.zeros (8 - ty.bytes ⟨64, valid⟩), ?_, ?_⟩
     · simp only [Ty.encodeIn, Ty.encode, nlt, and_self, ↓reduceIte, Option.map_some, Width.bytes,
         TyList.encodeAtIn, Layout.enumBytes, pay, size]
       simp [Memory.natBytes_length, Layout.zeros]
-    · have last := writeBytes_inside fst.mem (base + off) 8
-        (Memory.natBytes 0 8 ++ Memory.natBytes 0 8) (Memory.natBytes n (ty.bytes ⟨64, valid⟩))
-        (by simp; omega)
-      simp only [Memory.writeNat, ← Nat.add_assoc] at t₁
-      rw [last] at t₁
-      have rest : (Memory.natBytes 0 8 ++ Memory.natBytes 0 8).drop (8 + ty.bytes ⟨64, valid⟩) =
-          Layout.zeros (8 - ty.bytes ⟨64, valid⟩) := by
-        rcases word with h | h <;> rw [h] <;> decide
-      simp only [List.take_left' (len8 0), Memory.natBytes_length, rest] at t₁
-      exact Reaches.seqs_cons zs (Reaches.ite_false (by simpa using badZ)
-        (Reaches.seqs_cons t₀ t₁))
+    have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_false (cond := .slot bad)
+      (a := .store .w8 (.slot addr) off (.imm 1)) (by simpa using badZ)
+      (Reaches.seqs_cons (ss := [_]) (store _ .w8 0 (.imm 0) rfl rfl (by decide))
+        (store _ acc 8 (.slot r) rfl rfl (by rw [accBytes]; rcases word with h | h <;> omega))))
+    rw [accBytes] at t
+    simp only [Operand.eval_imm, Operand.eval_slot, rW, BitVec.toNat_ofNat, Nat.zero_mod,
+      Nat.mod_eq_of_lt nSmall, Flat.Width.bytes, Memory.writeNat] at t
+    rw [writeBytes_inside _ _ 0 _ _ (by simp), writeBytes_inside _ _ 8 _ _ (by simp; omega)] at t
+    rcases word with h | h <;> simp only [h] at t ⊢ <;> simpa [zero8, Layout.zeros,
+      List.drop_append] using t
   · -- `err`: the tag 1
-    have t₀ := tagAt 1
-    simp only [Z, tag, Nat.one_mod] at t₀
     refine ⟨Memory.natBytes 1 8 ++ Memory.natBytes 0 8, ?_, ?_⟩
     · simp only [Ty.encodeIn, TyList.encodeAtIn, Option.map_some, Layout.enumBytes,
         pay, size, Width.bytes]
       simp [Memory.natBytes, Layout.zeros, List.map_const']
-    · exact Reaches.seqs_cons zs (Reaches.ite_true (by simpa using badNe) t₀)
+    have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_true (cond := .slot bad)
+      (b := seqs [.store .w8 (.slot addr) off (.imm 0), .store acc (.slot addr) (off + 8) (.slot r)])
+      (by simpa using badNe)
+      (store _ .w8 0 (.imm 1) rfl rfl (by decide)))
+    simp only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.one_mod, Flat.Width.bytes,
+      Memory.writeNat] at t
+    rw [writeBytes_inside _ _ 0 _ _ (by simp)] at t
+    simpa using t
 
 /-- A checked operation simulates, by the lemmas about its computation and `checked_tail`. -/
 theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
@@ -318,20 +281,13 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     have h := before.typed
     simp only [Check.typeOf, except_bind_ok] at h
     obtain ⟨-, -, -, -, rest⟩ := h
-    split at rest
-    · simpa [pure, Except.pure] using rest.symm
-    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+    split at rest <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
+      Except.bind]
   have coreWidth := before.inv.runOk.coreWidth
   have hw := before.inv.scopeWidth
   simp only [Exp.eval, coreWidth] at eval
-  cases hx : lhs.evalScalar ⟨64, valid⟩ st.cells ty with
-  | none => simp [hx] at eval
-  | some x =>
-  cases hy : rhs.evalScalar ⟨64, valid⟩ st.cells ty with
-  | none => simp [hx, hy] at eval
-  | some y =>
-  simp only [hx, hy, Option.map_eq_some_iff] at eval
-  obtain ⟨res, applied, rfl⟩ := eval
+  obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
+  obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
   have start := before.start chkTy
   have vx := Atom.evalScalar_eval hx
   have vy := Atom.evalScalar_eval hy
@@ -362,10 +318,8 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, hw, result_size, result_payload] at rest
     obtain ⟨_, _, ⟨rfl, rfl⟩, r, a₃, ⟨rfl, rfl⟩, bad, a₄, ⟨rfl, rfl⟩, rest⟩ := rest
     have pieces16 : pieces 16 = [(0, .w8), (8, .w8)] := by decide
-    have dest₀ := start.dest
-    rw [hd] at dest₀
     have addrBelow : addr < m₂.nextSlot := Nat.lt_of_lt_of_le
-      (dest₀.reads addr (by simp [destReads])) (g₁.trans g₂).slots
+      ((hd ▸ start.dest).reads addr (by simp [destReads])) (g₁.trans g₂).slots
     have computeReady : ComputeReady ⟨64, valid⟩ fst₂ a b x y m₂.nextSlot (m₂.nextSlot + 1) ty :=
       ⟨operands.first, operands.second,
         fun j h => Nat.lt_of_lt_of_le (atomOperand_below start.inv (h ▸ h₁)) g₂.slots,

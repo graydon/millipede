@@ -212,6 +212,15 @@ theorem Atom.evalScalar_eval {width : Width} {cells : List Val} {s : Scalar} {a 
     (h : a.evalScalar width cells s = some x) : a.eval width cells = some (.scalar s x) := by
   unfold Atom.evalScalar at h; split at h <;> (try split at h) <;> simp_all
 
+/-- Two atoms that both have scalar numbers give those numbers to what is computed from them. -/
+theorem evalScalar_both {α : Type} {width : Width} {cells : List Val} {s : Scalar} {l r : Atom}
+    {f : Nat → Nat → Option α} {out : α}
+    (h : (match l.evalScalar width cells s, r.evalScalar width cells s with
+      | some x, some y => f x y | _, _ => none) = some out) :
+    ∃ x y, l.evalScalar width cells s = some x ∧ r.evalScalar width cells s = some y ∧
+      f x y = some out := by
+  split at h <;> simp_all
+
 /-- The operands of an operation hold their numbers after their code. Proof-only evidence. -/
 structure Operands {width : Width} (alloc : Alloc) (fst fst' : Flat.State width.bits)
     (a b : Flat.Operand) (x y : Nat) : Prop where
@@ -265,16 +274,9 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
     rw [← eq]
     cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;>
       first | (cases typed; rfl) | cases typed
-  have coreWidth := before.inv.runOk.coreWidth
-  simp only [Exp.eval, coreWidth] at eval
-  cases hx : lhs.evalScalar width st.cells ty with
-  | none => simp [hx] at eval
-  | some x =>
-  cases hy : rhs.evalScalar width st.cells ty with
-  | none => simp [hx, hy] at eval
-  | some y =>
-  simp only [hx, hy, Option.map_eq_some_iff] at eval
-  obtain ⟨v, applied, rfl⟩ := eval
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
+  obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
+  obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
   have start := before.start chkTy
   have vx := Atom.evalScalar_eval hx
   have vy := Atom.evalScalar_eval hy
