@@ -1,0 +1,147 @@
+module
+
+public import Millipede.Core.Layout
+
+/-!
+# The word convention of a signature
+
+How the parameters and the result of a function cross a call as machine words, computed from the
+function's signature alone, so an edit of a body never changes how the function is called. `lower`
+uses this convention for both sides of every call, and the stages after it see only lists of
+words, which selection maps to registers and stack slots by the platform's C convention.
+
+A scalar parameter is one word, a reference is one word holding a pointer, and a slice is two
+words, its pointer and then its length. A structure, array or enum passed by value is one word
+holding the little-endian number of its bytes when it fits in one word, and a wider one is
+refused, because the C convention would pass it in memory, so the caller is told to pass it by
+reference. `Unit` takes no word.
+
+A result of at most two words returns in result words, the first word holding the lowest bytes,
+and a wider result goes through a hidden pointer. The caller passes the address of a buffer as an
+extra first argument word, the callee writes the result there, and the callee returns that address
+as its only result word, as the C convention does.
+-/
+
+@[expose] public section
+
+namespace Millipede.Lower
+
+open Millipede.Core
+
+/-- How one parameter crosses a call. This is data. -/
+inductive ParamClass where
+  /-- a value of `Unit`, which takes no word -/
+  | none
+  /-- a scalar, or an aggregate of at most one word, as one word; `bytes` is its size -/
+  | word (bytes : Nat)
+  /-- a reference, as one word holding the address of its target -/
+  | ref
+  /-- a slice, as two words, its address and its length -/
+  | slice
+  deriving DecidableEq, Repr, Inhabited
+
+/-- How the result crosses a call. This is data. -/
+inductive ResultClass where
+  /-- the result is `Unit` and takes no word -/
+  | none
+  /-- the result's `bytes` bytes return in `words` words, one or two, lowest bytes first -/
+  | words (count bytes : Nat)
+  /-- the result's `bytes` bytes go through a hidden pointer passed as the first argument word -/
+  | hidden (bytes : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The convention of one signature: how each parameter and the result cross a call. This is
+data, computed by `Convention.ofSig` from the signature alone. -/
+structure Convention where
+  /-- the class of each parameter, in order -/
+  params : List ParamClass
+  /-- the class of the result -/
+  result : ResultClass
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The number of words a parameter of a class takes. -/
+def ParamClass.wordCount : ParamClass → Nat
+  | .none => 0
+  | .word _ => 1
+  | .ref => 1
+  | .slice => 2
+
+/-- The number of result words a result of a class returns. -/
+def ResultClass.wordCount : ResultClass → Nat
+  | .none => 0
+  | .words count _ => count
+  | .hidden _ => 1
+
+/-- The number of argument words of a call, the hidden pointer included. -/
+def Convention.argWords (conv : Convention) : Nat :=
+  (match conv.result with | .hidden _ => 1 | _ => 0) + (conv.params.map (·.wordCount)).sum
+
+/-- The number of result words of a call. -/
+def Convention.resultWords (conv : Convention) : Nat :=
+  conv.result.wordCount
+
+/-- Whether a type contains a reference or a slice, which no value stored in memory or returned
+may hold. -/
+def Ty.holdsRef : Ty → Bool
+  | .ref _ _ | .slice _ _ => true
+  | .unit | .scalar _ => false
+  | .arr elem _ | .slots elem _ => Ty.holdsRef elem
+  | .struct fields _ | .enum fields _ => TyList.holdsRef fields
+where
+  /-- Whether any type of a list contains a reference or a slice. -/
+  TyList.holdsRef : TyList → Bool
+    | .nil => false
+    | .cons t ts => Ty.holdsRef t || TyList.holdsRef ts
+
+/-- The class of a parameter of type `ty` on a target whose word has width `width`, or a refusal
+naming the parameter. -/
+def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
+  match ty with
+  | .unit => .ok .none
+  | .scalar s => .ok (.word (s.bytes width))
+  | .ref _ target =>
+    if Ty.holdsRef target then
+      .error s!"parameter {index}: a reference to a value that holds a reference is not allowed"
+    else .ok .ref
+  | .slice _ elem =>
+    if Ty.holdsRef elem then
+      .error s!"parameter {index}: a slice of values that hold references is not allowed"
+    else .ok .slice
+  | other =>
+    if Ty.holdsRef other then
+      .error s!"parameter {index}: a value passed by value may not hold a reference"
+    else
+      let bytes := other.size width
+      if bytes ≤ width.bytes then .ok (.word bytes)
+      else .error s!"parameter {index}: a value of {bytes} bytes is wider than one word and \
+        cannot be passed by value; pass it by reference instead"
+
+/-- The class of a result of type `ty` on a target whose word has width `width`, or a
+refusal. -/
+def ResultClass.ofTy (width : Width) (ty : Ty) : Except String ResultClass :=
+  if Ty.holdsRef ty then .error "the result may not be or hold a reference or a slice" else
+  match ty with
+  | .unit => .ok .none
+  | other =>
+    let bytes := other.size width
+    if bytes = 0 then .ok .none
+    else if bytes ≤ width.bytes then .ok (.words 1 bytes)
+    else if bytes ≤ 2 * width.bytes then .ok (.words 2 bytes)
+    else .ok (.hidden bytes)
+
+/-- The classes of a list of parameters, numbered from `index`. -/
+def paramClasses (width : Width) : Nat → List Ty → Except String (List ParamClass)
+  | _, [] => .ok []
+  | index, ty :: tys => do
+    let c ← ParamClass.ofTy width index ty
+    let cs ← paramClasses width (index + 1) tys
+    return c :: cs
+
+/-- The convention of a signature on a target whose word has width `width`, or a refusal naming
+the parameter or the result that cannot cross a call. -/
+def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := do
+  let params ← paramClasses width 0 sig.params
+  let result ← ResultClass.ofTy width sig.result
+  return { params, result }
+
+end Millipede.Lower
