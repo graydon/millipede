@@ -32,7 +32,10 @@ joins `Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and
 `Millipede.X64.Select.Statement`, so the machine code of a compiled Flat function realises the
 function's Flat meaning when its callees realise theirs. `Millipede.Link.realise_modules` composes
 such theorems over the functions of a program in link order, and the proof of
-`Millipede.Link.Pending.ReactorSim.Statement` will apply it.
+`Millipede.Link.Pending.ReactorSim.Statement` will apply it. `Millipede.Link.core_realises` joins
+`Millipede.Lower.Statement` with `flat_realises`, so the machine code of a compiled Core function
+realises its Core meaning when its callees realise theirs, and `Millipede.Link.canonicalCalls` is
+the call environment in which the functions of a program are to be composed.
 
 ## Gaps
 

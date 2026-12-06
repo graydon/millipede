@@ -11,10 +11,14 @@ the second.
 - `Millipede.Link.Pending.ReactorSim.Statement`: for every program a target builds, a simulation
   of the source reactor by the machine matches the reactor's start with the machine's, answers
   each reactor step within the step bound, and keeps the stack pointer within the stack bound at
-  every matched state and along every answer. Blocked by three proofs. The first composes
-  `Millipede.Link.core_realises` over the program's functions with `Millipede.Link.realise_modules`, which
-  needs a call environment whose outcomes are determined by the Core results. The second runs
-  the reactor's code `X64.reactorInstrs` on the machine with `Millipede.X64.assembledRuns`. The
-  third shows that the machine ends the process at the first event that ends it. `Millipede/Tests/E2EPrograms.lean` checks the
-  conclusion on two programs, and `Millipede/Tests/NonVacuous.lean` checks that the premises of
-  the composed theorems hold together on one.
+  every matched state and along every answer. Blocked by four proofs. The first shows that
+  `Millipede.Link.canonicalCalls` realises each callee's Core meaning, as `Lower.EnvRealises` asks,
+  and that the machine code of a callee realises it, as `X64.CalleesRealise` asks; the read-back
+  of arguments, `Millipede.Link.decodeArgs_of_represents`, and the regions and worlds are proved,
+  and the writes of the finals are not. The second composes `Millipede.Link.core_realises` over
+  the program's functions with `Millipede.Link.realise_modules`, placing each function where the
+  linker and loader put it. The third runs the reactor's code `X64.reactorInstrs` with
+  `Millipede.X64.assembledRuns`. The fourth shows that the machine ends the process at the first
+  event that ends it. `Millipede/Tests/E2EPrograms.lean` checks the conclusion on three
+  programs, and `Millipede/Tests/NonVacuous.lean` checks that the premises of the composed
+  theorems hold together on them, at a call of a function of the program included.
