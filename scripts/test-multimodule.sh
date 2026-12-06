@@ -53,10 +53,16 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 source_a=Millipede/Examples/MultiA.lean
 cp "$source_a" "$work/MultiA.lean.orig"
+source_generic=Millipede/Examples/GenericA.lean
+cp "$source_generic" "$work/GenericA.lean.orig"
 restore() {
   if ! cmp -s "$work/MultiA.lean.orig" "$source_a"; then
     cp "$work/MultiA.lean.orig" "$source_a"
     lake build Millipede.Examples.MultiMain >/dev/null 2>&1
+  fi
+  if ! cmp -s "$work/GenericA.lean.orig" "$source_generic"; then
+    cp "$work/GenericA.lean.orig" "$source_generic"
+    lake build Millipede.Examples.GenericC >/dev/null 2>&1
   fi
   rm -rf "$work"
 }
@@ -674,5 +680,112 @@ for c in PgFail.p PgFail.q PgFail.interface; do
     status=1
   fi
 done
+
+# Generic functions. GenericA defines `fill`, generic over a type and a length, and `total`,
+# generic over a length. GenericB calls `fill` at UInt64 and 4, and GenericC calls it at UInt8 and
+# 16 and again at UInt64 and 4, and calls `total` at 4. `mp build` compiles each of the three
+# instances once, in GenericA, from the bodies that GenericA's unit holds, and writes each
+# instance's object beside the executable. Both executables must exit with 31.
+gen_build() {
+  for module in GenericA GenericB GenericC; do
+    lake build "Millipede.Examples.$module" >>"$work/build.log" 2>&1 \
+      || { grep -E 'error' "$work/build.log" | head; return 1; }
+  done
+}
+# Link the program `generic` into DIR, with Millipede's linker as DIR/generic.run and with gcc as
+# DIR/generic.gcc, and print the two exit statuses.
+gen_link() {
+  local dir=$1
+  mkdir -p "$dir"
+  cat >"$dir/emit.lean" <<EOF
+import Millipede.Examples.GenericC
+mp emit Millipede.Examples.GenericA "$dir/a.o"
+mp emit Millipede.Examples.GenericB "$dir/b.o"
+mp emit Millipede.Examples.GenericC "$dir/c.o"
+mp build Millipede.Examples.Generic.generic "$dir/generic.run" unproved
+EOF
+  lake env lean "$dir/emit.lean" || return 1
+  gcc -nostdlib -static -o "$dir/generic.gcc" "$dir/a.o" "$dir"/generic.run.inst*.o "$dir/b.o" \
+    "$dir/c.o" "$dir/generic.run.entry.o" || return 1
+  timeout 10 "$dir/generic.run"; echo -n "$? "
+  timeout 10 "$dir/generic.gcc"; echo "$?"
+}
+gen_build || { echo "test-multimodule: the generic modules do not build"; exit 1; }
+ran=$(gen_link "$work/gen")
+if [ "$ran" != "31 31" ]; then
+  echo "test-multimodule: the program of generic instances exited with $ran, not 31 31"; status=1
+fi
+instances=$(for o in "$work"/gen/generic.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
+  | sort | tr '\n' ' ')
+expected_instances='Millipede.Examples.Generic.fill$b$16 Millipede.Examples.Generic.fill$w$4 Millipede.Examples.Generic.total$4 '
+if [ "$instances" != "$expected_instances" ]; then
+  echo "test-multimodule: the instances compiled are '$instances', not '$expected_instances'"
+  status=1
+fi
+# An edit of the body of `total` that keeps its declaration, `+%` to `-%` on the line marked
+# GENERIC-A-BODY, rebuilds GenericA alone. GenericA's public olean stays as it was, because its
+# unit holds the bodies of generic functions beside its object, which only a file that links
+# sees; Lake rebuilds neither GenericB nor GenericC; and the link recompiles the instance of
+# `total` from the new body, so the program now exits with (3 - 28) mod 256 = 231.
+cp $(module_files GenericA GenericB GenericC) "$work/"
+grep -qF -- 's +% a[i] -- GENERIC-A-BODY' "$source_generic" \
+  || { echo "test-multimodule: no line marked GENERIC-A-BODY"; exit 1; }
+sed -i 's/s +% a\[i\] -- GENERIC-A-BODY/s -% a[i] -- GENERIC-A-BODY/' "$source_generic"
+: >"$work/build.log"
+gen_build || { echo "test-multimodule: the generic modules do not build after the edit"; exit 1; }
+gen_changed() { ! cmp -s "$work/$1" "$olean/$1"; }
+gen_changed GenericA.olean.private \
+  || { echo "test-multimodule: the edit of a generic body did not change GenericA's private olean"; status=1; }
+if gen_changed GenericA.olean; then
+  echo "test-multimodule: the edit of a generic body changed the public olean of GenericA"; status=1
+fi
+for file in GenericB.olean GenericB.trace GenericC.olean GenericC.trace; do
+  if gen_changed "$file"; then
+    echo "test-multimodule: the edit of a generic body changed $file"; status=1
+  fi
+done
+rebuilt=$(grep -oE 'Built Millipede\.Examples\.(GenericB|GenericC)\b' "$work/build.log" | sort -u)
+if [ -n "$rebuilt" ]; then
+  echo "test-multimodule: the edit of a generic body rebuilt importers: $(echo $rebuilt)"; status=1
+fi
+ran=$(gen_link "$work/gen-edited")
+if [ "$ran" != "231 231" ]; then
+  echo "test-multimodule: after the edit of a generic body the program exited with $ran, not 231 231"
+  status=1
+fi
+if ! cmp -s "$work/gen/c.o" "$work/gen-edited/c.o" || ! cmp -s "$work/gen/b.o" "$work/gen-edited/b.o"; then
+  echo "test-multimodule: the edit of a generic body changed the object of a caller"; status=1
+fi
+cp "$work/GenericA.lean.orig" "$source_generic"
+gen_build || { echo "test-multimodule: the restored generic modules do not build"; exit 1; }
+# A module that imports GenericA sees the declarations of its generic functions but not their
+# bodies, which its unit publishes only to a file that sees its private part, so an importer's
+# compile, and an instance compiled anywhere but at the link, cannot reach them. The file that
+# links sees them. The check catches the seeded bug of the unit's exported entries keeping the
+# bodies of generic functions.
+mkdir -p "$work/genprobe"
+cat >"$work/genprobe/GenProbe.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import Millipede.Examples.GenericA
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
+  logInfo m!"importer: bodies {u.generics.length}, declarations {u.interface.exports.length}"
+EOF
+cat >"$work/genprobe/linker.lean" <<'EOF'
+import Millipede.Examples.GenericA
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
+  logInfo m!"linker: bodies {u.generics.length}"
+EOF
+probed=$(lean_outside "$work/genprobe" GenProbe; lake env lean "$work/genprobe/linker.lean" 2>&1)
+if ! echo "$probed" | grep -q 'importer: bodies 0, declarations 2' \
+   || ! echo "$probed" | grep -q 'linker: bodies 2'; then
+  echo "test-multimodule: an importer of GenericA saw a generic body, or the link did not: $probed"
+  status=1
+fi
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

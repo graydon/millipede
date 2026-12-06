@@ -13,6 +13,13 @@ functions of `Millipede/Tests/Meta.lean` show, and it does not yet cover loops, 
 with a loop adds its claim. A function that calls an extern has no normal form, so it has no
 `denote_eq`, and its safety goal is proved on its Core term alone.
 
+A generic function, and a function that calls an instance of one or a function without Core
+statements, gets no Core statements yet, so it adds no claim, and its theorems `denote_eq`,
+`safe` and `contract` are missing, which `#mp_open` lists. Its module's unit is marked unproved,
+and `mp build` links a program that uses it only when marked `unproved`. Stating them needs
+`f.coreSpec` and `f.Agrees` under the section variables, and a caller's statements at the
+instance's arguments. The program `generic` of `Millipede/Examples/Generic*.lean` is linked so.
+
 The program of three modules in `Millipede/Examples/Multi*.lean` adds these claims.
 
 - `Millipede.Examples.Multi.isDigit.denote_eq.Statement`: the Core term of `isDigit` means its normal form. Blocked by the symbolic evaluation of `mp def` through `&&`, which leaves a goal that `grind` does not close.

@@ -9,9 +9,10 @@ public meta import Millipede.Meta.Command
 A Lean module that defines Millipede functions is a Millipede module. `currentModule` collects
 the current module's own functions, in order of definition, into a `Core.Module`, together with
 the signatures of the functions they call from other modules, which it takes from the calls
-themselves and so from the callees' declarations. `#mp_module` shows that module. No command
-defines a constant holding it, because such a constant would hold every body of the module; `mp unit`
-compiles the module and publishes only its interface.
+themselves and so from the callees' declarations, and the instances of generic functions they
+call. `#mp_module` shows that module. No command defines a constant holding it, because such a
+constant would hold every body of the module; `mp unit` compiles the module and publishes only its
+interface.
 -/
 
 @[expose] public meta section
@@ -47,11 +48,12 @@ end
 another module is an import. -/
 def currentModule : CoreM Core.Module := do
   let fns := (moduleFns (← getEnv)).map (·.body)
-  let defined := fns.map (·.name)
+  let instances := (moduleFns (← getEnv)).flatMap (·.instances) |>.eraseDups
+  let defined := fns.map (·.name) ++ instances.map (·.symbol)
   let called := fns.flatMap (expCallees ·.body)
   let imports := called.foldl (fun acc (sym, sig) =>
     if defined.contains sym || acc.any (·.1 == sym) then acc else acc ++ [(sym, sig)]) []
-  return { name := toString (← getMainModule), fns, imports }
+  return { name := toString (← getMainModule), fns, imports, instances }
 
 /-- `#mp_module` shows the current module's Millipede functions as a `Core.Module`. -/
 syntax (name := mpModuleShow) "#mp_module" : command

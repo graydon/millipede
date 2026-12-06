@@ -31,7 +31,7 @@ name = "MillipedeExamples"
 roots = ["Millipede.Examples"]
 precompileModules = false
 
-# The modules of the program `multi`, which are not precompiled. Lake rebuilds a module whenever
+# The modules of the programs `multi` and `generic`, which are not precompiled. Lake rebuilds a module whenever
 # the shared library of a precompiled module it imports changes, and that library holds the
 # compiled bodies, so precompiling these modules would rebuild every importer on an edit of a
 # body. This library is declared last, so Lake places these modules in it.
@@ -39,4 +39,5 @@ precompileModules = false
 name = "MillipedeMulti"
 roots = ["Millipede.Examples.MultiA", "Millipede.Examples.MultiB", "Millipede.Examples.MultiMain",
   "Millipede.Examples.MultiImporter", "Millipede.Examples.MultiCiteA", "Millipede.Examples.MultiCiteH",
-  "Millipede.Examples.MultiCiteB"]
+  "Millipede.Examples.MultiCiteB", "Millipede.Examples.GenericA", "Millipede.Examples.GenericB",
+  "Millipede.Examples.GenericC"]

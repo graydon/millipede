@@ -123,3 +123,38 @@ do what a C compiler would do, and preserve modularity.
 - A loop bounded by a slice's run-time length still lacks a symbolic limit. `Exp.loop` takes a
   number, and such loops use a large constant. Deferred until the stages that use the limit are
   stable.
+
+## Generic functions
+
+- A function is generic over the section variables its signature names, each declared
+  `variable {T : Type}` or `variable {n : Nat}`. Its body is checked once, with each variable as a
+  parameter, and its specification is proved once for every value of them, as an ordinary Lean
+  statement over implicit variables. A caller's proof cites that specification, which Lean
+  instantiates.
+- Core's types are not extended. A generic body names type parameter `k` as a row of unit cells
+  and size parameter `k` as a number, each at least `2^64`, which no program's sizes reach, and an
+  instance replaces them (`Core.Fn.inst`). This keeps every pass and proof over Core as it was,
+  since they only ever see instances.
+- The declaration of a generic function holds its parameters, its signature and its bounds, and
+  not its body. The unit of its module holds the body beside its object, which only a file that
+  links sees, and the driver compiles each instance there at the link. An edit of a generic body
+  that keeps the declaration therefore rebuilds no importer, unlike an `inline` body. Publishing
+  the body in the declaration would make it a second way for a caller's compile to read a body,
+  which DECISIONS 16 allows only for `inline`.
+- A module's unit lists the instances its functions call. `Driver.withInstances` collects the
+  lists of a program's units, removes duplicates, and compiles each instance once from the body
+  its owner unit holds, against the declarations of the owner and the units before it. The
+  instance's unit goes right after its owner, so it precedes every caller in link order, as the
+  linker requires. Its symbol is the generic function's followed by `$` and a key for each
+  argument, so duplicates coincide.
+- The bounds of a generic function are linear in named quantities: each size parameter, the words
+  of each type parameter, and their products, so a loop over `n` of a body that copies a `T` costs
+  `n*T.words`. They are computed from the body by the symbolic form of the cost bound, with a
+  node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
+  compile of each instance checks its own cost and stack against the declaration at its
+  arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
+- A type parameter stands for a type that is not linear. A generic function is not marked
+  `inline` and calls no other generic function.
+- The Core statements of a generic function, and of a function that calls an instance, are not
+  stated yet, so their theorems about Core terms stay open and `mp build` links such a program
+  only when marked `unproved`.

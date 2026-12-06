@@ -1,8 +1,8 @@
 module
 
 public import Lean
-public import Millipede.Core.Syntax
-public meta import Millipede.Core.Syntax
+public import Millipede.Core.Generic
+public meta import Millipede.Core.Generic
 
 /-!
 # The elaborator's typed body and its Core term
@@ -64,7 +64,18 @@ inductive MTy where
   | pair (a b : MTy)
   /-- `&t` or `&mut t` -/
   | ref (exclusive : Bool) (target : MTy)
+  /-- type parameter `idx` of the generic function being defined, named `name` in Lean -/
+  | param (name : Name) (idx : Nat)
   deriving BEq, Inhabited, Repr
+
+/-- The parameters of the generic function that `mp def` is defining, by their Lean names, in the
+order of `Core.Fn.params`; empty for a function that is not generic. -/
+initialize genericScopeExt : EnvExtension (Array Name) ← registerEnvExtension (pure #[])
+
+/-- The Lean name of the size parameter for which the placeholder `n` stands, if it is one. -/
+def sizeParamName? (n : Nat) : CoreM (Option Name) := do
+  if n < Generic.holeBase then return none
+  return (genericScopeExt.getState (← getEnv))[n - Generic.holeBase]?
 
 namespace MTy
 
@@ -87,6 +98,7 @@ partial def core : MTy → Ty
   | .result err ok => Ty.result err.core ok.core
   | .pair a b => Ty.pair a.core b.core
   | .ref exclusive target => .ref exclusive target.core
+  | .param _ idx => Generic.typeHole idx
 
 /-- The Lean type that stands for a Millipede type in the normal form. A reference stands for
 the type of its target. -/
@@ -96,12 +108,17 @@ partial def lean : MTy → MetaM Term
   | .scalar .u8 => `(UInt8)
   | .scalar .bool => `(Bool)
   | .scalar .usize => pure (mkCIdent `Millipede.usize)
-  | .arr elem len => do `($(mkCIdent `Millipede.Arr) $(← elem.lean) $(quote len))
+  | .arr elem len => do
+    let lenTerm : Term ← match ← sizeParamName? len with
+      | some name => pure (mkIdent name)
+      | none => pure (quote len)
+    `($(mkCIdent `Millipede.Arr) $(← elem.lean) $lenTerm)
   | .struct decl _ => pure (mkCIdent decl)
   | .enum decl _ => pure (mkCIdent decl)
   | .result err ok => do `($(mkCIdent `Millipede.Result) $(← err.lean) $(← ok.lean))
   | .pair a b => do `($(← a.lean) × $(← b.lean))
   | .ref _ target => target.lean
+  | .param name _ => pure (mkIdent name)
 
 /-- How a Millipede type is written in a message. -/
 partial def display : MTy → String
@@ -117,6 +134,7 @@ partial def display : MTy → String
   | .pair a b => s!"{a.display} × {b.display}"
   | .ref true target => s!"&mut {target.display}"
   | .ref false target => s!"&{target.display}"
+  | .param name _ => toString name
 
 end MTy
 

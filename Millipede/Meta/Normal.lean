@@ -46,7 +46,10 @@ def scalarTerm (s : Core.Scalar) : MetaM Term := (MTy.scalar s).lean
 def litTerm (s : Core.Scalar) (n : Nat) : MetaM Term := do
   match s with
   | .bool => if n == 0 then `(false) else `(true)
-  | _ => `(($(quote n) : $(← scalarTerm s)))
+  | _ =>
+    match ← sizeParamName? n with
+    | some name => `(($(mkIdent name) : $(← scalarTerm s)))
+    | none => `(($(quote n) : $(← scalarTerm s)))
 
 /-- The checked operation of `Millipede.Op` for a binary operation, if it is partial. -/
 def partialOp? : BinOp → Option Name
