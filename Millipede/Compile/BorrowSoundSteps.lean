@@ -42,9 +42,8 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 
 theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
     {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
-  obtain ⟨h1, x1⟩ := a; obtain ⟨h2, x2⟩ := b
   simp only [Ghost.pairOk] at h ⊢
-  by_cases hc1 : h1 ∈ live' <;> by_cases hc2 : h2 ∈ live' <;> simp_all
+  grind
 
 /-- The invariant with fewer live variables follows from the invariant with more. -/
 theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}

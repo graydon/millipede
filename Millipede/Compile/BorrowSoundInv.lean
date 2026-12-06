@@ -277,15 +277,11 @@ theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
 theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
     g.inv live st = true ↔ g.Inv live st := by
   simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
-    decide_eq_true_eq]
-  constructor
-  · rintro ⟨⟨⟨⟨⟨⟨⟨hlen, hdown⟩, htargets⟩, hcells⟩, hshapes⟩, hscope⟩, hcover⟩, hpairs⟩
-    refine ⟨hlen, hdown, htargets, hcells, fun h ty v hty hv => ?_, hscope, hcover, hpairs⟩
-    simpa [hty, hv] using hshapes h (varTy_lt hty)
-  · intro h
-    refine ⟨⟨⟨⟨⟨⟨⟨h.len, h.down⟩, h.targets⟩, h.cells⟩, fun lvl _ => ?_⟩, h.scope⟩, h.covered⟩,
-      h.pairs⟩
-    split <;> first | rfl | exact h.shapes _ _ _ ‹_› ‹_›
+    decide_eq_true_eq, and_assoc]
+  refine ⟨fun ⟨a, b, c, d, e, f, i, j⟩ => ⟨a, b, c, d, fun h ty v hty hv => ?_, f, i, j⟩,
+    fun h => ⟨h.len, h.down, h.targets, h.cells, fun lvl _ => ?_, h.scope, h.covered, h.pairs⟩⟩
+  · simpa [hty, hv] using e h (varTy_lt hty)
+  · split <;> first | rfl | exact h.shapes _ _ _ ‹_› ‹_›
 
 /-- The invariant depends on the checker's state only through its variables, loans and base. -/
 theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)

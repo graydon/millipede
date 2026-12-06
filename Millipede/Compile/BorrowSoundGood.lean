@@ -176,12 +176,8 @@ theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : Lis
 
 /-- Two spans that overlap touch. -/
 theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) : a.touches b = true := by
-  have below : ∀ x y : Span, x.meetBelow y = true → x.touchBelow y = true := by
-    intro x y hxy
-    unfold Span.meetBelow Span.meetAtPath at hxy
-    unfold Span.touchBelow Span.touchAtPath
-    split at hxy <;> rename_i hd <;> simp only [hd] <;> (try split at hxy) <;> simp_all
-  simp only [Span.overlaps, Span.touches, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+  unfold Span.overlaps Span.meetBelow Span.meetAtPath at h
+  unfold Span.touches Span.touchBelow Span.touchAtPath
   grind
 
 /-- `apart` says that a list is pairwise apart. -/

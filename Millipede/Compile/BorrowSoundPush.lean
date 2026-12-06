@@ -25,33 +25,28 @@ open Millipede.Core
 /-! ## Values without references -/
 
 mutual
-theorem pointsBelow_mono {a b : Nat} (hab : a ≤ b) :
-    ∀ (v : Val), pointsBelow a v = true → pointsBelow b v = true
-  | .unit, _ | .scalar .., _ => rfl
-  | .agg elems, h => allPointBelow_mono hab elems h
-  | .enum _ payload, h => pointsBelow_mono hab payload h
-  | .ref _, h | .slice .., h => by simp only [pointsBelow, decide_eq_true_eq] at h ⊢; omega
-theorem allPointBelow_mono {a b : Nat} (hab : a ≤ b) :
-    ∀ (vs : List Val), allPointBelow a vs = true → allPointBelow b vs = true
-  | [], _ => rfl
-  | v :: vs, h => by
-    simp only [allPointBelow, Bool.and_eq_true] at h ⊢
-    exact ⟨pointsBelow_mono hab v h.1, allPointBelow_mono hab vs h.2⟩
+/-- A value points below a level exactly when every reference it holds does. -/
+theorem pointsBelow_iff {lvl : Nat} :
+    ∀ (v : Val), pointsBelow lvl v = true ↔ ∀ x ∈ held v, x.span.path.root < lvl
+  | .unit | .scalar .. | .ref _ | .slice .. => by simp [pointsBelow, held]
+  | .agg elems => allPointBelow_iff elems 0
+  | .enum _ payload => pointsBelow_iff payload
+/-- A list of values points below a level exactly when every reference it holds does. -/
+theorem allPointBelow_iff {lvl : Nat} : ∀ (vs : List Val) (k : Nat),
+    allPointBelow lvl vs = true ↔ ∀ x ∈ heldElems k vs, x.span.path.root < lvl
+  | [], _ => by simp [allPointBelow, heldElems]
+  | v :: vs, k => by
+    simp [allPointBelow, heldElems, pointsBelow_iff v, allPointBelow_iff vs (k + 1), or_imp,
+      forall_and]
 end
 
-mutual
-theorem held_of_refFree : ∀ (v : Val), refFree v = true → held v = []
-  | .unit, _ | .scalar .., _ => rfl
-  | .agg elems, h => heldElems_of_refFree 0 elems h
-  | .enum _ payload, h => held_of_refFree payload h
-  | .ref _, h | .slice .., h => by simp [refFree, pointsBelow] at h
-theorem heldElems_of_refFree :
-    ∀ (k : Nat) (vs : List Val), allPointBelow 0 vs = true → heldElems k vs = []
-  | _, [], _ => rfl
-  | k, v :: vs, h => by
-    simp only [allPointBelow, Bool.and_eq_true] at h
-    simp [heldElems, held_of_refFree v h.1, heldElems_of_refFree (k + 1) vs h.2]
-end
+theorem pointsBelow_mono {a b : Nat} (hab : a ≤ b) :
+    ∀ (v : Val), pointsBelow a v = true → pointsBelow b v = true := fun v h =>
+  (pointsBelow_iff v).mpr fun x hx => Nat.le_trans ((pointsBelow_iff v).mp h x hx) hab
+
+theorem allPointBelow_mono {a b : Nat} (hab : a ≤ b) :
+    ∀ (vs : List Val), allPointBelow a vs = true → allPointBelow b vs = true := fun vs h =>
+  (allPointBelow_iff vs 0).mpr fun x hx => Nat.le_trans ((allPointBelow_iff vs 0).mp h x hx) hab
 
 /-! ## The store and the checker's state after a push -/
 
@@ -104,23 +99,12 @@ theorem refFree_of_shapeOk {ty : Ty} {v : Val} (hty : Lower.Ty.holdsRef ty = fal
 
 /-! ## References point below their cell -/
 
-mutual
 theorem held_root_lt {lvl : Nat} :
-    ∀ (v : Val), pointsBelow lvl v = true → ∀ x ∈ held v, x.span.path.root < lvl
-  | .unit, _, _, hx | .scalar .., _, _, hx => by simp [held] at hx
-  | .agg elems, h, x, hx => heldElems_root_lt elems 0 h x hx
-  | .enum _ payload, h, x, hx => held_root_lt payload h x hx
-  | .ref _, h, x, hx | .slice .., h, x, hx => by simp_all [held, pointsBelow]
-theorem heldElems_root_lt {lvl : Nat} :
-    ∀ (vs : List Val) (k : Nat), allPointBelow lvl vs = true → ∀ x ∈ heldElems k vs,
-      x.span.path.root < lvl
-  | [], _, _, x, hx => by simp [heldElems] at hx
-  | v :: vs, k, h, x, hx => by
-    simp only [allPointBelow, Bool.and_eq_true, heldElems, List.mem_append, List.mem_map] at h hx
-    rcases hx with ⟨y, hy, rfl⟩ | hx
-    · exact held_root_lt v h.1 y hy
-    · exact heldElems_root_lt vs (k + 1) h.2 x hx
-end
+    ∀ (v : Val), pointsBelow lvl v = true → ∀ x ∈ held v, x.span.path.root < lvl :=
+  fun v => (pointsBelow_iff v).mp
+
+theorem held_of_refFree : ∀ (v : Val), refFree v = true → held v = [] := fun v h =>
+  List.eq_nil_iff_forall_not_mem.mpr fun x hx => Nat.not_lt_zero _ (held_root_lt v h x hx)
 
 theorem State.mem_cells {st : State} {w : Val} (hw : w ∈ st.cells) :
     ∃ lvl, lvl < st.cells.length ∧ st.cellAt lvl = some w := by
@@ -295,12 +279,10 @@ theorem Ghost.Inv.pushRefFree {g : Ghost} {live : List Nat} {st : State} {v : Va
     (hlive : ∀ x ∈ live', x < g.ctx.vars.length → x ∈ live) :
     (g.pushVar ty binder).Inv live' (st.push v) := by
   have hheld := held_of_refFree v hv
-  have := Ghost.Inv.push (p := ⟨ty, binder, [], v⟩) (live' := live')
-    { old := h, liveSub := hlive, down := pointsBelow_mono (Nat.zero_le _) v hv
-      apart := by simp [hheld, heldApart], pointsAt := by simp [hheld]
-      shape := shapeOk_of_refFree hty hv, scope := by simp, covered := by simp [hheld]
-      pairs := by simp [hheld] }
-  exact Ghost.Inv.congr this rfl (by simp [Ghost.pushed, Ghost.pushVar]) rfl
+  exact Ghost.Inv.congr (Ghost.Inv.push (p := ⟨ty, binder, [], v⟩) (live' := live')
+    ⟨h, hlive, pointsBelow_mono (Nat.zero_le _) v hv, by simp [hheld, heldApart], by simp [hheld],
+      shapeOk_of_refFree hty hv, by simp, by simp [hheld], by simp [hheld]⟩)
+    rfl (by simp [Ghost.pushed, Ghost.pushVar]) rfl
 
 /-! ## Operations on scalars -/
 
