@@ -705,6 +705,14 @@ theorem defs_saved {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc
     | (subst mem; simp [instrWrittenRegs, locRegs])
     | exact List.mem_flatMap.mpr ⟨_, mem, by simp [locRegs]⟩
 
+/-- A byte of the call's stack below the frame is hidden from Lin. -/
+theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
+    (frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top) (low : frameAt.low ≤ a)
+    (high : a < frameAt.sp.toNat) : frameAt.hidden frame a = true := by
+  have := dataOffset_le frame
+  have range : frameAt.inStack a = true := by simp [FrameAt.inStack, inRange]; omega
+  simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
+
 /-- A call made from a state `mach` that agrees with Lin at a `call`: the code before the call
 wrote argument and scratch registers and outgoing words, and the callee, entered from `callState`,
 returned to `final` as `ExitOk` says, with its stack, which holds at least a return address, below
@@ -838,13 +846,217 @@ theorem agrees_after_callee {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.
     cases e : inRange (frameAt.sp.toNat - need) need a
     · rfl
     · simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at e
-      have range : frameAt.inStack a = true := by
-        simp [FrameAt.inStack, inRange]; rw [ctxOf_frame] at frameTop; omega
-      have : frameAt.hidden (t.frameOf fn) a = true := by
-        simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
-      cases this.symm.trans h
+      cases (FrameAt.below_hidden (frame := t.frameOf fn) frameTop (by omega) (by omega)).symm.trans h
   rw [exit.mem a (by rw [top]; exact notIn)]
   simp [show frameAt.hidden (t.frameOf fn) a = false from h]
+
+/-! ## The results -/
+
+/-- The moves of a call's result words from the result registers to the destinations' spots. -/
+def resultMoves {R : Type} (dsts : List (Spot R)) (regs : List R) : List (Move (Spot R)) :=
+  (dsts.zip regs).map fun (dst, r) => { dst, src := .loc (.reg r) }
+
+theorem resultMoves_getElem {R : Type} (dsts : List (Spot R)) (regs : List R) (j : Nat)
+    (h : j < (resultMoves dsts regs).length) :
+    (resultMoves dsts regs)[j] = ⟨dsts[j]'(by simp [resultMoves] at h; omega),
+      .loc (.reg (regs[j]'(by simp [resultMoves] at h; omega)))⟩ := by
+  simp [resultMoves]
+
+/-- A call's results are ready to move: the state is in the body of the frame, the destinations
+are distinct locations selection accepts, as many as the result words and no more than the result
+registers, and the result words are in the result registers. This is proof-only evidence. -/
+structure ResultsReady (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
+    (final : t.State) (dsts : List (Loc t.Reg)) (results : List (BitVec 64)) : Prop where
+  /-- the state is in the body of the frame -/
+  body : t.InBody frameAt.sp (t.frameOf fn).stackBytes final
+  /-- every destination is a location selection accepts -/
+  ok : ∀ loc ∈ dsts, t.kit.locOk fn loc = true
+  /-- the destinations' spots are distinct -/
+  distinct : (dsts.map (t.kit.ctxOf fn).spot).Nodup
+  /-- there are as many destinations as result words, no more than the result registers -/
+  count : dsts.length = results.length ∧ dsts.length ≤ t.kit.conv.results.length
+  /-- the result words are in the result registers -/
+  held : ∀ i (h : i < results.length) (h' : i < t.kit.conv.results.length),
+    t.regs final t.kit.conv.results[i] = some results[i]
+
+/-- The result moves after a call: the destinations are distinct, the moves write only them and
+scratch registers, keep the stack pointer and leave each result word in its destination's spot.
+This is proof-only evidence. -/
+structure ResultsMoved (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
+    (dsts : List (Loc t.Reg)) (results : List (BitVec 64)) (final after : t.State) : Prop where
+  /-- the destinations are distinct -/
+  distinct : dsts.Nodup
+  /-- only the destinations and scratch registers are written -/
+  writes : t.MovesWrite frameAt.sp (dsts.map (t.kit.ctxOf fn).spot) final after
+  /-- the stack pointer is kept -/
+  sp : t.regs after t.sp = t.regs final t.sp
+  /-- each destination holds its result word -/
+  holds : ∀ j (h : j < dsts.length) (h' : j < results.length),
+    t.spotValue after ((t.kit.ctxOf fn).spot dsts[j]) = some results[j]
+
+/-- **The result moves place the result words.** After a callee returns, the parallel move of the
+result words leaves each in its destination's spot, writing only the destinations and scratch
+registers. -/
+theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
+    {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt} {final : t.State} {dsts : List (Loc t.Reg)}
+    {results : List (BitVec 64)} (ready : t.ResultsReady fn frameAt final dsts results)
+    {code : List t.Instr} (hcode : t.kit.parallelMove t.kit.temp
+      (resultMoves (dsts.map (t.kit.ctxOf fn).spot) t.kit.conv.results) = .ok code) :
+    ∃ after, t.Straight code final after ∧ t.ResultsMoved fn frameAt dsts results final after := by
+  let ctx := t.kit.ctxOf fn
+  let spots := dsts.map ctx.spot
+  let moves := resultMoves spots t.kit.conv.results
+  obtain ⟨count, few⟩ := ready.count
+  have len : moves.length = dsts.length := by simp [moves, resultMoves, spots]; omega
+  have moveAt : ∀ j (h : j < moves.length), moves[j] =
+      { dst := ctx.spot (dsts[j]'(by omega)), src := .loc (.reg (t.kit.conv.results[j]'(by omega))) } :=
+    fun j h => by simp [moves, resultMoves_getElem, spots]
+  have moveOf : ∀ m ∈ moves, ∃ j, ∃ (h : j < moves.length), m = moves[j] := fun m hm =>
+    let ⟨j, h, e⟩ := List.mem_iff_getElem.mp hm; ⟨j, h, e.symm⟩
+  have dstsEq : moves.map (·.dst) = spots :=
+    List.ext_getElem (by simp [len, spots]) fun j h h' => by simp [moveAt, spots]
+  have resultAlloc := fun r (h : r ∈ t.kit.conv.results) => laws.allocatable_ok r (laws.results_ok r h).1
+  have dataLe := (frame_words (t.frameOf fn)).2.2.2
+  let place : t.MoveSpots :=
+    { base := frameAt.sp
+      size := (t.frameOf fn).stackBytes
+      spots := .reg t.kit.temp :: (spots ++ t.kit.conv.results.map Spot.reg)
+      known := (t.kit.conv.results.take dsts.length).map Spot.reg }
+  have apart : t.SpotsApart place := by
+    refine SpotsApart.of_frame ready.body.noWrap (fun r hr => ?_) (fun o ho => ?_)
+    · rcases List.mem_cons.mp hr with e | hr
+      · cases e; exact .inr rfl
+      rcases List.mem_append.mp hr with hr | hr
+      · obtain ⟨l, hl, e⟩ := List.mem_map.mp hr
+        exact .inl (laws.allocatable_ok r ((spot_of_locOk laws (ready.ok l hl)).1 r e).2).2
+      · obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact .inl (resultAlloc r hr').2
+    · rcases List.mem_cons.mp ho with e | ho
+      · cases e
+      rcases List.mem_append.mp ho with ho | ho
+      · obtain ⟨l, hl, e⟩ := List.mem_map.mp ho
+        obtain ⟨_, -, -, h8, -, hle⟩ := (spot_of_locOk laws (ready.ok l hl)).2 o e
+        exact ⟨h8, by show o + 8 ≤ (t.frameOf fn).stackBytes; omega⟩
+      · obtain ⟨r', -, e⟩ := List.mem_map.mp ho; cases e
+  obtain ⟨after, run, done⟩ := parallelMove_runs laws patterns place moves
+    { tempIn := List.mem_cons_self ..
+      distinct := dstsEq ▸ ready.distinct
+      noTemp := fun m hm e => by
+        obtain ⟨j, h, rfl⟩ := moveOf m hm
+        rw [moveAt] at e
+        obtain ⟨-, alloc⟩ := (spot_of_locOk laws (ready.ok _ (List.getElem_mem _))).1 _ e
+        exact (laws.allocatable_ok _ alloc).2 laws.temp_scratch
+      srcsKnown := fun m hm s e => by
+        obtain ⟨j, h, rfl⟩ := moveOf m hm
+        rw [moveAt] at e; cases e
+        exact List.mem_map_of_mem (List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩) }
+    (state := final) (store := fun s => (t.spotValue final s).getD 0)
+    { apart := apart
+      knownIn := fun s hs => by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
+        exact List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_map_of_mem (List.mem_of_mem_take hr)))
+      dstsIn := fun m hm => by
+        obtain ⟨j, h, rfl⟩ := moveOf m hm
+        rw [moveAt]
+        exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem _)))
+      dstOk := fun m hm => by
+        obtain ⟨j, h, rfl⟩ := moveOf m hm
+        rw [moveAt]; exact (locOk_spot laws (ready.ok _ (List.getElem_mem _))).1
+      holds := fun s hs => by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
+        simp only [List.length_take] at hj
+        simp [spotValue, ready.held j (by omega) (by omega)]
+      body := ready.body }
+    hcode
+  refine ⟨after, run, ⟨List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) ready.distinct,
+    by have := done.writes; rw [dstsEq] at this; exact this, run.sp, fun j h h' => ?_⟩⟩
+  have := done.dsts _ (List.getElem_mem (l := moves) (show j < moves.length by omega))
+  rw [moveAt] at this
+  simpa [Src.eval, spotValue, ready.held j h' (by omega)] using this
+
+/-- **A call agrees with Lin's step after it.** When the callee returns as `ExitOk` says and the
+result moves place the result words in the destinations, the state agrees with Lin's state after
+the call: a destination holds its word, and every other location live after the call is one the
+call keeps. A kept register is callee-saved, which the callee gives back, and a kept spill slot
+is hidden from Lin and outside the callee's stack, which the callee keeps. -/
+theorem agrees_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+    {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {frameAt : t.FrameAt}
+    {lin : Lin.State (Loc t.Reg) 64} {mach callState final after : t.State}
+    {outcome : CallOutcome 64} (made : t.CallMade fn frameAt lin mach callState final outcome)
+    {sym : String} {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
+    (hget : fn.code[lin.pc]? = some (.call sym args dsts)) {junk vals : Loc t.Reg → Word 64}
+    (hvals : Lin.setVals (fun l => if t.kit.conv.callClobbers l then junk l else lin.vals l)
+      dsts outcome.results = some vals)
+    (moved : t.ResultsMoved fn frameAt dsts outcome.results final after) :
+    t.Agrees (t.kit.ctxOf fn) frameAt
+      { lin with pc := lin.pc + 1, vals, mem := outcome.mem, world := outcome.world,
+                 calls := lin.calls + 1 } after := by
+  have back := agrees_after_callee laws made
+  obtain ⟨postRegs, post, postIn⟩ := moved.writes
+  obtain ⟨len, hset⟩ := setVals_getElem hvals moved.distinct
+  have dstOk : ∀ loc ∈ dsts, t.kit.locOk fn loc = true := fun loc h =>
+    instr_locOk ok hget (by simpa [defsOf] using h)
+  -- a register a result move writes is a destination's or scratch
+  have postReg : ∀ r ∈ postRegs, Loc.reg r ∈ dsts ∨ r ∈ t.kit.conv.scratch := fun r hr =>
+    (postIn r hr).imp_left fun h => by
+      obtain ⟨s, hs, hr'⟩ := List.mem_flatMap.mp h
+      obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
+      cases l with
+      | reg _ => simp only [SelCtx.spot, spotRegs, List.mem_singleton] at hr'; subst hr'; exact hl
+      | stack _ => simp [SelCtx.spot, spotRegs] at hr'
+  -- a word a result move writes is a destination's spill slot
+  have postWord : ∀ w ∈ (dsts.map (t.kit.ctxOf fn).spot).flatMap (t.spotWords frameAt.sp),
+      ∃ n, Loc.stack n ∈ dsts ∧ w = frameAt.sp.toNat + (t.frameOf fn).spillOffset n := by
+    intro w hw
+    obtain ⟨s, hs, hw⟩ := List.mem_flatMap.mp hw
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
+    cases l with
+    | reg _ => simp [SelCtx.spot, spotWords] at hw
+    | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, hl, hw⟩
+  have frameTop : frameAt.sp.toNat + (t.frameOf fn).stackBytes = frameAt.top := back.frameTop
+  have noWrap := back.noWrap
+  have dataLe := (frame_words (t.frameOf fn)).2.2.2
+  refine back.of_writes ⟨⟨postRegs, _, post, fun r hr callee => .inl ?_, fun w hw => ?_⟩,
+    moved.sp⟩ ⟨rfl, rfl⟩ fun loc live => ?_
+  · rcases postReg r hr with h | h
+    · exact defs_saved laws hget (by simpa [defsOf] using h) callee
+    · exact absurd callee (not_callee laws (.inr h))
+  · obtain ⟨n, hn, rfl⟩ := postWord w hw
+    obtain ⟨_, ⟨⟩, -, -, -, below⟩ := (spot_of_locOk laws (dstOk _ hn)).2 _ rfl
+    have below : (t.frameOf fn).spillOffset n + 8 ≤ (t.frameOf fn).dataOffset := below
+    exact ⟨by omega, by rw [ctxOf_frame]; omega⟩
+  -- a destination holds its word, and another live location is one the call keeps
+  by_cases hdst : loc ∈ dsts
+  · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hdst
+    show t.spotValue after _ = some (vals dsts[j])
+    rw [hset j hj (by omega)]; exact moved.holds j hj (by omega)
+  rcases live_after_call laws ok hget live with h | ⟨before, notCaller⟩
+  · exact absurd h hdst
+  have locOk := live_locOk laws ok before
+  show t.spotValue after _ = some (vals loc)
+  rw [setVals_other hvals hdst]
+  have kept : t.kit.conv.callClobbers loc = false := by
+    cases loc <;> simp_all [RegConv.callClobbers]
+  simp only [kept, Bool.false_eq_true, ite_false]
+  rw [← made.agrees.live loc before]
+  cases loc with
+  | reg r =>
+    -- a kept register is callee-saved, and the result moves do not write it
+    obtain ⟨notScratch, notReserved⟩ := (locOk_spot laws locOk).2.1 r rfl
+    have callee := (laws.saved_ok r notReserved notScratch).1.resolve_left (notCaller r rfl)
+    show t.regs after r = t.regs mach r
+    rw [post.regs r fun hr => (postReg r hr).elim hdst notScratch, made.regKept laws callee]
+  | stack n =>
+    -- a kept spill slot is apart from the result moves' words, and the callee keeps it
+    have spill := (locOk_spot laws locOk).2.2 n rfl
+    show t.spotValue after (.slot ((t.frameOf fn).spillOffset n)) =
+      t.spotValue mach (.slot ((t.frameOf fn).spillOffset n))
+    rw [← made.slotKept spill.1]
+    refine post.slot_apart (moved.sp.trans back.sp) back.sp back.defined fun w hw => ?_
+    obtain ⟨n', hn', rfl⟩ := postWord w hw
+    have := (frame_words (t.frameOf fn)).2.1 n n' fun e => hdst (e ▸ hn')
+    rw [wordAt_addr _ (by omega)]; omega
 
 end SelTarget
 
