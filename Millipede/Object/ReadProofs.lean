@@ -441,6 +441,13 @@ theorem mem_symbolOrder {obj : Object} {index : Nat} (below : index < obj.symbol
   · exact .inl ⟨_, ⟨pair, by simp [global]⟩, rfl⟩
   · exact .inr ⟨_, ⟨pair, by simp [global]⟩, rfl⟩
 
+/-- The symbol table holds only the object's symbols. -/
+theorem symbolOrder_lt {obj : Object} {index : Nat} (mem : index ∈ symbolOrder obj) :
+    index < obj.symbols.length := by
+  simp only [symbolOrder, List.mem_append, List.mem_map, List.mem_filter] at mem
+  rcases mem with ⟨entry, ⟨zipped, -⟩, rfl⟩ | ⟨entry, ⟨zipped, -⟩, rfl⟩ <;>
+    simpa using (List.of_mem_zip zipped).1
+
 /-- A symbol takes `entrySize` bytes in the symbol table. -/
 theorem symbolBytes_length (obj : Object) (nameOffset : Nat) (sym : Symbol) :
     (symbolBytes obj nameOffset sym).length = entrySize := by
@@ -870,6 +877,81 @@ theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).le
   refine ⟨tail, ?_⟩
   rw [header, PlacedSection.header, ← entry, split, ← length, List.append_assoc, List.drop_left]
 
+/-- The symbol table reads back as each symbol in its order, numbered from one, with its ELF
+binding. -/
+theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
+    let symtab : SectionHeader :=
+      (fileHeaders obj).getD (obj.sections.length + (withRelocs obj).length + 1) default
+    List.filterMapM (fun i => do
+        let sym ← readSymbol (relocatableBytes obj)
+          (contents (relocatableBytes obj) ((default :: fileHeaders obj).getD symtab.link default))
+          ((List.range obj.sections.length).map (· + 1)) (symtab.offset + i * entrySize)
+        pure (sym.map ((i, ·))))
+      ((List.range (symtab.size / entrySize)).drop 1) =
+    .ok (((List.range obj.symbols.length).map (· + 1)).map fun i =>
+      (i, { (orderedSymbols obj).getD (i - 1) default with
+            global := elfGlobal ((orderedSymbols obj).getD (i - 1) default) })) := by
+  intro symtab
+  have total := placedFile_length obj
+  have count := wellFormed.count
+  have inRange : obj.sections.length + (withRelocs obj).length + 1 < (placedFile obj).length := by
+    omega
+  have ⟨type, link, info, size⟩ := fileHeaders_entry inRange
+  rw [fileSections_getD_tail] at type link info size
+  simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at link size
+  -- the symbol names' table is the section after the symbol table
+  have names : contents (relocatableBytes obj)
+      ((default :: fileHeaders obj).getD symtab.link default) = (symbolNames obj).bytes := by
+    have := contents_fileHeaders (obj := obj) (k := obj.sections.length +
+      (withRelocs obj).length + 2) (by omega) (by rw [fileSections_getD_tail]; rfl)
+    rw [fileSections_getD_tail] at this
+    simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at this
+    simp only [symtab, link, List.getD_cons_succ, this]
+  obtain ⟨rest, table⟩ := drop_section inRange
+  rw [fileSections_getD_tail] at table
+  simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at table
+  have entries : (List.range (symtab.size / entrySize)).drop 1 =
+      (List.range obj.symbols.length).map (· + 1) := by
+    simp only [symtab, size, symbolTable_length, entrySize, Nat.mul_div_cancel _ (by decide : 0 < 24),
+      List.range_succ_eq_map, List.drop_one, List.tail_cons]
+  rw [names, entries]
+  apply filterMapM_ok_of_mem
+  -- the `j`-th symbol follows the null symbol and `j` others
+  simp only [List.mem_map, List.mem_range]
+  rintro _ ⟨j, below, rfl⟩
+  have ordered : j < (orderedSymbols obj).length := by
+    simpa [orderedSymbols, symbolOrder_length] using below
+  have items : j < ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj)).length := by
+    simpa using ordered
+  rw [readSymbol_drop, Nat.succ_mul, Nat.add_comm (j * _), ← Nat.add_assoc, ← List.drop_drop,
+    ← List.drop_drop, table, symbolTable, List.append_assoc,
+    List.drop_left' (by simp [zeros, entrySize]),
+    drop_flatten_records (fun entry : Nat × Symbol =>
+        symbolBytes obj ((symbolNames obj).offset entry.1) entry.2)
+      (fun entry => symbolBytes_length _ _ _) _ _ items]
+  simp only [List.getElem_zip, List.getElem_range]
+  -- the symbol is one of the object's, so its numbers fit
+  have member : (orderedSymbols obj)[j] ∈ obj.symbols := by
+    simp only [orderedSymbols, List.getElem_map, List.getD_eq_getElem?_getD]
+    have : (symbolOrder obj)[j]'(by simpa [orderedSymbols] using ordered) < obj.symbols.length :=
+      symbolOrder_lt (List.getElem_mem _)
+    simp [List.getElem?_eq_getElem this]
+  obtain ⟨tail, named⟩ := (StringTable.build_holds ((orderedSymbols obj).map Symbol.name)).2 j
+    (by simpa using ordered)
+  have nameFits : (symbolNames obj).offset j < 2 ^ 32 := by
+    have inTable := StringTable.offset_lt (StringTable.build_holds
+      ((orderedSymbols obj).map Symbol.name)) (k := j) (by simpa using ordered)
+    have inFile := fileSections_body_le (obj := obj)
+      (k := obj.sections.length + (withRelocs obj).length + 2) (by omega)
+    rw [fileSections_getD_tail] at inFile
+    simp only [tailSections, List.getD_cons_succ, List.getD_cons_zero] at inFile
+    have := wellFormed.file
+    simp only [symbolNames] at inFile ⊢
+    omega
+  rw [readSymbol_bytes nameFits ⟨tail, by simpa [symbolNames] using named⟩
+    (wellFormed.symbols _ member) (by omega)]
+  simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
+
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj
@@ -915,6 +997,7 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     simp only [Nat.add_sub_cancel, List.getD_eq_getElem?_getD,
       List.getElem?_eq_getElem own, Option.getD_some]
     exact section_read wellFormed own)]
+  simp only [find_symtab, filter_rela, bind, Except.bind]
   sorry
 
 end Millipede.Reader
