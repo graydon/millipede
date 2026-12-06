@@ -2,6 +2,7 @@ module
 
 public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
+public import Millipede.Meta.Denote
 public meta import Millipede.Meta.Normal
 public meta import Millipede.Meta.Data
 
@@ -82,32 +83,6 @@ syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)*
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
 
-/-- The name of the Core term `f.core` of the function `f`, which is private to its module, so
-that no importer can name it or evaluate it. -/
-def coreName (env : Environment) (name : Name) : Name := mkPrivateName env (name ++ `core)
-
-/-- The Core term `f.core` of the function `f` as an identifier. -/
-def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
-
-/-- The hygienic part of the name of the private definition that holds the body of `name`, which
-no source text can write. -/
-def hiddenShort (env : Environment) (name : Name) : Name :=
-  addMacroScope env.mainModule (.mkSimple s!"{name.getString!}_body") 1
-
-/-- The name of the private definition that holds the body of `name`, the normal form `f` or the
-Core term `f.core`, of which `name` is an alias. -/
-def hiddenName (env : Environment) (name : Name) : Name :=
-  let name := privateToUserName name
-  mkPrivateName env (name.getPrefix ++ hiddenShort env name)
-
-/-- The constants that hold the function `f`'s bodies: its Core term and its normal form, each with
-the definition that holds it, whichever of them exist. The answer depends only on which constants
-the environment holds, not on any field of the record, so rewriting the record cannot unseal a
-body. -/
-def bodyConsts (env : Environment) (info : FnDecl) : List Name :=
-  let core := coreName env info.name
-  [core, hiddenName env core, info.name, hiddenName env info.name].filter env.contains
-
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
 `import all`, because such a file sees the bodies of the functions it imports. A file that only
 links, with `mp emit` and `mp build`, may be either, since it defines and proves nothing. -/
@@ -121,6 +96,31 @@ def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
     throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with the `all` \
       modifier, which sees the bodies of its functions; {link}"
 
+/-- The number of errors in a message log. -/
+def errorCount (log : MessageLog) : Nat :=
+  (log.reportedPlusUnreported.toList.filter (·.severity matches .error)).length
+
+/-- Elaborate a command that `mp` generates, and fail when it logs an error or leaves a constant of
+`defines` undeclared. `elabCommand` logs a failure instead of throwing it, so without this check
+`mp` would go on to record a function whose generated declarations are missing or hold `sorry`. -/
+def elabGenerated (cmd : Syntax) (defines : List Name := []) : CommandElabM Unit := do
+  let before := errorCount (← get).messages
+  elabCommand cmd
+  if errorCount (← get).messages > before then
+    throwError "`mp` could not make a declaration it generates, so the command is refused"
+  for n in defines do
+    unless (← getEnv).contains n do
+      throwError "`mp` could not declare `{n}`, so the command is refused"
+
+/-- Run the command `x` so that it records nothing when it fails: the environment is restored to
+what it was before `x`, so a failed `mp` command leaves no record of a function, a contract or a
+unit behind. -/
+def failClosed (x : CommandElabM Unit) : CommandElabM Unit := do
+  let env ← getEnv
+  try x catch ex =>
+    setEnv env
+    throw ex
+
 /-- Run `x` with the bodies of the function `info` visible, for the proofs of its own theorems:
 the constants that hold them are semireducible within a scope that ends with `x`. -/
 def withOwnBodies {α : Type} (info : FnDecl) (x : CommandElabM α) : CommandElabM α := do
@@ -129,7 +129,7 @@ def withOwnBodies {α : Type} (info : FnDecl) (x : CommandElabM α) : CommandEla
     return (← getReducibilityStatus n) == .irreducible
   let ids := sealedNames.toArray.map mkCIdent
   try
-    unless ids.isEmpty do elabCommand (← `(attribute [local semireducible] $ids*))
+    unless ids.isEmpty do elabGenerated (← `(attribute [local semireducible] $ids*))
     x
   finally popScope
 
@@ -137,7 +137,7 @@ def withOwnBodies {α : Type} (info : FnDecl) (x : CommandElabM α) : CommandEla
 made, so that no later command sees them. -/
 def sealBodies (info : FnDecl) : CommandElabM Unit := do
   let ids := (bodyConsts (← getEnv) info).toArray.map mkCIdent
-  elabCommand (← `(attribute [irreducible] $ids*))
+  elabGenerated (← `(attribute [irreducible] $ids*))
 
 /-- The axioms `propext`, `Classical.choice` and `Quot.sound`. The public part of a module lists the
 axioms that each of its declarations depends on, computed from the private bodies too, so `mp def`
@@ -428,12 +428,6 @@ def fnConstants (env : Environment) (owner : Name) : NameMap Name := Id.run do
       for c in bodyConsts env fn.toFnDecl do fns := fns.insert c fn.name
   return fns
 
-/-- Whether `c` comes from a module of Lean itself, which no Millipede function precedes. -/
-def isLeanConst (env : Environment) (c : Name) : Bool :=
-  match env.getModuleIdxFor? c with
-  | some idx => [`Init, `Std, `Lean].contains (env.header.moduleNames[idx.toNat]!).getRoot
-  | none => false
-
 /-- `e` with each projection out of a structure `S` applied to the structure as a constant, so
 that `getUsedConstants` names `S`, which a projection names by its index alone. -/
 partial def projsAsConsts (e : Expr) : Expr :=
@@ -567,6 +561,13 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     todo := todo ++ (usedConstants t ++ usedConstants v).toList
   return none
 
+/-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
+`n` thousand heartbeats; a proof that runs out leaves its theorem unproved. -/
+register_option mp.proofHeartbeats : Nat := {
+  defValue := 400000
+  descr := "the heartbeats, in thousands, of each proof that `mp def` attempts"
+}
+
 /-- Run a tactic on a statement and add the theorem `name` of the function `f` when it proves it,
 where `name` is `f.spec`, `f.safe` or another theorem of `f`. The tactic proves `goal?` when it is
 given, a statement that equals `stmt` by unfolding `f`. On failure, return the errors or the goals
@@ -574,7 +575,11 @@ left as a message and add nothing. The lemmas that the tactic realizes stay priv
 either way, and the proof is refused when it relies on the body of another function of the
 module. -/
 def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option Term := none) :
-    CommandElabM (Option MessageData) := withStdWP <| liftTermElabM do
+    CommandElabM (Option MessageData) := withStdWP <| liftTermElabM <| withCurrHeartbeats <|
+    -- the tactic's own bound is below, and what follows it, such as the checks of the proof, has
+    -- as much again
+    withTheReader Core.Context (fun c =>
+      { c with maxHeartbeats := 2 * mp.proofHeartbeats.get c.options * 1000 }) do
   let elabStmt (t : Term) : TermElabM Expr := do
     let ty ← elabType t
     synthesizeSyntheticMVarsNoPostponing
@@ -587,12 +592,20 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
   let env ← getEnv
   let before ← Core.getMessageLog
   Core.resetMessageLog
-  let remaining ← try
+  -- each attempt has its own bound on heartbeats, and running out of them leaves the theorem
+  -- unproved rather than failing the command
+  let budget := mp.proofHeartbeats.get (← getOptions)
+  let attempt := withCurrHeartbeats <|
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := budget * 1000 }) <|
       Tactic.run goal.mvarId! (Tactic.evalTactic tac)
-    catch ex =>
+  let result ← tryCatchRuntimeEx (Except.ok <$> attempt) fun ex =>
+    pure (Except.error ex.toMessageData)
+  let remaining ← match result with
+    | .ok remaining => pure remaining
+    | .error msg =>
       Core.setMessageLog before
       setEnv env
-      return some m!"`{name}` is not proved: {ex.toMessageData}"
+      return some m!"`{name}` is not proved: {msg}"
   let remaining ← remaining.filterM fun g => return !(← g.isAssigned)
   let logged ← Core.getMessageLog
   Core.setMessageLog before
@@ -657,61 +670,37 @@ def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tact
     tacs := tacs.push (← `(tactic| simp))
   `(tactic| ($tacs;*))
 
-/-- Whether a Core term contains a loop. -/
-partial def expHasLoop : Exp → Bool
-  | .loop .. => true
-  | .letIn _ bound body => expHasLoop bound || expHasLoop body
-  | .assign _ rhs => expHasLoop rhs
-  | .seq a b | .ite _ a b => expHasLoop a || expHasLoop b
-  | .switch _ _ _ dflt => expHasLoop dflt
-  | _ => false
-
-/-- The simp set that evaluates a Core term symbolically. -/
-def evalSimpLemmas : List Name :=
-  [``Core.Fn.meaning, ``Core.entryCells, ``Core.Exp.eval, ``Core.Atom.evalScalar,
-    ``Core.Atom.eval, ``Core.BinOp.apply, ``Core.UnOp.apply, ``Core.Scalar.size,
-    ``Core.Scalar.result, ``Core.Scalar.hasWrap, ``Core.Scalar.hasArith, ``Core.Scalar.hasBits,
-    ``Core.Signal.result, ``Core.finalValues, ``Data.callResult, ``Data.toVal,
-    ``Core.Outcome.value, ``Core.State.tick, ``Core.Ty.isByRef, ``Core.Ctx.call,
-    ``Core.State.passArgs, ``Core.State.passArg, ``Core.State.writeBack, ``Core.Outcome.pop,
-    ``Core.State.pop, ``Core.State.push, ``Core.Place.resolve, ``Core.State.get,
-    ``Core.State.set, ``Core.State.cellAt, ``Core.Val.get, ``Core.Val.set,
-    ``Core.ExpList.evalArm, ``Core.firstCase, ``Core.ExpList.ofList, ``Core.Ty.isExclusive,
-    ``Core.State.writeArg, ``Data.ty]
-
-/-- The tactic that tries to prove `f.DenoteEq` by evaluating the Core term symbolically next to
-the normal form. It succeeds on functions without loops. -/
-def denoteTactic (info : FnDecl) (callees : List Name) : CommandElabM (TSyntax `tactic) := do
-  let simpLemmas (names : Array Name) : CommandElabM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
+/-- The first steps of the proof of `f.DenoteEq`: unfold the statement, introduce the arguments
+and the callees' agreements, take the normal form's result `r` as `h : f xs = some r`, and unfold
+the bodies of `f` in `h` and of `f.core` in the goal. -/
+def denoteSetup (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+  let simpLemmas (names : Array Name) : CoreM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
     names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   let env ← getEnv
   let unfold ← simpLemmas (#[info.name ++ `DenoteEq, info.name ++ `Agrees] ++
     (callees.map (· ++ `Agrees)).toArray)
-  let bodies := [info.name, coreName env info.name].flatMap fun n => [n, hiddenName env n]
-  let lemmas ← simpLemmas (bodies.toArray ++ evalSimpLemmas.toArray)
-  let hyps := (List.range callees.length).toArray.map fun k => mkIdent (Name.appendIndexAfter `hcallee k)
+  let nf ← simpLemmas #[info.name, hiddenName env info.name]
+  let core ← simpLemmas #[coreName env info.name, hiddenName env (coreName env info.name)]
+  let hyps := (List.range callees.length).toArray.map fun k =>
+    mkIdent (Name.appendIndexAfter `hcallee k)
   let xs := info.paramIdents
-  -- a parameter of an enum type is split into its constructors
-  let splits ← (info.params.toArray.zip xs).filterMapM fun ((_, ty), x) => do
-    match ty with
-    | .enum .. | .result .. | .scalar .bool => return some (← `(tactic| cases $x:ident))
-    | _ => return none
   let tacs : Array (TSyntax `tactic) :=
     #[← `(tactic| simp only [$unfold,*]),
       ← `(tactic| intro width env oracle $hyps* $xs* world hsome),
       ← `(tactic| obtain ⟨r, h⟩ := Option.isSome_iff_exists.mp hsome),
-      ← `(tactic| rw [h, Option.map_some])] ++ splits ++
-    #[← `(tactic| all_goals (try simp only [$(mkCIdent info.name):ident,
-        $(mkCIdent (hiddenName env info.name)):ident, Option.bind_eq_some_iff,
-        Option.pure_def, Option.bind_eq_bind, bind] at h)),
-      ← `(tactic| all_goals (repeat (obtain ⟨_, _, h⟩ := h))),
-      ← `(tactic| all_goals (try simp only [Millipede.Data.toVal_u64, Millipede.Data.toVal_u8,
-        Millipede.Data.toVal_bool, Millipede.Data.toVal_usize, Millipede.Data.toVal_unit] at *)),
-      ← `(tactic| all_goals (try simp [*, $lemmas,*])),
-      ← `(tactic| all_goals simp_all [$lemmas,*]),
-      ← `(tactic| all_goals (try (split <;> simp_all [$lemmas,*]))),
-      ← `(tactic| all_goals (try (split <;> simp_all [$lemmas,*]))),
-      ← `(tactic| all_goals grind)]
+      ← `(tactic| rw [h, Option.map_some]),
+      ← `(tactic| simp only [$nf,*] at h),
+      ← `(tactic| simp only [$core,*])]
+  `(tactic| ($tacs;*))
+
+/-- The tactic that proves `f.DenoteEq` by evaluating the Core term symbolically next to the normal
+form, with `mp_eval`, after splitting each parameter of an enum type into its constructors. -/
+def denoteTactic (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+  let splits ← (info.params.toArray.zip info.paramIdents).filterMapM fun ((_, ty), x) => do
+    match ty with
+    | .enum .. | .result .. => return some (← `(tactic| cases $x:ident))
+    | _ => return none
+  let tacs := #[← denoteSetup info callees] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
   `(tactic| ($tacs;*))
 
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
@@ -722,17 +711,11 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
   let denoteName := info.name ++ `denote_eq
   if info.effectful then
     pure ()
-  else if expHasLoop info.body.body then
-    left := left ++ [m!"`{denoteName}` is not proved, because the symbolic evaluation that proves \
-      it does not cover loops"]
   else if !(← hasTheorem denoteName) then
+    -- the symbolic evaluation proves every function with a normal form, so a failure is an error
     if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
-        (← denoteTactic info.toFnDecl callees) then
-      left := left ++ [msg]
-  -- an unproved `denote_eq` is an open claim, which the audit lists
-  let claimName := denoteName ++ `Statement
-  if !info.effectful && !(← hasTheorem denoteName) && !(← getEnv).contains claimName then
-    elabCommand (← `(public def $(rootIdent claimName) : Prop := $(mkCIdent (info.name ++ `DenoteEq))))
+        (← liftCoreM (denoteTactic info.toFnDecl callees)) then
+      logError msg
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
@@ -776,7 +759,7 @@ def proveSpec (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (Option Mes
   let goal ← liftTermElabM (specStatement info (mkCIdent (hiddenName (← getEnv) info.name)))
   if let some msg ← tryProve specName (← liftTermElabM (specStatement info)) tac goal then
     return some msg
-  elabCommand (← `(attribute [spec] $(mkCIdent specName)))
+  elabGenerated (← `(attribute [spec] $(mkCIdent specName)))
   return none
 
 /-- The statements of a body: the elements of a `do` block, or a term read as a block of
@@ -851,20 +834,19 @@ def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
   let finals := info.finals.toArray.map fun (x, _) => mkIdent x
   let (binders, result, seq) ← liftTermElabM do
     let copies ← finals.mapM fun x => `(doElem| let mut $x:ident := $x:ident)
-    let elems ← nfBlock { finals, tail := true } body
+    let elems ← nfBlock { finals, tail := true, result := ← info.result.lean } body
     return (← paramBinders info.params, ← info.nfResult, ← mkDoSeq (copies ++ elems))
   let env ← getEnv
   withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
-    elabCommand (← `(private noncomputable def $(mkIdent (hiddenShort env info.name)):ident
+    elabGenerated (← `(private noncomputable def $(mkIdent (hiddenShort env info.name)):ident
       $binders* : Option $result :=
         let _propext := @propext
         let _choice := @Classical.choice.{1}
         let _sound := @Quot.sound.{1}
-        do $seq))
+        do $seq)) [hiddenName env info.name]
   let hidden := hiddenName env info.name
-  unless (← getEnv).contains hidden do throwError "the body of `{info.name}` is not defined"
-  elabCommand (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
-    Option $result := $(mkCIdent hidden) $info.paramIdents*))
+  elabGenerated (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
+    Option $result := $(mkCIdent hidden) $info.paramIdents*)) [info.name]
   liftTermElabM do
     addEqnLemmas hidden
     addEqnLemmas info.name
@@ -897,9 +879,10 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let ensuresFn ← if info.hasEnsures then `(fun _ $args:ident $world:ident $r:ident => $ensBody)
     else `(fun _ _ _ _ => True)
   let coreSpec := rootIdent (name ++ `coreSpec)
-  elabCommand (← `(@[expose] public noncomputable def $coreSpec : Millipede.Core.Spec :=
+  elabGenerated (← `(@[expose] public noncomputable def $coreSpec : Millipede.Core.Spec :=
     { sig := $(mkCIdent (name ++ `sig))
       contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } }))
+    [name ++ `coreSpec]
   -- externs are answered by the oracle and have no spec in the environment
   let env ← getEnv
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
@@ -907,12 +890,12 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
     let sym := (findFn? env c).map (·.sym) |>.getD (toString c)
     `(if sym = $(quote sym) then some $(mkCIdent (c ++ `coreSpec)) else $acc)
   let specs := rootIdent (name ++ `specs)
-  elabCommand (← `(@[no_expose] public noncomputable def $specs : Millipede.Core.Specs :=
-    fun sym => $specsBody))
-  elabCommand (← `(@[no_expose] public def $(rootIdent (name ++ `SafeGoal)) : Prop :=
-    ∀ width, Millipede.Core.Fn.Safe $core width $specs $coreSpec))
-  elabCommand (← `(@[no_expose] public def $(rootIdent (name ++ `Contract)) : Prop :=
-    ∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpec))
+  elabGenerated (← `(@[no_expose] public noncomputable def $specs : Millipede.Core.Specs :=
+    fun sym => $specsBody)) [name ++ `specs]
+  elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `SafeGoal)) : Prop :=
+    ∀ width, Millipede.Core.Fn.Safe $core width $specs $coreSpec)) [name ++ `SafeGoal]
+  elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `Contract)) : Prop :=
+    ∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpec)) [name ++ `Contract]
   liftTermElabM do
     for part in [`specs, `SafeGoal, `Contract] do addEqnLemmas (name ++ part)
 
@@ -934,12 +917,12 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
     throwError "`{name ++ `Agrees}` is already declared; that name is reserved for the statement \
       `mp def` makes of `{name}`"
   -- stated as an equation with a condition, so that `simp` rewrites a call with it
-  elabCommand (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) (m : Millipede.Core.FnMeaning) :
+  elabGenerated (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) (m : Millipede.Core.FnMeaning) :
       Prop :=
       ∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
-        m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call))
-  -- record that `mp` made this `Agrees`, so that a proof may cite it from an importing module; a
-  -- definition of that name that `mp` did not make is judged like any other
+        m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call)) [name ++ `Agrees]
+  -- record that `mp` made this `Agrees`, now that it is declared, so that a proof may cite it from
+  -- an importing module; a definition of that name that `mp` did not make is judged like any other
   modifyEnv fun env => recordContract env (name ++ `Agrees) name
   let hyps ← info.callees.toArray.mapM fun c => do
     let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
@@ -947,9 +930,9 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
   let concl ← `($(mkCIdent (name ++ `Agrees))
       (Millipede.Core.Fn.meaning ⟨width, env, oracle⟩ $(coreIdent (← getEnv) name)))
   let stmt ← hyps.foldrM (fun h acc => `($h → $acc)) concl
-  elabCommand (← `(@[no_expose] public def $(rootIdent (name ++ `DenoteEq)) : Prop :=
+  elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `DenoteEq)) : Prop :=
       ∀ (width : Millipede.Core.Width) (env : Millipede.Core.Env) (oracle : Millipede.Oracle),
-        $stmt))
+        $stmt)) [name ++ `DenoteEq]
   liftTermElabM (addEqnLemmas (name ++ `DenoteEq))
 
 /-- The declared cost bound inferred from an inferred number of instructions: the next power of
@@ -975,7 +958,7 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
       let n ← liftTermElabM do
         let e ← elabTermEnsuringType t (some (mkConst ``Nat))
         synthesizeSyntheticMVarsNoPostponing
-        let e ← withTransparency .all <| reduce (← instantiateMVars e)
+        let e ← withRef t <| reduceStatic e [info.toFnDecl]
         match e.nat? <|> e.rawNatLit? with
         | some n => pure n
         | none => throwErrorAt t "a cost bound is a number known before the program runs"
@@ -990,9 +973,9 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
     `(($(quote sym), $(quote (calleeCost sym))))
   let lookup ← `(fun sym => (([$calleeCosts,*] : List (String × Nat)).lookup sym).getD 0)
   let costLe := info.name ++ `CostLe
-  elabCommand (← `(@[no_expose] public def $(rootIdent costLe) : Prop :=
+  elabGenerated (← `(@[no_expose] public def $(rootIdent costLe) : Prop :=
     (Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
-      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName)))
+      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName))) [costLe]
   liftTermElabM (addEqnLemmas costLe)
   let _ ← tryProve (info.name ++ `cost_le) (mkCIdent costLe)
     (← `(tactic| (unfold $(mkCIdent costLe):ident; decide)))
@@ -1003,20 +986,26 @@ its normal form, Core term, signature, contract, cost, statements and contract t
 def reservedNames (name : Name) : List Name :=
   [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost,
     name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
-    name ++ `Agrees, name ++ `DenoteEq, name ++ `denote_eq ++ `Statement, name ++ `spec,
+    name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le]
 
-/-- Refuse to declare the function `name` when any name it would create is already taken, public
-or private, because `mp` would then take that declaration for its own: prove theorems against it
-and record them as the function's contract. -/
-def refuseTakenNames (name : Name) : CommandElabM Unit := do
+/-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
+equation lemmas of one of them, is already taken, public or private, because `mp` would then take
+that declaration for its own, or fail to make its own. `what` says whose names they are. -/
+def refuseTaken (names : List Name) (what : MessageData) : CommandElabM Unit := do
   let env ← getEnv
-  for n in reservedNames name do
+  for n in names.flatMap fun n => [n, n.str "eq_def", n.str "eq_unfold", n.str "eq_1"] do
     if env.contains n || env.contains (mkPrivateName env n) then
-      throwError "`{n}` is already declared; the names of `{name}`'s normal form, Core term, \
-        signature, contract, statements and theorems are reserved for `mp`"
+      throwError "`{n}` is already declared; {what} are reserved for `mp`"
 
-@[command_elab mpDef] def elabMpDef : CommandElab := fun stx => do
+/-- Refuse to declare the function `name` when any name it would create is already taken, because
+`mp` would then prove theorems against that declaration and record them as the function's
+contract. -/
+def refuseTakenNames (name : Name) : CommandElabM Unit :=
+  refuseTaken (reservedNames name) m!"the names of `{name}`'s normal form, Core term, signature, \
+    contract, statements and theorems"
+
+@[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
   let inline := !stx[2].isNone
   let id : Ident := ⟨stx[3]⟩
@@ -1068,7 +1057,7 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
     let names ← try liftCoreM (resolveGlobalConst s) catch _ => pure []
     return if names == [info.name] then some (mkCIdentFrom s hidden) else none
 
-@[command_elab mpProve] def elabMpProve : CommandElab := fun stx => do
+@[command_elab mpProve] def elabMpProve : CommandElab := fun stx => failClosed do
   requireModule stx "mp prove"
   let id : Ident := ⟨stx[2]⟩
   let some decl ← liftCoreM (resolveFn? id)

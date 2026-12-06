@@ -98,6 +98,18 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 /-- info: 'Millipede.Link.reactorSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.reactorSim
 
+/-- info: 'Millipede.Link.reactorCode_holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.reactorCode_holds
+
+/-- info: 'Millipede.Link.realise_units' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.realise_units
+
+/-- info: 'Millipede.Link.canonical_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.canonical_realises
+
+/-- info: 'Millipede.Link.realisesCore_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.realisesCore_canonical
+
 /-- info: 'Millipede.Link.stepN_events' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.stepN_events
 

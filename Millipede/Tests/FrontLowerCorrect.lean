@@ -124,4 +124,40 @@ def memRef : Memory := mem0.writeNat 16384 8 41
 #guard check bump 8192 [.u64 41] [16384] memRef
 #guard check twice 8192 [.u64 40] [40] mem0
 
+/-- `same8 (x : UInt8) : UInt8`, which returns its narrow argument. -/
+def same8 : Fn where
+  name := "same8"
+  sig := ⟨[.u8], .u8⟩
+  body := .ret (.var 0)
+
+/-- A structure of a word and a byte, which returns in two words, the second narrow. -/
+def wordByte : Ty := .struct (TyList.ofList [.u64, .u8]) false
+
+/-- `pair (x : UInt64) : wordByte`, which builds the structure `(x, 7)` and returns it. -/
+def pair : Fn where
+  name := "pair"
+  sig := ⟨[.u64], wordByte⟩
+  body := .letIn wordByte (.mk wordByte [.var 0, .lit .u8 7]) (.ret (.var 0))
+
+/-! A narrow result returns zero-extended, so `resultRepresents` compares its words exactly. The
+argument word `0x1ff` of `same8` has its byte `0xff` and junk above it, which the function's
+entry drops. Taking the argument word as it came, by removing the mask of `lowerParams`, makes the
+first test fail. -/
+
+#guard check same8 8192 [.u8 255] [0x1ff] mem0
+#guard check pair 8192 [.u64 41] [41] mem0
+/-- The structure without fields, a type of no bytes. -/
+def emptyTy : Ty := .struct .nil false
+
+/-- `empty () : emptyTy`, which returns the empty structure, of result class `none`. Its result
+is not `()`, so a `resultRepresents` that asks a result of no words to be `()` fails this test. -/
+def empty : Fn where
+  name := "empty"
+  sig := ⟨[], emptyTy⟩
+  body := .letIn emptyTy (.mk emptyTy []) (.ret (.var 0))
+
+#guard check empty 8192 [] [] mem0
+#guard resultRepresents .w64 (.words 1 1) .u8 (.u8 255) [] [0xff] mem0
+#guard !resultRepresents .w64 (.words 1 1) .u8 (.u8 255) [] [0x1ff] mem0
+
 end Millipede.Tests.FrontLowerCorrect

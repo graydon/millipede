@@ -75,10 +75,30 @@ do what a C compiler would do, and preserve modularity.
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
   definition whose value carries a fact about a body is refused.
+- A value that must be known before the program runs, such as an array's length, a constant used
+  as a literal, the bound of `min` or a written cost, is evaluated with every definition unfolded,
+  which sees through the seal on a body. `reduceStatic` therefore refuses a value whose constants
+  reach a function's normal form or Core term, through the values of the definitions they use,
+  because the declaration that holds the value would otherwise depend on that body. This is
+  conservative: a value that only mentions a function, as a proof inside it might, is refused too.
+- A command that `mp` generates is checked as it is made, and the `mp` command that generated it
+  fails when it logs an error or leaves its constant undeclared. A failed `mp def`, `mp prove` or
+  `mp program` then restores the environment, so it records no function, contract or program, and
+  `mp program` and `mp unit` make their constants before they record anything. The names that Lean
+  reserves for the equation lemmas of each name `mp` makes, `eq_def`, `eq_unfold` and `eq_1`, are
+  refused up front as well, because a theorem declared under one of them makes Lean refuse the
+  definition. A C compiler likewise writes no object for a unit with an error.
 - Agent worktrees are removed once merged, so no old tree is left to merge from.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.
+- A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
+  `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
+  would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
+  notations, `infix`/`prefix`/`postfix`, syntax categories, macro attributes, command and term
+  quotations, and every `syntax`, `macro` and `macro_rules` that is not a one-line tactic form.
+  Tactic macros are kept because a tactic only builds a proof, which the kernel and `checkSealed`
+  judge.
 
 - Modularity was declared closed when an independent closure audit found no whole-program route
   within the threat model above, after eight audits whose findings were each fixed with a test
@@ -96,12 +116,31 @@ do what a C compiler would do, and preserve modularity.
 - No byte of the machine is ever undefined in a compiled program, because selected code pushes
   only defined registers. Selection's invariant states this globally.
 - A narrow argument is masked at the callee's entry and a narrow C result after the call, as gcc
-  does. A result word is compared with Core on its value bytes only.
+  does. A lowered function returns a narrow result zero-extended into its words, a convention of
+  Millipede's own on top of C's, so its result words are compared with Core exactly and the
+  canonical call environment gives the same words. A C function's result word is compared on its
+  value bytes only, and lowered code reads no more of any result than those bytes.
+- A loop's counter, a parameter and the payload a `match` binds are variables that no term
+  writes, as the checks ensure, so `lower` marks them not writable and the simulation's record of
+  what a term leaves alone keeps their slots, which is how a loop's counter survives its body.
+- `Lower.Realises` speaks only of argument words below `2 ^ bits`, because a Flat callee sees its
+  words as machine words, and two calls whose words differ by `2 ^ bits` reach it as one call
+  that could not write both targets.
 - A hidden result pointer always points at a fresh buffer that is copied into the destination
   after the call. A C compiler does the same when the destination may alias an argument.
 - The borrow checker refuses: assignment of a reference; a reference that outlives its variable;
   an assignment nested in a value; reading a reference twice out of a pair. These close the holes
   that broke the inliner's and lowering's statements.
+
+- The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
+  for step over the variables the loop assigns, so one simulation lemma proved by induction covers
+  every loop. The normal form tests the loop's static bound as the Core term does, because without
+  the test a loop over more counter values than its bound returns in the normal form while the
+  Core term is stuck, and `denote_eq` would be false. A loop without `return` returns `Empty`.
+- `mp def` reports an error when it cannot prove `f.denote_eq`, since the symbolic evaluation
+  covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
+  attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
+  theorem unproved with a message rather than failing the command.
 
 ## Bounds
 

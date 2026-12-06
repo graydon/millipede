@@ -313,7 +313,7 @@ theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc 
   have runOk := inv.runOk
   -- the new bytes are those of the data block from the top of the outer variables' bytes
   obtain ⟨off, homeEq, rfl⟩ : ∃ off, nv.home = .frame off ∧
-      s = ⟨run.dataAddr + off, nv.ty.size width, true⟩ := by
+      s = ⟨run.dataAddr + off, nv.ty.size width, nv.writable⟩ := by
     cases hh : nv.home with
     | none => simp [varCell, Cell.span, hh] at hs
     | slot n => cases hty : nv.ty <;> simp [varCell, Cell.span, hh, hty] at hs
@@ -321,7 +321,7 @@ theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc 
   obtain ⟨lo, hi⟩ := home.bytes off homeEq
   have top := home.grows.fit inv.allocated.top
   have fits := home.fits
-  have free : ∀ a, (Span.contains ⟨run.dataAddr + off, nv.ty.size width, true⟩ a) = true →
+  have free : ∀ a, (Span.contains ⟨run.dataAddr + off, nv.ty.size width, nv.writable⟩ a) = true →
       run.free a = true := fun a h => by
     simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h
     exact runOk.block a (by omega) (by omega)

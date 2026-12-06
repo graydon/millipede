@@ -1,7 +1,7 @@
 # Status
 
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
-`Millipede.Link.Compose.x64_headline` proves it from the open claim below. The compiler builds
+`Millipede.Link.Compose.x64_headline` proves it from the open claims below. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
@@ -32,40 +32,49 @@ x86-64 runs and compares the encoder with the GNU assembler.
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on one claim of the composition, which `doc/claims/link.md` lists.
-
-- `Millipede.Link.Pending.ReactorCode.Statement` says that the build and the loader place the
-  reactor's code at the entry, patched to reach `init` and `step`, and place the code of `init`
-  and `step`, which realises their Core meanings within the stack and step bounds. Its evidence
-  is `scripts/test-e2e.sh`, the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`,
-  and `Millipede/Tests/NonVacuous.lean`, which checks every premise but the two realisations on
-  `countdown`, `bumper` and `multi`.
-
-`Millipede.Link.reactorSim` proves from it that the machine simulates the source reactor. The
-reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
-prologue of `X64.reactorInstrs` from the state Linux starts the program in,
-`Millipede.Link.call_enters` runs a call into the callee's entry, and
-`Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
-source reactor cuts a call's events.
-
-The claims of the passes the realisations of `init` and `step` are to be proved from are the
-following.
+`Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. Two are
+claims of the passes.
 
 - `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
   Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
 
+Three are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
+
+- `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
+  instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
+  the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
+- `Millipede.Link.Pending.Typed.Statement` says that the source meaning of each exported
+  function gives results whose encodings fit the spans and words a call passes them in.
+- `Millipede.Link.Pending.Built.Statement` says that the build and the loader give, for each
+  module in link order, its functions compiled and placed at their symbols' addresses with the
+  stacks and costs of their declarations, and the reactor's code at the entry. Its evidence is
+  `scripts/test-e2e.sh` and `Millipede/Tests/NonVacuous.lean`, which checks the reactor's data
+  on `countdown`, `bumper` and `multi` and the premises of `Millipede.Link.core_realises` at a
+  call of `countdown_step`.
+
+The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
+module: the code of each of its functions realises its symbol's meaning in the canonical call
+environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost, when the symbols
+the module imports realise theirs. Its step for one function joins `Millipede.Inline.Statement`,
+`Millipede.Link.core_realises`, which rests on `Millipede.Lower.Statement` and
+`Millipede.X64.select_correct`, and the cost claim. `Millipede.Link.canonical_realises` and
+`Millipede.Link.realisesCore_canonical` show that the canonical environment realises the Core
+meanings a caller assumes and is realised by the code of each callee, because every outcome
+that represents a Core result agrees with the canonical one where a caller can see, by
+`Millipede.Link.represents_agree`. `Millipede.Link.realise_units` composes the theorems of the
+modules in link order, and `Millipede.Link.reactorCode_holds` gives from it the code of `init`
+and `step` that `Millipede.Link.reactorSim` needs to prove that the machine simulates the source
+reactor. The reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs`
+runs the prologue of `X64.reactorInstrs` from the state Linux starts the program in,
+`Millipede.Link.call_enters` runs a call into the callee's entry, and
+`Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
+source reactor cuts a call's events.
+
 The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
 that the selected and assembled code of a Lin function realises the function's Lin meaning on the
-machine, C and system calls included. `Millipede.Link.flat_realises` joins
-`Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and `Millipede.X64.SelectCorrect`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
-with it, so the machine code of a compiled Core function realises its Core meaning when its
-callees realise theirs in the call environment, `Millipede.Link.canonicalCalls` being the one in
-which the functions of a program are to be composed with `Millipede.Link.realise_modules`. That
-composition fails as the claims stand: `Lower.Statement` fixes only the value bytes of a result
-narrower than its words, while `X64.SelectCorrect` asks a callee's code for the exact words of
-the environment. No claim of the passes bounds the instructions of a call, so the step bound
-needs a claim of its own.
+machine, C and system calls included, and `Millipede.Link.flat_realises` joins it with
+`Millipede.Linearize.correct` and `Millipede.Backend.runFn_sound`.
 
 ## Gaps
 

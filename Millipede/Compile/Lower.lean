@@ -49,6 +49,9 @@ structure Var where
   ty : Ty
   /-- where its value lives -/
   home : Home
+  /-- whether a term may write it, which is false for a loop's counter, a parameter and the
+  payload a `match` binds, because the checks never let a term assign them -/
+  writable : Bool
   deriving DecidableEq, Repr, Inhabited
 
 /-- Where a value is put. This is data. -/
@@ -755,7 +758,7 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
       let home ← homeFor scope.width ty (borrowsAt 0 body)
       let (hc, hd) ← homeDest ty home
       let b ← lowerExp scope bound hd
-      let rest ← lowerExp (scope.push ⟨ty, home⟩) body dest
+      let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
       return seqs [.tick 1, hc, b, rest]
   | .assign p rhs, dest => do
     let r ← resolvePlace scope p
@@ -800,7 +803,7 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
           let w ← accessOf (ty.bytes scope.width)
           pure (Home.frame off, seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
         else pure (Home.slot counter, Flat.Stmt.skip)
-      let inner ← lowerExp { scope.push ⟨.scalar ty, home⟩ with inLoop := true } body .none
+      let inner ← lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
       return seqs [.tick 1, c1, c2, .mov bound h, .mov counter l,
         .block (.loop (seqs [.bin test .ult (.slot counter) (.slot bound),
           .ite (.slot test) .skip (.br 1), store, .block inner,
@@ -826,7 +829,7 @@ def lowerArms (scope : Scope) (payloads : TyList) :
       let home ← homeFor scope.width pty (borrowsAt 0 arm)
       let (hc, hd) ← homeDest pty home
       let bind ← copy scope.width pty payload hd
-      let body ← lowerExp (scope.push ⟨pty, home⟩) arm dest
+      let body ← lowerExp (scope.push ⟨pty, home, false⟩) arm dest
       return seqs [hc, bind, body]
     match rest with
     | .nil => return armCode
@@ -865,23 +868,23 @@ def lowerParams (width : Width) (body : Exp) :
     let after := tys.length
     let borrowed := borrowsAt after body
     let (v, entry) ← match cls, ty with
-      | .none, _ => pure (Var.mk ty .none, Flat.Stmt.skip)
-      | .ref, _ => pure (⟨ty, .slot slot⟩, .skip)
-      | .slice, _ => pure (⟨ty, .slot slot⟩, .skip)
+      | .none, _ => pure (Var.mk ty .none false, Flat.Stmt.skip)
+      | .ref, _ => pure (⟨ty, .slot slot, false⟩, .skip)
+      | .slice, _ => pure (⟨ty, .slot slot, false⟩, .skip)
       | .word bytes, .scalar _ =>
         if borrowed then do
           let off ← allocData width ty
           let t ← freshSlot
           let store ← wordToBytes bytes (.slot slot) t 0
-          pure (⟨ty, .frame off⟩, seqs [.frameAddr t off, store])
+          pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, store])
         else if bytes < width.bytes then
           -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared
-          pure (⟨ty, .slot slot⟩, .bin slot .band (.slot slot) (.imm (2 ^ (8 * bytes) - 1)))
-        else pure (⟨ty, .slot slot⟩, .skip)
+          pure (⟨ty, .slot slot, false⟩, .bin slot .band (.slot slot) (.imm (2 ^ (8 * bytes) - 1)))
+        else pure (⟨ty, .slot slot, false⟩, .skip)
       | .word bytes, _ => do
         let off ← allocData width ty
         let t ← freshSlot
-        pure (⟨ty, .frame off⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+        pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
     let rest ← lowerParams width body tys clss (slot + cls.wordCount) count
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
   | _, _, _, _ => refuse "a signature with the wrong number of parameter classes"

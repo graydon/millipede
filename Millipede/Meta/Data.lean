@@ -37,6 +37,9 @@ instance : Data Bool := ⟨.bool, fun b => .bool b⟩
 instance : Data usize := ⟨.usize, fun n => .usize n⟩
 instance : Data Unit := ⟨.unit, fun _ => .unit⟩
 
+/-- `Empty` has no values; it is the type of what a loop without `return` returns. -/
+instance : Data Empty := ⟨.unit, fun e => nomatch e⟩
+
 instance {α : Type} {n : Nat} [Data α] : Data (Arr α n) :=
   ⟨.arr (Data.ty α) n, fun a => .agg (a.toList.map Data.toVal)⟩
 

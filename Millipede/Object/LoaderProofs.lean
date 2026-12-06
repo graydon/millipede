@@ -414,7 +414,7 @@ theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {l
   unfold load at loads
   simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
     false_or] at loads
-  obtain ⟨-, -, -, -, -, _, -, -, -, -, -, final⟩ := loads
+  obtain ⟨-, -, -, -, -, _, -, -, -, -, -, -, -, final⟩ := loads
   simp only [pure, Except.pure, Except.ok.injEq] at final
   exact final.symm
 

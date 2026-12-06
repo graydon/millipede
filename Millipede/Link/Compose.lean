@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
-public import Millipede.Target.X64.SelectCorrect
+public import Millipede.Target.X64.SelCompose
 public import Millipede.Target.X64.Toolchain
 
 /-!
@@ -19,12 +19,12 @@ The four properties then follow from the theorems of `Millipede.Link.Simulation`
 `ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
 
 For x86-64 Linux, `Millipede.Link.reactorSim` proves `ReactorSim` from what the build and the
-loader place, `Pending.ReactorCode.Statement`, and `Millipede.Link.Compose.x64_headline` joins
-the two.
+loader place, `ReactorCode.Holds`, which `Millipede.Link.reactorCode_holds` proves from the claims
+of the passes, and `Millipede.Link.Compose.x64_headline` joins the two.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
-`Linearize.correct`, `Backend.runFn_sound` and `X64.SelectCorrect`.
+`Linearize.correct`, `Backend.runFn_sound` and `X64.select_correct`.
 -/
 
 @[expose] public section
@@ -127,8 +127,8 @@ theorem realises_mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr 
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
-meaning, by `SelectCorrect`. -/
-theorem flat_realises (select : X64.SelectCorrect) {flatFn : Flat.Fn}
+meaning, by `X64.select_correct`. -/
+theorem flat_realises {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : Backend.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : X64.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
@@ -136,7 +136,7 @@ theorem flat_realises (select : X64.SelectCorrect) {flatFn : Flat.Fn}
       (flatMeaning { env := calls, oracle := env.oracle, syscalls := env.syscalls } flatFn
         allocated) := by
   obtain ⟨instrs, asm, bytes, selected, assembled, patched, placed⟩ := compiled.emitted
-  apply realises_mono _ (select allocated instrs asm env placement bytes calls selected assembled
+  apply realises_mono _ (X64.select_correct allocated instrs asm env placement bytes calls selected assembled
     patched placed callees)
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rintro rsp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
