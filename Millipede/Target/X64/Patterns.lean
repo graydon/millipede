@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.X64.Frame
+public import Millipede.Target.X64.SelLive
 
 /-!
 # Instruction selection for x86-64
@@ -15,7 +16,7 @@ A Lin location becomes a spot, which is a register or a word of the frame addres
 A pattern computes in the register of its destination when it can, and otherwise in the scratch
 register `r11`, with `r10` holding a second operand that is not in a register. A division needs
 `rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those registers
-and give them back. Calls, system calls, returns and the function's entry move several words at
+and give them back when they are live after the instruction. Calls, system calls, returns and the function's entry move several words at
 once, and `parallelMove` orders such a set of moves so that no source is overwritten before it is
 read, breaking each cycle of moves with a scratch register.
 -/
@@ -188,8 +189,9 @@ structure SelCtx where
   name : String
   /-- the frame -/
   frame : Frame
-  /-- the registers the function names, which a system call must keep -/
-  usedRegs : List Reg
+  /-- the function's liveness, checked, which says which borrowed registers a pattern must give
+  back -/
+  live : LiveInfo
   /-- the first label number that the Lin code does not use, from which patterns take their own
   labels -/
   freshBase : Nat
@@ -203,6 +205,11 @@ def SelCtx.spot (ctx : SelCtx) : Loc Reg → Spot
 def SelCtx.src (ctx : SelCtx) : Lin.Operand (Loc Reg) → Src
   | .loc l => .loc (ctx.spot l)
   | .imm value => .imm value
+
+/-- Whether a pattern at `pc` that writes `dst` must give back register `r`: `r` is live after the
+instruction and is not its destination. -/
+def SelCtx.keeps (ctx : SelCtx) (pc : Nat) (dst : Spot) (r : Reg) : Bool :=
+  ctx.live.regLiveAfter pc r && !dst.isReg r
 
 /-- The memory operand of the save slot of a register in `saveOrder`. -/
 def SelCtx.saveMem (ctx : SelCtx) (r : Reg) : Mem :=
@@ -256,38 +263,41 @@ def selectSetcc (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
     finish dst
 
 /-- `dst := lhs shift rhs`. A shift by an immediate takes the count modulo 64. A shift by a
-register count needs the count in `cl`, so `rcx` is kept in `r10` meanwhile. -/
-def selectShift (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
+register count needs the count in `cl`, so `rcx` is kept in `r10` meanwhile when `keepRcx` says
+it is needed afterwards. -/
+def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   match rhs with
   | .imm count => moveTo .r11 (.reg .r11) lhs ++ [.shiftI op .r11 (count % 64)] ++ finish dst
   | _ =>
-    moveTo .r11 (.reg .r11) lhs ++ [.movRR .r10 .rcx] ++ moveTo .r11 (.reg .rcx) rhs ++
-      [.shiftCL op .r11, .movRR .rcx .r10] ++ finish dst
+    moveTo .r11 (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
+      moveTo .r11 (.reg .rcx) rhs ++ [.shiftCL op .r11] ++
+      (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
 
 /-- `dst := lhs / rhs` or `lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does.
-The divisor goes to `r11` and the dividend to `rax`, with `rax` and `rdx` kept in their save
-slots. When the divisor is 0 the division is jumped over, and `r11` already holds the result. -/
-def selectDiv (ctx : SelCtx) (remainder : Bool) (dst : Spot) (lhs rhs : Src) (label : Nat) :
+The divisor goes to `r11` and the dividend to `rax`, and each of `rax` and `rdx` that is live
+after the instruction is kept in its save slot meanwhile. When the divisor is 0 the division is
+jumped over, and `r11` already holds the result. -/
+def selectDiv (ctx : SelCtx) (pc : Nat) (remainder : Bool) (dst : Spot) (lhs rhs : Src) :
     List Instr :=
-  moveTo .r11 (.reg .r11) rhs ++
-    [.store64 (ctx.saveMem .rax) .rax, .store64 (ctx.saveMem .rdx) .rdx] ++
+  let kept : List Reg := [Reg.rax, .rdx].filter (ctx.keeps pc dst)
+  let label : Nat := ctx.freshBase + pc
+  moveTo .r11 (.reg .r11) rhs ++ kept.map (fun r => .store64 (ctx.saveMem r) r) ++
     moveTo .r11 (.reg .rax) lhs ++
     [.testRR .r11 .r11, .jcc .e label, .div .r11,
-      .movRR .r11 (if remainder then .rdx else .rax), .label label,
-      .load64 .rax (ctx.saveMem .rax), .load64 .rdx (ctx.saveMem .rdx)] ++
-    finish dst
+      .movRR .r11 (if remainder then .rdx else .rax), .label label] ++
+    kept.map (fun r => .load64 r (ctx.saveMem r)) ++ finish dst
 
-/-- The pattern of a binary operation. -/
-def selectBin (ctx : SelCtx) (dst : Spot) (op : BinOp) (lhs rhs : Src) (label : Nat) :
+/-- The pattern of a binary operation at `pc`. -/
+def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
     List Instr :=
   match op with
   | .add | .sub | .band | .bor | .bxor =>
     selectAlu ((aluOpOf op).getD .add) dst lhs rhs
   | .mul => selectMul dst lhs rhs
-  | .udiv => selectDiv ctx false dst lhs rhs label
-  | .urem => selectDiv ctx true dst lhs rhs label
-  | .shl => selectShift .shl dst lhs rhs
-  | .shr => selectShift .shr dst lhs rhs
+  | .udiv => selectDiv ctx pc false dst lhs rhs
+  | .urem => selectDiv ctx pc true dst lhs rhs
+  | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
+  | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
   | .eq | .ne | .ult | .ule => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
 
 /-- The displacement of a memory operand from a Lin offset, which must be below `2^31` so that the
@@ -335,17 +345,18 @@ def selectCall (ctx : SelCtx) (sym : String) (args : List Src) (dsts : List Spot
   return stackArgCode args ++ argCode ++ [.call sym] ++ resultCode
 
 /-- The registers a system call pattern overwrites and must give back: those of `saveOrder` that
-the function names, except the destination. -/
-def syscallKept (ctx : SelCtx) (dst : Spot) : List Reg :=
-  saveOrder.filter fun r => ctx.usedRegs.contains r && !dst.isReg r
+are live after the instruction, except the destination. -/
+def syscallKept (ctx : SelCtx) (pc : Nat) (dst : Spot) : List Reg :=
+  saveOrder.filter (ctx.keeps pc dst)
 
 /-- The pattern of a system call. The registers it overwrites are stored to their save slots, the
 fifth argument goes to `r10` before the rest move as one parallel move, and after the `syscall`
 the result goes to `r11` while the saved registers come back. -/
-def selectSyscall (ctx : SelCtx) (args : List Src) (dst : Spot) : Except String (List Instr) := do
+def selectSyscall (ctx : SelCtx) (pc : Nat) (args : List Src) (dst : Spot) :
+    Except String (List Instr) := do
   if args.isEmpty || args.length > syscallRegs.length then
     ctx.refuse s!"a system call with {args.length} words, number included"
-  let kept := syscallKept ctx dst
+  let kept := syscallKept ctx pc dst
   let r10Code : List Instr := match args[4]? with
     | some src => moveTo .r11 (.reg .r10) src
     | none => []
@@ -369,11 +380,10 @@ def selectRet (ctx : SelCtx) (vals : List Src) : Except String (List Instr) := d
     ((resultRegs.zip vals).map fun (r, src) => { dst := .reg r, src })
   return code ++ epilogue ctx.frame
 
-/-- The pattern of one Lin instruction. `label` is a label number reserved for this instruction,
-which the division pattern uses. -/
-def selectInstr (ctx : SelCtx) (label : Nat) : Lin.Instr (Loc Reg) → Except String (List Instr)
+/-- The pattern of the Lin instruction at index `pc`. -/
+def selectInstr (ctx : SelCtx) (pc : Nat) : Lin.Instr (Loc Reg) → Except String (List Instr)
   | .mov dst src => .ok (moveTo .r11 (ctx.spot dst) (ctx.src src))
-  | .bin dst op lhs rhs => .ok (selectBin ctx (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs) label)
+  | .bin dst op lhs rhs => .ok (selectBin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
   | .frameAddr dst offset => do
     let disp ← ctx.disp (ctx.frame.dataOffset + offset)
     let dst := ctx.spot dst
@@ -390,7 +400,7 @@ def selectInstr (ctx : SelCtx) (label : Nat) : Lin.Instr (Loc Reg) → Except St
     let srcIn := toReg .r10 (ctx.src src)
     return addrIn.code ++ srcIn.code ++ [storeInstr width { base := addrIn.reg, disp } srcIn.reg]
   | .call sym args dsts => selectCall ctx sym (args.map ctx.src) (dsts.map ctx.spot)
-  | .syscall args dst => selectSyscall ctx (args.map ctx.src) (ctx.spot dst)
+  | .syscall args dst => selectSyscall ctx pc (args.map ctx.src) (ctx.spot dst)
   | .label l => .ok [.label l]
   | .jmp l => .ok [.jmp l]
   | .jnz cond l =>
@@ -404,13 +414,13 @@ def selectInstr (ctx : SelCtx) (label : Nat) : Lin.Instr (Loc Reg) → Except St
   | .ret vals => selectRet ctx (vals.map ctx.src)
   | .tick _ => .ok []
 
-/-- Select every instruction of a code list, the instruction at index `index` taking label
-`ctx.freshBase + index` for its own use. -/
+/-- Select every instruction of a code list whose first instruction has index `pc`. The pattern
+of the instruction at `pc` may use the label `ctx.freshBase + pc` for its own jumps. -/
 def selectCode (ctx : SelCtx) : Nat → List (Lin.Instr (Loc Reg)) → Except String (List Instr)
   | _, [] => .ok []
-  | index, instr :: rest => do
-    let code ← selectInstr ctx (ctx.freshBase + index) instr
-    let restCode ← selectCode ctx (index + 1) rest
+  | pc, instr :: rest => do
+    let code ← selectInstr ctx pc instr
+    let restCode ← selectCode ctx (pc + 1) rest
     return code ++ restCode
 
 /-! ## Functions -/
@@ -441,19 +451,21 @@ def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
   | .reg r => !reservedRegs.contains r
   | .stack n => n < fn.stackSlots
 
-/-- Select a Lin function: check its locations, lay out its frame, and emit its prologue and the
-pattern of each instruction. -/
+/-- Select a Lin function: check its locations and its liveness, lay out its frame, and emit its
+prologue and the pattern of each instruction. -/
 def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := do
   let frame := Frame.ofFn fn
   let labels := fn.code.flatMap instrLabels
   let ctx : SelCtx :=
-    { name := fn.name, frame, usedRegs := usedRegsOf fn, freshBase := labels.foldr max 0 + 1 }
+    { name := fn.name, frame, live := liveInfo fn, freshBase := labels.foldr max 0 + 1 }
   if let some loc := (usedLocsOf fn).find? (!locOk fn ·) then
     ctx.refuse s!"the location {repr loc}, which is reserved or outside the spill slots"
   if fn.results > resultRegs.length then
     ctx.refuse s!"{fn.results} result words, where at most two return in registers"
   if frame.stackBytes ≥ 2 ^ 31 then
     ctx.refuse s!"a frame of {frame.stackBytes} bytes"
+  if let some fault := ctx.live.check fn.params then
+    ctx.refuse fault
   let prologueCode ← prologue ctx (fn.params.map ctx.spot)
   let bodyCode ← selectCode ctx 0 fn.code
   return prologueCode ++ bodyCode
