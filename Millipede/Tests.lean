@@ -4,3 +4,5 @@ public import Millipede.Tests.LinLinearize
 public import Millipede.Tests.X64Encode
 public import Millipede.Tests.CoreSem
 public import Millipede.Tests.FrontLower
+public import Millipede.Tests.Select
+public import Millipede.Tests.ObjectRun
