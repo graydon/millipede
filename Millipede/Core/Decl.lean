@@ -40,6 +40,9 @@ structure Decl where
   stack : Nat
   /-- the body, published only when the function is marked `inline` -/
   inlineBody : Option Fn := none
+  /-- whether `cost` and `stack` bound a call; false when the function, or one it calls, calls a
+  C function, whose cost and stack Millipede does not know -/
+  bounded : Bool := true
   deriving Inhabited
 
 /-- The interface of a compiled module: its name and the declarations of its exports. This is

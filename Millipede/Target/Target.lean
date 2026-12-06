@@ -21,7 +21,8 @@ operating system. It has two parts. The toolchain is the data the compiler runs:
 word, the system-call model, the backend stages after `linearize`, the frame model and the
 object format with its linker and loader. The machine model is the trusted semantics of the
 instruction set, which the headline theorem runs from the state the loader gives. The driver
-`compileModule` takes only the toolchain, and the headline theorem takes the whole target.
+`compileUnit` and `linkUnits` take only the toolchain, and the headline theorem takes the whole
+target.
 
 `X64.linuxToolchain` is the toolchain of x86-64 Linux, the only target built.
 -/

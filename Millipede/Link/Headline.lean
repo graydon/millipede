@@ -6,7 +6,9 @@ public import Millipede.Link.Program
 # The headline theorem
 
 The headline theorem says that the executable Millipede builds for a program behaves as the
-program does. It is stated about the bytes that `build` gives, run on the target's machine model
+program does. The program is compiled one module at a time, as `Separate` says, and its units
+are linked by `linkUnits`. The theorem is stated about the bytes that `linkUnits` gives, run on
+the target's machine model
 from the state the target's loader model gives for them, for every oracle and every way the
 loader may start the program. When the source reactor never gets stuck, which the proofs of the
 program's obligations establish, the machine's run has four properties.
@@ -19,7 +21,7 @@ program's obligations establish, the machine's run has four properties.
   instructions.
 
 `Headline.Holds` is these four properties of one run and `Headline.Statement` the claim that
-they hold for every program a target builds. `Millipede.Link.Compose` proves the claim from the
+they hold for every program a target compiles and links. `Millipede.Link.Compose` proves the claim from the
 claims of the passes.
 -/
 
@@ -54,33 +56,42 @@ structure Headline.Holds (source machine : Semantics) (sourceStart : source.Stat
         ∃ (instructions : Nat) (state : machine.State),
           machine.StarN instructions start trace state ∧ instructions ≤ total
 
-/-- The assumptions of the headline theorem about one run: the program is built, the reactor
+/-- The source reactor of a program under one oracle: the reactor of `entry` over the meanings
+`meaning` gives under that oracle. -/
+abbrev sourceReactor (target : Target) (meaning : Oracle → Core.Env) (entry : ProgramEntry)
+    (oracle : Oracle) : Semantics :=
+  Reactor.semantics target.toolchain.exits (meaning oracle) entry
+
+/-- The assumptions of the headline theorem about one run: the program's modules are compiled one
+at a time into `units`, whose source meanings are `meaning`, the units are linked, the reactor
 has its starting state and never gets stuck from it, the loader loads the executable, and the
 loader's stack region holds the stack bound. This is proof-only evidence. -/
-structure Headline.Assumptions (target : Target) (program : Program) (built : Build)
+structure Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
+    (units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (sourceStart : Reactor.State) : Prop where
-  /-- the program is built -/
-  builds : build target.toolchain program = .ok built
+  /-- the modules are compiled one at a time -/
+  compiles : Separate target.toolchain meaning units
+  /-- the units are linked -/
+  links : linkUnits target.toolchain units entry = .ok built
   /-- the reactor starts in `sourceStart` -/
-  starts : Reactor.start target.toolchain.width program = some sourceStart
+  starts : Reactor.start target.toolchain.width entry = some sourceStart
   /-- the reactor never gets stuck, which the proofs of the program's obligations give -/
-  safe : (Reactor.semantics target.toolchain.width oracle target.toolchain.exits program).Safe
-    sourceStart
+  safe : (sourceReactor target meaning entry oracle).Safe sourceStart
   /-- the loader loads the executable -/
   loads : target.toolchain.objectFormat.load config built.executable = .ok loaded
   /-- the loader's stack region holds the stack bound, when there is one -/
   stackFits : ∀ bound : Nat, built.stackBound = some bound → bound ≤ config.stackSize
 
-/-- The headline theorem: for every program a target builds, every oracle and every way the
-loader starts the executable, the machine's run from the loaded state has the four properties of
-`Headline.Holds` against the source reactor. -/
+/-- The headline theorem: for every program a target compiles one module at a time and links,
+every oracle and every way the loader starts the executable, the machine's run from the loaded
+state has the four properties of `Headline.Holds` against the source reactor. -/
 def Headline.Statement (target : Target) : Prop :=
-  ∀ (program : Program) (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
+  ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry)
+    (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
     (loaded : Loader.Loaded) (sourceStart : Reactor.State),
-    Headline.Assumptions target program built oracle config loaded sourceStart →
-      Headline.Holds
-        (Reactor.semantics target.toolchain.width oracle target.toolchain.exits program)
+    Headline.Assumptions target meaning units entry built oracle config loaded sourceStart →
+      Headline.Holds (sourceReactor target meaning entry oracle)
         (target.machine.semantics oracle loaded) sourceStart
         (target.machine.start oracle loaded) (target.machine.stackPointer oracle loaded)
         config.stackTop built.stackBound built.stepBound

@@ -51,10 +51,6 @@ theorem Semantics.Invariant.holds_of_starN {sem : Semantics} {start : sem.State}
   | refl => exact atFirst
   | step head _ ih => exact ih (invariant.keeps atFirst head)
 
-/-- The source reactor's semantics for a target, program and oracle. -/
-abbrev sourceSemantics (target : Target) (program : Program) (oracle : Oracle) : Semantics :=
-  Reactor.semantics target.toolchain.width oracle target.toolchain.exits program
-
 /-- Whether a machine state's stack pointer lies within `bound` bytes below the top of the
 stack. -/
 def StackWithin (target : Target) (oracle : Oracle) (loaded : Loader.Loaded) (stackTop bound : Nat)
@@ -68,10 +64,11 @@ with the machine's, answers each reactor step within the step bound when there i
 the stack pointer within the stack bound when there is one, at every matched state and along
 every answer. -/
 def Pending.ReactorSim.Statement (target : Target) : Prop :=
-  ∀ (program : Program) (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
+  ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry)
+    (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
     (loaded : Loader.Loaded) (sourceStart : Reactor.State),
-    Headline.Assumptions target program built oracle config loaded sourceStart →
-      ∃ (sim : ForwardSim (sourceSemantics target program oracle)
+    Headline.Assumptions target meaning units entry built oracle config loaded sourceStart →
+      ∃ (sim : ForwardSim (sourceReactor target meaning entry oracle)
           (target.machine.semantics oracle loaded)) (index : sim.Index),
         sim.Match index sourceStart (target.machine.start oracle loaded) ∧
           (∀ bound : Nat, built.stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
@@ -88,9 +85,9 @@ theorem Compose.headline (target : Target) (reactorSim : Pending.ReactorSim.Stat
     (deterministic : ∀ (oracle : Oracle) (loaded : Loader.Loaded),
       (target.machine.semantics oracle loaded).Deterministic) :
     Headline.Statement target := by
-  intro program built oracle config loaded sourceStart assumptions
+  intro meaning units entry built oracle config loaded sourceStart assumptions
   obtain ⟨sim, index, matched, bounded, stack⟩ :=
-    reactorSim program built oracle config loaded sourceStart assumptions
+    reactorSim meaning units entry built oracle config loaded sourceStart assumptions
   refine ⟨sim.safe (deterministic oracle loaded) matched assumptions.safe,
     sim.prefixTraces_iff (deterministic oracle loaded) matched assumptions.safe, ?_, ?_⟩
   · -- the stack bound holds at matched states and along answers, so at every reachable state
