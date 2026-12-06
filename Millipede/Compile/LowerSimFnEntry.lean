@@ -151,15 +151,6 @@ theorem TargetOk.span {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : 
   obtain ⟨place, writable, -, len, -, -⟩ := h
   simp only [Cell.span, place, writable, ← len]
 
-/-- Bytes that may be written may be read. -/
-theorem readable_of_writable {mem : Memory} {addr len : Nat} (h : mem.writable addr len = true) :
-    mem.readable addr len = true := by
-  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
-    Bool.and_eq_true] at h ⊢
-  intro i hi
-  obtain ⟨r, mem, -, contains⟩ := h i hi
-  exact ⟨r, mem, contains⟩
-
 /-- Bytes that a span holds may be read, and written when the span is exclusive. -/
 theorem holdsBytes_access {mem : Memory} {addr : Nat} {bytes : List UInt8} {exclusive : Bool}
     (h : holdsBytes mem addr bytes exclusive = true) : mem.readable addr bytes.length = true ∧
@@ -169,7 +160,7 @@ theorem holdsBytes_access {mem : Memory} {addr : Nat} {bytes : List UInt8} {excl
   cases exclusive
   · exact ⟨by simpa using access, by simp⟩
   · simp only [ite_true] at access
-    exact ⟨readable_of_writable access, fun _ => access⟩
+    exact ⟨Memory.readable_of_writable access, fun _ => access⟩
 
 /-- Two spans of a list whose exclusive spans are apart are apart when either is exclusive. -/
 theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = true) {i j : Nat}
@@ -463,7 +454,7 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
           | false => rfl
           | true =>
             have := ok.free a hf
-            rw [readable_covered (readable_of_writable writable) lo hi] at this
+            rw [readable_covered (Memory.readable_of_writable writable) lo hi] at this
             cases this
         · show _ ∈ e.view.spans
           rw [spansEq, hs]; simp

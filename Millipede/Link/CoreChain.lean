@@ -41,15 +41,6 @@ theorem Memory.readable_of_readable {mem : Memory} {addr count i : Nat}
   simp only [Memory.readable, List.all_eq_true, List.mem_range] at readable
   simpa [Memory.readable] using readable i lt
 
-/-- A writable run is readable. -/
-theorem Memory.readable_of_writable {mem : Memory} {addr count : Nat}
-    (writable : mem.writable addr count = true) : mem.readable addr count = true := by
-  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
-    Bool.and_eq_true] at writable ⊢
-  intro i lt
-  obtain ⟨region, member, -, contains⟩ := writable i lt
-  exact ⟨region, member, contains⟩
-
 /-- Two memories agree where the first is accessible: they have the same regions, and the same
 byte at every address a region covers. This is proof-only evidence. -/
 structure AgreeAccessible (mem mem' : Memory) : Prop where
