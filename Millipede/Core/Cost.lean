@@ -149,17 +149,6 @@ def Fn.stackBound (frameBytes : Nat) (f : Fn) : StackBound :=
 
 /-! ## The steps of a run stay within the bound -/
 
-/-- Every state that writing a path gives keeps the step count. -/
-theorem State.set_steps {st : State} {path : Path} {v : Val} :
-    ∀ st' ∈ st.set path v, st'.steps = st.steps := by
-  intro st' (h : st.set path v = some st')
-  unfold State.set at h
-  split at h
-  · split at h
-    · cases h; rfl
-    · cases h
-  · cases h
-
 /-- Each run of `iterate` takes at most `count` times the steps of one iteration. -/
 theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {perIteration : Nat}
     (bodyLe : ∀ i st out, body i st = some out → out.state.steps ≤ st.steps + perIteration) :
@@ -168,21 +157,20 @@ theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {perItera
         out.state.steps ≤ st.steps + count * perIteration := by
   intro count
   induction count with
-  | zero => intro counter st out h; simp [Exp.iterate] at h; cases h; simp
+  | zero => intro counter st out h; cases h; simp
   | succ count ih =>
     intro counter st out h
     simp only [Exp.iterate] at h
     split at h <;> (try cases h)
-    all_goals rename_i heq
-    all_goals first
-      | (have := bodyLe _ _ _ heq; simp at this; have := ih _ _ _ h; simp at this ⊢;
-          rw [Nat.add_mul, Nat.one_mul]; omega)
-      | (have := bodyLe _ _ _ heq; simp at this ⊢; rw [Nat.add_mul, Nat.one_mul]; omega)
+    all_goals rename_i heq; have := bodyLe _ _ _ heq; rw [Nat.add_mul, Nat.one_mul]
+    all_goals first | (have := ih _ _ _ h; simp at *; omega) | (simp at *; omega)
 
 /-- The step bound is the bound of the unit cost model. -/
 theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
     e.stepBound width = e.localBound .unit width := rfl
 
+attribute [local simp] Outcome.pop State.pop State.push State.tick Outcome.value CostModel.unit
+  Exp.stepBound_unfold in
 mutual
 /-- Every outcome of a run of a term from `st` stays within the term's step bound. The proof
 follows `Exp.eval` arm by arm: a node adds one step, a choice adds the steps of the branch taken,
@@ -190,105 +178,66 @@ which are within the larger bound, and a loop adds the steps of at most `limit` 
 theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     ∀ out ∈ e.eval ctx st, out.state.steps ≤ st.steps + e.stepBound ctx.width := by
   intro out (h : e.eval ctx st = some out)
+  -- each arm gathers the bounds of the parts that ran, and arithmetic closes the goal
   cases e with
   | letIn ty bound body =>
     simp only [Exp.eval] at h
-    split at h
-    · obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
-      have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
-      have h2 := Exp.eval_steps_le ctx body _ _ hbody
-      simp [Outcome.pop, State.pop, State.push, State.tick,
-        Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 h2 ⊢
-      omega
-    · cases h
-      have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · cases h
+    split at h <;> try contradiction
+    all_goals have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
+    all_goals first
+      | (obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
+         have h2 := Exp.eval_steps_le ctx body _ _ hbody)
+      | cases h
+    all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | assign p rhs =>
     simp only [Exp.eval] at h
-    split at h
-    · split at h
-      · obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
-        have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
-        simp [State.set_steps _ hset, Outcome.value, State.tick,
-          Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
-          at h1 ⊢
-        omega
-      · cases h
-    · cases h
-      have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · cases h
+    split at h <;> try contradiction
+    all_goals have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
+    all_goals first
+      | cases h
+      | (split at h <;> try contradiction
+         obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
+         -- writing a place keeps the step count
+         unfold State.set at hset; (repeat' split at hset) <;> cases hset)
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | seq first second =>
     simp only [Exp.eval] at h
-    split at h
-    · have h1 := Exp.eval_steps_le ctx first _ _ (by assumption)
-      have h2 := Exp.eval_steps_le ctx second _ _ h
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 h2 ⊢
-      omega
-    · cases h
-      have h1 := Exp.eval_steps_le ctx first _ _ (by assumption)
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · cases h
+    split at h <;> try contradiction
+    all_goals have h1 := Exp.eval_steps_le ctx first _ _ (by assumption)
+    all_goals first | cases h | have h2 := Exp.eval_steps_le ctx second _ _ h
+    all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | ite cond thenBranch elseBranch =>
     simp only [Exp.eval] at h
-    split at h
-    · have h1 := Exp.eval_steps_le ctx thenBranch _ _ h
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · have h1 := Exp.eval_steps_le ctx elseBranch _ _ h
-      simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · cases h
+    split at h <;> try contradiction
+    all_goals first
+      | have h1 := Exp.eval_steps_le ctx thenBranch _ _ h
+      | have h1 := Exp.eval_steps_le ctx elseBranch _ _ h
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | matchEnum scrut arms =>
     simp only [Exp.eval] at h
-    split at h
-    · split at h
-      · obtain ⟨o, harm, rfl⟩ := Option.map_eq_some_iff.mp h
-        have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ harm
-        simp [Outcome.pop, State.pop, State.push, State.tick,
-          Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
-          at h1 ⊢
-        omega
-      · cases h
-    · cases h
+    (repeat' split at h) <;> try contradiction
+    obtain ⟨o, harm, rfl⟩ := Option.map_eq_some_iff.mp h
+    have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ harm
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | switch scrut cases arms dflt =>
     simp only [Exp.eval] at h
-    split at h
-    · split at h
-      · have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ h
-        simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-        omega
-      · have h1 := Exp.eval_steps_le ctx dflt _ _ h
-        simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 ⊢
-        omega
-    · cases h
+    (repeat' split at h) <;> try contradiction
+    all_goals first
+      | have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ h
+      | have h1 := Exp.eval_steps_le ctx dflt _ _ h
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | loop ty lo hi limit body =>
     simp only [Exp.eval] at h
-    split at h
-    · split at h
-      · rename_i l hb _ _ hle
-        have bodyLe : ∀ (i : Nat) (s : State) (o : Outcome),
-            (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some o →
-              o.state.steps ≤ s.steps + body.stepBound ctx.width := by
-          intro i s o ho
-          obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
-          have := Exp.eval_steps_le ctx body _ _ hbody
-          simpa [Outcome.pop, State.pop, State.push] using this
-        have h1 := Exp.iterate_steps_le bodyLe _ _ _ _ h
-        have h2 := Nat.mul_le_mul_right (body.stepBound ctx.width) hle
-        simp [State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 h2 ⊢
-        omega
-      · cases h
-    · cases h
+    (repeat' split at h) <;> try contradiction
+    rename_i hle
+    have h1 := Exp.iterate_steps_le (perIteration := body.stepBound ctx.width) (fun i s o ho => by
+      obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
+      simpa using Exp.eval_steps_le ctx body _ _ hbody) _ _ _ _ h
+    have h2 := Nat.mul_le_mul_right (body.stepBound ctx.width) hle
+    all_goals (simp [Exp.localBound] at h1 h2 ⊢; omega)
   | _ =>
     simp only [Exp.eval] at h
-    all_goals (repeat' split at h) <;>
-      simp_all [Option.map_eq_some_iff, Outcome.value, State.tick,
-        Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
+    all_goals (repeat' split at h) <;> simp_all [Option.map_eq_some_iff, Exp.localBound]
     all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
     all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
 /-- Every outcome of a run of arm `k` from `st` stays within the largest bound of the arms. -/
@@ -301,12 +250,10 @@ theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : St
   | cons arm rest =>
     simp only [ExpList.evalArm] at h
     split at h
-    · have h1 := Exp.eval_steps_le ctx arm _ _ h
-      simp [ExpList.localBound, Exp.stepBound_unfold] at h1 ⊢
-      omega
-    · have h1 := ExpList.evalArm_steps_le ctx rest _ _ _ h
-      simp [ExpList.localBound] at h1 ⊢
-      omega
+    all_goals first
+      | have h1 := Exp.eval_steps_le ctx arm _ _ h
+      | have h1 := ExpList.evalArm_steps_le ctx rest _ _ _ h
+    all_goals (simp [ExpList.localBound] at *; omega)
 end
 
 end Millipede.Core
