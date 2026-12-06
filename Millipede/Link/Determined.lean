@@ -367,4 +367,169 @@ theorem applyWrites_determined {mem other : Memory} {writes : List SpanWrite}
   rw [show write.span.addr + (addr - write.span.addr) = addr by omega] at mine theirs
   rw [mine, theirs]
 
+/-! ## The canonical outcome -/
+
+/-- One call as Lower sees it on x86-64: the signature and its convention, the argument words,
+the memory the call starts from, and the Core arguments the words stand for. This is data. -/
+structure CallSite where
+  /-- the callee's signature -/
+  sig : Core.Sig
+  /-- the convention the signature gives -/
+  conv : Convention
+  /-- the argument words -/
+  words : List Nat
+  /-- the memory the call starts from -/
+  mem : Memory
+  /-- the Core arguments -/
+  vals : List Core.Val
+
+namespace CallSite
+
+/-- What the call's input shows. -/
+abbrev view (call : CallSite) : CallView :=
+  callView .w64 call.sig call.conv call.vals call.words call.mem
+
+/-- The call is well formed: its convention is the signature's, its words are words, and its input
+represents its arguments. This is proof-only evidence. -/
+structure Ok (call : CallSite) : Prop where
+  /-- the convention is the signature's -/
+  conv : Convention.ofSig .w64 call.sig = .ok call.conv
+  /-- every argument word fits a machine word -/
+  words : ∀ word ∈ call.words, word < 2 ^ 64
+  /-- the input represents the arguments -/
+  represents : call.view.represents = true
+
+/-- The write of the result through the hidden pointer, if the convention passes one. -/
+def resultWrites (call : CallSite) (result : Core.Val) : List SpanWrite :=
+  match hiddenSpan call.conv call.words, call.sig.result.encode .w64 result with
+  | some span, some bytes => [⟨span, bytes⟩]
+  | _, _ => []
+
+end CallSite
+
+/-- A Core result can be written as a call's outcome: the final values encode at the sizes of the
+spans of their parameters, a result of class `none` is `()`, and any other result encodes, at the
+hidden buffer's size when it goes through one. This is proof-only evidence. -/
+structure Representable (call : CallSite) (r : Core.CallResult) : Prop where
+  /-- the finals encode at the sizes of their spans -/
+  finals : ∃ writes, finalWrites .w64 call.sig.params call.view.spans r.finals = some writes ∧
+    ∀ write ∈ writes, write.bytes.length = write.span.len
+  /-- the result takes the form its class asks -/
+  result : match call.conv.result with
+    | .none => r.result = .unit
+    | .words _ _ => (call.sig.result.encode .w64 r.result).isSome = true
+    | .hidden size => ∃ bytes, call.sig.result.encode .w64 r.result = some bytes ∧ bytes.length = size
+
+/-- The number held in bytes is below the bytes' range. -/
+theorem bytesToNat_lt : ∀ bytes : List UInt8, Core.Layout.bytesToNat bytes < 2 ^ (8 * bytes.length)
+  | [] => by simp [Core.Layout.bytesToNat]
+  | byte :: rest => by
+    have small := byte.toNat_lt
+    have restLt := bytesToNat_lt rest
+    simp only [Core.Layout.bytesToNat, List.length_cons]
+    rw [show 8 * (rest.length + 1) = 8 * rest.length + 8 by omega, Nat.pow_add]
+    omega
+
+/-- The convention of a signature takes the classes of its parameters and of its result. -/
+theorem Convention.ofSig_ok {sig : Core.Sig} {conv : Convention}
+    (ok : Convention.ofSig .w64 sig = .ok conv) :
+    paramClasses .w64 0 sig.params = .ok conv.params ∧
+      ResultClass.ofTy .w64 sig.result = .ok conv.result := by
+  simp only [Convention.ofSig, bind, Except.bind] at ok
+  split at ok
+  · cases ok
+  · split at ok
+    · cases ok
+    · rename_i params paramsOk _ result resultOk
+      cases ok
+      exact ⟨paramsOk, resultOk⟩
+
+namespace CallSite
+
+/-- The spans a call passes: those of its arguments, then the hidden buffer's. -/
+theorem view_spans (call : CallSite) :
+    call.view.spans =
+      (argsView .w64 call.mem call.conv.params call.sig.params call.vals
+        (paramWords call.conv call.words)).spans ++ (hiddenSpan call.conv call.words).toList := rfl
+
+/-- What `callView` checks when the input represents the arguments. -/
+theorem view_facts {call : CallSite} (represents : call.view.represents = true) :
+    call.words.length = call.conv.argWords ∧
+      (argsView .w64 call.mem call.conv.params call.sig.params call.vals
+        (paramWords call.conv call.words)).represents = true ∧
+      exclusiveApart call.view.spans = true := by
+  simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at represents
+  exact ⟨represents.1.1.1, represents.1.1.2, represents.2⟩
+
+end CallSite
+
+/-- The writes of a call's outcome: its finals', then its hidden result's. -/
+def allWrites (call : CallSite) (finals : List SpanWrite) (r : Core.CallResult) : List SpanWrite :=
+  finals ++ call.resultWrites r.result
+
+/-- The writes of a representable result are made at exactly the exclusive spans of the call, and
+each is as long as its span. -/
+theorem allWrites_spans {call : CallSite} (ok : call.Ok) {r : Core.CallResult}
+    (representable : Representable call r) {finals : List SpanWrite}
+    (finalsOk : finalWrites .w64 call.sig.params call.view.spans r.finals = some finals)
+    (lengths : ∀ write ∈ finals, write.bytes.length = write.span.len) :
+    (allWrites call finals r).map (·.span) = call.view.spans.filter (·.exclusive) ∧
+      ∀ write ∈ allWrites call finals r, write.bytes.length = write.span.len := by
+  obtain ⟨-, argsOk, -⟩ := call.view_facts ok.represents
+  have classes := (Convention.ofSig_ok ok.conv).1
+  rw [call.view_spans] at finalsOk ⊢
+  have argSpans := finalWrites_spans classes argsOk finalsOk
+  have result := representable.result
+  simp only [allWrites, CallSite.resultWrites, List.map_append, List.filter_append, argSpans,
+    List.mem_append]
+  -- the hidden buffer is an exclusive span, written with the result's bytes
+  cases conv : call.conv.result with
+  | hidden size =>
+    rw [conv] at result
+    obtain ⟨bytes, encoded, length⟩ := result
+    rcases words : call.words with _ | ⟨addr, rest⟩
+    · simp only [hiddenSpan, conv, words, Option.toList, List.filter_nil, List.map_nil,
+        List.append_nil, List.not_mem_nil, or_false]
+      exact ⟨trivial, lengths⟩
+    · simp only [hiddenSpan, conv, words, encoded, Option.toList, List.map_cons, List.map_nil,
+        List.filter_cons, ite_true, List.filter_nil, List.mem_cons, List.not_mem_nil, or_false,
+        true_and]
+      refine fun write member => ?_
+      rcases member with member | rfl
+      · exact lengths write member
+      · exact length
+  | _ =>
+    simp only [hiddenSpan, conv, Option.toList, List.filter_nil, List.map_nil, List.append_nil,
+      List.not_mem_nil, or_false]
+    exact ⟨trivial, lengths⟩
+
+/-- The canonical outcome of a representable result: the result's words, or the hidden pointer,
+and the memory with every write applied. -/
+theorem canonicalOutcome_eq {call : CallSite} (ok : call.Ok) {r : Core.CallResult}
+    (representable : Representable call r) {finals : List SpanWrite}
+    (finalsOk : finalWrites .w64 call.sig.params call.view.spans r.finals = some finals) :
+    ∃ results, canonicalOutcome .w64 call.sig call.conv call.words call.mem call.view.spans r =
+      some { results, mem := applyWrites call.mem (allWrites call finals r), world := r.world } ∧
+      placeResult .w64 call.sig call.conv call.words (applyWrites call.mem finals) r.result =
+        some (results, applyWrites call.mem (allWrites call finals r)) := by
+  obtain ⟨length, -, -⟩ := call.view_facts ok.represents
+  have result := representable.result
+  simp only [canonicalOutcome, writeFinals_of_finalWrites call.mem finalsOk, bind,
+    Option.bind_some, allWrites, applyWrites_append]
+  cases conv : call.conv.result with
+  | none =>
+    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv]
+  | words count size =>
+    rw [conv] at result
+    obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
+    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded]
+  | hidden size =>
+    rw [conv] at result
+    obtain ⟨bytes, encoded, -⟩ := result
+    rcases words : call.words with _ | ⟨first, rest⟩
+    · exfalso
+      simp [words, Convention.argWords, conv] at length
+      omega
+    simp [placeResult, CallSite.resultWrites, hiddenSpan, conv, encoded, words, applyWrites]
+
 end Millipede.Link
