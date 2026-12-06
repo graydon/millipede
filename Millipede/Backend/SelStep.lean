@@ -376,6 +376,10 @@ theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
   simp only [SelKit.selectInstr, Except.ok.injEq] at selected; subst selected
   obtain ⟨next, run, value, regs, writes, which⟩ := patterns.moveTo_runs _ _ mach _ _ _
     h.agrees.inBody (locOk_spot laws (h.locOk (loc := dst) (.inr (by simp [defsOf])))).1
+    (fun r e => by
+      rcases src with (_ | n) | _ <;> simp [SelCtx.src, SelCtx.spot] at e
+      subst e
+      exact .inl ((locOk_spot laws (h.locOk (.inl (by simp [usesOf, operandLocs])))).2.1 _ rfl).1)
     (h.srcValue laws src fun loc e => by simp [usesOf, e, operandLocs])
   exact h.reachesDef laws (by simp [defsOf]) (successors_next _ _ _ _ trivial) (h.straightRun run)
     (moveTo_stepDone laws writes which run.sp) value
