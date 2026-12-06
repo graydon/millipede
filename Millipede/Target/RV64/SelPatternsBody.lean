@@ -309,4 +309,153 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
   have notSp : resultReg (ctx.spot dst) ≠ .sp := fun h => spot.2.1 (by simp [h])
   exact ⟨next, run.codeSteps body.sp, run.straight.sp.trans body.sp, holds, run.patDone notSp⟩
 
+/-! ## Frame addresses, loads, stores and conditional jumps -/
+
+/-- The scratch registers are `t4`, `t5` and `t6`. -/
+theorem mem_scratch {r : Reg} (h : r ∈ [Reg.t4, .t5, .t6]) : r ∈ target.kit.conv.scratch := by
+  show r ∈ [Reg.t5, .t6, .t4]; simp at h ⊢; rcases h with h | h | h <;> simp [h]
+
+/-- A location's spot names an allocatable register, if any. -/
+theorem locOk_reg {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame loc) :
+    ∀ r, (Lin.Operand.loc (ctx.spot loc) : Src) = .loc (.reg r) → r ∈ regConv.allocatable :=
+  operandOk_reg (op := .loc loc) ok
+
+/-- **The address of a frame word goes to the destination**, through `t6` when the offset does not
+fit 12 bits. -/
+theorem frameAddr_runs : ∀ (ctx : SelCtx) pc base state dst total code,
+    target.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
+    target.InBody base ctx.frame.stackBytes state → target.LocOk ctx.frame dst →
+    ∃ next, target.Straight code state next ∧
+      target.spotValue next (ctx.spot dst) = some (BitVec.ofNat 64 (base.toNat + total)) ∧
+      target.PatDone ctx pc base (ctx.spot dst) state next := by
+  intro ctx pc base (state : MachState) dst total code hcode body dstOk
+  obtain rfl : code = selectFrameAddr (ctx.spot dst) total := (Except.ok.inj hcode).symm
+  have sp : state.get .sp = some base := body.sp
+  obtain ⟨dstOk, result, notScratch⟩ := locOk_spot dstOk
+  have notSp : resultReg (ctx.spot dst) ≠ .sp := fun h => result (by simp [h])
+  have notZero : resultReg (ctx.spot dst) ≠ .zero := fun h => result (by simp [h])
+  -- `sp` plus the offset, by `addi` or through `t6`
+  obtain ⟨computed, compute, value⟩ : ∃ computed, Runs (if total < 2048 then
+      [.imm .addi (resultReg (ctx.spot dst)) .sp total] else movImm scratch1 total ++
+      [.reg .add (resultReg (ctx.spot dst)) .sp scratch1]) [.t4, .t5, .t6, resultReg (ctx.spot dst)]
+      [] state computed ∧
+      computed.get (resultReg (ctx.spot dst)) = some (BitVec.ofNat 64 (base.toNat + total)) := by
+    split
+    · refine ⟨_, (Runs.imm (op := .addi) (imm := total) sp notSp).mono (by simp) (by simp), ?_⟩
+      simp [notZero, ImmOp.eval]; apply BitVec.eq_of_toNat_eq; simp
+    · obtain ⟨built, run, holds⟩ := movImm_runs (dst := .t6) (by decide) (by decide) total state
+      have add := Runs.reg (op := .add) (dst := resultReg (ctx.spot dst)) (lhs := .sp) (rhs := .t6)
+        (by rw [run.get (by decide)]; exact sp) holds notSp
+      refine ⟨_, (run.append add).mono (by simp) (by simp), ?_⟩
+      simp [notZero, RegOp.eval]; apply BitVec.eq_of_toNat_eq; simp
+  obtain ⟨next, finish, holds⟩ := finish_runs (body.of_writes compute.writes compute.straight.sp)
+    dstOk notScratch value
+  have run := (compute.append finish).mono (regs' := [.t4, .t5, .t6, resultReg (ctx.spot dst)])
+    (words' := target.spotWords base (ctx.spot dst)) (by simp) (by simp)
+  exact ⟨next, run.straight, holds, run.patDone notSp⟩
+
+/-- **A load puts the word it reads in the destination**: the address into a register, the load
+through `addressFor`, and the result to the destination. -/
+theorem load_runs : ∀ (ctx : SelCtx) pc base state dst width addr offset code a value,
+    target.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
+    target.InBody base ctx.frame.stackBytes state → target.LocOk ctx.frame dst →
+    target.OperandOk ctx.frame addr → target.srcValue state (ctx.src addr) = some a →
+    loadWord 64 (target.mem state) width.bytes (effectiveAddr a offset) = some value →
+    ∃ next, target.Straight code state next ∧ target.spotValue next (ctx.spot dst) = some value ∧
+      target.PatDone ctx pc base (ctx.spot dst) state next := by
+  intro ctx pc base (state : MachState) dst width addr offset code a value hcode body dstOk addrOk
+    ha loaded
+  obtain rfl : code = selectLoad (ctx.spot dst) width (ctx.src addr) offset :=
+    (Except.ok.inj hcode).symm
+  obtain ⟨dstOk, result, notScratch⟩ := locOk_spot dstOk
+  have notSp : resultReg (ctx.spot dst) ≠ .sp := fun h => result (by simp [h])
+  have notZero : resultReg (ctx.spot dst) ≠ .zero := fun h => result (by simp [h])
+  obtain ⟨addrIn, runAddr, holdsAddr, okAddr⟩ := toReg_runs (.inl rfl) (operandOk_reg addrOk) ha
+  have mem : addrIn.mem = state.mem := runAddr.writes.mem_eq
+  obtain ⟨read, load, value⟩ := loadAt_runs (width := width) (okAddr.not_mem .t4 (.inl rfl)) notZero
+    notSp holdsAddr offset (by rw [mem]; exact loaded)
+  have bodyRead := (body.of_writes runAddr.writes runAddr.straight.sp).of_writes load.writes
+    load.straight.sp
+  obtain ⟨next, finish, holds⟩ := finish_runs bodyRead dstOk notScratch value
+  have run := ((runAddr.append load).append finish).mono (regs' := [.t4, .t5, .t6, resultReg (ctx.spot dst)])
+    (words' := target.spotWords base (ctx.spot dst)) (by simp) (by simp)
+  exact ⟨next, by simpa only [selectLoad, scratch0, List.append_assoc] using run.straight, holds,
+    run.patDone notSp⟩
+
+/-- **A store writes the memory as Lin's store does**: the stored word into `t6` or its own
+register, the address into `t5` or its own, and the store through `addressFor`. -/
+theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
+    target.kit.store ctx width (ctx.src addr) offset (ctx.src src) = .ok code →
+    target.InBody base ctx.frame.stackBytes state →
+    target.OperandOk ctx.frame addr → target.OperandOk ctx.frame src →
+    target.srcValue state (ctx.src addr) = some a → target.srcValue state (ctx.src src) = some value →
+    storeWord (target.mem state) width.bytes (effectiveAddr a offset) value = some mem →
+    ∃ next, target.Straight code state next ∧ target.mem next = mem ∧
+      (∀ a, target.undef next a = false) ∧
+      ∃ regs, target.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ target.kit.conv.scratch := by
+  intro ctx base (state : MachState) width addr offset src code a value mem hcode body addrOk srcOk
+    ha hv stored
+  obtain rfl : code = selectStore width (ctx.src addr) offset (ctx.src src) :=
+    (Except.ok.inj hcode).symm
+  obtain ⟨writable, rfl⟩ := SelTarget.storeWord_some.mp stored
+  -- the word, then the address, each kept by what follows
+  obtain ⟨srcIn, runSrc, holdsSrc, okSrc⟩ := toReg_runs (.inr rfl) (operandOk_reg srcOk) hv
+  obtain ⟨addrIn, runAddr, holdsAddr, okAddr⟩ := toReg_runs (.inl rfl) (operandOk_reg addrOk) (by
+    rw [srcValue_kept runSrc fun r e => ?_]; exact ha
+    have := operandOk_reg addrOk r e; simp; constructor <;> rintro rfl <;> revert this <;> decide)
+  have srcKept : addrIn.get (toReg .t6 (ctx.src src)).reg = some value := by
+    rw [runAddr.get]; exact holdsSrc
+    simpa using ⟨okSrc.not_mem .t4 (.inl rfl), okSrc.not_mem .t5 (.inr (by decide))⟩
+  have mem : addrIn.mem = state.mem := (runSrc.writes.trans runAddr.writes).mem_eq
+  obtain ⟨next, store, memNext, -⟩ := storeAt_runs (width := width) (okAddr.not_mem .t4 (.inl rfl))
+    (okSrc.not_mem .t4 (.inl rfl)) holdsAddr srcKept offset (by rw [mem]; exact writable)
+  have run := ((runSrc.append runAddr).append store).mono (regs' := [.t4, .t5, .t6]) (by simp)
+    (fun _ h => h)
+  refine ⟨next, by simpa only [selectStore, scratch0, scratch1, List.append_assoc] using run.straight,
+    by rw [target_mem, memNext, mem]; rfl, fun _ => rfl, _, run.writes.toRegWrites,
+    fun r hr => mem_scratch hr⟩
+
+/-- **A conditional jump on a register or frame word** branches when it is nonzero, after
+bringing it into a register. -/
+theorem jnz_runs : ∀ (ctx : SelCtx) base state loc l value,
+    target.InBody base ctx.frame.stackBytes state → target.LocOk ctx.frame loc →
+    target.spotValue state (ctx.spot loc) = some value →
+    ∃ pre branch holds next, target.kit.jnz (.loc (ctx.spot loc)) l = pre ++ [branch] ∧
+      target.ctl branch = .branch holds l ∧ target.Straight pre state next ∧
+      holds next = some (value != 0) ∧
+      ∃ regs, target.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ target.kit.conv.scratch := by
+  intro ctx base (state : MachState) loc l value body locOk holds
+  obtain ⟨next, run, holdsReg, -⟩ := toReg_runs (value := value) (.inl rfl) (locOk_reg locOk) holds
+  exact ⟨_, .branch .ne (toReg .t5 (.loc (ctx.spot loc))).reg .zero l, _, next, rfl, rfl,
+    run.straight, by simp [holdsReg, Cond.eval], _, run.writes,
+    fun (r : Reg) hr => mem_scratch (by
+      have hr : r ∈ [Reg.t4, .t5] := hr; simp at hr; rcases hr with rfl | rfl <;> decide)⟩
+
+/-- **A comparison and jump** branches when the comparison holds, after bringing both operands
+into registers. -/
+theorem jcmp_runs : ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
+    target.InBody base ctx.frame.stackBytes state →
+    target.OperandOk ctx.frame lhs → target.OperandOk ctx.frame rhs →
+    target.srcValue state (ctx.src lhs) = some x → target.srcValue state (ctx.src rhs) = some y →
+    ∃ pre branch holds next, target.kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) l = pre ++ [branch] ∧
+      target.ctl branch = .branch holds l ∧ target.Straight pre state next ∧
+      holds next = some (cmp.eval x y) ∧
+      ∃ regs, target.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ target.kit.conv.scratch := by
+  intro ctx base (state : MachState) cmp lhs rhs l x y body lhsOk rhsOk hx hy
+  obtain ⟨lhsIn, runLhs, holdsLhs, okLhs⟩ := toReg_runs (.inl rfl) (operandOk_reg lhsOk) hx
+  obtain ⟨rhsIn, runRhs, holdsRhs, -⟩ := toReg_runs (.inr rfl) (operandOk_reg rhsOk) (by
+    rw [srcValue_kept runLhs fun r e => ?_]; exact hy
+    have := operandOk_reg rhsOk r e; simp; constructor <;> rintro rfl <;> revert this <;> decide)
+  have lhsKept : rhsIn.get (toReg .t5 (ctx.src lhs)).reg = some x := by
+    rw [runRhs.get]; exact holdsLhs
+    simpa using ⟨okLhs.not_mem .t4 (.inl rfl), okLhs.not_mem .t6 (.inr (by decide))⟩
+  have run := (runLhs.append runRhs).mono (regs' := [.t4, .t5, .t6]) (by simp) (fun _ h => h)
+  refine ⟨_, branchOf cmp (toReg .t5 (ctx.src lhs)).reg (toReg .t6 (ctx.src rhs)).reg l,
+    match target.ctl (branchOf cmp (toReg .t5 (ctx.src lhs)).reg (toReg .t6 (ctx.src rhs)).reg l) with
+      | .branch holds _ => holds
+      | _ => fun _ => none, rhsIn, rfl, ?_, run.straight, ?_, _, run.writes,
+    fun r hr => mem_scratch hr⟩
+  all_goals cases cmp <;> simp [branchOf, target, lhsKept, holdsRhs, Cond.eval, Lin.Cmp.eval]
+  all_goals omega
+
 end Millipede.RV64
