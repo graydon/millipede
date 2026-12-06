@@ -92,6 +92,13 @@ do what a C compiler would do, and preserve modularity.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.
+- A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
+  `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
+  would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
+  notations, `infix`/`prefix`/`postfix`, syntax categories, macro attributes, command and term
+  quotations, and every `syntax`, `macro` and `macro_rules` that is not a one-line tactic form.
+  Tactic macros are kept because a tactic only builds a proof, which the kernel and `checkSealed`
+  judge.
 
 - Modularity was declared closed when an independent closure audit found no whole-program route
   within the threat model above, after eight audits whose findings were each fixed with a test

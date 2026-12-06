@@ -449,8 +449,7 @@ open Core
 /-- Unfold Core's evaluation of a call of a function, with the facts and definitions `extra`. -/
 syntax "core_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
-macro_rules
-  | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
+macro_rules | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
       Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
       State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
       finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
