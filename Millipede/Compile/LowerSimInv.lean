@@ -601,9 +601,6 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width
   /-- the destination may receive the term's value -/
   dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest target
-  /-- a term lowered into the home of a place is the right side of an assignment, which assigns
-  no variable bound outside it -/
-  placeKept : ∀ path, target = .place path → Check.assignsOutside 0 e = false
 
 /-- The lowered code of a term simulates it: from related states, when the Core term finishes,
 some run of its Flat code finishes the same way, with the states related after it. -/

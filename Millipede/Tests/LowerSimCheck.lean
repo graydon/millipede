@@ -464,8 +464,7 @@ def beforeB (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
       (Borrow.NoAlias.visits call.run.core p.exp p.st).all (·.sound .w64) &&
       (match ty with
         | some t => destOkB call.run p.scope p.alloc fst t p.dest p.target
-        | none => true) &&
-      (p.target == .fresh || !Check.assignsOutside 0 p.exp)
+        | none => true)
   | _, _ => false
 
 /-- `Finish`'s check at a point: the term's lowered code, run from the point's Flat state,

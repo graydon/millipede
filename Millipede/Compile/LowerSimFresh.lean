@@ -13,8 +13,9 @@ run a Flat sequence. `Inv.realloc` moves `Inv` to another allocation state whose
 holds, which `Allocated.grow` gives for a later state. `Inv.frame` says that `Inv` reads only the
 cells' slots, so writing a fresh slot keeps it. `Keeps.weaken`, `Keeps.trans` and
 `DestOk.keep` carry what a part leaves alone and where a destination is across a part that
-writes no destination, and `Finish.after` puts a prefix that keeps what it must in front of a
-term's code. `Callees.mono` gives a part the callees of the whole.
+writes no destination, and `Finish.after` puts a `Prefix`, code that keeps what it must, in front
+of a term's code. `OnlyFresh` is code that changes only temporaries, such as the code
+`atomOperand_word` runs for an atom. `Callees.mono` gives a part the callees of the whole.
 -/
 
 @[expose] public section
@@ -237,28 +238,42 @@ theorem Finish.restart {width : Width} {run : Run width} {scope : Scope} {alloc 
   | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
   | .ret vals fst, h => exact h
 
-/-- A term's finish from the state after a prefix that writes no destination and leaves alone
-what it must, lowered before the term, is the finish from the state before the prefix. -/
+/-- What a term's code that runs a prefix and then a part, from `fst₀` through `fst₁`, needs of
+the prefix: it writes no destination and keeps what every term keeps, it was lowered from `a` and
+the part from `b`, the cells lie in storage allocated before `a`, and when the term has a type the
+prefix keeps the slot of its destination's address. This is proof-only evidence. -/
+structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc)
+    (ty : Option Ty) (dest : Dest) (fst₀ fst₁ : Flat.State width.bits) : Prop where
+  /-- the prefix keeps what every term keeps -/
+  keeps : Keeps run scope a none .none fst₀ fst₁
+  /-- the part was lowered after the prefix -/
+  grows : Alloc.Grows a b
+  /-- the cells lie in storage allocated before the prefix -/
+  allocated : Allocated run scope a
+  /-- the prefix keeps the slot of the destination's address -/
+  destKept : ∀ t, ty = some t → ∀ n ∈ destReads dest, fst₁.frame.slots n = fst₀.frame.slots n
+
+/-- A part's finish from the state after a prefix is the finish of the term made of both from
+the state before the prefix. -/
 theorem Finish.after {width : Width} {run : Run width} {scope : Scope} {a b : Alloc}
-    {ty ty' : Option Ty} {dest : Dest} {target : Target} {fst₀ fst₁ : Flat.State width.bits}
+    {ty : Option Ty} {dest : Dest} {target : Target} {fst₀ fst₁ : Flat.State width.bits}
     {out : Core.Outcome} {o : Flat.Outcome width.bits}
     (h : Finish run scope b ty dest target fst₁ out o)
-    (prefixKeeps : Keeps run scope a ty' .none fst₀ fst₁) (grows : Alloc.Grows a b)
-    (allocated : Allocated run scope a)
-    (destKept : ∀ t, ty = some t → ∀ n ∈ destReads dest, fst₁.frame.slots n = fst₀.frame.slots n) :
+    (pre : Prefix run scope a b ty dest fst₀ fst₁) :
     Finish run scope a ty dest target fst₀ out o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
-    refine ⟨prefixKeeps.trans keeps grows destKept, ?_⟩
+    refine ⟨pre.keeps.trans keeps pre.grows pre.destKept, ?_⟩
     revert rest
     split
     · split
-      · rintro ⟨some, inv, holds⟩; exact ⟨some, inv.realloc allocated, holds⟩
-      · rintro ⟨some, st', set, inv⟩; exact ⟨some, st', set, inv.realloc allocated⟩
+      · rintro ⟨some, inv, holds⟩; exact ⟨some, inv.realloc pre.allocated, holds⟩
+      · rintro ⟨some, st', set, inv⟩; exact ⟨some, st', set, inv.realloc pre.allocated⟩
     · exact id
   | .branch depth fst, ⟨keeps, signal, inv⟩ =>
-    exact ⟨prefixKeeps.trans keeps grows destKept, signal, inv.realloc allocated⟩
-  | .ret vals fst, ⟨v, signal, returns, inv⟩ => exact ⟨v, signal, returns, inv.realloc allocated⟩
+    exact ⟨pre.keeps.trans keeps pre.grows pre.destKept, signal, inv.realloc pre.allocated⟩
+  | .ret vals fst, ⟨v, signal, returns, inv⟩ =>
+    exact ⟨v, signal, returns, inv.realloc pre.allocated⟩
 
 /-- A part that writes no destination and does not finish normally finishes as a term around it
 that starts from the same state, and its Flat code does not fall through. -/
@@ -547,12 +562,20 @@ theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {allo
 
 /-! ## Callees -/
 
-/-- A term whose calls are among another's has the other's callees. -/
+/-- The calls of a part of a term are among the term's. This is proof-only evidence. -/
+structure SitesWithin (part whole : Exp) : Prop where
+  /-- the Millipede calls -/
+  fns : ∀ x ∈ callSites part, x ∈ callSites whole
+  /-- the C calls -/
+  externs : ∀ x ∈ externSites part, x ∈ externSites whole
+  /-- the system calls -/
+  syscalls : ∀ x ∈ syscallSites part, x ∈ syscallSites whole
+
+/-- A part of a term has the term's callees. -/
 theorem Callees.mono {width : Width} {run : Run width} {e e' : Exp} (h : Callees run e)
-    (fns : ∀ x ∈ callSites e', x ∈ callSites e) (externs : ∀ x ∈ externSites e', x ∈ externSites e)
-    (syscalls : ∀ x ∈ syscallSites e', x ∈ syscallSites e) : Callees run e' where
-  fns sym sig mem := h.fns sym sig (fns _ mem)
-  externs sym sig mem := h.externs sym sig (externs _ mem)
-  syscalls number sig mem := h.syscalls number sig (syscalls _ mem)
+    (within : SitesWithin e' e) : Callees run e' where
+  fns sym sig mem := h.fns sym sig (within.fns _ mem)
+  externs sym sig mem := h.externs sym sig (within.externs _ mem)
+  syscalls number sig mem := h.syscalls number sig (within.syscalls _ mem)
 
 end Millipede.Lower.Sim
