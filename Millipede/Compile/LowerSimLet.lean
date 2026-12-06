@@ -198,47 +198,20 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
           by simp [homeEq]⟩
         slotsAbove := by simp [destSlots]
         bytesAbove := by simp [destCell] }⟩
-  | slot word =>
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .slot alloc.nextSlot, true⟩ := by
-      simp only [varCell, homeEq, writable]; split <;> simp_all [Ty.isWord]
+  | slot _ | pair _ _ _ =>
     refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-      { dest := ⟨by simpa [destSlots] using (newSlot _ (Nat.le_refl _)).2, by simpa [destFits],
-          fun _ => ⟨by simpa [destSlots] using (newSlot _ (Nat.le_refl _)).1,
-            by simp [destCell, Cell.span]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
-        holds := fun homeOf fstB v _ _ h => by rw [vc]; exact h _ (by simp [destCell])
-        fresh := fun a₃ grows fitsAll =>
-          ⟨(⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows alloc
-              { alloc with nextSlot := alloc.nextSlot + 1 }).trans grows, fitsAll,
-            fun n hn => by
-              simp only [vc, Cell.slots, List.mem_singleton] at hn
-              have := grows.slots; simp only at this; omega,
-            by simp [homeEq]⟩
-        slotsAbove := by simp [destSlots]
-        bytesAbove := by simp [destCell, Cell.span] }⟩
-  | pair exclusive elem slice =>
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .pair alloc.nextSlot, true⟩ := by
-      simp [varCell, homeEq, writable, slice]
-    refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-      { dest := ⟨fun n hn => by
-            simp only [destSlots, List.mem_cons, List.not_mem_nil, or_false] at hn
-            rcases hn with rfl | rfl
-            · exact ⟨by simp, (newSlot _ (Nat.le_refl _)).2⟩
-            · exact ⟨by simp, (newSlot _ (Nat.le_succ _)).2⟩, by simp [destFits, slice],
-          fun _ => ⟨fun n hn => by
-            simp only [destSlots, List.mem_cons, List.not_mem_nil, or_false] at hn
-            rcases hn with rfl | rfl
-            · exact (newSlot _ (Nat.le_refl _)).1
-            · exact (newSlot _ (Nat.le_succ _)).1, by simp [destCell, Cell.span]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
-        holds := fun homeOf fstB v _ _ h => by rw [vc]; exact h _ (by simp [destCell])
-        fresh := fun a₃ grows fitsAll =>
-          ⟨(⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows alloc
-              { alloc with nextSlot := alloc.nextSlot + 2 }).trans grows, fitsAll,
-            fun n hn => by
-              simp only [vc, Cell.slots, List.mem_cons, List.not_mem_nil, or_false] at hn
-              have := grows.slots; simp only at this; omega,
-            by simp [homeEq]⟩
+      { dest := ⟨fun n hn => ⟨by simp [destSlots] at hn ⊢; omega,
+            (newSlot n (by simp [destSlots] at hn; omega)).2⟩, by simp_all [destFits],
+          fun _ => ⟨fun n hn => (newSlot n (by simp [destSlots] at hn; omega)).1,
+            by simp [destCell, Cell.span]⟩, nofun, nofun, by simp⟩
+        holds := fun homeOf fstB v _ _ h => h _ (by
+          simp only [destCell, varCell, homeEq, writable]; split <;> simp_all [Ty.isWord])
+        fresh := fun a₃ grows fitsAll => by
+          have := grows.slots
+          simp only at this
+          refine ⟨⟨by omega, grows.top, grows.size, grows.fit⟩, fitsAll, fun n hn => ?_, by simp [homeEq]⟩
+          simp only [varCell, homeEq, writable] at hn
+          split at hn <;> simp_all [Cell.slots, Ty.isWord] <;> omega
         slotsAbove := by simp [destSlots]
         bytesAbove := by simp [destCell, Cell.span] }⟩
   | frame off a notSlice notUnit alloc' =>
@@ -283,35 +256,24 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
         slotsAbove := by simp [destSlots]; omega
         bytesAbove := fun cell hc s hs pos => ?_ }⟩
     · cases hty : nv.ty <;> simp_all [destFits]
-    · simp only [destCell, Option.some.injEq] at hc
-      subst hc
-      simp only [Cell.span, Option.some.injEq] at hs
-      subst hs
-      simp only at pos
+    · cases hc; cases hs
       rw [eff fst' rfl pos]
       exact ⟨by simp, by simp; omega, span.1⟩
-    · simp only [Dest.mem.injEq] at hd
-      obtain ⟨rfl, rfl⟩ := hd
+    · cases hd
       simp [fst', dataAddr, Nat.mod_eq_of_lt (show run.dataAddr + off < 2 ^ width.bits by omega)]
       omega
     · -- the home's bytes are where the destination's address slot points
-      have holds := h _ rfl
       rw [vc]
-      obtain ⟨bytes, enc, read⟩ := holds
+      obtain ⟨bytes, enc, read⟩ := h _ rfl
       refine ⟨bytes, enc, ?_⟩
       have len := Ty.encodeIn_length width homeOf nv.ty v bytes enc
       by_cases pos : 0 < nv.ty.size width
       · rwa [eff fstB (same a.nextSlot (by simp [destReads])) pos] at read
       · rw [show bytes.length = 0 by omega] at read ⊢
-        simp [Memory.readBytes] at read ⊢
-        exact read
-    · simp only [destCell, Option.some.injEq] at hc
-      subst hc
-      simp only [Cell.span, Option.some.injEq] at hs
-      subst hs
-      simp only at pos ⊢
+        simpa [Memory.readBytes] using read
+    · cases hc; cases hs
       rw [eff fst' rfl pos]
-      omega
+      simp only; omega
 
 /-! ## Moving between the scopes of a `let` -/
 
