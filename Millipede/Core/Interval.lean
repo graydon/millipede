@@ -411,40 +411,15 @@ theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {
 /-- A value described by the abstract value of an array's elements is such an element. -/
 theorem AVal.elemHolds_of_ofElem {width : Width} {elem : Option Scalar} {v : Val}
     (h : (AVal.ofElem elem).Holds width v) : AVal.ElemHolds width elem v := by
-  cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢
-  obtain ⟨n, rfl, _, h3⟩ := h
-  exact ⟨n, rfl, h3⟩
+  cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢; grind
 
 /-! ## Reads and writes of variables -/
 
+/-- The cell at the level of variable `idx` is that variable's cell. -/
 theorem State.cellAt_var {st : State} {idx : Nat} (h : idx < st.cells.length) :
     st.cellAt (st.cells.length - 1 - idx) = st.cells[idx]? := by
   simp only [State.cellAt]
   rw [ite_eq_left (by omega), show st.cells.length - 1 - (st.cells.length - 1 - idx) = idx by omega]
-
-/-- The value at a path that starts at variable `idx` is selected from that variable's cell. -/
-theorem State.get_var {st : State} {idx : Nat} {sel : List Nat} (h : idx < st.cells.length) :
-    st.get ⟨st.cells.length - 1 - idx, sel⟩ = (st.cells[idx]?).bind (·.get sel) := by
-  simp only [State.get, State.cellAt_var h]
-  cases st.cells[idx]? <;> rfl
-
-/-- A write at a path that starts at variable `idx` replaces part of that variable's cell. -/
-theorem State.set_var {st : State} {idx : Nat} {sel : List Nat} {v : Val}
-    (h : idx < st.cells.length) :
-    st.set ⟨st.cells.length - 1 - idx, sel⟩ v =
-      match st.cells[idx]? with
-      | some cell => (cell.set sel v).map fun cell' => { st with cells := st.cells.set idx cell' }
-      | none => none := by
-  simp only [State.set, State.cellAt_var h]
-  rw [show st.cells.length - 1 - (st.cells.length - 1 - idx) = idx by omega]
-  cases st.cells[idx]? with
-  | none => rfl
-  | some cell => dsimp only; cases cell.set sel v <;> rfl
-
-/-- A variable that exists resolves to the path of its cell. -/
-theorem Place.resolve_var {width : Width} {st : State} {idx : Nat} (h : idx < st.cells.length) :
-    (Place.var idx).resolve width st = some ⟨st.cells.length - 1 - idx, []⟩ := by
-  simp [Place.resolve, h]
 
 /-- A read that the analysis accepts resolves to a path holding a value its abstract value
 describes. -/
@@ -454,32 +429,23 @@ theorem Place.checkRead_sound {width : Width} (vars : Described width) {p : Plac
       av.Holds width v := by
   -- the proof works on the parts of `vars`
   obtain ⟨env, st, hs⟩ := vars
-  have hlen := hs.length_eq
   match p, h with
   | .var idx, h =>
     obtain ⟨v, hv, hh⟩ := hs.get h
-    have hi : idx < st.cells.length := by
-      have := (List.getElem?_eq_some_iff.mp hv).1; exact this
-    exact ⟨_, v, Place.resolve_var hi, by simp [State.get_var hi, hv, Val.get], hh⟩
+    have hi := (List.getElem?_eq_some_iff.mp hv).1
+    exact ⟨⟨st.cells.length - 1 - idx, []⟩, v, by simp [Place.resolve, hi],
+      by simp [State.get, State.cellAt_var hi, hv, Val.get], hh⟩
   | .index (.var idx) a, h =>
     simp only [Place.checkRead] at h
-    split at h
-    · rename_i elem len lo hi hidx hrange
-      split at h
-      · cases h
-        rename_i hlt
-        obtain ⟨cell, hcell, elems, rfl, hlen', helems⟩ := hs.get hidx
-        have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp hcell).1
-        obtain ⟨⟨r, i, lower, hhi, fits⟩, hr, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
-        subst hr
-        have hk : i < elems.length := by dsimp only at hhi; omega
-        refine ⟨⟨st.cells.length - 1 - idx, [i]⟩, elems[i], ?_, ?_,
-          AVal.holds_ofElem (helems _ (List.getElem_mem hk))⟩
-        · simp only [Place.resolve, ite_eq_left hi, hi']
-          simp [State.get_var hi, hcell, Val.get, hk]
-        · simp [State.get_var hi, hcell, Val.get, hk]
-      · cases h
-    · cases h
+    split at h <;> (try split at h) <;> cases h
+    rename_i elem len lo hi hidx hrange _
+    obtain ⟨cell, hcell, elems, rfl, rfl, helems⟩ := hs.get hidx
+    obtain ⟨hi, hcell'⟩ := List.getElem?_eq_some_iff.mp hcell
+    obtain ⟨⟨_, i, _, hhi, _⟩, rfl, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
+    have hk : i < elems.length := by dsimp only at hhi; omega
+    refine ⟨⟨st.cells.length - 1 - idx, [i]⟩, elems[i], ?_, ?_,
+      AVal.holds_ofElem (helems _ (List.getElem_mem hk))⟩ <;>
+      simp [Place.resolve, hi, hi', State.get, State.cellAt_var hi, hcell', Val.get, hk]
 
 /-- A value with an abstract value that describes it. This is a mix: `abstract` and `val` are
 data, `holds` is proof. -/
@@ -520,35 +486,32 @@ theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Pla
   match p, h with
   | .var idx, h =>
     simp only [Place.checkWrite] at h
-    split at h
-    · rename_i a ha
-      obtain ⟨cell, hcell, _⟩ := hs.get ha
-      have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp hcell).1
-      refine ⟨⟨_, { st with cells := st.cells.set idx v }, Place.resolve_var hi,
-        by simp [State.set_var hi, hcell, Val.set], ?_, rfl⟩⟩
-      exact hs.set ha (AVal.holds_of_le h hv)
-    · cases h
+    split at h <;> try contradiction
+    rename_i a ha
+    obtain ⟨cell, hcell, _⟩ := hs.get ha
+    have hi := (List.getElem?_eq_some_iff.mp hcell).1
+    have hroot := Nat.sub_sub_self (by omega : idx ≤ st.cells.length - 1)
+    exact ⟨⟨⟨st.cells.length - 1 - idx, []⟩, { st with cells := st.cells.set idx v },
+      by simp [Place.resolve, hi], by simp [State.set, State.cellAt_var hi, hcell, Val.set, hroot],
+      hs.set ha (AVal.holds_of_le h hv), rfl⟩⟩
   | .index (.var idx) a, h =>
     simp only [Place.checkWrite] at h
-    split at h
-    · rename_i elem len lo hi hidx hrange
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨hlt, hle⟩ := h
-      obtain ⟨cell, hcell, elems, rfl, hlen', helems⟩ := hs.get hidx
-      have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp hcell).1
-      obtain ⟨⟨r, i, lower, hhi, fits⟩, hr, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
-      subst hr
-      have hk : i < elems.length := by dsimp only at hhi; omega
-      refine ⟨⟨⟨st.cells.length - 1 - idx, [i]⟩,
-        { st with cells := st.cells.set idx (.agg (elems.set i v)) }, ?_,
-        by simp [State.set_var hi, hcell, Val.set, hk], ?_, rfl⟩⟩
-      · simp only [Place.resolve, ite_eq_left hi, hi']
-        simp [State.get_var hi, hcell, Val.get, hk]
-      · refine hs.set hidx ⟨_, rfl, by simp [hlen'], fun x hx => ?_⟩
-        rcases List.mem_or_eq_of_mem_set hx with hx | rfl
-        · exact helems x hx
-        · exact AVal.elemHolds_of_ofElem (AVal.holds_of_le hle hv)
-    · cases h
+    split at h <;> try contradiction
+    rename_i elem len lo hi hidx hrange
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨cell, hcell, elems, rfl, rfl, helems⟩ := hs.get hidx
+    obtain ⟨hi, hcell'⟩ := List.getElem?_eq_some_iff.mp hcell
+    obtain ⟨⟨_, i, _, hhi, _⟩, rfl, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
+    have hk : i < elems.length := by dsimp only at hhi; omega
+    have hroot := Nat.sub_sub_self (by omega : idx ≤ st.cells.length - 1)
+    refine ⟨⟨⟨st.cells.length - 1 - idx, [i]⟩,
+      { st with cells := st.cells.set idx (.agg (elems.set i v)) },
+      by simp [Place.resolve, hi, hi', State.get, State.cellAt_var hi, hcell', Val.get, hk],
+      by simp [State.set, State.cellAt_var hi, hcell, Val.set, hk, hroot],
+      hs.set hidx ⟨_, rfl, by simp, fun x hx => ?_⟩, rfl⟩⟩
+    rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+    · exact helems x hx
+    · exact AVal.elemHolds_of_ofElem (AVal.holds_of_le h.2 hv)
 
 /-- Dropping the innermost variable keeps the others described. -/
 theorem AEnv.Sound.tail {width : Width} {a : AVal} {env : AEnv} {cells : List Val}
