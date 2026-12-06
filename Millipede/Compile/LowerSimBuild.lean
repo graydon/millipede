@@ -23,6 +23,16 @@ open Millipede.Core
 def overlay (L : List UInt8) (off : Nat) (b : List UInt8) : List UInt8 :=
   L.take off ++ b ++ L.drop (off + b.length)
 
+/-- Bytes zero over `[lo, hi)` stay zero there when bytes are written before `lo`. -/
+theorem overlay_zero {L b : List UInt8} {off lo hi : Nat}
+    (zero : ∀ i (h : i < L.length), lo ≤ i → i < hi → L[i] = 0) (before : off + b.length ≤ lo) :
+    ∀ i (h : i < (overlay L off b).length), lo ≤ i → i < hi → (overlay L off b)[i] = 0 := by
+  intro i h lo' hi'
+  simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
+    List.length_append, List.length_take, List.length_drop] at h ⊢
+  repeat' split
+  all_goals first | omega | (apply zero <;> omega)
+
 /-- The bytes `L` with the encoding of each part written over them at its offset, or `none` when
 a part has no encoding of its type. -/
 def writeParts (width : Width) (homeOf : Path → Option PathHome) :
@@ -131,11 +141,7 @@ theorem writeParts_fields : ∀ (fields : TyList) (vs : List Val) (offset : Nat)
     obtain ⟨later, hlater, rfl⟩ := writeParts_fields ts rest _ _ L'
       (by simpa [TyList.toList] using len)
       (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega)
-      (fun i h lo hi => by
-        simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
-          List.length_append, List.length_take, List.length_drop] at h ⊢
-        repeat' split
-        all_goals first | omega | (apply zero <;> omega)) write
+      (overlay_zero (fun i h _ _ => zero i h (by omega) (by omega)) (by omega)) write
     have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
     refine ⟨Layout.zeros gap ++ here ++ later, ?_, ?_⟩
     · simp only [TyList.encodeFieldsIn, hhere, hlater, hs, Ty.align, Ty.size, Nat.add_sub_cancel_left]
@@ -165,11 +171,7 @@ theorem writeParts_elems {elem : Ty} : ∀ (vs : List Val) (off : Nat) (L L' : L
     rw [shift] at write
     obtain ⟨cs, hcs, rfl⟩ := writeParts_elems rest (off + elem.size width) _ L'
       (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega)
-      (fun i h lo hi => by
-        simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
-          List.length_append, List.length_take, List.length_drop] at h ⊢
-        repeat' split
-        all_goals first | omega | (apply zero <;> omega)) write
+      (overlay_zero (fun i h _ _ => zero i h (by omega) (by omega)) (by omega)) write
     have flen := mapM_flatten_length (Ty.encodeIn_length width homeOf elem) rest cs hcs
     have zero' := overlay_overlay (L := L) (b := c) (c := cs.flatten) (off := off) (gap := 0)
       (by omega) (fun i h lo hi => zero i h lo (by omega))
