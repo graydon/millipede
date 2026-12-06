@@ -372,3 +372,230 @@ end Writes
 end X64
 
 end Millipede
+
+namespace Millipede.X64
+
+open Millipede.Lin (Loc)
+
+/-! ## Words of the frame that Lin does not see -/
+
+/-- The data block lies below the saved registers and the return address. -/
+theorem Frame.dataOffset_le_stackBytes (frame : Frame) : frame.dataOffset ≤ frame.bodyBytes ∧
+    frame.bodyBytes ≤ frame.stackBytes := by
+  have := frame.data_below_saved
+  simp only [Frame.stackBytes, Frame.rbpOffset]
+  omega
+
+/-- Whether the eight bytes at `w` lie in the frame below its data block, in the outgoing
+arguments, the save slots or the spill slots, which Lin does not see. -/
+def FrameAt.Private (frameAt : FrameAt) (frame : Frame) (w : Nat) : Prop :=
+  frameAt.rsp.toNat ≤ w ∧ w + 8 ≤ frameAt.rsp.toNat + frame.dataOffset
+
+/-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved
+area. -/
+theorem FrameAt.private_byte {frameAt : FrameAt} {frame : Frame} {w a : Nat}
+    (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + 8)
+    (frameTop : frameAt.rsp.toNat + frame.stackBytes = frameAt.top)
+    (below : frameAt.low ≤ frameAt.rsp.toNat) :
+    inRange frameAt.low (frameAt.top - frameAt.low) a = true ∧
+      frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
+  have := frame.dataOffset_le_stackBytes
+  unfold Private at priv
+  have range : inRange frameAt.low (frameAt.top - frameAt.low) a = true := by
+    simp [inRange]; omega
+  refine ⟨range, ?_, ?_⟩
+  · simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
+  · simp [FrameAt.savedArea, inRange]; omega
+
+/-- A byte that a private word holds is not one of a run of bytes that Lin may read. -/
+theorem MemView.not_private {linMem machMem : Memory} {frameAt : FrameAt} {frame : Frame}
+    (view : MemView linMem machMem (frameAt.hidden frame)) {a : Nat}
+    (readable : linMem.readable a 1 = true) (hidden : frameAt.hidden frame a = true) : False := by
+  have := (view.readable a readable).2; simp_all
+
+/-- **Agrees survives straight-line code that writes only registers other than `rsp` and private
+words of the frame.** The new Lin state has the same memory and events, every register written
+that is callee-saved is one the prologue saved, and every location live in the new Lin state
+holds its word in the new machine state. -/
+theorem Agrees.of_writes {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.State (Loc Reg) 64}
+    {mach mach' : MachState} {regs : List Reg} {words : List Nat}
+    (agrees : Agrees ctx frameAt lin mach) (writes : Writes regs words mach mach')
+    (noRsp : Reg.rsp ∉ regs) (saved : ∀ r ∈ regs, r ∈ calleeSaved → r ∈ ctx.frame.savedRegs)
+    (priv : ∀ w ∈ words, frameAt.Private ctx.frame w)
+    (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world)
+    (live : ∀ loc, (ctx.live.liveBefore lin'.pc).contains (locIndex loc) = true →
+      mach'.spotValue (ctx.spot loc) = some (lin'.vals loc)) :
+    Agrees ctx frameAt lin' mach' := by
+  -- a byte outside the stack, or in the data block, or in the saved area, is in no word written
+  have privByte := fun w hw a (low : w ≤ a) (high : a < w + 8) =>
+    FrameAt.private_byte (priv w hw) low high agrees.frameTop agrees.stackWritable.1
+  have kept : ∀ a, (∀ w ∈ words, ¬ (w ≤ a ∧ a < w + 8)) → mach'.mem.bytes a = mach.mem.bytes a :=
+    fun a h => writes.bytes a fun w hw => by have := h w hw; omega
+  have writable : ∀ addr count, mach'.mem.writable addr count = mach.mem.writable addr count :=
+    fun _ _ => by simp [Memory.writable, writes.regions]
+  have readable : ∀ addr count, mach'.mem.readable addr count = mach.mem.readable addr count :=
+    fun _ _ => by simp [Memory.readable, writes.regions]
+  refine
+    { live := live
+      rsp := (writes.regs .rsp noRsp).trans agrees.rsp
+      mem := ?_
+      callerKept := fun a caller outside => by
+        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).1]]
+        exact agrees.callerKept a caller outside
+      savedKept := fun a inSaved => by
+        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).2.2]]
+        exact agrees.savedKept a inSaved
+      world := writes.world.trans (agrees.world.trans world.symm)
+      running := writes.exitStatus.trans agrees.running
+      frameTop := agrees.frameTop
+      stackWritable := ⟨agrees.stackWritable.1, by rw [writable]; exact agrees.stackWritable.2⟩
+      noWrap := agrees.noWrap
+      defined := writes.defined agrees.defined
+      regions := writes.regions.trans agrees.regions
+      aligned := agrees.aligned
+      savedDefined := fun r hr => by
+        by_cases w : r ∈ regs
+        · exact writes.defRegs r (agrees.savedDefined r hr)
+        · rw [writes.regs r w]; exact agrees.savedDefined r hr
+      unsavedKept := fun r callee notSaved => by
+        rw [writes.regs r (fun w => notSaved (saved r w callee))]
+        exact agrees.unsavedKept r callee notSaved
+      leaveView := fun a h => agrees.leaveView a (by rw [← mem]; exact h) }
+  rw [mem]
+  exact
+    { agree := fun a notHidden => by
+        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).2.1]]
+        exact agrees.mem.agree a notHidden
+      readable := fun a h => by rw [readable]; exact agrees.mem.readable a h
+      writable := fun a h => by rw [writable]; exact agrees.mem.writable a h }
+
+/-- A byte of the saved area is in the call's stack and hidden from Lin. -/
+theorem FrameAt.savedArea_hidden {frameAt : FrameAt} {frame : Frame} {a : Nat}
+    (inSaved : frameAt.savedArea frame a = true)
+    (frameTop : frameAt.rsp.toNat + frame.stackBytes = frameAt.top)
+    (below : frameAt.low ≤ frameAt.rsp.toNat) : frameAt.hidden frame a = true := by
+  have := frame.dataOffset_le_stackBytes
+  have := frame.data_below_saved
+  simp only [FrameAt.savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at inSaved
+  have range : inRange frameAt.low (frameAt.top - frameAt.low) a = true := by
+    simp [inRange]; omega
+  simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
+
+/-- A byte outside the call's stack that the caller hides is hidden from Lin. -/
+theorem FrameAt.callerHidden_hidden {frameAt : FrameAt} {frame : Frame} {a : Nat}
+    (caller : frameAt.callerHidden a = true)
+    (outside : inRange frameAt.low (frameAt.top - frameAt.low) a = false) :
+    frameAt.hidden frame a = true := by
+  simp [FrameAt.hidden, outside, caller]
+
+/-- Every byte of a run Lin may write is visible to Lin. -/
+theorem MemView.writable_visible {linMem machMem : Memory} {hidden : Nat → Bool}
+    (view : MemView linMem machMem hidden) {addr count : Nat}
+    (writable : linMem.writable addr count = true) {a : Nat} (low : addr ≤ a)
+    (high : a < addr + count) : hidden a = false := by
+  have := Memory.writable_of_writable writable (i := a - addr) (by omega)
+  rw [show addr + (a - addr) = a by omega] at this
+  exact (view.readable a (by simpa using Memory.readable_of_writable this)).2
+
+/-- **Agrees survives a store that Lin makes.** When Lin stores `count` bytes of `value` at
+`addr`, the machine may store them at the same address, and the stored state agrees with Lin's
+state after the store when every location live there holds its word. -/
+theorem Agrees.of_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.State (Loc Reg) 64}
+    {mach : MachState} {count addr : Nat} {value : BitVec 64} {linMem : Memory}
+    (agrees : Agrees ctx frameAt lin mach)
+    (store : storeWord lin.mem count addr value = some linMem)
+    (mem : lin'.mem = linMem) (world : lin'.world = lin.world) (rip : BitVec 64)
+    (live : ∀ loc, (ctx.live.liveBefore lin'.pc).contains (locIndex loc) = true →
+      (mach.stored count addr value).spotValue (ctx.spot loc) = some (lin'.vals loc)) :
+    mach.mem.writable addr count = true ∧
+      Agrees ctx frameAt lin' { mach.stored count addr value with rip } := by
+  -- Lin writes only bytes it sees, so the machine may write them and no hidden byte changes
+  simp only [storeWord] at store
+  split at store
+  · rename_i linWritable
+    simp only [Option.some.injEq] at store
+    subst store
+    have visible := fun a => agrees.mem.writable_visible linWritable (a := a)
+    have machWritable : mach.mem.writable addr count = true :=
+      Memory.writable_of_each fun i lt => agrees.mem.writable _
+        (Memory.writable_of_writable linWritable lt)
+    refine ⟨machWritable, ?_⟩
+    have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
+        (mach.mem.writeNat addr count value.toNat).bytes a = mach.mem.bytes a := fun a h =>
+      Memory.writeNat_bytes_apart _ _ (by
+        by_cases low : addr ≤ a
+        · by_cases high : a < addr + count
+          · have := visible a low high; simp_all
+          · omega
+        · omega)
+    have below := agrees.stackWritable.1
+    exact
+      { live := live
+        rsp := agrees.rsp
+        mem :=
+          { agree := fun a notHidden => by
+              rw [mem]; simp only [MachState.stored_mem, Memory.writeNat_bytes]
+              split
+              · rfl
+              · exact agrees.mem.agree a notHidden
+            readable := fun a h => by
+              rw [mem] at h; simpa using agrees.mem.readable a (by simpa using h)
+            writable := fun a h => by
+              rw [mem] at h; simpa using agrees.mem.writable a (by simpa using h) }
+        callerKept := fun a caller outside => by
+          simp only [MachState.stored_mem]
+          rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
+          exact agrees.callerKept a caller outside
+        savedKept := fun a inSaved => by
+          simp only [MachState.stored_mem]
+          rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
+          exact agrees.savedKept a inSaved
+        world := agrees.world.trans world.symm
+        running := agrees.running
+        frameTop := agrees.frameTop
+        stackWritable := ⟨below, by simpa using agrees.stackWritable.2⟩
+        noWrap := agrees.noWrap
+        defined := MachState.stored_undef_false count addr value agrees.defined
+        regions := agrees.regions
+        aligned := agrees.aligned
+        savedDefined := agrees.savedDefined
+        unsavedKept := agrees.unsavedKept
+        leaveView := fun a h => agrees.leaveView a (by
+          rw [mem] at h; simpa [leaveFrame, Memory.readable] using h) }
+  · simp at store
+
+/-- A word addressed from `rsp` that is private to the frame loads as before after a store that
+Lin makes. -/
+theorem Agrees.load_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
+    {mach : MachState} {count addr : Nat} {value : BitVec 64} {linMem : Memory}
+    (agrees : Agrees ctx frameAt lin mach)
+    (store : storeWord lin.mem count addr value = some linMem) {offset : Nat}
+    (priv : frameAt.Private ctx.frame (frameAt.rsp.toNat + offset)) :
+    (mach.stored count addr value).load 8 { base := .rsp, disp := (offset : Int) } =
+      mach.load 8 { base := .rsp, disp := (offset : Int) } := by
+  simp only [storeWord] at store
+  split at store
+  · rename_i linWritable
+    have fits : frameAt.rsp.toNat + offset < 2 ^ 64 := by
+      have := agrees.noWrap; have := agrees.frameTop
+      have := (Frame.dataOffset_le_stackBytes ctx.frame); unfold FrameAt.Private at priv; omega
+    have held : (mach.stored count addr value).regs .rsp = some frameAt.rsp := agrees.rsp
+    simp only [MachState.load, MachState.addr_rsp held offset fits,
+      MachState.addr_rsp agrees.rsp offset fits, Option.bind_eq_bind, Option.bind_some]
+    -- a byte both written and in the word would be visible and hidden at once
+    have apart : ∀ i, i < 8 → frameAt.rsp.toNat + offset + i < addr ∨
+        addr + count ≤ frameAt.rsp.toNat + offset + i := fun i lt => by
+      apply Classical.byContradiction
+      intro overlap
+      have hidden := (FrameAt.private_byte priv (a := frameAt.rsp.toNat + offset + i) (by omega)
+        (by omega) agrees.frameTop agrees.stackWritable.1).2.1
+      have := agrees.mem.writable_visible linWritable (a := frameAt.rsp.toNat + offset + i)
+        (by omega) (by omega)
+      simp_all
+    rw [MachState.loadAt_congr (state := mach) (state' := mach.stored count addr value) rfl
+      (fun i lt => Memory.writeNat_bytes_apart _ _ (apart i lt))
+      (fun i lt => by
+        rw [MachState.stored_undef]; simp only [ite_eq_right_iff]; have := apart i lt; omega)]
+  · simp at store
+
+end Millipede.X64
