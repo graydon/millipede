@@ -6,16 +6,10 @@ public import Millipede.Compile.LowerSimAlloc
 /-!
 # Shared lemmas of the simulation of lower
 
-The simulation of a compound term runs its parts one after another, each lowered with a later
-allocation state, and this file holds what every such proof uses. `M.bind_ok` and `M.pure_ok`
-take a successful lowering step apart, and `exec_seq_normal`, `exec_seq_stop` and `exec_tick`
-run a Flat sequence. `Inv.realloc` moves `Inv` to another allocation state whose `Allocated` part
-holds, which `Allocated.grow` gives for a later state. `Inv.frame` says that `Inv` reads only the
-cells' slots, so writing a fresh slot keeps it. `Keeps.weaken`, `Keeps.trans` and
-`DestOk.keep` carry what a part leaves alone and where a destination is across a part that
-writes no destination, and `Finish.after` puts a `Prefix`, code that keeps what it must, in front
-of a term's code. `OnlyFresh` is code that changes only temporaries, such as the code
-`atomOperand_word` runs for an atom. `Callees.mono` gives a part the callees of the whole.
+The simulation of a compound term runs its parts one after another, each lowered from a later
+allocation state, and this file holds what every such proof uses: taking a lowering step apart,
+running a Flat sequence, moving `Inv`, `Keeps` and `Finish` across a part that writes no
+destination, and `OnlyFresh`, code that changes only temporaries.
 -/
 
 @[expose] public section

@@ -5,16 +5,10 @@ public import Millipede.Compile.LowerSimFresh
 /-!
 # Straight-line code over bytes
 
-`lower` moves values between slots and memory with a few pieces of straight-line code:
-`bytesToWord` reads a number from a run of bytes, and `copyBytes` copies a run of bytes, piece by
-piece or, for a long run, in a Flat loop over its words. This file proves what that code does.
-`bytesToWord_reaches` shows that `bytesToWord` leaves the little-endian number of the bytes in its
-slot, and `copyBytes_reaches` that `copyBytes` writes the source's bytes over the destination,
-each changing nothing else but temporaries.
-
-Both rest on `Reaches`, which says that some run of a statement falls through from one state to
-another, and on `pieces_tiles`, which says that the pieces of a run of bytes cover it in order
-with no gap.
+`bytesToWord_reaches` shows that `bytesToWord` leaves the little-endian number of a run of bytes
+in its slot, and `copyBytes_reaches` that `copyBytes` writes the source's bytes over the
+destination, piece by piece or in a Flat loop over its words, each changing nothing else but
+temporaries. Both rest on `Reaches`, some run of a statement that falls through.
 -/
 
 @[expose] public section
@@ -343,13 +337,11 @@ element together. -/
 theorem mapM_flatten_length {α : Type} {f : α → Option (List UInt8)} {size : Nat}
     (each : ∀ x chunk, f x = some chunk → chunk.length = size) : ∀ (xs : List α)
     (chunks : List (List UInt8)), xs.mapM f = some chunks → chunks.flatten.length = xs.length * size
-  | [], chunks, h => by simp at h; subst h; simp
+  | [], chunks, h => by simp_all
   | x :: xs, chunks, h => by
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨chunk, hx, rest, hrest, rfl⟩ := h
-    simp only [List.flatten_cons, List.length_append, each x chunk hx,
-      mapM_flatten_length each xs rest hrest, List.length_cons]
-    rw [Nat.add_mul, Nat.one_mul, Nat.add_comm]
+    simp [each x chunk hx, mapM_flatten_length each xs rest hrest, Nat.add_mul, Nat.add_comm]
 
 mutual
 /-- A value's bytes with its references as addresses take its type's size. -/
@@ -359,17 +351,13 @@ theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) :
   | .scalar s, v, bytes, h => (Layout.roundTrip width (.scalar s) v bytes h).1
   | .arr elem len, v, bytes, h => by
     cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at h
-    rename_i elems
-    split at h
-    · next same =>
-      simp only [Option.map_eq_some_iff] at h
-      obtain ⟨chunks, hchunks, rfl⟩ := h
-      rw [mapM_flatten_length (Ty.encodeIn_length width homeOf elem) elems chunks hchunks, same]
-      rfl
-    · simp at h
+    split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+    next same =>
+    obtain ⟨chunks, hchunks, rfl⟩ := h
+    rw [mapM_flatten_length (Ty.encodeIn_length width homeOf elem) _ chunks hchunks, same]
+    rfl
   | .struct fields _, v, bytes, h => by
-    cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at h
-    simp only [Option.map_eq_some_iff] at h
+    cases v <;> simp only [Ty.encodeIn, reduceCtorEq, Option.map_eq_some_iff] at h
     obtain ⟨inner, hinner, rfl⟩ := h
     have ends := TyList.encodeFieldsIn_length width homeOf fields _ 0 inner hinner
     have round := Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
@@ -379,16 +367,12 @@ theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) :
     omega
   | .enum payloads _, v, bytes, h => by
     cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at h
-    split at h
-    · next fits =>
-      simp only [Option.map_eq_some_iff] at h
-      obtain ⟨payload, hpayload, rfl⟩ := h
-      exact (Layout.enumBytes_spec width _ fits
-        (TyList.encodeAtIn_length width homeOf payloads _ _ payload hpayload)).size
-    · simp at h
+    split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+    obtain ⟨payload, hpayload, rfl⟩ := h
+    exact (Layout.enumBytes_spec width _ ‹_›
+      (TyList.encodeAtIn_length width homeOf payloads _ _ payload hpayload)).size
   | .ref _ _, v, bytes, h => by
-    cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at h
-    simp only [Option.map_eq_some_iff] at h
+    cases v <;> simp only [Ty.encodeIn, reduceCtorEq, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
     simp [Ty.size, Ty.shape]
   | .slice _ _, _, _, h => by simp [Ty.encodeIn] at h
@@ -404,17 +388,15 @@ theorem TyList.encodeFieldsIn_length (width : Width) (homeOf : Path → Option P
   | .cons t ts, [], _, _, h => by simp [TyList.encodeFieldsIn] at h
   | .cons t ts, v :: rest, offset, bytes, h => by
     simp only [TyList.encodeFieldsIn] at h
-    split at h
-    · next here later hhere hlater =>
-      simp only [Option.some.injEq] at h
-      subst h
-      have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
-      have hlen := Ty.encodeIn_length width homeOf t v here hhere
-      have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
-      simp only [Ty.size, Ty.align] at *
-      simp [TyList.shapes, Layout.fieldsEnd]
-      omega
-    · simp at h
+    split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
+    next here later hhere hlater =>
+    subst h
+    have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
+    have hlen := Ty.encodeIn_length width homeOf t v here hhere
+    have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
+    simp only [Ty.size, Ty.align] at *
+    simp [TyList.shapes, Layout.fieldsEnd]
+    omega
 /-- The payload of constructor `tag`, with references as addresses, fits in the largest
 payload. -/
 theorem TyList.encodeAtIn_length (width : Width) (homeOf : Path → Option PathHome) :
