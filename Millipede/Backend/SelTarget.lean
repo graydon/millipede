@@ -470,8 +470,8 @@ structure Laws : Prop where
   /-- setting the next address twice sets it once, and setting it to itself changes nothing -/
   withPc_withPc : ∀ state addr addr', t.withPc (t.withPc state addr) addr' = t.withPc state addr'
   withPc_pc : ∀ state, t.withPc state (t.pc state) = state
-  /-- running an instruction does not depend on the next address, and keeps it -/
-  exec_withPc : ∀ state addr instr,
+  /-- running a plain instruction does not depend on the next address, and keeps it -/
+  exec_withPc : ∀ state addr instr, t.ctl instr = .plain →
     t.exec (t.withPc state addr) instr = (t.exec state instr).map (t.withPc · addr)
   /-- where a return goes and what a trap reads do not depend on the next address -/
   retAt_withPc : ∀ state addr retAddr, t.retAt (t.withPc state addr) retAddr ↔ t.retAt state retAddr

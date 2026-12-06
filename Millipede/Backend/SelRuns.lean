@@ -106,7 +106,7 @@ theorem stepCode_withPc {t : SelTarget} (laws : t.Laws) (code : List t.Instr) (p
   | some instr =>
     simp only
     cases hctl : t.ctl instr with
-    | plain => simp [laws.exec_withPc, Option.map_map]; rfl
+    | plain => simp [laws.exec_withPc _ _ _ hctl, Option.map_map]; rfl
     | label l => rfl
     | jump l => simp [Option.map_map]; rfl
     | branch holds l =>
