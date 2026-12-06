@@ -529,9 +529,10 @@ Core's. This is proof-only evidence, the part of `Lower.Premises` about one term
 structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
   /-- the Millipede callees realise their Core meanings -/
   fns : EnvRealises width (calleeFree run) (callSites e) run.core.env run.flat.env
-  /-- the C functions realise Core's extern calls of them -/
+  /-- the C functions realise Core's extern calls of them, up to the bytes above a narrow
+  result -/
   externs : ∀ sym sig, (sym, sig) ∈ externSites e →
-    Realises width (calleeFree run) sig
+    RealisesC width (calleeFree run) sig
       (fun vals world => run.core.callExtern (.cfn sym) sig vals world)
       fun world words mem out =>
         run.flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some out
