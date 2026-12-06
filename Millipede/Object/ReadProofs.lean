@@ -599,6 +599,60 @@ theorem loaded_relocatableBytes (obj : Object) :
     (fun k inRange => by rw [isLoaded_fileHeaders inRange]; simp)]
   simp [Nat.add_comm]
 
+/-- Each of an object's own sections reads back with its name, kind, alignment at least one and
+bytes. -/
+theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
+    (own : k < obj.sections.length) :
+    let header : SectionHeader := (fileHeaders obj).getD k default
+    (do
+      let name ← readName (sectionNames obj).bytes header.name
+      pure { name := name, kind := sectionKind header, align := header.align,
+             bytes := if header.type = shtNobits then zeros header.size
+                      else contents (relocatableBytes obj) header } : Except String Section) =
+      .ok { obj.sections[k] with align := max obj.sections[k].align 1 } := by
+  have total := placedFile_length obj
+  have inRange : k < (placedFile obj).length := by omega
+  obtain ⟨noZero, -, -, zeroed⟩ := wellFormed.sections _ (List.getElem_mem own)
+  have ⟨header, entry⟩ := fileHeaders_getD inRange
+  have sec : (fileSections obj).getD k default = objectSection obj.sections[k] := by
+    rw [fileSections_getD]; simp [List.getD_eq_getElem?_getD, own]
+  -- the name is the `k`-th of the section names' table
+  obtain ⟨tail, named⟩ := (sectionNames_holds obj).2 k (by
+    rw [List.length_map, ← placeSections_entries fileHeaderSize (fileSections obj)]
+    simpa [placedFile] using inRange)
+  have name : (sectionNames obj).offset k = ((fileHeaders obj).getD k default).name := by
+    rw [header]; rfl
+  simp only [List.getElem_map] at named
+  have nameIs : ∀ inside : k < (fileSections obj).length,
+      ((fileSections obj)[k]'inside).name = obj.sections[k].name := by
+    intro inside
+    rw [show (fileSections obj)[k] = (fileSections obj).getD k default by
+      simp [List.getD_eq_getElem?_getD, inside], sec]
+    simp only [objectSection]; split <;> rfl
+  rw [nameIs, name] at named
+  simp only [readName_of_drop named noZero]
+  -- the kind, alignment and bytes come from the section
+  have fields : ((fileHeaders obj).getD k default).type = (objectSection obj.sections[k]).type ∧
+      ((fileHeaders obj).getD k default).flags = sectionFlags obj.sections[k].kind ∧
+      ((fileHeaders obj).getD k default).align = max obj.sections[k].align 1 ∧
+      ((fileHeaders obj).getD k default).size = obj.sections[k].bytes.length := by
+    rw [header]; simp only [PlacedSection.header, entry, sec, objectSection]
+    split <;> simp
+  simp only [sectionKind, fields]
+  cases kind : obj.sections[k].kind
+  case bss =>
+    have zeros : zeros obj.sections[k].bytes.length = obj.sections[k].bytes :=
+      (List.eq_replicate_iff.mpr ⟨rfl, zeroed kind⟩).symm
+    simp [objectSection, kind, sectionFlags, shtNobits, zeros, pure, Except.pure,
+      bind, Except.bind]
+  all_goals
+    have body := contents_fileHeaders inRange (by rw [sec]; simp [objectSection, kind])
+    rw [sec] at body
+    simp only [objectSection, kind] at body
+    rw [body]
+    simp [objectSection, kind, sectionFlags, shtNobits, shtProgbits, pure, Except.pure, bind,
+      Except.bind]
+
 /-! ## Symbols and relocations read back -/
 
 /-- In the indices from one, `k + 1` is at position `k`. -/
