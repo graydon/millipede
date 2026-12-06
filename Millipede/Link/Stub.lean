@@ -207,14 +207,11 @@ namespace ReactorLayout
 /-- The reactor's instructions. -/
 abbrev instrs (layout : ReactorLayout) : List Instr := reactorInstrs layout.stub
 
-/-- The size of the root. -/
-abbrev rootBytes (layout : ReactorLayout) : Nat := layout.stub.rootBytes
-
 /-- The address of the root, and `rsp` between the reactor's calls. -/
-def rootAddr (layout : ReactorLayout) : Nat := layout.stackTop - reactorStack layout.rootBytes
+def rootAddr (layout : ReactorLayout) : Nat := layout.stackTop - reactorStack layout.stub.rootBytes
 
 /-- The index of the move of the root's address before the call of `init`. -/
-def initIndex (layout : ReactorLayout) : Nat := 10 + (zeroRoot layout.rootBytes).length
+def initIndex (layout : ReactorLayout) : Nat := 10 + (zeroRoot layout.stub.rootBytes).length
 
 /-- The index of the loop's label. -/
 def loopIndex (layout : ReactorLayout) : Nat := layout.initIndex + 2
@@ -240,7 +237,7 @@ structure ReactorLayout.Placed (layout : ReactorLayout) : Prop where
   /-- the stack lies below `2^63` -/
   below : layout.stackTop < 2 ^ 63
   /-- the reactor's frame fits in the stack -/
-  frame : layout.stackLow + reactorStack layout.rootBytes ≤ layout.stackTop
+  frame : layout.stackLow + reactorStack layout.stub.rootBytes ≤ layout.stackTop
 
 /-- A state inside the reactor's frame, between its calls: the process runs, `rsp` is at the
 root, `rbp` and the callee-saved registers hold values, the stack region may be written, no byte
@@ -330,24 +327,24 @@ theorem prologue_runs {layout : ReactorLayout} (placed : layout.Placed) {start :
     (stack : start.mem.writable layout.stackLow (layout.stackTop - layout.stackLow) = true)
     (defined : ∀ a, start.undef a = false)
     (code : CodeIn layout.env start.mem layout.placement.code) :
-    ∃ (steps : Nat) (state : MachState), steps ≤ 10 + (zeroRoot layout.rootBytes).length ∧
+    ∃ (steps : Nat) (state : MachState), steps ≤ 10 + (zeroRoot layout.stub.rootBytes).length ∧
       stepN layout.env steps start = some state ∧ state.rip = layout.addr layout.initIndex ∧
       layout.InFrame state ∧ state.world = start.world ∧
-      state.mem.readBytes layout.rootAddr layout.rootBytes =
-        List.replicate layout.rootBytes 0 ∧
+      state.mem.readBytes layout.rootAddr layout.stub.rootBytes =
+        List.replicate layout.stub.rootBytes 0 ∧
       RspWithin layout.env start steps layout.rootAddr layout.stackTop := by
   have frame := placed.frame
   have below := placed.below
   have top : (BitVec.ofNat 64 layout.stackTop).toNat = layout.stackTop := by
     simp only [BitVec.toNat_ofNat]; omega
-  have reserve : reactorStack layout.rootBytes = 8 + rootReserve layout.rootBytes := rfl
-  have reserveFits : layout.rootBytes + 8 ≤ rootReserve layout.rootBytes := by
+  have reserve : reactorStack layout.stub.rootBytes = 8 + rootReserve layout.stub.rootBytes := rfl
+  have reserveFits : layout.stub.rootBytes + 8 ≤ rootReserve layout.stub.rootBytes := by
     simp only [rootReserve, roundUp16]; omega
-  have zeroLength := zeroRoot_length layout.rootBytes
+  have zeroLength := zeroRoot_length layout.stub.rootBytes
   -- the instructions before the stores, and the stores
   have getPre : ∀ i (instr : Instr), i < 10 →
       ([.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
-        .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve layout.rootBytes),
+        .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve layout.stub.rootBytes),
         .movRI .rax 0] : List Instr)[i]? = some instr → layout.instrs[i]? = some instr := by
     intro i instr lt found
     rw [ReactorLayout.instrs, reactorInstrs_eq, List.append_assoc, List.getElem?_append_left
@@ -386,7 +383,7 @@ theorem prologue_runs {layout : ReactorLayout} (placed : layout.Placed) {start :
     rw [minus8, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), mem6]
     exact Memory.writable_sub stack (by omega) (by omega)
   have rootAt : BitVec.ofNat 64 (layout.stackTop - 8) -
-      BitVec.ofNat 64 (rootReserve layout.rootBytes) = BitVec.ofNat 64 layout.rootAddr := by
+      BitVec.ofNat 64 (rootReserve layout.stub.rootBytes) = BitVec.ofNat 64 layout.rootAddr := by
     rw [ofNat_sub_ofNat (by omega) (by omega)]
     simp only [ReactorLayout.rootAddr, reserve]
     congr 1
@@ -427,60 +424,60 @@ theorem prologue_runs {layout : ReactorLayout} (placed : layout.Placed) {start :
     · simp [MachState.setReg, exit6]
     · simp [MachState.setReg, rip6]
   obtain ⟨rsp10, rax10, regions10, undef10, world10, exit10, rip10⟩ := mem10
-  have rootFits : layout.rootAddr + layout.rootBytes + 8 ≤ layout.stackTop := by
+  have rootFits : layout.rootAddr + layout.stub.rootBytes + 8 ≤ layout.stackTop := by
     simp only [ReactorLayout.rootAddr]; omega
   have rspNat : (BitVec.ofNat 64 layout.rootAddr).toNat = layout.rootAddr := by
     simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
   have stack10 : s10.mem.writable layout.stackLow (layout.stackTop - layout.stackLow) = true := by
     simpa [Memory.writable, regions10] using stack
   -- the stores of zero, words and then bytes
-  have getStore : ∀ i (instr : Instr), i < (zeroRoot layout.rootBytes).length →
-      (zeroRoot layout.rootBytes)[i]? = some instr → layout.instrs[10 + i]? = some instr := by
+  have getStore : ∀ i (instr : Instr), i < (zeroRoot layout.stub.rootBytes).length →
+      (zeroRoot layout.stub.rootBytes)[i]? = some instr → layout.instrs[10 + i]? = some instr := by
     intro i instr lt found
     rw [ReactorLayout.instrs, reactorInstrs_eq, List.append_assoc,
       List.getElem?_append_right (by simp), List.getElem?_append_left (by simpa [zeroRoot] using lt)]
     simpa [zeroRoot] using found
-  have wordAt : ∀ i, i < layout.rootBytes / 8 → (zeroRoot layout.rootBytes)[i]? =
+  have wordAt : ∀ i, i < layout.stub.rootBytes / 8 → (zeroRoot layout.stub.rootBytes)[i]? =
       some (.store64 { base := .rsp, disp := ((0 + 8 * i : Nat) : Int) } .rax) := by
     intro i lt
     rw [zeroRoot, List.getElem?_append_left (by simpa using lt)]
     simp [lt]
   have wordsWritable : s10.mem.writable ((BitVec.ofNat 64 layout.rootAddr).toNat + 0)
-      (8 * (layout.rootBytes / 8)) = true := by
+      (8 * (layout.stub.rootBytes / 8)) = true := by
     rw [rspNat]
     exact Memory.writable_sub stack10 (by simp only [ReactorLayout.rootAddr]; omega)
       (by simp only [ReactorLayout.rootAddr]; omega)
   obtain ⟨s11, run11, words⟩ := zeroStores_run (code := layout.instrs) (low := low)
     (high := layout.stackTop) (base := 10) (start := 0) (width := 8) Instr.store64
     (fun state st rip value m held stored => by simp [execPlain, held, stored])
-    (fun _ => rfl) rsp10 rax10 (by rw [rspNat]; omega) (layout.rootBytes / 8)
+    (fun _ => rfl) rsp10 rax10 (by rw [rspNat]; omega) (layout.stub.rootBytes / 8)
     (fun i lt => getStore i _ (by rw [zeroLength]; omega) (wordAt i lt))
     (by rw [rspNat]; omega) wordsWritable
-  have byteAt : ∀ i, i < layout.rootBytes % 8 → (zeroRoot layout.rootBytes)[layout.rootBytes / 8 + i]? =
-      some (.store8 { base := .rsp, disp := ((8 * (layout.rootBytes / 8) + 1 * i : Nat) : Int) } .rax) := by
+  have byteAt : ∀ i, i < layout.stub.rootBytes % 8 → (zeroRoot layout.stub.rootBytes)[layout.stub.rootBytes / 8 + i]? =
+      some (.store8 { base := .rsp, disp := ((8 * (layout.stub.rootBytes / 8) + 1 * i : Nat) : Int) } .rax) := by
     intro i lt
     rw [zeroRoot, List.getElem?_append_right (by simp)]
     simp [lt]
   have bytesWritable : s11.mem.writable ((BitVec.ofNat 64 layout.rootAddr).toNat +
-      8 * (layout.rootBytes / 8)) (1 * (layout.rootBytes % 8)) = true := by
+      8 * (layout.stub.rootBytes / 8)) (1 * (layout.stub.rootBytes % 8)) = true := by
     rw [rspNat]
-    have := Memory.writable_sub stack10 (at_ := layout.rootAddr + 8 * (layout.rootBytes / 8))
-      (size := 1 * (layout.rootBytes % 8)) (by simp only [ReactorLayout.rootAddr]; omega)
+    have := Memory.writable_sub stack10 (at_ := layout.rootAddr + 8 * (layout.stub.rootBytes / 8))
+      (size := 1 * (layout.stub.rootBytes % 8)) (by simp only [ReactorLayout.rootAddr]; omega)
       (by simp only [ReactorLayout.rootAddr]; omega)
     simpa [Memory.writable, words.regions] using this
   obtain ⟨s12, run12, bytes⟩ := zeroStores_run (code := layout.instrs) (low := low)
-    (high := layout.stackTop) (base := 10 + layout.rootBytes / 8)
-    (start := 8 * (layout.rootBytes / 8)) (width := 1) Instr.store8
+    (high := layout.stackTop) (base := 10 + layout.stub.rootBytes / 8)
+    (start := 8 * (layout.stub.rootBytes / 8)) (width := 1) Instr.store8
     (fun state st rip value m held stored => by simp [execPlain, held, stored])
     (fun _ => rfl) (by rw [words.same.1]; exact rsp10) (by rw [words.same.1]; exact rax10)
-    (by rw [rspNat]; omega) (layout.rootBytes % 8)
+    (by rw [rspNat]; omega) (layout.stub.rootBytes % 8)
     (fun i lt => by
       rw [Nat.add_assoc]
       exact getStore _ _ (by rw [zeroLength]; omega) (byteAt i lt))
     (by rw [rspNat]; omega) bytesWritable
   -- the whole run, on the machine
   have run := (run10.trans run11).trans run12
-  have atInit : 10 + layout.rootBytes / 8 + layout.rootBytes % 8 = layout.initIndex := by
+  have atInit : 10 + layout.stub.rootBytes / 8 + layout.stub.rootBytes % 8 = layout.initIndex := by
     simp only [ReactorLayout.initIndex, zeroLength]; omega
   rw [atInit] at run
   have rsp12 : s12.regs .rsp = some (BitVec.ofNat 64 layout.rootAddr) := by
@@ -504,14 +501,181 @@ theorem prologue_runs {layout : ReactorLayout} (placed : layout.Placed) {start :
       split <;> first | rfl | (split <;> first | rfl | exact undef10 a)
   · show s12.world = start.world
     rw [bytes.same.2.2.1, words.same.2.2.1, world10]
-  · show s12.mem.readBytes layout.rootAddr layout.rootBytes = List.replicate layout.rootBytes 0
+  · show s12.mem.readBytes layout.rootAddr layout.stub.rootBytes = List.replicate layout.stub.rootBytes 0
     apply List.ext_getElem (by simp [Memory.readBytes])
     intro i lt _
-    have within : i < layout.rootBytes := by simpa [Memory.readBytes] using lt
-    have split8 := Nat.div_add_mod layout.rootBytes 8
+    have within : i < layout.stub.rootBytes := by simpa [Memory.readBytes] using lt
+    have split8 := Nat.div_add_mod layout.stub.rootBytes 8
     simp only [Memory.readBytes, List.getElem_map, List.getElem_range, List.getElem_replicate]
     rw [bytes.bytes, words.bytes, rspNat]
     repeat' split
     all_goals first | rfl | omega
+
+/-! ## A call of `init` or `step` -/
+
+/-- The root's address is aligned to 16 bytes, since the top of the stack and the reactor's frame
+are. -/
+theorem ReactorLayout.rootAddr_aligned {layout : ReactorLayout} (placed : layout.Placed) :
+    layout.rootAddr % 16 = 0 := by
+  have := placed.aligned
+  have := placed.frame
+  simp only [ReactorLayout.rootAddr, reactorStack, rootReserve, roundUp16] at *
+  omega
+
+/-- What the reactor's call of a symbol needs: the symbol placed at `addr` and not the entry of a
+C function, and `need` bytes of stack below the root, at least the return address's word, within
+the stack region, above its eighth byte. This is proof-only evidence. -/
+structure ReactorLayout.CallOk (layout : ReactorLayout) (sym : String) (addr need : Nat) : Prop where
+  /-- the symbol's address -/
+  symAt : layout.placement.symbolAddr sym = some addr
+  /-- the machine has no C entries -/
+  noC : layout.env.cEntries = []
+  /-- the callee's stack holds at least the return address -/
+  room : 8 ≤ need
+  /-- the callee's stack lies within the stack region -/
+  fits : layout.stackLow + need ≤ layout.rootAddr
+  /-- the stack region starts above address `8` -/
+  above : 8 ≤ layout.stackLow
+
+/-- **The reactor's call enters its callee.** From a state inside the reactor's frame at the move
+of the root's address before a call of `sym`, two steps reach the callee's entry under the C
+convention, with the root's address as the one argument word and the instruction after the call
+as the return address. The entry keeps the events, the regions, every register but `rsp` and
+`rdi`, and every byte but the return address's, and no byte is undefined. -/
+theorem call_enters {layout : ReactorLayout} (placed : layout.Placed) {state : MachState}
+    {pc : Nat} {sym : String} {addr need : Nat} (frame : layout.InFrame state)
+    (rip : state.rip = layout.addr pc)
+    (moveAt : layout.instrs[pc]? = some (.movRR .rdi .rsp))
+    (callAt : layout.instrs[pc + 1]? = some (.call sym)) (call : layout.CallOk sym addr need) :
+    ∃ (steps : Nat) (entry : MachState), steps ≤ 2 ∧ stepN layout.env steps state = some entry ∧
+      EntryOk addr [BitVec.ofNat 64 layout.rootAddr] (layout.addr (pc + 2)) need entry
+        (BitVec.ofNat 64 layout.rootAddr - 8) ∧
+      entry.world = state.world ∧ (∀ a, entry.undef a = false) ∧
+      entry.mem.regions = state.mem.regions ∧
+      (∀ r, r ≠ .rsp → r ≠ .rdi → entry.regs r = state.regs r) ∧
+      RspWithin layout.env state steps (layout.rootAddr - 8) layout.rootAddr := by
+  have frameFits := placed.frame
+  have below := placed.below
+  have aligned := layout.rootAddr_aligned placed
+  have fits := call.fits
+  have above := call.above
+  have room := call.room
+  have rootBelow : layout.rootAddr ≤ layout.stackTop := by
+    simp only [ReactorLayout.rootAddr]; omega
+  have rootNat : (BitVec.ofNat 64 layout.rootAddr).toNat = layout.rootAddr := by
+    simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]
+  have inRoot : ∀ st : MachState, st.regs .rsp = some (BitVec.ofNat 64 layout.rootAddr) →
+      RspIn (layout.rootAddr - 8) layout.rootAddr st :=
+    fun st held => ⟨_, held, by omega, by omega⟩
+  -- the move of the root's address
+  have move := CodeRun.movRR moveAt frame.rsp (inRoot state frame.rsp)
+  let moving : MachState :=
+    { state.setReg .rdi (BitVec.ofNat 64 layout.rootAddr) with rip := layout.addr (pc + 1) }
+  have movingRsp : moving.regs .rsp = some (BitVec.ofNat 64 layout.rootAddr) := by
+    simp [moving, MachState.setReg, frame.rsp]
+  obtain ⟨first, fewer, moved, movedWithin⟩ := CodeRun.machine (env := layout.env)
+    placed.assembled placed.patched placed.piece move frame.code frame.running
+    (inRoot _ movingRsp)
+  have stateIs : { state with rip := layout.addr pc } = state := by rw [← rip]
+  rw [stateIs] at moved movedWithin
+  change stepN layout.env first state = some moving at moved
+  -- the call
+  have movingCode : CodeIn layout.env moving.mem layout.placement.code :=
+    CodeIn.of_kept frame.code (MemKept.of_stepN first moved)
+  have movingPlaced := movingCode _ placed.piece
+  have callStep := call_step placed.assembled placed.patched
+    ⟨movingPlaced.1, movingPlaced.2, movingPlaced.3, movingPlaced.4⟩ callAt call.symAt
+    frame.running rfl
+  have writable : moving.mem.writable ((BitVec.ofNat 64 layout.rootAddr).toNat - need) need =
+      true := by
+    show state.mem.writable _ _ = true
+    rw [rootNat]
+    exact Memory.writable_sub frame.stack (by omega) (by omega)
+  have pushWritable : moving.mem.writable (BitVec.ofNat 64 layout.rootAddr - 8).toNat 8 = true := by
+    rw [toNat_sub_eight (by omega)]
+    rw [rootNat] at writable ⊢
+    exact Memory.writable_sub writable (by omega) (by omega)
+  have entered : step layout.env moving =
+      some (calleeEntry moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr) := by
+    have target : moving.rip + BitVec.ofInt 64 ((addr : Int) -
+        (layout.placement.codeBase + layout.asm.offsets.getD (pc + 1) 0)) = BitVec.ofNat 64 addr :=
+      callRel_target _ _ _
+    rw [callStep]
+    simp only [exec, call.noC, List.find?_nil, bind, Option.bind]
+    rw [push_eq _ movingRsp pushWritable, target]
+    rfl
+  have oneStep : stepN layout.env 1 moving =
+      some (calleeEntry moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr) := by
+    simp [stepN, entered]
+  obtain ⟨world, -, regions, defined, kept, entryRsp, -⟩ :=
+    calleeEntry_facts moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr
+  refine ⟨first + 1, _, by omega, by rw [stepN_add, moved, Option.bind_some, oneStep], ?_, world,
+    defined frame.defined, regions, fun r notRsp notRdi => by
+      rw [kept r notRsp]; simp [moving, MachState.setReg, notRdi], ?_⟩
+  · refine calleeEntry_ok frame.running (by rw [rootNat]; exact aligned) room
+      (by rw [rootNat]; omega) writable (fun i lt lt' => ?_) (fun i lt ge => ?_)
+      (by rw [rootNat]; simp; omega) (fun r member => ?_)
+    · obtain rfl : i = 0 := by simp at lt'; omega
+      simp [moving, MachState.setReg, argRegs]
+    · simp at lt; simp [argRegs] at ge; omega
+    · have notRdi : r ≠ .rdi := by
+        simp [calleeSaved] at member; rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+      simpa [moving, MachState.setReg, notRdi] using frame.saved r member
+  · refine RspWithin.append movedWithin moved (RspWithin.upToOne (inRoot moving movingRsp) oneStep
+      (Nat.le_refl _) ⟨_, entryRsp, ?_, ?_⟩)
+    · rw [toNat_sub_eight (by omega), rootNat]; omega
+    · rw [toNat_sub_eight (by omega), rootNat]; omega
+
+/-! ## The reactor's loop -/
+
+/-- The reactor's instructions from the move before the call of `init` on. -/
+theorem ReactorLayout.instrs_tail (layout : ReactorLayout) (k : Nat) :
+    layout.instrs[layout.initIndex + k]? =
+      ([.movRR .rdi .rsp, .call layout.stub.init, .label 0, .movRR .rdi .rsp,
+        .call layout.stub.step, .jmp 0] : List Instr)[k]? := by
+  rw [ReactorLayout.instrs, reactorInstrs_eq, List.append_assoc,
+    ← List.append_assoc _ _ [_, _, _, _, _, _],
+    List.getElem?_append_right (by simp [ReactorLayout.initIndex, zeroRoot_length]; omega)]
+  congr 1
+  simp [ReactorLayout.initIndex, zeroRoot_length]
+  omega
+
+/-- The loop's label is the first label `0` of the reactor. -/
+theorem ReactorLayout.labelIndex_loop (layout : ReactorLayout) :
+    labelIndex layout.instrs 0 = some layout.loopIndex := by
+  unfold labelIndex
+  rw [List.findIdx?_eq_some_iff_getElem]
+  have tail : layout.instrs[layout.loopIndex]? = some (.label 0) := layout.instrs_tail 2
+  obtain ⟨length, isLabel⟩ := List.getElem?_eq_some_iff.mp tail
+  refine ⟨length, by simp [isLabel], fun j lt => ?_⟩
+  -- every instruction before the label is a move, a push, a subtraction, a store or a call
+  generalize instrIs : layout.instrs[j] = instr
+  have found : layout.instrs[j]? = some instr := by rw [← instrIs]; exact List.getElem?_eq_getElem _
+  simp only [ReactorLayout.loopIndex, ReactorLayout.initIndex, zeroRoot_length] at lt
+  by_cases stores : j < 10 + (zeroRoot layout.stub.rootBytes).length
+  · rw [ReactorLayout.instrs, reactorInstrs_eq, List.append_assoc] at found
+    by_cases pre : j < 10
+    · rw [List.getElem?_append_left (by simp; omega)] at found
+      have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 ∨ j = 8 ∨ j = 9 := by
+        omega
+      rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp at found <;> simp [← found]
+    · rw [List.getElem?_append_right (by simp; omega),
+        List.getElem?_append_left (by simp [zeroRoot] at stores ⊢; omega)] at found
+      by_cases words : j - 10 < layout.stub.rootBytes / 8
+      · rw [List.getElem?_append_left (by simpa using words)] at found
+        simp [words] at found
+        simp [← found]
+      · rw [List.getElem?_append_right (by simp; omega)] at found
+        simp at found
+        obtain ⟨_, -, found⟩ := found
+        simp [← found]
+  · have tail := layout.instrs_tail (j - (10 + (zeroRoot layout.stub.rootBytes).length))
+    rw [show layout.initIndex + (j - (10 + (zeroRoot layout.stub.rootBytes).length)) = j by
+      simp only [ReactorLayout.initIndex]; omega, found] at tail
+    simp only [zeroRoot_length] at stores tail
+    have : j - (10 + (layout.stub.rootBytes / 8 + layout.stub.rootBytes % 8)) = 0 ∨
+        j - (10 + (layout.stub.rootBytes / 8 + layout.stub.rootBytes % 8)) = 1 := by omega
+    rcases this with same | same <;> rw [same] at tail <;> simp at tail <;> simp [tail]
 
 end Millipede.Link
