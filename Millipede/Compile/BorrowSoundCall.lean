@@ -168,11 +168,10 @@ theorem State.setFree {st st' : State} {path : Path} {v : Val}
 
 theorem SetFree.freeAt {st st' : State} (h : SetFree st st') {lvl : Nat}
     (hl : (st.cellAt lvl).all refFree = true) : (st'.cellAt lvl).all refFree = true := by
-  cases hw' : st'.cellAt lvl with
-  | none => rfl
-  | some w' =>
-    obtain ⟨w, hw, -, hfree⟩ := h.cell lvl w' hw'
-    rcases hfree with rfl | ⟨-, hfree⟩ <;> simp_all
+  rcases hw' : st'.cellAt lvl with _ | w'
+  · rfl
+  obtain ⟨w, hw, -, hfree⟩ := h.cell lvl w' hw'
+  rcases hfree with rfl | ⟨-, hfree⟩ <;> simp_all
 
 /-- Writing a value without references at a path keeps the invariant, because it only removes
 references from the cell it writes. -/
@@ -186,25 +185,22 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
     simp only [Ghost.heldAt, List.mem_flatMap] at ha ⊢
     obtain ⟨h', hh', ha⟩ := ha
     refine ⟨h', hh', ?_⟩
-    split at ha
-    · obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ ‹_›
-      simp only [hw, List.mem_map] at ha ⊢
-      obtain ⟨x, hx, rfl⟩ := ha
-      exact ⟨x, hsub.subset hx, rfl⟩
-    · simp at ha
+    split at ha <;> simp only [List.mem_map, List.not_mem_nil] at ha
+    obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ ‹_›
+    obtain ⟨x, hx, rfl⟩ := ha
+    simp only [hw, List.mem_map]; exact ⟨x, hsub.subset hx, rfl⟩
   refine ⟨hs.len ▸ h.len, ?_, fun lvl hl => hs.freeAt (h.targets lvl hl), fun w' hw' => ?_,
     fun hv' t w' ht hw' => ?_, h.scope, fun a ha => h.covered a (hheld a ha),
     fun a ha b hb => h.pairs a (hheld a ha) b (hheld b hb)⟩
   · have hd := h.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
     intro lvl hl
-    cases hw' : st'.cellAt lvl with
-    | none => rfl
-    | some w' =>
-      obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hw'
-      have := hd lvl (by have := hs.len; omega)
-      rw [hw] at this
-      exact pointsBelow_of_held fun x hx => held_root_lt w this x (hsub.subset hx)
+    rcases hw' : st'.cellAt lvl with _ | w'
+    · rfl
+    obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hw'
+    have := hd lvl (by have := hs.len; omega)
+    rw [hw] at this
+    exact pointsBelow_of_held fun x hx => held_root_lt w this x (hsub.subset hx)
   · obtain ⟨lvl, -, hc⟩ := State.mem_cells hw'
     obtain ⟨w, hw, hsub, -⟩ := hs.cell _ _ hc
     obtain ⟨ha, hp⟩ := h.cells w (State.cellAt_mem hw)
@@ -212,9 +208,7 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
   · -- a written cell held no reference, so its variable's type holds none
     obtain ⟨w, hw, -, hfree⟩ := hs.cell _ _ hw'
     have := h.shapes hv' t w ht hw
-    rcases hfree with rfl | ⟨hfree, hfree'⟩
-    · exact this
-    · exact shapeOk_of_refFree (holdsRef_of_shapeOk this hfree) hfree'
+    exact hfree.elim (· ▸ this) fun hf => shapeOk_of_refFree (holdsRef_of_shapeOk this hf.1) hf.2
 
 /-! ## Writing back a call's final values -/
 
