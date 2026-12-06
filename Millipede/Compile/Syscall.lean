@@ -7,16 +7,12 @@ public import Millipede.Compile.FlatSyntax
 /-!
 # Words, memory access, calls and system calls
 
-The semantics of Flat and of Lin share the meaning of everything that is not control: the
-arithmetic on machine words, the loads and stores of byte memory, calls by symbol and system
-calls. This file defines that meaning once, so a pass that keeps a word operation, an access, a
-call or a system call in place has nothing to prove about it.
-
-A word is a `BitVec` of the target's width. A call names a symbol, and its meaning comes from a
-call environment, which gives every symbol a function on argument words, memory and the world, so
-a call to a function of the same module means exactly what a call to an import means. A system
-call passes its number as its first argument word, and a syscall specification says which
-buffers in memory each system call reads and writes, which fixes the bytes of its event.
+The semantics of Flat and of Lin share the meaning of everything that is not control, which this
+file defines once: arithmetic on words, which are `BitVec`s of the target's width, loads and stores
+of byte memory, calls by symbol and system calls. A pass that keeps such an instruction in place
+has nothing to prove about it. A call's meaning comes from a call environment, so a call within a
+module means what a call to an import means, and a syscall specification says which buffers each
+system call reads and writes, which fixes the bytes of its event.
 -/
 
 @[expose] public section
@@ -28,9 +24,8 @@ abbrev Word (width : Nat) := BitVec width
 
 namespace Flat
 
-/-- The value of a binary operation on two words. Division and remainder by zero give zero, and a
-shift takes its count modulo the width, as x86-64 does. Comparisons are unsigned and give 0 or
-1. -/
+/-- The value of a binary operation on two words. Division by zero gives zero, a shift takes its
+count modulo the width as x86-64 does, and an unsigned comparison gives 0 or 1. -/
 def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word width
   | .add, lhs, rhs => lhs + rhs
   | .sub, lhs, rhs => lhs - rhs
@@ -49,8 +44,7 @@ def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word widt
 
 end Flat
 
-/-- The address `offset` bytes past the word `base`, wrapping at the width as the machine
-does. -/
+/-- The address `offset` bytes past the word `base`, wrapping at the width as a machine does. -/
 def effectiveAddr {width : Nat} (base : Word width) (offset : Nat) : Nat :=
   (base + BitVec.ofNat width offset).toNat
 
@@ -58,8 +52,7 @@ def effectiveAddr {width : Nat} (base : Word width) (offset : Nat) : Nat :=
 def loadWord (width : Nat) (mem : Memory) (bytes addr : Nat) : Option (Word width) :=
   if mem.readable addr bytes then some (BitVec.ofNat width (mem.readNat addr bytes)) else none
 
-/-- The memory after storing the low `bytes` bytes of `value` at `addr`, or `none` when they are
-not writable. -/
+/-- The memory after storing the low `bytes` bytes of `value` at `addr`, if they are writable. -/
 def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word width) :
     Option Memory :=
   if mem.writable addr bytes then some (mem.writeNat addr bytes value.toNat) else none
@@ -68,9 +61,8 @@ def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word widt
 def frameRegion (addr bytes : Nat) : Region := { base := addr, size := bytes, writable := true }
 
 /-- The memory at a function's entry, with the fresh writable region of its data block of `bytes`
-bytes at `addr`, or `none` when a region of the caller's memory overlaps that range. The stack
-oracle chooses `addr`, and the region exists only while the function runs, so what a callee keeps
-in its frame is never reachable from its caller. -/
+bytes at `addr`, or `none` when a region of the caller's memory overlaps it. The region exists only
+while the function runs, so what a callee keeps in its frame is never reachable from its caller. -/
 def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
   if mem.regions.all fun region => region.base + region.size ≤ addr || addr + bytes ≤ region.base
   then some { mem with regions := frameRegion addr bytes :: mem.regions }
@@ -80,8 +72,7 @@ def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
 def leaveFrame (mem : Memory) (addr bytes : Nat) : Memory :=
   { mem with regions := mem.regions.erase (frameRegion addr bytes) }
 
-/-- A buffer of a system call: which of its argument words holds the buffer's address, and the
-buffer's length. This is data. -/
+/-- A buffer of a system call, which is data: the word holding its address, and its length. -/
 structure Buffer where
   /-- the index, among the argument words after the number, of the word that holds the address -/
   addrArg : Nat
@@ -104,9 +95,8 @@ structure SyscallBuffers where
 def SyscallBuffers.writes (buffers : SyscallBuffers) : List Buffer :=
   buffers.output.toList ++ buffers.outputs
 
-/-- Which buffers each system call reads and writes, given its number and its other argument
-words. This is the trusted model of the kernel's interface that the semantics of every level
-share. -/
+/-- Which buffers each system call reads and writes, given its number and other argument words:
+the trusted model of the kernel's interface that the semantics of every level share. -/
 structure SyscallSpec where
   /-- the buffers of the call with this number and these argument words -/
   buffers : (number : Nat) → (args : List Nat) → SyscallBuffers
@@ -149,8 +139,7 @@ def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
   buffers.inputs.map (·.addrArg) ++ buffers.writes.map (·.addrArg)
 
 /-- Whether every input buffer is readable and every buffer the call writes is writable. -/
-def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) :
-    Bool :=
+def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) : Bool :=
   buffers.inputs.all (fun buf => mem.readable (buf.addr args) buf.len) &&
     buffers.writes.all fun buf => mem.writable (buf.addr args) buf.len
 

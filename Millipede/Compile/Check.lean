@@ -7,25 +7,17 @@ public import Millipede.Core.Sem
 # The checks of types and signatures
 
 `Check.module` checks a Core module before it is compiled and refuses it with a message that
-names the construct at fault. It checks that every term has a type and that the type is the one
-its context expects, that every signature has a word convention, that a function calls only
-functions defined before it or imported, with the signature they declare, and that only local
-variables and places reached through an exclusive reference are assigned. Linearity and
-borrowing are checked by `Millipede.Compile.Borrow` over the same module.
+names the construct at fault. Every term must have the type its context expects, every signature
+a word convention, and every call a function defined before it or imported, at the signature it
+declares. Linearity and borrowing are checked by `Millipede.Compile.Borrow`.
 
-Core has no marker for `let mut`, so the elaborator refuses an assignment to a variable bound
-with plain `let`. On Core the check is that an assigned variable was bound by a `let` of the
-body, rather than being a parameter, a loop counter or the payload of a `match` arm.
+Only a variable bound by a `let` of the body, or a place reached through an exclusive reference,
+is assigned, and only by a statement of the block that binds the variable or of a block nested in
+it. A place that holds a reference is never assigned, because a reference is made only by a `let`
+or by passing it to a call.
 
-An assignment must be a statement of the block that binds its variable or of a block nested in
-it, so the value of a `let` and the right side of an assignment may not assign to a variable
-bound outside them. A place that holds a reference is never assigned, because a reference is made
-only by a `let` or by passing it to a call.
-
-A term that leaves by `return`, `break` or `continue` on every path has no type of its own, so
-the type of a term is an `Option Ty`, and `none` is the type of a term that never finishes
-normally. Both branches of an `if` or `match` must have the same type, except that a branch with
-type `none` agrees with any other.
+A term that leaves by `return`, `break` or `continue` on every path has the type `none`, which
+agrees with any other type where two branches of an `if` or `match` meet.
 -/
 
 @[expose] public section
@@ -55,9 +47,8 @@ structure Var where
   binder : Binder
   deriving DecidableEq, Repr, Inhabited
 
-/-- What a term is checked against: the target's word width, the variables in scope, innermost
-first, the function's result type, whether the term is inside a loop, and the signatures of the
-functions it may call. This is data. -/
+/-- What a term is checked against, which is data: the word width, the variables in scope, the
+function's result type, whether the term is inside a loop, and the functions it may call. -/
 structure Ctx where
   /-- the width of a word -/
   width : Width
@@ -93,9 +84,8 @@ def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String 
   let t ← atomTy ctx a
   unless t == ty do throw s!"{what}: expected {repr ty}, found {repr t}"
 
-/-- Whether a place may be written: it is an element of an exclusive slice, it is reached
-through an exclusive reference, or its root is a local variable and the path to it has neither a
-dereference nor a slice. -/
+/-- Whether a place may be written: an element of an exclusive slice, a place reached through an
+exclusive reference, or a path without dereference or slice from a local variable. -/
 def placeWritable (ctx : Ctx) : Place → Except String Bool
   | .var idx => return (← ctx.var idx).binder == .local
   | .field base _ => placeWritable ctx base
