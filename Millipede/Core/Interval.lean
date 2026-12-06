@@ -774,32 +774,22 @@ theorem AVal.holds_ofParam {width : Width} {ty : Ty} {av : AVal} {v : Val}
     (h : AVal.ofParam ty = some av) (hv : ty.admitsPassed width v = true) : av.Holds width v := by
   cases ty with
   | scalar s =>
-    cases h
-    simp only [Ty.admitsPassed, Ty.admits] at hv
-    split at hv
-    · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
-      obtain ⟨rfl, hn⟩ := hv
-      exact AVal.holds_whole hn
-    · cases hv
+    cases h; simp only [Ty.admitsPassed, Ty.admits] at hv
+    split at hv <;> simp at hv
+    obtain ⟨rfl, hn⟩ := hv; exact AVal.holds_whole hn
   | arr elem len =>
     cases elem with
     | scalar s =>
-      cases h
-      simp only [Ty.admitsPassed, Ty.admits] at hv
-      split at hv
-      · rename_i elems
-        simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hv
-        refine ⟨elems, rfl, hv.1, fun x hx => ?_⟩
-        have hx := hv.2 x hx
-        split at hx
-        · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hx
-          obtain ⟨rfl, hn⟩ := hx
-          exact ⟨_, rfl, hn⟩
-        · cases hx
-      · cases hv
+      cases h; simp only [Ty.admitsPassed, Ty.admits] at hv
+      split at hv <;> try contradiction
+      rename_i elems
+      simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hv
+      refine ⟨elems, rfl, hv.1, fun x hx => ?_⟩
+      have hx := hv.2 x hx
+      split at hx <;> simp at hx
+      exact ⟨_, hx.1 ▸ rfl, hx.2⟩
     | _ => cases h; trivial
-  | ref _ _ => cases h
-  | slice _ _ => cases h
+  | ref _ _ | slice _ _ => cases h
   | _ => cases h; trivial
 
 /-- Described variables appended to described variables are described. -/
@@ -809,58 +799,32 @@ theorem AEnv.Sound.append {width : Width} {env' : AEnv} {cells' : List Val}
       AEnv.Sound width (env ++ env') (cells ++ cells')
   | [], [], _ => h'
   | _ :: _, _ :: _, h => ⟨h.1, AEnv.Sound.append h' h.2⟩
-  | [], _ :: _, h => h.elim
-  | _ :: _, [], h => h.elim
 
 /-- Reversing described variables keeps them described. -/
 theorem AEnv.Sound.reverse {width : Width} :
     ∀ {env : AEnv} {cells : List Val}, AEnv.Sound width env cells →
       AEnv.Sound width env.reverse cells.reverse
   | [], [], _ => trivial
-  | a :: _, v :: _, h => by
-    simp only [List.reverse_cons]
-    have hone : AEnv.Sound width [a] [v] := ⟨h.1, trivial⟩
-    exact AEnv.Sound.append hone (AEnv.Sound.reverse h.2)
+  | _ :: _, _ :: _, h => by
+    simpa using AEnv.Sound.append (env' := [_]) (cells' := [_]) ⟨h.1, trivial⟩ h.2.reverse
 
 /-- Arguments of parameters that the analysis covers are the parameters' entry cells as they
-are, with no target cells, and each is described by its parameter's abstract value. -/
+are, with no target cells, each is described by its parameter's abstract value, and the
+parameters have no final values to give back. -/
 theorem entryCells_ofParam {width : Width} :
     ∀ {params : List Ty} {args : List Val} {avs : List AVal} (next : Nat),
       params.mapM AVal.ofParam = some avs → admitsArgList width params args = true →
-        entryCells params args next = some ⟨args, []⟩ ∧ AEnv.Sound width avs args
-  | [], [], avs, _, h, _ => by simp at h; subst h; exact ⟨rfl, trivial⟩
+        entryCells params args next = some ⟨args, []⟩ ∧ AEnv.Sound width avs args ∧
+          ∀ st : State, finalValues st params next = some []
+  | [], [], avs, _, h, _ => by simp at h; subst h; exact ⟨rfl, trivial, fun _ => rfl⟩
   | ty :: tys, v :: vs, avs, next, h, hargs => by
-    rw [List.mapM_cons] at h
-    cases ha : AVal.ofParam ty with
-    | none => simp [ha] at h
-    | some av =>
-      cases hrest : tys.mapM AVal.ofParam with
-      | none => simp [ha, hrest] at h
-      | some avs' =>
-        simp [ha, hrest] at h
-        subst h
-        simp only [admitsArgList, Bool.and_eq_true] at hargs
-        obtain ⟨hentry, hsound⟩ := entryCells_ofParam (width := width) next hrest hargs.2
-        refine ⟨?_, AVal.holds_ofParam ha hargs.1, hsound⟩
-        cases ty <;> simp [AVal.ofParam] at ha <;> simp [entryCells, hentry]
-  | [], _ :: _, _, _, _, hargs => by simp [admitsArgList] at hargs
-  | _ :: _, [], _, _, _, hargs => by simp [admitsArgList] at hargs
-
-/-- Parameters that the analysis covers have no final values to give back. -/
-theorem finalValues_ofParam {st : State} :
-    ∀ {params : List Ty} {avs : List AVal} (next : Nat),
-      params.mapM AVal.ofParam = some avs → finalValues st params next = some []
-  | [], _, _, _ => rfl
-  | ty :: tys, avs, next, h => by
-    rw [List.mapM_cons] at h
-    cases ha : AVal.ofParam ty with
-    | none => simp [ha] at h
-    | some av =>
-      cases hrest : tys.mapM AVal.ofParam with
-      | none => simp [ha, hrest] at h
-      | some avs' =>
-        have := finalValues_ofParam (st := st) next hrest
-        cases ty <;> simp [AVal.ofParam] at ha <;> simp [finalValues, Ty.isByRef, this]
+    simp [List.mapM_cons, Option.bind_eq_some_iff] at h
+    obtain ⟨av, ha, avs', hrest, rfl⟩ := h
+    simp only [admitsArgList, Bool.and_eq_true] at hargs
+    obtain ⟨hentry, hsound, hfinal⟩ := entryCells_ofParam (width := width) next hrest hargs.2
+    refine ⟨?_, ⟨AVal.holds_ofParam ha hargs.1, hsound⟩, fun st => ?_⟩ <;>
+      cases ty <;> simp [AVal.ofParam] at ha <;> simp [entryCells, finalValues, Ty.isByRef, *]
+  | [], _ :: _, _, _, _, hargs | _ :: _, [], _, _, _, hargs => by simp [admitsArgList] at hargs
 
 /-- A function that the analysis accepts is safe, for every spec with the function's signature.
 The arguments fill the entry cells as the parameters' abstract values describe, so the soundness
@@ -870,24 +834,15 @@ theorem Fn.safe_of_check {f : Fn} {width : Width} {specs : Specs} {spec : Spec}
     (hsig : spec.sig = f.sig) (h : f.check = true) : f.Safe width specs spec := by
   intro setting
   unfold Fn.check at h
-  split at h
-  · rename_i avs havs
-    obtain ⟨av, hav⟩ := Option.isSome_iff_exists.mp h
-    have hargs := setting.admits
-    rw [hsig] at hargs
-    obtain ⟨hentry, hsound⟩ := entryCells_ofParam (width := width) 0 havs hargs
-    -- the body starts with the arguments in its cells, described by the parameters' values
-    let vars : Described setting.ctx.width :=
-      { env := avs.reverse, sound := hsound.reverse
-        state := { cells := setting.args.reverse, world := setting.world, steps := 0 } }
-    obtain ⟨out, hout, run⟩ := Exp.check_sound setting.ctx vars false f.body hav
-    -- `simp` does not look through the `let`, so the run is restated on the state itself
-    dsimp only [vars] at hout
-    have hresult : ∃ v, out.signal.result = some v := by
-      obtain ⟨hbrk, hcont⟩ := run.noEscape rfl
-      cases hs : out.signal <;> simp_all [Signal.result]
-    obtain ⟨v, hv⟩ := hresult
-    simp [Fn.meaning, hentry, hout, hv, finalValues_ofParam 0 havs]
-  · cases h
+  split at h <;> try contradiction
+  rename_i avs havs
+  obtain ⟨av, hav⟩ := Option.isSome_iff_exists.mp h
+  obtain ⟨hentry, hsound, hfinal⟩ := entryCells_ofParam 0 havs (hsig ▸ setting.admits)
+  -- the body starts with the arguments in its cells, described by the parameters' values
+  obtain ⟨out, hout, run⟩ := Exp.check_sound setting.ctx
+    ⟨avs.reverse, { cells := setting.args.reverse, world := setting.world, steps := 0 },
+      hsound.reverse⟩ false f.body hav
+  obtain ⟨hbrk, hcont⟩ := run.noEscape rfl
+  cases hs : out.signal <;> simp_all [Fn.meaning, Signal.result]
 
 end Millipede.Core
