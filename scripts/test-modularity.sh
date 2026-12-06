@@ -10,23 +10,7 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-patterns=(
-  # several modules' functions or bodies joined together
-  'flatMap Core\.Module\.fns'
-  'flatMap \(·\.fns\)'
-  'flatMap \(·\.core\)'
-  'flatMap \(·\.allocated\.fns\)'
-  # a program as a list of Core modules
-  'List Core\.Module'
-  'modules : List Core'
-  '\.modules\.'
-  # the removed whole-program driver and build entry points
-  'compileModuleParts'
-  'Driver\.compileModule\b'
-  'Link\.build\b'
-  # a registry record that carries a Core body into importers
-  'core : Fn[[:space:]]*$'
-)
+. "$root/scripts/lib/modularity-patterns.sh"
 
 files=$(git ls-files 'Millipede/*.lean' 'scripts/*.lean' 'scripts/*.sh' 'scripts/*.py' \
   | grep -v '^scripts/test-modularity\.sh$')

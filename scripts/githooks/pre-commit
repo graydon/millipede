@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Git runs this before every commit, against the index the commit will record (also for
+# `git commit -- <paths>`, whose temporary index git passes in GIT_INDEX_FILE). It refuses a commit
+# that adds a whole-program operation.
+exec bash "$(git rev-parse --show-toplevel)/scripts/precommit-modularity.sh"
