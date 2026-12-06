@@ -202,12 +202,13 @@ do what a C compiler would do, and preserve modularity.
   it in the file header and picks the relocation type numbers by it, the reader reads it back, the
   linker refuses an object for another machine than the one it links for, and the loader model
   takes the machine it loads for. The linker's relocation kinds are shared, with `call26` added
-  for the AArch64 `bl`, whose field is the whole instruction word, so the linker writes the word
-  rather than merging bits into it.
+  for the AArch64 `bl` and `jal` for the RISC-V `jal ra`, whose fields are the whole instruction
+  word, so the linker writes the word rather than merging bits into it.
 - Core and every level down to Lin name a system call by its x86-64 Linux number, so a trace
   means the same on every target. The AArch64 selector puts the AArch64 number in `x8`, and the
   AArch64 model records the event under the x86-64 number. A target with other numbers translates
-  them the same way.
+  them the same way. AArch64 and RISC-V Linux share the kernel's generic table, so both use
+  `Backend.genericNumber` and the one system-call model `Backend.SyscallAbi.perform`.
 - AArch64 Linux (`A64.linuxToolchain`) is the second target. The selector keeps `x16` and `x17`,
   the registers AAPCS64 leaves to code between a call and its callee, as its scratch registers,
   and uses `x30` as a third inside one pattern, since every frame record saves it. `x18`, the
@@ -227,3 +228,33 @@ do what a C compiler would do, and preserve modularity.
   before AArch64 calls C.
 - AArch64 executables align their segments to 4 KiB pages, as x86-64's do, which a kernel with
   64 KiB pages refuses.
+- The pieces of a target that more than one instruction set shares live in `Millipede/Backend/`:
+  the form table of a 32-bit encoding and the lemma that finds a word's form
+  (`Backend.FormTable.find?_eq`, `Backend/Encoding.lean`), the frame of a target whose save slots
+  serve only system calls (`Backend.Frame.layout`), the system-call model, and the bytes of a
+  function patched as the linker patches them (`Backend.patchedBytes`). AArch64 and RISC-V use
+  them, and x86-64, whose proofs read its own copies, keeps those.
+- RISC-V 64 Linux (`RV64.linuxToolchain`, `riscv64-linux`) is the third target: RV64IM without
+  compressed instructions, the LP64 integer convention and ELF objects for `EM_RISCV` whose
+  `e_flags` are 0, the soft-float ABI. The selector keeps `t5` and `t6` as its scratch registers
+  and `t4` for the address of a frame word beyond the signed 12-bit offset of a load or store and
+  for moving `sp` by more than 2047 bytes, so no frame is refused for its size. `s0` points at the
+  top of the frame record, the caller's `sp` at the call, as the RISC-V frame-pointer chain has
+  it, while the record itself sits where `Backend.Frame` puts it on every target. `gp` and `tp`
+  are never allocated.
+- A RISC-V call is `jal ra` with an `R_RISCV_JAL` relocation, which reaches 1 MiB either way, and
+  the linker refuses a call beyond it. The pair `auipc` and `jalr` of `R_RISCV_CALL_PLT` reaches
+  further, but it is two instructions under one relocation, and a single `jal` runs as AArch64's
+  `bl` does.
+- A RISC-V conditional branch reaches 4 KiB. A function shorter than that has single branches,
+  and in a longer one every conditional branch is the inverted branch over a `j` to the label, so
+  the choice depends only on the function's length and the assembler stays one pass.
+- RISC-V `divu` gives all ones and `remu` the dividend for a zero divisor, where Lin gives 0, so
+  their patterns multiply the result by `sltu t6, zero, divisor`. A constant takes one `addi`
+  when it fits 12 bits, `lui` and `addi` when it fits 32, and otherwise its 11-bit digits shifted
+  in with `slli` and `addi`, at most eleven instructions.
+- The RISC-V model reads `zero` as 0 and drops writes to it, is stuck on a read of an undefined
+  register and on a program counter that is not a multiple of four, and does not check the
+  alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
+  register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
+  goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
