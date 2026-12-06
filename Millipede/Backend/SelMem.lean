@@ -313,6 +313,7 @@ theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Fra
     (agrees : t.Agrees ctx frameAt lin mach)
     (store : storeWord lin.mem count addr value = some lin'.mem) :
     ∃ machMem, storeWord (t.mem mach) count addr value = some machMem ∧
+      (∀ a, frameAt.hidden ctx.frame a = true → machMem.bytes a = (t.mem mach).bytes a) ∧
       ∀ next regs, t.mem next = machMem → t.RegWrites regs mach next →
       t.regs next t.sp = t.regs mach t.sp → (∀ r ∈ regs, r ∉ t.kit.conv.calleeSaved) →
       (∀ a, t.undef next a = false) → lin'.world = lin.world →
@@ -324,12 +325,14 @@ theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Fra
   have visible := fun a => MemView.visibleOfWritable agrees.mem linWritable (a := a)
   have machWritable : (t.mem mach).writable addr count = true :=
     writable_iff.mpr fun i lt => agrees.mem.writable _ (writable_iff.mp linWritable i lt)
-  refine ⟨_, storeWord_some.mpr ⟨machWritable, rfl⟩,
+  have machKept : ∀ a, frameAt.hidden ctx.frame a = true →
+      ((t.mem mach).writeNat addr count value.toNat).bytes a = (t.mem mach).bytes a := fun a h =>
+    writeNat_bytes_apart _ _ (Classical.byContradiction fun _ => by
+      simp_all [visible a (by omega) (by omega)])
+  refine ⟨_, storeWord_some.mpr ⟨machWritable, rfl⟩, machKept,
     fun next regs mem writes sp notCallee defined world live => ?_⟩
   have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
-      (t.mem next).bytes a = (t.mem mach).bytes a := fun a h => by
-    rw [mem]; exact writeNat_bytes_apart _ _ (Classical.byContradiction fun _ => by
-      simp_all [visible a (by omega) (by omega)])
+      (t.mem next).bytes a = (t.mem mach).bytes a := fun a h => by rw [mem]; exact machKept a h
   have below := agrees.stackWritable.1
   have access := access_of_regions (mem := t.mem mach) (mem' := t.mem next) (by rw [mem]; rfl)
   exact
