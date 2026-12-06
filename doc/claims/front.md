@@ -24,8 +24,9 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. Atoms, binary, unary and checked operations, `match` on numerals, `break`, `continue`,
-sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.atom_sim`,
+hold. Atoms, binary, unary and checked operations, structures, arrays and enum constructors,
+`match` on numerals, `break`, `continue`, sequences, conditionals, `return` and loops are proved,
+by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.mk_sim`, `Millipede.Lower.Sim.ctor_sim`,
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
@@ -38,14 +39,12 @@ for the code of `copy`. These rest on the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
-`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
-`Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
+`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches`,
+`Millipede.Lower.Sim.copyBytes_reaches` and `Millipede.Lower.Sim.zeroBytes_reaches` show what the
+code that reads, copies and zeroes bytes does, the last two with one loop over words,
+`Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
+`Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory.
 
-- `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
-  or enum built from atoms is encoded at the destination. Blocked by a lemma that `zeroBytes`
-  writes zeros for any size, including its loop over words, and by one that the parts' copies,
-  each at its offset by `Millipede.Lower.Sim.copy_stored` and
-  `Millipede.Lower.Sim.writeBytes_inside`, leave `Ty.encode`'s bytes.
 - `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
   `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
   `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
