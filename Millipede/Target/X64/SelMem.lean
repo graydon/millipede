@@ -6,16 +6,24 @@ public import Millipede.Target.X64.SelPattern
 /-!
 # Loads and stores in the machine model
 
-Lemmas about byte memory and about the machine's loads and stores, which the proofs of the pieces
-of `Select.Statement` share. A store writes the little-endian bytes of a word and leaves every
-other byte, the regions and the registers alone, so a load of the same bytes gives the word back
-truncated to its width, and a load of other bytes gives what it gave before.
+Lemmas about the machine's memory, about what straight-line code writes, and about the
+liveness and labels of a selected function, which the proofs of the pieces of `Select.Statement`
+share.
 
-`Memory.readNat_writeNat` reads back a written number and `Memory.readNat_congr` says that a read
-depends only on the bytes it reads. `MachState.stored` is the state a defined store leaves, and
-`MachState.storeAt_some` says when a store gives it. `MachState.loadAt_stored_same` and
-`MachState.loadAt_stored_apart` are the two load-after-store lemmas, and `MachState.addr_rsp`
-computes the address of a word of the frame addressed from `rsp`.
+A store writes the little-endian bytes of a word and leaves every other byte, the regions and
+the registers alone. So a load of the same bytes gives the word back truncated to its width, and
+a load of other bytes gives what it gave before. `Memory.readNat_writeNat` reads back a written
+number, and `Memory.readNat_congr` says that a read depends only on the bytes it reads.
+`MachState.stored` is the state a defined store leaves, and `MachState.storeAt_some` says when a
+store gives it. `MachState.loadAt_stored_same` and `MachState.loadAt_stored_apart` are the two
+load-after-store lemmas, and `MachState.addr_rsp` computes the address of a word of the frame.
+
+`Writes` records what a run of straight-line code may change, and `codeSteps_keepsRsp` runs such
+code in `stepCode` when it keeps `rsp`. `Agrees.of_writes` keeps agreement across code that
+writes only registers and words private to the frame, `Agrees.of_linStore` keeps it across a
+store Lin makes, and `MemView.loadAt` reads on the machine what Lin reads. `live_locOk` and
+`liveAt` give the facts the liveness check establishes, and `labelIndex_lin` and `labelIndex_at`
+say where a label is in the selected code.
 -/
 
 @[expose] public section
