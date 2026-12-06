@@ -259,6 +259,7 @@ def Exp.check (env : AEnv) (inLoop : Bool) : Exp → Option AVal
 
 /-! ## Soundness of the abstract values -/
 
+/-- Described variables are as many as their abstract values. -/
 theorem AEnv.Sound.length_eq {width : Width} :
     ∀ {env : AEnv} {cells : List Val}, AEnv.Sound width env cells → env.length = cells.length
   | [], [], _ => rfl
@@ -302,11 +303,13 @@ theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Holds width
   cases a <;> try exact h
   obtain ⟨n, rfl, -, -, h3⟩ := h; exact AVal.holds_whole h3
 
-/-- An element of a scalar type is described by the abstract value of its type's elements. -/
-theorem AVal.holds_ofElem {width : Width} {elem : Option Scalar} {v : Val}
-    (h : AVal.ElemHolds width elem v) : (AVal.ofElem elem).Holds width v := by
-  cases elem <;> try trivial
-  obtain ⟨n, rfl, h⟩ := h; exact AVal.holds_whole h
+/-- A value is described by the abstract value of an array's elements exactly when it is such an
+element. -/
+theorem AVal.holds_ofElem {width : Width} {elem : Option Scalar} {v : Val} :
+    (AVal.ofElem elem).Holds width v ↔ AVal.ElemHolds width elem v := by
+  cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds]
+  exact ⟨fun ⟨n, h1, _, h3⟩ => ⟨n, h1, h3⟩,
+    fun ⟨n, h1, h3⟩ => ⟨n, h1, Scalar.lt_size_le_maxAll width _ n h3, h3⟩⟩
 
 /-- The variables of a run as the analysis sees them: what it knows of each variable, the state
 of the run, and the fact that the abstract values describe the state's cells. This is a mix:
@@ -408,11 +411,6 @@ theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {
   all_goals rcases width.valid with hw | hw <;> cases ty <;>
     simp_all [AVal.Holds, Scalar.size, Width.max] <;> omega
 
-/-- A value described by the abstract value of an array's elements is such an element. -/
-theorem AVal.elemHolds_of_ofElem {width : Width} {elem : Option Scalar} {v : Val}
-    (h : (AVal.ofElem elem).Holds width v) : AVal.ElemHolds width elem v := by
-  cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢; grind
-
 /-! ## Reads and writes of variables -/
 
 /-- The cell at the level of variable `idx` is that variable's cell. -/
@@ -444,7 +442,7 @@ theorem Place.checkRead_sound {width : Width} (vars : Described width) {p : Plac
     obtain ⟨⟨_, i, _, hhi, _⟩, rfl, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
     have hk : i < elems.length := by dsimp only at hhi; omega
     refine ⟨⟨st.cells.length - 1 - idx, [i]⟩, elems[i], ?_, ?_,
-      AVal.holds_ofElem (helems _ (List.getElem_mem hk))⟩ <;>
+      AVal.holds_ofElem.mpr (helems _ (List.getElem_mem hk))⟩ <;>
       simp [Place.resolve, hi, hi', State.get, State.cellAt_var hi, hcell', Val.get, hk]
 
 /-- A value with an abstract value that describes it. This is a mix: `abstract` and `val` are
@@ -511,7 +509,7 @@ theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Pla
       hs.set hidx ⟨_, rfl, by simp, fun x hx => ?_⟩, rfl⟩⟩
     rcases List.mem_or_eq_of_mem_set hx with hx | rfl
     · exact helems x hx
-    · exact AVal.elemHolds_of_ofElem (AVal.holds_of_le h.2 hv)
+    · exact AVal.holds_ofElem.mp (AVal.holds_of_le h.2 hv)
 
 /-- Dropping the innermost variable keeps the others described. -/
 theorem AEnv.Sound.tail {width : Width} {a : AVal} {env : AEnv} {cells : List Val}
