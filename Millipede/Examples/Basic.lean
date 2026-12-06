@@ -64,9 +64,9 @@ mp def checksum (a : &(Arr UInt64 16)) ensures result < 4294967296 : UInt64 := d
 mp prove checksum by
   intro a
   vcgen [checksum, checksum.Pre, checksum.Post] invariants
-    · fun _ _ (s : UInt64 × UInt64) => s.1.toNat < 65521 ∧ s.2.toNat < 65521
+    · fun _ _ (s : Option Empty × UInt64 × UInt64) => s.2.1.toNat < 65521 ∧ s.2.2.toNat < 65521
   -- the sums stay below the modulus, and the packed result below `2^32`
-  case vc2 h _ => exact checksum_pack h.1 h.2
+  all_goals try (rename_i h _; exact checksum_pack h.1 h.2)
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals simp_all [UInt64.toNat_mod]
   all_goals omega
@@ -173,9 +173,12 @@ mp def isqrt (x : UInt64) ensures result * result ≤ x ∧ x < (result + 1) * (
 mp prove isqrt by
   intro x
   vcgen [isqrt, isqrt.Pre, isqrt.Post] invariants
-    · fun pref _ (s : UInt64 × UInt64) => IsqrtInv x.toNat s.1.toNat s.2.toNat pref.length
+    · fun pref _ (s : Option Empty × UInt64 × UInt64) =>
+        IsqrtInv x.toNat s.2.1.toNat s.2.2.toNat pref.length
   case vc1 => simp [IsqrtInv]; exact x.toNat_lt
   case vc2 h => exact IsqrtInv.done (by simpa [Range.toList] using h)
+  -- the loop runs within its static bound
+  all_goals try (simp at *; done)
   all_goals
     have hlen := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [Scalar.toNat_u64, Scalar.bound_u64, decide_eq_true_eq] at *
@@ -196,7 +199,7 @@ mp def countAbove (buf : &(Arr UInt8 64)) (t : UInt8) ensures result ≤ 64 : UI
 mp prove countAbove by
   intro buf t
   vcgen [countAbove, countAbove.Pre, countAbove.Post] invariants
-    · fun pref _ (n : UInt64) => n.toNat ≤ pref.length
+    · fun pref _ (s : Option Empty × UInt64) => s.2.toNat ≤ pref.length
   -- the count grows at most by one per byte, and the loop has done `pref.length` bytes
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals simp_all [countAbove.Post, Range.toList]
