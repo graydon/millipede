@@ -163,12 +163,23 @@ def _root_.Millipede.Elf.PlacedSegment.header (placed : PlacedSegment) : Program
 def stackHeader : ProgramHeader :=
   { type := ptGnuStack, flags := 6, offset := 0, vaddr := 0, fileSize := 0, memSize := 0 }
 
-/-- The program header of a segment reads back, when its numbers fit in 64 bits. -/
-theorem readProgramHeader_load (placed : PlacedSegment) (rest : List UInt8)
-    (offset : placed.offset < 2 ^ 64) (vaddr : placed.segment.vaddr < 2 ^ 64)
-    (fileSize : placed.segment.bytes.length < 2 ^ 64)
-    (memSize : placed.segment.memSize < 2 ^ 64) :
-    readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := by
+/-- The numbers of a placed segment's program header fit in 64 bits. This is proof-only
+evidence. -/
+structure HeaderFits (placed : PlacedSegment) : Prop where
+  /-- the segment's offset in the file -/
+  offset : placed.offset < 2 ^ 64
+  /-- the segment's address -/
+  vaddr : placed.segment.vaddr < 2 ^ 64
+  /-- the number of the segment's bytes in the file -/
+  fileSize : placed.segment.bytes.length < 2 ^ 64
+  /-- the segment's size in memory -/
+  memSize : placed.segment.memSize < 2 ^ 64
+
+/-- The program header of a segment reads back, whatever bytes follow it, when its numbers fit in
+64 bits. -/
+theorem readProgramHeader_load (placed : PlacedSegment) (fits : HeaderFits placed)
+    (rest : List UInt8) : readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := by
+  obtain ⟨offset, vaddr, fileSize, memSize⟩ := fits
   cases kind : placed.segment.kind <;>
     simp_all [readProgramHeader, readLe_eq, loadHeaderBytes, drop_le_append, take_le_append,
       Linker.leValue_le, PlacedSegment.header, ptLoad, segmentFlags]
@@ -326,8 +337,9 @@ theorem readProgramHeader_drop (file : List UInt8) (offset : Nat) :
 
 /-- The program header of a segment of an image that fits reads back. -/
 theorem readProgramHeader_placed {image : Image} (fits : image.Fits) {placed : PlacedSegment}
-    (mem : placed ∈ placedSegments image) (rest : List UInt8) :
-    readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := by
+    (mem : placed ∈ placedSegments image) :
+    ∀ rest, readProgramHeader (loadHeaderBytes placed ++ rest) 0 = placed.header := by
+  intro rest
   obtain ⟨before, tail, split, length⟩ := executableBytes_segment mem
   have short := fits.file
   rw [split] at short
@@ -335,8 +347,8 @@ theorem readProgramHeader_placed {image : Image} (fits : image.Fits) {placed : P
   have inImage : placed.segment ∈ image.segments := by
     rw [← placeSegments_segments (segmentsStart image) image.segments]
     exact List.mem_map_of_mem mem
-  exact readProgramHeader_load placed rest (by omega) (fits.segments _ inImage).1 (by omega)
-    (fits.segments _ inImage).2
+  exact readProgramHeader_load placed
+    ⟨by omega, (fits.segments _ inImage).1, by omega, (fits.segments _ inImage).2⟩ rest
 
 /-- The program headers of the file the writer gives read back as one per segment and the
 stack's. Each header is found in the table with `drop_flatten_records`. -/
@@ -449,9 +461,10 @@ state `Loaded.ofImage`: each segment of the image is mapped at its address plus 
 bytes, its memory size and its kind's permissions, after it the stack, and execution starts at
 the image's entry plus the bias. The bias is the configuration's when the image is position
 independent and zero otherwise. The proof reads every field `load_ok` names back from the file. -/
-theorem load_executableBytes {config : LoadConfig} {image : Image} {loaded : Loaded}
-    (fits : image.Fits) (loads : load config (executableBytes image) = .ok loaded) :
-    loaded = Loaded.ofImage config image := by
+theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : image.Fits) :
+    ∀ loaded, load config (executableBytes image) = .ok loaded →
+      loaded = Loaded.ofImage config image := by
+  intro loaded loads
   -- every field of the file header that the load reads holds what the writer put there
   have fileType : readLe (executableBytes image) 16 2 =
       if image.positionIndependent then 3 else 2 := by
