@@ -279,7 +279,7 @@ def clobber : Fn where
 
 -- when `y` is a slice of the pair's cell, the write to `z[0]` replaces the pair's first reference
 -- by 5, which `clobber` then passes to `sink` for its reference parameter, so
--- `Inline.RefArgs.Statement` asks the arguments to hold no reference
+-- `Borrow.NoAlias.callArgs` asks the arguments to hold no reference
 #guard (Check.fn .w64 [(sink.name, sink.sig)] clobber).toOption.isSome &&
   (Borrow.fn .w64 clobber).toOption.isSome
 #guard (Borrow.NoAlias.fnVisits aliasCtx clobber [.slice ⟨4, []⟩ 0 1] []).filterMap
