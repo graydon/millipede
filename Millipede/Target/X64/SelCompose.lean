@@ -6,8 +6,7 @@ public import Millipede.Target.X64.SelRunsIn
 # The pieces of selection compose
 
 `select_of_pieces` proves that `SelectEntry.Statement`, `SelectStep.Statement`,
-`SelectCall.Statement` and `SelectReturn.Statement` give `Select.Statement`, which is
-`SelectCompose.Statement`. The proof follows Lin's run from its entry to its `ret`. The prologue
+`SelectCall.Statement` and `SelectReturn.Statement` give `Select.Statement`. The proof follows Lin's run from its entry to its `ret`. The prologue
 runs by `SelectEntry`, and then `run_composes` takes one Lin instruction at a time: a straight
 instruction's pattern runs on the machine by `SelectStep` and `CodeStepsIn.machine`, a call or a
 system call by `SelectCall`, and the `ret` by `SelectReturn`. Along the way the machine state
@@ -274,7 +273,8 @@ From an entry under the C convention, Lin's meaning gives a run from Lin's entry
 prologue runs on the machine to the first pattern by `SelectEntry` and `CodeStepsIn.machine`,
 starting at the function's address because the first instruction is at offset zero, and
 `run_composes` answers the rest of Lin's run. -/
-theorem select_of_pieces : SelectCompose.Statement := by
+theorem select_of_pieces : SelectStep.Statement → SelectEntry.Statement →
+    SelectCall.Statement → SelectReturn.Statement → Select.Statement := by
   intro stepPiece entryPiece callPiece returnPiece
   intro fn instrs asm env placement bytes calls hsel hasm hpatch hpiece hcallees
   intro entry rsp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning

@@ -16,8 +16,8 @@ takes an agreeing state to one that agrees after Lin's step, running the selecte
 with `stepCode` from the start of the pattern to the start of the pattern Lin goes to next.
 `SelectEntry.Statement`, `SelectCall.Statement` and `SelectReturn.Statement` say the same of the
 prologue, of calls and system calls, and of returns, on the machine itself, and
-`SelectCompose.Statement` says that these, with `assembledRuns`, give `Select.Statement`. `Millipede.Tests.SelectSim` checks `Agrees` at every instruction of whole
-runs of the samples that make no call.
+`select_of_pieces` in `SelCompose.lean` proves that these give `Select.Statement`.
+`Millipede.Tests.SelectSim` checks `Agrees` at every instruction of whole runs of the samples.
 -/
 
 @[expose] public section
@@ -251,12 +251,5 @@ def SelectReturn.Statement : Prop :=
     ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
       RspWithin env mach steps frameAt.low frameAt.top ∧
       ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final
-
-/-- **The pieces give selection's correctness.** Simulating Lin's run step by step with the
-pieces above, the bytes the assembler gives for each pattern running as `stepCode` runs it by
-`assembledRuns`, gives `Select.Statement`. -/
-def SelectCompose.Statement : Prop :=
-  SelectStep.Statement → SelectEntry.Statement → SelectCall.Statement →
-    SelectReturn.Statement → Select.Statement
 
 end Millipede.X64
