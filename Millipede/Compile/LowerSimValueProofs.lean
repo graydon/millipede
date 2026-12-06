@@ -358,14 +358,15 @@ theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc 
     (vx : lhs.eval width st.cells = some (.scalar s x))
     (vy : rhs.eval width st.cells = some (.scalar s y)) :
     ∃ fst', (∀ rest fst'', Reaches run.flat rest fst' fst'' →
-      Reaches run.flat (.seq c₁ (.seq c₂ rest)) fst fst'') ∧ Operands alloc fst fst' a b x y := by
+      Reaches run.flat (.seq c₁ (.seq c₂ rest)) fst fst'') ∧
+      Reaches run.flat (.seq c₁ c₂) fst fst' ∧ Operands alloc fst fst' a b x y := by
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, aw⟩ := atomOperand_word inv h₁ vx
   have inv₁ := (fresh₁.inv inv).realloc (inv.allocated.grow g₁)
   obtain ⟨fuel₂, fst₂, exec₂, fresh₂, bw⟩ := atomOperand_word inv₁ h₂ vy
   refine ⟨fst₂, fun rest fst'' r =>
     Reaches.seq (ctx := run.flat) ⟨fuel₁, exec₁⟩ (Reaches.seq ⟨fuel₂, exec₂⟩ r),
-    fresh₁.trans (fresh₂.mono g₁.slots), ?_, bw⟩
+    Reaches.seq (ctx := run.flat) ⟨fuel₁, exec₁⟩ ⟨fuel₂, exec₂⟩, fresh₁.trans (fresh₂.mono g₁.slots), ?_, bw⟩
   -- the first operand's slot was allocated before the second operand's code
   cases a with
   | imm n => exact aw
@@ -396,7 +397,7 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
   have vy := Atom.evalScalar_eval hy
   have ltx := start.inv.atom_lt vx
   have lty := start.inv.atom_lt vy
-  obtain ⟨fst₂, reach, operands⟩ := operands_reach start.inv h₁ h₂ vx vy
+  obtain ⟨fst₂, reach, -, operands⟩ := operands_reach start.inv h₁ h₂ vx vy
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
   have g₂ := grows_atomOperand _ _ _ _ _ h₂
   have g₃ := grows_toDest _ _ _ _ _ _ _ h₃
