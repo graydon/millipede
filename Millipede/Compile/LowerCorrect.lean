@@ -19,10 +19,11 @@ caller's proof never unfolds a callee.
 A value is represented in memory by its encoding, `Core.Ty.encode`, with padding zero. A scalar
 argument word is its number, a reference is the address of its target's encoding and a slice is
 the address of the encoding of its elements and their number. An aggregate of at most one word is
-the little-endian number of its bytes. A result of at most two words is its bytes read as one or
-two such numbers. Only the bytes of a value narrower than its words count, in an argument and in
-a result alike, because C leaves the bytes above them unspecified. A wider result is written
-through the hidden pointer, the first argument word.
+the little-endian number of its bytes, and only those bytes of an argument word count, because a
+C caller leaves the bytes above a narrow argument unspecified. A result of at most two words is
+its bytes read as one or two such numbers, zero above the bytes, which is how a lowered function
+returns it, while a C function's result counts only by its bytes, which `RealisesC` says. A wider
+result is written through the hidden pointer, the first argument word.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists from
 its entry to its return, placed by the stack oracle in the free stack, a set of addresses that no
@@ -157,20 +158,23 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
   let spans := args.spans ++ hidden
   ⟨words.length == conv.argWords && args.represents && hiddenOk && exclusiveApart spans, spans⟩
 
+/-- The `count` result words of a value whose encoding is `bytes`: word `k` is the little-endian
+number of the bytes from `8 * k`, so the bits above a narrow value are zero. -/
+def resultWords (bytes : List UInt8) (count : Nat) : List Nat :=
+  (List.range count).map fun k => Layout.bytesToNat (Layout.window bytes (8 * k) 8)
+
 /-- Whether the result words `results` and memory `mem` represent the Core result `v` of type
-`ty` under the result class `cls`, where `words` are the call's argument words. Word `k` carries
-the bytes of the encoding from `8 * k`, and only those bytes count, because a C callee leaves the
-bytes above a narrow result unspecified. A result of class `none` takes no word and is `()`. -/
+`ty` under the result class `cls`, where `words` are the call's argument words. The words are
+exactly `resultWords` of the encoding, zero above a narrow value, as a lowered function returns
+them. A result of class `none` takes no word and is a value of a type of no bytes, such as
+`()` or an empty structure. -/
 def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
-  | .none => results.isEmpty && v == .unit
+  | .none => results.isEmpty && ty.encode width v == some []
   | .words count _ =>
     match ty.encode width v with
-    | some bytes =>
-      results.length == count && (List.range count).all fun k =>
-        let piece := Layout.window bytes (8 * k) 8
-        results.getD k 0 % 2 ^ (8 * piece.length) == Layout.bytesToNat piece
+    | some bytes => results == resultWords bytes count
     | none => false
   | .hidden _ =>
     match ty.encode width v, words with
@@ -234,19 +238,36 @@ structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : C
   untouched : Untouched free spans mem out.mem
 
 /-- A Flat meaning realises a Core meaning for a signature, given the free stack `free`: for
-every call whose words and memory represent the Core arguments, whose memory has no region that
+every call whose words fit in a machine word and, with memory, represent the Core arguments, whose memory has no region that
 covers the free stack, and whose Core call gives back a result, the Flat meaning gives back an
 outcome that represents it. -/
 def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
     (flat : World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
   ∀ (conv : Convention), Convention.ofSig width sig = .ok conv →
     ∀ (vals : List Val) (world : World) (r : CallResult) (words : List Nat) (mem : Memory),
+      (∀ w ∈ words, w < 2 ^ width.bits) →
       (callView width sig conv vals words mem).represents = true →
       (∀ a, free a = true → (mem.regions.any fun region => region.contains a) = false) →
       core vals world = some r →
       ∃ out, flat world words mem out ∧
         Represents width free sig conv words mem
           (callView width sig conv vals words mem).spans r out
+
+/-- The result words of a call of a function with signature `sig` as a caller of a C function
+reads them: word `k` cut to the bytes of the result it carries, because C leaves the bytes above
+a narrow result unspecified. -/
+def cutResults {bits : Nat} (width : Width) (sig : Sig) (results : List (Word bits)) :
+    List (Word bits) :=
+  results.mapIdx fun k word =>
+    BitVec.ofNat bits (word.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k)))
+
+/-- A C function's Flat meaning realises a Core meaning for a signature: it does as `Realises`
+says once its result words are cut to the bytes of the result, which is all a caller reads of
+them. -/
+def RealisesC (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
+    (flat : World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
+  Realises width free sig core fun world words mem out =>
+    ∃ raw, flat world words mem raw ∧ out = { raw with results := cutResults width sig raw.results }
 
 /-- A Flat environment realises a Core environment for the symbols and signatures a module
 calls: each callee's Flat meaning realises its Core meaning, with the free stack `free`. -/
@@ -342,9 +363,9 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
     (fun a => free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes))
     (callSites f.body) core.env flat.env
   /-- the C functions the function calls realise Core's extern calls of them, which the oracle
-  answers -/
+  answers, up to the bytes above a narrow result -/
   externs : ∀ sym sig, (sym, sig) ∈ externSites f.body →
-    Realises width (fun a => free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes)) sig
+    RealisesC width (fun a => free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes)) sig
       (fun vals world => core.callExtern (.cfn sym) sig vals world)
       fun world words mem out =>
         flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some out

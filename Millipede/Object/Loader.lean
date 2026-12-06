@@ -121,7 +121,8 @@ def disjointRegions : List Region → Bool
 /-- Load an executable, or refuse it when Linux would not run it as the model describes: it must
 be an ELF64 little-endian x86-64 executable whose loadable segments fit in the file, lie below
 `2^47` and overlap neither each other nor the stack, and whose stack is not executable. The
-stack top must be 16-byte aligned, as the kernel leaves it at the entry. -/
+stack top must be 16-byte aligned, as the kernel leaves it at the entry, and the stack must lie
+above the first page and below `2^47`, where Linux places it. -/
 def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
   let fileType : Nat := readLe file 16 2
@@ -144,6 +145,8 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
     throw "the stack is executable"
   if config.stackSize > config.stackTop then throw "the stack region starts below address zero"
   if config.stackTop % 16 ≠ 0 then throw "the stack top is not 16-byte aligned"
+  if config.stackTop - config.stackSize < pageSize then throw "the stack reaches the first page"
+  if 2 ^ 47 < config.stackTop then throw "the stack lies above 2^47"
   let segments : List Mapping := loads.map (segmentMapping file bias)
   let stack : Mapping :=
     { region := { base := config.stackTop - config.stackSize, size := config.stackSize,

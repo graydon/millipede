@@ -7,7 +7,7 @@ public import Millipede.Object.LoaderProofs
 /-!
 # The reactor simulated by the machine
 
-`reactorSim` proves `ReactorSim` for x86-64 Linux from `Pending.ReactorCode.Statement`,
+`reactorSim` proves `ReactorSim` for x86-64 Linux from `ReactorCode.Holds`,
 which says what the build and the loader place: the reactor's code at the entry, patched to reach
 `init` and `step`, and the code of `init` and `step`, which realises their Core meanings within
 their declared stack and cost. The simulation matches the reactor before `init` with the state
@@ -212,18 +212,21 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
 /-! ## What the loader gives -/
 
 /-- When the loader loads a file, the top of the stack is aligned to 16 bytes and above the
-stack's size, `rsp` starts there, and the stack region may be written. -/
+stack's size, the stack lies above the first page and below `2^47`, `rsp` starts at its top, and
+the stack region may be written. -/
 theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
     (loads : Loader.load config file = .ok loaded) :
     config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
+      (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
       loaded.stackPointer = config.stackTop ∧
       loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true := by
   have shape := Loader.load_ok loads
   unfold Loader.load at loads
   simp only [Loader.ite_eq_ok, Loader.bind_eq_ok, Loader.throw_eq_ok, false_and, exists_false,
     and_false, false_or] at loads
-  obtain ⟨-, -, -, -, -, -, -, -, sized, aligned, -, -⟩ := loads
-  refine ⟨by omega, by omega, by rw [shape], ?_⟩
+  obtain ⟨-, -, -, -, -, -, -, -, sized, aligned, low, high, -, -⟩ := loads
+  simp only [Elf.pageSize, Nat.not_lt] at low high
+  refine ⟨by omega, by omega, ⟨low, high⟩, by rw [shape], ?_⟩
   rw [shape]
   simp only [Memory.writable, List.all_eq_true, List.mem_range, List.any_eq_true, List.mem_map,
     List.mem_append, List.mem_singleton]
@@ -419,9 +422,10 @@ structure ReactorCode (run : HeadlineRun) where
   /-- `step`'s code -/
   stepCode : EntryCode run placement (reactorSteps run.rootBytes).2 step
 
-/-- The claim that the build and the loader place every program's reactor and the code of its
-`init` and `step` as `ReactorCode` says. -/
-def Pending.ReactorCode.Statement : Prop :=
+/-- The build and the loader place every program's reactor and the code of its `init` and `step`
+as `ReactorCode` says. `Millipede.Link.reactorCode_holds` proves it from the claims of the
+passes. -/
+def ReactorCode.Holds : Prop :=
   ∀ run : HeadlineRun, run.Assumptions X64.linux → Nonempty (ReactorCode run)
 
 namespace ReactorCode
@@ -441,9 +445,8 @@ def lowest (code : ReactorCode run) : Nat :=
 /-- The reactor's layout is placed. -/
 theorem placed (code : ReactorCode run) (assumptions : run.Assumptions X64.linux) :
     code.layout.Placed := by
-  obtain ⟨aligned, sized, -, -⟩ := load_stack assumptions.loads
+  obtain ⟨aligned, sized, placed, -, -⟩ := load_stack assumptions.loads
   have fits := code.initCode.fits
-  have placed := assumptions.stackPlaced
   exact ⟨code.assembled, code.patched, code.piece, aligned, by
     show run.config.stackTop < 2 ^ 63; omega, by
     show run.config.stackTop - run.config.stackSize + reactorStack run.rootBytes ≤ run.config.stackTop
@@ -455,7 +458,7 @@ theorem callee_ok (code : ReactorCode run) (assumptions : run.Assumptions X64.li
     callee.Ok code.layout run.entry.root := by
   obtain ⟨-, -, -, conv⟩ := linkUnits_root assumptions.links
   have fits := entryCode.fits
-  have placed := assumptions.stackPlaced
+  obtain ⟨-, -, placed, -, -⟩ := load_stack assumptions.loads
   refine ⟨⟨entryCode.placed, rfl, entryCode.room, ?_, ?_⟩, entryCode.realises, conv, rfl⟩
   · show run.config.stackTop - run.config.stackSize + callee.need ≤
       run.config.stackTop - reactorStack run.rootBytes
@@ -534,7 +537,7 @@ theorem start_facts (code : ReactorCode run) (assumptions : run.Assumptions X64.
       (startState run.loaded).regs .rsp = some (BitVec.ofNat 64 run.config.stackTop) ∧
       (startState run.loaded).mem.writable code.layout.stackLow
         (code.layout.stackTop - code.layout.stackLow) = true := by
-  obtain ⟨-, sized, pointer, writable⟩ := load_stack assumptions.loads
+  obtain ⟨-, sized, -, pointer, writable⟩ := load_stack assumptions.loads
   refine ⟨code.start.symm, by simp [startState, pointer], ?_⟩
   show run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
     (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) = true
@@ -740,7 +743,7 @@ end ReactorCode
 place every program's reactor and the code of its `init` and `step` as `ReactorCode` says. The
 simulation starts matched, answers each step of the reactor within the step bound and keeps the
 stack pointer within the stack bound at matched states and along every answer. -/
-theorem reactorSim (placed : Pending.ReactorCode.Statement) :
+theorem reactorSim (placed : ReactorCode.Holds) :
     ReactorSim X64.linux := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   let run : HeadlineRun := ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart⟩
@@ -764,12 +767,5 @@ theorem reactorSim (placed : Pending.ReactorCode.Statement) :
     refine ⟨(), steps, state', ran, matched', Or.inl positive, fun k trace reached le run => ?_⟩
     obtain ⟨rsp, held, above, below⟩ := within k reached le (stepN_of_starN run)
     exact code.stackWithin_of_rspIn hasBound ⟨rsp, held, above, below⟩
-
-/-- The headline theorem of x86-64 Linux follows from the claim that the build and the loader
-place the reactor and the code of `init` and `step` as `ReactorCode` says, because the machine
-then simulates the source reactor and is deterministic. -/
-theorem Compose.x64_headline (placed : Pending.ReactorCode.Statement) :
-    Headline.Statement X64.linux :=
-  Compose.headline X64.linux (reactorSim placed) X64.machineSemantics_deterministic
 
 end Millipede.Link

@@ -116,7 +116,13 @@ do what a C compiler would do, and preserve modularity.
 - No byte of the machine is ever undefined in a compiled program, because selected code pushes
   only defined registers. Selection's invariant states this globally.
 - A narrow argument is masked at the callee's entry and a narrow C result after the call, as gcc
-  does. A result word is compared with Core on its value bytes only.
+  does. A lowered function returns a narrow result zero-extended into its words, a convention of
+  Millipede's own on top of C's, so its result words are compared with Core exactly and the
+  canonical call environment gives the same words. A C function's result word is compared on its
+  value bytes only, and lowered code reads no more of any result than those bytes.
+- `Lower.Realises` speaks only of argument words below `2 ^ bits`, because a Flat callee sees its
+  words as machine words, and two calls whose words differ by `2 ^ bits` reach it as one call
+  that could not write both targets.
 - A hidden result pointer always points at a fresh buffer that is copied into the destination
   after the call. A C compiler does the same when the destination may alias an argument.
 - The borrow checker refuses: assignment of a reference; a reference that outlives its variable;
