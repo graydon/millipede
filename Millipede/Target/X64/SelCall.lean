@@ -50,11 +50,6 @@ theorem AsmOut.Layout.reloc_at {out : AsmOut} {instrs : List Instr}
   · simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢
     omega
 
-/-- The field a patch writes for a relocation, when the symbol has an address and the field
-fits. -/
-def patchField (placement : Placement) (reloc : AsmReloc) (target : Nat) : List UInt8 :=
-  Memory.natBytes ((target + reloc.addend - (placement.codeBase + reloc.offset) : Int) % 2 ^ 32).toNat 4
-
 /-- A fold of patches leaves in the field of one relocation the bytes its own patch writes, when
 every relocation of the fold is that one or has a field apart from it. -/
 theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8)) (r : AsmReloc)
