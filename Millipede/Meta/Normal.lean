@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Meta.Check
+public import Millipede.Meta.Loop
 public meta import Millipede.Meta.Check
 
 /-!
@@ -12,6 +13,11 @@ of `Millipede.Op`, which returns `none` when its obligation fails, and every oth
 its Lean meaning, so `break`, `continue`, `return` and `let mut` are translated by Lean's own `do`
 elaborator. A loop runs over a `Millipede.Range`, whose list of counter values the kernel can
 evaluate.
+
+A loop is `Millipede.Loop.run` over the loop's carried state, the variables declared outside the
+loop that its body assigns, in the order they are declared. The body is a function of the counter
+and the carried state into a `Loop.Step`, so `break`, `continue` and `return` inside it end the
+iteration with a step, and after the loop the carried variables take their final values.
 
 A partial operation inside an expression is written as a nested action `(← Op.add a b)`, which
 Lean runs before the statement that contains it. The right operand of `&&` and `||` and the
@@ -218,13 +224,80 @@ def exclusiveCount (sig : Sig) : Nat :=
   sig.params.countP fun | .ref true _ => true | _ => false
 
 /-- Where a block's statements are: whether the block is in tail position, so that its value is
-the function's, and the `&mut` parameters, whose final values the function gives back with its
-result. -/
+the function's, the `&mut` parameters, whose final values the function gives back with its
+result, and the innermost loop around the block. -/
 structure NfCtx where
   /-- the `&mut` parameters, in order -/
   finals : Array Ident
   /-- whether the block's value is the function's result -/
   tail : Bool
+  /-- the Lean type of the function's result -/
+  result : Term
+  /-- the carried variables of the innermost loop around the block, if there is one -/
+  loop? : Option (Array Ident) := none
+
+/-- The roots of the places an expression lends with `&mut`, which a call may assign. -/
+partial def Ex.lent : Ex → List (Name × Nat)
+  | .borrow true p => [p.root]
+  | .call _ _ _ args _ | .mk _ args => args.flatMap Ex.lent
+  | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.lent ++ b.lent
+  | .un _ _ _ a | .minLit a _ _ | .ctor _ _ _ a => a.lent
+  | .ite c a b _ => c.lent ++ a.lent ++ b.lent
+  | _ => []
+
+/-- The roots of the places a block assigns or lends with `&mut`, and the ids of the variables it
+declares, its own and those of the blocks inside it. -/
+partial def blockWrites (b : List St) : List (Name × Nat) × List Nat :=
+  b.foldl (init := ([], [])) fun (w, d) st =>
+    let (w', d') : List (Name × Nat) × List Nat := match st with
+      | .letDecl id _ _ _ rhs => (rhs.lent, [id])
+      | .assign p rhs => (p.root :: rhs.lent, [])
+      | .ite c t e =>
+        let (wt, dt) := blockWrites t
+        let (we, de) := blockWrites e
+        (c.lent ++ wt ++ we, dt ++ de)
+      | .loop id _ _ lo hi _ body =>
+        let (wb, db) := blockWrites body
+        (lo.lent ++ hi.lent ++ wb, id :: db)
+      | .ret e | .expr e => (e.lent, [])
+      | .matchEnum scrut arms =>
+        arms.foldl (init := (scrut.lent, [])) fun (w, d) (.mk _ id _ _ body) =>
+          let (wb, db) := blockWrites body
+          (w ++ wb, d ++ id :: db)
+      | .switch scrut cases dflt =>
+        (cases.map (·.2) ++ [dflt]).foldl (init := (scrut.lent, [])) fun (w, d) body =>
+          let (wb, db) := blockWrites body
+          (w ++ wb, d ++ db)
+      | .brk | .cont => ([], [])
+    (w ++ w', d ++ d')
+
+/-- The carried variables of a loop with body `body`: the variables declared outside the loop that
+the body assigns or lends with `&mut`, in the order of their unique ids, which is the order they
+are declared in. The proof of `f.denote_eq` finds the same variables in the Core term, in the
+order of their de Bruijn levels, which is the same order. -/
+def loopCarried (body : List St) : Array Ident :=
+  let (writes, declared) := blockWrites body
+  let outside := writes.filter fun (_, id) => !declared.contains id
+  let sorted := outside.toArray.qsort (fun a b => a.2 < b.2)
+  let unique := sorted.foldl (init := #[]) fun (acc : Array (Name × Nat)) w =>
+    if acc.any (·.2 == w.2) then acc else acc.push w
+  unique.map fun (name, _) => mkIdent name
+
+/-- The carried state of a loop as one term: `()`, the variable, or the tuple of the variables. -/
+def carriedTuple (carried : Array Ident) : MetaM Term := do
+  match carried.toList with
+  | [] => `(())
+  | [x] => pure x
+  | _ => mkTuple carried[0]! carried[1:].toArray
+
+/-- The statements that give the carried variables the values of a carried state `s`, declaring
+them with `let mut` when `declare` holds. -/
+def restoreCarried (carried : Array Ident) (s : Term) (declare : Bool) :
+    MetaM (Array (TSyntax `doElem)) := do
+  if carried.isEmpty then return #[]
+  let parts ← tupleParts s (carried.size - 1)
+  (carried.zip parts).mapM fun (x, v) =>
+    if declare then `(doElem| let mut $x:ident := $v) else `(doElem| $x:ident := $v)
 
 mutual
 
@@ -289,17 +362,17 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
       return #[← `(doElem| if $c.term then $t)]
     let e ← mkDoSeq (← nfBlock ctx e)
     return #[← `(doElem| if $c.term then $t else $e)]
-  | .loop _ name s lo hi _ body => do
-    let lo ← nfExp lo
-    let hi ← nfExp hi
-    let ty ← scalarTerm s
-    let body ← mkDoSeq (← nfBlock { ctx with tail := false } body)
-    return #[← `(doElem| for $(mkIdent name):ident in (Millipede.Range.mk ($lo.term : $ty) $hi.term) do
-        $body)]
-  | .brk => return #[← `(doElem| break)]
-  | .cont => return #[← `(doElem| continue)]
+  | loop@(.loop ..) => nfLoop ctx loop
+  | .brk => do
+    let some carried := ctx.loop? | return #[← `(doElem| break)]
+    return #[← `(doElem| return Millipede.Loop.Step.brk $(← carriedTuple carried))]
+  | .cont => do
+    let some carried := ctx.loop? | return #[← `(doElem| continue)]
+    return #[← `(doElem| return Millipede.Loop.Step.next $(← carriedTuple carried))]
   | .ret e => do
     let r ← nfExp e
+    if let some carried := ctx.loop? then
+      return #[← `(doElem| return Millipede.Loop.Step.ret $r.term $(← carriedTuple carried))]
     return #[← `(doElem| return $(← mkTuple r.term ctx.finals))]
   | .expr (.call fn _ sig args _) => do
     if exclusiveCount sig > 0 then return ← nfCallStmt ctx none fn sig args
@@ -341,6 +414,59 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
       let b ← mkDoSeq (← nfBlock ctx body)
       mkDoSeq #[← `(doElem| if $s:ident == $lit then $b else $acc)]
     return #[← `(doElem| let $s:ident := $sc.term)] ++ (doElemsOf chain)
+
+/-- The normal form of a loop `for name in lo...<hi`: a `Loop.run` over the carried state, whose
+body is a function of the counter and the carried state, then the carried variables' final values,
+and the function's return when the loop returned. A bound `min e n` is read once, before the loop,
+which runs up to `n` and leaves when the counter reaches `e`, as the Core loop does. -/
+partial def nfLoop (ctx : NfCtx) (loop : St) : MetaM (Array (TSyntax `doElem)) := do
+  let .loop _ name s lo hi limit body := loop | throwError "not a loop"
+  let ty ← scalarTerm s
+  let carried := loopCarried body
+  let tuple ← carriedTuple carried
+  let counter := mkIdent name
+  let state := mkIdent `__mp_s
+  let bound := mkIdent `__mp_bound
+  let lo ← nfExp lo
+  -- a bound `min e n` is read before the loop, which leaves when the counter reaches it
+  let (pre, hiTerm, guard) ← match hi with
+    | .minLit e _ n => do
+      let e ← nfExp e
+      let leave ← `(doElem| return Millipede.Loop.Step.brk $tuple)
+      pure (#[← `(doElem| let $bound:ident : $ty := $e.term)], ← litTerm s n,
+        #[← `(doElem| if $bound:ident ≤ $counter:ident then $leave:doElem)])
+    | _ => pure (#[], (← nfExp hi).term, #[])
+  let inner ← nfBlock { ctx with tail := false, loop? := some carried } body
+  -- the block's closing `pure ()`, if it has one, gives way to the step that goes on
+  let (inner, next) ← match body.getLast? with
+    | some .brk | some .cont | some (.ret _) => pure (inner, #[])
+    | some (.expr _) | some (.ite ..) | some (.matchEnum ..) | some (.switch ..) =>
+      pure (inner, #[← `(doElem| pure (Millipede.Loop.Step.next $tuple))])
+    | _ => pure (inner.pop, #[← `(doElem| pure (Millipede.Loop.Step.next $tuple))])
+  let bodySeq ← mkDoSeq ((← restoreCarried carried state true) ++ guard ++ inner ++ next)
+  let r := mkIdent `__mp_loop
+  -- a loop without `return` returns nothing
+  let resultTy ← if hasReturn body then pure ctx.result else `(Empty)
+  let loTerm := lo.term
+  -- a size parameter's placeholder is the parameter's variable
+  let limitTerm (n : Nat) : MetaM Term := do
+    match ← sizeParamName? n with
+    | some name => pure (mkIdent name)
+    | none => pure (quote n)
+  let lam ← `(fun ($counter : $ty) $state:ident => do $bodySeq)
+  let runTerm ← `(@Millipede.Loop.run $ty $resultTy _ _ (Millipede.Range.mk $loTerm $hiTerm)
+      $(← limitTerm limit) $tuple $lam)
+  let run ← `(doElem| let $r:ident ← $runTerm:term)
+  let after ← restoreCarried carried (← `($r:ident.2)) false
+  -- a `return` inside the loop returns from the function, or from the enclosing loop's iteration
+  let ret ← if hasReturn body then
+      let v := mkIdent `__mp_v
+      let value ← match ctx.loop? with
+        | some outer => `(Millipede.Loop.Step.ret $v $(← carriedTuple outer))
+        | none => mkTuple v ctx.finals
+      pure #[← `(doElem| if let some $v:ident := $r:ident.1 then return $value)]
+    else pure #[]
+  return pre ++ #[run] ++ after ++ ret
 
 /-- The normal form of `let x := rhs`. -/
 partial def nfLet (name : Name) (ty : MTy) (mutable : Bool) (rhs : Ex) :

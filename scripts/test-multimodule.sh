@@ -711,6 +711,12 @@ EOF
   timeout 10 "$dir/generic.gcc"; echo "$?"
 }
 gen_build || { echo "test-multimodule: the generic modules do not build"; exit 1; }
+# The specifications of `fill` and `total` are proved once for every type and length, and that of
+# `genInit` by citing `fill`'s at its instance; Lake replays the warnings of a module it built.
+if grep -qE '(fill|total|genInit)\.spec` is not proved' "$work/build.log"; then
+  echo "test-multimodule: a specification of the generic program is not proved:"
+  grep -E '\.spec` is not proved' "$work/build.log" | head -3; status=1
+fi
 ran=$(gen_link "$work/gen")
 if [ "$ran" != "31 31" ]; then
   echo "test-multimodule: the program of generic instances exited with $ran, not 31 31"; status=1

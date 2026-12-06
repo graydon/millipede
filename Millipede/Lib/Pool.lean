@@ -67,14 +67,16 @@ public theorem alloc_post_err {p : Pool8} {v : UInt64} (h : ∀ j < 8, p.Owns j)
 mp prove alloc by
   intro p v
   vcgen [alloc, alloc.Pre, alloc.Post] invariants
-    · fun pref suff (s : Option (Result Unit usize × Pool8) × Pool8) =>
+    · fun pref suff (s : Option (Result Unit usize) × Pool8) =>
         (s.1 = none → s.2 = p ∧ ∀ j < pref.length, p.Owns j) ∧ (suff ≠ [] → s.1 = none) ∧
-        (∀ r q, s.1 = some (r, q) → ∃ k, r = ok k ∧ AllocOk p v k q)
+        (∀ r, s.1 = some r → ∃ k, r = ok k ∧ AllocOk p v k s.2)
+  case vc1 => simp
   -- after the loop: a key found meets the postcondition, and no key means every cell was full
-  case vc2 hinv r q hsome =>
-    obtain ⟨k, rfl, hok⟩ := hinv.2.2 r q hsome
+  case vc2 _ a b hinv r hsome =>
+    obtain ⟨k, rfl, hok⟩ := hinv.2.2 r hsome
     exact alloc_post_ok hok
-  case vc3 hinv hnone =>
+  case vc3 _ a b hinv o hno ho =>
+    have hnone : a = none := by cases o <;> simp_all
     obtain ⟨hp, hall⟩ := hinv.1 hnone
     simp only at hp hall ⊢
     subst hp
@@ -86,7 +88,7 @@ mp prove alloc by
     obtain ⟨hp, hall⟩ := hinv.1 hnone
     simp only at hp hall hfull ⊢
     subst hp hcur hnone
-    refine ⟨fun _ => ⟨rfl, fun j hj => ?_⟩, fun _ => trivial, fun r q h => by simp at h⟩
+    refine ⟨fun _ => ⟨rfl, fun j hj => ?_⟩, fun _ => trivial, fun r h => by simp at h⟩
     simp only [List.length_append, List.length_singleton] at hj
     rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
     · exact hall j hj
