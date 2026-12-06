@@ -39,12 +39,9 @@ theorem scalar_size_le (ty : Scalar) : ty.size .w64 ≤ 2 ^ 64 := by
 
 /-- Two numbers below `2 ^ 64` are equal exactly when their words are. -/
 theorem ofNat_eq_iff (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
-    BitVec.ofNat 64 a = BitVec.ofNat 64 b ↔ a = b := by
-  constructor
-  · intro h
-    have := congrArg BitVec.toNat h
-    simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] using this
-  · intro h; rw [h]
+    BitVec.ofNat 64 a = BitVec.ofNat 64 b ↔ a = b :=
+  ⟨fun h => by simpa [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] using congrArg BitVec.toNat h,
+    congrArg _⟩
 
 /-- A word is its number modulo `2 ^ 64`. -/
 theorem ofNat_mod (x : Nat) : BitVec.ofNat 64 (x % 2 ^ 64) = BitVec.ofNat 64 x := by
@@ -54,46 +51,38 @@ theorem ofNat_mod (x : Nat) : BitVec.ofNat 64 (x % 2 ^ 64) = BitVec.ofNat 64 x :
 theorem mask_ofNat (x k : Nat) (hk : k ≤ 64) :
     BitVec.ofNat 64 x &&& BitVec.ofNat 64 (2 ^ k - 1) = BitVec.ofNat 64 (x % 2 ^ k) := by
   have hp : 2 ^ k ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) hk
-  have hpos : 0 < 2 ^ k := Nat.two_pow_pos k
   apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
-  rw [Nat.mod_eq_of_lt (a := 2 ^ k - 1) (by omega), Nat.and_two_pow_sub_one_eq_mod,
-    Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 hk)]
-  exact (Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ hpos) hp)).symm
+  rw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (a := 2 ^ k - 1) (by omega), Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 hk), BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos k)) hp)]
 
 /-- Subtracting words wraps: it is the number plus `2 ^ 64` minus the subtrahend. -/
 theorem ofNat_sub (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a + 2 ^ 64 - b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
-  omega
+  apply BitVec.eq_of_toNat_eq; simp; omega
 
 /-- Shifting a word left is shifting its number left, modulo the word. -/
 theorem ofNat_shiftLeft (a b : Nat) : BitVec.ofNat 64 a <<< b = BitVec.ofNat 64 (a <<< b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.shiftLeft_eq, Nat.mod_mul_mod]
+  apply BitVec.eq_of_toNat_eq; simp [Nat.shiftLeft_eq, Nat.mod_mul_mod]
 
 /-- Shifting a word right is shifting its number right. -/
 theorem ofNat_shiftRight (a b : Nat) (ha : a < 2 ^ 64) :
     BitVec.ofNat 64 a >>> b = BitVec.ofNat 64 (a >>> b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha,
-    Nat.shiftRight_eq_div_pow]
-  exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)).symm
+  apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha, Nat.shiftRight_eq_div_pow,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)]
 
 /-- Dividing words divides their numbers. -/
 theorem ofNat_div (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a / BitVec.ofNat 64 b = BitVec.ofNat 64 (a / b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_udiv, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
-  exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)).symm
+  apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha)]
 
 /-- The remainder of words is the remainder of their numbers. -/
 theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
     BitVec.ofNat 64 a % BitVec.ofNat 64 b = BitVec.ofNat 64 (a % b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_umod, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb]
-  exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha)).symm
+  apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha)]
 
 /-- The Flat code of a Core binary operation computes it: when the operands are of the
 operation's type and the operation is defined, the word the code leaves is the result's number.
