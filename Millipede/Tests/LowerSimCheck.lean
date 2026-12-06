@@ -146,7 +146,8 @@ def invB (run : Run .w64) (scope : Scope) (alloc : Alloc) (st : Core.State)
     run.spans.any (fun span => span.exclusive && span.contains a) ||
     fst.mem.bytes a == run.entry.bytes a) &&
   fst.world == st.world &&
-  (hiddenSlots scope).all (fun n => fst.frame.slots n == BitVec.ofNat 64 run.hidden)
+  (hiddenSlots scope).all (fun n => fst.frame.slots n == BitVec.ofNat 64 run.hidden) &&
+  Borrow.NoAlias.pointsDown st
 
 /-- `DestOk` as a check. -/
 def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 64) (ty : Ty)
@@ -158,7 +159,7 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
   | .fresh =>
     (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&
     match (destCell fst ty dest).bind (Cell.span .w64) with
-    | some s => run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + run.dataBytes &&
+    | some s => run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
         cells.all fun c => match c.span .w64 with
           | some t => s.disjoint t
           | none => true
@@ -199,7 +200,9 @@ def finishB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (d
     keepsB run scope alloc ty dest fst₀ fst &&
     match out.signal with
     | .normal v =>
-      ty.isSome &&
+      (match ty with
+        | some t => t != .unit || v == .unit
+        | none => false) &&
       match target with
       | .fresh =>
         invB run scope alloc out.state fst &&

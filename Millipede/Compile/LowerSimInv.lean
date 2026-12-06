@@ -25,9 +25,11 @@ in memory is its encoding with references as their addresses, `Ty.encodeIn`, whi
 Besides the cells, `Inv` keeps what a call must leave of the caller's memory: the regions are the
 caller's and the data block's, and outside the free stack and the exclusive spans the caller
 passed, every byte is as it was at entry. The cells' spans are readable, writable when the code
-may write them, and end below `2 ^ bits`, so no address wraps. What the borrow checker provides
-is not part of `Inv`: `ExpSim` assumes that every point of the term's run is sound in the sense
-of `Borrow.NoAlias.Statement`, which gives the disjointness of a call's arguments.
+may write them, and end below `2 ^ bits`, so no address wraps. Every reference points at a cell
+older than its own, as the borrow checker ensures, so the end of a variable's scope leaves no
+reference to it. The rest of what the borrow checker provides is not part of `Inv`: `ExpSim`
+assumes that every point of the term's run is sound in the sense of `Borrow.NoAlias.Statement`,
+which gives the disjointness of a call's arguments.
 
 `Inv` takes the allocation state that the term was lowered with, and only `Allocated`, which says
 that the cells lie in storage allocated before it, depends on it. A compound term lowers its
@@ -382,6 +384,9 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   world : fst.world = st.world
   /-- the hidden pointer's slot holds the hidden buffer's address -/
   hidden : ∀ n ∈ hiddenSlots scope, fst.frame.slots n = BitVec.ofNat width.bits run.hidden
+  /-- every reference in the store points at a cell older than its own, so dropping the newest
+  cell leaves no reference to it -/
+  refsDown : Borrow.NoAlias.pointsDown st = true
 
 /-! ## Destinations -/
 
@@ -423,7 +428,7 @@ def destFits (ty : Ty) : Dest → Bool
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is either storage that no cell occupies, inside the data
-block, or the home of the place `target` names, which has the type `ty` and may be written. A
+block below its top, or the home of the place `target` names, which has the type `ty` and may be written. A
 place in memory is reached through a slot that no cell occupies or that holds a reference, which
 no code writes. This is proof-only evidence. -/
 structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
@@ -436,7 +441,7 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
   fresh : target = .fresh →
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
     (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s →
-      run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + run.dataBytes ∧
+      run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- a place's home is the destination, of type `ty` and writable -/
   place : ∀ path, target = .place path →
@@ -483,7 +488,7 @@ structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc
 
 /-- How the Flat code of a term of type `ty`, whose value goes to `dest` standing for `target`,
 run from `fst₀`, finishes when the Core term finishes with `out`: normally with the value in
-place, which only a term with a type does, by `br 2` for `break` and `br 0` for `continue`, or by
+place, which only a term with a type does, and which is `()` when the type is `Unit`, by `br 2` for `break` and `br 0` for `continue`, or by
 returning words that represent the returned value, with `Inv` after it in every case. A
 destination that is a place is written as Core would write the place. When the code does not
 return, it keeps what `Keeps` says. -/
@@ -494,7 +499,7 @@ def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty
     Keeps run scope alloc ty dest fst₀ fst ∧
     match out.signal with
     | .normal v =>
-      ty.isSome = true ∧
+      (∃ t, ty = some t ∧ (t = .unit → v = .unit)) ∧
       match target with
       | .fresh =>
         Inv run scope alloc out.state fst ∧

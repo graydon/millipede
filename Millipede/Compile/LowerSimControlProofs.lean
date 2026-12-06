@@ -148,17 +148,14 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     | branch _ _ | ret _ _ | stuck | outOfFuel =>
       simp [Finish] at finishFirst
     | normal fstFirst =>
-    obtain ⟨keepsFirst, isSome, invFirst, -⟩ := finishFirst
+    obtain ⟨keepsFirst, ⟨tFirst, isSome, -⟩, invFirst, -⟩ := finishFirst
     replace keepsFirst := keepsFirst.restart (fst₀ := fst) rfl rfl
     have destSecond := fun t ht => (before.dest t ht).keep keepsFirst growsFirst
     have beforeSecond : Before run ⟨low.scope, low.dest, mid, low.after, codeSecond⟩
         ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ second target stFirst fstFirst :=
       { lowered := lowSecond
         fits := before.fits
-        typed := by
-          cases tyFirst with
-          | none => simp at isSome
-          | some t => exact typedSecond t rfl
+        typed := typedSecond tFirst isSome
         borrowed := borrowSecond
         agrees := before.agrees
         callees := before.callees.mono (by simp_all [callSites]) (by simp_all [externSites])

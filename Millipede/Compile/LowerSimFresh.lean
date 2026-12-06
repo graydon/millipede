@@ -166,6 +166,7 @@ theorem Inv.frame {width : Width} {run : Run width} {scope : Scope} {alloc : All
   untouched := mem ▸ inv.untouched
   world := world ▸ inv.world
   hidden n h := (slots n (.inr h)).trans (inv.hidden n h)
+  refsDown := inv.refsDown
 
 /-! ## What a part leaves alone -/
 
@@ -299,11 +300,9 @@ theorem Finish.retype {width : Width} {run : Run width} {scope : Scope} {alloc :
     refine ⟨keeps.retype same, ?_⟩
     revert rest
     split
-    · cases ty with
-      | none => simp
-      | some t =>
-        rw [same t rfl]
-        exact id
+    · rintro ⟨⟨t, ht, unit⟩, rest⟩
+      refine ⟨⟨t, same t ht, unit⟩, ?_⟩
+      rw [same t ht]; rw [ht] at rest; exact rest
     · exact id
   | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.retype same, rest⟩
   | .ret vals fst, h => exact h
@@ -342,7 +341,11 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
     | _ => simp [destReads] at mem
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
     h.fits, fun fresh => ?_, fun path place => ?_⟩, kept⟩
-  · rw [destCell_congr kept]; exact h.fresh fresh
+  · rw [destCell_congr kept]
+    obtain ⟨slots, cells⟩ := h.fresh fresh
+    refine ⟨slots, fun cell hc s hs => ?_⟩
+    obtain ⟨lo, hi, apart⟩ := cells cell hc s hs
+    exact ⟨lo, Nat.le_trans hi (Nat.add_le_add_left grows.top _), apart⟩
   · have := h.place path place
     cases dest with
     | mem addr off =>
