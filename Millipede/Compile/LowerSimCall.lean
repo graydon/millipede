@@ -336,4 +336,206 @@ theorem finalsRepresent_append {width : Width} {homeOf : Path → Option PathHom
       exact ih _ restOk
   | _ :: _, [], _, ⟨_, _, _, _, holds⟩ => by simp [ArgsHold] at holds
 
+/-- Result words that represent a result are as many as the result class returns. -/
+theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
+    {words results : List Nat} {mem : Memory}
+    (h : resultRepresents width cls ty v words results mem = true) :
+    results.length = cls.wordCount := by
+  unfold resultRepresents at h
+  split at h
+  · simp_all [ResultClass.wordCount]
+  · split at h <;> simp_all [ResultClass.wordCount, resultWords]
+  · split at h <;> simp_all [ResultClass.wordCount]
+
+/-- What the call statement of a call starts from: the states are related, the words of the
+hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
+buffer is fresh storage of the data block, and the borrow checker's guarantee holds at the call.
+Proof-only evidence. -/
+structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+    (st : State) (fst : Flat.State width.bits) (sig : Sig) (conv : Convention) (vals : List Val)
+    (hw ws : List Nat) : Prop where
+  /-- the states are related -/
+  inv : Inv run scope alloc st fst
+  /-- the data block holds what was allocated -/
+  fits : alloc.dataMax ≤ run.dataBytes
+  /-- the convention is the signature's -/
+  convOk : Convention.ofSig width sig = .ok conv
+  /-- the arguments' words -/
+  args : ArgsHold width (homeIn run scope) conv.params sig.params vals ws
+  /-- the hidden result pointer's words -/
+  hidden : HiddenWords run scope fst.mem conv.result hw
+  /-- the hidden buffer lies in the data block above the term's storage -/
+  hiddenFresh : ∀ s ∈ (hiddenSpan conv (hw ++ ws)).toList, ∀ a, s.contains a = true →
+    run.dataAddr + alloc.dataTop ≤ a ∧ a < run.dataAddr + run.dataBytes
+  /-- the borrow checker's guarantee at the call -/
+  sound : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans sig.params vals) = true
+
+/-- What Core's call gives: the passed values, the callee's answer and the state with the final
+values written back. Proof-only evidence. -/
+structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st : State) (vals : List Val)
+    (r : CallResult) (st' : State) : Prop where
+  /-- the values passed and the callee's answer -/
+  answer : ∃ passed, st.passArgs sig.params vals = some passed ∧
+    core.call callee sig passed st.world = some r
+  /-- the final values written back -/
+  back : st.writeBack sig.params vals r.finals = some st'
+
+/-- The call statement of a call of a Millipede function or a C function finishes with `Inv` of
+Core's state after the call, changes only the result slots, no byte of the data block below
+its top outside the cells, and leaves result words that agree with words that represent the
+result. -/
+theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st st' : State}
+    {fst : Flat.State width.bits} {sig : Sig} {conv : Convention} {vals : List Val} {hw ws : List Nat}
+    (start : CallStart run scope alloc st fst sig conv vals hw ws) {callee : Callee} {args : List Atom}
+    {sym : String} (callees : Callees run (.call callee sig args))
+    (hsym : callee = .fn sym ∨ callee = .externC sym) {r : CallResult}
+    (core : CoreCall run.core callee sig st vals r st') {ops : List Flat.Operand}
+    (opsEq : ops.map (fun op => (op.eval fst.frame).toNat) = hw ++ ws) {dsts : List Nat}
+    (dstsOk : dsts.Nodup ∧ dsts.length = conv.resultWords ∧ ∀ d ∈ dsts, alloc.nextSlot ≤ d) (k : Nat) :
+    ∃ fst', Reaches run.flat (.call sym ops dsts) fst fst' ∧
+      Inv run scope alloc { st' with world := r.world, steps := k } fst' ∧
+      (∀ n, n ∉ dsts → fst'.frame.slots n = fst.frame.slots n) ∧
+      fst'.frame.dataAddr = fst.frame.dataAddr ∧ fst'.cost = fst.cost ∧
+      (∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
+        (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
+        fst'.mem.bytes a = fst.mem.bytes a) ∧
+      ∃ outs : List (Word width.bits), resultRepresents width conv.result sig.result r.result
+        (hw ++ ws) (outs.map (·.toNat)) fst'.mem = true ∧
+        CutTo width sig (dsts.map fst'.frame.slots) outs := by
+  obtain ⟨inv, fits, convOk, argsHold, hiddenW, hiddenFresh, sound⟩ := start
+  obtain ⟨⟨passed, passOk, answer⟩, back⟩ := core
+  have bits := inv.runOk.bits
+  obtain ⟨passed', passOk', view⟩ := callView_holds inv convOk argsHold hiddenW sound
+  rw [passOk] at passOk'; cases passOk'
+  have input : CallInput run sig conv passed (hw ++ ws) fst.mem :=
+    { convOk, view := by rw [view]
+      bounded := fun w h => by
+        rw [← opsEq] at h; obtain ⟨op, -, rfl⟩ := List.mem_map.1 h; exact (op.eval fst.frame).isLt
+      free := fun a h => by
+        simp only [calleeFree, Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_imp,
+          decide_eq_true_eq] at h
+        rw [inv.regions, List.any_cons, inv.runOk.free a h.1]
+        obtain ⟨-, out⟩ := h
+        simp only [frameRegion, Region.contains, Bool.or_false, Bool.and_eq_false_iff]
+        by_cases lo : run.dataAddr ≤ a
+        · exact .inr (out lo)
+        · exact .inl (by simp [lo]) }
+  rw [← inv.world] at answer
+  obtain ⟨raw, out, env, rep, rawMem, rawWorld, cut⟩ := callee_outcome callees hsym input answer bits
+  rw [view] at rep
+  have outLen := resultRepresents_length rep.result
+  simp only [List.length_map] at outLen
+  obtain ⟨nodup, dstsLen, dstsAbove⟩ := dstsOk
+  have rawLen : raw.results.length = dsts.length := by
+    rw [cut.1, outLen, dstsLen]; rfl
+  -- the call statement sets the result slots, memory and events to the callee's
+  have opsBV : ops.map (·.eval fst.frame) = (hw ++ ws).map (BitVec.ofNat width.bits) := by
+    rw [← opsEq, List.map_map]; apply List.map_congr_left; intro op _; simp
+  let fst' : Flat.State width.bits :=
+    { fst with frame := (fst.frame.setAll dsts raw.results), mem := raw.mem, world := raw.world }
+  have reach : Reaches run.flat (.call sym ops dsts) fst fst' :=
+    ⟨1, by rw [List.map_append] at env
+           simp [Flat.exec, Flat.execSimple, Flat.finishCall, opsBV, env, rawLen, fst']⟩
+  -- the callee changes no byte outside the free stack and the exclusive spans
+  obtain ⟨regions, untouched⟩ := rep.untouched
+  have argsOk : ArgsOk width (homeIn run scope) sig.params vals := by
+    simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
+    obtain ⟨params, paramsOk, _, -, rfl⟩ := convOk
+    exact ⟨_, _, _, paramsOk, argsHold⟩
+  have key : ∀ a, calleeFree run a = false →
+      (∀ S ∈ argSpans width (homeIn run scope) sig.params vals, S.exclusive = true →
+        S.contains a = false) →
+      (∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, S.contains a = false) →
+      out.mem.bytes a = fst.mem.bytes a := fun a free args hid =>
+    untouched a free fun S mem ex => (List.mem_append.1 mem).elim (args S · ex) (hid S ·)
+  have argCell : ∀ S ∈ argSpans width (homeIn run scope) sig.params vals, ∀ a,
+      S.contains a = true → ∃ c ∈ cellsOf run scope, ∃ cs, c.span width = some cs ∧
+        cs.contains a = true := fun S mem a h => by
+    rw [argSpans_filterMap] at mem
+    obtain ⟨p, -, hp⟩ := List.mem_filterMap.1 mem
+    have pos : 0 < S.len := by simp [Span.contains] at h; omega
+    obtain ⟨c, hc, cs, hcs, lo, hi⟩ := (spanIn_cell inv hp).2 pos
+    exact ⟨c, hc, cs, hcs, by simp [Span.contains] at h ⊢; omega⟩
+  have hidFree : ∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, ∀ a, S.contains a = true →
+      run.free a = true := fun S mem a h => by
+    obtain ⟨lo, hi⟩ := hiddenFresh S mem a h
+    exact inv.runOk.block a (by omega) hi
+  have hidCell : ∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, ∀ a, S.contains a = true →
+      ∀ c ∈ cellsOf run scope, ∀ cs, c.span width = some cs → cs.contains a = false := by
+    intro S mem a h c hc cs hcs
+    unfold HiddenWords at hiddenW
+    revert mem
+    unfold hiddenSpan
+    split
+    · next bytes addr rest eq₁ eq₂ =>
+      rw [eq₁] at hiddenW
+      obtain ⟨hh, rfl, -, -, apart⟩ := hiddenW
+      simp only [List.singleton_append, List.cons.injEq] at eq₂
+      obtain ⟨rfl, -⟩ := eq₂
+      intro mem; simp at mem; subst mem
+      have := apart c hc cs hcs
+      simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+        Bool.and_eq_true] at this h
+      rw [Bool.eq_false_iff]; intro hcon
+      simp [Span.contains] at hcon
+      omega
+    · simp
+  -- the final values written back keep `Inv`, and so does the callee's memory
+  have finals := rep.finals
+  rw [finalsRepresent_append _ _ _ _ argsOk] at finals
+  have invBack := writeBack_inv sig.params vals r.finals inv argsOk finals back
+  have notDst : ∀ n, n < alloc.nextSlot → n ∉ dsts := fun n lt h => by
+    have := dstsAbove n h; omega
+  have world : fst'.world = r.world := rawWorld.trans rep.world
+  have invAfter := Inv.afterCall (G := fst') (k := k) invBack
+    (fun n lt => setAll_slots _ _ _ n (notDst n lt)) (by simp [fst'])
+    (by simp only [fst', rawMem, regions, (copyBack_bytes _ _ _).1])
+    (fun a cond => by
+      simp only [fst', rawMem]
+      rw [(copyBack_bytes _ _ _).2]
+      split
+      · rfl
+      · next notArg =>
+        refine key a ?_ (fun S mem ex => ?_) (fun S mem => ?_)
+        · rcases cond with free | ⟨c, hc, cs, hcs, ha⟩
+          · simp [calleeFree, free]
+          · exact inv.cell_notFree fits hc hcs ha
+        · cases h : S.contains a
+          · rfl
+          · exact absurd ⟨S, mem, ex, h⟩ notArg
+        · cases h : S.contains a
+          · rfl
+          · rcases cond with free | ⟨c, hc, cs, hcs, ha⟩
+            · simp [hidFree S mem a h] at free
+            · simp [hidCell S mem a h c hc cs hcs] at ha)
+  rw [world] at invAfter
+  refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, by simp [fst'], rfl,
+    fun a lo hi cells => ?_, out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
+  · -- a byte of the data block below its top that lies in no cell is the caller's
+    rw [show fst'.mem = out.mem from rawMem]
+    refine key a ?_ (fun S mem ex => ?_) (fun S mem => ?_)
+    · have := inv.allocated.top
+      simp [calleeFree]; omega
+    · cases h : S.contains a
+      · rfl
+      · obtain ⟨c, hc, cs, hcs, ha⟩ := argCell S mem a h
+        simp [cells c hc cs hcs] at ha
+    · cases h : S.contains a
+      · rfl
+      · have := (hiddenFresh S mem a h).1; omega
+  · -- the result slots hold the callee's result words
+    have slotsEq : dsts.map fst'.frame.slots = raw.results := by
+      apply List.ext_getElem?
+      intro i
+      cases hd : dsts[i]? with
+      | none =>
+        have : dsts.length ≤ i := List.getElem?_eq_none_iff.1 hd
+        simp [hd, List.getElem?_eq_none_iff.2 (show raw.results.length ≤ i by omega)]
+      | some d =>
+        obtain ⟨lt, -⟩ := List.getElem?_eq_some_iff.1 hd
+        have hr := List.getElem?_eq_getElem (show i < raw.results.length by omega)
+        simp only [List.getElem?_map, hd, Option.map_some, hr, Option.some.injEq]
+        exact setAll_slots_at _ _ _ i d _ nodup hd hr
+    rw [slotsEq]; exact cut
+
 end Millipede.Lower.Sim
