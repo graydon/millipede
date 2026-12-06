@@ -9,3 +9,4 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.LowerPipeline
 public import Millipede.Compile.LowerCorrect
+public import Millipede.Compile.LowerScalar

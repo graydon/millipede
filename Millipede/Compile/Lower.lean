@@ -439,6 +439,14 @@ def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Na
   | .shl => (.shl, mask) | .shr => (.shr, none)
   | .eq => (.eq, none) | .ne => (.ne, none) | .lt => (.ult, none) | .le => (.ule, none)
 
+/-- The code that puts into slot `t` the value of a Core binary operation on two operands: the
+Flat operation, then the mask that wraps its result to the type, if one is needed. -/
+def binCode (width : Width) (op : BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Operand) :
+    Flat.Stmt :=
+  match binOpOf width op ty with
+  | (fop, none) => .bin t fop a b
+  | (fop, some m) => .seq (.bin t fop a b) (.bin t .band (.slot t) (.imm m))
+
 /-- The destination's address slot and offset, which a value built in memory needs. -/
 def memDest (dest : Dest) (what : String) : M (Nat × Nat) :=
   match dest with
@@ -578,14 +586,10 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
   | .bin op ty lhs rhs, dest => do
     let (c1, a) ← atomOperand scope lhs
     let (c2, b) ← atomOperand scope rhs
-    let (fop, mask) := binOpOf scope.width op ty
     let resultTy : Ty := match op with
       | .eq | .ne | .lt | .le => .bool
       | _ => .scalar ty
-    let c3 ← toDest scope.width resultTy dest fun t =>
-      match mask with
-      | none => .bin t fop a b
-      | some m => .seq (.bin t fop a b) (.bin t .band (.slot t) (.imm m))
+    let c3 ← toDest scope.width resultTy dest fun t => binCode scope.width op ty t a b
     return seqs [.tick 1, c1, c2, c3]
   | .checked op ty lhs rhs, dest => do
     let (c1, a) ← atomOperand scope lhs
