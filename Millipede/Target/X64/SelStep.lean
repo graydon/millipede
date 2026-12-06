@@ -1332,4 +1332,83 @@ theorem bin_mul {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
   · exact toReg_plain _ (by decide) i hi
   · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
 
+/-- **The comparison pattern computes Lin's comparison as a word.** -/
+theorem bin_setcc {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {cond : Cond}
+    (hop : condOfBinOp op = some cond)
+    (shape : pat = selectSetcc cond ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
+      ((SelCtx.ofFn fn).src rhs)) :
+    BinRan fn frameAt lin.pc mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+  obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
+  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes, -⟩ :=
+    run_operands h lhs rhs lhsUsed rhsUsed
+  have compare := exec_aluInstr .cmp _ _ m2.rip lhsHeld rhsHeld
+  -- `setcc` reads the flags `cmp` left and writes Lin's word to `r11`
+  obtain ⟨holds, evals, word⟩ : ∃ holds, cond.eval (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).flags = some holds ∧
+      (if holds then (1 : BitVec 64) else 0) = op.eval (lhs.eval lin.vals) (rhs.eval lin.vals) := by
+    have := condOfBinOp_eval op cond (lhs.eval lin.vals) (rhs.eval lin.vals) hop
+    cases e : cond.eval (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).flags with
+    | none => simp [e] at this
+    | some holds => exact ⟨holds, rfl, by simpa [e] using this⟩
+  let m3 : MachState := { m2 with flags := (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).flags, rip := m2.rip }
+  refine binRan_r11 h (pre := (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code ++
+      (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code ++
+      [aluInstr .cmp (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg
+        (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand, .setcc cond .r11])
+    (by rw [shape]; simp [selectSetcc, finish]) (fun i hi => ?_)
+    (m := { m3.setReg .r11 (if holds then 1 else 0) with rip := m3.rip }) (by
+      rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2, Option.bind_some]
+      have cmpNone : (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).value = none := rfl
+      simp only [execStraight, compare, Option.bind_some, cmpNone]
+      simp [execPlain, m3, evals])
+    (regs := [.r11, .r10, .r11]) ((writes.trans (Writes.ripFlags _ _ _)).trans
+      (writes_setRegRip m3 .r11 _ m3.rip) |>.mono (by simp) (by simp))
+    (by simp) (by simp only [MachState.setReg, ite_true]; rw [word])
+  have lhsRsp := toReg_not_rsp lhs (h.operandOk lhs lhsUsed)
+  simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
+  rcases hi with (hi | hi) | rfl | rfl
+  · exact toReg_plain_r11 _ i hi
+  · exact toAluSrc_plain_r10 _ i hi
+  · exact aluInstr_plain _ _ lhsRsp
+  · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
+
+/-- A shift by an immediate takes the count modulo 64 as Lin's shift does. -/
+theorem shiftI_value (sop : ShiftOp) (op : BinOp) (hop : (op = .shl ∧ sop = .shl) ∨
+    (op = .shr ∧ sop = .shr)) (value : BitVec 64) (count : Nat) (flags : Flags) :
+    (sop.eval value (count % 64 % 64) flags).value = op.eval value (BitVec.ofNat 64 count) := by
+  have same : count % 64 % 64 = (BitVec.ofNat 64 count).toNat % 256 % 64 := by simp
+  rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rw [same]; exact shiftOp_shl value _ flags
+  · rw [same]; exact shiftOp_shr value _ flags
+
+/-- **The pattern of a shift by an immediate computes Lin's shift.** -/
+theorem bin_shiftI {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs : Lin.Operand (Loc Reg)} {count : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs (.imm count)) pat) {sop : ShiftOp}
+    (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr))
+    (shape : pat = moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+      [.shiftI sop .r11 (count % 64)] ++ finish ((SelCtx.ofFn fn).spot dst)) :
+    BinRan fn frameAt lin.pc mach pat dst []
+      (op.eval (lhs.eval lin.vals) ((Lin.Operand.imm count).eval lin.vals)) := by
+  obtain ⟨lhsUsed, -, dstOk⟩ := h.binOperands
+  obtain ⟨m1, run1, held1, writes1, -⟩ := run_moveTo_reg .r11 .r11 _ (h.srcValue lhs lhsUsed)
+  refine binRan_r11 h (pre := moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+      [.shiftI sop .r11 (count % 64)])
+    (by rw [shape]; simp [finish]) (fun i hi => ?_)
+    (m := { m1.setReg .r11 (sop.eval (lhs.eval lin.vals) (count % 64 % 64) m1.flags).value with flags := (sop.eval (lhs.eval lin.vals) (count % 64 % 64) m1.flags).flags, rip := m1.rip }) (by
+      rw [execStraight_append, run1, Option.bind_some]
+      simp [execStraight, execPlain, held1])
+    (regs := [.r11, .r11]) (writes1.trans
+      (((Writes.setReg m1 .r11 _).trans (Writes.ripFlags _ _ _)).mono (by simp) (by simp)))
+    (by simp) (by
+      simp only [MachState.setReg, ite_true, Option.some.injEq]
+      exact shiftI_value sop op hop _ _ _)
+  simp only [List.mem_append, List.mem_singleton] at hi
+  rcases hi with hi | rfl
+  · exact moveTo_plain _ (by decide) (by simp) i hi
+  · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
+
 end Millipede.X64
