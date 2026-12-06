@@ -188,35 +188,24 @@ theorem armsTy_at {c : Check.Ctx} :
         ∀ ty, Check.typeOf (c.push pty .payload) arm = .ok (some ty) → r = some ty
   | .nil, _, _, _, _, h, _ => by cases ‹ExpList› <;> simp [Check.armsTy] at h
   | .cons _ _, .nil, _, _, _, _, hat => by simp [armAt] at hat
-  | .cons t ts, .cons a rest, k, arm, r, h, hat => by
+  | .cons t ts, .cons a rest, 0, arm, r, h, hat => by
+    simp only [armAt, Option.some.injEq] at hat
+    subst hat
+    refine ⟨t, rfl, ?_⟩
+    cases rest <;> cases ts <;> simp only [Check.armsTy] at h <;> first
+      | exact ⟨⟨r, h⟩, fun ty hty => Except.ok.inj (h.symm.trans hty)⟩
+      | (obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
+         obtain ⟨_, _, h⟩ := bind_eq_ok h
+         exact ⟨⟨t1, ht1⟩, fun ty hty => (join_ok h).1 ty (Except.ok.inj (ht1.symm.trans hty))⟩)
+  | .cons t ts, .cons a rest, k + 1, arm, r, h, hat => by
     cases rest with
-    | nil =>
-      cases k with
-      | zero =>
-        simp [armAt] at hat; subst hat
-        cases ts with
-        | nil =>
-          simp only [Check.armsTy] at h
-          exact ⟨t, rfl, ⟨r, h⟩, fun ty hty => by rw [h] at hty; cases hty; rfl⟩
-        | cons t' ts' =>
-          simp only [Check.armsTy] at h
-          obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-          obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-          exact ⟨t, rfl, ⟨t1, ht1⟩, fun ty hty => (join_ok h).1 ty
-            (by rw [ht1] at hty; cases hty; rfl)⟩
-      | succ k => simp [armAt] at hat
+    | nil => simp [armAt] at hat
     | cons a' rest' =>
       simp only [Check.armsTy] at h
-      obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-      obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-      have hj := join_ok h
-      cases k with
-      | zero =>
-        simp [armAt] at hat; subst hat
-        exact ⟨t, rfl, ⟨t1, ht1⟩, fun ty hty => hj.1 ty (by rw [ht1] at hty; cases hty; rfl)⟩
-      | succ k =>
-        obtain ⟨pty, hp, h1, h2⟩ := armsTy_at ht2 hat
-        exact ⟨pty, hp, h1, fun ty hty => hj.2 ty (h2 ty hty)⟩
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, ht2, h⟩ := bind_eq_ok h
+      obtain ⟨pty, hp, h1, h2⟩ := armsTy_at ht2 hat
+      exact ⟨pty, hp, h1, fun ty hty => (join_ok h).2 ty (h2 ty hty)⟩
 
 /-- The arm of an enum `match` the borrow checker accepts is accepted with its payload bound, and
 the places its value points at, once the payload goes out of scope, are among the `match`'s. -/
@@ -233,16 +222,16 @@ theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
     obtain ⟨t3, ht3, h⟩ := bind_eq_ok h
-    have h := pure_eq_ok h
-    subst h
+    cases pure_eq_ok h
     cases k with
     | zero =>
-      simp [armAt] at hat; subst hat
-      simp [TyList.get?] at hp; subst hp
+      simp only [armAt, TyList.get?, Option.some.injEq] at hat hp
+      subst hat hp
       exact ⟨t1, t2, ht1, ht2, fun x hx => List.mem_append_left _ hx⟩
     | succ k =>
       obtain ⟨tk, tk', h1, h2, h3⟩ := borrowArms_at ht3 hat hp
       exact ⟨tk, tk', h1, h2, fun x hx => List.mem_append_right _ (h3 x hx)⟩
+
 
 /-- An enum `match` keeps the invariant when its arms do: the matched constructor's payload,
 which holds no reference because the enum's type holds none, is pushed as the arm's variable, and
