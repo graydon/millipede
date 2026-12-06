@@ -433,13 +433,7 @@ theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {allo
     obtain ⟨i, ty₀, base, root, lo, hi⟩ := homeIn_within inv home
     simp only at lo hi
     by_cases same : i = j
-    · subst same
-      rw [cell] at root
-      cases root
-      simp only at cty place
-      cases place
-      subst cty
-      omega
+    · subst same; rw [cell] at root; cases root; simp_all; omega
     · have := inv.apart i j same ⟨base, ty₀.size width, true⟩ ⟨x, ty.size width, c.writable⟩
         (by simp [root, Cell.span]) (by simp [cell, cspan]) (by simp)
       simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this

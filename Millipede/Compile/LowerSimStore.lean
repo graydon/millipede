@@ -159,21 +159,14 @@ theorem Stored.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : 
     -- a byte outside the destination keeps its value
     have outside := notDest ty _ rfl rfl
       ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
-    refine Classical.byContradiction fun ne => ?_
-    rw [fresh.mem] at ne
-    have := writeBytes_changed ne
-    simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq,
-      decide_eq_false_iff_not] at outside
-    have := outside this.1
-    omega
+    exact Classical.byContradiction fun ne => by
+      have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega
 
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
     (h : DestOk run scope alloc fst ty dest target) : ∀ n ∈ destReads dest, n < alloc.nextSlot := by
-  intro n hn
-  cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at hn
-  subst hn; exact (h.below n (by simp [destSlots])).1
+  cases dest <;> simp [destReads, destSlots] <;> exact (h.below _ (by simp [destSlots])).1
 
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -188,8 +181,7 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
   have notCell : ∀ n ∈ destSlots dest, ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨
       m ∈ hiddenSlots scope) → m ≠ n := by
     rintro n hn m (hm | hm) rfl
-    · obtain ⟨c, hc, inC⟩ := List.mem_flatMap.1 hm
-      exact freeSlots m hn c hc inC
+    · obtain ⟨c, hc, inC⟩ := List.mem_flatMap.1 hm; exact freeSlots m hn c hc inC
     · exact (destOk.below m hn).2 hm
   refine ⟨stored.keeps destOk.reads, ?_⟩
   cases dest with
@@ -217,9 +209,8 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
           (fun x _ _ => .inl (inv.runOk.block x (by simp at lo; omega) (by simp at hi; omega)))
       · exact inv.writeApart (fun c hc t ht => by
           simp [Span.disjoint, len, show ty.size width = 0 by omega]) (fun x _ _ => by omega)
-    · simp only [destCell, aKept, Option.some.injEq] at hc
-      subst hc
-      exact ⟨bytes, enc, by rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
+    simp only [destCell, aKept, Option.some.injEq] at hc; subst hc
+    exact ⟨bytes, enc, by rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
 
 /-! ## Storing at a place -/
 
