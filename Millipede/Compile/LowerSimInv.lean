@@ -7,36 +7,17 @@ public import Millipede.Compile.BorrowSound
 # The simulation relation of lower
 
 The proof of `Lower.Statement` follows one call of a lowered function through its body, term by
-term, and this file defines the relation it keeps between the Core state and the Flat state. The
-relation is `Inv`, and `ExpSim` says that the lowered code of one term keeps it: whenever `Inv`
-holds before the term and the Core term finishes, the Flat code finishes the same way, with `Inv`
-after it and the term's value at its destination.
+term, keeping the relation `Inv` between the Core state and the Flat state. `ExpSim` says that a
+term's lowered code keeps it: when `Inv` holds before the term and the Core term finishes, the
+Flat code finishes the same way, with `Inv` after it and the term's value at its destination.
 
-Every cell of the Core store has a home in the Flat state, a `Cell`. A variable's home is the one
-`lower` gave it, a slot, two slots or bytes of the data block, and the target of a reference or
-slice parameter lives at the address the caller passed. A Core reference is a path into the
-store, and its word is the address of the path's bytes, which `pathHome` finds by adding the
-offsets of the path's fields and elements to the address of its cell. A reference holds that
-address only when the path's type is the reference's target type and, for an exclusive
-reference, its cell may be written, so a reference is typed by the cells it points into. A value
-in memory is its encoding with references as their addresses, `Ty.encodeIn`, which is
-`Ty.encode` on a type that holds no reference.
-
-Besides the cells, `Inv` keeps what a call must leave of the caller's memory: the regions are the
-caller's and the data block's, and outside the free stack and the exclusive spans the caller
-passed, every byte is as it was at entry. The cells' spans are readable, writable when the code
-may write them, and end below `2 ^ bits`, so no address wraps. Every reference points at a cell
-older than its own, as the borrow checker ensures, so the end of a variable's scope leaves no
-reference to it. The rest of what the borrow checker provides is not part of `Inv`: `ExpSim`
-assumes that every point of the term's run is sound in the sense of `Borrow.NoAlias.Statement`,
-which gives the disjointness of a call's arguments.
-
-`Inv` takes the allocation state that the term was lowered with, and only `Allocated`, which says
-that the cells lie in storage allocated before it, depends on it. A compound term lowers its
-parts with later allocation states, and moves `Inv` between them with `Inv.realloc`.
-
-The per-construct statements that `ExpSim` is proved from are in the files
-`Compile/LowerSim*.lean`, and `Compile/LowerSim.lean` composes them into `Lower.Statement`.
+Every cell of the Core store has a home in the Flat state, a `Cell`: a slot, two slots or bytes of
+the data block for a variable, and the address the caller passed for a parameter's target. A
+reference is a path into the store, held as the address of the path's bytes that `pathHome`
+finds, and a value in memory is its encoding with references as addresses, `Ty.encodeIn`.
+`Inv` also keeps what a call must leave of the caller's memory, and that every reference points
+at an older cell, so the end of a scope leaves no reference to it. Only `Allocated` depends on
+the allocation state, and `Inv.realloc` moves `Inv` to a later one.
 -/
 
 @[expose] public section
@@ -95,14 +76,16 @@ def Cell.isRef (cell : Cell) : Bool :=
   | _ => false
 
 /-- The address of the part of a value of type `ty` at address `addr` that a list of field and
-element numbers selects, and the part's type. -/
+element numbers selects, and the part's type, or `none` when a field does not exist or an index
+is out of range, so that a value of the type has a part at every list it accepts. -/
 def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
   | ty, addr, [] => some (addr, ty)
   | .struct fields _, addr, k :: rest =>
     match fields.get? k, (fields.fieldOffsets width)[k]? with
     | some fty, some off => selAddr width fty (addr + off) rest
     | _, _ => none
-  | .arr elem _, addr, i :: rest => selAddr width elem (addr + i * elem.size width) rest
+  | .arr elem len, addr, i :: rest =>
+    if i < len then selAddr width elem (addr + i * elem.size width) rest else none
   | _, _, _ :: _ => none
 
 /-- The cell at a level of the store, counted from the oldest, given the cells innermost
@@ -429,19 +412,20 @@ def destFits (ty : Ty) : Dest → Bool
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is either storage that no cell occupies, inside the data
-block below its top, or the home of the place `target` names, which has the type `ty` and may be written. A
-place in memory is reached through a slot that no cell occupies or that holds a reference, which
-no code writes. This is proof-only evidence. -/
+block below its top, or the home of the place `target` names, which has the type `ty`, holds no
+reference and may be written. A place in memory is reached through a slot that no cell occupies or
+that holds a reference, which no code writes. This is proof-only evidence. -/
 structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) : Prop where
   /-- the destination's slots were allocated before the term -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
-  /-- fresh storage shares no slot or byte with a cell, and its bytes are in the data block -/
+  /-- fresh storage shares no slot or byte with a cell, and its bytes, if it has any, are in the
+  data block -/
   fresh : target = .fresh →
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
-    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s →
+    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s → 0 < s.len →
       run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- a place's home is the destination, of type `ty` and writable -/
@@ -453,7 +437,13 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
     | .mem a o =>
       homeIn run scope path = some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
-    | .none => True
+    | .none =>
+      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
+        c.ty = ty
+  /-- a place's type holds no reference, because the checks refuse an assignment of one -/
+  noRef : ∀ path, target = .place path → Lower.Ty.holdsRef ty = false
+  /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
+  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-! ## Finishing a term -/
 

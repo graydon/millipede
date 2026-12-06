@@ -159,16 +159,20 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
   let cells := cellsOf run scope
   (destSlots dest).all (fun n => n < alloc.nextSlot && !(hiddenSlots scope).contains n) &&
   destFits ty dest &&
+  (match dest with
+    | .mem a o => ty.size .w64 == 0 || (fst.frame.slots a).toNat + o < 2 ^ 64
+    | _ => true) &&
   match target with
   | .fresh =>
     (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&
     match (destCell fst ty dest).bind (Cell.span .w64) with
-    | some s => run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
+    | some s => s.len == 0 || run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
         cells.all fun c => match c.span .w64 with
           | some t => s.disjoint t
           | none => true
     | none => true
   | .place path =>
+    !Lower.Ty.holdsRef ty &&
     match dest with
     | .slot n | .pair n => path.sel.isEmpty &&
         match cellAt cells path.root with
@@ -176,7 +180,10 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
         | none => false
     | .mem a o => homeIn run scope path == some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ &&
         cells.all fun c => !c.slots.contains a || c.isRef
-    | .none => true
+    | .none => path.sel.isEmpty &&
+        match cellAt cells path.root with
+        | some c => c.place == .none && c.ty == ty
+        | none => false
 
 /-- `Keeps` as a check. -/
 def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (dest : Dest)
