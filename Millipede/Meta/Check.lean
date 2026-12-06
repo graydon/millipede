@@ -74,13 +74,44 @@ def scalarWidth : Core.Scalar → Nat
 
 /-! ## Types -/
 
+/-- The Millipede function whose body `e` reaches, if it reaches one: a constant that holds the
+normal form or the Core term of a function among `own` or the registered functions, used by `e`
+directly or through the values of the definitions and theorems it uses. Lean's own constants
+precede every Millipede function and are not looked through. -/
+def bodyReached? (env : Environment) (own : List FnDecl) (e : Expr) : Option Name := Id.run do
+  let env := env.setExporting false
+  let mut bodies : NameMap Name := {}
+  for fn in own ++ (declExt.getState env).toList.map (·.2) do
+    for c in bodyConsts env fn do bodies := bodies.insert c fn.name
+  let mut todo := e.getUsedConstants.toList
+  let mut seen : NameSet := {}
+  while !todo.isEmpty do
+    let c := todo.head!
+    todo := todo.tail
+    if seen.contains c || isLeanConst env c then continue
+    seen := seen.insert c
+    if let some fn := bodies.find? c then return some fn
+    if let some v := (env.find? c).bind (·.value? (allowOpaque := true)) then
+      todo := todo ++ v.getUsedConstants.toList
+  return none
+
+/-- Reduce `e`, a value that must be known before the program runs, with every definition
+unfolded. A value that depends on the body of a Millipede function is refused first, because it
+would make the declaration that holds it depend on that body, which every other function sees
+only through its declaration. The functions in `own` count too, as the one being declared. -/
+def reduceStatic (e : Expr) (own : List FnDecl := []) : MetaM Expr := do
+  let e ← instantiateMVars e
+  if let some fn := bodyReached? (← getEnv) own e then
+    throwError "this value must be known before the program runs, but it depends on the body of \
+      `{fn}`, which another function sees only through its declaration:{indentExpr e}"
+  withTransparency .all <| reduce e
+
 /-- Evaluate a `Nat` term known before the program runs, such as a numeral or a `Nat` constant,
 to its value. -/
 def evalStaticNat (stx : Term) : CheckM Nat := do
   let e ← withoutErrToSorry <| elabTermEnsuringType stx (some (mkConst ``Nat))
   synthesizeSyntheticMVarsNoPostponing
-  let e ← instantiateMVars e
-  let e ← withTransparency .all <| reduce e
+  let e ← withRef stx <| reduceStatic e
   match e.nat? <|> e.rawNatLit? with
   | some n => pure n
   | none => throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
@@ -105,7 +136,7 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let args := e.getAppArgs
   match e.getAppFn.constName?, args.size with
   | some ``Millipede.Arr, 2 | some ``Vector, 2 =>
-    let n ← withTransparency .all <| reduce args[1]!
+    let n ← reduceStatic args[1]!
     let some n := n.nat? <|> n.rawNatLit?
       | throwError "the length of an array must be known before the program runs, but it is{indentExpr n}"
     return .arr (← mtyOfExpr args[0]!) n
@@ -171,18 +202,18 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) :=
   let info ← getConstInfo n
   let ty := info.type
   let ofTy (s : Core.Scalar) (conv : Name) : CheckM (Option Ex) := do
-    let v ← evalStaticNat (← `($(mkCIdent conv) $(mkCIdent n)))
+    let v ← withRef stx do evalStaticNat (← `($(mkCIdent conv) $(mkCIdent n)))
     return some (.lit s v)
   if ty.isConstOf ``UInt64 then return ← ofTy .u64 ``UInt64.toNat
   if ty.isConstOf ``UInt8 then return ← ofTy .u8 ``UInt8.toNat
   if ty.isConstOf ``Bool then
-    let v ← evalStaticNat (← `(Bool.toNat $(mkCIdent n)))
+    let v ← withRef stx do evalStaticNat (← `(Bool.toNat $(mkCIdent n)))
     return some (.lit .bool v)
   if ty.isConstOf ``Nat then
     let s := match expected with
       | some (.scalar s) => s
       | _ => .usize
-    let v ← evalStaticNat (← `($(mkCIdent n)))
+    let v ← withRef stx do evalStaticNat (← `($(mkCIdent n)))
     return some (.lit s v)
   return none
 

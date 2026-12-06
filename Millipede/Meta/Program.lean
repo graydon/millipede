@@ -121,10 +121,12 @@ def reactorFn (id : Ident) (root : MTy) : CommandElabM FnDecl := do
 
 deriving instance ToExpr for Link.ProgramEntry
 
-@[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => do
+@[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => failClosed do
   requireModule stx "mp program"
   let id : Ident := ⟨stx[2]⟩
   let name := (← getCurrNamespace) ++ id.getId
+  refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves]
+    m!"the names of the program `{name}` and of its invariant's statements"
   let listed : Array Ident := match stx[3].getOptional? with
     | some units => units[2].getSepArgs.map (⟨·⟩)
     | none => #[]
@@ -145,20 +147,23 @@ deriving instance ToExpr for Link.ProgramEntry
   let units := linked ++ [env.mainModule]
   let entry : Link.ProgramEntry :=
     { name := toString name, root := root.core, init := init.sym, step := step.sym }
+  -- the invariant, which `init` establishes and `step` preserves, over normal forms, made before
+  -- the program is recorded
+  let inv : Term := ⟨stx[14]⟩
+  let rootTy ← liftTermElabM root.lean
+  elabGenerated (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
+    [name ++ `Invariant]
+  if !init.effectful && !step.effectful then
+    let invId := mkCIdent (name ++ `Invariant)
+    elabGenerated (← `(public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
+      ∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent init.name) r = some r' → $invId r'.2))
+      [name ++ `InitEstablishes]
+    elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
+      ∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r → $(mkCIdent step.name) r = some r' →
+        $invId r'.2)) [name ++ `StepPreserves]
   liftTermElabM do
     addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
   modifyEnv fun env => programExt.addEntry env (name, { entry, units })
-  -- the invariant, which `init` establishes and `step` preserves, over normal forms
-  let inv : Term := ⟨stx[14]⟩
-  let rootTy ← liftTermElabM root.lean
-  elabCommand (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
-  if !init.effectful && !step.effectful then
-    let invId := mkCIdent (name ++ `Invariant)
-    elabCommand (← `(public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent init.name) r = some r' → $invId r'.2))
-    elabCommand (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r → $(mkCIdent step.name) r = some r' →
-        $invId r'.2))
 
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
