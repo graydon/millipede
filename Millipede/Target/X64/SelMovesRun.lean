@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.X64.SelSim
-public import Millipede.Target.X64.SelMoves
+public import Millipede.Target.X64.Patterns
 
 /-!
 # Running straight-line code

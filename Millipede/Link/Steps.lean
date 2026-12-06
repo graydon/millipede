@@ -108,16 +108,6 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
 
 /-! ## The compiles of a program -/
 
-/-- One compile of a program's module: the declarations it is compiled against, the module and
-its unit. This is data. -/
-structure CompileStep where
-  /-- the declarations the module is compiled against -/
-  imports : List Core.Decl
-  /-- the module -/
-  module : Core.Module
-  /-- the unit its compile gives -/
-  unit : CompiledUnit
-
 /-- The symbols of the functions of the modules of a list of compiles, in order. -/
 def stepNames (steps : List CompileStep) : List String :=
   steps.flatMap fun step => step.module.fns.map (·.name)
@@ -129,8 +119,7 @@ structure Steps (toolchain : Toolchain) (meaning : Oracle → Core.Env) (units :
     (steps : List CompileStep) : Prop where
   /-- each module compiles against declarations of the units before it -/
   compile : ∀ (index : Nat) (step : CompileStep), steps[index]? = some step →
-    Driver.compileUnit toolchain step.imports step.module = .ok step.unit ∧
-      ∀ decl ∈ step.imports, decl ∈ CompiledUnit.exports ((steps.take index).map (·.unit))
+    step.After toolchain ((steps.take index).map (·.unit))
   /-- the units are the program's -/
   units : units = steps.map (·.unit)
 
@@ -146,15 +135,26 @@ structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env)
   callees : ∀ step ∈ steps, ∀ fn ∈ step.module.fns, ∀ sym ∈ fn.body.callees,
     sym ∈ stepNames steps
 
+/-- A concrete module that compiles passes the checks of its imports and calls. -/
+theorem CompileStep.After.importsOk {toolchain : Toolchain} {units : List CompiledUnit}
+    {step : CompileStep} (after : step.After toolchain units) :
+    Driver.checkImports step.imports step.module = .ok () := by
+  obtain ⟨parts, _, facts, _⟩ := (Driver.compileUnit_facts after.compiled).parts
+  obtain ⟨instances, imported, checked⟩ := facts.importsOk
+  rw [Driver.importedInstances_concrete after.concrete] at imported
+  cases imported
+  simpa using checked
+
 /-- The declared symbols of units compiled from the steps' modules are the modules'
 functions'. -/
 theorem declaredSymbols_steps {toolchain : Toolchain} :
     ∀ {steps : List CompileStep},
-      (∀ step ∈ steps, Driver.compileUnit toolchain step.imports step.module = .ok step.unit) →
+      (∀ step ∈ steps, ∃ units, step.After toolchain units) →
       declaredSymbols (steps.map (·.unit)) = stepNames steps
   | [], _ => rfl
   | step :: rest, compiled => by
-    have names := Driver.compileUnit_names (compiled step List.mem_cons_self)
+    obtain ⟨_, after⟩ := compiled step List.mem_cons_self
+    have names := Driver.compileUnit_names after.concrete after.compiled
     have later := declaredSymbols_steps (fun other member =>
       compiled other (List.mem_cons_of_mem _ member))
     simp only [declaredSymbols, CompiledUnit.exports, List.map_cons, List.flatMap_cons,
@@ -175,15 +175,14 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
   | empty =>
     exact ⟨[], ⟨fun _ _ found => (by cases found), rfl⟩,
       fun _ => ⟨fun _ _ member => (by cases member), fun _ member => (by cases member)⟩⟩
-  | add imports module unit separate importsEarlier compiled ih =>
+  | add step separate after ih =>
     rename_i meaning units
     obtain ⟨steps, ⟨compile, unitsAre⟩, mean⟩ := ih
-    let step : CompileStep := { imports, module, unit }
-    have compiledAll : ∀ s ∈ steps, Driver.compileUnit toolchain s.imports s.module = .ok s.unit :=
+    have compiledAll : ∀ s ∈ steps, ∃ units, s.After toolchain units :=
       fun s member => by
         obtain ⟨index, found⟩ := List.getElem?_of_mem member
-        exact (compile index s found).1
-    refine ⟨steps ++ [step], ⟨fun index s found => ?_, by simp [unitsAre, step]⟩,
+        exact ⟨_, compile index s found⟩
+    refine ⟨steps ++ [step], ⟨fun index s found => ?_, by simp [unitsAre]⟩,
       fun distinct => ?_⟩
     · -- the new compile is against declarations of the units before it
       rcases Nat.lt_or_ge index steps.length with lt | ge
@@ -202,29 +201,28 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
           rw [show index = steps.length by omega]
           exact List.take_append_length
         rw [taken, ← unitsAre]
-        exact ⟨compiled, importsEarlier⟩
+        exact after
     · -- the new module's names are distinct and none is an earlier one
-      have names := Driver.compileUnit_names compiled
+      have names := Driver.compileUnit_names after.concrete after.compiled
       have earlierNames : declaredSymbols units = stepNames steps := by
         rw [unitsAre]; exact declaredSymbols_steps compiledAll
-      have split : declaredSymbols (units ++ [unit]) =
-          stepNames steps ++ module.fns.map (·.name) := by
+      have split : declaredSymbols (units ++ [step.unit]) =
+          stepNames steps ++ step.module.fns.map (·.name) := by
         simp [declaredSymbols, CompiledUnit.exports, ← names, ← earlierNames]
       rw [split, List.nodup_append] at distinct
       obtain ⟨distinctEarlier, distinctModule, disjoint⟩ := distinct
       have known := mean (by rw [earlierNames]; exact distinctEarlier)
-      have fresh : ∀ sym ∈ stepNames steps, sym ∉ module.fns.map (·.name) :=
+      have fresh : ∀ sym ∈ stepNames steps, sym ∉ step.module.fns.map (·.name) :=
         fun sym earlier mine => disjoint sym earlier sym mine rfl
       -- each function of the new module calls a function before it or an earlier module's
-      have inOrder : CallsInOrder module.fns := by
+      have inOrder : CallsInOrder step.module.fns := by
         intro index fn found sym called
-        rcases Driver.checkImports_callees
-            (Driver.compileUnit_facts compiled).parts.choose_spec.2.1.importsOk index fn found
+        rcases Driver.checkImports_callees after.concrete after.importsOk index fn found
             sym called with before | ⟨decl, member, named⟩
         · exact Or.inl before
         · refine Or.inr (fresh sym ?_)
           rw [← earlierNames, declaredSymbols, ← named]
-          exact List.mem_map_of_mem (importsEarlier decl member)
+          exact List.mem_map_of_mem (after.imports decl member)
       have mine := fun (oracle : Oracle) =>
         extendEnv_self (width := toolchain.width) (oracle := oracle)
           (before := meaning oracle) distinctModule inOrder
@@ -232,9 +230,9 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
       · simp only [List.mem_append, List.mem_singleton] at member
         rcases member with earlier | rfl
         · -- an earlier function keeps its meaning, and so do its callees
-          have notMine : fn.name ∉ module.fns.map (·.name) :=
+          have notMine : fn.name ∉ step.module.fns.map (·.name) :=
             fresh _ (List.mem_flatMap.mpr ⟨s, earlier, List.mem_map_of_mem fnMember⟩)
-          show extendEnv _ _ _ module.fns fn.name = _
+          show extendEnv _ _ _ step.module.fns fn.name = _
           rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember]
           refine (Core.Fn.meaning_congr fun sym called => ?_).symm
           exact (extendEnv_not_mem (fresh sym (known.callees s earlier fn fnMember sym called))).symm
@@ -244,15 +242,14 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
         rcases member with earlier | rfl
         · exact Or.inl (known.callees s earlier fn fnMember sym called)
         · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
-          rcases Driver.checkImports_callees
-              (Driver.compileUnit_facts compiled).parts.choose_spec.2.1.importsOk index fn found
+          rcases Driver.checkImports_callees after.concrete after.importsOk index fn found
               sym called with before | ⟨decl, declMember, named⟩
           · rw [List.map_take] at before
-            exact Or.inr (List.mem_flatMap.mpr ⟨step, List.mem_singleton_self _,
+            exact Or.inr (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _,
               List.mem_of_mem_take before⟩)
           · have declared : sym ∈ declaredSymbols units := by
               rw [declaredSymbols, ← named]
-              exact List.mem_map_of_mem (importsEarlier decl declMember)
+              exact List.mem_map_of_mem (after.imports decl declMember)
             rw [earlierNames] at declared
             exact Or.inl (by simpa [stepNames] using declared)
 
@@ -308,7 +305,7 @@ theorem Steps.noC {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     obtain ⟨otherStep, otherStepMember, rfl⟩ := List.mem_map.mp otherMember
     obtain ⟨index, found⟩ := List.getElem?_of_mem otherStepMember
     obtain ⟨decl, declMember, named⟩ :=
-      Driver.compileUnit_defines (compiles.compile index otherStep found).1 sym defined
+      Driver.compileUnit_defines (compiles.compile index otherStep found).compiled sym defined
     apply notDeclared
     rw [declaredSymbols, ← named, compiles.units]
     exact List.mem_map_of_mem (List.mem_flatMap.mpr

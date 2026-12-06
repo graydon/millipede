@@ -30,6 +30,7 @@ declare, and `Steps.noC` that no unit calls C.
 namespace Millipede.Link
 
 open X64
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-! ## What the build gives each module -/
 
@@ -163,7 +164,7 @@ theorem StepsLinked.import_earlier {run : HeadlineRun} {steps : List CompileStep
     (found : steps[index]? = some step) {decl : Core.Decl} (member : decl ∈ step.imports) :
     ∃ earlier < index, ∃ step', steps[earlier]? = some step' ∧
       decl ∈ step'.unit.interface.exports := by
-  have exported := (linked.compiles.compile index step found).2 decl member
+  have exported := (linked.compiles.compile index step found).imports decl member
   obtain ⟨unit, unitMember, declMember⟩ := List.mem_flatMap.mp exported
   obtain ⟨step', stepMember, rfl⟩ := List.mem_map.mp unitMember
   obtain ⟨earlier, foundEarlier⟩ := List.getElem?_of_mem stepMember
@@ -201,30 +202,38 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
     | succ bound ih =>
       intro index step lt found
       have member := List.mem_of_getElem? found
-      have compiled := (linked.compiles.compile index step found).1
+      have after := linked.compiles.compile index step found
       -- the symbol of each body an import publishes means the body
       have means : UnitMeans built.program step :=
         { own := built.own linked member
           published := fun decl declMember body published => by
             obtain ⟨earlier, -, step', found', exported⟩ := linked.import_earlier found declMember
+            have after' := linked.compiles.compile earlier step' found'
             exact built.own linked (List.mem_of_getElem? found') body
-              (Driver.compileUnit_published (linked.compiles.compile earlier step' found').1
+              (Driver.compileUnit_published after'.concrete after'.compiled
                 decl exported body published) }
       -- each import is a function of an earlier compile, which realises its declaration
       have imports : ∀ decl ∈ step.imports, built.program.Realises decl.name := by
         intro decl declMember
         obtain ⟨earlier, earlierLt, step', found', exported⟩ :=
           linked.import_earlier found declMember
-        have names := Driver.compileUnit_names (linked.compiles.compile earlier step' found').1
+        have after' := linked.compiles.compile earlier step' found'
+        have names := Driver.compileUnit_names after'.concrete after'.compiled
         have named : decl.name ∈ step'.module.fns.map (·.name) := by
           rw [← names]; exact List.mem_map_of_mem exported
         obtain ⟨f, fMember, same⟩ := List.mem_map.mp named
         exact same ▸ ih earlier step' (by omega) found' f fMember
-      obtain ⟨unit, rfl⟩ := claims.unitBuilt built.program step compiled
+      obtain ⟨unit, rfl⟩ := claims.unitBuilt built.program step after.compiled
         (built.units _ member) means
       have realised := unit.realises claims.fn
-        { compiled, noC := linked.compiles.noC linked.links unit.step member, means, imports }
+        { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
+          means, imports }
       intro f fMember
+      -- the module is concrete, so each of its functions has a build
+      have concrete := after.concrete
+      simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
+      replace fMember : f ∈ unit.step.module.fns.filter (·.params.isEmpty) :=
+        List.mem_filter.mpr ⟨fMember, concrete.2 f fMember⟩
       rw [← unit.srcs] at fMember
       obtain ⟨fn, fnMember, rfl⟩ := List.mem_map.mp fMember
       exact realised fn fnMember

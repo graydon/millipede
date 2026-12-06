@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Backend.Liveness
-public import Millipede.Backend.X64Regs
+public import Millipede.Target.X64.RegConv
 
 /-!
 # Liveness for selection
@@ -95,7 +95,7 @@ def LiveInfo.faultAt (info : LiveInfo) (pc : Nat) (instr : Lin.Instr Nat) : Opti
     some s!"liveness is not closed at instruction {pc}"
   else match instr with
     | .call sym _ dsts =>
-      if after.any (fun l => (Backend.x64Regs.callerSaved.map Reg.num).contains l &&
+      if after.any (fun l => (X64.regConv.callerSaved.map Reg.num).contains l &&
           !dsts.contains l) then
         some s!"a register that the call of {sym} at instruction {pc} destroys is live after it"
       else none

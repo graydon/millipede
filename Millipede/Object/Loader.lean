@@ -118,16 +118,18 @@ def disjointRegions : List Region → Bool
   | [] => true
   | region :: rest => rest.all (fun other => !regionsOverlap region other) && disjointRegions rest
 
-/-- Load an executable, or refuse it when Linux would not run it as the model describes: it must
-be an ELF64 little-endian x86-64 executable whose loadable segments fit in the file, lie below
+/-- Load an executable for `machine`, or refuse it when Linux would not run it as the model
+describes: it must be an ELF64 little-endian executable for that machine whose loadable segments
+fit in the file, lie below
 `2^47` and overlap neither each other nor the stack, and whose stack is not executable. The
 stack top must be 16-byte aligned, as the kernel leaves it at the entry, and the stack must lie
 above the first page and below `2^47`, where Linux places it. -/
-def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
+def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
+    Except String Loaded := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
   let fileType : Nat := readLe file 16 2
   if fileType ≠ 2 ∧ fileType ≠ 3 then throw "not an executable"
-  if readLe file 18 2 ≠ machineX86_64 then throw "not an x86-64 file"
+  if readLe file 18 2 ≠ machine.number then throw "not a file for the machine"
   let phoff : Nat := readLe file 32 8
   let phnum : Nat := readLe file 56 2
   if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then

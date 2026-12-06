@@ -224,22 +224,43 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
 
 /-! ## Programs built from separately compiled modules -/
 
+/-- One compile of a program's module: the declarations it is compiled against, the module and
+its unit. This is data. -/
+structure CompileStep where
+  /-- the declarations the module is compiled against -/
+  imports : List Core.Decl
+  /-- the module -/
+  module : Core.Module
+  /-- the unit its compile gives -/
+  unit : CompiledUnit
+
+/-- A module's compile after the units `units`: the module defines no generic function and calls
+no instance, it is compiled against declarations of those units only, and its compile gives its
+unit. This is proof-only evidence. -/
+structure CompileStep.After (toolchain : Toolchain) (units : List CompiledUnit)
+    (step : CompileStep) : Prop where
+  /-- the module defines no generic function and calls no instance -/
+  concrete : Driver.concrete step.module = true
+  /-- it is compiled against declarations of the units before it -/
+  imports : ∀ decl ∈ step.imports, decl ∈ CompiledUnit.exports units
+  /-- its compile gives its unit -/
+  compiled : Driver.compileUnit toolchain step.imports step.module = .ok step.unit
+
 /-- A program compiled one module at a time, as the theorem sees it: `meaning` gives, for each
 oracle, the source meanings of the functions of the modules so far, and `units` their compiled
 units, in link order. Each module is compiled by `Driver.compileUnit` against declarations of
 earlier units only, and its functions' meanings extend those of the earlier modules. Nothing here
 joins the bodies of several modules: each step adds one module, seen by its compile only through
-the declarations it imports. This is proof-only evidence. -/
+the declarations it imports. The modules are concrete, because the units of the instances of
+generic functions are compiled apart from the modules, by `Driver.withInstances`. This is
+proof-only evidence. -/
 inductive Separate (toolchain : Toolchain) : (Oracle → Core.Env) → List CompiledUnit → Prop where
   /-- the program with no modules -/
   | empty : Separate toolchain (fun _ _ _ _ => none) []
   /-- one more module, compiled against declarations of the units before it -/
-  | add {meaning : Oracle → Core.Env} {units : List CompiledUnit} (imports : List Core.Decl)
-      (module : Core.Module) (unit : CompiledUnit) :
-      Separate toolchain meaning units →
-      (∀ decl ∈ imports, decl ∈ CompiledUnit.exports units) →
-      Driver.compileUnit toolchain imports module = .ok unit →
-      Separate toolchain (fun oracle => moduleEnv toolchain.width oracle (meaning oracle) module)
-        (units ++ [unit])
+  | add {meaning : Oracle → Core.Env} {units : List CompiledUnit} (step : CompileStep) :
+      Separate toolchain meaning units → step.After toolchain units →
+      Separate toolchain (fun oracle => moduleEnv toolchain.width oracle (meaning oracle) step.module)
+        (units ++ [step.unit])
 
 end Millipede.Link

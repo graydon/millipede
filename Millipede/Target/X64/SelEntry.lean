@@ -18,7 +18,7 @@ The parameter moves rest on `parallelMove_runs`, which the call and return patte
 code `parallelMove` gives, for moves between registers and words of the frame addressed from
 `rsp`, leaves every destination holding its source's word from before the first move, and writes
 nothing but the destinations, the temporary and the scratch register. It rests on
-`parallelMoveGo_correct`, on `parallelMoveGo_reads`, which says that the ordered moves read only
+`Backend.parallelMoveGo_correct`, on `Backend.parallelMoveGo_reads`, which says that the ordered moves read only
 words already known, and on `movesCode_runs`, which runs the code of a sequence of moves one move
 at a time with `moveTo_runs`.
 -/
@@ -26,6 +26,8 @@ at a time with `moveTo_runs`.
 @[expose] public section
 
 namespace Millipede.X64
+
+open Millipede.Backend
 
 open Millipede.Lin (Loc)
 
@@ -239,11 +241,6 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
 
 /-! ## A sequence of moves -/
 
-/-- Every spot a move of the sequence reads is in `known` or written by an earlier move. -/
-def SpotsKnown (known : List Spot) : List Move → Prop
-  | [] => True
-  | move :: rest => (∀ s, move.src = .loc s → s ∈ known) ∧ SpotsKnown (move.dst :: known) rest
-
 /-- Where a set of moves happens: the temporary that breaks a cycle of moves, the scratch register
 a move through memory uses, `rsp`, the spots the moves may name and the spots whose words are
 known before the moves. This is data. -/
@@ -350,113 +347,11 @@ theorem movesCode_runs (place : MoveSpots) :
           List.flatMap_cons] at hr ⊢; grind
       · intro w hw; simp only [List.mem_append, List.map_cons, List.flatMap_cons] at hw ⊢; grind
 
-/-- What the ordered moves read and write: every spot a move reads is known or written by an
-earlier move, every destination is one of the moves' or the temporary, and every move's
-destination is written. -/
-theorem parallelMoveGo_reads (temp : Reg) :
-    ∀ (fuel : Nat) (moves seq : List Move) (known : List Spot),
-      parallelMoveGo temp fuel moves = .ok seq →
-      (∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ known) →
-      SpotsKnown known seq ∧ (∀ m ∈ seq, m.dst ∈ moves.map (·.dst) ∨ m.dst = .reg temp) ∧
-        (∀ m ∈ moves, m.dst ∈ seq.map (·.dst)) := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro moves seq known ran _
-    cases moves with
-    | nil => simp [parallelMoveGo] at ran; subst ran; simp [SpotsKnown]
-    | cons _ _ => simp [parallelMoveGo] at ran
-  | succ fuel ih =>
-    intro moves seq known ran srcsKnown
-    cases moves with
-    | nil => simp [parallelMoveGo] at ran; subst ran; simp [SpotsKnown]
-    | cons first others =>
-    simp only [parallelMoveGo] at ran
-    split at ran
-    · -- a free move goes first
-      rename_i picked hpick
-      obtain ⟨mem, -, rest⟩ := pickFree_spec hpick
-      cases hgo : parallelMoveGo temp fuel picked.rest with
-      | error _ => simp [hgo, Functor.map, Except.map] at ran
-      | ok tail =>
-        simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at ran
-        subst ran
-        have restIn : ∀ m ∈ picked.rest, m ∈ first :: others := by
-          intro m hm; rw [rest] at hm; exact (List.mem_filter.mp hm).1
-        obtain ⟨knownTail, dstsTail, writtenTail⟩ := ih picked.rest tail (picked.move.dst :: known)
-          hgo (fun m hm s hs => List.mem_cons_of_mem _ (srcsKnown m (restIn m hm) s hs))
-        refine ⟨⟨srcsKnown _ mem, knownTail⟩, fun m hm => ?_, fun m hm => ?_⟩
-        · simp only [List.mem_cons] at hm
-          rcases hm with rfl | hm
-          · exact .inl (List.mem_map_of_mem mem)
-          · rcases dstsTail m hm with h | h
-            · simp only [List.mem_map] at h
-              obtain ⟨m', hm', e⟩ := h
-              exact .inl (e ▸ List.mem_map_of_mem (restIn m' hm'))
-            · exact .inr h
-        · by_cases same : m.dst = picked.move.dst
-          · simp [same]
-          · have : m ∈ picked.rest := by rw [rest]; simp [hm, same]
-            exact List.mem_cons_of_mem _ (writtenTail m this)
-    · -- a cycle: copy one destination to the temporary, which is then known
-      rename_i hnone
-      split at ran
-      · simp at ran
-      · generalize redirectedDef :
-          (first :: others).map (Move.redirect first.dst (.reg temp)) = redirected at ran
-        cases hgo : parallelMoveGo temp fuel redirected with
-        | error _ => rw [hgo] at ran; simp [Functor.map, Except.map] at ran
-        | ok tail =>
-          rw [hgo] at ran
-          simp only [Functor.map, Except.map, Except.ok.injEq] at ran
-          subst ran
-          -- the first destination is read by some move, so it is known
-          have firstKnown : first.dst ∈ known := by
-            simp only [pickFree, Option.map_eq_none_iff, List.find?_eq_none] at hnone
-            have := hnone first (by simp)
-            obtain ⟨other, hother, reads⟩ : ∃ other ∈ first :: others,
-                other.src.reads first.dst = true := by
-              simp only [List.all_cons, List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true',
-                not_and] at this ⊢
-              by_cases self : first.src.reads first.dst = true
-              · exact ⟨first, by simp, self⟩
-              · have := this (by simpa using self)
-                apply Classical.byContradiction
-                intro none
-                exact this fun x hx => by
-                  cases h : Src.reads first.dst x.src
-                  · rfl
-                  · exact absurd ⟨x, by simp [hx], h⟩ none
-            exact srcsKnown other hother _ ((Src.reads_iff _ _).mp (by simpa using reads))
-          obtain ⟨knownTail, dstsTail, writtenTail⟩ := ih redirected tail (.reg temp :: known) hgo
-            (fun m hm s hs => by
-              rw [← redirectedDef] at hm
-              simp only [List.mem_map] at hm
-              obtain ⟨orig, horig, rfl⟩ := hm
-              simp only [Move.redirect] at hs
-              split at hs
-              · cases hs; simp
-              · exact List.mem_cons_of_mem _ (srcsKnown orig horig s hs))
-          have dstsSame : redirected.map (·.dst) = (first :: others).map (·.dst) := by
-            simp only [← redirectedDef, List.map_map]
-            congr 1; funext m; simp only [Function.comp, Move.redirect]; split <;> rfl
-          refine ⟨⟨fun s hs => by cases hs; exact firstKnown, knownTail⟩, fun m hm => ?_,
-            fun m hm => ?_⟩
-          · simp only [List.mem_cons] at hm
-            rcases hm with rfl | hm
-            · exact .inr rfl
-            · rw [← dstsSame]; exact dstsTail m hm
-          · have hr : Move.redirect first.dst (.reg temp) m ∈ redirected :=
-              redirectedDef ▸ List.mem_map_of_mem hm
-            have := writtenTail _ hr
-            simp only [Move.redirect] at this
-            split at this <;> exact List.mem_cons_of_mem _ this
-
 /-- The code `parallelMove` gives is that of the moves `parallelMoveGo` orders from the moves
 that are not of a spot to itself. -/
 theorem parallelMove_seq {temp scratch : Reg} {moves : List Move} {code : List Instr}
     (ran : parallelMove temp scratch moves = .ok code) :
-    ∃ seq, parallelMoveGo temp (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
+    ∃ seq, parallelMoveGo (.reg temp) (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
         (moves.filter fun move => !move.src.reads move.dst) = .ok seq ∧
       code = movesCode scratch seq := by
   simp only [parallelMove] at ran
@@ -466,7 +361,7 @@ theorem parallelMove_seq {temp scratch : Reg} {moves : List Move} {code : List I
   · simp at ran
   split at ran
   · simp at ran
-  cases hgo : parallelMoveGo temp _ (moves.filter fun move => !move.src.reads move.dst) with
+  cases hgo : parallelMoveGo (.reg temp) _ (moves.filter fun move => !move.src.reads move.dst) with
   | error _ => simp [hgo, Functor.map, Except.map] at ran
   | ok seq =>
     simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at ran
@@ -504,7 +399,7 @@ orders from the moves a parallel move keeps leaves the state `ParallelDone` desc
 the scratch register of the spots. -/
 theorem parallelMoveGo_runs (place : MoveSpots) (moves : List Move) (ok : ParallelOk place moves)
     {seq : List Move}
-    (hgo : parallelMoveGo place.temp
+    (hgo : parallelMoveGo (.reg place.temp)
       (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
       (moves.filter fun move => !move.src.reads move.dst) = .ok seq)
     {state : MachState} {store : Spot → BitVec 64} (start : MovesStart place moves state store) :
@@ -513,9 +408,9 @@ theorem parallelMoveGo_runs (place : MoveSpots) (moves : List Move) (ok : Parall
   let kept := moves.filter fun move => !move.src.reads move.dst
   have keptIn : ∀ m ∈ kept, m ∈ moves := fun m hm => (List.mem_filter.mp hm).1
   have keptDistinct : (kept.map (·.dst)).Nodup := ok.distinct.sublist (List.filter_sublist.map _)
-  have done := parallelMoveGo_correct place.temp _ kept seq store keptDistinct
+  have done := parallelMoveGo_correct (.reg place.temp) _ kept seq store keptDistinct
     (fun m hm => ok.noTemp m (keptIn m hm)) hgo
-  obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ := parallelMoveGo_reads place.temp _ kept seq place.known
+  obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ := parallelMoveGo_reads (.reg place.temp) _ kept seq place.known
     hgo (fun m hm => ok.srcsKnown m (keptIn m hm))
   have seqDst : ∀ m ∈ seq, (∃ m' ∈ moves, m'.dst = m.dst) ∨ m.dst = .reg place.temp := by
     intro m hm
@@ -769,7 +664,7 @@ theorem parallelMove_keepsRsp {temp scratch : Reg} {moves : List Move} {code : L
     ∀ i ∈ code, i.keepsRsp = true := by
   obtain ⟨seq, hgo, rfl⟩ := parallelMove_seq ran
   let kept := moves.filter fun move => !move.src.reads move.dst
-  obtain ⟨-, seqDsts, -⟩ := parallelMoveGo_reads temp _ kept seq
+  obtain ⟨-, seqDsts, -⟩ := parallelMoveGo_reads (.reg temp) _ kept seq
     (kept.flatMap fun m => match m.src with | .loc s => [s] | .imm _ => []) hgo
     (fun m hm s hs => List.mem_flatMap.mpr ⟨m, hm, by simp [hs]⟩)
   refine movesCode_keepsRsp scratch scratchOk seq fun m hm r hr => ?_

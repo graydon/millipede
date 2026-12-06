@@ -48,7 +48,7 @@ structure CodeSite where
   /-- the machine -/
   env : X64.MachEnv
   /-- the code pieces in memory -/
-  code : List X64.CodePiece
+  code : List Backend.CodePiece
   /-- the address of the function's first instruction -/
   addr : Nat
   /-- the stack bytes a call may use, its return address included -/
@@ -63,7 +63,7 @@ def RealisesWithin (site : CodeSite) (cost : Option Nat)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
     X64.CodeIn site.env entry.mem site.code →
     X64.EntryOk site.addr args retAddr site.need entry rsp →
-    X64.MemView linMem entry.mem (fun a => hidden a || X64.inRange (rsp.toNat + 8 - site.need) site.need a) →
+    Backend.MemView linMem entry.mem (fun a => hidden a || Backend.inRange (rsp.toNat + 8 - site.need) site.need a) →
     (∀ addr, entry.undef addr = false) →
     meaning rsp entry.mem entry.world args linMem outcome →
     ∃ (steps : Nat) (final : X64.MachState), X64.stepN site.env steps entry = some final ∧
@@ -82,7 +82,7 @@ theorem RealisesWithin.realises {site : CodeSite} {cost : Option Nat}
     ⟨steps, final, ran, exit, inside⟩
 
 /-- Code that realises a Core meaning realises any meaning that gives fewer results. -/
-theorem RealisesCore.mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need : Nat}
+theorem RealisesCore.mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {sig : Core.Sig} {smaller larger : Core.FnMeaning}
     (sub : ∀ vals world r, smaller vals world = some r → larger vals world = some r)
     (realises : RealisesCore env code addr need cost sig larger) :
@@ -133,7 +133,7 @@ structure ProgramCode where
   /-- the machine -/
   env : X64.MachEnv
   /-- the code pieces the loaded memory holds -/
-  code : List X64.CodePiece
+  code : List Backend.CodePiece
   /-- the address of each symbol -/
   symbolAddr : String → Option Nat
   /-- the stack bytes a call of each symbol may use, its return address included -/
@@ -167,7 +167,7 @@ abbrev site (program : ProgramCode) (addr : Nat) (sym : String) : CodeSite :=
 
 /-- The placement of a function whose code is at `addr`, which reaches every symbol where the
 program places it. -/
-abbrev placementAt (program : ProgramCode) (addr : Nat) : X64.Placement :=
+abbrev placementAt (program : ProgramCode) (addr : Nat) : Backend.Placement :=
   { codeBase := addr, symbolAddr := program.symbolAddr, symbolStack := program.symbolStack,
     code := program.code }
 
@@ -251,11 +251,12 @@ structure FnBuild (program : ProgramCode) where
   /-- the stack its code needs is its symbol's -/
   stack : X64.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
-  declared : Driver.declare X64.linuxToolchain known { published := src, core, allocated } =
-    .ok decl
+  declared : Driver.declare X64.linuxToolchain known
+    { published := src, core, model := Driver.fnCostModel X64.linuxToolchain core, allocated } =
+      .ok decl
   /-- its code is no longer than its cost model allows -/
-  codeLength : Driver.checkCodeLength X64.linuxToolchain { published := src, core, allocated } =
-    .ok ()
+  codeLength : Driver.checkCodeLength X64.linuxToolchain
+    (Driver.fnCostModel X64.linuxToolchain core) core allocated = .ok ()
   /-- its symbol's cost is its declaration's -/
   cost : program.symbolCost src.name = decl.bound
   /-- the symbols of the declarations before it have their declarations' costs -/
@@ -264,7 +265,7 @@ structure FnBuild (program : ProgramCode) where
 /-- The symbols a function calls, on the machine and in its body after the inliner, whose
 declarations its theorem assumes realised. -/
 def FnBuild.calls {program : ProgramCode} (fn : FnBuild program) : List String :=
-  X64.callSyms fn.allocated.code ++ fn.core.body.callees
+  Backend.callSyms fn.allocated.code ++ fn.core.body.callees
 
 /-- What the compile of a function's module and the link give one function beyond its build: its
 symbol means its body, it calls no C function, and after the inliner it passes the checks. This
@@ -323,7 +324,7 @@ variable {program : ProgramCode}
 `X64.select_correct` asks, when each of those symbols realises its declaration. -/
 theorem calleesRealise (fn : FnBuild program) (callees : ∀ sym ∈ fn.calls, program.Realises sym) :
     X64.CalleesRealise program.env (program.placementAt fn.addr) program.calls
-      (X64.callSyms fn.allocated.code) where
+      (Backend.callSyms fn.allocated.code) where
   realise sym member addr found _ :=
     ((callees sym (List.mem_append_left _ member)).code addr found).realises
   realiseC sym member addr entry found isC := by
@@ -417,7 +418,7 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
   · rw [← fn.stack]
     have := stackBytes_le_stackNeed (program.placementAt fn.addr) fn.allocated
-    simp only [X64.Frame.stackBytes] at this
+    simp only [Backend.Frame.stackBytes] at this
     omega
   · rw [Option.some.inj (found.symm.trans fn.sig)]
     exact typed
@@ -440,8 +441,10 @@ structure UnitBuild (program : ProgramCode) where
   partsOk : Driver.compileUnitParts X64.linuxToolchain step.imports step.module = .ok parts
   /-- the module's functions, in order -/
   fns : List (FnBuild program)
-  /-- each is the module's function and its form after the Core passes -/
-  pairs : fns.map (fun fn => (fn.src, fn.core)) = step.module.fns.zip parts.rewritten.fns
+  /-- they are the module's functions that are not generic -/
+  srcs : fns.map (·.src) = step.module.fns.filter (·.params.isEmpty)
+  /-- each function's form after the Core passes is one of the module after them -/
+  cores : ∀ fn ∈ fns, fn.core ∈ parts.rewritten.fns
   /-- each function calls a function before it, a declaration of the compile or a C function the
   unit lists -/
   calls : ∀ (index : Nat) (fn : FnBuild program), fns[index]? = some fn →
@@ -480,27 +483,20 @@ namespace UnitBuild
 
 variable {program : ProgramCode}
 
-/-- The functions of a module's build are the module's functions, in order. -/
-theorem srcs (unit : UnitBuild program) : unit.fns.map (·.src) = unit.step.module.fns := by
-  have facts := Driver.compileUnitParts_facts unit.partsOk
-  have sameLength : unit.step.module.fns.length ≤ unit.parts.rewritten.fns.length := by
-    rw [facts.rewritten]; simp [Inline.module]
-  have := congrArg (List.map Prod.fst) unit.pairs
-  rw [List.map_fst_zip sameLength, List.map_map] at this
-  exact this
-
 /-- **What a module's compile and the link give each of its functions**: its symbol means its
 body, after the inliner it passes the checks, which the compile checks again, and it calls no C
 function, because the unit lists none. -/
 theorem fnFacts (unit : UnitBuild program) (linked : UnitLinked program unit.step) :
     ∀ fn ∈ unit.fns, FnFacts program fn := by
   intro fn member
-  have pair : (fn.src, fn.core) ∈ unit.step.module.fns.zip unit.parts.rewritten.fns := by
-    rw [← unit.pairs]; exact List.mem_map_of_mem member
-  have rewritten := (List.of_mem_zip pair).2
+  have rewritten := unit.cores fn member
+  have own : fn.src ∈ unit.step.module.fns := by
+    have := List.mem_map_of_mem (f := (·.src)) member
+    rw [unit.srcs] at this
+    exact (List.mem_filter.mp this).1
   have checked := Driver.recheckFn_ok (Driver.recheckFns_mem
     (Driver.compileUnitParts_facts unit.partsOk).rechecked fn.core rewritten)
-  exact { source := linked.means.own fn.src (List.of_mem_zip pair).1
+  exact { source := linked.means.own fn.src own
           noExterns := Driver.compileUnit_cImports linked.compiled unit.partsOk linked.noC fn.core
             rewritten
           checked := checked }

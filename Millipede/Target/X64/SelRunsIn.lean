@@ -21,6 +21,8 @@ The file also joins runs of the machine, `stepN_add`, and their bounds on `rsp`,
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 /-! ## Runs of the machine -/
 
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/

@@ -147,6 +147,9 @@ do what a C compiler would do, and preserve modularity.
   Millipede's own on top of C's, so its result words are compared with Core exactly and the
   canonical call environment gives the same words. A C function's result word is compared on its
   value bytes only, and lowered code reads no more of any result than those bytes.
+- A loop's counter, a parameter and the payload a `match` binds are variables that no term
+  writes, as the checks ensure, so `lower` marks them not writable and the simulation's record of
+  what a term leaves alone keeps their slots, which is how a loop's counter survives its body.
 - `Lower.Realises` speaks only of argument words below `2 ^ bits`, because a Flat callee sees its
   words as machine words, and two calls whose words differ by `2 ^ bits` reach it as one call
   that could not write both targets.
@@ -173,3 +176,81 @@ do what a C compiler would do, and preserve modularity.
 - A loop bounded by a slice's run-time length still lacks a symbolic limit. `Exp.loop` takes a
   number, and such loops use a large constant. Deferred until the stages that use the limit are
   stable.
+
+## Generic functions
+
+- A function is generic over the section variables its signature names, each declared
+  `variable {T : Type}` or `variable {n : Nat}`. Its body is checked once, with each variable as a
+  parameter, and its specification is proved once for every value of them, as an ordinary Lean
+  statement over implicit variables. A caller's proof cites that specification, which Lean
+  instantiates.
+- Core's types are not extended. A generic body names type parameter `k` as a row of unit cells
+  and size parameter `k` as a number, each at least `2^64`, which no program's sizes reach, and an
+  instance replaces them (`Core.Fn.inst`). This keeps every pass and proof over Core as it was,
+  since they only ever see instances.
+- The declaration of a generic function holds its parameters, its signature and its bounds, and
+  not its body. The unit of its module holds the body beside its object, which only a file that
+  links sees, and the driver compiles each instance there at the link. An edit of a generic body
+  that keeps the declaration therefore rebuilds no importer, unlike an `inline` body. Publishing
+  the body in the declaration would make it a second way for a caller's compile to read a body,
+  which DECISIONS 16 allows only for `inline`.
+- A module's unit lists the instances its functions call. `Driver.withInstances` collects the
+  lists of a program's units, removes duplicates, and compiles each instance once from the body
+  its owner unit holds, against the declarations of the owner and the units before it. The
+  instance's unit goes right after its owner, so it precedes every caller in link order, as the
+  linker requires. Its symbol is the generic function's followed by `$` and a key for each
+  argument, so duplicates coincide.
+- The bounds of a generic function are linear in named quantities: each size parameter, the words
+  of each type parameter, and their products, so a loop over `n` of a body that copies a `T` costs
+  `n*T.words`. They are computed from the body by the symbolic form of the cost bound, with a
+  node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
+  compile of each instance checks its own cost and stack against the declaration at its
+  arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
+- A type parameter stands for a type that is not linear. A generic function is not marked
+  `inline` and calls no other generic function.
+- The Core statements of a generic function, and of a function that calls an instance, are not
+  stated yet, so their theorems about Core terms stay open and `mp build` links such a program
+  only when marked `unproved`.
+
+## Targets
+
+- The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
+  layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
+  register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
+  frame layout (`Backend.Frame R`), the assembled function (`Backend.AsmOut`) and its placement in
+  an object (`Backend.emitModule`). A target gives its registers and convention, its selector,
+  encoder and decoder, and its machine, system-call and cost models, as a C compiler's backend
+  does.
+- The frame layout is shared because x86-64 and AArch64 both keep a 16-byte record of the
+  caller's frame pointer and the return address at the top of the frame, with the callee-saved
+  registers below it and everything else addressed from the stack pointer. A target whose frame
+  differs gives its own layout.
+- An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
+  it in the file header and picks the relocation type numbers by it, the reader reads it back, the
+  linker refuses an object for another machine than the one it links for, and the loader model
+  takes the machine it loads for. The linker's relocation kinds are shared, with `call26` added
+  for the AArch64 `bl`, whose field is the whole instruction word, so the linker writes the word
+  rather than merging bits into it.
+- Core and every level down to Lin name a system call by its x86-64 Linux number, so a trace
+  means the same on every target. The AArch64 selector puts the AArch64 number in `x8`, and the
+  AArch64 model records the event under the x86-64 number. A target with other numbers translates
+  them the same way.
+- AArch64 Linux (`A64.linuxToolchain`) is the second target. The selector keeps `x16` and `x17`,
+  the registers AAPCS64 leaves to code between a call and its callee, as its scratch registers,
+  and uses `x30` as a third inside one pattern, since every frame record saves it. `x18`, the
+  platform register, is never allocated. A system call keeps every register it overwrites in a
+  save slot, without consulting liveness, which costs a few stores and keeps the pattern simple.
+- On AArch64 every word of a frame is addressed from `sp` with the scaled 12-bit offset of `ldr`
+  and `str`, so a frame larger than 32760 bytes is refused, and `sp` moves in steps of 4080
+  bytes, the largest multiple of 16 that `add` and `sub` take. A function longer than the reach
+  of `b.cond`, one MiB, is refused by the assembler.
+- The AArch64 reactor sets every register to zero before anything reads it, and the AArch64 model
+  starts with every register but `sp` undefined and is stuck on a read of an undefined register,
+  as the x86-64 model is.
+- AArch64 passes the hidden result pointer of a result wider than two words as the first argument
+  word in `x0`, as `lower` lays the words out for every target, where AAPCS64 passes it in `x8`.
+  Calls between Millipede functions agree, and no AArch64 program calls C yet, since the AArch64
+  model has no entries of C functions. This deviation from the C convention is a defect to fix
+  before AArch64 calls C.
+- AArch64 executables align their segments to 4 KiB pages, as x86-64's do, which a kernel with
+  64 KiB pages refuses.

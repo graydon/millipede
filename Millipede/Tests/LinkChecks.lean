@@ -29,7 +29,8 @@ def linkRefusal (units : Except String (List CompiledUnit)) (entry : Link.Progra
 
 /-- `multi`'s units with `counter`'s twice. -/
 def counterTwice : Except String (List CompiledUnit) := do
-  return [← counterUnit, ← counterUnit, ← twiceUnit, ← multiUnit]
+  let units ← multi.units
+  return (← counterUnit) :: units
 
 -- the programs of the end-to-end test link
 #guard linkRefusal multi.units multi.entry = ""

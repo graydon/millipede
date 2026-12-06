@@ -69,18 +69,22 @@ theorem checkFnCalls_defines {scope : CallScope} {fn : Fn} (checked : checkFnCal
     have := List.filter_eq_nil_iff.mp none sym member
     simpa using this
 
-/-- The functions of a list whose calls pass `checkFnsCalls` each pass `checkFnCalls` against the
-functions before them. -/
+/-- The functions of a list of functions none of which is generic, whose calls pass
+`checkFnsCalls`, each pass `checkFnCalls` against the functions before them. -/
 theorem checkFnsCalls_at :
-    ∀ {scope : CallScope} {fns : List Fn}, checkFnsCalls scope fns = .ok () →
+    ∀ {scope : CallScope} {fns : List Fn}, (∀ fn ∈ fns, fn.params.isEmpty = true) →
+      checkFnsCalls scope fns = .ok () →
       ∀ (index : Nat) (fn : Fn), fns[index]? = some fn →
         checkFnCalls { scope with earlier := scope.earlier ++ fns.take index } fn = .ok ()
-  | _, [], _, _, _, found => by cases found
-  | scope, fn :: rest, checked, index, other, found => by
+  | _, [], _, _, _, _, found => by cases found
+  | scope, fn :: rest, concrete, checked, index, other, found => by
     simp only [checkFnsCalls] at checked
     split at checked
     · cases checked
     · rename_i ok
+      have after : scope.after fn = { scope with earlier := scope.earlier ++ [fn] } := by
+        simp [CallScope.after, concrete fn List.mem_cons_self]
+      rw [after] at checked
       cases index with
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at found
@@ -88,45 +92,48 @@ theorem checkFnsCalls_at :
         simpa using ok
       | succ index =>
         simp only [List.getElem?_cons_succ] at found
-        have later := checkFnsCalls_at checked index other found
+        have later := checkFnsCalls_at (fun g member => concrete g (List.mem_cons_of_mem _ member))
+          checked index other found
         simpa [List.take_succ_cons, List.append_assoc] using later
 
-/-- **A module's functions call only functions before them and declared imports.** When
-`checkImports` accepts a module, each symbol a function's body calls is the symbol of a function
-of the module before it or of a declaration the module is compiled with. -/
+/-- **A concrete module's functions call only functions before them and declared imports.** When
+`checkImports` accepts a module with no generic function and no instance, each symbol a
+function's body calls is the symbol of a function of the module before it or of a declaration
+the module is compiled with. -/
 theorem checkImports_callees {imports : List Decl} {module : Module}
+    (concrete : Driver.concrete module = true)
     (checked : checkImports imports module = .ok ()) (index : Nat) (fn : Fn)
     (found : module.fns[index]? = some fn) :
     ∀ sym ∈ fn.body.callees,
       sym ∈ (module.fns.take index).map (·.name) ∨ ∃ decl ∈ imports, decl.name = sym := by
   intro sym member
+  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
   unfold checkImports at checked
   split at checked
   · cases checked
-  · have defines := checkFnCalls_defines (checkFnsCalls_at checked index fn found) member
+  · cases checked
+  · have defines := checkFnCalls_defines (checkFnsCalls_at concrete.2 checked index fn found) member
     simp only [CallScope.defines, List.nil_append, Bool.or_eq_true, List.any_eq_true,
-      beq_iff_eq] at defines
+      beq_iff_eq, List.not_mem_nil, false_and, exists_false, or_false] at defines
     rcases defines with ⟨earlier, member, named⟩ | ⟨decl, member, named⟩
     · exact Or.inl (List.mem_map.mpr ⟨earlier, member, named⟩)
     · exact Or.inr ⟨decl, member, named⟩
 
 /-! ## One module -/
 
-/-- What a compile of a module up to its object checked: its imports and calls, the bodies its
-imports publish, the module as written, and the module after the Core passes, which is the
-inliner's output. This is proof-only evidence. -/
+/-- What a compile of a module up to its object checked: its imports and calls, against the
+declarations of the instances it calls too, the bodies its imports publish, and the module after
+the Core passes, which is the inliner's output from the module's functions that are not generic.
+This is proof-only evidence. -/
 structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
     (parts : UnitParts toolchain) : Prop where
   /-- the imports and calls are checked -/
-  importsOk : checkImports imports module = .ok ()
+  importsOk : ∃ instances, importedInstances toolchain.width imports module.instances =
+    .ok instances ∧ checkImports (imports ++ instances) module = .ok ()
   /-- the bodies the imports publish pass the checks -/
   published : recheckFns toolchain.width (imports.filterMap (·.inlineBody)) = .ok ()
-  /-- the module as written passes the checks -/
-  checked : checkModule toolchain.width module = .ok module
   /-- the Core passes are the inliner -/
-  rewritten : parts.rewritten = Inline.module imports module
-  /-- the calls of the module after the Core passes are checked -/
-  recalled : checkFnsCalls { imports, earlier := [] } parts.rewritten.fns = .ok ()
+  rewritten : parts.rewritten = Inline.module imports (concreteModule imports module)
   /-- the module after the Core passes passes the checks -/
   rechecked : recheckFns toolchain.width parts.rewritten.fns = .ok ()
 
@@ -143,6 +150,8 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   unfold compileUnitParts at compiled
   simp only [bind, Except.bind] at compiled
   split at compiled; · cases compiled
+  rename_i instances instancesOk
+  split at compiled; · cases compiled
   rename_i importsOk
   split at compiled; · cases compiled
   rename_i publishedOk
@@ -156,14 +165,14 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   split at compiled; · cases compiled
   simp only [pure, Except.pure, Except.ok.injEq] at compiled
   subst compiled
-  have checkedIs : checked = module := by
+  have checkedIs : checked = concreteModule imports module := by
     have := stage_ok checkedOk
     unfold checkModule at this
     simp only [bind, Except.bind] at this
     repeat' split at this
     all_goals simp_all [pure, Except.pure]
   subst checkedIs
-  have rewrittenIs : rewritten = Inline.module imports checked := by
+  have rewrittenIs : rewritten = Inline.module imports (concreteModule imports module) := by
     have := stage_ok rewrittenOk
     simpa [corePasses] using this.symm
   subst rewrittenIs
@@ -171,9 +180,25 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   unfold recheckModule at recheck
   split at recheck
   · cases recheck
-  · rename_i recalled
-    exact { importsOk := stage_ok importsOk, published := stage_ok publishedOk,
-            checked := stage_ok checkedOk, rewritten := rfl, recalled, rechecked := recheck }
+  · exact { importsOk := ⟨instances, stage_ok instancesOk, stage_ok importsOk⟩,
+            published := stage_ok publishedOk, rewritten := rfl, rechecked := recheck }
+
+/-- A concrete module calls no instance, so it imports none. -/
+theorem importedInstances_concrete {width : Width} {imports : List Decl} {module : Module}
+    (concrete : Driver.concrete module = true) :
+    importedInstances width imports module.instances = .ok [] := by
+  simp only [Driver.concrete, Bool.and_eq_true, List.isEmpty_iff] at concrete
+  rw [concrete.1]
+  rfl
+
+/-- The Core passes of a concrete module see the module as it is. -/
+theorem concreteModule_concrete {imports : List Decl} {module : Module}
+    (concrete : Driver.concrete module = true) : concreteModule imports module = module := by
+  simp only [Driver.concrete, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at concrete
+  simp only [concreteModule, concrete.1, List.filterMap_nil, List.append_nil]
+  rw [List.filter_eq_self.mpr fun fn member => by simp [concrete.2 fn member]]
+  cases module
+  simp_all
 
 /-- The inliner keeps each function's name and signature. -/
 theorem inline_names (imports : List Decl) (module : Module) :
@@ -189,8 +214,8 @@ structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Modu
   parts : ∃ parts : UnitParts toolchain, compileUnitParts toolchain imports module = .ok parts ∧
     PartsFacts toolchain imports module parts ∧ unit.object = parts.object ∧
     unit.cImports = cImports parts.rewritten ∧
-    declareFns toolchain parts imports [] (module.fns.zip parts.rewritten.fns) =
-      .ok unit.interface.exports
+    ∃ instances, declareFns toolchain { parts, imports, module } { exports := [], instances }
+      module.fns = .ok unit.interface.exports
   /-- the object defines no global symbol the unit does not declare -/
   defines : checkDefines unit.object unit.interface.exports = .ok ()
 
@@ -203,16 +228,19 @@ theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module 
   split at compiled; · cases compiled
   rename_i parts partsOk
   split at compiled; · cases compiled
+  rename_i instances _
+  split at compiled; · cases compiled
   rename_i exports exportsOk
   split at compiled; · cases compiled
   rename_i definesOk
   simp only [pure, Except.pure, Except.ok.injEq] at compiled
   subst compiled
-  exact { parts := ⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, exportsOk⟩,
+  exact { parts := ⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances,
+            exportsOk⟩,
           defines := definesOk }
 
 /-- `declare` gives a declaration of the function's name and signature. -/
-theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : FnCode toolchain}
+theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
     decl.name = fn.core.name ∧ decl.sig = fn.core.sig ∧
       decl.inlineBody = if fn.published.inline then some fn.published else none := by
@@ -224,25 +252,43 @@ theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : FnCode to
     subst declared
     exact ⟨rfl, rfl, rfl⟩
 
-/-- The declarations `declareFns` gives have the names of the functions after the Core passes,
-in order, and each body one publishes is a function as its module defines it. -/
-theorem declareFns_names {toolchain : Toolchain} {parts : UnitParts toolchain}
-    {imports : List Decl} :
-    ∀ {own : List Decl} {pairs : List (Fn × Fn)} {decls : List Decl},
-      declareFns toolchain parts imports own pairs = .ok decls →
-      decls.map (·.name) = pairs.map (·.2.name) ∧
-        ∀ decl ∈ decls, ∀ body, decl.inlineBody = some body → ∃ pair ∈ pairs, pair.1 = body
-  | _, [], _, declared => by
+/-- The compiled form of a function is of that function, and its Core term is one of the module
+after the Core passes, of the function's name. -/
+theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
+    {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
+    fn.published = published ∧ fn.core.name = published.name ∧ fn.core ∈ parts.rewritten.fns := by
+  unfold compiledFn at compiled
+  simp only [bind, Except.bind] at compiled
+  split at compiled
+  · rename_i core found
+    split at compiled
+    · rename_i allocated _
+      split at compiled
+      · cases compiled
+      · simp only [pure, Except.pure, Except.ok.injEq] at compiled
+        subst compiled
+        have := List.find?_some found
+        exact ⟨rfl, by simpa using this, List.mem_of_find?_eq_some found⟩
+    · simp [throw, throwThe, MonadExceptOf.throw] at compiled
+  · simp [throw, throwThe, MonadExceptOf.throw] at compiled
+
+/-- The declarations `declareFns` gives functions none of which is generic have their names, in
+order, and each body one publishes is one of the functions. -/
+theorem declareFns_names {toolchain : Toolchain} {scope : DeclScope toolchain} :
+    ∀ {known : KnownDecls} {fns : List Fn} {decls : List Decl},
+      (∀ fn ∈ fns, fn.params.isEmpty = true) →
+      declareFns toolchain scope known fns = .ok decls →
+      decls.map (·.name) = fns.map (·.name) ∧
+        ∀ decl ∈ decls, ∀ body, decl.inlineBody = some body → body ∈ fns
+  | _, [], _, _, declared => by
     simp only [declareFns, Except.ok.injEq] at declared
     subst declared
     simp
-  | own, (published, core) :: rest, decls, declared => by
-    simp only [declareFns, bind, Except.bind] at declared
-    cases found : parts.allocated.fns.find? (·.name = core.name) with
-    | none => simp [found, throw, throwThe, MonadExceptOf.throw] at declared
-    | some allocated =>
-    simp only [found] at declared
+  | known, published :: rest, decls, concrete, declared => by
+    simp only [declareFns, concrete published List.mem_cons_self, ↓reduceIte, bind,
+      Except.bind] at declared
     split at declared; · cases declared
+    rename_i fn fnOk
     split at declared; · cases declared
     rename_i decl declOk
     split at declared; · cases declared
@@ -250,43 +296,36 @@ theorem declareFns_names {toolchain : Toolchain} {parts : UnitParts toolchain}
     simp only [pure, Except.pure, Except.ok.injEq] at declared
     subst declared
     obtain ⟨named, -, body⟩ := declare_name (stage_ok declOk)
-    obtain ⟨laterNamed, laterBodies⟩ := declareFns_names laterOk
-    refine ⟨by simp [named, laterNamed], fun other member published' found => ?_⟩
+    obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
+    obtain ⟨laterNamed, laterBodies⟩ :=
+      declareFns_names (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk
+    refine ⟨by simp [named, coreName, laterNamed], fun other member published' found => ?_⟩
     rcases List.mem_cons.mp member with rfl | inLater
     · rw [body] at found
       split at found
       · cases found
-        exact ⟨(published, core), List.mem_cons_self, rfl⟩
+        rw [samePublished]
+        exact List.mem_cons_self
       · cases found
-    · obtain ⟨pair, pairMember, same⟩ := laterBodies other inLater published' found
-      exact ⟨pair, List.mem_cons_of_mem _ pairMember, same⟩
+    · exact List.mem_cons_of_mem _ (laterBodies other inLater published' found)
 
-
-/-- **A unit declares exactly its module's functions**, in order: the declarations of a unit
-that a compile gives have the names of the module's functions. -/
+/-- **A concrete module's unit declares exactly its functions**, in order. -/
 theorem compileUnit_names {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
+    {unit : CompiledUnit} (concrete : Driver.concrete module = true)
+    (compiled : compileUnit toolchain imports module = .ok unit) :
     unit.interface.exports.map (·.name) = module.fns.map (·.name) := by
-  obtain ⟨parts, -, facts, -, -, declared⟩ := (compileUnit_facts compiled).parts
-  have names : (Inline.module imports module).fns.map (·.name) = module.fns.map (·.name) := by
-    have := congrArg (List.map Prod.fst) (inline_names imports module)
-    simpa [List.map_map, Function.comp_def] using this
-  have sameLength : (Inline.module imports module).fns.length ≤ module.fns.length := by
-    have := congrArg List.length names
-    simp only [List.length_map] at this
-    omega
-  rw [(declareFns_names declared).1, facts.rewritten, ← names]
-  have snd := congrArg (List.map (·.name)) (List.map_snd_zip (l₁ := module.fns) sameLength)
-  simpa [List.map_map, Function.comp_def] using snd
+  obtain ⟨parts, _, _, _, _, instances, declared⟩ := (compileUnit_facts compiled).parts
+  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
+  exact (declareFns_names concrete.2 declared).1
 
-/-- Each body a unit's declaration publishes is a function of its module. -/
+/-- Each body a concrete module's unit publishes is a function of the module. -/
 theorem compileUnit_published {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
+    {unit : CompiledUnit} (concrete : Driver.concrete module = true)
+    (compiled : compileUnit toolchain imports module = .ok unit) :
     ∀ decl ∈ unit.interface.exports, ∀ body, decl.inlineBody = some body → body ∈ module.fns := by
-  intro decl member body found
-  obtain ⟨parts, -, -, -, -, declared⟩ := (compileUnit_facts compiled).parts
-  obtain ⟨pair, pairMember, same⟩ := (declareFns_names declared).2 decl member body found
-  exact same ▸ (List.of_mem_zip pairMember).1
+  obtain ⟨parts, _, _, _, _, instances, declared⟩ := (compileUnit_facts compiled).parts
+  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
+  exact (declareFns_names concrete.2 declared).2
 
 /-- A unit that lists no C function has functions that, after the Core passes, call none. -/
 theorem compileUnit_cImports {toolchain : Toolchain} {imports : List Decl} {module : Module}

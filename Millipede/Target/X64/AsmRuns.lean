@@ -20,6 +20,8 @@ each kind of instruction in turn.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 /-- An assembled function with its relocations patched: the instructions, what the assembler
 gave for them, the placement and the patched bytes. This is data, used in proofs. -/
 structure PatchedAsm where
