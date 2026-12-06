@@ -7,33 +7,17 @@ public import Millipede.Compile.BorrowSound
 # The simulation relation of lower
 
 The proof of `Lower.Statement` follows one call of a lowered function through its body, term by
-term, and this file defines the relation it keeps between the Core state and the Flat state. The
-relation is `Inv`, and `ExpSim` says that the lowered code of one term keeps it: whenever `Inv`
-holds before the term and the Core term finishes, the Flat code finishes the same way, with `Inv`
-after it and the term's value at its destination.
+term, keeping the relation `Inv` between the Core state and the Flat state. `ExpSim` says that a
+term's lowered code keeps it: when `Inv` holds before the term and the Core term finishes, the
+Flat code finishes the same way, with `Inv` after it and the term's value at its destination.
 
-Every cell of the Core store has a home in the Flat state, a `Cell`. A variable's home is the one
-`lower` gave it, a slot, two slots or bytes of the data block, and the target of a reference or
-slice parameter lives at the address the caller passed. A Core reference is a path into the
-store, and its word is the address of the path's bytes, which `pathHome` finds by adding the
-offsets of the path's fields and elements to the address of its cell. A reference holds that
-address only when the path's type is the reference's target type and, for an exclusive
-reference, its cell may be written, so a reference is typed by the cells it points into. A value
-in memory is its encoding with references as their addresses, `Ty.encodeIn`, which is
-`Ty.encode` on a type that holds no reference.
-
-Besides the cells, `Inv` keeps what a call must leave of the caller's memory: the regions are the
-caller's and the data block's, and outside the free stack and the exclusive spans the caller
-passed, every byte is as it was at entry. The cells' spans are readable, writable when the code
-may write them, and end below `2 ^ bits`, so no address wraps. Every reference points at a cell
-older than its own, as the borrow checker ensures, so the end of a variable's scope leaves no
-reference to it. The rest of what the borrow checker provides is not part of `Inv`: `ExpSim`
-assumes that every point of the term's run is sound in the sense of `Borrow.NoAlias.Statement`,
-which gives the disjointness of a call's arguments.
-
-`Inv` takes the allocation state that the term was lowered with, and only `Allocated`, which says
-that the cells lie in storage allocated before it, depends on it. A compound term lowers its
-parts with later allocation states, and moves `Inv` between them with `Inv.realloc`.
+Every cell of the Core store has a home in the Flat state, a `Cell`: a slot, two slots or bytes of
+the data block for a variable, and the address the caller passed for a parameter's target. A
+reference is a path into the store, held as the address of the path's bytes that `pathHome`
+finds, and a value in memory is its encoding with references as addresses, `Ty.encodeIn`.
+`Inv` also keeps what a call must leave of the caller's memory, and that every reference points
+at an older cell, so the end of a scope leaves no reference to it. Only `Allocated` depends on
+the allocation state, and `Inv.realloc` moves `Inv` to a later one.
 -/
 
 @[expose] public section

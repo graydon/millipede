@@ -12,18 +12,10 @@ public import Millipede.Compile.LowerSimSwitch
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim`,
-`loop_sim` or `letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the
-simulation of a function's body into the function's realising its Core meaning. The constructs
-still open are stated here: the places, read, borrowed, sliced or measured at the location
-`resolvePlace` finds; assignments, which lower the right side into the place's home; calls, whose
-callees realise their meanings by `Callees`; and a whole function, whose `Run` is built at entry.
-
-`ret_sim` proves that `return` simulates: `atomSrc_found` finds the returned atom, and
-`emitReturn` turns its value into the words `Lower.resultRepresents` asks for. A scalar is its own
-word, a value of at most two words in the data block is read into words by `bytesToWord`, which
-leaves the little-endian number of its bytes, and a wider value is copied into the hidden result
-buffer, which lies apart from every cell and inside the spans the caller passed.
+statement of its construct or a proved theorem such as `ret_sim`, `loop_sim` or `letIn_sim`. The
+constructs still open are stated here. `ret_sim` proves that `return` simulates: `atomSrc_found`
+finds the returned atom, and `emitReturn` returns it in words, read from its bytes, or through
+the hidden result buffer, which lies apart from every cell.
 -/
 
 @[expose] public section
@@ -69,10 +61,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
   cases src with
   | pair n =>
     -- the source is never a pair, since the result type holds no slice
-    simp only [SrcAt, Holds] at holds
-    split at holds
-    · simp_all [Ty.holdsRef]
-    · exact holds.elim
+    simp only [SrcAt, Holds] at holds; split at holds <;> simp_all [Ty.holdsRef]
   | none =>
     obtain ⟨unitTy, rfl⟩ := holds
     have : scope.result = .none := by
