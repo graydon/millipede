@@ -45,10 +45,7 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
 /-- A byte that a write changes lies in the bytes written. -/
 theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
     (ne : (mem.writeBytes addr data).bytes a ≠ mem.bytes a) : addr ≤ a ∧ a < addr + data.length := by
-  simp only [Memory.writeBytes] at ne
-  split at ne
-  · assumption
-  · exact absurd rfl ne
+  simp only [Memory.writeBytes] at ne; split at ne <;> simp_all
 
 /-! ## Writing storage no cell occupies -/
 

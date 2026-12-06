@@ -96,9 +96,8 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
       codeSecond⟩ ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ target stFirst fstFirst _
       { lowered := lowSecond, fits := before.fits
         typed := by
-          subst isSome; simp only at typedSecond; split at typedSecond
-          · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at typedSecond
-          · exact typedSecond
+          subst isSome; simp only at typedSecond
+          split at typedSecond <;> simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
         inv := invFirst.realloc (before.inv.allocated.grow growsFirst)

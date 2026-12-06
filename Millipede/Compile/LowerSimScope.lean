@@ -172,11 +172,9 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       cells := ⟨by simp [State.pop, len], fun i cell v hc hv => ?_⟩
       slots := (List.nodup_append.1 (by simpa [cellsOf_push] using inv.slots)).2.1
       allocated :=
-        { slots := fun n h => inv.allocated.slots n (by
-            rw [cellsOf_push, List.flatMap_cons]; exact List.mem_append_right _ h)
-          hidden := inv.allocated.hidden
-          data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h)
-          top := inv.allocated.top }
+        { inv.allocated with
+          slots := fun n h => inv.allocated.slots n (by simp_all [cellsOf_push])
+          data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h) }
       apart := fun i j ne s t hs ht => inv.apart (i + 1) (j + 1) (by omega) s t
         (by simpa [cellsOf_push] using hs) (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)
