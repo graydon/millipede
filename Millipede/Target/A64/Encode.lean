@@ -87,26 +87,29 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, or one width of a load or store. -/
+/-- A form of the subset: one instruction, with its operation or width where several share a
+shape. -/
 inductive Form where
-  | add | sub | and | orr | eor | mul | udiv | lslv | lsrv
+  | reg (op : RegOp)
   | mvn | msub | addImm | subImm | cmp | cmpImm | movz | movk | cset
-  | ldr1 | ldr2 | ldr4 | ldr8 | str1 | str2 | str4 | str8
+  | ldr (width : Flat.Width)
+  | str (width : Flat.Width)
   | b | bcond | bl | ret | svc
   deriving DecidableEq, Repr
 
 /-- Every form, in the order the decoder tries them. -/
 def Form.all : List Form :=
-  [.add, .sub, .and, .orr, .eor, .mul, .udiv, .lslv, .lsrv, .mvn, .msub, .addImm, .subImm, .cmp,
-   .cmpImm, .movz, .movk, .cset, .ldr1, .ldr2, .ldr4, .ldr8, .str1, .str2, .str4, .str8, .b,
-   .bcond, .bl, .ret, .svc]
+  [.reg .add, .reg .sub, .reg .and, .reg .orr, .reg .eor, .reg .mul, .reg .udiv, .reg .lslv,
+   .reg .lsrv, .mvn, .msub, .addImm, .subImm, .cmp, .cmpImm, .movz, .movk, .cset, .ldr .w1,
+   .ldr .w2, .ldr .w4, .ldr .w8, .str .w1, .str .w2, .str .w4, .str .w8, .b, .bcond, .bl, .ret,
+   .svc]
 
 /-- The shape of a form. -/
 def Form.shape : Form → Shape
-  | .add | .sub | .and | .orr | .eor | .mul | .udiv | .lslv | .lsrv => .r3
+  | .reg _ => .r3
   | .mvn => .rdm
   | .msub => .r4
-  | .addImm | .subImm | .ldr1 | .ldr2 | .ldr4 | .ldr8 | .str1 | .str2 | .str4 | .str8 => .i12
+  | .addImm | .subImm | .ldr _ | .str _ => .i12
   | .cmp => .rnm
   | .cmpImm => .ni12
   | .movz | .movk => .wide
@@ -118,31 +121,20 @@ def Form.shape : Form → Shape
 /-- The bits a form fixes, as its word holds them. A register that the form fixes, such as the
 `xzr` of `cmp`, is part of the pattern. -/
 def Form.pattern : Form → BitVec 32
-  | .add => 0x8B000000 | .sub => 0xCB000000 | .and => 0x8A000000 | .orr => 0xAA000000
-  | .eor => 0xCA000000 | .mul => 0x9B007C00 | .udiv => 0x9AC00800 | .lslv => 0x9AC02000
-  | .lsrv => 0x9AC02400 | .mvn => 0xAA2003E0 | .msub => 0x9B008000 | .addImm => 0x91000000
+  | .reg .add => 0x8B000000 | .reg .sub => 0xCB000000 | .reg .and => 0x8A000000
+  | .reg .orr => 0xAA000000 | .reg .eor => 0xCA000000 | .reg .mul => 0x9B007C00
+  | .reg .udiv => 0x9AC00800 | .reg .lslv => 0x9AC02000 | .reg .lsrv => 0x9AC02400
+  | .mvn => 0xAA2003E0 | .msub => 0x9B008000 | .addImm => 0x91000000
   | .subImm => 0xD1000000 | .cmp => 0xEB00001F | .cmpImm => 0xF100001F | .movz => 0xD2800000
   | .movk => 0xF2800000 | .cset => 0x9A9F07E0
-  | .ldr1 => 0x39400000 | .ldr2 => 0x79400000 | .ldr4 => 0xB9400000 | .ldr8 => 0xF9400000
-  | .str1 => 0x39000000 | .str2 => 0x79000000 | .str4 => 0xB9000000 | .str8 => 0xF9000000
+  | .ldr .w1 => 0x39400000 | .ldr .w2 => 0x79400000 | .ldr .w4 => 0xB9400000
+  | .ldr .w8 => 0xF9400000 | .str .w1 => 0x39000000 | .str .w2 => 0x79000000
+  | .str .w4 => 0xB9000000 | .str .w8 => 0xF9000000
   | .b => 0x14000000 | .bcond => 0x54000000 | .bl => 0x94000000 | .ret => 0xD65F03C0
   | .svc => 0xD4000001
 
 /-- The bits a form fixes. -/
 def Form.mask (form : Form) : BitVec 32 := form.shape.mask
-
-/-- The form of a register operation. -/
-def RegOp.form : RegOp → Form
-  | .add => .add | .sub => .sub | .and => .and | .orr => .orr | .eor => .eor | .mul => .mul
-  | .udiv => .udiv | .lslv => .lslv | .lsrv => .lsrv
-
-/-- The form of a load of a width. -/
-def ldrForm : Flat.Width → Form
-  | .w1 => .ldr1 | .w2 => .ldr2 | .w4 => .ldr4 | .w8 => .ldr8
-
-/-- The form of a store of a width. -/
-def strForm : Flat.Width → Form
-  | .w1 => .str1 | .w2 => .str2 | .w4 => .str4 | .w8 => .str8
 
 /-! ## Fields -/
 
@@ -213,7 +205,7 @@ def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
 /-- The word of a plain instruction, or `none` for a label, branch or call, `sp` in a position
 that reads 31 as `xzr`, or an operand out of range. -/
 def encodeInstr : Instr → Option (BitVec 32)
-  | .reg op dst lhs rhs => do pure (packR3 op.form.pattern (← dst.gp) (← lhs.gp) (← rhs.gp))
+  | .reg op dst lhs rhs => do pure (packR3 (Form.reg op).pattern (← dst.gp) (← lhs.gp) (← rhs.gp))
   | .mvn dst src => do pure (packRdm Form.mvn.pattern (← dst.gp) (← src.gp))
   | .msub dst lhs rhs acc => do
     pure (packR4 Form.msub.pattern (← dst.gp) (← lhs.gp) (← rhs.gp) (← acc.gp))
@@ -228,9 +220,9 @@ def encodeInstr : Instr → Option (BitVec 32)
   | .cset dst cond => do
     pure (packCset Form.cset.pattern (← dst.gp) (BitVec.ofNat 4 cond.invert.code))
   | .ldr width dst base offset => do
-    pure (packI12 (ldrForm width).pattern (← dst.gp) base.bits (← offsetField width offset))
+    pure (packI12 (Form.ldr width).pattern (← dst.gp) base.bits (← offsetField width offset))
   | .str width src base offset => do
-    pure (packI12 (strForm width).pattern (← src.gp) base.bits (← offsetField width offset))
+    pure (packI12 (Form.str width).pattern (← src.gp) base.bits (← offsetField width offset))
   | .label _ => none
   | .b _ => none
   | .bcond _ _ => none

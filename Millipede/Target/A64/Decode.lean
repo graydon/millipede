@@ -66,15 +66,7 @@ def readReg (op : RegOp) (word : BitVec 32) : Option MachInstr := do
 a value the subset does not have. -/
 def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   match form with
-  | .add => readReg .add word
-  | .sub => readReg .sub word
-  | .and => readReg .and word
-  | .orr => readReg .orr word
-  | .eor => readReg .eor word
-  | .mul => readReg .mul word
-  | .udiv => readReg .udiv word
-  | .lslv => readReg .lslv word
-  | .lsrv => readReg .lsrv word
+  | .reg op => readReg op word
   | .mvn => do pure (.plain (.mvn (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rmOf word))))
   | .msub => do
     pure (.plain (.msub (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word))
@@ -90,28 +82,17 @@ def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   | .movk => do
     pure (.plain (.movk (← Reg.ofGp (rdOf word)) (imm16Of word).toNat (hwOf word).toNat))
   | .cset => do pure (.plain (.cset (← Reg.ofGp (rdOf word)) (← csetCond (csetCondOf word))))
-  | .ldr1 => readLoad .w1 word
-  | .ldr2 => readLoad .w2 word
-  | .ldr4 => readLoad .w4 word
-  | .ldr8 => readLoad .w8 word
-  | .str1 => readStore .w1 word
-  | .str2 => readStore .w2 word
-  | .str4 => readStore .w4 word
-  | .str8 => readStore .w8 word
+  | .ldr width => do
+    pure (.plain (.ldr width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+      ((imm12Of word).toNat * width.bytes)))
+  | .str width => do
+    pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+      ((imm12Of word).toNat * width.bytes)))
   | .b => some (.bRel (4 * (imm26Of word).toInt))
   | .bcond => do pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of word).toInt))
   | .bl => some (.blRel (4 * (imm26Of word).toInt))
   | .ret => some (.plain .ret)
   | .svc => some (.plain .svc)
-where
-  /-- A load of a width from the fields of a word. -/
-  readLoad (width : Flat.Width) (word : BitVec 32) : Option MachInstr := do
-    pure (.plain (.ldr width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      ((imm12Of word).toNat * width.bytes)))
-  /-- A store of a width from the fields of a word. -/
-  readStore (width : Flat.Width) (word : BitVec 32) : Option MachInstr := do
-    pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
-      ((imm12Of word).toNat * width.bytes)))
 
 /-- The forms of the subset with their patterns and masks. -/
 def Form.table : Backend.FormTable Form :=
