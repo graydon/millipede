@@ -26,35 +26,28 @@ namespace Millipede.Lower
 does from the state after it. -/
 theorem M.bind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {r : β} :
     (m >>= f) a = .ok (r, a') ↔ ∃ x a₁, m a = .ok (x, a₁) ∧ f x a₁ = .ok (r, a') := by
-  simp only [bind, StateT.bind, Except.bind]
-  split
-  · simp_all
-  · next v heq =>
-    obtain ⟨x, a₁⟩ := v
-    refine ⟨fun h => ⟨x, a₁, heq, h⟩, fun ⟨x', a', h1, h2⟩ => ?_⟩
-    rw [heq] at h1; cases h1; exact h2
+  rcases h : m a with _ | ⟨x, a₁⟩ <;> simp_all [bind, StateT.bind, Except.bind, and_assoc]
 
 /-- A lowering step that is `pure` gives its value and keeps the allocation state. -/
 theorem M.pure_ok {α : Type} {x r : α} {a a' : Alloc} :
     (pure x : M α) a = .ok (r, a') ↔ x = r ∧ a = a' := by
   simp [pure, StateT.pure, Except.pure]
 
+/-- A refusal never succeeds. -/
+@[simp] theorem M.refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
+    (refuse msg : M α) a = .ok (r, a') ↔ False := by
+  simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map]
+
 /-- A fresh slot is the first free slot, and the next one becomes the first free. -/
 theorem freshSlot_ok {a a' : Alloc} {n : Nat} :
     freshSlot a = .ok (n, a') ↔ n = a.nextSlot ∧ a' = { a with nextSlot := a.nextSlot + 1 } := by
-  simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
-    Except.pure, Except.ok.injEq, Prod.mk.injEq]
-  exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
+  simp [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure, Except.pure, eq_comm]
 
 /-- A memory access of a number of bytes has that many bytes, and allocates nothing. -/
 theorem accessOf_ok {a a' : Alloc} {count : Nat} {w : Flat.Width}
     (h : accessOf count a = .ok (w, a')) : w.bytes = count ∧ a' = a := by
   unfold accessOf at h
-  split at h
-  all_goals first
-    | (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h; exact ⟨rfl, rfl⟩)
-    | simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-        Except.map] at h
+  split at h <;> first | (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h; exact ⟨rfl, rfl⟩) | simp at h
 
 end Millipede.Lower
 
@@ -69,21 +62,22 @@ theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except �
 
 /-! ## Running Flat sequences -/
 
+/-- A run that ends does so with any more fuel. -/
+theorem exec_more {width : Nat} {ctx : Flat.Ctx width} {code : Flat.Stmt}
+    {st : Flat.State width} {out : Flat.Outcome width} {fuel more : Nat}
+    (h : Flat.exec ctx fuel code st = out) (fueled : out ≠ .outOfFuel) (le : fuel ≤ more) :
+    Flat.exec ctx more code st = out := by
+  obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le le
+  rw [Flat.exec_fuel_mono _ _ _ _ _ (by rw [h]; exact fueled), h]
+
 /-- A sequence whose first statement falls through runs its second from the state after it. -/
 theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : Nat}
     {first second : Flat.Stmt} {st mid : Flat.State width} {out : Flat.Outcome width}
     (h₁ : Flat.exec ctx fuel₁ first st = .normal mid)
     (h₂ : Flat.exec ctx fuel₂ second mid = out) (fueled : out ≠ .outOfFuel) :
     Flat.exec ctx (max fuel₁ fuel₂ + 1) (.seq first second) st = out := by
-  have e₁ : Flat.exec ctx (max fuel₁ fuel₂) first st = .normal mid := by
-    rw [← Nat.add_sub_cancel' (Nat.le_max_left fuel₁ fuel₂),
-      Flat.exec_fuel_mono _ _ _ _ _ (by rw [h₁]; simp)]
-    exact h₁
-  have e₂ : Flat.exec ctx (max fuel₁ fuel₂) second mid = out := by
-    rw [← Nat.add_sub_cancel' (Nat.le_max_right fuel₁ fuel₂),
-      Flat.exec_fuel_mono _ _ _ _ _ (by rw [h₂]; exact fueled)]
-    exact h₂
-  simp only [Flat.exec, e₁, e₂]
+  simp only [Flat.exec, exec_more h₁ (by simp) (Nat.le_max_left ..),
+    exec_more h₂ fueled (Nat.le_max_right ..)]
 
 /-- A sequence whose first statement does not fall through ends as it does. -/
 theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat}
@@ -131,17 +125,7 @@ theorem Holds.congr {width : Width} {homeOf : Path → Option PathHome}
       fst.frame.slots n) (mem : fst'.mem = fst.mem) : Holds width homeOf fst' cell v := by
   unfold Holds at h ⊢
   unfold Cell.slots at slots
-  split at h
-  · exact h
-  · next n place => simp only [place, List.mem_singleton, forall_eq] at slots; rw [slots]; exact h
-  · next n place =>
-    simp only [place, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
-      forall_eq] at slots
-    split at h
-    · obtain ⟨home, count, a, b, c, d, e, f, g⟩ := h
-      exact ⟨home, count, a, b, c, d, e, slots.1 ▸ f, slots.2 ▸ g⟩
-    · exact h
-  · rw [mem]; exact h
+  split at h <;> simp_all [SliceHolds]
 
 /-- `Inv` reads only the slots of the cells and the hidden pointer, the memory, the world and the
 data block's address of the Flat state, so a state that agrees with it on those keeps it. -/
@@ -150,24 +134,14 @@ theorem Inv.frame {width : Width} {run : Run width} {scope : Scope} {alloc : All
     (slots : ∀ n, (n ∈ (cellsOf run scope).flatMap Cell.slots ∨ n ∈ hiddenSlots scope) →
       fst'.frame.slots n = fst.frame.slots n)
     (mem : fst'.mem = fst.mem) (world : fst'.world = fst.world)
-    (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) : Inv run scope alloc st fst' where
-  runOk := inv.runOk
-  scopeWidth := inv.scopeWidth
-  cells := ⟨inv.cells.1, fun i cell v hc hv =>
-    (inv.cells.2 i cell v hc hv).congr
-      (fun n mem => slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, mem⟩)))
-      mem⟩
-  slots := inv.slots
-  allocated := inv.allocated
-  apart := inv.apart
-  spans := mem ▸ inv.spans
-  hiddenBuf := mem ▸ inv.hiddenBuf
-  dataAddr := dataAddr ▸ inv.dataAddr
-  regions := mem ▸ inv.regions
-  untouched := mem ▸ inv.untouched
-  world := world ▸ inv.world
-  hidden n h := (slots n (.inr h)).trans (inv.hidden n h)
-  refsDown := inv.refsDown
+    (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) : Inv run scope alloc st fst' := by
+  obtain ⟨⟨_, _⟩, _, _, _⟩ := fst'
+  simp only at mem world dataAddr
+  subst mem world dataAddr
+  exact { inv with
+    cells := ⟨inv.cells.1, fun i cell v hc hv => (inv.cells.2 i cell v hc hv).congr
+      (fun n mem => slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, mem⟩))) rfl⟩
+    hidden := fun n h => (slots n (.inr h)).trans (inv.hidden n h) }
 
 /-! ## What a part leaves alone -/
 
@@ -342,33 +316,25 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
     (keeps : Keeps run scope a ty' .none fst fst') (grows : Alloc.Grows a b) :
     DestOk run scope b fst' ty dest target ∧
       ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
-  -- the slot a destination's address is in was allocated before the part, and is a fresh
-  -- temporary's or a reference's, so the part keeps it
+  -- the slot of a destination's address is a fresh temporary's or a reference's
   have kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
     intro n mem
-    cases dest with
-    | mem addr off =>
-      simp only [destReads, List.mem_singleton] at mem
-      rw [mem]
-      refine keeps.slots addr (h.below addr (by simp [destSlots])).1 (fun c hc hn => ?_)
-        (by simp [destWrites])
-      cases target with
-      | fresh => exact absurd hn ((h.fresh rfl).1 addr (by simp [destSlots]) c hc)
-      | place path => exact .inl ((h.place path rfl).2 c hc hn)
-    | _ => simp [destReads] at mem
+    cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at mem
+    subst mem
+    refine keeps.slots _ (h.below _ (by simp [destSlots])).1 (fun c hc hn => ?_)
+      (by simp [destWrites])
+    cases target with
+    | fresh => exact absurd hn ((h.fresh rfl).1 _ (by simp [destSlots]) c hc)
+    | place path => exact .inl ((h.place path rfl).2 c hc hn)
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
     h.fits, fun fresh => ?_, fun path place => ?_, h.noRef, fun a o hd pos => ?_⟩, kept⟩
   · rw [destCell_congr kept]
-    obtain ⟨slots, cells⟩ := h.fresh fresh
-    refine ⟨slots, fun cell hc s hs pos => ?_⟩
-    obtain ⟨lo, hi, apart⟩ := cells cell hc s hs pos
-    exact ⟨lo, Nat.le_trans hi (Nat.add_le_add_left grows.top _), apart⟩
+    refine ⟨(h.fresh fresh).1, fun cell hc s hs pos => ?_⟩
+    obtain ⟨lo, hi, apart⟩ := (h.fresh fresh).2 cell hc s hs pos
+    exact ⟨lo, by have := grows.top; omega, apart⟩
   · have := h.place path place
-    cases dest with
-    | mem addr off =>
-      dsimp only at this ⊢
-      rw [kept addr (by simp [destReads])]; exact this
-    | _ => exact this
+    cases dest <;> try exact this
+    dsimp only at this ⊢; rw [kept _ (by simp [destReads])]; exact this
   · subst hd
     rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos
 
@@ -426,26 +392,8 @@ theorem OnlyFresh.keeps {width : Width} {run : Run width} {scope : Scope} {alloc
 /-- The number a run of bytes holds little-endian is the number of the list of bytes read. -/
 theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
     mem.readNat addr count = Layout.bytesToNat (mem.readBytes addr count) := by
-  induction count generalizing addr with
-  | zero => rfl
-  | succ count ih =>
-    have shift : mem.readBytes addr (count + 1) = mem.bytes addr :: mem.readBytes (addr + 1) count := by
-      simp only [Memory.readBytes, List.range_succ_eq_map, List.map_cons, List.map_map,
-        Nat.add_zero]
-      congr 1
-      apply List.map_congr_left
-      intro i _
-      simp only [Function.comp, Nat.succ_eq_add_one]
-      congr 1
-      omega
-    have succ : mem.readNat addr (count + 1) =
-        mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat := by
-      simp only [Memory.readNat, List.range_succ_eq_map, List.foldr_cons, List.foldr_map,
-        Nat.add_zero]
-      congr 2
-      simp only [Nat.succ_eq_add_one, Nat.add_comm _ 1, Nat.add_assoc, Nat.add_left_comm addr 1]
-    rw [shift, Layout.bytesToNat, succ, ih]
-    omega
+  unfold Memory.readNat Memory.readBytes
+  induction List.range count <;> simp_all [Layout.bytesToNat]; omega
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's number after the operand's
 code runs, and the code changes only temporaries. A literal is an immediate, a variable in a slot
@@ -465,20 +413,15 @@ theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {allo
   | lit ty' v =>
     simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk
     obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-    simp only [M.pure_ok, Prod.mk.injEq] at rest
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := by simpa only [M.pure_ok, Prod.mk.injEq] using rest
     simp only [Atom.eval] at value
-    split at value
-    · simp only [Option.some.injEq, Val.scalar.injEq] at value
-      obtain ⟨rfl, rfl⟩ := value
-      exact ⟨1, fst, rfl, OnlyFresh.refl _ _, rfl⟩
-    · simp at value
+    split at value <;> simp only [Option.some.injEq, Val.scalar.injEq, reduceCtorEq] at value
+    obtain ⟨rfl, rfl⟩ := value
+    exact ⟨1, fst, rfl, OnlyFresh.refl _ _, rfl⟩
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : scope.vars[idx]? with
-    | none =>
-      simp [atomSrc, varSrc, hv, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-        Functor.map, Except.map] at srcOk
+    | none => simp [atomSrc, varSrc, hv] at srcOk
     | some v =>
     -- the variable's cell holds its number
     have cell : (cellsOf run scope)[idx]? = some (varCell run.dataAddr v) := by
@@ -490,27 +433,16 @@ theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {allo
     simp only [atomSrc, varSrc, hv] at srcOk
     cases home : v.home with
     | none =>
-      simp only [home, M.pure_ok, Prod.mk.injEq] at srcOk
-      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-      simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-        Except.map] at rest
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := by simpa [home] using srcOk
+      simp at rest
     | slot m =>
-      cases hty : v.ty
-      case slice e el =>
-        -- a slice is a pair of slots, which is not a word
-        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at srcOk
-        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-        simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-          Except.map] at rest
-      -- otherwise the variable's slot holds the word of its number
-      all_goals
-        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at srcOk
-        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-        simp only [M.pure_ok, Prod.mk.injEq] at rest
-        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
-        simp only [varCell, home, hty, Holds] at holds
-        obtain ⟨-, w, hw, slotEq⟩ := holds
-        simp only [wordOf, Option.some.injEq, reduceCtorEq] at hw
+      -- the variable's slot holds the word of its number; a slice's pair of slots is no word
+      cases hty : v.ty <;> obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := by simpa [home, hty] using srcOk
+      all_goals simp only [M.pure_ok, Prod.mk.injEq, M.refuse_ok] at rest
+      all_goals obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+      all_goals simp only [varCell, home, hty, Holds] at holds
+      all_goals obtain ⟨-, w, hw, slotEq⟩ := holds
+      all_goals simp only [wordOf, Option.some.injEq, reduceCtorEq] at hw
       subst hw
       exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by simp [Flat.Operand.eval, slotEq]⟩
     | frame off =>
@@ -529,40 +461,25 @@ theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {allo
       rw [vc] at holds
       obtain ⟨enc, encOk, readOk⟩ := holds
       -- the variable is a scalar of the atom's type, whose bytes are its number's
-      cases hty : v.ty with
-      | scalar s' =>
-        rw [hty] at encOk bytesOk spans
-        simp only [wordBytes, M.pure_ok] at bytesOk
-        obtain ⟨rfl, rfl⟩ := bytesOk
-        simp only [Ty.encodeIn, Ty.encode] at encOk
-        split at encOk
-        · next same =>
-          obtain ⟨rfl, small⟩ := same
-          simp only [Option.some.injEq] at encOk
-          subst encOk
-          have size : Ty.size width (.scalar s') = s'.bytes width := rfl
-          rw [size] at spans
-          simp only at spans
-          have pos : 0 < s'.bytes width := by
-            cases s' <;> simp [Scalar.bytes, Width.bytes_pos]
-          have addrLt : run.dataAddr + off < 2 ^ width.bits := by omega
-          have readNat : fst.mem.readNat (run.dataAddr + off) (s'.bytes width) = n := by
-            rw [readNat_eq_bytesToNat, ← Memory.natBytes_length n (s'.bytes width), readOk,
-              Layout.bytesToNat_natBytes,
-              Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Layout.scalar_size_le width s'))]
-          refine ⟨2, _, ?_, (OnlyFresh.set (n := alloc.nextSlot) (Nat.le_refl _)
-            (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).trans
-            (OnlyFresh.set (alloc := alloc) (n := alloc.nextSlot + 1) (by omega)
-              (BitVec.ofNat width.bits n)), ?_⟩
-          · simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
-              inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
-              BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
-          · simp [Flat.Operand.eval, Flat.Frame.set]
-        · simp at encOk
-      | ref _ _ => simp [hty, Ty.encodeIn] at encOk
-      | _ =>
-        simp [hty, wordBytes, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-          Functor.map, Except.map] at bytesOk
+      cases hty : v.ty <;> simp [hty, wordBytes, Ty.encodeIn, Ty.encode] at bytesOk encOk
+      rename_i s'
+      obtain ⟨rfl, rfl⟩ := bytesOk
+      obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
+      rw [hty, show Ty.size width (.scalar s') = s'.bytes width from rfl] at spans
+      simp only at spans
+      have pos : 0 < s'.bytes width := by cases s' <;> simp [Scalar.bytes, Width.bytes_pos]
+      have addrLt : run.dataAddr + off < 2 ^ width.bits := by omega
+      have readNat : fst.mem.readNat (run.dataAddr + off) (s'.bytes width) = n := by
+        rw [readNat_eq_bytesToNat, ← Memory.natBytes_length n (s'.bytes width), readOk,
+          Layout.bytesToNat_natBytes,
+          Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Layout.scalar_size_le width s'))]
+      refine ⟨2, _, ?_, (OnlyFresh.set (n := alloc.nextSlot) (Nat.le_refl _)
+        (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).trans
+        (OnlyFresh.set (alloc := alloc) (n := alloc.nextSlot + 1) (by omega)
+          (BitVec.ofNat width.bits n)), by simp [Flat.Operand.eval, Flat.Frame.set]⟩
+      simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
+        inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
+        BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
 
 /-! ## Callees -/
 
