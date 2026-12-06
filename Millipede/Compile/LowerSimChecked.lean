@@ -5,11 +5,9 @@ public import Millipede.Compile.LowerSimValueProofs
 /-!
 # The simulation of checked arithmetic
 
-`checked_sim` proves that a checked operation simulates. Its code computes the operation's word
-and whether the result does not fit, by `compute_add`, `compute_sub` and `compute_mul`, then
-writes zeros over the `Result`'s sixteen bytes, and then either the tag of `err` or the tag of
-`ok` and the word, by `checked_tail`, where `writeBytes_inside` joins those writes into one write
-of the `Result`'s encoding, which is what `Stored` asks.
+`checked_sim` proves that a checked operation simulates. Its code computes the word and whether
+it does not fit, by `compute_add`, `compute_sub` and `compute_mul`, and then writes the
+`Result`'s encoding at the destination, by `checked_tail`.
 -/
 
 @[expose] public section
@@ -28,9 +26,7 @@ theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt
   simp only [List.length_append, List.length_take, List.length_drop, List.getD_eq_getElem?_getD]
   split <;> split <;> grind
 
-/-- What the code that computes a checked operation leaves: the operation's word in slot `r` and
-whether it does not fit, nonzero exactly when it does not, in slot `bad`, with every slot below `r`
-and memory kept. This is proof-only evidence. -/
+/-- What a checked operation's computation leaves in `r` and `bad`. Proof-only evidence. -/
 structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res : Val) (ty : Scalar) :
     Prop where
   /-- the slots below `r` are kept -/
@@ -52,8 +48,7 @@ theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a 
   | imm _ => rfl
   | slot j => have := below j rfl; simp [Flat.Operand.eval, show j ≠ k by omega]
 
-/-- A checked addition, subtraction or multiplication of numbers that fit its type gives `ok` of
-the exact result when it fits and `err ()` otherwise. -/
+/-- A checked operation on numbers of its type gives `ok` of the exact result, or `err ()`. -/
 theorem checked_apply {width : Width} {op : CheckedOp} {ty : Scalar} {x y : Nat} {res : Val}
     (h : op.apply width ty x y = some res) (hx : x < ty.size width) :
     ∃ exact, (exact < ty.size width ∧ res = .ok (.scalar ty exact) ∨
@@ -71,9 +66,7 @@ theorem checked_apply {width : Width} {op : CheckedOp} {ty : Scalar} {x y : Nat}
     · exact ⟨x * y, by split <;> simp_all <;> omega, nofun, fun _ => rfl, nofun⟩
   · cases h
 
-/-- What the code of each checked operation needs: the operands' words in slots below `r`,
-numbers below the type's size, `bad` just after `r`, and a type of a whole word or of at most a
-byte. This is proof-only evidence. -/
+/-- What a checked operation's code needs of its operands and slots. Proof-only evidence. -/
 structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand) (x y r bad : Nat)
     (ty : Scalar) : Prop where
   /-- the first operand's word -/
@@ -97,9 +90,7 @@ structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand
   /-- the type is a whole word or at most a byte -/
   size : ty.size width = 2 ^ 64 ∨ ty.size width ≤ 256
 
-/-- The code of a checked addition leaves the sum and whether it does not fit. A word's sum does
-not fit exactly when it wraps below the first operand, and a byte's sum, which cannot wrap, when it
-is above the largest byte. -/
+/-- The code of a checked addition leaves the sum and whether it does not fit. -/
 theorem compute_add {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
     {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .add ty x y = some res) :
@@ -118,8 +109,7 @@ theorem compute_add {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
   all_goals first
     | exact .inl ⟨x + y, rfl, lt, by omega, BitVec.ofNat_add_ofNat _ _⟩ | exact .inr ⟨rfl, by omega⟩
 
-/-- The code of a checked subtraction leaves the difference and whether the second operand is
-larger, which is when it does not fit. -/
+/-- The code of a checked subtraction leaves the difference and whether it does not fit. -/
 theorem compute_sub {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
     {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .sub ty x y = some res) :
@@ -137,9 +127,7 @@ theorem compute_sub {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
     · omega
   · exact .inr ⟨rfl, lt⟩
 
-/-- The code of a checked multiplication leaves the product and whether it does not fit. For a
-word, the product does not fit exactly when the first operand is not zero and dividing the
-wrapped product by it does not give back the second. -/
+/-- The code of a checked multiplication leaves the product and whether it does not fit. -/
 theorem compute_mul {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
     {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .mul ty x y = some res) :
@@ -206,8 +194,7 @@ theorem result_payload {valid : 64 = 32 ∨ 64 = 64} (ty : Scalar) :
 theorem natBytes_zero (count : Nat) : Memory.natBytes 0 count = Layout.zeros count := by
   simp [Memory.natBytes, Layout.zeros, List.map_const']
 
-/-- A store of a word at a slot's address plus an offset that does not wrap writes the low bytes
-of the word's number there. -/
+/-- A store at a slot's address plus an offset that does not wrap writes the word's bytes. -/
 theorem Reaches.storeAt {ctx : Flat.Ctx 64} {st : Flat.State 64} {acc : Flat.Width} {a o : Nat}
     {src : Flat.Operand} (fits : (st.frame.slots a).toNat + o < 2 ^ 64)
     (writable : st.mem.writable ((st.frame.slots a).toNat + o) acc.bytes = true) :
@@ -222,9 +209,7 @@ theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a 
   let ⟨fuel, e⟩ := h
   ⟨fuel + 1, by simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
 
-/-- What the code after the computation of a checked operation leaves: it writes zeros over the
-`Result`'s sixteen bytes, then the tag of `err`, or the tag of `ok` and the word, so memory holds
-the `Result`'s encoding. -/
+/-- The code after a checked operation's computation writes the `Result`'s encoding. -/
 theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
     {ctx : Flat.Ctx 64} {fst : Flat.State 64} {ty : Scalar} {res : Val} {r bad addr off : Nat}
     {acc : Flat.Width} (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
@@ -334,9 +319,7 @@ theorem typed_checked {ctx : Check.Ctx} {op : CheckedOp} {s : Scalar} {lhs rhs :
   · simpa [pure, Except.pure] using rest.symm
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
-/-- A checked operation simulates: the operands' code leaves their words, the computation leaves
-the result's word and whether it does not fit, and the code after it writes the `Result`'s
-encoding at the destination, which `stored_finish` turns into the operation's finish. -/
+/-- A checked operation simulates, by the lemmas about its computation and `checked_tail`. -/
 theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
     ExpSim width (.checked op ty lhs rhs) := by
   obtain ⟨wb, valid⟩ := width

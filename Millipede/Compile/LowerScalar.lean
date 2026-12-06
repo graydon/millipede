@@ -7,13 +7,9 @@ public import Millipede.Core.Sem
 /-!
 # The scalar operations of lower
 
-The first piece of the simulation behind `Lower.Statement`: the Flat code that `lower` emits for
-a Core binary operation computes the operation. `binWord_correct` says that on a 64-bit target,
-for operands of the operation's type, whenever the Core operation is defined its result is the
-word that the Flat operation followed by its mask leaves. `exec_binCode` says that running the
-emitted code `binCode` puts that word in its destination slot. Each case of `binWord_correct`
-rests on a lemma about `BitVec.ofNat`, such as `mask_ofNat` for the masks of byte arithmetic and
-`ofNat_sub` for subtraction, which wraps in the word.
+On a 64-bit target the Flat code that `lower` emits for a Core binary operation computes it:
+`binWord_correct` gives the word that the operation and its mask leave, and `exec_binCode`
+says that `binCode` puts that word in its destination slot.
 -/
 
 @[expose] public section
@@ -84,9 +80,8 @@ theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb,
     Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha)]
 
-/-- The Flat code of a Core binary operation computes it: when the operands are of the
-operation's type and the operation is defined, the word the code leaves is the result's number.
-The proof takes the operations one by one, each with the lemma about words that it needs. -/
+/-- On a 64-bit target the word that the Flat code of a defined Core binary operation leaves is
+the result's number. The proof takes the operations one by one. -/
 theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
     (ha : a < ty.size .w64) (hb : b < ty.size .w64) (h : op.apply .w64 ty a b = some v) :
     binWord op ty (BitVec.ofNat 64 a) (BitVec.ofNat 64 b) = BitVec.ofNat 64 (valNumber v) := by
@@ -162,8 +157,7 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
   case lt | le =>
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
     by_cases hab : a < b <;> by_cases hab' : a ≤ b <;> simp [hab, hab'] <;> omega
-/-- Running the code `binCode` for a binary operation sets its destination slot to the word
-`binWord` gives for the operands' words, and changes nothing else. -/
+/-- Running `binCode` sets its destination slot to `binWord` of the operands' words. -/
 theorem exec_binCode (ctx : Flat.Ctx 64) (fuel : Nat) (op : Core.BinOp) (ty : Scalar)
     (t : Nat) (a b : Flat.Operand) (st : Flat.State 64) :
     Flat.exec ctx (fuel + 2) (binCode .w64 op ty t a b) st =
