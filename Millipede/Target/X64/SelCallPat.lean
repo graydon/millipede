@@ -83,6 +83,127 @@ theorem RspWithin.widen {env : MachEnv} {state : MachState} {steps low high low'
   let ⟨rsp, held, lo, hi⟩ := within k reached hk hreached
   ⟨rsp, held, by omega, by omega⟩
 
+/-! ## Straight pieces of a pattern -/
+
+/-- A pattern `pre ++ instr :: post` at `start` puts `pre` at `start`, `instr` after it and `post`
+after that. -/
+theorem pattern_split {instrs pat pre post : List Instr} {start : Nat} {instr : Instr}
+    (hat : ∀ i (h : i < pat.length), instrs[start + i]? = some pat[i])
+    (patEq : pat = pre ++ instr :: post) :
+    (∀ i (h : i < pre.length), instrs[start + i]? = some pre[i]) ∧
+      instrs[start + pre.length]? = some instr ∧
+      ∀ i (h : i < post.length), instrs[start + pre.length + 1 + i]? = some post[i] := by
+  subst patEq
+  refine ⟨fun i h => ?_, ?_, fun i h => ?_⟩
+  · rw [hat i (by simp; omega)]; simp [List.getElem_append_left h]
+  · rw [hat _ (by simp)]; simp
+  · rw [show start + pre.length + 1 + i = start + (pre.length + 1 + i) by omega,
+      hat _ (by simp; omega)]
+    simp [List.getElem_append_right, Nat.add_assoc, Nat.add_comm 1 i]
+
+/-- A machine state at the start of a straight piece of a placed function's pattern code: at the
+address of the instruction of index `index`, running, with the code placed and `rsp` in
+`[low, high]`. This is proof-only evidence. -/
+structure PieceStart (image : SelImage) (low high index : Nat) (state : MachState) : Prop where
+  /-- the state is at the piece's first instruction -/
+  rip : state.rip = codeAddr image.placement image.asm index
+  /-- the process is running -/
+  running : state.exitStatus = none
+  /-- the code is placed -/
+  codeIn : CodeIn image.env state.mem image.placement.code
+  /-- `rsp` is in bounds -/
+  rspIn : RspIn low high state
+
+/-- A straight piece of pattern code at index `index` that keeps `rsp`, run by `execStraight` from
+`state` to `final`. This is proof-only evidence. -/
+structure PieceRun (image : SelImage) (index : Nat) (piece : List Instr) (state final : MachState) :
+    Prop where
+  /-- every instruction is straight and keeps `rsp` -/
+  keeps : ∀ i ∈ piece, i.isStraight = true ∧ i.keepsRsp = true
+  /-- the piece is at `index` -/
+  at_ : ∀ i (h : i < piece.length), image.instrs[index + i]? = some piece[i]
+  /-- the piece runs -/
+  ran : execStraight piece state = some final
+
+/-- **A straight piece runs on the machine** from the address of its first instruction to the
+address after it, in the state `execStraight` gives, keeping `rsp` where it was. -/
+theorem piece_runs {image : SelImage} (placed : SelPlaced image) {low high index : Nat}
+    {piece : List Instr} {state final : MachState} (start : PieceStart image low high index state)
+    (run : PieceRun image index piece state final) :
+    ∃ steps, stepN image.env steps state =
+        some { final with rip := codeAddr image.placement image.asm (index + piece.length) } ∧
+      RspWithin image.env state steps low high ∧ final.regs .rsp = state.regs .rsp := by
+  obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
+  have rspEq := execStraight_rsp (fun i hi => (run.keeps i hi).2) run.ran
+  obtain ⟨r, held, lo, hi⟩ := start.rspIn
+  obtain ⟨steps, hrun, within⟩ := (codeSteps_keepsRsp image.instrs (fun i hi => (run.keeps i hi).1)
+    (fun i hi => (run.keeps i hi).2) run.at_ ⟨r, held, lo, hi⟩ run.ran).machine placed.assembled
+    hpatch hpiece start.codeIn start.running ⟨r, rspEq.trans held, lo, hi⟩
+  rw [show { state with rip := codeAddr image.placement image.asm index } = state by
+    rw [← start.rip]] at hrun within
+  exact ⟨steps, hrun, within, rspEq⟩
+
+/-- The machine answers Lin's step when a run that keeps `rsp` in the call's stack reaches the
+start of a straight piece that runs to the start of the next pattern, in a state that agrees with
+Lin's state after the step. -/
+theorem CallStepDone.of_piece {image : SelImage} (placed : SelPlaced image) {frameAt : FrameAt}
+    {lin' : Lin.State (Loc Reg) 64} {mach mid after : MachState} {steps index : Nat}
+    {piece : List Instr}
+    (ran : stepN image.env steps mach = some mid ∧
+      RspWithin image.env mach steps frameAt.low frameAt.top)
+    (start : PieceStart image frameAt.low frameAt.top index mid)
+    (run : PieceRun image index piece mid after)
+    (next : index + piece.length = patternStart image.fn lin'.pc)
+    (agrees : Agrees (SelCtx.ofFn image.fn) frameAt lin' after) :
+    ∃ steps mach', CallStepDone image frameAt lin' mach steps mach' := by
+  obtain ⟨more, hmore, within, -⟩ := piece_runs placed start run
+  exact ⟨steps + more, _, by rw [stepN_add, ran.1, Option.bind_some]; exact hmore,
+    ran.2.append ran.1 within, .inl ⟨by simp only [codeAddr, patternAddr, next], agrees.withRip _⟩⟩
+
+/-! ## Operands and register moves -/
+
+/-- The operands of a Lin instruction hold their words in a state that agrees with Lin there: an
+operand's source, read from the spots, is the operand's word, and a source in a spot is the spot
+of a location the instruction uses. -/
+theorem operands_held {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} (selOk : SelectOk fn instrs)
+    (agrees : Agrees (SelCtx.ofFn fn) frameAt lin mach) {instr : Lin.Instr (Loc Reg)}
+    (hget : fn.code[lin.pc]? = some instr) {args : List (Lin.Operand (Loc Reg))}
+    (uses : ∀ a ∈ args, ∀ l ∈ Backend.operandLocs a, l ∈ Backend.usesOf instr) :
+    ∀ a ∈ args,
+      ((SelCtx.ofFn fn).src a).eval (fun s => (mach.spotValue s).getD 0) = a.eval lin.vals ∧
+      ∀ s, (SelCtx.ofFn fn).src a = .loc s → s ∈ (Backend.usesOf instr).map (SelCtx.ofFn fn).spot
+  | .imm _, _ => ⟨rfl, fun _ e => by cases e⟩
+  | .loc l, ha => by
+    have hl := uses _ ha l (by simp [Backend.operandLocs])
+    refine ⟨by simp [SelCtx.src, Src.eval, agrees.live l ((liveAt selOk hget).reads l hl),
+      Lin.Operand.eval], fun s e => ?_⟩
+    cases e
+    exact List.mem_map_of_mem hl
+
+/-- The moves of `srcs` to the registers `regs`, in order. -/
+def regMoves (regs : List Reg) (srcs : List Src) : List Move :=
+  (regs.zip srcs).map fun (r, src) => { dst := .reg r, src }
+
+theorem regMoves_getElem (regs : List Reg) (srcs : List Src) (k : Nat)
+    (h : k < (regMoves regs srcs).length) :
+    (regMoves regs srcs)[k] = ⟨.reg (regs[k]'(by simp [regMoves] at h; omega)),
+      srcs[k]'(by simp [regMoves] at h; omega)⟩ := by
+  simp [regMoves]
+
+/-- A move of `srcs` to `regs` moves a source to the register of the same index. -/
+theorem mem_regMoves {regs : List Reg} {srcs : List Src} {m : Move} (hm : m ∈ regMoves regs srcs) :
+    ∃ k, ∃ h : k < regs.length, k < srcs.length ∧ m.dst = .reg regs[k] ∧ m.src ∈ srcs := by
+  obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hm
+  have lt : k < regs.length ∧ k < srcs.length := by simp [regMoves] at hk; omega
+  exact ⟨k, lt.1, lt.2, by rw [regMoves_getElem], by rw [regMoves_getElem]; exact List.getElem_mem _⟩
+
+theorem regMoves_dsts (regs : List Reg) (srcs : List Src) :
+    (regMoves regs srcs).map (·.dst) = (regs.take srcs.length).map Spot.reg := by
+  apply List.ext_getElem (by simp [regMoves, Nat.min_comm])
+  intro k h h'
+  simp [regMoves]
+
 /-! ## Facts about the call's frame -/
 
 /-- The outgoing words of a call fit in the frame's outgoing area. -/
@@ -322,21 +443,13 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
   have useHolds : ∀ l ∈ uses, mach.spotValue (ctx.spot l) = some (lin.vals l) :=
     fun l hl => agrees.live l (reads l hl)
-  have argUse : ∀ a ∈ args, ∀ l, a = .loc l → l ∈ uses := fun a ha l e =>
-    List.mem_flatMap.mpr ⟨a, ha, by simp [e, Backend.operandLocs]⟩
-  have srcEval : ∀ a ∈ args, (ctx.src a).eval store = a.eval lin.vals := by
-    intro a ha
-    cases a with
-    | loc l => simp [SelCtx.src, Src.eval, store, useHolds l (argUse _ ha l rfl), Lin.Operand.eval]
-    | imm value => rfl
-  have srcKnown : ∀ src ∈ srcs, ∀ s, src = .loc s → s ∈ known := by
-    intro src hsrc s e
+  have argsHeld := operands_held selOk agrees hget (args := args) fun a ha l hl =>
+    List.mem_flatMap.mpr ⟨a, ha, hl⟩
+  have srcEval : ∀ a ∈ args, (ctx.src a).eval store = a.eval lin.vals := fun a ha =>
+    (argsHeld a ha).1
+  have srcKnown : ∀ src ∈ srcs, ∀ s, src = .loc s → s ∈ known := fun src hsrc s e => by
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hsrc
-    cases a with
-    | loc l =>
-      simp only [SelCtx.src, Lin.Operand.loc.injEq] at e; subst e
-      exact List.mem_map_of_mem (argUse _ ha l rfl)
-    | imm _ => cases e
+    exact (argsHeld a ha).2 s e
   have knownNotOut : ∀ s ∈ known, s ∉ outs := by
     intro s hs hout
     obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
@@ -390,18 +503,9 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
   have held1 : mid1.regs .rsp = some frameAt.rsp :=
     (writes1.regs .rsp (by simp [outs, Spot.regs])).trans agrees.rsp
   have regMove : ∀ m ∈ regArgMoves srcs, ∃ k, ∃ h : k < argRegs.length, k < srcs.length ∧
-      m.dst = .reg argRegs[k] ∧ m.src ∈ srcs := by
-    intro m hm
-    obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
-    obtain ⟨k, hk, e⟩ := List.mem_iff_getElem.mp hp
-    simp only [List.getElem_zip, Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl⟩ := e
-    simp only [List.length_zip] at hk
-    exact ⟨k, by omega, by omega, rfl, List.getElem_mem _⟩
-  have regDsts : (regArgMoves srcs).map (·.dst) = (argRegs.take srcs.length).map Spot.reg := by
-    apply List.ext_getElem (by simp [regArgMoves, Nat.min_comm])
-    intro k h h'
-    simp [regArgMoves]
+      m.dst = .reg argRegs[k] ∧ m.src ∈ srcs := fun m hm => mem_regMoves hm
+  have regDsts : (regArgMoves srcs).map (·.dst) = (argRegs.take srcs.length).map Spot.reg :=
+    regMoves_dsts argRegs srcs
   obtain ⟨mid, run2, ⟨dsts2, keep2, writes2⟩⟩ :=
     parallelMove_runs { place with known := known ++ outs } (regArgMoves srcs)
     { tempIn := by simp [place, spots]
@@ -653,7 +757,6 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
   have placed := at_.placed
   have selOk := select_ok placed.selected
   have agrees := at_.agrees
-  obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
   have fits := frame_fits selOk
   have frameTop : frameAt.rsp.toNat + (Frame.ofFn image.fn).stackBytes = frameAt.top :=
     agrees.frameTop
@@ -674,7 +777,7 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
   let pre : List Instr := stackArgCode (args.map (SelCtx.ofFn image.fn).src) ++ argCode
   let index : Nat := start + pre.length
   have patEq : pat = pre ++ Instr.call sym :: resultCode := by rw [shape.shape]; simp [pre]
-  have patAt : ∀ i (h : i < pat.length), image.instrs[start + i]? = some pat[i] := hat
+  obtain ⟨preAt, hgetCall, postAt⟩ := pattern_split hat patEq
   -- the arguments, in `stepCode` and so on the machine
   obtain ⟨mid, runArgs, argsPlaced⟩ := call_args_run selOk agrees hget shape.args
   have preKeeps : ∀ i ∈ pre, i.isStraight = true ∧ i.keepsRsp = true := by
@@ -684,22 +787,13 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
     · exact ⟨movesCode_straight _ _ i hi, movesCode_keepsRsp _ (by decide) _ (fun m hm r e => by
         obtain ⟨_, -, e', -⟩ := mem_stackArgMoves hm; rw [e'] at e; cases e) i hi⟩
     · refine parallelMove_plain shape.args (fun m hm r e => ?_) i hi
-      obtain ⟨⟨r', src⟩, hp, rfl⟩ := List.mem_map.mp hm
-      cases e
-      have := (List.of_mem_zip hp).1
-      intro e; subst e; simp [argRegs] at this
-  obtain ⟨first, hfirst, withinFirst⟩ := (codeSteps_keepsRsp image.instrs
-    (fun i hi => (preKeeps i hi).1) (fun i hi => (preKeeps i hi).2)
-    (fun i h => by
-      rw [patAt i (by rw [patEq]; simp; omega), List.getElem_of_eq patEq,
-        List.getElem_append_left h])
-    agrees.rspIn runArgs).machine placed.assembled hpatch hpiece at_.codeIn agrees.running
-    ⟨frameAt.rsp, (argsPlaced.writes.regs .rsp (by decide)).trans agrees.rsp, lowLe, by omega⟩
-  rw [show codeAddr image.placement image.asm start = mach.rip from at_.rip.symm] at hfirst withinFirst
+      obtain ⟨k, hk, -, e', -⟩ := mem_regMoves hm
+      rw [e'] at e; cases e
+      exact fun e => by have := List.getElem_mem hk; rw [e] at this; simp [argRegs] at this
+  obtain ⟨first, hfirst, withinFirst, -⟩ := piece_runs placed
+    ⟨at_.rip, agrees.running, at_.codeIn, agrees.rspIn⟩ ⟨preKeeps, preAt, runArgs⟩
   -- the `call` instruction and its symbol
-  have hgetCall : image.instrs[index]? = some (.call sym) := by
-    rw [patAt pre.length (by rw [patEq]; simp), List.getElem_of_eq patEq]; simp
-  obtain ⟨addr, haddr⟩ := call_symbolAddr placed.assembled hpatch hgetCall
+  obtain ⟨addr, haddr⟩ := call_symbolAddr placed.assembled (placed.placed.choose_spec.1) hgetCall
   have called : sym ∈ callSyms image.fn.code := mem_callSyms hget
   have room8 := placed.callees.stackRoom sym called addr _ _ _ _ haddr hcall
   have needLow : frameAt.low + image.placement.symbolStack sym ≤ frameAt.rsp.toNat := by omega
@@ -781,31 +875,10 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
     obtain ⟨⟨d, r'⟩, hp, rfl⟩ := List.mem_map.mp hm
     obtain ⟨l, hl, rfl⟩ := List.mem_map.mp (List.of_mem_zip hp).1
     exact spot_not_rsp (dstsOk l hl) r e
-  obtain ⟨third, hthird, withinThird⟩ := (codeSteps_keepsRsp image.instrs
-    (fun i hi => (resultKeeps i hi).1) (fun i hi => (resultKeeps i hi).2)
-    (fun i h => by
-      have := patAt (pre.length + 1 + i) (by rw [patEq]; simp; omega)
-      rw [show start + (pre.length + 1 + i) = index + 1 + i by simp only [index]; omega,
-        List.getElem_of_eq patEq] at this
-      rw [this]
-      simp [List.getElem_append_right, Nat.add_assoc, Nat.add_comm 1 i])
-    agreesBack.rspIn runResults).machine placed.assembled hpatch hpiece
-    (CodeIn.of_kept at_.codeIn (MemKept.of_stepN _ hcallRun)) agreesBack.running
-    ⟨frameAt.rsp, by rw [execStraight_rsp (fun i hi => (resultKeeps i hi).2) runResults,
-      agreesBack.rsp], lowLe, by omega⟩
-  rw [show codeAddr image.placement image.asm (index + 1) = final.rip from exit.rip.symm]
-    at hthird withinThird
-  refine ⟨first + (1 + steps) + third,
-    { after with rip := codeAddr image.placement image.asm (index + 1 + resultCode.length) },
-    by rw [stepN_add, hcallRun, Option.bind_some]; exact hthird,
-    withinTwo.append hcallRun withinThird,
-    .inl ⟨?_, (agrees_after_call selOk made hget nodup hvals moved).withRip _⟩⟩
-  -- the next pattern starts right after the result moves
-  show codeAddr image.placement image.asm (index + 1 + resultCode.length) =
-    codeAddr image.placement image.asm (patternStart image.fn (lin.pc + 1))
-  rw [hnextStart, patEq]
-  simp only [index, start, List.length_append, List.length_cons]
-  congr 1
-  omega
+  exact CallStepDone.of_piece placed ⟨hcallRun, withinTwo⟩
+    ⟨exit.rip, agreesBack.running, CodeIn.of_kept at_.codeIn (MemKept.of_stepN _ hcallRun),
+      agreesBack.rspIn⟩ ⟨resultKeeps, postAt, runResults⟩
+    (by rw [hnextStart, patEq]; simp only [index, start, List.length_append, List.length_cons]; omega)
+    (agrees_after_call selOk made hget nodup hvals moved)
 
 end Millipede.X64

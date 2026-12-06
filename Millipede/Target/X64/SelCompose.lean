@@ -186,37 +186,37 @@ theorem run_composes (image : SelImage) (placed : SelPlaced image) (run : EntryR
         (by rw [hstep, Option.map_some, hleave])
       exact ⟨steps, final, hsteps, .inl hexit, hwithin⟩
     | running lin' =>
-    rcases step_running_kind hstep with hstraight | hcall
-    · -- a straight instruction: its pattern runs in `stepCode`, and so on the machine
-      obtain ⟨mach', hcodeSteps, hagree'⟩ := selectStep fn instrs _ env calls junk lin lin' mach
-        placed.selected hagree hstraight hstep
-      obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine placed.assembled hpatch hpiece
-        hcodeSteps hcode hagree.running hagree'.rspIn
-      have hself : ({ mach with rip := codeAddr placement asm (patternStart fn lin.pc) } :
-          MachState) = mach := by
-        show { mach with rip := patternAddr placement asm fn lin.pc } = mach
-        rw [← hrip]
-      rw [hself] at hfirst hwithinFirst
-      obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' _
-        (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) (hagree'.withRip _) rfl hrun
-      exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest, hend,
-        RspWithin.append hwithinFirst hfirst hwithinRest⟩
-    · -- a call or a system call: the machine runs the callee, or ends the process on the way
-      have hroom := hentry.stackRoom.1
-      obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ := select_call
-        ⟨fn, instrs, asm, env, placement, calls⟩ _ lin lin' mach
-        ⟨placed, hcode, hagree, hrip, by simp only [FrameAt.ofEntry]; omega,
-          by simp only [FrameAt.ofEntry]; omega, ⟨junk, hstep⟩⟩ hcall
-      rcases hcase with ⟨hrip', hagree'⟩ | hexit
-      · obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' mach'
-          (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) hagree' hrip' hrun
-        exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
-          hend, RspWithin.append hwithinFirst hfirst hwithinRest⟩
-      · -- Lin goes on after the exit, and only adds events
-        have hworld := run_world placed.callees.appends count _ _ hrun
-        simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
-        subst hleave
-        exact ⟨first, mach', hfirst, .inr (hexit.extend hworld), hwithinFirst⟩
+    -- the machine answers Lin's step, reaching the next pattern or ending the process
+    obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ :
+        ∃ steps mach', CallStepDone ⟨fn, instrs, asm, env, placement, calls⟩ _ lin' mach steps mach' := by
+      rcases step_running_kind hstep with hstraight | hcall
+      · -- a straight instruction: its pattern runs in `stepCode`, and so on the machine
+        obtain ⟨mach', hcodeSteps, hagree'⟩ := selectStep fn instrs _ env calls junk lin lin' mach
+          placed.selected hagree hstraight hstep
+        obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine placed.assembled hpatch hpiece
+          hcodeSteps hcode hagree.running hagree'.rspIn
+        have hself : ({ mach with rip := codeAddr placement asm (patternStart fn lin.pc) } :
+            MachState) = mach := by
+          show { mach with rip := patternAddr placement asm fn lin.pc } = mach
+          rw [← hrip]
+        dsimp only at hfirst hwithinFirst
+        rw [hself] at hfirst hwithinFirst
+        exact ⟨first, _, hfirst, hwithinFirst, .inl ⟨rfl, hagree'.withRip _⟩⟩
+      · -- a call or a system call: the machine runs the callee, or ends the process on the way
+        have hroom := hentry.stackRoom.1
+        exact select_call ⟨fn, instrs, asm, env, placement, calls⟩ _ lin lin' mach
+          ⟨placed, hcode, hagree, hrip, by simp only [FrameAt.ofEntry]; omega,
+            by simp only [FrameAt.ofEntry]; omega, ⟨junk, hstep⟩⟩ hcall
+    rcases hcase with ⟨hrip', hagree'⟩ | hexit
+    · obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' mach'
+        (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) hagree' hrip' hrun
+      exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
+        hend, RspWithin.append hwithinFirst hfirst hwithinRest⟩
+    · -- Lin goes on after the exit, and only adds events
+      have hworld := run_world placed.callees.appends count _ _ hrun
+      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
+      subst hleave
+      exact ⟨first, mach', hfirst, .inr (hexit.extend hworld), hwithinFirst⟩
 
 /-- The Lin setting of the frame a selected function's entry places is the setting of its meaning:
 the data block is where `dataAddrAt` puts it. -/

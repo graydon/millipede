@@ -193,10 +193,6 @@ theorem syscall_exec (env : MachEnv) (state : MachState) {number : Nat} {rest : 
 
 /-! ## The pattern -/
 
-/-- The moves of the number and the argument words of a system call to their registers. -/
-def syscallMoves (srcs : List Src) : List Move :=
-  (syscallRegs.zip srcs).map fun (r, src) => { dst := .reg r, src }
-
 /-- What `selectSyscall` gave: a constant number of a modelled system call with as many argument
 words as it takes, the code of the moves, and the pattern made of the stores of the kept
 registers, the moves, the `syscall`, the copy of the result, the loads of the kept registers and
@@ -206,7 +202,7 @@ structure SyscallPattern (ctx : SelCtx) (pc : Nat) (srcs : List Src) (dst : Spot
   /-- the number is a constant, and the machine models the call with the other arguments -/
   number : srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1)
   /-- the moves run at once -/
-  args : parallelMove .r11 .r11 (syscallMoves srcs) = .ok argCode
+  args : parallelMove .r11 .r11 (regMoves syscallRegs srcs) = .ok argCode
   /-- the pattern -/
   shape : pat = (syscallKept ctx pc dst).map (fun r => .store64 (ctx.saveMem r) r) ++ argCode ++
     [.syscall, .movRR .r11 .rax] ++ (syscallKept ctx pc dst).map (fun r => .load64 r (ctx.saveMem r)) ++
@@ -418,21 +414,11 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
   have useHolds : ∀ l ∈ uses, mach.spotValue (ctx.spot l) = some (lin.vals l) :=
     fun l hl => agrees.live l (reads l hl)
-  have srcEval : ∀ a ∈ Lin.Operand.imm number :: rest, (ctx.src a).eval store = a.eval lin.vals := by
-    intro a ha
-    cases a with
-    | loc l =>
-      simp [SelCtx.src, Src.eval, store, Lin.Operand.eval,
-        useHolds l (List.mem_flatMap.mpr ⟨_, ha, by simp [Backend.operandLocs]⟩)]
-    | imm value => rfl
-  have srcKnown : ∀ src ∈ srcs, ∀ s, src = .loc s → s ∈ known := by
-    intro src hsrc s e
+  have argsHeld := operands_held selOk agrees hget (args := .imm number :: rest) fun a ha l hl =>
+    List.mem_flatMap.mpr ⟨a, ha, hl⟩
+  have srcKnown : ∀ src ∈ srcs, ∀ s, src = .loc s → s ∈ known := fun src hsrc s e => by
     obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hsrc
-    cases a with
-    | loc l =>
-      simp only [SelCtx.src, Lin.Operand.loc.injEq] at e; subst e
-      exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨_, ha, by simp [Backend.operandLocs]⟩)
-    | imm _ => cases e
+    exact (argsHeld a ha).2 s e
   -- the saves keep every location's spot
   have saveApart : ∀ w ∈ kept.map (saveAddr image.fn frameAt), ∀ n,
       w + 8 ≤ frameAt.rsp.toNat + (Frame.ofFn image.fn).spillOffset n := by
@@ -445,20 +431,10 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     spotValue_kept inFrame writesA (by simp) ok (by simp)
       (fun n _ w hw => .inr (saveApart w hw n))
   -- the moves of the number and the arguments
-  let moves : List Move := syscallMoves srcs
+  let moves : List Move := regMoves syscallRegs srcs
   have moveAt : ∀ m ∈ moves, ∃ k, ∃ h : k < syscallRegs.length, k < srcs.length ∧
-      m.dst = .reg syscallRegs[k] ∧ m.src ∈ srcs := by
-    intro m hm
-    obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
-    obtain ⟨k, hk, e⟩ := List.mem_iff_getElem.mp hp
-    simp only [List.getElem_zip, Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl⟩ := e
-    simp only [List.length_zip] at hk
-    exact ⟨k, by omega, by omega, rfl, List.getElem_mem _⟩
-  have movesDsts : moves.map (·.dst) = regDsts := by
-    apply List.ext_getElem (by simp [moves, syscallMoves, regDsts, Nat.min_comm])
-    intro k h h'
-    simp [moves, syscallMoves, regDsts]
+      m.dst = .reg syscallRegs[k] ∧ m.src ∈ srcs := fun m hm => mem_regMoves hm
+  have movesDsts : moves.map (·.dst) = regDsts := regMoves_dsts _ _
   let place : MoveSpots := { temp := .r11, scratch := .r10, rsp := frameAt.rsp, spots, known }
   have okB : ParallelOk place moves :=
     { tempIn := by simp [place, spots]
@@ -502,8 +478,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have m2Regs : ∀ k (h : k < srcs.length) (h' : k < syscallRegs.length),
       m2.regs syscallRegs[k] = some ((srcs[k]).eval store) := by
     intro k h h'
-    have hm : moves[k]'(by simp [moves, syscallMoves]; omega) ∈ moves := List.getElem_mem _
-    simpa [moves, syscallMoves, MachState.spotValue] using doneB.dsts _ hm
+    have hm : moves[k]'(by simp [moves, regMoves]; omega) ∈ moves := List.getElem_mem _
+    simpa [moves, regMoves, MachState.spotValue] using doneB.dsts _ hm
   have writesAB := writesA.trans doneB.writes
   have abRegs : ∀ r ∈ ([] : List Reg) ++ (place.scratch :: place.temp ::
       (moves.map (·.dst)).flatMap Spot.regs), r = .r10 ∨ r = .r11 ∨ r ∈ saveOrder := by
@@ -549,23 +525,13 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have runPre : execStraight pre mach = some m2 := by
     rw [show pre = saves ++ movesCode .r10 seq by simp [pre, codeEq], execStraight_append,
       show execStraight saves mach = some m1 from runA, Option.bind_some, runB]
-  have firstSteps : CodeStepsIn image.instrs frameAt.low frameAt.top start mach
-      (start + pre.length) m2 :=
-    codeSteps_keepsRsp image.instrs (fun i hi => (preKeeps i hi).1) (fun i hi => (preKeeps i hi).2)
-      (fun i h => by
-        rw [hat i (by rw [patEq]; simp; omega), List.getElem_of_eq patEq,
-          List.getElem_append_left h])
-      agrees.rspIn runPre
-  obtain ⟨first, hfirst, withinFirst⟩ := firstSteps.machine placed.assembled hpatch hpiece
-    at_.codeIn agrees.running agreesM2.rspIn
-  have machAt : { mach with rip := codeAddr image.placement image.asm start } = mach := by
-    rw [show codeAddr image.placement image.asm start = mach.rip from at_.rip.symm]
-  rw [machAt] at hfirst withinFirst
+  obtain ⟨preAt, hgetSys, postAt⟩ := pattern_split hat patEq
+  obtain ⟨first, hfirst, withinFirst, -⟩ := piece_runs placed
+    ⟨at_.rip, agrees.running, at_.codeIn, agrees.rspIn⟩ ⟨preKeeps, preAt, runPre⟩
   -- the `syscall`
   let index : Nat := start + pre.length
-  have hgetSys : image.instrs[index]? = some .syscall := by
-    rw [hat pre.length (by rw [patEq]; simp), List.getElem_of_eq patEq]; simp
   let atSys : MachState := { m2 with rip := codeAddr image.placement image.asm index }
+  replace hfirst : stepN image.env first mach = some atSys := hfirst
   have placedSys := CodeIn.of_kept at_.codeIn (MemKept.of_stepN first hfirst) _ hpiece
   have layout := image.asm.layout_of_holds image.instrs
     (assemble_holds image.instrs image.asm placed.assembled)
@@ -587,19 +553,19 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         rw [show (atSys.regs syscallArgRegs[i]) = m2.regs syscallArgRegs[i] from rfl, this]
         simp only [srcs, List.getElem_map, List.getElem_cons_succ, restWords,
           Lin.Operand.evalList]
-        rw [srcEval _ (List.mem_cons_of_mem _ (List.getElem_mem _))]
+        rw [(argsHeld _ (List.mem_cons_of_mem _ (List.getElem_mem _))).1]
       defined := agreesM2.defined
       view := agreesM2.mem }
   obtain ⟨sysState, ranSys, sysRip, done⟩ := syscall_exec image.env atSys ready
     (by rw [show atSys.world = lin.world from agreesM2.world]; exact hperform)
     (codeAddr image.placement image.asm (index + 1))
   have hsecond : stepN image.env (first + 1) mach = some sysState := by
-    rw [stepN_add, hfirst]; simp [stepN, atSys, index, stepSys, ranSys]
+    rw [stepN_add, hfirst]; simp [stepN, stepSys, ranSys]
   have sysRsp : sysState.regs .rsp = some frameAt.rsp :=
     (done.regs .rsp (by decide) (by decide) (by decide)).trans agreesM2.rsp
   have withinTwo : RspWithin image.env mach (first + 1) frameAt.low frameAt.top :=
     withinFirst.append hfirst (RspWithin.upToOne (agreesM2.withRip _).rspIn
-      (by simp [stepN, atSys, index, stepSys, ranSys]) (Nat.le_refl 1)
+      (by simp [stepN, stepSys, ranSys]) (Nat.le_refl 1)
       ⟨frameAt.rsp, sysRsp, lowLe, by omega⟩)
   by_cases ends : linuxSyscallExits number = true
   · -- the call ends the process, with Lin's events
@@ -675,22 +641,6 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     · cases dst <;> simp [locRegs] at h; exact (locOk_reg dstOk).1 h.symm
   have writesT := (writesMov.trans writesR).trans writesF
   have t3Rsp : t3.regs .rsp = some frameAt.rsp := (writesT.regs .rsp noRspAll).trans sysRsp
-  have thirdSteps : CodeStepsIn image.instrs frameAt.low frameAt.top (index + 1) sysState
-      (index + 1 + (Instr.movRR .r11 .rax :: tail).length) t3 :=
-    codeSteps_keepsRsp image.instrs (fun i hi => (tailKeeps i hi).1)
-      (fun i hi => (tailKeeps i hi).2)
-      (fun i h => by
-        have := hat (pre.length + 1 + i) (by rw [patEq]; simp at h ⊢; omega)
-        rw [show start + (pre.length + 1 + i) = index + 1 + i by simp only [index]; omega,
-          List.getElem_of_eq patEq] at this
-        rw [this]
-        simp [List.getElem_append_right, Nat.add_assoc, Nat.add_comm 1 i])
-      agreesSys.rspIn runTail
-  obtain ⟨third, hthird, withinThird⟩ := thirdSteps.machine placed.assembled hpatch hpiece
-    (CodeIn.of_kept at_.codeIn (MemKept.of_stepN _ hsecond)) running
-    ⟨frameAt.rsp, t3Rsp, lowLe, by omega⟩
-  rw [show { sysState with rip := codeAddr image.placement image.asm (index + 1) } = sysState by
-    rw [← sysRip]] at hthird withinThird
   -- the state after the pattern agrees with Lin's after the call
   have succ : lin.pc + 1 ∈ Backend.successors ctx.live.code lin.pc
       (instrIndex (.syscall (.imm number :: rest) dst)) := by
@@ -772,17 +722,11 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
                 frameAt.rsp.toNat + (Frame.ofFn image.fn).spillOffset n + i
             simp only [Frame.spillOffset]
             omega
-  let nextAddr : BitVec 64 :=
-    codeAddr image.placement image.asm (index + 1 + (Instr.movRR .r11 .rax :: tail).length)
-  refine ⟨first + 1 + third, { t3 with rip := nextAddr },
-    by rw [stepN_add, hsecond, Option.bind_some]; exact hthird,
-    withinTwo.append hsecond withinThird, .inl ⟨?_, agreesAfter.withRip _⟩⟩
-  -- the next pattern starts right after the tail
-  show nextAddr = codeAddr image.placement image.asm (patternStart image.fn (lin.pc + 1))
-  rw [hnextStart, patEq]
-  simp only [nextAddr, index, start, List.length_append, List.length_cons]
-  congr 1
-  omega
+  exact CallStepDone.of_piece placed ⟨hsecond, withinTwo⟩
+    ⟨sysRip, running, CodeIn.of_kept at_.codeIn (MemKept.of_stepN _ hsecond),
+      ⟨frameAt.rsp, sysRsp, lowLe, by omega⟩⟩ ⟨tailKeeps, postAt, runTail⟩
+    (by rw [hnextStart, patEq]; simp only [index, start, List.length_append, List.length_cons]; omega)
+    agreesAfter
 
 /-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
 agrees with a Lin state at a call or a system call, at the address of its pattern, the machine

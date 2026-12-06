@@ -7,11 +7,9 @@ public import Millipede.Target.X64.SelEntry
 /-!
 # Calls on the machine
 
-The facts about a call that `call_pattern` in `SelCallPat.lean` joins. `call_step` decodes the
-patched `call` as a call of the symbol's address, and `calleeEntry_ok` shows that the state it
-leaves is an entry under the C convention. `live_after_call` says what is live after Lin's call,
-and `agrees_after_callee` and `agrees_after_call` rebuild `Agrees` after the callee returns and
-the result moves run, a kept location holding its word across the call.
+The facts about a call that `call_pattern` joins: `call_step` decodes the patched `call`,
+`calleeEntry_ok` shows that it enters the callee under the C convention, and `agrees_after_call`
+rebuilds `Agrees` after the callee returns and the result moves run.
 -/
 
 @[expose] public section
@@ -23,23 +21,6 @@ open Millipede.Backend
 open Millipede.Lin (Loc)
 
 /-! ## The bytes of a patched call -/
-
-/-- Each relocation of an assembled function is the one an instruction asks for, and its field
-lies within that instruction's bytes. -/
-theorem AsmOut.Layout.reloc_at {out : AsmOut} {instrs : List Instr}
-    (layout : out.Layout instrs) (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
-    ∃ index instr, instrs[index]? = some instr ∧
-      relocAt instr (out.offsets.getD index 0) = some reloc ∧
-      out.offsets.getD index 0 ≤ reloc.offset ∧
-      reloc.offset + 4 ≤ out.offsets.getD (index + 1) 0 := by
-  rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap] at hmem
-  obtain ⟨⟨instr, index⟩, hzip, hreloc⟩ := hmem
-  rw [List.mem_zipIdx_iff_getElem?] at hzip
-  have hok := layout.instrOk index instr hzip
-  refine ⟨index, instr, hzip, hreloc, ?_⟩
-  cases instr <;> simp [relocAt] at hreloc <;> subst hreloc <;>
-    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢ <;>
-    omega
 
 /-- A fold of patches leaves in the field of one relocation the bytes its own patch writes, when
 every relocation of the fold is that one or has a field apart from it. -/
@@ -82,34 +63,7 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
 
 /-- The little-endian bytes of a number are its four low bytes as the encoder writes them. -/
 theorem natBytes_four (value : Nat) : Memory.natBytes value 4 = leBytes 4 value := by
-  simp only [Memory.natBytes, leBytes, List.range_succ, List.range_zero, List.nil_append,
-    List.map_cons, List.map_nil, List.cons_append, Nat.pow_zero, Nat.div_one, Nat.pow_one,
-    Nat.div_div_eq_div_mul]
-
-/-- One patch of `patchedBytes`. -/
-def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
-    Option (List UInt8) := do
-  let target ← placement.symbolAddr reloc.symbol
-  let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
-  if fitsSigned 32 field then
-    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
-      bytes.drop (reloc.offset + 4))
-  else none
-
-theorem patchedBytes_eq (placement : Placement) (asm : AsmOut) :
-    patchedBytes placement asm = asm.relocs.foldlM (patchStep placement) asm.bytes := rfl
-
-/-- A patch keeps the length and every byte outside its field. -/
-theorem patchStep_keeps (placement : Placement) :
-    ∀ bytes reloc out, patchStep placement bytes reloc = some out →
-      reloc.offset + 4 ≤ bytes.length → out.length = bytes.length ∧
-        ∀ p, p < reloc.offset ∨ reloc.offset + 4 ≤ p → out[p]? = bytes[p]? := by
-  intro bytes reloc out h hfit
-  simp only [patchStep] at h
-  cases htarget : placement.symbolAddr reloc.symbol <;>
-    simp only [htarget, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
-  split at h <;> cases h
-  exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
+  simp [Memory.natBytes, leBytes, List.range_succ, Nat.div_div_eq_div_mul]
 
 /-- A fold that succeeds applies its step successfully to every element, at some point. -/
 theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
@@ -117,9 +71,7 @@ theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
       ∃ b out, f b x = some out
   | [], _, _, _, _, hx => by cases hx
   | y :: rest, init, result, h, x, hx => by
-    simp only [List.foldlM_cons] at h
-    cases hy : f init y <;>
-      simp only [hy, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
+    cases hy : f init y <;> simp [hy] at h
     rcases List.mem_cons.mp hx with rfl | e
     · exact ⟨init, _, hy⟩
     · exact foldlM_some_mem f rest _ result h x e
@@ -146,7 +98,8 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
       (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (index + 1) 0))
       (.callRel ((addr : Int) - (placement.codeBase + asm.offsets.getD index 0))) := by
   have layout := asm.layout_of_holds instrs (assemble_holds instrs asm assembled)
-  rw [patchedBytes_eq] at patched
+  have folded := patched
+  rw [patchedBytes_eq] at folded
   have hindex : index < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   -- the assembled bytes of the call: the opcode, then a zero field
   have hok := layout.instrOk index _ hget
@@ -163,18 +116,14 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
   have hapart : ∀ reloc ∈ asm.relocs, reloc = r ∨ reloc.offset + 4 ≤ off ∨
       off + 5 ≤ reloc.offset := by
     intro reloc hmem
-    obtain ⟨j, instr, hj, hreloc, hlow, hhigh⟩ := layout.reloc_at reloc hmem
+    obtain ⟨j, instr, hj, hreloc, hlow, hhigh⟩ := layout.reloc_field reloc hmem
     have hjlt : j < instrs.length := (List.getElem?_eq_some_iff.mp hj).1
     rcases Nat.lt_trichotomy j index with hlt | heq | hgt
     · have := layout.mono (j + 1) index (by omega) (by omega); right; left; omega
     · subst heq; rw [hget] at hj; cases hj
       left; simp [relocAt] at hreloc; rw [← hreloc]; simp [r, ← hoff]
     · have := layout.mono (index + 1) j (by omega) (by omega); right; right; omega
-  have hfit : ∀ reloc ∈ asm.relocs, reloc.offset + 4 ≤ asm.bytes.length := by
-    intro reloc hmem
-    obtain ⟨j, instr, hj, -, -, hhigh⟩ := layout.reloc_at reloc hmem
-    have := layout.le_length (j + 1) (by have := (List.getElem?_eq_some_iff.mp hj).1; omega)
-    omega
+  have hfit := layout.reloc_fit
   -- the patch of this call's field
   let field : Int := addr + r.addend - (placement.codeBase + r.offset)
   have hpatchR : ∀ current out, patchStep placement current r = some out →
@@ -187,17 +136,15 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
     split at h
     · cases h; exact ⟨by assumption, rfl⟩
     · cases h
-  obtain ⟨current, out, hcur⟩ := foldlM_some_mem _ asm.relocs asm.bytes bytes patched r hrmem
+  obtain ⟨current, out, hcur⟩ := foldlM_some_mem _ asm.relocs asm.bytes bytes folded r hrmem
   have hfits := (hpatchR current out hcur).1
-  have hkeepStep := patchStep_keeps placement
   -- the patched bytes of the call: the opcode, then the field
-  have hop : bytes[off]? = asm.bytes[off]? := (foldlM_patch _ hkeepStep asm.relocs asm.bytes bytes
-    patched hfit off (fun x hx => by rcases hapart x hx with rfl | e | e <;> first | omega | simp [r])).2
-  have := (foldlM_patch _ hkeepStep asm.relocs asm.bytes bytes patched hfit asm.bytes.length
-    (fun x hx => .inr (hfit x hx))).1
+  have hop : bytes[off]? = asm.bytes[off]? := (patched_keeps layout patched off
+    (fun x hx => by rcases hapart x hx with rfl | e | e <;> first | omega | simp [r])).2
+  have := (patched_keeps layout patched asm.bytes.length (fun x hx => .inr (hfit x hx))).1
   have hfield := foldlM_patch_field _ r _ (by simp [Memory.natBytes])
-    (fun current out h _ => (hpatchR current out h).2) hkeepStep asm.relocs asm.bytes bytes patched
-    hfit hrmem (fun x hx => (hapart x hx).imp_right fun e => by simp [r]; omega)
+    (fun current out h _ => (hpatchR current out h).2) (patchStep_keeps placement) asm.relocs
+    asm.bytes bytes folded hfit hrmem (fun x hx => (hapart x hx).imp_right fun e => by simp [r]; omega)
   have henc : encode (.callRel (field + 5)) = some (232 :: leSigned 4 field) := by
     simp [encode, hfits]
   have hslice' : (bytes.drop off).take (232 :: leSigned 4 field).length =
