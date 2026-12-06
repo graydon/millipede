@@ -75,6 +75,19 @@ do what a C compiler would do, and preserve modularity.
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
   definition whose value carries a fact about a body is refused.
+- A value that must be known before the program runs, such as an array's length, a constant used
+  as a literal, the bound of `min` or a written cost, is evaluated with every definition unfolded,
+  which sees through the seal on a body. `reduceStatic` therefore refuses a value whose constants
+  reach a function's normal form or Core term, through the values of the definitions they use,
+  because the declaration that holds the value would otherwise depend on that body. This is
+  conservative: a value that only mentions a function, as a proof inside it might, is refused too.
+- A command that `mp` generates is checked as it is made, and the `mp` command that generated it
+  fails when it logs an error or leaves its constant undeclared. A failed `mp def`, `mp prove` or
+  `mp program` then restores the environment, so it records no function, contract or program, and
+  `mp program` and `mp unit` make their constants before they record anything. The names that Lean
+  reserves for the equation lemmas of each name `mp` makes, `eq_def`, `eq_unfold` and `eq_1`, are
+  refused up front as well, because a theorem declared under one of them makes Lean refuse the
+  definition. A C compiler likewise writes no object for a unit with an error.
 - Agent worktrees are removed once merged, so no old tree is left to merge from.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is

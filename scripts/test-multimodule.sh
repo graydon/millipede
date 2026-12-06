@@ -581,4 +581,98 @@ if echo "$cross" | grep -qE 'callsG.denote_eq|denote_eq` is refused'; then
   status=1
 fi
 
+# A value that must be known before the program runs, a constant used as a literal, a written cost
+# bound, the length of an array in a signature and the bound of `min`, is evaluated with every
+# definition unfolded, so it must not reach the body of a function: the declaration that holds it
+# would then depend on that body. Each of the five is refused, here through a plain definition that
+# applies `g` and, for the cost, through the function's own normal form, while the control, whose
+# values come from plain definitions, is accepted. The check catches the seeded bug of evaluating
+# such a value without `reduceStatic`'s refusal, which accepts all five.
+mkdir -p "$work/static"
+cat >"$work/static/StaticBody.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace StaticBody
+mp def g (x : UInt64) : UInt64 := x +% 5
+noncomputable def k : UInt64 := (g 3).getD 0
+noncomputable def n : Nat := ((g 100).getD 0).toNat
+def plain : Nat := 4
+def plainWord : UInt64 := 4
+mp def viaConst ensures result = 8 : UInt64 := k
+mp def viaCost cost n : UInt64 := 1
+mp def viaArr (a : Millipede.Arr UInt64 n) : UInt64 := 0
+mp def viaMin (x : Millipede.usize) : Millipede.usize := min x n
+mp def viaOwn (x : UInt64) cost ((viaOwn 0).getD 0).toNat : UInt64 := x
+mp def control (a : Millipede.Arr UInt64 plain) cost plain * 64 : UInt64 := plainWord
+end StaticBody
+EOF
+static=$(lean_outside "$work/static" StaticBody)
+if [ "$(echo "$static" | grep -c 'error')" != 5 ] \
+   || [ "$(echo "$static" | grep -c 'it depends on the body of')" != 5 ]; then
+  echo "test-multimodule: a value known before the program runs was computed from a body, or the control was refused: $static"
+  status=1
+fi
+# Lean reserves the names of a definition's equation lemmas, so a theorem declared before `mp def g`
+# under one of them, such as `g.Agrees.eq_def`, makes a definition that `mp def` generates fail.
+# `g` must then not be a Millipede function. The check catches the seeded bug of `mp def` going on
+# after a generated declaration failed, which records `g` with `g.Agrees` missing.
+for reserved in "public theorem g.Agrees.eq_def : True := trivial" \
+    "public theorem g.coreSpec.eq_def : True := trivial" \
+    "private theorem g.Contract.eq_1 : True := trivial" \
+    "public theorem g.DenoteEq.eq_unfold : True := trivial" \
+    "public theorem g.Agrees.eq_unfold : True := trivial" \
+    "public theorem g.coreSpec.eq_1 : True := trivial"; do
+  cat >"$work/agrees/EqTaken.lean" <<EOF
+module
+public import Millipede.Meta
+namespace EqTaken
+$reserved
+#guard_msgs (drop error) in
+mp def g (x : UInt64) : UInt64 := x +% 5
+mp def h (x : UInt64) : UInt64 := g x
+end EqTaken
+EOF
+  taken=$(lean_outside "$work/agrees" EqTaken)
+  if ! echo "$taken" | grep -q "is not a Millipede function"; then
+    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
+    status=1
+  fi
+done
+# `mp program` and `mp unit` record nothing when a declaration they make fails: an invariant that
+# does not elaborate, a name reserved for the equation lemmas of the invariant, and one reserved for
+# those of the module's interface. Neither program nor the interface may then be declared. The
+# check catches the seeded bug of `mp program` recording the program before its invariant is made,
+# and of `mp unit` publishing the unit with a taken equation-lemma name.
+cat >"$work/agrees/PgFail.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace PgFail
+public structure R where
+  x : UInt64
+  deriving Millipede.Data
+mp def pInit (r : &mut R) : Unit := do
+  r.x := 0
+mp def pStep (r : &mut R) : Unit := do
+  r.x := r.x +% 1
+#guard_msgs (drop error) in
+mp program p (root : R) init pInit step pStep invariant fun r => r.nonsense
+public theorem q.Invariant.eq_def : True := trivial
+#guard_msgs (drop error) in
+mp program q (root : R) init pInit step pStep invariant fun _ => True
+end PgFail
+public theorem PgFail.interface.eq_def : True := trivial
+#guard_msgs (drop error) in
+mp unit
+#check PgFail.p
+#check PgFail.q
+#check PgFail.interface
+EOF
+pgfail=$(lean_outside "$work/agrees" PgFail)
+for c in PgFail.p PgFail.q PgFail.interface; do
+  if ! echo "$pgfail" | grep -q "Unknown identifier \`$c\`"; then
+    echo "test-multimodule: a failed mp program or mp unit left \`$c\` declared: $pgfail"
+    status=1
+  fi
+done
+
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi
