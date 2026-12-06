@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.BorrowSoundEntry
 public import Millipede.Compile.BorrowSoundLet
+public import Millipede.Compile.BorrowSoundRead
 
 /-!
 # The borrow checker's guarantee from its parts
@@ -13,8 +14,8 @@ and the arms already proved:
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
 `switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps`, calls and assignments by
-`call_keeps` and `assign_keeps`, and `let` and enum `match` by `letIn_keeps` and
-`matchEnum_keeps`.
+`call_keeps` and `assign_keeps`, reads by `read_keeps`, and `let` and enum `match` by
+`letIn_keeps` and `matchEnum_keeps`.
 -/
 
 @[expose] public section
@@ -25,8 +26,6 @@ open Millipede.Core
 
 /-- The statements that compose into `Preserved.Statement`. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- reads -/
-  read : Read.Statement
   /-- borrows and slices -/
   borrow : Borrows.Statement
 
@@ -39,7 +38,7 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
   | .len p => keeps_len ctx p
   | .mk ty args => keeps_mk ctx ty args
   | .ctor ty tag a => keeps_ctor ctx ty tag a
-  | .read p => parts.read ctx p
+  | .read p => read_keeps ctx p
   | .borrow exclusive p => (parts.borrow ctx).1 exclusive p
   | .borrow2 p q => (parts.borrow ctx).2.1 p q
   | .slice exclusive p lo hi => (parts.borrow ctx).2.2 exclusive p lo hi

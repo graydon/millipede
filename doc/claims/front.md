@@ -120,16 +120,14 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee, the invariant and `Ghost.post`
   at every visit of runs of random accepted functions, and `Millipede/Tests/BorrowHoles.lean`
   evaluates `Ghost.post` on the outcome of every visit of the accepted examples.
-- `Millipede.Borrow.NoAlias.Borrows.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`: a
-  borrow, a double borrow and a slice, and a read of a place keep the invariant. The invariant
-  says that each variable's cell has the shape of its type, that every loan's holder is in scope
-  and borrows no younger variable, and that a loan linking two conflicting references reaches
-  the borrowing one through the other, and `Millipede/Tests/BorrowHoles.lean` shows four states a
-  weaker invariant admits and at which these terms, a `let` and an enum `match` would break it.
-  `Millipede.Borrow.NoAlias.resolve_placeAt` proves that a place's path holds a value of the
-  shape of its type, in a cell without references when the type holds none, and `let` and enum
-  `match` are proved by `Millipede.Borrow.NoAlias.letIn_keeps` and
-  `Millipede.Borrow.NoAlias.matchEnum_keeps`. Blocked, for the read, by the copy of one
-  reference of a pair, and for the borrow by a lemma that ties `Place.resolve` to the steps of
-  `Borrow.rootPath`, so that two places reached from one variable whose paths overlap have steps
-  that `Borrow.overlap` says overlap.
+- `Millipede.Borrow.NoAlias.Borrows.Statement`: a borrow, a double borrow and a slice keep the
+  invariant. The invariant says that each variable's cell has the shape of its type, that every
+  loan's holder is in scope and borrows no younger variable, and that a loan linking two
+  conflicting references reaches the borrowing one through the other, and
+  `Millipede/Tests/BorrowHoles.lean` shows four states a weaker invariant admits and at which a
+  borrow, a read, a `let` and an enum `match` would break it. Reads, `let` and enum `match` are
+  proved by `Millipede.Borrow.NoAlias.read_keeps`, `Millipede.Borrow.NoAlias.letIn_keeps` and
+  `Millipede.Borrow.NoAlias.matchEnum_keeps`, on `Millipede.Borrow.NoAlias.resolve_placeAt`, which
+  proves that a place's path holds a value of the shape of its type. Blocked by a lemma that ties
+  `Place.resolve` to the steps of `Borrow.rootPath`, so that two places reached from one variable
+  whose paths overlap have steps that `Borrow.overlap` says overlap.

@@ -344,24 +344,6 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
 
 /-! ## Enum `match` -/
 
-/-- The type of a place depends only on the variables and the word's width. -/
-theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
-    ∀ p, Check.placeTy c p = Check.placeTy c' p
-  | .var idx => by simp [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hv]
-  | .field base k => by
-    have ih := placeTy_congr hv hw base
-    simp only [Check.placeTy] at ih ⊢
-    simp only [Check.placeWritable.placeTy, ih]
-  | .index base a => by
-    have ih := placeTy_congr hv hw base
-    simp only [Check.placeTy] at ih ⊢
-    simp only [Check.placeWritable.placeTy, ih, Check.expectAtom, Check.atomTy, Check.Ctx.var, hv,
-      hw]
-  | .deref base => by
-    have ih := placeTy_congr hv hw base
-    simp only [Check.placeTy] at ih ⊢
-    simp only [Check.placeWritable.placeTy, ih]
-
 /-- The arm of an enum `match` the types accept has a payload type and a type, which is the
 `match`'s when it finishes normally. -/
 theorem armsTy_at {c : Check.Ctx} :

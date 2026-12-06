@@ -48,9 +48,6 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 
 /-! ## One statement per constructor -/
 
-/-- A read of a place keeps the invariant. -/
-def Read.Statement : Prop := ∀ (ctx : Ctx) (p : Place), Keeps ctx (.read p)
-
 /-- A borrow, a double borrow and a slice keep the invariant: the new reference is covered by
 the places the checker records, and the access check refuses every conflicting live
 reference. -/

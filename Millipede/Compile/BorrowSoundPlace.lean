@@ -220,6 +220,24 @@ theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) (hv : re
       exact h.1
   | _ => simp_all [shapeOk]
 
+/-- The type of a place depends only on the variables and the word's width. -/
+theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
+    ∀ p, Check.placeTy c p = Check.placeTy c' p
+  | .var idx => by simp [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hv]
+  | .field base k => by
+    have ih := placeTy_congr hv hw base
+    simp only [Check.placeTy] at ih ⊢
+    simp only [Check.placeWritable.placeTy, ih]
+  | .index base a => by
+    have ih := placeTy_congr hv hw base
+    simp only [Check.placeTy] at ih ⊢
+    simp only [Check.placeWritable.placeTy, ih, Check.expectAtom, Check.atomTy, Check.Ctx.var, hv,
+      hw]
+  | .deref base => by
+    have ih := placeTy_congr hv hw base
+    simp only [Check.placeTy] at ih ⊢
+    simp only [Check.placeWritable.placeTy, ih]
+
 /-! ## The place at a path -/
 
 /-- What the store holds at the path a place resolves to, given the place's type. This is
