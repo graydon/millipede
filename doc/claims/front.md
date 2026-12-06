@@ -9,7 +9,11 @@ compiled examples before any proof is attempted.
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
   slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
-  proves it from the statements below.
+  proves it from the statements below and `Millipede.Lower.Sim.fn_sim`, which proves that a
+  lowered function realises its Core meaning when its body simulates: the body starts from the
+  relation `Millipede.Lower.Sim.Entry.Ok.paramsInv` builds at entry, with the borrow checker's
+  guarantee from `Millipede.Borrow.NoAlias.statement`, and its result is returned from a fresh
+  temporary by `Millipede.Lower.Sim.emitReturn_ends`.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
   on which it failed, each now refused by the checks or compiled correctly.
@@ -24,8 +28,9 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. Atoms, binary, unary and checked operations, `match` on numerals, `break`, `continue`,
-sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.atom_sim`,
+hold. Atoms, binary, unary and checked operations, structures, arrays and enum constructors,
+`match` on numerals, `break`, `continue`, sequences, conditionals, `return` and loops are proved,
+by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.mk_sim`, `Millipede.Lower.Sim.ctor_sim`,
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
@@ -38,21 +43,22 @@ for the code of `copy`. These rest on the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
-`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
-`Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
+`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches`,
+`Millipede.Lower.Sim.copyBytes_reaches` and `Millipede.Lower.Sim.zeroBytes_reaches` show what the
+code that reads, copies and zeroes bytes does, the last two with one loop over words,
+`Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
+`Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
+place, measuring its length and borrowing it are proved by `Millipede.Lower.Sim.read_sim`,
+`Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim` and
+`Millipede.Lower.Sim.borrow2_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
+of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
+of the home that `homeIn` gives the path `Place.resolve` finds, and from
+`Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
+share none.
 
-- `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
-  or enum built from atoms is encoded at the destination. Blocked by a lemma that `zeroBytes`
-  writes zeros for any size, including its loop over words, and by one that the parts' copies,
-  each at its offset by `Millipede.Lower.Sim.copy_stored` and
-  `Millipede.Lower.Sim.writeBytes_inside`, leave `Ty.encode`'s bytes.
-- `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
-  `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
-  `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
-  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.homeIn` gives the path
-  `Place.resolve` finds, and for a read into a place by one that two places of one type in one
-  cell are the same or share no byte, which `Millipede.Lower.Sim.DestOk.apartCell` shows only for
-  a whole cell.
+- `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. It follows from
+  `Millipede.Lower.Sim.resolvePlace_found` as `Millipede.Lower.Sim.read_sim` does, and waits for
+  that proof.
 - `Millipede.Lower.Sim.Call.Syscall.Statement`: a system call leaves the Core result at the
   destination and the final values in the arguments' places. Calls of Millipede functions and C
   functions are proved, by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and
@@ -72,11 +78,6 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
   an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
   offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
-- `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
-  simulates. Blocked by the construction of the run's cells at
-  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the
-  functions the body calls give back no reference, which `Lower.Premises` gives only through
-  their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of

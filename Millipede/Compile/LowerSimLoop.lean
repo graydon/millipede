@@ -385,7 +385,7 @@ theorem CounterHome.grows {width : Width} {ty : Scalar} {borrowed : Bool} {c : L
   unfold CounterHome at h
   split at h
   · obtain ⟨off, a, t, w, alloc, rfl, inBody, -⟩ := h
-    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩
+    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
   · exact h.2.2 ▸ Alloc.Grows.refl _
 
 /-- The three slots after the bounds' code are new, and the counter's home is allocated after
@@ -394,7 +394,7 @@ theorem LoopRun.Ok.grows (ok : r.Ok) :
     Alloc.Grows r.low.before r.code.afterHi ∧ Alloc.Grows r.code.afterHi r.code.inBody ∧
       Alloc.Grows r.code.inBody r.code.afterBody :=
   ⟨(grows_atomOperand _ _ _ _ _ ok.code.lo).trans (grows_atomOperand _ _ _ _ _ ok.code.hi),
-    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id⟩ :
+    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ :
       Alloc.Grows r.code.afterHi r.code.afterSlots).trans ok.code.home.grows,
     lowerExp_grows _ _ _ _ _ _ ok.code.body⟩
 
@@ -460,13 +460,14 @@ theorem LoopRun.Ok.freshHome (ok : r.Ok) :
 
 /-- The checker's context with one more variable describes the scope with it. -/
 theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
-    (writable : Bool) (binder : Check.Binder) :
+    {writable : Bool} {binder : Check.Binder} (local_ : (binder == .local) = writable) :
     Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
   width := h.width
   vars := by simp [Scope.push, Check.Ctx.push, h.vars]
   inLoop := h.inLoop
   result := h.result
   resultClass := h.resultClass
+  writable := by simp [Scope.push, Check.Ctx.push, h.writable, local_]
 
 /-- Writing bytes from the top of the data block on keeps what every term keeps. -/
 theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -599,9 +600,9 @@ theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
 
 /-- The checker's context of the body describes the body's scope. -/
 theorem LoopRun.Ok.bodyAgrees (ok : r.Ok) : Agrees r.bodyScope r.bodyCtx :=
-  let h := ok.agrees.push (.scalar r.ty) r.code.home false .counter
+  let h := ok.agrees.push (.scalar r.ty) r.code.home (binder := .counter) (writable := false) rfl
   { width := h.width, vars := h.vars, inLoop := rfl, result := h.result
-    resultClass := h.resultClass }
+    resultClass := h.resultClass, writable := h.writable }
 
 /-- An iteration's prefix, from its head to the body's code: the test, the branch that does not
 leave, and the store of the counter. -/
@@ -782,7 +783,7 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
           obtain ⟨_, h⟩ := before.borrowed
           simp only [Borrow.borrowExp, except_bind_ok] at h
           obtain ⟨-, -, -, -, r, body, -⟩ := h
-          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _).trans body⟩
+          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _ _).trans body⟩
         agrees := before.agrees
         callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
           fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩

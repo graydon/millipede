@@ -336,17 +336,6 @@ theorem finalsRepresent_append {width : Width} {homeOf : Path → Option PathHom
       exact ih _ restOk
   | _ :: _, [], _, ⟨_, _, _, _, holds⟩ => by simp [ArgsHold] at holds
 
-/-- Result words that represent a result are as many as the result class returns. -/
-theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
-    {words results : List Nat} {mem : Memory}
-    (h : resultRepresents width cls ty v words results mem = true) :
-    results.length = cls.wordCount := by
-  unfold resultRepresents at h
-  split at h
-  · simp_all [ResultClass.wordCount]
-  · split at h <;> simp_all [ResultClass.wordCount, resultWords]
-  · split at h <;> simp_all [ResultClass.wordCount]
-
 /-- What the call statement of a call starts from: the states are related, the words of the
 hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
 buffer is fresh storage of the data block, and the borrow checker's guarantee holds at the call.

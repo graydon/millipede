@@ -250,6 +250,18 @@ do what a C compiler would do, and preserve modularity.
   are some. A value of a type of no bytes may get the address just past the data block, which
   wraps to 0 when the block ends at the top of the address space, and an empty span holds no
   byte that another cell could share.
+- A function's entry is stuck only when a region of the caller's memory shares an address with
+  its data block, `enterFrame`. An empty block or region shares none. `Lower.Statement` failed
+  for a function with an empty data block placed inside a caller's region, and for any block
+  over an empty region, because the free stack says nothing of an address no byte occupies.
+- The memory a reference, a slice or the hidden result pointer passes to a call ends below
+  `2 ^ bits`, `Lower.callView`, and so does the data block, `Lower.Premises`, as every address of
+  the machine does. `Lower.Statement` failed for a reference whose target straddled `2 ^ 64`,
+  because the lowered code's address arithmetic wraps there and Core's does not.
+- `Lower.Premises` assumes that the functions a body calls give back no reference when passed
+  none, as their declarations make sure. The borrow checker's guarantee rests on it, and a
+  callee's realisation alone does not give it, since it says nothing of a call whose arguments
+  match no signature.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
@@ -426,3 +438,6 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
+  call number that does not, because an enum's encoding holds its tag in one word and Core gives
+  no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.

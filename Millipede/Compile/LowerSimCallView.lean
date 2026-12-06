@@ -94,6 +94,13 @@ theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : 
   · exact readable
   · exact (writable (by simpa using w)).1
 
+/-- An address and a size that end at most at `2 ^ bits` end there with the address taken
+modulo `2 ^ bits`. -/
+theorem mod_add_le {a size n : Nat} (h : a + size ≤ 2 ^ n) : a % 2 ^ n + size ≤ 2 ^ n := by
+  rcases Nat.eq_zero_or_pos size with rfl | pos
+  · exact Nat.le_of_lt (by simpa using Nat.mod_lt a (Nat.two_pow_pos n))
+  · rw [Nat.mod_eq_of_lt (by omega)]; exact h
+
 /-- Words that show an argument's value as `ArgHolds` says represent the value the call passes
 for it, and the span they pass is the one `argSpan` finds. -/
 theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -127,7 +134,10 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
       Option.bind_some, spanIn, hh, w, ↓reduceIte, hr, Option.map_some, ParamView.mk.injEq, blen,
       and_true]
     rw [blen] at read
-    exact inv.holdsRun hh hr read blen w
+    have fits := (inv.pathValue hh).1
+    rw [hty] at fits
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨inv.holdsRun hh hr read blen w, mod_add_le fits⟩
   · cases v <;> simp only [ArgHolds] at h
     rename_i array start len
     obtain ⟨home, count, hh, hty, fit, w, small, rfl⟩ := h
@@ -158,7 +168,12 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
       simp only [paramView, subLen, eB, argSpan, Ty.isByRef, Ty.isExclusive,
         Borrow.NoAlias.Span.ofVal, Option.bind_some, spanIn, hh, w, ↓reduceIte, hr,
         Option.map_some, ParamView.mk.injEq, lenB, beq_self_eq_true, Bool.true_and, and_true]
-      refine inv.holdsRun hh hr ?_ lenB w
+      have fits := (inv.pathValue hh).1
+      rw [hty] at fits
+      simp only [Ty.size, Ty.shape] at fits
+      have := Nat.mul_le_mul_right (Ty.size width elem) fit
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      refine ⟨inv.holdsRun hh hr ?_ lenB w, mod_add_le (by rw [Nat.add_mul] at this; simp only [Ty.size] at this ⊢; omega)⟩
       have := readBytes_part (mem := fst.mem) (addr := home.addr) (pre := bA) (part := bB)
         (post := bC) read
       rwa [lenA, lenB] at this
@@ -222,18 +237,6 @@ theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
       cases spanIn width homeOf ty.isExclusive _ <;> simp
     · simp [hb]
   | [], _ | _ :: _, [] => by simp [argSpans, Borrow.NoAlias.argSpans]
-
-/-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
-home. -/
-theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) :
-    ∃ ty₀ base, cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
-      selAddr width ty₀ base path.sel = some (home.addr, home.ty) := by
-  unfold homeIn pathHome at h
-  split at h
-  · obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨_, _, ‹_›, hsel⟩
-  · simp at h
 
 /-- Two spans of a call's arguments, of which one is exclusive and which do not overlap in Core,
 share no byte. -/
@@ -368,8 +371,8 @@ theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     simp only [paramWords, hiddenSpan, List.singleton_append, List.drop_succ_cons, List.drop_zero,
       view, Option.toList_some, writable, List.length_cons, Convention.argWords, len,
       Bool.and_true, beq_iff_eq, Bool.and_eq_true] at len ⊢
-    refine ⟨⟨by omega, exclusiveApart_of_pairwise (List.pairwise_append.2 ⟨pairs, by simp,
-      fun S hS T hT _ => ?_⟩)⟩, trivial⟩
+    refine ⟨⟨⟨by omega, trivial, by simpa using fits⟩, exclusiveApart_of_pairwise
+      (List.pairwise_append.2 ⟨pairs, by simp, fun S hS T hT _ => ?_⟩)⟩, trivial⟩
     simp only [List.mem_singleton] at hT; subst hT
     rw [argSpans_filterMap] at hS
     obtain ⟨p, -, hp⟩ := List.mem_filterMap.1 hS
