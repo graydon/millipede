@@ -539,19 +539,6 @@ partial def drive (fuel : Nat) : TacticM Unit := do
     | (simp_all [$close,*]; grind)
     | grind))
 
-/-- `mp_eval_round` runs the steps of `mp_eval` before its splits once, for tests. -/
-elab "mp_eval_round" : tactic => do
-  if ← isStepsGoal then introStep
-  evalTactic (← `(tactic| try simp only [$(← simpArgs nfLemmas),*] at *))
-  splitHyps
-  evalTactic (← `(tactic| try subst_vars))
-  instantiateCalls
-  evalTactic (← `(tactic| try simp [$(← simpArgs coreLemmas),*, *]))
-
-/-- `mp_eval_loop` runs the loop step of `mp_eval`, for tests. -/
-elab "mp_eval_loop" : tactic => do
-  unless ← loopStep do throwError "no loop"
-
 /-- `mp_eval` proves a goal about a Core term from facts about the normal form by symbolic
 evaluation. -/
 elab "mp_eval" : tactic => drive 64

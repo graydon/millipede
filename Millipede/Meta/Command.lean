@@ -710,20 +710,6 @@ def denoteTactic (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic)
   let tacs := #[← denoteSetup info callees] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
   `(tactic| ($tacs;*))
 
-elab "mp_denote_setup " id:ident : tactic => do
-  let some info ← resolveFn? id | throwErrorAt id "`{id.getId}` is not a Millipede function"
-  let some fn := findLocal? (← getEnv) info.name
-    | throwErrorAt id "`{info.name}` is not a function of this module"
-  Tactic.evalTactic (← denoteSetup info fn.callees)
-
-/-- `mp_denote f` runs the tactic that `mp def` tries on `f.DenoteEq`, for tests of the tactic in
-`f`'s own module. -/
-elab "mp_denote " id:ident : tactic => do
-  let some info ← resolveFn? id | throwErrorAt id "`{id.getId}` is not a Millipede function"
-  let some fn := findLocal? (← getEnv) info.name
-    | throwErrorAt id "`{info.name}` is not a function of this module"
-  Tactic.evalTactic (← denoteTactic info fn.callees)
-
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
 or given up on: `f.denote_eq`, then `f.safe` by the interval analysis or from `f.spec` and
 `f.denote_eq`, then `f.contract` from them. Returns the messages of what is left. -/
@@ -733,13 +719,10 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
   if info.effectful then
     pure ()
   else if !(← hasTheorem denoteName) then
+    -- the symbolic evaluation proves every function with a normal form, so a failure is an error
     if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
         (← liftCoreM (denoteTactic info.toFnDecl callees)) then
-      left := left ++ [msg]
-  -- an unproved `denote_eq` is an open claim, which the audit lists
-  let claimName := denoteName ++ `Statement
-  if !info.effectful && !(← hasTheorem denoteName) && !(← getEnv).contains claimName then
-    elabCommand (← `(public def $(rootIdent claimName) : Prop := $(mkCIdent (info.name ++ `DenoteEq))))
+      logError msg
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
