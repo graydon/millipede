@@ -6,3 +6,4 @@ public import Millipede.Tests.CoreSem
 public import Millipede.Tests.FrontLower
 public import Millipede.Tests.Select
 public import Millipede.Tests.ObjectRun
+public import Millipede.Tests.X64Sem
