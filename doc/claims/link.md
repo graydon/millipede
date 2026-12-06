@@ -32,7 +32,8 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
   that a checked function given values of its parameter types gives back values of its result
   type and slices of their lengths.
-- `Millipede.Link.Pending.UnitBuilt.Statement`: a module that `Millipede.Driver.compileUnit`
+- `Millipede.Link.Pending.UnitBuilt.Statement`: a concrete module, one that defines no generic
+  function and calls no instance, that `Millipede.Driver.compileUnit`
   compiles to a unit, in a setting that places it as `Millipede.Link.UnitPlaced` says and whose
   meanings give its own symbols and the bodies its imports publish their functions' meanings,
   has a `Millipede.Link.UnitBuild` of that compile: its functions are the module's, each lowered

@@ -542,26 +542,33 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
   checkDefines parts.object exports
   return { object := parts.object, interface := { name := module.name, exports },
            cImports := cImports parts.rewritten, instances := module.instances.eraseDups,
-           generics := module.fns.filter (!·.params.isEmpty) }
+           generics := module.fns.filter (!·.params.isEmpty), imports }
 
 /-! ## Compiling instances -/
+
+/-- The module of one function that an instance is compiled as: the instance's function, under
+its symbol, importing what it calls. -/
+def instanceModule (fn : Core.Fn) : Core.Module :=
+  { name := fn.name, fns := [fn], imports := (Lower.callSites fn.body).eraseDups }
 
 /-- Compile the instance `request` in the unit `owner` that defines its generic function, from
 the body the unit holds, against `known`, the declarations of the functions of `owner`'s module
 and of that module's imports. The instance is compiled as a module of one function under the
 instance's symbol, and its unit declares it by the declaration its callers read,
-`Core.Decl.instantiate`, once its own bounds are checked to be within that declaration's. -/
+`Core.Decl.instantiate`, once its own bounds are checked to be within that declaration's. The
+declaration of the generic function must have the signature of the body the unit holds, so the
+instance has the signature its declaration gives, as `InstanceBuild.sig` proves. -/
 def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) : Except String CompiledUnit := do
   let some decl := Core.Decl.find? owner.interface.exports request.generic
     | throw s!"instance: {request.generic} has no declaration"
   let some generic := owner.generics.find? (·.name == request.generic)
     | throw s!"instance: the unit of {request.generic} holds no generic body of it"
+  unless decl.sig = generic.sig do
+    throw s!"instance: the declaration of {request.generic} differs from its body's signature"
   let promised ← stage "instance" (decl.instantiate toolchain.width request.args)
   let fn : Core.Fn := generic.inst promised.name request.args
-  let module : Core.Module :=
-    { name := promised.name, fns := [fn], imports := (Lower.callSites fn.body).eraseDups }
-  let parts ← compileUnitParts toolchain known module
+  let parts ← compileUnitParts toolchain known (instanceModule fn)
   let actual ← stage "declare" (bounds toolchain known (← compiledFn toolchain parts fn))
   unless actual.cost.terms.isEmpty && actual.cost.const ≤ promised.cost.const do
     throw s!"instance: the cost of {promised.name} exceeds its generic declaration's bound"
@@ -569,11 +576,16 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
     throw s!"instance: the stack of {promised.name} exceeds its generic declaration's bound"
   unless actual.bounded || !promised.bounded do
     throw s!"instance: {promised.name} calls a function of unknown bounds"
-  return { object := parts.object, interface := { name := promised.name, exports := [promised] } }
+  -- as for a module, the object defines only the instance and the unit lists the C functions its
+  -- compiled body calls, so the linker tells its C calls from Millipede's by the declarations
+  checkDefines parts.object [promised]
+  return { object := parts.object, interface := { name := promised.name, exports := [promised] },
+           cImports := cImports parts.rewritten }
 
 /-- The units of a program with the units of the instances they call: the driver collects the
 instances each unit lists, removes duplicates, and compiles each once in the unit that defines
-its generic function, against the declarations of that unit and of the units before it. Each
+its generic function, against the declarations of that unit and those its module was compiled
+against, which the unit records, and no others. Each
 instance's unit follows the unit that defines its generic function, so it comes before every unit
 that calls it in link order. An instance whose generic function no unit defines is refused. -/
 def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
@@ -583,8 +595,11 @@ def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
     let some owner := units.findIdx? defines
       | throw s!"instance: no unit defines the generic function {request.generic}, whose \
           instance {request.symbol} is called"
-    let known : List Core.Decl := CompiledUnit.exports (units.take (owner + 1))
-    return (owner, ← compileInstance toolchain known units[owner]! request)
+    -- the owner's own exports and the declarations its module was compiled against, and no
+    -- other unit's, so an instance compiles alike whatever else the program links
+    let unit := units[owner]!
+    return (owner,
+      ← compileInstance toolchain (unit.interface.exports ++ unit.imports) unit request)
   return units.zipIdx.flatMap fun (unit, i) =>
     unit :: compiled.filterMap fun (owner, inst) => if owner == i then some inst else none
 

@@ -254,7 +254,9 @@ do what a C compiler would do, and preserve modularity.
   which DECISIONS 16 allows only for `inline`.
 - A module's unit lists the instances its functions call. `Driver.withInstances` collects the
   lists of a program's units, removes duplicates, and compiles each instance once from the body
-  its owner unit holds, against the declarations of the owner and the units before it. The
+  its owner unit holds, against the owner's declarations and those its module was compiled
+  against, which the unit records, as the owner's own compile is. So an instance compiles alike
+  whatever other modules the program links and in whatever order. The
   instance's unit goes right after its owner, so it precedes every caller in link order, as the
   linker requires. Its symbol is the generic function's followed by `$` and a key for each
   argument, so duplicates coincide.
@@ -263,12 +265,32 @@ do what a C compiler would do, and preserve modularity.
   `n*T.words`. They are computed from the body by the symbolic form of the cost bound, with a
   node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
   compile of each instance checks its own cost and stack against the declaration at its
-  arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
-- A type parameter stands for a type that is not linear. A generic function is not marked
-  `inline` and calls no other generic function.
-- The Core statements of a generic function, and of a function that calls an instance, are not
-  stated yet, so their theorems about Core terms stay open and `mp build` links such a program
-  only when marked `unproved`.
+  arguments, and the generic declaration's signature against the body's, and refuses it
+  otherwise, so the bounds and the signature a caller relies on are checked facts, which
+  `Driver.compileInstance_ok` reads back. Checking each instance is cheaper to prove than a
+  theorem that the symbolic bound bounds every instance, and costs one comparison per instance.
+  Like a module's unit, an instance's unit lists the C functions its compiled body calls and its
+  object defines only the instance, so the linker refuses a C call that a Millipede symbol would
+  answer.
+- `Link.Pending.UnitBuilt.Statement` is about concrete modules only, because a call of an
+  instance has a declaration that the module's imports do not hold, so a module that calls one
+  has no `UnitBuild`. Bringing generic modules and instance units under the headline is the next
+  step of their composition.
+- A type parameter stands for a type that is not linear and is passed by value, so the
+  convention of a parameter of that type is the same at every instance. A generic function is not
+  marked `inline` and calls no other generic function.
+- The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
+  `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
+  every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
+  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  specification, and the symbolic evaluation that proves `denote_eq` of other functions proves it
+  of a generic one, with the placeholders replaced by Lean variables.
+- A caller's statements cite a generic callee's statements at the arguments of the instance it
+  calls, named after the callee's section variables, under the instance's symbol, so a call of an
+  instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
+  checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
+  and of their caller `genInit` are proved.
 
 ## Targets
 

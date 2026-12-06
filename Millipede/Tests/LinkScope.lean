@@ -260,8 +260,9 @@ constructor:
 /--
 info: @[expose] def Millipede.Link.Pending.UnitBuilt.Statement : Prop :=
 ∀ (program : ProgramCode) (step : CompileStep),
-  Driver.compileUnit X64.linuxToolchain step.imports step.module = Except.ok step.unit →
-    UnitPlaced program step → UnitMeans program step → ∃ unit, unit.step = step
+  Driver.concrete step.module = true →
+    Driver.compileUnit X64.linuxToolchain step.imports step.module = Except.ok step.unit →
+      UnitPlaced program step → UnitMeans program step → ∃ unit, unit.step = step
 -/
 #guard_msgs in #print Pending.UnitBuilt.Statement
 

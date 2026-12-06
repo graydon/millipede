@@ -22,7 +22,8 @@ The declaration of a generic function holds its parameters, signature and bounds
 of its module holds its body, which only the compile of its instances reads. The guards check the
 instance symbols, that the program runs on the machine model as the source
 reactor does, and that an instance of an unknown generic function, an instance whose arguments
-do not fit, and an instance whose generic function no unit defines are refused. Seeding a bug in
+do not fit, an instance whose generic function no unit defines, and an instance whose body's
+signature differs from its declaration's are refused. Seeding a bug in
 `Core.Ty.inst`, such as leaving the element type of an array as it was, makes the guard on the
 run fail, and removing the duplicate check makes the guard on the number of instance units
 fail.
@@ -204,6 +205,93 @@ def missingOwner : String :=
 
 -- an instance whose generic function no unit defines is refused at the link
 #guard missingOwner.startsWith "instance: no unit defines the generic function gA_fill"
+
+/-- The message with which the driver refuses the instance of `gA_fill` at `UInt64` and 4 when the
+unit of `gA` holds a body whose signature differs from its declaration's. -/
+def forgedBody : String :=
+  match sourceUnits with
+  | .ok (a :: _) =>
+    let forged := { a with generics := a.generics.map fun fn => { fn with sig := ⟨[], .unit⟩ } }
+    match Driver.compileInstance X64.linuxToolchain a.interface.exports forged fillWords with
+    | .error message => message
+    | .ok _ => ""
+  | _ => "no units"
+
+-- an instance is compiled only from a body with its declaration's signature
+#guard forgedBody.startsWith "instance: the declaration of gA_fill differs"
+
+/-- A unit that no module of the program imports, which publishes an `inline` body that does not
+check: its result is a word and it returns `()`. -/
+def unrelated : CompiledUnit :=
+  let sig : Sig := { params := [], result := .u64 }
+  let junk : Decl := { name := "junk_f", sig, cost := .ofNat 0, stack := 0,
+                       inlineBody := some { name := "junk_f", sig, body := .atom .unit } }
+  { object := default, interface := { name := "junk", exports := [junk] } }
+
+/-- The objects of the units of the instances of a program's units. -/
+def instanceObjects (units : List CompiledUnit) : Option (List Obj.Object) :=
+  match Driver.withInstances X64.linuxToolchain units with
+  | .ok linked => some ((linked.filter (·.interface.name.contains '$')).map (·.object))
+  | .error _ => none
+
+-- the instances compile alike when an unrelated unit is linked before their owner, because each
+-- is compiled against its owner's declarations and imports only
+#guard (sourceUnits.toOption.bind instanceObjects).isSome
+#guard (sourceUnits.toOption.bind fun units => instanceObjects (unrelated :: units)) =
+  sourceUnits.toOption.bind instanceObjects
+-- compiled against every earlier unit's declarations, an instance would be refused
+#guard match sourceUnits with
+  | .ok (a :: _) => (Driver.compileInstance X64.linuxToolchain
+      (unrelated.interface.exports ++ a.interface.exports) a fillWords).toOption.isNone
+  | _ => false
+
+/-- `u (x : UInt64) : UInt64`, which calls the C function `cbar`, so its bounds are unknown. -/
+def cbarCaller : Fn where
+  name := "u"
+  sig := ⟨[.u64], .u64⟩
+  body := .call (.externC "cbar") ⟨[.u64], .u64⟩ [.var 0]
+
+/-- `cx (a : &mut Arr UInt64 n)`, generic over `n`, which calls the C function `cfoo` and `u`, so
+its declaration's bounds are unknown too. -/
+def cCaller : Fn where
+  name := "cx"
+  sig := ⟨[.ref true (.arr .u64 (sizeN 0))], .unit⟩
+  params := [.size "n"]
+  body := .letIn .u64 (.call (.externC "cfoo") ⟨[.u64], .u64⟩ [.lit .u64 1]) <|
+    .letIn .u64 (.call (.fn "u") ⟨[.u64], .u64⟩ [.lit .u64 2]) (.atom .unit)
+
+/-- A Millipede function named `cfoo`, which the C call of `cx` must not reach. -/
+def cfooFn : Fn := { name := "cfoo", sig := ⟨[.u64], .u64⟩, body := .atom (.var 0) }
+
+/-- The instance of `cx` at 4. -/
+def cx4 : Instance := { generic := "cx", args := [.size 4] }
+
+/-- The link of a program whose instance of `cx` calls `cfoo`, which a Millipede unit declares,
+or the empty string when the link succeeds. -/
+def cCallLink : String :=
+  let link : Except String Link.Build := do
+    -- an object that defines `cbar` as C code, declaring nothing
+    let cbar ← Driver.compileUnit X64.linuxToolchain []
+      { name := "Cb", fns := [{ cfooFn with name := "cbar" }], imports := [] }
+    let c : CompiledUnit := { object := cbar.object, interface := { name := "c", exports := [] } }
+    let m ← Driver.compileUnit X64.linuxToolchain [] { name := "M", fns := [cfooFn], imports := [] }
+    let u ← Driver.compileUnit X64.linuxToolchain [] { name := "U", fns := [cbarCaller], imports := [] }
+    let a ← Driver.compileUnit X64.linuxToolchain u.interface.exports
+      { name := "A", fns := [cCaller], imports := [("u", ⟨[.u64], .u64⟩)] }
+    let caller : Fn := { name := "b_f", sig := ⟨[.ref true (.arr .u64 4)], .unit⟩,
+                         body := .call (.fn cx4.symbol) ⟨[.ref true (.arr .u64 4)], .unit⟩ [.var 0] }
+    let b ← Driver.compileUnit X64.linuxToolchain a.interface.exports
+      { name := "B", fns := [caller], imports := [], instances := [cx4] }
+    let units ← Driver.withInstances X64.linuxToolchain [c, m, u, a, b]
+    Link.linkUnits X64.linuxToolchain units
+      { name := "p", root := .arr .u64 4, init := "b_f", step := "b_f" }
+  match link with
+  | .error message => message
+  | .ok _ => ""
+
+-- the unit of an instance lists the C functions its body calls, so a C call that a Millipede
+-- unit's symbol would answer is refused at the link
+#guard cCallLink = "link: cfoo is called as a C function, but a Millipede unit defines it"
 
 -- the symbols of instances differ when an argument differs and agree when all agree
 #guard fillWords.symbol ≠ fillBytes.symbol

@@ -91,8 +91,9 @@ end
 
 /-- An atom with a size placeholder replaced. -/
 def Atom.inst (args : List GenericArg) : Atom → Atom
-  | .lit .usize value => .lit .usize (natInst args value)
-  | a => a
+  | .var idx => .var idx
+  | .lit ty value => .lit ty (if ty = .usize then natInst args value else value)
+  | .unit => .unit
 
 /-- A signature with each placeholder replaced. -/
 def Sig.inst (args : List GenericArg) (sig : Sig) : Sig :=
@@ -257,11 +258,11 @@ def quantity (width : Width) (params : List GenericParam) (args : List GenericAr
   (name.splitOn "*").foldl (fun acc factor => acc * factorValue width params args factor) 1
 
 /-- Whether the arguments of an instance fit the parameters of its generic function: one for each
-parameter, of its kind, and a type that is not linear and has no placeholder for each type
-parameter. -/
+parameter, of its kind, and for each type parameter a type that has no placeholder, is not
+linear and is passed by value. -/
 def argsFit (params : List GenericParam) (args : List GenericArg) : Bool :=
   params.length == args.length && (params.zip args).all fun
-    | (.type _, .type ty) => ty.closed && !ty.isLinear
+    | (.type _, .type ty) => ty.closed && !ty.isLinear && !ty.isByRef
     | (.size _, .size n) => n < holeBase
     | _ => false
 

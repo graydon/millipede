@@ -74,14 +74,18 @@ def evalEquations : Array Name :=
 /-- The lemmas that evaluate a Core term and compare its values with the normal form's. -/
 def coreLemmas : Array Name :=
   evalEquations ++
-  #[``Millipede.Eval.eval_ite, ``Millipede.Core.Fn.meaning, ``Millipede.Core.entryCells,
+  #[``Millipede.Eval.eval_ite, ``Millipede.Core.Fn.meaning, ``Millipede.Eval.entryCells_nil,
+    ``Millipede.Eval.entryCells_ref, ``Millipede.Eval.entryCells_slice,
     ``Millipede.Core.Atom.evalScalar, ``Millipede.Core.Atom.evalNat, ``Millipede.Core.Atom.eval,
     ``Millipede.Core.BinOp.apply, ``Millipede.Core.UnOp.apply, ``Millipede.Core.CheckedOp.apply,
     ``Millipede.Core.Scalar.size, ``Millipede.Core.Scalar.result, ``Millipede.Core.Scalar.hasWrap,
     ``Millipede.Core.Scalar.hasArith, ``Millipede.Core.Scalar.hasBits,
     ``Millipede.Core.Scalar.shiftBits, ``Millipede.Core.Signal.result,
     ``Millipede.Core.finalValues, ``Millipede.Data.callResult, ``Millipede.Data.toVal,
-    ``Millipede.Core.Outcome.value, ``Millipede.Core.State.tick, ``Millipede.Core.Ty.isByRef,
+    ``Millipede.Core.Outcome.value, ``Millipede.Core.State.tick, ``Millipede.Eval.isByRef_ref,
+    ``Millipede.Eval.isByRef_slice, ``Millipede.Eval.isByRef_unit, ``Millipede.Eval.isByRef_scalar,
+    ``Millipede.Eval.isByRef_arr, ``Millipede.Eval.isByRef_struct, ``Millipede.Eval.isByRef_enum,
+    ``Millipede.Eval.isByRef_slots,
     ``Millipede.Core.Ctx.call, ``Millipede.Core.State.passArgs, ``Millipede.Core.State.passArg,
     ``Millipede.Core.State.writeBack, ``Millipede.Core.Outcome.pop, ``Millipede.Core.State.pop,
     ``Millipede.Core.State.push, ``Millipede.Core.Place.resolve, ``Millipede.Core.State.get,
@@ -93,7 +97,19 @@ def coreLemmas : Array Name :=
     ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_unit,
     ``UInt64.le_iff_toNat_le, ``UInt64.lt_iff_toNat_lt, ``UInt8.le_iff_toNat_le,
     ``UInt8.lt_iff_toNat_lt, ``Millipede.Core.Path.disjoint, ``Millipede.Eval.lt_pow_bits,
-    ``Millipede.Eval.le_width_max, ``Millipede.sizeMax]
+    ``Millipede.Eval.le_width_max, ``Millipede.sizeMax, ``Millipede.Eval.entryCells_byValue]
+
+/-- The lemmas that instantiate the Core term of a generic function at the arguments its
+statements are about, which replace each placeholder by a parameter's Lean variable. -/
+def instLemmas : Array Name :=
+  #[``Millipede.Core.Fn.inst, ``Millipede.Core.Sig.inst, ``Millipede.Core.Exp.inst,
+    ``Millipede.Core.ExpList.inst, ``Millipede.Core.Place.inst, ``Millipede.Core.Atom.inst,
+    ``Millipede.Core.Ty.inst, ``Millipede.Core.TyList.inst, ``Millipede.Core.Generic.natInst,
+    ``Millipede.Core.Generic.typeHole, ``Millipede.Core.Generic.sizeHole,
+    ``Millipede.Core.Generic.holeBase, ``List.map_cons, ``List.map_nil,
+    ``List.getElem?_cons_zero, ``List.getElem?_cons_succ, ``Nat.add_sub_cancel_left,
+    ``Nat.sub_self, ``and_true, ``true_and, ``and_false, ``false_and, ``ite_true, ``ite_false,
+    ``and_self, ``reduceCtorEq]
 
 /-- The lemmas that close an equation between the encodings of a Core value and a normal-form
 value. -/
@@ -133,8 +149,10 @@ what the agreement says of this call, `∀ world, m (encoded xs) world = some �
 fact. -/
 partial def instantiateCalls : TacticM Unit := withMainContext do
   let lctx ← getLCtx
-  -- the agreements, by the function whose normal form their last premise names
-  let mut agreements : Array (Name × Expr) := #[]
+  -- the agreements, by the function whose normal form their last premise names, with the number
+  -- of arguments they take before the world; an agreement of an instance of a generic function
+  -- is at the instance's arguments, which it does not take again
+  let mut agreements : Array (Name × Expr × Nat) := #[]
   for decl in lctx do
     if decl.isImplementationDetail then continue
     let fn? ← forallTelescopeReducing (← instantiateMVars decl.type) fun xs _ => do
@@ -142,8 +160,8 @@ partial def instantiateCalls : TacticM Unit := withMainContext do
       let some (_, lhs, _) := (← inferType last).eq? | return none
       unless lhs.isAppOfArity ``Option.isSome 2 do return none
       let fn := lhs.appArg!.getAppFn
-      return if fn.isConst then some fn.constName! else none
-    if let some fn := fn? then agreements := agreements.push (fn, decl.toExpr)
+      return if fn.isConst then some (fn.constName!, xs.size - 2) else none
+    if let some (fn, arity) := fn? then agreements := agreements.push (fn, decl.toExpr, arity)
   if agreements.isEmpty then return
   for decl in lctx do
     if decl.isImplementationDetail then continue
@@ -152,9 +170,22 @@ partial def instantiateCalls : TacticM Unit := withMainContext do
     unless rhs.isAppOfArity ``Option.some 2 do continue
     let fn := lhs.getAppFn
     unless fn.isConst do continue
-    let some (_, agreement) := agreements.find? (·.1 == fn.constName!) | continue
+    let callArgs := lhs.getAppArgs
+    -- the agreement of this call: of the function, at the instance whose arguments it has
+    let some (_, agreement, arity) ← agreements.findM? fun (name, agreement, arity) => do
+        unless name == fn.constName! && arity ≤ callArgs.size do return false
+        let given := callArgs.extract 0 (callArgs.size - arity)
+        if given.isEmpty then return true
+        forallTelescopeReducing (← inferType agreement) fun xs _ => do
+          let some last := xs.back? | return false
+          let some (_, isSome, _) := (← inferType last).eq? | return false
+          let at_ := isSome.appArg!.getAppArgs
+          return at_.size == callArgs.size &&
+            (← (at_.extract 0 given.size).zip given |>.allM fun (a, b) => isDefEq a b)
+      | continue
     let agreementStx ← Term.exprToSyntax agreement
-    let args ← lhs.getAppArgs.mapM fun a => Term.exprToSyntax a
+    let args ← (callArgs.extract (callArgs.size - arity) callArgs.size).mapM fun a =>
+      Term.exprToSyntax a
     let fact ← Term.exprToSyntax decl.toExpr
     let value ← Term.exprToSyntax rhs.appArg!
     let call := mkIdent `__mp_call
