@@ -19,6 +19,9 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Operand Instr findLabel)
 
+-- Instructions are compared by the checkers of the branch pass and of register allocation.
+deriving instance DecidableEq for Millipede.Lin.Instr
+
 variable {L : Type}
 
 /-- The locations an operand reads. -/
