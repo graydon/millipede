@@ -67,6 +67,8 @@ meta_patterns=(
   '\belabCommand\b|\brunParserCategory\b|enableInitializersExecution|\bimportAll\b'
   '\bLean\.Elab\b|^[[:space:]]*open\b.*\bElab\b'
   '\bunsafe(Base|E)?IO\b|\bunsafeCast\b'
+  # code run when a program starts or a module is loaded
+  '@\[[^]]*\b(init|builtin_init)\b'
 )
 
 # Loading modules at run time, which reads what an `import` would not show when combined with the
