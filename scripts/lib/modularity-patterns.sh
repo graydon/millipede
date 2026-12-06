@@ -57,7 +57,9 @@ meta_patterns=(
   'unitExt|contractExt|declExt|localExt'
   'implemented_by|@\[extern'
   # syntax extensions, which can rewrite the declarations `mp` generates before they are
-  # elaborated; outside Millipede/Meta/ only one-line tactic syntax and tactic macros are allowed
+  # elaborated, read in raw lines, comments included, at the start of a line; `syntax_pcre` below
+  # refuses every syntax extension anywhere in the code, tactic macros included, and these stay as
+  # a second reading that does not depend on how comments are removed
   '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*(notation[0-9]*|infixl|infixr|infix|prefix|postfix)[[:space:]]*(:|"|\(|$)'
   '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*(declare_syntax_cat|syntax_abbrev|binder_predicate|syntax[[:space:]]+[a-zA-Z_]+[[:space:]]*:=)\b'
   '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*syntax\b(.*[^c[:space:]]|.*[^i]c|.*[^t]ic|.*[^c]tic|.*[^a]ctic|.*[^t]actic|.*[^:[:space:]][[:space:]]*tactic)?[[:space:]]*$'
@@ -173,6 +175,9 @@ syntax_pcre=(
   '(?:(?<![\p{L}\p{N}_'"'"'!?.])|(?<=\.\.))(?:syntax|macro|macro_rules|notation\d*|infixl|infixr|infix|prefix|postfix|declare_syntax_cat|syntax_abbrev|binder_predicate|elab|elab_rules|declare_simp_like_tactic|declare_config_elab|register_simp_attr|register_label_attr|register_option|register_builtin_option|register_tactic_tag|register_parser_alias|unif_hint|tactic_extension|dsimproc|simproc|cbv_simproc|grind_propagator|initialize|builtin_initialize)(?![\p{L}\p{N}_'"'"'!?])'
   '`\('
   '(?<![\p{L}\p{N}_'"'"'!?])(?:mkAtom|mkIdent|mkCIdent|mkNode|byElab|ParserDescr|TrailingParserDescr|MacroM|TSyntax|SourceInfo|Macro\.[\p{L}_]+|Syntax\.(?:node|atom|ident|missing|mkApp))(?![\p{L}\p{N}_'"'"'!?])'
+  # a binder whose default is a tactic given as syntax, which the elaborator runs wherever the
+  # binder is filled in, as a `by_elab` term built by hand would be
+  '(?<![\p{L}\p{N}_'"'"'!?])autoParam(?![\p{L}\p{N}_'"'"'!?])'
 )
 # Every Lean file of the library starts with the `module` header (its first line of code), so that
 # it is a module of the module system, which sees no other module's private part.

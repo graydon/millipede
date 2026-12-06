@@ -196,6 +196,12 @@ expect+=("a tactic macro|[0-9]+: macro \"seedT\" : tactic")
 expect+=("a doSeq quotation|[0-9]+: +let seedBody ← .\(doSeq\|")
 expect+=("syntax built by hand|[0-9]+: +let seedElab := Lean\.Syntax\.node")
 expect+=("a name built by hand|[0-9]+: +let seedImp := Lean\.mkIdent")
+# a binder whose default is a tactic given as syntax built by hand, which runs where it is filled in
+plant Millipede/SeedAuto.lean <<'EOF'
+module
+def seedAuto (h : autoParam True (.node .none `Lean.byElab #[])) : Nat := 1
+EOF
+expect+=("autoParam|[0-9]+: def seedAuto \(h : autoParam")
 # code that the plain removal of comments hides behind a `--` inside a string, and a raw string,
 # which the lexer of the scanners does not read
 plant Millipede/SeedString.lean <<'EOF'

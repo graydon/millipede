@@ -178,6 +178,13 @@ public section
 syntax (name := seedKind) "seedK" : term
 @[term_elab seedKind] meta def seedElab : Lean.Elab.Term.TermElab := fun _ _ => pure (Lean.mkConst ``True)
 EOF
+# a binder whose default is a tactic, which Lean keeps as a definition of type `Lean.Syntax` and
+# runs wherever the binder is filled in; one built by hand could hold a `by_elab` term
+seed SeedAutoParam 'mentions Lean.Syntax' <<'EOF'
+module
+public section
+theorem seedAuto (h : 1 = 1 := by decide) : True := trivial
+EOF
 # Modules that must not compile, each with the text its error must hold: a macro that adds a fact
 # to the `g.Agrees` that `mp def` generates, which `mp` would record as its own and `checkSealed`
 # would let a caller's proof read, refused by `mp`'s check that the definition is the one it built.
