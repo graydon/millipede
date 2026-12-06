@@ -1000,7 +1000,8 @@ theorem writeBytes_zeros (mem : Memory) (addr m n : Nat) :
 
 /-- The stores of zeros over the pieces of a run of `count` bytes write zeros over the run. -/
 theorem zeroPieces_reaches {ctx : Flat.Ctx 64} {st : Flat.State 64} {base off count addr : Nat}
-    (at_ : 0 < count → (st.frame.slots base).toNat + off = addr) (fits : addr + count ≤ 2 ^ 64)
+    (at_ : 0 < count → (st.frame.slots base).toNat + off = addr)
+    (fits : 0 < count → addr + count ≤ 2 ^ 64)
     (writable : st.mem.writable addr count = true) :
     Reaches ctx (seqs ((pieces count).map fun x => .store x.2 (.slot base) (off + x.1) (.imm 0)))
       st { st with mem := st.mem.writeBytes addr (Layout.zeros count) } := by
@@ -1013,6 +1014,7 @@ theorem zeroPieces_reaches {ctx : Flat.Ctx 64} {st : Flat.State 64} {base off co
     obtain ⟨at', inside, grown⟩ := pieces_at split
     dsimp only at at' inside grown ⊢
     have at_ := at_ (by have := Width.bytes_pos width; omega)
+    have fits := fits (by have := Width.bytes_pos width; omega)
     have stored := Reaches.store (ctx := ctx) (width := width) (base := .slot base)
       (offset := off + o) (src := .imm 0) (addr := addr + o)
       (st := { st with mem := st.mem.writeBytes addr (Layout.zeros (covered done)) })
@@ -1040,8 +1042,8 @@ structure ZeroReady {w : Nat} (alloc : Alloc) (st : Flat.State w) (size dst offs
   bits : w = 64
   /-- the address slot was allocated before -/
   below : dst < alloc.nextSlot
-  /-- the run ends at most at `2 ^ 64` -/
-  fits : (st.frame.slots dst).toNat + offset + size ≤ 2 ^ 64
+  /-- the run, if it has any bytes, ends at most at `2 ^ 64` -/
+  fits : 0 < size → (st.frame.slots dst).toNat + offset + size ≤ 2 ^ 64
   /-- the run may be written -/
   writable : st.mem.writable ((st.frame.slots dst).toNat + offset) size = true
 
@@ -1058,11 +1060,12 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
   split at lowered
   · -- a short run is zeroed piece by piece
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
-    exact ⟨_, zeroPieces_reaches (fun _ => rfl) (by omega) writable, OnlyFresh.refl _ _⟩
+    exact ⟨_, zeroPieces_reaches (fun _ => rfl) fits writable, OnlyFresh.refl _ _⟩
   -- a long run is zeroed a word at a time, and then its last bytes piece by piece
   simp only [M.bind_ok, freshSlot_ok, wordLoop, M.pure_ok] at lowered
   obtain ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, rfl, rfl⟩, rfl, rfl⟩ :=
     lowered
+  have fits := fits (by simp [unrollLimit] at *; omega)
   let N := alloc.nextSlot
   let x := (st.frame.slots dst).toNat
   let c : WordLoop := ⟨N + 1, N + 1 + 1, [N], .store .w8 (.slot N) offset (.imm 0), size / 8⟩
@@ -1076,7 +1079,7 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
     simp only [st₂, Frame.set_slots, ite_true] at addr
     have stored := zeroPieces_reaches (ctx := ctx) (st := s) (base := N) (off := offset)
       (count := 8) (addr := x + offset + 8 * i)
-      (fun _ => by rw [addr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega) (by omega)
+      (fun _ => by rw [addr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega) (fun _ => by omega)
       (by rw [at_.mem]; simpa [memAt, Nat.add_assoc] using
         writable_within writable (show 8 * i + 8 ≤ size by omega))
     refine ⟨s.frame, ?_, SameBut.refl _ _⟩
@@ -1093,7 +1096,8 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
   simp only [c, st₂, Frame.set_slots, ite_true] at addr₄ mem₄
   have tail := zeroPieces_reaches (ctx := ctx) (st := st₄) (base := N) (off := offset)
     (count := size % 8) (addr := x + offset + 8 * (size / 8))
-    (fun pos => by rw [addr₄, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega) (by omega)
+    (fun pos => by rw [addr₄, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega)
+    (fun _ => by omega)
     (by rw [mem₄]; simpa [memAt, Nat.add_assoc] using
       writable_within writable (show 8 * (size / 8) + size % 8 ≤ size by omega))
   refine ⟨_, Reaches.seqs_append head tail, ⟨fun n lt => ?_, ?_, ?_, world₄, cost₄⟩⟩

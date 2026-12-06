@@ -343,13 +343,37 @@ theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc m
 
 /-! ## Destinations a copy can write -/
 
-/-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
+/-- A type of a list of types is smaller than the list, as a term. -/
+theorem TyList.sizeOf_get : ∀ (ts : TyList) (k : Nat) (t : Ty), ts.get? k = some t →
+    sizeOf t < sizeOf ts
+  | .nil, _, _, h => by simp [TyList.get?] at h
+  | .cons _ _, 0, t, h => by simp only [TyList.get?, Option.some.injEq] at h; subst h; simp; omega
+  | .cons _ ts, k + 1, t, h => by have := TyList.sizeOf_get ts k t h; simp; omega
+
+/-- A type's part at a list of selectors is no larger than the type, as a term. -/
+theorem selAddr_sizeOf {width : Width} : ∀ (sel : List Nat) (ty : Ty) (addr : Nat)
+    (found : Nat × Ty), selAddr width ty addr sel = some found → sizeOf found.2 ≤ sizeOf ty
+  | [], _, _, _, h => by cases h; exact Nat.le_refl _
+  | k :: rest, ty, addr, found, h => by
+    cases ty <;> simp only [selAddr] at h <;> try cases h
+    · split at h
+      · have := selAddr_sizeOf rest _ _ found h; simp; omega
+      · cases h
+    · split at h
+      · next fty _ hk _ =>
+        have := selAddr_sizeOf rest _ _ found h
+        have := TyList.sizeOf_get _ _ _ hk; simp; omega
+      · cases h
+
+/-- A path's home lies inside the bytes of its root cell, which lives in memory, and its type is
+part of the cell's. -/
 theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
-      base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width := by
+      base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width ∧
+      sizeOf home.ty ≤ sizeOf ty₀ := by
   unfold homeIn pathHome at h
   split at h
   · next ty₀ base writable hcell =>
@@ -363,7 +387,8 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
     have plen := Ty.encodeIn_length width _ found.2 part partBytes penc
     have whole : pre.length + partBytes.length + post.length = bytes.length := by
       simp [split, Nat.add_assoc]
-    exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega⟩
+    exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega,
+      selAddr_sizeOf _ _ _ _ hsel⟩
   · simp at h
 
 /-- A destination in memory does not wrap and its bytes may be written. -/
@@ -385,7 +410,7 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
   | place path =>
     have home := (dest.place path rfl).1
     rw [at_] at home
-    obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within inv home
+    obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv home
     obtain ⟨end_, -, writable⟩ :=
       inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, true⟩ rfl
     simp only at end_ hi lo writable
@@ -418,7 +443,7 @@ theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {allo
   | place path =>
     have home := (dest.place path rfl).1
     rw [eff] at home
-    obtain ⟨i, ty₀, base, root, lo, hi⟩ := homeIn_within inv home
+    obtain ⟨i, ty₀, base, root, lo, hi, -⟩ := homeIn_within inv home
     simp only at lo hi
     by_cases same : i = j
     · subst same; rw [cell] at root; cases root; simp_all; omega

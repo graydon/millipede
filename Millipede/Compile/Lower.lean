@@ -745,6 +745,7 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
     let pty ← match payloads.get? tag with
       | some t => pure t
       | none => refuse s!"constructor {tag} does not exist"
+    if 2 ^ scope.width.bits ≤ tag then refuse s!"constructor {tag} does not fit in a word"
     let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
     let zero ← zeroBytes (ty.size scope.width) a o
     let tagW ← accessOf scope.width.bytes
