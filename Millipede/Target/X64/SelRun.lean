@@ -47,6 +47,7 @@ def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeSte
     (c.eval state.flags).bind fun holds =>
       if holds then (labelIndex code l).map fun target => { pc := target, state }
       else some { pc := pc + 1, state }
+  | some .ret => none
   | some instr => (execPlain state state.rip instr).map fun next => { pc := pc + 1, state := next }
 
 /-- Run `code` from index `pc` for at most `fuel` instructions: the state when the run falls off

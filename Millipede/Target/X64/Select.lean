@@ -7,3 +7,4 @@ public import Millipede.Target.X64.Emit
 public import Millipede.Target.X64.SelRun
 public import Millipede.Target.X64.SelectCorrect
 public import Millipede.Target.X64.SelLemmas
+public import Millipede.Target.X64.SelMoves

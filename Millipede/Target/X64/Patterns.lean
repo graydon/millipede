@@ -142,24 +142,29 @@ def pickFree (moves : List Move) : Option Picked :=
   (moves.find? fun move => moves.all fun other => !other.src.reads move.dst).map fun move =>
     { move, rest := moves.filter (·.dst != move.dst) }
 
-/-- Make a set of moves whose destinations are distinct, in an order that reads every source
+/-- Order a set of moves whose destinations are distinct into a sequence that reads every source
 before it is overwritten. While some move's destination is read by no other move, it is made
 next. When none is, the remaining moves form cycles, and the destination of one of them is
-copied to `temp` and read from there. `fuel` bounds the rounds, and two per move suffice. -/
-def parallelMoveGo (temp scratch : Reg) : Nat → List Move → Except String (List Instr)
+copied to `temp` and read from there; that copy is refused when a pending move still reads
+`temp`, which cannot happen because each cycle unwinds completely before the next is broken.
+`fuel` bounds the rounds, and two per move suffice. -/
+def parallelMoveGo (temp : Reg) : Nat → List Move → Except String (List Move)
   | _, [] => .ok []
   | 0, _ => .error "select: a parallel move did not finish"
   | fuel + 1, moves =>
     match pickFree moves with
-    | some picked =>
-      (moveTo scratch picked.move.dst picked.move.src ++ ·) <$>
-        parallelMoveGo temp scratch fuel picked.rest
+    | some picked => (picked.move :: ·) <$> parallelMoveGo temp fuel picked.rest
     | none =>
       match moves with
       | [] => .ok []
       | move :: _ =>
-        (moveTo scratch (.reg temp) (.loc move.dst) ++ ·) <$>
-          parallelMoveGo temp scratch fuel (moves.map (Move.redirect move.dst (.reg temp)))
+        if moves.any (·.src.reads (.reg temp)) then .error "select: a parallel move reads its temporary"
+        else ({ dst := .reg temp, src := .loc move.dst } :: ·) <$>
+          parallelMoveGo temp fuel (moves.map (Move.redirect move.dst (.reg temp)))
+
+/-- The machine code of a sequence of moves, each through `scratch` when it needs it. -/
+def movesCode (scratch : Reg) (moves : List Move) : List Instr :=
+  moves.flatMap fun move => moveTo scratch move.dst move.src
 
 /-- Whether the elements of a list are distinct. -/
 def allDistinct {α : Type} [BEq α] : List α → Bool
@@ -180,7 +185,7 @@ def parallelMove (temp scratch : Reg) (moves : List Move) : Except String (List 
   else if temp == scratch && moves.any (fun move => !move.dst.isReg temp && match move.dst with
       | .mem _ => true | .reg _ => false) then
     .error "select: a move to memory needs a second scratch register"
-  else parallelMoveGo temp scratch (2 * moves.length + 1) moves
+  else movesCode scratch <$> parallelMoveGo temp (2 * moves.length + 1) moves
 
 /-! ## The context of selection -/
 
