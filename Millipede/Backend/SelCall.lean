@@ -713,6 +713,29 @@ theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Fram
   have range : frameAt.inStack a = true := by simp [FrameAt.inStack, inRange]; omega
   simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
 
+/-- The code before a call, from `mach` to `callState`, writes argument and scratch registers and
+outgoing words, and keeps the stack pointer. -/
+def CallPre (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (mach callState : t.State) :
+    Prop :=
+  ∃ regs words, t.Writes regs words mach callState ∧ t.regs callState t.sp = t.regs mach t.sp ∧
+    (∀ r ∈ regs, r ∈ t.kit.conv.args ∨ r ∈ t.kit.conv.scratch) ∧
+    ∀ w ∈ words, frameAt.sp.toNat ≤ w ∧ w + 8 ≤ frameAt.sp.toNat + 8 * (t.frameOf fn).outArgWords
+
+/-- **The state at a call agrees with Lin but for the locations**, which Lin's state past the code
+does not hold: the code before the call writes no callee-saved register and only words below the
+data block. -/
+theorem agrees_at_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+    {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {mach callState : t.State}
+    (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) (pre : t.CallPre fn frameAt mach callState) :
+    t.Agrees (t.kit.ctxOf fn) frameAt { lin with pc := t.pastCode fn } callState := by
+  obtain ⟨regs, words, pre, preSp, preRegs, preWords⟩ := pre
+  have outBelow : 8 * (t.frameOf fn).outArgWords ≤ (t.frameOf fn).dataOffset := by
+    simp only [Frame.dataOffset, roundUp16]; omega
+  exact agrees.of_writes ⟨⟨regs, words, pre, fun r hr callee => absurd callee (not_callee laws
+    ((preRegs r hr).imp_left fun h => (laws.args_ok r h).2)), fun w hw =>
+      ⟨(preWords w hw).1, by have := (preWords w hw).2; rw [ctxOf_frame]; omega⟩⟩, preSp⟩
+    ⟨rfl, rfl⟩ fun loc h => by simp [liveBefore_pastCode] at h
+
 /-- A call made from a state `mach` that agrees with Lin at a `call`: the code before the call
 wrote argument and scratch registers and outgoing words, and the callee, entered from `callState`,
 returned to `final` as `ExitOk` says, with its stack, which holds at least a return address, below
@@ -724,9 +747,7 @@ structure CallMade (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameA
   /-- the state before the call's code agrees with Lin -/
   agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach
   /-- the code before the call writes argument and scratch registers and outgoing words -/
-  pre : ∃ regs words, t.Writes regs words mach callState ∧ t.regs callState t.sp = t.regs mach t.sp ∧
-    (∀ r ∈ regs, r ∈ t.kit.conv.args ∨ r ∈ t.kit.conv.scratch) ∧
-    ∀ w ∈ words, frameAt.sp.toNat ≤ w ∧ w + 8 ≤ frameAt.sp.toNat + 8 * (t.frameOf fn).outArgWords
+  pre : t.CallPre fn frameAt mach callState
   /-- the callee returned, with its stack below the frame -/
   exit : ∃ need retAddr, t.ExitOk callState (frameAt.sp - BitVec.ofNat 64 t.retBytes) retAddr need
       (frameAt.hidden (t.frameOf fn)) outcome final ∧
@@ -799,17 +820,9 @@ theorem agrees_after_callee {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.
     {outcome : CallOutcome 64} (made : t.CallMade fn frameAt lin mach callState final outcome) :
     t.Agrees (t.kit.ctxOf fn) frameAt
       { lin with pc := t.pastCode fn, mem := outcome.mem, world := outcome.world } final := by
-  obtain ⟨regs, words, pre, preSp, preRegs, preWords⟩ := made.pre
   obtain ⟨need, retAddr, exit, room, needLow⟩ := made.exit
   have top := made.spSub
-  have outBelow : 8 * (t.frameOf fn).outArgWords ≤ (t.frameOf fn).dataOffset := by
-    simp only [Frame.dataOffset, roundUp16]; omega
-  -- the state at the call agrees with Lin but for the locations
-  have agrees : t.Agrees (t.kit.ctxOf fn) frameAt { lin with pc := t.pastCode fn } callState :=
-    made.agrees.of_writes ⟨⟨regs, words, pre, fun r hr callee => absurd callee (not_callee laws
-      ((preRegs r hr).imp_left fun h => (laws.args_ok r h).2)), fun w hw =>
-        ⟨(preWords w hw).1, by have := (preWords w hw).2; rw [ctxOf_frame]; omega⟩⟩, preSp⟩
-      ⟨rfl, rfl⟩ fun loc h => by simp [liveBefore_pastCode] at h
+  have agrees := agrees_at_call laws made.agrees made.pre
   have low := agrees.stackWritable.1
   have frameTop := agrees.frameTop
   have dl := dataOffset_le (t.frameOf fn)
@@ -1057,6 +1070,178 @@ theorem agrees_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Re
     obtain ⟨n', hn', rfl⟩ := postWord w hw
     have := (frame_words (t.frameOf fn)).2.1 n n' fun e => hdst (e ▸ hn')
     rw [wordAt_addr _ (by omega)]; omega
+
+/-! ## The call -/
+
+/-- What `selectCall` gave: no more result words than result registers, at distinct spots, the
+code of the register arguments and of the results, and the pattern made of them. This is
+proof-only evidence. -/
+structure CallPattern (t : SelTarget) (sym : String) (srcs : List (Src (Spot t.Reg)))
+    (dsts : List (Spot t.Reg)) (argCode resultCode pat : List t.Instr) : Prop where
+  /-- no more result words than result registers -/
+  few : dsts.length ≤ t.kit.conv.results.length
+  /-- the result spots are distinct -/
+  distinct : allDistinct dsts = true
+  /-- the register arguments move at once -/
+  args : t.kit.parallelMove t.kit.temp (regMoves t.kit.conv.args srcs) = .ok argCode
+  /-- the results move at once -/
+  results : t.kit.parallelMove t.kit.temp (resultMoves dsts t.kit.conv.results) = .ok resultCode
+  /-- the pattern -/
+  shape : pat = t.kit.stackArgCode srcs ++ argCode ++ [t.kit.call sym] ++ resultCode
+
+theorem selectCall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {sym : String}
+    {srcs : List (Src (Spot t.Reg))} {dsts : List (Spot t.Reg)} {pat : List t.Instr}
+    (h : t.kit.selectCall ctx sym srcs dsts = .ok pat) :
+    ∃ argCode resultCode, t.CallPattern sym srcs dsts argCode resultCode pat := by
+  simp only [SelKit.selectCall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+  split at h
+  · cases h
+  rename_i few
+  split at h
+  · cases h
+  rename_i distinct
+  split at h
+  · cases h
+  rename_i argCode hargs
+  split at h
+  · cases h
+  rename_i resultCode hresults
+  cases h
+  exact ⟨argCode, resultCode, by simp at few; omega, by simpa using distinct, hargs, hresults, rfl⟩
+
+/-- A run that keeps the stack pointer in bounds keeps it in wider bounds. -/
+theorem SpWithin.widen {t : SelTarget} {env : t.Env} {state : t.State} {steps low high low' high' : Nat}
+    (within : t.SpWithin env state steps low high) (hlow : low' ≤ low) (hhigh : high ≤ high') :
+    t.SpWithin env state steps low' high' := fun k s hk hs => (within k s hk hs).widen hlow hhigh
+
+/-- What code writes it writes whatever the next address is set to after it. -/
+theorem Writes.withPc {t : SelTarget} (laws : t.Laws) {regs : List t.Reg} {words : List Nat}
+    {state next : t.State} (writes : t.Writes regs words state next) (addr : BitVec 64) :
+    t.Writes regs words state (t.withPc next addr) := by
+  refine ⟨⟨fun r h => ?_, fun r h => ?_, ?_, ?_⟩, fun a h => ?_, ?_, fun h a => ?_⟩ <;>
+    simp only [laws.regs_withPc, laws.world_withPc, laws.exitStatus_withPc, laws.mem_withPc,
+      laws.undef_withPc]
+  · exact writes.regs r h
+  · exact writes.defRegs r h
+  · exact writes.world
+  · exact writes.exitStatus
+  · exact writes.bytes a h
+  · exact writes.regions
+  · exact writes.defined h a
+
+/-- **The pattern of a call simulates Lin's step.** From a state that agrees with Lin at a `call`,
+at the start of its pattern, the machine places the arguments, runs the call and the callee, and
+moves the results, reaching the start of the next pattern in a state that agrees with Lin's state
+after the call; or the callee ends the process at an `exit`. While the callee runs, the stack
+pointer stays in its stack, which lies in the call's stack below the frame. -/
+theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+    {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
+    (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
+    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts)) :
+    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
+  obtain ⟨junk, hstep⟩ := at_.step
+  have placed := at_.placed
+  have ok := select_ok placed.selected
+  have agrees := at_.at_.agrees
+  have frameTop : frameAt.sp.toNat + (t.frameOf image.fn).stackBytes = frameAt.top := agrees.frameTop
+  have lowLe := agrees.stackWritable.1
+  have := at_.stack; have := at_.low; have noWrap := agrees.noWrap
+  have symStack : (t.frameOf image.fn).stackBytes + image.placement.symbolStack sym ≤
+      t.stackNeed image.placement image.fn := by
+    unfold stackNeed
+    apply Nat.add_le_add_left; apply le_foldr_max
+    exact List.mem_map.mpr ⟨_, List.mem_of_getElem? hget, rfl⟩
+  obtain ⟨outLe, outBelow⟩ := outArgWords_le laws hget
+  have dataLe := (frame_words (t.frameOf image.fn)).2.2.2
+  -- the pattern and Lin's step
+  obtain ⟨pat, hpat, -, hat, hnext⟩ := pattern_at placed.selected hget
+  obtain ⟨argCode, resultCode, shape⟩ := selectCall_ok hpat
+  obtain ⟨outcome, vals, hcall, hvals, rfl⟩ := lin_step_call hget hstep
+  rw [shape.shape] at hat hnext
+  have parts := PieceAt.append hat
+  have parts' := PieceAt.append parts.1
+  -- the arguments, in `stepCode` and so on the machine
+  obtain ⟨mid, runArgs, placedArgs⟩ := call_args_run laws patterns ok agrees hget shape.args
+  obtain ⟨first, hfirst, withinFirst⟩ := (runArgs.codeSteps parts'.1 agrees.spIn).machine laws
+    (placed.placedIn at_.at_.codeIn) agrees.running (agrees.spIn.of_sp runArgs.sp)
+  rw [show codeAddr image.placement image.asm (t.patternStart image.fn lin.pc) = t.pc mach from
+    at_.at_.pc.symm, laws.withPc_pc] at hfirst withinFirst
+  let index := t.patternStart image.fn lin.pc +
+    (t.kit.stackArgCode (args.map (t.kit.ctxOf image.fn).src) ++ argCode).length
+  let callState := t.withPc mid (codeAddr image.placement image.asm index)
+  obtain ⟨regsPre, wordsPre, writesPre, whichPre, wordsIn⟩ := placedArgs.writes
+  have preCall : t.CallPre image.fn frameAt mach callState :=
+    ⟨regsPre, wordsPre, writesPre.withPc laws _, by rw [laws.regs_withPc]; exact runArgs.sp,
+      whichPre, fun w hw => by
+        obtain ⟨i, lt, rfl⟩ := wordsIn w hw
+        simp only [Lin.Operand.evalList, List.length_map] at lt; omega⟩
+  have agreesCall := agrees_at_call laws agrees preCall
+  -- the call and the callee
+  let call : t.CallFrom := ⟨callState, index, sym, frameAt.sp, Lin.Operand.evalList lin.vals args,
+    lin.mem, frameAt.hidden (t.frameOf image.fn)⟩
+  have ready : t.CallReady image call :=
+    { instr := by
+        show image.instrs[index]? = _; simpa [index] using parts'.2 0 (by simp)
+      called := mem_callSyms hget
+      pc := laws.pc_withPc _ _
+      running := agreesCall.running
+      codeIn := ((placed.placedIn at_.at_.codeIn).of_kept (MemKept.of_stepN laws first hfirst)).codeIn
+      sp := agreesCall.sp
+      aligned := agreesCall.inBody.aligned
+      below := show image.placement.symbolStack sym + t.retBytes ≤ frameAt.sp.toNat by omega
+      writable := writable_sub agreesCall.stackWritable.2
+        (show frameAt.low ≤ frameAt.sp.toNat - image.placement.symbolStack sym by omega)
+        (show frameAt.sp.toNat - image.placement.symbolStack sym + image.placement.symbolStack sym ≤
+          frameAt.low + (frameAt.top - frameAt.low) by omega)
+      defined := agreesCall.defined
+      keptDefined := agreesCall.keptDefined
+      args := ⟨fun i h h' => by rw [laws.regs_withPc]; exact placedArgs.args.regArgs i h h',
+        fun i h above => by
+          have := placedArgs.args.stackArgs i h above
+          show t.wordAt (t.withPc mid (codeAddr image.placement image.asm index)) frameAt.sp _ =
+            some (Lin.Operand.evalList lin.vals args)[i]
+          simp only [wordAt, load8, anyUndef, laws.mem_withPc, laws.undef_withPc] at this ⊢
+          exact this⟩
+      argsFit := by simp only [call, Lin.Operand.evalList, List.length_map]; omega
+      view := agreesCall.mem
+      hiddenStack := fun a h => by
+        simp only [call, inRange, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact FrameAt.below_hidden frameTop (by omega) (by omega) }
+  obtain ⟨bytes, hpatch, -⟩ := placed.placed
+  obtain ⟨addr, haddr⟩ := laws.call_symbol image.placement image.instrs image.asm bytes index sym
+    placed.assembled hpatch ready.instr
+  have room := placed.callees.stackRoom sym (mem_callSyms hget) addr _ _ _ _ haddr hcall
+  obtain ⟨steps, final, hrun, withinCall, hcase⟩ := call_runs laws patterns placed ready (by
+    rw [show t.world callState = lin.world from agreesCall.world]; exact hcall)
+  have ran : t.stepN image.env (first + steps) mach = some final := by
+    rw [stepN_add, hfirst, Option.bind_some]; exact hrun
+  have within := withinFirst.append hfirst (withinCall.widen
+    (show frameAt.low ≤ frameAt.sp.toNat - image.placement.symbolStack sym by omega)
+    (show frameAt.sp.toNat ≤ frameAt.top by omega))
+  rcases hcase with exit | early
+  · -- the callee returned: the frame is as before the call, and the results move
+    have made : t.CallMade image.fn frameAt lin mach callState final outcome :=
+      ⟨agrees, preCall, ⟨_, _, exit, room,
+        show frameAt.low + image.placement.symbolStack sym ≤ frameAt.sp.toNat by omega⟩,
+        placed.callees.keepsRegions sym (mem_callSyms hget) _ _ _ _ hcall⟩
+    have back := agrees_after_callee laws made
+    have distinct := allDistinct_nodup shape.distinct
+    obtain ⟨after, runResults, moved⟩ := call_results_run laws patterns (final := final)
+      ⟨back.inBody, fun loc h => instr_locOk ok hget (by simpa [defsOf] using h), distinct,
+        ⟨(setVals_getElem hvals (List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) distinct)).1,
+          by simpa using shape.few⟩, exit.results⟩ shape.results
+    refine Reached.done laws placed ⟨ran, within, exit.pc, exit.running,
+      ((placed.placedIn at_.at_.codeIn).of_kept (MemKept.of_stepN laws _ ran)).codeIn⟩ ?_
+      (agrees_after_call laws ok made hget hvals moved)
+    have := runResults.codeSteps parts.2 back.spIn
+    have start : t.patternStart image.fn lin.pc + (t.kit.stackArgCode
+        (args.map (t.kit.ctxOf image.fn).src) ++ argCode ++ [t.kit.call sym]).length = index + 1 := by
+      simp [index]; omega
+    have stop : index + 1 + resultCode.length = t.patternStart image.fn (lin.pc + 1) := by
+      rw [hnext]; simp [index]; omega
+    rw [start, stop] at this; exact this
+  · exact ⟨first + steps, final, ran, within, .inr (early.extend (List.prefix_refl _))⟩
 
 end SelTarget
 
