@@ -1411,4 +1411,157 @@ theorem bin_shiftI {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
   · exact moveTo_plain _ (by decide) (by simp) i hi
   · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
 
+/-- Moving the count into `rcx` and shifting `r11` by it computes Lin's shift in `r11`. -/
+theorem run_shiftCL {state : MachState} {x y : BitVec 64} (src : Src) (sop : ShiftOp) (op : BinOp)
+    (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr))
+    (lhsHeld : state.regs .r11 = some x) (rhsHeld : state.srcValue src = some y) :
+    ∃ next, execStraight (moveTo .r11 (.reg .rcx) src ++ [.shiftCL sop .r11]) state = some next ∧
+      next.regs .r11 = some (op.eval x y) ∧ Writes [.rcx, .r11] [] state next := by
+  obtain ⟨m, run, countHeld, writes, -⟩ := run_moveTo_reg .r11 .rcx src rhsHeld
+  have lhsHeld' : m.regs .r11 = some x := by rw [writes.regs _ (by decide)]; exact lhsHeld
+  have value : (sop.eval x (y.toNat % 256 % 64) m.flags).value = op.eval x y := by
+    rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact shiftOp_shl x y _
+    · exact shiftOp_shr x y _
+  refine ⟨{ m.setReg .r11 (sop.eval x (y.toNat % 256 % 64) m.flags).value with
+    flags := (sop.eval x (y.toNat % 256 % 64) m.flags).flags, rip := m.rip }, ?_, ?_,
+    writes.trans (((Writes.setReg m .r11 _).trans (Writes.ripFlags _ _ _)).mono (by simp)
+      (by simp))⟩
+  · rw [execStraight_append, run, Option.bind_some]
+    simp [execStraight, execPlain, countHeld, lhsHeld']
+  · simp only [MachState.setReg, ite_true]; rw [value]
+
+/-- The spot of a location is a register exactly when the location is that register. -/
+theorem spot_isReg {fn : Lin.Fn (Loc Reg)} (dst : Loc Reg) (r : Reg) :
+    ((SelCtx.ofFn fn).spot dst).isReg r = true ↔ dst = .reg r := by
+  cases dst <;> simp [SelCtx.spot, Spot.isReg]
+
+/-- **The pattern of a shift by a register computes Lin's shift**, giving `rcx` back when it is
+live after the instruction. -/
+theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {sop : ShiftOp}
+    (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr)) {keep : Bool}
+    (hkeep : keep = (SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) .rcx)
+    (shape : pat = moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+      (if keep then [.movRR .r10 .rcx] else []) ++ moveTo .r11 (.reg .rcx) ((SelCtx.ofFn fn).src rhs) ++
+      [.shiftCL sop .r11] ++ (if keep then [.movRR .rcx .r10] else []) ++
+      finish ((SelCtx.ofFn fn).spot dst)) :
+    BinRan fn frameAt lin.pc mach pat dst [.rcx] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+  obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
+  have rhsOk := h.operandOk rhs rhsUsed
+  have inFrame := h.agrees.inFrame
+  obtain ⟨m1, run1, held1, writes1, -⟩ := run_moveTo_reg .r11 .r11 _ (h.srcValue lhs lhsUsed)
+  have rhsKept : ∀ {regs : List Reg} {m : MachState}, Writes regs [] mach m →
+      (∀ r ∈ regs, r = .r10 ∨ r = .r11) →
+      m.srcValue ((SelCtx.ofFn fn).src rhs) = some (rhs.eval lin.vals) := by
+    intro regs m writes scratch
+    rw [srcValue_kept inFrame writes (fun e => by rcases scratch _ e with e | e <;> cases e) rhsOk
+      (fun r e hr => by
+        have := operand_not_scratch rhsOk r e
+        rcases scratch r hr with rfl | rfl <;> simp_all) rfl]
+    exact h.srcValue rhs rhsUsed
+  have plainCode : ∀ i ∈ moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+      moveTo .r11 (.reg .rcx) ((SelCtx.ofFn fn).src rhs) ++ [.shiftCL sop .r11] ++
+      [.movRR .r10 .rcx, .movRR .rcx .r10], i.plain = true := by
+    intro i hi
+    simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
+    rcases hi with ((hi | hi) | rfl) | rfl | rfl
+    · exact moveTo_plain _ (by decide) (by simp) i hi
+    · exact moveTo_plain _ (by decide) (by simp) i hi
+    all_goals simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
+  cases keep with
+  | false =>
+    -- `rcx` is dead after the instruction or its destination
+    simp only [Bool.false_eq_true, ite_false, List.append_nil] at shape
+    obtain ⟨m3, run3, held3, writes3⟩ :=
+      run_shiftCL _ sop op hop held1 (rhsKept writes1 (by simp))
+    obtain ⟨next, ran, holds, writes⟩ := run_result inFrame dstOk (writes1.trans writes3)
+      (by decide) .r11 held3
+    refine ⟨⟨next, ?_, holds, writes.mono (by intro r hr; simp at hr ⊢; grind) (by simp), ?_⟩, ?_⟩
+    · rw [shape, List.append_assoc, List.append_assoc, execStraight_append, run1, Option.bind_some,
+        ← List.append_assoc, execStraight_append, run3, Option.bind_some]
+      exact ran
+    · intro r hr
+      simp only [List.mem_singleton] at hr; subst hr
+      cases dead : (SelCtx.ofFn fn).live.regLiveAfter lin.pc .rcx
+      · exact .inr (.inl rfl)
+      · have isDst : ((SelCtx.ofFn fn).spot dst).isReg .rcx = true := by
+          simpa [SelCtx.keeps, dead] using hkeep
+        exact .inl ((spot_isReg dst .rcx).mp isDst).symm
+    · intro i hi
+      rw [shape] at hi
+      rcases List.mem_append.mp hi with hi | hi
+      · exact plainCode i (by
+          simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi ⊢; grind)
+      · exact finish_plain dstOk .r11 i hi
+  | true =>
+    -- `rcx` is live after and not the destination: it waits in `r10`
+    simp only [ite_true] at shape
+    have both : (SelCtx.ofFn fn).live.regLiveAfter lin.pc .rcx = true ∧
+        ((SelCtx.ofFn fn).spot dst).isReg .rcx = false := by
+      simpa [SelCtx.keeps] using hkeep.symm
+    obtain ⟨liveAfter, notDst⟩ := both
+    have succ : lin.pc + 1 ∈ Backend.successors (SelCtx.ofFn fn).live.code lin.pc
+        (instrIndex (.bin dst op lhs rhs)) := by simp [successors_next _ _ (.bin dst op lhs rhs) trivial]
+    have rcxLive : ((SelCtx.ofFn fn).live.liveBefore (lin.pc + 1)).contains
+        (locIndex (.reg .rcx)) = true := by
+      have code : (SelCtx.ofFn fn).live.code[lin.pc]? = some (instrIndex (.bin dst op lhs rhs)) := by
+        simp [SelCtx.ofFn, liveInfo, h.get]
+      simpa [LiveInfo.regLiveAfter, code, LiveInfo.liveAfter, Backend.successors, instrIndex,
+        locIndex] using liveAfter
+    have rcxBefore : ((SelCtx.ofFn fn).live.liveBefore lin.pc).contains
+        (locIndex (.reg .rcx)) = true := by
+      rcases (liveAt (select_ok h.sel) h.get).after _ succ _ rcxLive with isDef | before
+      · simp only [Backend.defsOf, List.mem_singleton] at isDef
+        exact absurd ((spot_isReg (fn := fn) dst .rcx).mpr isDef.symm) (by simp [notDst])
+      · exact before
+    have rcxHeld : m1.regs .rcx = some (lin.vals (.reg .rcx)) := by
+      rw [writes1.regs _ (by decide)]; exact h.agrees.live _ rcxBefore
+    let m2 : MachState := { m1.setReg .r10 (lin.vals (.reg .rcx)) with rip := m1.rip }
+    have writes2 : Writes [.r10] [] m1 m2 := writes_setRegRip _ _ _ _
+    obtain ⟨m3, run3, held3, writes3⟩ := run_shiftCL _ sop op hop
+      (by rw [writes2.regs _ (by decide)]; exact held1)
+      (rhsKept (writes1.trans writes2) (by simp))
+    have saved : m3.regs .r10 = some (lin.vals (.reg .rcx)) := by
+      rw [writes3.regs _ (by decide)]; simp [m2, MachState.setReg]
+    let m4 : MachState := { m3.setReg .rcx (lin.vals (.reg .rcx)) with rip := m3.rip }
+    have held4 : m4.regs .r11 = some (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+      simp [m4, MachState.setReg, held3]
+    have writes4 := ((writes1.trans writes2).trans writes3).trans
+      (writes_setRegRip m3 .rcx (lin.vals (.reg .rcx)) m3.rip)
+    obtain ⟨next, ran, holds, writes5, -⟩ :=
+      run_storeLoc (inFrame.writes writes4 (by decide)) dstOk .r11 .r11 held4
+    have notWritten : Reg.rcx ∉ locRegs dst := fun hr => by
+      have : dst = .reg .rcx := by cases dst <;> simp_all [locRegs]
+      exact absurd ((spot_isReg (fn := fn) dst .rcx).mpr this) (by simp [notDst])
+    have runSave : execStraight (moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+        [.movRR .r10 .rcx]) mach = some m2 := by
+      rw [execStraight_append, run1, Option.bind_some]
+      simp [execStraight, execPlain, rcxHeld, m2]
+    have runBack : execStraight [.movRR .rcx .r10] m3 = some m4 := by
+      simp [execStraight, execPlain, saved, m4]
+    refine ⟨⟨next, ?_, holds, (writes4.trans writes5).mono (by intro r hr; simp at hr ⊢; grind)
+      (by simp), ?_⟩, ?_⟩
+    · rw [show pat = (moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++ [.movRR .r10 .rcx]) ++
+          ((moveTo .r11 (.reg .rcx) ((SelCtx.ofFn fn).src rhs) ++ [.shiftCL sop .r11]) ++
+            ([.movRR .rcx .r10] ++ finish ((SelCtx.ofFn fn).spot dst))) by rw [shape]; simp,
+        execStraight_append, runSave, Option.bind_some, execStraight_append, run3, Option.bind_some,
+        execStraight_append, runBack, Option.bind_some]
+      exact ran
+    · intro r hr
+      simp only [List.mem_singleton] at hr; subst hr
+      right; right
+      have original := h.agrees.live _ rcxBefore
+      simp only [SelCtx.spot, MachState.spotValue] at original
+      rw [writes5.regs _ notWritten, original]
+      simp [m4, MachState.setReg]
+    · intro i hi
+      rw [shape] at hi
+      rcases List.mem_append.mp hi with hi | hi
+      · exact plainCode i (by
+          simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi ⊢; grind)
+      · exact finish_plain dstOk .r11 i hi
+
 end Millipede.X64
