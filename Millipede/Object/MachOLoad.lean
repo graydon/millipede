@@ -108,7 +108,7 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   let segments : List (List UInt8) := cmds.filter (readLe · 0 4 = lcSegment64)
   let mapped : List (List UInt8) := segments.filter (readLe · 64 4 ≠ 0)
   if let some problem := (mapped.filterMap (segmentProblem file slide)).head? then throw problem
-  let some text := segments.find? (fun cmd => (cmd.drop 8).take 16 = name16 "__TEXT")
+  let some text := segments.find? (fun cmd => (cmd.drop 8).take 16 = field16 textSegment)
     | throw "no __TEXT segment"
   let some main := cmds.find? (readLe · 0 4 = lcMain) | throw "no entry"
   let some symtab := cmds.find? (readLe · 0 4 = lcSymtab) | throw "no symbol table"

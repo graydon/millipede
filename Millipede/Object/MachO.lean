@@ -88,9 +88,28 @@ def stubSize : Nat := 24
 
 /-! ## Headers and load commands -/
 
-/-- The 16-byte field of a name: its bytes padded with zeros and cut at 16. -/
-def name16 (name : String) : List UInt8 :=
-  (name.toUTF8.toList ++ zeros 16).take 16
+/-- The 16-byte field of some bytes: the bytes padded with zeros and cut at 16. -/
+def field16 (bytes : List UInt8) : List UInt8 :=
+  (bytes ++ zeros 16).take 16
+
+/-- The ASCII bytes of a name, which the writer spells out so that proofs can compare names. -/
+def ascii (codes : List Nat) : List UInt8 :=
+  codes.map UInt8.ofNat
+
+/-- The names of segments: `__TEXT`, `__DATA`, `__RODATA`, `__BSS`, `__PAGEZERO` and
+`__LINKEDIT`. -/
+def textSegment : List UInt8 := ascii [95, 95, 84, 69, 88, 84]
+@[inherit_doc textSegment] def dataSegment : List UInt8 := ascii [95, 95, 68, 65, 84, 65]
+@[inherit_doc textSegment] def rodataSegment : List UInt8 := ascii [95, 95, 82, 79, 68, 65, 84, 65]
+@[inherit_doc textSegment] def bssSegment : List UInt8 := ascii [95, 95, 66, 83, 83]
+@[inherit_doc textSegment] def pageZeroSegment : List UInt8 :=
+  ascii [95, 95, 80, 65, 71, 69, 90, 69, 82, 79]
+@[inherit_doc textSegment] def linkEditSegment : List UInt8 :=
+  ascii [95, 95, 76, 73, 78, 75, 69, 68, 73, 84]
+
+/-- The names of sections: `__stubs` and `__got`. -/
+def stubsSection : List UInt8 := ascii [95, 95, 115, 116, 117, 98, 115]
+@[inherit_doc stubsSection] def gotSection : List UInt8 := ascii [95, 95, 103, 111, 116]
 
 /-- The 32 bytes of a file header for arm64 with a file type, a number of load commands, their
 total size and flags. -/
@@ -132,7 +151,7 @@ structure SectionHeader where
 
 /-- The 80 bytes of a section header. -/
 def SectionHeader.bytes (header : SectionHeader) : List UInt8 :=
-  header.sectname ++ header.segname ++ le 8 header.addr ++ le 8 header.size ++
+  field16 header.sectname ++ field16 header.segname ++ le 8 header.addr ++ le 8 header.size ++
     le 4 header.offset ++ le 4 header.align ++ le 4 header.reloff ++ le 4 header.nreloc ++
     le 4 header.flags ++ le 4 header.reserved1 ++ le 4 header.reserved2 ++ le 4 0
 
@@ -155,7 +174,7 @@ structure SegmentCommand where
 
 /-- The bytes of a segment command, its sections' headers after it. -/
 def SegmentCommand.bytes (seg : SegmentCommand) : List UInt8 :=
-  command lcSegment64 (seg.segname ++ le 8 seg.vmaddr ++ le 8 seg.vmsize ++ le 8 seg.fileoff ++
+  command lcSegment64 (field16 seg.segname ++ le 8 seg.vmaddr ++ le 8 seg.vmsize ++ le 8 seg.fileoff ++
     le 8 seg.filesize ++ le 4 seg.prot ++ le 4 seg.prot ++ le 4 seg.sections.length ++ le 4 0 ++
     (seg.sections.map SectionHeader.bytes).flatten)
 
@@ -200,10 +219,17 @@ def sectName : SectionKind → String
   | .data => "__data"
   | .bss => "__bss"
 
-/-- The name of the segment of a kind. -/
-def segName : SectionKind → String
-  | .text | .rodata => "__TEXT"
-  | .data | .bss => "__DATA"
+/-- The bytes of the name of the section of a kind, `sectName`. -/
+def sectNameBytes : SectionKind → List UInt8
+  | .text => ascii [95, 95, 116, 101, 120, 116]
+  | .rodata => ascii [95, 95, 99, 111, 110, 115, 116]
+  | .data => ascii [95, 95, 100, 97, 116, 97]
+  | .bss => ascii [95, 95, 98, 115, 115]
+
+/-- The name of the segment of a kind in a relocatable object. -/
+def segName : SectionKind → List UInt8
+  | .text | .rodata => textSegment
+  | .data | .bss => dataSegment
 
 /-- The type and attributes of the section of a kind. -/
 def sectionFlags : SectionKind → Nat
@@ -319,7 +345,7 @@ def layout (obj : Object) : Layout :=
 /-- The header of the `k`-th section of an object's file. -/
 def objectSectionHeader (obj : Object) (k : Nat) : SectionHeader :=
   let placed : PlacedSection := (layout obj).placed.getD k default
-  { sectname := name16 (sectName placed.sec.kind), segname := name16 (segName placed.sec.kind),
+  { sectname := field16 (sectNameBytes placed.sec.kind), segname := field16 (segName placed.sec.kind),
     addr := placed.addr, size := placed.sec.bytes.length,
     offset := if placed.sec.kind = .bss then 0 else (layout obj).dataStart + placed.addr,
     align := Nat.log2 placed.sec.align,
@@ -328,16 +354,18 @@ def objectSectionHeader (obj : Object) (k : Nat) : SectionHeader :=
     nreloc := (sectionRelocs obj k).length, flags := sectionFlags placed.sec.kind,
     reserved1 := 0, reserved2 := 0 }
 
+/-- The one segment command of an object's file, holding its sections. -/
+def objectSegment (obj : Object) : SegmentCommand :=
+  { segname := field16 [], vmaddr := 0, vmsize := (layout obj).bodies.length,
+    fileoff := (layout obj).dataStart, filesize := (layout obj).bodies.length, prot := 7,
+    sections := (List.range obj.sections.length).map (objectSectionHeader obj) }
+
 /-- The load commands of an object's file: its one segment, the build version, the symbol table
 and the symbol table's index. -/
 def objectCommands (obj : Object) : List (List UInt8) :=
-  let fileLayout : Layout := layout obj
-  [{ segname := name16 "", vmaddr := 0, vmsize := fileLayout.bodies.length,
-     fileoff := fileLayout.dataStart, filesize := fileLayout.bodies.length, prot := 7,
-     sections := (List.range obj.sections.length).map (objectSectionHeader obj) :
-     SegmentCommand }.bytes,
+  [(objectSegment obj).bytes,
    buildVersionCommand,
-   symtabCommand fileLayout.symStart obj.symbols.length fileLayout.strStart
+   symtabCommand (layout obj).symStart obj.symbols.length (layout obj).strStart
      (paddedTable (symbolNames obj)).length,
    Dysymtab.bytes { nlocal := rankCount obj 0, nextdef := rankCount obj 1,
                     nundef := rankCount obj 2 }]
@@ -363,11 +391,11 @@ def relocatableBytes (obj : Object) : List UInt8 :=
 /-! ## Executables -/
 
 /-- The name of the segment of an executable that holds a kind. -/
-def executableSegName : SectionKind → String
-  | .text => "__TEXT"
-  | .rodata => "__RODATA"
-  | .data => "__DATA"
-  | .bss => "__BSS"
+def executableSegName : SectionKind → List UInt8
+  | .text => textSegment
+  | .rodata => rodataSegment
+  | .data => dataSegment
+  | .bss => bssSegment
 
 /-- The permissions of the segment of a kind: read and execute code, read constant data, read and
 write data. -/
@@ -386,9 +414,9 @@ structure SectionSpot where
   offset : Nat
 
 /-- A section of an executable segment with its name, place, type and indirect symbols. -/
-def executableSection (kind : SectionKind) (sectname : String) (spot : SectionSpot)
+def executableSection (kind : SectionKind) (sectname : List UInt8) (spot : SectionSpot)
     (flags : Nat) : SectionHeader :=
-  { sectname := name16 sectname, segname := name16 (executableSegName kind), addr := spot.addr,
+  { sectname := field16 sectname, segname := field16 (executableSegName kind), addr := spot.addr,
     size := spot.size, offset := spot.offset, align := 3, reloff := 0, nreloc := 0, flags,
     reserved1 := 0, reserved2 := 0 }
 
@@ -403,19 +431,19 @@ def segmentSections (count : Nat) (placed : PlacedSegment) : List SectionHeader 
     ({ addr := segment.vaddr, size := part, offset := placed.offset },
      { addr := segment.vaddr + part, size := segment.memSize - part,
        offset := placed.offset + part })
-  if count = 0 then [executableSection segment.kind (sectName segment.kind) whole
+  if count = 0 then [executableSection segment.kind (sectNameBytes segment.kind) whole
     (sectionFlags segment.kind)]
   else match segment.kind with
     | .text =>
-      [{ executableSection .text "__stubs" (split (stubSize * count)).1
+      [{ executableSection .text stubsSection (split (stubSize * count)).1
            (codeAttributes + sSymbolStubs) with align := 2, reserved2 := stubSize },
-       { executableSection .text "__text" (split (stubSize * count)).2 codeAttributes with
+       { executableSection .text (sectNameBytes .text) (split (stubSize * count)).2 codeAttributes with
            align := 2 }]
     | .data =>
-      [{ executableSection .data "__got" (split (8 * count)).1 sNonLazyPointers with
+      [{ executableSection .data gotSection (split (8 * count)).1 sNonLazyPointers with
            reserved1 := count },
-       executableSection .data "__data" (split (8 * count)).2 0]
-    | kind => [executableSection kind (sectName kind) whole (sectionFlags kind)]
+       executableSection .data (sectNameBytes .data) (split (8 * count)).2 0]
+    | kind => [executableSection kind (sectNameBytes kind) whole (sectionFlags kind)]
 
 /-- The segments of an image as the executable places them, after the first page, which holds
 the header and the load commands. -/
@@ -434,7 +462,7 @@ which holds code, also maps the file from its start. -/
 def imageSegmentCommand (image : Image) (index : Nat) (placed : PlacedSegment) : SegmentCommand :=
   let segment : Segment := placed.segment
   let start : Nat := if index = 0 then placed.offset else 0
-  { segname := name16 (executableSegName segment.kind),
+  { segname := field16 (executableSegName segment.kind),
     vmaddr := segment.vaddr - start, vmsize := alignUp (start + segment.memSize) pageSize,
     fileoff := if segment.kind = .bss then 0 else placed.offset - start,
     filesize := if segment.kind = .bss then 0 else start + segment.bytes.length,
@@ -502,11 +530,11 @@ def executableCommands (image : Image) : List (List UInt8) :=
   let lastEnd : Nat := (image.segments.map fun segment => segment.vaddr + segment.memSize).foldl
     max 0
   let count : Nat := image.imports.length
-  ({ segname := name16 "__PAGEZERO", vmaddr := 0, vmsize := textBase image, fileoff := 0,
+  ({ segname := field16 pageZeroSegment, vmaddr := 0, vmsize := textBase image, fileoff := 0,
      filesize := 0, prot := 0, sections := [] } : SegmentCommand).bytes ::
   ((List.range image.segments.length).zip (placedImage image)).map
     (fun (index, placed) => (imageSegmentCommand image index placed).bytes) ++
-  [({ segname := name16 "__LINKEDIT", vmaddr := alignUp lastEnd pageSize,
+  [({ segname := field16 linkEditSegment, vmaddr := alignUp lastEnd pageSize,
       vmsize := alignUp editSize pageSize, fileoff := editOff, filesize := editSize, prot := 1,
       sections := [] } : SegmentCommand).bytes,
    command lcDyldInfoOnly (le 4 0 ++ le 4 0 ++ le 4 editOff ++ le 4 edit.bind.length ++

@@ -126,6 +126,18 @@ theorem readLe_eq (file : List UInt8) (offset count : Nat) :
       have first : file[offset]? = some byte := by rw [← List.head?_drop, h]; rfl
       simp [next, first, Core.Layout.bytesToNat]
 
+/-- Reading from the bytes after `pos` is reading `pos` bytes further into the file. -/
+theorem readLe_drop (file : List UInt8) (pos offset count : Nat) :
+    readLe (file.drop pos) offset count = readLe file (pos + offset) count := by
+  simp [readLe_eq]
+
+/-- A field that lies in the first part of a file reads the same from that part. -/
+theorem readLe_append_left {front back : List UInt8} {offset count : Nat}
+    (inside : offset + count ≤ front.length) :
+    readLe (front ++ back) offset count = readLe front offset count := by
+  rw [readLe_eq, readLe_eq, List.drop_append_of_le_length (by omega),
+    List.take_append_of_le_length (by simp; omega)]
+
 /-- Dropping `n` bytes from a field of `count` bytes and what follows it, when `count ≤ n`. -/
 theorem drop_le_append {count n : Nat} (value : Nat) (rest : List UInt8) (h : count ≤ n) :
     (le count value ++ rest).drop n = rest.drop (n - count) := by

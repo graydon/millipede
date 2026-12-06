@@ -7,7 +7,8 @@ public import Millipede.Object.MachO
 
 The reader gives the `Obj.Object` of a 64-bit Mach-O relocatable file for arm64, so that
 Millipede's linker can take objects from disk. It walks the load commands, reads every section of
-the first segment command, the symbol table and each section's relocations. It refuses debugging
+the first segment command, which it names by their kinds since the linker places sections by
+kind, the symbol table and each section's relocations. It refuses debugging
 and common symbols, a relocation that names no symbol, and a relocation type other than
 `ARM64_RELOC_BRANCH26` and `ARM64_RELOC_UNSIGNED`, whose addend is the word the relocation
 patches. Reading what the writer writes gives the object in the writer's form, `normalize`, as
@@ -44,13 +45,13 @@ def sectionHeaders (cmd : List UInt8) : List SectionHeader :=
 def sectionKind (header : SectionHeader) : SectionKind :=
   if header.flags % 256 = sZerofill then .bss
   else if header.flags / 0x400 % 2 = 1 || header.flags / 0x80000000 % 2 = 1 then .text
-  else if header.segname = name16 "__TEXT" then .rodata
+  else if header.segname = field16 textSegment then .rodata
   else .data
 
 /-- The section of a header of a file. -/
 def readSection (file : List UInt8) (header : SectionHeader) : Except String Section := do
   if header.align ≥ 64 then throw "a section's alignment is too large"
-  pure { name := ← readName header.sectname 0, kind := sectionKind header,
+  pure { name := sectName (sectionKind header), kind := sectionKind header,
          align := 2 ^ header.align,
          bytes := if header.flags % 256 = sZerofill then zeros header.size
                   else (file.drop header.offset).take header.size }
