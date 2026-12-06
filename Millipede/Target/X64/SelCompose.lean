@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.SelRunsIn
+public import Millipede.Target.X64.SelCallPat
 
 /-!
 # The pieces of selection compose
@@ -61,25 +61,6 @@ theorem assemble_offset_zero {instrs : List Instr} {asm : AsmOut}
     · cases h
       exact assembleUnchecked_offset_zero instrs asm hout
     · cases h
-
-/-- Agreement does not depend on `rip`. -/
-theorem Agrees.withRip {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (hagree : Agrees ctx frameAt lin mach) (rip : BitVec 64) :
-    Agrees ctx frameAt lin { mach with rip } := by
-  cases hagree
-  constructor <;> assumption
-
-/-- In an agreeing state `rsp` is the body's, which lies in the call's stack. -/
-theorem Agrees.rspIn {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (hagree : Agrees ctx frameAt lin mach) :
-    RspIn frameAt.low frameAt.top mach :=
-  ⟨frameAt.rsp, hagree.rsp, hagree.stackWritable.1, by have := hagree.frameTop; omega⟩
-
-/-- An early exit stays one against an outcome whose events extend the outcome's. -/
-theorem ExitedEarly.extend {outcome outcome' : CallOutcome 64} {final : MachState}
-    (hexit : ExitedEarly outcome final) (hworld : outcome.world <+: outcome'.world) :
-    ExitedEarly outcome' final :=
-  ⟨hexit.ended, hexit.eventsPrefix.trans hworld, hexit.lastExits⟩
 
 /-! ## Lin's events only grow -/
 
