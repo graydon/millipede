@@ -36,6 +36,9 @@ deriving instance ToExpr for Core.Ty, Core.TyList
 deriving instance ToExpr for Core.Sig
 deriving instance ToExpr for Core.Place, Core.Exp, Core.ExpList
 deriving instance Repr for Core.Place, Core.Exp, Core.ExpList
+deriving instance ToExpr for Core.GenericParam
+deriving instance ToExpr for Core.GenericArg
+deriving instance ToExpr for Core.Instance
 deriving instance ToExpr for Core.Fn
 deriving instance Repr for Core.Fn
 

@@ -25,6 +25,16 @@ it.
 
 namespace Millipede.Core
 
+/-- What the declaration of a generic function adds to its signature and cost: its parameters
+and its bound on stack. Its body is not part of it: the compile of each instance reads the body
+from the unit of the module that defines the function. This is data. -/
+structure GenericDecl where
+  /-- the parameters, which the signature names by `Generic.typeHole` and `Generic.sizeHole` -/
+  params : List GenericParam
+  /-- the bound on the stack bytes of one call of an instance, a linear function in the named
+  quantities of `Generic.quantity` -/
+  stack : LinExpr
+
 /-- A declaration: what a caller knows of an exported function. This is data, the public
 interface of the function, and an importer is rebuilt only when it changes. -/
 structure Decl where
@@ -43,6 +53,10 @@ structure Decl where
   /-- whether `cost` and `stack` bound a call; false when the function, or one it calls, calls a
   C function, whose cost and stack Millipede does not know -/
   bounded : Bool := true
+  /-- the parameters and stack bound of a generic function, whose `sig` then names the
+  parameters, whose `cost` is a linear function in the named quantities of `Generic.quantity`,
+  and whose `stack` is unused; none for a function that is not generic -/
+  generic : Option GenericDecl := none
   deriving Inhabited
 
 /-- The interface of a compiled module: its name and the declarations of its exports. This is

@@ -1,0 +1,210 @@
+module
+
+public import Millipede.Tests.E2EPrograms
+meta import Millipede.Tests.E2EPrograms
+
+/-!
+# Generic functions compiled as instances
+
+A program of three Core modules written by hand, which checks that generic functions are compiled
+one instance at a time from their declarations. `gA` defines the generic functions `gA_fill`,
+generic over a type `T` and a size `n`, which writes `x` into every element of an `Arr T n`, and
+`gA_total`, generic over `n`, which sums an `Arr UInt64 n`. `gB` fills the words of the root with
+7 through the instance of `gA_fill` at `UInt64` and 4. `gC` fills the bytes of the root with 3
+through the instance at `UInt8` and 16, fills the words again through the instance `gB` uses, and
+exits with the total of the words plus one byte, 31.
+
+Each module is compiled by `Driver.compileUnit` against the interfaces of the modules before it,
+and the units list the instances they call. `Driver.withInstances` collects the lists, removes
+the duplicate, and compiles each instance once from `gA`'s declaration of the generic function,
+placing its unit after `gA`'s.
+The declaration of a generic function holds its parameters, signature and bounds, and the unit
+of its module holds its body, which only the compile of its instances reads. The guards check the
+instance symbols, that the program runs on the machine model as the source
+reactor does, and that an instance of an unknown generic function, an instance whose arguments
+do not fit, and an instance whose generic function no unit defines are refused. Seeding a bug in
+`Core.Ty.inst`, such as leaving the element type of an array as it was, makes the guard on the
+run fail, and removing the duplicate check makes the guard on the number of instance units
+fail.
+-/
+
+@[expose] public section
+
+namespace Millipede.Tests.Generic
+
+open Millipede.Core
+open Millipede.Tests.E2E
+
+/-- The type parameter `T` of `gA_fill`. -/
+def tyT : Ty := Generic.typeHole 0
+
+/-- The size parameter `n`, the first of `gA_fill`'s sizes and the only one of `gA_total`'s. -/
+def sizeN (k : Nat) : Nat := Generic.sizeHole k
+
+/-- `gA_fill (a : &mut Arr T n) (x : T) : Unit`, which writes `x` into every element of `a`. -/
+def fill : Fn where
+  name := "gA_fill"
+  sig := ⟨[.ref true (.arr tyT (sizeN 1)), tyT], .unit⟩
+  params := [.type "T", .size "n"]
+  body :=
+    .loop .usize (.lit .usize 0) (.lit .usize (sizeN 1)) (sizeN 1) <|
+      -- the counter is 0, `x` 1, `a` 2
+      .assign (.index (.deref (.var 2)) (.var 0)) (.atom (.var 1))
+
+/-- `gA_total (a : &Arr UInt64 n) : UInt64`, the wrapping sum of the elements of `a`. -/
+def total : Fn where
+  name := "gA_total"
+  sig := ⟨[.ref false (.arr .u64 (sizeN 0))], .u64⟩
+  params := [.size "n"]
+  body :=
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    -- the sum is 0, `a` 1
+    .seq (.loop .usize (.lit .usize 0) (.lit .usize (sizeN 0)) (sizeN 0) <|
+      -- the counter is 0, the sum 1, `a` 2
+      .letIn .u64 (.read (.index (.deref (.var 2)) (.var 0))) <|
+      -- the element is 0, the counter 1, the sum 2
+      .assign (.var 2) (.bin .addW .u64 (.var 2) (.var 0)))
+    (.atom (.var 0))
+
+/-- The module `gA`, which defines the two generic functions. -/
+def moduleA : Module := { name := "gA", fns := [fill, total], imports := [] }
+
+/-- The root of the program: four words and sixteen bytes. -/
+def rootTy : Ty := .struct (.cons (.arr .u64 4) (.cons (.arr .u8 16) .nil)) false
+
+/-- The instance of `gA_fill` at `UInt64` and 4. -/
+def fillWords : Instance := { generic := "gA_fill", args := [.type .u64, .size 4] }
+
+/-- The instance of `gA_fill` at `UInt8` and 16. -/
+def fillBytes : Instance := { generic := "gA_fill", args := [.type .u8, .size 16] }
+
+/-- The instance of `gA_total` at 4. -/
+def total4 : Instance := { generic := "gA_total", args := [.size 4] }
+
+/-- A call of the instance of `gA_fill` under `inst` on field `field` of the root, behind the
+reference in variable `root`, with the value `x`. -/
+def callFill (inst : Instance) (elem : Ty) (len field root : Nat) (x : Atom) : Exp :=
+  let target : Ty := .arr elem len
+  .letIn (.ref true target) (.borrow true (.field (.deref (.var root)) field)) <|
+    -- the reference is 0
+    .call (.fn inst.symbol) ⟨[.ref true target, elem], .unit⟩ [.var 0, x]
+
+/-- `gB_init (r : &mut Root)`: fill the words with 7. -/
+def initB : Fn where
+  name := "gB_init"
+  sig := ⟨[.ref true rootTy], .unit⟩
+  body := callFill fillWords .u64 4 0 0 (.lit .u64 7)
+
+/-- The module `gB`, which calls the instance of `gA_fill` at `UInt64` and 4. -/
+def moduleB : Module :=
+  { name := "gB", fns := [initB], imports := [], instances := [fillWords] }
+
+/-- `gC_step (r : &mut Root)`: fill the bytes with 3 and the words with 7, then exit with the
+total of the words plus the byte at index 5. -/
+def stepC : Fn where
+  name := "gC_step"
+  sig := ⟨[.ref true rootTy], .unit⟩
+  body :=
+    .seq (callFill fillBytes .u8 16 1 0 (.lit .u8 3)) <|
+    .seq (callFill fillWords .u64 4 0 0 (.lit .u64 7)) <|
+    .letIn .u64 (.letIn (.ref false (.arr .u64 4)) (.borrow false (.field (.deref (.var 0)) 0))
+        (.call (.fn total4.symbol) ⟨[.ref false (.arr .u64 4)], .u64⟩ [.var 0])) <|
+    -- the total is 0, the root 1
+    .letIn .u8 (.read (.index (.field (.deref (.var 1)) 1) (.lit .usize 5))) <|
+    -- the byte is 0, the total 1
+    .letIn .u64 (.un .toU64 .u8 (.var 0)) <|
+    .letIn .u64 (.bin .addW .u64 (.var 2) (.var 0)) <|
+    .letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.var 0]) (.atom .unit)
+
+/-- The module `gC`, which calls three instances, one of them also called by `gB`. -/
+def moduleC : Module :=
+  { name := "gC", fns := [stepC], imports := [], instances := [fillBytes, fillWords, total4] }
+
+/-- The units of `gA`, `gB` and `gC`, each compiled against the interfaces before it. -/
+def sourceUnits : Except String (List CompiledUnit) := do
+  let a ← Driver.compileUnit X64.linuxToolchain [] moduleA
+  let b ← Driver.compileUnit X64.linuxToolchain a.interface.exports moduleB
+  let c ← Driver.compileUnit X64.linuxToolchain (a.interface.exports ++ b.interface.exports)
+    moduleC
+  return [a, b, c]
+
+/-- The instance of `request` as a Core module, for the source meanings. -/
+def instanceModule (request : Instance) (generic : Fn) : Module :=
+  { name := request.symbol, fns := [generic.inst request.symbol request.args], imports := [] }
+
+/-- The program, linked from the three units and the units of their instances. -/
+def program : TestProgram where
+  entry := { name := "generic", root := rootTy, init := "gB_init", step := "gC_step" }
+  units := do
+    Driver.withInstances X64.linuxToolchain (← sourceUnits)
+  meaning oracle :=
+    let a := Link.moduleEnv .w64 oracle (fun _ _ _ => none) moduleA
+    let instances := [(fillWords, fill), (fillBytes, fill), (total4, total)].foldl
+      (fun env (request, generic) =>
+        Link.moduleEnv .w64 oracle env (instanceModule request generic)) a
+    let b := Link.moduleEnv .w64 oracle instances moduleB
+    Link.moduleEnv .w64 oracle b moduleC
+
+/-- The names of the units of the program, in link order. -/
+def unitNames : List String :=
+  match program.units with
+  | .ok units => units.map (·.interface.name)
+  | .error message => [message]
+
+-- each instance is compiled once, under the generic function's symbol and its arguments' keys
+#guard unitNames = ["gA", "gA_fill$w$4", "gA_fill$b$16", "gA_total$4", "gB", "gC"]
+
+-- the source reactor exits with 31, and the machine model agrees with it within the bounds
+#guard runFromStart program =
+  some ([{ call := { name := .syscall 60, args := [31], bytesIn := [] },
+           answer := { result := 0, bytesOut := [] } }], true)
+#guard machineAgrees program
+
+/-- The declaration of `gA_fill` that `gA` publishes. -/
+def fillDecl : Option Decl := do
+  let units ← sourceUnits.toOption
+  let a ← units.head?
+  Decl.find? a.interface.exports "gA_fill"
+
+-- the declaration holds the parameters and no body, and its cost is a function of the parameters
+#guard (fillDecl.bind (·.generic)).map (·.params) = some [.type "T", .size "n"]
+#guard (fillDecl.map fun decl => (decl.cost.terms.map (·.1)).contains "n") = some true
+
+/-- The message with which `Driver.compileUnit` refuses `module` against `gA`'s interface, or
+the empty string. -/
+def refusal (module : Module) : String :=
+  match Driver.compileUnit X64.linuxToolchain [] moduleA with
+  | .error message => message
+  | .ok a =>
+    match Driver.compileUnit X64.linuxToolchain a.interface.exports module with
+    | .error message => message
+    | .ok _ => ""
+
+-- an instance of a function that is not generic or not declared is refused
+#guard (refusal { moduleB with instances := [{ fillWords with generic := "gA_nothing" }] }
+  ).startsWith "imports: the module calls gA_nothing"
+-- an instance whose arguments do not fit its generic function's parameters is refused
+#guard (refusal { moduleB with instances := [{ fillWords with args := [.size 4, .size 4] }] }
+  ).startsWith "instances: the arguments of an instance of gA_fill"
+-- an instance at a linear type is refused
+#guard (refusal { moduleB with instances := [{ fillWords with
+    args := [.type (Ty.result .u64 .u64), .size 4] }] }).startsWith "instances:"
+
+/-- The message with which the driver refuses the instances of `gB` and `gC` without `gA`. -/
+def missingOwner : String :=
+  match sourceUnits with
+  | .ok units =>
+    match Driver.withInstances X64.linuxToolchain (units.drop 1) with
+    | .error message => message
+    | .ok _ => ""
+  | .error message => message
+
+-- an instance whose generic function no unit defines is refused at the link
+#guard missingOwner.startsWith "instance: no unit defines the generic function gA_fill"
+
+-- the symbols of instances differ when an argument differs and agree when all agree
+#guard fillWords.symbol ≠ fillBytes.symbol
+#guard fillWords.symbol = (Instance.mk "gA_fill" [.type .u64, .size 4]).symbol
+#guard (Ty.arr .u8 12).key ≠ (Ty.arr (.arr .u8 1) 2).key
+
+end Millipede.Tests.Generic

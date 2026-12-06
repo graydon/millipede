@@ -39,6 +39,7 @@ open Lean Elab Command Term Meta
 open Millipede.Core
 
 deriving instance ToExpr for Core.LinExpr
+deriving instance ToExpr for Core.GenericDecl
 deriving instance ToExpr for Core.Decl
 deriving instance ToExpr for Core.Interface
 
