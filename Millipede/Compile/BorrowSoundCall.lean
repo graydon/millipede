@@ -27,16 +27,17 @@ open Millipede.Core
 
 /-! ## Encoded values hold no reference -/
 
-theorem mapM_some_mem {α β : Type} {f : α → Option β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ x ∈ xs, ∃ y, f x = some y
-  | [], _, _, x, hx => by simp at hx
-  | a :: xs, ys, h, x, hx => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨y, hy, ys', hys, rfl⟩ := h
-    rcases List.mem_cons.mp hx with rfl | hx
-    · exact ⟨y, hy⟩
-    · exact mapM_some_mem hys x hx
+/-- The values a map over a list succeeds on hold no reference when every value it succeeds on
+holds none. -/
+theorem allPointBelow_of_mapM {α : Type} {f : Val → Option α}
+    (hf : ∀ v c, f v = some c → refFree v = true) :
+    ∀ {vs : List Val} {out : List α}, vs.mapM f = some out → allPointBelow 0 vs = true
+  | [], _, _ => rfl
+  | v :: vs, out, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨c, hc, cs, hcs, _⟩ := h
+    simp only [allPointBelow, Bool.and_eq_true]
+    exact ⟨hf v c hc, allPointBelow_of_mapM hf hcs⟩
 
 mutual
 theorem encode_refFree (width : Width) :
@@ -44,10 +45,7 @@ theorem encode_refFree (width : Width) :
   | .unit, v, _, h | .scalar _, v, _, h => by cases v <;> simp [Ty.encode] at h; rfl
   | .arr elem _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
-    obtain ⟨_, chunks, hchunks, _⟩ := h
-    refine allPointBelow_of_forall fun x hx => ?_
-    obtain ⟨c, hc⟩ := mapM_some_mem hchunks x hx
-    exact encode_refFree width elem x c hc
+    exact allPointBelow_of_mapM (encode_refFree width elem) h.2.choose_spec.1
   | .struct fields _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
     obtain ⟨enc, henc, _⟩ := h
@@ -59,9 +57,7 @@ theorem encode_refFree (width : Width) :
   | .ref _ _, _, _, h | .slice _ _, _, _, h => by simp [Ty.encode] at h
   | .slots elem _, v, _, h => by
     cases v <;> simp [Ty.encode] at h
-    obtain ⟨_, chunks, hchunks, _⟩ := h
-    refine allPointBelow_of_forall fun x hx => ?_
-    obtain ⟨c, hc⟩ := mapM_some_mem hchunks x hx
+    refine allPointBelow_of_mapM (fun x c hc => ?_) h.2.choose_spec.1
     unfold Layout.slotCellBytes at hc
     split at hc <;> (try simp only [Option.map_eq_some_iff, reduceCtorEq] at hc)
     · rfl
@@ -141,28 +137,7 @@ theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApar
   induction hsub with
   | slnil => rfl
   | cons a _ ih => simp_all [heldApart]
-  | cons_cons a hs ih =>
-    simp only [heldApart, Bool.and_eq_true, List.all_eq_true] at h ⊢
-    exact ⟨fun y hy => h.1 y (hs.subset hy), ih h.2⟩
-
-mutual
-theorem pointsBelow_of_held {lvl : Nat} :
-    ∀ {v : Val}, (∀ x ∈ held v, x.span.path.root < lvl) → pointsBelow lvl v = true
-  | .unit, _ | .scalar .., _ => rfl
-  | .agg elems, h => allPointBelow_of_heldElems 0 h
-  | .enum _ payload, h => pointsBelow_of_held (v := payload) h
-  | .ref target, h => by simpa [pointsBelow, held] using h
-  | .slice array _ _, h => by simpa [pointsBelow, held] using h
-theorem allPointBelow_of_heldElems {lvl : Nat} :
-    ∀ (k : Nat) {vs : List Val}, (∀ x ∈ heldElems k vs, x.span.path.root < lvl) →
-      allPointBelow lvl vs = true
-  | _, [], _ => rfl
-  | k, v :: vs, h => by
-    simp only [heldElems, List.mem_append, List.mem_map] at h
-    simp only [allPointBelow, Bool.and_eq_true]
-    exact ⟨pointsBelow_of_held fun x hx => h ⟨k :: x.sel, x.span⟩ (.inl ⟨x, hx, rfl⟩),
-      allPointBelow_of_heldElems (k + 1) fun x hx => h x (.inr hx)⟩
-end
+  | cons_cons a hs ih => simp_all [heldApart]; exact fun x hx => h.1 x (hs.subset hx)
 
 /-- Writing a value without references into a cell without references leaves none. -/
 theorem set_refFree {cell new c : Val} {sel : List Nat} (hc : refFree cell = true)
@@ -323,9 +298,15 @@ theorem call_refFree {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom
   · exact hcalls _ (by simp [Exp.callees]) passed world r hpassed h
   all_goals exact callExtern_refFree h
 
-theorem typeOf_call_result {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
-    {t : Option Ty} (h : Check.typeOf c (.call callee sig args) = .ok t) : t = some sig.result := by
+/-- A call the types accept has its signature's result type, and its signature has a word
+convention. -/
+theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
+    {t : Option Ty} (h : Check.typeOf c (.call callee sig args) = .ok t) :
+    t = some sig.result ∧ ∃ conv, Lower.Convention.ofSig c.width sig = .ok conv := by
   simp only [Check.typeOf] at h
+  split at h
+  · exact absurd h throw_ne_ok
+  refine ⟨?_, _, ‹_›⟩
   repeat' split at h
   all_goals
     first
@@ -337,15 +318,6 @@ theorem typeOf_call_result {c : Check.Ctx} {callee : Callee} {sig : Sig} {args :
        | (obtain ⟨_, h, _⟩ := bind_eq_ok h; exact absurd h throw_ne_ok)
        | exact absurd h throw_ne_ok)
     | exact absurd h throw_ne_ok
-
-/-- A call the types accept has a signature with a word convention. -/
-theorem typeOf_call_conv {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
-    {t : Option Ty} (h : Check.typeOf c (.call callee sig args) = .ok t) :
-    ∃ conv, Lower.Convention.ofSig c.width sig = .ok conv := by
-  simp only [Check.typeOf] at h
-  split at h
-  · exact absurd h throw_ne_ok
-  · exact ⟨_, ‹_›⟩
 
 theorem borrowExp_call_nil {c : Check.Ctx} {loans : List Loan} {live : List Nat}
     {callee : Callee} {sig : Sig} {args : List Atom} {t : List Target}
@@ -480,7 +452,7 @@ theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Ato
   · cases hpass
   · -- a value of a type without references
     cases hpass
-    have := (ofSig_ok (typeOf_call_conv ht).choose_spec).1 ty (List.mem_of_getElem? hty)
+    have := (ofSig_ok (typeOf_call ht).2.choose_spec).1 ty (List.mem_of_getElem? hty)
     exact refFree_of_shapeOk (by cases ty <;> simp_all [paramTyOk, Ty.isByRef])
       (hshape i ty _ hty hv)
 
@@ -500,7 +472,7 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
   · simp only [cvisits, List.mem_singleton] at hcv; subst hcv; exact good_iff.mpr hgood
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain rfl := typeOf_call_result ht
+  obtain rfl := (typeOf_call ht).1
   obtain rfl := borrowExp_call_nil hb
   simp only [Exp.eval] at hout
   split at hout <;> try simp at hout
@@ -516,7 +488,7 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
     (fun _ h => h) (fun _ h => h) hwb
   refine post_normal.mpr ⟨sig.result, [], ht, hb, ?_⟩
   have := (hinv.ofCells (st' := { st' with world := r.world, steps := st.steps + 1 })
-    rfl).pushRefFree hres (ofSig_ok (typeOf_call_conv ht).choose_spec).2 .local
+    rfl).pushRefFree hres (ofSig_ok (typeOf_call ht).2.choose_spec).2 .local
     (g.liveAfter ++ [g.ctx.vars.length]) fun x hx hlt => List.mem_append_left _ (mem_live_push hx hlt)
   exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
 

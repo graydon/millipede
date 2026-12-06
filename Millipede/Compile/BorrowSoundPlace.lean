@@ -30,18 +30,6 @@ theorem allPointBelow_iff {lvl : Nat} :
   | [] => by simp [allPointBelow]
   | v :: vs => by simp [allPointBelow, allPointBelow_iff (vs := vs)]
 
-/-- A part of a value without references holds none. -/
-theorem get_refFree : ∀ {cell : Val} {sel : List Nat} {w : Val}, refFree cell = true →
-    cell.get sel = some w → refFree w = true
-  | _, [], _, hc, h => by simp_all [Val.get]
-  | .agg elems, k :: rest, w, hc, h => by
-    simp only [Val.get] at h
-    split at h
-    · exact get_refFree (allPointBelow_iff.mp hc _ (List.mem_of_getElem? ‹_›)) h
-    · cases h
-  | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
-  | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.get] at h
-
 /-- Selecting a path in two parts selects the second part in the value the first selects. -/
 theorem Val.get_append : ∀ (v : Val) (a b : List Nat), v.get (a ++ b) = (v.get a).bind (·.get b)
   | v, [], b => by simp [Val.get]
@@ -80,6 +68,32 @@ theorem heldElems_get : ∀ (j : Nat) (elems : List Val) (k : Nat) {elem : Val},
     obtain ⟨z, hz, hspan⟩ := heldElems_get (j + 1) es k (by simpa using h) y hy
     exact ⟨z, by simp [heldElems, hz], hspan⟩
 end
+
+mutual
+/-- A value whose references point below a level points below it. -/
+theorem pointsBelow_of_held {lvl : Nat} :
+    ∀ {v : Val}, (∀ x ∈ held v, x.span.path.root < lvl) → pointsBelow lvl v = true
+  | .unit, _ | .scalar .., _ => rfl
+  | .agg elems, h => allPointBelow_of_heldElems 0 h
+  | .enum _ payload, h => pointsBelow_of_held (v := payload) h
+  | .ref target, h => by simpa [pointsBelow, held] using h
+  | .slice array _ _, h => by simpa [pointsBelow, held] using h
+theorem allPointBelow_of_heldElems {lvl : Nat} :
+    ∀ (k : Nat) {vs : List Val}, (∀ x ∈ heldElems k vs, x.span.path.root < lvl) →
+      allPointBelow lvl vs = true
+  | _, [], _ => rfl
+  | k, v :: vs, h => by
+    simp only [heldElems, List.mem_append, List.mem_map] at h
+    simp only [allPointBelow, Bool.and_eq_true]
+    exact ⟨pointsBelow_of_held fun x hx => h ⟨k :: x.sel, x.span⟩ (.inl ⟨x, hx, rfl⟩),
+      allPointBelow_of_heldElems (k + 1) fun x hx => h x (.inr hx)⟩
+end
+
+/-- A part of a value without references holds none. -/
+theorem get_refFree {cell : Val} {sel : List Nat} {w : Val} (hc : refFree cell = true)
+    (h : cell.get sel = some w) : refFree w = true :=
+  pointsBelow_of_held fun x hx => by
+    simpa [held_of_refFree _ hc] using (held_get h x hx).choose_spec.1
 
 /-- The value at a path is selected from its root's cell. -/
 theorem State.get_eq (st : State) (path : Path) :
@@ -185,26 +199,20 @@ references. -/
 theorem holdsRef_of_shapeOk {t : Ty} {v : Val} (h : shapeOk t v = true) (hv : refFree v = true) :
     Lower.Ty.holdsRef t = false := by
   cases t with
-  | ref _ _ | slice _ _ =>
-    cases v <;> simp_all [shapeOk, refFree, pointsBelow]
+  | ref _ _ | slice _ _ => cases v <;> simp_all [shapeOk, refFree, pointsBelow]
   | struct fs l =>
-    cases hp : refPair fs l with
-    | some ab =>
-      obtain ⟨rfl, rfl⟩ := refPair_eq hp
-      obtain ⟨_, _, p, q, rfl⟩ := shapeOk_pair h
-      simp [refFree, pointsBelow, allPointBelow] at hv
-    | none => simp_all [shapeOk]
+    cases hp : refPair fs l
+    · simp_all [shapeOk]
+    obtain ⟨rfl, rfl⟩ := refPair_eq hp
+    obtain ⟨_, _, p, q, rfl⟩ := shapeOk_pair h
+    simp [refFree, pointsBelow, allPointBelow] at hv
   | _ => simp_all [shapeOk]
 
 /-- The type of a place depends only on the variables and the word's width. -/
 theorem placeTy_congr {c c' : Check.Ctx} (hv : c.vars = c'.vars) (hw : c.width = c'.width) :
     ∀ p, Check.placeTy c p = Check.placeTy c' p
   | .var idx => by simp [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hv]
-  | .field base k | .deref base => by
-    have ih := placeTy_congr hv hw base
-    simp only [Check.placeTy] at ih ⊢
-    simp only [Check.placeWritable.placeTy, ih]
-  | .index base a => by
+  | .field base _ | .deref base | .index base _ => by
     have ih := placeTy_congr hv hw base
     simp only [Check.placeTy] at ih ⊢
     simp only [Check.placeWritable.placeTy, ih, Check.expectAtom, Check.atomTy, Check.Ctx.var, hv,

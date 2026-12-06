@@ -27,8 +27,8 @@ structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
   targets : ∀ v ∈ e.targets, refFree v = true
   /-- a parameter of a type that passes the rule about references has its type's shape -/
   shapes : ∀ p ∈ tys.zip e.params, paramTyOk p.1 = true → shapeOk p.1 p.2 = true
-  /-- a parameter holds at most one reference -/
-  one : ∀ v ∈ e.params, (held v).length ≤ 1
+  /-- the references of a parameter are apart -/
+  apart : ∀ v ∈ e.params, heldApart (held v) = true
   /-- the references point at the target cells -/
   below : ∀ v ∈ e.params, ∀ x ∈ held v,
     next ≤ x.span.path.root ∧ x.span.path.root < next + e.targets.length
@@ -53,12 +53,12 @@ theorem entrySpec :
       have hheld := held_of_refFree _ hv
       refine ⟨by simp [ih.len], ih.targets, List.forall_mem_cons.mpr ⟨fun hok =>
         shapeOk_of_refFree (by cases ty <;> simp_all [paramTyOk]) hv, ih.shapes⟩,
-        List.forall_mem_cons.mpr ⟨by simp [hheld], ih.one⟩,
+        List.forall_mem_cons.mpr ⟨by simp [hheld, heldApart], ih.apart⟩,
         List.forall_mem_cons.mpr ⟨by simp [hheld], ih.below⟩, .cons (by simp [hheld]) ih.distinct⟩
     -- a reference or slice parameter points at its own target cell `next`
     all_goals
       refine ⟨by simp [ih.len], List.forall_mem_cons.mpr ⟨hv, ih.targets⟩, ?_,
-        List.forall_mem_cons.mpr ⟨by simp [held], ih.one⟩, List.forall_mem_cons.mpr
+        List.forall_mem_cons.mpr ⟨by simp [held, heldApart], ih.apart⟩, List.forall_mem_cons.mpr
           ⟨by simp [held], fun w hw x hx => ?_⟩, .cons (fun w hw x hx y hy => ?_) ih.distinct⟩
       · exact List.forall_mem_cons.mpr ⟨by simp [shapeOk, paramTyOk], ih.shapes⟩
       · have := ih.below w hw x hx; simp only [List.length_cons]; omega
@@ -146,9 +146,7 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   · intro w hw
     simp only [List.mem_append, List.mem_reverse] at hw
     rcases hw with hw | hw
-    · refine ⟨?_, fun x hx => htarget _ (by simpa using (spec.below w hw x hx).2)⟩
-      match hl : held w, spec.one w hw with
-      | [], _ | [_], _ => rfl
+    · exact ⟨spec.apart w hw, fun x hx => htarget _ (by simpa using (spec.below w hw x hx).2)⟩
     · simp [held_of_refFree _ (spec.targets w hw), heldApart]
   · intro h ty w hty hw
     have hlt : h < entry.params.length := hvars ▸ Ghost.varTy_lt hty
