@@ -236,16 +236,7 @@ theorem DestOk.root {alloc : Alloc} {ty : Ty} {path : Path}
     (h : DestOk run scope alloc fst ty dest (.place path)) :
     path.root < (cellsOf run scope).length := by
   have place := h.place path rfl
-  cases dest with
-  | slot n | pair n | none =>
-    obtain ⟨-, c, hc, -⟩ := place
-    exact (cellAt_index hc).1
-  | mem a o =>
-    have home := place.1
-    unfold homeIn pathHome at home
-    split at home
-    · next hc => exact (cellAt_index hc).1
-    · simp at home
+  cases dest <;> simp only [homeIn, pathHome] at place <;> (try split at place) <;> grind [cellAt]
 
 /-- A destination in a scope is one in the scope with one more variable whose storage lies above
 the allocation state: its slots and bytes are not the variable's, and a place's home is the

@@ -168,18 +168,6 @@ theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} 
       MonadExceptOf.throw, bind, Except.bind]
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
-/-- How the borrow checker sees a loop: its body in the context with the counter bound, with the
-levels the loop uses live after it. -/
-theorem borrowed_loop {chk : Checked} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter (.loop ty lo hi limit body) =
-      .ok result) :
-    ∃ result, Borrow.borrowExp ((chk.ctx.push (.scalar ty) .counter).withLoop true) chk.loans
-      (chk.liveAfter ++ Borrow.usedLevels chk.ctx (.loop ty lo hi limit body)) body = .ok result := by
-  obtain ⟨result, h⟩ := h
-  simp only [Borrow.borrowExp, except_bind_ok] at h
-  obtain ⟨-, -, -, -, r, body, -⟩ := h
-  exact ⟨r, by rw [Borrow.borrowExp_inLoop]; exact body⟩
-
 /-! ## The body's scope -/
 
 /-- `Inv` does not read whether the code is inside a loop. -/
@@ -795,7 +783,12 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
     have ok : r.Ok :=
       { code := codeOk, sim, fits := before.fits, typed := ⟨tyBody, typed⟩
-        borrowed := borrowed_loop before.borrowed, agrees := before.agrees
+        borrowed := by
+          obtain ⟨_, h⟩ := before.borrowed
+          simp only [Borrow.borrowExp, except_bind_ok] at h
+          obtain ⟨-, -, -, -, r, body, -⟩ := h
+          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _).trans body⟩
+        agrees := before.agrees
         callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
           fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩
         dest := before.dest .unit tyUnit, scopeWidth := before.inv.scopeWidth, bits
