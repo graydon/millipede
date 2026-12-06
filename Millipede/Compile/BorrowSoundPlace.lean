@@ -33,37 +33,26 @@ theorem allPointBelow_iff {lvl : Nat} :
 /-- Selecting a path in two parts selects the second part in the value the first selects. -/
 theorem Val.get_append : ∀ (v : Val) (a b : List Nat), v.get (a ++ b) = (v.get a).bind (·.get b)
   | v, [], b => by simp [Val.get]
-  | .agg elems, k :: rest, b => by
-    simp only [List.cons_append, Val.get]
-    cases elems[k]? with
-    | none => rfl
-    | some elem => exact Val.get_append elem rest b
-  | .unit, _ :: _, _ | .scalar .., _ :: _, _ | .enum .., _ :: _, _ | .ref _, _ :: _, _
-  | .slice .., _ :: _, _ => by simp [Val.get]
+  | v, k :: rest, b => by
+    cases v <;> simp only [List.cons_append, Val.get] <;> (try split) <;> simp [Val.get_append]
 
 mutual
 /-- A reference that a part of a value holds is one the value holds. -/
 theorem held_get : ∀ {v : Val} {sel : List Nat} {w : Val}, v.get sel = some w →
     ∀ x ∈ held w, ∃ y ∈ held v, y.span = x.span
   | _, [], _, h, x, hx => by simp [Val.get] at h; subst h; exact ⟨x, hx, rfl⟩
-  | .agg elems, k :: rest, w, h, x, hx => by
-    simp only [Val.get] at h
-    split at h
-    · rename_i elem helem
-      obtain ⟨y, hy, hspan⟩ := held_get h x hx
-      obtain ⟨z, hz, hzspan⟩ := heldElems_get 0 elems k helem y hy
-      exact ⟨z, by simpa [held] using hz, hzspan.trans hspan⟩
-    · cases h
-  | .unit, _ :: _, _, h, _, _ | .scalar .., _ :: _, _, h, _, _ | .enum .., _ :: _, _, h, _, _
-  | .ref _, _ :: _, _, h, _, _ | .slice .., _ :: _, _, h, _, _ => by simp [Val.get] at h
+  | v, k :: rest, w, h, x, hx => by
+    cases v <;> simp only [Val.get, reduceCtorEq] at h
+    split at h <;> try cases h
+    obtain ⟨y, hy, hspan⟩ := held_get h x hx
+    obtain ⟨z, hz, hzspan⟩ := heldElems_get 0 _ k ‹_› y hy
+    exact ⟨z, by simpa [held] using hz, hzspan.trans hspan⟩
 /-- A reference that an element of a list of values holds is one the list holds. -/
 theorem heldElems_get : ∀ (j : Nat) (elems : List Val) (k : Nat) {elem : Val},
     elems[k]? = some elem → ∀ y ∈ held elem, ∃ z ∈ heldElems j elems, z.span = y.span
   | _, [], _, _, h, _, _ => by simp at h
   | j, e :: es, 0, elem, h, y, hy => by
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-    subst h
-    exact ⟨{ y with sel := j :: y.sel }, List.mem_append_left _ (List.mem_map_of_mem hy), rfl⟩
+    cases Option.some.inj h; exact ⟨_, List.mem_append_left _ (List.mem_map_of_mem hy), rfl⟩
   | j, e :: es, k + 1, elem, h, y, hy => by
     obtain ⟨z, hz, hspan⟩ := heldElems_get (j + 1) es k (by simpa using h) y hy
     exact ⟨z, by simp [heldElems, hz], hspan⟩
@@ -255,14 +244,13 @@ theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width : Widt
     have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
     simp only [Place.resolve] at hp
     split at hp <;> cases hp
-    have hcell := cellAt_var (st := st) hinv.len hidx
-    have hroot : st.cells.length - 1 - idx = g.base + level g.ctx idx := by
-      rw [hinv.len]; unfold level; omega
-    rcases hv : st.cells[idx]? with _ | v
-    · simp at hv; omega
-    have hshape := hinv.shapes _ _ v (Ghost.varTy_level hvar) (by rw [hcell, hv])
+    rw [show st.cells.length - 1 - idx = g.base + level g.ctx idx by
+      rw [hinv.len]; unfold level; omega]
+    obtain ⟨v, hv⟩ : ∃ v, st.cellAt (g.base + level g.ctx idx) = some v := by
+      rw [cellAt_var hinv.len hidx]; exact ⟨_, List.getElem?_eq_getElem ‹_›⟩
+    have hshape := hinv.shapes _ _ v (Ghost.varTy_level hvar) hv
     exact ⟨.of_shapeOk hshape, fun w hw => by simp_all [State.get_eq, Val.get],
-      fun hr => by simp [hroot, hcell, hv, refFree_of_shapeOk hr hshape]⟩
+      fun hr => by simp [hv, refFree_of_shapeOk hr hshape]⟩
   | .field base k, t, path, ht, hp => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at ht
     obtain ⟨tb, htb, ht⟩ := bind_eq_ok ht

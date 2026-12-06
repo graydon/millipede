@@ -113,10 +113,7 @@ theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (h
     ∀ (elems : List Val) (k j : Nat), elems[k]? = some elem →
       (heldElems j (elems.set k elem')).Sublist (heldElems j elems)
   | [], _, _, h => by simp at h
-  | e :: es, 0, j, h => by
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-    subst h
-    exact (hsub.map _).append (List.Sublist.refl _)
+  | e :: es, 0, j, h => by cases Option.some.inj h; exact (hsub.map _).append (.refl _)
   | e :: es, k + 1, j, h =>
     (List.Sublist.refl _).append (heldElems_set_sublist hsub es k (j + 1) (by simpa using h))
 
