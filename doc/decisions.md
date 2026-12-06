@@ -92,6 +92,12 @@ do what a C compiler would do, and preserve modularity.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.
+- The audit's scan of forbidden tactics skips an agent's live work tree, which is a checkout of
+  another branch audited on that branch, so one agent's unfinished proof does not turn the gate
+  of the primary checkout red. It skips only a work tree directly in `.claude/worktrees` that git
+  registers and does not mark prunable, whose `.git` file and registration name each other, and
+  under which the checkout tracks no file; seeded cases show that a work tree in the sources, one
+  whose `.git` file is gone, and a made-up `.git` file are all still scanned.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
@@ -106,6 +112,13 @@ do what a C compiler would do, and preserve modularity.
 
 ## Semantics and proofs
 
+- The inliner's substitute copies in and out as a call does: it binds each reference argument and
+  a copy of the value it points at, runs the body on parameters that borrow the copies, and
+  assigns each exclusive copy back through its reference in parameter order. So the substitute
+  keeps a call's meaning even when two arguments name one place, and whether a substitute is
+  right depends only on the callee. A C compiler would pass the pointer through, which needs the
+  borrow checker's guarantee about every caller. A function with a slice parameter or a
+  reference to a linear value is not inlined, because Core cannot copy its target.
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
   as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
 - A function's data block is a memory region that exists from entry to return, as CompCert does.
