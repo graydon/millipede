@@ -7,7 +7,7 @@ public import Millipede.Object.LoaderProofs
 /-!
 # The reactor simulated by the machine
 
-`reactorSim` proves `ReactorSim` for x86-64 Linux from `Pending.ReactorCode.Statement`,
+`reactorSim` proves `ReactorSim` for x86-64 Linux from `ReactorCode.Holds`,
 which says what the build and the loader place: the reactor's code at the entry, patched to reach
 `init` and `step`, and the code of `init` and `step`, which realises their Core meanings within
 their declared stack and cost. The simulation matches the reactor before `init` with the state
@@ -419,9 +419,10 @@ structure ReactorCode (run : HeadlineRun) where
   /-- `step`'s code -/
   stepCode : EntryCode run placement (reactorSteps run.rootBytes).2 step
 
-/-- The claim that the build and the loader place every program's reactor and the code of its
-`init` and `step` as `ReactorCode` says. -/
-def Pending.ReactorCode.Statement : Prop :=
+/-- The build and the loader place every program's reactor and the code of its `init` and `step`
+as `ReactorCode` says. `Millipede.Link.reactorCode_holds` proves it from the claims of the
+passes. -/
+def ReactorCode.Holds : Prop :=
   ∀ run : HeadlineRun, run.Assumptions X64.linux → Nonempty (ReactorCode run)
 
 namespace ReactorCode
@@ -740,7 +741,7 @@ end ReactorCode
 place every program's reactor and the code of its `init` and `step` as `ReactorCode` says. The
 simulation starts matched, answers each step of the reactor within the step bound and keeps the
 stack pointer within the stack bound at matched states and along every answer. -/
-theorem reactorSim (placed : Pending.ReactorCode.Statement) :
+theorem reactorSim (placed : ReactorCode.Holds) :
     ReactorSim X64.linux := by
   intro meaning units entry built oracle config loaded sourceStart assumptions
   let run : HeadlineRun := ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart⟩
@@ -764,12 +765,5 @@ theorem reactorSim (placed : Pending.ReactorCode.Statement) :
     refine ⟨(), steps, state', ran, matched', Or.inl positive, fun k trace reached le run => ?_⟩
     obtain ⟨rsp, held, above, below⟩ := within k reached le (stepN_of_starN run)
     exact code.stackWithin_of_rspIn hasBound ⟨rsp, held, above, below⟩
-
-/-- The headline theorem of x86-64 Linux follows from the claim that the build and the loader
-place the reactor and the code of `init` and `step` as `ReactorCode` says, because the machine
-then simulates the source reactor and is deterministic. -/
-theorem Compose.x64_headline (placed : Pending.ReactorCode.Statement) :
-    Headline.Statement X64.linux :=
-  Compose.headline X64.linux (reactorSim placed) X64.machineSemantics_deterministic
 
 end Millipede.Link

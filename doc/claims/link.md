@@ -2,7 +2,8 @@
 
 These claims of `Millipede/Link/` stand between the headline theorem and the claims of the
 passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x86-64 Linux from
-the second.
+`Millipede.Link.PassClaims`, which bundles `Millipede.Lower.Statement`,
+`Millipede.Inline.Statement` and the last three claims below.
 
 - `Millipede.Link.Headline.Statement`: for every program whose modules a target compiles one at
   a time with `Millipede.Driver.compileUnit`, as `Millipede.Link.Separate` says, and whose units
@@ -13,24 +14,41 @@ the second.
   earlier function of its module, and `init` and `step` keep an invariant of the root. Of the
   loader it assumes that the stack lies above the first page and below `2^47`.
   `Millipede.Link.SourceObligations.safe` proves from these, by the fold over modules of
-  `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claim below,
-  from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
-- `Millipede.Link.Pending.ReactorCode.Statement`: for every run the headline is about on x86-64
-  Linux, the build and the loader place the reactor's code `X64.reactorInstrs` at the entry,
-  assembled and patched to reach `init` and `step`, among pieces of code the loaded memory holds,
-  and place the code of `init` and `step` where those calls reach it, realising each function's
-  Core meaning, as `Millipede.Link.RealisesCore` says, within a stack that fits the stack region
-  and the stack bound and within the step bound. `Millipede.Link.reactorSim` proves from it that
-  the machine simulates the source reactor. Blocked by four proofs. The first places the bytes:
-  the patched bytes of each part lie in the loaded memory where `Millipede.Linker.link_relocation`
-  and `Millipede.Loader.load_executableBytes` put them, the image fitting the executable's fields
-  as `X64.linkElf` checks. The second composes `Millipede.Link.core_realises` over each module's
-  functions with `Millipede.Link.realise_modules`, in the environment `Millipede.Link.canonicalCalls`,
-  and fails as the claims stand: `Millipede.Lower.Statement` fixes only the value bytes of a result
-  narrower than its words, while `X64.ExitOk` asks the callee's code for the exact words the
-  environment gives, so one of the two must change; the writes of the finals are not proved
-  either. The third bounds the instructions of a call, which no claim of the passes does. The
-  fourth reaches the source meanings through `Millipede.Inline.Statement`, because the code is
-  compiled from the module after the inliner. `Millipede/Tests/NonVacuous.lean` checks every
-  premise but the realisations of `init` and `step` on `countdown`, `bumper` and `multi`, and the
-  premises of `core_realises` at a call of `countdown_step`.
+  `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claims
+  below, from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
+- `Millipede.Link.Pending.Cost.Statement`: the code of a function, which realises its symbol's
+  canonical meaning when the symbols its code calls realise theirs within their declared costs,
+  does so within the instructions its own declaration bounds a call by, when that bound is a
+  number. The declaration is `Millipede.Core.Fn.costBound` of the function after the inliner,
+  with each callee's declared cost in place of its name, and the build checks that the code is
+  no longer than the cost model allows for one pass over the body. Blocked by a proof that the
+  selected code of each Core construct takes at most the model's instructions, which no claim of
+  the passes states. The step bound is checked on `countdown`, `bumper` and `multi` by the runs
+  of the machine model in `Millipede/Tests/E2EPrograms.lean`.
+- `Millipede.Link.Pending.Typed.Statement`: the source meaning of each exported function gives
+  only results a call can write as its outcome, as `Millipede.Link.MeaningRepresentable` says:
+  final values whose encodings are as long as the spans of their parameters, a result that
+  encodes, at the hidden buffer's size when it goes through one, and `()` for a result that takes
+  no word. Blocked by a proof that evaluation keeps the types the checks give a body, so that a
+  checked function given values of its parameter types gives back values of its result type and
+  slices of their lengths.
+- `Millipede.Link.Pending.Built.Statement`: for every run the headline is about on x86-64 Linux,
+  the build and the loader give what `Millipede.Link.ProgramBuilt` lists. For each module, in link
+  order, each function compiled as `Millipede.Link.FnBuild` says: lowered and compiled from the
+  inliner's output, its patched bytes placed at its symbol's address, its calls made at their
+  callees' signatures, calling no C function, its data block aligned in its frame, its stack and
+  cost those of its declaration, and each import a function of an earlier module. For the
+  reactor, its code assembled and patched at the entry, and the stacks and costs of `init` and
+  `step` within the stack region and the program's bounds. Blocked by four proofs. The first
+  places the bytes: the patched bytes of each function lie in the loaded memory where
+  `Millipede.Linker.link_relocation` and `Millipede.Loader.load_executableBytes` put them. The
+  second reads the stages of `Millipede.Driver.compileUnit` and `Millipede.Link.linkUnits` for
+  each function and each declaration. The third shows that the inliner's output passes the checks
+  and that the meaning of a function's symbol is its body's in the environment of the whole
+  program, which needs the symbols of the program's functions to be distinct. The fourth rules
+  out a call of C, which `Millipede.Lower.Statement` needs the canonical environment to answer,
+  and the agreement of each system call with the model, which `Millipede.Lower.SyscallAgrees`
+  states and no check enforces. `Millipede/Tests/NonVacuous.lean` checks the data of the
+  reactor's code on `countdown`, `bumper` and `multi`, and the premises of
+  `Millipede.Link.core_realises`, which `Millipede.Link.FnBuild` supplies, at a call of
+  `countdown_step`.

@@ -690,8 +690,8 @@ def bumperCompiles : Bool :=
 
 /-! ## What the build places for the reactor
 
-`Pending.ReactorCode.Statement` asks of the build and the loader that they place the reactor's
-code and the code of `init` and `step`. Every premise of `ReactorCode` but the realisations of
+`ReactorCode.Holds` asks of the build and the loader that they place the reactor's code and the
+code of `init` and `step`. Every premise of `ReactorCode` but the realisations of
 `init` and `step` is a fact about data, which `reactorCodeHolds` computes on `countdown`, `bumper`
 and `multi`, with `init` and `step` given the stack and cost their declarations state.
 `entryCode_of_check` and `stubPlaced_of_check` show that the checks imply the premises. -/

@@ -18,8 +18,8 @@ The four properties then follow from the theorems of `Millipede.Link.Simulation`
 `ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
 
 For x86-64 Linux, `Millipede.Link.reactorSim` proves `ReactorSim` from what the build and the
-loader place, `Pending.ReactorCode.Statement`, and `Millipede.Link.Compose.x64_headline` joins
-the two.
+loader place, `ReactorCode.Holds`, which `Millipede.Link.reactorCode_holds` proves from the claims
+of the passes, and `Millipede.Link.Compose.x64_headline` joins the two.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
