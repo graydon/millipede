@@ -56,7 +56,8 @@ structure Span where
 def Span.contains (span : Span) (a : Nat) : Bool := span.addr ≤ a && a < span.addr + span.len
 
 /-- Whether two spans share no address. -/
-def Span.disjoint (s t : Span) : Bool := s.addr + s.len ≤ t.addr || t.addr + t.len ≤ s.addr
+def Span.disjoint (s t : Span) : Bool :=
+  s.len == 0 || t.len == 0 || s.addr + s.len ≤ t.addr || t.addr + t.len ≤ s.addr
 
 /-- Whether memory holds `bytes` at `addr` and they may be accessed as a span says. -/
 def holdsBytes (mem : Memory) (addr : Nat) (bytes : List UInt8) (exclusive : Bool) : Bool :=

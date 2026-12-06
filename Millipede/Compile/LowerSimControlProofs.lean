@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimControl
 public import Millipede.Compile.LowerSimFresh
+public import Millipede.Compile.LowerSimScope
 
 /-!
 # Proofs of the simulation of control
