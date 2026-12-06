@@ -19,10 +19,10 @@ caller's proof never unfolds a callee.
 A value is represented in memory by its encoding, `Core.Ty.encode`, with padding zero. A scalar
 argument word is its number, a reference is the address of its target's encoding and a slice is
 the address of the encoding of its elements and their number. An aggregate of at most one word is
-the little-endian number of its bytes. Only the bytes of an argument narrower than a word count,
-because a C caller leaves the bytes above them unspecified. A result of at most two words is its
-bytes read as two such numbers. A wider result is written through the hidden pointer, the first
-argument word.
+the little-endian number of its bytes. A result of at most two words is its bytes read as one or
+two such numbers. Only the bytes of a value narrower than its words count, in an argument and in
+a result alike, because C leaves the bytes above them unspecified. A wider result is written
+through the hidden pointer, the first argument word.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists from
 its entry to its return, placed by the stack oracle in the free stack, a set of addresses that no
@@ -157,7 +157,9 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
   ⟨words.length == conv.argWords && args.represents && hiddenOk && exclusiveApart spans, spans⟩
 
 /-- Whether the result words `results` and memory `mem` represent the Core result `v` of type
-`ty` under the result class `cls`, where `words` are the call's argument words. -/
+`ty` under the result class `cls`, where `words` are the call's argument words. Word `k` carries
+the bytes of the encoding from `8 * k`, and only those bytes count, because a C callee leaves the
+bytes above a narrow result unspecified. -/
 def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
@@ -165,7 +167,9 @@ def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (wo
   | .words count _ =>
     match ty.encode width v with
     | some bytes =>
-      results == (List.range count).map fun k => Layout.bytesToNat (Layout.window bytes (8 * k) 8)
+      results.length == count && (List.range count).all fun k =>
+        let piece := Layout.window bytes (8 * k) 8
+        results.getD k 0 % 2 ^ (8 * piece.length) == Layout.bytesToNat piece
     | none => false
   | .hidden _ =>
     match ty.encode width v, words with
