@@ -166,6 +166,8 @@ def effects : Flat.Fn :=
 
 #guard (flatRun effects [0x636261]).map (·.results) == some [0xc6c4c2, 8]
 #guard agrees effects [0x636261]
+#guard (flatRun effects [0x636261]).map (·.world.map (·.call.args)) == some [[1, 3], [0, 2]]
+#guard (flatRun effects [0x636261]).map (·.world.map (·.call.bytesIn)) == some [[0x61, 0x62, 0x63], []]
 
 /-- A function without results that falls off the end of its body after a `block` left by
 `br 0`. -/

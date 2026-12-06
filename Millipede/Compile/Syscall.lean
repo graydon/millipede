@@ -64,10 +64,11 @@ def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word widt
     Option Memory :=
   if mem.writable addr bytes then some (mem.writeNat addr bytes value.toNat) else none
 
-/-- A run of bytes in memory. This is data. -/
+/-- A buffer of a system call: which of its argument words holds the buffer's address, and the
+buffer's length. This is data. -/
 structure Buffer where
-  /-- the first address -/
-  addr : Nat
+  /-- the index, among the argument words after the number, of the word that holds the address -/
+  addrArg : Nat
   /-- the number of bytes -/
   len : Nat
   deriving DecidableEq, Repr, Inhabited
@@ -91,8 +92,8 @@ structure SyscallSpec where
 its buffer, and `write`, number 1, reads its buffer. Every other call touches no memory. -/
 def SyscallSpec.linux : SyscallSpec where
   buffers
-    | 0, [_, addr, len] => { inputs := [], output := some { addr, len } }
-    | 1, [_, addr, len] => { inputs := [{ addr, len }], output := none }
+    | 0, [_, _, len] => { inputs := [], output := some { addrArg := 1, len } }
+    | 1, [_, _, len] => { inputs := [{ addrArg := 1, len }], output := none }
     | _, _ => { inputs := [], output := none }
 
 /-- What a system call or a call by symbol leaves behind: result words, memory and world. This is
@@ -105,17 +106,37 @@ structure CallOutcome (width : Nat) where
   /-- the world after the call, which extends the world before it by the call's events -/
   world : World
 
+/-- The address of a buffer of a system call with argument words `args`. -/
+def Buffer.addr (buf : Buffer) (args : List Nat) : Nat := args.getD buf.addrArg 0
+
+/-- The indices of the argument words that hold the addresses of the buffers. -/
+def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
+  buffers.inputs.map (·.addrArg) ++ buffers.output.toList.map (·.addrArg)
+
 /-- Whether every input buffer is readable and the output buffer, if any, is writable. -/
-def SyscallBuffers.accessible (buffers : SyscallBuffers) (mem : Memory) : Bool :=
-  buffers.inputs.all (fun buf => mem.readable buf.addr buf.len) &&
+def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) :
+    Bool :=
+  buffers.inputs.all (fun buf => mem.readable (buf.addr args) buf.len) &&
     match buffers.output with
     | none => true
-    | some buf => mem.writable buf.addr buf.len
+    | some buf => mem.writable (buf.addr args) buf.len
+
+/-- The argument words from index `index` on, without those whose index is in `dropped`. -/
+def keepWords (dropped : List Nat) : (index : Nat) → List Nat → List Nat
+  | _, [] => []
+  | index, word :: words =>
+    if index ∈ dropped then keepWords dropped (index + 1) words
+    else word :: keepWords dropped (index + 1) words
 
 /-- Make a system call whose argument words, number first, are `args`. The call reads its input
 buffers, the oracle answers it, at most the output buffer's length of the answer's bytes are
 written to the output buffer, and the result word is the only result. The call is stuck when a
-buffer is not accessible or there is no number. -/
+buffer is not accessible or there is no number.
+
+The event records every argument word except the addresses of the buffers, in order, so
+`write(fd, buf, len)` records `[fd, len]`. An address depends on where the stack is placed and
+the trace must not, and the bytes stand in for the buffer: the event's input bytes are what the
+call reads and its output bytes are what the oracle writes. -/
 def SyscallSpec.perform {width : Nat} (spec : SyscallSpec) (oracle : Oracle) (world : World)
     (mem : Memory) (args : List (Word width)) : Option (CallOutcome width) :=
   match args with
@@ -123,13 +144,15 @@ def SyscallSpec.perform {width : Nat} (spec : SyscallSpec) (oracle : Oracle) (wo
   | number :: rest =>
     let argNats : List Nat := rest.map (·.toNat)
     let buffers : SyscallBuffers := spec.buffers number.toNat argNats
-    if buffers.accessible mem then
-      let bytesIn : List UInt8 := buffers.inputs.flatMap fun buf => mem.readBytes buf.addr buf.len
+    if buffers.accessible argNats mem then
+      let bytesIn : List UInt8 :=
+        buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argNats) buf.len
+      let eventArgs : List Nat := keepWords buffers.addrArgs 0 argNats
       let outcome : ExternOutcome :=
-        World.callExtern oracle world { name := .syscall number.toNat, args := argNats, bytesIn }
+        World.callExtern oracle world { name := .syscall number.toNat, args := eventArgs, bytesIn }
       let mem' : Memory := match buffers.output with
         | none => mem
-        | some buf => mem.writeBytes buf.addr (outcome.answer.bytesOut.take buf.len)
+        | some buf => mem.writeBytes (buf.addr argNats) (outcome.answer.bytesOut.take buf.len)
       some { results := [BitVec.ofNat width outcome.answer.result], mem := mem',
              world := outcome.world }
     else none

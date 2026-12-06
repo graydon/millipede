@@ -64,8 +64,8 @@ def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
     -- label `next` starts the then-branch and label `next + 1` ends the statement
     let elseOut : Out := stmt elseBranch targets (next + 2)
     let thenOut : Out := stmt thenBranch targets elseOut.next
-    ⟨.jnz (operand cond) next :: elseOut.code ++ .jmp (next + 1) :: .label next :: thenOut.code ++
-      [.label (next + 1)], thenOut.next⟩
+    ⟨.jnz (operand cond) next :: (elseOut.code ++ (.jmp (next + 1) :: .label next ::
+      (thenOut.code ++ [.label (next + 1)]))), thenOut.next⟩
   | .block body, targets, next =>
     let bodyOut : Out := stmt body (next :: targets) (next + 1)
     ⟨bodyOut.code ++ [.label next], bodyOut.next⟩
