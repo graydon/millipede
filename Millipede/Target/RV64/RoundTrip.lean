@@ -9,35 +9,39 @@ meta import Std.Tactic.BVDecide.Reflect
 
 `decode_encode` says that decoding the word of an encoded machine instruction gives the
 instruction back, and `decode_encodeBytes` says the same of its four bytes followed by any
-others. It backs the encoder: the semantics in `Millipede.Target.RV64.Sem` runs what the decoder
-reads, so the bytes the encoder writes run as the instruction it was given.
+others, so the bytes the encoder writes run in `Millipede.Target.RV64.Sem` as the instruction it
+was given.
 
-The proof has three steps. `decodeWord_of_matches` finds the form of a word: no two forms match
-one word, by `Form.all_apart`, which `decide` checks on the patterns, so
-`Backend.FormTable.find?_eq` finds the form. The lemmas on each shape's packing, proved by
-`bv_decide`, say that a packed word matches its form and that its fields read back, the scattered
-immediates of the S, B and J formats gathered whole. The lemmas on registers, immediates and
-offsets then say that each field names what the encoder put there.
+`decodeWord_of_matches` finds the form of a word, because no two forms match one word, which
+`Form.all_apart` checks by `decide`. The lemmas on each shape's packing, proved by `bv_decide`,
+say that a packed word matches its form and that its fields read back, the scattered immediates
+gathered whole.
 -/
 
 @[expose] public section
 
 namespace Millipede.RV64
 
-open Millipede.Backend (immField_toNat simmField_toInt readWord_wordBytes simmField)
+open Millipede.Backend (immField_toNat simmField_toInt scaledField_toInt readWord_wordBytes simmField)
 
 /-! ## Finding the form -/
 
 /-- No two forms of the subset match one word. -/
 theorem Form.all_apart : Form.table.forms.Pairwise Form.table.Apart := by decide
 
-/-- Every form is in the table. -/
-theorem Form.mem_all (form : Form) : form ∈ Form.table.forms := by cases form <;> decide
+/-- A form's pattern holds no bit of its shape's fields. -/
+theorem Form.free {form : Form} {shape : Shape} (hs : form.shape = shape) :
+    form.pattern &&& shape.fields = 0 := by
+  subst hs; cases form <;> (try rename_i x; cases x) <;> decide
 
-/-- A word that matches a form decodes as that form reads it. -/
-theorem decodeWord_of_matches {word : BitVec 32} {form : Form}
-    (holds : word &&& form.mask = form.pattern) : decodeWord word = some (form.read word) := by
-  simp [decodeWord, Form.table.find?_eq Form.all_apart (Form.mem_all form) holds]
+/-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads
+it. -/
+theorem decodeWord_of_matches {word : BitVec 32} (form : Form) {shape : Shape}
+    (hs : form.shape = shape) (holds : word &&& shape.mask = form.pattern) :
+    decodeWord word = some (form.read word) := by
+  subst hs
+  simp [decodeWord, Form.table.find?_eq Form.all_apart
+    (by cases form <;> (try rename_i x; cases x) <;> decide) holds]
 
 /-! ## Shapes -/
 
@@ -96,111 +100,68 @@ theorem packJ_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
 /-- A register reads back from its field. -/
 theorem Reg.ofBits_bits (reg : Reg) : Reg.ofBits reg.bits = reg := by cases reg <;> rfl
 
-/-- The halfword offset of a jump or branch reads back as its byte offset. -/
-theorem evenField_toInt {bits : Nat} {offset : Int} {field : BitVec (bits + 1)}
-    (h : evenField bits offset = some field) : 2 * field.toInt = offset := by
-  simp only [evenField] at h
-  split at h
-  · rw [simmField_toInt h]; omega
-  · cases h
-
 /-! ## The round trip -/
 
 /-- Decoding the word of an encoded plain instruction gives it back. Each case finds the form
 with `decodeWord_of_matches` and reads the fields back with its shape's lemma. -/
 theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr instr = some word) :
     decodeWord word = some (.plain instr) := by
-  cases instr with
-  | reg op dst lhs rhs =>
-    simp only [encodeInstr, Option.some.injEq] at h
+  cases instr <;> simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq, reduceCtorEq] at h
+  case reg op dst lhs rhs =>
     subst h
-    have free : op.form.pattern &&& Shape.r.fields = 0 := by cases op <;> decide
-    obtain ⟨matches_, rd, rs1, rs2⟩ := packR_reads op.form.pattern dst.bits lhs.bits rhs.bits free
-    have shape : op.form.mask = Shape.r.mask := by cases op <;> rfl
-    rw [decodeWord_of_matches (form := op.form) (by rw [shape]; exact matches_)]
-    cases op <;> simp only [RegOp.form] at rd rs1 rs2 ⊢ <;>
-      simp [Form.read, readReg, rd, rs1, rs2, Reg.ofBits_bits]
-  | imm op dst src imm =>
-    simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+    obtain ⟨holds, rd, rs1, rs2⟩ := packR_reads (Form.reg op).pattern dst.bits lhs.bits rhs.bits
+      (Form.free rfl)
+    simp [decodeWord_of_matches (.reg op) rfl holds, Form.read, rd, rs1, rs2,
+      Reg.ofBits_bits]
+  case imm op dst src imm =>
     obtain ⟨i, hi, rfl⟩ := h
-    have free : op.form.pattern &&& Shape.i.fields = 0 := by cases op <;> decide
-    obtain ⟨matches_, rd, rs1, ri⟩ := packI_reads op.form.pattern dst.bits src.bits i free
-    have shape : op.form.mask = Shape.i.mask := by cases op <;> rfl
-    rw [decodeWord_of_matches (form := op.form) (by rw [shape]; exact matches_)]
-    cases op <;> simp only [ImmOp.form] at rd rs1 ri ⊢ <;>
-      simp [Form.read, readImm, rd, rs1, ri, Reg.ofBits_bits, simmField_toInt hi]
-  | slli dst src shamt =>
-    simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+    obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.imm op).pattern dst.bits src.bits i
+      (Form.free rfl)
+    simp [decodeWord_of_matches (.imm op) rfl holds, Form.read, rd, rs1, ri,
+      Reg.ofBits_bits, simmField_toInt hi]
+  case slli dst src shamt =>
     obtain ⟨i, hi, rfl⟩ := h
-    obtain ⟨matches_, rd, rs1, ri⟩ := packShift_reads Form.slli.pattern dst.bits src.bits i (by decide)
-    rw [decodeWord_of_matches (form := .slli) matches_]
-    simp [Form.read, rd, rs1, ri, Reg.ofBits_bits, immField_toNat hi]
-  | lui dst imm =>
-    simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+    obtain ⟨holds, rd, rs1, ri⟩ := packShift_reads Form.slli.pattern dst.bits src.bits i
+      (Form.free rfl)
+    simp [decodeWord_of_matches .slli rfl holds, Form.read, rd, rs1, ri, Reg.ofBits_bits,
+      immField_toNat hi]
+  case lui dst imm =>
     obtain ⟨i, hi, rfl⟩ := h
-    obtain ⟨matches_, rd, ri⟩ := packU_reads Form.lui.pattern dst.bits i (by decide)
-    rw [decodeWord_of_matches (form := .lui) matches_]
-    simp [Form.read, rd, ri, Reg.ofBits_bits, simmField_toInt hi]
-  | load width dst base offset =>
-    simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+    obtain ⟨holds, rd, ri⟩ := packU_reads Form.lui.pattern dst.bits i (Form.free rfl)
+    simp [decodeWord_of_matches .lui rfl holds, Form.read, rd, ri, Reg.ofBits_bits, simmField_toInt hi]
+  case load width dst base offset =>
     obtain ⟨i, hi, rfl⟩ := h
-    have free : (loadForm width).pattern &&& Shape.i.fields = 0 := by cases width <;> decide
-    obtain ⟨matches_, rd, rs1, ri⟩ := packI_reads (loadForm width).pattern dst.bits base.bits i free
-    have shape : (loadForm width).mask = Shape.i.mask := by cases width <;> rfl
-    rw [decodeWord_of_matches (form := loadForm width) (by rw [shape]; exact matches_)]
-    cases width <;> simp only [loadForm] at rd rs1 ri ⊢ <;>
-      simp [Form.read, readLoad, rd, rs1, ri, Reg.ofBits_bits, simmField_toInt hi]
-  | store width src base offset =>
-    simp only [encodeInstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
+    obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.load width).pattern dst.bits base.bits i
+      (Form.free rfl)
+    simp [decodeWord_of_matches (.load width) rfl holds, Form.read, rd, rs1, ri,
+      Reg.ofBits_bits, simmField_toInt hi]
+  case store width src base offset =>
     obtain ⟨i, hi, rfl⟩ := h
-    have free : (storeForm width).pattern &&& Shape.s.fields = 0 := by cases width <;> decide
-    obtain ⟨matches_, rs1, rs2, ri⟩ :=
-      packS_reads (storeForm width).pattern base.bits src.bits i free
-    have shape : (storeForm width).mask = Shape.s.mask := by cases width <;> rfl
-    rw [decodeWord_of_matches (form := storeForm width) (by rw [shape]; exact matches_)]
-    cases width <;> simp only [storeForm] at rs1 rs2 ri ⊢ <;>
-      simp [Form.read, readStore, rs1, rs2, ri, Reg.ofBits_bits, simmField_toInt hi]
-  | label _ => cases h
-  | j _ => cases h
-  | branch _ _ _ _ => cases h
-  | call _ => cases h
-  | ret =>
-    simp only [encodeInstr, Option.some.injEq] at h
-    subst h
-    rw [decodeWord_of_matches (form := .ret) (by decide)]
-    rfl
-  | ecall =>
-    simp only [encodeInstr, Option.some.injEq] at h
-    subst h
-    rw [decodeWord_of_matches (form := .ecall) (by decide)]
-    rfl
+    obtain ⟨holds, rs1, rs2, ri⟩ := packS_reads (Form.store width).pattern base.bits src.bits i
+      (Form.free rfl)
+    simp [decodeWord_of_matches (.store width) rfl holds, Form.read, rs1, rs2, ri,
+      Reg.ofBits_bits, simmField_toInt hi]
+  case ret => subst h; exact decodeWord_of_matches .ret rfl (by decide)
+  case ecall => subst h; exact decodeWord_of_matches .ecall rfl (by decide)
 
 /-- **The decoder inverts the encoder.** Decoding the word of an encoded machine instruction
 gives the instruction back. -/
 theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
     decodeWord word = some instr := by
-  cases instr with
-  | plain instr => exact decode_encodeInstr h
-  | jalRel rd offset =>
-    simp only [encode, Option.map_eq_some_iff] at h
+  cases instr <;> simp only [encode, Option.map_eq_some_iff] at h
+  case plain instr => exact decode_encodeInstr h
+  case jalRel rd offset =>
     obtain ⟨i, hi, rfl⟩ := h
-    obtain ⟨matches_, rrd, ri⟩ := packJ_reads Form.jal.pattern rd.bits i (by decide)
-    rw [decodeWord_of_matches (form := .jal) matches_]
-    simp [Form.read, rrd, ri, Reg.ofBits_bits, evenField_toInt hi]
-  | branchRel cond lhs rhs offset =>
-    simp only [encode, Option.map_eq_some_iff] at h
+    obtain ⟨holds, rrd, ri⟩ := packJ_reads Form.jal.pattern rd.bits i (Form.free rfl)
+    simp [decodeWord_of_matches .jal rfl holds, Form.read, rrd, ri, Reg.ofBits_bits,
+      scaledField_toInt hi]
+  case branchRel cond lhs rhs offset =>
     obtain ⟨i, hi, rfl⟩ := h
-    have free : cond.form.pattern &&& Shape.b.fields = 0 := by cases cond <;> decide
-    obtain ⟨matches_, rs1, rs2, ri⟩ := packB_reads cond.form.pattern lhs.bits rhs.bits i free
-    have shape : cond.form.mask = Shape.b.mask := by cases cond <;> rfl
-    rw [decodeWord_of_matches (form := cond.form) (by rw [shape]; exact matches_)]
-    cases cond <;> simp only [Cond.form] at rs1 rs2 ri ⊢ <;>
-      simp [Form.read, readBranch, rs1, rs2, ri, Reg.ofBits_bits, evenField_toInt hi]
+    obtain ⟨holds, rs1, rs2, ri⟩ := packB_reads (Form.branch cond).pattern lhs.bits rhs.bits i
+      (Form.free rfl)
+    simp [decodeWord_of_matches (.branch cond) rfl holds, Form.read, rs1, rs2, ri,
+      Reg.ofBits_bits, scaledField_toInt hi]
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
 instruction back. -/

@@ -5,16 +5,11 @@ public import Std.Tactic.Do
 /-!
 # Fixed-width instruction encodings
 
-The pieces of an encoder and decoder that every instruction set of 32-bit little-endian words
-shares, AArch64 and RISC-V among them. An instruction set lists its forms in a `FormTable`, each
-form a pattern of fixed bits under a mask, with the form's fields in the bits the mask leaves
-out. A decoder finds the form whose pattern a word holds, and `FormTable.find?_eq` says that when
-no two forms of the table can match one word, which `decide` checks on the patterns, the form
-found for a word that holds a form's pattern is that form. A target's round trip then needs only
-its own lemmas on how each shape packs and reads its fields.
-
-`readWord_wordBytes` says that the four bytes of a word read back as the word, and
-`immField_toNat` and `simmField_toInt` that an immediate placed in a field reads back.
+The pieces of an encoder and decoder that instruction sets of 32-bit little-endian words share.
+An instruction set lists its forms in a `FormTable`, each form a pattern of fixed bits under a
+mask, with its fields in the bits the mask leaves out. `FormTable.find?_eq` says that when no two
+forms of the table can match one word, which `decide` checks on the patterns, the form found for
+a word that holds a form's pattern is that form.
 -/
 
 @[expose] public section
@@ -75,6 +70,19 @@ theorem simmField_toInt {bits : Nat} {value : Int} {field : BitVec (bits + 1)}
     rw [Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
   · cases h
 
+/-- A branch offset that is a multiple of `scale`, counted in units of `scale` as a signed field
+of `bits + 1` bits, when it is in reach. -/
+def scaledField (scale : Int) (bits : Nat) (offset : Int) : Option (BitVec (bits + 1)) :=
+  if offset % scale = 0 then simmField bits (offset / scale) else none
+
+/-- A scaled offset reads back. -/
+theorem scaledField_toInt {scale : Int} {bits : Nat} {offset : Int} {field : BitVec (bits + 1)}
+    (h : scaledField scale bits offset = some field) : scale * field.toInt = offset := by
+  simp only [scaledField] at h
+  split at h
+  · rw [simmField_toInt h]; exact Int.mul_ediv_cancel' (Int.dvd_of_emod_eq_zero ‹_›)
+  · cases h
+
 /-! ## Form tables -/
 
 /-- The forms of an instruction set of 32-bit words: each form's pattern, the bits it fixes, and
@@ -126,10 +134,7 @@ theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
     rw [List.pairwise_cons] at apart
     by_cases same : first = form
     · subst same; simp [FormTable.matches, holds]
-    · have inRest : form ∈ rest := by
-        rcases List.mem_cons.mp mem with h | h
-        · exact absurd h.symm same
-        · exact h
+    · have inRest : form ∈ rest := (List.mem_cons.mp mem).resolve_left (Ne.symm same)
       have notFirst : table.matches first word = false := by
         cases h : table.matches first word
         · rfl

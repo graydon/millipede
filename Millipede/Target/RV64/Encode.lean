@@ -8,24 +8,20 @@ public import Millipede.Backend.Encoding
 
 Every instruction of the subset is one 32-bit word, little-endian in memory. The encoder gives the
 word of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry
-a byte offset from the instruction's own address in place of a label or a symbol. The assembler
-in `Millipede.Target.RV64.Asm` resolves labels into such offsets, and the decoder in
-`Millipede.Target.RV64.Decode` is proved inverse to the encoder in
-`Millipede.Target.RV64.RoundTrip`.
+a byte offset from the instruction's own address in place of a label or a symbol.
 
-Each instruction of the subset has one form: a fixed pattern of bits and a shape, which is one of
-the base formats of RISC-V, R, I, S, B, U and J, or the I format of a shift by six bits. The word
-of an instruction is the pattern with the fields placed in it, and the S, B and J formats
-scatter their immediates over several fields as the specification lays them out. `encode` is
-partial: it refuses a label, a symbolic branch or call, and an immediate or offset that its field
-cannot hold, so every instruction it accepts has exactly one word and the decoder recovers it.
+Each instruction has one form: a fixed pattern of bits and a shape, one of the base formats R, I,
+S, B, U and J of RISC-V or the I format of a shift by six bits. The word of an instruction is the
+pattern with the fields placed in it, the S, B and J formats scattering their immediates as the
+specification lays them out. `encode` refuses a label, a symbolic branch or call, and an
+immediate or offset that its field cannot hold.
 -/
 
 @[expose] public section
 
 namespace Millipede.RV64
 
-open Millipede.Backend (immField simmField wordBytes)
+open Millipede.Backend (immField simmField scaledField wordBytes)
 
 /-- A machine instruction: a plain instruction, or a jump or branch whose target is given as a
 byte offset from the address of the instruction. A `plain` instruction is never a label, a jump,
@@ -76,66 +72,54 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, or one width of a load or store. -/
+/-- A form of the subset: one instruction, with its operation, width or condition where
+several share a shape. -/
 inductive Form where
-  | add | sub | and | or | xor | sll | srl | sltu | mul | divu | remu
-  | addi | xori | sltiu | slli | lui
-  | lbu | lhu | lwu | ld | sb | sh | sw | sd
-  | beq | bne | bltu | bgeu | jal | ret | ecall
+  | reg (op : RegOp)
+  | imm (op : ImmOp)
+  | slli | lui
+  | load (width : Flat.Width)
+  | store (width : Flat.Width)
+  | branch (cond : Cond)
+  | jal | ret | ecall
   deriving DecidableEq, Repr
 
 /-- Every form, in the order the decoder tries them. -/
 def Form.all : List Form :=
-  [.add, .sub, .and, .or, .xor, .sll, .srl, .sltu, .mul, .divu, .remu, .addi, .xori, .sltiu,
-   .slli, .lui, .lbu, .lhu, .lwu, .ld, .sb, .sh, .sw, .sd, .beq, .bne, .bltu, .bgeu, .jal, .ret,
-   .ecall]
+  [.reg .add, .reg .sub, .reg .and, .reg .or, .reg .xor, .reg .sll, .reg .srl, .reg .sltu,
+   .reg .mul, .reg .divu, .reg .remu, .imm .addi, .imm .xori, .imm .sltiu, .slli, .lui,
+   .load .w1, .load .w2, .load .w4, .load .w8, .store .w1, .store .w2, .store .w4, .store .w8,
+   .branch .eq, .branch .ne, .branch .ltu, .branch .geu, .jal, .ret, .ecall]
 
 /-- The shape of a form. -/
 def Form.shape : Form → Shape
-  | .add | .sub | .and | .or | .xor | .sll | .srl | .sltu | .mul | .divu | .remu => .r
-  | .addi | .xori | .sltiu | .lbu | .lhu | .lwu | .ld => .i
+  | .reg _ => .r
+  | .imm _ | .load _ => .i
   | .slli => .shift
   | .lui => .u
-  | .sb | .sh | .sw | .sd => .s
-  | .beq | .bne | .bltu | .bgeu => .b
+  | .store _ => .s
+  | .branch _ => .b
   | .jal => .j
   | .ret | .ecall => .fixed
 
 /-- The bits a form fixes, as its word holds them: the opcode, `funct3` and `funct7`. -/
 def Form.pattern : Form → BitVec 32
-  | .add => 0x00000033 | .sub => 0x40000033 | .sll => 0x00001033 | .sltu => 0x00003033
-  | .xor => 0x00004033 | .srl => 0x00005033 | .or => 0x00006033 | .and => 0x00007033
-  | .mul => 0x02000033 | .divu => 0x02005033 | .remu => 0x02007033
-  | .addi => 0x00000013 | .sltiu => 0x00003013 | .xori => 0x00004013 | .slli => 0x00001013
-  | .lui => 0x00000037
-  | .lbu => 0x00004003 | .lhu => 0x00005003 | .lwu => 0x00006003 | .ld => 0x00003003
-  | .sb => 0x00000023 | .sh => 0x00001023 | .sw => 0x00002023 | .sd => 0x00003023
-  | .beq => 0x00000063 | .bne => 0x00001063 | .bltu => 0x00006063 | .bgeu => 0x00007063
+  | .reg .add => 0x00000033 | .reg .sub => 0x40000033 | .reg .sll => 0x00001033
+  | .reg .sltu => 0x00003033 | .reg .xor => 0x00004033 | .reg .srl => 0x00005033
+  | .reg .or => 0x00006033 | .reg .and => 0x00007033 | .reg .mul => 0x02000033
+  | .reg .divu => 0x02005033 | .reg .remu => 0x02007033
+  | .imm .addi => 0x00000013 | .imm .sltiu => 0x00003013 | .imm .xori => 0x00004013
+  | .slli => 0x00001013 | .lui => 0x00000037
+  | .load .w1 => 0x00004003 | .load .w2 => 0x00005003 | .load .w4 => 0x00006003
+  | .load .w8 => 0x00003003
+  | .store .w1 => 0x00000023 | .store .w2 => 0x00001023 | .store .w4 => 0x00002023
+  | .store .w8 => 0x00003023
+  | .branch .eq => 0x00000063 | .branch .ne => 0x00001063 | .branch .ltu => 0x00006063
+  | .branch .geu => 0x00007063
   | .jal => 0x0000006F | .ret => 0x00008067 | .ecall => 0x00000073
 
 /-- The bits a form fixes. -/
 def Form.mask (form : Form) : BitVec 32 := form.shape.mask
-
-/-- The form of a register operation. -/
-def RegOp.form : RegOp → Form
-  | .add => .add | .sub => .sub | .and => .and | .or => .or | .xor => .xor | .sll => .sll
-  | .srl => .srl | .sltu => .sltu | .mul => .mul | .divu => .divu | .remu => .remu
-
-/-- The form of an immediate operation. -/
-def ImmOp.form : ImmOp → Form
-  | .addi => .addi | .xori => .xori | .sltiu => .sltiu
-
-/-- The form of a load of a width. -/
-def loadForm : Flat.Width → Form
-  | .w1 => .lbu | .w2 => .lhu | .w4 => .lwu | .w8 => .ld
-
-/-- The form of a store of a width. -/
-def storeForm : Flat.Width → Form
-  | .w1 => .sb | .w2 => .sh | .w4 => .sw | .w8 => .sd
-
-/-- The form of a branch condition. -/
-def Cond.form : Cond → Form
-  | .eq => .beq | .ne => .bne | .ltu => .bltu | .geu => .bgeu
 
 /-! ## Fields -/
 
@@ -179,25 +163,20 @@ def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place (imm.extractLsb' 11 8) 12 ||| place (imm.extractLsb' 10 1) 20 |||
     place (imm.extractLsb' 0 10) 21 ||| place (imm.extractLsb' 19 1) 31
 
-/-- The field of an even offset, in halfwords, as a signed field of `bits + 1` bits, when it is in
-reach. -/
-def evenField (bits : Nat) (offset : Int) : Option (BitVec (bits + 1)) :=
-  if offset % 2 = 0 then simmField bits (offset / 2) else none
-
 /-! ## Words -/
 
 /-- The word of a plain instruction, or `none` for a label, jump, branch or call, or an operand
 out of range. -/
 def encodeInstr : Instr → Option (BitVec 32)
-  | .reg op dst lhs rhs => some (packR op.form.pattern dst.bits lhs.bits rhs.bits)
-  | .imm op dst src imm => do pure (packI op.form.pattern dst.bits src.bits (← simmField 11 imm))
+  | .reg op dst lhs rhs => some (packR (Form.reg op).pattern dst.bits lhs.bits rhs.bits)
+  | .imm op dst src imm => do pure (packI (Form.imm op).pattern dst.bits src.bits (← simmField 11 imm))
   | .slli dst src shamt => do
     pure (packShift Form.slli.pattern dst.bits src.bits (← immField 6 shamt))
   | .lui dst imm => do pure (packU Form.lui.pattern dst.bits (← simmField 19 imm))
   | .load width dst base offset => do
-    pure (packI (loadForm width).pattern dst.bits base.bits (← simmField 11 offset))
+    pure (packI (Form.load width).pattern dst.bits base.bits (← simmField 11 offset))
   | .store width src base offset => do
-    pure (packS (storeForm width).pattern base.bits src.bits (← simmField 11 offset))
+    pure (packS (Form.store width).pattern base.bits src.bits (← simmField 11 offset))
   | .label _ => none
   | .j _ => none
   | .branch _ _ _ _ => none
@@ -209,9 +188,9 @@ def encodeInstr : Instr → Option (BitVec 32)
 holds its offset in halfwords from the instruction. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
-  | .jalRel rd offset => (evenField 19 offset).map (packJ Form.jal.pattern rd.bits)
+  | .jalRel rd offset => (scaledField 2 19 offset).map (packJ Form.jal.pattern rd.bits)
   | .branchRel cond lhs rhs offset =>
-    (evenField 11 offset).map (packB cond.form.pattern lhs.bits rhs.bits)
+    (scaledField 2 11 offset).map (packB (Form.branch cond).pattern lhs.bits rhs.bits)
 
 /-- The length of every instruction, in bytes. -/
 def instrLength : Nat := 4

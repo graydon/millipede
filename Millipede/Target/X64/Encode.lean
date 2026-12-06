@@ -8,13 +8,9 @@ public import Millipede.Target.X64.Instr
 The encoder gives the bytes of one machine instruction, choosing the shortest form of each
 immediate, displacement and jump offset. A machine instruction, `MachInstr`, is an `Instr` whose
 jumps and calls carry an offset from the instruction's own address in place of a label or a
-symbol, so its bytes are fixed. The assembler in `Millipede.Target.X64.Asm` resolves labels and
-symbols into such offsets, and the decoder in `Millipede.Target.X64.Decode` is proved inverse to
-the encoder in `Millipede.Target.X64.RoundTrip`.
-
-`encode` is partial. It refuses a label, a symbolic jump or call, and an immediate, displacement
-or offset that no form of the instruction can hold, so every instruction it accepts has exactly
-one encoding and the decoder recovers it.
+symbol, so its bytes are fixed. `encode` refuses a label, a symbolic jump or call, and an
+immediate, displacement or offset that no form of the instruction can hold, so every instruction
+it accepts has exactly one encoding.
 -/
 
 @[expose] public section

@@ -5,17 +5,11 @@ public import Millipede.Target.X64.Encode
 /-!
 # The x86-64 decoder
 
-The decoder reads one machine instruction from the front of a list of bytes. It accepts exactly
-the forms the encoder in `Millipede.Target.X64.Encode` produces, and it refuses every other byte
-sequence, so the semantics in `Millipede.Target.X64.Sem` is stuck on an instruction outside the
-subset. `Millipede.Target.X64.RoundTrip` proves that decoding the bytes of an encoded instruction
-gives the instruction back.
-
-The decoder works on the numbers of the bytes. It reads the prefixes, then the opcode, then the
-operand bytes the opcode calls for. Two instructions of the subset take two machine instructions,
-`div`, which clears `edx` first, and `setcc`, which zero-extends the byte it sets, and the
-decoder reads each pair as one. Of the forms that address memory relative to `rip`, the decoder
-reads only `lea`.
+The decoder reads one machine instruction from the front of a list of bytes: the prefixes, then
+the opcode, then the operand bytes the opcode calls for. It refuses a byte sequence outside the
+subset, so the semantics in `Millipede.Target.X64.Sem` is stuck on it. It reads the pairs that
+`div`, which clears `edx` first, and `setcc`, which zero-extends the byte it sets, encode to as
+one instruction, and of the forms that address memory relative to `rip` it reads only `lea`.
 -/
 
 @[expose] public section
