@@ -98,9 +98,8 @@ def LoopCode.counterVar (c : LoopCode) (ty : Scalar) : Var := ⟨.scalar ty, c.h
 def LoopCode.bodyScope (c : LoopCode) (scope : Scope) (ty : Scalar) : Scope :=
   { scope.push (c.counterVar ty) with inLoop := true }
 
-/-- Where the counter lives and how it gets there: in its slot, or, when the body borrows it, in
-the data block from the top after the bounds, where `store` writes it through a fresh slot. This
-is proof-only evidence. -/
+/-- The counter lives in its slot, or in the data block when the body borrows it, where `store`
+writes it. This is proof-only evidence. -/
 def CounterHome (width : Width) (ty : Scalar) (borrowed : Bool) (c : LoopCode) : Prop :=
   if borrowed then
     ∃ off a t w, allocData width (.scalar ty) c.afterSlots = .ok (off, a) ∧ t = a.nextSlot ∧
@@ -257,9 +256,8 @@ theorem State.set_get_self {st : Core.State} {path : Path} {v : Val} (h : st.get
   split at h <;> simp_all [State.set, Val.set_get_self path.sel, State.cellAt]
   rw [list_set_self ‹_ ∧ _›.2]
 
-/-- A destination of type `Unit` finishes with `()` once the code before has kept what every term
-keeps: nothing is written, a destination in memory holds the no bytes of `()`, and a place of
-type `Unit` already holds `()`. -/
+/-- A destination of type `Unit` finishes with `()` once the code before kept what every term
+keeps, because nothing needs writing. -/
 theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst fst' : Flat.State width.bits} {dest : Dest} {target : Target}
     (inv : Inv run scope alloc st fst') (keeps : Keeps run scope alloc none .none fst fst')
@@ -298,9 +296,7 @@ theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : A
 
 /-! ## One run of a loop -/
 
-/-- What is fixed while one loop runs: the run, how the loop was lowered and checked, the pieces of
-its code, the loop's parts, its destination, the Flat state before its code, the Core outcome
-and the upper bound's value. This is data. -/
+/-- What is fixed while one loop runs. This is data. -/
 structure LoopRun (width : Width) where
   /-- the run of the function -/
   run : Run width
@@ -358,10 +354,8 @@ abbrev LoopRun.bodyScope {width : Width} (r : LoopRun width) : Scope :=
 def LoopRun.bodyLow {width : Width} (r : LoopRun width) : Lowered :=
   ⟨r.bodyScope, .none, r.code.inBody, r.code.afterBody, r.code.inner⟩
 
-/-- What a run of a loop assumes besides the states at an iteration's head: the loop's code is
-what `lower` made, its body simulates, has been checked and makes only the loop's calls, the
-destination may receive `()`, and the target's words are 64 bits wide, which holds the upper
-bound and every counter. This is proof-only evidence. -/
+/-- What a run of a loop assumes besides the states at an iteration's head. This is proof-only
+evidence. -/
 structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   /-- the loop's code -/
   code : r.code.Ok r.low.scope r.ty r.lo r.hi r.body r.low
@@ -389,10 +383,7 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   /-- the upper bound is below `2 ^ 64` -/
   upper : r.upper < 2 ^ 64
 
-/-- The states at the head of an iteration whose counter is `i`: `Inv` relates them, the counter's
-and the bound's slots hold their numbers, Core's iterations from here give the loop's outcome
-with every visit sound, and the code so far kept what every term keeps. This is proof-only
-evidence. -/
+/-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
 structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
     (fst : Flat.State width.bits) : Prop where
   /-- the states are related -/
@@ -427,20 +418,17 @@ theorem LoopRun.Head.test {width : Width} {r : LoopRun width} {i : Nat} {st : Co
     {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) :
     Reaches r.run.flat (.bin r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)) fst
       { fst with frame := (fst.frame.set r.code.test (if i < r.upper then 1 else 0)) } := by
-  have reach := Reaches.bin (ctx := r.run.flat) fst r.code.test .ult (.slot r.code.counter)
-    (.slot r.code.bound)
-  simp only [Flat.BinOp.eval, Flat.Operand.eval, head.counter, head.bound, BitVec.toNat_ofNat,
-    ok.bits, Nat.mod_eq_of_lt head.small, Nat.mod_eq_of_lt ok.upper] at reach
-  exact reach
+  simpa only [Flat.BinOp.eval, Flat.Operand.eval, head.counter, head.bound, BitVec.toNat_ofNat,
+    ok.bits, Nat.mod_eq_of_lt head.small, Nat.mod_eq_of_lt ok.upper] using
+    Reaches.bin (ctx := r.run.flat) fst r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)
 
 /-- An iteration whose counter has reached the bound leaves the loop by `br 1`, and the loop
 finishes with `()` as Core's does. -/
 theorem LoopRun.Head.exit {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
     {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (reached : r.upper ≤ i) :
     ∃ o, Ends r.run.flat r.code.iteration fst o ∧ (∀ s, o ≠ .branch 0 s) ∧ r.done o := by
-  have zero : r.upper - i = 0 := by omega
   have out := head.iterate
-  rw [zero] at out
+  rw [show r.upper - i = 0 by omega] at out
   simp only [Exp.iterate, Option.some.injEq] at out
   have test := head.test ok
   simp only [show ¬ i < r.upper by omega, ite_false] at test
@@ -459,10 +447,8 @@ theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : Core.State) :
     (⟨e, st⟩ : Borrow.NoAlias.Visit) ∈ Borrow.NoAlias.visits ctx e st := by
   cases e <;> simp [Borrow.NoAlias.visits]
 
-/-- What holds once an iteration has bound its counter, from the head `fst` to the state `fstS`
-before the body's code: `Inv` holds of the body's scope with the counter's cell, the code kept
-what every term keeps, and the counter's and the bound's slots still hold their numbers. This is
-proof-only evidence. -/
+/-- What holds once an iteration has bound its counter, in the state `fstS` before the body's
+code. This is proof-only evidence. -/
 structure LoopRun.Entered {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
     (fst fstS : Flat.State width.bits) : Prop where
   /-- the body's scope, with the counter bound to `i` -/
@@ -520,15 +506,10 @@ theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {allo
     (above : run.dataAddr + alloc.dataTop ≤ addr) :
     Keeps run scope alloc none .none fst { fst with mem := fst.mem.writeBytes addr data } where
   slots _ _ _ _ := rfl
-  bytes a _ hi _ _ := by
-    simp only [Memory.writeBytes]
-    split
-    · omega
-    · rfl
+  bytes a _ hi _ _ := by simp only [Memory.writeBytes]; split <;> first | omega | rfl
 
-/-- From the head of an iteration whose counter is below the bound and after its test, the code
-that stores the counter binds the counter's cell, which holds `i` in its slot or, when the body
-borrows it, in the data block. -/
+/-- After the test of a head whose counter is below the bound, the code that stores the counter
+binds the counter's cell. -/
 theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
     {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     ∃ fstS, Reaches r.run.flat r.code.store
@@ -617,10 +598,8 @@ theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : C
 
 /-! ## Leaving an iteration -/
 
-/-- What holds once the body has run from the state `fstS` that `Entered` describes to `fstB` and
-left the Core state `st`, whose innermost cell is the counter's: `Inv` holds of the loop's scope
-without the counter, the loop's code so far kept what every term keeps, and the counter's and
-the bound's slots still hold their numbers. This is proof-only evidence. -/
+/-- What holds once the body has run to `fstB` and left the Core state `st`, whose innermost cell
+is the counter's. This is proof-only evidence. -/
 structure LoopRun.Left {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
     (fstB : Flat.State width.bits) : Prop where
   /-- the loop's scope, without the counter -/
@@ -699,9 +678,8 @@ theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : 
   exact Ends.seqs_cons test (Ends.seqs_cons (Reaches.ite_true one (Reaches.skip _))
     (Ends.seqs_cons store ends))
 
-/-- An iteration from a head whose counter is below the bound runs the body once: when the body
-finishes normally or by `continue`, the loop's code increments the counter and goes on to the
-next head, and when it finishes by `break` or `return`, the loop ends as Core's does. -/
+/-- An iteration from a head whose counter is below the bound goes on to the next head when the
+body falls through or continues, and ends the loop as Core's does on `break` or `return`. -/
 theorem LoopRun.Head.next {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
     {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     (∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧ r.Head (i + 1) st' fst') ∨
@@ -796,9 +774,7 @@ theorem LoopRun.Head.next {width : Width} {r : LoopRun width} {i : Nat} {st : Co
 /-- An operand reads the same in two frames that agree on the slot it reads. -/
 theorem Operand.eval_congr {w : Nat} {op : Flat.Operand} {frame frame' : Flat.Frame w}
     (same : ∀ n, op = .slot n → frame'.slots n = frame.slots n) : op.eval frame' = op.eval frame := by
-  cases op with
-  | slot n => exact same n rfl
-  | imm _ => rfl
+  cases op <;> simp_all [Flat.Operand.eval]
 
 /-- From the head of an iteration, the Flat `loop` ends as the whole loop finishes. The proof is
 `Ends.loop` over the iterations left, each run by `Head.next` or `Head.exit`. -/
@@ -814,9 +790,8 @@ theorem LoopRun.Head.loop {width : Width} {r : LoopRun width} {l : Nat} {st : Co
       · exact .inr (head.exit ok (by omega)))
     0 fst (Nat.zero_le _) ⟨st, head⟩
 
-/-- A loop simulates when its body does. The bounds' code leaves the bounds' numbers in their
-operands, the loop's code moves them into the counter's and the bound's slots, and from there
-`LoopRun.Head.loop` runs the Flat `loop` against `Exp.iterate`. -/
+/-- A loop simulates when its body does: after the bounds' code, `LoopRun.Head.loop` runs the
+Flat `loop` against `Exp.iterate`. -/
 theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sim : ExpSim width body) : ExpSim width (.loop ty lo hi limit body) := by
   intro run low chk target st fst out before eval
