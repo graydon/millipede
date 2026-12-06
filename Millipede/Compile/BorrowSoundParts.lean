@@ -121,11 +121,17 @@ theorem letNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hv
   have hgood := good_iff.mp (preserved ctx callable f args world hprem cv hcv)
   rw [hexp] at hgood heval hcallees
-  have hcalls : CallsRefFree ctx (.letIn ty bound body) :=
-    fun s hs => hprem.calleesRefFree s (hcallees s hs)
-  exact (letIn_run ⟨keeps_all ctx bound, keeps_all ctx body,
-    callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls,
-    callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls⟩ hgood).2.2 w st' heval
+  obtain ⟨_, _, _, _, hinv⟩ := post_normal.mp ((keeps_all ctx _ _ _
+    (fun s hs => hprem.calleesRefFree s (hcallees s hs)) (good_iff.mpr hgood)).2 _ heval)
+  -- the value is the youngest cell after the `let`, above as many cells as before it
+  have hd := hinv.down
+  simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
+  have := hd st'.cells.length (by simp [State.push])
+  have hl := hinv.len
+  have hl' : cv.visit.state.cells.length = _ := hgood.inv.len
+  rw [cellAt_push] at this
+  simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at this hl
+  rwa [show cv.visit.state.cells.length = st'.cells.length by omega]
 
 /-- In a run of a function that passes the checks, under the premises of `Statement`, every
 call passes a reference for each reference parameter, and values without references. -/

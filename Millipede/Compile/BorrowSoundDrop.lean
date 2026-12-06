@@ -35,19 +35,8 @@ theorem Ghost.pairOk_move {g g' : Ghost} {live live' : List Nat} {h1 h2 h1' h2' 
     (hl1 : g.linked h1 h2 x1 x2 = true → g'.linked h1' h2' x1 x2 = true)
     (hl2 : g.linked h2 h1 x2 x1 = true → g'.linked h2' h1' x2 x1 = true) :
     g'.pairOk live' (h1', x1) (h2', x2) = true := by
-  simp only [Ghost.pairOk, Bool.or_eq_true] at h ⊢
-  rcases h with (h0 | hl) | hl
-  · left; left
-    rw [hex1, hex2]
-    by_cases hn : h1' = h2'
-    · simp [hn]
-    · have hn' := hne hn
-      by_cases hm1 : h1' ∈ live' <;> by_cases hm2 : h2' ∈ live'
-      · obtain ⟨hm1', hm2'⟩ := hlive hm1 hm2
-        simp_all
-      all_goals simp_all
-  · exact .inl (.inr (hl1 hl))
-  · exact .inr (hl2 hl)
+  simp only [Ghost.pairOk, Bool.or_eq_true, hex1, hex2] at h ⊢
+  grind
 
 /-- A link whose loan is carried to a holder at another level, with a place that is kept, and
 the same exclusiveness, is a link in the second state. -/
@@ -97,12 +86,9 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live live' : List Nat} (h : DropO
       (d.st.push d.value.v) := by
   have hold := h.inv
   -- the invariant below both
-  have hst : g.Inv live d.st := Ghost.inv_pop (by simp) h.scope (Ghost.inv_pop (by simp [Ghost.pushed])
-    (fun l hl => by
-      simp only [List.mem_append, List.mem_map] at hl
-      rcases hl with ⟨t, _, rfl⟩ | hl
-      · exact Nat.lt_succ_self _
-      · exact Nat.lt_succ_of_lt (h.scope l hl)) hold)
+  have hst : g.Inv live d.st := Ghost.inv_pop (by simp) h.scope (Ghost.inv_pop
+    (by simp [Ghost.pushed]) (fun l hl => by
+      have := h.scope l; simp [Ghost.pushVar, Check.Ctx.push] at hl ⊢; grind) hold)
   have hlen := hst.len
   have hcell : ∀ lvl, lvl < d.st.cells.length →
       ((d.st.push d.dropped.v).push d.value.v).cellAt lvl = d.st.cellAt lvl := by
