@@ -16,7 +16,7 @@ for hook in pre-commit pre-merge-commit reference-transaction; do
 done
 # the hooks and the scanner run from the working tree, so an uncommitted change to them takes
 # effect at once: they must be as committed
-guards="scripts/githooks scripts/lib scripts/precommit-modularity.sh scripts/test-modularity.sh scripts/test-ref-guard.sh scripts/test-commit-guard.sh scripts/test-multimodule.sh .claude/settings.json"
+guards="scripts/githooks scripts/lib scripts/precommit-modularity.sh scripts/test-modularity.sh scripts/test-ref-guard.sh scripts/test-commit-guard.sh scripts/test-multimodule.sh scripts/test-meta-audit.sh scripts/test-scan-seeds.sh .claude/settings.json"
 if ! git diff --quiet HEAD -- $guards; then
   echo "check-hooks: the guard files differ from the last commit:"
   git diff --stat HEAD -- $guards

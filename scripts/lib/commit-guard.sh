@@ -62,7 +62,7 @@ printf '%s' "$command" | grep -qiE -- '\bgit +stash +create\b|--git-dir|--work-t
   && refuse "git must run on the repository itself, with its hooks."
 # shell writes to the files that enforce modularity; edit them with the Edit or Write tool, whose
 # auditor checks that an edit does not weaken them
-guarded='scripts/githooks|scripts/lib/|precommit-modularity|test-modularity|test-ref-guard|test-commit-guard|test-multimodule|\.claude/'
+guarded='scripts/githooks|scripts/lib/|precommit-modularity|test-modularity|test-ref-guard|test-commit-guard|test-multimodule|test-meta-audit|test-scan-seeds|\.claude/'
 if printf '%s' "$command" | grep -qE -- "$guarded"; then
   printf '%s' "$command" | grep -qE -- '(^|[[:space:];&|(])(rm|mv|cp|ln|tee|truncate|chmod|install|dd|perl|python3?|ruby|awk|ed)[[:space:]]|sed +-[a-z]*i|>|\bgit +(checkout|restore|rm|mv|reset|apply|stash)\b' \
     && refuse "a guard file may be changed only with the Edit or Write tool, whose auditor checks it."
