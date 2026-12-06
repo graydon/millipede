@@ -90,22 +90,17 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   have spec := entrySpec hprem.args hentry
   let g := Ghost.entry ctx.width callable f entry.targets.length
   let st : State := { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 }
-  have hvars : g.ctx.vars.length = entry.params.length := by
-    simp [g, Ghost.entry, spec.len]
+  have hvars : g.ctx.vars.length = entry.params.length := by simp [g, Ghost.entry, spec.len]
   -- the checks accept the signature and the body, as `Check.fn` and `Borrow.fn` start it
   have hchecked := hprem.checked
   unfold Check.fn at hchecked
-  split at hchecked
-  · cases hchecked
+  split at hchecked <;> try cases hchecked
   have hparamOk := (ofSig_ok ‹_›).1
   have htyped : ∃ t, Check.typeOf g.ctx f.body = .ok t := by
-    dsimp only at hchecked
-    split at hchecked <;> first | exact ⟨_, ‹_›⟩ | cases hchecked
+    dsimp only at hchecked; split at hchecked <;> first | exact ⟨_, ‹_›⟩ | cases hchecked
   have hborrowed : ∃ t, borrowExp g.borrowCtx g.loans g.liveAfter f.body = .ok t := by
     have h := hprem.borrowed
-    unfold Borrow.fn at h
-    dsimp only at h
-    repeat' split at h
+    unfold Borrow.fn at h; dsimp only at h; repeat' split at h
     all_goals first | exact ⟨_, ‹_›⟩ | cases h | simp [bind, Except.bind] at h
   have htarget : ∀ lvl, lvl < entry.targets.length → (st.cellAt lvl).all refFree = true := by
     intro lvl hl
@@ -117,18 +112,12 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
     rw [start_cellAt, List.getElem?_append_right (by simp [g, Ghost.entry])]
     simp [g, Ghost.entry]
   -- every reference a parameter holds points at a target cell
-  have hheld : ∀ a ∈ g.heldAt st, ∃ v, entry.params[a.1]? = some v ∧ a.2 ∈ held v ∧
-      a.2.span.path.root < entry.targets.length := by
-    intro a ha
-    simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at ha
-    obtain ⟨h, hh, ha⟩ := ha
-    rw [hparam h] at ha
-    split at ha
-    · rename_i v hv
-      simp only [List.mem_map] at ha
-      obtain ⟨x, hx, rfl⟩ := ha
-      exact ⟨v, hv, hx, by simpa using (spec.below v (List.mem_of_getElem? hv) x hx).2⟩
-    · simp at ha
+  have hheld : ∀ a ∈ g.heldAt st, ∃ hlt : a.1 < entry.params.length,
+      a.2 ∈ held entry.params[a.1] ∧ a.2.span.path.root < entry.targets.length := by
+    intro ⟨h, x⟩ ha
+    have hlt : h < entry.params.length := hvars ▸ mem_heldAt_lt ha
+    have hx := held_of_mem_heldAt ha ((hparam h).trans (List.getElem?_eq_getElem hlt))
+    exact ⟨hlt, hx, by simpa using (spec.below _ (List.getElem_mem hlt) x hx).2⟩
   refine good_iff.mpr ⟨⟨?_, ?_, htarget, ?_, ?_, ?_, ?_, ?_⟩, htyped, hborrowed⟩
   · simp [Ghost.entry, spec.len]; omega
   · simp only [pointsDown, List.all_eq_true, List.mem_range]
@@ -153,35 +142,25 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
     have hw' : entry.params[h]? = some w := (hparam h).symm.trans hw
     have hty' : f.sig.params[h]? = some ty := by
       have hlen : f.sig.params.length = entry.params.length := spec.len.symm
-      simp only [Ghost.varTy, Ghost.entry, List.length_map, List.length_reverse,
-        List.getElem?_map, List.getElem?_reverse (show f.sig.params.length - 1 - h <
-          f.sig.params.length by omega)] at hty
-      split at hty <;> simp_all
+      simp [Ghost.varTy, Ghost.entry, hlen, hlt] at hty
       grind
     exact spec.shapes (ty, w) (List.mem_iff_getElem?.mpr
       ⟨h, List.getElem?_zip_eq_some.mpr ⟨hty', hw'⟩⟩) (hparamOk ty (List.mem_of_getElem? hty'))
-  · intro l hl
-    simp [Ghost.entry] at hl
+  · exact fun l hl => by simp [Ghost.entry] at hl
   · intro a ha
-    obtain ⟨_, _, _, hroot⟩ := hheld a ha
+    obtain ⟨_, _, hroot⟩ := hheld a ha
     simp [Ghost.covered, Ghost.entry, hroot]
-  · intro a ha b hb
-    obtain ⟨v, hv, hx, _⟩ := hheld a ha
-    obtain ⟨w, hw, hy, _⟩ := hheld b hb
-    obtain ⟨h1, x⟩ := a
-    obtain ⟨h2, y⟩ := b
-    simp only at hv hw hx hy
+  · intro ⟨h1, x⟩ ha ⟨h2, y⟩ hb
+    obtain ⟨h1lt, hx, _⟩ := hheld _ ha
+    obtain ⟨h2lt, hy, _⟩ := hheld _ hb
     by_cases heq : h1 = h2
-    · subst heq
-      simp [Ghost.pairOk]
-    · -- two parameters point at different target cells
-      have hd := List.pairwise_iff_getElem.mp spec.distinct
-      obtain ⟨h1lt, rfl⟩ := List.getElem?_eq_some_iff.mp hv
-      obtain ⟨h2lt, rfl⟩ := List.getElem?_eq_some_iff.mp hw
-      have hroot : x.span.path.root ≠ y.span.path.root := by
-        rcases Nat.lt_or_gt_of_ne heq with hlt | hlt
-        · exact hd h1 h2 h1lt h2lt hlt x hx y hy
-        · exact fun he => hd h2 h1 h2lt h1lt hlt y hy x hx he.symm
-      simp [Ghost.pairOk, Span.touches, hroot]
+    · subst heq; simp [Ghost.pairOk]
+    -- two parameters point at different target cells
+    have hd := List.pairwise_iff_getElem.mp spec.distinct
+    have hroot : x.span.path.root ≠ y.span.path.root := by
+      rcases Nat.lt_or_gt_of_ne heq with hlt | hlt
+      · exact hd h1 h2 h1lt h2lt hlt x hx y hy
+      · exact fun he => hd h2 h1 h2lt h1lt hlt y hy x hx he.symm
+    simp [Ghost.pairOk, Span.touches, hroot]
 
 end Millipede.Borrow.NoAlias

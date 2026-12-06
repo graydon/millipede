@@ -189,10 +189,8 @@ theorem TyOk.struct {fs : TyList} {l : Bool} (h : TyOk (.struct fs l)) :
       Lower.Ty.holdsRef b = false) ∨ Lower.Ty.holdsRef (.struct fs l) = false := by
   obtain ⟨v, hv⟩ := h
   simp only [shapeOk] at hv
-  split at hv
-  · simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hv
-    exact .inl ⟨_, _, ‹_›, hv.1.1, hv.1.2⟩
-  · simp_all
+  split at hv <;> simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hv <;>
+    first | exact .inl ⟨_, _, ‹_›, hv.1.1, hv.1.2⟩ | exact .inr hv.1
 
 /-- A value with the shape of a type and without references is of a type without
 references. -/
@@ -300,8 +298,7 @@ theorem resolve_placeAt {g : Ghost} {live : List Nat} {st : State} {width : Widt
     · -- an element of an array without references holds none
       split at hp <;> cases hp
       exact .of_cell (by simpa [Lower.Ty.holdsRef] using ih.ty.arr) (ih.cell ih.ty.arr)
-    · have := refFree_of_shapeOk ih.ty.arr (ih.shape _ ‹_›)
-      simp [refFree, pointsBelow] at this
+    · exact absurd (refFree_of_shapeOk ih.ty.arr (ih.shape _ ‹_›)) (by simp [pointsBelow])
     · obtain ⟨_, _, _, _, h⟩ := shapeOk_slice (ih.shape _ ‹_›); cases h
     · -- an element of a slice lies in the cell the slice points at
       split at hp <;> cases hp

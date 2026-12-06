@@ -489,7 +489,8 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
   refine post_normal.mpr ⟨sig.result, [], ht, hb, ?_⟩
   have := (hinv.ofCells (st' := { st' with world := r.world, steps := st.steps + 1 })
     rfl).pushRefFree hres (ofSig_ok (typeOf_call ht).2.choose_spec).2 .local
-    (g.liveAfter ++ [g.ctx.vars.length]) fun x hx hlt => List.mem_append_left _ (mem_live_push hx hlt)
+    (g.liveAfter ++ [g.ctx.vars.length]) fun _ hx hlt =>
+      List.mem_append_left _ (mem_live_push hx hlt)
   exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
 
 /-! ## Assignments -/
@@ -501,10 +502,8 @@ theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
   simp only [Check.typeOf] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨t, ht, h⟩ := bind_eq_ok h
-  split at h
-  · exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
-  split at h
-  · exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
+  split at h <;> try exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
+  split at h <;> try exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
   rename_i hr _
   obtain ⟨tr, htr, h⟩ := bind_eq_ok h
   refine ⟨t, tr, ht, by simpa using hr, htr, fun r hr' => ?_⟩
@@ -545,9 +544,7 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
   obtain ⟨hvis, hpost⟩ := hkr ga st.tick hcr hgoodR
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
-    rcases hcv with rfl | hcv
-    · exact good_iff.mpr hgood
-    · exact hvis cv hcv
+    exact hcv.elim (fun h => h ▸ good_iff.mpr hgood) (hvis cv)
   simp only [Exp.eval] at hout
   split at hout
   · rename_i v st' hev
@@ -556,8 +553,7 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
     -- the value holds no reference, because its type holds none
     have hlen' : st'.cells.length = g.base + g.ctx.vars.length := by
       have := hinv.len
-      simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, ga] at this
-      omega
+      simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, ga] at this; omega
     have hv : refFree v = true := refFree_of_shapeOk hfree (hinv.shapes g.ctx.vars.length ty v
       (Ghost.varTy_value_top ga ty tgs)
       (by simp [cellAt_push, hlen', Ghost.value, Ghost.pushed, Ghost.pushVar, ga]))
