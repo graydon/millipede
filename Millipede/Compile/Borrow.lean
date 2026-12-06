@@ -18,16 +18,25 @@ inside it, because the loop would move it again on its next iteration, and both 
 `if` or `match` must move the same variables. Assigning to a moved linear variable gives it a
 value again, which is how `x := f x` is written.
 
-The borrow checker records, for each variable that holds a reference, the place it borrows,
-written as a root variable and a path of fields, indices and dereferences. A copy of an
-exclusive reference borrows the reference it copies, and one call may not be passed the same
-exclusive reference twice. A borrow is live while its reference variable is used later in the
-function. While an exclusive borrow is live, no
-other access may reach a place that overlaps the borrowed one, and while a shared borrow is
-live, no write may. Two places overlap when one path is a prefix of the other up to indices,
-which may be equal, so two fields of a structure never overlap and two elements of an array
-always may. A double borrow carries the obligation that its two places differ, so it is not
-refused here.
+The borrow checker records, for each variable that holds a reference, the places it borrows,
+each written as a root variable and a path of fields, indices and dereferences. A reference
+made from another one, by a copy, by reading it out of a double borrow's pair, by a borrow
+through it or by a slice of a slice, borrows every place the other one borrows. A copy of an
+exclusive reference also borrows the place it is read from, so the two are never used at once,
+and one call may not be passed the same exclusive reference twice. A borrow is live while its
+reference variable is used later in the function. While an exclusive borrow is live, no other
+access may reach a place that overlaps the borrowed one or read a variable that indexes it, and
+while a shared borrow is live, no write may. Two places overlap when one path is a prefix of
+the other up to indices, which may be equal, so two fields of a structure never overlap and two
+elements of an array always may. A double borrow carries the obligation that its two places
+differ, so it is not refused here.
+
+The value of a `let` or a `match` arm may be a reference, as in `let r := if c then &x else &y`,
+and the checker follows the places such a value borrows through every branch. It refuses a value
+that borrows a variable its own `let` or arm binds, because the reference would outlive that
+variable. It also refuses an assignment whose right side may change, through an exclusive
+reference, a variable that indexes the assigned place, because Core finds the place after the
+right side runs and the compiled code finds it before.
 -/
 
 @[expose] public section
@@ -35,7 +44,7 @@ refused here.
 namespace Millipede.Borrow
 
 open Millipede.Core
-open Millipede.Check (Binder placeTy)
+open Millipede.Check (Binder placeTy placeRoot)
 
 /-- The de Bruijn level of the variable with index `idx`, counted from the outermost variable,
 which does not change as more variables are bound. -/
@@ -82,11 +91,6 @@ def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) :
     Moved → List Atom → Except String Moved
   | moved, [] => .ok moved
   | moved, a :: as => do moveAtoms ctx loopBase (← moveAtom ctx loopBase moved a) as
-
-/-- The variable at the root of a place. -/
-def placeRoot : Place → Nat
-  | .var idx => idx
-  | .field base _ | .index base _ | .deref base => placeRoot base
 
 /-- Read a place: a linear value is moved, which only a whole variable may be, and any other
 read needs its root not to have been moved. -/
@@ -235,17 +239,24 @@ def overlap : List Step → List Step → Bool
   | .index (.lit _ i) :: ps, .index (.lit _ j) :: qs => i == j && overlap ps qs
   | _ :: ps, _ :: qs => overlap ps qs
 
-/-- A live borrow: the level of the variable holding the reference, the borrowed place and
-whether the borrow is exclusive. This is data. -/
+/-- A place that a reference value points at: the level of the place's root variable, the steps
+from it, and whether the reference is exclusive. This is data. -/
+structure Target where
+  /-- the level of the place's root variable -/
+  root : Nat
+  /-- the steps from the root to the place -/
+  path : List Step
+  /-- whether the reference is exclusive -/
+  exclusive : Bool
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A live borrow: the level of the variable that holds a reference, and a place the reference
+points at. This is data. -/
 structure Loan where
   /-- the level of the variable that holds the reference -/
   holder : Nat
-  /-- the level of the borrowed place's root variable -/
-  root : Nat
-  /-- the steps from the root to the borrowed place -/
-  path : List Step
-  /-- whether the borrow is exclusive -/
-  exclusive : Bool
+  /-- the place the reference points at -/
+  target : Target
   deriving DecidableEq, Repr, Inhabited
 
 /-- Refuse an access to a place, a write when `write` is set, that conflicts with a loan whose
@@ -254,15 +265,28 @@ def access (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool
     Except String Unit := do
   let (root, path) := rootPath ctx p
   for loan in loans do
-    if live.contains loan.holder && loan.holder != root && loan.root == root &&
-        overlap loan.path path && (loan.exclusive || write) then
+    if live.contains loan.holder && loan.holder != root && loan.target.root == root &&
+        overlap loan.target.path path && (loan.target.exclusive || write) then
       throw s!"variable {ctx.vars.length - 1 - root} is {if write then "written" else "used"} \
-        while it is borrowed{if loan.exclusive then " exclusively" else ""}"
+        while it is borrowed{if loan.target.exclusive then " exclusively" else ""}"
 
 /-- Refuse a read of an atom's variable that conflicts with a live loan. -/
 def accessAtom (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) : Atom → Except String Unit
   | .var idx => access ctx loans live false (.var idx)
   | _ => .ok ()
+
+/-- The atoms that index a place, outermost first. -/
+def indexAtoms : Place → List Atom
+  | .var _ => []
+  | .field base _ | .deref base => indexAtoms base
+  | .index base a => indexAtoms base ++ [a]
+
+/-- Refuse an access to a place, or a read of a variable that indexes it, that conflicts with a
+live loan. -/
+def accessPlace (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool)
+    (p : Place) : Except String Unit := do
+  access ctx loans live write p
+  for a in indexAtoms p do accessAtom ctx loans live a
 
 /-- The levels of the variables named by a place. -/
 def placeLevels (ctx : Check.Ctx) : Place → List Nat
@@ -299,31 +323,58 @@ def usedArms (ctx : Check.Ctx) : ExpList → List Nat
   | .cons arm rest => usedLevels (ctx.push .unit .payload) arm ++ usedArms ctx rest
 end
 
+/-- Whether a type holds an exclusive reference or slice. -/
+def holdsExclusive : Ty → Bool
+  | .ref exclusive _ | .slice exclusive _ => exclusive
+  | .unit | .scalar _ => false
+  | .arr elem _ | .slots elem _ => holdsExclusive elem
+  | .struct fields _ | .enum fields _ => listHoldsExclusive fields
+where
+  /-- Whether any type of a list holds an exclusive reference or slice. -/
+  listHoldsExclusive : TyList → Bool
+    | .nil => false
+    | .cons t ts => holdsExclusive t || listHoldsExclusive ts
+
+/-- The places that the references held by the variable at a level point at. -/
+def heldBy (loans : List Loan) (lvl : Nat) : List Target :=
+  (loans.filter (·.holder == lvl)).map (·.target)
+
+/-- The places a borrow or slice of a place points at: the place itself, and, when its root
+variable holds a reference, every place that variable points at, because the borrow reaches
+those places through it. -/
+def borrowTargets (ctx : Check.Ctx) (loans : List Loan) (exclusive : Bool) (p : Place) :
+    List Target :=
+  let (root, path) := rootPath ctx p
+  ⟨root, path, exclusive⟩ :: heldBy loans root
+
+/-- The places a value read from a place points at, which are none unless the value holds a
+reference. Such a value points where the place's root variable points, and when it holds an
+exclusive reference it also borrows the place it was read from exclusively, so that the copy and
+the original are never used at once. -/
+def readTargets (ctx : Check.Ctx) (loans : List Loan) (p : Place) : Except String (List Target) :=
+  do
+  let ty ← placeTy ctx p
+  if !Lower.Ty.holdsRef ty then return []
+  let (root, path) := rootPath ctx p
+  let own : List Target := if holdsExclusive ty then [⟨root, path, true⟩] else []
+  return own ++ heldBy loans root
+
+/-- The places a term's value points at once the variable at level `lvl`, of type `ty`, which
+the term binds, goes out of scope. A place inside a variable that holds a reference can be
+borrowed only through that reference, so the value points where the variable points, which are
+among its other places, and the place is dropped. A place inside any other variable is refused,
+because the value would outlive it. -/
+def escape (lvl : Nat) (ty : Ty) (binder : String) (targets : List Target) :
+    Except String (List Target) :=
+  if targets.all (·.root != lvl) then .ok targets
+  else if Lower.Ty.holdsRef ty then .ok (targets.filter (·.root != lvl))
+  else .error s!"a reference to the variable that {binder} binds outlives that variable"
+
 /-- The type of the variable with index `idx`, if it is in scope. -/
 def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
   match ctx.vars[idx]? with
   | some v => some v.ty
   | none => none
-
-/-- The loans a `let` of a reference creates for its new variable at level `holder`: a borrow
-or slice of a place lends that place, a double borrow lends both places, and a copy of a
-reference variable shares that variable's loans. -/
-def newLoans (ctx : Check.Ctx) (loans : List Loan) (holder : Nat) : Exp → List Loan
-  | .borrow exclusive p | .slice exclusive p _ _ =>
-    let (root, path) := rootPath ctx p
-    [⟨holder, root, path, exclusive⟩]
-  | .borrow2 p q =>
-    let (rp, pp) := rootPath ctx p
-    let (rq, pq) := rootPath ctx q
-    [⟨holder, rp, pp, true⟩, ⟨holder, rq, pq, true⟩]
-  | .atom (.var idx) | .read (.var idx) =>
-    let copied := (loans.filter (·.holder == level ctx idx)).map fun l => { l with holder }
-    -- a copy of an exclusive reference borrows the reference itself, so the two are never used
-    -- at once
-    match varTy ctx idx with
-    | some (.ref true _) | some (.slice true _) => ⟨holder, level ctx idx, [], true⟩ :: copied
-    | _ => copied
-  | _ => []
 
 /-- Refuse a call that passes one variable twice when it is an exclusive reference or slice,
 because the callee would see two exclusive references to one place. -/
@@ -337,74 +388,136 @@ def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit 
     | _ => pure ()
 
 mutual
+/-- The roots of the places that a term borrows exclusively, directly or through a reference
+it borrows from, by level. -/
+def exclusiveRoots (ctx : Check.Ctx) (loans : List Loan) : Exp → List Nat
+  | .borrow exclusive p | .slice exclusive p _ _ =>
+    if exclusive then
+      ((borrowTargets ctx loans true p).filter (·.exclusive)).map (·.root)
+    else []
+  | .borrow2 p q =>
+    ((borrowTargets ctx loans true p ++ borrowTargets ctx loans true q).filter
+      (·.exclusive)).map (·.root)
+  | .letIn ty bound body =>
+    exclusiveRoots ctx loans bound ++ exclusiveRoots (ctx.push ty .local) loans body
+  | .assign _ rhs => exclusiveRoots ctx loans rhs
+  | .seq a b | .ite _ a b => exclusiveRoots ctx loans a ++ exclusiveRoots ctx loans b
+  | .matchEnum _ arms => exclusiveRootsArms ctx loans arms
+  | .switch _ _ arms dflt => exclusiveRootsArms ctx loans arms ++ exclusiveRoots ctx loans dflt
+  | .loop ty _ _ _ body => exclusiveRoots (ctx.push (.scalar ty) .counter) loans body
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .len _ | .mk .. | .ctor .. | .call ..
+  | .brk | .cont | .ret _ => []
+/-- The roots of the places that the arms of a `match` borrow exclusively. -/
+def exclusiveRootsArms (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
+  | .nil => []
+  | .cons arm rest =>
+    exclusiveRoots (ctx.push .unit .payload) loans arm ++ exclusiveRootsArms ctx loans rest
+end
+
+/-- Refuse an assignment whose right side may change a variable that indexes the assigned
+place, through an exclusive reference that it borrows or that a variable it uses holds. Core
+finds the assigned place after the right side runs and the compiled code before, so such a
+change would make them write different places. -/
+def indexKept (ctx : Check.Ctx) (loans : List Loan) (p : Place) (rhs : Exp) :
+    Except String Unit := do
+  let changed := exclusiveRoots ctx loans rhs ++
+    ((usedLevels ctx rhs).flatMap (heldBy loans) |>.filter (·.exclusive) |>.map (·.root))
+  for lvl in atomLevels ctx (indexAtoms p) do
+    if changed.contains lvl then
+      throw s!"the right side of an assignment may change variable {ctx.vars.length - 1 - lvl}, \
+        which indexes the assigned place"
+
+mutual
 /-- Check the accesses of a term against the live loans, where `liveAfter` holds the levels of
-the variables used after the term. -/
+the variables used after the term, and give the places that the term's value points at, which
+are none unless the value holds a reference. -/
 def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp →
-    Except String Unit
-  | .atom a | .un _ _ a | .ctor _ _ a | .ret a =>
+    Except String (List Target)
+  | .atom a => do
     accessAtom ctx loans (liveAfter ++ atomLevels ctx [a]) a
+    match a with
+    | .var idx => readTargets ctx loans (.var idx)
+    | _ => return []
+  | .un _ _ a | .ctor _ _ a | .ret a => do
+    accessAtom ctx loans (liveAfter ++ atomLevels ctx [a]) a
+    return []
   | .bin _ _ l r | .checked _ _ l r => do
     let live := liveAfter ++ atomLevels ctx [l, r]
     accessAtom ctx loans live l; accessAtom ctx loans live r
+    return []
   | .mk _ args => do
     let live := liveAfter ++ atomLevels ctx args
     for a in args do accessAtom ctx loans live a
+    return []
   | .call _ _ args => do
     distinctExclusive ctx args
     let live := liveAfter ++ atomLevels ctx args
     for a in args do accessAtom ctx loans live a
-  | e@(.read p) | e@(.len p) => access ctx loans (liveAfter ++ usedLevels ctx e) false p
-  | e@(.borrow exclusive p) => access ctx loans (liveAfter ++ usedLevels ctx e) exclusive p
+    return []
+  | e@(.read p) => do
+    accessPlace ctx loans (liveAfter ++ usedLevels ctx e) false p
+    readTargets ctx loans p
+  | e@(.len p) => do
+    accessPlace ctx loans (liveAfter ++ usedLevels ctx e) false p
+    return []
+  | e@(.borrow exclusive p) => do
+    accessPlace ctx loans (liveAfter ++ usedLevels ctx e) exclusive p
+    return borrowTargets ctx loans exclusive p
   | e@(.slice exclusive p lo hi) => do
     let live := liveAfter ++ usedLevels ctx e
-    access ctx loans live exclusive p
+    accessPlace ctx loans live exclusive p
     accessAtom ctx loans live lo; accessAtom ctx loans live hi
+    return borrowTargets ctx loans exclusive p
   | e@(.borrow2 p q) => do
     let live := liveAfter ++ usedLevels ctx e
-    access ctx loans live true p; access ctx loans live true q
+    accessPlace ctx loans live true p; accessPlace ctx loans live true q
+    return borrowTargets ctx loans true p ++ borrowTargets ctx loans true q
   | .letIn ty bound body => do
     let inner := ctx.push ty .local
-    borrowExp ctx loans (liveAfter ++ usedLevels inner body) bound
+    let bound ← borrowExp ctx loans (liveAfter ++ usedLevels inner body) bound
     let holder := inner.vars.length - 1
-    borrowExp inner (newLoans ctx loans holder bound ++ loans) liveAfter body
+    let value ← borrowExp inner (bound.map (⟨holder, ·⟩) ++ loans) liveAfter body
+    escape holder ty "a `let`" value
   | .assign p rhs => do
-    borrowExp ctx loans (liveAfter ++ placeLevels ctx p) rhs
-    access ctx loans (liveAfter ++ placeLevels ctx p) true p
+    let _ ← borrowExp ctx loans (liveAfter ++ placeLevels ctx p) rhs
+    accessPlace ctx loans (liveAfter ++ placeLevels ctx p) true p
+    indexKept ctx loans p rhs
+    return []
   | .seq a b => do
-    borrowExp ctx loans (liveAfter ++ usedLevels ctx b) a
+    let _ ← borrowExp ctx loans (liveAfter ++ usedLevels ctx b) a
     borrowExp ctx loans liveAfter b
   | .ite c a b => do
     accessAtom ctx loans (liveAfter ++ usedLevels ctx a ++ usedLevels ctx b) c
-    borrowExp ctx loans liveAfter a
-    borrowExp ctx loans liveAfter b
+    return (← borrowExp ctx loans liveAfter a) ++ (← borrowExp ctx loans liveAfter b)
   | .matchEnum p arms => do
-    access ctx loans (liveAfter ++ usedArms ctx arms) false p
+    accessPlace ctx loans (liveAfter ++ usedArms ctx arms) false p
     borrowArms ctx loans liveAfter arms
   | .switch a _ arms dflt => do
     accessAtom ctx loans (liveAfter ++ usedArms ctx arms ++ usedLevels ctx dflt) a
-    borrowCases ctx loans liveAfter arms
-    borrowExp ctx loans liveAfter dflt
+    return (← borrowCases ctx loans liveAfter arms) ++ (← borrowExp ctx loans liveAfter dflt)
   | e@(.loop ty lo hi _ body) => do
     let used := usedLevels ctx e
     accessAtom ctx loans (liveAfter ++ used) lo
     accessAtom ctx loans (liveAfter ++ used) hi
     -- the next iteration uses again what the body uses of the variables outside the loop
-    borrowExp (ctx.push (.scalar ty) .counter) loans (liveAfter ++ used) body
-  | .brk | .cont => .ok ()
-/-- Check the arms of an enum `match`, each with its payload bound. -/
+    let _ ← borrowExp (ctx.push (.scalar ty) .counter) loans (liveAfter ++ used) body
+    return []
+  | .brk | .cont => .ok []
+/-- Check the arms of an enum `match`, each with its payload bound, and give the places their
+values point at. -/
 def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : ExpList →
-    Except String Unit
-  | .nil => .ok ()
+    Except String (List Target)
+  | .nil => .ok []
   | .cons arm rest => do
-    borrowExp (ctx.push .unit .payload) loans liveAfter arm
-    borrowArms ctx loans liveAfter rest
-/-- Check the arms of a `match` on numerals. -/
+    let here ← borrowExp (ctx.push .unit .payload) loans liveAfter arm
+    let here ← escape ctx.vars.length .unit "a `match` arm" here
+    return here ++ (← borrowArms ctx loans liveAfter rest)
+/-- Check the arms of a `match` on numerals and give the places their values point at. -/
 def borrowCases (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : ExpList →
-    Except String Unit
-  | .nil => .ok ()
+    Except String (List Target)
+  | .nil => .ok []
   | .cons arm rest => do
-    borrowExp ctx loans liveAfter arm
-    borrowCases ctx loans liveAfter rest
+    return (← borrowExp ctx loans liveAfter arm) ++ (← borrowCases ctx loans liveAfter rest)
 end
 
 /-- Check the linearity and the borrows of one function, whose types have been checked. -/
@@ -421,7 +534,7 @@ def fn (width : Width) (f : Fn) : Except String Unit := do
     | .ok () => pure ()
   match borrowExp ctx [] [] f.body with
   | .error e => fail e
-  | .ok () => pure ()
+  | .ok _ => pure ()
 
 /-- Check the linearity and the borrows of every function of a module. -/
 def module (width : Width) (m : Module) : Except String Unit :=

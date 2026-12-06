@@ -17,6 +17,11 @@ Core has no marker for `let mut`, so the elaborator refuses an assignment to a v
 with plain `let`. On Core the check is that an assigned variable was bound by a `let` of the
 body, rather than being a parameter, a loop counter or the payload of a `match` arm.
 
+An assignment must be a statement of the block that binds its variable or of a block nested in
+it, so the value of a `let` and the right side of an assignment may not assign to a variable
+bound outside them. A place that holds a reference is never assigned, because a reference is made
+only by a `let` or by passing it to a call.
+
 A term that leaves by `return`, `break` or `continue` on every path has no type of its own, so
 the type of a term is an `Option Ty`, and `none` is the type of a term that never finishes
 normally. Both branches of an `if` or `match` must have the same type, except that a branch with
@@ -169,6 +174,30 @@ def samePlace : Place → Place → Bool
   | .deref p, .deref q => samePlace p q
   | _, _ => false
 
+/-- The variable at the root of a place. -/
+def placeRoot : Place → Nat
+  | .var idx => idx
+  | .field base _ | .index base _ | .deref base => placeRoot base
+
+mutual
+/-- Whether a term assigns to a place whose root variable is bound outside it, where `depth`
+variables are bound between the term and the point where it is checked. -/
+def assignsOutside (depth : Nat) : Exp → Bool
+  | .assign p rhs => depth ≤ placeRoot p || assignsOutside depth rhs
+  | .letIn _ bound body => assignsOutside depth bound || assignsOutside (depth + 1) body
+  | .seq a b | .ite _ a b => assignsOutside depth a || assignsOutside depth b
+  | .matchEnum _ arms => armsAssignOutside (depth + 1) arms
+  | .switch _ _ arms dflt => armsAssignOutside depth arms || assignsOutside depth dflt
+  | .loop _ _ _ _ body => assignsOutside (depth + 1) body
+  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
+  | .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ => false
+/-- Whether any of a list of arms, each binding `depth` variables more than the point where it
+is checked, assigns to a place whose root variable is bound outside it. -/
+def armsAssignOutside (depth : Nat) : ExpList → Bool
+  | .nil => false
+  | .cons arm rest => assignsOutside depth arm || armsAssignOutside depth rest
+end
+
 /-- The common type of two branches, either of which may never finish normally. -/
 def join (a b : Option Ty) (what : String) : Except String (Option Ty) :=
   match a, b with
@@ -272,6 +301,8 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
     return some sig.result
   | .letIn ty bound body => do
     unless localTyOk ty do throw s!"a `let` of type {repr ty}, which a variable may not hold"
+    if assignsOutside 0 bound then
+      throw "an assignment inside the value of a `let` to a variable bound outside it"
     match ← typeOf ctx bound with
     | none => return none
     | some t =>
@@ -280,6 +311,11 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .assign p rhs => do
     expectWritable ctx p "an assignment"
     let t ← placeTy ctx p
+    if Lower.Ty.holdsRef t then
+      throw "an assignment of a reference; a reference is made only by `let` or by passing it \
+        to a call"
+    if assignsOutside 0 rhs then
+      throw "an assignment inside the right side of an assignment to a variable bound outside it"
     match ← typeOf ctx rhs with
     | none => return none
     | some r =>

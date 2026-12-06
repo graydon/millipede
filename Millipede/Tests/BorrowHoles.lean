@@ -1,0 +1,317 @@
+module
+
+public import Millipede.Compile.Borrow
+meta import Millipede.Compile.Borrow
+
+/-!
+# Tests of how references flow through the checks
+
+Each test follows one way a reference value can flow in a function, and checks that the checks
+refuse the function when two exclusive references to one place could reach a call, when a
+reference could outlive the variable it points at, or when an assignment's place could move
+while its right side runs. Most refused functions are accepted by a checker that misses that one
+flow, and the accepted functions are the legitimate forms closest to them.
+
+The suite catches seeded bugs, each of which makes one `#guard` fail:
+- returning `[]` from `Borrow.readTargets` accepts `fromPair` and `pairCopy`;
+- dropping `heldBy loans root` from `Borrow.borrowTargets` accepts `reborrow` and `sliceOfSlice`;
+- returning `[]` for `.ite` in `Borrow.borrowExp` accepts `fromIf`;
+- making `Borrow.escape` keep every place accepts `dangle` and `dangleArm`;
+- dropping `Borrow.indexKept` from the `.assign` arm accepts `lateCall` and `lateBorrow`;
+- dropping the test of `Lower.Ty.holdsRef` from the `.assign` arm of `Check.typeOf` accepts
+  `repoint`.
+-/
+
+namespace Millipede.Tests.BorrowHoles
+
+open Millipede.Core
+
+/-- Run the type, linearity and borrow checks on one function, given the functions it may
+call. -/
+def checkOne (f : Fn) (callable : List (String × Sig)) : Except String Unit := do
+  Check.fn .w64 callable f
+  Borrow.fn .w64 f
+
+/-- Whether the checks accept a function. -/
+def accepts (f : Fn) (callable : List (String × Sig) := []) : Bool :=
+  (checkOne f callable).toOption.isSome
+
+/-- Whether the checks refuse a function with a message containing `fragment`. -/
+def refuses (f : Fn) (fragment : String) (callable : List (String × Sig) := []) : Bool :=
+  match checkOne f callable with
+  | .ok () => false
+  | .error msg => (msg.splitOn fragment).length > 1
+
+/-- The signature of `writeTwo (a b : &mut UInt64) : UInt64`. -/
+def twoSig : Sig := ⟨[.ref true .u64, .ref true .u64], .u64⟩
+
+/-- The signature of `bump (p : &mut UInt64) : Unit`. -/
+def bumpSig : Sig := ⟨[.ref true .u64], .unit⟩
+
+/-- The signature of `twoSlices (a b : &mut [UInt64]) : Unit`. -/
+def slicesSig : Sig := ⟨[.slice true .u64, .slice true .u64], .unit⟩
+
+/-- The functions the tests call. -/
+def callable : List (String × Sig) :=
+  [("writeTwo", twoSig), ("bump", bumpSig), ("twoSlices", slicesSig)]
+
+/-- A call of `writeTwo` on two variables, whose result is returned. -/
+def callTwo (a b : Nat) : Exp := .call (.fn "writeTwo") twoSig [.var a, .var b]
+
+/-- `let x := 0; let y := 0; body`, where `x` is variable 1 and `y` variable 0 in `body`. -/
+def twoLocals (body : Exp) : Exp :=
+  .letIn .u64 (.atom (.lit .u64 0)) (.letIn .u64 (.atom (.lit .u64 0)) body)
+
+/-- A function of no parameters returning a word. -/
+def fnOf (name : String) (body : Exp) : Fn := { name, sig := ⟨[], .u64⟩, body }
+
+/-! ## Two exclusive references to one place -/
+
+/-- A reference read twice out of a double borrow's pair, both copies passed to one call. -/
+def fromPair : Fn := fnOf "fromPair" <| twoLocals <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 0) 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 1) 0)) <|
+  callTwo 1 0
+
+#guard refuses fromPair "borrowed exclusively" callable
+
+/-- The two references of a double borrow taken apart and passed to one call, which is the
+legitimate form of `fromPair`. -/
+def pairApart : Fn := fnOf "pairApart" <| twoLocals <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 0) 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 1) 1)) <|
+  callTwo 1 0
+
+#guard accepts pairApart callable
+
+/-- A double borrow's pair copied whole, with one reference read out of each copy. -/
+def pairCopy : Fn := fnOf "pairCopy" <| twoLocals <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64)) (.atom (.var 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 1) 0)) <|
+  .letIn (.ref true .u64) (.read (.field (.var 1) 0)) <|
+  callTwo 1 0
+
+#guard refuses pairCopy "borrowed exclusively" callable
+
+/-- A reference variable pointed at `y`, then assigned a borrow of `x`, passed to one call with
+another borrow of `x`. -/
+def repoint : Fn := fnOf "repoint" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+  .seq (.assign (.var 0) (.borrow true (.var 2))) <|
+  .letIn (.ref true .u64) (.borrow true (.var 2)) <|
+  callTwo 0 1
+
+#guard refuses repoint "an assignment of a reference" callable
+
+/-- The same assignment of a reference inside a loop, which would carry it to the next
+iteration. -/
+def repointLoop : Fn := fnOf "repointLoop" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+  .seq (.loop .u64 (.lit .u64 0) (.lit .u64 2) 2 (.assign (.var 1) (.borrow true (.var 3)))) <|
+  .read (.deref (.var 0))
+
+#guard refuses repointLoop "an assignment of a reference" callable
+
+/-- A reborrow `&mut *r` passed to one call with a new borrow of the place `r` borrows. -/
+def reborrow : Fn := fnOf "reborrow" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref true .u64) (.borrow true (.deref (.var 0))) <|
+  .letIn (.ref true .u64) (.borrow true (.var 3)) <|
+  callTwo 1 0
+
+#guard refuses reborrow "borrowed exclusively" callable
+
+/-- A reborrow used and then the original reference, which is legitimate. -/
+def reborrowThenOriginal : Fn := fnOf "reborrowThenOriginal" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref true .u64) (.borrow true (.deref (.var 0))) <|
+  .seq (.call (.fn "bump") bumpSig [.var 0]) <|
+  .seq (.call (.fn "bump") bumpSig [.var 1]) <|
+  .read (.var 3)
+
+#guard accepts reborrowThenOriginal callable
+
+/-- A slice of a slice of an array passed to one call with a new slice of the array. -/
+def sliceOfSlice : Fn := fnOf "sliceOfSlice" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn (.slice true .u64) (.slice true (.var 0) (.lit .usize 0) (.lit .usize 2)) <|
+  .letIn (.slice true .u64) (.slice true (.var 0) (.lit .usize 0) (.lit .usize 1)) <|
+  .letIn (.slice true .u64) (.slice true (.var 2) (.lit .usize 0) (.lit .usize 1)) <|
+  .seq (.call (.fn "twoSlices") slicesSig [.var 1, .var 0]) <|
+  .ret (.lit .u64 0)
+
+#guard refuses sliceOfSlice "borrowed exclusively" callable
+
+/-- A reference bound to an `if` whose branches borrow `x`, passed to one call with another
+borrow of `x`. -/
+def fromIf : Fn := fnOf "fromIf" <| twoLocals <|
+  .letIn (.ref true .u64) (.ite (.lit .bool 1) (.borrow true (.var 1)) (.borrow true (.var 0))) <|
+  .letIn (.ref true .u64) (.borrow true (.var 2)) <|
+  callTwo 1 0
+
+#guard refuses fromIf "borrowed exclusively" callable
+
+/-- An enum of two constructors without payloads. -/
+def twoTags : Ty := .enum (.cons .unit (.cons .unit .nil)) false
+
+/-- A reference bound to a `match` whose arms borrow `x`, passed to one call with another
+borrow of `x`. -/
+def fromMatch : Fn := fnOf "fromMatch" <| twoLocals <|
+  .letIn twoTags (.ctor twoTags 0 .unit) <|
+  .letIn (.ref true .u64)
+    (.matchEnum (.var 0) (.ofList [.borrow true (.var 3), .borrow true (.var 3)])) <|
+  .letIn (.ref true .u64) (.borrow true (.var 3)) <|
+  callTwo 1 0
+
+#guard refuses fromMatch "borrowed exclusively" callable
+
+/-- A reference bound to a `let` whose value borrows `x` through an index computed in it, which
+is how the elaborator writes `let r := &mut a[i + 1]`, passed to a call before `a` is read. -/
+def nestedLet : Fn := fnOf "nestedLet" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn (.ref true .u64)
+    (.letIn .usize (.atom (.lit .usize 1)) (.borrow true (.index (.var 1) (.var 0)))) <|
+  .seq (.call (.fn "bump") bumpSig [.var 0]) <|
+  .read (.index (.var 1) (.lit .usize 1))
+
+#guard accepts nestedLet callable
+
+/-- The same reference passed to one call with a borrow of the array's element. -/
+def nestedLetTwice : Fn := fnOf "nestedLetTwice" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn (.ref true .u64)
+    (.letIn .usize (.atom (.lit .usize 1)) (.borrow true (.index (.var 1) (.var 0)))) <|
+  .letIn (.ref true .u64) (.borrow true (.index (.var 1) (.lit .usize 1))) <|
+  callTwo 1 0
+
+#guard refuses nestedLetTwice "borrowed exclusively" callable
+
+/-- A pair of references built as a structure literal, which no value may hold. -/
+def refPair : Fn := fnOf "refPair" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64))
+    (.mk (.pair (.ref true .u64) (.ref true .u64)) [.var 1, .var 0]) <|
+  .ret (.lit .u64 0)
+
+#guard refuses refPair "holds a reference" callable
+
+/-- An array of references, which no value may hold. -/
+def refArray : Fn := fnOf "refArray" <| twoLocals <|
+  .letIn (.ref false .u64) (.borrow false (.var 1)) <|
+  .letIn (.arr (.ref false .u64) 1) (.mk (.arr (.ref false .u64) 1) [.var 0]) <|
+  .ret (.lit .u64 0)
+
+#guard refuses refArray "may not hold" callable
+
+/-- A call whose result is a reference, which no signature may have. -/
+def refResult : Fn := fnOf "refResult" <|
+  .letIn (.ref true .u64) (.call (.fn "give") ⟨[], .ref true .u64⟩ []) <|
+  .ret (.lit .u64 0)
+
+#guard refuses refResult "the result may not be or hold a reference"
+  [("give", ⟨[], .ref true .u64⟩)]
+
+/-! ## A reference that outlives its variable -/
+
+/-- A reference to a variable of an inner `let`, read after that variable's scope ends. -/
+def dangle : Fn where
+  name := "dangle"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn (.ref false .u64) (.letIn .u64 (.atom (.lit .u64 5)) (.borrow false (.var 0))) <|
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    .ret (.var 0)
+
+#guard refuses dangle "outlives" callable
+
+/-- A reference to the payload of a `match` arm, read after the arm. -/
+def dangleArm : Fn := fnOf "dangleArm" <|
+  .letIn (.enum (.cons .u64 .nil) false) (.ctor (.enum (.cons .u64 .nil) false) 0 (.lit .u64 5)) <|
+  .letIn (.ref false .u64) (.matchEnum (.var 0) (.ofList [.borrow false (.var 0)])) <|
+  .read (.deref (.var 0))
+
+#guard refuses dangleArm "outlives" callable
+
+/-- A reference assigned a borrow of a younger variable. -/
+def dangleAssign : Fn := fnOf "dangleAssign" <| twoLocals <|
+  .letIn (.ref false .u64) (.borrow false (.var 0)) <|
+  .seq (.letIn .u64 (.atom (.lit .u64 5)) (.assign (.var 1) (.borrow false (.var 0)))) <|
+  .read (.deref (.var 0))
+
+#guard refuses dangleAssign "an assignment of a reference" callable
+
+/-! ## An assignment whose place moves while its right side runs -/
+
+/-- `a[i] := (i := 1; 5)`. -/
+def late : Fn := fnOf "late" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn .usize (.atom (.lit .usize 0)) <|
+  .seq (.assign (.index (.var 1) (.var 0))
+          (.seq (.assign (.var 0) (.atom (.lit .usize 1))) (.atom (.lit .u64 5)))) <|
+  .read (.index (.var 1) (.lit .usize 0))
+
+#guard refuses late "inside the right side of an assignment" callable
+
+/-- `let t := (x := 1; 2)`, an assignment inside the value of a `let`. -/
+def assignInLet : Fn := fnOf "assignInLet" <|
+  .letIn .u64 (.atom (.lit .u64 0)) <|
+  .letIn .u64 (.seq (.assign (.var 0) (.atom (.lit .u64 1))) (.atom (.lit .u64 2))) <|
+  .read (.var 1)
+
+#guard refuses assignInLet "inside the value of a `let`" callable
+
+/-- The signature of `bumpIndex (p : &mut usize) : Unit`. -/
+def bumpIndexSig : Sig := ⟨[.ref true .usize], .unit⟩
+
+/-- An index variable bumped through a reference by a call in the right side of the
+assignment it indexes. -/
+def lateCall : Fn := fnOf "lateCall" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn .usize (.atom (.lit .usize 0)) <|
+  .letIn (.ref true .usize) (.borrow true (.var 0)) <|
+  .seq (.assign (.index (.var 2) (.var 1))
+          (.seq (.call (.fn "bumpIndex") bumpIndexSig [.var 0]) (.atom (.lit .u64 5)))) <|
+  .read (.index (.var 2) (.lit .usize 0))
+
+#guard refuses lateCall "indexes the assigned place" [("bumpIndex", bumpIndexSig)]
+
+/-- A word bumped through a reference by a call in the right side of an assignment that it
+does not index, which is legitimate. -/
+def callBesideIndex : Fn := fnOf "callBesideIndex" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn .u64 (.atom (.lit .u64 0)) <|
+  .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+  .letIn .usize (.atom (.lit .usize 0)) <|
+  .seq (.assign (.index (.var 3) (.var 0))
+          (.seq (.call (.fn "bump") bumpSig [.var 1]) (.atom (.lit .u64 5)))) <|
+  .read (.index (.var 3) (.lit .usize 0))
+
+#guard accepts callBesideIndex callable
+
+/-- An index variable borrowed and bumped inside the right side of the assignment it
+indexes. -/
+def lateBorrow : Fn := fnOf "lateBorrow" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn .usize (.atom (.lit .usize 0)) <|
+  .seq (.assign (.index (.var 1) (.var 0))
+          (.letIn (.ref true .usize) (.borrow true (.var 0))
+            (.seq (.call (.fn "bumpIndex") bumpIndexSig [.var 0]) (.atom (.lit .u64 5))))) <|
+  .read (.index (.var 1) (.lit .usize 0))
+
+#guard refuses lateBorrow "indexes the assigned place" [("bumpIndex", bumpIndexSig)]
+
+/-- `x := bump(&mut y); 5`, a call in the right side of an assignment that borrows another
+variable, which is how the elaborator writes an argument borrowed with `&mut`. -/
+def assignOfCall : Fn := fnOf "assignOfCall" <| twoLocals <|
+  .seq (.assign (.var 1)
+          (.letIn (.ref true .u64) (.borrow true (.var 0))
+            (.seq (.call (.fn "bump") bumpSig [.var 0]) (.atom (.lit .u64 5))))) <|
+  .read (.var 1)
+
+#guard accepts assignOfCall callable
+
+end Millipede.Tests.BorrowHoles

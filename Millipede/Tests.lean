@@ -19,3 +19,4 @@ public import Millipede.Tests.SelectSim
 public import Millipede.Tests.CoreExtern
 public import Millipede.Tests.LowerSimCounter
 public import Millipede.Tests.NonVacuous
+public import Millipede.Tests.BorrowHoles
