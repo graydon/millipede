@@ -255,6 +255,10 @@ do what a C compiler would do, and preserve modularity.
   `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
   layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
   room in the same way.
+- The count includes the proofs, the conservative reading of "the compiler". Proof work lands
+  only when it fits, so the lowering proofs wait on a shrinking of `Compile/LowerSim*`. For the
+  owner: if the budget means only the code that runs, the proofs have room, and this rule can be
+  relaxed.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
