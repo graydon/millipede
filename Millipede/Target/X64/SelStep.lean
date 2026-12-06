@@ -32,6 +32,8 @@ conditional jumps.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
 
@@ -304,7 +306,7 @@ theorem defsOf_written (instr : Lin.Instr (Loc Reg)) {r : Reg}
 theorem defsOf_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
     (at_ : fn.code[pc]? = some instr) {r : Reg} (h : Loc.reg r ∈ Backend.defsOf instr)
     (callee : r ∈ calleeSaved) : r ∈ (SelCtx.ofFn fn).frame.savedRegs := by
-  show r ∈ savedRegsOf fn
+  show r ∈ savedRegsOf calleeSaved fn
   simp only [savedRegsOf, List.mem_filter, List.contains_iff_mem, List.mem_append, List.mem_flatMap]
   exact ⟨callee, .inr ⟨instr, List.mem_of_getElem? at_, defsOf_written instr h⟩⟩
 

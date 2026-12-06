@@ -110,3 +110,23 @@ do what a C compiler would do, and preserve modularity.
 - A loop bounded by a slice's run-time length still lacks a symbolic limit. `Exp.loop` takes a
   number, and such loops use a large constant. Deferred until the stages that use the limit are
   stable.
+
+## Targets
+
+- The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
+  layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
+  register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
+  frame layout (`Backend.Frame R`), the assembled function (`Backend.AsmOut`) and its placement in
+  an object (`Backend.emitModule`). A target gives its registers and convention, its selector,
+  encoder and decoder, and its machine, system-call and cost models, as a C compiler's backend
+  does.
+- The frame layout is shared because x86-64 and AArch64 both keep a 16-byte record of the
+  caller's frame pointer and the return address at the top of the frame, with the callee-saved
+  registers below it and everything else addressed from the stack pointer. A target whose frame
+  differs gives its own layout.
+- An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
+  it in the file header and picks the relocation type numbers by it, the reader reads it back, the
+  linker refuses an object for another machine than the one it links for, and the loader model
+  takes the machine it loads for. The linker's relocation kinds are shared, with `call26` added
+  for the AArch64 `bl`, whose field is the whole instruction word, so the linker writes the word
+  rather than merging bits into it.

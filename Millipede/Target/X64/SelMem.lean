@@ -477,6 +477,8 @@ end Millipede
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Words of the frame that Lin does not see -/

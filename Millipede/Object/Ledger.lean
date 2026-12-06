@@ -78,10 +78,6 @@ def leanModels : List TrustedModel :=
    { name := "Lean compiler, which runs the Millipede compiler and linker",
      evidence := "the example programs run against references" }]
 
-/-- The entry code of x86-64 Linux and the theorems that run it on the machine model. -/
-def x64EntryCode : String :=
-  "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
-
 /-- One line `key: value`. -/
 def line (key value : String) : String :=
   key ++ ": " ++ value ++ "\n"

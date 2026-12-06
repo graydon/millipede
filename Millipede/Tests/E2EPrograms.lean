@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Link.Program
+public import Millipede.Target.X64.Toolchain
 meta import Millipede.Link.Program
+meta import Millipede.Target.X64.Toolchain
 
 /-!
 # Programs of the end-to-end test
@@ -408,7 +410,7 @@ def stagesAccept (module : Core.Module) : Bool :=
     match Lower.lower .w64 module with
     | .error _ => false
     | .ok flat => flat.fns.all fun flatFn =>
-      match Backend.runFn (Linearize.fn flatFn) with
+      match Backend.runFn X64.regConv (Linearize.fn flatFn) with
       | .error _ => false
       | .ok allocated =>
         match X64.select allocated with
@@ -456,7 +458,7 @@ giving the run and the build's stack bound. -/
 def machineRun (program : TestProgram) : Option (MachineRun × Link.Build) := do
   let units ← program.units.toOption
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop 0, built)
 

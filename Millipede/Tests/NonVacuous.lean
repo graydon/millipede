@@ -67,7 +67,7 @@ theorem codeIn_of_check {env : X64.MachEnv} {mem : Memory} {code : List X64.Code
 bytes are among the placement's code, as `Link.FlatCompiled` says. -/
 def flatCompiledCheck (flatFn : Flat.Fn) (placement : X64.Placement) :
     Option (Lin.Fn (Lin.Loc X64.Reg)) :=
-  match Backend.runFn (Linearize.fn flatFn) with
+  match Backend.runFn X64.regConv (Linearize.fn flatFn) with
   | .error _ => none
   | .ok allocated =>
     match X64.select allocated with
@@ -119,8 +119,8 @@ def corePremisesCheck (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
 theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64} {need : Nat}
     (fits : frame.stackBytes ≤ need) (room : need ≤ rsp.toNat)
     (aligned : (rsp.toNat + 8) % 16 = 0) : X64.dataAddrAt frame rsp % 16 = 0 := by
-  simp only [X64.dataAddrAt, X64.Frame.stackBytes, X64.Frame.rbpOffset, X64.Frame.bodyBytes,
-    X64.Frame.dataOffset, X64.roundUp16] at fits ⊢
+  simp only [X64.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes,
+    Backend.Frame.dataOffset, Backend.roundUp16] at fits ⊢
   omega
 
 theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
@@ -291,7 +291,7 @@ def stepExample (calls : Nat) : Option Example := do
   let placement : X64.Placement :=
     { codeBase := base, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0,
       code := fnPieces ++ [stubPiece] }
-  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env base calls (X64.startState loaded)
   let rsp ← entry.regs .rsp
@@ -395,7 +395,7 @@ def callExample : Option CallExample := do
       symbolStack := fun sym =>
         ((Core.Decl.find? unit.interface.exports sym).map (·.stack)).getD 0,
       code := fnPieces ++ [stubPiece] }
-  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env (← linkedAddr objects bump.name) 0 (X64.startState loaded)
   let rsp ← entry.regs .rsp
@@ -658,7 +658,7 @@ def headlineAssumptionsHold (program : TestProgram) : Bool :=
   | .error _ => false
   | .ok built =>
     Reactor.start .w64 program.entry == some (.beforeInit (.u64 0) []) &&
-      (Loader.load loadConfig built.executable).toOption.isSome &&
+      (Loader.load .x86_64 loadConfig built.executable).toOption.isSome &&
       decide (4096 ≤ loadConfig.stackTop - loadConfig.stackSize ∧ loadConfig.stackTop ≤ 2 ^ 47) &&
       match built.stackBound with
       | some bound => decide (bound ≤ loadConfig.stackSize)
@@ -760,7 +760,7 @@ the reactor's piece, read from the linked objects alone. -/
 def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
   let units ← program.units.toOption
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
   let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
     loaded, .ended []⟩
   let objects := built.objects

@@ -136,7 +136,7 @@ def frameSetting (env : MachEnv) (calls : CallEnv 64) (fn : Lin.Fn (Loc Reg))
     (frameAt : FrameAt) (junk : Nat → Loc Reg → Word 64) : Lin.Setting (Loc Reg) 64 :=
   { oracle := env.oracle, syscalls := env.syscalls, calls, junk,
     dataAddr := frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset,
-    clobbered := Backend.x64Regs.callClobbers }
+    clobbered := X64.regConv.callClobbers }
 
 /-- The bytes the prologue leaves in the saved area: the return address as at entry, then `rbp`
 and the saved registers as at entry, pushed in order below it. -/

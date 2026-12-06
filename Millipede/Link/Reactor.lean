@@ -25,6 +25,7 @@ the first event that ends it, by `stepN_events`, as the source reactor cuts the 
 namespace Millipede.Link
 
 open X64
+open Millipede.Backend (roundUp16)
 
 /-! ## A call of `init` or `step` from the reactor -/
 
@@ -213,8 +214,8 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
 
 /-- When the loader loads a file, the top of the stack is aligned to 16 bytes and above the
 stack's size, `rsp` starts there, and the stack region may be written. -/
-theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
-    (loads : Loader.load config file = .ok loaded) :
+theorem load_stack {machine : Obj.Machine} {config : Loader.LoadConfig} {file : List UInt8}
+    {loaded : Loader.Loaded} (loads : Loader.load machine config file = .ok loaded) :
     config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
       loaded.stackPointer = config.stackTop ∧
       loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true := by

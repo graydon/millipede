@@ -23,6 +23,8 @@ what `CalleesRealise` says of it. `call_results_run` runs the result moves, and
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Lin's step at a call or a system call -/
@@ -776,7 +778,7 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
     argRegs.length)).map fun i => frameAt.rsp.toNat + 8 * i
   have preWrites : Writes (.r11 :: .r10 :: argRegs) preWords mach callState :=
     (argsPlaced.writes.trans (Writes.rip mid _)).mono (by simp) (by simp [preWords])
-  have preSaved : ∀ r ∈ Reg.r11 :: Reg.r10 :: argRegs, r ∈ Backend.x64Regs.callerSaved := by
+  have preSaved : ∀ r ∈ Reg.r11 :: Reg.r10 :: argRegs, r ∈ X64.regConv.callerSaved := by
     decide
   have preOut : ∀ w ∈ preWords, frameAt.rsp.toNat ≤ w ∧
       w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn image.fn).outArgWords := by

@@ -31,7 +31,7 @@ def buildInto (dir : System.FilePath) (test : Tests.E2E.TestProgram)
     let ledger : Ledger.Ledger :=
       { program := program.name, executable := program.name, size := built.executable.length,
         syscalls := [], cFunctions := [], models := Ledger.loaderModel :: Ledger.leanModels,
-        theoremName := none, entryCode := Ledger.x64EntryCode, stackBound := built.stackBound,
+        theoremName := none, entryCode := X64.linuxToolchain.entryCode, stackBound := built.stackBound,
         instructionBound := built.stepBound.map toString,
         assumptions := ["the stack lies above the first page and below 2^47"] }
     IO.FS.writeFile (dir / s!"{program.name}.ledger") ledger.render

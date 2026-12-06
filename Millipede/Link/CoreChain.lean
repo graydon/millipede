@@ -197,7 +197,7 @@ structure CoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
 /-- A frame's data block lies inside the stack the frame occupies. -/
 theorem Frame.data_le_stackBytes (frame : X64.Frame) :
     frame.dataOffset + frame.dataBytes ≤ frame.stackBytes := by
-  simp only [X64.Frame.stackBytes, X64.Frame.rbpOffset, X64.Frame.bodyBytes, X64.roundUp16]
+  simp only [Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes, Backend.roundUp16]
   omega
 
 /-- The stack a compiled function needs holds its own frame. -/

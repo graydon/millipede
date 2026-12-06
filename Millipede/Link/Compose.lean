@@ -3,6 +3,7 @@ module
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
 public import Millipede.Target.X64.SelectCorrect
+public import Millipede.Target.X64.Toolchain
 
 /-!
 # Composing the headline theorem
@@ -90,7 +91,7 @@ the loader establish for one part. -/
 structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
     (env : X64.MachEnv) (placement : X64.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn (Linearize.fn flatFn) = .ok allocated
+  backend : Backend.runFn X64.regConv (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted : ∃ (instrs : List X64.Instr) (asm : X64.AsmOut) (bytes : List UInt8),
     X64.select allocated = .ok instrs ∧ X64.assemble instrs = .ok asm ∧

@@ -20,6 +20,8 @@ temporary and redirects its readers there, which changes no pending source's wor
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 /-- The word a source denotes in a store of words at spots. -/
 def Src.eval (store : Spot → BitVec 64) : Src → BitVec 64
   | .loc spot => store spot

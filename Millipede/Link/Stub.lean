@@ -23,6 +23,7 @@ Each run is counted, so that the reactor's own instructions add up to the number
 namespace Millipede.Link
 
 open X64
+open Millipede.Backend (roundUp16)
 
 /-! ## Counted runs of an instruction list -/
 

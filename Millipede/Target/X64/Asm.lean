@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.X64.Decode
-public import Millipede.Object.Obj
+public import Millipede.Backend.Asm
 
 /-!
 # The x86-64 assembler
@@ -22,40 +22,15 @@ for its final offset, which `assemble` checks as it emits the bytes.
 
 namespace Millipede.X64
 
-/-- A relocation that the assembler asks for: patch the four bytes at `offset` of the function
-with the address of `symbol` plus `addend`, relative to the field, in the manner `kind` gives.
-This is data. -/
-structure AsmReloc where
-  /-- the offset of the patched field from the function's first byte -/
-  offset : Nat
-  /-- the symbol called -/
-  symbol : String
-  /-- how the address is written -/
-  kind : Obj.RelocKind
-  /-- the constant added to the symbol's address -/
-  addend : Int
-  deriving DecidableEq, Repr, Inhabited
+/-- A relocation that the assembler asks for, as every target's assembler gives it. -/
+abbrev AsmReloc := Backend.AsmReloc
 
-/-- A label and the offset of the instruction that follows it. This is data. -/
-structure LabelOffset where
-  /-- the label -/
-  label : Nat
-  /-- its offset from the function's first byte -/
-  offset : Nat
-  deriving DecidableEq, Repr, Inhabited
+/-- A label and the offset of the instruction that follows it. -/
+abbrev LabelOffset := Backend.LabelOffset
 
 /-- The assembled function: its bytes, the relocations of its calls and the offset of each
-label. This is data. -/
-structure AsmOut where
-  /-- the function's bytes -/
-  bytes : List UInt8
-  /-- one relocation for each call and `leaSym`, in order -/
-  relocs : List AsmReloc
-  /-- the offset of each label -/
-  labels : List LabelOffset
-  /-- the offset of each instruction, labels included, and then the length of the bytes -/
-  offsets : List Nat
-  deriving DecidableEq, Repr, Inhabited
+label, as every target's assembler gives it. -/
+abbrev AsmOut := Backend.AsmOut
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
 with the form chosen so far, or a call. -/
@@ -106,12 +81,6 @@ def labelOffsets (items : List AsmItem) : List LabelOffset :=
     | .label label => some { label, offset }
     | _ => none
 
-/-- The offset of a label, or an error when it is not defined. -/
-def findLabel (labels : List LabelOffset) (label : Nat) : Except String Nat :=
-  match labels.find? (·.label == label) with
-  | some found => .ok found.offset
-  | none => .error s!"x64 assembler: undefined label {label}"
-
 /-- One round of growing: every short jump whose target is out of reach of the short form becomes
 long. -/
 def growRound (items : List AsmItem) : List AsmItem :=
@@ -156,7 +125,7 @@ def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
           relocs := [{ offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
                        addend := addend - 4 }] }
   | .jump cond label _ => do
-    let target ← findLabel labels label
+    let target ← Backend.findLabelOffset labels label
     let relative : Int := (target : Int) - offset
     let machInstr : MachInstr := match cond with
       | none => .jmpRel relative
@@ -167,17 +136,13 @@ def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
       else .error s!"x64 assembler: jump to label {label} changed size"
     | none => .error s!"x64 assembler: jump to label {label} out of range"
 
-/-- Whether a list of labels has no label twice. -/
-def labelsDistinct (labels : List LabelOffset) : Bool :=
-  (labels.map (·.label)).eraseDups.length == labels.length
-
 /-- Lay out and emit one function, without checking the result. -/
 def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
   let items ← instrs.mapM AsmItem.ofInstr
   let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
   let items := growJumps (jumpCount + 1) items
   let labels := labelOffsets items
-  if !labelsDistinct labels then
+  if !Backend.labelsDistinct labels then
     throw "x64 assembler: a label is defined twice"
   let mut bytes : Array UInt8 := #[]
   let mut relocs : Array AsmReloc := #[]

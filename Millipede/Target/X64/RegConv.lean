@@ -23,37 +23,37 @@ call saves none of them.
 
 @[expose] public section
 
-namespace Millipede.Backend
+namespace Millipede.X64
 
-open Millipede.X64 (Reg)
+open Millipede.Backend (RegConv)
 
 /-- The registers of x86-64 under the System V convention, as register allocation sees them. -/
-def x64Regs : RegConv Reg where
+def regConv : RegConv Reg where
   allocatable := [.rdi, .rsi, .rdx, .rcx, .r8, .r9, .rax, .rbx, .r12, .r13, .r14, .r15]
-  calleeSaved := X64.calleeSaved
+  calleeSaved := calleeSaved
   callerSaved := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11]
-  args := X64.argRegs
-  results := X64.resultRegs
-  scratch := X64.scratchRegs
+  args := argRegs
+  results := resultRegs
+  scratch := scratchRegs
   reserved := [.rsp, .rbp]
 
 /-- The allocatable registers are exactly the ones the frame model of the selector allows. -/
-theorem x64Regs_allocatable :
-    ∀ r : Reg, x64Regs.allocatable.contains r = X64.allocatable.contains r := by
+theorem regConv_allocatable :
+    ∀ r : Reg, regConv.allocatable.contains r = allocatable.contains r := by
   intro r; cases r <;> decide
 
 /-- No allocatable register is reserved or a scratch register of the selector. -/
-theorem x64Regs_allocatable_free :
-    ∀ r : Reg, x64Regs.allocatable.contains r →
-      ¬ x64Regs.scratch.contains r ∧ ¬ x64Regs.reserved.contains r := by
+theorem regConv_allocatable_free :
+    ∀ r : Reg, regConv.allocatable.contains r →
+      ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r := by
   intro r; cases r <;> decide
 
 /-- Every register is caller-saved, callee-saved or reserved, and none is both caller-saved and
 callee-saved. -/
-theorem x64Regs_saved_partition :
-    ∀ r : Reg, (x64Regs.callerSaved.contains r || x64Regs.calleeSaved.contains r ||
-      x64Regs.reserved.contains r) ∧
-      ¬ (x64Regs.callerSaved.contains r ∧ x64Regs.calleeSaved.contains r) := by
+theorem regConv_saved_partition :
+    ∀ r : Reg, (regConv.callerSaved.contains r || regConv.calleeSaved.contains r ||
+      regConv.reserved.contains r) ∧
+      ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
   intro r; cases r <;> decide
 
-end Millipede.Backend
+end Millipede.X64

@@ -20,6 +20,8 @@ instruction from a state that holds the number and the arguments in their regist
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## A system call seen through Lin's view of memory -/

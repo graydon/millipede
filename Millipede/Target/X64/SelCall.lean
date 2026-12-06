@@ -27,6 +27,8 @@ result moves run.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## The bytes of a patched call -/
@@ -499,16 +501,16 @@ theorem setVals_spec {vals vals' : Loc Reg → Word 64} :
 /-- A location a call keeps is not destroyed by the call: a stack slot, or a register that is not
 caller-saved. -/
 theorem callClobbers_false {loc : Loc Reg}
-    (h : ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved) :
-    Backend.x64Regs.callClobbers loc = false := by
+    (h : ∀ r, loc = .reg r → r ∉ X64.regConv.callerSaved) :
+    X64.regConv.callClobbers loc = false := by
   cases loc with
   | reg r => simpa [Backend.RegConv.callClobbers] using h r rfl
   | stack _ => rfl
 
 /-- A register selection accepts that a call does not destroy is callee-saved. -/
 theorem calleeSaved_of_kept {r : Reg} (notReserved : reservedRegs.contains r = false)
-    (notCaller : r ∉ Backend.x64Regs.callerSaved) : r ∈ calleeSaved := by
-  cases r <;> simp_all [reservedRegs, calleeSaved, Backend.x64Regs]
+    (notCaller : r ∉ X64.regConv.callerSaved) : r ∈ calleeSaved := by
+  cases r <;> simp_all [reservedRegs, calleeSaved, X64.regConv]
 
 /-- **What is live after a call.** A location live after a call is one of its destinations, or it
 was live before the call and is not a caller-saved register. -/
@@ -517,7 +519,7 @@ theorem live_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Sele
     (hget : fn.code[pc]? = some (.call sym args dsts)) {loc : Loc Reg}
     (live : ((SelCtx.ofFn fn).live.liveBefore (pc + 1)).contains (locIndex loc) = true) :
     loc ∈ dsts ∨ (((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true ∧
-      ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved) := by
+      ∀ r, loc = .reg r → r ∉ X64.regConv.callerSaved) := by
   have at_ := liveAt ok hget
   have succ : pc + 1 ∈ Backend.successors (SelCtx.ofFn fn).live.code pc
       (instrIndex (.call sym args dsts)) := by
@@ -533,14 +535,14 @@ theorem live_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Sele
       have none := LiveInfo.faultAt_of_check ok.live code
       have noKill : ((SelCtx.ofFn fn).live.liveAfter pc
           (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
-            (Backend.x64Regs.callerSaved.map Reg.num).contains l &&
+            (X64.regConv.callerSaved.map Reg.num).contains l &&
               !(dsts.map locIndex).contains l) = false := by
         revert none
         simp only [LiveInfo.faultAt, instrIndex]
         intro h
         cases hc : ((SelCtx.ofFn fn).live.liveAfter pc
             (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
-              (Backend.x64Regs.callerSaved.map Reg.num).contains l &&
+              (X64.regConv.callerSaved.map Reg.num).contains l &&
                 !(dsts.map locIndex).contains l)
         · rfl
         · simp only [hc] at h
@@ -608,7 +610,7 @@ structure CallMade (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (lin : Lin.State 
   agrees : Agrees (SelCtx.ofFn fn) frameAt lin before
   /-- the code before the call writes caller-saved registers and outgoing words -/
   pre : ∃ regs words, Writes regs words before call.state ∧
-    (∀ r ∈ regs, r ∈ Backend.x64Regs.callerSaved) ∧
+    (∀ r ∈ regs, r ∈ X64.regConv.callerSaved) ∧
     ∀ w ∈ words, frameAt.rsp.toNat ≤ w ∧ w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn fn).outArgWords
   /-- `rsp` at the call is the body's -/
   rsp : call.rsp = frameAt.rsp
@@ -631,7 +633,7 @@ structure KeptOverCall (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (postRegs : L
   /-- the location is one selection accepts -/
   ok : locOk fn loc = true
   /-- it is not a caller-saved register -/
-  notCaller : ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved
+  notCaller : ∀ r, loc = .reg r → r ∉ X64.regConv.callerSaved
   /-- the code after the call does not write its register -/
   notPostReg : ∀ r, loc = .reg r → r ∉ postRegs
   /-- nor its spill slot -/
@@ -662,7 +664,7 @@ theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
   have low := agrees.stackWritable.1
   have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
   have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
-    have := preSaved _ h; simp [Backend.x64Regs] at this
+    have := preSaved _ h; simp [X64.regConv] at this
   have midRsp : mid.regs .rsp = some frameAt.rsp := (pre.regs _ rspNotPre).trans hrsp
   obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
   cases loc with
@@ -732,7 +734,7 @@ theorem agrees_after_callee {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
   have outLe : 8 * (Frame.ofFn fn).outArgWords ≤ (Frame.ofFn fn).dataOffset := by
     simp only [Frame.dataOffset, roundUp16]; omega
   have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
-    have := preSaved _ h; simp [Backend.x64Regs] at this
+    have := preSaved _ h; simp [X64.regConv] at this
   obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
   have regions : final.mem.regions = before.mem.regions := by
     rw [exit.regions, entryRegions, pre.regions]
@@ -796,7 +798,7 @@ theorem agrees_after_callee {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     have notPre : r ∉ preRegs := fun h => by
       have := preSaved r h
       simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;>
-        simp [Backend.x64Regs] at this
+        simp [X64.regConv] at this
     rw [exit.saved r hr, entryRegs r notRsp, pre.regs r notPre]
     exact agrees.savedDefined r hr
   · have notRsp : r ≠ .rsp := by
@@ -804,7 +806,7 @@ theorem agrees_after_callee {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     have notPre : r ∉ preRegs := fun h => by
       have := preSaved r h
       simp [calleeSaved] at callee; rcases callee with rfl | rfl | rfl | rfl | rfl <;>
-        simp [Backend.x64Regs] at this
+        simp [X64.regConv] at this
     rw [exit.saved r (List.mem_cons_of_mem _ callee), entryRegs r notRsp, pre.regs r notPre]
     exact agrees.unsavedKept r callee notSaved
 
@@ -849,7 +851,7 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
     {args : List (Lin.Operand (Loc Reg))} {dsts : List (Loc Reg)}
     (hget : fn.code[lin.pc]? = some (.call sym args dsts)) (nodup : dsts.Nodup)
     {junk vals : Loc Reg → Word 64}
-    (hvals : Lin.setVals (fun l => if Backend.x64Regs.callClobbers l then junk l else lin.vals l)
+    (hvals : Lin.setVals (fun l => if X64.regConv.callClobbers l then junk l else lin.vals l)
       dsts outcome.results = some vals)
     (moved : ResultsMoved fn frameAt dsts outcome final after) :
     Agrees (SelCtx.ofFn fn) frameAt

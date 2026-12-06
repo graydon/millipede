@@ -3,6 +3,7 @@ module
 public import Millipede.Target.X64.Frame
 public import Millipede.Target.X64.SelLive
 public import Millipede.Target.X64.Syscall
+public import Millipede.Backend.Asm
 
 /-!
 # Instruction selection for x86-64
@@ -25,6 +26,8 @@ read, breaking each cycle of moves with a scratch register.
 @[expose] public section
 
 namespace Millipede.X64
+
+open Millipede.Backend
 
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
@@ -165,11 +168,6 @@ def parallelMoveGo (temp : Reg) : Nat → List Move → Except String (List Move
 /-- The machine code of a sequence of moves, each through `scratch` when it needs it. -/
 def movesCode (scratch : Reg) (moves : List Move) : List Instr :=
   moves.flatMap fun move => moveTo scratch move.dst move.src
-
-/-- Whether the elements of a list are distinct. -/
-def allDistinct {α : Type} [BEq α] : List α → Bool
-  | [] => true
-  | a :: rest => !rest.contains a && allDistinct rest
 
 /-- Make a set of moves at once, as `parallelMoveGo` does, after dropping the moves of a spot to
 itself. It refuses moves with a repeated destination or that name `temp` or `scratch`, and when

@@ -7,13 +7,35 @@ public import Std.Tactic.Do
 
 A relocatable object independent of its file format: sections of bytes, symbols that name
 offsets in sections, and relocations that ask the linker to patch bytes with the address of a
-symbol. The ELF writer gives the bytes of an object, and the linker joins objects into an
-executable image.
+symbol, for the machine the object's code runs on. The ELF writer gives the bytes of an object,
+and the linker joins objects of one machine into an executable image.
 -/
 
 @[expose] public section
 
 namespace Millipede.Obj
+
+/-- The machine an object's code is for, which the file names and the linker and loader check. -/
+inductive Machine where
+  /-- x86-64, `EM_X86_64` -/
+  | x86_64
+  /-- AArch64, `EM_AARCH64` -/
+  | aarch64
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The ELF machine number of a machine. -/
+def Machine.number : Machine → Nat
+  | .x86_64 => 62
+  | .aarch64 => 183
+
+/-- The machine with an ELF machine number, if it is one Millipede knows. -/
+def Machine.ofNumber : Nat → Option Machine
+  | 62 => some .x86_64
+  | 183 => some .aarch64
+  | _ => none
+
+theorem Machine.ofNumber_number (machine : Machine) : Machine.ofNumber machine.number = machine := by
+  cases machine <;> rfl
 
 /-- The kind of a section, which fixes its permissions when loaded. -/
 inductive SectionKind where
@@ -57,9 +79,18 @@ inductive RelocKind where
   /-- a 32-bit signed displacement from the end of the patched field, as `call rel32` uses;
   `R_X86_64_PLT32` or `R_X86_64_PC32` in ELF -/
   | pc32
-  /-- a 64-bit absolute address, `R_X86_64_64` -/
+  /-- a 64-bit absolute address, `R_X86_64_64` or `R_AARCH64_ABS64` -/
   | abs64
+  /-- the AArch64 instruction `bl` to the address, whose field is the whole instruction word:
+  the opcode `0x94000000` with the word offset from the field to the address in its low 26 bits;
+  `R_AARCH64_CALL26` in ELF -/
+  | call26
   deriving DecidableEq, Repr, Inhabited
+
+/-- Whether a machine has a relocation of a kind: x86-64 has no `call26`. -/
+def Machine.hasReloc : Machine → RelocKind → Bool
+  | .x86_64, .call26 => false
+  | _, _ => true
 
 /-- A relocation: patch the bytes at `offset` of section `sectionIdx` with the address of symbol
 `symbol` plus `addend`, in the manner `kind` gives. -/
@@ -84,6 +115,8 @@ structure Object where
   symbols : List Symbol
   /-- the relocations -/
   relocs : List Reloc
+  /-- the machine the code is for -/
+  machine : Machine := .x86_64
   deriving DecidableEq, Repr, Inhabited
 
 end Millipede.Obj

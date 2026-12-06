@@ -27,6 +27,8 @@ at a time with `moveTo_runs`.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Words of the frame -/

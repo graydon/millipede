@@ -251,7 +251,7 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
   let dataAddr : Nat := dataAddrAt frame rsp
   ∃ (junk : Nat → Loc Reg → Word 64) (out : Lin.Returned 64),
     Lin.Fn.Runs { oracle, syscalls, calls, dataAddr, junk,
-                  clobbered := Backend.x64Regs.callClobbers } fn args
+                  clobbered := X64.regConv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
 
