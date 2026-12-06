@@ -491,15 +491,13 @@ def reborrowParams : Fn where
 #guard !allGood pairApart (forget := fun g => { g with loans := [] })
 #guard !allGood reborrowThenOriginal (forget := fun g => { g with loans := [] })
 
-/-! ## States the invariant admits and no run reaches
+/-! ## States that no run reaches
 
-`Borrow.NoAlias.Keeps` asks a term to keep the invariant from every good visit, and the
-invariant admits checker states that no run of a checked function reaches, at which a borrow, a
-read, an enum `match` and a `let` break it. Each test below builds such a visit, shows that it
-is good, and shows that the outcome or a later visit is not, so
-`Borrow.NoAlias.Borrows.Statement`, `Borrow.NoAlias.Read.Statement`,
-`Borrow.NoAlias.MatchEnum.Statement` and `Borrow.NoAlias.LetIn.Statement` do not hold of the
-invariant as it stands. -/
+`Borrow.NoAlias.Keeps` asks a term to keep the invariant from every good visit, so the invariant
+must refuse checker states that no run of a checked function reaches, at which a borrow, a
+read, an enum `match` and a `let` would break it. Each test below builds such a state and shows
+that its visit is not good, and that a weaker invariant, which drops one of the facts that
+`Borrow.NoAlias.Ghost.inv` states, would accept it. -/
 
 /-- A checker's state with variables of the types `tys`, innermost first, `base` target cells,
 the loans `loans` and the variables at the levels `liveAfter` used later. -/
@@ -511,38 +509,62 @@ def ghostOf (tys : List Ty) (base : Nat) (loans : List Borrow.Loan) (liveAfter :
   liveAfter := liveAfter
   base := base
 
-/-- Whether a visit is good and its outcome breaks the invariant. -/
-def breaksPost (e : Exp) (g : Borrow.NoAlias.Ghost) (cells : List Val) : Bool :=
-  let cv : Borrow.NoAlias.CVisit := ⟨⟨e, { cells, world := [], steps := 0 }⟩, g⟩
-  cv.good && !cv.postOk runCtx
+/-- Whether the visit of a term in a state with cells `cells` is good. -/
+def goodAt (e : Exp) (g : Borrow.NoAlias.Ghost) (cells : List Val) : Bool :=
+  Borrow.NoAlias.CVisit.good ⟨⟨e, { cells, world := [], steps := 0 }⟩, g⟩
+
+/-- Whether the checks accept a term in a checker's state. -/
+def checksAt (e : Exp) (g : Borrow.NoAlias.Ghost) : Bool :=
+  (Check.typeOf g.ctx e).toOption.isSome &&
+    (Borrow.borrowExp g.borrowCtx g.loans g.liveAfter e).toOption.isSome
 
 /-- A structure of four words. -/
 def four : Ty := .struct (.ofList [.u64, .u64, .u64, .u64]) false
 
--- `h` holds `&mut (*x).2` but its loan names `(*x).3`, so a new `&mut (*x).2` is accepted and
--- overlaps it
-#guard breaksPost (.borrow true (.field (.deref (.var 1)) 2))
-  (ghostOf [.ref true .u64, .ref true four] 1 [⟨1, ⟨0, [.deref, .field 3], true⟩⟩] [1])
-  [.ref ⟨0, [2]⟩, .ref ⟨0, []⟩, .agg [.u64 0, .u64 0, .u64 0, .u64 0]]
+/-- `h` holds `&mut (*x).2` but its loan names `(*x).3`, so a new `&mut (*x).2` is accepted and
+overlaps it. The loan does not reach `h`'s reference through `x`'s, so the two are not linked. -/
+def unlinked : Exp × Borrow.NoAlias.Ghost × List Val :=
+  (.borrow true (.field (.deref (.var 1)) 2),
+    ghostOf [.ref true .u64, .ref true four] 1 [⟨1, ⟨0, [.deref, .field 3], true⟩⟩] [1],
+    [.ref ⟨0, [2]⟩, .ref ⟨0, []⟩, .agg [.u64 0, .u64 0, .u64 0, .u64 0]])
 
--- a structure whose word field holds a reference, read as a word
-#guard breaksPost (.read (.field (.var 0) 1))
-  (ghostOf [.struct (.ofList [.ref true .u64, .u64]) false] 2 [] [])
-  [.agg [.ref ⟨0, []⟩, .ref ⟨1, []⟩], .u64 0, .u64 0]
+#guard checksAt unlinked.1 unlinked.2.1 && !goodAt unlinked.1 unlinked.2.1 unlinked.2.2
+-- the same state is good when the loan names `(*x).2`, and then the checker refuses the borrow
+#guard
+  let g := { unlinked.2.1 with loans := [⟨1, ⟨0, [.deref, .field 2], true⟩⟩] }
+  Borrow.NoAlias.Ghost.inv g [1] { cells := unlinked.2.2, world := [], steps := 0 } &&
+    !checksAt unlinked.1 g
+
+-- a structure whose word field holds a reference, read as a word: the cell does not have the
+-- shape of its type
+#guard
+  let e : Exp := .read (.field (.var 0) 1)
+  let g := ghostOf [.struct (.ofList [.ref true .u64, .u64]) false] 2 [] []
+  checksAt e g && !goodAt e g [.agg [.ref ⟨0, []⟩, .ref ⟨1, []⟩], .u64 0, .u64 0]
 
 -- an enum whose payload is an exclusive reference, matched while the enum stays live: the
--- payload's variable holds the reference without a loan
+-- payload's variable would hold the reference without a loan, and the enum's cell does not have
+-- the shape of its type
 #guard
-  let g := ghostOf [.enum (.ofList [.ref true .u64]) false] 1 [] [0]
   let e : Exp := .matchEnum (.var 0) (.ofList [.atom (.var 0)])
-  let st : State := { cells := [.enum 0 (.ref ⟨0, []⟩), .u64 0], world := [], steps := 0 }
-  Borrow.NoAlias.CVisit.good ⟨⟨e, st⟩, g⟩ &&
-    !(Borrow.NoAlias.cvisits runCtx g e st).all (·.good)
+  let g := ghostOf [.enum (.ofList [.ref true .u64]) false] 1 [] [0]
+  checksAt e g && !goodAt e g [.enum 0 (.ref ⟨0, []⟩), .u64 0]
 
--- a slice variable that holds an array: a copy of it bound by a `let` is indexed in place, and
--- the reference to its element outlives the `let`
-#guard breaksPost
-  (.letIn (.slice false .u64) (.read (.var 0)) (.borrow false (.index (.var 0) (.lit .usize 0))))
-  (ghostOf [.slice false .u64] 0 [] []) [.agg [.u64 0]]
+-- a slice variable that holds an array: a copy of it bound by a `let` would be indexed in place,
+-- and the reference to its element would outlive the `let`
+#guard
+  let e : Exp :=
+    .letIn (.slice false .u64) (.read (.var 0)) (.borrow false (.index (.var 0) (.lit .usize 0)))
+  let g := ghostOf [.slice false .u64] 0 [] []
+  checksAt e g && !goodAt e g [.agg [.u64 0]]
+
+-- a loan whose holder is not in scope, and one on a variable younger than its holder, beside a
+-- loan that covers the reference
+#guard
+  let g := ghostOf [.u64, .u64] 0 [⟨2, ⟨0, [], true⟩⟩] []
+  !Borrow.NoAlias.Ghost.inv g [] { cells := [.u64 0, .u64 0], world := [], steps := 0 }
+#guard
+  let g := ghostOf [.ref true .u64, .u64] 0 [⟨1, ⟨0, [], true⟩⟩, ⟨0, ⟨1, [], true⟩⟩] []
+  !Borrow.NoAlias.Ghost.inv g [] { cells := [.ref ⟨0, []⟩, .u64 0], world := [], steps := 0 }
 
 end Millipede.Tests.BorrowHoles

@@ -18,6 +18,45 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
+/-- Whether a parameter type passes the signature check's rule about references: a reference or
+a slice to values without references, or a type without references. -/
+def paramTyOk : Ty → Bool
+  | .ref _ t | .slice _ t => !Lower.Ty.holdsRef t
+  | t@.unit | t@(.scalar _) | t@(.arr ..) | t@(.struct ..) | t@(.enum ..) | t@(.slots ..) =>
+    !Lower.Ty.holdsRef t
+
+/-- A parameter type with a word convention passes the rule about references. -/
+theorem paramTyOk_of_class {width : Width} {index : Nat} {ty : Ty} {c : Lower.ParamClass}
+    (h : Lower.ParamClass.ofTy width index ty = .ok c) : paramTyOk ty = true := by
+  unfold Lower.ParamClass.ofTy at h
+  split at h
+  · rfl
+  · rfl
+  · split at h
+    · cases h
+    · rename_i hr; simp only [paramTyOk]; simpa using hr
+  · split at h
+    · cases h
+    · rename_i hr; simp only [paramTyOk]; simpa using hr
+  · split at h
+    · cases h
+    · rename_i hr
+      cases ty <;> simp_all [paramTyOk]
+
+/-- Every parameter type of a signature with a word convention passes the rule about
+references. -/
+theorem paramTyOk_of_classes {width : Width} :
+    ∀ {index : Nat} {tys : List Ty} {cs : List Lower.ParamClass},
+      Lower.paramClasses width index tys = .ok cs → ∀ ty ∈ tys, paramTyOk ty = true
+  | _, [], _, _, ty, hty => by simp at hty
+  | index, t :: ts, cs, h, ty, hty => by
+    simp only [Lower.paramClasses] at h
+    obtain ⟨c, hc, h⟩ := bind_eq_ok h
+    obtain ⟨cs', hcs, _⟩ := bind_eq_ok h
+    rcases List.mem_cons.mp hty with rfl | hty
+    · exact paramTyOk_of_class hc
+    · exact paramTyOk_of_classes hcs ty hty
+
 /-- What `Core.entryCells` lays out, given the parameter types and the first target level.
 This is proof-only evidence. -/
 structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
@@ -25,9 +64,9 @@ structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
   len : e.params.length = tys.length
   /-- the target cells hold no reference -/
   targets : ∀ v ∈ e.targets, refFree v = true
-  /-- a parameter of a type without references holds none -/
-  types : ∀ i (hi : i < e.params.length) ty, tys[i]? = some ty →
-    Lower.Ty.holdsRef ty = false → refFree e.params[i] = true
+  /-- a parameter of a type that passes the rule about references has its type's shape -/
+  shapes : ∀ i (hi : i < e.params.length) ty, tys[i]? = some ty →
+    paramTyOk ty = true → shapeOk ty e.params[i] = true
   /-- a parameter holds at most one reference -/
   one : ∀ v ∈ e.params, (held v).length ≤ 1
   /-- the references point at the target cells -/
@@ -97,10 +136,10 @@ theorem entrySpec {width : Width} :
           rcases List.mem_cons.mp hw with rfl | hw
           · exact hv
           · exact ih.targets w hw
-        · intro i hi t ht hfree
+        · intro i hi t ht hok
           cases i with
-          | zero => simp at ht; subst ht; simp [Lower.Ty.holdsRef] at hfree
-          | succ i => exact ih.types i (by simpa using hi) t (by simpa using ht) hfree
+          | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
+          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
         · intro w hw
           rcases List.mem_cons.mp hw with rfl | hw
           · simp [held]
@@ -125,10 +164,10 @@ theorem entrySpec {width : Width} :
           rcases List.mem_cons.mp hw with rfl | hw
           · exact hv
           · exact ih.targets w hw
-        · intro i hi t ht hfree
+        · intro i hi t ht hok
           cases i with
-          | zero => simp at ht; subst ht; simp [Lower.Ty.holdsRef] at hfree
-          | succ i => exact ih.types i (by simpa using hi) t (by simpa using ht) hfree
+          | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
+          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
         · intro w hw
           rcases List.mem_cons.mp hw with rfl | hw
           · simp [held]
@@ -153,10 +192,13 @@ theorem entrySpec {width : Width} :
           · exact hv
           · cases ty <;> simp_all [Ty.isByRef]
         refine ⟨by simp [ih.len], ih.targets, ?_, ?_, ?_, ?_⟩
-        · intro i hi t ht hfree
+        · intro i hi t ht hok
           cases i with
-          | zero => exact hv
-          | succ i => exact ih.types i (by simpa using hi) t (by simpa using ht) hfree
+          | zero =>
+            simp at ht; subst ht
+            refine shapeOk_of_refFree ?_ hv
+            cases ty <;> simp_all [paramTyOk]
+          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
         · intro w hw
           rcases List.mem_cons.mp hw with rfl | hw
           · simp [held_of_refFree _ hv]
@@ -255,7 +297,19 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
       obtain ⟨x, hx, rfl⟩ := ha
       exact ⟨v, hv, hx, by simpa using (spec.below v (List.mem_of_getElem? hv) x hx).2⟩
     · simp at ha
-  refine good_iff.mpr ⟨⟨?_, ?_, htarget, ?_, ?_, ?_, ?_⟩, htyped, hborrowed⟩
+  -- every parameter type passes the signature check's rule about references
+  have hparamOk : ∀ ty ∈ f.sig.params, paramTyOk ty = true := by
+    have h := hprem.checked
+    unfold Check.fn at h
+    split at h
+    · cases h
+    · rename_i conv hconv
+      simp only [Lower.Convention.ofSig, bind, Except.bind] at hconv
+      split at hconv
+      · cases hconv
+      · rename_i cs hcs
+        exact paramTyOk_of_classes hcs
+  refine good_iff.mpr ⟨⟨?_, ?_, htarget, ?_, ?_, ?_, ?_, ?_⟩, htyped, hborrowed⟩
   · simp [Ghost.entry, spec.len]; omega
   · simp only [pointsDown, List.all_eq_true, List.mem_range]
     intro lvl hl
@@ -284,8 +338,8 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
     · refine ⟨heldApart_short (spec.one w hw), fun x hx => ?_⟩
       exact htarget _ (by simpa using (spec.below w hw x hx).2)
     · simp [held_of_refFree _ (spec.targets w hw), heldApart]
-  · intro h ty w hh hty hw
-    have hlt : h < entry.params.length := hvars ▸ hh
+  · intro h ty w hty hw
+    have hlt : h < entry.params.length := hvars ▸ Ghost.varTy_lt hty
     have hw' : entry.params[h]? = some w := (hparam h hlt).symm.trans hw
     have hty' : f.sig.params[h]? = some ty := by
       have hlen : f.sig.params.length = entry.params.length := spec.len.symm
@@ -294,12 +348,11 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
         Option.map_map] at hty
       rw [List.getElem?_reverse' (j := h) (by omega)] at hty
       cases hp : f.sig.params[h]? <;> simp_all
-    cases hr : Lower.Ty.holdsRef ty
-    · have := spec.types h hlt ty hty' hr
-      rw [List.getElem?_eq_getElem hlt] at hw'
-      cases hw'
-      simp [this]
-    · rfl
+    rw [List.getElem?_eq_getElem hlt] at hw'
+    cases hw'
+    exact spec.shapes h hlt ty hty' (hparamOk ty (List.mem_of_getElem? hty'))
+  · intro l hl
+    simp [Ghost.entry] at hl
   · intro a ha
     obtain ⟨_, _, _, hroot⟩ := hheld a ha
     simp [Ghost.covered, Ghost.entry, hroot]

@@ -20,18 +20,28 @@ run as `visits` does and gives each visit the checker's state at it, computed as
 The invariant `Ghost.inv` says the following of a state, given the variables that are live,
 which are those used at the term or after it.
 
-- The store has a cell for each variable above the targets, the targets and the variables of
-  types without references hold no reference, and every reference points at an older cell,
-  which holds no reference.
+- The store has a cell for each variable above the targets, the targets hold no reference, and
+  every reference points at an older cell, which holds no reference.
+- Each variable's cell has the shape of its type, `shapeOk`: a variable of a reference, a slice
+  or a pair of exclusive references to values without references holds a reference, a slice or
+  two references, and a variable of any other type holds none.
+- Every loan's holder is a variable in scope, and the place it borrows is rooted at a variable
+  no younger than the holder.
 - Every reference that a variable holds into the cell of another variable is covered by a loan
   that the checker records for the holder, whose path from that variable matches the
   reference's path and which is exclusive when the reference is.
 - When two live variables hold references that overlap and either is exclusive, one of them has
-  a loan on the other at the part that holds the reference, and that loan is exclusive unless
-  the borrowed reference is shared. The checker refuses any use of the borrowed variable that
-  would conflict with that loan, so the two are never passed to one call.
+  a loan on the other whose steps reach its own reference through the other's, `reachesVia`,
+  and that loan is exclusive unless both references are shared. The checker refuses any use of
+  the borrowed variable that would conflict with that loan, so the two are never passed to one
+  call.
 - The references that one variable holds, which are the two of a double borrow's pair, do not
   overlap.
+
+The invariant holds of the states a run reaches and refuses some that no run reaches, which is
+what lets each term be proved to keep it on its own. `Millipede/Tests/BorrowHoles.lean` shows
+states that a weaker invariant admits and at which a borrow, a read, an enum `match` or a `let`
+would break it.
 
 `good_sound` proves that a visit at which the invariant holds and whose term the checks accept
 keeps the guarantee, and `statement_of_preserved` proves `Borrow.NoAlias.Statement` from
@@ -102,6 +112,61 @@ def heldApart : List Held → Bool
   | [] => true
   | x :: rest => rest.all (fun y => !x.span.overlaps y.span) && heldApart rest
 
+/-! ## The shapes of variables -/
+
+/-- The target types of a pair of exclusive references, the type of a double borrow, given a
+structure's fields and whether it is declared linear. -/
+def refPair : TyList → Bool → Option (Ty × Ty)
+  | .cons (.ref true a) (.cons (.ref true b) .nil), false => some (a, b)
+  | _, _ => none
+
+/-- Whether a value has the shape that a variable's type allows. A reference, a slice or a pair
+of exclusive references to values without references holds a reference, a slice or a pair of
+references, and a value of any other type holds no reference, because the checks give no
+variable a type that holds a reference in another way. -/
+def shapeOk : Ty → Val → Bool
+  | .ref _ t, v => !Lower.Ty.holdsRef t && (match v with | .ref _ => true | _ => false)
+  | .slice _ t, v => !Lower.Ty.holdsRef t && (match v with | .slice .. => true | _ => false)
+  | .struct fields linear, v =>
+    match refPair fields linear with
+    | some (a, b) => !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b &&
+        (match v with | .agg [.ref _, .ref _] => true | _ => false)
+    | none => !Lower.Ty.holdsRef (.struct fields linear) && refFree v
+  | t@.unit, v | t@(.scalar _), v | t@(.arr ..), v | t@(.enum ..), v | t@(.slots ..), v =>
+    !Lower.Ty.holdsRef t && refFree v
+
+/-! ## Where a loan reaches -/
+
+/-- The checker's steps after the steps `sel.map .field` that select a slot of a variable's
+cell, if they start with them, and no steps if they stop above the slot, so that they reach the
+whole slot. -/
+def afterSlot : List Nat → List Step → Option (List Step)
+  | [], steps => some steps
+  | _ :: _, [] => some []
+  | k :: sel, .field j :: steps => if k == j then afterSlot sel steps else none
+  | _ :: _, _ :: _ => none
+
+/-- Whether an index atom may select element `j` of a slice whose first element is `start`: a
+literal selects one element, and a variable any. -/
+def indexMay (a : Atom) (start j : Nat) : Bool :=
+  match a with
+  | .lit _ i => j == start + i
+  | _ => true
+
+/-- Whether a loan's steps, from the variable that holds the reference `via`, reach the
+reference place `path`. The steps select `via`'s slot in the variable's cell, and then either
+stop there, so the loan holds a copy of `via` and every place under it, or go on through `via`,
+by a dereference of a reference or an index into a slice, and match the rest of `path`'s
+selectors. -/
+def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
+  let base := via.span.path
+  path.root == base.root && base.sel.isPrefixOf path.sel &&
+    match afterSlot via.sel steps, via.span.run, path.sel.drop base.sel.length with
+    | some [], _, _ => true
+    | some (.deref :: rest), none, sel => stepsMatch rest sel
+    | some (.index a :: rest), some (start, _), j :: sel => indexMay a start j && stepsMatch rest sel
+    | _, _, _ => false
+
 /-! ## The checker's state at a term -/
 
 /-- The borrow checker's state at a term of a run. This is data, computed while the term is
@@ -152,12 +217,14 @@ def covered (g : Ghost) (h : Nat) (x : Held) : Bool :=
         stepsMatch loan.target.path x.span.path.sel &&
         (loan.target.exclusive || !g.exclusiveAt h x)
 
-/-- Whether the variable at level `h` has a loan on the variable at level `h'` at the part that
-holds its reference `x'`, exclusive unless `x'` is shared. -/
-def linked (g : Ghost) (h : Nat) (h' : Nat) (x' : Held) : Bool :=
+/-- Whether the variable at level `h` has a loan on the variable at level `h'` that reaches its
+reference `x` through the reference `x'` of `h'`, exclusive when `x` is exclusive and unless `x'`
+is shared. -/
+def linked (g : Ghost) (h h' : Nat) (x x' : Held) : Bool :=
   g.loans.any fun loan =>
     loan.holder == h && loan.target.root == h' &&
-      overlap loan.target.path (x'.sel.map .field) &&
+      reachesVia x' loan.target.path x.span.path &&
+      (loan.target.exclusive || !g.exclusiveAt h x) &&
       (loan.target.exclusive || g.exclusiveAt h' x')
 
 /-- Whether two references held by different live variables either do not conflict, because
@@ -167,7 +234,7 @@ def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
   let (h', x') := b
   !(h != h' && live.contains h && live.contains h' && x.span.overlaps x'.span &&
       (g.exclusiveAt h x || g.exclusiveAt h' x')) ||
-    g.linked h h' x' || g.linked h' h x
+    g.linked h h' x x' || g.linked h' h x' x
 
 /-- The invariant that ties the checker's state to a state of the run, given the levels of the
 live variables. -/
@@ -179,11 +246,73 @@ def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
       heldApart (held v) && (held v).all fun x => (st.cellAt x.span.path.root).all refFree) &&
     (List.range g.ctx.vars.length).all (fun h =>
       match g.varTy h, st.cellAt (g.base + h) with
-      | some ty, some v => Lower.Ty.holdsRef ty || refFree v
+      | some ty, some v => shapeOk ty v
       | _, _ => true) &&
+    g.loans.all (fun l => l.holder < g.ctx.vars.length && l.target.root ≤ l.holder) &&
     (g.heldAt st).all (fun a => g.covered a.1 a.2) &&
     let all := g.heldAt st
     all.all fun a => all.all fun b => g.pairOk live a b
+
+/-- The invariant `Ghost.inv`, one field per conjunct, which the proofs read by name. This is
+proof-only evidence. -/
+structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
+  /-- the store has a cell for each target and each variable -/
+  len : st.cells.length = g.base + g.ctx.vars.length
+  /-- every reference points at an older cell -/
+  down : pointsDown st = true
+  /-- the target cells hold no reference -/
+  targets : ∀ lvl, lvl < g.base → (st.cellAt lvl).all refFree = true
+  /-- the references of one cell are apart, and each points at a cell without references -/
+  cells : ∀ v ∈ st.cells, heldApart (held v) = true ∧
+    ∀ x ∈ held v, (st.cellAt x.span.path.root).all refFree = true
+  /-- each variable's cell has the shape of its type -/
+  shapes : ∀ h ty v, g.varTy h = some ty → st.cellAt (g.base + h) = some v → shapeOk ty v = true
+  /-- every loan's holder is in scope, and its place's root is no younger than the holder -/
+  scope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length ∧ l.target.root ≤ l.holder
+  /-- every reference a variable holds is covered by its loans -/
+  covered : ∀ a ∈ g.heldAt st, g.covered a.1 a.2 = true
+  /-- no two references of live variables conflict without a loan -/
+  pairs : ∀ a ∈ g.heldAt st, ∀ b ∈ g.heldAt st, g.pairOk live a b = true
+
+theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
+    h < g.ctx.vars.length := by
+  unfold varTy at hty
+  split at hty
+  · assumption
+  · cases hty
+
+theorem inv_iff {g : Ghost} {live : List Nat} {st : State} : g.inv live st = true ↔ g.Inv live st := by
+  simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decide_eq_true_eq]
+  constructor
+  · rintro ⟨⟨⟨⟨⟨⟨⟨hlen, hdown⟩, htargets⟩, hcells⟩, hshapes⟩, hscope⟩, hcover⟩, hpairs⟩
+    refine ⟨hlen, hdown, htargets, hcells, fun h ty v hty hv => ?_, hscope, hcover, hpairs⟩
+    have := hshapes h (varTy_lt hty)
+    rw [hty, hv] at this
+    exact this
+  · intro h
+    refine ⟨⟨⟨⟨⟨⟨⟨h.len, h.down⟩, h.targets⟩, h.cells⟩, fun lvl _ => ?_⟩, h.scope⟩, h.covered⟩,
+      h.pairs⟩
+    cases hty : g.varTy lvl <;> cases hv : st.cellAt (g.base + lvl) <;> simp only
+    exact h.shapes _ _ _ hty hv
+
+/-- The invariant depends on the checker's state only through its variables, loans and base. -/
+theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
+    (hvars : g'.ctx.vars = g.ctx.vars) (hloans : g'.loans = g.loans) (hbase : g'.base = g.base) :
+    g'.Inv live st := by
+  obtain ⟨⟨w, vars, r, l, c⟩, loans, la, base⟩ := g
+  obtain ⟨⟨w', vars', r', l', c'⟩, loans', la', base'⟩ := g'
+  simp only at hvars hloans hbase
+  subst hvars hloans hbase
+  exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
+
+/-- The invariant depends on a state only through its cells. -/
+theorem Inv.ofCells {g : Ghost} {live : List Nat} {st st' : State} (h : g.Inv live st)
+    (hcells : st'.cells = st.cells) : g.Inv live st' := by
+  obtain ⟨cells, world, steps⟩ := st
+  obtain ⟨cells', world', steps'⟩ := st'
+  simp only at hcells
+  subst hcells
+  exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
 
 end Ghost
 

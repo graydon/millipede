@@ -306,9 +306,9 @@ theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {v : Val} {x : Held}
 no two references of live variables conflict without a loan. -/
 theorem Ghost.inv_parts {g : Ghost} {live : List Nat} {st : State} (h : g.inv live st = true) :
     st.cells.length = g.base + g.ctx.vars.length ∧ pointsDown st = true ∧
-      ∀ a ∈ g.heldAt st, ∀ b ∈ g.heldAt st, g.pairOk live a b = true := by
-  simp only [Ghost.inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.2⟩
+      ∀ a ∈ g.heldAt st, ∀ b ∈ g.heldAt st, g.pairOk live a b = true :=
+  have h := Ghost.inv_iff.mp h
+  ⟨h.len, h.down, h.pairs⟩
 
 theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
     (h : Check.atomTy ctx (.var idx) = .ok t) : ∃ v, ctx.vars[idx]? = some v ∧ v.ty = t := by
@@ -377,18 +377,19 @@ theorem mem_atomLevels {ctx : Check.Ctx} {args : List Atom} {idx : Nat}
 /-- An argument variable has no loan on another argument variable passed for a reference or
 slice parameter, because the checker would have refused passing the second. -/
 theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
-    (hc : GoodCall g st sig args) {x y : Nat} {t' : Ty} {var' : Check.Var} {span' : Span}
+    (hc : GoodCall g st sig args) {x y : Nat} {t' : Ty} {var' : Check.Var} {span span' : Span}
+    {sel : List Nat}
     (hx : Atom.var x ∈ args) (hmem' : (t', Atom.var y) ∈ sig.params.zip args)
     (hvar' : g.ctx.vars[y]? = some var') (hvt' : var'.ty = t') (hby' : t'.isByRef = true)
     (hne : level g.ctx x ≠ level g.ctx y) :
-    g.linked (level g.ctx x) (level g.ctx y) ⟨[], span'⟩ = false := by
+    g.linked (level g.ctx x) (level g.ctx y) ⟨sel, span⟩ ⟨[], span'⟩ = false := by
   have hacc := hc.access (Atom.var y, t') (mem_zip_swap hmem')
   simp only [accessArg] at hacc
-  cases hl : g.linked (level g.ctx x) (level g.ctx y) ⟨[], span'⟩
+  cases hl : g.linked (level g.ctx x) (level g.ctx y) ⟨sel, span⟩ ⟨[], span'⟩
   · rfl
   · exfalso
     simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
-    obtain ⟨loan, hloan, ⟨⟨⟨hholder, hroot⟩, _⟩, hk⟩⟩ := hl
+    obtain ⟨loan, hloan, ⟨⟨⟨⟨hholder, hroot⟩, _⟩, _⟩, hk⟩⟩ := hl
     have hlive : (g.liveAfter ++ atomLevels g.ctx args).contains loan.holder = true := by
       simp [hholder, mem_atomLevels hx]
     have := access_var_ok hacc loan hloan hlive (by rw [hholder]; exact hne) hroot
@@ -445,8 +446,10 @@ theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
     have hheld := mem_heldAt (x := ⟨[], b.1⟩) hlx hcx (by rw [held_of_ofVal hs]; simp)
     have hheld' := mem_heldAt (x := ⟨[], b'.1⟩) hly hcy (by rw [held_of_ofVal hs']; simp)
     have hpair := hpairs _ hheld _ hheld'
-    have hl := hc.not_linked hxa hmem' hvar' hvt' hby' hne (span' := b'.1)
-    have hl' := hc.not_linked hya hmem hvar hvt hby hne.symm (span' := b.1)
+    have hl := hc.not_linked hxa hmem' hvar' hvt' hby' hne (sel := []) (span := b.1)
+      (span' := b'.1)
+    have hl' := hc.not_linked hya hmem hvar hvt hby hne.symm (sel := []) (span := b'.1)
+      (span' := b.1)
     have hex := exclusiveAt_var hvar (by rw [hvt]; exact hby) (span := b.1)
     have hex' := exclusiveAt_var hvar' (by rw [hvt']; exact hby') (span := b'.1)
     have hlive : ∀ z, Atom.var z ∈ args →

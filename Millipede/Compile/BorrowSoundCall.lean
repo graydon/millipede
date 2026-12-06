@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.BorrowSoundCopy
+public import Millipede.Compile.BorrowSoundPlace
 
 /-!
 # Calls and assignments keep the invariant
@@ -116,25 +116,6 @@ theorem ofBytes_refFree {width : Width} {ty : Ty} {bytes : List UInt8} {v : Val}
   · cases h
 
 /-! ## Writing a value without references into a cell without references -/
-
-theorem allPointBelow_iff {lvl : Nat} :
-    ∀ {vs : List Val}, allPointBelow lvl vs = true ↔ ∀ v ∈ vs, pointsBelow lvl v = true
-  | [] => by simp [allPointBelow]
-  | v :: vs => by simp [allPointBelow, allPointBelow_iff (vs := vs)]
-
-theorem get_refFree : ∀ {cell : Val} {sel : List Nat} {w : Val}, refFree cell = true →
-    cell.get sel = some w → refFree w = true
-  | _, [], _, hc, h => by simp [Val.get] at h; subst h; exact hc
-  | .agg elems, k :: rest, w, hc, h => by
-    simp only [Val.get] at h
-    split at h
-    · rename_i elem helem
-      have : refFree elem = true :=
-        (allPointBelow_iff.mp hc) elem (List.mem_of_getElem? helem)
-      exact get_refFree this h
-    · cases h
-  | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
-  | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.get] at h
 
 theorem set_refFree : ∀ {cell : Val} {sel : List Nat} {new c : Val}, refFree cell = true →
     refFree new = true → cell.set sel new = some c → refFree c = true
@@ -253,8 +234,8 @@ theorem State.cellAt_set {st st' : State} {path : Path} {v : Val} (h : st.set pa
 /-- Writing a value without references at a path keeps the invariant, because it only removes
 references from the cell it writes. -/
 theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {path : Path}
-    {v : Val} (h : g.Inv live st) (hv : refFree v = true) (hset : st.set path v = some st') :
-    g.Inv live st' := by
+    {v : Val} (h : g.Inv live st) (hcell : (st.cellAt path.root).all refFree = true)
+    (hv : refFree v = true) (hset : st.set path v = some st') : g.Inv live st' := by
   obtain ⟨cell, cell', hc, hcs, hlen, hmem, hat⟩ := State.cellAt_set hset
   have hsub : (held cell').Sublist (held cell) := held_set_sublist hv hcs
   have hcellMem : cell ∈ st.cells := by
@@ -285,7 +266,8 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
       exact ⟨x, hsub.subset hx, rfl⟩
     · rwa [ite_eq_right heq] at ha
   refine ⟨by rw [hlen]; exact h.len, ?_, fun lvl hl => hfreeAt lvl (h.targets lvl hl), ?_, ?_,
-    fun a ha => h.covered a (hheld a ha), fun a ha b hb => h.pairs a (hheld a ha) b (hheld b hb)⟩
+    h.scope, fun a ha => h.covered a (hheld a ha),
+    fun a ha b hb => h.pairs a (hheld a ha) b (hheld b hb)⟩
   · have hd := h.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
     intro lvl hl
@@ -304,18 +286,17 @@ theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {pat
       exact ⟨ha, fun x hx => hfreeAt _ (hp x hx)⟩
     · obtain ⟨ha, hp⟩ := h.cells cell hcellMem
       exact ⟨heldApart_sublist hsub ha, fun x hx => hfreeAt _ (hp x (hsub.subset hx))⟩
-  · intro hv' t w hh ht hw
+  · intro hv' t w ht hw
     rw [hat] at hw
     by_cases heq : g.base + hv' = path.root
-    · rw [ite_eq_left heq] at hw
+    · -- the written cell held no reference, so its variable's type holds none
+      rw [ite_eq_left heq] at hw
       cases hw
-      have := h.types hv' t cell hh ht (by rw [heq, hc])
-      cases hr : Lower.Ty.holdsRef t
-      · simp only [hr, Bool.false_or] at this ⊢
-        exact set_refFree this hv hcs
-      · rfl
+      have hfree : refFree cell = true := by simpa [hc] using hcell
+      have := h.shapes hv' t cell ht (by rw [heq, hc])
+      exact shapeOk_of_refFree (holdsRef_of_shapeOk this hfree) (set_refFree hfree hv hcs)
     · rw [ite_eq_right heq] at hw
-      exact h.types hv' t w hh ht hw
+      exact h.shapes hv' t w ht hw
 
 /-! ## Writing back a call's final values -/
 
@@ -334,7 +315,7 @@ theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals 
     (hset : st.set path v = some st') : WriteOk g live st' vals finals := by
   obtain ⟨cell, cell', hc, hcs, -, -, hat⟩ := State.cellAt_set hset
   have hfree' : refFree cell' = true := set_refFree (by simpa [hc] using hcell) hv hcs
-  refine ⟨h.inv.setRefFree hv hset, fun w hw x hx => ?_, h.finals⟩
+  refine ⟨h.inv.setRefFree hcell hv hset, fun w hw x hx => ?_, h.finals⟩
   rw [hat]
   split
   · simp [hfree']
@@ -477,6 +458,27 @@ theorem typeOf_call_result {c : Check.Ctx} {callee : Callee} {sig : Sig} {args :
        | exact absurd h throw_ne_ok)
     | exact absurd h throw_ne_ok
 
+/-- The result of a call the types accept holds no reference, because its signature has a word
+convention. -/
+theorem typeOf_call_free {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
+    (h : ∃ t, Check.typeOf c (.call callee sig args) = .ok t) :
+    Lower.Ty.holdsRef sig.result = false := by
+  obtain ⟨t, h⟩ := h
+  simp only [Check.typeOf] at h
+  split at h
+  · exact absurd h throw_ne_ok
+  · rename_i conv hconv
+    simp only [Lower.Convention.ofSig, bind, Except.bind, pure, Except.pure] at hconv
+    split at hconv
+    · cases hconv
+    · split at hconv
+      · cases hconv
+      · rename_i res hres
+        unfold Lower.ResultClass.ofTy at hres
+        split at hres
+        · cases hres
+        · simpa using ‹¬Lower.Ty.holdsRef sig.result = true›
+
 theorem borrowExp_call_nil {c : Check.Ctx} {loans : List Loan} {live : List Nat}
     {callee : Callee} {sig : Sig} {args : List Atom} {t : List Target}
     (h : borrowExp c loans live (.call callee sig args) = .ok t) : t = [] := by
@@ -531,17 +533,16 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
           WriteOk.writeBack ⟨hgood.inv, args_pointAt hgood.inv hvals, hfin⟩
             (fun _ h => h) (fun _ h => h) hwb
         have hinv' : g.Inv (g.liveAfter ++ usedLevels g.ctx (.call callee sig args))
-            { st' with world := r.world, steps := st.steps + 1 } :=
-          ⟨hinv.1, hinv.2, hinv.3, hinv.4, hinv.5, hinv.6, hinv.7⟩
+            { st' with world := r.world, steps := st.steps + 1 } := hinv.ofCells rfl
         refine post_normal.mpr ⟨sig.result, [], ht, hb, ?_⟩
-        have := hinv'.pushRefFree hres sig.result .local (g.liveAfter ++ [g.ctx.vars.length])
-          (by
+        have := hinv'.pushRefFree hres (typeOf_call_free hgood.typed) .local
+          (g.liveAfter ++ [g.ctx.vars.length]) (by
             intro x hx hlt
             simp only [List.mem_append, List.mem_singleton] at hx
             rcases hx with hx | hx
             · exact List.mem_append_left _ hx
             · omega)
-        exact ⟨this.1, this.2, this.3, this.4, this.5, this.6, this.7⟩
+        exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
       · simp at hout
     · simp at hout
   · simp at hout
@@ -592,7 +593,7 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
     callsRefFree_of_sub (fun s hs => by simpa [Exp.callees] using hs) hcalls
   obtain ⟨tt, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain ⟨t, tr, _, hfree, htr, hsame⟩ := typeOf_assign ht
+  obtain ⟨t, tr, hpt, hfree, htr, hsame⟩ := typeOf_assign ht
   obtain ⟨rfl, xr, hxr⟩ := borrowExp_assign hb
   -- the right side runs with the variables of the place live after it
   let ga : Ghost := { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p }
@@ -618,35 +619,35 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
       -- the value holds no reference, because its type holds none
       have hlen' : st'.cells.length = g.base + g.ctx.vars.length := by
         have := hinv.len
-        simp [State.push, Ghost.value, Ghost.pushVar, Check.Ctx.push, ga] at this
+        simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, ga] at this
         omega
       have hc : (st'.push v).cellAt (g.base + g.ctx.vars.length) = some v := by
         simp [cellAt_push, hlen']
-      have hv : refFree v = true := by
-        have := hinv.types g.ctx.vars.length ty v
-          (by simp [Ghost.value, Ghost.pushVar, Check.Ctx.push, ga])
-          (Ghost.varTy_value_top ga ty tgs) hc
-        rw [hfree, Bool.false_or] at this
-        exact this
+      have hv : refFree v = true :=
+        refFree_of_shapeOk hfree (hinv.shapes g.ctx.vars.length ty v
+          (Ghost.varTy_value_top ga ty tgs) hc)
       have hpop : ga.Inv (ga.liveAfter ++ [g.ctx.vars.length]) st' :=
         Ghost.inv_pop (g := ga) (ty := ty) (binder := .local)
-          (extra := tgs.map (⟨g.ctx.vars.length, ·⟩)) (by simp; intros; rfl) hinv
+          (extra := tgs.map (⟨g.ctx.vars.length, ·⟩)) (by simp; intros; rfl)
+          (fun l hl => (hgood.inv.scope l hl).1) hinv
       have hst' : g.Inv g.liveAfter st' :=
         (hpop.mono (fun x hx => List.mem_append_left _ (List.mem_append_left _ hx))).ofWithLive
       split at hout
       · rename_i path _
         simp only [Option.map_eq_some_iff] at hout
         obtain ⟨st'', hset, rfl⟩ := hout
-        have hinv'' := hst'.setRefFree hv hset
+        -- the assigned place lies in a cell without references, because its type holds none
+        have hcell := (resolve_placeAt hst' hpt ‹_›).cell hfree
+        have hinv'' := hst'.setRefFree hcell hv hset
         refine post_normal.mpr ⟨.unit, [], ht, hb, ?_⟩
-        have := hinv''.pushRefFree (v := .unit) rfl .unit .local
+        have := hinv''.pushRefFree (v := .unit) rfl (ty := .unit) rfl .local
           (g.liveAfter ++ [g.ctx.vars.length]) (by
             intro x hx hlt
             simp only [List.mem_append, List.mem_singleton] at hx
             rcases hx with hx | hx
             · exact hx
             · omega)
-        exact ⟨this.1, this.2, this.3, this.4, this.5, this.6, this.7⟩
+        exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
       · simp at hout
     · rename_i sig st' hne hev
       cases hout

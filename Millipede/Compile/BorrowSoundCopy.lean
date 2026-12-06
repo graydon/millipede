@@ -24,253 +24,11 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
-/-! ## References point below their cell -/
-
-mutual
-theorem held_root_lt {lvl : Nat} :
-    ∀ (v : Val), pointsBelow lvl v = true → ∀ x ∈ held v, x.span.path.root < lvl
-  | .unit, _, _, hx | .scalar .., _, _, hx => by simp [held] at hx
-  | .agg elems, h, x, hx => heldElems_root_lt elems 0 h x hx
-  | .enum _ payload, h, x, hx => held_root_lt payload h x hx
-  | .ref target, h, x, hx => by
-    simp only [held, List.mem_singleton] at hx
-    subst hx
-    simpa [pointsBelow] using h
-  | .slice array _ _, h, x, hx => by
-    simp only [held, List.mem_singleton] at hx
-    subst hx
-    simpa [pointsBelow] using h
-theorem heldElems_root_lt {lvl : Nat} :
-    ∀ (vs : List Val) (k : Nat), allPointBelow lvl vs = true → ∀ x ∈ heldElems k vs,
-      x.span.path.root < lvl
-  | [], _, _, x, hx => by simp [heldElems] at hx
-  | v :: vs, k, h, x, hx => by
-    simp only [allPointBelow, Bool.and_eq_true] at h
-    simp only [heldElems, List.mem_append, List.mem_map] at hx
-    rcases hx with ⟨y, hy, rfl⟩ | hx
-    · exact held_root_lt v h.1 y hy
-    · exact heldElems_root_lt vs (k + 1) h.2 x hx
-end
-
-theorem State.mem_cells {st : State} {w : Val} (hw : w ∈ st.cells) :
-    ∃ lvl, lvl < st.cells.length ∧ st.cellAt lvl = some w := by
-  obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hw
-  refine ⟨st.cells.length - 1 - i, by omega, ?_⟩
-  unfold State.cellAt
-  rw [ite_eq_left (by omega), show st.cells.length - 1 - (st.cells.length - 1 - i) = i by omega,
-    List.getElem?_eq_getElem hi, hget]
-
-/-- Every reference held in a state whose references point down names an existing cell. -/
-theorem root_lt_of_down {st : State} (hdown : pointsDown st = true) {w : Val}
-    (hw : w ∈ st.cells) {x : Held} (hx : x ∈ held w) : x.span.path.root < st.cells.length := by
-  obtain ⟨lvl, hl, hc⟩ := State.mem_cells hw
-  simp only [pointsDown, List.all_eq_true, List.mem_range] at hdown
-  have := hdown lvl hl
-  rw [hc] at this
-  have := held_root_lt w this x hx
-  omega
-
-/-! ## Pairs -/
-
-theorem Span.overlaps_comm (a b : Span) : a.overlaps b = b.overlaps a := by
-  unfold Span.overlaps
-  by_cases h : a.path.root = b.path.root
-  · simp [h, Bool.or_comm]
-  · rw [beq_false_of_ne h, beq_false_of_ne (Ne.symm h)]
-    rfl
-
-theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × Held) :
-    g.pairOk live a b = g.pairOk live b a := by
-  obtain ⟨h1, x1⟩ := a
-  obtain ⟨h2, x2⟩ := b
-  have hb : (h2 != h1) = (h1 != h2) := by
-    cases h21 : (h2 != h1) <;> cases h12 : (h1 != h2) <;> simp_all [bne_iff_ne]
-  simp only [Ghost.pairOk, Span.overlaps_comm x2.span x1.span, hb]
-  generalize g.linked h1 h2 x2 = l1
-  generalize g.linked h2 h1 x1 = l2
-  generalize live.contains h1 = c1
-  generalize live.contains h2 = c2
-  generalize g.exclusiveAt h1 x1 = e1
-  generalize g.exclusiveAt h2 x2 = e2
-  generalize x1.span.overlaps x2.span = o
-  generalize (h1 != h2) = n
-  revert l1 l2 c1 c2 e1 e2 o n
-  decide
-
-/-- A pair that is fine in one state of the checker is fine in another with more loans, the same
-exclusiveness for its two holders, and no more of them live. -/
-theorem Ghost.pairOk_transfer {g g' : Ghost} {live live' : List Nat} {a b : Nat × Held}
-    (h : g.pairOk live a b = true) (hloans : ∀ l ∈ g.loans, l ∈ g'.loans)
-    (hexa : g'.exclusiveAt a.1 a.2 = g.exclusiveAt a.1 a.2)
-    (hexb : g'.exclusiveAt b.1 b.2 = g.exclusiveAt b.1 b.2)
-    (hlive : a.1 ∈ live' → b.1 ∈ live' → a.1 ∈ live ∧ b.1 ∈ live) :
-    g'.pairOk live' a b = true := by
-  obtain ⟨h1, x1⟩ := a
-  obtain ⟨h2, x2⟩ := b
-  simp only at hexa hexb hlive
-  simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-    beq_iff_eq, hexa, hexb] at h ⊢
-  rcases h with (h0 | ⟨l, hl, hc⟩) | ⟨l, hl, hc⟩
-  · left; left
-    by_cases hm1 : h1 ∈ live' <;> by_cases hm2 : h2 ∈ live'
-    · obtain ⟨hm1', hm2'⟩ := hlive hm1 hm2
-      simp_all
-    all_goals simp_all
-  · exact .inl (.inr ⟨l, hloans l hl, hc⟩)
-  · exact .inr ⟨l, hloans l hl, hc⟩
-
-/-! ## Pushing a value with references -/
-
-/-- A value pushed as a new variable: its type, the places it points at, which become the new
-variable's loans, and the value. This is data. -/
-structure Pushed where
-  /-- the type of the new variable -/
-  ty : Ty
-  /-- the places the value points at -/
-  targets : List Target
-  /-- the value -/
-  v : Val
-
-/-- What pushing a value as a new variable needs, given the invariant before. This is
-proof-only evidence. -/
-structure PushOk (g : Ghost) (live : List Nat) (st : State) (p : Pushed) (live' : List Nat) :
-    Prop where
-  /-- the invariant before the push -/
-  old : g.Inv live st
-  /-- the old variables live after the push were live before it -/
-  liveSub : ∀ h ∈ live', h < g.ctx.vars.length → h ∈ live
-  /-- the value's references point at existing cells -/
-  down : pointsBelow st.cells.length p.v = true
-  /-- the value's references are apart -/
-  apart : heldApart (held p.v) = true
-  /-- the value's references point at cells without references -/
-  pointsAt : ∀ x ∈ held p.v, (st.cellAt x.span.path.root).all refFree = true
-  /-- a value of a type without references holds none -/
-  type : (Lower.Ty.holdsRef p.ty || refFree p.v) = true
-  /-- the new variable's loans cover its references -/
-  covered : ∀ x ∈ held p.v, (g.value p.ty p.targets).covered g.ctx.vars.length x = true
-  /-- the value's references conflict with no old live reference without a loan -/
-  pairs : ∀ x ∈ held p.v, ∀ b ∈ g.heldAt st,
-    (g.value p.ty p.targets).pairOk live' (g.ctx.vars.length, x) b = true
-
-theorem Ghost.exclusiveAt_value (g : Ghost) (ty : Ty) (targets : List Target) {h : Nat}
-    (hh : h < g.ctx.vars.length) (x : Held) :
-    (g.value ty targets).exclusiveAt h x = g.exclusiveAt h x :=
-  Ghost.exclusiveAt_pushVar g ty .local hh x
-
-/-- Pushing a value as a new variable keeps the invariant when the value's own references are
-fine. -/
-theorem Ghost.Inv.push {g : Ghost} {live : List Nat} {st : State} {p : Pushed}
-    {live' : List Nat} (h : PushOk g live st p live') :
-    (g.value p.ty p.targets).Inv live' (st.push p.v) := by
-  have hold := h.old
-  have hlen := hold.len
-  have hheld : (g.value p.ty p.targets).heldAt (st.push p.v) =
-      g.heldAt st ++ (held p.v).map (g.ctx.vars.length, ·) := Ghost.heldAt_push p.ty .local hlen
-  have hcell : ∀ lvl, lvl ≠ st.cells.length → (st.push p.v).cellAt lvl = st.cellAt lvl := by
-    intro lvl hl
-    simp [cellAt_push, hl]
-  have hloans : ∀ l ∈ g.loans, l ∈ (g.value p.ty p.targets).loans := by
-    intro l hl
-    simp [Ghost.value, hl]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [State.push, Ghost.value, Ghost.pushVar, Check.Ctx.push, hlen]
-    omega
-  · have hdown := hold.down
-    simp only [pointsDown, List.all_eq_true, List.mem_range] at hdown ⊢
-    intro lvl hl
-    rw [cellAt_push]
-    by_cases heq : lvl = st.cells.length
-    · simp only [heq, ↓reduceIte]
-      exact h.down
-    · simp only [heq, ↓reduceIte]
-      simp only [State.push, List.length_cons] at hl
-      exact hdown lvl (by omega)
-  · intro lvl hl
-    have hbase : (g.value p.ty p.targets).base = g.base := rfl
-    rw [hbase] at hl
-    have := hold.targets lvl hl
-    rwa [hcell lvl (by omega)]
-  · intro w hw
-    simp only [State.push, List.mem_cons] at hw
-    rcases hw with rfl | hw
-    · refine ⟨h.apart, fun x hx => ?_⟩
-      have hlt := held_root_lt p.v h.down x hx
-      rw [hcell _ (by omega)]
-      exact h.pointsAt x hx
-    · obtain ⟨hapart, hpoint⟩ := hold.cells w hw
-      refine ⟨hapart, fun x hx => ?_⟩
-      have hlt := root_lt_of_down hold.down hw hx
-      rw [hcell _ (by omega)]
-      exact hpoint x hx
-  · intro hv t w hh ht hw
-    simp only [Ghost.value, Ghost.pushVar, Check.Ctx.push, List.length_cons] at hh
-    have hvt : (g.value p.ty p.targets).varTy hv = (g.pushVar p.ty .local).varTy hv := rfl
-    rw [hvt] at ht
-    by_cases hlt : hv < g.ctx.vars.length
-    · rw [Ghost.varTy_pushVar g p.ty .local hlt] at ht
-      have hw' : st.cellAt (g.base + hv) = some w := by
-        rw [← hw]; exact (hcell _ (by omega)).symm
-      exact hold.types hv t w hlt ht hw'
-    · have heq : hv = g.ctx.vars.length := by omega
-      subst heq
-      have hty : (g.pushVar p.ty .local).varTy g.ctx.vars.length = some p.ty := by
-        simp [Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
-      have hc : (st.push p.v).cellAt (g.base + g.ctx.vars.length) = some p.v := by
-        simp [cellAt_push, hlen]
-      have ht' : t = p.ty := by
-        rw [hty] at ht; cases ht; rfl
-      have hw' : w = p.v := by
-        have : (st.push p.v).cellAt ((g.value p.ty p.targets).base + g.ctx.vars.length) =
-          some p.v := hc
-        rw [this] at hw; cases hw; rfl
-      subst ht' hw'
-      exact h.type
-  · intro a ha
-    rw [hheld, List.mem_append] at ha
-    rcases ha with ha | ha
-    · have hlt := mem_heldAt_lt ha
-      have := hold.covered a ha
-      simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-        Ghost.exclusiveAt_value g p.ty p.targets hlt] at this ⊢
-      rcases this with h1 | ⟨l, hl, hc⟩
-      · exact .inl h1
-      · exact .inr ⟨l, hloans l hl, hc⟩
-    · simp only [List.mem_map] at ha
-      obtain ⟨x, hx, rfl⟩ := ha
-      exact h.covered x hx
-  · intro a ha b hb
-    rw [hheld, List.mem_append] at ha hb
-    have hn : ∀ c ∈ (held p.v).map (g.ctx.vars.length, ·), c.1 = g.ctx.vars.length := by
-      intro c hc
-      simp only [List.mem_map] at hc
-      obtain ⟨_, _, rfl⟩ := hc
-      rfl
-    rcases ha with ha | ha <;> rcases hb with hb | hb
-    · exact Ghost.pairOk_transfer (hold.pairs a ha b hb) hloans
-        (Ghost.exclusiveAt_value g _ _ (mem_heldAt_lt ha) _)
-        (Ghost.exclusiveAt_value g _ _ (mem_heldAt_lt hb) _)
-        (fun h1 h2 => ⟨h.liveSub _ h1 (mem_heldAt_lt ha), h.liveSub _ h2 (mem_heldAt_lt hb)⟩)
-    · rw [Ghost.pairOk_comm]
-      simp only [List.mem_map] at hb
-      obtain ⟨x, hx, rfl⟩ := hb
-      exact h.pairs x hx a ha
-    · simp only [List.mem_map] at ha
-      obtain ⟨x, hx, rfl⟩ := ha
-      exact h.pairs x hx b hb
-    · have h1 := hn a ha
-      have h2 := hn b hb
-      obtain ⟨a1, a2⟩ := a
-      obtain ⟨b1, b2⟩ := b
-      simp only at h1 h2
-      subst h1 h2
-      simp [Ghost.pairOk, Ghost.linked]
-
 /-! ## Facts about the new variable -/
 
 theorem Ghost.varTy_value_top (g : Ghost) (ty : Ty) (targets : List Target) :
     (g.value ty targets).varTy g.ctx.vars.length = some ty := by
-  simp [Ghost.value, Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
+  simp [Ghost.value, Ghost.pushed, Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
 
 theorem Ghost.exclusiveAt_value_top (g : Ghost) (ty : Ty) (targets : List Target) (x : Held) :
     (g.value ty targets).exclusiveAt g.ctx.vars.length x = slotExclusive ty x.sel := by
@@ -311,6 +69,169 @@ theorem overlap_nil_right : ∀ (p : List Step), overlap p [] = true
   | [] => rfl
   | _ :: _ => by simp [overlap]
 
+/-- A reference held by a variable is one its cell holds. -/
+theorem held_of_mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} {v : Val}
+    (hx : (h, x) ∈ g.heldAt st) (hv : st.cellAt (g.base + h) = some v) : x ∈ held v := by
+  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at hx
+  obtain ⟨h', _, hx⟩ := hx
+  split at hx
+  · rename_i w hw
+    simp only [List.mem_map, Prod.mk.injEq] at hx
+    obtain ⟨y, hy, rfl, rfl⟩ := hx
+    rw [hv] at hw
+    cases hw
+    exact hy
+  · simp at hx
+
+/-- A loan of the whole of a variable reaches every reference the variable holds. -/
+theorem reachesVia_self (x : Held) : reachesVia x [] x.span.path = true := by
+  have hslot : afterSlot x.sel [] = some [] := by cases x.sel <;> rfl
+  simp [reachesVia, hslot, List.isPrefixOf_iff_prefix]
+
+/-- Two references of one value that overlap are one reference, because the references a value
+holds are apart. -/
+theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : Held}, x ∈ l → y ∈ l →
+    x.span.overlaps y.span = true → x = y
+  | [], _, _, _, hx, _, _ => by simp at hx
+  | z :: rest, h, x, y, hx, hy, hov => by
+    simp only [heldApart, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at h
+    rcases List.mem_cons.mp hx with hxz | hxr <;> rcases List.mem_cons.mp hy with hyz | hyr
+    · rw [hxz, hyz]
+    · rw [hxz, h.1 y hyr] at hov; cases hov
+    · rw [hyz, Span.overlaps_comm, h.1 x hxr] at hov; cases hov
+    · exact heldApart_eq h.2 hxr hyr hov
+
+/-- A copy of a variable that holds references, pushed as a new variable, keeps the invariant:
+the copy holds the variable's references, which the variable's loans, copied to the new variable,
+cover and link, and the copy borrows the variable itself when its references are exclusive.
+This is proof-only evidence of what such a copy needs. -/
+structure CopyOk (g : Ghost) (st : State) (lvl : Nat) (ty : Ty) (targets : List Target) : Prop
+    where
+  /-- the invariant at the copy, with the copied variable live -/
+  inv : g.Inv (g.liveAfter ++ [lvl]) st
+  /-- the copied variable is in scope and has the type -/
+  varTy : g.varTy lvl = some ty
+  /-- the copy points where the variable's loans point -/
+  inherits : ∀ l ∈ g.loans, l.holder = lvl → l.target ∈ targets
+  /-- the copy borrows the variable exclusively when the variable is exclusive -/
+  own : holdsExclusive ty = true → ⟨lvl, [], true⟩ ∈ targets
+  /-- the places the copy points at are rooted at old variables -/
+  rooted : ∀ t ∈ targets, t.root ≤ g.ctx.vars.length
+  /-- no live loan of another holder conflicts with the copy -/
+  access : ∀ l ∈ g.loans, l.holder ∈ g.liveAfter → l.holder ≠ lvl → l.target.root = lvl →
+    (l.target.exclusive || holdsExclusive ty) = false
+
+/-- Pushing a copy of the cell of a variable that holds references keeps the invariant. -/
+theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : List Target}
+    (h : CopyOk g st lvl ty targets) {v : Val} (hcell : st.cellAt (g.base + lvl) = some v) :
+    (g.value ty targets).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push v) := by
+  show (g.pushed ⟨ty, .local, targets, v⟩).Inv _ _
+  have hinv := h.inv
+  have hlen := hinv.len
+  have hlvl : lvl < g.ctx.vars.length := Ghost.varTy_lt h.varTy
+  have hvmem : v ∈ st.cells := by
+    unfold State.cellAt at hcell
+    split at hcell
+    · exact List.mem_of_getElem? hcell
+    · cases hcell
+  have hown : ∀ l ∈ g.loans, l.holder = lvl →
+      ⟨g.ctx.vars.length, l.target⟩ ∈ (g.pushed ⟨ty, .local, targets, v⟩).loans := by
+    intro l hl hh
+    simp only [Ghost.pushed, List.mem_append, List.mem_map]
+    exact .inl ⟨l.target, h.inherits l hl hh, rfl⟩
+  have hexv : ∀ x, (g.pushed ⟨ty, .local, targets, v⟩).exclusiveAt g.ctx.vars.length x =
+      g.exclusiveAt lvl x := by
+    intro x
+    simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, h.varTy]
+  have hdown : pointsBelow st.cells.length v = true := by
+    have hd := hinv.down
+    simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
+    have := hd (g.base + lvl) (by omega)
+    rw [hcell] at this
+    exact pointsBelow_mono (by omega) v this
+  refine Ghost.Inv.push (p := ⟨ty, .local, targets, v⟩)
+    { old := hinv
+      liveSub := fun x hx hlt => ?_
+      down := hdown
+      apart := (hinv.cells v hvmem).1
+      pointsAt := (hinv.cells v hvmem).2
+      shape := hinv.shapes lvl ty v h.varTy hcell
+      scope := h.rooted
+      covered := fun x hx => ?_
+      pairs := fun x hx b hb => ?_ }
+  · simp only [List.mem_append, List.mem_singleton] at hx ⊢
+    rcases hx with hx | hx
+    · exact .inl hx
+    · omega
+  · -- the copy's references are covered by the loans copied from the variable
+    have hcov := hinv.covered _ (mem_heldAt hlvl hcell hx)
+    simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
+      beq_iff_eq] at hcov ⊢
+    rw [hexv]
+    rcases hcov with h1 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, hex⟩⟩
+    · exact .inl h1
+    · exact .inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hsteps⟩, hex⟩⟩
+  · -- the copy conflicts with no live reference without a loan
+    obtain ⟨h', y⟩ := b
+    have hlt' := mem_heldAt_lt hb
+    simp only at hlt'
+    have hexy := Ghost.exclusiveAt_pushed g ⟨ty, .local, targets, v⟩ hlt' y
+    by_cases hm : h' ∈ g.liveAfter
+    case neg =>
+      -- the other holder is not live after the copy
+      simp [Ghost.pairOk, hm, show h' ≠ g.ctx.vars.length by omega]
+    by_cases hsame : h' = lvl
+    · -- the copied variable itself: the copy borrows it exclusively when it is exclusive
+      subst hsame
+      have hy := held_of_mem_heldAt hb hcell
+      cases hov : x.span.overlaps y.span
+      · simp [Ghost.pairOk, hov]
+      · have hxy := heldApart_eq (hinv.cells v hvmem).1 hx hy hov
+        subst hxy
+        cases hexc : holdsExclusive ty
+        · have hx' : slotExclusive ty x.sel = false := by
+            cases h' : slotExclusive ty x.sel
+            · rfl
+            · rw [slotExclusive_holds _ _ h'] at hexc; cases hexc
+          have e1 : (g.pushed ⟨ty, .local, targets, v⟩).exclusiveAt g.ctx.vars.length x = false := by
+            rw [hexv]; simp [Ghost.exclusiveAt, h.varTy, hx']
+          have e2 : (g.pushed ⟨ty, .local, targets, v⟩).exclusiveAt h' x = false := by
+            rw [hexy]; simp [Ghost.exclusiveAt, h.varTy, hx']
+          simp [Ghost.pairOk, e1, e2]
+        · have hmem : (⟨g.ctx.vars.length, ⟨h', [], true⟩⟩ : Loan) ∈
+              (g.pushed ⟨ty, .local, targets, v⟩).loans := by
+            simp only [Ghost.pushed, List.mem_append, List.mem_map]
+            exact .inl ⟨_, h.own hexc, rfl⟩
+          have hl : (g.pushed ⟨ty, .local, targets, v⟩).linked g.ctx.vars.length h' x x = true := by
+            simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+            exact ⟨_, hmem, ⟨⟨⟨⟨rfl, rfl⟩, reachesVia_self x⟩, by simp⟩, by simp⟩⟩
+          simp [Ghost.pairOk, hl]
+    · have hold := hinv.pairs _ (mem_heldAt hlvl hcell hx) _ hb
+      simp only [Ghost.pairOk, Bool.or_eq_true] at hold ⊢
+      rw [hexv, hexy]
+      rcases hold with (h0 | hl) | hl
+      · -- no conflict before, none now
+        left; left
+        simpa [hm, show g.ctx.vars.length ≠ h' by omega, Ne.symm hsame] using h0
+      · -- the variable's link to the other holder is copied
+        left; right
+        simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl ⊢
+        obtain ⟨l, hl, ⟨⟨⟨⟨hh, hroot⟩, hreach⟩, hex1⟩, hex2⟩⟩ := hl
+        refine ⟨_, hown l hl hh, ⟨⟨⟨⟨rfl, hroot⟩, hreach⟩, ?_⟩, ?_⟩⟩
+        · rw [hexv]; exact hex1
+        · rw [hexy]; exact hex2
+      · -- a live loan on the copied variable that conflicts with the copy is refused
+        exfalso
+        simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
+        obtain ⟨l, hl, ⟨⟨⟨⟨hh, hroot⟩, _⟩, _⟩, hex2⟩⟩ := hl
+        have := h.access l hl (by rw [hh]; exact hm) (by rw [hh]; exact hsame) hroot
+        simp only [Bool.or_eq_false_iff] at this
+        simp only [Ghost.exclusiveAt, h.varTy] at hex2
+        rw [this.1, Bool.false_or] at hex2
+        rw [slotExclusive_holds _ _ hex2] at this
+        cases this.2
+
 /-! ## Atoms -/
 
 /-- What the borrow checker gives for a copy of a variable: the variable is in scope, its read is
@@ -342,8 +263,8 @@ theorem borrowExp_var {c : Check.Ctx} {loans : List Loan} {live : List Nat} {idx
           rootPath, bind, Except.bind, pure, Except.pure] at h
         split at h <;> cases h <;> simp_all
 
-/-- A copy of a variable keeps the invariant: the copy holds the variable's references, which
-the variable's loans, copied to the new variable, cover and link. -/
+/-- A copy of a variable keeps the invariant: a copy of a variable without references holds
+none, and a copy of one with references meets `CopyOk`. -/
 theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   intro g st _ hgood
   have hgood := good_iff.mp hgood
@@ -357,117 +278,48 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
     simp [Check.typeOf, Check.atomTy, Check.Ctx.var, hvar, bind, Except.bind, pure, Except.pure]
   simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hout
   obtain ⟨v, hv, rfl⟩ := hout
-  have hinv := hgood.inv
+  have hused : usedLevels g.ctx (.atom (.var idx)) = [level g.ctx idx] := by
+    simp [usedLevels, atomLevels]
+  have hinv := hgood.inv.tick
+  rw [hused] at hinv
   have hlen := hinv.len
   have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
   have hlvl : level g.ctx idx < g.ctx.vars.length := by unfold level; omega
-  have hcell : st.cellAt (g.base + level g.ctx idx) = some v := by rw [cellAt_var hlen hidx, hv]
-  have hvmem : v ∈ st.cells := List.mem_of_getElem? hv
-  have hlive : ∀ h ∈ g.liveAfter ++ [g.ctx.vars.length], h < g.ctx.vars.length →
-      h ∈ g.liveAfter ++ usedLevels g.ctx (.atom (.var idx)) := by
-    intro h hh hlt
-    simp only [List.mem_append, List.mem_singleton] at hh
-    rcases hh with hh | hh
-    · exact List.mem_append_left _ hh
-    · omega
+  have hcell : st.tick.cellAt (g.base + level g.ctx idx) = some v := by
+    rw [cellAt_var hlen hidx]; exact hv
   refine post_normal.mpr ⟨var.ty, targets, hty, hb, ?_⟩
   cases hr : Lower.Ty.holdsRef var.ty
   · -- a variable of a type without references holds none
-    have hfree : refFree v = true := by
-      have := hinv.types _ var.ty v hlvl (Ghost.varTy_level hvar) hcell
-      simpa [hr] using this
+    have hfree := refFree_of_shapeOk hr (hinv.shapes _ _ v (Ghost.varTy_level hvar) hcell)
     simp only [hr, Bool.false_eq_true, ↓reduceIte] at htargets
     subst htargets
-    have := hinv.tick.pushRefFree hfree var.ty .local _ hlive
-    exact ⟨this.1, this.2, this.3, this.4, this.5, this.6, this.7⟩
+    have := hinv.pushRefFree hfree hr .local (g.liveAfter ++ [g.ctx.vars.length]) (by
+      intro h hh hlt
+      simp only [List.mem_append, List.mem_singleton] at hh ⊢
+      rcases hh with hh | hh
+      · exact .inl hh
+      · omega)
+    exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
   · simp only [hr, ↓reduceIte] at htargets
-    have hown : ∀ l ∈ g.loans, l.holder = level g.ctx idx →
-        ⟨g.ctx.vars.length, l.target⟩ ∈ (g.value var.ty targets).loans := by
-      intro l hl hh
-      simp only [Ghost.value, List.mem_append, List.mem_map]
-      left
-      exact ⟨l.target, by rw [htargets]; exact List.mem_append_right _ (hh ▸ mem_heldBy hl), rfl⟩
-    have hdown : pointsBelow (st.cells.length) v = true := by
-      have hd := hinv.down
-      simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
-      have := hd (g.base + level g.ctx idx) (by omega)
-      rw [hcell] at this
-      exact pointsBelow_mono (by omega) v this
-    refine Ghost.Inv.push (p := ⟨var.ty, targets, v⟩) ⟨hinv.tick, hlive, hdown,
-      (hinv.cells v hvmem).1, (hinv.cells v hvmem).2, by simp [hr], ?_, ?_⟩
-    · -- the copy's references are covered by the loans copied from the variable
-      intro x hx
-      have hcov := hinv.covered _ (mem_heldAt hlvl hcell hx)
-      simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
-        beq_iff_eq] at hcov ⊢
-      rw [Ghost.exclusiveAt_level hvar] at hcov
-      rw [Ghost.exclusiveAt_value_top]
-      rcases hcov with h1 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, hex⟩⟩
-      · exact .inl h1
-      · exact .inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hsteps⟩, hex⟩⟩
-    · -- the copy conflicts with no live reference without a loan
-      intro x hx b hb
-      obtain ⟨h', y⟩ := b
-      have hlt' := mem_heldAt_lt hb
-      simp only at hlt'
-      have hexv : (g.value var.ty targets).exclusiveAt g.ctx.vars.length x =
-          g.exclusiveAt (level g.ctx idx) x := by
-        rw [Ghost.exclusiveAt_value_top, Ghost.exclusiveAt_level hvar]
-      have hexy := Ghost.exclusiveAt_value g var.ty targets hlt' y
-      by_cases hm : h' ∈ g.liveAfter
-      case neg =>
-        -- the other holder is not live after the copy
-        simp [Ghost.pairOk, hm, show h' ≠ g.ctx.vars.length by omega]
-      by_cases hsame : h' = level g.ctx idx
-      · -- the copied variable itself: the copy borrows it exclusively when it is exclusive
-        subst hsame
-        cases hexc : holdsExclusive var.ty
-        · have hx' : slotExclusive var.ty x.sel = false := by
-            cases h : slotExclusive var.ty x.sel
-            · rfl
-            · rw [slotExclusive_holds _ _ h] at hexc; cases hexc
-          have hy' : slotExclusive var.ty y.sel = false := by
-            cases h : slotExclusive var.ty y.sel
-            · rfl
-            · rw [slotExclusive_holds _ _ h] at hexc; cases hexc
-          simp [Ghost.pairOk, hexv, hexy, Ghost.exclusiveAt_level hvar, hx', hy']
-        · have hmem : (⟨g.ctx.vars.length, ⟨level g.ctx idx, [], true⟩⟩ : Loan) ∈
-              (g.value var.ty targets).loans := by
-            simp only [Ghost.value, htargets, hexc, ↓reduceIte, List.mem_append, List.mem_map]
-            exact .inl ⟨_, .inl (List.mem_singleton.mpr rfl), rfl⟩
-          have hl : (g.value var.ty targets).linked g.ctx.vars.length (level g.ctx idx) y =
-              true := by
-            simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
-            exact ⟨_, hmem, ⟨⟨⟨rfl, rfl⟩, by simp [overlap]⟩, by simp⟩⟩
-          simp [Ghost.pairOk, hl]
-      · have hold := hinv.pairs _ (mem_heldAt hlvl hcell hx) _ hb
-        simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true,
-          Bool.and_eq_true, beq_iff_eq] at hold ⊢
-        rw [hexv, hexy]
-        rcases hold with (h0 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hov⟩, hex⟩⟩) |
-            ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hov⟩, hex⟩⟩
-        · -- no conflict before, none now
-          left; left
-          have hlx : (g.liveAfter ++ usedLevels g.ctx (.atom (.var idx))).contains
-              (level g.ctx idx) = true := by simp [usedLevels, atomLevels]
-          have hlh : (g.liveAfter ++ usedLevels g.ctx (.atom (.var idx))).contains h' = true := by
-            simp [hm]
-          simp only [hlx, hlh, Bool.and_true] at h0
-          have hne : level g.ctx idx ≠ h' := Ne.symm hsame
-          simpa [hm, show g.ctx.vars.length ≠ h' by omega, hne] using h0
-        · -- the variable's loan on the other holder is copied
-          left; right
-          exact ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hov⟩, hex⟩⟩
-        · -- a live loan on the copied variable that conflicts with the copy is refused
-          exfalso
-          have := access_var_ok hacc l hl (by simp [hh, hm]) (by rw [hh]; exact hsame) hroot
-          simp only [Bool.or_eq_false_iff] at this
-          rw [Ghost.exclusiveAt_level hvar] at hex
-          have hexc : holdsExclusive var.ty = true := by
-            cases hl' : l.target.exclusive
-            · simp [hl'] at hex; exact slotExclusive_holds _ _ hex
-            · simp [hl'] at this
-          simp [hexc] at this
+    refine CopyOk.push (lvl := level g.ctx idx)
+      ⟨hinv, Ghost.varTy_level hvar, ?_, ?_, ?_, ?_⟩ hcell
+    · intro l hl hh
+      rw [htargets]
+      exact List.mem_append_right _ (hh ▸ mem_heldBy hl)
+    · intro hexc
+      rw [htargets]
+      simp [hexc, level, Ghost.borrowCtx]
+    · intro t ht
+      rw [htargets] at ht
+      rcases List.mem_append.mp ht with ht | ht
+      · split at ht
+        · simp only [List.mem_singleton] at ht
+          subst ht
+          exact Nat.le_of_lt hlvl
+        · simp at ht
+      · exact Nat.le_trans (heldBy_le (fun l hl => (hinv.scope l hl).2) ht) (Nat.le_of_lt hlvl)
+    · intro l hl hlive hne hroot
+      exact access_var_ok hacc l hl (by simp [hlive]) hne hroot
 
 /-- An atom keeps the invariant: a literal and `()` hold no reference, and a variable is
 copied. -/
@@ -482,8 +334,11 @@ theorem atom_keeps (ctx : Ctx) : ∀ a : Atom, Keeps ctx (.atom a)
       (fun c loans live t h => by simp [borrowExp, pure, Except.pure] at h; exact h)
       (fun c t h => by
         simp only [Check.typeOf] at h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        simp [pure_eq_ok h])
+        obtain ⟨_, hty, h⟩ := bind_eq_ok h
+        refine ⟨_, pure_eq_ok h, ?_⟩
+        simp only [Check.atomTy] at hty
+        split at hty <;> cases hty
+        rfl)
   | .unit => keeps_of_refFree_value (fun _ _ => by simp [cvisits])
       (fun _ st out _ h => by
         simp only [Exp.eval, Atom.eval, Option.map_some, Option.some.injEq] at h
@@ -492,7 +347,10 @@ theorem atom_keeps (ctx : Ctx) : ∀ a : Atom, Keeps ctx (.atom a)
       (fun c loans live t h => by simp [borrowExp, pure, Except.pure] at h; exact h)
       (fun c t h => by
         simp only [Check.typeOf] at h
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        simp [pure_eq_ok h])
+        obtain ⟨_, hty, h⟩ := bind_eq_ok h
+        refine ⟨_, pure_eq_ok h, ?_⟩
+        simp only [Check.atomTy] at hty
+        cases hty
+        rfl)
 
 end Millipede.Borrow.NoAlias
