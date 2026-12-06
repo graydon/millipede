@@ -14,7 +14,7 @@ functions: `mp_rotate`, which calls the C function `c_triple` with its arguments
 selected, assembled and patched, placed in the memory of a machine whose `c_triple` is a C entry
 answered by the oracle, and run from an entry under the C convention until it returns. The checks
 compare the machine's return with Lin's run of the same function under `linMeaning`, field by
-field of `ExitOk`. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
+field of `ExitOk`, and check `RspWithin` along the machine's run. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
 `mp_rotate` without the cycle-breaking move, makes a check fail.
 -/
 
@@ -91,6 +91,16 @@ def runToReturn (env : MachEnv) : Nat → MachState → Option MachState
   | fuel + 1, state =>
     if state.rip = retAddr then some state else (step env state).bind (runToReturn env fuel)
 
+/-- Whether every state up to the return address has `rsp` in `[low, high]`, at most `fuel`
+steps, as `RspWithin` asks. -/
+def rspWithin (env : MachEnv) (low high : Nat) : Nat → MachState → Bool
+  | 0, _ => false
+  | fuel + 1, state =>
+    (match state.regs .rsp with
+     | some rsp => low ≤ rsp.toNat && rsp.toNat ≤ high
+     | none => false) &&
+      (state.rip = retAddr || ((step env state).map (rspWithin env low high fuel)).getD false)
+
 /-- Lin's view of the entry memory: the machine's bytes, with only the heap accessible. -/
 def linMem (bytes : List UInt8) : Memory := { entryMem bytes with regions := [heapRegion] }
 
@@ -124,7 +134,7 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
     match runToReturn (env bytes) 400 entry, linRun fn bytes args with
     | some final, some (.returned out) =>
       let outcome := out.outcome
-      placed && entryOk && view &&
+      placed && entryOk && view && rspWithin (env bytes) stackLow (entryRsp.toNat + 8) 400 entry &&
         final.regs .rsp == some (entryRsp + 8) &&
         ([Reg.rbp] ++ calleeSaved).all (fun r => final.regs r == entry.regs r) &&
         final.regs .rax == outcome.results.head? &&
