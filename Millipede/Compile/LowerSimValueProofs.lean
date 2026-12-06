@@ -237,7 +237,8 @@ theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc 
     {lhs rhs : Atom} {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {s : Scalar} {x y : Nat}
     (h₁ : atomOperand scope lhs alloc = .ok ((c₁, a), m₁))
     (h₂ : atomOperand scope rhs m₁ = .ok ((c₂, b), m₂))
-    (vx : lhs.evalScalar width st.cells s = some x) (vy : rhs.evalScalar width st.cells s = some y) :
+    (vx : lhs.evalScalar width st.cells s = some x)
+    (vy : rhs.evalScalar width st.cells s = some y) :
     ∃ fst', (∀ rest fst'', Reaches run.flat rest fst' fst'' →
       Reaches run.flat (.seq c₁ (.seq c₂ rest)) fst fst'') ∧
       Reaches run.flat (.seq c₁ c₂) fst fst' ∧ Operands alloc fst fst' a b x y := by
@@ -252,9 +253,7 @@ theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc 
   cases a with
   | imm n => exact aw
   | slot k =>
-    have := fresh₂.slots k (atomOperand_below inv h₁)
-    simp only [Flat.Operand.eval] at aw ⊢
-    rw [this, aw]
+    simp only [Flat.Operand.eval] at aw ⊢; rw [fresh₂.slots k (atomOperand_below inv h₁), aw]
 
 /-- A binary operation simulates: its code computes the Core result, and `toDest` stores it. -/
 theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom) :
@@ -270,9 +269,7 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
     have h := before.typed
     simp only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] at h
     obtain ⟨-, -, -, -, t, typed, eq⟩ := h
-    rw [← eq]
-    cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;>
-      first | (cases typed; rfl) | cases typed
+    cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;> simp_all [binResult]
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
@@ -281,20 +278,17 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
   have lty := start.inv.atom_lt (Atom.evalScalar_eval hy)
   obtain ⟨fst₂, reach, -, operands⟩ := operands_reach start.inv h₁ h₂ hx hy
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
-  have g₂ := grows_atomOperand _ _ _ _ _ h₂
-  have g₃ := grows_toDest _ _ _ _ _ _ _ h₃
-  obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) g₃
+  obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans (grows_atomOperand _ _ _ _ _ h₂))
+    (grows_toDest _ _ _ _ _ _ _ h₃)
   obtain ⟨vEq, vLt⟩ := BinOp.apply_fits applied ltx lty
   have makes := fun t => binCode_reaches (t := t) (ctx := run.flat) before.inv.runOk.bits
     operands.first operands.second ltx lty applied
-  generalize valNumber v = n at vEq vLt makes
-  subst vEq
+  generalize valNumber v = n at vEq vLt makes; subst vEq
   rw [before.inv.scopeWidth] at h₃
   obtain ⟨fst₃, reach₃, stored⟩ := toDest_stored ready (word := n) (v := .scalar (binResult op ty) n)
     (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₃
-  have finish := (stored_finish ready stored (by simp)).after pre
   rw [← lowCode, chkTy]
-  exact finish_after_tick (reach c₃ fst₃ reach₃) finish
+  exact finish_after_tick (reach c₃ fst₃ reach₃) ((stored_finish ready stored (by simp)).after pre)
 
 /-! ## Unary operations -/
 
