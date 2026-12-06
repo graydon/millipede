@@ -499,8 +499,8 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
     have blockEnd := inv.runOk.blockEnd
     exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
   | place path =>
-    have home := (dest.place path rfl).1
-    rw [at_] at home
+    obtain ⟨_, home, at'⟩ := (dest.place path rfl).1
+    rw [← at' pos, at_] at home
     obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv home
     obtain ⟨end_, -, writable⟩ :=
       inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, true⟩ rfl
@@ -547,8 +547,8 @@ theorem DestOk.apartHome {width : Width} {run : Run width} {scope : Scope} {allo
       decide_eq_true_eq] at this lo hi
     omega
   | place q =>
-    have hq := (dest.place q rfl).1
-    rw [eff] at hq
+    obtain ⟨_, hq, at'⟩ := (dest.place q rfl).1
+    rw [← at' pos, eff] at hq
     have := inv.homesApart h hq rfl (by simp)
     simp only at this
     omega

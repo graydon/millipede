@@ -435,7 +435,8 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
       path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧
         c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
     | .mem a o =>
-      homeIn run scope path = some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ ∧
+      (∃ addr, homeIn run scope path = some ⟨addr, ty, true⟩ ∧
+        (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
     | .none =>
       path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧

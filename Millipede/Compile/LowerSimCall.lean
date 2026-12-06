@@ -749,8 +749,8 @@ theorem call_sim (width : Width) {callee : Callee} {sig : Sig} {args : List Atom
                 simp only [eff] at lo' hi'
                 omega
               | place path =>
-                have home := (ready.dest.place path rfl).1
-                rw [eff] at home
+                obtain ⟨_, home, at'⟩ := (ready.dest.place path rfl).1
+                rw [← at' pos, eff] at home
                 obtain ⟨j, ty₀, base, cell, lo', hi'⟩ := homeIn_within inv₃ home
                 unfold HiddenWords at hiddenW
                 rw [hcls] at hiddenW

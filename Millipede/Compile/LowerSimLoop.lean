@@ -243,7 +243,8 @@ theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : A
       cases dest with
       | slot n | pair n => simp [destFits, Ty.isWord] at fits
       | mem a o =>
-        obtain ⟨-, v, get, bytes, enc, -⟩ := inv.pathValue place.1
+        obtain ⟨_, home, -⟩ := place.1
+        obtain ⟨-, v, get, bytes, enc, -⟩ := inv.pathValue home
         cases v <;> simp [Ty.encodeIn] at enc
         exact get
       | none =>

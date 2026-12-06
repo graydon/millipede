@@ -364,13 +364,21 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
   obtain ⟨inv, destOk, -⟩ := ready
   have noRef := destOk.noRef path rfl
-  have home := (destOk.place path rfl).1
+  obtain ⟨addr, home, at_⟩ := (destOk.place path rfl).1
   obtain ⟨bytes, enc, fresh⟩ := stored
   obtain ⟨-, old, get, ob, oenc, -⟩ := inv.pathValue home
   simp only [Ty.encodeIn_eq width _ ty noRef] at enc oenc
   obtain ⟨st', set, inv'⟩ := inv.writePath home noRef get (pre := []) (post := [])
     (by simpa using oenc) (by simpa using enc)
     (by rw [(Layout.roundTrip width _ _ _ enc).1, (Layout.roundTrip width _ _ _ oenc).1])
+  -- a value of no bytes writes nothing, wherever its address
+  have len := (Layout.roundTrip width _ _ _ enc).1
+  have same : fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes =
+      fst₀.mem.writeBytes addr bytes := by
+    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+    · rw [List.eq_nil_of_length_eq_zero (len.trans zero), writeBytes_nil, writeBytes_nil]
+    · rw [at_ pos]
+  rw [same] at fresh
   exact ⟨st', set, fresh.inv (by simpa using inv')⟩
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/

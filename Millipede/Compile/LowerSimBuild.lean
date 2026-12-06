@@ -296,8 +296,8 @@ theorem StoreReady.apart {width : Width} {run : Run width} {scope : Scope} {allo
     simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
     omega
   | place path =>
-    have home := (dest.place path rfl).1
-    rw [eff] at home
+    obtain ⟨_, home, at'⟩ := (dest.place path rfl).1
+    rw [← at' pos, eff] at home
     obtain ⟨i, ty₀, base, root, lo, hi, size⟩ := homeIn_within inv home
     by_cases same : i = j
     · subst same; rw [cell] at root; cases root; simp at smaller size; omega
