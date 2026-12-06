@@ -462,19 +462,20 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
   all_goals simp_all [Lower.Ty.holdsRef]
   exact ⟨_, ‹_›, _, _, ⟨rfl, rfl⟩, rfl⟩
 
-/-- Code that starts with a tick and then reaches a state that stores a value finishes as the
+/-- Code that reaches a state that stores a value, from the state after its tick, finishes as the
 term does. -/
 theorem finish_stored {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
     {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
-    {target : Target} {v : Val} {rest : Flat.Stmt}
+    {target : Target} {v : Val} {code : Flat.Stmt}
     (start : TermStart run scope alloc after st.tick { fst with cost := fst.cost + 1 } ty dest
       target) (grows : Alloc.Grows alloc after) (unit : ty = .unit → v = .unit)
-    (reach : Reaches run.flat rest { fst with cost := fst.cost + 1 } fst')
+    (reach : Reaches run.flat code fst fst')
     (stored : Stored (homeIn run scope) alloc ty v { fst with cost := fst.cost + 1 } fst' dest) :
     ∃ fuel, Finish run scope alloc (some ty) dest target fst ⟨.normal v, st.tick⟩
-      (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) :=
-  finish_after_tick reach (stored_finish ⟨start.inv, start.dest,
-    Nat.le_trans grows.size start.fits⟩ stored unit)
+      (Flat.exec run.flat fuel code fst) :=
+  let ⟨fuel, ran⟩ := reach
+  ⟨fuel, by rw [ran]; exact (stored_finish ⟨start.inv, start.dest,
+    Nat.le_trans grows.size start.fits⟩ stored unit).restart rfl rfl⟩
 
 /-- A structure or an array built from atoms is encoded at the destination: its code writes
 zeros over the value's bytes, then each part's encoding at its offset. -/
@@ -496,13 +497,8 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
   cases hd : low.dest with
   | none =>
     simp only [hd, M.pure_ok] at lowered
-    obtain ⟨code, -⟩ := lowered
-    rw [hd] at start
-    obtain ⟨fuel, ran⟩ := Reaches.tick (ctx := run.flat) fst 1
-    exact ⟨fuel, by
-      rw [← code, ran]
-      exact (stored_finish ⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩
-        (OnlyFresh.refl _ _) notUnit).restart rfl rfl⟩
+    rw [hd] at start; rw [← lowered.1]
+    exact finish_stored start growsAll notUnit (Reaches.tick fst 1) (OnlyFresh.refl _ _)
   | slot n | pair n => simp [hd, memDest, refuse, throw, throwThe, MonadExceptOf.throw,
       StateT.lift, M.bind_ok, Functor.map, Except.map] at lowered
   | mem a o =>
@@ -520,7 +516,8 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
           (Layout.zeros (ty.size width)) = some L' →
           Ty.encodeIn width (homeIn run low.scope) ty (.agg vs) = some L' := by
     rcases shape with ⟨fields, name, rfl, rfl⟩ | ⟨elem, n, rfl, rfl⟩
-    · simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
+    all_goals
+      simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
       obtain ⟨_, _, ⟨rfl, rfl⟩, parts, _, ⟨rfl, rfl⟩, rest⟩ := lowered
       split at rest
       · simp [M.bind_ok, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
@@ -528,59 +525,47 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
       simp only [M.bind_ok, M.pure_ok] at rest
       obtain ⟨zero, a₃, zeroOk, writes, a₄, writesOk, code, -⟩ := rest
       rw [scopeWidth] at zeroOk
-      have offsLen := fieldOffsets_length width fields 0
-      have sizeEnd : Layout.fieldsEnd (fields.shapes width) 0 ≤ (Ty.struct fields name).size width :=
-        Layout.roundUp_ge _ _ (Layout.maxAlign_pos _)
-      refine ⟨_, zero, writes, a₃, a₄, by omega, fun p hp => ?_, zeroOk, writesOk, code.symm,
-        fun L' write => ?_⟩
-      · have hp₁ := (List.of_mem_zip hp).1
-        simp only [TyList.fieldOffsets, scopeWidth] at hp₁
-        have hmem := (List.of_mem_zip hp₁).1
-        have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
-        rw [← List.zip_map_left, List.map_fst_zip (by simp [TyList.fieldOffsets, scopeWidth]; omega)]
-          at typed
-        have := TyList.sizeOf_mem hmem
-        exact ⟨tysOk _ typed,
-          Borrow.NoAlias.holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using noRef) _ hmem,
-          Nat.lt_of_lt_of_le this (by simp; omega),
-          Nat.le_trans (fields_inside width fields 0 _ hp₁) sizeEnd⟩
-      · simp only [TyList.fieldOffsets, scopeWidth] at write
-        obtain ⟨bytes, enc, rfl⟩ := writeParts_fields fields vs 0 _ L' (by omega)
-          (by simpa [Layout.zeros] using sizeEnd) (fun i h _ _ => by simp [Layout.zeros]) write
-        simp [Ty.encodeIn, enc, overlay, Layout.zeros, List.drop_replicate, Ty.size, Ty.shape]
-    · simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
-      obtain ⟨_, _, ⟨rfl, rfl⟩, parts, _, ⟨rfl, rfl⟩, rest⟩ := lowered
-      split at rest
-      · simp [M.bind_ok, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-          Except.map] at rest
-      simp only [M.bind_ok, M.pure_ok] at rest
-      obtain ⟨zero, a₃, zeroOk, writes, a₄, writesOk, code, -⟩ := rest
-      rw [scopeWidth] at zeroOk
-      simp only [List.length_map, List.length_range, ne_eq, Decidable.not_not] at *
-      refine ⟨_, zero, writes, a₃, a₄, by simpa using tysLen, fun p hp => ?_, zeroOk, writesOk,
+      refine ⟨_, zero, writes, a₃, a₄, by simp_all, fun p hp => ?_, zeroOk, writesOk,
         code.symm, fun L' write => ?_⟩
-      · obtain ⟨⟨pt, poff⟩, arg⟩ := p
-        have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
-        rw [← List.zip_map_left] at typed
-        obtain ⟨i, lt, hi⟩ := List.mem_map.1 (List.of_mem_zip hp).1
-        simp only [Prod.mk.injEq] at hi
-        obtain ⟨rfl, rfl⟩ := hi
-        simp only [List.map_map, Function.comp_def, List.map_const', List.length_range] at typed
-        refine ⟨tysOk _ typed, by simpa [Lower.Ty.holdsRef] using noRef, by simp; omega, ?_⟩
-        simp only [scopeWidth, Ty.size, Ty.shape]
-        have := Nat.mul_le_mul_right (elem.shape width).size (show i + 1 ≤ n by have := List.mem_range.1 lt; omega)
-        simpa [Nat.add_mul] using this
-      · simp only [scopeWidth] at write
-        have nLen : vs.length = n := by simp at tysLen; omega
-        have fitsZ : 0 + vs.length * elem.size width ≤
-            (Layout.zeros (Ty.size width (elem.arr n))).length := by
-          simp only [Layout.zeros, List.length_replicate, Ty.size, Ty.shape, nLen]
-          omega
-        obtain ⟨chunks, hch, rfl⟩ := writeParts_elems (elem := elem) vs 0 _ L' fitsZ
-          (fun i h _ _ => by simp [Layout.zeros]) (by simpa [nLen] using write)
-        have flen := mapM_flatten_length (Ty.encodeIn_length width _ elem) vs chunks hch
-        simp [Ty.encodeIn, nLen, hch, overlay, Layout.zeros, List.drop_replicate, flen, Ty.size,
-          Ty.shape]
+    · have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
+      have offsLen := fieldOffsets_length width fields 0
+      have hp₁ := (List.of_mem_zip hp).1
+      simp only [TyList.fieldOffsets, scopeWidth] at hp₁
+      have hmem := (List.of_mem_zip hp₁).1
+      rw [← List.zip_map_left, List.map_fst_zip (by simp [TyList.fieldOffsets, scopeWidth]; omega)]
+        at typed
+      exact ⟨tysOk _ typed,
+        Borrow.NoAlias.holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using noRef) _ hmem,
+        Nat.lt_of_lt_of_le (TyList.sizeOf_mem hmem) (by simp; omega),
+        Nat.le_trans (fields_inside width fields 0 _ hp₁) (Layout.roundUp_ge _ _
+          (Layout.maxAlign_pos _))⟩
+    · simp only [TyList.fieldOffsets, scopeWidth] at write
+      obtain ⟨bytes, enc, rfl⟩ := writeParts_fields fields vs 0 _ L'
+        (by simpa [fieldOffsets_length] using vsLen.trans tysLen.symm)
+        (by simpa [Layout.zeros, Ty.size, Ty.shape, Layout.structShape] using
+          Layout.roundUp_ge _ _ (Layout.maxAlign_pos _))
+        (fun i h _ _ => by simp [Layout.zeros]) write
+      simp [Ty.encodeIn, enc, overlay, Layout.zeros, List.drop_replicate, Ty.size, Ty.shape]
+    · have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
+      rw [← List.zip_map_left] at typed
+      obtain ⟨⟨pt, poff⟩, arg⟩ := p
+      obtain ⟨i, lt, hi⟩ := List.mem_map.1 (List.of_mem_zip hp).1
+      simp only [Prod.mk.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      simp only [List.map_map, Function.comp_def, List.map_const', List.length_range] at typed
+      refine ⟨tysOk _ typed, by simpa [Lower.Ty.holdsRef] using noRef, by simp; omega, ?_⟩
+      have := Nat.mul_le_mul_right (elem.shape width).size
+        (show i + 1 ≤ n by have := List.mem_range.1 lt; omega)
+      simpa [scopeWidth, Ty.size, Ty.shape, Nat.add_mul] using this
+    · simp only [scopeWidth] at write
+      have nLen : vs.length = n := by simp at tysLen; omega
+      obtain ⟨chunks, hch, rfl⟩ := writeParts_elems (width := width) (elem := elem) vs 0
+        (Layout.zeros ((Ty.arr elem n).size width)) L'
+        (by simp only [Layout.zeros, List.length_replicate, Ty.size, Ty.shape, nLen]; omega)
+        (fun i h _ _ => by simp [Layout.zeros]) (by simpa [nLen] using write)
+      have flen := mapM_flatten_length (Ty.encodeIn_length width _ elem) vs chunks hch
+      simp [Ty.encodeIn, nLen, hch, overlay, Layout.zeros, List.drop_replicate, flen, Ty.size,
+        Ty.shape]
   -- zeros over the value's bytes, then its parts
   have ok : Building.Ok (width := width) ⟨run, low.scope, low.before, st.tick,
       { fst with cost := fst.cost + 1 }, ty, a, o, target, chk.ctx⟩ :=
@@ -606,7 +591,8 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
       simpa [writeBytes_nil] using now'.2
     · rw [effectiveAddr_ofNat (ok.ready.dest.noWrap a o rfl pos) rfl]; exact now'.2
   rw [code]
-  exact finish_stored start growsAll notUnit (Reaches.seqs_cons reach₂ reach') stored
+  exact finish_stored start growsAll notUnit
+    ((Reaches.tick fst 1).seq (Reaches.seqs_cons reach₂ reach')) stored
 
 /-! ## Enum values -/
 
@@ -648,13 +634,8 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
   cases hd : low.dest with
   | none =>
     simp only [hd, M.pure_ok] at lowered
-    obtain ⟨code, -⟩ := lowered
-    rw [hd] at start
-    obtain ⟨fuel, ran⟩ := Reaches.tick (ctx := run.flat) fst 1
-    exact ⟨fuel, by
-      rw [← code, ran]
-      exact (stored_finish ⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩
-        (OnlyFresh.refl _ _) (by simp)).restart rfl rfl⟩
+    rw [hd] at start; rw [← lowered.1]
+    exact finish_stored start growsAll (by simp) (Reaches.tick fst 1) (OnlyFresh.refl _ _)
   | slot n | pair n => simp [hd, memDest, refuse, throw, throwThe, MonadExceptOf.throw,
       StateT.lift, M.bind_ok, Functor.map, Except.map] at lowered
   | mem a o =>
@@ -743,5 +724,5 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
       Nat.sub_sub, show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8 +
         bytes.length) = Layout.payloadOffset width (payloads.shapes width) + bytes.length by omega]
   rw [← code]
-  exact finish_stored start growsAll (by simp) (Reaches.seqs_cons reach₂
-    (Reaches.seqs_cons store reach')) stored
+  exact finish_stored start growsAll (by simp) ((Reaches.tick fst 1).seq (Reaches.seqs_cons reach₂
+    (Reaches.seqs_cons store reach'))) stored
