@@ -18,30 +18,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- Where a part's bytes lie in the bytes of a value, and what the value's bytes become when the
-part's value is replaced: the value's bytes are `pre ++ part ++ post`, and a new value of the
-part whose bytes are `part'` makes the whole `pre ++ part' ++ post`. This is proof-only
-evidence. -/
-structure PartBytes (whole part : List UInt8) (at_ : Nat) (pre post : List UInt8)
-    (replaced : Val → List UInt8 → Prop) : Prop where
-  /-- the whole is the part between a prefix and a suffix -/
-  split : whole = pre ++ part ++ post
-  /-- the prefix ends at the part's offset -/
-  offset : pre.length = at_
-  /-- a new part replaces exactly its bytes -/
-  replace : ∀ v bytes, replaced v bytes
-
-theorem mapM_some_getElem {α β : Type} {f : α → Option β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ {i : Nat} {x : α}, xs[i]? = some x →
-      ∃ y, f x = some y ∧ ys[i]? = some y
-  | [], _, _, i, x, hx => by simp at hx
-  | x :: xs, ys, h, i, y, hx => by
-    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
-    obtain ⟨y', hy', rest, hrest, rfl⟩ := h
-    cases i with
-    | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hx; subst hx; exact ⟨y', hy', rfl⟩
-    | succ i => simpa using mapM_some_getElem hrest hx
-
 /-- The chunks of a list of elements of one size, flattened, hold element `i`'s chunk after `i`
 chunks, and replacing the element replaces just its chunk. -/
 theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}

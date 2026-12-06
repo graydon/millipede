@@ -42,14 +42,6 @@ theorem writable_congr {mem mem' : Memory} (regions : mem'.regions = mem.regions
 @[simp] theorem writeBytes_regions (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).regions = mem.regions := rfl
 
-/-- A byte that a write changes lies in the bytes written. -/
-theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
-    (ne : (mem.writeBytes addr data).bytes a ≠ mem.bytes a) : addr ≤ a ∧ a < addr + data.length := by
-  simp only [Memory.writeBytes] at ne
-  split at ne
-  · assumption
-  · exact absurd rfl ne
-
 /-- Whether a cell holds a value depends only on its slots and on the bytes of its span. -/
 theorem Holds.congrState {width : Width} {homeOf : Path → Option PathHome}
     {fst fst' : Flat.State width.bits} {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v)
@@ -60,33 +52,6 @@ theorem Holds.congrState {width : Width} {homeOf : Path → Option PathHome}
   have step : Holds width homeOf { fst with mem := fst'.mem } cell v :=
     h.congrMem rfl mem
   exact step.congr slots rfl
-
-/-! ## Writing storage no cell occupies -/
-
-/-- Writing bytes that share none with a cell and that the run may change keeps `Inv`. -/
-theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {addr : Nat} {data : List UInt8}
-    (apart : ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s →
-      s.disjoint ⟨addr, data.length, true⟩ = true)
-    (may : ∀ a, addr ≤ a → a < addr + data.length → run.mayWrite a) :
-    Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } := by
-  refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
-  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
-    have disjoint := apart cell (List.mem_of_getElem? hc) s hs
-    apply Classical.byContradiction
-    intro ne
-    have := writeBytes_changed ne
-    simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-      Bool.and_eq_true] at disjoint ha
-    omega
-  · intro a notFree notSpans
-    by_cases same : (fst.mem.writeBytes addr data).bytes a = fst.mem.bytes a
-    · rw [same]; exact inv.untouched a notFree notSpans
-    · obtain ⟨lo, hi⟩ := writeBytes_changed same
-      rcases may a lo hi with free | ⟨span, mem, exclusive, contains⟩
-      · rw [free] at notFree; cases notFree
-      · exact absurd (notSpans span mem exclusive) (by simp [contains])
 
 /-! ## Changing one cell -/
 
