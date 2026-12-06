@@ -530,23 +530,22 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
     | .ok c => pure c
     | .error e => refuse s!"call of {repr callee}: {e}"
   let (argCode, words) ← argsWords scope conv.params args
-  -- the hidden result pointer, whose buffer is the destination or a fresh one
-  let (hiddenCode, hiddenWords, dest') ← match conv.result with
+  -- the hidden result pointer, whose buffer is fresh, because the destination may be a place
+  -- that a reference argument of the call also reaches; the result is copied there afterwards
+  let (hiddenCode, hiddenWords, hiddenCopy, dest') ← match conv.result with
     | .hidden _ =>
-      match dest with
-      | .mem a o =>
-        let t ← freshSlot
-        pure (Flat.Stmt.bin t .add (.slot a) (.imm o), [Flat.Operand.slot t], Dest.none)
-      | _ =>
-        let (c, d, _) ← tempFor scope.width sig.result
-        let (a, o) ← memDest d "a hidden result"
-        let t ← freshSlot
-        pure (.seq c (.bin t .add (.slot a) (.imm o)), [.slot t], Dest.none)
-    | _ => pure (.skip, [], dest)
+      let (c, d, src) ← tempFor scope.width sig.result
+      let (a, o) ← memDest d "a hidden result"
+      let t ← freshSlot
+      let out ← copy scope.width sig.result src dest
+      pure (.seq c (.bin t .add (.slot a) (.imm o)), [Flat.Operand.slot t], out, Dest.none)
+    | _ => pure (.skip, [], .skip, dest)
   let dsts ← (List.range conv.resultWords).mapM fun _ => freshSlot
   let callStmt ← match callee with
     | .fn sym | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts)
     | .syscall number =>
+      if 2 ^ scope.width.bits ≤ number then
+        refuse s!"system call number {number} does not fit in a word"
       match dsts with
       | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
       | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
@@ -572,7 +571,7 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
         pure (.seq low (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
       | _ => pure .skip
     | _, _ => pure .skip
-  return seqs [argCode, hiddenCode, callStmt, maskCode, resultCode]
+  return seqs [argCode, hiddenCode, callStmt, maskCode, resultCode, hiddenCopy]
 
 /-- Code that tests whether a word equals a number, into a fresh slot. -/
 def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do

@@ -171,7 +171,8 @@ def big : Ty := .arr .u64 3
 /-- The signature of `g (r : &Arr UInt64 3) : Arr UInt64 3`. -/
 def gSig : Sig := ⟨[.ref false big], big⟩
 
-/-- `alias`, which assigns to `x` the result of a call that receives a reference to `x`. -/
+/-- `alias`, which assigns to `x` the result of a call that receives a reference to `x`, and
+returns `x[0]`. -/
 def alias : Fn where
   name := "alias"
   sig := ⟨[.u64], .u64⟩
@@ -179,21 +180,41 @@ def alias : Fn where
     .letIn big (.mk big [.lit .u64 1, .lit .u64 2, .lit .u64 3]) <|
     .letIn (.ref false big) (.borrow false (.var 0)) <|
     .seq (.assign (.var 1) (.call (.fn "g") gSig [.var 0])) <|
-    .ret (.lit .u64 0)
+    .letIn .u64 (.read (.index (.var 1) (.lit .usize 0))) <|
+    .ret (.var 0)
 
-/-- The argument words of the first call a statement makes. -/
-def firstCallArgs : Flat.Stmt → Option (List Flat.Operand)
-  | .call _ args _ => some args
-  | .seq a b => (firstCallArgs a).or (firstCallArgs b)
-  | .ite _ a b => (firstCallArgs a).or (firstCallArgs b)
-  | .block body | .loop body => firstCallArgs body
-  | _ => none
+/-- The Core context in which `g` returns `[7, 8, 9]`. -/
+def gCore : Ctx :=
+  { coreCtx with env := fun sym args world =>
+      if sym = "g" then some ⟨.agg [.u64 7, .u64 8, .u64 9], [], world⟩ else coreCtx.env sym args world }
 
--- the call passes the hidden pointer in slot 6 and the reference in slot 3, and both hold the
--- address of `x`, so the call's exclusive hidden span overlaps the span of its reference
+/-- A Flat `g` that realises `gCore`'s and is stuck when its hidden buffer is the address of its
+reference argument, which `Lower.Realises` allows because those spans are not apart. -/
+def gFlat : Flat.Ctx 64 :=
+  { flatCtx with env := fun sym world args mem =>
+      match sym, args with
+      | "g", [hidden, ref] =>
+        if hidden = ref then none
+        else
+          let mem' := ((mem.writeNat hidden.toNat 8 7).writeNat (hidden.toNat + 8) 8 8).writeNat
+            (hidden.toNat + 16) 8 9
+          some ⟨[hidden], mem', world⟩
+      | _, _ => none }
+
+-- the lowered call passes a fresh buffer as the hidden pointer, so it runs and gives Core's 7;
+-- passing the address of `x` there, as `lower` once did, makes the run stuck
 #guard (Check.fn .w64 [("g", gSig)] alias).toOption.isSome &&
   (Borrow.fn .w64 alias).toOption.isSome &&
-  ((lowerFn .w64 alias).toOption.bind (firstCallArgs ·.body) ==
-    some [.slot 6, .slot 3])
+  (alias.meaning gCore [.u64 0] []).map (·.result) == some (.u64 7) &&
+  flatResult gFlat alias [0] == some [7]
+
+/-- A system call whose number does not fit in a word. -/
+def hugeSyscall : Fn where
+  name := "hugeSyscall"
+  sig := ⟨[], .u64⟩
+  body := .letIn .u64 (.call (.syscall (2 ^ 64 + 1)) ⟨[], .u64⟩ []) (.ret (.var 0))
+
+-- `lower` refuses it, because the event's number would be taken modulo the word
+#guard (lowerFn .w64 hugeSyscall).toOption.isNone
 
 end Millipede.Tests.LowerSimCounter
