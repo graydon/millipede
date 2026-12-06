@@ -2,6 +2,7 @@ module
 
 public import Millipede.Backend.SelMem
 public import Millipede.Backend.Machine
+public import Millipede.Backend.Encoding
 public import Millipede.Backend.LinuxSyscall
 public import Millipede.Object.LinkProofs
 
@@ -646,6 +647,20 @@ end FixedAsm
 
 /-! ## Writes that keep the code -/
 
+/-- An address plus the difference of another address from it is the other address. -/
+theorem ofNat_add_ofInt_sub (base addr target : Nat) :
+    BitVec.ofNat 64 (base + addr) + BitVec.ofInt 64 ((target : Int) - addr) =
+      BitVec.ofNat 64 (base + target) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
+  omega
+
+
+/-- The four bytes of a word are the little-endian bytes of its number, as the linker writes a
+field. -/
+theorem wordBytes_eq_le (word : BitVec 32) : wordBytes word = Elf.le 4 word.toNat := by
+  simp [wordBytes, Elf.le, Memory.natBytes, List.range_succ]
+
 namespace SelTarget
 
 /-- Writing bytes into memory that may be written keeps the regions and every byte that may not
@@ -687,6 +702,93 @@ theorem MemKept.of_perform {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec} 
       exact MemKept.of_writeBytes _ haccess.2.1 (List.length_take_le _ _)
   · cases hperform
 
+/-- One machine step that `stepCode` takes is a run of one step, before which the stack pointer
+is as at the start. -/
+theorem runs_one {t : SelTarget} {env : t.Env} {state next : t.State}
+    (h : t.step env state = some next) :
+    ∃ steps, t.stepN env steps state = some next ∧
+      ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp :=
+  ⟨1, by simp [stepN, h], fun k inner hk hrun => by
+    obtain rfl : k = 0 := by omega
+    cases hrun; rfl⟩
+
 end SelTarget
+
+/-! ## System calls -/
+
+/-- The registers `regs` hold the number and arguments of a system call as `abi` reads them: the
+number register a number of the kernel's that names `number`, and the argument registers the
+words `rest`, as many as the call takes. This is proof-only evidence. -/
+structure SyscallAbi.Ready {R : Type} (abi : SyscallAbi R) (regs : R → Option (BitVec 64))
+    (number : BitVec 64) (rest : List (BitVec 64)) : Prop where
+  /-- the number register holds a number of the kernel's that names `number` -/
+  numberReg : ∃ native, native < 2 ^ 64 ∧ abi.canonical native = some number.toNat ∧
+    regs abi.numberReg = some (BitVec.ofNat 64 native)
+  /-- the call takes as many arguments as `rest` holds -/
+  arity : linuxSyscallArity number.toNat = some rest.length
+  /-- there are enough argument registers -/
+  fits : rest.length ≤ abi.argRegs.length
+  /-- the argument registers hold `rest` -/
+  args : ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i]
+
+/-- Reading registers that hold given words, one by one, gives the words. -/
+theorem mapM_regs {R : Type} (regs : R → Option (BitVec 64)) :
+    ∀ (names : List R) (words : List (BitVec 64)), names.length = words.length →
+      (∀ i (h : i < names.length) (h' : i < words.length), regs names[i] = some words[i]) →
+      names.mapM regs = some words
+  | [], [], _, _ => rfl
+  | name :: names, word :: words, hlen, h => by
+    have hfirst := h 0 (by simp) (by simp)
+    have hrest := mapM_regs regs names words (by simpa using hlen) fun i hi hi' =>
+      h (i + 1) (by simpa using hi) (by simpa using hi')
+    simp only [List.getElem_cons_zero] at hfirst
+    simp [List.mapM_cons, hfirst, hrest]
+  | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
+
+/-- A system call that `SyscallSpec.perform` makes gives one result word. -/
+theorem perform_results {spec : SyscallSpec} {oracle : Oracle} {world : World} {mem : Memory}
+    {vals : List (BitVec 64)} {outcome : CallOutcome 64}
+    (h : spec.perform oracle world mem vals = some outcome) :
+    outcome.results = [outcome.results.headD 0] := by
+  unfold SyscallSpec.perform at h
+  split at h
+  · cases h
+  · simp only at h
+    split at h <;> cases h
+    rfl
+
+/-- **A trap makes the system call the registers name.** From registers ready for a system call
+that the shared model makes, the kernel's call has the model's result, memory and world, and it
+ends the process exactly at an exit. -/
+theorem SyscallAbi.perform_ready {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec}
+    {oracle : Oracle} {machine : SyscallMachine R} {number : BitVec 64} {rest : List (BitVec 64)}
+    {outcome : CallOutcome 64} (ready : abi.Ready machine.regs number rest)
+    (h : spec.perform oracle machine.world machine.mem (number :: rest) = some outcome) :
+    abi.perform spec oracle machine =
+      some { result := outcome.results.headD 0, mem := outcome.mem, world := outcome.world,
+             exitStatus := if linuxSyscallExits number.toNat then
+               some ((rest.headD 0).toNat % 256) else none } := by
+  obtain ⟨native, hlt, hcanon, hreg⟩ := ready.numberReg
+  have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
+    mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
+      simpa using ready.args i hi' (by simp at hi; omega)
+  have hresults := perform_results h
+  simp only [SyscallAbi.perform, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hcanon,
+    ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
+    Option.bind_some, Option.pure_def]
+  rw [hresults]
+  rfl
+
+/-- A number of the kernel's generic table that names a call is below `2^64`. -/
+theorem genericCanonical_lt {native number : Nat} (h : genericCanonical native = some number) :
+    native < 2 ^ 64 := by
+  unfold genericCanonical at h
+  split at h <;> first | omega | cases h
+
+/-- A modelled system call takes at most three arguments. -/
+theorem linuxSyscallArity_le {number arity : Nat} (h : linuxSyscallArity number = some arity) :
+    arity ≤ 3 := by
+  unfold linuxSyscallArity at h
+  split at h <;> cases h <;> omega
 
 end Millipede.Backend
