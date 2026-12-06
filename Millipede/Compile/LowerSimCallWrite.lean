@@ -22,7 +22,7 @@ open Millipede.Borrow.NoAlias
 by which a new value's encoding differs from the old value's sets the place in Core and keeps
 `Inv`. The new encoding keeps the old one's bytes before and after the run written. -/
 theorem Inv.writePath {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {addr : Nat} {ty : Ty} (home : homeIn run scope path = some ⟨addr, ty, true⟩)
     (noRef : Lower.Ty.holdsRef ty = false) {old v : Val} {pre mid mid' post : List UInt8}
     (get : st.get path = some old) (oldEnc : ty.encode width old = some (pre ++ mid ++ post))

@@ -61,7 +61,7 @@ def ArgsOk (width : Width) (homeOf : Path → Option PathHome) (tys : List Ty) (
 /-- Writing the final values of a call's exclusive references and slices back to their places
 keeps `Inv`, with memory that holds the bytes of the callee's memory `M` over their spans. -/
 theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {M : Memory} : ∀ (tys : List Ty) (vals finals : List Val) {st st' : Core.State}
+    {M : Memory} : ∀ (tys : List Ty) (vals finals : List Val) {st st' : State}
       {F : Flat.State width.bits}, Inv run scope alloc st F →
       ArgsOk width (homeIn run scope) tys vals →
       finalsRepresent width M tys (argSpans width (homeIn run scope) tys vals) finals = true →

@@ -131,7 +131,7 @@ theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {byte
 /-- The code after a call that puts a result of one or two words at the destination, masking a
 narrow scalar first, stores the result there. -/
 theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
     {target : Target} {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
     (ready : StoreReady run scope alloc st fst ty dest target)
     (cls : ResultClass.ofTy width ty = .ok (.words count size))

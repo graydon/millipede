@@ -78,7 +78,7 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
 /-- What the code of one argument starts from: the states are related, and the atom has the
 checked type and a value. Proof-only evidence. -/
 structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : Core.State) (fst : Flat.State width.bits) (a : Atom) (ty : Ty) (v : Val) : Prop where
+    (st : State) (fst : Flat.State width.bits) (a : Atom) (ty : Ty) (v : Val) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
   /-- the checker's context describes the scope -/
@@ -88,7 +88,7 @@ structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Al
 
 /-- The type `atomSrc` gives an argument is its checked type. -/
 theorem ArgStart.srcTy {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {a : Atom} {ty ty' : Ty} {v : Val}
+    {st : State} {fst : Flat.State width.bits} {a : Atom} {ty ty' : Ty} {v : Val}
     {code : Flat.Stmt} {src : Src} (start : ArgStart run scope alloc st fst a ty v)
     (lowered : atomSrc scope a alloc = .ok ((code, src, ty'), mid)) : ty' = ty :=
   let ⟨_, agrees, typed⟩ := start.agrees; atomSrc_typed agrees typed lowered
@@ -96,7 +96,7 @@ theorem ArgStart.srcTy {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-- The operand `atomOperand` gives a word-held atom holds the atom's word after its code, which
 changes only temporaries, and a slot it names was allocated. -/
 theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val}
+    {st : State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val}
     {code : Flat.Stmt} {op : Flat.Operand} (start : ArgStart run scope alloc st fst a ty v)
     (isWord : Ty.isWord ty = true)
     (lowered : atomOperand scope a alloc = .ok ((code, op), after)) :
@@ -151,7 +151,7 @@ theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : 
 
 /-- An argument of type `Unit` is `()`. -/
 theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {a : Atom} {v : Val}
+    {st : State} {fst : Flat.State width.bits} {a : Atom} {v : Val}
     (start : ArgStart run scope alloc st fst a .unit v) : v = .unit := by
   obtain ⟨ctx, agrees, typed⟩ := start.agrees
   have value := start.value
@@ -172,7 +172,7 @@ theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc :
 /-- The words `argWords` gives one argument show its value as `ArgHolds` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
 theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val} {i : Nat}
+    {st : State} {fst : Flat.State width.bits} {a : Atom} {ty : Ty} {v : Val} {i : Nat}
     {cls : ParamClass} {code : Flat.Stmt} {ops : List Flat.Operand}
     (start : ArgStart run scope alloc st fst a ty v) (classOk : ParamClass.ofTy width i ty = .ok cls)
     (lowered : argWords scope cls a alloc = .ok ((code, ops), after)) :
@@ -291,7 +291,7 @@ theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
 
 /-- What the code of a call's arguments starts from. Proof-only evidence. -/
 structure ArgsStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : Core.State) (fst : Flat.State width.bits) (classes : List ParamClass) (tys : List Ty)
+    (st : State) (fst : Flat.State width.bits) (classes : List ParamClass) (tys : List Ty)
     (args : List Atom) (vals : List Val) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
@@ -304,7 +304,7 @@ structure ArgsStart {width : Width} (run : Run width) (scope : Scope) (alloc : A
 
 /-- The words `argsWords` gives show the arguments' values as `ArgsHold` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
-theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : Core.State} :
+theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : State} :
     ∀ {classes : List ParamClass} {tys : List Ty} {args : List Atom} {vals : List Val}
       {alloc after : Alloc} {fst : Flat.State width.bits} {code : Flat.Stmt}
       {ops : List Flat.Operand},

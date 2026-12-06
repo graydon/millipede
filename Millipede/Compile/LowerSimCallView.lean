@@ -52,7 +52,7 @@ def argSpans (width : Width) (homeOf : Path → Option PathHome) : List Ty → L
 /-- A run of a place's bytes lies inside a cell, ends below `2 ^ bits` and is readable, and
 writable where the run may write when the place may be written. -/
 theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home)
     {r : Option (Nat × Nat)} {lo len : Nat} (hr : runIn width home.ty home.addr r = some (lo, len)) :
     lo + len ≤ 2 ^ width.bits ∧ fst.mem.readable lo len = true ∧
@@ -78,7 +78,7 @@ theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc :
 /-- Memory holds bytes read from a run of a place's bytes, at the run's first byte as a word
 holds it, and they may be accessed as the place may. -/
 theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home)
     {r : Option (Nat × Nat)} {lo len : Nat} (hr : runIn width home.ty home.addr r = some (lo, len))
     {bytes : List UInt8} (read : fst.mem.readBytes lo len = bytes) (blen : bytes.length = len)
@@ -97,7 +97,7 @@ theorem Inv.holdsRun {width : Width} {run : Run width} {scope : Scope} {alloc : 
 /-- Words that show an argument's value as `ArgHolds` says represent the value the call passes
 for it, and the span they pass is the one `argSpan` finds. -/
 theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {i : Nat}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {i : Nat}
     {cls : ParamClass} {ty : Ty} {v : Val} {ws : List Nat}
     (classOk : ParamClass.ofTy width i ty = .ok cls)
     (h : ArgHolds width (homeIn run scope) cls ty v ws) :
@@ -168,7 +168,7 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
 /-- Words that show a call's arguments as `ArgsHold` says represent the values the call passes,
 with the spans `argSpans` finds. -/
 theorem argsView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) :
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) :
     ∀ (classes : List ParamClass) (tys : List Ty) (vals : List Val) (ws : List Nat) (i : Nat),
       paramClasses width i tys = .ok classes →
       ArgsHold width (homeIn run scope) classes tys vals ws →
@@ -238,7 +238,7 @@ theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Pa
 /-- Two spans of a call's arguments, of which one is exclusive and which do not overlap in Core,
 share no byte. -/
 theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {a b : Borrow.NoAlias.Span} {ea eb : Bool} {sa sb : Span}
     (ha : spanIn width (homeIn run scope) ea a = some sa)
     (hb : spanIn width (homeIn run scope) eb b = some sb)
@@ -296,7 +296,7 @@ theorem apart_pairwise : ∀ {l : List (Borrow.NoAlias.Span × Bool)}, Borrow.No
 
 /-- A span `spanIn` finds is exclusive as asked, and lies inside a cell when it has bytes. -/
 theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {ex : Bool} {s : Borrow.NoAlias.Span} {S : Span}
     (h : spanIn width (homeIn run scope) ex s = some S) :
     S.exclusive = ex ∧ (0 < S.len → ∃ c ∈ cellsOf run scope, ∃ cs, c.span width = some cs ∧
@@ -337,7 +337,7 @@ def HiddenWords {width : Width} (run : Run width) (scope : Scope) (mem : Memory)
 pointer, are a call's input that represents the values the call passes, when the borrow checker's
 guarantee holds at the call. -/
 theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {sig : Sig}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {sig : Sig}
     {conv : Convention} {vals : List Val} {ws hw : List Nat}
     (convOk : Convention.ofSig width sig = .ok conv)
     (args : ArgsHold width (homeIn run scope) conv.params sig.params vals ws)
