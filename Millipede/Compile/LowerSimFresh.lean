@@ -80,9 +80,7 @@ theorem exec_seq_normal {width : Nat} {ctx : Flat.Ctx width} {fuel₁ fuel₂ : 
 theorem exec_seq_stop {width : Nat} {ctx : Flat.Ctx width} {fuel : Nat} {first second : Flat.Stmt}
     {st : Flat.State width} {out : Flat.Outcome width} (h : Flat.exec ctx fuel first st = out)
     (stops : ∀ mid, out ≠ .normal mid) : Flat.exec ctx (fuel + 1) (.seq first second) st = out := by
-  cases out with
-  | normal mid => exact absurd rfl (stops mid)
-  | _ => simp only [Flat.exec, h]
+  cases out <;> first | exact absurd rfl (stops _) | simp only [Flat.exec, h]
 
 /-- A sequence that starts with `tick n` runs the rest from the state with `n` more cost. -/
 theorem exec_tick {width : Nat} {ctx : Flat.Ctx width} {fuel n : Nat} {rest : Flat.Stmt}
@@ -153,11 +151,7 @@ memory, such as the state before its tick. -/
 theorem Keeps.restart (h : Keeps run scope alloc ty dest fst₀' fst)
     (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Keeps run scope alloc ty dest
     fst₀ fst := by
-  obtain ⟨frame₀, mem₀, world₀, cost₀⟩ := fst₀
-  obtain ⟨frame₀', mem₀', world₀', cost₀'⟩ := fst₀'
-  simp only at frame mem
-  subst frame mem
-  exact ⟨h.slots, h.bytes⟩
+  cases fst₀; cases fst₀'; simp only at frame mem; subst frame mem; exact ⟨h.slots, h.bytes⟩
 
 /-- A destination's cell depends only on the slot that holds its address. -/
 theorem destCell_congr {width : Nat} {fst fst' : Flat.State width} {ty : Ty}
