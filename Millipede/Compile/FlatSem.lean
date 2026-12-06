@@ -168,12 +168,6 @@ other slot zero, and the data block at `dataAddr`. -/
 def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
 
-/-- Whether `dataAddr` is a placement of the data block of `fn` that the stack oracle may give:
-aligned, and with no region of the caller's memory overlapping the block. A theorem about a pass
-holds for every placement. -/
-def Fn.placementOk (fn : Fn) (mem : Memory) (dataAddr : Nat) : Bool :=
-  dataAddr % fn.dataAlign == 0 && (enterFrame mem dataAddr fn.dataBytes).isSome
-
 /-- Run a function on its argument words from `world` and `mem`, with its data block at
 `dataAddr`. The block is a fresh writable region added at entry and removed at return, as
 `enterFrame` and `leaveFrame` say, so the run is stuck when a region of `mem` overlaps it. A wrong
@@ -211,33 +205,17 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
   | zero => simp [exec] at h
   | succ n ih =>
     cases s with
-    | seq a b =>
-      simp only [exec] at h ⊢
-      have ha : exec ctx n a st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih a st ha]
-      split
-      · next st' heq => exact ih b st' (by rw [heq] at h; exact h)
-      · rfl
-    | ite c t e =>
-      simp only [exec] at h ⊢
-      split
-      · next hc => simp only [hc, ite_true] at h; exact ih e st h
-      · next hc => simp only [hc, ite_false] at h; exact ih t st h
-    | block body =>
-      simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
+    | ite => simp only [exec] at h ⊢; split <;> simp_all
     | loop body =>
       simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
+      rw [ih body st (fun hc => by simp [hc] at h)]
       split
       · next st' heq => exact ih (.loop body) st' (by rw [heq] at h; exact h)
-      · rfl
-      · rfl
+      all_goals rfl
+    | seq | block =>
+      simp only [exec] at h ⊢
+      rw [ih _ _ (fun hc => by simp [hc] at h)]
+      try split <;> simp_all
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
