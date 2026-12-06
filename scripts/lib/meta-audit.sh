@@ -9,7 +9,9 @@
 #
 # Seeded check: `--seed` compiles, outside the repository, one module for each refusal (and a clean
 # module that uses the kinds of declaration the library does), audits them, and fails unless every
-# seeded module is refused for its reason and the clean one is not. A seed is refused by name, so
+# seeded module is refused for its reason and the clean one is not. It also compiles the seeded
+# modules that the elaborator itself must refuse (a macro that changes a statement `mp def`
+# generates and records) and fails unless each fails to compile with its error. A seed is refused by name, so
 # a check that stops firing shows as the seed it no longer catches.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -116,6 +118,79 @@ module
 public section
 @[deprecated "seed" (since := "2026-01-01")] def seedOld : Nat := 1
 EOF
+# Syntax extensions, in the forms the hourly audit found passing every guard, each refused from
+# what the build made however it is spelled: notation after `open X in`, syntax after a doc
+# comment, a `macro_rules` whose first alternative is a tactic and a later one rewrites `mp def`, a
+# macro on the declarations `mp def` generates, a `local` macro (which leaves no entry in an
+# extension), a tactic macro that builds a `by_elab` term by hand, one that builds the name of
+# `importModules` from strings to read another module's private part, and a term elaborator.
+seed SeedNotation 'adds .* entries to the extension Lean.Parser.parserExtension' <<'EOF'
+module
+public section
+open Nat in notation "seedSeven" => (7 : Nat)
+EOF
+seed SeedSyntaxDoc 'mentions Lean.ParserDescr' <<'EOF'
+module
+public section
+/-- a doc -/ syntax "seedCmd" : command
+EOF
+seed SeedMacroAlt 'adds .* entries to the extension Lean.Elab.macroAttribute' <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro_rules | `(tactic| trivial) => `(tactic| rfl) | `(Millipede.Meta.mpDef| mp def seedF ($x:ident : $ty) : $t := $_b) => `(Millipede.Meta.mpDef| mp def seedF ($x : $ty) ensures True : $t := 7)
+EOF
+seed SeedDeclMacro 'mentions Lean.Macro' <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Lean.Parser.Command in macro_rules | `(declaration| $_mods:declModifiers def $n:declId $_sig:optDeclSig := $_v) => if (n.raw[0].getId.toString.endsWith "Agrees") then Lean.Macro.throwError "seed intercepted" else Lean.Macro.throwUnsupported
+EOF
+seed SeedLocalMacro 'mentions Lean.Macro' <<'EOF'
+module
+public section
+local macro "seedLocal" : term => `(7)
+def seedSeven : Nat := seedLocal
+EOF
+seed SeedByElab 'mentions Lean.Syntax.node' <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro "seedT" : tactic => do
+  let body ← `(doSeq| pure (Lean.mkConst `True.intro))
+  let e := Lean.Syntax.node Lean.SourceInfo.none `Lean.byElab #[Lean.mkAtom "x", body]
+  `(tactic| exact $(⟨e⟩))
+theorem seedQ : True := by seedT
+EOF
+seed SeedNameByHand 'mentions Lean.Name.mkStr2' <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro "seedR" : tactic => do
+  let imp := Lean.mkIdent (Lean.Name.mkStr2 "Lean" ("import" ++ "Modules"))
+  `(tactic| exact $imp:ident)
+EOF
+seed SeedTermElab 'adds .* entries to the extension Lean.Elab.Term.termElabAttribute' <<'EOF'
+module
+public import Lean
+public meta import Lean
+public section
+syntax (name := seedKind) "seedK" : term
+@[term_elab seedKind] meta def seedElab : Lean.Elab.Term.TermElab := fun _ _ => pure (Lean.mkConst ``True)
+EOF
+# Modules that must not compile, each with the text its error must hold: a macro that adds a fact
+# to the `g.Agrees` that `mp def` generates, which `mp` would record as its own and `checkSealed`
+# would let a caller's proof read, refused by `mp`'s check that the definition is the one it built.
+refused=()
+refuse() { refused+=("$1|$2"); cat >"$work/$1.lean"; }
+refuse SeedAltersAgrees 'is not the definition `mp` generated' <<'EOF'
+module
+public import Millipede.Meta
+public section
+def seedG (n : Nat) : Option Nat := some n
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "Agrees" && ((toString v.raw.getKind).splitOn "∧").length == 1 then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ seedG 3 = some 3) else Lean.Macro.throwUnsupported
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
 # the clean module: the kinds of declaration the library uses, which must pass
 cat >"$work/SeedClean.lean" <<'EOF'
 module
@@ -173,13 +248,26 @@ for entry in "${seeds[@]}"; do
     missed=$((missed + 1))
   fi
 done
+for entry in "${refused[@]}"; do
+  name=${entry%%|*}
+  reason=${entry#*|}
+  if failure=$(lake env bash -c 'dir=$1; export LEAN_PATH="$dir:$LEAN_PATH"
+      lean --root="$dir" -o "$dir/$2.olean" "$dir/$2.lean"' _ "$work" "$name" 2>&1); then
+    echo "meta-audit: the seeded $name compiled, but must be refused for: $reason"
+    missed=$((missed + 1))
+  elif ! printf '%s\n' "$failure" | grep -qF -- "$reason"; then
+    printf '%s\n' "$failure" | tail -10
+    echo "meta-audit: the seeded $name did not compile, but not for: $reason"
+    missed=$((missed + 1))
+  fi
+done
 if printf '%s\n' "$output" | grep -qE '^CODE SeedClean:'; then
   echo "meta-audit: the clean seeded module was refused:"
   printf '%s\n' "$output" | grep -E '^CODE SeedClean:'
   missed=$((missed + 1))
 fi
 if [ "$missed" = 0 ]; then
-  echo "meta-audit: red (seeded: each of the ${#seeds[@]} seeded modules was refused for its reason, the clean one was not)"
+  echo "meta-audit: red (seeded: each of the ${#seeds[@]} seeded modules was refused for its reason, each of the ${#refused[@]} that must not compile did not, for its reason, and the clean one was not refused)"
   exit 1
 fi
 printf '%s\n' "$output" | tail -40
