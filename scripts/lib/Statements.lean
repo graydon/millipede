@@ -1,9 +1,11 @@
 import Lean
 import Millipede
+import Millipede.Lib
+import Millipede.Examples
 
 /-!
 Print the name of every unproved claim of the library, one per line after `STATEMENT `. A claim
-is a definition in a module of `Millipede` whose name ends in `Statement` and whose type ends in
+is a definition in a module of `Millipede`, the Millipede library of arenas or the examples, whose name ends in `Statement` and whose type ends in
 `Prop`. `scripts/audit.sh` compares the list with the open-claims files.
 -/
 

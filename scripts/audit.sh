@@ -19,6 +19,12 @@ if ! python3 -I scripts/lib/forbidden.py "$root"; then
 fi
 
 echo "audit: open claims"
+# The claims of the library of arenas and of the examples are listed too, so their modules are
+# built first.
+if ! lake build Millipede Millipede.Lib Millipede.Examples >/dev/null 2>&1; then
+  echo "audit: the library, the arenas or the examples do not build"
+  status=1
+fi
 claims_out=$(mktemp)
 if ! lake env lean scripts/lib/Statements.lean >"$claims_out" 2>&1; then
   cat "$claims_out"
