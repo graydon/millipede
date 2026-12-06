@@ -340,11 +340,13 @@ def stackArgCode (args : List Src) : List Instr :=
     moveTo .r11 (.mem (Frame.outgoingMem i)) src
 
 /-- The pattern of a call: the stack arguments, the register arguments as one parallel move, the
-call, and the results from `rax` and `rdx` as another. -/
+call, and the results from `rax` and `rdx` as another. It refuses results that name one location
+twice, whose words a parallel move cannot both place. -/
 def selectCall (ctx : SelCtx) (sym : String) (args : List Src) (dsts : List Spot) :
     Except String (List Instr) := do
   if dsts.length > resultRegs.length then
     ctx.refuse s!"a call of {sym} with {dsts.length} result words"
+  if !allDistinct dsts then ctx.refuse s!"a call of {sym} that names a result location twice"
   let argCode ← parallelMove .r10 .r11 (regArgMoves args)
   let resultCode ← parallelMove .r10 .r11
     ((dsts.zip resultRegs).map fun (dst, r) => { dst, src := .loc (.reg r) })
@@ -449,9 +451,12 @@ def paramSources (frame : Frame) (count : Nat) : List Src :=
 
 /-- The prologue: keep the frame-pointer chain, push the callee-saved registers the function
 writes, reserve the frame, and move the parameter words to their Lin locations at once. It
-refuses parameters that name one location twice, whose words a parallel move cannot all place. -/
+refuses parameters that name one location twice, whose words a parallel move cannot all place,
+and parameter words on the stack beyond the reach of a 32-bit displacement from `rsp`. -/
 def prologue (ctx : SelCtx) (params : List Spot) : Except String (List Instr) := do
   if !allDistinct params then ctx.refuse "a parameter location named twice"
+  if ctx.frame.stackBytes + 8 * params.length ≥ 2 ^ 31 then
+    ctx.refuse s!"{params.length} parameter words, whose stack words are out of reach"
   let moves : List Move := (params.zip (paramSources ctx.frame params.length)).map
     fun (dst, src) => { dst, src }
   let paramCode ← parallelMove .r10 .r11 moves
