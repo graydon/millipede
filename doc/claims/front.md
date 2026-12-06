@@ -35,7 +35,7 @@ by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.mk_sim`, `Millipede.Lowe
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
 `Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim`, whose value holds no reference to its variable by
-`Millipede.Borrow.NoAlias.letNoEscape`, which `Before` carries at every visit of the term's run.
+`Millipede.Borrow.NoAlias.valueNoEscape`, which `Before` carries at every visit of the term's run.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -50,9 +50,11 @@ code that reads, copies and zeroes bytes does, the last two with one loop over w
 `Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
 place, measuring its length and borrowing it are proved by `Millipede.Lower.Sim.read_sim`,
 `Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim` and
-`Millipede.Lower.Sim.borrow2_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
-of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
-of the home that `homeIn` gives the path `Place.resolve` finds, and from
+`Millipede.Lower.Sim.borrow2_sim`, and a `match` on an enum by `Millipede.Lower.Sim.matchEnum_sim`,
+which binds the payload as a `let` binds its value and follows the tests by
+`Millipede.Lower.Sim.arms_ends`. They rest on `Millipede.Lower.Sim.resolvePlace_found` of
+`Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
+the home that `homeIn` gives the path `Place.resolve` finds, and on
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
 share none.
 
@@ -76,10 +78,6 @@ share none.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
-  an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
-  offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
@@ -111,8 +109,8 @@ share none.
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. It is proved, by `Millipede.Borrow.NoAlias.statement`, and stays a
   definition because `Millipede/Tests/BorrowHoles.lean` evaluates it.
-  `Millipede.Borrow.NoAlias.letNoEscape` proves beside it that the value of every `let` points
-  below the `let`'s own cell, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
+  `Millipede.Borrow.NoAlias.valueNoEscape` proves beside it that the value of every term points
+  below the term's own cells, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
   reference for each reference parameter and values without references. The proof keeps the invariant `Millipede.Borrow.NoAlias.Ghost.inv`
   at every visit of the run, `Millipede.Borrow.NoAlias.preserved`, one term at a time by
   `Millipede.Borrow.NoAlias.keeps_all`. `Millipede/Tests/BorrowHoles.lean` evaluates the

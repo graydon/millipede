@@ -8,6 +8,7 @@ public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimFn
+public import Millipede.Compile.LowerSimMatch
 
 /-!
 # lower's correctness from its parts
@@ -54,10 +55,6 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 /-- A slice puts the address of its first element and its length in the destination. -/
 def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice exclusive p lo hi)
 
-/-- A `match` on an enum simulates when its arms do. -/
-def MatchEnum.Statement : Prop :=
-  ∀ width scrut arms, ArmsSim width arms → ExpSim width (.matchEnum scrut arms)
-
 /-- An assignment simulates when its right side does. -/
 def Assign.Statement : Prop :=
   ∀ width p rhs, ExpSim width rhs → ExpSim width (.assign p rhs)
@@ -76,8 +73,6 @@ structure Parts : Prop where
   syscall : Call.Syscall.Statement
   /-- assignments -/
   assign : Assign.Statement
-  /-- `match` on an enum -/
-  matchEnum : MatchEnum.Statement
 
 mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
@@ -104,7 +99,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
     seq_sim width (expSim parts width first) (expSim parts width second)
   | .ite _ thenBranch elseBranch =>
     ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
-  | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
+  | .matchEnum _ arms => matchEnum_sim width (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
     switch_sim width (armsSim parts width arms) (expSim parts width dflt)
   | .loop _ _ _ _ body => loop_sim width (expSim parts width body)

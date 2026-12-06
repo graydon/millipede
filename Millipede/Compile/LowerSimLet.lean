@@ -8,7 +8,7 @@ public import Millipede.Core.SemSteps
 
 `letIn_sim` proves that a `let` simulates when its bound term and its body do. Its value holds
 no reference to its variable, which `Before.sound` gives at the `let`'s own visit, from the borrow
-checker's escape check by `Borrow.NoAlias.letNoEscape`. The bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
+checker's escape check by `Borrow.NoAlias.valueNoEscape`. The bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
 variable for the body, and `Finish.leaveLet` drops it from the body's finish.
 -/
 
@@ -106,7 +106,7 @@ structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ 
 /-- A home in slots or nowhere: its code does nothing, and a home in the data block: its code puts
 the address of the home's bytes in a new slot. Either way the home is a `LetHome`. -/
 theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
-    {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc} (writable : nv.writable = true)
+    {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc}
     (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂)
     (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst', Reaches run.flat hc fst fst' ∧ OnlyFresh alloc fst fst' ∧
@@ -134,14 +134,15 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
             (newSlot n (by simp [destSlots] at hn; omega)).2⟩, by simp_all [destFits],
           fun _ => ⟨fun n hn => (newSlot n (by simp [destSlots] at hn; omega)).1,
             by simp [destCell, Cell.span]⟩, nofun, nofun, by simp⟩
-        holds := fun homeOf fstB v _ _ h => h _ (by
-          simp only [destCell, varCell, homeEq, writable]; split <;> simp_all [Ty.isWord])
+        holds := fun homeOf fstB v _ _ h => by
+          have := h _ (by simp only [destCell]; rfl)
+          simp only [varCell, homeEq]; split <;> simp_all [Ty.isWord, Holds]
         fresh := fun a₃ grows fitsAll => by
           have := grows.slots
           simp only at this
           refine ⟨⟨by omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll, fun n hn => ?_,
             by simp [homeEq]⟩
-          simp only [varCell, homeEq, writable] at hn
+          simp only [varCell, homeEq] at hn
           split at hn <;> simp_all [Cell.slots, Ty.isWord] <;> omega
         slotsAbove := by simp [destSlots]
         bytesAbove := by simp [destCell, Cell.span] }⟩
@@ -155,8 +156,8 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
     have dataAddr : fst.frame.dataAddr = run.dataAddr := inv.dataAddr
     -- the home's bytes end below `2 ^ bits`, and so does their address when there are some
     have below : run.dataAddr + off + nv.ty.size width ≤ 2 ^ width.bits := by omega
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .mem (run.dataAddr + off), true⟩ := by
-      simp [varCell, homeEq, writable]
+    have vc : varCell run.dataAddr nv = ⟨nv.ty, .mem (run.dataAddr + off), nv.writable⟩ := by
+      simp [varCell, homeEq]
     let fst' : Flat.State width.bits := { fst with frame := (fst.frame.set a.nextSlot
       (BitVec.ofNat width.bits (fst.frame.dataAddr + off))) }
     have eff : ∀ fstB : Flat.State width.bits, fstB.frame.slots a.nextSlot =
@@ -173,7 +174,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
       exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll,
         by simp [vc, Cell.slots], fun off' h => by simp only [homeEq, Home.frame.injEq] at h; omega⟩
     have span := (home _ (Alloc.Grows.refl _) fits).span inv
-      (s := ⟨run.dataAddr + off, nv.ty.size width, true⟩) (by rw [vc]; rfl)
+      (s := ⟨run.dataAddr + off, nv.ty.size width, nv.writable⟩) (by rw [vc]; rfl)
     have tFresh := newSlot a.nextSlot (by omega)
     refine ⟨fst', Reaches.frameAddr fst a.nextSlot off, OnlyFresh.set (by omega) _,
       { dest := ⟨by simpa [destSlots] using tFresh.2, ?_,
@@ -356,7 +357,7 @@ theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
   cases dest <;> simp_all [destReads, destSlots, destWrites]
 
 /-- A `let` simulates when its bound term and its body do; its value holds no reference to its
-variable by `Visit.letBelow` at its visit. The bound term runs into the variable's home, a fresh destination
+variable by `Visit.valueBelow` at its visit. The bound term runs into the variable's home, a fresh destination
 by `letHome`; when it does not finish normally, neither does the `let`. Otherwise the home holds
 the bound value, `Inv.push` binds the variable, the body runs in the scope with it, and
 `Finish.leaveLet` drops the variable from the body's finish. -/
@@ -383,7 +384,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
   have fitsAll : aAfter.dataMax ≤ run.dataBytes := by simpa [after] using before.fits
   -- the code of the home's address changes only a temporary
   have invT := before.inv.tick 1
-  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := nv) rfl
+  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := nv)
     (homeShape homeOk destOk) (Nat.le_trans (growsBound.trans growsBody).size fitsAll)
   have keepsH : Keeps run low.scope low.before none .none fst fstH :=
     (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
@@ -475,7 +476,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
           Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
         intro v' sig _
         rw [← before.inv.cells.1]
-        refine (soundLet _ List.mem_cons_self).2 ty bound body v' outBody.state.pop rfl ?_
+        refine (soundLet _ List.mem_cons_self).2 v' outBody.state.pop ?_
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
       have fin := finBody.leaveLet pre (fun t ht => ⟨before.dest t ht, (destBody t ht).2⟩) noEscape
       obtain ⟨fueled, fuel, exec⟩ : Ends run.flat low.code fst

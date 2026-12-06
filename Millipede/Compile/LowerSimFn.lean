@@ -9,7 +9,7 @@ public import Millipede.Compile.BorrowSoundParts
 `fn_sim` proves that a lowered function realises its Core meaning when its body simulates. The
 body starts from the relation `Entry.Ok.paramsInv` builds at entry, with the borrow checker's
 guarantee at every visit of its run from `Borrow.NoAlias.statement` and
-`Borrow.NoAlias.letNoEscape`, and its destination is a fresh temporary, which `letHome` shows
+`Borrow.NoAlias.valueNoEscape`, and its destination is a fresh temporary, which `letHome` shows
 fresh storage as it shows a `let`'s variable's home. A body that falls through leaves its value
 there and `emitReturn` returns it, and a body that returns returns itself; either way the words
 and memory represent the result, the targets' cells hold the final values, and `Inv` keeps the
@@ -464,7 +464,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     (fitsAt _ (g₂.trans (g₃.trans g₄)))
   -- the result's temporary, a fresh destination, and the code that clears its slots
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape tempOk
-  obtain ⟨fstQ, reachQ, freshQ, temp⟩ := letHome invP (nv := ⟨f.sig.result, home, true⟩) rfl shape
+  obtain ⟨fstQ, reachQ, freshQ, temp⟩ := letHome invP (nv := ⟨f.sig.result, home, true⟩) shape
     (fitsAt _ (g₃.trans g₄))
   obtain ⟨fst₂, reachI, freshI, keptI⟩ : ∃ fst₂, Reaches flat (match dest with
       | .slot n => .mov n (.imm 0)
@@ -528,7 +528,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
           unfold Borrow.NoAlias.fnVisits; rw [hen]; exact mem
         exact ⟨by simpa [premises.sameWidth] using
             Borrow.NoAlias.statement core _ f vals world prem visit fnMem,
-          Borrow.NoAlias.letNoEscape core _ f vals world prem visit fnMem⟩
+          Borrow.NoAlias.valueNoEscape core _ f vals world prem visit fnMem⟩
       dest := fun t ht => by rw [tyIs t ht]; exact destOk }
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ .fresh _ fst₂ out before evalBody
   -- the body falls through with its value in the temporary, which `emitReturn` returns, or it
