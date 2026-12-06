@@ -70,16 +70,6 @@ theorem TyList.sizeOf_mem : ∀ {ts : TyList} {t : Ty}, t ∈ ts.toList → size
     · simp; omega
     · have := TyList.sizeOf_mem h; simp; omega
 
-/-- The fields of a structure end no earlier than where they may start. -/
-theorem fieldsEnd_ge (width : Width) : ∀ (fields : TyList) (offset : Nat),
-    offset ≤ Layout.fieldsEnd (fields.shapes width) offset
-  | .nil, _ => by simp [TyList.shapes, Layout.fieldsEnd]
-  | .cons t ts, offset => by
-    have := Layout.roundUp_ge offset (t.shape width).align (Ty.align_pos width t)
-    have := fieldsEnd_ge width ts (Layout.roundUp offset (t.shape width).align +
-      (t.shape width).size)
-    simp only [TyList.shapes, Layout.fieldsEnd]; omega
-
 /-- A structure has an offset for each field. -/
 theorem fieldOffsets_length (width : Width) : ∀ (fields : TyList) (offset : Nat),
     (Layout.fieldOffsets (fields.shapes width) offset).length = fields.toList.length
@@ -97,7 +87,7 @@ theorem fields_inside (width : Width) : ∀ (fields : TyList) (offset : Nat),
       List.mem_cons] at h
     simp only [TyList.shapes, Layout.fieldsEnd]
     rcases h with rfl | h
-    · exact fieldsEnd_ge width ts _
+    · exact fieldsEnd_ge _ (TyList.shapes_pos width ts) _
     · exact fields_inside width ts _ p h
 
 /-- A payload of an enum is no larger than the largest. -/
@@ -137,7 +127,7 @@ theorem writeParts_fields : ∀ (fields : TyList) (vs : List Val) (offset : Nat)
     generalize hs : Layout.roundUp offset (t.shape width).align = start at *
     obtain ⟨gap, rfl⟩ : ∃ gap, start = offset + gap := ⟨start - offset, by omega⟩
     simp only [TyList.shapes, Layout.fieldsEnd, hs] at fits zero
-    have past := fieldsEnd_ge width ts (offset + gap + (t.shape width).size)
+    have past := fieldsEnd_ge _ (TyList.shapes_pos width ts) (offset + gap + (t.shape width).size)
     obtain ⟨later, hlater, rfl⟩ := writeParts_fields ts rest _ _ L'
       (by simpa [TyList.toList] using len)
       (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega)

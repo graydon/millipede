@@ -492,6 +492,7 @@ def argWords (scope : Scope) (cls : ParamClass) (a : Atom) :
       let t ← freshSlot
       return (.seq c (← bytesToWord bytes addr off t), [.slot t])
     | _ => refuse "an argument that is not one word"
+  | .wide => refuse "a scalar argument wider than a word, which only a 32-bit target has"
 
 /-- The words of all the arguments of a call. -/
 def argsWords (scope : Scope) : List ParamClass → List Atom → M (Flat.Stmt × List Flat.Operand)
@@ -886,6 +887,7 @@ def lowerParams (width : Width) (body : Exp) :
         let off ← allocData width ty
         let t ← freshSlot
         pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+      | .wide, _ => refuse "a scalar parameter wider than a word, which only a 32-bit target has"
     let rest ← lowerParams width body tys clss (slot + cls.wordCount) count
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
   | _, _, _, _ => refuse "a signature with the wrong number of parameter classes"

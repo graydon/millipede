@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Core.Sem
+public import Millipede.Compile.CCall
 meta import Millipede.Core.Sem
+meta import Millipede.Compile.CCall
 
 /-!
 # Tests of Core's extern calls
@@ -12,11 +14,13 @@ exact event of each call, the final value of its exclusive reference and its res
 array of two words and a byte, and returns three words, so its answer's bytes hold the
 structure's new value and then the result. The call `two` takes a shared byte slice and a word
 and returns two words in the answer's word. Further checks show that an answer which does not
-encode a value is stuck.
+encode a value is stuck. On a 32-bit target the call `put` passes two `UInt64`s and returns one,
+each in two words, and its event's words match the word convention of its signature.
 
 The suite catches seeded bugs: leaving the exclusive reference's bytes out of the bytes the call
-reads makes the check of `mix`'s event fail, and reading the high word of a two-word result as
-`result / 2^32` makes the check of `two`'s result fail.
+reads makes the check of `mix`'s event fail, reading the high word of a two-word result as
+`result / 2^32` makes the check of `two`'s result fail, and passing the high word of a `UInt64`
+first on a 32-bit target makes the check of `put`'s event fail.
 -/
 
 @[expose] public section
@@ -63,6 +67,7 @@ def oracle : Oracle := fun _ call =>
   | .cfn "flag" => { result := 0, bytesOut := [2] }
   | .cfn "pad" => { result := 0, bytesOut := [9, 1] }
   | .cfn "short" => { result := 0, bytesOut := pairBytes 9 300 ++ Memory.natBytes 7 8 }
+  | .cfn "put" => { result := 5 + 2 ^ 32 * 7, bytesOut := [] }
   | _ => { result := 0, bytesOut := [] }
 
 /-- The context of the tests: 64-bit words, no functions and the oracle above. -/
@@ -98,5 +103,29 @@ byte written into the padding of `p`'s target, and bytes that end before a wide 
 #guard (coreCall "flag" flagSig [.bool true]).isNone
 #guard (coreCall "pad" ⟨[.ref true pairTy], .unit⟩ [.agg [.u8 1, .u64 2]]).isNone
 #guard (coreCall "short" mixSig mixArgs).isNone
+
+/-! On a 32-bit target, `put (fd : UInt64) (x : UInt64) : UInt64` passes each `UInt64` as its low
+word and then its high word, and returns one in the answer's two words. The convention of the
+signature gives each parameter two words, of which the event records four bytes each, and the
+result two words. -/
+
+/-- `put (fd : UInt64) (x : UInt64) : UInt64`. -/
+def putSig : Sig := ⟨[.u64, .u64], .u64⟩
+
+/-- The C call of `put` on a 32-bit target, in the empty world. -/
+def putCall : Option CallResult :=
+  { ctx with width := .w32 }.callExtern (.cfn "put") putSig [.u64 1, .u64 (3 + 2 ^ 32 * 4)] []
+
+#guard putCall.map (·.world.map (·.call)) == some
+  [{ name := .cfn "put", args := [1, 0, 3, 4], bytesIn := [] }]
+#guard putCall.map (·.result) == some (.u64 (5 + 2 ^ 32 * 7))
+#guard (Lower.Convention.ofSig .w32 putSig).toOption ==
+  some { params := [.wide, .wide], result := .words 2 8 }
+#guard ((Lower.Convention.ofSig .w32 putSig).toOption.map fun conv =>
+  (conv.argWords, conv.argBytes .w32)) == some (4, [4, 4, 4, 4])
+#guard ((Lower.Convention.ofSig .w64 putSig).toOption.map fun conv =>
+  (conv.params, conv.argWords, conv.argBytes .w64)) == some ([.word 8, .word 8], 2, [8, 8])
+#guard (ctx.callExtern (.cfn "put") putSig [.u64 1, .u64 (3 + 2 ^ 32 * 4)] []).map
+  (·.world.map (·.call.args)) == some [[1, 3 + 2 ^ 32 * 4]]
 
 end Millipede.Core.Tests.Extern

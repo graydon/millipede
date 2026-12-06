@@ -52,12 +52,20 @@ of the home that `homeIn` gives the path `Place.resolve` finds, and from
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
 share none.
 
-- `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. They follow from `Millipede.Lower.Sim.resolvePlace_found` as
-  `Millipede.Lower.Sim.read_sim` does, and wait for that proof.
-- `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
-  final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
-  `callView` accepts, with the spans apart by the call's sound point, and that a callee's
-  `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
+- `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. It follows from
+  `Millipede.Lower.Sim.resolvePlace_found` as `Millipede.Lower.Sim.read_sim` does, and waits for
+  that proof.
+- `Millipede.Lower.Sim.Call.Syscall.Statement`: a system call leaves the Core result at the
+  destination and the final values in the arguments' places. Calls of Millipede functions and C
+  functions are proved, by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and
+  `callView_holds` show that the argument words represent the passed values with exclusive spans
+  apart, `callee_outcome` reaches the callee only through `Callees`, `writeBack_inv` writes the
+  final values back as `State.writeBack` does, and `resultCode_stored` or the copy out of the
+  hidden buffer stores the result. Blocked by a lemma that `SyscallSpec.perform`, under
+  `SyscallAgrees`, does what Core's `Ctx.callExtern` of a system call does: the same event words
+  and input bytes, the output buffer laid over the exclusive slice as `externFinals` lays it, and
+  a result word that the mask cuts to the result's bytes; a system call returns a word even when
+  its result is `()`, so its outcome is not a `Represents` one as `Realises` states it.
 - `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the

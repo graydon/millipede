@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimStore
+public import Millipede.Compile.LowerSimLayout
 
 /-!
 # Copying a value to a destination
@@ -367,15 +368,6 @@ theorem selAddr_sizeOf {width : Width} : ∀ (sel : List Nat) (ty : Ty) (addr : 
 
 /-! ## Paths one step longer -/
 
-/-- Selecting one more part selects it in the part selected so far. -/
-theorem selAddr_snoc {width : Width} (k : Nat) : ∀ (sel : List Nat) (ty : Ty) (addr : Nat),
-    selAddr width ty addr (sel ++ [k]) =
-      (selAddr width ty addr sel).bind fun f => selAddr width f.2 f.1 [k]
-  | [], ty, addr => by simp [selAddr]
-  | j :: rest, ty, addr => by
-    cases ty <;> simp only [selAddr, List.cons_append, Option.bind_none] <;>
-      (try split) <;> simp [selAddr_snoc k rest]
-
 /-- The home of a path one step longer is the step's part of the path's home. -/
 theorem homeIn_snoc {width : Width} {run : Run width} {scope : Scope} {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) (k : Nat) :
@@ -385,28 +377,8 @@ theorem homeIn_snoc {width : Width} {run : Run width} {scope : Scope} {path : Pa
   split at h
   · next hcell =>
     obtain ⟨found, sel, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp [hcell, selAddr_snoc, sel]
+    simp [hcell, selAddr_append, sel]
   · simp at h
-
-/-- The part of a path's home lies inside the home. -/
-theorem Inv.partWithin {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) {sel : List Nat} {f : Nat × Ty}
-    (part : selAddr width home.ty home.addr sel = some f) :
-    home.addr ≤ f.1 ∧ f.1 + f.2.size width ≤ home.addr + home.ty.size width := by
-  obtain ⟨-, v, -, bytes, enc, -⟩ := inv.pathValue h
-  obtain ⟨_part, pb, pre, post, -, penc, split, paddr, -⟩ :=
-    Ty.encodeIn_set sel home.ty v bytes home.addr f enc part
-  have l₁ : bytes.length = home.ty.size width := Ty.encodeIn_length width _ _ _ _ enc
-  have l₂ := Ty.encodeIn_length width _ _ _ _ penc
-  have : bytes.length = pre.length + pb.length + post.length := by simp [split]; omega
-  omega
-
-/-- Selecting a part and then more selects the more in the part. -/
-theorem selAddr_cons {width : Width} (ty : Ty) (addr k : Nat) (rest : List Nat) :
-    selAddr width ty addr (k :: rest) =
-      (selAddr width ty addr [k]).bind fun f => selAddr width f.2 f.1 rest := by
-  cases ty <;> simp only [selAddr, Option.bind_none] <;> (try split) <;> simp
 
 /-- A selected part of a type is smaller than the type, as a term. -/
 theorem selAddr_sizeOf_lt {width : Width} {ty : Ty} {addr k : Nat} {rest : List Nat}
@@ -414,131 +386,73 @@ theorem selAddr_sizeOf_lt {width : Width} {ty : Ty} {addr k : Nat} {rest : List 
   rw [selAddr_cons, Option.bind_eq_some_iff] at h
   obtain ⟨g, hg, hf⟩ := h
   have hs := selAddr_sizeOf rest _ _ _ hf
-  cases ty <;> simp only [selAddr] at hg <;> try cases hg
+  cases ty <;> simp only [partAt, reduceCtorEq] at hg
   · split at hg <;> cases hg; simp only at hs; simp; omega
   · split at hg <;> cases hg
     next hk _ => have := TyList.sizeOf_get _ _ _ hk; simp only at hs; simp; omega
 
-/-- Every offset of a structure's fields is at least where the first may start. -/
-theorem fieldOffsets_ge {width : Width} : ∀ (fields : TyList) (offset : Nat),
-    ∀ x ∈ Layout.fieldOffsets (fields.shapes width) offset, offset ≤ x
-  | .nil, _, x, h => by simp [TyList.shapes, Layout.fieldOffsets] at h
-  | .cons t ts, offset, x, h => by
-    have := Layout.roundUp_ge offset (t.shape width).align (Ty.align_pos width t)
-    simp only [TyList.shapes, Layout.fieldOffsets, List.mem_cons] at h
-    rcases h with rfl | h
-    · exact this
-    · have := fieldOffsets_ge ts _ x h; omega
-
-/-- A field of a structure ends before every later field starts. -/
-theorem fieldOffsets_apart {width : Width} : ∀ (fields : TyList) (offset i j : Nat) {t : Ty}
-    {oi oj : Nat}, i < j → fields.get? i = some t →
-    (Layout.fieldOffsets (fields.shapes width) offset)[i]? = some oi →
-    (Layout.fieldOffsets (fields.shapes width) offset)[j]? = some oj → oi + t.size width ≤ oj
-  | .nil, _, _, _, _, _, _, _, h, _, _ => by simp [TyList.get?] at h
-  | .cons s ss, offset, 0, j + 1, t, oi, oj, _, ht, hi, hj => by
-    simp only [TyList.get?, Option.some.injEq] at ht; subst ht
-    simp only [TyList.shapes, Layout.fieldOffsets, List.getElem?_cons_zero,
-      List.getElem?_cons_succ, Option.some.injEq] at hi hj
-    subst hi
-    exact fieldOffsets_ge ss _ oj (List.mem_of_getElem? hj)
-  | .cons s ss, offset, i + 1, j + 1, t, oi, oj, lt, ht, hi, hj => by
-    simp only [TyList.shapes, Layout.fieldOffsets, List.getElem?_cons_succ] at hi hj
-    exact fieldOffsets_apart ss _ i j (by omega) ht hi hj
-  | .cons _ _, _, _, 0, _, _, _, lt, _, _, _ => by omega
-
-/-- Two different parts of a type, one step down, share no byte. -/
-theorem selAddr_siblings {width : Width} {ty : Ty} {addr k₁ k₂ : Nat} {f₁ f₂ : Nat × Ty}
-    (ne : k₁ ≠ k₂) (h₁ : selAddr width ty addr [k₁] = some f₁)
-    (h₂ : selAddr width ty addr [k₂] = some f₂) :
-    f₁.1 + f₁.2.size width ≤ f₂.1 ∨ f₂.1 + f₂.2.size width ≤ f₁.1 := by
-  cases ty <;> simp only [selAddr] at h₁ h₂ <;> try cases h₁
-  · split at h₁ <;> split at h₂ <;> cases h₁ <;> cases h₂
-    simp only
-    rcases Nat.lt_or_gt_of_ne ne with lt | lt
-    · exact .inl (by have := Nat.mul_le_mul_right (Ty.size width ‹_›) lt; simp [Nat.succ_mul] at this; omega)
-    · exact .inr (by have := Nat.mul_le_mul_right (Ty.size width ‹_›) lt; simp [Nat.succ_mul] at this; omega)
-  · split at h₁ <;> split at h₂ <;> cases h₁ <;> cases h₂
-    simp only
-    rcases Nat.lt_or_gt_of_ne ne with lt | lt
-    · have := fieldOffsets_apart (width := width) _ 0 _ _ lt ‹TyList.get? _ k₁ = some _›
-        ‹(TyList.fieldOffsets width _)[k₁]? = some _› ‹(TyList.fieldOffsets width _)[k₂]? = some _›
-      omega
-    · have := fieldOffsets_apart (width := width) _ 0 _ _ lt ‹TyList.get? _ k₂ = some _›
-        ‹(TyList.fieldOffsets width _)[k₂]? = some _› ‹(TyList.fieldOffsets width _)[k₁]? = some _›
-      omega
-
-/-- Two parts of one type selected in a path's home are the same bytes or share none: one
-selection is not a prefix of the other, since a type is not part of itself, and where they
-part, their parts one step down share no byte. -/
-theorem Inv.partsApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) :
-    ∀ (s₁ s₂ : List Nat) {path : Path} {home : PathHome} {f₁ f₂ : Nat × Ty},
-    homeIn run scope path = some home → selAddr width home.ty home.addr s₁ = some f₁ →
-    selAddr width home.ty home.addr s₂ = some f₂ → f₁.2 = f₂.2 →
-    f₁.1 = f₂.1 ∨ f₁.1 + f₁.2.size width ≤ f₂.1 ∨ f₂.1 + f₂.2.size width ≤ f₁.1
-  | [], [], _, _, _, _, _, h₁, h₂, _ => by simp [selAddr] at h₁ h₂; subst h₁ h₂; simp
-  | [], _ :: _, _, _, _, _, _, h₁, h₂, same => by
+/-- Two parts of one type selected in a value are the same bytes or share none: one selection is
+not a prefix of the other, since a type is not part of itself, and where they part, their parts
+one step down share no byte. -/
+theorem selAddr_sameTy {width : Width} : ∀ (s₁ s₂ : List Nat) {ty : Ty} {addr : Nat}
+    {f₁ f₂ : Nat × Ty}, selAddr width ty addr s₁ = some f₁ → selAddr width ty addr s₂ = some f₂ →
+    f₁.2 = f₂.2 → f₁.1 = f₂.1 ∨ f₁.1 + f₁.2.size width ≤ f₂.1 ∨ f₂.1 + f₂.2.size width ≤ f₁.1
+  | [], [], _, _, _, _, h₁, h₂, _ => by simp [selAddr] at h₁ h₂; subst h₁ h₂; simp
+  | [], _ :: _, _, _, _, _, h₁, h₂, same => by
     simp only [selAddr, Option.some.injEq] at h₁; subst h₁
     have := selAddr_sizeOf_lt h₂; rw [← same] at this; simp only at this; omega
-  | _ :: _, [], _, _, _, _, _, h₁, h₂, same => by
+  | _ :: _, [], _, _, _, _, h₁, h₂, same => by
     simp only [selAddr, Option.some.injEq] at h₂; subst h₂
     have := selAddr_sizeOf_lt h₁; rw [same] at this; simp only at this; omega
-  | k₁ :: r₁, k₂ :: r₂, path, home, f₁, f₂, hh, h₁, h₂, same => by
+  | k₁ :: r₁, k₂ :: r₂, ty, addr, f₁, f₂, h₁, h₂, same => by
     rw [selAddr_cons, Option.bind_eq_some_iff] at h₁ h₂
-    obtain ⟨g₁, hg₁, hf₁⟩ := h₁
-    obtain ⟨g₂, hg₂, hf₂⟩ := h₂
+    obtain ⟨⟨o₁, t₁⟩, hg₁, hf₁⟩ := h₁
+    obtain ⟨⟨o₂, t₂⟩, hg₂, hf₂⟩ := h₂
     by_cases eq : k₁ = k₂
     · subst eq
-      rw [hg₁, Option.some.injEq] at hg₂; subst hg₂
-      exact inv.partsApart r₁ r₂ (home := ⟨g₁.1, g₁.2, home.writable⟩)
-        (path := { path with sel := path.sel ++ [k₁] }) (by simp [homeIn_snoc hh k₁, hg₁]) hf₁
-        hf₂ same
-    · have in₁ := inv.partWithin (home := ⟨g₁.1, g₁.2, home.writable⟩)
-        (path := { path with sel := path.sel ++ [k₁] }) (by simp [homeIn_snoc hh k₁, hg₁]) hf₁
-      have in₂ := inv.partWithin (home := ⟨g₂.1, g₂.2, home.writable⟩)
-        (path := { path with sel := path.sel ++ [k₂] }) (by simp [homeIn_snoc hh k₂, hg₂]) hf₂
-      have := selAddr_siblings eq hg₁ hg₂
-      simp only at in₁ in₂
+      rw [hg₁, Option.some.injEq] at hg₂; cases hg₂
+      exact selAddr_sameTy r₁ r₂ hf₁ hf₂ same
+    · have := partAt_apart eq hg₁ hg₂
+      have := selAddr_within width r₁ _ _ _ _ hf₁
+      have := selAddr_within width r₂ _ _ _ _ hf₂
+      simp only at *
       omega
 
-/-- The home of a path is a part of its root cell's bytes. -/
+/-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
+home. -/
 theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ ty₀ base, cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
-      homeIn run scope ⟨path.root, []⟩ = some ⟨base, ty₀, home.writable⟩ ∧
       selAddr width ty₀ base path.sel = some (home.addr, home.ty) := by
-  unfold homeIn pathHome at h ⊢
+  unfold homeIn pathHome at h
   split at h
-  · next ty₀ base w hcell =>
-    obtain ⟨found, sel, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨ty₀, base, hcell, by simp [hcell, selAddr], by simp [sel]⟩
+  · obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact ⟨_, _, ‹_›, hsel⟩
   · simp at h
 
 /-- The homes of two paths of one type, one of which may be written, are the same bytes or
-share none: in different cells by `CellsApart`, in one cell by `Inv.partsApart`. -/
+share none: in different cells by `CellsApart`, in one cell by `selAddr_sameTy`. -/
 theorem Inv.homesApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {p q : Path}
     {hp hq : PathHome} (hP : homeIn run scope p = some hp) (hQ : homeIn run scope q = some hq)
     (same : hp.ty = hq.ty) (writable : (hp.writable || hq.writable) = true) :
     hp.addr = hq.addr ∨ hp.addr + hp.ty.size width ≤ hq.addr ∨
       hq.addr + hq.ty.size width ≤ hp.addr := by
-  obtain ⟨tp, bp, cp, rp, sp⟩ := homeIn_cell hP
-  obtain ⟨tq, bq, cq, rq, sq⟩ := homeIn_cell hQ
+  obtain ⟨tp, bp, cp, sp⟩ := homeIn_cell hP
+  obtain ⟨tq, bq, cq, sq⟩ := homeIn_cell hQ
   by_cases roots : p.root = q.root
   · rw [roots, cq] at cp
     simp only [Option.some.injEq, Cell.mk.injEq, Place.mem.injEq] at cp
     obtain ⟨rfl, rfl, -⟩ := cp
-    rw [roots] at rp
-    exact inv.partsApart p.sel q.sel rq sp sq same
+    exact selAddr_sameTy p.sel q.sel sp sq same
   · obtain ⟨lp, ip⟩ := cellAt_index cp
     obtain ⟨lq, iq⟩ := cellAt_index cq
     have := inv.apart ((cellsOf run scope).length - 1 - p.root)
       ((cellsOf run scope).length - 1 - q.root) (by omega) ⟨bp, tp.size width, hp.writable⟩
       ⟨bq, tq.size width, hq.writable⟩ (by simp [ip, Cell.span]) (by simp [iq, Cell.span]) writable
-    have wp := inv.partWithin rp sp
-    have wq := inv.partWithin rq sq
-    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this wp wq
+    have wp := selAddr_within width _ _ _ _ _ sp
+    have wq := selAddr_within width _ _ _ _ _ sq
+    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
     rw [same] at wp ⊢
     omega
 

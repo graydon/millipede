@@ -334,7 +334,7 @@ theorem found_field (inv : Inv run scope alloc st fst) {base : Core.Place} {k : 
   rw [inv.scopeWidth] at hoff
   have sel : selAddr width home.ty home.addr [k] = some (home.addr + off, fty) := by
     simp [homeTy, selAddr, hget, hoff]
-  have within := inv.partWithin hh sel
+  have within := selAddr_within width _ _ _ _ _ sel
   refine ⟨rfl, ⟨fst₁, fb.reach, fb.fresh, ⟨⟨home.addr + off, fty, home.writable⟩,
     by simp [homeIn_snoc hh, sel], rfl,
     fun pos => ?_, ?_, refs⟩, by simpa [locSlots] using fb.below⟩, fun w => ?_⟩
@@ -527,7 +527,7 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
     have sel : selAddr width home.ty home.addr [iv] =
         some (home.addr + iv * Ty.size width elem, elem) := by
       simp [homeTy, selAddr, show iv < n by omega]
-    have within := inv.partWithin hh sel
+    have within := selAddr_within width _ _ _ _ _ sel
     have newHome : homeIn run scope { bp with sel := bp.sel ++ [iv] } =
         some ⟨home.addr + iv * Ty.size width elem, elem, home.writable⟩ := by
       simp [homeIn_snoc hh, sel]
