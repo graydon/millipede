@@ -5,8 +5,9 @@ public import Millipede.Compile.LowerSimInv
 /-!
 # The simulation of control
 
-Sequences, conditionals, loops, `break`, `continue` and `return`. Each statement says the
-construct simulates when its parts do. A loop becomes a Flat `block`
+Conditionals, loops and `return`. Each statement says the construct simulates when its parts
+do, and `Compile/LowerSimControlProofs.lean` proves the same of sequences, `break` and
+`continue`. A loop becomes a Flat `block`
 around a `loop` around a second `block`, so `break` is `br 2` and `continue` is `br 0` from the
 body's own level, which is how `Finish` relates the signals.
 -/
@@ -16,11 +17,6 @@ body's own level, which is how `Finish` relates the signals.
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
-
-/-- A sequence simulates when its two terms do. -/
-def Seq.Statement : Prop :=
-  ∀ width first second, ExpSim width first → ExpSim width second →
-    ExpSim width (.seq first second)
 
 /-- A conditional simulates when its branches do. -/
 def Ite.Statement : Prop :=
