@@ -9,6 +9,7 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
+public import Millipede.Compile.LowerCorrect
 public import Millipede.Backend.Toolchain
 
 /-!
@@ -128,45 +129,115 @@ def concreteModule (imports : List Core.Decl) (module : Core.Module) : Core.Modu
     imports := module.imports ++ module.instances.filterMap fun request =>
       (instanceSig imports module request).map (request.symbol, ·) }
 
+/-- Whether a module is concrete: it defines no generic function and calls no instance of one. -/
+def concrete (module : Core.Module) : Bool :=
+  module.instances.isEmpty && module.fns.all (·.params.isEmpty)
+
+/-- Check that every instance the module calls has a generic function it defines or imports,
+under arguments that fit. -/
+def checkInstances (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
+  match module.instances.find? fun request => (instanceSig imports module request).isNone with
+  | some request =>
+    .error s!"the module calls {request.symbol}, an instance of {request.generic}, which is not \
+      a generic function it defines or imports, or whose arguments do not fit"
+  | none => .ok ()
+
+/-- Check the module's imports against the declarations it is compiled with: each import must
+have a declaration of the same signature. -/
+def checkImportSigs (imports : List Core.Decl) : List (String × Core.Sig) → Except String Unit
+  | [] => .ok ()
+  | (sym, sig) :: rest =>
+    match Core.Decl.find? imports sym with
+    | none => .error s!"the module imports {sym}, which no declaration it is compiled with declares"
+    | some decl =>
+      if decl.sig ≠ sig then
+        .error s!"the module imports {sym} at a signature that differs from its declaration's"
+      else checkImportSigs imports rest
+
+/-- What the calls of one function are checked against: the declarations the module is compiled
+with, the module, its functions before the function that are not generic, and the instances of
+its generic functions before it, with their signatures. This is data. -/
+structure CallScope where
+  /-- the declarations the module is compiled with -/
+  imports : List Core.Decl
+  /-- the module -/
+  module : Core.Module
+  /-- the functions of the module before the function that are not generic -/
+  earlier : List Core.Fn
+  /-- the instances of the generic functions of the module before the function -/
+  instances : List (String × Core.Sig)
+
+/-- Whether a symbol is a function or an instance of the module before the function or has a
+declaration. -/
+def CallScope.defines (scope : CallScope) (sym : String) : Bool :=
+  scope.earlier.any (·.name == sym) || scope.instances.any (·.1 == sym) ||
+    scope.imports.any (·.name == sym)
+
+/-- The scope of the function after `fn`: `fn` itself when it is not generic, and otherwise the
+instances of it the module calls. -/
+def CallScope.after (scope : CallScope) (fn : Core.Fn) : CallScope :=
+  if fn.params.isEmpty then { scope with earlier := scope.earlier ++ [fn] }
+  else
+    { scope with instances := scope.instances ++ scope.module.instances.filterMap fun request =>
+        if request.generic == fn.name then
+          (instanceSig scope.imports scope.module request).map (request.symbol, ·)
+        else none }
+
+/-- Check the signatures a function's calls are made at: a call of a function or instance of the
+module before it is made at its own signature, and a call of another symbol at its
+declaration's. -/
+def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
+    List (String × Core.Sig) → Except String Unit
+  | [] => .ok ()
+  | (sym, sig) :: rest =>
+    let checked : Except String Unit :=
+      match ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym with
+      | some own =>
+        if own ≠ sig then
+          .error s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
+        else .ok ()
+      | none =>
+        match Core.Decl.find? scope.imports sym with
+        | none =>
+          .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
+            it is compiled with defines"
+        | some decl =>
+          if decl.sig ≠ sig then
+            .error s!"{fn.name} calls {sym} at a signature that differs from the declaration \
+              of {sym}"
+          else .ok ()
+    match checked with
+    | .error message => .error message
+    | .ok () => checkCallSigs scope fn rest
+
+/-- Check the calls of one function: each symbol it calls is a function or instance of the module
+before it or has a declaration, and each call is made at the callee's signature. -/
+def checkFnCalls (scope : CallScope) (fn : Core.Fn) : Except String Unit :=
+  match fn.body.callees.filter (!scope.defines ·) with
+  | sym :: _ =>
+    .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration it is \
+      compiled with defines"
+  | [] => checkCallSigs scope fn (Lower.callSites fn.body)
+
+/-- Check the calls of each function of a list, each against the functions before it. -/
+def checkFnsCalls (scope : CallScope) : List Core.Fn → Except String Unit
+  | [] => .ok ()
+  | fn :: rest =>
+    match checkFnCalls scope fn with
+    | .error message => .error message
+    | .ok () => checkFnsCalls (scope.after fn) rest
+
 /-- Check the module's imports and its calls of symbols it does not define against the
 declarations it is compiled with: each import and each such call must have a declaration of the
 same signature. A call of a function of the module must come after the function, and an instance
 of a generic function of the module comes after the generic function. Every instance the module
 calls must have a generic function it defines or imports, under arguments that fit. -/
-def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit := do
-  for request in module.instances do
-    if (instanceSig imports module request).isNone then
-      throw s!"the module calls {request.symbol}, an instance of {request.generic}, which is not \
-        a generic function it defines or imports, or whose arguments do not fit"
-  for (sym, sig) in module.imports do
-    match Core.Decl.find? imports sym with
-    | none => throw s!"the module imports {sym}, which no declaration it is compiled with declares"
-    | some decl =>
-      if decl.sig ≠ sig then
-        throw s!"the module imports {sym} at a signature that differs from its declaration's"
-  let mut defined : List (String × Core.Sig) := []
-  for fn in module.fns do
-    for (sym, sig) in expCalls fn.body do
-      match defined.lookup sym with
-      | some own =>
-        if own ≠ sig then
-          throw s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
-      | none =>
-        match Core.Decl.find? imports sym with
-        | none =>
-          throw s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
-            it is compiled with defines"
-        | some decl =>
-          if decl.sig ≠ sig then
-            throw s!"{fn.name} calls {sym} at a signature that differs from the declaration of \
-              {sym}"
-    if fn.params.isEmpty then
-      defined := defined ++ [(fn.name, fn.sig)]
-    else
-      defined := defined ++ module.instances.filterMap fun request =>
-        if request.generic == fn.name then
-          (instanceSig imports module request).map (request.symbol, ·)
-        else none
+def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
+  match checkInstances imports module, checkImportSigs imports module.imports with
+  | .error message, _ => .error message
+  | .ok (), .error message => .error message
+  | .ok (), .ok () =>
+    checkFnsCalls { imports, module, earlier := [], instances := [] } module.fns
 
 /-- The symbols a Lin function calls. -/
 def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
@@ -350,6 +421,44 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
            generic := some { params := fn.params, stack := roundLin stack } }
 
+/-! ## The checks after the Core passes -/
+
+/-- Check one function after the Core passes, as `lower` needs it: the rules of types with the
+signatures its own calls are made at, and the borrow checker. The Core passes rewrite bodies, so
+the checks of the module as written do not cover the bodies `lower` sees. -/
+def recheckFn (width : Core.Width) (fn : Core.Fn) : Except String Unit :=
+  match Check.fn width (Lower.callSites fn.body) fn, Borrow.fn width fn with
+  | .ok (), .ok () => .ok ()
+  | .error message, _ => .error message
+  | .ok (), .error message => .error message
+
+/-- Check each function of a list after the Core passes. -/
+def recheckFns (width : Core.Width) : List Core.Fn → Except String Unit
+  | [] => .ok ()
+  | fn :: rest =>
+    match recheckFn width fn with
+    | .error message => .error message
+    | .ok () => recheckFns width rest
+
+/-- The instances of the module's own generic functions it calls, with their signatures. -/
+def ownInstances (imports : List Core.Decl) (module : Core.Module) : List (String × Core.Sig) :=
+  module.instances.filterMap fun request =>
+    if module.fns.any (·.name == request.generic) then
+      (instanceSig imports module request).map (request.symbol, ·)
+    else none
+
+/-- Check a module after the Core passes: each call is made at its callee's signature, of a
+function before it, an instance of the module or a declaration the module is compiled with, and
+each function passes the checks `lower` relies on. The inliner brings the calls of the bodies it
+substitutes into the functions it substitutes them in, so their calls are checked again. -/
+def recheckModule (width : Core.Width) (scope : CallScope) (rewritten : Core.Module) :
+    Except String Unit :=
+  match checkFnsCalls scope rewritten.fns with
+  | .error message => .error message
+  | .ok () => recheckFns width rewritten.fns
+
+/-! ## One module -/
+
 /-- What compiling one module gives: the module after the Core passes, after register allocation,
 and the relocatable object. This is data. -/
 structure UnitParts (toolchain : Toolchain) where
@@ -362,13 +471,19 @@ structure UnitParts (toolchain : Toolchain) where
 
 /-- Compile one module against the declarations of the functions it imports, up to its object,
 or refuse it with a message naming the stage that refused. Only the functions that are not
-generic are compiled, and each instance the module calls is called as an import. -/
+generic are compiled, and each instance the module calls is called as an import. The module is
+checked as written and again after the Core passes, and each body an imported declaration
+publishes is checked before the inliner substitutes it. -/
 def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String (UnitParts toolchain) := do
   let instances ← stage "instances" (importedInstances toolchain.width imports module.instances)
   stage "imports" (checkImports (imports ++ instances) module)
+  stage "imports" (recheckFns toolchain.width (imports.filterMap (·.inlineBody)))
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
   let rewritten ← stage "core passes" (corePasses imports checked)
+  stage "check after the core passes" (recheckModule toolchain.width
+    { imports := imports ++ instances, module := rewritten, earlier := [],
+      instances := ownInstances imports module } rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
@@ -385,29 +500,68 @@ def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published 
   stage "cost" (checkCodeLength toolchain model core allocated)
   return { published, core, model, allocated }
 
+/-- What the declarations of a module's functions are computed against: the module's compile up
+to its object, the declarations it is compiled with and the module. This is data. -/
+structure DeclScope (toolchain : Toolchain) where
+  /-- the compile up to the object -/
+  parts : UnitParts toolchain
+  /-- the declarations the module is compiled with -/
+  imports : List Core.Decl
+  /-- the module -/
+  module : Core.Module
+
+/-- The declarations known when a function is declared: those of the functions before it and of
+the instances it may call. This is data. -/
+structure KnownDecls where
+  /-- the declarations of the functions before it -/
+  exports : List Core.Decl
+  /-- the declarations of the instances it may call -/
+  instances : List Core.Decl
+
+/-- Declare each function of a list, in order, each against the declarations of the functions
+before it, the imports and the instances it may call. -/
+def declareFns (toolchain : Toolchain) (scope : DeclScope toolchain) (known : KnownDecls) :
+    List Core.Fn → Except String (List Core.Decl)
+  | [] => .ok []
+  | published :: rest => do
+    let decls : List Core.Decl := known.exports ++ scope.imports ++ known.instances
+    if published.params.isEmpty then
+      let fn ← compiledFn toolchain scope.parts published
+      let decl ← stage "declare" (declare toolchain decls fn)
+      let later ← declareFns toolchain scope { known with exports := known.exports ++ [decl] } rest
+      return decl :: later
+    else
+      let decl ← stage "declare" (declareGeneric toolchain decls published)
+      let more ← stage "instances"
+        (importedInstances toolchain.width [decl] scope.module.instances)
+      let later ← declareFns toolchain scope
+        { exports := known.exports ++ [decl], instances := known.instances ++ more } rest
+      return decl :: later
+
+/-- The C functions the functions of a module call. -/
+def cImports (module : Core.Module) : List String :=
+  module.fns.flatMap fun fn => (Lower.externSites fn.body).map (·.1)
+
+/-- Check that an object defines, as global symbols, only the functions its module declares, so
+the linker can tell Millipede's code from C's by the declarations alone. -/
+def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except String Unit :=
+  match object.definedGlobals.filter fun sym => !exports.any (·.name == sym) with
+  | [] => .ok ()
+  | sym :: _ => .error s!"emit: the object defines {sym}, which the module does not declare"
+
 /-- Compile one module against the declarations of the functions it imports, or refuse it with a
 message naming the stage that refused. The unit's interface declares every function of the
-module, in order. The unit lists the instances the module calls and holds the bodies of the
-module's generic functions. -/
+module, in order. The unit lists the C functions and the instances the module calls and holds the
+bodies of the module's generic functions. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
-  let mut exports : List Core.Decl := []
-  let mut instances : List Core.Decl ←
-    importedInstances toolchain.width imports module.instances
-  for published in module.fns do
-    let known : List Core.Decl := exports.reverse ++ imports ++ instances
-    if published.params.isEmpty then
-      let fn ← compiledFn toolchain parts published
-      exports := (← stage "declare" (declare toolchain known fn)) :: exports
-    else
-      let decl ← stage "declare" (declareGeneric toolchain known published)
-      exports := decl :: exports
-      instances := instances ++
-        (← stage "instances" (importedInstances toolchain.width [decl] module.instances))
-  return { object := parts.object,
-           interface := { name := module.name, exports := exports.reverse },
-           instances := module.instances.eraseDups,
+  let instances ← importedInstances toolchain.width imports module.instances
+  let exports ← declareFns toolchain { parts, imports, module } { exports := [], instances }
+    module.fns
+  checkDefines parts.object exports
+  return { object := parts.object, interface := { name := module.name, exports },
+           cImports := cImports parts.rewritten, instances := module.instances.eraseDups,
            generics := module.fns.filter (!·.params.isEmpty) }
 
 /-! ## Compiling instances -/

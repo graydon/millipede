@@ -676,7 +676,8 @@ theorem bumper_separate {unit : CompiledUnit} (compiled : bumper.units = .ok [un
     simp only [bumper, TestProgram.single, TestProgram.units]
     cases Driver.compileUnit X64.linuxToolchain [] bumperModule <;>
       simp [Except.map]
-  exact .add [] bumperModule unit .empty (by simp) compiledUnit
+  exact .add { imports := [], module := bumperModule, unit } .empty
+    { concrete := rfl, imports := by simp, compiled := compiledUnit }
 
 /-- `bumper`'s one module compiles, so `bumper_separate` applies. -/
 def bumperCompiles : Bool :=

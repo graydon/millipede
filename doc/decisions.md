@@ -110,6 +110,33 @@ do what a C compiler would do, and preserve modularity.
   within the threat model above, after eight audits whose findings were each fixed with a test
   that goes red without the fix. The hourly audit keeps checking, and any finding stops other work.
 
+- The theorem of one function assumes of the program only that the symbols the function calls
+  realise their declarations, and concludes the same of its own symbol: its code, its stack, no C
+  entry at its address, representable results and calls that only append events
+  (`ProgramCode.Realises`). The theorem of one module assumes only facts about its own symbols and
+  the declarations it is compiled against, so an earlier module's conclusions discharge an
+  importer's premises. The claim of the build is split the same way: `Pending.UnitBuilt.Statement`
+  is about one module's compile, and `Pending.Built.Statement` only about how the link and the
+  loader place each module and the reactor. The shared modularity patterns refuse the earlier
+  whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
+  statements of the two theorems.
+
+## Linking and the checks of the compile
+
+- `linkUnits` refuses a symbol that two units declare, as `ld` refuses a symbol defined twice. The
+  linker resolves a symbol to its first definition, while the source meanings take the last
+  function of a name, and the refusal makes the two agree.
+- A unit lists the C functions its module calls. `linkUnits` refuses one that a unit declares,
+  because a call of C would reach Millipede's code with the wrong meaning, and one that no object
+  defines. The compile refuses an object that defines, as a global symbol, anything its unit does
+  not declare, so the linker tells Millipede's code from C's by the declarations alone. The unit
+  registry of `Millipede/Meta/` does not keep the list yet, so a unit read back from an imported
+  module lists no C function and `mp build` checks only the current module's.
+- The compile runs the type checker, the borrow checker and the check of call signatures again
+  on each function after the inliner, and checks each body an imported declaration publishes
+  before substituting it, because `lower` assumes the checks of the code it lowers. A C compiler
+  checks the code it inlines in the same way.
+
 ## Semantics and proofs
 
 - The inliner's substitute copies in and out as a call does: it binds each reference argument and
