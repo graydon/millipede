@@ -844,7 +844,9 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
   rotate_left
   · exact ⟨_, final, hcallRun, withinTwo, .inr (early.ofWorld rfl)⟩
   -- the callee returned: the frame is as before the call
-  have agreesBack := agrees_after_callee agrees preWrites preSaved preOut exit room8 needLow keepsRegions
+  have made : CallMade image.fn frameAt lin call mach final outcome :=
+    ⟨agrees, ⟨_, _, preWrites, preSaved, preOut⟩, rfl, rfl, exit, ⟨room8, needLow⟩, keepsRegions⟩
+  have agreesBack := agrees_after_callee made
   have dstsOk : ∀ loc ∈ dsts, locOk image.fn loc = true := fun loc h => dst_locOk selOk hget h
   obtain ⟨len, -, -⟩ := setVals_spec hvals
   have resultsReady : ResultsReady image.fn frameAt final dsts outcome.results :=
@@ -886,25 +888,23 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
     rw [show codeAddr image.placement image.asm (index + 1) = final.rip from exit.rip.symm]
   rw [finalAt] at hthird withinThird
   -- the state after the result moves agrees with Lin's after the call
-  have agreesAfter := agrees_after_call selOk agrees hget
+  have agreesAfter := agrees_after_call selOk made hget
     (List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup shape.distinct))
-    hvals preWrites preSaved preOut exit room8 needLow keepsRegions post
-    (fun r hr => by
+    hvals ⟨⟨_, _, post, fun r hr => by
       simp only [List.mem_cons, List.mem_flatMap] at hr
       rcases hr with rfl | rfl | ⟨l, hl, hr⟩
       · exact .inr (.inl rfl)
       · exact .inl rfl
       · cases l with
         | reg r' => simp only [locRegs, List.mem_singleton] at hr; subst hr; exact .inr (.inr hl)
-        | stack _ => simp [locRegs] at hr)
-    (fun w hw => by
-      obtain ⟨l, hl, hw⟩ := List.mem_flatMap.mp hw
-      cases l with
-      | reg _ => simp [SelCtx.locWords] at hw
-      | stack n =>
-        simp only [SelCtx.locWords, List.mem_singleton] at hw
-        exact ⟨n, hl, hw⟩)
-    dstHold
+        | stack _ => simp [locRegs] at hr,
+      fun w hw => by
+        obtain ⟨l, hl, hw⟩ := List.mem_flatMap.mp hw
+        cases l with
+        | reg _ => simp [SelCtx.locWords] at hw
+        | stack n =>
+          simp only [SelCtx.locWords, List.mem_singleton] at hw
+          exact ⟨n, hl, hw⟩⟩, dstHold⟩
   refine ⟨first + (1 + steps) + third,
     { after with rip := codeAddr image.placement image.asm (index + 1 + resultCode.length) },
     by rw [stepN_add, hcallRun, Option.bind_some]; exact hthird,
