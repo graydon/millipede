@@ -37,8 +37,7 @@ theorem natBytes_mod (x count : Nat) (small : count ≤ 8) :
   rw [pow, Nat.mod_mul_right_div_self, Nat.mod_mod_of_dvd _ (show 2 ^ 8 ∣ 256 ^ (8 - i) from
     ⟨256 ^ (8 - i - 1), by rw [← Nat.pow_succ']; congr 1; omega⟩)]
 
-/-- A word-held value is a scalar or a reference, whose bytes in memory are the little-endian
-bytes of its word. -/
+/-- A word-held value's bytes in memory are the little-endian bytes of its word. -/
 theorem encodeIn_word {width : Width} {homeOf : Path → Option PathHome} {ty : Ty} {v : Val}
     {w : Nat} (admits : ty.admits width v = true) (word : wordOf homeOf ty v = some w) :
     Ty.encodeIn width homeOf ty v = some (Memory.natBytes w (ty.size width)) := by
@@ -69,8 +68,7 @@ theorem wordBytes_ok {width : Width} {ty : Ty} {k : Nat} {a a' : Alloc}
 
 /-! ## Sources -/
 
-/-- Where a source holds the value `v` of type `ty` in the state `fst`, with bytes in memory at an
-address that does not wrap. This is proof-only evidence. -/
+/-- Where a source holds the value `v` of type `ty` in `fst`. Proof-only evidence. -/
 def SrcAt {width : Width} (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (ty : Ty) (v : Val) : Src → Prop
   | .none => ty = .unit ∧ v = .unit
@@ -94,8 +92,7 @@ theorem effectiveAddr_of_fits {w : Nat} {word : Word w} {o size : Nat} (pos : 0 
     (fits : word.toNat + o + size ≤ 2 ^ w) : effectiveAddr word o = word.toNat + o :=
   effectiveAddr_ofNat (by omega) rfl
 
-/-- What `copy` needs of the state and of its source and destination. This is proof-only
-evidence. -/
+/-- What `copy` needs of the state, its source and its destination. Proof-only evidence. -/
 structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc mid : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) (dest : Dest) : Prop where
   /-- the words are 64 bits wide -/
@@ -129,8 +126,7 @@ theorem ofNat_bytesToNat_word {bits x k : Nat} (small : x < 256 ^ k ∨ 256 ^ k 
   exact small.elim (fun lt => by rw [Nat.mod_eq_of_lt lt]) fun eq =>
     BitVec.eq_of_toNat_eq (by simp [eq])
 
-/-- `copy` leaves what `Stored` says: a word moved to a slot or stored to memory, a slice's words
-moved between slots, a word loaded from memory, or bytes copied from memory to memory. -/
+/-- `copy` leaves what `Stored` says, for every source and destination it accepts. -/
 theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path → Option PathHome}
     {alloc mid after : Alloc} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
     {dest : Dest} {code : Flat.Stmt} (ready : CopyReady homeOf alloc mid fst ty v src dest)
@@ -249,8 +245,7 @@ theorem cellsOf_var {width : Width} {run : Run width} {scope : Scope} {idx : Nat
     (cellsOf run scope)[idx]? = some (varCell run.dataAddr var) := by
   grind [cellsOf, List.getElem?_append_left, List.getElem?_eq_some_iff]
 
-/-- What the code that finds an atom leaves, from `fst` to `fst'`, when it was lowered from
-`alloc` to `mid`. This is proof-only evidence. -/
+/-- What the code that finds an atom leaves, from `fst` to `fst'`. Proof-only evidence. -/
 structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
     (code : Flat.Stmt) (fst fst' : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) :
     Prop where
@@ -360,8 +355,7 @@ theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc m
 
 /-! ## Destinations a copy can write -/
 
-/-- A path's home lies inside the bytes of its root cell, which lives in memory and may be
-written when the home may. -/
+/-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
 theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
@@ -384,8 +378,7 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
     exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega⟩
   · simp at h
 
-/-- What a copy needs of a destination in memory: its address does not wrap and its bytes may be
-written. -/
+/-- A destination in memory does not wrap and its bytes may be written. -/
 theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
     (ready : StoreReady run scope alloc st fst ty (.mem a o) target) (pos : 0 < ty.size width) :
@@ -413,8 +406,7 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
     rw [Nat.add_sub_cancel' lo] at within
     exact ⟨by omega, within⟩
 
-/-- A destination in memory and the whole bytes of a cell of the destination's type share none,
-or are the same bytes. -/
+/-- A destination in memory and a whole cell of its type share no byte or are the same bytes. -/
 theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
     (ready : StoreReady run scope alloc st fst ty (.mem b p) target) {j : Nat} {c : Cell} {x y : Nat}
@@ -481,8 +473,7 @@ theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {a
     obtain ⟨j, c, base, cell, cty, place, at_⟩ := found.memCell t o hs
     exact DestOk.apartCell ready cell place cty at_
 
-/-- What code that stores a value leaves after code that changes only temporaries, it leaves from
-the state before both. -/
+/-- Code that changes only temporaries, then storing code, leave together what `Stored` says. -/
 theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc : Alloc}
     {fst fst₁ fst₂ : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
     (fresh : OnlyFresh alloc fst fst₁) (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot)
@@ -503,8 +494,7 @@ theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc
     refine ⟨bytes, enc, OnlyFresh.trans ?_ after⟩
     exact ⟨fresh.slots, fresh.dataAddr, by simp [aSame, fresh.mem], fresh.world, fresh.cost⟩
 
-/-- `toDest` stores a word that `make` computes: into the destination's slot directly, and
-otherwise into a fresh slot that is then copied to the destination. -/
+/-- `toDest` stores the word that `make` computes at the destination. -/
 theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
     {target : Target} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}

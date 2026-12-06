@@ -23,8 +23,7 @@ open Millipede.Borrow.NoAlias
 
 /-! ## Changing one cell -/
 
-/-- What a change of the Flat state from `fst₀` to `fst` that writes the cell at index `i` with
-the value `v` must keep. This is proof-only evidence. -/
+/-- What a change from `fst₀` to `fst` that writes `v` to cell `i` keeps. Proof-only evidence. -/
 structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Core.State)
     (fst₀ fst : Flat.State width.bits) (i : Nat) (v : Val) : Prop where
   /-- the cell is in the store -/
@@ -57,8 +56,7 @@ theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodu
   · exact pairwise i j hi hj lt n inC n inD rfl
   · exact pairwise j i hj hi lt n inD n inC rfl
 
-/-- Changing one cell as `CellWrite` says keeps `Inv` of the Core state with that cell's new
-value, because the changed cell may be written and so shares no byte with another. -/
+/-- Changing one cell as `CellWrite` says keeps `Inv` of the state with that cell's new value. -/
 theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {i : Nat} {v : Val}
     (inv : Inv run scope alloc st fst₀) (write : CellWrite run scope st fst₀ fst i v) :
@@ -114,8 +112,7 @@ theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 
 /-! ## What code that stores a value leaves -/
 
-/-- What code lowered from `alloc` that puts the value `v` of type `ty` at a destination leaves,
-run from `fst₀`, besides temporaries. This is proof-only evidence. -/
+/-- What code that puts `v` at a destination leaves, run from `fst₀`. Proof-only evidence. -/
 def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
     (fst₀ fst : Flat.State width.bits) : Dest → Prop
   | .none => OnlyFresh alloc fst₀ fst
@@ -128,8 +125,7 @@ def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (
       OnlyFresh alloc
         { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
 
-/-- What `stored_finish` needs of the state before the code that stores a value. This is
-proof-only evidence. -/
+/-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (st : Core.State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
     Prop where
@@ -140,8 +136,7 @@ structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : 
   /-- the data block holds what was allocated -/
   fits : alloc.dataMax ≤ run.dataBytes
 
-/-- Code that stores a value leaves alone what every term of the value's type must, when the slot
-of a destination's address was allocated before it. -/
+/-- Code that stores a value leaves alone what every term of the value's type must. -/
 theorem Stored.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
@@ -180,8 +175,7 @@ theorem DestOk.reads {width : Width} {run : Run width} {scope : Scope} {alloc : 
   cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at hn
   subst hn; exact (h.below n (by simp [destSlots])).1
 
-/-- Storing a value at a destination in fresh storage keeps `Inv`, leaves alone what `Keeps` says,
-and leaves the value at the destination. -/
+/-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     (ready : StoreReady run scope alloc st fst₀ ty dest .fresh)
@@ -229,8 +223,7 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-! ## Storing at a place -/
 
-/-- The cell at a place's root level is a cell of the store, with a value, and setting the place
-sets that cell. -/
+/-- The cell at a place's root level has a value, and setting the place sets that cell. -/
 theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {c : Cell} (h : cellAt (cellsOf run scope) path.root = some c) (v : Val) :
@@ -246,8 +239,7 @@ theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc 
   exact ⟨_, lt, cell, value, fun new set => by
     simp only [State.set, State.cellAt, lt, ↓reduceIte, value, set]⟩
 
-/-- Storing a value at a place that is a whole variable in a slot, or of `Unit`, sets the
-variable in Core and keeps `Inv`. -/
+/-- Storing a value at a slot or `Unit` variable sets it in Core and keeps `Inv`. -/
 theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty dest (.place path))
@@ -315,8 +307,7 @@ theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post ne
   rw [readBytes_writeBytes_apart _ _ (by omega), hpre, ← same, readBytes_writeBytes_self,
     readBytes_writeBytes_apart _ _ (by omega), same, h₂]
 
-/-- Replacing a part of a value with a value that holds no reference keeps every reference the
-value holds below a level. -/
+/-- Replacing a part of a value by a value with no reference keeps its references below a level. -/
 theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
     ∀ {cell : Val} {sel : List Nat} {c : Val}, pointsBelow lvl cell = true →
       cell.set sel new = some c → pointsBelow lvl c = true
@@ -338,8 +329,7 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
   | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
-/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`, because the
-bytes written are the place's part of its root cell's bytes. -/
+/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))
@@ -384,8 +374,7 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
       exact readBytes_writeBytes_inside (by rw [← split]; exact oread) same
   · simp at home
 
-/-- Code that stores a value at a destination finishes as a term of the value's type that ends
-normally with it. -/
+/-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
     {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest target)
