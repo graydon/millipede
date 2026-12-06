@@ -1,36 +1,34 @@
 module
 
-public import Millipede.Object.Elf
+public import Millipede.Object.Image
 
 /-!
-# The loader model
+# The state a program starts in
 
-The loader model gives the state in which a program starts when Linux runs an ELF executable:
-the memory with each loadable segment mapped at its address with the permissions of its program
-header, a stack region of a declared size, the stack pointer at the top of that region and the
-program counter at the entry address. The headline theorem runs the machine from this state, so
-the model is part of the trusted base, and the ELF test backs it by running the executables the
-writer gives.
+A loader model gives the state in which an operating system starts an executable: the memory with
+each segment mapped at its address with the permissions of its kind, a stack region of a declared
+size, the stack pointer at the top of that region and the program counter at the entry address.
+The headline theorem runs the machine from this state, so each format's loader model is part of
+the trusted base, and its tests back it by running the executables the writer gives.
 
-The model is stricter than the kernel in two ways that only make it harder to prove a program
-safe. A segment's region covers exactly its memory size, while the kernel maps whole pages, and
-the stack region covers only the declared size below the stack pointer, while the kernel also maps
-the arguments and environment above it. The bytes of the stack and of everything outside the
-segments are given by the parameter `background`, so a theorem that holds for every background
-holds whatever the kernel leaves there.
+A model is stricter than the operating system in two ways that only make it harder to prove a
+program safe. A segment's region covers exactly its memory size, while the system maps whole
+pages, and the stack region covers only the declared size below the stack pointer, while the
+system also maps the arguments and environment above it. The bytes of the stack and of everything
+outside the segments are given by the parameter `background`, so a theorem that holds for every
+background holds whatever the system leaves there.
 
 A position independent executable is loaded at the page-aligned load bias the configuration
-gives, which the kernel chooses at random, so the theorem must hold for every bias.
-
-`Millipede.Object.LoaderProofs` proves, as `load_executableBytes`, that loading the file
-`executableBytes` gives for an image maps each segment of the image at its address plus the bias.
+gives, which the system chooses at random, so the theorem must hold for every bias. Every format
+proves that its loader starts the executable written for an image in the state `Loaded.ofImage`,
+and that the stack it gives is placed as `StackPlaced` says.
 -/
 
 @[expose] public section
 
 namespace Millipede.Loader
 
-open Millipede.Obj Millipede.Elf
+open Millipede.Obj
 
 /-- How the program is started, beyond the bytes of its file. This is data the theorem
 quantifies over. -/
@@ -43,33 +41,6 @@ structure LoadConfig where
   stackSize : Nat
   /-- the bytes at every address that no segment gives -/
   background : Nat → UInt8
-
-/-- A program header of an executable, as the loader reads it. This is data. -/
-structure ProgramHeader where
-  /-- the type, `PT_LOAD` for a segment to map -/
-  type : Nat
-  /-- the permissions, `PF_X`, `PF_W` and `PF_R` as bits 0, 1 and 2 -/
-  flags : Nat
-  /-- the file offset of the segment's bytes -/
-  offset : Nat
-  /-- the address of the segment's first byte, before the load bias -/
-  vaddr : Nat
-  /-- the number of bytes the file holds for the segment -/
-  fileSize : Nat
-  /-- the number of bytes the segment occupies in memory -/
-  memSize : Nat
-  deriving DecidableEq, Repr
-
-/-- The little-endian number in `count` bytes of a file from `offset`, with bytes past the end of
-the file read as zero. -/
-def readLe (file : List UInt8) (offset count : Nat) : Nat :=
-  (List.range count).foldr (fun i acc => acc * 256 + (file.getD (offset + i) 0).toNat) 0
-
-/-- The program header at `offset` of a file. -/
-def readProgramHeader (file : List UInt8) (offset : Nat) : ProgramHeader :=
-  { type := readLe file offset 4, flags := readLe file (offset + 4) 4,
-    offset := readLe file (offset + 8) 8, vaddr := readLe file (offset + 16) 8,
-    fileSize := readLe file (offset + 32) 8, memSize := readLe file (offset + 40) 8 }
 
 /-- A memory region of the started program with its permissions. This is data. -/
 structure Mapping where
@@ -93,13 +64,6 @@ structure Loaded where
   /-- the initial stack pointer -/
   stackPointer : Nat
 
-/-- The mapping of a loadable segment of a file at a load bias. -/
-def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : Mapping :=
-  { region := { base := bias + header.vaddr, size := header.memSize,
-                writable := header.flags / 2 % 2 = 1 },
-    executable := header.flags % 2 = 1,
-    bytes := (file.drop header.offset).take header.fileSize }
-
 /-- The bytes at every address after the mappings' file bytes are placed over a background, with
 the rest of each mapping zero. -/
 def placeBytes (background : Nat → UInt8) : List Mapping → Nat → UInt8
@@ -118,53 +82,70 @@ def disjointRegions : List Region → Bool
   | [] => true
   | region :: rest => rest.all (fun other => !regionsOverlap region other) && disjointRegions rest
 
-/-- Load an executable for `machine`, or refuse it when Linux would not run it as the model
-describes: it must be an ELF64 little-endian executable for that machine whose loadable segments
-fit in the file, lie below
-`2^47` and overlap neither each other nor the stack, and whose stack is not executable. The
-stack top must be 16-byte aligned, as the kernel leaves it at the entry, and the stack must lie
-above the first page and below `2^47`, where Linux places it. -/
-def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
-    Except String Loaded := do
-  if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
-  let fileType : Nat := readLe file 16 2
-  if fileType ≠ 2 ∧ fileType ≠ 3 then throw "not an executable"
-  if readLe file 18 2 ≠ machine.number then throw "not a file for the machine"
-  let phoff : Nat := readLe file 32 8
-  let phnum : Nat := readLe file 56 2
-  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then
-    throw "unexpected program header size"
-  let headers : List ProgramHeader :=
-    (List.range phnum).map fun i => readProgramHeader file (phoff + i * programHeaderSize)
-  let bias : Nat := if fileType = 3 then config.loadBias else 0
-  if bias % pageSize ≠ 0 then throw "the load bias is not page aligned"
-  let loads : List ProgramHeader := headers.filter fun header => header.type = ptLoad
-  for header in loads do
-    if file.length < header.offset + header.fileSize then throw "a segment runs past the file"
-    if header.memSize < header.fileSize then throw "a segment is smaller than its file bytes"
-    if 2 ^ 47 < bias + header.vaddr + header.memSize then throw "a segment lies above 2^47"
-  if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
-    throw "the stack is executable"
-  if config.stackSize > config.stackTop then throw "the stack region starts below address zero"
-  if config.stackTop % 16 ≠ 0 then throw "the stack top is not 16-byte aligned"
-  if config.stackTop - config.stackSize < pageSize then throw "the stack reaches the first page"
-  if 2 ^ 47 < config.stackTop then throw "the stack lies above 2^47"
-  let segments : List Mapping := loads.map (segmentMapping file bias)
-  let stack : Mapping :=
-    { region := { base := config.stackTop - config.stackSize, size := config.stackSize,
-                  writable := true },
-      executable := false, bytes := [] }
-  let mappings : List Mapping := segments ++ [stack]
-  if !disjointRegions (mappings.map Mapping.region) then throw "two mappings overlap"
-  let entry : Nat := bias + readLe file 24 8
-  pure { mappings := mappings,
-         memory := { bytes := placeBytes config.background segments,
-                     regions := mappings.map Mapping.region },
-         entry := entry,
-         stackPointer := config.stackTop }
-
 /-- The regions instructions may be fetched from. -/
 def Loaded.executableRegions (loaded : Loaded) : List Region :=
   (loaded.mappings.filter Mapping.executable).map Mapping.region
+
+/-- Check the stack the configuration places, as every operating system Millipede targets gives
+it: its top 16-byte aligned, as the system leaves it at the entry, and the whole region above the
+first page, the 4096 bytes from address zero, and at or below `2^47`. -/
+def checkStack (config : LoadConfig) : Except String Unit := do
+  if config.stackSize > config.stackTop then throw "the stack region starts below address zero"
+  if config.stackTop % 16 ≠ 0 then throw "the stack top is not 16-byte aligned"
+  if config.stackTop - config.stackSize < 4096 then throw "the stack reaches the first page"
+  if 2 ^ 47 < config.stackTop then throw "the stack lies above 2^47"
+
+/-- The mapping of the stack region, below the stack top. -/
+def stackMapping (config : LoadConfig) : Mapping :=
+  { region := { base := config.stackTop - config.stackSize, size := config.stackSize,
+                writable := true },
+    executable := false, bytes := [] }
+
+/-- The state a loader gives from the mappings of the segments, the stack below the stack top and
+the entry address. -/
+def Loaded.ofSegments (config : LoadConfig) (segments : List Mapping) (entry : Nat) : Loaded :=
+  { mappings := segments ++ [stackMapping config],
+    memory := { bytes := placeBytes config.background segments,
+                regions := (segments ++ [stackMapping config]).map Mapping.region },
+    entry := entry,
+    stackPointer := config.stackTop }
+
+/-- The mapping a segment of an image gets when the image is loaded at `bias`: its region starts
+at its address plus the bias and covers its memory size, it is writable when it holds data and
+executable when it holds code, and it holds the segment's bytes. -/
+def imageMapping (bias : Nat) (segment : Segment) : Mapping :=
+  { region := { base := bias + segment.vaddr, size := segment.memSize,
+                writable := segment.kind == .data || segment.kind == .bss },
+    executable := segment.kind == .text, bytes := segment.bytes }
+
+/-- The state an image starts in when it is loaded with a configuration: each segment mapped by
+`imageMapping` at the bias, which is zero unless the image is position independent, the stack
+region below the stack top, the stack pointer at the stack top and the program counter at the
+entry plus the bias. Every format's loader is proved to start the file written for an image in
+this state. -/
+def Loaded.ofImage (config : LoadConfig) (image : Image) : Loaded :=
+  let bias : Nat := if image.positionIndependent then config.loadBias else 0
+  Loaded.ofSegments config (image.segments.map (imageMapping bias)) (bias + image.entry)
+
+/-- What every loader guarantees of the stack it gives: the top is 16-byte aligned and above the
+stack's size, the region lies above the first page and at or below `2^47`, the stack pointer
+starts at the top, and the region may be written. -/
+def StackPlaced (config : LoadConfig) (loaded : Loaded) : Prop :=
+  config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
+    (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
+    loaded.stackPointer = config.stackTop ∧
+    loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true
+
+/-- A loader that checks the stack and gives the state of its segments places the stack. -/
+theorem stackPlaced_ofSegments {config : LoadConfig} (checked : checkStack config = .ok ())
+    (segments : List Mapping) (entry : Nat) :
+    StackPlaced config (Loaded.ofSegments config segments entry) := by
+  simp only [checkStack] at checked
+  repeat (split at checked; · cases checked)
+  refine ⟨by omega, by omega, ⟨by omega, by omega⟩, rfl, ?_⟩
+  simp only [Loaded.ofSegments, Memory.writable, List.all_eq_true, List.mem_range,
+    List.any_eq_true, List.mem_map, List.mem_append, List.mem_singleton]
+  intro i lt
+  exact ⟨_, ⟨_, Or.inr rfl, rfl⟩, by simp [stackMapping, Region.contains]; omega⟩
 
 end Millipede.Loader

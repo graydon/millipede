@@ -51,7 +51,7 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   assembled and patched at the entry, with the stacks and costs of `init` and `step` within the
   stack region and the program's bounds. Blocked by a proof that the patched bytes of each
   function lie in the loaded memory where `Millipede.Linker.link_relocation` and
-  `Millipede.Loader.load_executableBytes` put them, and by one that reads `init`'s and `step`'s
+  `Millipede.Elf.load_executableBytes` put them, and by one that reads `init`'s and `step`'s
   bounds off `Millipede.Link.linkUnits`. `Millipede/Tests/NonVacuous.lean` checks the data of
   the reactor's code on `countdown`, `bumper` and `multi`, and the premises of
   `Millipede.Link.core_realises` at a call of `countdown_step`.

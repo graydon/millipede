@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Object.Elf
+public import Millipede.Object.Image
 
 /-!
 # The linker
@@ -16,7 +16,7 @@ permissions. It then gives every symbol its address and patches each relocation'
 section's bytes. The image is position independent by default, so only relative relocations are
 accepted there, and the kernel may load it at any page-aligned address.
 
-A C object compiled to an ELF relocatable file is read by `Reader.readRelocatable` and links like
+A C object compiled to an ELF relocatable file is read by `Elf.readRelocatable` and links like
 any other object. Static and shared C libraries are not linked, so an import that names a
 declared C function and that no earlier object defines is refused with a message saying so.
 
@@ -28,7 +28,7 @@ The proof that the linker places each symbol's definition where the relocations 
 
 namespace Millipede.Linker
 
-open Millipede.Obj Millipede.Elf
+open Millipede.Obj Millipede.Bytes
 
 /-- What the linker is asked to produce. This is data. -/
 structure LinkOptions where
@@ -42,6 +42,9 @@ structure LinkOptions where
   base : Nat := 0x400000
   /-- the machine every object must be for, which the image is for -/
   machine : Machine := .x86_64
+  /-- the size of the pages each kind of section starts on, so that it is mapped with its own
+  permissions -/
+  pageSize : Nat := 4096
 
 /-! ## Checking objects -/
 
@@ -144,19 +147,19 @@ structure KindRun where
 /-- The order of the kinds in an image. -/
 def kindOrder : List SectionKind := [.text, .rodata, .data, .bss]
 
-/-- Lay out the sections kind by kind from `pos`, each kind from a fresh page. -/
-def layoutRuns (refs : List SectionRef) (pos : Nat) : List SectionKind → List KindRun
+/-- Lay out the sections kind by kind from `pos`, each kind from a fresh page of `page` bytes. -/
+def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → List KindRun
   | [] => []
   | kind :: rest =>
-    let start : Nat := alignUp pos pageSize
+    let start : Nat := alignUp pos page
     let placed : List Placed := placeRun start (refs.filter fun ref => ref.sec.kind = kind)
     let stop : Nat := runEnd start placed
-    { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs stop rest
+    { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs page stop rest
 
 /-- The layout of the sections of `objects` that `link` makes with `opts`: kind by kind from the
 base address. -/
 def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
-  layoutRuns (sectionRefs objects) opts.base kindOrder
+  layoutRuns (sectionRefs objects) opts.pageSize opts.base kindOrder
 
 /-- The address given to a section of an object. -/
 def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=

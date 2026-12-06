@@ -63,7 +63,7 @@ structure Ledger where
 
 /-- The loader model, backed by running the executables the writer gives. -/
 def loaderModel : TrustedModel :=
-  { name := "ELF loader model (Millipede.Loader.load)", evidence := "scripts/test-elf.sh" }
+  { name := "ELF loader model (Millipede.Elf.load)", evidence := "scripts/test-elf.sh" }
 
 /-- The trusted parts that every executable rests on besides its target's models. -/
 def leanModels : List TrustedModel :=

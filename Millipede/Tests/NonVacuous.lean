@@ -226,7 +226,7 @@ open Millipede.Tests.E2E
 
 /-- The address the linker gives a symbol of objects linked in order at the default base. -/
 def linkedAddr (objects : List Obj.Object) (sym : String) : Option Nat := do
-  let runs := Linker.layoutRuns (Linker.sectionRefs objects) 0x400000 Linker.kindOrder
+  let runs := Linker.layoutRuns (Linker.sectionRefs objects) 4096 0x400000 Linker.kindOrder
   let resolution ← (Linker.resolve runs [] 0 [] objects).toOption
   (resolution.exports.find? (·.name = sym)).map (·.addr)
 
@@ -291,7 +291,7 @@ def stepExample (calls : Nat) : Option Example := do
   let placement : Backend.Placement :=
     { codeBase := base, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0,
       code := fnPieces ++ [stubPiece] }
-  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env base calls (X64.startState loaded)
   let rsp ← entry.regs .rsp
@@ -395,7 +395,7 @@ def callExample : Option CallExample := do
       symbolStack := fun sym =>
         ((Core.Decl.find? unit.interface.exports sym).map (·.stack)).getD 0,
       code := fnPieces ++ [stubPiece] }
-  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env (← linkedAddr objects bump.name) 0 (X64.startState loaded)
   let rsp ← entry.regs .rsp
@@ -657,7 +657,7 @@ def headlineAssumptionsHold (program : TestProgram) : Bool :=
   | .error _ => false
   | .ok built =>
     Reactor.start .w64 program.entry == some (.beforeInit (.u64 0) []) &&
-      (Loader.load .x86_64 loadConfig built.executable).toOption.isSome &&
+      (Elf.load .x86_64 loadConfig built.executable).toOption.isSome &&
       decide (4096 ≤ loadConfig.stackTop - loadConfig.stackSize ∧ loadConfig.stackTop ≤ 2 ^ 47) &&
       match built.stackBound with
       | some bound => decide (bound ≤ loadConfig.stackSize)
@@ -760,7 +760,7 @@ the reactor's piece, read from the linked objects alone. -/
 def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
   let units ← program.units.toOption
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
     loaded, .ended []⟩
   let objects := built.objects

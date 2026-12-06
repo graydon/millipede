@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Object.Read
+public import Millipede.Object.ElfLoad
 public import Millipede.Object.Link
 public import Millipede.Object.Ledger
 
@@ -23,7 +23,7 @@ def writeObjectFile (path : System.FilePath) (obj : Object) : IO Unit :=
 
 /-- Read an ELF relocatable file as an object. -/
 def readObjectFile (path : System.FilePath) : IO Object := do
-  match Reader.readRelocatable (← IO.FS.readBinFile path).toList with
+  match Elf.readRelocatable (← IO.FS.readBinFile path).toList with
   | .ok obj => pure obj
   | .error message => throw (IO.userError s!"{path}: {message}")
 

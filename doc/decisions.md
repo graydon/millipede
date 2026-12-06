@@ -359,6 +359,17 @@ do what a C compiler would do, and preserve modularity.
   caller's frame pointer and the return address at the top of the frame, with the callee-saved
   registers below it and everything else addressed from the stack pointer. A target whose frame
   differs gives its own layout.
+- An object format (`ObjectFormat`, `Object/Format.lean`) is the writer and reader of relocatable
+  files, the linker, the writer of executables and the loader model of the system that runs them,
+  and `ObjectFormat.Verified` is what each format proves: reading back an object's file gives the
+  object in the writer's form, the loader starts a linked image's executable in the state
+  `Loader.Loaded.ofImage`, and every state the loader gives places the stack as
+  `Loader.StackPlaced` says. ELF is the instance `ObjectFormat.elf`, proved by
+  `ObjectFormat.elf_verified`. What the formats share lives outside the instances: little-endian
+  fields and string tables with the lemmas that read them back (`Object/Bytes.lean`), the
+  placement of an image's segments at file offsets congruent to their addresses
+  (`Object/Image.lean`), the linker with its relocation kinds and their fields, and the state a
+  loader gives (`Object/Loader.lean`).
 - An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
   it in the file header and picks the relocation type numbers by it, the reader reads it back, the
   linker refuses an object for another machine than the one it links for, and the loader model

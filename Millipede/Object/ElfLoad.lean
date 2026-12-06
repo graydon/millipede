@@ -1,0 +1,108 @@
+module
+
+public import Millipede.Object.ElfRead
+public import Millipede.Object.Format
+
+/-!
+# The ELF loader model
+
+The loader model of Linux for an ELF executable: each loadable segment its program headers name
+is mapped at its address plus the load bias with the permissions of its program header, and the
+stack is the configuration's, which `Loader.checkStack` checks. `ElfLoadProofs` proves, as
+`load_executableBytes`, that loading the file `executableBytes` gives for an image gives the
+state `Loader.Loaded.ofImage`. `ObjectFormat.elf` joins the ELF writers, reader and loader with
+Millipede's linker into the object format of Linux.
+-/
+
+@[expose] public section
+
+namespace Millipede.Elf
+
+open Millipede.Obj Millipede.Bytes Millipede.Loader
+
+/-- A program header of an executable, as the loader reads it. This is data. -/
+structure ProgramHeader where
+  /-- the type, `PT_LOAD` for a segment to map -/
+  type : Nat
+  /-- the permissions, `PF_X`, `PF_W` and `PF_R` as bits 0, 1 and 2 -/
+  flags : Nat
+  /-- the file offset of the segment's bytes -/
+  offset : Nat
+  /-- the address of the segment's first byte, before the load bias -/
+  vaddr : Nat
+  /-- the number of bytes the file holds for the segment -/
+  fileSize : Nat
+  /-- the number of bytes the segment occupies in memory -/
+  memSize : Nat
+  deriving DecidableEq, Repr
+
+/-- The program header at `offset` of a file. -/
+def readProgramHeader (file : List UInt8) (offset : Nat) : ProgramHeader :=
+  { type := readLe file offset 4, flags := readLe file (offset + 4) 4,
+    offset := readLe file (offset + 8) 8, vaddr := readLe file (offset + 16) 8,
+    fileSize := readLe file (offset + 32) 8, memSize := readLe file (offset + 40) 8 }
+
+/-- The mapping of a loadable segment of a file at a load bias. -/
+def segmentMapping (file : List UInt8) (bias : Nat) (header : ProgramHeader) : Mapping :=
+  { region := { base := bias + header.vaddr, size := header.memSize,
+                writable := header.flags / 2 % 2 = 1 },
+    executable := header.flags % 2 = 1,
+    bytes := (file.drop header.offset).take header.fileSize }
+
+/-- Load an executable for `machine`, or refuse it when Linux would not run it as the model
+describes: it must be an ELF64 little-endian executable for that machine whose loadable segments
+fit in the file, lie below `2^47` and overlap neither each other nor the stack, and whose stack is
+not executable, and the stack must pass `checkStack`. -/
+def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
+    Except String Loaded := do
+  if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
+  let fileType : Nat := readLe file 16 2
+  if fileType ≠ 2 ∧ fileType ≠ 3 then throw "not an executable"
+  if readLe file 18 2 ≠ machine.number then throw "not a file for the machine"
+  let phoff : Nat := readLe file 32 8
+  let phnum : Nat := readLe file 56 2
+  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then
+    throw "unexpected program header size"
+  let headers : List ProgramHeader :=
+    (List.range phnum).map fun i => readProgramHeader file (phoff + i * programHeaderSize)
+  let bias : Nat := if fileType = 3 then config.loadBias else 0
+  if bias % pageSize ≠ 0 then throw "the load bias is not page aligned"
+  let loads : List ProgramHeader := headers.filter fun header => header.type = ptLoad
+  for header in loads do
+    if file.length < header.offset + header.fileSize then throw "a segment runs past the file"
+    if header.memSize < header.fileSize then throw "a segment is smaller than its file bytes"
+    if 2 ^ 47 < bias + header.vaddr + header.memSize then throw "a segment lies above 2^47"
+  if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
+    throw "the stack is executable"
+  checkStack config
+  let segments : List Mapping := loads.map (segmentMapping file bias)
+  let loaded : Loaded := Loaded.ofSegments config segments (bias + readLe file 24 8)
+  if !disjointRegions (loaded.mappings.map Mapping.region) then throw "two mappings overlap"
+  pure loaded
+
+/-- Whether the numbers of an image fit the fields of the ELF executable written for it. -/
+def imageFits (image : Image) : Bool :=
+  decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
+    image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
+      decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
+
+end Millipede.Elf
+
+namespace Millipede
+
+/-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
+image that does not fit an ELF executable, and the loader model of Linux. -/
+def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
+  name := "ELF64"
+  writeObject := Elf.relocatableBytes
+  readObject := Elf.readRelocatable
+  normalize := Elf.normalize
+  Faithful := Elf.WellFormed
+  link objects opts := do
+    let image ← Linker.link objects { opts with machine }
+    if !Elf.imageFits image then throw "link: the image does not fit the fields of an executable"
+    return image
+  writeExecutable := Elf.executableBytes
+  load := Elf.load machine
+
+end Millipede
