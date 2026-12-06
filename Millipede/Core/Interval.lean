@@ -527,43 +527,28 @@ theorem Atom.mapM_check_sound {width : Width} (vars : Described width) :
       ∃ vs, args.mapM (Atom.eval width vars.state.cells) = some vs ∧ AEnv.Sound width avs vs
   | [], avs, h => by simp at h; subst h; exact ⟨[], rfl, trivial⟩
   | a :: rest, avs, h => by
-    rw [List.mapM_cons] at h
-    cases ha : a.check vars.env with
-    | none => simp [ha] at h
-    | some av =>
-      cases hrest : rest.mapM (Atom.check vars.env) with
-      | none => simp [ha, hrest] at h
-      | some avs' =>
-        simp [ha, hrest] at h
-        subst h
-        obtain ⟨v, hv, hh⟩ := Atom.check_sound vars ha
-        obtain ⟨vs, hvs, hsound⟩ := Atom.mapM_check_sound vars hrest
-        exact ⟨v :: vs, by simp [hv, hvs], hh, hsound⟩
+    simp [List.mapM_cons, Option.bind_eq_some_iff] at h
+    obtain ⟨av, ha, avs', hrest, rfl⟩ := h
+    obtain ⟨v, hv, hh⟩ := Atom.check_sound vars ha
+    obtain ⟨vs, hvs, hsound⟩ := Atom.mapM_check_sound vars hrest
+    exact ⟨v :: vs, by simp [hv, hvs], hh, hsound⟩
 
 /-- Values described by the abstract values of their atoms form an aggregate described by
 `AVal.ofMk`. -/
 theorem AVal.holds_ofMk {width : Width} (ty : Ty) {avs : List AVal} {vs : List Val}
     (h : AEnv.Sound width avs vs) : (AVal.ofMk ty avs).Holds width (.agg vs) := by
   have hlen := h.length_eq
-  have hnone : (AVal.arr none avs.length).Holds width (.agg vs) :=
-    ⟨vs, rfl, hlen.symm, fun _ _ => trivial⟩
   unfold AVal.ofMk
-  split
-  · rename_i s _
-    split
-    · rename_i hall
-      refine ⟨vs, rfl, hlen.symm, fun x hx => ?_⟩
-      obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-      have hai : avs[i]? = some avs[i] := List.getElem?_eq_getElem (by omega)
-      obtain ⟨v, hv, hh⟩ := h.get hai
-      have hav := List.all_eq_true.mp hall avs[i] (List.getElem_mem (by omega))
-      rw [List.getElem?_eq_getElem hi] at hv
-      cases hv
-      revert hh hav
-      cases avs[i] <;> simp [AVal.Holds, AVal.ElemHolds]
-      intro hts n hv _ _ h3; subst hts; exact ⟨n, hv, h3⟩
-    · exact hnone
-  · exact hnone
+  split <;> (try split) <;> try exact ⟨vs, rfl, hlen.symm, fun _ _ => trivial⟩
+  -- every atom is a scalar of the element type, so every value is one too
+  rename_i hall
+  refine ⟨vs, rfl, hlen.symm, fun x hx => ?_⟩
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  have hai : i < avs.length := by omega
+  obtain ⟨v, hv, hh⟩ := h.get (List.getElem?_eq_getElem hai)
+  have hav := List.all_eq_true.mp hall _ (List.getElem_mem hai)
+  simp only [List.getElem?_eq_getElem hi, Option.some.injEq] at hv; subst hv
+  revert hh hav; cases avs[i] <;> simp [AVal.Holds, AVal.ElemHolds] <;> grind
 
 /-- A loop body with a property of the state that every iteration keeps without getting stuck, for
 every counter from `start` up to below `stop`. This is a mix: `body`, `start`, `stop` and the
@@ -606,11 +591,8 @@ theorem Exp.iterate_ok (inv : Exp.LoopInvariant) :
     obtain ⟨out, hout, hp'⟩ := inv.kept counter st h1 (by omega) hp
     obtain ⟨signal, st'⟩ := out
     simp only [Exp.iterate, hout]
-    cases signal with
-    | normal v => exact ih (counter + 1) st' (by omega) (by omega) hp'
-    | cont => exact ih (counter + 1) st' (by omega) (by omega) hp'
-    | brk => exact ⟨_, rfl, hp', nofun, nofun⟩
-    | ret v => exact ⟨_, rfl, hp', nofun, nofun⟩
+    cases signal <;> first
+      | exact ih (counter + 1) st' (by omega) (by omega) hp' | exact ⟨_, rfl, hp', nofun, nofun⟩
 
 /-! ## Soundness of the analysis -/
 
@@ -648,162 +630,118 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
     obtain ⟨v, hv, hh⟩ := Atom.check_sound ⟨env, st, hs⟩ h
     exact ⟨_, by simp [Exp.eval, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
   | bin op ty lhs rhs =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i ra rb hl hr
-      obtain ⟨lhsArg, rfl, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hl
-      obtain ⟨rhsArg, rfl, hb⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
-      obtain ⟨v, hv, hh⟩ := BinOp.check_sound lhsArg rhsArg h
-      exact ⟨_, by simp [Exp.eval, ha, hb, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i hl hr
+    obtain ⟨lhsArg, rfl, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hl
+    obtain ⟨rhsArg, rfl, hb⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
+    obtain ⟨v, hv, hh⟩ := BinOp.check_sound lhsArg rhsArg h
+    exact ⟨_, by simp [Exp.eval, ha, hb, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
   | checked op ty lhs rhs =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i ra rb hl hr
-      split at h
-      · rename_i harith
-        cases h
-        obtain ⟨⟨_, a, _⟩, _, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hl
-        obtain ⟨⟨_, b, _⟩, _, hb⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
-        have hv : ∃ v, op.apply ctx.width ty a b = some v := by
-          cases op <;> simp [CheckedOp.apply, harith]
-        obtain ⟨v, hv⟩ := hv
-        exact ⟨.value v st.tick, by simp [Exp.eval, ha, hb, hv],
-          .ofValue ⟨env, st.tick, hs⟩ trivial⟩
-      · cases h
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i hl hr
+    split at h <;> cases h
+    rename_i harith
+    obtain ⟨⟨_, a, _⟩, _, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hl
+    obtain ⟨⟨_, b, _⟩, _, hb⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
+    obtain ⟨v, hv⟩ : ∃ v, op.apply ctx.width ty a b = some v := by
+      cases op <;> simp [CheckedOp.apply, harith]
+    exact ⟨.value v st.tick, by simp [Exp.eval, ha, hb, hv], .ofValue ⟨env, st.tick, hs⟩ trivial⟩
   | un op ty arg =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i ra hr
-      obtain ⟨arg', rfl, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
-      obtain ⟨v, hv, hh⟩ := UnOp.check_sound arg' h
-      exact ⟨_, by simp [Exp.eval, ha, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i hr
+    obtain ⟨arg', rfl, ha⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hr
+    obtain ⟨v, hv, hh⟩ := UnOp.check_sound arg' h
+    exact ⟨_, by simp [Exp.eval, ha, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
   | read p =>
     obtain ⟨path, v, hp, hv, hh⟩ := Place.checkRead_sound ⟨env, st, hs⟩ h
     exact ⟨_, by simp [Exp.eval, hp, hv], .ofValue ⟨env, st.tick, hs⟩ hh⟩
   | mk ty args =>
-    simp only [Exp.check, Option.map_eq_some_iff] at h
-    obtain ⟨avs, havs, rfl⟩ := h
+    obtain ⟨avs, havs, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨vs, hvs, hsound⟩ := Atom.mapM_check_sound ⟨env, st, hs⟩ havs
     exact ⟨_, by simp [Exp.eval, hvs], .ofValue ⟨env, st.tick, hs⟩ (AVal.holds_ofMk ty hsound)⟩
   | ctor ty tag payload =>
-    simp only [Exp.check, Option.map_eq_some_iff] at h
-    obtain ⟨_, hp, rfl⟩ := h
+    obtain ⟨_, hp, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨v, hv, -⟩ := Atom.check_sound ⟨env, st, hs⟩ hp
     exact ⟨.value (.enum tag v) st.tick, by simp [Exp.eval, hv],
       .ofValue ⟨env, st.tick, hs⟩ trivial⟩
   | ret a =>
-    simp only [Exp.check, Option.map_eq_some_iff] at h
-    obtain ⟨_, hp, rfl⟩ := h
+    obtain ⟨_, hp, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨v, hv, -⟩ := Atom.check_sound ⟨env, st, hs⟩ hp
     exact ⟨⟨.ret v, st.tick⟩, by simp [Exp.eval, hv], hs, nofun, fun _ => ⟨nofun, nofun⟩⟩
-  | brk =>
-    simp only [Exp.check] at h
-    split at h
-    · exact ⟨_, rfl, hs, nofun, fun hl => by simp_all⟩
-    · cases h
-  | cont =>
-    simp only [Exp.check] at h
-    split at h
-    · exact ⟨_, rfl, hs, nofun, fun hl => by simp_all⟩
-    · cases h
+  | brk | cont =>
+    simp only [Exp.check] at h; split at h <;> cases h
+    exact ⟨_, rfl, hs, nofun, fun hl => by simp_all⟩
   | letIn ty bound body =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i b hb
-      obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop bound hb
-      cases signal
-      case normal v =>
-        have hb' : (if body.assigns 0 then b.widen else b).Holds ctx.width v := by
-          split
-          · exact AVal.holds_widen (run1.value v rfl)
-          · exact run1.value v rfl
-        obtain ⟨out2, h2, run2⟩ :=
-          Exp.check_sound ctx ⟨_, st1.push v, by exact ⟨hb', run1.sound⟩⟩ inLoop body h
-        exact ⟨out2.pop, by simp [Exp.eval, h1, h2], run2.sound.tail, run2.value, run2.noEscape⟩
-      -- a `break`, `continue` or `return` ends the term with the facts of the first run
-      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i b hb
+    obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop bound hb
+    cases signal
+    case normal v =>
+      have hb' : (if body.assigns 0 then b.widen else b).Holds ctx.width v := by
+        split
+        · exact AVal.holds_widen (run1.value v rfl)
+        · exact run1.value v rfl
+      obtain ⟨out2, h2, run2⟩ :=
+        Exp.check_sound ctx ⟨_, st1.push v, by exact ⟨hb', run1.sound⟩⟩ inLoop body h
+      exact ⟨out2.pop, by simp [Exp.eval, h1, h2], run2.sound.tail, run2.value, run2.noEscape⟩
+    -- a `break`, `continue` or `return` ends the term with the facts of the first run
+    all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
   | assign p rhs =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i r hr
-      split at h
-      · rename_i hw
-        cases h
-        obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop rhs hr
-        cases signal
-        case normal v =>
-          obtain ⟨written⟩ :=
-            Place.checkWrite_sound ⟨env, st1, run1.sound⟩ ⟨r, v, run1.value v rfl⟩ hw
-          exact ⟨.value .unit written.after,
-            by simp [Exp.eval, h1, written.resolves, written.writes],
-            .ofValue ⟨env, written.after, written.sound⟩ trivial⟩
-        -- a `break`, `continue` or `return` ends the term with the facts of the first run
-        all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
-      · cases h
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i r hr
+    split at h <;> cases h
+    rename_i hw
+    obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop rhs hr
+    cases signal
+    case normal v =>
+      obtain ⟨written⟩ := Place.checkWrite_sound ⟨env, st1, run1.sound⟩ ⟨r, v, run1.value v rfl⟩ hw
+      exact ⟨.value .unit written.after, by simp [Exp.eval, h1, written.resolves, written.writes],
+        .ofValue ⟨env, written.after, written.sound⟩ trivial⟩
+    -- a `break`, `continue` or `return` ends the term with the facts of the first run
+    all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
   | seq first second =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i a ha
-      obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop first ha
-      cases signal
-      case normal v =>
-        obtain ⟨out2, h2, run2⟩ := Exp.check_sound ctx ⟨env, st1, run1.sound⟩ inLoop second h
-        exact ⟨out2, by simp [Exp.eval, h1, h2], run2⟩
-      -- a `break`, `continue` or `return` ends the term with the facts of the first run
-      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i a ha
+    obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop first ha
+    cases signal
+    case normal v =>
+      obtain ⟨out2, h2, run2⟩ := Exp.check_sound ctx ⟨env, st1, run1.sound⟩ inLoop second h
+      exact ⟨out2, by simp [Exp.eval, h1, h2], run2⟩
+    -- a `break`, `continue` or `return` ends the term with the facts of the first run
+    all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
   | ite cond thenBranch elseBranch =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i rc a b hc ht he
-      cases h
-      obtain ⟨⟨_, n, _, _, hn3⟩, _, hn⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hc
-      have : n < 2 := by simpa [Scalar.size] using hn3
-      rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
-      · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop elseBranch he
-        exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
-          fun v hv => AVal.holds_join (.inr (run.value v hv)), run.noEscape⟩
-      · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop thenBranch ht
-        exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
-          fun v hv => AVal.holds_join (.inl (run.value v hv)), run.noEscape⟩
-    · cases h
+    simp only [Exp.check] at h; split at h <;> cases h
+    rename_i rc a b hc ht he
+    obtain ⟨⟨_, n, _, _, hn3⟩, _, hn⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hc
+    have : n < 2 := by simpa [Scalar.size] using hn3
+    -- the branch the condition picks runs, and the join describes either branch's value
+    rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
+    · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop elseBranch he
+      exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
+        fun v hv => AVal.holds_join (.inr (run.value v hv)), run.noEscape⟩
+    · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop thenBranch ht
+      exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
+        fun v hv => AVal.holds_join (.inl (run.value v hv)), run.noEscape⟩
   | loop ty lo hi limit body =>
-    simp only [Exp.check] at h
-    split at h
-    · rename_i l _ _ hmax hlo hhi
-      split at h
-      · rename_i hlimit
-        simp only [Option.map_eq_some_iff] at h
-        obtain ⟨bav, hbody, rfl⟩ := h
-        obtain ⟨⟨_, lv, hl1, _, _⟩, rfl, hlv⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hlo
-        obtain ⟨⟨_, hv, _, hh2, hh3⟩, rfl, hhv⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hhi
-        dsimp only at hl1 hh2
-        -- each iteration runs the body with the counter in the range the analysis gave it
-        have hstep : ∀ (i : Nat) (s : State), lv ≤ i → i < lv + (hv - lv) →
-            AEnv.Sound ctx.width env s.cells →
-            ∃ out, (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) i s =
-              some out ∧ AEnv.Sound ctx.width env out.state.cells := by
-          intro i s h1 h2 hs'
-          obtain ⟨out, hout, run⟩ := Exp.check_sound ctx
-            ⟨_, s.push (.scalar ty i), by exact ⟨⟨_, rfl, by omega, by omega, by omega⟩, hs'⟩⟩
-            true body hbody
-          exact ⟨out.pop, by simp [hout], run.sound.tail⟩
-        -- the invariant of the loop is that every variable stays described
-        obtain ⟨out, hout, exit⟩ :=
-          Exp.iterate_ok ⟨fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop,
-              lv, lv + (hv - lv), fun s => AEnv.Sound ctx.width env s.cells, hstep⟩ (hv - lv) lv
-            st.tick (Nat.le_refl _) (Nat.le_refl _) hs
-        refine ⟨out, ?_, exit.holds, fun _ _ => trivial, fun _ => ⟨exit.notBreak, exit.notContinue⟩⟩
-        simp only [Exp.eval, hlv, hhv]
-        rw [ite_eq_left (by omega)]
-        exact hout
-      · cases h
-    · cases h
+    simp only [Exp.check] at h; split at h <;> try contradiction
+    rename_i hlo hhi
+    split at h <;> try contradiction
+    obtain ⟨bav, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨⟨_, lv, hl1, _, _⟩, rfl, hlv⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hlo
+    obtain ⟨⟨_, hv, _, hh2, hh3⟩, rfl, hhv⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hhi
+    dsimp only at hl1 hh2
+    -- the invariant of the loop is that every variable stays described, and each iteration
+    -- runs the body with the counter in the range the analysis gave it
+    obtain ⟨out, hout, exit⟩ :=
+      Exp.iterate_ok ⟨fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop,
+          lv, lv + (hv - lv), fun s => AEnv.Sound ctx.width env s.cells, fun i s h1 h2 hs' => by
+            obtain ⟨out, hout, run⟩ := Exp.check_sound ctx
+              ⟨_, s.push (.scalar ty i), by exact ⟨⟨_, rfl, by omega, by omega, by omega⟩, hs'⟩⟩
+              true body hbody
+            exact ⟨out.pop, by simp [hout], run.sound.tail⟩⟩
+        (hv - lv) lv st.tick (Nat.le_refl _) (Nat.le_refl _) hs
+    refine ⟨out, ?_, exit.holds, fun _ _ => trivial, fun _ => ⟨exit.notBreak, exit.notContinue⟩⟩
+    simpa [Exp.eval, hlv, hhv, show hv - lv ≤ limit by omega] using hout
   | borrow | borrow2 | slice | len | call | matchEnum | switch => cases h
 
 /-! ## Functions -/
