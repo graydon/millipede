@@ -547,12 +547,14 @@ theorem call_enters {layout : ReactorLayout} (placed : layout.Placed) {state : M
     (rip : state.rip = layout.addr pc)
     (moveAt : layout.instrs[pc]? = some (.movRR .rdi .rsp))
     (callAt : layout.instrs[pc + 1]? = some (.call sym)) (call : layout.CallOk sym addr need) :
-    ∃ (steps : Nat) (entry : MachState), steps ≤ 2 ∧ stepN layout.env steps state = some entry ∧
+    ∃ (steps : Nat) (entry : MachState), 0 < steps ∧ steps ≤ 2 ∧
+      stepN layout.env steps state = some entry ∧
       EntryOk addr [BitVec.ofNat 64 layout.rootAddr] (layout.addr (pc + 2)) need entry
         (BitVec.ofNat 64 layout.rootAddr - 8) ∧
       entry.world = state.world ∧ (∀ a, entry.undef a = false) ∧
       entry.mem.regions = state.mem.regions ∧
       (∀ r, r ≠ .rsp → r ≠ .rdi → entry.regs r = state.regs r) ∧
+      (∀ a, layout.rootAddr ≤ a → entry.mem.bytes a = state.mem.bytes a) ∧
       RspWithin layout.env state steps (layout.rootAddr - 8) layout.rootAddr := by
   have frameFits := placed.frame
   have below := placed.below
@@ -607,11 +609,13 @@ theorem call_enters {layout : ReactorLayout} (placed : layout.Placed) {state : M
   have oneStep : stepN layout.env 1 moving =
       some (calleeEntry moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr) := by
     simp [stepN, entered]
-  obtain ⟨world, -, regions, defined, kept, entryRsp, -⟩ :=
+  obtain ⟨world, -, regions, defined, kept, entryRsp, bytesKept⟩ :=
     calleeEntry_facts moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr
-  refine ⟨first + 1, _, by omega, by rw [stepN_add, moved, Option.bind_some, oneStep], ?_, world,
+  refine ⟨first + 1, _, by omega, by omega, by rw [stepN_add, moved, Option.bind_some, oneStep], ?_,
+    world,
     defined frame.defined, regions, fun r notRsp notRdi => by
-      rw [kept r notRsp]; simp [moving, MachState.setReg, notRdi], ?_⟩
+      rw [kept r notRsp]; simp [moving, MachState.setReg, notRdi],
+    fun a above => bytesKept a (Or.inr (by rw [toNat_sub_eight (by omega), rootNat]; omega)), ?_⟩
   · refine calleeEntry_ok frame.running (by rw [rootNat]; exact aligned) room
       (by rw [rootNat]; omega) writable (fun i lt lt' => ?_) (fun i lt ge => ?_)
       (by rw [rootNat]; simp; omega) (fun r member => ?_)
