@@ -491,6 +491,63 @@ if ! echo "$forged_agrees" | grep -q "whose value is a statement about"; then
   echo "test-multimodule: a hand-written \`Agrees\` carrying a fact about a body was cited: $forged_agrees"
   status=1
 fi
+# The same with a hand-written `Agrees` of exactly the exempt type `FnMeaning → Prop`, whose value
+# speaks of `h`: only whether `mp` recorded it tells it apart, so the check catches the seeded bug
+# of dropping the recorded condition and keeping only the type.
+cat >"$work/agrees/AgShaped.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgShaped
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.Agrees (m : Millipede.Core.FnMeaning) : Prop := h 2 = pure 7 ∧ m = m
+end AgShaped
+mp unit
+EOF
+# The automatic proofs of `mp def` finish before any proof could cite it, so the check that refuses
+# it, `checkSealed`, is called directly on a proof term that uses it. The recorded `AgA.g.Agrees`
+# passes the same call, as the control.
+cat >"$work/agrees/AgShapedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import AgShaped
+public import AgA
+open Lean Elab Command Term Millipede.Meta
+run_cmd liftTermElabM do
+  for (label, stmt) in [("forged", ``AgShaped.e.Agrees), ("recorded", ``AgA.g.Agrees)] do
+    let ty ← elabType (← `(($(mkCIdent stmt) (fun _ _ => none)) → True))
+    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
+    synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let v ← instantiateMVars v
+    match ← checkSealed `AgShapedB.probe ty v with
+    | some msg => logInfo m!"{label}: refused: {msg}"
+    | none => logInfo m!"{label}: accepted"
+EOF
+shaped_agrees=$(lean_outside "$work/agrees" AgShaped AgA AgShapedB)
+if ! echo "$shaped_agrees" | grep -q "forged: refused: .*whose value is a statement about" \
+   || ! echo "$shaped_agrees" | grep -q "recorded: accepted"; then
+  echo "test-multimodule: a hand-written \`Agrees\` of the exempt type was cited, or the recorded one refused: $shaped_agrees"
+  status=1
+fi
+# `mp def g` refuses a `g.Agrees` declared before it, so the contract registry records only the
+# `Agrees` that `mp` itself made; AgPre must report the refusal. The check catches the seeded bug of
+# recording a declaration that was already there.
+cat >"$work/agrees/AgPre.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace AgPre
+@[expose] public def g.Agrees (m : Millipede.Core.FnMeaning) : Prop := m = m
+mp def g (x : UInt64) : UInt64 := x +% 5
+end AgPre
+EOF
+pre_agrees=$(lean_outside "$work/agrees" AgPre)
+if ! echo "$pre_agrees" | grep -q "is already declared; that name is reserved"; then
+  echo "test-multimodule: a declaration under a function's \`Agrees\` name was taken as mp's: $pre_agrees"
+  status=1
+fi
 same=$(lean_outside "$work/agrees" AgSame)
 cross=$(lean_outside "$work/agrees" AgA AgCross)
 if echo "$same" | grep -q 'callsG.denote_eq'; then

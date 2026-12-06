@@ -928,6 +928,11 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
   let world := mkIdent `__mp_world
   let (binders, result, call) ← liftTermElabM do
     return (← paramBinders info.params, ← info.nfResult, ← callResultTerm info.toFnDecl r world)
+  -- the `Agrees` is recorded as `mp`'s below, so a declaration of that name made before must be
+  -- refused rather than recorded
+  if (← getEnv).contains (name ++ `Agrees) then
+    throwError "`{name ++ `Agrees}` is already declared; that name is reserved for the statement \
+      `mp def` makes of `{name}`"
   -- stated as an equation with a condition, so that `simp` rewrites a call with it
   elabCommand (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) (m : Millipede.Core.FnMeaning) :
       Prop :=
