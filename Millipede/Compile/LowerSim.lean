@@ -110,16 +110,14 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     · -- a value of one word is read into one slot
       simp only [emitReturn, one, M.bind_ok, freshSlot_ok, ↓reduceIte, M.pure_ok] at lowered
       obtain ⟨r1, a₁, ⟨rfl, rfl⟩, first, a₂, firstOk, rfl, rfl⟩ := lowered
-      obtain ⟨fst₂, reach, fresh⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst) firstOk
+      obtain ⟨fst₂, reach, fresh, -, r1Word⟩ := bytesToWord_fresh (ctx := run.flat) (fst := fst)
+        firstOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := Nat.min_le_right _ _, fits := by have := fitsAddr pos; omega,
           readable := by
             simpa using readable_within readable (start := 0)
               (len := min (scope.resultTy.size width) 8) (by omega) }
-      have r1Word := fresh.slots mid.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r1Word
-      refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
-        ((OnlyFresh.set (alloc := alloc) (by omega) _).trans (fresh.mono (by simp; omega))).inv inv⟩
+      refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_, (fresh.mono below).inv inv⟩
       simp only [Returns, resultRepresents, one, enc, (resultWords_read _ _ _).1,
         List.map_cons, List.map_nil, Flat.Operand.eval, r1Word, BitVec.toNat_ofNat, bits,
         Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)), beq_self_eq_true]
@@ -128,36 +126,26 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         ↓reduceIte, M.pure_ok] at lowered
       obtain ⟨r1, a₁, ⟨rfl, rfl⟩, first, a₂, firstOk, r2, a₃, ⟨rfl, rfl⟩, second, a₄, secondOk,
         rfl, rfl⟩ := lowered
-      have a₂Slot := bytesToWord_after firstOk
-      dsimp only at a₂Slot
       have pos : 0 < scope.resultTy.size width := by omega
       have fits := fitsAddr pos
       have minFirst : min (scope.resultTy.size width) 8 = 8 := by omega
       rw [minFirst] at firstOk
-      obtain ⟨fst₂, reach₁, fresh₁⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst) firstOk
+      obtain ⟨fst₂, reach₁, fresh₁, a₂Slot, r1Word⟩ := bytesToWord_fresh (ctx := run.flat)
+        (fst := fst) firstOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := Nat.le_refl _, fits := by omega,
           readable := by simpa using readable_within readable (start := 0) (len := 8) (by omega) }
-      have tSame : fst₂.frame.slots t = fst.frame.slots t := by
-        simpa [show t ≠ mid.nextSlot by omega] using fresh₁.slots t (by simp; omega)
-      obtain ⟨fst₃, reach₂, fresh₂⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst₂)
+      have tSame : fst₂.frame.slots t = fst.frame.slots t := fresh₁.slots t tBelow
+      obtain ⟨fst₃, reach₂, fresh₂, -, r2Word⟩ := bytesToWord_fresh (ctx := run.flat) (fst := fst₂)
         secondOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := by omega, fits := by rw [tSame]; omega,
           readable := by
             rw [tSame, fresh₁.mem, ← Nat.add_assoc]
             exact readable_within readable (by omega) }
-      have r1Word := fresh₁.slots mid.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r1Word
-      have r1Kept := fresh₂.slots mid.nextSlot (by simp; omega)
-      simp only [Frame.set_slots, show mid.nextSlot ≠ a₂.nextSlot by omega, ite_false] at r1Kept
-      have r2Word := fresh₂.slots a₂.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r2Word
+      have r1Kept := fresh₂.slots mid.nextSlot (by omega)
       refine ⟨_, fst₃, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
-        ((OnlyFresh.set (alloc := alloc) (by omega) _).trans
-          ((fresh₁.mono (by simp; omega)).trans
-            ((OnlyFresh.set (alloc := alloc) (by omega) _).trans
-              (fresh₂.mono (by simp; omega))))).inv inv⟩
+        ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
       have minSecond : min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 := by
         omega
       simp only [Returns, resultRepresents, two, enc, fresh₁.mem,
