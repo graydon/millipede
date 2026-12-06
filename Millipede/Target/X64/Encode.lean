@@ -1,0 +1,207 @@
+module
+
+public import Millipede.Target.X64.Instr
+
+/-!
+# The x86-64 encoder
+
+The encoder gives the bytes of one machine instruction, choosing the shortest form of each
+immediate, displacement and jump offset. A machine instruction, `MachInstr`, is an `Instr` whose
+jumps and calls carry an offset from the instruction's own address in place of a label or a
+symbol, so its bytes are fixed. The assembler in `Millipede.Target.X64.Asm` resolves labels and
+symbols into such offsets, and the decoder in `Millipede.Target.X64.Decode` is proved inverse to
+the encoder in `Millipede.Target.X64.RoundTrip`.
+
+`encode` is partial. It refuses a label, a symbolic jump or call, and an immediate, displacement
+or offset that no form of the instruction can hold, so every instruction it accepts has exactly
+one encoding and the decoder recovers it.
+-/
+
+@[expose] public section
+
+namespace Millipede.X64
+
+/-- A machine instruction: a plain instruction, or a jump or call whose target is given as an
+offset from the address of the instruction's first byte. A `plain` instruction is never a label,
+jump or call. -/
+inductive MachInstr where
+  /-- an instruction other than a label, jump or call -/
+  | plain (instr : Instr)
+  /-- `jmp` to the instruction's own address plus `offset` -/
+  | jmpRel (offset : Int)
+  /-- `jcc` to the instruction's own address plus `offset` -/
+  | jccRel (cond : Cond) (offset : Int)
+  /-- `call` to the instruction's own address plus `offset` -/
+  | callRel (offset : Int)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Whether an integer fits a two's complement field of `bits` bits. -/
+def fitsSigned (bits : Nat) (value : Int) : Bool :=
+  -(2 ^ (bits - 1) : Int) ≤ value && value < (2 ^ (bits - 1) : Int)
+
+/-- The low `count` bytes of a number, least significant first. -/
+def leBytes : Nat → Nat → List UInt8
+  | 0, _ => []
+  | count + 1, value => UInt8.ofNat value :: leBytes count (value / 256)
+
+/-- The two's complement bytes of an integer in a field of `count` bytes. -/
+def leSigned (count : Nat) (value : Int) : List UInt8 :=
+  leBytes count (value % (2 ^ (8 * count) : Int)).toNat
+
+/-- The register's high bit, which a REX prefix carries. -/
+def Reg.hi (reg : Reg) : Nat := reg.num / 8
+
+/-- The register's low three bits, which the ModRM byte or the opcode carries. -/
+def Reg.lo (reg : Reg) : Nat := reg.num % 8
+
+/-- Whether a register's low byte needs a REX prefix to be named, which holds for `spl`, `bpl`,
+`sil` and `dil`, because without one their numbers name `ah`, `ch`, `dh` and `bh`. -/
+def Reg.byteNeedsRex (reg : Reg) : Bool := 4 ≤ reg.num && reg.num < 8
+
+/-- The prefix bytes before the opcode: `0x66` when the operand is 16 bits, then a REX prefix
+when any of its bits is set or `force` asks for one. -/
+structure Prefix where
+  /-- whether the `0x66` operand-size prefix is present -/
+  opsize : Bool := false
+  /-- REX.W, a 64-bit operand -/
+  w : Nat := 0
+  /-- REX.R, the high bit of the ModRM reg field -/
+  r : Nat := 0
+  /-- REX.B, the high bit of the ModRM rm field, the SIB base or the opcode register -/
+  b : Nat := 0
+  /-- whether a REX prefix is emitted even when its bits are clear -/
+  force : Bool := false
+
+/-- The bytes of a prefix. -/
+def Prefix.bytes (pre : Prefix) : List UInt8 :=
+  (if pre.opsize then [0x66] else []) ++
+    (if pre.force || pre.w + pre.r + pre.b != 0 then
+      [UInt8.ofNat (0x40 + 8 * pre.w + 4 * pre.r + pre.b)] else [])
+
+/-- A ModRM byte from its three fields. -/
+def modrm (mode reg rm : Nat) : UInt8 := UInt8.ofNat (64 * mode + 8 * reg + rm)
+
+/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in
+the reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a
+base of `rbp` or `r13` always takes a displacement, because the shorter forms mean something
+else. -/
+def memBytes (reg : Nat) (mem : Mem) : Option (List UInt8) :=
+  let sib : List UInt8 := if mem.base.lo = 4 then [0x24] else []
+  if mem.disp = 0 && mem.base.lo != 5 then
+    some (modrm 0 reg mem.base.lo :: sib)
+  else if fitsSigned 8 mem.disp then
+    some (modrm 1 reg mem.base.lo :: sib ++ leSigned 1 mem.disp)
+  else if fitsSigned 32 mem.disp then
+    some (modrm 2 reg mem.base.lo :: sib ++ leSigned 4 mem.disp)
+  else none
+
+/-- An instruction with a register operand in the rm field: prefix, opcode, then a ModRM byte in
+register-direct mode. -/
+def regForm (w : Nat) (force : Bool) (opcode : List UInt8) (reg : Nat) (regHi : Nat) (rm : Reg) :
+    List UInt8 :=
+  Prefix.bytes { w, r := regHi, b := rm.hi, force } ++ opcode ++ [modrm 3 reg rm.lo]
+
+/-- An instruction with a memory operand: prefix, opcode, then the operand's bytes. -/
+def memForm (pre : Prefix) (opcode : List UInt8) (reg : Reg) (mem : Mem) :
+    Option (List UInt8) :=
+  (memBytes reg.lo mem).map fun tail =>
+    Prefix.bytes { pre with r := reg.hi, b := mem.base.hi } ++ opcode ++ tail
+
+/-- The opcode of `op r/m64, r64`. -/
+def AluOp.opcodeRM : AluOp → UInt8
+  | .add => 0x01 | .or => 0x09 | .and => 0x21 | .sub => 0x29 | .xor => 0x31 | .cmp => 0x39
+
+/-- The ModRM reg field that selects the operation in the immediate forms `0x81` and `0x83`. -/
+def AluOp.ext : AluOp → Nat
+  | .add => 0 | .or => 1 | .and => 4 | .sub => 5 | .xor => 6 | .cmp => 7
+
+/-- The ModRM reg field that selects the shift in the shift group. -/
+def ShiftOp.ext : ShiftOp → Nat
+  | .shl => 4 | .shr => 5
+
+/-- The condition's number, the low four bits of `jcc` and `setcc`. -/
+def Cond.code : Cond → Nat
+  | .b => 2 | .ae => 3 | .e => 4 | .ne => 5 | .be => 6 | .a => 7
+
+/-- The bytes of `mov dst, imm`. An immediate below `2^32` uses the 32-bit move, which
+zero-extends; one whose 64-bit value is a sign-extended 32-bit number uses `mov r/m64, imm32`;
+any other immediate below `2^64` uses `movabs`. -/
+def encodeMovImm (dst : Reg) (imm : Nat) : Option (List UInt8) :=
+  if imm < 2 ^ 32 then
+    some (Prefix.bytes { b := dst.hi } ++ [UInt8.ofNat (0xB8 + dst.lo)] ++ leBytes 4 imm)
+  else if 2 ^ 64 - 2 ^ 31 ≤ imm && imm < 2 ^ 64 then
+    some (regForm 1 false [0xC7] 0 0 dst ++ leBytes 4 imm)
+  else if imm < 2 ^ 64 then
+    some (Prefix.bytes { w := 1, b := dst.hi } ++ [UInt8.ofNat (0xB8 + dst.lo)] ++ leBytes 8 imm)
+  else none
+
+/-- The bytes of `op dst, imm`, with an 8-bit immediate when it fits, and otherwise the short
+form for `rax` or a 32-bit immediate. -/
+def encodeAluImm (op : AluOp) (dst : Reg) (imm : Int) : Option (List UInt8) :=
+  if fitsSigned 8 imm then
+    some (regForm 1 false [0x83] op.ext 0 dst ++ leSigned 1 imm)
+  else if fitsSigned 32 imm then
+    if dst = .rax then
+      some ([0x48, UInt8.ofNat (8 * op.ext + 5)] ++ leSigned 4 imm)
+    else
+      some (regForm 1 false [0x81] op.ext 0 dst ++ leSigned 4 imm)
+  else none
+
+/-- The bytes of a plain instruction, or `none` for a label, a symbolic jump or call, or an
+operand out of range. -/
+def encodeInstr : Instr → Option (List UInt8)
+  | .movRR dst src => some (regForm 1 false [0x89] src.lo src.hi dst)
+  | .movRI dst imm => encodeMovImm dst imm
+  | .load64 dst src => memForm { w := 1 } [0x8B] dst src
+  | .load32 dst src => memForm {} [0x8B] dst src
+  | .load16 dst src => memForm {} [0x0F, 0xB7] dst src
+  | .load8 dst src => memForm {} [0x0F, 0xB6] dst src
+  | .store64 dst src => memForm { w := 1 } [0x89] src dst
+  | .store32 dst src => memForm {} [0x89] src dst
+  | .store16 dst src => memForm { opsize := true } [0x89] src dst
+  | .store8 dst src => memForm { force := src.byteNeedsRex } [0x88] src dst
+  | .lea dst src => memForm { w := 1 } [0x8D] dst src
+  | .aluRR op dst src => some (regForm 1 false [op.opcodeRM] src.lo src.hi dst)
+  | .aluRI op dst imm => encodeAluImm op dst imm
+  | .imulRR dst src => some (regForm 1 false [0x0F, 0xAF] dst.lo dst.hi src)
+  | .div src => some ([0x31, 0xD2] ++ regForm 1 false [0xF7] 6 0 src)
+  | .shiftCL op dst => some (regForm 1 false [0xD3] op.ext 0 dst)
+  | .shiftI op dst amount =>
+      if amount = 1 then some (regForm 1 false [0xD1] op.ext 0 dst)
+      else if amount < 64 then some (regForm 1 false [0xC1] op.ext 0 dst ++ [UInt8.ofNat amount])
+      else none
+  | .notR dst => some (regForm 1 false [0xF7] 2 0 dst)
+  | .setcc c dst =>
+      some (regForm 0 dst.byteNeedsRex [0x0F, UInt8.ofNat (0x90 + c.code)] 0 0 dst ++
+        regForm 0 dst.byteNeedsRex [0x0F, 0xB6] dst.lo dst.hi dst)
+  | .testRR a b => some (regForm 1 false [0x85] b.lo b.hi a)
+  | .push src => some (Prefix.bytes { b := src.hi } ++ [UInt8.ofNat (0x50 + src.lo)])
+  | .pop dst => some (Prefix.bytes { b := dst.hi } ++ [UInt8.ofNat (0x58 + dst.lo)])
+  | .label _ => none
+  | .jmp _ => none
+  | .jcc _ _ => none
+  | .call _ => none
+  | .ret => some [0xC3]
+  | .syscall => some [0x0F, 0x05]
+
+/-- Whether a jump at offset `offset` from its own address fits the two-byte form. -/
+def shortJumpFits (offset : Int) : Bool := fitsSigned 8 (offset - 2)
+
+/-- The bytes of a machine instruction, or `none` when it has no encoding. A jump takes the
+two-byte form when its target is in reach and the long form otherwise; its field holds the
+offset from the end of the instruction, as the processor reads it. -/
+def encode : MachInstr → Option (List UInt8)
+  | .plain instr => encodeInstr instr
+  | .jmpRel offset =>
+      if shortJumpFits offset then some (0xEB :: leSigned 1 (offset - 2))
+      else if fitsSigned 32 (offset - 5) then some (0xE9 :: leSigned 4 (offset - 5))
+      else none
+  | .jccRel c offset =>
+      if shortJumpFits offset then some (UInt8.ofNat (0x70 + c.code) :: leSigned 1 (offset - 2))
+      else if fitsSigned 32 (offset - 6) then
+        some ([0x0F, UInt8.ofNat (0x80 + c.code)] ++ leSigned 4 (offset - 6))
+      else none
+  | .callRel offset =>
+      if fitsSigned 32 (offset - 5) then some (0xE8 :: leSigned 4 (offset - 5)) else none
+
+end Millipede.X64
