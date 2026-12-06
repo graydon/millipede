@@ -26,6 +26,7 @@ meanings only append events.
 namespace Millipede.Link
 
 open X64
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-! ## The source meanings append events -/
 

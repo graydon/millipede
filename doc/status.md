@@ -18,6 +18,18 @@ source's behaviour in `Millipede/Tests/E2EPrograms.lean`. The same file checks t
 body that keeps the module's declarations leaves an importer's object byte-identical, and that a
 call at a signature other than its declaration's is refused.
 
+## Targets
+
+The compiler builds for two targets, x86-64 Linux and AArch64 Linux, from the same Core modules,
+each module compiled on its own for the target `Millipede.toolchainNamed?` names. The backend's
+generic layer in `Millipede/Backend/` holds the toolchain record, register allocation, the frame
+layout, the parallel move and the placement of functions in an object, and each target gives its
+registers, selector, encoder and models. The headline theorem is proved for x86-64 only. For
+AArch64 the encoder is proved inverse to the decoder by `Millipede.A64.decode_encode`, selection
+is the open claim `Millipede.A64.SelectCorrect.Statement` of `doc/claims/a64.md`, and
+`scripts/test-a64.sh` runs the programs of the end-to-end test under qemu-aarch64 against their
+x86-64 runs and compares the encoder with the GNU assembler.
+
 ## Open assumptions of the headline
 
 `Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. Two are
@@ -82,6 +94,14 @@ an image whose numbers do not fit an ELF executable's fields.
 `Core.Exp.loop` takes its static bound `limit` as a number, so it cannot express a loop bounded
 by the runtime length of a slice, which DESIGN.md allows. Cost bounds linear in the size of an
 input are blocked for the same reason.
+
+A generic function is compiled once for each instance a program calls, by
+`Millipede.Driver.withInstances` at the link, from the body the unit of its module holds. The
+units of instances are not covered by `Millipede.Link.Separate`, which compiles every unit with
+`Driver.compileUnit`, and the Core statements of generic functions and their callers are not
+stated, so a program that calls an instance is built only as `unproved`. The evidence is
+`Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the program
+`generic` of `scripts/test-multimodule.sh`.
 
 ## Checks
 

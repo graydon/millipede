@@ -52,7 +52,10 @@ def scalarTerm (s : Core.Scalar) : MetaM Term := (MTy.scalar s).lean
 def litTerm (s : Core.Scalar) (n : Nat) : MetaM Term := do
   match s with
   | .bool => if n == 0 then `(false) else `(true)
-  | _ => `(($(quote n) : $(← scalarTerm s)))
+  | _ =>
+    match ← sizeParamName? n with
+    | some name => `(($(mkIdent name) : $(← scalarTerm s)))
+    | none => `(($(quote n) : $(← scalarTerm s)))
 
 /-- The checked operation of `Millipede.Op` for a binary operation, if it is partial. -/
 def partialOp? : BinOp → Option Name
@@ -445,9 +448,14 @@ partial def nfLoop (ctx : NfCtx) (loop : St) : MetaM (Array (TSyntax `doElem)) :
   -- a loop without `return` returns nothing
   let resultTy ← if hasReturn body then pure ctx.result else `(Empty)
   let loTerm := lo.term
+  -- a size parameter's placeholder is the parameter's variable
+  let limitTerm (n : Nat) : MetaM Term := do
+    match ← sizeParamName? n with
+    | some name => pure (mkIdent name)
+    | none => pure (quote n)
   let lam ← `(fun ($counter : $ty) $state:ident => do $bodySeq)
   let runTerm ← `(@Millipede.Loop.run $ty $resultTy _ _ (Millipede.Range.mk $loTerm $hiTerm)
-      $(quote limit) $tuple $lam)
+      $(← limitTerm limit) $tuple $lam)
   let run ← `(doElem| let $r:ident ← $runTerm:term)
   let after ← restoreCarried carried (← `($r:ident.2)) false
   -- a `return` inside the loop returns from the function, or from the enclosing loop's iteration

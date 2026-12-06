@@ -24,6 +24,8 @@ world, as `CalleesRealise.appends` says.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Facts about the pieces' records -/
@@ -263,7 +265,7 @@ theorem frameSetting_ofEntry (image : SelImage) (run : EntryRun)
     frameSetting image.env image.calls image.fn (run.frameAt image) run.junk =
       { oracle := image.env.oracle, syscalls := image.env.syscalls, calls := image.calls,
         dataAddr := dataAddrAt (Frame.ofFn image.fn) run.rsp, junk := run.junk,
-        clobbered := Backend.x64Regs.callClobbers } := by
+        clobbered := X64.regConv.callClobbers } := by
   simp only [frameSetting, EntryRun.frameAt, FrameAt.ofEntry, dataAddrAt, BitVec.toNat_ofNat]
   rw [Nat.mod_eq_of_lt (by omega)]
 

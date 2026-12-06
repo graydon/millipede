@@ -127,7 +127,8 @@ def headerTable (obj : Object) : List UInt8 :=
 
 /-- The file header the writer gives an object. -/
 def relocatableHeader (obj : Object) : FileHeader :=
-  { fileType := 1, entry := 0, phoff := 0, phnum := 0, shoff := headersOffset obj,
+  { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0,
+    shoff := headersOffset obj,
     shnum := (placedFile obj).length + 1, shstrndx := (placedFile obj).length }
 
 /-- A relocatable file is its file header, its sections' contents and its section headers. -/
@@ -787,8 +788,10 @@ theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
     cases isTextSection obj place.1 <;> cases sym.global <;> simp
 
 /-- A relocation reads the same from the bytes after its offset. -/
-theorem readReloc_drop (file : List UInt8) (kept : List Nat) (sectionIdx offset : Nat) :
-    readReloc file kept sectionIdx offset = readReloc (file.drop offset) kept sectionIdx 0 := by
+theorem readReloc_drop (machine : Machine) (file : List UInt8) (kept : List Nat)
+    (sectionIdx offset : Nat) :
+    readReloc machine file kept sectionIdx offset =
+      readReloc machine (file.drop offset) kept sectionIdx 0 := by
   simp [readReloc, readLe_eq, List.drop_drop]
 
 /-- A relocation takes `entrySize` bytes. -/
@@ -807,22 +810,35 @@ structure RelocEntryFits (obj : Object) (reloc : Reloc) (sectionIdx : Nat) : Pro
   symbols : obj.symbols.length < 2 ^ 32
   /-- the entry is read for the relocation's own section -/
   same : reloc.sectionIdx = sectionIdx
+  /-- the relocation is of a kind the object's machine has -/
+  kind : obj.machine.hasReloc reloc.kind
+
+/-- The relocation type the writer gives a relocation of a kind the machine has reads back as the
+kind, and fits in 32 bits. -/
+theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
+    (has : obj.machine.hasReloc reloc.kind) :
+    relocKindOf obj.machine (relocType obj reloc) = some reloc.kind ∧
+      relocType obj reloc < 2 ^ 32 := by
+  unfold relocType
+  cases machine : obj.machine <;> cases kind : reloc.kind <;>
+    simp only [machine, kind, Machine.hasReloc, Bool.false_eq_true] at has ⊢ <;> (try split) <;>
+    (try split) <;>
+    decide
 
 /-- The entry the writer gives a relocation of a well-formed object reads back as the relocation
 with its symbol renumbered in the order of the symbol table, whatever bytes follow it. -/
 theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
     (entryFits : RelocEntryFits obj reloc sectionIdx) :
-    ∀ rest, readReloc (relocBytes obj reloc ++ rest)
+    ∀ rest, readReloc obj.machine (relocBytes obj reloc ++ rest)
         ((List.range obj.symbols.length).map (· + 1)) sectionIdx 0 =
       .ok { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol } := by
   intro rest
-  obtain ⟨fits, symbols, same⟩ := entryFits
+  obtain ⟨fits, symbols, same, hasKind⟩ := entryFits
   subst same
   obtain ⟨-, named, offset, low, high⟩ := fits
   have position : (symbolOrder obj).idxOf reloc.symbol < obj.symbols.length := by
     rw [← symbolOrder_length]; exact List.idxOf_lt_length_of_mem (mem_symbolOrder named)
-  have type : relocType obj reloc < 2 ^ 32 := by
-    simp only [relocType]; split <;> (try split) <;> (try split) <;> decide
+  have type : relocType obj reloc < 2 ^ 32 := (relocKindOf_relocType hasKind).2
   have offset' : reloc.offset < 18446744073709551616 := offset
   have info' : elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc <
       18446744073709551616 := by simp only [elfSymbolIndex]; omega
@@ -846,15 +862,11 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
       reloc.addend := by split <;> omega
   have kept : ((List.range obj.symbols.length).map (· + 1)).contains
       ((symbolOrder obj).idxOf reloc.symbol + 1) = true := by simp; omega
-  simp only [readReloc, Nat.zero_add, offsetField, infoField, addendField, symbolField, typeField,
-    kept, idxOf_succ_range position, addendBack, Bool.not_true, Bool.false_eq_true, ite_false]
   -- the relocation type names the kind back
-  cases kind : reloc.kind
-  · obtain written | written : relocType obj reloc = 2 ∨ relocType obj reloc = 4 := by
-      simp only [relocType, kind]; split <;> (try split) <;> decide
-    all_goals rw [written]; cases reloc; simp_all; rfl
-  · rw [show relocType obj reloc = 1 by simp [relocType, kind, rX86_64_64]]
-    cases reloc; simp_all; rfl
+  simp only [readReloc, Nat.zero_add, offsetField, infoField, addendField, symbolField, typeField,
+    (relocKindOf_relocType hasKind).1, kept, idxOf_succ_range position, addendBack,
+    Bool.not_true, Bool.false_eq_true, ite_false]
+  rfl
 
 /-! ## The symbol table and relocation sections are found -/
 
@@ -1045,7 +1057,8 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     List.mapM (fun rela => do
         let sectionIdx ← objectIndex ((List.range obj.sections.length).map (· + 1)) rela.info
         (List.range (rela.size / entrySize)).mapM fun i =>
-          readReloc (relocatableBytes obj) ((List.range obj.symbols.length).map (· + 1)) sectionIdx
+          readReloc obj.machine (relocatableBytes obj) ((List.range obj.symbols.length).map (· + 1))
+            sectionIdx
             (rela.offset + i * entrySize))
       ((List.range (withRelocs obj).length).map fun j =>
         (fileHeaders obj).getD (obj.sections.length + j) default) =
@@ -1091,7 +1104,7 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     have sameSection := (List.mem_filter.mp chosen).2
     simp only [decide_eq_true_eq] at sameSection
     rw [readReloc_bytes ⟨wellFormed.relocs _ (List.mem_filter.mp chosen).1,
-      symbols_lt wellFormed, sameSection⟩]
+      symbols_lt wellFormed, sameSection, wellFormed.relocKinds _ (List.mem_filter.mp chosen).1⟩]
     simp only [List.getD_eq_getElem?_getD] at inside
     simp [List.getD_eq_getElem?_getD, inside]
 
@@ -1145,8 +1158,8 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     rw [relocatableBytes_eq, FileHeader.read_magic]
   have fileType : readLe (relocatableBytes obj) 16 2 = 1 := by
     rw [relocatableBytes_eq, FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl
-  have machine : readLe (relocatableBytes obj) 18 2 = machineX86_64 := by
-    rw [relocatableBytes_eq, FileHeader.read_machine]
+  have machine : Machine.ofNumber (readLe (relocatableBytes obj) 18 2) = some obj.machine := by
+    rw [relocatableBytes_eq, FileHeader.read_machine]; exact Machine.ofNumber_number _
   have shoff : readLe (relocatableBytes obj) 40 8 = headersOffset obj := by
     rw [relocatableBytes_eq, FileHeader.read_shoff _ _ (by
       simp only [relocatableHeader]; have := wellFormed.file; omega)]; rfl
@@ -1187,7 +1200,7 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   simp only [relocsOf_withRelocs, pure, Except.pure, Except.ok.injEq, normalize,
     Nat.add_sub_cancel]
   rw [Object.mk.injEq]
-  refine ⟨?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, rfl⟩
   · conv => rhs; rw [← map_range_getD obj.sections]
     simp only [List.map_map]; rfl
   · have ordered : (orderedSymbols obj).length = obj.symbols.length := by

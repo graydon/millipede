@@ -119,6 +119,18 @@ def SyscallSpec.linux : SyscallSpec where
     | 1, [_, _, len] => { inputs := [{ addrArg := 1, len }], output := none }
     | _, _ => { inputs := [], output := none }
 
+/-- The number of argument words of each modelled Linux system call, by its number on x86-64,
+which Core and every level down to Lin use to name a system call on every target. -/
+def linuxSyscallArity : Nat → Option Nat
+  | 0 => some 3
+  | 1 => some 3
+  | 60 => some 1
+  | 231 => some 1
+  | _ => none
+
+/-- Whether a system call, by its number on x86-64, ends the process. -/
+def linuxSyscallExits (number : Nat) : Bool := number = 60 || number = 231
+
 /-- What a system call or a call by symbol leaves behind: result words, memory and world. This is
 data. -/
 structure CallOutcome (width : Nat) where

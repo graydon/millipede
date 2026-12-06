@@ -3,6 +3,7 @@ module
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
 public import Millipede.Target.X64.SelCompose
+public import Millipede.Target.X64.Toolchain
 
 /-!
 # Composing the headline theorem
@@ -88,9 +89,9 @@ its linearized form, selection and the assembler accept the result, and the patc
 piece of the loaded code at the placement's address. This is proof-only evidence, the facts the build and
 the loader establish for one part. -/
 structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
-    (env : X64.MachEnv) (placement : X64.Placement) : Prop where
+    (env : X64.MachEnv) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn (Linearize.fn flatFn) = .ok allocated
+  backend : Backend.runFn X64.regConv (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted : ∃ (instrs : List X64.Instr) (asm : X64.AsmOut) (bytes : List UInt8),
     X64.select allocated = .ok instrs ∧ X64.assemble instrs = .ok asm ∧
@@ -107,12 +108,12 @@ def flatMeaning (ctx : Flat.Ctx 64) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
   let dataAddr : Nat := X64.dataAddrAt frame rsp
   ∃ (fuel : Nat) (out : Flat.Returned 64),
     flatFn.run ctx fuel dataAddr world args
-        (X64.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
+        (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
       .returned out ∧
     outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need : Nat}
+theorem realises_mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
     {weaker stronger :
       BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (sub : ∀ rsp machMem world args mem outcome, weaker rsp machMem world args mem outcome →
@@ -128,9 +129,9 @@ backend's passes keep it under the setting in which calls destroy the caller-sav
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
 meaning, by `X64.select_correct`. -/
 theorem flat_realises {flatFn : Flat.Fn}
-    {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : X64.Placement}
+    {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : Backend.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
+    (callees : X64.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
     X64.Realises env placement.code placement.codeBase (X64.stackNeed placement allocated)
       (flatMeaning { env := calls, oracle := env.oracle, syscalls := env.syscalls } flatFn
         allocated) := by

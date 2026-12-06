@@ -6,8 +6,9 @@ public import Millipede.Core.Memory
 /-!
 # ELF writer
 
-The writer gives the bytes of an ELF64 file for x86-64 Linux, either a relocatable object
-(`ET_REL`) from an `Obj.Object` or an executable from a linked `Obj.Image`. The model of each
+The writer gives the bytes of an ELF64 file for Linux on the object's machine, x86-64 or AArch64,
+either a relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked
+`Obj.Image`. The model of each
 file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and `writeRelocatable`
 and `writeExecutable` give the same bytes as a `ByteArray`, which `writeRelocatable_data` and
 `writeExecutable_data` state.
@@ -71,9 +72,6 @@ def StringTable.offset (table : StringTable) (index : Nat) : Nat :=
 
 /-! ## ELF constants -/
 
-/-- The x86-64 machine number, `EM_X86_64`. -/
-def machineX86_64 : Nat := 62
-
 /-- The size of the ELF64 file header. -/
 def fileHeaderSize : Nat := 64
 
@@ -101,6 +99,11 @@ def rX86_64_64 : Nat := 1
 @[inherit_doc rX86_64_64] def rX86_64_PC32 : Nat := 2
 @[inherit_doc rX86_64_64] def rX86_64_PLT32 : Nat := 4
 
+/-- Relocation types: `R_AARCH64_ABS64`, `R_AARCH64_PREL32` and `R_AARCH64_CALL26`. -/
+def rAArch64_ABS64 : Nat := 257
+@[inherit_doc rAArch64_ABS64] def rAArch64_PREL32 : Nat := 261
+@[inherit_doc rAArch64_ABS64] def rAArch64_CALL26 : Nat := 283
+
 /-- The section flags of a section kind: `SHF_ALLOC` with `SHF_EXECINSTR` for code and
 `SHF_WRITE` for data. -/
 def sectionFlags : SectionKind → Nat
@@ -124,6 +127,8 @@ def ident : List UInt8 :=
 structure FileHeader where
   /-- `ET_REL`, `ET_EXEC` or `ET_DYN` -/
   fileType : Nat
+  /-- the machine -/
+  machine : Machine
   /-- the entry address -/
   entry : Nat
   /-- the file offset of the program headers, or zero -/
@@ -139,7 +144,7 @@ structure FileHeader where
 
 /-- The 64 bytes of a file header. -/
 def FileHeader.bytes (header : FileHeader) : List UInt8 :=
-  ident ++ le 2 header.fileType ++ le 2 machineX86_64 ++ le 4 1 ++ le 8 header.entry ++
+  ident ++ le 2 header.fileType ++ le 2 header.machine.number ++ le 4 1 ++ le 8 header.entry ++
     le 8 header.phoff ++ le 8 header.shoff ++ le 4 0 ++ le 2 fileHeaderSize ++
     le 2 (if header.phnum = 0 then 0 else programHeaderSize) ++ le 2 header.phnum ++
     le 2 (if header.shnum = 0 then 0 else sectionHeaderSize) ++ le 2 header.shnum ++
@@ -203,16 +208,21 @@ def isTextSection (obj : Object) (index : Nat) : Bool :=
   | some sec => sec.kind = .text
   | none => false
 
-/-- The ELF relocation type of a relocation. A relative relocation to a function, which is an
-import or a symbol defined in code, is `R_X86_64_PLT32` as for a `call`, and any other relative
-relocation is `R_X86_64_PC32`. -/
+/-- The ELF relocation type of a relocation. On x86-64 a relative relocation to a function, which
+is an import or a symbol defined in code, is `R_X86_64_PLT32` as for a `call`, and any other
+relative relocation is `R_X86_64_PC32`. A kind the machine does not have is type 0, `R_*_NONE`,
+which no well-formed object holds. -/
 def relocType (obj : Object) (reloc : Reloc) : Nat :=
-  match reloc.kind with
-  | .abs64 => rX86_64_64
-  | .pc32 =>
+  match obj.machine, reloc.kind with
+  | .x86_64, .abs64 => rX86_64_64
+  | .x86_64, .pc32 =>
     match (obj.symbols[reloc.symbol]?).bind Symbol.def? with
     | none => rX86_64_PLT32
     | some place => if isTextSection obj place.1 then rX86_64_PLT32 else rX86_64_PC32
+  | .x86_64, .call26 => 0
+  | .aarch64, .abs64 => rAArch64_ABS64
+  | .aarch64, .pc32 => rAArch64_PREL32
+  | .aarch64, .call26 => rAArch64_CALL26
 
 /-- The 24 bytes of one relocation with addend. -/
 def relocBytes (obj : Object) (reloc : Reloc) : List UInt8 :=
@@ -313,7 +323,7 @@ def relocatableBytes (obj : Object) : List UInt8 :=
       ((List.range placed.length).zip placed |>.map fun entry =>
         sectionHeaderBytes (sectionNames.offset entry.1) entry.2).flatten
   let header : FileHeader :=
-    { fileType := 1, entry := 0, phoff := 0, phnum := 0, shoff := shoff,
+    { fileType := 1, machine := obj.machine, entry := 0, phoff := 0, phnum := 0, shoff := shoff,
       shnum := placed.length + 1, shstrndx := placed.length }
   header.bytes ++ placedBodies fileHeaderSize placed ++ zeros (shoff - contentEnd) ++ headers
 
@@ -379,7 +389,8 @@ def executableBytes (image : Image) : List UInt8 :=
   let headersEnd : Nat := fileHeaderSize + phnum * programHeaderSize
   let placed : List PlacedSegment := placeSegments headersEnd image.segments
   let header : FileHeader :=
-    { fileType := if image.positionIndependent then 3 else 2, entry := image.entry,
+    { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
+      entry := image.entry,
       phoff := fileHeaderSize, phnum := phnum, shoff := 0, shnum := 0, shstrndx := 0 }
   header.bytes ++ (placed.map loadHeaderBytes).flatten ++ stackHeaderBytes ++
     segmentBodies headersEnd placed

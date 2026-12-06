@@ -318,10 +318,12 @@ def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile
 defines at that name whatever namespace is open. -/
 def rootIdent (name : Name) : Ident := mkIdent (`_root_ ++ name)
 
-/-- The statement `f.spec` of a function: for all arguments, the normal form meets the
-postcondition when the precondition holds. The proofs of the function's own theorems state it of
-the definition `fn` that holds the body. -/
-def specStatement (info : FnDecl) (fn : Ident := mkCIdent info.name) : TermElabM Term := do
+/-- The statement `f.spec` of a function: for all arguments, and for every value of the
+parameters of a generic function, the normal form meets the postcondition when the precondition
+holds. The proofs of the function's own theorems state it of the definition `fn` that holds the
+body. -/
+def specStatement (info : FnDecl) (fn : Ident := mkCIdent info.name) : TermElabM Term :=
+  withParamsOf info do
   let binders ← paramBinders info.params
   let xs := info.paramIdents
   let f := fn
@@ -329,11 +331,12 @@ def specStatement (info : FnDecl) (fn : Ident := mkCIdent info.name) : TermElabM
   let post := mkCIdent (info.name ++ `Post)
   let r := mkIdent `__mp_r
   let parts ← tupleParts r info.finals.length
-  if binders.isEmpty then
+  -- a generic function's specification holds for every value of its parameters
+  forallParams info (← if binders.isEmpty then
     `(Std.WP.Triple $f ($pre) (fun $r:ident => $post $parts*) Lean.Order.bot)
   else
     `(∀ $binders*, Std.WP.Triple ($f $xs*) ($pre $xs*) (fun $r:ident => $post $xs* $parts*)
-        Lean.Order.bot)
+        Lean.Order.bot))
 
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
@@ -895,7 +898,8 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
 `f.safe` follows from `f.spec` and `f.denote_eq`, so this is an error rather than a goal left for
 `mp prove`, which proves only the specification. -/
 def safeLeftWithSpec (info : LocalFn) : CommandElabM Bool := do
-  return !info.effectful && (← hasTheorem (info.name ++ `spec)) &&
+  return !info.effectful && coreStated (← getEnv) info &&
+    (← hasTheorem (info.name ++ `spec)) &&
     !(← hasTheorem (info.name ++ `safe))
 
 /-- Prove the specification `f.spec` of the normal form with `tac` and tag it `@[spec]`. -/
@@ -1118,7 +1122,8 @@ declared one, and proves it as `f.cost_le`. The statement names the callees, so 
 public by name only. -/
 def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn := do
   let env ← getEnv
-  let calleeCost (sym : String) : Nat := ((findSym? env sym).map (·.costBound)).getD 0
+  let calleeCost (sym : String) : Nat :=
+    ((findSym? env sym).map (·.costBound)).getD ((instanceCost? env info.instances sym).getD 0)
   let bound := Core.Fn.costBound Millipede.declaredCostModel Core.Width.w64 info.body
   let inferred := bound.eval calleeCost
   let declared ← match written? with
@@ -1183,38 +1188,52 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   refuseTakenNames name
   let requires? : Option Term := stx[5].getOptional?.map fun r => ⟨r[1]⟩
   let ensures? : Option Term := stx[6].getOptional?.map fun e => ⟨e[1]⟩
-  let (info, body) ← liftTermElabM <|
+  -- a generic function is checked once, with its section variables as its parameters
+  let generic ← genericVars (stx[4].getArgs.push stx[9])
+  setGenericScope generic
+  let (info, body) ← runTerm (!generic.isEmpty) <|
     checkMpDef name stx[4].getArgs ⟨stx[9]⟩ ⟨stx[11]⟩ ensures?.isSome inline
+  let instances ← liftCoreM takeInstances
+  let info : LocalFn := { info with generic, instances,
+                                    body := { info.body with params := generic.map (·.2) } }
   -- a function that calls an extern, directly or through a callee, has no normal form
   let env ← getEnv
   let info := { info with
     effectful := info.callees.any fun c => (findFn? env c).any (·.effectful)
-    hasRequires := requires?.isSome }
+    hasRequires := requires?.isSome && generic.isEmpty }
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
-  liftTermElabM do
+  runTerm (!generic.isEmpty) do
     let core := coreName (← getEnv) name
     addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
     addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)
     addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
-    let pre ← elabContract info.params requires?
+    let pre ← generalizeVars (← elabContract info.params requires?)
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
-    let post ← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures?
+    let post ← generalizeVars (← elabContract (info.params ++ [(`result, info.result)] ++ primed)
+      ensures?)
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   unless info.effectful do defineNormalForm info.toFnDecl body (guarded := info.hasRequires)
   let cost? : Option Term := stx[7].getOptional?.map fun c => ⟨c[1]⟩
-  let info ← declareCost info cost?
-  withNamedQuotContext name "statements" (defineCoreStatements info)
-  unless info.effectful do withNamedQuotContext name "denote" (defineDenoteStatement info)
+  if !generic.isEmpty && cost?.isSome then
+    throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
+  let info ← if generic.isEmpty then declareCost info cost?
+    else pure { info with genericCost := genericCostOf (← getEnv) info }
+  let stated := coreStated (← getEnv) info
+  if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
+  unless info.effectful || !stated do withNamedQuotContext name "denote" (defineDenoteStatement info)
   modifyEnv fun env => addLocalFn env info
-  provePreOfSome info
+  if stated then provePreOfSome info
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM (autoTactic info.toFnDecl (loopCount body) info.callees)
   let specMsg ← if info.effectful then pure none else proveSpec info.toFnDecl auto
-  let coreMsgs ← proveCore info info.callees (if info.effectful then none else some auto)
+  let coreMsgs ← if stated then
+      proveCore info info.callees (if info.effectful then none else some auto)
+    else recordUnstated info
   sealBodies info.toFnDecl
+  setGenericScope []
   let msgs := specMsg.toList ++ coreMsgs
   let hint := if specMsg.isSome then
       [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
@@ -1243,6 +1262,7 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
     | throwErrorAt id "`{decl.name}` is defined in another module, which proves its theorems"
   let name := info.name
   let tac ← `(tactic| ($(⟨← withBodyIdent info.toFnDecl stx[4]⟩):tacticSeq))
+  setGenericScope info.generic
   withOwnBodies info.toFnDecl do
     if info.effectful then
       -- a function without a normal form has its safety goal proved directly
@@ -1253,11 +1273,13 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
         throwErrorAt id "the specification of `{name}` is already proved"
       if let some msg ← proveSpec info.toFnDecl tac then
         throwErrorAt id msg
-    let msgs ← proveCore info info.callees
+    let msgs ← if coreStated (← getEnv) info then proveCore info info.callees
+      else recordUnstated info
     unless msgs.isEmpty do
       if ← safeLeftWithSpec info then
         logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
       else
         logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
+  setGenericScope []
 
 end Millipede.Meta

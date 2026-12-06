@@ -43,7 +43,7 @@ structure CodeSite where
   /-- the machine -/
   env : X64.MachEnv
   /-- the code pieces in memory -/
-  code : List X64.CodePiece
+  code : List Backend.CodePiece
   /-- the address of the function's first instruction -/
   addr : Nat
   /-- the stack bytes a call may use, its return address included -/
@@ -58,7 +58,7 @@ def RealisesWithin (site : CodeSite) (cost : Option Nat)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
     X64.CodeIn site.env entry.mem site.code →
     X64.EntryOk site.addr args retAddr site.need entry rsp →
-    X64.MemView linMem entry.mem (fun a => hidden a || X64.inRange (rsp.toNat + 8 - site.need) site.need a) →
+    Backend.MemView linMem entry.mem (fun a => hidden a || Backend.inRange (rsp.toNat + 8 - site.need) site.need a) →
     (∀ addr, entry.undef addr = false) →
     meaning rsp entry.mem entry.world args linMem outcome →
     ∃ (steps : Nat) (final : X64.MachState), X64.stepN site.env steps entry = some final ∧
@@ -77,7 +77,7 @@ theorem RealisesWithin.realises {site : CodeSite} {cost : Option Nat}
     ⟨steps, final, ran, exit, inside⟩
 
 /-- Code that realises a Core meaning realises any meaning that gives fewer results. -/
-theorem RealisesCore.mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need : Nat}
+theorem RealisesCore.mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {sig : Core.Sig} {smaller larger : Core.FnMeaning}
     (sub : ∀ vals world r, smaller vals world = some r → larger vals world = some r)
     (realises : RealisesCore env code addr need cost sig larger) :
@@ -128,7 +128,7 @@ structure ProgramCode where
   /-- the machine -/
   env : X64.MachEnv
   /-- the code pieces the loaded memory holds -/
-  code : List X64.CodePiece
+  code : List Backend.CodePiece
   /-- the address of each symbol -/
   symbolAddr : String → Option Nat
   /-- the stack bytes a call of each symbol may use, its return address included -/
@@ -162,7 +162,7 @@ abbrev site (program : ProgramCode) (addr : Nat) (sym : String) : CodeSite :=
 
 /-- The placement of a function whose code is at `addr`, which reaches every symbol where the
 program places it. -/
-abbrev placementAt (program : ProgramCode) (addr : Nat) : X64.Placement :=
+abbrev placementAt (program : ProgramCode) (addr : Nat) : Backend.Placement :=
   { codeBase := addr, symbolAddr := program.symbolAddr, symbolStack := program.symbolStack,
     code := program.code }
 
@@ -245,8 +245,9 @@ structure FnBuild (program : ProgramCode) where
   /-- the stack its code needs is its symbol's -/
   stack : X64.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
-  declared : Driver.declare X64.linuxToolchain (Driver.fnCostModel X64.linuxToolchain core) known
-    src core allocated = .ok decl
+  declared : Driver.declare X64.linuxToolchain known
+    { published := src, core, model := Driver.fnCostModel X64.linuxToolchain core, allocated } =
+      .ok decl
   /-- its code is no longer than its cost model allows -/
   codeLength : Driver.checkCodeLength X64.linuxToolchain
     (Driver.fnCostModel X64.linuxToolchain core) core allocated = .ok ()
@@ -264,7 +265,7 @@ and the build checks that the code is no longer than the model allows for one pa
 body. -/
 def Pending.Cost.Statement : Prop :=
   ∀ (program : ProgramCode) (fn : FnBuild program), program.Ok →
-    (∀ sym ∈ X64.callSyms fn.allocated.code, program.Realises sym) →
+    (∀ sym ∈ Backend.callSyms fn.allocated.code, program.Realises sym) →
     X64.Realises program.env program.code fn.addr (program.symbolStack fn.src.name)
       (program.canonical fn.src.name) →
     RealisesWithin (program.site fn.addr fn.src.name) (program.symbolCost fn.src.name)
@@ -279,9 +280,9 @@ variable {program : ProgramCode}
 /-- The code of the symbols a function's code calls realises the canonical environment, as
 `X64.select_correct` asks, when each of those symbols realises its declaration. -/
 theorem calleesRealise (ok : program.Ok) (fn : FnBuild program)
-    (callees : ∀ sym ∈ X64.callSyms fn.allocated.code, program.Realises sym) :
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Realises sym) :
     X64.CalleesRealise program.env (program.placementAt fn.addr) program.calls
-      (X64.callSyms fn.allocated.code) where
+      (Backend.callSyms fn.allocated.code) where
   realise sym member addr found _ := (callees sym member addr found).realises
   realiseC sym _ addr entry _ isC := by rw [ok.noC addr] at isC; cases isC
   appends _ _ _ _ _ _ called := canonicalCalls_appends called
@@ -334,7 +335,7 @@ that into a realisation of its canonical meaning, and `Pending.Cost.Statement` b
 instructions. -/
 theorem realises (lower : Lower.Statement) (inline : Inline.Statement)
     (cost : Pending.Cost.Statement) (ok : program.Ok) (fn : FnBuild program)
-    (callees : ∀ sym ∈ X64.callSyms fn.allocated.code, program.Realises sym) :
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Realises sym) :
     program.Realises fn.src.name := by
   intro addr found
   have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
@@ -361,7 +362,7 @@ structure UnitBuild (program : ProgramCode) where
   fns : List (FnBuild program)
   /-- each function's code calls a function before it or an import -/
   calls : ∀ (index : Nat) (fn : FnBuild program), fns[index]? = some fn →
-    ∀ sym ∈ X64.callSyms fn.allocated.code,
+    ∀ sym ∈ Backend.callSyms fn.allocated.code,
       (∃ earlier < index, (fns[earlier]?.map (·.src.name)) = some sym) ∨
         ∃ decl ∈ imports, decl.name = sym
   /-- the inliner saw only the published bodies of the imports and the `inline` functions before -/
@@ -376,7 +377,7 @@ theorem UnitBuild.realises (lower : Lower.Statement) (inline : Inline.Statement)
     (unit : UnitBuild program)
     (imports : ∀ decl ∈ unit.imports, program.Realises decl.name) :
     ∀ fn ∈ unit.fns, program.Realises fn.src.name := by
-  let parts : List PartInfo := unit.fns.map fun fn => ⟨fn.src.name, X64.callSyms fn.allocated.code⟩
+  let parts : List PartInfo := unit.fns.map fun fn => ⟨fn.src.name, Backend.callSyms fn.allocated.code⟩
   have composed := realise_parts (Realises := program.Realises)
     (trusted := fun sym => ∃ decl ∈ unit.imports, decl.name = sym) (parts := parts)
     { inOrder := fun index part found sym member => by

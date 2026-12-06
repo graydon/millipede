@@ -80,11 +80,12 @@ theorem _root_.Millipede.Elf.FileHeader.read_fileType (header : FileHeader) (res
     (fits : header.fileType < 2 ^ 16) : readLe (header.bytes ++ rest) 16 2 = header.fileType := by
   simp_all [readLe_eq, FileHeader.bytes, ident, zeros, take_le_append, Linker.leValue_le]
 
-/-- The machine of a file header reads back as x86-64. -/
+/-- The machine of a file header reads back as its number. -/
 theorem _root_.Millipede.Elf.FileHeader.read_machine (header : FileHeader) (rest : List UInt8) :
-    readLe (header.bytes ++ rest) 18 2 = machineX86_64 := by
+    readLe (header.bytes ++ rest) 18 2 = header.machine.number := by
+  have fits : header.machine.number < 2 ^ 16 := by cases header.machine <;> decide
   simp [readLe_eq, FileHeader.bytes, ident, zeros, drop_le_append, take_le_append,
-    Linker.leValue_le, machineX86_64]
+    Linker.leValue_le, fits]
 
 /-- The entry of a file header reads back, when it fits in 64 bits. -/
 theorem _root_.Millipede.Elf.FileHeader.read_entry (header : FileHeader) (rest : List UInt8)
@@ -238,8 +239,8 @@ def placedSegments (image : Image) : List PlacedSegment :=
 
 /-- The file header the writer gives an image. -/
 def executableHeader (image : Image) : FileHeader :=
-  { fileType := if image.positionIndependent then 3 else 2, entry := image.entry,
-    phoff := fileHeaderSize, phnum := image.segments.length + 1, shoff := 0, shnum := 0,
+  { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
+    entry := image.entry, phoff := fileHeaderSize, phnum := image.segments.length + 1, shoff := 0, shnum := 0,
     shstrndx := 0 }
 
 /-- The bytes the writer puts before the first segment: the file header and the program
@@ -395,8 +396,8 @@ theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} :
 /-- When the loader succeeds on a file, the state it gives maps each loadable program header the
 file holds and the stack, and starts at the entry the file header holds plus the bias. The proof
 splits each check of `load` and keeps the branch that does not throw. -/
-theorem load_ok {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
-    (loads : load config file = .ok loaded) :
+theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load machine config file = .ok loaded) :
     let bias : Nat := if readLe file 16 2 = 3 then config.loadBias else 0
     let headers : List ProgramHeader := (List.range (readLe file 56 2)).map fun i =>
       readProgramHeader file (readLe file 32 8 + i * programHeaderSize)
@@ -462,7 +463,7 @@ bytes, its memory size and its kind's permissions, after it the stack, and execu
 the image's entry plus the bias. The bias is the configuration's when the image is position
 independent and zero otherwise. The proof reads every field `load_ok` names back from the file. -/
 theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : image.Fits) :
-    ∀ loaded, load config (executableBytes image) = .ok loaded →
+    ∀ loaded, load image.machine config (executableBytes image) = .ok loaded →
       loaded = Loaded.ofImage config image := by
   intro loaded loads
   -- every field of the file header that the load reads holds what the writer put there

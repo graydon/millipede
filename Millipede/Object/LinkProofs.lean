@@ -38,6 +38,10 @@ abbrev leValue : List UInt8 → Nat := Core.Layout.bytesToNat
 def signed32 (value : Nat) : Int :=
   if value < 2 ^ 31 then value else (value : Int) - 2 ^ 32
 
+/-- The signed number a 26-bit two's complement field holds. -/
+def signed26 (value : Nat) : Int :=
+  if value < 2 ^ 25 then value else (value : Int) - 2 ^ 26
+
 /-- The little-endian bytes of the low `count` bytes of a number read back as the number modulo
 `256 ^ count`. -/
 theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 ^ count :=
@@ -54,6 +58,8 @@ def FieldHolds (request : FieldRequest) (field : List UInt8) : Prop :=
   | .pc32 => field.length = 4 ∧
       signed32 (leValue field) = request.target + request.addend - request.place
   | .abs64 => field.length = 8 ∧ (leValue field : Int) = request.target + request.addend
+  | .call26 => field.length = 4 ∧ leValue field / 2 ^ 26 = call26Opcode / 2 ^ 26 ∧
+      4 * signed26 (leValue field % 2 ^ 26) = request.target + request.addend - request.place
 
 /-- The field `relocField` writes for a request holds what the request's kind asks for. The proof
 reads the little-endian bytes back with `leValue_le` and checks the range by `omega`. -/
@@ -82,6 +88,17 @@ theorem relocField_holds {request : FieldRequest} {positionIndependent : Bool}
         rw [leValue_le]
         omega
       · cases written
+  | call26 =>
+    simp only [relocField] at written
+    simp only [FieldHolds]
+    split at written
+    · cases written
+      refine ⟨length_le 4 _, ?_⟩
+      rw [leValue_le, signed26, call26Opcode]
+      constructor
+      · omega
+      · split <;> omega
+    · cases written
 
 /-! ## Patching -/
 
@@ -697,7 +714,9 @@ theorem link_field (linked : Linked) (site : RelocSite linked.objects)
       · rename_i segments segmentsOk
         split at linkedOk
         · cases linkedOk
-        · simp only [pure, Except.pure, Except.ok.injEq] at linkedOk
+        · split at linkedOk
+          · cases linkedOk
+          simp only [pure, Except.pure, Except.ok.injEq] at linkedOk
           subst linkedOk
           refine ⟨resolution, resolved, ?_⟩
           have ⟨runPlaced, kinds⟩ := layoutRuns_runPlaced checked run runMem

@@ -25,6 +25,7 @@ one argument word fewer in the event of `simCalls` makes it fail on `call8`.
 namespace Millipede.X64.Tests.SelectSim
 
 open Millipede.Tests.SelectSamples
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 open Millipede.X64.Tests.SelectExample
 
 /-- The entry of `c_sum8`, which takes eight words, two of them on the stack. -/

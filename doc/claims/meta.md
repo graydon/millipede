@@ -21,3 +21,10 @@ gives a result its precondition held. `swapPair` and `twoKinds` of `Millipede/Te
 `pushDigit` of `Millipede/Examples/MultiB.lean`, which calls a function of another module, are
 the tests, and `offByOne` and `badCall` there are functions whose `safe` is false and stays
 unproved.
+
+A generic function, and a function that calls an instance of one or a function without Core
+statements, gets no Core statements yet, so it has no `denote_eq`, `safe` or `contract`, which
+`#mp_open` lists. Its module's unit is marked unproved, and `mp build` links a program that uses
+it only when marked `unproved`. Stating them needs `f.coreSpec` and `f.Agrees` under the section
+variables, and a caller's statements at the instance's arguments. The program `generic` of
+`Millipede/Examples/Generic*.lean` is linked so.
