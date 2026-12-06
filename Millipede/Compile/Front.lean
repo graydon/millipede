@@ -6,6 +6,7 @@ public import Millipede.Compile.Abi
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
 public import Millipede.Compile.BorrowSound
+public import Millipede.Compile.BorrowSoundGood
 public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.LowerCorrect

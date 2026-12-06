@@ -79,6 +79,17 @@ states of `kindOf` and `bump` is the first step for each.
   reference, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
-  functions, each of which breaks it, and of accepted ones, which keep it. The proof is blocked
-  by an invariant that relates the borrow checker's loans and live variables at each term to the
-  paths that the references in the store hold, preserved by every arm of `Core.Exp.eval`.
+  functions, each of which breaks it, and of accepted ones, which keep it.
+  `Millipede.Borrow.NoAlias.statement_of_preserved` proves it from the statement below, by
+  `Millipede.Borrow.NoAlias.good_sound`, which proves that a visit at which the invariant holds
+  and whose call the checks accept passes no two conflicting arguments.
+- `Millipede.Borrow.NoAlias.Preserved.Statement`: every visit of a run of a function that passes
+  the checks is good, `Millipede.Borrow.NoAlias.CVisit.good`: the invariant
+  `Millipede.Borrow.NoAlias.Ghost.inv` holds with the checker's loans and live variables that
+  `Millipede.Borrow.NoAlias.cvisits` gives the visit, and the checks accept its term.
+  `Millipede/Tests/BorrowHoles.lean` evaluates it at every visit of the accepted examples, with
+  and without parameters, and shows that it fails without the loans. Blocked by its proof by
+  induction over the term, one lemma per constructor of `Core.Exp`, carrying the places the
+  term's value points at as `Borrow.borrowExp` gives them, and by a lemma that the type check
+  gives each value the shape of its type, so that a value of a type without references holds
+  none.

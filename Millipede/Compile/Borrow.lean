@@ -394,16 +394,18 @@ def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
   | some v => some v.ty
   | none => none
 
+/-- The index of an atom's variable, if it is one. -/
+def atomVar : Atom → Option Nat
+  | .var idx => some idx
+  | _ => none
+
 /-- Refuse a call that passes one variable twice when it is an exclusive reference or slice,
 because the callee would see two exclusive references to one place. -/
 def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit := do
-  let vars := args.filterMap fun | .var idx => some idx | _ => none
+  let vars := args.filterMap atomVar
   for idx in vars do
-    match varTy ctx idx with
-    | some (.ref true _) | some (.slice true _) =>
-      if vars.count idx > 1 then
-        throw s!"the exclusive reference {idx} is passed twice to one call"
-    | _ => pure ()
+    if ((varTy ctx idx).map Ty.isExclusive).getD false && vars.count idx > 1 then
+      throw s!"the exclusive reference {idx} is passed twice to one call"
 
 mutual
 /-- The roots of the places that a term borrows exclusively, directly or through a reference

@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Compile.BorrowSound
-meta import Millipede.Compile.BorrowSound
+public import Millipede.Compile.BorrowSoundInv
+meta import Millipede.Compile.BorrowSoundInv
 
 /-!
 # Tests of how references flow through the checks
@@ -418,5 +418,35 @@ def finishes (f : Fn) (args : List Val := []) : Bool := (f.meaning runCtx args [
 #guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
   assignOfCall, payloadField].all
   fun f => keeps f && finishes f
+
+/-! ## The invariant on the examples -/
+
+/-- Whether every visit of a run of a function is good: the invariant holds with the checker's
+state at it, and the checks accept its term in that state. `forget` changes the checker's state
+first, to show that the invariant depends on it. -/
+def allGood (f : Fn) (args : List Val := [])
+    (forget : Borrow.NoAlias.Ghost → Borrow.NoAlias.Ghost := id) : Bool :=
+  (Borrow.NoAlias.fnCVisits runCtx callable f args []).all fun cv =>
+    { cv with ghost := forget cv.ghost }.good
+
+/-- Two parameters reborrowed and passed to one call, which is legitimate. -/
+def reborrowParams : Fn where
+  name := "reborrowParams"
+  sig := twoSig
+  body :=
+    .letIn (.ref true .u64) (.borrow true (.deref (.var 1))) <|
+    .letIn (.ref true .u64) (.borrow true (.deref (.var 1))) <|
+    callTwo 1 0
+
+#guard accepts reborrowParams callable
+
+-- every visit of the accepted functions is good, with or without parameters
+#guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
+  assignOfCall, payloadField].all (allGood ·)
+#guard allGood reborrowParams [.u64 1, .u64 2] && allGood writeTwo [.u64 1, .u64 2] &&
+  allGood bump [.u64 1] && allGood mix [.u64 1, .u64 2]
+-- without the loans the invariant fails where a variable holds a reference into another's cell
+#guard !allGood pairApart (forget := fun g => { g with loans := [] })
+#guard !allGood reborrowThenOriginal (forget := fun g => { g with loans := [] })
 
 end Millipede.Tests.BorrowHoles
