@@ -671,10 +671,7 @@ theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : 
   have test := head.test ok
   simp only [below, ite_true] at test
   have one : (Flat.Operand.slot r.code.test).eval (fst.frame.set r.code.test 1) ≠ 0 := by
-    simp only [Flat.Operand.eval, Frame.set_slots, ite_true]
-    intro h
-    have := congrArg BitVec.toNat h
-    simp [ok.bits] at this
+    simp [Flat.Operand.eval, ← BitVec.toNat_inj, ok.bits]
   exact Ends.seqs_cons test (Ends.seqs_cons (Reaches.ite_true one (Reaches.skip _))
     (Ends.seqs_cons store ends))
 
