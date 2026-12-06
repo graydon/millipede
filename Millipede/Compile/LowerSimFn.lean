@@ -606,6 +606,51 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       subst sigResult
       exact ⟨vals', fstF, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp), returns, invF⟩
     | stuck | outOfFuel => rw [hx] at finish; exact finish.elim
-  sorry
+  -- the whole run of the lowered function returns those words
+  obtain ⟨-, fuelAll, ran⟩ : Ends flat flatFn.body e.start (.ret vals' fstF) := by
+    rw [show flatFn.body = _ from (congrArg Flat.Fn.body lowered).symm]
+    exact Ends.seqs_cons reachP (Ends.seqs_cons reachQ (Ends.seqs_cons reachI ends))
+  have ran' : Flat.exec flat fuelAll flatFn.body
+      { frame := Flat.Frame.entry (words.map (BitVec.ofNat width.bits)) dataAddr,
+        mem := { mem with regions := frameRegion dataAddr flatFn.dataBytes :: mem.regions },
+        world, cost := 0 } = .ret vals' fstF := ran
+  have len : vals'.length = flatFn.results := by
+    have := resultRepresents_length returns
+    rw [List.length_map] at this; rw [this, ← lowered]; rfl
+  have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by
+    rw [List.length_map, ok.parts.1, ← lowered]
+  refine ⟨⟨vals', leaveFrame fstF.mem dataAddr flatFn.dataBytes, fstF.world⟩,
+    ⟨fuelAll, fstF.cost, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
+  · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
+      enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
+    simp [ran', len]
+  · -- the result, through the hidden pointer when there is one, the first word
+    rw [resultRepresents_words (w := e.run.hidden) fun b h => by
+      obtain ⟨rest, hw, -⟩ := ok.hiddenSpan h; show e.words.head? = _; rw [hw]; rfl]
+    exact returns
+  · -- the final values, which the targets' cells hold
+    have spans := ok.parts.2.2.2.2
+    show finalsRepresent width (leaveFrame fstF.mem dataAddr flatFn.dataBytes) f.sig.params
+      e.view.spans finals = true
+    rw [spans]
+    let sc : Scope :=
+      { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
+        result := conv.result, hiddenSlot := 0 }
+    refine finals_represent (next := 0) (homeOf := homeIn e.run sc)
+      (fst := { fstF with mem := leaveFrame fstF.mem dataAddr flatFn.dataBytes }) hen
+      (ok.targets hen) (fun k c h => ?_) finalsOk _
+    have lt := (List.getElem?_eq_some_iff.1 h).1
+    have cell : cellAt (cellsOf e.run sc) k = some c := by
+      rw [cellsOf, show e.run.targets = (targetCells e.fn.sig.params e.vals e.args.spans).reverse
+        from rfl, cellAt_targets lt]
+      exact h
+    obtain ⟨klt, idx⟩ := cellAt_index cell
+    have same : out.state.cells.length = (cellsOf e.run sc).length := invF.cells.1
+    obtain ⟨v, hv⟩ : ∃ v, out.state.cells[(cellsOf e.run sc).length - 1 - k]? = some v :=
+      ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    exact ⟨v, by rw [Nat.zero_add, State.cellAt_index (by omega), same]; exact hv,
+      (invF.cells.2 _ _ _ idx hv).congrMem rfl fun _ _ _ _ => rfl⟩
+  · show (fstF.mem.regions.erase _) = mem.regions
+    rw [invF.regions]; exact List.erase_cons_head _ _
 
 end Millipede.Lower.Sim

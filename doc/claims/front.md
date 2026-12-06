@@ -9,7 +9,11 @@ compiled examples before any proof is attempted.
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
   slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
-  proves it from the statements below.
+  proves it from the statements below and `Millipede.Lower.Sim.fn_sim`, which proves that a
+  lowered function realises its Core meaning when its body simulates: the body starts from the
+  relation `Millipede.Lower.Sim.Entry.Ok.paramsInv` builds at entry, with the borrow checker's
+  guarantee from `Millipede.Borrow.NoAlias.statement`, and its result is returned from a fresh
+  temporary by `Millipede.Lower.Sim.emitReturn_ends`.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
   on which it failed, each now refused by the checks or compiled correctly.
@@ -65,11 +69,6 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
   an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
   offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
-- `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
-  simulates. Blocked by the construction of the run's cells at
-  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the
-  functions the body calls give back no reference, which `Lower.Premises` gives only through
-  their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of

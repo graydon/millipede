@@ -11,7 +11,8 @@ public import Millipede.Compile.LowerSimFn
 # lower's correctness from its parts
 
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
-constructs and of a whole function, which `Parts` collects.
+constructs, which `Parts` collects, and `fn_sim`, which makes a function whose body simulates
+realise its Core meaning.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
 statement of its construct or a proved theorem such as `ret_sim`, `loop_sim` or `letIn_sim`. The
 constructs still open are stated here. `ret_sim` proves that `return` simulates: `atomSrc_found`
@@ -81,18 +82,8 @@ def Assign.Statement : Prop :=
 arguments' places. -/
 def Call.Statement : Prop := ∀ width callee sig args, ExpSim width (.call callee sig args)
 
-/-- A lowered function realises its Core function when its body simulates, under the premises of
-`Lower.Statement`. -/
-def Fn.Statement : Prop :=
-  ∀ (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
-    (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool),
-    ExpSim width f.body →
-    lowerFn width f = .ok flatFn →
-    Premises width core flat f flatFn dataAddr free →
-    Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr)
-
-/-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
-one for a whole function. This is proof-only evidence. -/
+/-- The simulation statements `Lower.Statement` is proved from, one for each open Core construct.
+This is proof-only evidence. -/
 structure Parts : Prop where
   /-- reading a place -/
   read : Read.Statement
@@ -114,8 +105,6 @@ structure Parts : Prop where
   assign : Assign.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
-  /-- a whole function -/
-  fn : Fn.Statement
 
 mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
@@ -153,12 +142,10 @@ theorem armsSim (parts : Parts) (width : Width) : (arms : ExpList) → ArmsSim w
   | .cons arm rest => ⟨expSim parts width arm, armsSim parts width rest⟩
 end
 
-/-- `Lower.Statement` follows from the simulation statements of the constructs and of a whole
-function: the body of every function simulates by `expSim`, and `Fn.Statement` makes the
-function realise its Core meaning. -/
+/-- `Lower.Statement` follows from the simulation statements of the constructs: the body of every
+function simulates by `expSim`, and `fn_sim` makes the function realise its Core meaning. -/
 theorem statement_of_parts (parts : Parts) : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-    parts.fn width core flat f flatFn dataAddr free (expSim parts width f.body)
-      lowered premises
+    fn_sim width core flat f flatFn dataAddr free (expSim parts width f.body) lowered premises
 
 end Millipede.Lower.Sim
