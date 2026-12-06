@@ -80,8 +80,10 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
   its own body, the arguments hold no reference, and the functions the body and those `inline`
   functions call give back no reference when passed none, `Millipede.Inline.RefFree`.
-  `Millipede.Inline.statement_of_call` proves it from the two claims below, by
-  `Millipede.Inline.inlineExp_eval`, which follows the run of the body.
+  `Millipede.Inline.statement_of_call` proves it from the claim below, by
+  `Millipede.Inline.inlineExp_eval`, which follows the run of the body, and by
+  `Millipede.Borrow.NoAlias.callArgs`, which says that each call in the run passes a reference
+  for each reference parameter and values without references.
   `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined and on a
   call with two arguments in a context where only the callee means its body, and shows on
   `pickLast` that it fails for an argument of an array type that holds a slice.
@@ -93,19 +95,11 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   back, so its proof needs no fact about the caller. Blocked by the fact that a checked body runs
   the same way when its frame sits higher in the store, with every reference moved by the same
   number of levels, which holds of any run whose calls pass values without references, and by
-  the invariant of the next claim applied to the callee's own run, which says its calls do; and
+  `Millipede.Borrow.NoAlias.callArgs` applied to the callee's own run, which says its calls do; and
   by following the substitute's copies and write-back against `Core.State.writeBack`.
   `Millipede/Tests/FrontInline.lean` checks it on calls of `bump` and `sub2`, and shows on
   `fromPair` and `repoint` that a substitute keeps the result of a call passed two references to
   one place.
-- `Millipede.Inline.RefArgs.Statement`: in every run of a function that passes the checks, from
-  arguments without references and with callees that give back none when passed none, each call
-  passes a reference value for each reference parameter and values without references. Blocked
-  by an invariant of runs: a variable of a reference, a slice or a double borrow's pair holds
-  one, whose references name cells below its own whose types hold no reference, every other cell
-  holds no reference, and the value of a block points below the variables it binds, which is
-  what the borrow checker's `escape` ensures. `Millipede/Tests/FrontInline.lean` shows on
-  `clobber` that the statement fails for an argument that holds a slice.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
   arguments without references and when the functions its body calls give back no reference
   when passed none, every call is passed exclusive references and slices that overlap no other argument
