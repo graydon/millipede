@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimPlace
+public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimValue
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind

@@ -95,14 +95,16 @@ def Cell.isRef (cell : Cell) : Bool :=
   | _ => false
 
 /-- The address of the part of a value of type `ty` at address `addr` that a list of field and
-element numbers selects, and the part's type. -/
+element numbers selects, and the part's type, or `none` when a field does not exist or an index
+is out of range, so that a value of the type has a part at every list it accepts. -/
 def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
   | ty, addr, [] => some (addr, ty)
   | .struct fields _, addr, k :: rest =>
     match fields.get? k, (fields.fieldOffsets width)[k]? with
     | some fty, some off => selAddr width fty (addr + off) rest
     | _, _ => none
-  | .arr elem _, addr, i :: rest => selAddr width elem (addr + i * elem.size width) rest
+  | .arr elem len, addr, i :: rest =>
+    if i < len then selAddr width elem (addr + i * elem.size width) rest else none
   | _, _, _ :: _ => none
 
 /-- The cell at a level of the store, counted from the oldest, given the cells innermost
