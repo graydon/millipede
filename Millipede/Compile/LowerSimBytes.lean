@@ -278,7 +278,8 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
     {st : Flat.State w} (ok : WordReadOk alloc st size src offset dst) :
     ∃ st', Reaches ctx code st st' ∧
       OnlyFresh alloc { st with frame := st.frame.set dst (BitVec.ofNat w
-        (Layout.bytesToNat (st.mem.readBytes ((st.frame.slots src).toNat + offset) size))) } st' := by
+        (Layout.bytesToNat (st.mem.readBytes ((st.frame.slots src).toNat + offset) size))) }
+      st' := by
   obtain ⟨bits, srcLt, dstLt, apart, small, fits, readable⟩ := ok
   subst bits
   simp only [bytesToWord, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
@@ -490,8 +491,8 @@ theorem Ends.seqs_stop {ys : List Flat.Stmt} (first : Ends ctx s st out)
 theorem Ends.br (st : Flat.State w) (depth : Nat) : Ends ctx (.br depth) st (.branch depth st) :=
   ⟨by simp, 1, rfl⟩
 
-theorem Ends.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0) (h : Ends ctx b st out)
-    : Ends ctx (.ite cond a b) st out :=
+theorem Ends.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0)
+    (h : Ends ctx b st out) : Ends ctx (.ite cond a b) st out :=
   let ⟨fueled, fuel, e⟩ := h
   ⟨fueled, fuel + 1, by simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
 
@@ -723,7 +724,8 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
         rw [readBytes_length]; rcases apart with h | h | h <;> omega)]
     have loaded := Reaches.load (ctx := ctx) (st := mid) (dst := r.temp) (width := width)
       (base := .slot r.srcBase) (offset := r.srcOffset + o) (addr := copy.src + (r.start + o))
-      (by rw [Flat.Operand.eval, srcSame]; exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
+      (by rw [Flat.Operand.eval, srcSame]
+          exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
       (by rw [midMem]; simpa [ByteCopy.after, Nat.add_assoc] using
             readable_within readable (show r.start + o + width.bytes ≤ copy.size by omega))
     -- the stored word is the source's bytes
@@ -732,7 +734,8 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
       rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
       exact Nat.pow_le_pow_right (by decide) (by omega)
     let word : Word 64 := BitVec.ofNat 64 (mid.mem.readNat (copy.src + (r.start + o)) width.bytes)
-    have stored := Reaches.store (ctx := ctx) (st := { mid with frame := mid.frame.set r.temp word })
+    have stored := Reaches.store (ctx := ctx)
+      (st := { mid with frame := mid.frame.set r.temp word })
       (width := width) (base := .slot r.dstBase) (src := .slot r.temp)
       (offset := r.dstOffset + o) (addr := copy.dst + (r.start + o))
       (by simp only [Flat.Operand.eval, Frame.set_slots, dstApart, ite_false, dstSame]
@@ -883,9 +886,11 @@ theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State
         (r := ⟨c.temp, c.src, c.srcOffset, c.dst, c.dstOffset, 8 * i, 8⟩)
         ⟨rfl, ok, by dsimp only; omega, mem, srcAt', dstAt', Ne.symm tSrc, Ne.symm tDst⟩
       rw [show PiecesRun.code _ = [.load c.temp .w8 (.slot c.src) c.srcOffset,
-        .store .w8 (.slot c.dst) c.dstOffset (.slot c.temp)] by simp [PiecesRun.code, pieces]] at copied
-      have kept : ∀ n, n ≠ c.temp → n ≠ c.test → frame'.slots n = st.frame.slots n := fun n t e => by
-        rw [same'.2 n (by simpa using t)]; simp [st₁, e]
+        .store .w8 (.slot c.dst) c.dstOffset (.slot c.temp)] by
+          simp [PiecesRun.code, pieces]] at copied
+      have kept : ∀ n, n ≠ c.temp → n ≠ c.test → frame'.slots n = st.frame.slots n :=
+        fun n t e => by
+          rw [same'.2 n (by simpa using t)]; simp [st₁, e]
       -- the addresses and the counter advance, and the body branches back
       refine ⟨_, Ends.seqs_cons tested (Ends.seqs_cons passed (Ends.seqs_cons copied
         (Ends.seqs_cons (Reaches.bin _ _ _ _ _) (Ends.seqs_cons (Reaches.bin _ _ _ _ _)
