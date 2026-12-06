@@ -26,9 +26,9 @@ argument word.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists
 from its entry to its return, placed by the stack oracle in the free stack, a set of addresses
-that no region of the caller's memory covers. A callee writes, among the bytes its caller can
-reach, only the targets of its exclusive references and slices and its hidden result buffer, and
-it leaves the regions as they were. `Realises` packs these conditions for one Core meaning and
+that no region of the caller's memory covers. Outside the free stack a callee writes only the
+targets of its exclusive references and slices and its hidden result buffer, and it leaves the
+regions as they were, so what it leaves there is determined by its result and final values. `Realises` packs these conditions for one Core meaning and
 one Flat meaning, and `Lower.Statement` says that a lowered function realises its Core function
 whenever its callees realise theirs.
 
@@ -202,18 +202,18 @@ def finalsRepresent (width : Width) (mem : Memory) : List Ty → List Span → L
       | [] => false
     | _ => finalsRepresent width mem tys spans finals
 
-/-- A call may change the bytes of an address only when it lies in an exclusive span passed to
-the call or in no region of the memory, and it leaves the regions as they were. -/
-def Untouched (spans : List Span) (mem mem' : Memory) : Prop :=
+/-- A call may change the byte at an address only when it lies in an exclusive span passed to the
+call or in the free stack, and it leaves the regions as they were. Every other byte, inside a
+region or not, keeps its value, so what a call leaves is determined outside the free stack. -/
+def Untouched (free : Nat → Bool) (spans : List Span) (mem mem' : Memory) : Prop :=
   mem'.regions = mem.regions ∧
-    ∀ a, (mem.regions.any fun region => region.contains a) = true →
-      (∀ span ∈ spans, span.exclusive → span.contains a = false) →
+    ∀ a, free a = false → (∀ span ∈ spans, span.exclusive → span.contains a = false) →
       mem'.bytes a = mem.bytes a
 
 /-- What a call leaves behind represents what the Core call gives back: the same events, result
 words and memory that represent the result, memory that holds the final values of the exclusive
-references and slices, and no change outside the passed spans. -/
-structure Represents (width : Width) (sig : Sig) (conv : Convention)
+references and slices, and no change outside the passed spans and the free stack. -/
+structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : Convention)
     (words : List Nat) (mem : Memory) (spans : List Span) (r : CallResult)
     (out : CallOutcome width.bits) : Prop where
   /-- the events are the Core call's -/
@@ -224,7 +224,7 @@ structure Represents (width : Width) (sig : Sig) (conv : Convention)
   /-- memory holds the final values of the exclusive references and slices -/
   finals : finalsRepresent width out.mem sig.params spans r.finals = true
   /-- nothing else changes -/
-  untouched : Untouched spans mem out.mem
+  untouched : Untouched free spans mem out.mem
 
 /-- A Flat meaning realises a Core meaning for a signature, given the free stack `free`: for
 every call whose words and memory represent the Core arguments, whose memory has no region that
@@ -238,7 +238,7 @@ def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning
       (∀ a, free a = true → (mem.regions.any fun region => region.contains a) = false) →
       core vals world = some r →
       ∃ out, flat world words mem out ∧
-        Represents width sig conv words mem (callView width sig conv vals words mem).spans r out
+        Represents width free sig conv words mem (callView width sig conv vals words mem).spans r out
 
 /-- A Flat environment realises a Core environment for the symbols and signatures a module
 calls: each callee's Flat meaning realises its Core meaning, with the free stack `free`. -/

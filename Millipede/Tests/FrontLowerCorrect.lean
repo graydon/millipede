@@ -110,7 +110,7 @@ def check (f : Fn) (dataAddr : Nat) (vals : List Val) (words : List Nat) (mem : 
           (out.results.map (·.toNat)) out.mem &&
         finalsRepresent .w64 out.mem f.sig.params view.spans r.finals &&
         out.mem.regions == mem.regions &&
-        (List.range 20480).all fun a => !mem.regions.any (·.contains a) ||
+        (List.range 20480).all fun a => free a ||
           view.spans.any (fun span => span.exclusive && span.contains a) ||
           out.mem.bytes a == mem.bytes a
     | _, _ => false
