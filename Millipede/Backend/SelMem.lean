@@ -181,15 +181,16 @@ theorem of_regWrites {regs : List t.Reg} {state next : t.State} (writes : t.RegW
     t.Writes regs [] state next :=
   ⟨writes, fun _ _ => by rw [mem], by rw [mem], fun _ => defined⟩
 
-/-- A frame word apart from every word written reads as it did, when the stack pointer is kept
-and every byte is defined. -/
+/-- A frame word whose address is apart from every word written reads as it did, when the stack
+pointer is kept and every byte is defined. -/
 theorem slot_apart {regs : List t.Reg} {words : List Nat} {state next : t.State}
     (writes : t.Writes regs words state next) {base : BitVec 64}
     (spNext : t.regs next t.sp = some base) (sp : t.regs state t.sp = some base)
-    (defined : ∀ a, t.undef state a = false) {offset : Nat} (fits : base.toNat + offset < 2 ^ 64)
-    (apart : ∀ w ∈ words, base.toNat + offset + 8 ≤ w ∨ w + 8 ≤ base.toNat + offset) :
+    (defined : ∀ a, t.undef state a = false) {offset : Nat}
+    (apart : ∀ w ∈ words, (base + BitVec.ofNat 64 offset).toNat + 8 ≤ w ∨
+      w + 8 ≤ (base + BitVec.ofNat 64 offset).toNat) :
     t.spotValue next (.slot offset) = t.spotValue state (.slot offset) := by
-  simp only [spotValue, spNext, sp, Option.bind_some, wordAt, wordAt_addr base fits]
+  simp only [spotValue, spNext, sp, Option.bind_some, wordAt]
   exact load8_congr writes.regions (fun i lt => writes.bytes _ fun w hw => by
     have := apart w hw; omega) (fun i _ => by rw [writes.defined defined, defined])
 

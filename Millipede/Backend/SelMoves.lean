@@ -33,16 +33,15 @@ structure MoveSpots (t : SelTarget) where
   known : List (Spot t.Reg)
 
 /-- The spots a set of moves may name, laid out so a move writes no other: registers that are not
-scratch registers but for the temporary, and frame words that do not wrap and are equal or do not
-overlap. This is proof-only evidence. -/
+scratch registers but for the temporary, and frame words whose addresses, wrapping at 64 bits, do
+not overlap a different word that a move may write. This is proof-only evidence. -/
 structure SpotsApart (t : SelTarget) (place : t.MoveSpots) : Prop where
   /-- no register is a scratch register but the temporary -/
   regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp
-  /-- every frame word lies below the end of the address space -/
-  fits : ∀ o, Spot.slot o ∈ place.spots → place.base.toNat + o + 8 ≤ 2 ^ 64
-  /-- two different frame words do not overlap -/
+  /-- a frame word does not overlap a different word of the frame -/
   apart : ∀ o o', Spot.slot o ∈ place.spots → Spot.slot o' ∈ place.spots → o ≠ o' →
-    o + 8 ≤ o' ∨ o' + 8 ≤ o
+    o' + 8 ≤ place.size → (place.base + BitVec.ofNat 64 o).toNat + 8 ≤ place.base.toNat + o' ∨
+      place.base.toNat + o' + 8 ≤ (place.base + BitVec.ofNat 64 o).toNat
 
 /-- The state moves between spots of `place` start from: the spots are apart and contain the
 known ones and the destinations, every destination may be written, every known spot holds its
@@ -106,15 +105,14 @@ theorem moveTo_kept {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {pla
         · exact laws.temp_ne_moveScratch h.symm
       · exact (start.apart.regs _ hs).elim (· scratch) notTemp
     | slot o =>
-      have fits := start.apart.fits o hs
       refine writes.slot_apart (sp.trans start.body.sp) start.body.sp start.body.defined
-        (by omega) fun w hw => ?_
+        fun w hw => ?_
       cases hd : move.dst with
       | reg _ => simp [hd, spotWords] at hw
       | slot o' =>
         simp only [hd, spotWords, List.mem_singleton] at hw; subst hw
-        have := start.apart.apart o o' hs (hd ▸ start.dstsIn move hmove) (fun e => ne (by rw [hd, e]))
-        omega
+        exact start.apart.apart o o' hs (hd ▸ start.dstsIn move hmove) (fun e => ne (by rw [hd, e]))
+          (by simpa [hd, DstOk] using start.dstOk move hmove)
   · rcases which r hr with h | ⟨rfl, -⟩ | ⟨scratch, -⟩
     · exact .inl (by simpa using h)
     · exact .inr laws.moveScratch_scratch
@@ -157,7 +155,7 @@ theorem movesCode_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) :
     obtain ⟨final, runRest, holdsRest, writesRest⟩ :=
       movesCode_runs laws patterns { place with known := move.dst :: place.known } rest first
         (move.exec store)
-        { apart := ⟨start.apart.regs, start.apart.fits, start.apart.apart⟩
+        { apart := ⟨start.apart.regs, start.apart.apart⟩
           knownIn := fun s hs => (List.mem_cons.mp hs).elim (· ▸ dstIn) (start.knownIn s)
           dstsIn := fun m hm => start.dstsIn m (List.mem_cons_of_mem _ hm)
           dstOk := fun m hm => start.dstOk m (List.mem_cons_of_mem _ hm)

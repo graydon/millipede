@@ -210,8 +210,10 @@ theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr 
     have := ((locOk_spot laws ok).2.2 n rfl).2
     have := (frame_words (t.frameOf fn)).2.2.2
     have := h.agrees.frameTop; have := h.agrees.noWrap
+    have fits : frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ 64 := by
+      simp only [ctxOf_frame] at *; omega
     exact writes.slot_apart (sp.trans h.agrees.sp) h.agrees.sp h.agrees.defined
-      (by simp only [ctxOf_frame] at *; omega) (apart n rfl)
+      (by rw [ctxOf_frame, wordAt_addr _ fits]; exact apart n rfl)
 
 /-- The stack pointer of a state is the body's, so within the call's stack. -/
 theorem spIn (h : t.StepAt fn instrs frameAt lin mach instr pat) {state : t.State}
