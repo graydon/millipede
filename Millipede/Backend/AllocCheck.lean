@@ -6,27 +6,18 @@ public import Millipede.Backend.LinStep
 # The checker of register allocation
 
 Register allocation turns a Lin function over frame slots into one over locations. The allocator
-proposes an `Allocation`, which gives every slot one location, the new code as one entry per old
-instruction, and the slots live before every old instruction. Each entry is the old instruction
-with every slot replaced by its location, or nothing, when the instruction is a definition that
-nothing reads or a move of a slot to itself. `checkAlloc` validates the proposal one instruction
-at a time and refuses it with a message naming the instruction, so the allocator and the liveness
-analysis that feeds it are not trusted.
-
-At each instruction the checker asks four things. The slots the instruction reads are live before
-it. The live annotation is closed under the flow of the code, so a slot live after the instruction
-is written by it or live before it. A slot the instruction writes does not share its location
-with another slot live after it, unless that slot is the source of a move. A slot live across a
-call sits in a location the call keeps. At the entry, every live slot is a parameter, and the
-parameters have distinct locations.
+proposes an `Allocation`: a location for every slot, one new entry per old instruction, which is
+the renamed instruction or nothing for a dead definition or a move within one location, and the
+slots live before every instruction. `checkAlloc` validates the proposal one instruction at a time,
+so neither the allocator nor its liveness analysis is trusted. It asks that the slots an
+instruction reads are live before it, that the annotation is closed under the flow of the code,
+that a slot written shares its location with no other live slot but a move's source, that a slot
+live across a call sits where calls keep it, and that the parameters have distinct locations.
 
 `AllocCheck.sound` says that when the checker accepts, the new function returns whatever the old
-function returns, for every setting of the old function and every setting of the new one that
-agree on everything but the locations a call destroys and the junk words they receive. The proof
-is a forward simulation, `alloc_step`, in which each location holds the word of every live slot
-assigned to it. `runSteps_sim` extends it to runs of any length, and `AllocCheck.run_sim` states
-it for whole functions, so it also covers runs that have not returned yet and the events they
-have made.
+one returns, for every pair of settings that agree but for the locations a call destroys and the
+junk words. The proof is a forward simulation, `runSteps_sim`, in which each location holds the
+word of every live slot assigned to it, and `AllocCheck.run_sim` states it for whole functions.
 -/
 
 @[expose] public section
@@ -263,13 +254,7 @@ theorem checkAlloc_ok {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation 
   obtain ⟨len, at_⟩ := checkCode_ok ‹_›
   exact ⟨⟨by simp_all, by simp_all, len, by simpa using at_⟩, by simp_all⟩
 
-end Millipede.Backend
-
 /-! ## Positions in the new code -/
-
-namespace Millipede.Backend
-
-open Millipede.Lin
 
 /-- The index in `entries.filterMap id` of the entry at `pc`: the number of kept entries before
 it. -/
@@ -323,7 +308,7 @@ theorem findLabel_filterMap {L M : Type} {code : List (Instr L)} {entries : List
 
 /-! ## The simulation -/
 
-variable {M : Type} [DecidableEq M] [Inhabited M] {width : Nat}
+variable {width : Nat}
 
 /-- Two settings agree for an allocation: the setting `dst` of the new function has the oracle,
 system calls, calls and data block of the setting `src` of the old one, no call destroys a slot

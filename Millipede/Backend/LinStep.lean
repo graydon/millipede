@@ -5,10 +5,9 @@ public import Millipede.Backend.Liveness
 /-!
 # One step of Lin, instruction by instruction
 
-The checkers of the branch pass and of register allocation are proved by simulations that look at
-one step of Lin at a time. This file states what `Millipede.Lin.step` does for each kind of
-instruction, as one rewriting lemma per instruction, and how `findLabel` depends only on the
-labels a code defines. The proofs of the checkers rewrite with these lemmas instead of unfolding
+This file states what `Millipede.Lin.step` does for each kind of instruction, as one rewriting
+lemma per instruction, and how `findLabel` depends only on the labels a code defines. The
+simulations that prove the backend's checkers rewrite with these lemmas instead of unfolding
 `step`.
 -/
 
@@ -67,25 +66,13 @@ variable {L : Type} [DecidableEq L] {width : Nat}
 /-- `setVals` succeeds exactly when the lists have the same length. -/
 theorem setVals_isSome (vals : L → Word width) (dsts : List L) (values : List (Word width))
     (len : dsts.length = values.length) : ∃ vals', setVals vals dsts values = some vals' := by
-  induction dsts generalizing vals values with
-  | nil => cases values <;> simp_all [setVals]
-  | cons dst dsts ih =>
-    cases values with
-    | nil => simp at len
-    | cons value values => exact ih _ _ (by simpa using len)
+  induction dsts generalizing vals values <;> cases values <;> simp_all [setVals]
 
 /-- `setVals` leaves a location that is not a destination as it was. -/
 theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : List (Word width)}
     (h : setVals vals dsts values = some vals') {l : L} (notDst : l ∉ dsts) : vals' l = vals l := by
-  induction dsts generalizing vals values with
-  | nil => cases values <;> simp_all [setVals]
-  | cons dst dsts ih =>
-    cases values with
-    | nil => simp [setVals] at h
-    | cons value values =>
-      simp only [List.mem_cons, not_or] at notDst
-      rw [ih h notDst.2]
-      simp [setVal, notDst.1]
+  induction dsts generalizing vals values <;> cases values <;> simp_all [setVals] <;>
+    grind [setVal]
 
 /-- Setting the images of distinct destinations under a renaming sets each image to the word the
 destination itself gets. -/
@@ -100,16 +87,11 @@ theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → 
     cases values with
     | nil => simp [setVals] at h
     | cons value values =>
-      simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at distinct
-      simp only [List.map_cons, setVals] at h h'
+      simp only [List.map_cons, List.nodup_cons, setVals] at distinct h h'
       by_cases hl : l ∈ dsts
       · exact ih h h' distinct.2 hl
-      · have hld : l = dst := by simpa [hl] using mem
-        subst hld
-        have notImage : rename l ∉ dsts.map rename := by
-          simp only [List.mem_map, not_exists, not_and]
-          exact fun x hx => fun e => distinct.1 x hx e
-        rw [setVals_other h' notImage, setVals_other h hl]
+      · obtain rfl : l = dst := by simpa [hl] using mem
+        rw [setVals_other h' distinct.1, setVals_other h hl]
         simp [setVal]
 
 end Vals
