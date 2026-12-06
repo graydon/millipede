@@ -19,6 +19,8 @@ reads makes the check of `mix`'s event fail, and reading the high word of a two-
 `result / 2^32` makes the check of `two`'s result fail.
 -/
 
+@[expose] public section
+
 namespace Millipede.Core.Tests.Extern
 
 /-- A structure of a byte and a word, sixteen bytes with seven of padding after the byte. -/
@@ -70,31 +72,31 @@ def ctx : Ctx where
   oracle := oracle
 
 /-- The C call of `sym` with signature `sig` and passed values `args`, in the empty world. -/
-def callC (sym : String) (sig : Sig) (args : List Val) : Option CallResult :=
+def coreCall (sym : String) (sig : Sig) (args : List Val) : Option CallResult :=
   ctx.callExtern (.cfn sym) sig args []
 
 /-! `mix` records only `k` as a word, reads the bytes of `p`'s target and then of `a`, gives back
 the structure the answer's first sixteen bytes encode, and returns the next twenty-four. -/
 
-#guard (callC "mix" mixSig mixArgs).map (·.world.map (·.call)) == some
+#guard (coreCall "mix" mixSig mixArgs).map (·.world.map (·.call)) == some
   [{ name := .cfn "mix", args := [5],
      bytesIn := [1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
                  3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0] }]
-#guard (callC "mix" mixSig mixArgs).map (·.finals) == some [.agg [.u8 9, .u64 300]]
-#guard (callC "mix" mixSig mixArgs).map (·.result) == some (.agg [.u64 7, .u64 8, .u64 9])
+#guard (coreCall "mix" mixSig mixArgs).map (·.finals) == some [.agg [.u8 9, .u64 300]]
+#guard (coreCall "mix" mixSig mixArgs).map (·.result) == some (.agg [.u64 7, .u64 8, .u64 9])
 
 /-! `two` records the slice's length and `x`, reads the slice's bytes, and splits the answer's
 word into the low word and the high word. -/
 
-#guard (callC "two" twoSig twoArgs).map (·.world.map (·.call)) == some
+#guard (coreCall "two" twoSig twoArgs).map (·.world.map (·.call)) == some
   [{ name := .cfn "two", args := [3, 6], bytesIn := [10, 11, 12] }]
-#guard (callC "two" twoSig twoArgs).map (·.result) == some (.agg [.u64 20, .u64 30])
+#guard (coreCall "two" twoSig twoArgs).map (·.result) == some (.agg [.u64 20, .u64 30])
 
 /-! An answer that encodes no value makes the call stuck: the byte 2 written over a `Bool`, a
 byte written into the padding of `p`'s target, and bytes that end before a wide result does. -/
 
-#guard (callC "flag" flagSig [.bool true]).isNone
-#guard (callC "pad" ⟨[.ref true pairTy], .unit⟩ [.agg [.u8 1, .u64 2]]).isNone
-#guard (callC "short" mixSig mixArgs).isNone
+#guard (coreCall "flag" flagSig [.bool true]).isNone
+#guard (coreCall "pad" ⟨[.ref true pairTy], .unit⟩ [.agg [.u8 1, .u64 2]]).isNone
+#guard (coreCall "short" mixSig mixArgs).isNone
 
 end Millipede.Core.Tests.Extern

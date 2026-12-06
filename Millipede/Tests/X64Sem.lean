@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Target.X64.Sem
+public import Millipede.Tests.CoreExtern
 meta import Millipede.Target.X64.Sem
+meta import Millipede.Tests.CoreExtern
 
 /-!
 # Tests of the x86-64 machine model's system calls and calls of C
@@ -12,6 +14,12 @@ the run and the exit status with what the oracle answered. Recording the address
 in the `write` event, or failing to forget a caller-saved register after the C call, makes a
 check fail. Further checks call a C function with eight arguments and two result words, and
 push and pop an undefined register.
+
+The last checks make the C calls `mix` and `two` of `Millipede.Tests.CoreExtern` on the machine,
+with entries that `CEntry.ofSig` computes from their Core signatures, and compare each event with
+the one Core's meaning of the call gives, and the memory and registers after the call with the
+encodings of Core's final value and result. Recording the byte argument of `mix` as the whole
+register, which holds bytes above it, makes the check of its event fail.
 -/
 
 @[expose] public section
@@ -172,5 +180,66 @@ def undefinedLoad : Bool :=
     (fun reg => if reg = .rbx then none else wideRegs reg) 2).isNone
 
 #guard undefinedLoad
+
+/-! ## Calls of C that pass memory -/
+
+section Extern
+open Millipede.Core.Tests.Extern
+
+/-- The address of `mix`'s exclusive structure. -/
+def structAddr : Nat := semDataBase + 0x100
+/-- The address of `mix`'s shared array. -/
+def arrayAddr : Nat := semDataBase + 0x200
+/-- The address of `mix`'s hidden result buffer. -/
+def hiddenAddr : Nat := semDataBase + 0x300
+/-- The address of `two`'s byte slice. -/
+def sliceAddr : Nat := semDataBase + 0x400
+
+/-- The byte at `addr` of the chunks of bytes `chunks`, each at its address, and 0 outside them. -/
+def chunkByte (chunks : List (Nat × List UInt8)) (addr : Nat) : UInt8 :=
+  match chunks.find? (fun chunk => chunk.1 ≤ addr && addr < chunk.1 + chunk.2.length) with
+  | some chunk => chunk.2.getD (addr - chunk.1) 0
+  | none => 0
+
+/-- The machine state after one call of the C function `sym` with signature `sig` from the
+argument registers `args`, with the chunks of bytes `chunks` at their addresses in memory and the oracle of
+the Core tests. -/
+def externCall (sym : String) (sig : Core.Sig) (args : List Nat) (chunks : List (Nat × List UInt8)) :
+    Option MachState := do
+  let entry ← (CEntry.ofSig semCEntry sym sig).toOption
+  let code : List UInt8 := encodeAll [.callRel ((semCEntry : Int) - semCodeBase)]
+  let env : MachEnv := { semEnv with
+    code := [{ base := semCodeBase, size := code.length, writable := false }],
+    cEntries := [entry], oracle := oracle }
+  let start : MachState := { semStart with
+    regs := fun reg =>
+      if reg = .rsp then some (BitVec.ofNat 64 (semDataBase + 0x1000))
+      else some (BitVec.ofNat 64 (args.getD (cArgRegs.idxOf reg) 0)),
+    mem := { semStart.mem with bytes := chunkByte ((semCodeBase, code) :: chunks) } }
+  step env start
+
+/-- `mix` on the machine: the hidden pointer, `p` and `a` are addresses, and `k` is 5 under bytes
+that a C callee ignores. -/
+def mixMachine : Option MachState :=
+  externCall "mix" mixSig [hiddenAddr, structAddr, arrayAddr, 0x1234_0005]
+    [(structAddr, pairBytes 1 2),
+     (arrayAddr, Memory.natBytes 3 8 ++ Memory.natBytes 4 8)]
+
+#guard mixMachine.isSome && (mixMachine.map (·.world)) == (coreCall "mix" mixSig mixArgs).map (·.world)
+#guard (mixMachine.map (·.mem.readBytes structAddr 16)) ==
+  ((coreCall "mix" mixSig mixArgs).bind fun r => (r.finals.head?).bind (pairTy.encode .w64))
+#guard (mixMachine.map (·.mem.readBytes hiddenAddr 24)) ==
+  ((coreCall "mix" mixSig mixArgs).bind fun r => tripleTy.encode .w64 r.result)
+#guard (mixMachine.bind (·.regs .rax)) == some (BitVec.ofNat 64 hiddenAddr)
+
+/-- `two` on the machine: the slice is its address and length, then `x`. -/
+def twoMachine : Option MachState :=
+  externCall "two" twoSig [sliceAddr, 3, 6] [(sliceAddr, [10, 11, 12])]
+
+#guard twoMachine.isSome && (twoMachine.map (·.world)) == (coreCall "two" twoSig twoArgs).map (·.world)
+#guard (twoMachine.bind (·.regs .rax)) == some 20
+#guard (twoMachine.bind (·.regs .rdx)) == some 30
+
+end Extern
 
 end Millipede.X64.Tests

@@ -2,6 +2,7 @@ module
 
 public import Millipede.Target.X64.Decode
 public import Millipede.Target.X64.Syscall
+public import Millipede.Compile.CCall
 
 /-!
 # The x86-64 machine
@@ -21,7 +22,9 @@ A call to an address that the loader marks as the entry of a C function is one s
 makes one extern call against the oracle. The step rests on the trusted assumption that the C
 function keeps the System V convention: it returns to its caller, keeps `rbx`, `rbp`, `rsp` and
 `r12` to `r15`, touches only the memory its contract names besides its own stack below `rsp`,
-and puts its result in `rax`.
+and returns its result as the convention says. What a call reads and writes and what its event
+records follow from the function's Core signature by `CEntry.ofSig`, which gives the event that
+Core's meaning of the call gives.
 -/
 
 @[expose] public section
@@ -63,8 +66,8 @@ structure MachState where
   undef : Nat → Bool := fun _ => false
 
 /-- The entry of a C function as the loader marks it: its address, symbol, number of argument
-words, number of result words and the buffers a call with given arguments reads and writes. This
-is data. -/
+words, the buffers a call with given arguments reads and writes, and how its result returns. This
+is data, which `CEntry.ofSig` computes from the function's Core signature. -/
 structure CEntry where
   /-- the address of the function's entry -/
   addr : Nat
@@ -76,6 +79,27 @@ structure CEntry where
   buffers : List Nat → SyscallBuffers
   /-- the number of result words, one in `rax` or two in `rax` and `rdx` -/
   resultWords : Nat := 1
+  /-- the number of low bytes of each argument word that the event records; a word past the end
+  of the list is recorded whole -/
+  argBytes : List Nat := []
+  /-- whether the result goes through a hidden pointer, the first argument word, which the
+  function returns in `rax` -/
+  hiddenResult : Bool := false
+
+/-- The entry at `addr` of the C function `symbol` with Core signature `sig`, whose buffers,
+argument words and result follow from the signature by the C convention, or the refusal of a
+signature that cannot cross a call. -/
+def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
+  let conv ← Lower.Convention.ofSig .w64 sig
+  return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
+           resultWords := conv.resultWords, argBytes := conv.argBytes .w64,
+           hiddenResult := match conv.result with | .hidden _ => true | _ => false }
+
+/-- The argument words with each reduced to its low bytes, as many as `argBytes` gives for it. -/
+def maskWords : List Nat → List Nat → List Nat
+  | bytes :: rest, word :: words => word % 2 ^ (8 * bytes) :: maskWords rest words
+  | [], words => words
+  | _ :: _, [] => []
 
 /-- What the machine runs against: the executable regions, the entries of C functions, the
 system-call model and the oracle. This is data, fixed for a whole run. -/
@@ -309,14 +333,26 @@ def _root_.Millipede.SyscallBuffers.definedIn (buffers : SyscallBuffers) (args :
     Bool :=
   buffers.inputs.all fun buf => !state.anyUndef (buf.addr args) buf.len
 
+/-- The state after the answer's bytes `out` are written over the buffers `bufs` in order, each
+taking at most its length, with every byte of each buffer defined. -/
+def MachState.writeBuffers (state : MachState) (args : List Nat) : List Buffer → List UInt8 →
+    MachState
+  | [], _ => state
+  | buf :: bufs, out =>
+    let written : MachState := { state.markBytes (buf.addr args) buf.len false with
+      mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) }
+    written.writeBuffers args bufs (out.drop buf.len)
+
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with
 the argument words from the argument registers and then from the stack above `rsp`, then a
 return to `next` with the result in `rax`, the other caller-saved registers and the flags
-undefined, and the return address written below `rsp` as the call writes it. A function with two
-result words returns them in `rax` and `rdx`, and the oracle's result is then the number
-`rax + 2^64 * rdx`. As for a system call, the event records the argument words
-without the addresses of the buffers. The call is stuck unless `rsp` is 16-byte aligned, as the
-convention requires. -/
+undefined, and the return address written below `rsp` as the call writes it. The answer's bytes
+fill the buffers the call writes, in order. A function with two result words returns them in
+`rax` and `rdx`, and the oracle's result is then the number `rax + 2^64 * rdx`, while a function
+whose result goes through a hidden pointer returns that pointer in `rax`. As for a system call,
+the event records the argument words without the addresses of the buffers, and of each the bytes
+`entry.argBytes` gives. The call is stuck unless `rsp` is 16-byte aligned, as the convention
+requires. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ← state.regs .rsp
@@ -332,17 +368,15 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
   else
     let bytesIn : List UInt8 :=
       buffers.inputs.flatMap fun buf => state.mem.readBytes (buf.addr argNats) buf.len
+    let eventArgs : List Nat := keepWords buffers.addrArgs 0 (maskWords entry.argBytes argNats)
     let outcome : ExternOutcome := World.callExtern env.oracle state.world
-      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0 argNats, bytesIn }
-    let written : MachState := match buffers.output with
-      | none => pushed
-      | some buf =>
-        { pushed.markBytes (buf.addr argNats) buf.len false with
-          mem := pushed.mem.writeBytes (buf.addr argNats) (outcome.answer.bytesOut.take buf.len) }
+      { name := .cfn entry.symbol, args := eventArgs, bytesIn }
+    let written : MachState := pushed.writeBuffers argNats buffers.writes outcome.answer.bytesOut
     let returned : MachState := (written.forgetRegs callerSavedRegs).setReg .rsp rsp
     let result : Nat := outcome.answer.result
     let withResult : MachState :=
-      if entry.resultWords = 2 then
+      if entry.hiddenResult then returned.setReg .rax (BitVec.ofNat 64 (argNats.headD 0))
+      else if entry.resultWords = 2 then
         (returned.setReg .rax (BitVec.ofNat 64 result)).setReg .rdx
           (BitVec.ofNat 64 (result / 2 ^ 64))
       else returned.setReg .rax (BitVec.ofNat 64 result)

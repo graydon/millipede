@@ -95,7 +95,14 @@ structure SyscallBuffers where
   inputs : List Buffer
   /-- the buffer the call may write, whose length caps the bytes written -/
   output : Option Buffer
+  /-- the further buffers a call of C writes after `output`, in order, each taking the answer's
+  bytes that follow those of the buffer before it; a system call has none -/
+  outputs : List Buffer := []
   deriving DecidableEq, Repr, Inhabited
+
+/-- Every buffer a call writes, in the order the answer's bytes fill them. -/
+def SyscallBuffers.writes (buffers : SyscallBuffers) : List Buffer :=
+  buffers.output.toList ++ buffers.outputs
 
 /-- Which buffers each system call reads and writes, given its number and its other argument
 words. This is the trusted model of the kernel's interface that the semantics of every level
@@ -127,15 +134,13 @@ def Buffer.addr (buf : Buffer) (args : List Nat) : Nat := args.getD buf.addrArg 
 
 /-- The indices of the argument words that hold the addresses of the buffers. -/
 def SyscallBuffers.addrArgs (buffers : SyscallBuffers) : List Nat :=
-  buffers.inputs.map (·.addrArg) ++ buffers.output.toList.map (·.addrArg)
+  buffers.inputs.map (·.addrArg) ++ buffers.writes.map (·.addrArg)
 
-/-- Whether every input buffer is readable and the output buffer, if any, is writable. -/
+/-- Whether every input buffer is readable and every buffer the call writes is writable. -/
 def SyscallBuffers.accessible (buffers : SyscallBuffers) (args : List Nat) (mem : Memory) :
     Bool :=
   buffers.inputs.all (fun buf => mem.readable (buf.addr args) buf.len) &&
-    match buffers.output with
-    | none => true
-    | some buf => mem.writable (buf.addr args) buf.len
+    buffers.writes.all fun buf => mem.writable (buf.addr args) buf.len
 
 /-- The argument words from index `index` on, without those whose index is in `dropped`. -/
 def keepWords (dropped : List Nat) : (index : Nat) → List Nat → List Nat
