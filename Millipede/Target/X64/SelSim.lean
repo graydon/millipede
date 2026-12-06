@@ -169,8 +169,8 @@ def patternAddr (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc Reg)) (
     BitVec 64 :=
   BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (patternStart fn pc) 0)
 
-/-- How the machine code of a selected function is placed: selected, assembled, patched and in
-executable memory, with its callees realising the call environment. This is proof-only
+/-- How the machine code of a selected function is placed: selected, assembled and patched, its
+bytes one of the pieces of loaded code, with its callees realising the call environment. This is proof-only
 evidence. -/
 structure SelPlaced (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (calls : CallEnv 64) : Prop where
@@ -178,9 +178,9 @@ structure SelPlaced (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
   selected : select fn = .ok instrs
   /-- the assembler accepts the instructions -/
   assembled : assemble instrs = .ok asm
-  /-- the patched bytes are in executable memory -/
+  /-- the patched bytes are a piece of the loaded code -/
   placed : ∃ bytes, patchedBytes placement asm = some bytes ∧
-    ∀ mem, CodePlaced env mem placement bytes
+    ⟨placement.codeBase, bytes⟩ ∈ placement.code
   /-- the callees realise the call environment -/
   callees : CalleesRealise env placement calls
 
@@ -192,7 +192,7 @@ def SelectCall.Statement : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
     (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (frameAt : FrameAt)
     (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64) (mach : MachState),
-    SelPlaced fn instrs asm env placement calls →
+    SelPlaced fn instrs asm env placement calls → CodeIn env mach.mem placement.code →
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
@@ -215,6 +215,7 @@ def SelectReturn.Statement : Prop :=
     SelPlaced fn instrs asm env placement calls →
     EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
     let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden
+    CodeIn env mach.mem placement.code →
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map

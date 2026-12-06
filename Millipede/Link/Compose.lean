@@ -115,8 +115,8 @@ theorem Compose.x64_headline (reactorSim : Pending.ReactorSim.Statement X64.linu
 /-! ## The passes of one function from Flat to the machine -/
 
 /-- How one Flat function was compiled to machine code and placed: the backend's passes accept
-its linearized form, selection and the assembler accept the result, and the patched bytes lie in
-executable memory at the placement's address. This is proof-only evidence, the facts the build and
+its linearized form, selection and the assembler accept the result, and the patched bytes are a
+piece of the loaded code at the placement's address. This is proof-only evidence, the facts the build and
 the loader establish for one part. -/
 structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
     (env : X64.MachEnv) (placement : X64.Placement) : Prop where
@@ -125,7 +125,7 @@ structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted : ∃ (instrs : List X64.Instr) (asm : X64.AsmOut) (bytes : List UInt8),
     X64.select allocated = .ok instrs ∧ X64.assemble instrs = .ok asm ∧
-      X64.patchedBytes placement asm = some bytes ∧ ∀ mem, X64.CodePlaced env mem placement bytes
+      X64.patchedBytes placement asm = some bytes ∧ ⟨placement.codeBase, bytes⟩ ∈ placement.code
 
 /-- The meaning a Flat function gives a call from `rsp` on the machine memory `machMem`, with its
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
@@ -143,14 +143,14 @@ def flatMeaning (ctx : Flat.Ctx 64) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
     outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {env : X64.MachEnv} {addr need : Nat}
+theorem realises_mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need : Nat}
     {weaker stronger :
       BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (sub : ∀ rsp machMem world args mem outcome, weaker rsp machMem world args mem outcome →
       stronger rsp machMem world args mem outcome)
-    (realises : X64.Realises env addr need stronger) : X64.Realises env addr need weaker :=
-  fun entry rsp retAddr args linMem hidden outcome entryOk view holds =>
-    realises entry rsp retAddr args linMem hidden outcome entryOk view
+    (realises : X64.Realises env code addr need stronger) : X64.Realises env code addr need weaker :=
+  fun entry rsp retAddr args linMem hidden outcome codeIn entryOk view holds =>
+    realises entry rsp retAddr args linMem hidden outcome codeIn entryOk view
       (sub rsp entry.mem entry.world args linMem outcome holds)
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
@@ -162,7 +162,7 @@ theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : X64.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : X64.CalleesRealise env placement calls) :
-    X64.Realises env placement.codeBase (X64.stackNeed placement allocated)
+    X64.Realises env placement.code placement.codeBase (X64.stackNeed placement allocated)
       (flatMeaning { env := calls, oracle := env.oracle, syscalls := env.syscalls } flatFn
         allocated) := by
   obtain ⟨instrs, asm, bytes, selected, assembled, patched, placed⟩ := compiled.emitted

@@ -49,8 +49,16 @@ def rspMem (disp : Nat) : Mem := { base := .rsp, disp := disp }
 
 /-! ## Placing code -/
 
-/-- Where a function's code sits and what its calls reach. This is data the linker and loader
-fix. -/
+/-- A piece of loaded code: its address and its bytes. This is data. -/
+structure CodePiece where
+  /-- the address of the first byte -/
+  base : Nat
+  /-- the bytes -/
+  bytes : List UInt8
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Where a function's code sits, what its calls reach, and the code of the program as the loader
+placed it. This is data the linker and loader fix. -/
 structure Placement where
   /-- the address of the function's first byte -/
   codeBase : Nat
@@ -59,6 +67,8 @@ structure Placement where
   /-- the stack bytes a call of each symbol may use below the caller's `rsp`, its return address
   included -/
   symbolStack : String → Nat
+  /-- the pieces of code loaded in memory: this function's and its callees' -/
+  code : List CodePiece := []
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
 symbol's address plus the addend, less the address of the field, modulo `2^32`. It is `none`
@@ -81,6 +91,12 @@ structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (byt
   readOnly : ∀ i, i < bytes.length → mem.writable (placement.codeBase + i) 1 = false
   /-- the bytes end below the end of the address space -/
   noWrap : placement.codeBase + bytes.length < 2 ^ 64
+
+/-- Every piece of `code` lies in executable, read-only memory at its address. The machine cannot
+write a byte that is not writable, so this holds all along a run once it holds at the start. -/
+def CodeIn (env : MachEnv) (mem : Memory) (code : List CodePiece) : Prop :=
+  ∀ piece ∈ code, CodePlaced env mem
+    { codeBase := piece.base, symbolAddr := fun _ => none, symbolStack := fun _ => 0 } piece.bytes
 
 /-- The stack bytes one call of a selected function may use below its caller's `rsp`: its own
 frame and the most that any call it makes uses below that. -/
@@ -186,11 +202,12 @@ and `rsp` stays within the `need` bytes below the return address and the return 
 in every state of the run. The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
 memory at entry, whose bytes in the callee's stack are what the callee's data block starts with.
 This is a `Prop`. -/
-def Realises (env : MachEnv) (addr need : Nat)
+def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
   ∀ (entry : MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    CodeIn env entry.mem code →
     EntryOk addr args retAddr need entry rsp →
     MemView linMem entry.mem (fun a => hidden a || inRange (rsp.toNat + 8 - need) need a) →
     meaning rsp entry.mem entry.world args linMem outcome →
@@ -232,7 +249,8 @@ address whose code realises the meaning the environment gives it, within the sta
 allows it. -/
 def CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop :=
   ∀ sym addr, placement.symbolAddr sym = some addr →
-    Realises env addr (placement.symbolStack sym) fun _ _ world args mem outcome =>
+    Realises env placement.code addr (placement.symbolStack sym)
+      fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
 
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
@@ -243,9 +261,9 @@ def Select.Statement : Prop :=
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
     select fn = .ok instrs → assemble instrs = .ok asm →
     patchedBytes placement asm = some bytes →
-    (∀ mem, CodePlaced env mem placement bytes) →
+    ⟨placement.codeBase, bytes⟩ ∈ placement.code →
     CalleesRealise env placement calls →
-    Realises env placement.codeBase (stackNeed placement fn)
+    Realises env placement.code placement.codeBase (stackNeed placement fn)
       (linMeaning env.oracle env.syscalls calls fn)
 
 end Millipede.X64

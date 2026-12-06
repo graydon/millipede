@@ -14,7 +14,10 @@ functions: `mp_rotate`, which calls the C function `c_triple` with its arguments
 selected, assembled and patched, placed in the memory of a machine whose `c_triple` is a C entry
 answered by the oracle, and run from an entry under the C convention until it returns. The checks
 compare the machine's return with Lin's run of the same function under `linMeaning`, field by
-field of `ExitOk`, and check `RspWithin` along the machine's run. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
+field of `ExitOk`, and check `RspWithin` along the machine's run. Every premise is evaluated:
+`CodeIn` for the function's code, each field of `EntryOk` and of `MemView`, and the Lin run of
+`linMeaning`. The premise `CalleesRealise` rests on the machine model's trusted C entries, and
+the run checks it on the one call made, whose event and result agree with Lin's. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
 `mp_rotate` without the cycle-breaking move, makes a check fail.
 -/
 
@@ -123,13 +126,25 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
     let stackLow := entryRsp.toNat + 8 - need
     let hidden : Nat → Bool := fun a => inRange stackLow need a
     -- premises: the code is placed, the entry is under the C convention, Lin's view is a view
+    -- `CodeIn` for the one piece of code, which is `placement.code` once the bytes are known
     let placed := entry.mem.readBytes placement.codeBase bytes.length == bytes &&
-      executable (env bytes) placement.codeBase bytes.length
-    let entryOk := (entryRsp.toNat + 8) % 16 == 0 && entry.load 8 (rspMem 0) == some retAddr &&
-      entry.mem.writable stackLow need
+      executable (env bytes) placement.codeBase bytes.length &&
+      (List.range bytes.length).all (fun i => !entry.mem.writable (placement.codeBase + i) 1) &&
+      decide (placement.codeBase + bytes.length < 2 ^ 64)
+    -- every field of `EntryOk`; the samples here have no stack arguments
+    let entryOk := entry.rip == BitVec.ofNat 64 placement.codeBase && entry.exitStatus == none &&
+      entry.regs .rsp == some entryRsp && (entryRsp.toNat + 8) % 16 == 0 &&
+      entry.load 8 (rspMem 0) == some retAddr &&
+      (List.range (min argRegs.length args.length)).all (fun i =>
+        entry.regs (argRegs.getD i .rax) == args[i]?) &&
+      args.length ≤ argRegs.length &&
+      (Reg.rbp :: calleeSaved).all (fun r => (entry.regs r).isSome) &&
+      need ≤ entryRsp.toNat && entry.mem.writable stackLow need && entryRsp.toNat + 8 < 2 ^ 64
+    -- every field of `MemView`
     let view := (List.range 0x9000).all fun a =>
       (hidden a || entry.mem.bytes a == (linMem bytes).bytes a) &&
-        (!(linMem bytes).readable a 1 || (entry.mem.readable a 1 && !hidden a))
+        (!(linMem bytes).readable a 1 || (entry.mem.readable a 1 && !hidden a)) &&
+        (!(linMem bytes).writable a 1 || entry.mem.writable a 1)
     -- the two runs
     match runToReturn (env bytes) 400 entry, linRun fn bytes args with
     | some final, some (.returned out) =>
