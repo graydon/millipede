@@ -233,26 +233,44 @@ def declare (toolchain : Toolchain) (model : Core.CostModel) (known : List Core.
            stack := toolchain.frameBytes allocated + calleeStack, bounded,
            inlineBody := if published.inline then some published else none }
 
-/-- Compile one module against the declarations of the functions it imports, or refuse it with a
-message naming the stage that refused. The unit's interface declares every function of the
-module, in order. -/
-def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
-    Except String CompiledUnit := do
+/-- What compiling one module gives: the module after the Core passes, after register allocation,
+and the relocatable object. This is data. -/
+structure UnitParts (toolchain : Toolchain) where
+  /-- the module after the Core passes -/
+  rewritten : Core.Module
+  /-- the module after the branch pass and register allocation -/
+  allocated : Lin.Module (Lin.Loc toolchain.Reg)
+  /-- the relocatable object -/
+  object : Obj.Object
+
+/-- Compile one module against the declarations of the functions it imports, up to its object,
+or refuse it with a message naming the stage that refused. -/
+def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
+    Except String (UnitParts toolchain) := do
   stage "imports" (checkImports imports module)
   let checked ← stage "check" (checkModule toolchain.width module)
   let rewritten ← stage "core passes" (corePasses imports checked)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   let (allocated, object) ← compileFlatParts toolchain flatModule
-  let model : Core.CostModel := toolchain.costModel (maxWords toolchain.width rewritten.fns)
-  stage "cost" (checkCodeLengths toolchain model rewritten.fns allocated.fns)
+  return { rewritten, allocated, object }
+
+/-- Compile one module against the declarations of the functions it imports, or refuse it with a
+message naming the stage that refused. The unit's interface declares every function of the
+module, in order. -/
+def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
+    Except String CompiledUnit := do
+  let parts ← compileUnitParts toolchain imports module
+  let model : Core.CostModel := toolchain.costModel (maxWords toolchain.width parts.rewritten.fns)
+  stage "cost" (checkCodeLengths toolchain model parts.rewritten.fns parts.allocated.fns)
   let mut exports : List Core.Decl := []
-  for (published, core) in module.fns.zip rewritten.fns do
-    match allocated.fns.find? (·.name = core.name) with
+  for (published, core) in module.fns.zip parts.rewritten.fns do
+    match parts.allocated.fns.find? (·.name = core.name) with
     | none => throw s!"declare: {core.name} has no compiled code"
     | some code =>
       let decl ← stage "declare" (declare toolchain model (exports.reverse ++ imports)
         published core code)
       exports := decl :: exports
-  return { object, interface := { name := module.name, exports := exports.reverse } }
+  return { object := parts.object,
+           interface := { name := module.name, exports := exports.reverse } }
 
 end Millipede.Driver
