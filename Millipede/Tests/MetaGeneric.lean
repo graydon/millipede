@@ -10,16 +10,12 @@ open Millipede
 `fillAll` is generic over a type `T` and a size `n`, and `zero` and `wrong` over a size. `mp def`
 states their Core statements for every value of their parameters, about the Core term of the
 instance at those values, and proves `denote_eq`, `safe` and `contract` of `fillAll` and `zero`.
-The postcondition of `wrong` is false, so its specification stays open, and with it its safety and
-contract, which follow from the specification. `useZero` calls `zero` at length 4 and cites
-`zero`'s statements at that instance, so its `denote_eq` and its specification are proved;
-`misuse` claims a postcondition that `zero`'s contract does not give, so its specification stays
-open. `#mp_open` lists exactly these open theorems, with the safety and contract of the two
-callers, which no function that calls another has yet.
-
-The suite catches seeded bugs. When `mp def` proved a generic function's `safe` without its
-specification, `wrong.safe` left the list of `#mp_open`, and when `Core.Generic.argsFit` let a
-type parameter stand for a reference, the guard at the end failed.
+The postcondition of `wrong` is false, so its specification and contract stay open, while its
+safety is proved. `useZero` calls `zero` at length 4 and cites `zero`'s statements, spec and
+agreement at that instance, so all its theorems are proved. `misuse` claims a postcondition that
+`zero`'s contract at the instance does not give, so its specification and contract stay open.
+`#mp_open` lists exactly these open theorems, and the guard at the end fails when
+`Core.Generic.argsFit` lets a type parameter stand for a reference.
 -/
 
 set_option experimental.vcgen true
@@ -64,13 +60,8 @@ example (width : Core.Width) :
   fillAll.safe (T := UInt8) (n := 16) (by decide) (by decide) width
 
 /--
-info: Millipede.Tests.MetaGeneric.wrong: [Millipede.Tests.MetaGeneric.wrong.spec,
- Millipede.Tests.MetaGeneric.wrong.safe,
- Millipede.Tests.MetaGeneric.wrong.contract]
-Millipede.Tests.MetaGeneric.useZero: [Millipede.Tests.MetaGeneric.useZero.safe,
- Millipede.Tests.MetaGeneric.useZero.contract]
+info: Millipede.Tests.MetaGeneric.wrong: [Millipede.Tests.MetaGeneric.wrong.spec, Millipede.Tests.MetaGeneric.wrong.contract]
 Millipede.Tests.MetaGeneric.misuse: [Millipede.Tests.MetaGeneric.misuse.spec,
- Millipede.Tests.MetaGeneric.misuse.safe,
  Millipede.Tests.MetaGeneric.misuse.contract]
 -/
 #guard_msgs in

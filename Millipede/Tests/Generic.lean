@@ -220,6 +220,31 @@ def forgedBody : String :=
 -- an instance is compiled only from a body with its declaration's signature
 #guard forgedBody.startsWith "instance: the declaration of gA_fill differs"
 
+/-- A unit that no module of the program imports, which publishes an `inline` body that does not
+check: its result is a word and it returns `()`. -/
+def unrelated : CompiledUnit :=
+  let sig : Sig := { params := [], result := .u64 }
+  let junk : Decl := { name := "junk_f", sig, cost := .ofNat 0, stack := 0,
+                       inlineBody := some { name := "junk_f", sig, body := .atom .unit } }
+  { object := default, interface := { name := "junk", exports := [junk] } }
+
+/-- The objects of the units of the instances of a program's units. -/
+def instanceObjects (units : List CompiledUnit) : Option (List Obj.Object) :=
+  match Driver.withInstances X64.linuxToolchain units with
+  | .ok linked => some ((linked.filter (·.interface.name.contains '$')).map (·.object))
+  | .error _ => none
+
+-- the instances compile alike when an unrelated unit is linked before their owner, because each
+-- is compiled against its owner's declarations and imports only
+#guard (sourceUnits.toOption.bind instanceObjects).isSome
+#guard (sourceUnits.toOption.bind fun units => instanceObjects (unrelated :: units)) =
+  sourceUnits.toOption.bind instanceObjects
+-- compiled against every earlier unit's declarations, an instance would be refused
+#guard match sourceUnits with
+  | .ok (a :: _) => (Driver.compileInstance X64.linuxToolchain
+      (unrelated.interface.exports ++ a.interface.exports) a fillWords).toOption.isNone
+  | _ => false
+
 -- the symbols of instances differ when an argument differs and agree when all agree
 #guard fillWords.symbol ≠ fillBytes.symbol
 #guard fillWords.symbol = (Instance.mk "gA_fill" [.type .u64, .size 4]).symbol

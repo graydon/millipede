@@ -98,6 +98,9 @@ structure LocalFn extends FnDecl where
   proved : Bool
   /-- the generated theorems not proved yet, among `spec`, `denote_eq`, `safe` and `contract` -/
   openClaims : List Name := []
+  /-- whether the normal form tests a `requires` clause, which a function that is not generic and
+  has one does -/
+  hasRequires : Bool := false
   /-- the instances of generic functions the body calls -/
   instances : List Core.Instance := []
   /-- the calls of those instances, one for each instance, with the arguments as the checks see

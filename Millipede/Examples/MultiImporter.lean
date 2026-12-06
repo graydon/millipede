@@ -13,15 +13,15 @@ it sees each function of those modules as a caller does. The declaration and con
 be named. The interface of `MultiA` publishes the body of the `inline` function `isDigit` and no
 other body. The proof of `pushDigit.spec` in `MultiB` goes through `vcgen` with the
 specifications of `MultiA`'s functions, because their normal forms do not unfold there either.
-The module also imports `MultiA` for evaluation, as `#eval` would need, and still cannot run the
-normal form of `digitOf`, because it is noncomputable. The compiled code that this import loads
+The module also imports `MultiA` for evaluation, as running compiled code would need, and still
+cannot compile a use of the normal form of `digitOf`, because it is noncomputable. The compiled code that this import loads
 holds no Core term either, as `scripts/test-multimodule.sh` checks, because `mp def` adds the
 Core term to the kernel without compiling it.
 
 The tests of what is hidden catch seeded bugs, each of which makes a `#guard_msgs` fail: when
 `mp def` gives the normal form without `@[no_expose]` the `unfold` succeeds, when it adds `f.core`
-under a public name the Core term elaborates and evaluates, and when it gives a computable normal
-form `#eval digitOf 50` prints `some 2`.
+under a public name the Core term elaborates, and when it gives a computable normal form the
+definition `runDigit := digitOf 50` compiles.
 -/
 
 namespace Millipede.Examples.Multi
@@ -57,14 +57,10 @@ example : pushDigit 1 50 = some 12 := by unfold pushDigit
 #guard_msgs in
 example : Core.Fn := digitOf.core
 
-/-- error: Unknown constant `Millipede.Examples.Multi.digitOf.core` -/
-#guard_msgs in
-#eval digitOf.core
-
 /--
 error: failed to compile definition, consider marking it as 'noncomputable' because it depends on 'digitOf', which is 'noncomputable'
 -/
 #guard_msgs in
-#eval digitOf 50
+def runDigit : Option UInt64 := digitOf 50
 
 end Millipede.Examples.Multi

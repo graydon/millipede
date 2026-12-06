@@ -179,6 +179,47 @@ example : runCore kindCode.core [.enum 1 (.u64 7)] = some ⟨.u64 7, [], []⟩ :
 #check (swap.denote_eq : swap.DenoteEq)
 #check (swapPair.denote_eq : swapPair.DenoteEq)
 
+/-! ## Safety through the callees' contracts
+
+A caller's `safe` and `contract` are proved through its callees' specs, `swapPair` and `twoKinds`
+above among them, and a call that meets the callee's precondition is safe. A function whose
+`safe` is false keeps it unproved: `offByOne` reads past the end of its array, and `badCall`
+breaks its callee's precondition. The section catches the seeded bug of a vacuous precondition,
+`fun _ _ => False`, in `f.coreSpec`: the proofs that `mp def` generates no longer fit, and the
+`#check`s of the proved theorems fail. -/
+
+#check (swapPair.safe : swapPair.SafeGoal)
+#check (twoKinds.contract : twoKinds.Contract)
+
+mp def under100 (x : UInt64) requires x < 100 ensures result ≤ 100 : UInt64 := x + 1
+
+mp def goodCall ensures result ≤ 100 : UInt64 := under100 7
+
+#check (goodCall.safe : goodCall.SafeGoal)
+#check (goodCall.contract : goodCall.Contract)
+
+#guard_msgs (drop warning) in
+mp def badCall : UInt64 := under100 200
+
+#guard_msgs (drop warning) in
+mp def offByOne (a : Arr UInt64 4) : UInt64 := do
+  let mut s : UInt64 := 0
+  for i in 0...<5 do
+    s := s +% a[i]
+  s
+
+/--
+error: Invalid field `safe`: The environment does not contain `Option.safe`, so it is not possible to project the field `safe` from an expression
+  badCall
+of type `Option UInt64`
+-/
+#guard_msgs in
+#check badCall.safe
+
+/-- error: Unknown constant `offByOne.safe` -/
+#guard_msgs in
+#check offByOne.safe
+
 /-! ## Refused forms -/
 
 /--

@@ -67,11 +67,13 @@ do what a C compiler would do, and preserve modularity.
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
   unit. So no module can forge another's interface, bounds or contract.
-- An imported definition is judged by its visible value as well as its type, with one exception:
-  `g.Agrees` as `mp def g` made it in `g`'s own module, which `mp def` records in the owned
-  contract registry and which has the type `FnMeaning → Prop`. A definition of that name that `mp`
-  did not make, as for an extern or an effectful function, which get none, is judged like any other. It says what it means for a meaning to
-  agree with `g`, names `g` but nothing of its body, and every caller's `denote_eq` takes it, so a
+- An imported definition is judged by its visible value as well as its type, with two exceptions:
+  `g.Agrees` and `g.coreSpec` as `mp def g` made them in `g`'s own module, which `mp def` records
+  in the owned contract registry and which have the types `FnMeaning → Prop` and `Core.Spec`. A
+  definition of either name that `mp` did not make is judged like any other. `g.Agrees` says what
+  it means for a meaning to agree with `g`, and `g.coreSpec`'s postcondition says that a call
+  gives what the normal form `g` gives; both name `g` but nothing of its body. Every caller's
+  `denote_eq` takes `g.Agrees`, and every caller's `safe` and `contract` read `g.coreSpec`, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
   definition whose value carries a fact about a body is refused.
@@ -98,6 +100,15 @@ do what a C compiler would do, and preserve modularity.
   registers and does not mark prunable, whose `.git` file and registration name each other, and
   under which the checkout tracks no file; seeded cases show that a work tree in the sources, one
   whose `.git` file is gone, and a made-up `.git` file are all still scanned.
+- Elaborator code run in place is meta code too. The hourly audit showed that an `#eval` whose
+  do-block Lean infers as a command, or a `by_elab` term, could elaborate a notation from a string
+  or call `importModules` with `importAll` and read another module's private bodies, while naming
+  none of the refused types. Outside `Millipede/Meta/` the scanners now refuse `#eval`, `by_elab`,
+  `elabCommand`, `runParserCategory`, `importAll`, the `Lean.Elab` namespaces and the unsafe IO
+  escapes, and loading modules at run time (`importModules`, `readModuleData`) is refused in
+  every Lean file but the elaborator and the audit's own reader of claims,
+  `scripts/lib/Statements.lean`. The two negative tests in `Examples/MultiImporter.lean` that
+  used `#eval` now use a definition and an `example`.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
@@ -109,6 +120,33 @@ do what a C compiler would do, and preserve modularity.
 - Modularity was declared closed when an independent closure audit found no whole-program route
   within the threat model above, after eight audits whose findings were each fixed with a test
   that goes red without the fix. The hourly audit keeps checking, and any finding stops other work.
+
+- The theorem of one function assumes of the program only that the symbols the function calls
+  realise their declarations, and concludes the same of its own symbol: its code, its stack, no C
+  entry at its address, representable results and calls that only append events
+  (`ProgramCode.Realises`). The theorem of one module assumes only facts about its own symbols and
+  the declarations it is compiled against, so an earlier module's conclusions discharge an
+  importer's premises. The claim of the build is split the same way: `Pending.UnitBuilt.Statement`
+  is about one module's compile, and `Pending.Built.Statement` only about how the link and the
+  loader place each module and the reactor. The shared modularity patterns refuse the earlier
+  whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
+  statements of the two theorems.
+
+## Linking and the checks of the compile
+
+- `linkUnits` refuses a symbol that two units declare, as `ld` refuses a symbol defined twice. The
+  linker resolves a symbol to its first definition, while the source meanings take the last
+  function of a name, and the refusal makes the two agree.
+- A unit lists the C functions its module calls. `linkUnits` refuses one that a unit declares,
+  because a call of C would reach Millipede's code with the wrong meaning, and one that no object
+  defines. The compile refuses an object that defines, as a global symbol, anything its unit does
+  not declare, so the linker tells Millipede's code from C's by the declarations alone. The unit
+  registry of `Millipede/Meta/` does not keep the list yet, so a unit read back from an imported
+  module lists no C function and `mp build` checks only the current module's.
+- The compile runs the type checker, the borrow checker and the check of call signatures again
+  on each function after the inliner, and checks each body an imported declaration publishes
+  before substituting it, because `lower` assumes the checks of the code it lowers. A C compiler
+  checks the code it inlines in the same way.
 
 ## Semantics and proofs
 
@@ -154,6 +192,18 @@ do what a C compiler would do, and preserve modularity.
   covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
   attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
   theorem unproved with a message rather than failing the command.
+- A function's `safe` and `contract` hold for every environment that meets its callees' specs,
+  while `denote_eq` takes each callee's agreement with its normal form, so the specs say enough to
+  give the agreement. The postcondition of `g.coreSpec`, for a function with a normal form, says
+  that the result is the normal form's wherever it gives one. The normal form of a function with a
+  `requires` clause tests the precondition first, so `g.pre_of_isSome` says that a result of `g`
+  means the precondition held, and a caller whose normal form gave a result called `g` only where
+  `g`'s spec applies. A precondition that is not decidable is tested classically.
+- `mp def` proves `f.safe` from `f.denote_eq` and either `f.spec` or a triple that says only that
+  the normal form gives a result, which `vcgen` proves with the invariant `True` for each loop. An
+  unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
+  which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
+  normal form keeps the warning, because its safety rests on the interval analysis alone.
 
 ## Bounds
 
@@ -211,10 +261,15 @@ do what a C compiler would do, and preserve modularity.
   calls, named after the callee's section variables, under the instance's symbol, so a call of an
   instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
-  are proved.
+  and of their caller `genInit` are proved.
 
 ## Targets
 
+- The compiler stays under 50,000 lines (`scripts/loc.sh`), as WORKING.md requires. Main reached
+  49,755 with x86-64 and AArch64, so the RISC-V 64 target lands only together with a shrinking of
+  `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
+  layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
+  room in the same way.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the

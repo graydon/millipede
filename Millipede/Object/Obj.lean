@@ -119,4 +119,9 @@ structure Object where
   machine : Machine := .x86_64
   deriving DecidableEq, Repr, Inhabited
 
+/-- The names of the symbols an object defines and shows to other objects, which the linker
+resolves other objects' imports to. -/
+def Object.definedGlobals (obj : Object) : List String :=
+  (obj.symbols.filter fun sym => sym.global && sym.def?.isSome).map (·.name)
+
 end Millipede.Obj
