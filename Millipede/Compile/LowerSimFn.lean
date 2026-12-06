@@ -212,4 +212,29 @@ theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} 
   cls := cls
   below := below
 
+/-! ## The function -/
+
+theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
+    (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool) (simBody : ExpSim width f.body)
+    (lowered : lowerFn width f = .ok flatFn)
+    (premises : Premises width core flat f flatFn dataAddr free) :
+    Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr) := by
+  intro conv convOk vals world r words mem small view freeOk called
+  simp only [lowerFn, convOk, bind, Except.bind] at lowered
+  split at lowered; · cases lowered
+  rename_i bits
+  simp only [Decidable.not_not] at bits
+  simp only [pure, Except.pure] at lowered
+  split at lowered; · cases lowered
+  rename_i flatBody alloc runOk
+  simp only [Except.ok.injEq] at lowered
+  subst lowered
+  simp only [StateT.run] at runOk
+  obtain ⟨params, a₁, paramsOk, runOk⟩ := M.bind_ok.1 runOk
+  obtain ⟨⟨dc, dest, src⟩, a₂, tempOk, runOk⟩ := M.bind_ok.1 runOk
+  obtain ⟨bodyCode, a₃, bodyOk, runOk⟩ := M.bind_ok.1 runOk
+  obtain ⟨ret, a₄, retOk, runOk⟩ := M.bind_ok.1 runOk
+  obtain ⟨rfl, rfl⟩ := M.pure_ok.1 runOk
+  sorry
+
 end Millipede.Lower.Sim

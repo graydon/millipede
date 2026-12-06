@@ -674,7 +674,7 @@ theorem FrameParam.reach {width : Width} {e : Entry width} {scope : Scope} {slot
   have home : FreshHome e.run { a with nextSlot := slot } { a₂ with nextSlot := slot + 1 }
       ⟨ty, .frame off, false⟩ :=
     { grows := ⟨by simp, Nat.le_trans g₁.top g₂.top, Nat.le_trans g₁.size g₂.size,
-        fun h => g₂.fit (g₁.fit h)⟩
+        fun h => g₂.fit (g₁.fit h), Nat.le_trans g₁.align g₂.align⟩
       fits := fits
       slots := by simp [varCell, Cell.slots]
       bytes := fun o h => by
@@ -801,7 +801,7 @@ theorem FreshHome.ofSlots {width : Width} {run : Run width} {a a₁ : Alloc} {sl
     (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, slot ≤ n ∧ n < slot + wc)
     (notFrame : ∀ off, nv.home ≠ .frame off) :
     FreshHome run { a with nextSlot := slot } { a₁ with nextSlot := slot + wc } nv :=
-  ⟨⟨by simp, g.top, g.size, g.fit⟩, fits, slots, fun off h => absurd h (notFrame off)⟩
+  ⟨⟨by simp, g.top, g.size, g.fit, g.align⟩, fits, slots, fun off h => absurd h (notFrame off)⟩
 
 /-- A parameter passed in one word and kept in the data block is bound by its code, which
 `FrameParam.reach` follows, leaving `ParamsAt` for the parameters after it. -/
@@ -1192,7 +1192,7 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
   have g := grows_lowerParams width e.fn.body _ _ _ _ _ _ _ lowered
   rw [show e.scope.vars = [] from rfl, List.append_nil] at inv
   refine ⟨tys, fst', reach,
-    inv.realloc (inv.allocated.grow ⟨?_, Nat.le_refl _, Nat.le_refl _, id⟩)⟩
+    inv.realloc (inv.allocated.grow ⟨?_, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩)⟩
   show e.hiddenCount + _ ≤ a'.nextSlot; have := g.slots; simp at this; omega
 
 end Millipede.Lower.Sim
