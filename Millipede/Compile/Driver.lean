@@ -15,22 +15,17 @@ public import Millipede.Backend.Toolchain
 /-!
 # The driver
 
-`compileUnit` compiles one Core module to a compiled unit, its relocatable object and the
-declarations of its exports. Its inputs are the module and the declarations of the functions the
-module imports, and nothing else, so the compiler works on one module at a time. It runs the
-stages of DESIGN.md in order: the checks, the Core passes, `lower`, `linearize`, the target's
-branch pass and register allocation, and the target's selection and encoding. It returns the unit
-or refuses the module with a message that starts with the name of the stage that refused.
+`compileUnit` compiles one Core module, against the declarations of the functions it imports and
+nothing else, to a compiled unit: its relocatable object and the declarations of its exports. It
+runs the checks, the Core passes, `lower`, `linearize`, the target's branch pass and register
+allocation, and the target's selection and encoding, and a refusal starts with the stage's name.
 
 A call of a symbol the module does not define is checked against the symbol's declaration, and
 the inliner sees only the bodies that `inline` declarations publish and those of the module's own
-functions marked `inline`. The declaration of each function is computed from its own compiled
-code and the declarations of the functions it calls: the cost from `Core.Fn.costBound`, under a
-cost model chosen by the widest type the function names, with each callee's declared cost in
-place of its name, and the stack from the function's frame and the largest declared stack of its
-callees. So an edit of one function's body changes the declaration of no other function, unless
-the function is marked `inline`. A function calls only functions before it in its module or
-imports, so every callee's declaration is known when the function's is computed.
+`inline` functions. A function's declaration is computed from its own code and its callees'
+declarations: the cost from `Core.Fn.costBound`, with each callee's declared cost in place of its
+name, and the stack from its frame and its callees' declared stacks. So an edit of one body
+changes no other function's declaration unless the function is `inline`.
 -/
 
 @[expose] public section
@@ -68,26 +63,6 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
   let allocated ← stage "allocate" (toolchain.allocate linModule)
   let object ← stage "emit" (toolchain.emit allocated)
   return (allocated, object)
-
-/-! ## Calls and declarations -/
-
-mutual
-/-- The calls of Millipede functions a term makes, with the signatures they are made at. -/
-def expCalls : Core.Exp → List (String × Core.Sig)
-  | .call (.fn sym) sig _ => [(sym, sig)]
-  | .letIn _ bound body => expCalls bound ++ expCalls body
-  | .assign _ rhs => expCalls rhs
-  | .seq first second => expCalls first ++ expCalls second
-  | .ite _ thenBranch elseBranch => expCalls thenBranch ++ expCalls elseBranch
-  | .matchEnum _ arms => armCalls arms
-  | .switch _ _ arms dflt => armCalls arms ++ expCalls dflt
-  | .loop _ _ _ _ body => expCalls body
-  | _ => []
-/-- The calls of Millipede functions the arms of a `match` make. -/
-def armCalls : Core.ExpList → List (String × Core.Sig)
-  | .nil => []
-  | .cons arm rest => expCalls arm ++ armCalls rest
-end
 
 /-! ## Instances -/
 
@@ -139,13 +114,12 @@ def checkInstances (imports : List Core.Decl) (module : Core.Module) : Except St
 have a declaration of the same signature. -/
 def checkImportSigs (imports : List Core.Decl) : List (String × Core.Sig) → Except String Unit
   | [] => .ok ()
-  | (sym, sig) :: rest =>
-    match Core.Decl.find? imports sym with
-    | none => .error s!"the module imports {sym}, which no declaration it is compiled with declares"
-    | some decl =>
-      if decl.sig ≠ sig then
-        .error s!"the module imports {sym} at a signature that differs from its declaration's"
-      else checkImportSigs imports rest
+  | (sym, sig) :: rest => do
+    let some decl := Core.Decl.find? imports sym
+      | throw s!"the module imports {sym}, which no declaration it is compiled with declares"
+    if decl.sig ≠ sig then
+      throw s!"the module imports {sym} at a signature that differs from its declaration's"
+    checkImportSigs imports rest
 
 /-- What the calls of one function are checked against: the declarations the module is compiled
 with, the module, its functions before the function that are not generic, and the instances of
@@ -214,11 +188,10 @@ def checkFnsCalls (scope : CallScope) : List Core.Fn → Except String Unit
     | .error message => .error message
     | .ok () => checkFnsCalls (scope.after fn) rest
 
-/-- Check the module's imports and its calls of symbols it does not define against the
-declarations it is compiled with: each import and each such call must have a declaration of the
-same signature. A call of a function of the module must come after the function, and an instance
-of a generic function of the module comes after the generic function. Every instance the module
-calls must have a generic function it defines or imports, under arguments that fit. -/
+/-- Check the module's imports and calls: each import and each call of a symbol the module does
+not define has a declaration of the same signature, a call of a function or instance of the module
+comes after it, and every instance the module calls has a generic function it defines or imports,
+under arguments that fit. -/
 def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
   match checkInstances imports module, checkImportSigs imports module.imports with
   | .error message, _ => .error message
@@ -243,41 +216,34 @@ def roundLin (e : Core.LinExpr) : Core.LinExpr :=
 
 /-! ## Cost -/
 
-mutual
 /-- The number of nodes of a Core term. -/
 def expNodes : Core.Exp → Nat
-  | .letIn _ bound body => 1 + expNodes bound + expNodes body
-  | .assign _ rhs => 1 + expNodes rhs
-  | .seq first second => 1 + expNodes first + expNodes second
-  | .ite _ thenBranch elseBranch => 1 + expNodes thenBranch + expNodes elseBranch
+  | .letIn _ a b | .seq a b | .ite _ a b => 1 + expNodes a + expNodes b
+  | .assign _ rhs | .loop _ _ _ _ rhs => 1 + expNodes rhs
   | .matchEnum _ arms => 1 + armNodes arms
   | .switch _ _ arms dflt => 1 + armNodes arms + expNodes dflt
-  | .loop _ _ _ _ body => 1 + expNodes body
   | _ => 1
-/-- The number of nodes of the arms of a `match`. -/
-def armNodes : Core.ExpList → Nat
-  | .nil => 0
-  | .cons arm rest => expNodes arm + armNodes rest
-end
+where
+  /-- The number of nodes of the arms of a `match`. -/
+  armNodes : Core.ExpList → Nat
+    | .nil => 0
+    | .cons arm rest => expNodes arm + armNodes rest
 
-mutual
 /-- The types a Core term names. -/
 def expTypes : Core.Exp → List Core.Ty
   | .letIn ty bound body => ty :: (expTypes bound ++ expTypes body)
   | .mk ty _ | .ctor ty _ _ => [ty]
   | .call _ sig _ => sig.result :: sig.params
-  | .assign _ rhs => expTypes rhs
-  | .seq first second => expTypes first ++ expTypes second
-  | .ite _ thenBranch elseBranch => expTypes thenBranch ++ expTypes elseBranch
+  | .seq a b | .ite _ a b => expTypes a ++ expTypes b
+  | .assign _ rhs | .loop _ _ _ _ rhs => expTypes rhs
   | .matchEnum _ arms => armTypes arms
   | .switch _ _ arms dflt => armTypes arms ++ expTypes dflt
-  | .loop _ _ _ _ body => expTypes body
   | _ => []
-/-- The types the arms of a `match` name. -/
-def armTypes : Core.ExpList → List Core.Ty
-  | .nil => []
-  | .cons arm rest => expTypes arm ++ armTypes rest
-end
+where
+  /-- The types the arms of a `match` name. -/
+  armTypes : Core.ExpList → List Core.Ty
+    | .nil => []
+    | .cons arm rest => expTypes arm ++ armTypes rest
 
 /-- The most words of any type that one function names in its signature and its body, which
 holds the bodies of the `inline` functions it calls once the Core passes have run. -/
@@ -359,13 +325,10 @@ def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn to
            inlineBody := if fn.published.inline then some fn.published else none }
 
 /-- The declaration of a generic function, from its body and the declarations of the functions
-before it, which it may call if they are not generic. It holds the parameters, and its bounds are
-functions of the parameters meant to hold for every instance: each node of the body may take the
-instructions the cost model gives for the most words any type the body names may have, a loop
-multiplies its body by its static bound, and a call adds the callee's declared cost. The stack
-allows the frame a word for each node and two for each word of every type the body names, and
-the largest declared stack of a callee. The compile of each instance checks its own bounds
-against these. -/
+before it, which it may call if they are not generic. Its bounds are functions of the parameters,
+meant to hold for every instance: each node may cost what the cost model gives for the widest type
+the body names, a loop multiplies its body by its bound, and a call adds the callee's declared
+cost. The compile of each instance checks its own bounds against these. -/
 def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.Fn) :
     Except String Core.Decl := do
   let width : Core.Width := toolchain.width
@@ -427,10 +390,9 @@ def ownInstances (imports : List Core.Decl) (module : Core.Module) : List (Strin
       (instanceSig imports module request).map (request.symbol, ·)
     else none
 
-/-- Check a module after the Core passes: each call is made at its callee's signature, of a
-function before it, an instance of the module or a declaration the module is compiled with, and
-each function passes the checks `lower` relies on. The inliner brings the calls of the bodies it
-substitutes into the functions it substitutes them in, so their calls are checked again. -/
+/-- Check a module after the Core passes, which bring the calls of inlined bodies into their
+callers: each call is made at its callee's signature, and each function passes the checks that
+`lower` relies on. -/
 def recheckModule (width : Core.Width) (scope : CallScope) (rewritten : Core.Module) :
     Except String Unit :=
   match checkFnsCalls scope rewritten.fns with
@@ -449,11 +411,9 @@ structure UnitParts (toolchain : Toolchain) where
   /-- the relocatable object -/
   object : Obj.Object
 
-/-- Compile one module against the declarations of the functions it imports, up to its object,
-or refuse it with a message naming the stage that refused. Only the functions that are not
-generic are compiled, and each instance the module calls is called as an import. The module is
-checked as written and again after the Core passes, and each body an imported declaration
-publishes is checked before the inliner substitutes it. -/
+/-- Compile one module up to its object. Only the functions that are not generic are compiled,
+each instance the module calls is called as an import, and the module is checked as written and
+again after the Core passes, as is each body an import publishes before the inliner uses it. -/
 def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String (UnitParts toolchain) := do
   let instances ← stage "instances" (importedInstances toolchain.width imports module.instances)
@@ -529,10 +489,9 @@ def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except Strin
   | [] => .ok ()
   | sym :: _ => .error s!"emit: the object defines {sym}, which the module does not declare"
 
-/-- Compile one module against the declarations of the functions it imports, or refuse it with a
-message naming the stage that refused. The unit's interface declares every function of the
-module, in order. The unit lists the C functions and the instances the module calls and holds the
-bodies of the module's generic functions. -/
+/-- Compile one module against the declarations of the functions it imports. The unit's interface
+declares every function of the module, in order, and the unit lists the C functions and instances
+the module calls and holds the bodies of its generic functions. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
@@ -546,11 +505,9 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
 
 /-! ## Compiling instances -/
 
-/-- Compile the instance `request` in the unit `owner` that defines its generic function, from
-the body the unit holds, against `known`, the declarations of the functions of `owner`'s module
-and of that module's imports. The instance is compiled as a module of one function under the
-instance's symbol, and its unit declares it by the declaration its callers read,
-`Core.Decl.instantiate`, once its own bounds are checked to be within that declaration's. -/
+/-- Compile the instance `request` as a module of one function, from the generic body that the
+unit `owner` holds, against the declarations `known`. Its unit declares it by the declaration its
+callers read, `Core.Decl.instantiate`, once its own bounds are checked to be within it. -/
 def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) : Except String CompiledUnit := do
   let some decl := Core.Decl.find? owner.interface.exports request.generic
@@ -560,7 +517,7 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   let promised ← stage "instance" (decl.instantiate toolchain.width request.args)
   let fn : Core.Fn := generic.inst promised.name request.args
   let module : Core.Module :=
-    { name := promised.name, fns := [fn], imports := (expCalls fn.body).eraseDups }
+    { name := promised.name, fns := [fn], imports := (Lower.callSites fn.body).eraseDups }
   let parts ← compileUnitParts toolchain known module
   let actual ← stage "declare" (bounds toolchain known (← compiledFn toolchain parts fn))
   unless actual.cost.terms.isEmpty && actual.cost.const ≤ promised.cost.const do
@@ -571,11 +528,9 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
     throw s!"instance: {promised.name} calls a function of unknown bounds"
   return { object := parts.object, interface := { name := promised.name, exports := [promised] } }
 
-/-- The units of a program with the units of the instances they call: the driver collects the
-instances each unit lists, removes duplicates, and compiles each once in the unit that defines
-its generic function, against the declarations of that unit and of the units before it. Each
-instance's unit follows the unit that defines its generic function, so it comes before every unit
-that calls it in link order. An instance whose generic function no unit defines is refused. -/
+/-- The units of a program with the units of the instances they call. Each instance is compiled
+once, against the declarations of the unit that defines its generic function and the units before
+it, and its unit follows that unit, so it precedes every caller in link order. -/
 def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
     Except String (List CompiledUnit) := do
   let compiled ← (units.flatMap (·.instances)).eraseDups.mapM fun request => do

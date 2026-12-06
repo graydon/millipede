@@ -7,16 +7,12 @@ public import Millipede.Compile.FlatSyntax
 /-!
 # Words, memory access, calls and system calls
 
-The semantics of Flat and of Lin share the meaning of everything that is not control: the
-arithmetic on machine words, the loads and stores of byte memory, calls by symbol and system
-calls. This file defines that meaning once, so a pass that keeps a word operation, an access, a
-call or a system call in place has nothing to prove about it.
-
-A word is a `BitVec` of the target's width. A call names a symbol, and its meaning comes from a
-call environment, which gives every symbol a function on argument words, memory and the world, so
-a call to a function of the same module means exactly what a call to an import means. A system
-call passes its number as its first argument word, and a syscall specification says which
-buffers in memory each system call reads and writes, which fixes the bytes of its event.
+The semantics of Flat and of Lin share the meaning of everything that is not control, which this
+file defines once: arithmetic on words, which are `BitVec`s of the target's width, loads and stores
+of byte memory, calls by symbol and system calls. A pass that keeps such an instruction in place
+has nothing to prove about it. A call's meaning comes from a call environment, so a call within a
+module means what a call to an import means, and a syscall specification says which buffers each
+system call reads and writes, which fixes the bytes of its event.
 -/
 
 @[expose] public section

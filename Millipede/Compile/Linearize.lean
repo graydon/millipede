@@ -6,18 +6,18 @@ public import Millipede.Compile.LinSyntax
 # Linearize
 
 `linearize` translates a Flat module to a Lin module over frame slots, one function at a time.
-Every instruction that is not control is kept as it is, with the same slots, and structured
-control becomes labels and jumps.
+Every instruction that is not control is kept with the same slots, and structured control becomes
+labels and jumps.
 
-An `ite` becomes a `jnz` to the code of its then-branch, placed after the code of its
-else-branch and a `jmp` over it. A `block` places a label after its body, a `loop` places a label
-before its body, and `br depth` jumps to the label of the `depth`th enclosing `block` or `loop`.
-The translation threads the next unused label number through the statement, so every label is
-placed once. A `br` with no enclosing target jumps to a fresh label that is never placed, so the
-Lin code is stuck where the Flat code is.
+An `ite` becomes a `jnz` to its then-branch, placed after its else-branch and a `jmp` over the
+then-branch. A `block` places a label after its body, a `loop` places one before it, and
+`br depth` jumps to the label of the `depth`th enclosing one. Labels are numbered as the
+translation goes, so each is placed once, and a `br` with no target jumps to a label that is never
+placed, so the Lin code is stuck where the Flat code is.
 
-Falling off the end of a Flat body returns no words, so the code of a function ends with `ret []`.
-The correctness theorem is `Linearize.correct` in `Millipede.Compile.LinearizeCorrect`.
+A function's code ends with `ret []`,
+because falling off the end of a Flat body returns no words. The correctness theorem is
+`Linearize.correct` in `Millipede.Compile.LinearizeCorrect`.
 -/
 
 @[expose] public section

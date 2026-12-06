@@ -38,8 +38,8 @@ def labelsOf {L : Type} (code : List (Instr L)) : List Nat := code.filterMap lab
 @[simp] theorem labelsOf_nil {L : Type} : labelsOf ([] : List (Instr L)) = [] := rfl
 
 @[simp] theorem labelsOf_append {L : Type} (first second : List (Instr L)) :
-    labelsOf (first ++ second) = labelsOf first ++ labelsOf second := by
-  simp [labelsOf]
+    labelsOf (first ++ second) = labelsOf first ++ labelsOf second :=
+  List.filterMap_append
 
 @[simp] theorem labelsOf_cons {L : Type} (instr : Instr L) (code : List (Instr L)) :
     labelsOf (instr :: code) = (labelOf? instr).toList ++ labelsOf code := by
@@ -128,22 +128,13 @@ variable {width : Nat}
 /-- The Lin setting of a run of a Flat function in context `ctx` with its data block at
 `dataAddr`: the same oracle, system calls and calls, and no location destroyed by a call. Junk
 words are zero, which is what Flat's slots start with. -/
-def setting (ctx : Flat.Ctx width) (dataAddr : Nat) : Lin.Setting Nat width where
-  oracle := ctx.oracle
-  syscalls := ctx.syscalls
-  calls := ctx.env
-  dataAddr := dataAddr
-  clobbered := fun _ => false
-  junk := fun _ _ => 0
+def setting (ctx : Flat.Ctx width) (dataAddr : Nat) : Lin.Setting Nat width :=
+  { oracle := ctx.oracle, syscalls := ctx.syscalls, calls := ctx.env, dataAddr,
+    clobbered := fun _ => false, junk := fun _ _ => 0 }
 
 /-- The Lin state that corresponds to a Flat state at index `pc`, after `calls` calls. -/
-def toLin (st : Flat.State width) (pc calls : Nat) : Lin.State Nat width where
-  pc := pc
-  vals := st.frame.slots
-  mem := st.mem
-  world := st.world
-  cost := st.cost
-  calls := calls
+def toLin (st : Flat.State width) (pc calls : Nat) : Lin.State Nat width :=
+  { pc, vals := st.frame.slots, mem := st.mem, world := st.world, cost := st.cost, calls }
 
 /-- The Lin code a simulation runs and the setting it runs under. This is data, fixed for the
 whole simulation of one function. -/
@@ -156,9 +147,6 @@ structure LinCode (width : Nat) where
 /-- Lin code runs from one configuration to another in some number of steps. -/
 def Reaches (lin : LinCode width) (start finish : Config Nat width) : Prop :=
   ∃ steps : Nat, runSteps lin.setting lin.code steps start = some finish
-
-theorem Reaches.refl (lin : LinCode width) (config : Config Nat width) :
-    Reaches lin config config := ⟨0, rfl⟩
 
 theorem Reaches.trans {lin : LinCode width} {start middle finish : Config Nat width}
     (first : Reaches lin start middle) (second : Reaches lin middle finish) :
@@ -388,7 +376,7 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       try split
       all_goals first
         | trivial
-        | exact ⟨addr, calls, Reaches.refl ..⟩
+        | exact ⟨addr, calls, 0, rfl⟩
         | (refine ⟨addr, calls, Reaches.single ?_⟩
            simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
         | (apply Reaches.single; simp [Lin.step, toLin, hat.head])

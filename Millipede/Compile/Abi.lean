@@ -6,20 +6,14 @@ public import Millipede.Core.Layout
 # The word convention of a signature
 
 How the parameters and the result of a function cross a call as machine words, computed from the
-function's signature alone, so an edit of a body never changes how the function is called. `lower`
-uses this convention for both sides of every call, and the stages after it see only lists of
-words, which selection maps to registers and stack slots by the platform's C convention.
+signature alone, so an edit of a body never changes how the function is called. `lower` uses it
+on both sides of every call, and the stages after `lower` see only lists of words.
 
-A scalar parameter is one word, a reference is one word holding a pointer, and a slice is two
-words, its pointer and then its length. A structure, array or enum passed by value is one word
-holding the little-endian number of its bytes when it fits in one word, and a wider one is
-refused, because the C convention would pass it in memory, so the caller is told to pass it by
-reference. `Unit` takes no word.
-
-A result of at most two words returns in result words, the first word holding the lowest bytes,
-and a wider result goes through a hidden pointer. The caller passes the address of a buffer as an
-extra first argument word, the callee writes the result there, and the callee returns that address
-as its only result word, as the C convention does.
+A scalar or a reference is one word, a slice is its pointer and then its length, and `Unit` takes
+no word. A structure, array or enum passed by value is one word holding its bytes, little-endian,
+and a wider one is refused, so the caller passes it by reference. A result of at most two words
+returns in result words, lowest bytes first, and a wider one goes through a hidden pointer that the
+caller passes as the first argument word and the callee returns, as the C convention does.
 -/
 
 @[expose] public section
