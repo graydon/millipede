@@ -6,3 +6,4 @@ public import Millipede.Core.Memory
 public import Millipede.Core.Value
 public import Millipede.Core.Layout
 public import Millipede.Core.Sem
+public import Millipede.Core.Contract
