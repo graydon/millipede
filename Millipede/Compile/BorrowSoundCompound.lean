@@ -508,32 +508,6 @@ theorem borrowCases_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
 
 /-! ## `match` on numerals -/
 
-/-- Each arm and the default of a `match` on numerals are `Branch`es of it. -/
-theorem switch_branch {g : Ghost} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
-    {st : State} (hgood : Good g (.switch scrut cases arms dflt) st) :
-    (∀ k arm, armAt arms k = some arm → Branch g (.switch scrut cases arms dflt) arm) ∧
-      Branch g (.switch scrut cases arms dflt) dflt := by
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain ⟨s, hs, ht'⟩ := bind_eq_ok ht
-  split at ht'
-  · split at ht'
-    case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
-    obtain ⟨armsT, harms, ht'⟩ := bind_eq_ok ht'
-    obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'
-    have hj := join_ok hj
-    obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb)
-    obtain ⟨xd, hxd, hb'⟩ := bind_eq_ok hb'
-    cases pure_eq_ok hb'
-    refine ⟨fun k arm hat => ?_, ⟨dT, hd, fun ty h => by rw [ht, hj.2 ty h]⟩,
-      ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by simp [usedLevels, hx]⟩
-    obtain ⟨tk, htk, hsame⟩ := casesTy_at harms hat
-    obtain ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
-    exact ⟨⟨tk, htk, fun ty h => by rw [ht, hj.1 ty (hsame ty h)]⟩,
-      ⟨xk, _, hxk, hb, fun x hx => List.mem_append_left _ (hsub x hx)⟩, fun x hx => by
-        simp [usedLevels, mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat x hx]⟩
-  · exact absurd ht' throw_ne_ok
-
 /-- A `match` on numerals keeps the invariant when its arms and its default do, because each of
 them is a `Branch` of it. -/
 theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpList) (dflt : Exp)
@@ -541,11 +515,33 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
     Keeps ctx (.switch scrut cases arms dflt) := by
   intro g st hcalls hgood
   have hgood := good_iff.mp hgood
-  obtain ⟨hbArm, hbDflt⟩ := switch_branch hgood
-  have kd := hbDflt.keeps hkd (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
-  have karm := fun k arm (hat : armAt arms k = some arm) => (hbArm k arm hat).keeps
-    (keepsArms_at harms hat)
-    (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls) hgood
+  -- the checks of a `match` are those of its arms and its default, joined
+  obtain ⟨t, ht⟩ := hgood.typed
+  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨s, hs, ht'⟩ := bind_eq_ok ht
+  split at ht'
+  case h_2 => exact absurd ht' throw_ne_ok
+  split at ht'
+  case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
+  obtain ⟨armsT, harmsT, ht'⟩ := bind_eq_ok ht'
+  obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'
+  have hj := join_ok hj
+  obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb)
+  obtain ⟨xd, hxd, hb'⟩ := bind_eq_ok hb'
+  cases pure_eq_ok hb'
+  have kd := Branch.keeps (e := .switch scrut cases arms dflt) ⟨⟨dT, hd, fun ty h => by
+      rw [ht, hj.2 ty h]⟩, ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by
+      simp [usedLevels, hx]⟩ hkd
+    (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
+  have karm := fun k arm (hat : armAt arms k = some arm) =>
+    let ⟨tk, htk, hsame⟩ := casesTy_at harmsT hat
+    let ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
+    Branch.keeps (e := .switch scrut cases arms dflt)
+      ⟨⟨tk, htk, fun ty h => by rw [ht, hj.1 ty (hsame ty h)]⟩,
+        ⟨xk, _, hxk, hb, fun x hx => List.mem_append_left _ (hsub x hx)⟩, fun x hx => by
+          simp [usedLevels, mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat x hx]⟩
+      (keepsArms_at harms hat)
+      (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls) hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv
