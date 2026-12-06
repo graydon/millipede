@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimLoop
+public import Millipede.Core.SemSteps
 
 /-!
 # The simulation of a `let`
@@ -105,21 +106,6 @@ theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
         · cases h
   · cases h
 
-/-- How the borrow checker sees a `let`: its bound term with the levels the body uses live after
-it, and its body in the context with the variable and the loans of the bound value. -/
-theorem borrowed_let {chk : Checked} {ty : Ty} {bound body : Exp}
-    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter (.letIn ty bound body) =
-      .ok result) :
-    ∃ targets, Borrow.borrowExp chk.ctx chk.loans
-        (chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body) bound = .ok targets ∧
-      ∃ result, Borrow.borrowExp (chk.ctx.push ty .local)
-        (targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans)
-        chk.liveAfter body = .ok result := by
-  obtain ⟨result, h⟩ := h
-  simp only [Borrow.borrowExp, except_bind_ok] at h
-  obtain ⟨targets, boundOk, value, bodyOk, -⟩ := h
-  exact ⟨targets, boundOk, value, bodyOk⟩
-
 /-! ## The new variable's home -/
 
 /-- The homes `homeFor` and `homeDest` give a variable of type `ty`: nowhere for `Unit`, a new
@@ -147,54 +133,22 @@ inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
 theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁ a₂ : Alloc} {home : Home}
     {hc : Flat.Stmt} {hd : Dest} (homeOk : homeFor width ty borrowed alloc = .ok (home, a₁))
     (destOk : Lower.homeDest ty home a₁ = .ok ((hc, hd), a₂)) : HomeShape width ty alloc home hc hd a₂ := by
-  -- a home in the data block
-  have frame : ∀ off, allocData width ty alloc = .ok (off, a₁) → home = .frame off →
-      (∀ e x, ty ≠ .slice e x) → ty ≠ .unit → HomeShape width ty alloc home hc hd a₂ := by
-    intro off alloc' rfl notSlice notUnit
-    simp only [Lower.homeDest, M.bind_ok] at destOk
-    obtain ⟨t, a₃, tOk, pureOk⟩ := destOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 pureOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .frame off a₁ notSlice notUnit alloc'
-  cases ty with
-  | unit =>
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 homeOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .none rfl
-  | slice exclusive elem =>
-    simp only [homeFor, M.bind_ok] at homeOk
-    obtain ⟨n, a₃, nOk, m, a₄, mOk, pureOk⟩ := homeOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 nOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 mOk
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .pair exclusive elem rfl
-  | scalar _ | ref _ _ =>
-    simp only [homeFor] at homeOk
-    split at homeOk
-    · simp only [M.bind_ok] at homeOk
-      obtain ⟨off, a₃, offOk, pureOk⟩ := homeOk
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-      exact frame off offOk rfl (by simp) (by simp)
-    · simp only [M.bind_ok] at homeOk
-      obtain ⟨n, a₃, nOk, pureOk⟩ := homeOk
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 nOk
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-      obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-      simp only [Prod.mk.injEq] at eq
-      obtain ⟨rfl, rfl⟩ := eq
-      exact .slot rfl
-  | arr _ _ | struct _ _ | enum _ _ | slots _ _ =>
-    simp only [homeFor, M.bind_ok] at homeOk
-    obtain ⟨off, a₃, offOk, pureOk⟩ := homeOk
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-    exact frame off offOk rfl (by simp) (by simp)
+  cases ty <;> simp only [homeFor] at homeOk <;> (try split at homeOk) <;>
+    simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
+  all_goals first
+    | obtain ⟨rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), _, _, ⟨rfl, rfl⟩, rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, data, rfl, rfl⟩ := homeOk
+  all_goals simp only [Lower.homeDest, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at destOk
+  all_goals first
+    | obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
+    | obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := destOk
+  all_goals first
+    | exact .none rfl
+    | exact .slot rfl
+    | exact .pair _ _ rfl
+    | exact .frame _ _ (by simp) (by simp) ‹_›
 
 /-- What a new variable's home gives, once the code that computes its destination's address has
 run to `fst`: the destination is fresh storage for a value of the variable's type, a value held
@@ -515,16 +469,6 @@ theorem DestOk.root {width : Width} {run : Run width} {scope : Scope} {alloc : A
     · next hc => exact (cellAt_index hc).1
     · simp at home
 
-/-- Setting a place keeps the number of cells. -/
-theorem State.set_length {st st' : Core.State} {path : Path} {v : Val} (h : st.set path v = some st') :
-    st'.cells.length = st.cells.length := by
-  simp only [State.set] at h
-  split at h
-  · split at h
-    · simp only [Option.some.injEq] at h; subst h; simp
-    · simp at h
-  · simp at h
-
 /-- What the code of a `let` before its body did, from the `let`'s state `fst` to the body's
 state `fstB`: it kept what every term keeps and the slot of the destination's address, the
 variable's storage is new, and the `let`'s destination and value are what its body needs. This is
@@ -613,7 +557,9 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
   intro run low chk target st fst out before eval
   obtain ⟨c, codeOk⟩ := lowered_let before.lowered
   obtain ⟨tyBound, typedBound, noneBound, someBound⟩ := typed_let before.typed
-  obtain ⟨targets, borrowBound, borrowBody⟩ := borrowed_let before.borrowed
+  obtain ⟨_, borrowed⟩ := before.borrowed
+  simp only [Borrow.borrowExp, except_bind_ok] at borrowed
+  obtain ⟨targets, borrowBound, _, borrowBody, -⟩ := borrowed
   have growsHome := (grows_homeFor _ _ _ _ _ _ codeOk.home).trans
     (grows_homeDest _ _ _ _ _ codeOk.dest)
   have growsBound := lowerExp_grows _ _ _ _ _ _ codeOk.bound
@@ -713,7 +659,7 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
         { lowered := codeOk.body
           fits := fitsAll
           typed := typedBody
-          borrowed := borrowBody
+          borrowed := ⟨_, borrowBody⟩
           agrees := before.agrees.push ty c.home true .local
           callees := before.callees.mono ⟨fun x h => by simp [callSites, h],
             fun x h => by simp [externSites, h], fun x h => by simp [syscallSites, h]⟩
