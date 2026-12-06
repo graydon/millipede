@@ -517,7 +517,7 @@ theorem selectReturn : SelectReturn.Statement := by
   obtain ⟨restored, runEpi, done, beforeEpi⟩ := epilogue_run fn entry moved rsp movedRsp (by omega)
     noWrap
     (by
-      rw [Memory.writable_congr movedRegions]
+      rw [writable_of_regions movedRegions]
       exact Memory.writable_sub room.2 (by omega) (by omega))
     (fun a lo hi => by
       rw [movedBytes, agrees.savedKept a (by
@@ -594,7 +594,7 @@ theorem selectReturn : SelectReturn.Statement := by
     rw [MachState.loadAt_eq (by
         rw [show atRet.mem = moved.mem from restoredMem]
         rw [Memory.readable_of_writable (Memory.writable_sub (by
-          rw [Memory.writable_congr movedRegions]; exact room.2) (by omega) (by omega))])
+          rw [writable_of_regions movedRegions]; exact room.2) (by omega) (by omega))])
       (fun i _ => by
         show restored.undef _ = false
         rw [done.undef]; exact writes.defined agrees.defined _), loadAt_value entryLoad]

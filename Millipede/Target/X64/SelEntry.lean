@@ -32,10 +32,6 @@ theorem addr_wordAddr {state : MachState} {rspValue : BitVec 64} {m : Mem}
     state.addr m = some (wordAddr rspValue m) := by
   simp [MachState.addr, base, held, wordAddr]
 
-theorem Memory.writable_congr {mem mem' : Memory} (regions : mem'.regions = mem.regions)
-    (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
-  simp [Memory.writable, regions]
-
 /-- The spots a set of moves may name, as the frame lays them out: registers other than `rsp` and
 the scratch register, and words addressed from `rsp` that are equal or do not overlap. This is
 proof-only evidence. -/
@@ -297,7 +293,7 @@ theorem movesCode_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot
           · exact dstsIn move (by simp)
           · exact knownIn s hs)
         (fun m hm word hw => by
-          rw [Memory.writable_congr writesFirst.regions]
+          rw [writable_of_regions writesFirst.regions]
           exact writable m (by simp [hm]) word hw)
         restKnown holdsFirst ((writesFirst.regs .rsp notRsp).trans held)
         (writesFirst.defined defined)
@@ -636,7 +632,7 @@ theorem pushes_run (top : Nat) (fits : top < 2 ^ 64) :
         exact ⟨ne, by rw [firstRegs r' ne]; exact some⟩)
       (by omega)
       (by
-        rw [Memory.writable_congr (mem := state.mem) (by simp [first, lowered, MachState.setReg])]
+        rw [writable_of_regions (mem := state.mem) (by simp [first, lowered, MachState.setReg])]
         exact Memory.writable_sub writable (by omega) (by omega))
       (fun a => MachState.stored_undef_false 8 addr value
         (fun a => by simp [lowered, MachState.setReg, defined]) a)
@@ -826,7 +822,7 @@ theorem head_run (fn : Lin.Fn (Loc Reg)) (entry : MachState) (rsp : BitVec 64)
   have framedWritable : ∀ count, 8 * (1 + count) ≤ 8 * (1 + (Frame.ofFn fn).savedRegs.length) →
       framed.mem.writable (rsp.toNat - 8 * (1 + count)) (8 * count) = true := by
     intro count le
-    rw [Memory.writable_congr (mem := entry.mem) (by simp [framed, rbpDone.mem, MachState.setReg])]
+    rw [writable_of_regions (mem := entry.mem) (by simp [framed, rbpDone.mem, MachState.setReg])]
     exact Memory.writable_sub writable (by omega) (by omega)
   have framedDefined : ∀ a, framed.undef a = false := rbpDone.defined
   obtain ⟨pushedAll, runSaved, savedDone⟩ := pushes_run rsp.toNat (by omega) (Frame.ofFn fn).savedRegs 1 framed
@@ -1198,7 +1194,7 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
         have dataBelow := (Frame.ofFn fn).data_below_saved
         have bodyBelow : (Frame.ofFn fn).bodyBytes ≤ (Frame.ofFn fn).stackBytes := by
           simp only [Frame.stackBytes, Frame.rbpOffset]; omega
-        rw [Memory.writable_congr (mem := entry.mem) (by rw [done.mem]; simp)]
+        rw [writable_of_regions (mem := entry.mem) (by rw [done.mem]; simp)]
         simp only [Frame.spillMem]
         rw [wordAddr_nat]
         simp only [body, BitVec.toNat_ofNat]
@@ -1333,7 +1329,7 @@ theorem entry_agrees (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
     rw [writes.regions, done.mem, pushedMem_regions]
   have stackWritable : ∀ a, rsp.toNat + 8 - need ≤ a → a < rsp.toNat + 8 →
       mach.mem.writable a 1 = true := fun a lo hi => by
-    rw [Memory.writable_congr regions]; exact Memory.writable_sub room.2 (by omega) (by omega)
+    rw [writable_of_regions regions]; exact Memory.writable_sub room.2 (by omega) (by omega)
   have notWritten : ∀ r, r ∈ Reg.rsp :: Reg.rbp :: calleeSaved.filter (· ∉ (Frame.ofFn fn).savedRegs) →
       r ∉ Reg.r11 :: Reg.r10 :: (fn.params.map (SelCtx.ofFn fn).spot).flatMap Spot.regs := by
     intro r hr hin
@@ -1375,7 +1371,7 @@ theorem entry_agrees (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
         rw [frameAtRsp]; show _ + (Frame.ofFn fn).stackBytes = rsp.toNat + 8; omega
       stackWritable := ⟨by rw [frameAtRsp]; show rsp.toNat + 8 - need ≤ _; omega,
         by
-          rw [Memory.writable_congr regions]
+          rw [writable_of_regions regions]
           simpa [FrameAt.ofEntry, show rsp.toNat + 8 - (rsp.toNat + 8 - need) = need by omega]
             using room.2⟩
       noWrap := by simp only [FrameAt.ofEntry]; omega
@@ -1487,7 +1483,7 @@ theorem entry_agrees (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
           simp only [Memory.writable, List.range_one, List.all_cons, List.all_nil, Bool.and_true,
             Nat.add_zero, List.any_eq_true, Bool.and_eq_true]
           exact ⟨region, mem, writable, contains⟩
-        rw [Memory.writable_congr regions]
+        rw [writable_of_regions regions]
         exact view.writable a linWritable
 
 /-! ## The prologue simulates Lin's entry -/
