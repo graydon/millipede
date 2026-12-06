@@ -82,33 +82,6 @@ theorem RealisesWithin.realises {site : CodeSite} {cost : Option Nat}
       within entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined holds
     ⟨steps, final, ran, exit, inside⟩
 
-/-- Arguments that words and memory represent hold no reference, because each has an
-encoding. -/
-theorem argsView_refFree {mem : Memory} :
-    ∀ {classes : List ParamClass} {tys : List Core.Ty} {vals : List Core.Val} {words : List Nat},
-      (argsView .w64 mem classes tys vals words).represents = true →
-      ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
-  | [], [], [], [], _ | [], [], [], _ :: _, _ => by simp
-  | cls :: classes, ty :: tys, v :: vals, words, h => by
-    simp only [argsView, Bool.and_eq_true] at h
-    refine List.forall_mem_cons.mpr ⟨?_, argsView_refFree h.2⟩
-    have here := h.1
-    unfold paramView at here
-    split at here
-    · simp only [beq_iff_eq] at here; subst here; rfl
-    all_goals (repeat' split at here) <;>
-      first
-      | exact Borrow.NoAlias.encode_refFree _ _ _ _ (by assumption)
-      | cases here
-  | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h
-  | _ :: _, _ :: _, [], _, h => by simp [argsView] at h
-
-theorem callView_refFree {sig : Core.Sig} {conv : Convention} {vals : List Core.Val}
-    {words : List Nat} {mem : Memory} (represents : (callView .w64 sig conv vals words mem).represents = true) :
-    ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by
-  simp only [callView, Bool.and_eq_true] at represents
-  exact argsView_refFree represents.1.1.2
-
 /-- Code that realises a Core meaning realises any meaning that gives fewer results from
 arguments without references, which are all a represented call passes. -/
 theorem RealisesCore.mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
@@ -120,7 +93,7 @@ theorem RealisesCore.mono {env : X64.MachEnv} {code : List Backend.CodePiece} {a
   fun entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called =>
   realises entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents (sub _ _ _ (callView_refFree represents) called)
+    represents (sub _ _ _ (Lower.callView_refFree represents) called)
 
 /-- **Code that realises a symbol's canonical meaning realises its Core meaning.** The converse of
 `realisesCore_canonical`: a Core call of represented arguments is a canonical call, by
@@ -233,7 +206,7 @@ theorem MeaningRepresentable.mono {sig : Core.Sig} {smaller larger : Core.FnMean
       smaller vals world = some r → larger vals world = some r)
     (representable : MeaningRepresentable sig larger) : MeaningRepresentable sig smaller :=
   fun call same ok world r called =>
-    representable call same ok world r (sub _ _ _ (callView_refFree ok.represents) called)
+    representable call same ok world r (sub _ _ _ (Lower.callView_refFree ok.represents) called)
 
 /-- What the build gives for one function of a program: its source and its form after the
 inliner, `lower`, the backend and selection, where its code is placed, and the facts about it that

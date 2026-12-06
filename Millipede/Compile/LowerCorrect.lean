@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.Lower
-public import Millipede.Compile.BorrowSound
+public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.FlatSem
 
 /-!
@@ -404,5 +404,34 @@ def Statement : Prop :=
     lowerFn width f = .ok flatFn →
     Premises width core flat f flatFn dataAddr free →
     Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr)
+
+/-- Arguments that words and memory represent hold no reference, because each has an
+encoding. -/
+theorem argsView_refFree {width : Width} {mem : Memory} :
+    ∀ {classes : List ParamClass} {tys : List Ty} {vals : List Val} {words : List Nat},
+      (argsView width mem classes tys vals words).represents = true →
+      ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
+  | [], [], [], [], _ | [], [], [], _ :: _, _ => by simp
+  | cls :: classes, ty :: tys, v :: vals, words, h => by
+    simp only [argsView, Bool.and_eq_true] at h
+    refine List.forall_mem_cons.mpr ⟨?_, argsView_refFree h.2⟩
+    have here := h.1
+    unfold paramView at here
+    split at here
+    · simp only [beq_iff_eq] at here; subst here; rfl
+    all_goals (repeat' split at here) <;>
+      first
+      | exact Borrow.NoAlias.encode_refFree _ _ _ _ (by assumption)
+      | cases here
+  | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h
+  | _ :: _, _ :: _, [], _, h => by simp [argsView] at h
+
+/-- The arguments of a call that its words and memory represent hold no reference. -/
+theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
+    {words : List Nat} {mem : Memory}
+    (represents : (callView width sig conv vals words mem).represents = true) :
+    ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by
+  simp only [callView, Bool.and_eq_true] at represents
+  exact argsView_refFree represents.1.1.2
 
 end Millipede.Lower
