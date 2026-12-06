@@ -228,12 +228,16 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term) : TermElabM E
       let body := body.replaceFVars views viewVals
       mkLambdaFVars real body
 
-/-- Add a definition made by `mp def`, compiled, with its realizations enabled. An importing
-module sees its value only when `expose` holds, and otherwise only its type. -/
-def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) : TermElabM Unit := do
+/-- Add a definition made by `mp def`, with its realizations enabled. An importing module sees
+its value only when `expose` holds, and otherwise only its type. It is compiled only when
+`compile` holds: the compiled code of a module is loaded by every module that imports it with
+`meta import`, so a definition that holds a body, which only proofs and the module itself read,
+is added to the kernel alone. -/
+def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile : Bool := true) :
+    TermElabM Unit := do
   withExporting (isExporting := expose) do
-    addAndCompile <| .defnDecl {
-      name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
+    let decl := .defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
+    if compile then addAndCompile decl else addDecl decl
   enableRealizationsForConst name
   unless expose do addEqnLemmas name
 
@@ -731,7 +735,7 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
   liftTermElabM do
-    addMpDef (coreName (← getEnv) name) (mkConst ``Core.Fn) (toExpr info.body)
+    addMpDef (coreName (← getEnv) name) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
     addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
     let pre ← elabContract info.params requires?
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
