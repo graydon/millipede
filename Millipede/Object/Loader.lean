@@ -22,8 +22,8 @@ holds whatever the kernel leaves there.
 A position independent executable is loaded at the page-aligned load bias the configuration
 gives, which the kernel chooses at random, so the theorem must hold for every bias.
 
-`load_executableBytes.Statement` says that loading the file `executableBytes` gives for an image
-maps each segment of the image at its address plus the bias.
+`Millipede.Object.LoaderProofs` proves, as `load_executableBytes`, that loading the file
+`executableBytes` gives for an image maps each segment of the image at its address plus the bias.
 -/
 
 @[expose] public section
@@ -161,19 +161,5 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
 /-- The regions instructions may be fetched from. -/
 def Loaded.executableRegions (loaded : Loaded) : List Region :=
   (loaded.mappings.filter Mapping.executable).map Mapping.region
-
-/-- Loading the executable the writer gives for an image maps each segment of the image, with its
-bytes, at its address plus the bias when the image is position independent, and starts at the
-image's entry. It is open, blocked on lemmas that read back the little-endian fields the writer
-emits and on the bounds of the image's addresses. -/
-def load_executableBytes.Statement : Prop :=
-  ∀ (config : LoadConfig) (image : Image) (loaded : Loaded),
-    load config (executableBytes image) = .ok loaded →
-      let bias : Nat := if image.positionIndependent then config.loadBias else 0
-      loaded.entry = bias + image.entry ∧
-      (loaded.mappings.take image.segments.length).map
-          (fun mapping => (mapping.region.base, mapping.region.size, mapping.bytes)) =
-        image.segments.map
-          (fun segment => (bias + segment.vaddr, segment.memSize, segment.bytes))
 
 end Millipede.Loader

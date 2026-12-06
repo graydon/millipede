@@ -11,8 +11,8 @@ meta import Millipede.Tests.ObjectSamples
 
 The sample program of `Millipede.Tests.ObjectSamples` is linked and loaded, and the tests check
 the addresses the linker gives, the fields it patches, its refusals, and that loading the
-written executable maps each segment of the image at its address, which checks
-`Loader.load_executableBytes.Statement` on this example. Seeding the bug of an addend off by one
+written executable gives the state `Loader.Loaded.ofImage` describes, as
+`Loader.load_executableBytes` proves for every image that fits. Seeding the bug of an addend off by one
 in `Linker.relocField` fails the guards on the patched fields, and seeding a wrong offset in
 `Elf.loadHeaderBytes` fails the guard on the loaded mappings. Reading back the written sample
 objects checks `Reader.readRelocatable_relocatableBytes.Statement` on them, and seeding a symbol
@@ -84,14 +84,16 @@ def config : Loader.LoadConfig :=
 def loaded : Except String Loader.Loaded := do
   Loader.load config (Elf.executableBytes (← image))
 
--- `Loader.load_executableBytes.Statement` holds on the sample program.
+-- The sample image fits the file's fields, and loading it gives the mappings, entry and stack
+-- pointer of `Loader.Loaded.ofImage`, which `Loader.load_executableBytes` proves in general.
 #guard match image, loaded with
   | .ok image, .ok loaded =>
-    loaded.entry = config.loadBias + image.entry &&
-    (loaded.mappings.take image.segments.length).map
-        (fun mapping => (mapping.region.base, mapping.region.size, mapping.bytes)) ==
-      image.segments.map
-        (fun segment => (config.loadBias + segment.vaddr, segment.memSize, segment.bytes))
+    image.entry < 2 ^ 64 && image.segments.length + 1 < 2 ^ 16 &&
+    image.segments.all (fun segment => segment.vaddr < 2 ^ 64 && segment.memSize < 2 ^ 64 &&
+      segment.bytes.length < 2 ^ 47) &&
+    loaded.mappings == (Loader.Loaded.ofImage config image).mappings &&
+    loaded.entry == (Loader.Loaded.ofImage config image).entry &&
+    loaded.stackPointer == (Loader.Loaded.ofImage config image).stackPointer
   | _, _ => false
 
 -- Only the code is executable, and the stack sits below its top.
