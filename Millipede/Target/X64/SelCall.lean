@@ -685,4 +685,205 @@ theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     · intro i _
       rw [post.defined (exit.defined) _, agrees.defined]
 
+/-- The index past every instruction, where nothing is live. -/
+def pastCode (fn : Lin.Fn (Loc Reg)) : Nat := (SelCtx.ofFn fn).live.before.length
+
+theorem liveBefore_pastCode (fn : Lin.Fn (Loc Reg)) :
+    (SelCtx.ofFn fn).live.liveBefore (pastCode fn) = [] := by
+  simp [LiveInfo.liveBefore, pastCode]
+
+/-- **The frame survives the callee.** When the callee returns as `ExitOk` says, with the frame
+hidden from it, the state agrees with Lin's state after the call on everything but the locations:
+`rsp`, Lin's view of the outcome's memory, the bytes the caller hides and the saved area, the
+events, the regions, the definedness and the callee-saved registers. Lin's state is taken at an
+index past the code, where no location is live. -/
+theorem agrees_after_callee {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {before mid final : MachState} {next : BitVec 64}
+    {addr need : Nat} {outcome : CallOutcome 64} {preRegs : List Reg} {preWords : List Nat}
+    (agrees : Agrees (SelCtx.ofFn fn) frameAt lin before)
+    (pre : Writes preRegs preWords before mid)
+    (preSaved : ∀ r ∈ preRegs, r ∈ Backend.x64Regs.callerSaved)
+    (preOut : ∀ w ∈ preWords, frameAt.rsp.toNat ≤ w ∧
+      w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn fn).outArgWords)
+    (exit : ExitOk (calleeEntry mid frameAt.rsp next addr) (frameAt.rsp - 8) next need
+      (frameAt.hidden (Frame.ofFn fn)) outcome final)
+    (need8 : 8 ≤ need) (needLow : frameAt.low + need ≤ frameAt.rsp.toNat)
+    (keepsRegions : outcome.mem.regions = lin.mem.regions) :
+    Agrees (SelCtx.ofFn fn) frameAt
+      { lin with pc := pastCode fn, mem := outcome.mem, world := outcome.world } final := by
+  have hrsp := agrees.rsp
+  have low := agrees.stackWritable.1
+  have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
+  have := (Frame.ofFn fn).dataOffset_le_stackBytes
+  have dataBelow := (Frame.ofFn fn).data_below_saved
+  have outLe : 8 * (Frame.ofFn fn).outArgWords ≤ (Frame.ofFn fn).dataOffset := by
+    simp only [Frame.dataOffset, roundUp16]; omega
+  have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
+    have := preSaved _ h; simp [Backend.x64Regs] at this
+  obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
+  have regions : final.mem.regions = before.mem.regions := by
+    rw [exit.regions, entryRegions, pre.regions]
+  -- a byte of the frame outside the words written before the call keeps its value
+  have kept : ∀ a, frameAt.hidden (Frame.ofFn fn) a = true → frameAt.rsp.toNat ≤ a →
+      (∀ w ∈ preWords, a < w ∨ w + 8 ≤ a) → final.mem.bytes a = before.mem.bytes a := by
+    intro a hidden above notPre
+    rw [bytes_over_call exit (Writes.refl final) need8 (by omega) (.inr above) (by simp), hidden]
+    simp only [↓reduceIte]
+    exact pre.bytes a notPre
+  -- every byte Lin sees is outside the call's stack below the frame
+  have visible : ∀ a, frameAt.hidden (Frame.ofFn fn) a = false →
+      a < frameAt.rsp.toNat - need ∨ frameAt.rsp.toNat ≤ a := by
+    intro a h
+    by_cases inside : frameAt.rsp.toNat - need ≤ a ∧ a < frameAt.rsp.toNat
+    · rw [hidden_of_calleeStack needLow frameTop inside] at h; cases h
+    · omega
+  refine
+    { live := fun loc h => by simp [liveBefore_pastCode] at h
+      rsp := by rw [exit.rspPopped, BitVec.sub_add_cancel]
+      mem := ⟨fun a h => ?_, fun a h => ?_, fun a h => ?_⟩
+      callerKept := fun a caller outside => ?_
+      savedKept := fun a inSaved => ?_
+      world := exit.world
+      running := exit.running
+      frameTop := agrees.frameTop
+      stackWritable := ⟨low, by
+        rw [show final.mem.writable frameAt.low (frameAt.top - frameAt.low) =
+          before.mem.writable frameAt.low (frameAt.top - frameAt.low) by
+            simp [Memory.writable, regions]]
+        exact agrees.stackWritable.2⟩
+      noWrap := agrees.noWrap
+      defined := exit.defined
+      regions := regions.trans agrees.regions
+      aligned := agrees.aligned
+      savedDefined := fun r hr => ?_
+      unsavedKept := fun r callee notSaved => ?_
+      leaveView := fun a h => agrees.leaveView a (by
+        simpa [leaveFrame, Memory.readable, keepsRegions] using h) }
+  · have h' : frameAt.hidden (Frame.ofFn fn) a = false := h
+    rw [bytes_over_call exit (Writes.refl final) need8 (by omega) (visible a h') (by simp), h']
+    rfl
+  · exact exit.readable a h
+  · exact exit.writable a h
+  · have hidden := FrameAt.callerHidden_hidden (frame := Frame.ofFn fn) caller outside
+    have outsideStack : ¬ (frameAt.low ≤ a ∧ a < frameAt.top) := by
+      simp [inRange] at outside; omega
+    rw [bytes_over_call exit (Writes.refl final) need8 (by omega) (by omega) (by simp), hidden]
+    simp only [↓reduceIte]
+    rw [pre.bytes a (fun w hw => by have := preOut w hw; omega)]
+    exact agrees.callerKept a caller outside
+  · have hidden := FrameAt.savedArea_hidden inSaved frameTop low
+    have above : frameAt.rsp.toNat + (Frame.ofFn fn).bodyBytes ≤ a := by
+      have h := inSaved
+      simp only [FrameAt.savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact h.1
+    rw [kept a hidden (by omega) (fun w hw => by have := preOut w hw; omega)]
+    exact agrees.savedKept a inSaved
+  · have notRsp : r ≠ .rsp := by
+      simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    have notPre : r ∉ preRegs := fun h => by
+      have := preSaved r h
+      simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [Backend.x64Regs] at this
+    rw [exit.saved r hr, entryRegs r notRsp, pre.regs r notPre]
+    exact agrees.savedDefined r hr
+  · have notRsp : r ≠ .rsp := by
+      simp [calleeSaved] at callee; rcases callee with rfl | rfl | rfl | rfl | rfl <;> decide
+    have notPre : r ∉ preRegs := fun h => by
+      have := preSaved r h
+      simp [calleeSaved] at callee; rcases callee with rfl | rfl | rfl | rfl | rfl <;>
+        simp [Backend.x64Regs] at this
+    rw [exit.saved r (List.mem_cons_of_mem _ callee), entryRegs r notRsp, pre.regs r notPre]
+    exact agrees.unsavedKept r callee notSaved
+
+/-- A destination of a call is a location selection accepts. -/
+theorem dst_locOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs) {pc : Nat}
+    {sym : String} {args : List (Lin.Operand (Loc Reg))} {dsts : List (Loc Reg)}
+    (hget : fn.code[pc]? = some (.call sym args dsts)) {loc : Loc Reg} (mem : loc ∈ dsts) :
+    locOk fn loc = true :=
+  ok.locs loc (List.mem_append_right _ (List.mem_flatMap.mpr
+    ⟨_, List.mem_of_getElem? hget, by simp [instrLocs, mem]⟩))
+
+/-- A callee-saved register a call writes is one the prologue saves. -/
+theorem dst_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {sym : String}
+    {args : List (Lin.Operand (Loc Reg))} {dsts : List (Loc Reg)}
+    (hget : fn.code[pc]? = some (.call sym args dsts)) {r : Reg} (mem : Loc.reg r ∈ dsts)
+    (callee : r ∈ calleeSaved) : r ∈ (Frame.ofFn fn).savedRegs := by
+  simp only [Frame.ofFn, savedRegsOf, List.mem_filter, List.contains_iff_mem, List.mem_append,
+    List.mem_flatMap, decide_eq_true_eq]
+  exact ⟨callee, .inr ⟨_, List.mem_of_getElem? hget, by
+    simp only [instrWrittenRegs, List.mem_flatMap]; exact ⟨_, mem, by simp [locRegs]⟩⟩⟩
+
+/-- **A call agrees with Lin's step after it.** When the callee returns as `ExitOk` says and the
+result moves place the result words in the destinations, writing only the scratch registers and
+the destinations, the state agrees with Lin's state after the call: a destination holds its word,
+and every other location live after the call is one the call keeps. -/
+theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs)
+    {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64} {before mid final after : MachState}
+    {next : BitVec 64} {addr need : Nat} {outcome : CallOutcome 64} {preRegs postRegs : List Reg}
+    {preWords postWords : List Nat} {sym : String} {args : List (Lin.Operand (Loc Reg))}
+    {dsts : List (Loc Reg)} {junk : Loc Reg → Word 64} {vals : Loc Reg → Word 64}
+    (agrees : Agrees (SelCtx.ofFn fn) frameAt lin before)
+    (hget : fn.code[lin.pc]? = some (.call sym args dsts)) (nodup : dsts.Nodup)
+    (hvals : Lin.setVals (fun l => if Backend.x64Regs.callClobbers l then junk l else lin.vals l)
+      dsts outcome.results = some vals)
+    (pre : Writes preRegs preWords before mid)
+    (preSaved : ∀ r ∈ preRegs, r ∈ Backend.x64Regs.callerSaved)
+    (preOut : ∀ w ∈ preWords, frameAt.rsp.toNat ≤ w ∧
+      w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn fn).outArgWords)
+    (exit : ExitOk (calleeEntry mid frameAt.rsp next addr) (frameAt.rsp - 8) next need
+      (frameAt.hidden (Frame.ofFn fn)) outcome final)
+    (need8 : 8 ≤ need) (needLow : frameAt.low + need ≤ frameAt.rsp.toNat)
+    (keepsRegions : outcome.mem.regions = lin.mem.regions)
+    (post : Writes postRegs postWords final after)
+    (postRegsIn : ∀ r ∈ postRegs, r = .r10 ∨ r = .r11 ∨ Loc.reg r ∈ dsts)
+    (postWordsIn : ∀ w ∈ postWords, ∃ n, Loc.stack n ∈ dsts ∧
+      w = frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n)
+    (dstHold : ∀ j (h : j < dsts.length) (h' : j < outcome.results.length),
+      after.spotValue ((SelCtx.ofFn fn).spot dsts[j]) = some outcome.results[j]) :
+    Agrees (SelCtx.ofFn fn) frameAt
+      { lin with pc := lin.pc + 1, vals, mem := outcome.mem, world := outcome.world,
+                 calls := lin.calls + 1 } after := by
+  obtain ⟨hlen, hkeep, hset⟩ := setVals_spec hvals
+  have dstOk := fun loc mem => dst_locOk ok hget (loc := loc) mem
+  have rspNotPost : Reg.rsp ∉ postRegs := fun h => by
+    rcases postRegsIn _ h with e | e | e
+    · cases e
+    · cases e
+    · simpa [locOk, reservedRegs] using dstOk _ e
+  refine Agrees.of_writes (agrees_after_callee agrees pre preSaved preOut exit need8 needLow
+    keepsRegions) post rspNotPost (fun r hr callee => ?_) (fun w hw => ?_) rfl rfl
+    (fun loc live => ?_)
+  · rcases postRegsIn r hr with e | e | e
+    · subst e; simp [calleeSaved] at callee
+    · subst e; simp [calleeSaved] at callee
+    · exact dst_saved hget e callee
+  · obtain ⟨n, hn, rfl⟩ := postWordsIn w hw
+    have slot : n < fn.stackSlots := by simpa [locOk] using dstOk _ hn
+    have := (Frame.ofFn fn).spill_below_data n (by simpa [Frame.ofFn] using slot)
+    exact ⟨by omega, by simp only [SelCtx.ofFn]; omega⟩
+  · by_cases hdst : loc ∈ dsts
+    · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hdst
+      show after.spotValue _ = some (vals dsts[j])
+      rw [hset nodup j hj (by omega)]
+      exact dstHold j hj (by omega)
+    · rcases live_after_call ok hget live with h | ⟨hbefore, notCaller⟩
+      · exact absurd h hdst
+      have locOk' := live_locOk ok hbefore
+      show after.spotValue _ = some (vals loc)
+      rw [hkeep loc hdst, callClobbers_false notCaller]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [spot_over_call agrees pre preSaved (fun w hw => (preOut w hw).2) exit need8 needLow post
+        rspNotPost locOk' notCaller (fun r e hr => ?_) (fun n e w hw => ?_)]
+      · exact agrees.live loc hbefore
+      · subst e
+        rcases postRegsIn r hr with e | e | e
+        · subst e; simp [locOk, reservedRegs] at locOk'
+        · subst e; simp [locOk, reservedRegs] at locOk'
+        · exact hdst e
+      · subst e
+        obtain ⟨n', hn', rfl⟩ := postWordsIn w hw
+        have ne : n' ≠ n := fun h => hdst (h ▸ hn')
+        simp only [Frame.spillOffset]
+        omega
+
 end Millipede.X64
