@@ -111,25 +111,6 @@ theorem Writes.spotValue_apart {scratch : Reg} {rspValue : BitVec 64} {dst : Spo
 
 /-! ## One move -/
 
-/-- `store64` of a register holding `value` to a word of the frame stores it there, and a load of
-the word then reads it. -/
-theorem store64_spot {state : MachState} {rspValue : BitVec 64} {m : Mem} {s : Reg}
-    {value : BitVec 64} (held : state.regs .rsp = some rspValue) (base : m.base = .rsp)
-    (writable : state.mem.writable (wordAddr rspValue m) 8 = true)
-    (src : state.regs s = some value) (rip : BitVec 64) :
-    execPlain state rip (.store64 m s) =
-        some { state.stored 8 (wordAddr rspValue m) value with rip } ∧
-      MachState.spotValue { state.stored 8 (wordAddr rspValue m) value with rip } (.mem m) =
-        some value := by
-  refine ⟨?_, ?_⟩
-  · simp [execPlain, src, MachState.store, addr_wordAddr held base,
-      MachState.storeAt_some value writable]
-  · have held' : MachState.regs { state.stored 8 (wordAddr rspValue m) value with rip } .rsp =
-        some rspValue := held
-    simp only [MachState.spotValue, MachState.load, addr_wordAddr held' base,
-      Option.bind_eq_bind, Option.bind_some]
-    exact congrArg (·.bind id) (MachState.loadAt_stored_same8 state value writable) |>.trans rfl
-
 /-- **One move runs as `Move.exec` says.** The code of a move between spots of a set laid out as
 `SpotsApart` says, reading a spot that holds its word, leaves the source's word in the
 destination and writes nothing but the destination and the scratch register. -/
@@ -144,70 +125,20 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
       Writes (scratch :: move.dst.regs) (move.dst.words rspValue) state final := by
   obtain ⟨dst, src⟩ := move
   simp only at dstIn dstWritable srcHolds ⊢
-  have imm : ∀ value, BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := fun value => by
-    apply BitVec.eq_of_toNat_eq; simp [wordOf]
-  -- a move of a spot to itself is no code
-  by_cases same : src = .loc dst
-  · subst same
-    exact ⟨state, by cases dst <;> simp [moveTo, execStraight], (srcHolds _ rfl).2,
-      (Writes.refl state).mono (by simp) (by simp)⟩
+  have srcValue : state.srcValue src = some (src.eval store) := by
+    rcases src with s | value
+    · exact (srcHolds s rfl).2
+    · rfl
   cases dst with
   | reg d =>
-    -- the destination register is set to the source's word
-    refine ⟨{ state.setReg d (src.eval store) with rip := state.rip }, ?_,
-      by simp [MachState.spotValue, MachState.setReg],
-      (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
-    rcases src with (s | m) | value
-    · have srcValue := (srcHolds _ rfl).2
-      have ne : d ≠ s := fun e => same (e ▸ rfl)
-      simp only [MachState.spotValue] at srcValue
-      simp [moveTo, ne, execStraight, execPlain, srcValue, Src.eval]
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      simp [moveTo, execStraight, execPlain, srcValue, Src.eval]
-    · simp [moveTo, execStraight, execPlain, Src.eval, imm]
+    obtain ⟨final, ran, value, writes, -⟩ := run_moveTo_reg scratch d src srcValue
+    exact ⟨final, ran, value, writes.mono (by simp [Spot.regs]) (by simp)⟩
   | mem m =>
     have base := apart.base m dstIn
-    have writable := dstWritable m rfl
-    -- a store of the scratch register after it is loaded with `value`
-    have viaScratch : ∀ value : BitVec 64,
-        let loaded : MachState := { state.setReg scratch value with rip := state.rip }
-        execPlain loaded loaded.rip (.store64 m scratch) =
-            some { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip } ∧
-          MachState.spotValue { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip }
-            (.mem m) = some value ∧
-          Writes (scratch :: Spot.regs (.mem m)) (Spot.words rspValue (.mem m)) state
-            { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip } := by
-      intro value loaded
-      obtain ⟨ran, value'⟩ := store64_spot (state := loaded) (s := scratch) (value := value)
-        (by simp [loaded, MachState.setReg, apart.scratchNotRsp.symm, held]) base writable
-        (by simp [loaded, MachState.setReg]) state.rip
-      exact ⟨ran, value', ((Writes.setRegRip state scratch value
-        state.rip).trans (Writes.storedRip loaded _ value state.rip)).mono (by simp [Spot.regs])
-          (by simp [Spot.words])⟩
-    rcases src with (s | m') | value
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      obtain ⟨ran, value'⟩ := store64_spot held base writable srcValue state.rip
-      exact ⟨_, by simp [moveTo, execStraight, ran], value',
-        (Writes.storedRip _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      obtain ⟨ran, value', writes⟩ := viaScratch (store (.mem m'))
-      have ne : m ≠ m' := fun e => same (e ▸ rfl)
-      refine ⟨_, ?_, value', writes⟩
-      simp only [moveTo, ne, ite_false, execStraight]
-      rw [show execPlain state state.rip (.load64 scratch m') =
-        some { state.setReg scratch (store (.mem m')) with rip := state.rip }
-        by simp [execPlain, srcValue], Option.bind_some, ran]
-      rfl
-    · obtain ⟨ran, value', writes⟩ := viaScratch (BitVec.ofNat 64 (wordOf value))
-      refine ⟨_, ?_, by rw [value', imm]; rfl, writes⟩
-      simp only [moveTo, execStraight]
-      rw [show execPlain state state.rip (.movRI scratch (wordOf value)) =
-        some { state.setReg scratch (BitVec.ofNat 64 (wordOf value)) with rip := state.rip }
-        from rfl, Option.bind_some, ran]
-      rfl
+    obtain ⟨final, ran, value, writes, -⟩ := run_moveTo_mem (addr_wordAddr held base)
+      (dstWritable m rfl) (by rw [base]; exact apart.scratchNotRsp.symm) srcValue
+    exact ⟨final, ran, value, writes.mono (by simp) (by simp [Spot.words])⟩
+
 
 /-! ## A sequence of moves -/
 
@@ -716,6 +647,24 @@ address. -/
 theorem stackBytes_eq (frame : Frame) :
     frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
 
+/-- Adding a number of bytes to `rsp`, or subtracting it, when the number is not zero, moves
+`rsp` from `a` to `b` and writes nothing but `rsp`. -/
+theorem adjustRsp_run {op : AluOp} {bytes a b low high : Nat} {state : MachState}
+    (held : state.regs .rsp = some (BitVec.ofNat 64 a))
+    (eval : (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b))
+    (zero : bytes = 0 → a = b) (lo : low ≤ a) (hi : a ≤ high) (fits : a < 2 ^ 64) :
+    ∃ final, RunsWith (RspIn low high) (if bytes = 0 then [] else [.aluRI op .rsp bytes]) state
+        final ∧ final.regs .rsp = some (BitVec.ofNat 64 b) ∧ Writes [.rsp] [] state final := by
+  by_cases none : bytes = 0
+  · exact ⟨state, by simpa [none] using RunsWith.nil state, by rw [held, zero none],
+      (Writes.refl _).mono (by simp) (by simp)⟩
+  refine ⟨{ state.setReg .rsp (BitVec.ofNat 64 b) with
+      flags := (op.eval (BitVec.ofNat 64 a) (BitVec.ofInt 64 (bytes : Int))).flags,
+      rip := state.rip }, ?_, by simp [MachState.setReg],
+    ((Writes.setReg _ _ _).trans (Writes.ripFlags _ _ _)).mono (by simp) (by simp)⟩
+  simp only [none, ite_false]
+  exact .single (RspIn.ofNat held lo hi fits) (by simp [execPlain, held, eval])
+
 /-- **The head of the prologue runs.** From an entry whose `rbp` and saved registers hold values,
 with the frame's bytes below the return address writable, `push rbp`, `mov rbp, rsp`, the pushes
 of the saved registers and the reservation of the body run, keeping `rsp` within the frame and
@@ -759,40 +708,27 @@ theorem head_run (fn : Lin.Fn (Loc Reg)) (entry : MachState) (rsp : BitVec 64)
     List.map_congr_left fun r hr => by
       obtain ⟨ne, ne'⟩ := calleeSaved_ne (savedRegs_ok fn r hr); rw [framedRegs r ne ne']
   have pushes := (runRbp.append runMov).append runSaved
-  -- a state that differs from `pushedAll` only in `rsp`, the flags and `rip` is done
-  have done : ∀ final, final.regs .rsp =
-        some (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)) →
-      (∀ r, r ≠ .rsp → final.regs r = pushedAll.regs r) → final.mem = pushedAll.mem →
-      final.undef = pushedAll.undef → final.world = pushedAll.world →
-      final.exitStatus = pushedAll.exitStatus → HeadDone (Frame.ofFn fn) rsp entry final := by
-    intro final hrsp hregs hmem hundef hworld hexit
-    refine ⟨hrsp, ?_, fun r ne ne' => (hregs r ne).trans ((savedDone.regs r ne).trans
-      (framedRegs r ne ne')), ?_, fun a => by rw [hundef]; exact savedDone.defined a, ?_, ?_⟩
-    · rw [hregs .rbp (by decide), savedDone.regs .rbp (by decide)]; simp [framed, MachState.setReg]
-    · rw [hmem, savedDone.mem, savedWords, show framed.mem = pushedRbp.mem from rfl, rbpDone.mem]
-      rfl
-    · rw [hworld, savedDone.world]; exact rbpDone.world
-    · rw [hexit, savedDone.exitStatus]; exact rbpDone.exitStatus
-  by_cases noBody : (Frame.ofFn fn).bodyBytes = 0
-  · -- no reservation: the pushes already reach the body's `rsp`
-    exact ⟨pushedAll, by simpa [prologueHead, noBody] using pushes,
-      done pushedAll (by rw [savedDone.rsp]; congr 2; omega) (fun _ _ => rfl) rfl rfl rfl rfl⟩
   -- `sub rsp, body` reaches the body's `rsp`
-  let reserved : MachState :=
-    { pushedAll.setReg .rsp (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)) with
-      flags := (AluOp.eval .sub
-        (BitVec.ofNat 64 (rsp.toNat - 8 * (1 + (Frame.ofFn fn).savedRegs.length)))
-        (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).flags,
-      rip := pushedAll.rip }
-  have sub : BitVec.ofNat 64 (rsp.toNat - 8 * (1 + (Frame.ofFn fn).savedRegs.length)) -
-      BitVec.ofNat 64 (Frame.ofFn fn).bodyBytes =
-      BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) := by
-    apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
-  refine ⟨reserved, ?_, done reserved (by simp [reserved, MachState.setReg])
-    (fun r ne => by simp [reserved, MachState.setReg, ne]) rfl rfl rfl rfl⟩
-  simp only [prologueHead, noBody, ite_false]
-  exact pushes.append (.single (RspIn.ofNat savedDone.rsp (by omega) (by omega) (by omega))
-    (by simp [execPlain, savedDone.rsp, AluOp.eval, sub, reserved]))
+  obtain ⟨reserved, runSub, rspSub, writesSub⟩ := adjustRsp_run (op := .sub)
+    (bytes := (Frame.ofFn fn).bodyBytes) (low := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (high := rsp.toNat + 8) savedDone.rsp (b := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (by
+      simp only [AluOp.eval, Option.some.injEq]
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+      omega)
+    (by omega) (by omega) (by omega) (by omega)
+  refine ⟨reserved, by simpa [prologueHead, List.append_assoc] using pushes.append runSub,
+    rspSub, ?_, fun r ne ne' => (writesSub.regs r (by simpa using ne)).trans
+      ((savedDone.regs r ne).trans (framedRegs r ne ne')), ?_,
+    writesSub.defined savedDone.defined, ?_, ?_⟩
+  · rw [writesSub.regs .rbp (by decide), savedDone.regs .rbp (by decide)]
+    simp [framed, MachState.setReg]
+  · rw [writesSub.mem_eq, savedDone.mem, savedWords, show framed.mem = pushedRbp.mem from rfl,
+      rbpDone.mem]
+    rfl
+  · rw [writesSub.world, savedDone.world]; exact rbpDone.world
+  · rw [writesSub.exitStatus, savedDone.exitStatus]; exact rbpDone.exitStatus
 
 /-! ## Words of the frame do not overlap -/
 

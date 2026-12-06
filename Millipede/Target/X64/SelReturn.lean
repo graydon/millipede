@@ -255,9 +255,6 @@ def epilogueHead (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     (frame.savedRegs.reverse ++ [Reg.rbp]).map Instr.pop
 
-theorem epilogue_eq (frame : Frame) : epilogue frame = epilogueHead frame ++ [.ret] := by
-  simp [epilogue, epilogueHead]
-
 /-- What the epilogue before its `ret` leaves: `rsp` at the return address, `rbp` and the saved
 registers holding the words the prologue pushed, and nothing else written. This is proof-only
 evidence. -/
@@ -293,34 +290,15 @@ theorem epilogue_run (fn : Lin.Fn (Loc Reg)) (entry state : MachState) (rsp : Bi
   let popped : List Reg := (Frame.ofFn fn).savedRegs.reverse ++ [Reg.rbp]
   have poppedLen : popped.length = count := by simp [popped, count]
   -- release the body
-  obtain ⟨released, runAdd, releasedRsp, releasedWrites⟩ : ∃ released,
-      RunsWith (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8))
-        (if (Frame.ofFn fn).bodyBytes = 0 then [] else [.aluRI .add .rsp (Frame.ofFn fn).bodyBytes])
-        state released ∧
-      released.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) ∧
-      Writes [.rsp] [] state released := by
-    by_cases noBody : (Frame.ofFn fn).bodyBytes = 0
-    · exact ⟨state, by simpa [noBody] using RunsWith.nil state, by rw [held]; congr 2; omega,
-        (Writes.refl _).mono (by simp) (by simp)⟩
-    have add : BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) +
-        BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int) = BitVec.ofNat 64 (rsp.toNat - 8 * count) := by
+  obtain ⟨released, runAdd, releasedRsp, releasedWrites⟩ := adjustRsp_run (op := .add)
+    (bytes := (Frame.ofFn fn).bodyBytes) (low := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (high := rsp.toNat + 8) held (b := rsp.toNat - 8 * count)
+    (by
+      simp only [AluOp.eval, Option.some.injEq]
       apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt, count]
-      omega
-    let released : MachState :=
-      { state.setReg .rsp (BitVec.ofNat 64 (rsp.toNat - 8 * count)) with
-        flags := (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
-          (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).flags, rip := state.rip }
-    have run : execPlain state state.rip (.aluRI .add .rsp (Frame.ofFn fn).bodyBytes) =
-        some released := by
-      simp only [execPlain, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
-        released, Option.some.injEq]
-      rw [show (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
-        (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).value =
-        some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) by rw [← add]; rfl]
-    refine ⟨released, by simp only [noBody, ite_false]; exact .single (RspIn.ofNat held (by omega)
-      (by omega) (by omega)) run, by simp [released, MachState.setReg],
-      ((Writes.setReg _ _ _).trans (Writes.ripFlags _ _ _)).mono (by simp) (by simp)⟩
+      simp only [BitVec.toNat_add, BitVec.toNat_ofNat, count]
+      omega)
+    (by omega) (by omega) (by omega) (by omega)
   -- pop the saved registers and `rbp`
   have notRsp : ∀ r ∈ popped, r ≠ .rsp := by
     intro r hr
@@ -389,19 +367,13 @@ theorem loadAt_value {state : MachState} {addr : Nat} {value : BitVec 64}
     · exact (Option.some.inj h).symm
   · cases h
 
-theorem leaveFrame_readable {mem : Memory} {addr bytes a : Nat}
-    (h : (leaveFrame mem addr bytes).readable a 1 = true) : mem.readable a 1 = true := by
-  simp only [leaveFrame, Memory.readable, List.all_eq_true, List.any_eq_true] at h ⊢
-  intro i hi
-  obtain ⟨r, hr, c⟩ := h i hi
-  exact ⟨r, List.mem_of_mem_erase hr, c⟩
-
-theorem leaveFrame_writable {mem : Memory} {addr bytes a : Nat}
-    (h : (leaveFrame mem addr bytes).writable a 1 = true) : mem.writable a 1 = true := by
-  simp only [leaveFrame, Memory.writable, List.all_eq_true, List.any_eq_true] at h ⊢
-  intro i hi
-  obtain ⟨r, hr, c⟩ := h i hi
-  exact ⟨r, List.mem_of_mem_erase hr, c⟩
+/-- Leaving the frame only drops a region, so what may be read or written after is so before. -/
+theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
+    ((leaveFrame mem addr bytes).readable a 1 = true → mem.readable a 1 = true) ∧
+      ((leaveFrame mem addr bytes).writable a 1 = true → mem.writable a 1 = true) := by
+  constructor <;>
+    simp only [leaveFrame, Memory.readable, Memory.writable, List.all_eq_true, List.any_eq_true] <;>
+    exact fun h i hi => let ⟨r, hr, c⟩ := h i hi; ⟨r, List.mem_of_mem_erase hr, c⟩
 
 /-- **A return gives back what Lin returns.** From a machine state that agrees with a Lin state
 at a `ret`, at the address of its pattern, the machine runs the epilogue and returns as
@@ -470,7 +442,7 @@ theorem selectReturn :
   let start := patternStart fn lin.pc
   let piece := code ++ epilogueHead (Frame.ofFn fn)
   have patEq : code ++ epilogue (SelCtx.ofFn fn).frame = piece ++ [.ret] := by
-    simp [piece, ctxFrame, epilogue_eq]
+    simp [piece, ctxFrame, epilogue, epilogueHead]
   have steps := codeSteps_straight instrs frameAt.low frameAt.top piece start mach restored
     (by
       intro i hi
@@ -597,11 +569,11 @@ theorem selectReturn :
   · -- what Lin may read after leaving is outside the stack and visible on the machine
     rw [outMem] at h
     have outStack := agrees.leaveView a h
-    obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_readable h)
+    obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_access.1 h)
     rw [stackRange] at outStack
     refine ⟨by simpa [Memory.readable, restoredMem, final, atRet, MachState.setReg] using readable, ?_⟩
     rw [← outside a outStack]; exact notHidden
   · rw [outMem] at h
-    simpa [Memory.writable, restoredMem, final, atRet, MachState.setReg] using agrees.mem.writable a (leaveFrame_writable h)
+    simpa [Memory.writable, restoredMem, final, atRet, MachState.setReg] using agrees.mem.writable a (leaveFrame_access.2 h)
 
 end Millipede.X64
