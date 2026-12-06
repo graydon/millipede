@@ -65,9 +65,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
   | none =>
     obtain ⟨unitTy, rfl⟩ := holds
     have : scope.result = .none := by
-      rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩
-      · exact h
-      all_goals (rw [unitTy] at pos; simp [Ty.size, Ty.shape] at pos)
+      rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩ <;>
+        simp_all [Ty.size, Ty.shape]
     simp only [emitReturn, this, M.pure_ok] at lowered
     obtain ⟨rfl, rfl⟩ := lowered
     exact ⟨[], fst, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
@@ -78,7 +77,6 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         n < s.size width := by
       generalize scope.resultTy = ty at noRef admits hw
       cases ty <;> cases v <;> simp_all [wordOf, Ty.holdsRef, Ty.admits]
-    have small := Layout.scalar_size_le width s
     have sBytes : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
     have sPos : 0 < s.bytes width := by cases s <;> simp [Scalar.bytes, bytes8]
     have size : scope.resultTy.size width = s.bytes width := by rw [sTy]; rfl
@@ -88,9 +86,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     simp only [emitReturn, one, M.pure_ok] at lowered
     obtain ⟨rfl, rfl⟩ := lowered
     refine ⟨_, fst, Ends.ret fst [op], ?_, inv⟩
-    have nLt : n < 2 ^ width.bits := by
-      rw [bits]; have : 256 ^ s.bytes width ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) sBytes
-      simp at this; omega
+    have nLt : n < 2 ^ width.bits := bits ▸ Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s)
     simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
       List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLt,
       resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
@@ -164,6 +160,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       rw [bits] at hiddenFits
       have hiddenSlot : scope.hiddenSlot ∈ hiddenSlots scope := by simp [hiddenSlots, hidden]
       have hiddenWord := inv.hidden _ hiddenSlot
+      have hiddenBelow := Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below
       have hiddenAt : (fst.frame.slots scope.hiddenSlot).toNat = run.hidden := by
         rw [hiddenWord, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega)]
       -- the value's bytes are a cell's, which shares none with the hidden buffer
@@ -177,17 +174,15 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩)
         copied
         { bits, srcBelow := tBelow
-          dstBelow := Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below
+          dstBelow := hiddenBelow
           ok := ⟨fitsAddr pos, hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-      have hiddenKept := fresh.slots scope.hiddenSlot
-        (Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below)
+      have hiddenKept := fresh.slots scope.hiddenSlot hiddenBelow
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
         (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
           fun a lo hi => .inr (inside a lo (by simpa [readBytes_length] using hi)).2)⟩
-      have written := readBytes_writeBytes_self fst.mem run.hidden
+      have written := readBytes_length .. ▸ readBytes_writeBytes_self fst.mem run.hidden
         (fst.mem.readBytes ((fst.frame.slots t).toNat + o) (scope.resultTy.size width))
-      rw [readBytes_length] at written
       simp only [Returns, resultRepresents, hidden, enc, fresh.mem, ByteCopy.after,
         List.map_cons, List.map_nil, Flat.Operand.eval, hiddenKept, hiddenWord,
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64),

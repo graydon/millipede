@@ -97,7 +97,8 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
       { lowered := lowSecond, fits := before.fits
         typed := by
           subst isSome; simp only at typedSecond
-          split at typedSecond <;> simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          split at typedSecond <;>
+            simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
         inv := invFirst.realloc (before.inv.allocated.grow growsFirst)
