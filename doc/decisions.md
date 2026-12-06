@@ -373,8 +373,10 @@ do what a C compiler would do, and preserve modularity.
 - AArch64 Linux (`A64.linuxToolchain`) is the second target. The selector keeps `x16` and `x17`,
   the registers AAPCS64 leaves to code between a call and its callee, as its scratch registers,
   and uses `x30` as a third inside one pattern, since every frame record saves it. `x18`, the
-  platform register, is never allocated. A system call keeps every register it overwrites in a
-  save slot, without consulting liveness, which costs a few stores and keeps the pattern simple.
+  platform register, is never allocated. A system call keeps in a save slot each register it
+  overwrites that is live after it, as on x86-64. Saving every such register without consulting
+  liveness gets stuck: the model is stuck on a store of an undefined register, and the convention
+  leaves the argument registers undefined at entry and after a call.
 - On AArch64 every word of a frame is addressed from `sp` with the scaled 12-bit offset of `ldr`
   and `str`, so a frame larger than 32760 bytes is refused, and `sp` moves in steps of 4080
   bytes, the largest multiple of 16 that `add` and `sub` take. A function longer than the reach
@@ -395,6 +397,16 @@ do what a C compiler would do, and preserve modularity.
   serve only system calls (`Backend.Frame.layout`), the system-call model, and the bytes of a
   function patched as the linker patches them (`Backend.patchedBytes`). AArch64 and RISC-V use
   them, and x86-64, whose proofs read its own copies, keeps those.
+- Selection is written once, `Backend.SelKit.select`, and every target gives it a `SelKit`: its
+  moves, its frame convention, the code of a binary operation, an address, a load, a store, a
+  conditional jump, the setup of a system call, the head of the prologue and the epilogue. The
+  moves, calls, system calls, returns, labels and the liveness that says which borrowed registers
+  to give back are shared. x86-64 through it, `X64.Sel.select`, gives the bytes of `X64.select`.
+- What selection is to achieve is stated once, `Backend.SelTarget.SelectCorrect`, over a target's
+  machine model, kit and assembler. A call leaves its return address on the stack, `retBytes`
+  bytes of it, or in a link register, and the code of a function sits at an address aligned as the
+  machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
+  `SelTarget.Laws` and `SelTarget.Patterns`.
 - RISC-V 64 Linux (`RV64.linuxToolchain`, `riscv64-linux`) is the third target: RV64IM without
   compressed instructions, the LP64 integer convention and ELF objects for `EM_RISCV` whose
   `e_flags` are 0, the soft-float ABI. The selector keeps `t5` and `t6` as its scratch registers

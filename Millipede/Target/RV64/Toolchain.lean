@@ -46,7 +46,7 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   zeroedRegs.map (fun r => .imm .addi r .zero 0) ++
-  kit.pushRecord ++
+  pushRecord ++
   moveSp true (roundUp16 stub.rootBytes) ++ zeroRoot stub.rootBytes ++
   [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
 

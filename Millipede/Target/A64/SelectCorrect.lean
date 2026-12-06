@@ -1,14 +1,14 @@
 module
 
 public import Millipede.Target.A64.Toolchain
-public import Millipede.Backend.SelectClaim
+public import Millipede.Backend.SelTarget
 
 /-!
 # What AArch64 selection achieves
 
 `SelectCorrect.Statement` is the open claim, listed in `doc/claims/a64.md`, that the code AArch64
 selection gives returns to its caller as its Lin function returns, stated as
-`Backend.ClaimTarget.SelectCorrect` for `claimTarget`: an entry under AAPCS64 has the return
+`Backend.SelTarget.SelectCorrect` for `target`: an entry under AAPCS64 has the return
 address in `x30`, and a call keeps `x19` to `x29`. Its evidence is the runs of compiled programs
 on the model and under qemu.
 -/
@@ -17,28 +17,54 @@ on the model and under qemu.
 
 namespace Millipede.A64
 
-/-- AArch64 under AAPCS64, as the statement of selection sees it. -/
-def claimTarget : Backend.ClaimTarget where
+/-- The registers of a system call's number and arguments, as `svc` reads them: the number of the
+kernel's generic table in `x8` for the x86-64 number Lin names, and the arguments from `x0`. -/
+def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
+  ∃ number rest native, vals = number :: rest ∧
+    Backend.genericCanonical native = some number.toNat ∧
+    state.regs .x8 = some (BitVec.ofNat 64 native) ∧
+    linuxSyscallArity number.toNat = some rest.length ∧
+    ∀ i (h : i < rest.length) (h' : i < syscallArgRegs.length),
+      state.regs syscallArgRegs[i] = some rest[i]
+
+/-- AArch64 under AAPCS64, as the statement and the proof of selection see it. A call leaves its
+return address in `x30`, and a call of C is stuck. -/
+def target : Backend.SelTarget where
   Reg := Reg
-  State := MachState
   Instr := Instr
+  State := MachState
+  Env := MachEnv
+  oracle := (·.oracle)
+  syscalls := (·.syscalls)
+  executable := Backend.MachEnv.executable
+  cCall _ _ := none
   step := step
   pc := (·.pc)
-  exitStatus := (·.exitStatus)
+  withPc state pc := { state with pc }
   regs := (·.regs)
   mem := (·.mem)
+  undef _ _ := false
   world := (·.world)
-  stackWord state offset := state.load .w8 .sp offset
+  exitStatus := (·.exitStatus)
+  exec state instr := execBasic state state.pc instr
+  ctl
+    | .label l => .label l
+    | .b l => .jump l
+    | .bcond cond l => .branch (fun state => cond.eval state.flags) l
+    | .bl _ | .ret | .svc => .stop
+    | _ => .plain
   sp := .sp
-  link := .x30
   fp := .x29
-  regConv := regConv
-  frameOf := Frame.ofFn
-  select := select
+  retBytes := 0
+  retAt state retAddr := state.regs .x30 = some retAddr
+  trapReady := trapReady
+  kit := kit
+  codeAlign := 4
   assemble := assemble
+  patch := Backend.patchedBytes
 
 /-- **What AArch64 selection is to achieve**, an open claim: the patched bytes of a selected and
 assembled Lin function realise its Lin meaning, provided the symbols it calls realise theirs. -/
-def SelectCorrect.Statement : Prop := claimTarget.SelectCorrect
+def SelectCorrect.Statement : Prop := target.SelectCorrect
 
 end Millipede.A64

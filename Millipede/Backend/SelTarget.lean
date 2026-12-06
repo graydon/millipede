@@ -1,0 +1,778 @@
+module
+
+public import Millipede.Compile.LinSem
+public import Millipede.Backend.Realise
+public import Millipede.Backend.SelectKit
+
+/-!
+# What selection is to achieve, for every target
+
+A `SelTarget` bundles what the statement and the proof of selection need of a target: its machine
+model, its selector as a `SelKit`, and its assembler. `SelTarget.SelectCorrect` says what
+selection achieves: the patched bytes of a selected and assembled Lin function, placed in memory
+and run by the machine from an entry under the C convention, return to the caller as the Lin
+function returns, for every placement of the stack, provided the symbols its calls name realise
+their meanings. To return as Lin does is to come back to the return address with the stack pointer
+as the caller left it, the results in the result registers, the kept registers kept, the same
+extern calls, and memory changed as Lin changes it, except for the stack the call may use.
+
+A call either leaves its return address on the stack, as on x86-64, or in a link register, as on
+AArch64 and RISC-V. `retBytes` is the stack a call takes for it and `retAt` says where a return
+finds it, so the stack pointer at entry is the caller's less `retBytes`. A symbol may be the
+entry of a C function, which the machine calls in one step that the target's `cCall` describes.
+
+`SelTarget.Laws` and `SelTarget.Patterns` are what a target proves of its model and its pieces
+of selection, and `Backend.select_correct` derives `SelectCorrect` from them.
+-/
+
+@[expose] public section
+
+namespace Millipede.Backend
+
+open Millipede.Lin (Loc)
+open Millipede.Flat (BinOp Width)
+
+/-- How an instruction of a selected list moves control when it is run on its own, before it is
+assembled: it runs and falls through, it is a label, it jumps to a label, it jumps to a label
+when a condition the state gives holds, or it calls, returns or traps, which only the machine
+runs. This is data. -/
+inductive Ctl (State : Type) where
+  | plain
+  | label (l : Nat)
+  | jump (l : Nat)
+  | branch (holds : State → Option Bool) (l : Nat)
+  | stop
+
+/-- What the statement and the proof of selection need of a target: its machine model, its
+selector and its assembler. This is data, one value per target. -/
+structure SelTarget where
+  /-- the registers -/
+  Reg : Type
+  [decEq : DecidableEq Reg]
+  [repr : Repr Reg]
+  /-- the selector's instructions -/
+  Instr : Type
+  /-- the machine states -/
+  State : Type
+  /-- what the machine runs against -/
+  Env : Type
+  /-- the oracle that answers extern calls -/
+  oracle : Env → Oracle
+  /-- which buffers each system call reads and writes -/
+  syscalls : Env → SyscallSpec
+  /-- whether every byte of a range may be fetched -/
+  executable : Env → Nat → Nat → Bool
+  /-- what a call of the C function whose entry is at an address does, if one is there -/
+  cCall : Env → Nat → Option (World → List (BitVec 64) → Memory → Option (CallOutcome 64))
+  /-- one step of the machine, `none` when it is stuck or the process has ended -/
+  step : Env → State → Option State
+  /-- the address of the next instruction -/
+  pc : State → BitVec 64
+  /-- the state with the address of the next instruction replaced -/
+  withPc : State → BitVec 64 → State
+  /-- each register's value, `none` when undefined -/
+  regs : State → Reg → Option (BitVec 64)
+  /-- the memory -/
+  mem : State → Memory
+  /-- the addresses whose bytes are undefined -/
+  undef : State → Nat → Bool
+  /-- the events so far -/
+  world : State → World
+  /-- the exit status, once the process has ended -/
+  exitStatus : State → Option Nat
+  /-- the state after an instruction that runs and falls through, the next address left as it is -/
+  exec : State → Instr → Option State
+  /-- how an instruction moves control -/
+  ctl : Instr → Ctl State
+  /-- the stack pointer and the frame pointer -/
+  sp : Reg
+  fp : Reg
+  /-- the stack a call takes for its return address -/
+  retBytes : Nat
+  /-- whether a return from the state goes to an address -/
+  retAt : State → BitVec 64 → Prop
+  /-- the registers that hold a system call's number and arguments, as the trap reads them -/
+  trapReady : State → List (BitVec 64) → Prop
+  /-- the selector -/
+  kit : SelKit Reg Instr
+  /-- the alignment in bytes the code of a function needs -/
+  codeAlign : Nat
+  /-- the assembler -/
+  assemble : List Instr → Except String AsmOut
+  /-- the bytes of an assembled function with its relocations applied as the linker applies them -/
+  patch : Placement → AsmOut → Option (List UInt8)
+
+namespace SelTarget
+
+variable (t : SelTarget)
+
+attribute [instance] SelTarget.decEq SelTarget.repr
+
+/-! ## Runs of the machine and of instruction lists -/
+
+/-- Run `steps` machine steps, or `none` when a step is stuck. -/
+def stepN (env : t.Env) : Nat → t.State → Option t.State
+  | 0, state => some state
+  | steps + 1, state => (t.step env state).bind (stepN env steps)
+
+/-- The index of the first label `l` in a list of instructions. -/
+def labelIndex (code : List t.Instr) (l : Nat) : Option Nat :=
+  code.findIdx? fun instr => match t.ctl instr with
+    | .label l' => l' == l
+    | _ => false
+
+/-- Where one step of `stepCode` leaves a run: the index of the next instruction and the state.
+This is data. -/
+structure CodeStep where
+  /-- the index of the next instruction -/
+  pc : Nat
+  /-- the state after the step -/
+  state : t.State
+
+/-- Run the instruction at index `pc` of `code` on its own: a plain instruction as `exec` gives it,
+a label as nothing, and a jump to the index of its label. It is `none` past the code, on a stuck
+instruction or a missing label, and at a call, a return or a trap. -/
+def stepCode (code : List t.Instr) (pc : Nat) (state : t.State) : Option t.CodeStep :=
+  match code[pc]? with
+  | none => none
+  | some instr =>
+    match t.ctl instr with
+    | .plain => (t.exec state instr).map fun next => { pc := pc + 1, state := next }
+    | .label _ => some { pc := pc + 1, state }
+    | .jump l => (t.labelIndex code l).map fun target => { pc := target, state }
+    | .branch holds l =>
+      (holds state).bind fun taken =>
+        if taken then (t.labelIndex code l).map fun target => { pc := target, state }
+        else some { pc := pc + 1, state }
+    | .stop => none
+
+/-- The stack pointer holds a value in `[low, high]`. -/
+def SpIn (low high : Nat) (state : t.State) : Prop :=
+  ∃ sp : BitVec 64, t.regs state t.sp = some sp ∧ low ≤ sp.toNat ∧ sp.toNat ≤ high
+
+/-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with the
+stack pointer in `[low, high]` before every step. -/
+inductive CodeStepsIn (code : List t.Instr) (low high : Nat) : Nat → t.State → Nat → t.State → Prop
+  /-- no step -/
+  | refl (pc : Nat) (state : t.State) : CodeStepsIn code low high pc state pc state
+  /-- one step from a state whose stack pointer is in bounds, then more -/
+  | step (pc : Nat) (state : t.State) (next : t.CodeStep) (pc' : Nat) (state' : t.State) :
+      t.SpIn low high state → t.stepCode code pc state = some next →
+      CodeStepsIn code low high next.pc next.state pc' state' →
+      CodeStepsIn code low high pc state pc' state'
+
+/-- Straight-line code runs: every instruction is plain, runs, and keeps the stack pointer. -/
+inductive Straight : List t.Instr → t.State → t.State → Prop
+  /-- no instruction -/
+  | nil (state : t.State) : Straight [] state state
+  /-- one instruction, then the rest -/
+  | cons (instr : t.Instr) (rest : List t.Instr) (state middle final : t.State) :
+      t.ctl instr = .plain → t.exec state instr = some middle →
+      t.regs middle t.sp = t.regs state t.sp → Straight rest middle final →
+      Straight (instr :: rest) state final
+
+/-- Code without jumps runs: every instruction is plain and runs, and the stack pointer is in
+`[low, high]` before every instruction and at the end. -/
+inductive RunsIn (low high : Nat) : List t.Instr → t.State → t.State → Prop
+  /-- no instruction, from a state whose stack pointer is in bounds -/
+  | nil (state : t.State) : t.SpIn low high state → RunsIn low high [] state state
+  /-- one instruction from a state whose stack pointer is in bounds, then the rest -/
+  | cons (instr : t.Instr) (rest : List t.Instr) (state middle final : t.State) :
+      t.SpIn low high state → t.ctl instr = .plain → t.exec state instr = some middle →
+      RunsIn low high rest middle final → RunsIn low high (instr :: rest) state final
+
+/-- No instruction of the code is a label. -/
+def NoLabels (code : List t.Instr) : Prop := ∀ instr ∈ code, ∀ l, t.ctl instr ≠ .label l
+
+/-! ## Reading the state -/
+
+/-- Whether any of the `count` bytes from `addr` is undefined. -/
+def anyUndef (state : t.State) (addr count : Nat) : Bool :=
+  (List.range count).any fun i => t.undef state (addr + i)
+
+/-- The word of eight bytes at `addr`, or `none` when one is unreadable or undefined. -/
+def load8 (state : t.State) (addr : Nat) : Option (BitVec 64) :=
+  (loadWord 64 (t.mem state) 8 addr).bind fun value =>
+    if t.anyUndef state addr 8 then none else some value
+
+/-- The word at `offset` bytes from `base`, the address wrapping at 64 bits. -/
+def wordAt (state : t.State) (base : BitVec 64) (offset : Nat) : Option (BitVec 64) :=
+  t.load8 state (base + BitVec.ofNat 64 offset).toNat
+
+/-- The word at a spot: a register's, or the frame word at its offset from the stack pointer. -/
+def spotValue (state : t.State) : Spot t.Reg → Option (BitVec 64)
+  | .reg r => t.regs state r
+  | .slot offset => (t.regs state t.sp).bind fun sp => t.wordAt state sp offset
+
+/-- The word a source denotes, an immediate taken modulo `2^64`. -/
+def srcValue (state : t.State) : Src (Spot t.Reg) → Option (BitVec 64)
+  | .loc spot => t.spotValue state spot
+  | .imm value => some (BitVec.ofNat 64 value)
+
+/-- The registers a spot names. -/
+def spotRegs : Spot t.Reg → List t.Reg
+  | .reg r => [r]
+  | .slot _ => []
+
+/-- The address of the frame word a spot names, with the stack pointer at `base`. -/
+def spotWords (base : BitVec 64) : Spot t.Reg → List Nat
+  | .reg _ => []
+  | .slot offset => [base.toNat + offset]
+
+/-- What a run of code changes of the registers: those of `regs`, keeping each register that
+holds a value defined, and nothing of the events and the exit status. This is proof-only
+evidence. -/
+structure RegWrites (regs : List t.Reg) (state next : t.State) : Prop where
+  /-- every register outside `regs` is unchanged -/
+  regs : ∀ r, r ∉ regs → t.regs next r = t.regs state r
+  /-- a register that holds a value still holds one -/
+  defRegs : ∀ r, (t.regs state r).isSome → (t.regs next r).isSome
+  /-- the events are unchanged -/
+  world : t.world next = t.world state
+  /-- the exit status is unchanged -/
+  exitStatus : t.exitStatus next = t.exitStatus state
+
+/-- What a run of code changes: the registers of `regs` as `RegWrites` says, and the eight-byte
+words at the addresses of `words`. A state whose bytes are all defined stays so. This is
+proof-only evidence. -/
+structure Writes (regs : List t.Reg) (words : List Nat) (state next : t.State) : Prop
+    extends t.RegWrites regs state next where
+  /-- every byte outside the words is unchanged -/
+  bytes : ∀ a, (∀ w ∈ words, a < w ∨ w + 8 ≤ a) → (t.mem next).bytes a = (t.mem state).bytes a
+  /-- the regions are unchanged -/
+  regions : (t.mem next).regions = (t.mem state).regions
+  /-- a state whose bytes are all defined stays so -/
+  defined : (∀ a, t.undef state a = false) → ∀ a, t.undef next a = false
+
+/-! ## The statement -/
+
+/-- A function's patched bytes lie in executable, read-only memory. This is proof-only evidence. -/
+structure CodePlaced (env : t.Env) (mem : Memory) (piece : CodePiece) : Prop where
+  /-- the bytes are in memory at the piece's address -/
+  bytesAt : mem.readBytes piece.base piece.bytes.length = piece.bytes
+  /-- the machine may fetch them -/
+  fetchable : t.executable env piece.base piece.bytes.length = true
+  /-- no address the machine may write holds them -/
+  readOnly : ∀ i, i < piece.bytes.length → mem.writable (piece.base + i) 1 = false
+  /-- the bytes end below the end of the address space -/
+  noWrap : piece.base + piece.bytes.length < 2 ^ 64
+
+/-- Every piece of `code` lies in executable, read-only memory at its address. -/
+def CodeIn (env : t.Env) (mem : Memory) (code : List CodePiece) : Prop :=
+  ∀ piece ∈ code, t.CodePlaced env mem piece
+
+/-- The frame of a function after register allocation. -/
+def frameOf (fn : Lin.Fn (Loc t.Reg)) : Frame t.Reg := Frame.layout t.kit.frameConv fn
+
+/-- The stack bytes one call of a selected function may use below its caller's stack pointer: its
+own frame and the most that any call it makes uses below that. -/
+def stackNeed (placement : Placement) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
+  (t.frameOf fn).stackBytes +
+    (fn.code.map fun | .call sym _ _ => placement.symbolStack sym | _ => 0).foldr max 0
+
+/-- The registers a call keeps: the frame pointer and the callee-saved registers. -/
+def keptRegs : List t.Reg := t.fp :: t.kit.conv.calleeSaved
+
+/-- The argument words of a call: the first in the argument registers, the rest in the words from
+`top`, the caller's stack pointer, up. -/
+structure ArgsAt (state : t.State) (top : BitVec 64) (args : List (BitVec 64)) : Prop where
+  /-- the first argument words are in the argument registers -/
+  regArgs : ∀ i (h : i < t.kit.conv.args.length) (h' : i < args.length),
+    t.regs state t.kit.conv.args[i] = some args[i]
+  /-- the other argument words are on the stack from `top` up, in order -/
+  stackArgs : ∀ i (h : i < args.length), t.kit.conv.args.length ≤ i →
+    t.wordAt state top (8 * (i - t.kit.conv.args.length)) = some args[i]
+
+/-- A machine state at the entry of the code at `addr` under the C convention, called with `args`
+to return to `retAddr`, with the stack pointer at `sp` and `need` bytes of writable stack below the
+caller's. This is proof-only evidence. -/
+structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)
+    (state : t.State) (sp : BitVec 64) : Prop where
+  /-- the next instruction is the first of the code -/
+  pc : t.pc state = BitVec.ofNat 64 addr
+  /-- the process is running -/
+  running : t.exitStatus state = none
+  /-- the stack pointer is as given -/
+  spAt : t.regs state t.sp = some sp
+  /-- the caller's stack pointer is a multiple of 16, as at every call -/
+  aligned : (sp.toNat + t.retBytes) % 16 = 0
+  /-- a return goes to the return address -/
+  retAt : t.retAt state retAddr
+  /-- the argument words are where the convention puts them -/
+  args : t.ArgsAt state (sp + BitVec.ofNat 64 t.retBytes) args
+  /-- the registers the call keeps hold values -/
+  keptDefined : ∀ r, r ∈ t.keptRegs → (t.regs state r).isSome
+  /-- the `need` bytes below the caller's stack pointer may be written, without wrapping -/
+  stackRoom : need ≤ sp.toNat ∧ (t.mem state).writable (sp.toNat + t.retBytes - need) need = true
+  /-- the stack does not reach the end of the address space -/
+  noWrap : sp.toNat + t.retBytes < 2 ^ 64
+
+/-- The machine state a call from `entry` with the stack pointer at `sp` returns in, as
+`outcome` says, but for hidden addresses and the `need` bytes below the caller's stack pointer.
+This is proof-only evidence. -/
+structure ExitOk (entry : t.State) (sp retAddr : BitVec 64) (need : Nat) (hidden : Nat → Bool)
+    (outcome : CallOutcome 64) (final : t.State) : Prop where
+  /-- the next instruction is at the return address -/
+  pc : t.pc final = retAddr
+  /-- the process is running -/
+  running : t.exitStatus final = none
+  /-- the stack pointer is the caller's -/
+  spKept : t.regs final t.sp = some (sp + BitVec.ofNat 64 t.retBytes)
+  /-- the kept registers are as at entry -/
+  kept : ∀ r, r ∈ t.keptRegs → t.regs final r = t.regs entry r
+  /-- the result words are in the result registers -/
+  results : ∀ i (h : i < outcome.results.length) (h' : i < t.kit.conv.results.length),
+    t.regs final t.kit.conv.results[i] = some outcome.results[i]
+  /-- the events are the outcome's -/
+  world : t.world final = outcome.world
+  /-- every byte outside the call's stack is the outcome's, or the entry's when hidden -/
+  mem : ∀ addr, inRange (sp.toNat + t.retBytes - need) need addr = false →
+    (t.mem final).bytes addr =
+      if hidden addr then (t.mem entry).bytes addr else outcome.mem.bytes addr
+  /-- the accessible memory is as at entry -/
+  regions : (t.mem final).regions = (t.mem entry).regions
+  /-- no byte is undefined -/
+  defined : ∀ addr, t.undef final addr = false
+  /-- every byte the outcome's memory may read the machine may read, and it is not hidden -/
+  readable : ∀ addr, outcome.mem.readable addr 1 = true →
+    (t.mem final).readable addr 1 = true ∧ hidden addr = false
+  /-- every byte the outcome's memory may write the machine may write -/
+  writable : ∀ addr, outcome.mem.writable addr 1 = true → (t.mem final).writable addr 1 = true
+
+/-- Every state of the first `steps` steps of the machine from `entry`, both ends included, has
+its stack pointer in `[low, high]`, so the run uses no stack below `low`. -/
+def SpWithin (env : t.Env) (entry : t.State) (steps low high : Nat) : Prop :=
+  ∀ k state, k ≤ steps → t.stepN env k entry = some state → t.SpIn low high state
+
+/-- The process has ended by a system call during the call, after the events of the outcome up to
+that system call. This is proof-only evidence. -/
+structure ExitedEarly (outcome : CallOutcome 64) (final : t.State) : Prop where
+  /-- the process has ended -/
+  ended : (t.exitStatus final).isSome
+  /-- the machine's events begin the outcome's -/
+  eventsPrefix : t.world final <+: outcome.world
+  /-- the last event is a system call that ends the process -/
+  lastExits : ∃ number, ((t.world final).getLast?.map (·.call.name)) = some (.syscall number) ∧
+    linuxSyscallExits number = true
+
+/-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
+convention whose memory Lin views as `linMem`, with the call's stack hidden and no byte undefined,
+the machine returns as the meaning's outcome says, or ends the process at an `exit` on the way,
+and the stack pointer stays within the `need` bytes below the caller's. The meaning may depend on
+the stack pointer at entry and on the machine's memory at entry. -/
+def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat)
+    (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+    Prop :=
+  ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
+    (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    t.CodeIn env (t.mem entry) code →
+    t.EntryOk addr args retAddr need entry sp →
+    MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
+    (∀ addr, t.undef entry addr = false) →
+    meaning sp (t.mem entry) (t.world entry) args linMem outcome →
+    ∃ (steps : Nat) (final : t.State), t.stepN env steps entry = some final ∧
+      (t.ExitOk entry sp retAddr need hidden outcome final ∨ t.ExitedEarly outcome final) ∧
+      t.SpWithin env entry steps (sp.toNat + t.retBytes - need) (sp.toNat + t.retBytes)
+
+/-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
+def dataAddrAt (frame : Frame t.Reg) (sp : BitVec 64) : Nat :=
+  sp.toNat + t.retBytes - frame.stackBytes + frame.dataOffset
+
+/-- The meaning a Lin function gives a call from `sp` on the machine memory `machMem`: Lin, with
+calls clobbering the caller-saved registers, runs the function with its data block where the
+selected frame puts it, holding the machine's bytes there. The junk words are any. -/
+def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
+    (fn : Lin.Fn (Loc t.Reg)) (sp : BitVec 64) (machMem : Memory) (world : World)
+    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+  let frame : Frame t.Reg := t.frameOf fn
+  let dataAddr : Nat := t.dataAddrAt frame sp
+  ∃ (junk : Nat → Loc t.Reg → Word 64) (out : Lin.Returned 64),
+    Lin.Fn.Runs { oracle, syscalls, calls, dataAddr, junk,
+                  clobbered := t.kit.conv.callClobbers } fn args
+      (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
+    outcome = out.outcome
+
+/-- The machine meets Lin's call environment at the symbols `syms` a function calls: each one's
+code realises its meaning, or it is the entry of a C function whose call means what the
+environment gives, and a call of each only appends events, keeps the accessible regions and may
+use at least the stack of its return address. This is proof-only evidence. -/
+structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv 64)
+    (syms : List String) : Prop where
+  /-- the code at each called symbol's address that is not a C entry realises its meaning -/
+  realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr → t.cCall env addr = none →
+    t.Realises env placement.code addr (placement.symbolStack sym)
+      fun _ _ world args mem outcome => calls sym world args mem = some outcome
+  /-- a called symbol at a C entry means what a call of that C function does -/
+  realiseC : ∀ sym ∈ syms, ∀ addr meaning, placement.symbolAddr sym = some addr →
+    t.cCall env addr = some meaning → ∀ world args mem outcome,
+    calls sym world args mem = some outcome → meaning world args mem = some outcome
+  /-- a call's world extends the world it starts from -/
+  appends : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
+    world <+: outcome.world
+  /-- a call keeps the accessible regions of the memory it starts from -/
+  keepsRegions : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
+    outcome.mem.regions = mem.regions
+  /-- a called symbol that a call can reach may use at least the stack of its return address -/
+  stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
+    calls sym world args mem = some outcome → t.retBytes ≤ placement.symbolStack sym
+
+/-- What selection achieves: when the selector accepts a Lin function and the assembler assembles
+its instructions, the patched bytes placed at an aligned address in executable memory realise the function's Lin
+meaning, with the stack `stackNeed` gives, provided the symbols its calls name realise theirs. -/
+def SelectCorrect : Prop :=
+  ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
+    (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
+    t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
+    placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
+    ⟨placement.codeBase, bytes⟩ ∈ placement.code →
+    t.CalleesRealise env placement calls (callSyms fn.code) →
+    t.Realises env placement.code placement.codeBase (t.stackNeed placement fn)
+      (t.linMeaning (t.oracle env) (t.syscalls env) calls fn)
+
+/-! ## What a target proves -/
+
+/-- The address of the instruction of index `pc` of an assembled function in placed code. -/
+def codeAddr (placement : Placement) (asm : AsmOut) (pc : Nat) : BitVec 64 :=
+  BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0)
+
+/-- An assembled function placed in memory: its instructions assembled to `asm`, patched for the
+placement, and a piece of the code in executable memory. This is proof-only evidence. -/
+structure Placed (env : t.Env) (placement : Placement) (instrs : List t.Instr) (asm : AsmOut)
+    (mem : Memory) : Prop where
+  /-- the assembler accepted the instructions -/
+  assembled : t.assemble instrs = .ok asm
+  /-- the code is aligned -/
+  aligned : placement.codeBase % t.codeAlign = 0
+  /-- the patched bytes are a piece of the code -/
+  placed : ∃ bytes, t.patch placement asm = some bytes ∧
+    ⟨placement.codeBase, bytes⟩ ∈ placement.code
+  /-- the code is in executable memory -/
+  codeIn : t.CodeIn env mem placement.code
+
+/-- A change of memory that keeps the accessible regions and every byte that may not be written,
+so code placed in memory stays placed. This is proof-only evidence. -/
+structure MemKept (before after : Memory) : Prop where
+  /-- the regions are the same -/
+  regions : after.regions = before.regions
+  /-- a byte that may not be written keeps its value -/
+  bytes : ∀ addr, before.writable addr 1 = false → after.bytes addr = before.bytes addr
+
+/-- The laws of a target's machine model and registers that the proof of selection uses. This
+is proof-only evidence. -/
+structure Laws : Prop where
+  /-- setting the next address sets it and nothing else -/
+  pc_withPc : ∀ state addr, t.pc (t.withPc state addr) = addr
+  regs_withPc : ∀ state addr, t.regs (t.withPc state addr) = t.regs state
+  mem_withPc : ∀ state addr, t.mem (t.withPc state addr) = t.mem state
+  undef_withPc : ∀ state addr, t.undef (t.withPc state addr) = t.undef state
+  world_withPc : ∀ state addr, t.world (t.withPc state addr) = t.world state
+  exitStatus_withPc : ∀ state addr, t.exitStatus (t.withPc state addr) = t.exitStatus state
+  /-- running an instruction does not depend on the next address, and keeps it -/
+  exec_withPc : ∀ state addr instr,
+    t.exec (t.withPc state addr) instr = (t.exec state instr).map (t.withPc · addr)
+  /-- a condition does not depend on the next address -/
+  branch_withPc : ∀ instr holds l state addr, t.ctl instr = .branch holds l →
+    holds (t.withPc state addr) = holds state
+  /-- running an instruction keeps the exit status, the regions and every byte that may not be
+  written -/
+  exec_exitStatus : ∀ state instr next, t.exec state instr = some next →
+    t.exitStatus next = t.exitStatus state
+  exec_kept : ∀ state instr next, t.exec state instr = some next →
+    MemKept (t.mem state) (t.mem next)
+  /-- a step of the machine keeps the regions and every byte that may not be written -/
+  step_kept : ∀ env state next, t.step env state = some next → MemKept (t.mem state) (t.mem next)
+  /-- the assembled bytes run as the instructions: from the address of an instruction, the
+  machine takes the step `stepCode` takes, in steps that keep the stack pointer -/
+  assembledRuns : ∀ env placement instrs asm state pc (next : t.CodeStep),
+    t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
+    t.pc state = codeAddr placement asm pc → t.stepCode instrs pc state = some next →
+    ∃ steps, t.stepN env steps state =
+        some (t.withPc next.state (codeAddr placement asm next.pc)) ∧
+      ∀ k inner, k < steps → t.stepN env k state = some inner →
+        t.regs inner t.sp = t.regs state t.sp
+  /-- the register numbers of liveness are distinct and below the bound -/
+  regNum_inj : ∀ r r', t.kit.regNum r = t.kit.regNum r' → r = r'
+  regNum_lt : ∀ r, t.kit.regNum r < t.kit.regCount
+  /-- the stack pointer, the frame pointer and the scratch registers are not allocatable -/
+  sp_reserved : t.sp ∈ t.kit.conv.reserved
+  fp_reserved : t.fp ∈ t.kit.conv.reserved
+  allocatable_ok : ∀ r ∈ t.kit.conv.allocatable, r ∉ t.kit.conv.reserved ∧ r ∉ t.kit.conv.scratch
+  /-- a register is caller-saved or callee-saved, never both, unless it is reserved or scratch -/
+  saved_ok : ∀ r, r ∉ t.kit.conv.reserved → r ∉ t.kit.conv.scratch →
+    (r ∈ t.kit.conv.callerSaved ∨ r ∈ t.kit.conv.calleeSaved) ∧
+      ¬ (r ∈ t.kit.conv.callerSaved ∧ r ∈ t.kit.conv.calleeSaved)
+  /-- the argument, result and save-order registers may be allocated and are caller-saved -/
+  args_ok : ∀ r ∈ t.kit.conv.args, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
+  results_ok : ∀ r ∈ t.kit.conv.results, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
+  saveOrder_ok : ∀ r ∈ t.kit.saveOrder, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
+  saveOrder_nodup : t.kit.saveOrder.Nodup
+  /-- the callee-saved registers may be allocated -/
+  calleeSaved_ok : ∀ r ∈ t.kit.conv.calleeSaved, r ∈ t.kit.conv.allocatable
+  /-- the scratch registers of selection are scratch -/
+  temp_scratch : t.kit.temp ∈ t.kit.conv.scratch
+  resultScratch_scratch : t.kit.resultScratch ∈ t.kit.conv.scratch
+  moveScratch_scratch : t.kit.moveScratch ∈ t.kit.conv.scratch
+  temp_ne_moveScratch : t.kit.temp ≠ t.kit.moveScratch
+  /-- the frame layout follows the convention, with a save slot for each register of the save
+  order whenever a system call needs them -/
+  frameConv_calleeSaved : t.kit.frameConv.calleeSaved = t.kit.conv.calleeSaved
+  frameConv_argRegCount : t.kit.frameConv.argRegCount = t.kit.conv.args.length
+  frameConv_saves : t.kit.frameConv.syscallSaves = t.kit.saveOrder.length
+  frameConv_syscall : ∀ args dst, t.kit.frameConv.needsSaves (.syscall args dst) = true
+  /-- a label is a label, a jump a jump, and a call, a trap and a return stop -/
+  ctl_label : ∀ l, t.ctl (t.kit.label l) = .label l
+  ctl_jmp : ∀ l, t.ctl (t.kit.jmp l) = .jump l
+  ctl_call : ∀ sym, t.ctl (t.kit.call sym) = .stop
+  ctl_trap : t.ctl t.kit.trap = .stop
+  ctl_ret : t.ctl t.kit.ret = .stop
+
+/-- A state in the body of a selected function: the stack pointer at `base`, a multiple of 16, the
+`size` bytes from it writable and below the end of the address space, and no byte undefined. This
+is proof-only evidence. -/
+structure InBody (base : BitVec 64) (size : Nat) (state : t.State) : Prop where
+  /-- the stack pointer is at `base` -/
+  sp : t.regs state t.sp = some base
+  /-- it is a multiple of 16 -/
+  aligned : base.toNat % 16 = 0
+  /-- the bytes from it may be written -/
+  writable : (t.mem state).writable base.toNat size = true
+  /-- they end below the end of the address space -/
+  noWrap : base.toNat + size < 2 ^ 64
+  /-- no byte is undefined -/
+  defined : ∀ a, t.undef state a = false
+
+/-- A spot a move may write in a frame of `size` bytes: an allocatable register, or a word of
+the frame. -/
+def DstOk (size : Nat) : Spot t.Reg → Prop
+  | .reg r => r ∈ t.kit.conv.allocatable
+  | .slot offset => offset + 8 ≤ size
+
+/-- A location selection accepts in a function with frame `frame`: an allocatable register or a
+spill slot. -/
+def LocOk (frame : Frame t.Reg) : Loc t.Reg → Prop
+  | .reg r => r ∈ t.kit.conv.allocatable
+  | .stack n => n < frame.spillSlots
+
+/-- An operand whose location selection accepts. -/
+def OperandOk (frame : Frame t.Reg) : Lin.Operand (Loc t.Reg) → Prop
+  | .loc l => t.LocOk frame l
+  | .imm _ => True
+
+/-- The registers a pattern of the instruction at `pc` that writes `dst` may change: its
+destination's, the scratch and reserved registers but the stack pointer, and the registers that
+are dead after the instruction and not callee-saved, besides those it gives back. -/
+def RegOk (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state next : t.State) (r : t.Reg) :
+    Prop :=
+  r ∈ t.spotRegs dst ∨ r ∈ t.kit.conv.scratch ∨ (r ∈ t.kit.conv.reserved ∧ r ≠ t.sp) ∨
+    (ctx.live.liveAfterAt pc (t.kit.regNum r) = false ∧ r ∉ t.kit.conv.calleeSaved) ∨
+    t.regs next r = t.regs state r
+
+/-- The frame words a pattern that writes `dst` may change: its destination's and the save slots. -/
+def WordOk (frame : Frame t.Reg) (base : BitVec 64) (dst : Spot t.Reg) (w : Nat) : Prop :=
+  w ∈ t.spotWords base dst ∨ ∃ i, i < frame.saveSlots ∧ w = base.toNat + frame.saveOffset i
+
+/-- What a pattern that writes `dst` changes, as `RegOk` and `WordOk` allow it. -/
+def PatDone (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec 64) (dst : Spot t.Reg)
+    (state next : t.State) : Prop :=
+  ∃ regs words, t.Writes regs words state next ∧ t.sp ∉ regs ∧
+    (∀ r ∈ regs, t.RegOk ctx pc dst state next r) ∧ (∀ w ∈ words, t.WordOk ctx.frame base dst w)
+
+/-- The registers a pattern of the instruction at `pc` that writes `dst` gives back hold values. -/
+def KeptHeld (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state : t.State) : Prop :=
+  ∀ r, ctx.keeps pc dst r = true → (t.regs state r).isSome
+
+/-- What a target proves of the pieces of its selector, each on the machine model. Each piece runs
+on its own from a state in the body of a function, or for the call, the return and the trap, one
+step of the machine at an assembled instruction. This is proof-only evidence. -/
+structure Patterns : Prop where
+  /-- a move puts its source's word in its destination, writing nothing but the destination,
+  `moveScratch` for a destination in memory, and scratch registers other than `temp` -/
+  moveTo_runs : ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
+    t.srcValue state src = some value →
+    ∃ next, t.Straight (t.kit.moveTo dst src) state next ∧ t.spotValue next dst = some value ∧
+      ∃ regs, t.Writes regs (t.spotWords base dst) state next ∧
+        ∀ r ∈ regs, r ∈ t.spotRegs dst ∨ (r = t.kit.moveScratch ∧ ∃ offset, dst = .slot offset) ∨
+          (r ∈ t.kit.conv.scratch ∧ r ≠ t.kit.temp ∧ r ≠ t.kit.moveScratch)
+  /-- a move defines no label -/
+  moveTo_noLabels : ∀ dst src, t.NoLabels (t.kit.moveTo dst src)
+  /-- a binary operation puts its value in its destination; its code may jump only to labels of
+  its own, `freshBase + pc` -/
+  bin_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst op lhs rhs x y,
+    t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
+    t.OperandOk ctx.frame lhs → t.OperandOk ctx.frame rhs →
+    t.srcValue state (ctx.src lhs) = some x → t.srcValue state (ctx.src rhs) = some y →
+    t.KeptHeld ctx pc (ctx.spot dst) state →
+    (t.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
+      ctx.frame.saveSlots = t.kit.saveOrder.length) →
+    ∃ next, t.CodeStepsIn (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
+        base.toNat base.toNat 0 state
+        (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length next ∧
+      t.regs next t.sp = some base ∧
+      t.spotValue next (ctx.spot dst) = some (op.eval x y) ∧ t.PatDone ctx pc base (ctx.spot dst) state next
+  bin_labels : ∀ (ctx : SelCtx t.Reg) pc dst op lhs rhs,
+    ∀ instr ∈ t.kit.bin ctx pc dst op lhs rhs, ∀ l, t.ctl instr = .label l → l = ctx.freshBase + pc
+  /-- the address of a frame word goes to the destination -/
+  frameAddr_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst total code,
+    t.kit.frameAddr ctx (ctx.spot dst) total = .ok code →
+    t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
+    ∃ next, t.Straight code state next ∧
+      t.spotValue next (ctx.spot dst) = some (BitVec.ofNat 64 (base.toNat + total)) ∧
+      t.PatDone ctx pc base (ctx.spot dst) state next
+  /-- a load puts the word it reads in the destination -/
+  load_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst width addr offset code a value,
+    t.kit.load ctx (ctx.spot dst) width (ctx.src addr) offset = .ok code →
+    t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
+    t.OperandOk ctx.frame addr → t.srcValue state (ctx.src addr) = some a →
+    loadWord 64 (t.mem state) width.bytes (effectiveAddr a offset) = some value →
+    ∃ next, t.Straight code state next ∧ t.spotValue next (ctx.spot dst) = some value ∧
+      t.PatDone ctx pc base (ctx.spot dst) state next
+  /-- a store writes the memory as Lin's store does, and changes only scratch registers -/
+  store_runs : ∀ (ctx : SelCtx t.Reg) base state width addr offset src code a value mem,
+    t.kit.store ctx width (ctx.src addr) offset (ctx.src src) = .ok code →
+    t.InBody base ctx.frame.stackBytes state →
+    t.OperandOk ctx.frame addr → t.OperandOk ctx.frame src →
+    t.srcValue state (ctx.src addr) = some a → t.srcValue state (ctx.src src) = some value →
+    storeWord (t.mem state) width.bytes (effectiveAddr a offset) value = some mem →
+    ∃ next, t.Straight code state next ∧ t.mem next = mem ∧
+      (∀ a, t.undef next a = false) ∧
+      ∃ regs, t.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch
+  /-- a conditional jump on a register or frame word ends in a branch taken when it is nonzero -/
+  jnz_runs : ∀ (ctx : SelCtx t.Reg) base state loc l value,
+    t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame loc →
+    t.spotValue state (ctx.spot loc) = some value →
+    ∃ pre branch holds next, t.kit.jnz (.loc (ctx.spot loc)) l = pre ++ [branch] ∧
+      t.ctl branch = .branch holds l ∧ t.Straight pre state next ∧ holds next = some (value != 0) ∧
+      ∃ regs, t.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch
+  /-- a comparison and jump ends in a branch taken when the comparison holds -/
+  jcmp_runs : ∀ (ctx : SelCtx t.Reg) base state cmp lhs rhs l x y,
+    t.InBody base ctx.frame.stackBytes state →
+    t.OperandOk ctx.frame lhs → t.OperandOk ctx.frame rhs →
+    t.srcValue state (ctx.src lhs) = some x → t.srcValue state (ctx.src rhs) = some y →
+    ∃ pre branch holds next, t.kit.jcmp cmp (ctx.src lhs) (ctx.src rhs) l = pre ++ [branch] ∧
+      t.ctl branch = .branch holds l ∧ t.Straight pre state next ∧
+      holds next = some (cmp.eval x y) ∧
+      ∃ regs, t.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch
+  /-- the pieces other than binary operations and labels define no label -/
+  pieces_noLabels : ∀ (ctx : SelCtx t.Reg), (∀ dst total code,
+      t.kit.frameAddr ctx dst total = .ok code → t.NoLabels code) ∧
+    (∀ dst width addr offset code, t.kit.load ctx dst width addr offset = .ok code →
+      t.NoLabels code) ∧
+    (∀ width addr offset src code, t.kit.store ctx width addr offset src = .ok code →
+      t.NoLabels code) ∧
+    (∀ src l, t.NoLabels (t.kit.jnz src l)) ∧ (∀ cmp lhs rhs l, t.NoLabels (t.kit.jcmp cmp lhs rhs l)) ∧
+    (∀ args code, t.kit.syscallSetup ctx args = .ok code → t.NoLabels code) ∧
+    t.NoLabels t.kit.trapPost ∧ (∀ frame, t.NoLabels (t.kit.enter frame)) ∧
+    (∀ frame, t.NoLabels (t.kit.leave frame))
+  /-- the head of the prologue moves the stack pointer to the body's, writes only the saved area
+  at the top of the frame, and changes no register but the stack and frame pointers and scratch
+  registers; the stack pointer stays within the frame -/
+  enter_runs : ∀ (frame : Frame t.Reg) state (top : Nat) (retAddr : BitVec 64),
+    t.regs state t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → t.retAt state retAddr →
+    top < 2 ^ 64 →
+    frame.stackBytes ≤ top → top % 16 = 0 →
+    (t.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
+    (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
+    (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) →
+    ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) state next ∧
+      t.regs next t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) ∧
+      (t.regs next t.fp).isSome ∧
+      (∀ r, r ≠ t.sp → r ≠ t.fp → r ∉ t.kit.conv.scratch → t.regs next r = t.regs state r) ∧
+      (∀ r, (t.regs state r).isSome → (t.regs next r).isSome) ∧
+      (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
+          (frame.stackBytes - frame.bodyBytes) a = false →
+        (t.mem next).bytes a = (t.mem state).bytes a) ∧
+      (t.mem next).regions = (t.mem state).regions ∧ (∀ a, t.undef next a = false) ∧
+      t.world next = t.world state ∧ t.exitStatus next = t.exitStatus state
+  /-- the epilogue but its return, from a state whose saved area holds what the head of the
+  prologue left there, gives the frame pointer and the saved registers their values at entry back,
+  moves the stack pointer to where a return needs it, and writes no memory -/
+  leave_runs : ∀ (frame : Frame t.Reg) entry headed state (top : Nat) (retAddr : BitVec 64),
+    t.regs entry t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) → top < 2 ^ 64 →
+    frame.stackBytes ≤ top → top % 16 = 0 →
+    (t.mem entry).writable (top - frame.stackBytes) frame.stackBytes = true →
+    (∀ a, t.undef entry a = false) → (∀ r ∈ t.keptRegs, (t.regs entry r).isSome) →
+    (∀ r ∈ frame.savedRegs, r ∈ t.kit.conv.calleeSaved) → t.retAt entry retAddr →
+    t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed →
+    t.regs state t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) →
+    (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
+        (frame.stackBytes - frame.bodyBytes) a = true →
+      (t.mem state).bytes a = (t.mem headed).bytes a) →
+    (t.mem state).regions = (t.mem entry).regions → (∀ a, t.undef state a = false) →
+    ∃ next, t.RunsIn (top - frame.stackBytes) top (t.kit.leave frame) state next ∧
+      t.regs next t.sp = some (BitVec.ofNat 64 (top - t.retBytes)) ∧ t.retAt next retAddr ∧
+      (∀ r ∈ t.fp :: frame.savedRegs, t.regs next r = t.regs entry r) ∧
+      (∀ r, r ≠ t.sp → r ∉ t.fp :: frame.savedRegs → r ∉ t.kit.conv.scratch →
+        r ∉ t.kit.conv.reserved → t.regs next r = t.regs state r) ∧
+      t.mem next = t.mem state ∧ (∀ a, t.undef next a = false) ∧
+      t.world next = t.world state ∧ t.exitStatus next = t.exitStatus state
+  /-- a return goes to the return address and gives the stack its return address back -/
+  ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64),
+    t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.ret →
+    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.retAt state retAddr → t.regs state t.sp = some sp →
+    ∃ next, t.step env state = some next ∧ t.pc next = retAddr ∧
+      t.regs next t.sp = some (sp + BitVec.ofNat 64 t.retBytes) ∧
+      (∀ r, r ≠ t.sp → t.regs next r = t.regs state r) ∧ t.mem next = t.mem state ∧
+      t.undef next = t.undef state ∧ t.world next = t.world state ∧ t.exitStatus next = none
+  /-- a call of a symbol whose address is not a C entry enters it under the convention, its
+  return address taking the `retBytes` below the stack pointer -/
+  call_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64),
+    t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
+    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    placement.symbolAddr sym = some target → t.cCall env target = none →
+    t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
+    (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
+    (∀ a, t.undef state a = false) →
+    ∃ next, t.step env state = some next ∧ t.pc next = BitVec.ofNat 64 target ∧
+      t.regs next t.sp = some (sp - BitVec.ofNat 64 t.retBytes) ∧
+      t.retAt next (codeAddr placement asm (i + 1)) ∧
+      (∀ r, r ∈ t.kit.conv.args ∨ r ∈ t.keptRegs → t.regs next r = t.regs state r) ∧
+      (∀ a, inRange (sp.toNat - t.retBytes) t.retBytes a = false →
+        (t.mem next).bytes a = (t.mem state).bytes a) ∧
+      (t.mem next).regions = (t.mem state).regions ∧ (∀ a, t.undef next a = false) ∧
+      t.world next = t.world state ∧ t.exitStatus next = none
+  /-- a call of a C entry makes the call in one step, returning as its meaning says -/
+  ccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64) meaning args
+      linMem hidden outcome,
+    t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
+    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    placement.symbolAddr sym = some target → t.cCall env target = some meaning →
+    t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
+    (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
+    (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
+    t.ArgsAt state sp args →
+    MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
+    meaning (t.world state) args linMem = some outcome →
+    ∃ next, t.step env state = some next ∧
+      t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) (codeAddr placement asm (i + 1))
+        t.retBytes hidden outcome next
+  /-- the setup of a system call puts its number and arguments where the trap reads them,
+  changing only registers of the save order and scratch registers -/
+  setup_runs : ∀ (ctx : SelCtx t.Reg) base state (args : List (Lin.Operand (Loc t.Reg))) code vals,
+    t.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
+    t.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, t.OperandOk ctx.frame arg) →
+    (args.map ctx.src).mapM (t.srcValue state) = some vals →
+    ∃ next, t.Straight code state next ∧ t.trapReady next vals ∧
+      ∃ regs, t.Writes regs [] state next ∧
+        ∀ r ∈ regs, r ∈ t.kit.saveOrder ∨ r ∈ t.kit.conv.scratch
+  /-- the trap makes the system call: it ends the process at an `exit`, and otherwise the trap
+  and the code after it leave the result in `resultScratch`, memory and events as the call
+  gives them, and every register outside the save order and the scratch registers as it was -/
+  trap_step : ∀ env placement instrs asm state i vals outcome,
+    t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.trap →
+    t.pc state = codeAddr placement asm i → t.exitStatus state = none →
+    t.trapReady state vals → (∀ a, t.undef state a = false) →
+    (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
+    ∃ next, t.step env state = some next ∧ t.world next = outcome.world ∧
+      (linuxSyscallExits (vals.headD 0).toNat = true → (t.exitStatus next).isSome) ∧
+      (linuxSyscallExits (vals.headD 0).toNat = false → t.exitStatus next = none ∧ t.pc next = codeAddr placement asm (i + 1) ∧
+        ∃ final, t.Straight t.kit.trapPost next final ∧
+          t.regs final t.kit.resultScratch = outcome.results.head? ∧
+          (∀ r, r ∉ t.kit.saveOrder → r ∉ t.kit.conv.scratch → t.regs final r = t.regs state r) ∧
+          (∀ r, (t.regs state r).isSome → (t.regs final r).isSome) ∧
+          t.mem final = outcome.mem ∧ (∀ a, t.undef final a = false) ∧
+          t.world final = outcome.world ∧ t.exitStatus final = none)
+
+end SelTarget
+
+end Millipede.Backend
