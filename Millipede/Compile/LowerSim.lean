@@ -30,8 +30,6 @@ open Millipede.Core
 /-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
 one for a whole function. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- binary operations -/
-  bin : Bin.Statement
   /-- checked operations -/
   checked : Checked.Statement
   /-- unary operations -/
@@ -72,7 +70,7 @@ mutual
 induction on the term, applying the statement of each construct to its parts. -/
 theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .atom a => atom_sim width a
-  | .bin op ty lhs rhs => parts.bin width op ty lhs rhs
+  | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
   | .checked op ty lhs rhs => parts.checked width op ty lhs rhs
   | .un op ty arg => parts.un width op ty arg
   | .read p => parts.read width p

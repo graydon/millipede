@@ -5,8 +5,8 @@ public import Millipede.Compile.LowerSimInv
 /-!
 # The simulation of values
 
-The terms that compute a value from atoms: the binary, checked and unary operations on scalars,
-and the construction of a structure, array or enum value in memory. Each
+The terms that compute a value from atoms: the checked and unary operations on scalars, and the
+construction of a structure, array or enum value in memory. Each
 statement says that the term's lowered code leaves the Core value at the destination. The binary
 operations rest on `Lower.binWord_correct` and `Lower.exec_binCode`, and the constructions on
 lemmas that `zeroBytes` writes zeros and `copy` moves a value's encoding.
@@ -17,9 +17,6 @@ lemmas that `zeroBytes` writes zeros and `copy` moves a value's encoding.
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
-
-/-- A binary operation on scalars leaves its result at the destination. -/
-def Bin.Statement : Prop := ∀ width op ty lhs rhs, ExpSim width (.bin op ty lhs rhs)
 
 /-- A checked operation leaves its `Result` at the destination. -/
 def Checked.Statement : Prop := ∀ width op ty lhs rhs, ExpSim width (.checked op ty lhs rhs)

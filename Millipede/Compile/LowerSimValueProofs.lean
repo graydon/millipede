@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimCopy
 public import Millipede.Compile.LowerSimValue
+public import Millipede.Compile.LowerScalar
 
 /-!
 # Proofs of the simulation of values
@@ -167,5 +168,249 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   have finish := (stored_finish ready stored fun unit => (unit ▸ found.holds).unit).after pre
   rw [lowCode, chkTy]
   exact finish_after_tick (found.reach.seq reach) finish
+
+/-! ## Scalars -/
+
+/-- The number of values of every scalar type is a power of two. -/
+theorem Scalar.size_pow (width : Width) (s : Scalar) : ∃ k, s.size width = 2 ^ k := by
+  cases s
+  · exact ⟨64, rfl⟩
+  · exact ⟨8, rfl⟩
+  · exact ⟨1, rfl⟩
+  · exact ⟨width.bits, rfl⟩
+
+/-- The scalar type of a binary operation's result: `Bool` for a comparison, and the operands'
+type otherwise. -/
+def binResult (op : Core.BinOp) (ty : Scalar) : Scalar :=
+  match op with
+  | .eq | .ne | .lt | .le => .bool
+  | _ => ty
+
+/-- A binary operation on numbers of its type gives a scalar of its result type. -/
+theorem BinOp.apply_fits {width : Width} {op : Core.BinOp} {ty : Scalar} {x y : Nat} {v : Val}
+    (h : op.apply width ty x y = some v) (hx : x < ty.size width) (hy : y < ty.size width) :
+    v = .scalar (binResult op ty) (valNumber v) ∧ valNumber v < (binResult op ty).size width := by
+  obtain ⟨k, pow⟩ := Scalar.size_pow width ty
+  have pos : 0 < ty.size width := by omega
+  cases op <;> simp only [Core.BinOp.apply, Scalar.result] at h <;> (try split at h) <;>
+    (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
+    simp only [binResult, valNumber, true_and]
+  all_goals first
+    | (split <;> simp [Scalar.size])
+    | (simp only [Bool.and_eq_true, decide_eq_true_eq] at *; first | omega | exact ‹_ ∧ _›.2)
+    | omega
+    | exact Nat.mod_lt _ pos
+    | (rw [pow] at hx hy ⊢; first
+        | exact Nat.and_lt_two_pow _ hy
+        | exact Nat.or_lt_two_pow hx hy
+        | exact Nat.xor_lt_two_pow hx hy)
+    | exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
+    | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hx
+    | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) hx
+
+/-- A cell that holds a scalar holds a number below its type's size. -/
+theorem Holds.scalar_lt {width : Width} {homeOf : Path → Option PathHome}
+    {fst : Flat.State width.bits} {cell : Cell} {s : Scalar} {n : Nat}
+    (h : Holds width homeOf fst cell (.scalar s n)) : n < s.size width := by
+  unfold Holds at h
+  split at h
+  · simp at h
+  · obtain ⟨admits, -⟩ := h
+    cases hty : cell.ty <;> simp_all [Ty.admits]
+    obtain ⟨rfl, lt⟩ := admits; exact lt
+  · split at h <;> simp_all
+  · obtain ⟨bytes, enc, -⟩ := h
+    cases hty : cell.ty <;> simp_all [Ty.encodeIn, Ty.encode]
+    obtain ⟨⟨rfl, lt⟩, -⟩ := enc; exact lt
+
+/-- An atom whose value is a scalar has a number below its type's size. -/
+theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {s : Scalar} {n : Nat} (value : a.eval width st.cells = some (.scalar s n)) :
+    n < s.size width := by
+  cases a with
+  | unit => simp [Atom.eval] at value
+  | lit s' m =>
+    simp only [Atom.eval] at value
+    split at value
+    · simp only [Option.some.injEq, Val.scalar.injEq] at value
+      obtain ⟨rfl, rfl⟩ := value; assumption
+    · cases value
+  | var idx =>
+    simp only [Atom.eval] at value
+    have lt := (List.getElem?_eq_some_iff.1 value).1
+    rw [inv.cells.1] at lt
+    exact (inv.cells.2 idx _ _ (List.getElem?_eq_getElem lt) value).scalar_lt
+
+/-- The slot `atomOperand` gives an atom was allocated before the lowering after it. -/
+theorem atomOperand_below {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {code : Flat.Stmt} {k : Nat}
+    (lowered : atomOperand scope a alloc = .ok ((code, .slot k), after)) : k < after.nextSlot := by
+  simp only [atomOperand, M.bind_ok] at lowered
+  obtain ⟨⟨srcCode, src, ty⟩, mid, srcOk, rest⟩ := lowered
+  have grows := grows_atomSrc _ _ _ _ _ srcOk
+  cases src with
+  | word op =>
+    simp only [M.pure_ok, Prod.mk.injEq] at rest
+    obtain ⟨⟨-, rfl⟩, rfl⟩ := rest
+    cases a with
+    | unit => simp [atomSrc, M.pure_ok] at srcOk
+    | lit => simp [atomSrc, M.pure_ok] at srcOk
+    | var idx =>
+      cases hv : scope.vars[idx]? with
+      | none => simp [atomSrc, varSrc, hv] at srcOk
+      | some var =>
+        simp only [atomSrc, varSrc, hv] at srcOk
+        cases home : var.home with
+        | none => simp [home, M.pure_ok] at srcOk
+        | frame off =>
+          simp only [home, M.bind_ok, freshSlot_ok, M.pure_ok] at srcOk
+          obtain ⟨_, _, -, ⟨-, h, -⟩, -⟩ := srcOk
+        | slot m =>
+          cases hty : var.ty <;> simp only [home, hty, M.pure_ok, Prod.mk.injEq, reduceCtorEq,
+            Src.word.injEq, Flat.Operand.slot.injEq, and_false, false_and] at srcOk
+          all_goals
+            obtain ⟨⟨-, rfl, -⟩, rfl⟩ := srcOk
+            have cell := cellsOf_var (run := run) hv
+            have := (inv.allocated.slots m (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? cell,
+              by simp [varCell, home, hty, Cell.slots]⟩)).1
+            omega
+  | mem t o =>
+    simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at rest
+    obtain ⟨_, a₁, ⟨rfl, rfl⟩, _, a₂, copyOk, ⟨-, h⟩, rfl⟩ := rest
+    cases h
+    have := (grows_copy _ _ _ _ _ _ _ copyOk).slots
+    simp at this; omega
+  | _ => simp at rest
+
+/-- The code of a binary operation puts the Core result's number in its slot, on a 64-bit
+target. -/
+theorem binCode_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
+    {st : Flat.State width.bits} {op : Core.BinOp} {ty : Scalar} {x y : Nat} {v : Val} {t : Nat}
+    {a b : Flat.Operand} (ha : a.eval st.frame = BitVec.ofNat width.bits x)
+    (hb : b.eval st.frame = BitVec.ofNat width.bits y) (hx : x < ty.size width)
+    (hy : y < ty.size width) (h : op.apply width ty x y = some v) :
+    Reaches ctx (binCode width op ty t a b) st
+      { st with frame := st.frame.set t (BitVec.ofNat width.bits (valNumber v)) } := by
+  obtain ⟨wb, valid⟩ := width
+  simp only at bits
+  subst bits
+  refine ⟨2, ?_⟩
+  have := exec_binCode ctx 0 op ty t a b st
+  rw [ha, hb, binWord_correct op ty x y v hx hy h] at this
+  exact this
+
+/-! ## Binary operations -/
+
+/-- An atom with a scalar number has that scalar as its value. -/
+theorem Atom.evalScalar_eval {width : Width} {cells : List Val} {s : Scalar} {a : Atom} {x : Nat}
+    (h : a.evalScalar width cells s = some x) : a.eval width cells = some (.scalar s x) := by
+  unfold Atom.evalScalar at h
+  split at h
+  · split at h
+    · simp_all
+    · cases h
+  · cases h
+
+/-- How `lower` lowers a binary operation: each operand's code, then the operation's code put at
+the destination. -/
+theorem lowered_bin {op : Core.BinOp} {ty : Scalar} {lhs rhs : Atom} {low : Lowered}
+    (h : lowerExp low.scope (.bin op ty lhs rhs) low.dest low.before = .ok (low.code, low.after)) :
+    ∃ c₁ a m₁ c₂ b m₂ c₃, atomOperand low.scope lhs low.before = .ok ((c₁, a), m₁) ∧
+      atomOperand low.scope rhs m₁ = .ok ((c₂, b), m₂) ∧
+      toDest low.scope.width (.scalar (binResult op ty)) low.dest
+        (fun t => binCode low.scope.width op ty t a b) m₂ = .ok (c₃, low.after) ∧
+      low.code = .seq (.tick 1) (.seq c₁ (.seq c₂ c₃)) := by
+  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
+  obtain ⟨⟨c₁, a⟩, m₁, h₁, ⟨c₂, b⟩, m₂, h₂, c₃, m₃, h₃, eq, rfl⟩ := h
+  refine ⟨c₁, a, m₁, c₂, b, m₂, c₃, h₁, h₂, ?_, eq.symm⟩
+  cases op <;> exact h₃
+
+/-- The checker gives a binary operation its result type. -/
+theorem typed_bin {ctx : Check.Ctx} {op : Core.BinOp} {s : Scalar} {lhs rhs : Atom}
+    {ty : Option Ty} (h : Check.typeOf ctx (.bin op s lhs rhs) = .ok ty) :
+    ty = some (.scalar (binResult op s)) := by
+  simp only [Check.typeOf, except_bind_ok] at h
+  obtain ⟨-, -, -, -, t, typed, eq⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq] at eq
+  subst eq
+  cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;>
+    first | (cases typed; rfl) | cases typed
+
+/-- The operands of a binary operation, after their code, hold their numbers in their operands,
+which the code after them keeps. This is proof-only evidence. -/
+structure Operands {width : Width} (alloc : Alloc) (fst fst' : Flat.State width.bits)
+    (a b : Flat.Operand) (x y : Nat) : Prop where
+  /-- the code changes only temporaries -/
+  fresh : OnlyFresh alloc fst fst'
+  /-- the first operand holds the first number -/
+  first : a.eval fst'.frame = BitVec.ofNat width.bits x
+  /-- the second operand holds the second number -/
+  second : b.eval fst'.frame = BitVec.ofNat width.bits y
+
+/-- The code of two scalar operands runs one after the other, and both keep their words. -/
+theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc m₁ m₂ : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {lhs rhs : Atom} {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {s : Scalar} {x y : Nat}
+    (h₁ : atomOperand scope lhs alloc = .ok ((c₁, a), m₁))
+    (h₂ : atomOperand scope rhs m₁ = .ok ((c₂, b), m₂))
+    (vx : lhs.eval width st.cells = some (.scalar s x))
+    (vy : rhs.eval width st.cells = some (.scalar s y)) :
+    ∃ fst', (∀ rest fst'', Reaches run.flat rest fst' fst'' →
+      Reaches run.flat (.seq c₁ (.seq c₂ rest)) fst fst'') ∧ Operands alloc fst fst' a b x y := by
+  have g₁ := grows_atomOperand _ _ _ _ _ h₁
+  obtain ⟨fuel₁, fst₁, exec₁, fresh₁, aw⟩ := atomOperand_word inv h₁ vx
+  have inv₁ := (fresh₁.inv inv).realloc (inv.allocated.grow g₁)
+  obtain ⟨fuel₂, fst₂, exec₂, fresh₂, bw⟩ := atomOperand_word inv₁ h₂ vy
+  refine ⟨fst₂, fun rest fst'' r =>
+    Reaches.seq (ctx := run.flat) ⟨fuel₁, exec₁⟩ (Reaches.seq ⟨fuel₂, exec₂⟩ r),
+    fresh₁.trans (fresh₂.mono g₁.slots), ?_, bw⟩
+  -- the first operand's slot was allocated before the second operand's code
+  cases a with
+  | imm n => exact aw
+  | slot k =>
+    have := fresh₂.slots k (atomOperand_below inv h₁)
+    simp only [Flat.Operand.eval] at aw ⊢
+    rw [this, aw]
+
+/-- A binary operation simulates: the operands' code leaves their words, the operation's code
+computes the Core result's number, and `toDest` stores it. -/
+theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom) :
+    ExpSim width (.bin op ty lhs rhs) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨c₁, a, m₁, c₂, b, m₂, c₃, h₁, h₂, h₃, lowCode⟩ := lowered_bin before.lowered
+  have chkTy := typed_bin before.typed
+  have coreWidth := before.inv.runOk.coreWidth
+  simp only [Exp.eval, coreWidth] at eval
+  cases hx : lhs.evalScalar width st.cells ty with
+  | none => simp [hx] at eval
+  | some x =>
+  cases hy : rhs.evalScalar width st.cells ty with
+  | none => simp [hx, hy] at eval
+  | some y =>
+  simp only [hx, hy, Option.map_eq_some_iff] at eval
+  obtain ⟨v, applied, rfl⟩ := eval
+  have start := before.start chkTy
+  have vx := Atom.evalScalar_eval hx
+  have vy := Atom.evalScalar_eval hy
+  have ltx := start.inv.atom_lt vx
+  have lty := start.inv.atom_lt vy
+  obtain ⟨fst₂, reach, operands⟩ := operands_reach start.inv h₁ h₂ vx vy
+  have g₁ := grows_atomOperand _ _ _ _ _ h₁
+  have g₂ := grows_atomOperand _ _ _ _ _ h₂
+  have g₃ := grows_toDest _ _ _ _ _ _ _ h₃
+  obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) g₃
+  obtain ⟨vEq, vLt⟩ := BinOp.apply_fits applied ltx lty
+  have makes := fun t => binCode_reaches (t := t) (ctx := run.flat) before.inv.runOk.bits
+    operands.first operands.second ltx lty applied
+  generalize valNumber v = n at vEq vLt makes
+  subst vEq
+  rw [before.inv.scopeWidth] at h₃
+  obtain ⟨fst₃, reach₃, stored⟩ := toDest_stored ready (word := n) (v := .scalar (binResult op ty) n)
+    (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₃
+  have finish := (stored_finish ready stored (by simp)).after pre
+  rw [lowCode, chkTy]
+  exact finish_after_tick (reach c₃ fst₃ reach₃) finish
 
 end Millipede.Lower.Sim

@@ -556,4 +556,91 @@ theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {a
     obtain ⟨j, c, base, cell, cty, place, at_⟩ := found.memCell t o hs
     exact DestOk.apartCell ready cell place cty at_
 
+/-- What code that stores a value leaves after code that changes only temporaries, it leaves from
+the state before both. -/
+theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc : Alloc}
+    {fst fst₁ fst₂ : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    (fresh : OnlyFresh alloc fst fst₁) (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot)
+    (h : Stored homeOf alloc ty v fst₁ fst₂ dest) : Stored homeOf alloc ty v fst fst₂ dest := by
+  cases dest with
+  | none => exact fresh.trans h
+  | slot n =>
+    obtain ⟨w, after, holds⟩ := h
+    refine ⟨w, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩, holds⟩
+    · rw [after.slots m lt]; simp only [Frame.set_slots]; split
+      · rfl
+      · exact fresh.slots m lt
+    · rw [after.dataAddr]; simp [fresh.dataAddr]
+    · rw [after.mem, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+  | pair n =>
+    obtain ⟨w₁, w₂, after, holds⟩ := h
+    refine ⟨w₁, w₂, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩, holds⟩
+    · rw [after.slots m lt]; simp only [Frame.set_slots]; split
+      · rfl
+      · split
+        · rfl
+        · exact fresh.slots m lt
+    · rw [after.dataAddr]; simp [fresh.dataAddr]
+    · rw [after.mem, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+  | mem a o =>
+    obtain ⟨bytes, enc, after⟩ := h
+    have aSame := fresh.slots a (reads a (by simp [destReads]))
+    refine ⟨bytes, enc, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩⟩
+    · rw [after.slots m lt]; exact fresh.slots m lt
+    · rw [after.dataAddr, fresh.dataAddr]
+    · rw [after.mem]; simp only [aSame, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+
+/-- `toDest` stores a word that `make` computes: into the destination's slot directly, and
+otherwise into a fresh slot that is then copied to the destination. -/
+theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    {target : Target} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
+    (ready : StoreReady run scope mid st fst ty dest target)
+    (admits : ty.admits width v = true) (isWord : wordOf (homeIn run scope) ty v = some word)
+    (makes : ∀ t, Reaches run.flat (make t) fst
+      { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
+    (lowered : toDest width ty dest make mid = .ok (code, after)) :
+    ∃ fst', Reaches run.flat code fst fst' ∧ Stored (homeIn run scope) mid ty v fst fst' dest := by
+  cases dest with
+  | none =>
+    simp only [toDest, M.pure_ok] at lowered
+    obtain ⟨rfl, rfl⟩ := lowered
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
+  | slot n =>
+    simp only [toDest, M.pure_ok] at lowered
+    obtain ⟨rfl, rfl⟩ := lowered
+    exact ⟨_, makes n, _, OnlyFresh.refl _ _, admits, word, isWord, by simp⟩
+  | pair n =>
+    simp only [toDest, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+    obtain ⟨t, a₁, ⟨rfl, rfl⟩, c, a₂, copyOk, rfl, rfl⟩ := lowered
+    simp [copy] at copyOk
+  | mem b p =>
+    simp only [toDest, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+    obtain ⟨t, a₁, ⟨rfl, rfl⟩, c, a₂, copyOk, rfl, rfl⟩ := lowered
+    let fst₁ : Flat.State width.bits :=
+      { fst with frame := fst.frame.set mid.nextSlot (BitVec.ofNat width.bits word) }
+    have fresh : OnlyFresh mid fst fst₁ := OnlyFresh.set (Nat.le_refl _) _
+    have bBelow : b < mid.nextSlot := ready.dest.reads b (by simp [destReads])
+    have bSame : fst₁.frame.slots b = fst.frame.slots b := fresh.slots b bBelow
+    obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := mid)
+      (fst := fst₁) (src := .word (.slot mid.nextSlot))
+      { bits := ready.inv.runOk.bits, grows := by simp
+        holds := ⟨admits, word, isWord, by simp [fst₁, Flat.Operand.eval]⟩
+        srcBelow := by simp [srcSlots]
+        destBelow := fun n h => by
+          simp only [destReads, List.mem_singleton] at h; subst h; simp; omega
+        fits := ready.dest.fits
+        room := fun a o h pos => by
+          cases h; rw [bSame]; exact DestOk.room ready pos
+        pairApart := fun _ _ h => nomatch h
+        memApart := fun _ _ _ _ h => nomatch h } copyOk
+    exact ⟨fst₂, (makes _).seq reach,
+      Stored.prefix fresh (by simp [destReads, bBelow]) stored⟩
+
 end Millipede.Lower.Sim
