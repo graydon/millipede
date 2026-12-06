@@ -220,7 +220,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
   -- the temporary, a fresh destination of the place's type
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape tempOk
   have invT := (before.inv.tick 1).realloc (before.inv.allocated.grow g₁)
-  obtain ⟨fstH, reachH, freshH, temp⟩ := letHome invT (nv := ⟨t, home, true⟩) rfl shape
+  obtain ⟨fstH, reachH, freshH, temp⟩ := letHome invT (nv := ⟨t, home, true⟩) shape
     (Nat.le_trans (g₃.trans (g₄.trans g₅)).size fitsAll)
   have keepsH : Keeps run low.scope low.before none .none fst fstH :=
     (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
