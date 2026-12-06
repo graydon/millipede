@@ -105,7 +105,7 @@ structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ 
 
 /-- A home in slots or nowhere: its code does nothing, and a home in the data block: its code puts
 the address of the home's bytes in a new slot. Either way the home is a `LetHome`. -/
-theorem letHome {alloc : Alloc} {st : Core.State} (inv : Inv run scope alloc st fst)
+theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
     {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc} (writable : nv.writable = true)
     (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂)
     (fits : a₂.dataMax ≤ run.dataBytes) :
@@ -275,7 +275,7 @@ theorem DestOk.push {a : Alloc} {ty : Ty} {target : Target}
   noWrap := h.noWrap
 
 /-- Setting a place below the newest cell commutes with dropping the newest cell. -/
-theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
+theorem State.set_pop {st st' : State} {path : Path} {v : Val}
     (lt : path.root < st.cells.length - 1) (h : st.set path v = some st') :
     st.pop.set path v = some st'.pop := by
   obtain ⟨_ | ⟨c, cells⟩, world, steps⟩ := st
@@ -319,7 +319,7 @@ theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty} {target : Targe
     fun k => pre.keeps.trans (k.pop pre.fresh.grows (fun n hn => (pre.fresh.slots n hn).1)
       (fun off h => (pre.fresh.bytes off h).1)) (Alloc.Grows.refl _)
       (fun t ht => (destOk t ht).2)
-  have popInv : ∀ {st : Core.State} {fstE : Flat.State width.bits},
+  have popInv : ∀ {st : State} {fstE : Flat.State width.bits},
       Inv run (scope.push nv) inBody st fstE → Inv run scope before st.pop fstE :=
     fun inv => inv.pop.realloc pre.allocated
   match o, h with
@@ -355,8 +355,8 @@ variable. The borrow checker's escape check refuses a `let` whose body's value b
 variable, other than through a reference the variable holds, which points at an older cell. -/
 def LetEscape.Statement : Prop :=
   ∀ (width : Width) (run : Run width) (low : Lowered) (chk : Checked) (ty : Ty) (bound body : Exp)
-    (target : Target) (st : Core.State) (fst : Flat.State width.bits) (v : Val)
-    (st' : Core.State),
+    (target : Target) (st : State) (fst : Flat.State width.bits) (v : Val)
+    (st' : State),
     Before run low chk (.letIn ty bound body) target st fst →
     (Exp.letIn ty bound body).eval run.core st = some ⟨.normal v, st'⟩ →
     Borrow.NoAlias.pointsBelow st.cells.length v = true

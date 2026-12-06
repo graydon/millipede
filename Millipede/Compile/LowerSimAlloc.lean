@@ -74,6 +74,16 @@ theorem grows_allocData (width : Core.Width) (ty : Core.Ty) : Grows (allocData w
   show before.dataTop ≤ _ + _
   omega
 
+/-- `withinScope` runs a step and gives back the data-block bytes it allocated. -/
+theorem withinScope_ok {α : Type} {m : M α} {a a' : Alloc} {r : α}
+    (h : withinScope m a = .ok (r, a')) :
+    ∃ a₁, m a = .ok (r, a₁) ∧ a' = { a₁ with dataTop := a.dataTop } := by
+  simp only [withinScope, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
+    StateT.get, pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet] at h
+  split at h <;> cases h
+  exact ⟨_, ‹_›, rfl⟩
+
 theorem grows_withinScope {α : Type} {m : M α} (hm : Grows m) : Grows (withinScope m) := by
   intro before result after h
   unfold withinScope at h

@@ -21,16 +21,6 @@ body, until `LoopRun.Head.exit` ends the loop as Core's does.
 
 namespace Millipede.Lower
 
-/-- `withinScope` runs a step and gives back the data-block bytes it allocated. -/
-theorem withinScope_ok {α : Type} {m : M α} {a a' : Alloc} {r : α}
-    (h : withinScope m a = .ok (r, a')) :
-    ∃ a₁, m a = .ok (r, a₁) ∧ a' = { a₁ with dataTop := a.dataTop } := by
-  simp only [withinScope, bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
-    StateT.get, pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet] at h
-  split at h <;> cases h
-  exact ⟨_, ‹_›, rfl⟩
-
 /-- `allocData` gives an offset at or above the data-block top, and moves the top past the
 type's bytes from there, leaving the slots alone. -/
 theorem allocData_ok {width : Core.Width} {ty : Core.Ty} {a a' : Alloc} {off : Nat}
@@ -172,7 +162,7 @@ theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} 
 
 /-- `Inv` does not read whether the code is inside a loop. -/
 theorem Inv.withLoop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) (b : Bool) :
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) (b : Bool) :
     Inv run { scope with inLoop := b } alloc st fst :=
   { inv with
     allocated := ⟨inv.allocated.slots, inv.allocated.hidden, inv.allocated.data,
@@ -224,7 +214,7 @@ theorem Val.set_get_self : (sel : List Nat) → (v w : Val) → v.get sel = some
     all_goals simp_all [Val.set, Val.set_get_self rest, list_set_self]
 
 /-- Setting the place at a path to what it already holds gives the state back. -/
-theorem State.set_get_self {st : Core.State} {path : Path} {v : Val} (h : st.get path = some v) :
+theorem State.set_get_self {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     st.set path v = some st := by
   simp only [State.get] at h
   split at h <;> simp_all [State.set, Val.set_get_self path.sel, State.cellAt]
@@ -233,7 +223,7 @@ theorem State.set_get_self {st : Core.State} {path : Path} {v : Val} (h : st.get
 /-- A destination of type `Unit` finishes with `()` once the code before kept what every term
 keeps, because nothing needs writing. -/
 theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst fst' : Flat.State width.bits} {dest : Dest} {target : Target}
+    {st : State} {fst fst' : Flat.State width.bits} {dest : Dest} {target : Target}
     (inv : Inv run scope alloc st fst') (keeps : Keeps run scope alloc none .none fst fst')
     (destOk : DestOk run scope alloc fst .unit dest target) :
     Finish run scope alloc (some .unit) dest target fst ⟨.normal .unit, st⟩ (.normal fst') := by
@@ -303,12 +293,12 @@ structure LoopRun (width : Width) where
 abbrev LoopRun.exp {width : Width} (r : LoopRun width) : Exp := .loop r.ty r.lo r.hi r.limit r.body
 
 /-- One iteration of the loop in Core, as `Exp.eval` gives it to `Exp.iterate`. -/
-def LoopRun.step {width : Width} (r : LoopRun width) (i : Nat) (s : Core.State) :
+def LoopRun.step {width : Width} (r : LoopRun width) (i : Nat) (s : State) :
     Option Core.Outcome :=
   (r.body.eval r.run.core (s.push (.scalar r.ty i))).map Outcome.pop
 
 /-- The visits of one iteration of the loop, as `Borrow.NoAlias.visits` gives them. -/
-def LoopRun.visitStep {width : Width} (r : LoopRun width) (i : Nat) (s : Core.State) :
+def LoopRun.visitStep {width : Width} (r : LoopRun width) (i : Nat) (s : State) :
     List Borrow.NoAlias.Visit :=
   Borrow.NoAlias.visits r.run.core r.body (s.push (.scalar r.ty i))
 
@@ -360,7 +350,7 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
 /-- What holds in a state `fst` of an iteration whose counter is `i`, in a scope with an
 allocation state and a Core state. This is proof-only evidence. -/
 structure LoopRun.At {width : Width} (r : LoopRun width) (scope : Scope) (alloc : Alloc) (i : Nat)
-    (st : Core.State) (fst : Flat.State width.bits) : Prop where
+    (st : State) (fst : Flat.State width.bits) : Prop where
   /-- the states are related -/
   inv : Inv r.run scope alloc st fst
   /-- the loop's code so far kept what every term keeps -/
@@ -371,7 +361,7 @@ structure LoopRun.At {width : Width} (r : LoopRun width) (scope : Scope) (alloc 
   bound : fst.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
 
 /-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
-structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
+structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : State)
     (fst : Flat.State width.bits) : Prop extends r.At r.low.scope r.low.before i st fst where
   /-- the counter is below `2 ^ 64` -/
   small : i < 2 ^ 64
@@ -386,7 +376,7 @@ def LoopRun.done {width : Width} (r : LoopRun width) (o : Flat.Outcome width.bit
   Finish r.run r.low.scope r.low.before (some .unit) r.low.dest r.target r.fst r.out
     (blockExit (loopExit o))
 
-variable {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
+variable {width : Width} {r : LoopRun width} {i : Nat} {st : State}
   {fst fstS fstB : Flat.State width.bits}
 
 /-- The body is lowered from an allocation state at or after the loop's three slots. -/
@@ -437,13 +427,13 @@ theorem LoopRun.Head.exit (ok : r.Ok) (head : r.Head i st fst) (reached : r.uppe
 /-! ## Entering an iteration -/
 
 /-- A run's first visit is the term's own. -/
-theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : Core.State) :
+theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : State) :
     (⟨e, st⟩ : Borrow.NoAlias.Visit) ∈ Borrow.NoAlias.visits ctx e st := by
   cases e <;> simp [Borrow.NoAlias.visits]
 
 /-- What holds once an iteration has bound its counter, in the state `fstS` before the body's
 code, in the body's scope. -/
-abbrev LoopRun.Entered (r : LoopRun width) (i : Nat) (st : Core.State)
+abbrev LoopRun.Entered (r : LoopRun width) (i : Nat) (st : State)
     (fstS : Flat.State width.bits) : Prop :=
   r.At r.bodyScope r.code.inBody i (st.push (.scalar r.ty i)) fstS
 
@@ -574,7 +564,7 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
 
 /-- The body keeps the counter's slot, which is not writable, and the bound's, which no cell
 occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope. -/
-theorem LoopRun.Entered.leave {st' : Core.State} {tyBody : Option Ty} (ok : r.Ok)
+theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
     (head : r.Head i st fst) (ent : r.Entered i st fstS)
     (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
       Inv r.run r.bodyScope r.code.inBody st' fstB) : r.At r.low.scope r.low.before i st'.pop fstB := by

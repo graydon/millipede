@@ -30,7 +30,7 @@ open Millipede.Core
 atom, which left it where `AtomFound` says, the scope's result class is its result type's, and
 `emitReturn` is lowered after the term began. This is proof-only evidence. -/
 structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
-    (code : Flat.Stmt) (st : Core.State) (fst₀ fst : Flat.State width.bits) (src : Src) (v : Val) :
+    (code : Flat.Stmt) (st : State) (fst₀ fst : Flat.State width.bits) (src : Src) (v : Val) :
     Prop where
   /-- the states are related before the atom's code -/
   inv : Inv run scope alloc st fst₀
@@ -46,7 +46,7 @@ returns no word; a scalar in an operand is its own word; the bytes of a value of
 are read into words by `bytesToWord`; and a wider value is copied into the hidden buffer, whose
 address is returned. -/
 theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {src : Src} {v : Val}
+    {st : State} {fst₀ fst : Flat.State width.bits} {src : Src} {v : Val}
     {found code : Flat.Stmt} (ready : ReturnReady run scope alloc mid found st fst₀ fst src v)
     (lowered : emitReturn scope src mid = .ok (code, after)) :
     ∃ vals fst', Ends run.flat code fst (.ret vals fst') ∧ Returns run scope v vals fst'.mem ∧
