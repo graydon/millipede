@@ -66,10 +66,12 @@ share none.
   apart, `callee_outcome` reaches the callee only through `Callees`, `writeBack_inv` writes the
   final values back as `State.writeBack` does, and `resultCode_stored` or the copy out of the
   hidden buffer stores the result. Blocked by a lemma that `SyscallSpec.perform`, under
-  `SyscallAgrees`, does what Core's `Ctx.callExtern` of a system call does: the same event words
-  and input bytes, the output buffer laid over the exclusive slice as `externFinals` lays it, and
-  a result word that the mask cuts to the result's bytes; a system call returns a word even when
-  its result is `()`, so its outcome is not a `Represents` one as `Realises` states it.
+  `SyscallAgrees` and with Core's oracle (`Callees.oracle`), does what Core's `Ctx.callExtern` of
+  a system call does: the same event words and input bytes, the output buffer laid over the
+  exclusive slice as `externFinals` lays it, and a result word that the mask cuts to the result's
+  bytes. A system call writes one result word even when its result is `()`, into a slot that is
+  not among the call's result slots, so its outcome is not a `Represents` one, whose words a
+  result of no bytes leaves empty, and `call_step` must take that word count as a parameter.
 - `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
