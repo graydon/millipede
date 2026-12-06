@@ -467,6 +467,9 @@ structure Laws : Prop where
   undef_withPc : ∀ state addr, t.undef (t.withPc state addr) = t.undef state
   world_withPc : ∀ state addr, t.world (t.withPc state addr) = t.world state
   exitStatus_withPc : ∀ state addr, t.exitStatus (t.withPc state addr) = t.exitStatus state
+  /-- setting the next address twice sets it once, and setting it to itself changes nothing -/
+  withPc_withPc : ∀ state addr addr', t.withPc (t.withPc state addr) addr' = t.withPc state addr'
+  withPc_pc : ∀ state, t.withPc state (t.pc state) = state
   /-- running an instruction does not depend on the next address, and keeps it -/
   exec_withPc : ∀ state addr instr,
     t.exec (t.withPc state addr) instr = (t.exec state instr).map (t.withPc · addr)
@@ -545,10 +548,10 @@ structure InBody (base : BitVec 64) (size : Nat) (state : t.State) : Prop where
   /-- no byte is undefined -/
   defined : ∀ a, t.undef state a = false
 
-/-- A spot a move may write in a frame of `size` bytes: an allocatable register, or a word of
-the frame. -/
+/-- A spot a move may write in a frame of `size` bytes: an allocatable register, the temporary that
+breaks a cycle of moves, or a word of the frame. -/
 def DstOk (size : Nat) : Spot t.Reg → Prop
-  | .reg r => r ∈ t.kit.conv.allocatable
+  | .reg r => r ∈ t.kit.conv.allocatable ∨ r = t.kit.temp
   | .slot offset => offset + 8 ≤ size
 
 /-- A location selection accepts in a function with frame `frame`: an allocatable register or a
