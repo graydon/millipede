@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Sem
 public import Millipede.Core.Layout
+public import Millipede.Core.Interval
 meta import Millipede.Core.Sem
 meta import Millipede.Core.Layout
 
@@ -175,5 +176,13 @@ example : tyE.encode .w64 (.enum 2 (.agg [.u8 7, .u64 300])) =
     some [2, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 44, 1, 0, 0, 0, 0, 0, 0] := by decide
 example : ((tyE.encode .w64 (.enum 2 (.agg [.u8 7, .u64 300]))).bind (tyE.decode .w64)) =
     some (.enum 2 (.agg [.u8 7, .u64 300])) := by decide
+
+/-! The interval analysis shows `kindOf` safe and fails on the loop that runs one iteration too
+far. It also fails on `capped`, because the range of `if n < 5 then n else 5` that it computes
+forgets the test, so it cannot show that the loop's bound is at most 5. -/
+
+example : kindOf.body.check [.range .u64 0 (2 ^ 64 - 1)] false = some .top := by decide
+example : capped.body.check [.range .u64 0 (2 ^ 64 - 1)] false = none := by decide
+example : (kindOfWith 4).body.check [.range .u64 0 (2 ^ 64 - 1)] false = none := by decide
 
 end Millipede.Core.Tests
