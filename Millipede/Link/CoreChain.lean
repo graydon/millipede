@@ -266,6 +266,9 @@ theorem core_realises (lower : Lower.Statement)
   obtain ⟨out, ⟨fuel, cost, ran⟩, outRepresents⟩ :=
     lower .w64 core (flatCtx env calls) f flatFn dataAddr (callStack rsp need) compiled.lowered
       premises conv convOk vals entry.world result (args.map BitVec.toNat) flatMem
+      (fun word mem => by
+        obtain ⟨arg, -, rfl⟩ := List.mem_map.mp mem
+        exact arg.isLt)
       (by rw [sameView]; exact represents) noRegion coreReturns
   have argsBack : (args.map BitVec.toNat).map (BitVec.ofNat Core.Width.w64.bits) = args := by
     conv => rhs; rw [← List.map_id args]
