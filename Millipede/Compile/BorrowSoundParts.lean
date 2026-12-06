@@ -10,7 +10,8 @@ of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms al
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
-`switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps` and calls by `call_keeps`.
+`switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps`, and calls and assignments by
+`call_keeps` and `assign_keeps`.
 -/
 
 @[expose] public section
@@ -27,8 +28,6 @@ structure Parts : Prop where
   borrow : Borrows.Statement
   /-- `let` -/
   letIn : LetIn.Statement
-  /-- assignments -/
-  assign : Assign.Statement
   /-- enum `match` -/
   matchEnum : MatchEnum.Statement
 
@@ -51,7 +50,7 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
   | .ret a => (exit_keeps ctx).2.2 a
   | .letIn ty bound body =>
     parts.letIn ctx ty bound body (keeps_of_parts parts ctx bound) (keeps_of_parts parts ctx body)
-  | .assign p rhs => parts.assign ctx p rhs (keeps_of_parts parts ctx rhs)
+  | .assign p rhs => assign_keeps ctx p rhs (keeps_of_parts parts ctx rhs)
   | .seq first second =>
     seq_keeps ctx first second (keeps_of_parts parts ctx first) (keeps_of_parts parts ctx second)
   | .ite cond a b => ite_keeps ctx cond a b (keeps_of_parts parts ctx a) (keeps_of_parts parts ctx b)

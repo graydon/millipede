@@ -3,7 +3,7 @@ module
 public import Millipede.Compile.BorrowSoundCopy
 
 /-!
-# Calls keep the invariant
+# Calls and assignments keep the invariant
 
 A call writes back the final values of its exclusive arguments and gives a result, and none of
 these holds a reference: a function of the program gives back none by the premise
@@ -12,6 +12,11 @@ these holds a reference: a function of the program gives back none by the premis
 those the exclusive arguments' references name, which lie in cells without references, so the
 writes keep every cell's references as they were. `call_keeps` proves that a call keeps the
 invariant from these facts.
+
+An assignment writes a value of a type without references, which holds none by the invariant.
+`Ghost.Inv.setRefFree` proves that writing such a value anywhere keeps the invariant, because
+it only removes references from the cell it writes, and `assign_keeps` proves that an
+assignment keeps the invariant when its right side does.
 -/
 
 @[expose] public section
@@ -154,6 +159,69 @@ theorem set_refFree : ∀ {cell : Val} {sel : List Nat} {new c : Val}, refFree c
   | .enum .., _ :: _, _, _, _, _, h | .ref _, _ :: _, _, _, _, _, h
   | .slice .., _ :: _, _, _, _, _, h => by simp [Val.set] at h
 
+theorem heldElems_set_sublist {elem elem' : Val} (hsub : (held elem').Sublist (held elem)) :
+    ∀ (elems : List Val) (k j : Nat), elems[k]? = some elem →
+      (heldElems j (elems.set k elem')).Sublist (heldElems j elems)
+  | [], _, _, h => by simp at h
+  | e :: es, 0, j, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp only [List.set_cons_zero, heldElems]
+    exact (hsub.map _).append (List.Sublist.refl _)
+  | e :: es, k + 1, j, h => by
+    simp only [List.getElem?_cons_succ] at h
+    simp only [List.set_cons_succ, heldElems]
+    exact (List.Sublist.refl _).append (heldElems_set_sublist hsub es k (j + 1) h)
+
+/-- Writing a value without references keeps only references the cell held. -/
+theorem held_set_sublist {new : Val} (hnew : refFree new = true) :
+    ∀ {cell : Val} {sel : List Nat} {c : Val}, cell.set sel new = some c →
+      (held c).Sublist (held cell)
+  | _, [], _, h => by
+    simp [Val.set] at h; subst h; rw [held_of_refFree _ hnew]; exact List.nil_sublist _
+  | .agg elems, k :: rest, c, h => by
+    simp only [Val.set] at h
+    split at h
+    · rename_i elem helem
+      split at h
+      · rename_i elem' hset
+        cases h
+        exact heldElems_set_sublist (held_set_sublist hnew hset) elems k 0 helem
+      · cases h
+    · cases h
+  | .unit, _ :: _, _, h | .scalar .., _ :: _, _, h | .enum .., _ :: _, _, h
+  | .ref _, _ :: _, _, h | .slice .., _ :: _, _, h => by simp [Val.set] at h
+
+theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApart l = true) :
+    heldApart l' = true := by
+  induction hsub with
+  | slnil => rfl
+  | cons a _ ih =>
+    simp only [heldApart, Bool.and_eq_true] at h
+    exact ih h.2
+  | cons_cons a hs ih =>
+    simp only [heldApart, Bool.and_eq_true, List.all_eq_true] at h ⊢
+    exact ⟨fun y hy => h.1 y (hs.subset hy), ih h.2⟩
+
+mutual
+theorem pointsBelow_of_held {lvl : Nat} :
+    ∀ {v : Val}, (∀ x ∈ held v, x.span.path.root < lvl) → pointsBelow lvl v = true
+  | .unit, _ | .scalar .., _ => rfl
+  | .agg elems, h => allPointBelow_of_heldElems 0 h
+  | .enum _ payload, h => pointsBelow_of_held (v := payload) h
+  | .ref target, h => by simpa [pointsBelow, held] using h
+  | .slice array _ _, h => by simpa [pointsBelow, held] using h
+theorem allPointBelow_of_heldElems {lvl : Nat} :
+    ∀ (k : Nat) {vs : List Val}, (∀ x ∈ heldElems k vs, x.span.path.root < lvl) →
+      allPointBelow lvl vs = true
+  | _, [], _ => rfl
+  | k, v :: vs, h => by
+    simp only [heldElems, List.mem_append, List.mem_map] at h
+    simp only [allPointBelow, Bool.and_eq_true]
+    exact ⟨pointsBelow_of_held fun x hx => h ⟨k :: x.sel, x.span⟩ (.inl ⟨x, hx, rfl⟩),
+      allPointBelow_of_heldElems (k + 1) fun x hx => h x (.inr hx)⟩
+end
+
 /-- Setting a path changes only its root's cell. -/
 theorem State.cellAt_set {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
     ∃ cell cell', st.cellAt path.root = some cell ∧ cell.set path.sel v = some cell' ∧
@@ -182,53 +250,72 @@ theorem State.cellAt_set {st st' : State} {path : Path} {v : Val} (h : st.set pa
     · cases h
   · cases h
 
-/-- Writing a value without references at a path into a cell without references keeps the
-invariant, because no cell's references change. -/
+/-- Writing a value without references at a path keeps the invariant, because it only removes
+references from the cell it writes. -/
 theorem Ghost.Inv.setRefFree {g : Ghost} {live : List Nat} {st st' : State} {path : Path}
-    {v : Val} (h : g.Inv live st) (hcell : (st.cellAt path.root).all refFree = true)
-    (hv : refFree v = true) (hset : st.set path v = some st') : g.Inv live st' := by
+    {v : Val} (h : g.Inv live st) (hv : refFree v = true) (hset : st.set path v = some st') :
+    g.Inv live st' := by
   obtain ⟨cell, cell', hc, hcs, hlen, hmem, hat⟩ := State.cellAt_set hset
-  have hcellFree : refFree cell = true := by simpa [hc] using hcell
-  have hfree' : refFree cell' = true := set_refFree hcellFree hv hcs
+  have hsub : (held cell').Sublist (held cell) := held_set_sublist hv hcs
+  have hcellMem : cell ∈ st.cells := by
+    unfold State.cellAt at hc
+    split at hc
+    · exact List.mem_of_getElem? hc
+    · cases hc
   have hfreeAt : ∀ lvl, (st.cellAt lvl).all refFree = true →
       (st'.cellAt lvl).all refFree = true := by
     intro lvl hl
     rw [hat]
-    split
-    · simp [hfree']
-    · exact hl
-  have hheld : g.heldAt st' = g.heldAt st := by
-    unfold Ghost.heldAt
-    apply flatMap_congr
-    intro hv' _
-    rw [hat]
-    by_cases heq : g.base + hv' = path.root
-    · rw [ite_eq_left heq, heq, hc]
-      simp [held_of_refFree _ hfree', held_of_refFree _ hcellFree]
-    · rw [ite_eq_right heq]
-  refine ⟨by rw [hlen]; exact h.len, ?_, fun lvl hl => hfreeAt lvl (h.targets lvl hl), ?_, ?_, ?_, ?_⟩
+    by_cases heq : lvl = path.root
+    · rw [ite_eq_left heq]
+      rw [heq, hc] at hl
+      simpa using set_refFree (by simpa using hl) hv hcs
+    · rw [ite_eq_right heq]; exact hl
+  have hheld : ∀ a ∈ g.heldAt st', a ∈ g.heldAt st := by
+    intro a ha
+    simp only [Ghost.heldAt, List.mem_flatMap] at ha ⊢
+    obtain ⟨h', hh', ha⟩ := ha
+    refine ⟨h', hh', ?_⟩
+    rw [hat] at ha
+    by_cases heq : g.base + h' = path.root
+    · rw [ite_eq_left heq] at ha
+      rw [heq, hc]
+      simp only [List.mem_map] at ha ⊢
+      obtain ⟨x, hx, rfl⟩ := ha
+      exact ⟨x, hsub.subset hx, rfl⟩
+    · rwa [ite_eq_right heq] at ha
+  refine ⟨by rw [hlen]; exact h.len, ?_, fun lvl hl => hfreeAt lvl (h.targets lvl hl), ?_, ?_,
+    fun a ha => h.covered a (hheld a ha), fun a ha b hb => h.pairs a (hheld a ha) b (hheld b hb)⟩
   · have hd := h.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd ⊢
     intro lvl hl
     rw [hat]
     by_cases heq : lvl = path.root
     · rw [ite_eq_left heq]
-      exact pointsBelow_mono (Nat.zero_le _) _ hfree'
+      have := hd lvl (by omega)
+      rw [heq, hc] at this
+      rw [heq]
+      exact pointsBelow_of_held fun x hx => held_root_lt cell this x (hsub.subset hx)
     · rw [ite_eq_right heq]
       exact hd lvl (by omega)
   · intro w hw
     rcases hmem w hw with hw | rfl
     · obtain ⟨ha, hp⟩ := h.cells w hw
       exact ⟨ha, fun x hx => hfreeAt _ (hp x hx)⟩
-    · simp [held_of_refFree _ hfree', heldApart]
+    · obtain ⟨ha, hp⟩ := h.cells cell hcellMem
+      exact ⟨heldApart_sublist hsub ha, fun x hx => hfreeAt _ (hp x (hsub.subset hx))⟩
   · intro hv' t w hh ht hw
     rw [hat] at hw
-    split at hw
-    · cases hw
-      simp [hfree']
-    · exact h.types hv' t w hh ht hw
-  · rw [hheld]; exact h.covered
-  · rw [hheld]; exact h.pairs
+    by_cases heq : g.base + hv' = path.root
+    · rw [ite_eq_left heq] at hw
+      cases hw
+      have := h.types hv' t cell hh ht (by rw [heq, hc])
+      cases hr : Lower.Ty.holdsRef t
+      · simp only [hr, Bool.false_or] at this ⊢
+        exact set_refFree this hv hcs
+      · rfl
+    · rw [ite_eq_right heq] at hw
+      exact h.types hv' t w hh ht hw
 
 /-! ## Writing back a call's final values -/
 
@@ -247,7 +334,7 @@ theorem WriteOk.set {g : Ghost} {live : List Nat} {st st' : State} {vals finals 
     (hset : st.set path v = some st') : WriteOk g live st' vals finals := by
   obtain ⟨cell, cell', hc, hcs, -, -, hat⟩ := State.cellAt_set hset
   have hfree' : refFree cell' = true := set_refFree (by simpa [hc] using hcell) hv hcs
-  refine ⟨h.inv.setRefFree hcell hv hset, fun w hw x hx => ?_, h.finals⟩
+  refine ⟨h.inv.setRefFree hv hset, fun w hw x hx => ?_, h.finals⟩
   rw [hat]
   split
   · simp [hfree']
@@ -458,5 +545,116 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
       · simp at hout
     · simp at hout
   · simp at hout
+
+/-! ## Assignments -/
+
+theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
+    (h : Check.typeOf c (.assign p rhs) = .ok tt) :
+    ∃ t tr, Check.placeTy c p = .ok t ∧ Lower.Ty.holdsRef t = false ∧
+      Check.typeOf c rhs = .ok tr ∧ ∀ r, tr = some r → r = t ∧ tt = some .unit := by
+  simp only [Check.typeOf] at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨t, ht, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, h, _⟩ := bind_eq_ok h
+    exact absurd h throw_ne_ok
+  · rename_i hr
+    split at h
+    · obtain ⟨_, h, _⟩ := bind_eq_ok h
+      exact absurd h throw_ne_ok
+    · obtain ⟨tr, htr, h⟩ := bind_eq_ok h
+      refine ⟨t, tr, ht, by simpa using hr, htr, fun r hr' => ?_⟩
+      subst hr'
+      simp only at h
+      by_cases heq : (r == t) = true
+      · simp only [heq, ↓reduceIte] at h
+        exact ⟨eq_of_beq heq, by simpa [pure, Except.pure] using h.symm⟩
+      · simp only [heq] at h
+        obtain ⟨_, h, _⟩ := bind_eq_ok h
+        exact absurd h throw_ne_ok
+
+theorem borrowExp_assign {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p : Place}
+    {rhs : Exp} {t : List Target} (h : borrowExp c loans live (.assign p rhs) = .ok t) :
+    t = [] ∧ ∃ tr, borrowExp c loans (live ++ placeLevels c p) rhs = .ok tr := by
+  simp only [borrowExp] at h
+  obtain ⟨tr, htr, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact ⟨pure_eq_ok h, tr, htr⟩
+
+/-- An assignment keeps the invariant when its right side does: the right side's value is of a
+type without references, so it holds none, and writing it only removes references. -/
+theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
+    Keeps ctx (.assign p rhs) := by
+  intro g st hcalls hgood
+  have hgood := good_iff.mp hgood
+  have hcr : CallsRefFree ctx rhs :=
+    callsRefFree_of_sub (fun s hs => by simpa [Exp.callees] using hs) hcalls
+  obtain ⟨tt, ht⟩ := hgood.typed
+  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨t, tr, _, hfree, htr, hsame⟩ := typeOf_assign ht
+  obtain ⟨rfl, xr, hxr⟩ := borrowExp_assign hb
+  -- the right side runs with the variables of the place live after it
+  let ga : Ghost := { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p }
+  have hgoodR : CVisit.good ⟨⟨rhs, st.tick⟩, ga⟩ = true := by
+    refine good_iff.mpr ⟨(hgood.inv.tick.mono ?_).withLive _, ⟨tr, htr⟩, ⟨xr, ?_⟩⟩
+    · intro x hx
+      simp only [ga, usedLevels, List.mem_append] at hx ⊢
+      rcases hx with (h | h) | h <;> simp [h]
+    · show borrowExp g.borrowCtx g.loans (g.liveAfter ++ placeLevels g.ctx p) rhs = _
+      rw [placeLevels_congr (c := g.borrowCtx) (c' := g.ctx) rfl] at hxr
+      exact hxr
+  obtain ⟨hvis, hpost⟩ := hkr ga st.tick hcr hgoodR
+  refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
+  · simp only [cvisits, List.mem_cons] at hcv
+    rcases hcv with rfl | hcv
+    · exact good_iff.mpr hgood
+    · exact hvis cv hcv
+  · simp only [Exp.eval] at hout
+    split at hout
+    · rename_i v st' hev
+      obtain ⟨ty, tgs, htyR, _, hinv⟩ := post_normal.mp (hpost _ hev)
+      obtain ⟨rfl, rfl⟩ := hsame ty (by rw [htr] at htyR; cases htyR; rfl)
+      -- the value holds no reference, because its type holds none
+      have hlen' : st'.cells.length = g.base + g.ctx.vars.length := by
+        have := hinv.len
+        simp [State.push, Ghost.value, Ghost.pushVar, Check.Ctx.push, ga] at this
+        omega
+      have hc : (st'.push v).cellAt (g.base + g.ctx.vars.length) = some v := by
+        simp [cellAt_push, hlen']
+      have hv : refFree v = true := by
+        have := hinv.types g.ctx.vars.length ty v
+          (by simp [Ghost.value, Ghost.pushVar, Check.Ctx.push, ga])
+          (Ghost.varTy_value_top ga ty tgs) hc
+        rw [hfree, Bool.false_or] at this
+        exact this
+      have hpop : ga.Inv (ga.liveAfter ++ [g.ctx.vars.length]) st' :=
+        Ghost.inv_pop (g := ga) (ty := ty) (binder := .local)
+          (extra := tgs.map (⟨g.ctx.vars.length, ·⟩)) (by simp; intros; rfl) hinv
+      have hst' : g.Inv g.liveAfter st' :=
+        (hpop.mono (fun x hx => List.mem_append_left _ (List.mem_append_left _ hx))).ofWithLive
+      split at hout
+      · rename_i path _
+        simp only [Option.map_eq_some_iff] at hout
+        obtain ⟨st'', hset, rfl⟩ := hout
+        have hinv'' := hst'.setRefFree hv hset
+        refine post_normal.mpr ⟨.unit, [], ht, hb, ?_⟩
+        have := hinv''.pushRefFree (v := .unit) rfl .unit .local
+          (g.liveAfter ++ [g.ctx.vars.length]) (by
+            intro x hx hlt
+            simp only [List.mem_append, List.mem_singleton] at hx
+            rcases hx with hx | hx
+            · exact hx
+            · omega)
+        exact ⟨this.1, this.2, this.3, this.4, this.5, this.6, this.7⟩
+      · simp at hout
+    · rename_i sig st' hne hev
+      cases hout
+      have hnorm : ∀ v, sig ≠ .normal v := fun v h => hne v (by subst h; rfl)
+      have := hpost _ hev
+      rw [post_exit hnorm] at this ⊢
+      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono (fun x hx => by
+        simp only [ga, List.mem_append]; exact .inl hx)).ofWithLive
+    · simp at hout
 
 end Millipede.Borrow.NoAlias

@@ -64,10 +64,6 @@ def LetIn.Statement : Prop :=
   ∀ (ctx : Ctx) (ty : Ty) (bound body : Exp), Keeps ctx bound → Keeps ctx body →
     Keeps ctx (.letIn ty bound body)
 
-/-- An assignment keeps the invariant when its right side does. -/
-def Assign.Statement : Prop :=
-  ∀ (ctx : Ctx) (p : Place) (rhs : Exp), Keeps ctx rhs → Keeps ctx (.assign p rhs)
-
 /-- An enum `match` keeps the invariant when its arms do. -/
 def MatchEnum.Statement : Prop :=
   ∀ (ctx : Ctx) (scrut : Place) (arms : ExpList), KeepsArms ctx arms →
