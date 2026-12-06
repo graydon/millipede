@@ -47,9 +47,8 @@ structure Var where
   binder : Binder
   deriving DecidableEq, Repr, Inhabited
 
-/-- What a term is checked against: the target's word width, the variables in scope, innermost
-first, the function's result type, whether the term is inside a loop, and the signatures of the
-functions it may call. This is data. -/
+/-- What a term is checked against, which is data: the word width, the variables in scope, the
+function's result type, whether the term is inside a loop, and the functions it may call. -/
 structure Ctx where
   /-- the width of a word -/
   width : Width
@@ -85,9 +84,8 @@ def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String 
   let t ← atomTy ctx a
   unless t == ty do throw s!"{what}: expected {repr ty}, found {repr t}"
 
-/-- Whether a place may be written: it is an element of an exclusive slice, it is reached
-through an exclusive reference, or its root is a local variable and the path to it has neither a
-dereference nor a slice. -/
+/-- Whether a place may be written: an element of an exclusive slice, a place reached through an
+exclusive reference, or a path without dereference or slice from a local variable. -/
 def placeWritable (ctx : Ctx) : Place → Except String Bool
   | .var idx => return (← ctx.var idx).binder == .local
   | .field base _ => placeWritable ctx base

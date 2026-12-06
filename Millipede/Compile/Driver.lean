@@ -38,16 +38,14 @@ def stage {α : Type} (name : String) (result : Except String α) : Except Strin
   | .ok value => .ok value
   | .error message => .error s!"{name}: {message}"
 
-/-- The checks: the rules of types, signatures, assignment and linearity, then the borrow
-checker. -/
+/-- The checks: types, signatures, assignment and linearity, then the borrow checker. -/
 def checkModule (width : Core.Width) (module : Core.Module) : Except String Core.Module := do
   Check.module width module
   Borrow.module width module
   return module
 
-/-- The Core passes, which are the inliner alone: each call of a function marked `inline` is
-replaced by the function's body, taking the bodies of imported functions from the declarations
-that publish them. -/
+/-- The Core passes, which are the inliner alone: each call of an `inline` function is replaced
+by its body, which an imported function's declaration publishes. -/
 def corePasses (imports : List Core.Decl) (module : Core.Module) : Except String Core.Module :=
   .ok (Inline.module imports module)
 
@@ -55,8 +53,8 @@ def corePasses (imports : List Core.Decl) (module : Core.Module) : Except String
 def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat.Module :=
   Lower.lower width module
 
-/-- Compile a Flat module: `linearize`, then the target's branch pass and register allocation,
-then its selection and encoding. Gives the allocated module and the object. -/
+/-- Compile a Flat module to its allocated Lin module and its object: `linearize`, the target's
+branch pass and register allocation, then its selection and encoding. -/
 def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
     Except String (Lin.Module (Lin.Loc toolchain.Reg) × Obj.Object) := do
   let linModule : Lin.Module Nat := linearize flatModule
@@ -66,9 +64,8 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
 
 /-! ## Instances -/
 
-/-- The signature of an instance that a module calls, from its generic function, which is a
-function of the module or a declaration it is compiled with, or `none` when neither declares
-a generic function of that symbol or the arguments do not fit. -/
+/-- The signature of an instance that a module calls, from its generic function in the module or
+its imports, or `none` when there is no such generic function or the arguments do not fit. -/
 def instanceSig (imports : List Core.Decl) (module : Core.Module) (request : Core.Instance) :
     Option Core.Sig :=
   let generic : Option (List Core.GenericParam × Core.Sig) :=
@@ -80,8 +77,7 @@ def instanceSig (imports : List Core.Decl) (module : Core.Module) (request : Cor
     if !params.isEmpty && Core.Generic.argsFit params request.args then some (sig.inst request.args)
     else none
 
-/-- The declaration of each instance among `requests` whose generic function is declared among
-`imports`, which is what the compile of a caller reads of the instance. -/
+/-- The declaration of each instance among `requests` whose generic function `imports` declares. -/
 def importedInstances (width : Core.Width) (imports : List Core.Decl)
     (requests : List Core.Instance) : Except String (List Core.Decl) :=
   requests.filterMapM fun request =>
@@ -89,8 +85,7 @@ def importedInstances (width : Core.Width) (imports : List Core.Decl)
     | some decl => some <$> decl.instantiate width request.args
     | none => pure none
 
-/-- The module the stages after the checks of imports compile: the functions that are not
-generic, with each instance the module calls as an import. -/
+/-- The module compiled after the import checks: concrete functions, with instances as imports. -/
 def concreteModule (imports : List Core.Decl) (module : Core.Module) : Core.Module :=
   { module with
     fns := module.fns.filter (·.params.isEmpty),
@@ -101,8 +96,7 @@ def concreteModule (imports : List Core.Decl) (module : Core.Module) : Core.Modu
 def concrete (module : Core.Module) : Bool :=
   module.instances.isEmpty && module.fns.all (·.params.isEmpty)
 
-/-- Check that every instance the module calls has a generic function it defines or imports,
-under arguments that fit. -/
+/-- Check that every instance the module calls has a generic function, under arguments that fit. -/
 def checkInstances (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
   match module.instances.find? fun request => (instanceSig imports module request).isNone with
   | some request =>
@@ -110,8 +104,7 @@ def checkInstances (imports : List Core.Decl) (module : Core.Module) : Except St
       a generic function it defines or imports, or whose arguments do not fit"
   | none => .ok ()
 
-/-- Check the module's imports against the declarations it is compiled with: each import must
-have a declaration of the same signature. -/
+/-- Check that each import of the module has a declaration of the same signature. -/
 def checkImportSigs (imports : List Core.Decl) : List (String × Core.Sig) → Except String Unit
   | [] => .ok ()
   | (sym, sig) :: rest => do
@@ -121,9 +114,8 @@ def checkImportSigs (imports : List Core.Decl) : List (String × Core.Sig) → E
       throw s!"the module imports {sym} at a signature that differs from its declaration's"
     checkImportSigs imports rest
 
-/-- What the calls of one function are checked against: the declarations the module is compiled
-with, the module, its functions before the function that are not generic, and the instances of
-its generic functions before it, with their signatures. This is data. -/
+/-- What the calls of one function are checked against, which is data: the imports, the module,
+and the functions and instances of the module before the function. -/
 structure CallScope where
   /-- the declarations the module is compiled with -/
   imports : List Core.Decl
@@ -134,14 +126,12 @@ structure CallScope where
   /-- the instances of the generic functions of the module before the function -/
   instances : List (String × Core.Sig)
 
-/-- Whether a symbol is a function or an instance of the module before the function or has a
-declaration. -/
+/-- Whether a symbol is a function or instance before the function or has a declaration. -/
 def CallScope.defines (scope : CallScope) (sym : String) : Bool :=
   scope.earlier.any (·.name == sym) || scope.instances.any (·.1 == sym) ||
     scope.imports.any (·.name == sym)
 
-/-- The scope of the function after `fn`: `fn` itself when it is not generic, and otherwise the
-instances of it the module calls. -/
+/-- The scope after `fn`: `fn` when it is not generic, and otherwise the instances of it. -/
 def CallScope.after (scope : CallScope) (fn : Core.Fn) : CallScope :=
   if fn.params.isEmpty then { scope with earlier := scope.earlier ++ [fn] }
   else
@@ -150,9 +140,8 @@ def CallScope.after (scope : CallScope) (fn : Core.Fn) : CallScope :=
           (instanceSig scope.imports scope.module request).map (request.symbol, ·)
         else none }
 
-/-- Check the signatures a function's calls are made at: a call of a function or instance of the
-module before it is made at its own signature, and a call of another symbol at its
-declaration's. -/
+/-- Check that each call of a function is made at its callee's own signature, or at its
+declaration's when the callee is not of the module. -/
 def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
     List (String × Core.Sig) → Except String Unit
   | [] => .ok ()
@@ -171,8 +160,7 @@ def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
           throw s!"{fn.name} calls {sym} at a signature that differs from the declaration of {sym}"
     checkCallSigs scope fn rest
 
-/-- Check the calls of one function: each symbol it calls is a function or instance of the module
-before it or has a declaration, and each call is made at the callee's signature. -/
+/-- Check that each callee of a function is defined before it or declared, at its signature. -/
 def checkFnCalls (scope : CallScope) (fn : Core.Fn) : Except String Unit :=
   match fn.body.callees.filter (!scope.defines ·) with
   | sym :: _ =>
@@ -245,20 +233,17 @@ where
     | .nil => []
     | .cons arm rest => expTypes arm ++ armTypes rest
 
-/-- The most words of any type that one function names in its signature and its body, which
-holds the bodies of the `inline` functions it calls once the Core passes have run. -/
+/-- The most words of any type that a function names, in its signature or its inlined body. -/
 def maxWords (width : Core.Width) (fn : Core.Fn) : Nat :=
   let tys : List Core.Ty := fn.sig.result :: fn.sig.params ++ expTypes fn.body
   (tys.map fun ty => (ty.size width + 7) / 8).foldl max 0
 
-/-- The cost model of one function, chosen by the widest type it names, so that the declaration
-of a function does not depend on the other functions of its module. -/
+/-- The cost model of one function, chosen by the widest type it names and nothing else. -/
 def fnCostModel (toolchain : Toolchain) (fn : Core.Fn) : Core.CostModel :=
   toolchain.costModel (maxWords toolchain.width fn)
 
 /-- Check that the selected code of a function is no longer than its cost model allows for one
-pass over its body: its node count times the cost of a node, and the call's entry and exit. A
-longer function would show that the model undercounts. -/
+pass over its body, since a longer function would show that the model undercounts. -/
 def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Core.Fn)
     (allocated : Lin.Fn (Lin.Loc toolchain.Reg)) : Except String Unit := do
   let length ← toolchain.codeLength allocated
@@ -267,9 +252,7 @@ def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Cor
     throw s!"the cost model allows {allowed} instructions for one pass over \
       {core.name}, whose code has {length}"
 
-/-- One function as the compile gives it: the function as its module defines it, its Core term
-after the Core passes, the cost model it is charged under, and its allocated code. This is
-data. -/
+/-- One function as the compile gives it, which is data, from its definition to its code. -/
 structure CompiledFn (toolchain : Toolchain) where
   /-- the function as its module defines it, whose body an `inline` declaration publishes -/
   published : Core.Fn
@@ -289,11 +272,9 @@ structure Bounds where
   /-- whether every function the function calls has known bounds -/
   bounded : Bool
 
-/-- The bounds of one compiled function, from the declarations of the functions before it, which
-hold every function it may call. Its cost is `Core.Fn.costBound` with each callee's declared cost
-in place of the callee's name; its stack is its frame and the largest declared stack of a
-function its code calls. A call of a symbol with no declaration is a call of C, whose cost and
-stack Millipede does not know, and makes the bounds unbounded. -/
+/-- The bounds of one compiled function, from the declarations of the functions before it: the
+cost is `Core.Fn.costBound` with each callee's declared cost in place of its name, and the stack
+is its frame and its callees' largest declared stack. A call of C makes the bounds unbounded. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   let bound : Core.LinExpr := fn.core.costBound fn.model toolchain.width
@@ -315,8 +296,7 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
       bounded := bounded && callee.bounded
   return { cost, stack := toolchain.frameBytes fn.allocated + calleeStack, bounded }
 
-/-- The declaration of one compiled function: its bounds, with the cost rounded up, and the body
-of a function marked `inline`. -/
+/-- The declaration of one compiled function: its bounds, rounded up, and an `inline` body. -/
 def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Core.Decl := do
   let bounds ← bounds toolchain known fn
@@ -366,9 +346,8 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
 
 /-! ## The checks after the Core passes -/
 
-/-- Check one function after the Core passes, as `lower` needs it: the rules of types with the
-signatures its own calls are made at, and the borrow checker. The Core passes rewrite bodies, so
-the checks of the module as written do not cover the bodies `lower` sees. -/
+/-- Check one function after the Core passes, which rewrite bodies, as `lower` needs it: the rules
+of types with the signatures its own calls are made at, and the borrow checker. -/
 def recheckFn (width : Core.Width) (fn : Core.Fn) : Except String Unit :=
   match Check.fn width (Lower.callSites fn.body) fn, Borrow.fn width fn with
   | .ok (), .ok () => .ok ()
@@ -401,8 +380,7 @@ def recheckModule (width : Core.Width) (scope : CallScope) (rewritten : Core.Mod
 
 /-! ## One module -/
 
-/-- What compiling one module gives: the module after the Core passes, after register allocation,
-and the relocatable object. This is data. -/
+/-- What compiling one module up to its object gives, which is data. -/
 structure UnitParts (toolchain : Toolchain) where
   /-- the module after the Core passes -/
   rewritten : Core.Module
@@ -428,8 +406,7 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
 
-/-- The compiled form of the function `published` of a module whose parts are `parts`, or a
-refusal when the compile gave it no code. The code must fit its cost model. -/
+/-- The compiled form of the function `published` among `parts`, whose code fits its cost model. -/
 def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published : Core.Fn) :
     Except String (CompiledFn toolchain) := do
   let some core := parts.rewritten.fns.find? (·.name == published.name)
@@ -440,8 +417,7 @@ def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published 
   stage "cost" (checkCodeLength toolchain model core allocated)
   return { published, core, model, allocated }
 
-/-- What the declarations of a module's functions are computed against: the module's compile up
-to its object, the declarations it is compiled with and the module. This is data. -/
+/-- What a module's declarations are computed against, which is data. -/
 structure DeclScope (toolchain : Toolchain) where
   /-- the compile up to the object -/
   parts : UnitParts toolchain
@@ -450,16 +426,14 @@ structure DeclScope (toolchain : Toolchain) where
   /-- the module -/
   module : Core.Module
 
-/-- The declarations known when a function is declared: those of the functions before it and of
-the instances it may call. This is data. -/
+/-- The declarations known when a function is declared, which is data. -/
 structure KnownDecls where
   /-- the declarations of the functions before it -/
   exports : List Core.Decl
   /-- the declarations of the instances it may call -/
   instances : List Core.Decl
 
-/-- Declare each function of a list, in order, each against the declarations of the functions
-before it, the imports and the instances it may call. -/
+/-- Declare each function of a list against the declarations known before it, in order. -/
 def declareFns (toolchain : Toolchain) (scope : DeclScope toolchain) (known : KnownDecls) :
     List Core.Fn → Except String (List Core.Decl)
   | [] => .ok []
@@ -482,8 +456,7 @@ def declareFns (toolchain : Toolchain) (scope : DeclScope toolchain) (known : Kn
 def cImports (module : Core.Module) : List String :=
   module.fns.flatMap fun fn => (Lower.externSites fn.body).map (·.1)
 
-/-- Check that an object defines, as global symbols, only the functions its module declares, so
-the linker can tell Millipede's code from C's by the declarations alone. -/
+/-- Check that an object defines as global symbols only the functions its module declares. -/
 def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except String Unit :=
   match object.definedGlobals.filter fun sym => !exports.any (·.name == sym) with
   | [] => .ok ()

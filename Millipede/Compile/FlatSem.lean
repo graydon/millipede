@@ -25,9 +25,8 @@ one fuel for which the target reaches the outcome of the source.
 
 namespace Millipede.Flat
 
-/-- What is fixed for a whole run of one function: the meanings of the symbols it calls, which
-also answer their extern calls, the oracle that answers its own system calls, and the target's
-model of system calls. This is data. -/
+/-- What is fixed for a whole run of one function, which is data: the meanings of the symbols it
+calls, the oracle that answers its system calls, and the target's model of system calls. -/
 structure Ctx (width : Nat) where
   /-- the meaning of each callable symbol -/
   env : CallEnv width
@@ -66,9 +65,8 @@ structure State (width : Nat) where
   /-- the cost units charged so far -/
   cost : Nat
 
-/-- How running a statement ends. `normal` falls through, `branch` leaves by `br depth` to an
-enclosing `block` or `loop`, `ret` leaves the function, `stuck` is an access the semantics does
-not define, and `outOfFuel` means the fuel ran out first. -/
+/-- How running a statement ends: it falls through, branches by `br depth`, returns, is stuck on
+an access the semantics does not define, or runs out of fuel first. -/
 inductive Outcome (width : Nat) where
   | normal (st : State width)
   | branch (depth : Nat) (st : State width)
@@ -119,10 +117,9 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
   | .tick n => .normal { st with cost := st.cost + n }
   | _ => .stuck
 
-/-- Run a statement with `fuel`. Each nested statement and each iteration of a loop uses one unit
-of fuel. A `block` turns `br 0` from its body into falling through, a `loop` runs its body again
-on `br 0` and is left when the body falls through, and both pass `br (d + 1)` outwards as
-`br d`. -/
+/-- Run a statement with `fuel`, one unit for each nested statement and each iteration of a loop.
+A `block` turns `br 0` from its body into falling through, a `loop` runs its body again on `br 0`
+and is left when the body falls through, and both pass `br (d + 1)` outwards as `br d`. -/
 def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
   | 0, _, _ => .outOfFuel
   | fuel + 1, .seq first second, st =>
@@ -144,8 +141,7 @@ def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outc
     | other => other
   | _ + 1, s, st => execSimple ctx st s
 
-/-- What a whole run of a function leaves behind: what its caller sees, which is its result
-words, memory and world, and the cost it charged by `tick`. This is data. -/
+/-- What a whole run of a function leaves behind, which is data: what its caller sees, and cost. -/
 structure Returned (width : Nat) where
   /-- what the caller sees -/
   outcome : CallOutcome width
@@ -163,11 +159,9 @@ other slot zero, and the data block at `dataAddr`. -/
 def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
 
-/-- Run a function on its argument words from `world` and `mem`, with its data block at
-`dataAddr`. The block is a fresh writable region added at entry and removed at return, as
-`enterFrame` and `leaveFrame` say, so the run is stuck when a region of `mem` overlaps it. A wrong
-number of argument or result words, a body that falls off its end in a function with results, and
-a branch out of the body are stuck. -/
+/-- Run a function on its argument words from `world` and `mem`, with its data block a fresh
+region at `dataAddr` from entry to return. The run is stuck when a region of `mem` overlaps the
+block, on a wrong number of words, a branch out of the body, or a missing result at its end. -/
 def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
   if args.length ≠ fn.params then .stuck else
@@ -214,7 +208,6 @@ theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : S
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl
-  | succ k ih =>
-    rw [← Nat.add_assoc, exec_fuel_succ ctx (fuel + k) s st (by rw [ih]; exact h), ih]
+  | succ k ih => rw [← Nat.add_assoc, exec_fuel_succ ctx (fuel + k) s st (by rw [ih]; exact h), ih]
 
 end Millipede.Flat

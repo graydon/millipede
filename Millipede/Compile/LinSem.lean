@@ -27,9 +27,8 @@ namespace Millipede.Lin
 
 open Millipede.Flat (Width BinOp)
 
-/-- What a run of Lin code is judged against: the oracle, the system calls, the meaning of every
-called symbol, the address of the frame's data block, and what a call does to the locations. This
-is data, fixed for a whole run. -/
+/-- What a run of Lin code is judged against, which is data fixed for a whole run: the oracle,
+the system calls, the called symbols, the data block's address, and what a call destroys. -/
 structure Setting (L : Type) (width : Nat) where
   /-- the oracle that answers system calls -/
   oracle : Oracle
@@ -125,9 +124,8 @@ def State.jump (code : List (Instr L)) (state : State L width) (l : Nat) :
     Option (Config L width) :=
   (findLabel code l).map fun pc => .running { state with pc }
 
-/-- Run one instruction: the configuration after it, or `none` when the function is stuck. It is
-stuck when the index is past the code, a jump's label is missing, an access is outside memory, a
-call is stuck or gives the wrong number of results, or a system call is stuck. -/
+/-- Run one instruction: the configuration after it, or `none` when the function is stuck past
+the code, on a missing label, an access outside memory, or a stuck or ill-fitting call. -/
 def step (setting : Setting L width) (code : List (Instr L)) (state : State L width) :
     Option (Config L width) :=
   match code[state.pc]? with
@@ -184,11 +182,9 @@ def runSteps (setting : Setting L width) (code : List (Instr L)) :
     | none => none
     | some config => runSteps setting code steps config
 
-/-- The state at a function's entry: the first instruction, the argument words in the parameter
-locations, the junk words of count 0 everywhere else, the caller's memory with the fresh region of
-the data block at the setting's `dataAddr`, and the caller's world. It is `none` when the number
-of arguments is not the number of parameters or a region of the caller's memory overlaps the data
-block. -/
+/-- The state at a function's entry: the argument words in the parameter locations, junk words of
+count 0 elsewhere, and the caller's memory with the fresh region of the data block added. It is
+`none` when the arguments do not fit the parameters or a region of the memory overlaps the block. -/
 def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) : Option (State L width) :=
   (enterFrame mem setting.dataAddr fn.dataBytes).bind fun entryMem =>
@@ -219,8 +215,7 @@ def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (
     out.outcome.results.length = fn.results
 
 /-- What a caller gives one call of a Lin function: the argument words, its memory and its world.
-This is data. The theorems that compare two functions run on the same call take it whole, and
-read `Fn.run` and `Fn.Runs` at its fields. -/
+This is data, which the theorems that compare two functions run on the same call take whole. -/
 structure CallInputs (width : Nat) where
   /-- the argument words -/
   args : List (Word width)

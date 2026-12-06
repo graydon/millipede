@@ -63,9 +63,12 @@ theorem findLabel_of_getElem? {L : Type} {code : List (Instr L)} {pc l : Nat}
     | zero => simp_all [findLabel]
     | succ pc =>
       simp only [List.getElem?_cons_succ] at h
-      have := ih distinct.2.1 h
-      have := mem_labelsOf h
-      cases instr <;> simp_all [findLabel, labelOf?]
+      have found := ih distinct.2.1 h
+      cases instr
+      case label l' =>
+        have differ : l' ≠ l := distinct.2.2 l' (by simp [labelOf?]) l (mem_labelsOf h)
+        simp [findLabel, differ, found]
+      all_goals simp [findLabel, found]
 
 /-- The code of a statement uses label numbers from `next` on, places each of its labels once,
 and places only labels below the next unused number. -/
@@ -80,22 +83,18 @@ theorem stmt_labels (s : Stmt) (targets : List Nat) (next : Nat) :
     simp only [stmt]
     generalize stmt first targets next = firstOut at *
     generalize stmt second targets firstOut.next = secondOut at *
-    simp only [labelsOf_append, List.nodup_append]
-    grind
+    simp only [labelsOf_append, List.nodup_append]; grind
   | ite cond thenBranch elseBranch ihThen ihElse =>
     have := ihElse targets (next + 2)
     have := ihThen targets (stmt elseBranch targets (next + 2)).next
     simp only [stmt]
     generalize stmt elseBranch targets (next + 2) = elseOut at *
     generalize stmt thenBranch targets elseOut.next = thenOut at *
-    simp [labelOf?, List.nodup_append]
-    grind
+    simp [labelOf?, List.nodup_append]; grind
   | block body ih | loop body ih =>
-    have := ih (next :: targets) (next + 1)
-    simp only [stmt]
+    have := ih (next :: targets) (next + 1); simp only [stmt]
     generalize stmt body (next :: targets) (next + 1) = bodyOut at *
-    simp [labelOf?, List.nodup_append]
-    grind
+    simp [labelOf?, List.nodup_append]; grind
   | _ => simp [stmt, labelOf?]
 
 /-! ## Code in place -/
@@ -125,9 +124,8 @@ theorem At.tail {L : Type} {code piece : List (Instr L)} {instr : Instr L} {pc :
 -- the width of a word in bits
 variable {width : Nat}
 
-/-- The Lin setting of a run of a Flat function in context `ctx` with its data block at
-`dataAddr`: the same oracle, system calls and calls, and no location destroyed by a call. Junk
-words are zero, which is what Flat's slots start with. -/
+/-- The Lin setting of a Flat run in context `ctx` with its data block at `dataAddr`: no location
+is destroyed by a call, and junk words are zero, as Flat's slots start. -/
 def setting (ctx : Flat.Ctx width) (dataAddr : Nat) : Lin.Setting Nat width :=
   { oracle := ctx.oracle, syscalls := ctx.syscalls, calls := ctx.env, dataAddr,
     clobbered := fun _ => false, junk := fun _ _ => 0 }
@@ -136,8 +134,7 @@ def setting (ctx : Flat.Ctx width) (dataAddr : Nat) : Lin.Setting Nat width :=
 def toLin (st : Flat.State width) (pc calls : Nat) : Lin.State Nat width :=
   { pc, vals := st.frame.slots, mem := st.mem, world := st.world, cost := st.cost, calls }
 
-/-- The Lin code a simulation runs and the setting it runs under. This is data, fixed for the
-whole simulation of one function. -/
+/-- The Lin code a simulation runs and its setting, which is data fixed for one function. -/
 structure LinCode (width : Nat) where
   /-- the setting of the Lin run -/
   setting : Lin.Setting Nat width
@@ -157,11 +154,9 @@ theorem Reaches.single {lin : LinCode width} {state : Lin.State Nat width}
     {finish : Config Nat width} (h : Lin.step lin.setting lin.code state = some finish) :
     Reaches lin (.running state) finish := ⟨1, by simp [runSteps, h]⟩
 
-/-- What the Lin code from `start` does when the Flat statement whose code ends at index `pcEnd`
-has the outcome `outcome`. It reaches the corresponding state at `pcEnd` when the statement falls
-through, at the label of the `depth`th target when it branches, and the return when it returns,
-and the data block stays in place. Nothing is claimed when the statement is stuck or runs out of
-fuel. -/
+/-- What the Lin code from `start` does when the Flat statement whose code ends at `pcEnd` has
+the outcome `outcome`: it reaches the corresponding state at `pcEnd`, at the label of the branch's
+target, or at the return, with the data block in place. A stuck or unfuelled run claims nothing. -/
 def Matches (lin : LinCode width) (targets : List Nat)
     (start : Lin.State Nat width) (pcEnd : Nat) : Flat.Outcome width → Prop
   | .normal st' => st'.frame.dataAddr = lin.setting.dataAddr ∧
@@ -263,11 +258,9 @@ theorem reaches_label {lin : LinCode width} {pc label : Nat} (st : Flat.State wi
 /-- When the code of a statement lies at index `pc` of a function's code whose labels are
 distinct, the Lin code from `pc` does what the Flat statement's outcome says, for every fuel.
 
-The proof is by induction on the fuel and by cases on the statement. An instruction that is not
-control takes one Lin step. A sequence runs its first part and then its second. An `ite` takes
-the `jnz` to its then-branch or falls into its else-branch and jumps over the then-branch. A
-`block` turns a branch to its own label into falling through, and a `loop` turns a branch to its
-own label into a run of the whole loop again, by the induction hypothesis. -/
+The proof is by induction on the fuel. An instruction that is not control takes one Lin step, and
+an `ite` takes its `jnz`. A `block` turns a branch to its own label into falling through, and a
+`loop` turns one into a run of the whole loop again, by the induction hypothesis. -/
 theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat))
     (distinct : (labelsOf code).Nodup) :
     ∀ (fuel : Nat) (s : Stmt) (targets : List Nat) (next : Nat) (st : Flat.State width)
@@ -326,7 +319,8 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
         rw [hThen] at thenSim
         refine Matches.pre ((Reaches.single ?_).trans (reaches_label st calls atThen))
           (Matches.post thenSim fun st' calls' => reaches_label st' calls' atEnd)
-        simp_all [Lin.step, toLin, hat.head, Lin.State.jump]
+        simp [Lin.step, toLin, hat.head, Lin.State.jump, findThen]
+        exact fun isZero => absurd isZero nonZero
     | block body =>
       simp only [stmt, Flat.exec] at hat ⊢
       have bodySim := ih body (next :: targets) (next + 1) st pc calls hat.left addr
@@ -372,16 +366,16 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       | _ => exact Matches.pre enter bodySim
     | _ =>
       -- an instruction that is not control takes one step, or none for `skip`
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
+      clear ih; simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
       try split
       all_goals first
         | trivial
-        | exact ⟨addr, calls, 0, rfl⟩
-        | (refine ⟨addr, calls, Reaches.single ?_⟩
-           simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
-        | (apply Reaches.single; simp [Lin.step, toLin, hat.head])
         | (apply matches_finishCall addr; intro out hout _
            simp [Lin.step, toLin, hat.head, setting, hout])
+        | (apply Reaches.single; simp [Lin.step, toLin, hat.head])
+        | (refine ⟨addr, calls, Reaches.single ?_⟩
+           simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
+        | exact ⟨addr, calls, 0, rfl⟩
 
 /-! ## The simulation of functions -/
 
@@ -412,10 +406,9 @@ structure FlatCall (width : Nat) where
   /-- the argument words and the caller's memory and world -/
   inputs : Lin.CallInputs width
 
-/-- Linearize is correct: when a Flat function, called on `call` with its context, data block,
-arguments, memory and world, returns `out` within some fuel, the Lin function that linearize gives
-for it, run with the same calls, oracle, system calls and data block, returns the same result
-words, memory, events and cost. It is proved by `correct`, so it is not an open claim. -/
+/-- Linearize is correct: when a Flat function called on `call` returns `out` within some fuel,
+the Lin function that linearize gives for it, run in the same context with the same data block,
+returns the same result words, memory, events and cost. It is proved by `correct`. -/
 def Correctness : Prop :=
   ∀ (width : Nat) (call : FlatCall width) (flatFn : Flat.Fn) (fuel : Nat)
     (out : Flat.Returned width),
