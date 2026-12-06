@@ -283,39 +283,29 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     obtain ⟨-, -, -, -, rest⟩ := h
     split at rest <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
       Except.bind]
-  have coreWidth := before.inv.runOk.coreWidth
-  have hw := before.inv.scopeWidth
-  simp only [Exp.eval, coreWidth] at eval
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
   obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
   have start := before.start chkTy
-  have vx := Atom.evalScalar_eval hx
-  have vy := Atom.evalScalar_eval hy
-  have ltx := start.inv.atom_lt vx
-  have lty := start.inv.atom_lt vy
-  obtain ⟨fst₂, reach, reach₂, operands⟩ := operands_reach start.inv h₁ h₂ vx vy
+  have ltx := start.inv.atom_lt (Atom.evalScalar_eval hx)
+  have lty := start.inv.atom_lt (Atom.evalScalar_eval hy)
+  obtain ⟨fst₂, reach, reach₂, operands⟩ := operands_reach start.inv h₁ h₂ hx hy
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
   have g₂ := grows_atomOperand _ _ _ _ _ h₂
   have resNotUnit : Ty.result .unit (.scalar ty) = .unit → res = .unit := by simp
   cases hd : low.dest with
   | none =>
-    rw [hd] at rest
-    simp only [M.pure_ok] at rest
-    obtain ⟨code, after⟩ := rest
-    have g₃ : Alloc.Grows m₂ low.after := after ▸ Alloc.Grows.refl _
-    obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) g₃
+    obtain ⟨code, after⟩ := M.pure_ok.1 (hd ▸ rest)
+    obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) (after ▸ .refl _)
     rw [hd] at ready pre
     have finish := (stored_finish ready (OnlyFresh.refl m₂ fst₂) resNotUnit).after pre
     rw [← code, chkTy]
     exact finish_after_tick reach₂ finish
-  | slot n | pair n =>
-    rw [hd] at rest
-    simp only [memDest, M.bind_ok] at rest
-    obtain ⟨_, _, h, -⟩ := rest
-    simp at h
+  | slot n | pair n => simp [hd, memDest, M.bind_ok] at rest
   | mem addr off =>
     rw [hd] at rest
-    simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, hw, result_size, result_payload] at rest
+    simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, before.inv.scopeWidth, result_size,
+      result_payload] at rest
     obtain ⟨_, _, ⟨rfl, rfl⟩, r, a₃, ⟨rfl, rfl⟩, bad, a₄, ⟨rfl, rfl⟩, rest⟩ := rest
     have pieces16 : pieces 16 = [(0, .w8), (8, .w8)] := by decide
     have addrBelow : addr < m₂.nextSlot := Nat.lt_of_lt_of_le

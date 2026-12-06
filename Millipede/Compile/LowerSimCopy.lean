@@ -247,10 +247,7 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path â
 theorem cellsOf_var {width : Width} {run : Run width} {scope : Scope} {idx : Nat} {var : Var}
     (h : scope.vars[idx]? = some var) :
     (cellsOf run scope)[idx]? = some (varCell run.dataAddr var) := by
-  simp only [cellsOf]
-  rw [List.getElem?_append_left (by simp [(List.getElem?_eq_some_iff.1 h).1]),
-    List.getElem?_map, h]
-  rfl
+  grind [cellsOf, List.getElem?_append_left, List.getElem?_eq_some_iff]
 
 /-- What the code that finds an atom leaves, from `fst` to `fst'`, when it was lowered from
 `alloc` to `mid`. This is proof-only evidence. -/
