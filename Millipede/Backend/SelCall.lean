@@ -490,6 +490,189 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       obtain ⟨i, lt, rfl⟩ := hw
       exact ⟨i, by simpa [Lin.Operand.evalList] using lt, rfl⟩
 
+/-! ## The call and the callee -/
+
+/-- A view of memory survives a change of hidden bytes that keeps the regions. -/
+theorem viewOfHidden {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
+    (view : MemView linMem machMem hidden) (regions : machMem'.regions = machMem.regions)
+    (bytes : ∀ a, hidden a = false → machMem'.bytes a = machMem.bytes a) :
+    MemView linMem machMem' hidden :=
+  ⟨fun a h => (bytes a h).trans (view.agree a h),
+   fun a h => by rw [(access_of_regions regions _ _).1]; exact view.readable a h,
+   fun a h => by rw [(access_of_regions regions _ _).2]; exact view.writable a h⟩
+
+/-- Hiding a range that is already hidden hides nothing more. -/
+theorem hide_hidden {hidden : Nat → Bool} {low count : Nat}
+    (inside : ∀ a, inRange low count a = true → hidden a = true) :
+    (fun a => hidden a || inRange low count a) = hidden :=
+  funext fun a => by cases e : inRange low count a <;> simp [inside a, e]
+
+/-- A return as `ExitOk` says from one entry is one from another entry with the same kept
+registers and regions and the same bytes outside a wider stack. -/
+theorem ExitOk.reenter {t : SelTarget} {entry entry' final : t.State} {sp retAddr : BitVec 64}
+    {need need' : Nat} {hidden : Nat → Bool} {outcome : CallOutcome 64}
+    (exit : t.ExitOk entry sp retAddr need hidden outcome final) (wider : need ≤ need')
+    (kept : ∀ r ∈ t.keptRegs, t.regs entry r = t.regs entry' r)
+    (regions : (t.mem entry).regions = (t.mem entry').regions)
+    (bytes : ∀ a, inRange (sp.toNat + t.retBytes - need') need' a = false →
+      (t.mem entry).bytes a = (t.mem entry').bytes a) :
+    t.ExitOk entry' sp retAddr need' hidden outcome final :=
+  { exit with
+    kept := fun r hr => (exit.kept r hr).trans (kept r hr)
+    mem := fun a outside => by
+      rw [exit.mem a (by rw [inRange_false_iff] at outside ⊢; omega), bytes a outside]
+    regions := exit.regions.trans regions }
+
+/-- A call as the caller's code makes it at its call instruction: the state there, the index of
+the instruction, the symbol, the stack pointer, the argument words, and the memory Lin sees with
+the addresses it does not. This is data. -/
+structure CallFrom (t : SelTarget) where
+  /-- the machine state at the call instruction -/
+  state : t.State
+  /-- the index of the call instruction in the selected code -/
+  index : Nat
+  /-- the symbol the call names -/
+  sym : String
+  /-- the stack pointer at the call -/
+  sp : BitVec 64
+  /-- the argument words -/
+  args : List (BitVec 64)
+  /-- the memory Lin sees at the call -/
+  linMem : Memory
+  /-- the addresses hidden from Lin -/
+  hidden : Nat → Bool
+
+/-- The state at the call instruction of a placed selected function is ready for a call under the
+convention: it runs at the instruction, the stack pointer is a multiple of 16 with the callee's
+stack below it writable and hidden from Lin, no byte is undefined, the kept registers hold values,
+the argument words are in place, and Lin's memory is a view of the machine's. This is proof-only
+evidence. -/
+structure CallReady (t : SelTarget) (image : t.SelImage) (call : t.CallFrom) : Prop where
+  /-- the instruction is a call of the symbol -/
+  instr : image.instrs[call.index]? = some (t.kit.call call.sym)
+  /-- the function's code calls the symbol -/
+  called : call.sym ∈ callSyms image.fn.code
+  /-- the state is at the instruction -/
+  pc : t.pc call.state = codeAddr image.placement image.asm call.index
+  /-- the process is running -/
+  running : t.exitStatus call.state = none
+  /-- the code is placed -/
+  codeIn : t.CodeIn image.env (t.mem call.state) image.placement.code
+  /-- the stack pointer is at `call.sp` -/
+  sp : t.regs call.state t.sp = some call.sp
+  /-- it is a multiple of 16 -/
+  aligned : call.sp.toNat % 16 = 0
+  /-- the callee's stack and a return address fit below it -/
+  below : image.placement.symbolStack call.sym + t.retBytes ≤ call.sp.toNat
+  /-- the callee's stack may be written -/
+  writable : (t.mem call.state).writable (call.sp.toNat - image.placement.symbolStack call.sym)
+    (image.placement.symbolStack call.sym) = true
+  /-- no byte is undefined -/
+  defined : ∀ a, t.undef call.state a = false
+  /-- the kept registers hold values -/
+  keptDefined : ∀ r ∈ t.keptRegs, (t.regs call.state r).isSome
+  /-- the argument words are in place -/
+  args : t.ArgsAt call.state call.sp call.args
+  /-- the outgoing words do not wrap -/
+  argsFit : call.sp.toNat + 8 * (call.args.length - t.kit.conv.args.length) < 2 ^ 64
+  /-- Lin's memory is a view of the machine's -/
+  view : MemView call.linMem (t.mem call.state) call.hidden
+  /-- the callee's stack is hidden from Lin -/
+  hiddenStack : ∀ a, inRange (call.sp.toNat - image.placement.symbolStack call.sym)
+    (image.placement.symbolStack call.sym) a = true → call.hidden a = true
+
+/-- **A call returns as `ExitOk` says.** From the call instruction of a placed selected function,
+ready under the convention, the machine runs the call of the symbol to a return as `ExitOk` says
+of the state at the call, or to an `exit` on the way, keeping the stack pointer within the callee's
+stack. At the entry of a C function the machine makes the call in one step, as `ccall_step` says;
+otherwise it enters the callee with `call_step`, whose code realises its meaning. -/
+theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
+    (placed : t.SelPlaced image) {call : t.CallFrom} (ready : t.CallReady image call)
+    {outcome : CallOutcome 64}
+    (meaning : image.calls call.sym (t.world call.state) call.args call.linMem = some outcome) :
+    ∃ steps final, t.stepN image.env steps call.state = some final ∧
+      t.SpWithin image.env call.state steps
+        (call.sp.toNat - image.placement.symbolStack call.sym) call.sp.toNat ∧
+      (t.ExitOk call.state (call.sp - BitVec.ofNat 64 t.retBytes)
+          (codeAddr image.placement image.asm (call.index + 1))
+          (image.placement.symbolStack call.sym) call.hidden outcome final ∨
+        t.ExitedEarly outcome final) := by
+  obtain ⟨bytes, hpatch, -⟩ := placed.placed
+  obtain ⟨addr, haddr⟩ := laws.call_symbol image.placement image.instrs image.asm bytes call.index
+    call.sym placed.assembled hpatch ready.instr
+  have room := placed.callees.stackRoom call.sym ready.called addr _ _ _ _ haddr meaning
+  have below := ready.below
+  have spLt := call.sp.isLt
+  have spSub : (call.sp - BitVec.ofNat 64 t.retBytes).toNat = call.sp.toNat - t.retBytes := by
+    rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  have callerWritable : (t.mem call.state).writable (call.sp.toNat - t.retBytes) t.retBytes =
+      true := writable_sub ready.writable (by omega) (by omega)
+  have start : t.SpIn (call.sp.toNat - image.placement.symbolStack call.sym) call.sp.toNat
+      call.state := ⟨call.sp, ready.sp, by omega, by omega⟩
+  have stackIn : ∀ low, low ≤ image.placement.symbolStack call.sym → ∀ a,
+      inRange (call.sp.toNat - low) low a = true → call.hidden a = true := fun low le a h =>
+    ready.hiddenStack a (by simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at h ⊢; omega)
+  cases hc : t.cCall image.env addr with
+  | some cMeaning =>
+    -- a C function: the machine makes the call in this one step
+    obtain ⟨next, hstep, exit⟩ := patterns.ccall_step image.env image.placement image.instrs
+      image.asm call.state call.index call.sym addr call.sp cMeaning call.args call.linMem
+      call.hidden outcome (placed.placedIn ready.codeIn) ready.instr ready.pc ready.running haddr hc
+      ready.sp ready.aligned (by omega) callerWritable ready.defined ready.keptDefined ready.args
+      (by rw [hide_hidden (stackIn _ room)]; exact ready.view)
+      (placed.callees.realiseC call.sym ready.called addr cMeaning haddr hc _ _ _ _ meaning)
+    refine ⟨1, next, by simp [stepN, hstep], SpWithin.one start hstep
+      ⟨call.sp, by rw [exit.spKept, BitVec.sub_add_cancel], by omega, by omega⟩,
+      .inl (exit.reenter room (fun _ _ => rfl) rfl fun _ _ => rfl)⟩
+  | none =>
+    -- the callee's code: the call enters it, and it realises its meaning from there
+    obtain ⟨next, hstep, pcN, spN, retN, regsN, bytesN, regionsN, undefN, worldN, exitN⟩ :=
+      patterns.call_step image.env image.placement image.instrs image.asm call.state call.index
+        call.sym addr call.sp (placed.placedIn ready.codeIn) ready.instr ready.pc ready.running haddr
+        hc ready.sp ready.aligned (by omega) callerWritable ready.defined
+    have outside : ∀ a, inRange (call.sp.toNat - image.placement.symbolStack call.sym)
+        (image.placement.symbolStack call.sym) a = false →
+        (t.mem next).bytes a = (t.mem call.state).bytes a := fun a h =>
+      bytesN a (by rw [inRange_false_iff] at h ⊢; omega)
+    have top : (call.sp - BitVec.ofNat 64 t.retBytes).toNat + t.retBytes = call.sp.toNat := by
+      omega
+    obtain ⟨steps, final, hrun, hexit, within⟩ := placed.callees.realise call.sym ready.called
+      addr haddr hc next (call.sp - BitVec.ofNat 64 t.retBytes)
+      (codeAddr image.placement image.asm (call.index + 1)) call.args call.linMem call.hidden
+      outcome ((placed.placedIn ready.codeIn).of_kept (laws.step_kept _ _ _ hstep)).codeIn
+      { pc := pcN
+        running := exitN
+        spAt := spN
+        aligned := by rw [top]; exact ready.aligned
+        retAt := retN
+        args := by
+          rw [BitVec.sub_add_cancel]
+          refine ⟨fun i h h' => ?_, fun i h above => ?_⟩
+          · rw [regsN _ (.inl (List.getElem_mem h))]; exact ready.args.regArgs i h h'
+          · have fits := ready.argsFit
+            rw [← ready.args.stackArgs i h above]
+            simp only [wordAt, wordAt_addr call.sp (show call.sp.toNat + 8 * (i -
+              t.kit.conv.args.length) < 2 ^ 64 by omega)]
+            exact load8_congr regionsN (fun j _ => bytesN _ (by rw [inRange_false_iff]; omega))
+              (fun j _ => by rw [undefN, ready.defined])
+        keptDefined := fun r hr => by rw [regsN r (.inr hr)]; exact ready.keptDefined r hr
+        stackRoom := ⟨by omega, by
+          rw [top, (access_of_regions regionsN _ _).2]; exact ready.writable⟩
+        noWrap := by rw [top]; exact spLt }
+      (by
+        rw [top, hide_hidden (stackIn _ (Nat.le_refl _))]
+        exact viewOfHidden ready.view regionsN fun a h => outside a (by
+          cases e : inRange _ _ a
+          · rfl
+          · rw [ready.hiddenStack a e] at h; cases h))
+      undefN (by rw [worldN]; exact meaning)
+    rw [top] at within
+    have one : t.stepN image.env 1 call.state = some next := by simp [stepN, hstep]
+    refine ⟨1 + steps, final, by rw [stepN_add, one, Option.bind_some]; exact hrun,
+      (SpWithin.one start hstep ⟨_, spN, by omega, by omega⟩).append one within,
+      hexit.imp_left fun exit => exit.reenter (Nat.le_refl _) (fun r hr => regsN r (.inr hr))
+        regionsN fun a h => outside a (by rwa [top] at h)⟩
+
 end SelTarget
 
 end Millipede.Backend
