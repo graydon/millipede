@@ -46,11 +46,9 @@ theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Targ
   | normal w =>
     obtain ⟨tyw, tW, htyw, hW, hinv⟩ := post_normal.mp h
     refine post_normal.mpr ⟨tyw, targets, hs.typed tyw htyw, hs.borrowed, ?_⟩
-    have hlen := hinv.len
+    have hlen : st.cells.length + 1 = g.base + (g.ctx.vars.length + 2) := hinv.len
     cases hc : st.cells with
-    | nil =>
-      simp [State.push, hc, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at hlen
-      omega
+    | nil => rw [hc, List.length_nil] at hlen; omega
     | cons u rest =>
       rw [State.eq_push_pop hc] at hinv
       exact Ghost.Inv.drop (d := ⟨st.pop, { p with v := u }, ⟨tyw, .local, tW, w⟩, targets⟩)
@@ -159,11 +157,9 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
       exact ⟨_, _, hesc, fun _ => id⟩
     · rename_i sig st' hne hev
       cases hout
-      have hnorm : ∀ v, sig ≠ .normal v := fun v h => hne v (by subst h; rfl)
       have := hpostB _ hev
-      rw [post_exit hnorm] at this ⊢
-      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono (fun x hx => by
-        simp only [gb, List.mem_append]; exact .inl hx)).ofWithLive
+      rw [post_exit fun v h => hne v (by subst h; rfl)] at this ⊢
+      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun x hx => by simp [gb, hx]).ofWithLive
     · simp at hout
 
 /-! ## Enum `match` -/

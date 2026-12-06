@@ -144,8 +144,8 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d 
   have hroot : ∀ x ∈ held d.value.v, x.span.path.root < d.st.cells.length := fun x hx => by
     have hd := hold.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
-    have := held_root_lt _ (by simpa [hvtop] using hd (d.st.cells.length + 1) (by simp [State.push]))
-      x hx
+    have := held_root_lt _
+      (by simpa [hvtop] using hd (d.st.cells.length + 1) (by simp [State.push])) x hx
     have := hnoRef x hx
     omega
   have hvarTop : ((g.pushed d.dropped).pushed d.value).varTy (g.ctx.vars.length + 1) =

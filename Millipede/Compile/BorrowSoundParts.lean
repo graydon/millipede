@@ -64,10 +64,8 @@ end
 theorem preserved : Preserved := by
   intro ctx callable f args world hprem cv hcv
   unfold fnCVisits at hcv
-  split at hcv
-  · exact (keeps_all ctx f.body _ _ hprem.calleesRefFree
-      (entry_good ctx callable f args world hprem ‹_›)).1 cv hcv
-  · simp at hcv
+  split at hcv <;> first | simp at hcv; done | exact (keeps_all ctx f.body _ _
+    hprem.calleesRefFree (entry_good ctx callable f args world hprem ‹_›)).1 cv hcv
 
 /-- The borrow checker is sound. -/
 theorem statement : Statement := statement_of_preserved preserved
@@ -100,8 +98,7 @@ theorem visitArm_callees (ctx : Ctx) : ∀ (arms : ExpList) (k : Nat) (st : Stat
     ∀ v ∈ visitArm ctx arms k st, ∀ s ∈ v.exp.callees, s ∈ arms.callees
   | .nil, _, _, v, h => by simp [visitArm] at h
   | .cons arm rest, k, st, v, h => by
-    have := visits_callees ctx arm; have := visitArm_callees ctx rest
-    cases k <;> simp only [visitArm] at h <;> grind [ExpList.callees]
+    cases k <;> grind [visitArm, ExpList.callees, visits_callees ctx arm, visitArm_callees ctx rest]
 end
 
 /-- In a run of a function that passes the checks, under the premises of `Statement`, the value
@@ -113,9 +110,7 @@ theorem letNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
   intro ctx callable f args world hprem visit hv ty bound body w st' hexp heval
   have hcallees : ∀ s ∈ visit.exp.callees, s ∈ f.body.callees := by
     unfold fnVisits at hv
-    split at hv
-    · exact visits_callees ctx f.body _ visit hv
-    · simp at hv
+    split at hv <;> first | exact visits_callees ctx f.body _ visit hv | simp at hv
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hv
   have hgood := good_iff.mp (preserved ctx callable f args world hprem cv hcv)
   rw [hexp] at hgood heval hcallees
@@ -125,9 +120,9 @@ theorem letNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
   have hd := hinv.down
   simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
   have := hd st'.cells.length (by simp [State.push])
+  rw [cellAt_push] at this
   have hl := hinv.len
   have hl' : cv.visit.state.cells.length = _ := hgood.inv.len
-  rw [cellAt_push] at this
   simp [State.push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at this hl
   rwa [show cv.visit.state.cells.length = st'.cells.length by omega]
 
