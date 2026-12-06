@@ -283,7 +283,7 @@ theorem SlotRead.push {g : Ghost} {st : State} {lvl k : Nat} {targets : List Tar
     · -- the pair itself: the copy's own loan on the field links them
       subst hsame
       have hy := held_of_mem_heldAt hb hcell
-      cases hov : (⟨[], ⟨target, none⟩⟩ : Held).span.overlaps y.span
+      cases hov : (⟨[], ⟨target, none⟩⟩ : Held).span.touches y.span
       · simp [Ghost.pairOk, hov]
       · have hxy := heldApart_eq (hinv.cells cell hcellMem).1 hxs hy hov
         subst hxy

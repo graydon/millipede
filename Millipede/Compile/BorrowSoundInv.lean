@@ -30,13 +30,13 @@ which are those used at the term or after it.
 - Every reference that a variable holds into the cell of another variable is covered by a loan
   that the checker records for the holder, whose path from that variable matches the
   reference's path and which is exclusive when the reference is.
-- When two live variables hold references that overlap and either is exclusive, one of them has
-  a loan on the other whose steps reach its own reference through the other's, `reachesVia`,
-  and that loan is exclusive unless both references are shared. The checker refuses any use of
-  the borrowed variable that would conflict with that loan, so the two are never passed to one
-  call.
+- When two live variables hold references that touch, `Span.touches`, which references that
+  overlap do, and either is exclusive, one of them has a loan on the other whose steps reach its
+  own reference through the other's, `reachesVia`, and that loan is exclusive unless both
+  references are shared. The checker refuses any use of the borrowed variable that would
+  conflict with that loan, so the two are never passed to one call.
 - The references that one variable holds, which are the two of a double borrow's pair, do not
-  overlap.
+  touch.
 
 The invariant holds of the states a run reaches and refuses some that no run reaches, which is
 what lets each term be proved to keep it on its own. `Millipede/Tests/BorrowHoles.lean` shows
@@ -107,10 +107,35 @@ def stepsMatch : List Step → List Nat → Bool
   | .index _ :: steps, _ :: sel => stepsMatch steps sel
   | _, _ => false
 
-/-- Whether no two references of a list overlap. -/
+/-! ## Spans that may touch -/
+
+/-- Whether two spans whose paths are equal may share a place: two runs that intersect, or any
+span and a reference, which passes the whole place. Unlike `Span.meetAtPath`, an empty run
+counts as the place it starts at, so that a span that touches a run inside a reference touches
+the reference. -/
+def Span.touchAtPath (a b : Span) : Bool :=
+  match a.run, b.run with
+  | some (s, n), some (t, m) => s < t + m && t < s + n
+  | _, _ => true
+
+/-- Whether span `b`, whose path extends `a`'s, may share a place with `a`. -/
+def Span.touchBelow (a b : Span) : Bool :=
+  match b.path.sel.drop a.path.sel.length with
+  | [] => a.touchAtPath b
+  | index :: _ => a.hasElem index
+
+/-- Whether two spans may share a place, which `Span.overlaps` implies. The invariant asks two
+references that touch to be linked, so that a new reference inside one of them is linked to
+every reference that touches it. -/
+def Span.touches (a b : Span) : Bool :=
+  a.path.root == b.path.root &&
+    ((a.path.sel.isPrefixOf b.path.sel && a.touchBelow b) ||
+      (b.path.sel.isPrefixOf a.path.sel && b.touchBelow a))
+
+/-- Whether no two references of a list touch. -/
 def heldApart : List Held → Bool
   | [] => true
-  | x :: rest => rest.all (fun y => !x.span.overlaps y.span) && heldApart rest
+  | x :: rest => rest.all (fun y => !x.span.touches y.span) && heldApart rest
 
 /-! ## The shapes of variables -/
 
@@ -232,7 +257,7 @@ they do not overlap or both are shared, or one variable has a loan on the other.
 def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
   let (h, x) := a
   let (h', x') := b
-  !(h != h' && live.contains h && live.contains h' && x.span.overlaps x'.span &&
+  !(h != h' && live.contains h && live.contains h' && x.span.touches x'.span &&
       (g.exclusiveAt h x || g.exclusiveAt h' x')) ||
     g.linked h h' x x' || g.linked h' h x' x
 

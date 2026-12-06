@@ -193,6 +193,13 @@ theorem root_lt_of_down {st : State} (hdown : pointsDown st = true) {w : Val}
 
 /-! ## Pairs -/
 
+theorem Span.touches_comm (a b : Span) : a.touches b = b.touches a := by
+  unfold Span.touches
+  by_cases h : a.path.root = b.path.root
+  · simp [h, Bool.or_comm]
+  · rw [beq_false_of_ne h, beq_false_of_ne (Ne.symm h)]
+    rfl
+
 theorem Span.overlaps_comm (a b : Span) : a.overlaps b = b.overlaps a := by
   unfold Span.overlaps
   by_cases h : a.path.root = b.path.root
@@ -206,14 +213,14 @@ theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × Held) :
   obtain ⟨h2, x2⟩ := b
   have hb : (h2 != h1) = (h1 != h2) := by
     cases h21 : (h2 != h1) <;> cases h12 : (h1 != h2) <;> simp_all [bne_iff_ne]
-  simp only [Ghost.pairOk, Span.overlaps_comm x2.span x1.span, hb]
+  simp only [Ghost.pairOk, Span.touches_comm x2.span x1.span, hb]
   generalize g.linked h1 h2 x1 x2 = l1
   generalize g.linked h2 h1 x2 x1 = l2
   generalize live.contains h1 = c1
   generalize live.contains h2 = c2
   generalize g.exclusiveAt h1 x1 = e1
   generalize g.exclusiveAt h2 x2 = e2
-  generalize x1.span.overlaps x2.span = o
+  generalize x1.span.touches x2.span = o
   generalize (h1 != h2) = n
   revert l1 l2 c1 c2 e1 e2 o n
   decide

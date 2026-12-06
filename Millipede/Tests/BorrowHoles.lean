@@ -558,6 +558,18 @@ def unlinked : Exp × Borrow.NoAlias.Ghost × List Val :=
   let g := ghostOf [.slice false .u64] 0 [] []
   checksAt e g && !goodAt e g [.agg [.u64 0]]
 
+-- an empty exclusive slice inside the array behind an exclusive reference, without a loan on the
+-- reference: the two do not overlap, but they touch, and a new slice through the reference
+-- overlaps the empty one
+#guard
+  let e : Exp := .slice true (.deref (.var 1)) (.lit .usize 0) (.lit .usize 3)
+  let g := ghostOf [.slice true .u64, .ref true (.arr .u64 4)] 1 [] [1]
+  let cells : List Val :=
+    [.slice ⟨0, []⟩ 1 0, .ref ⟨0, []⟩, .agg [.u64 0, .u64 0, .u64 0, .u64 0]]
+  checksAt e g && !goodAt e g cells &&
+    !(Borrow.NoAlias.Span.overlaps ⟨⟨0, []⟩, some (1, 0)⟩ ⟨⟨0, []⟩, none⟩) &&
+    Borrow.NoAlias.Span.overlaps ⟨⟨0, []⟩, some (1, 0)⟩ ⟨⟨0, []⟩, some (0, 3)⟩
+
 -- a loan whose holder is not in scope, and one on a variable younger than its holder, beside a
 -- loan that covers the reference
 #guard

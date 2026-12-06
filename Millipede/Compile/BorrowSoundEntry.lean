@@ -376,8 +376,8 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
         rcases Nat.lt_or_gt_of_ne heq with hlt | hlt
         · exact hd h1 h2 h1lt h2lt hlt x hx y hy
         · exact fun he => hd h2 h1 h2lt h1lt hlt y hy x hx he.symm
-      have hov : x.span.overlaps y.span = false := by
-        simp [Span.overlaps, hroot]
+      have hov : x.span.touches y.span = false := by
+        simp [Span.touches, hroot]
       simp [Ghost.pairOk, hov]
 
 end Millipede.Borrow.NoAlias

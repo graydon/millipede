@@ -253,6 +253,29 @@ theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : Lis
 
 /-! ## No two arguments of a good call conflict -/
 
+/-- Two spans that overlap touch. -/
+theorem Span.touches_of_overlaps {a b : Span} (h : a.overlaps b = true) : a.touches b = true := by
+  have below : ∀ x y : Span, x.meetBelow y = true → x.touchBelow y = true := by
+    intro x y hxy
+    unfold Span.meetBelow at hxy
+    unfold Span.touchBelow
+    split at hxy
+    · rename_i hd
+      rw [hd]
+      unfold Span.meetAtPath at hxy
+      unfold Span.touchAtPath
+      split at hxy <;> simp_all
+    · rename_i i rest hd
+      rw [hd]
+      simp only [Bool.and_eq_true] at hxy
+      exact hxy.1
+  simp only [Span.overlaps, Span.touches, Bool.and_eq_true, Bool.or_eq_true] at h ⊢
+  rcases h with ⟨hr, (⟨hp, hm⟩ | ⟨hp, hm⟩)⟩
+  · exact ⟨hr, .inl ⟨hp, below _ _ hm⟩⟩
+  · exact ⟨hr, .inr ⟨hp, below _ _ hm⟩⟩
+
+
+
 /-- `apart` says that a list is pairwise apart. -/
 theorem apart_iff (spans : List (Span × Bool)) :
     apart spans = true ↔
@@ -459,7 +482,10 @@ theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
     simp only [Ghost.pairOk, hl, hl', hex, hex', hvt, hvt', hlive x hxa, hlive y hya,
       Bool.or_false, Bool.not_and] at hpair
     rw [hb2, hb2']
-    cases hov : b.1.overlaps b'.1 <;> simp_all
+    cases hov : b.1.overlaps b'.1
+    · simp_all
+    · have htouch := Span.touches_of_overlaps hov
+      simp_all
 
 /-! ## The guarantee -/
 

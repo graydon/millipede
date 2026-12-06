@@ -91,7 +91,7 @@ theorem reachesVia_self (x : Held) : reachesVia x [] x.span.path = true := by
 /-- Two references of one value that overlap are one reference, because the references a value
 holds are apart. -/
 theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : Held}, x ∈ l → y ∈ l →
-    x.span.overlaps y.span = true → x = y
+    x.span.touches y.span = true → x = y
   | [], _, _, _, hx, _, _ => by simp at hx
   | z :: rest, h, x, y, hx, hy, hov => by
     simp only [heldApart, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not,
@@ -99,7 +99,7 @@ theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : He
     rcases List.mem_cons.mp hx with hxz | hxr <;> rcases List.mem_cons.mp hy with hyz | hyr
     · rw [hxz, hyz]
     · rw [hxz, h.1 y hyr] at hov; cases hov
-    · rw [hyz, Span.overlaps_comm, h.1 x hxr] at hov; cases hov
+    · rw [hyz, Span.touches_comm, h.1 x hxr] at hov; cases hov
     · exact heldApart_eq h.2 hxr hyr hov
 
 /-- A copy of a variable that holds references, pushed as a new variable, keeps the invariant:
@@ -185,7 +185,7 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
     · -- the copied variable itself: the copy borrows it exclusively when it is exclusive
       subst hsame
       have hy := held_of_mem_heldAt hb hcell
-      cases hov : x.span.overlaps y.span
+      cases hov : x.span.touches y.span
       · simp [Ghost.pairOk, hov]
       · have hxy := heldApart_eq (hinv.cells v hvmem).1 hx hy hov
         subst hxy
