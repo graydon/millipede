@@ -24,20 +24,24 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. `break`, `continue`, sequences, conditionals and `return` are proved, by
-`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
-`Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`, from the lemmas of
+hold. Atoms, `break`, `continue`, sequences, conditionals and `return` are proved, by
+`Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
+`Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`.
+A term that computes a value ends with code that stores it at the destination, and
+`Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
+the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
+for the code of `copy`. These rest on the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
 `Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
 `Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
 
-- `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
-  `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
-  operation on scalars leaves its value at the destination. Blocked by a lemma that `copy` moves
-  a value between slots and memory; `Millipede.Lower.Sim.atomOperand_word` gives a scalar's
-  word, and the binary operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
+- `Millipede.Lower.Sim.Bin.Statement`, `Millipede.Lower.Sim.Checked.Statement`,
+  `Millipede.Lower.Sim.Un.Statement`: an operation on scalars leaves its value at the
+  destination. `Millipede.Lower.Sim.atomOperand_word` gives a scalar's word, the binary
+  operations follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`,
+  and `Millipede.Lower.Sim.stored_finish` stores the result.
 - `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
   or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
   writes zeros and `copy` writes a part's encoding at its offset, and that the result is
