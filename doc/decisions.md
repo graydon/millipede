@@ -53,6 +53,16 @@ do what a C compiler would do, and preserve modularity.
   outside `Millipede/Meta/`, because it is the only way an ordinary module could write the
   elaborator's registries or hide a term from the proof checks.
 - Agents never push or bundle; the owner publishes.
+- The git hooks run from the primary checkout's working tree (`core.hooksPath`). Running them from
+  a pinned copy outside every working tree would be stronger, but changing the setting is refused
+  to agents by design, so it waits for the owner. Meanwhile, the primary checkout must stay on a
+  branch (the command guard refuses bisect and detached checkouts there), and `check-hooks` compares
+  the hooks with the hashes pinned outside the repository.
+- Every command hook blocks when it fails, so a crash in a guard never lets a command through.
+- Residual risks recorded by the fourth audit: the elaborator trusts constants of modules named
+  under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
+  `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
+  `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
