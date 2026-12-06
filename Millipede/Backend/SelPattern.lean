@@ -41,6 +41,8 @@ structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.In
   locs : ∀ loc ∈ locsOf fn, t.kit.locOk fn loc = true
   /-- the results fit the result registers -/
   results : fn.results ≤ t.kit.conv.results.length
+  /-- the frame and the parameters' stack words stay far below the size of the address space -/
+  paramsFit : (t.frameOf fn).stackBytes + 8 * fn.params.length < 2 ^ 63
   /-- the liveness passed its check -/
   live : (t.kit.ctxOf fn).live.check (t.kit.conv.callerSaved.map t.kit.regNum)
     (fn.params.map t.kit.locIndex) = none
@@ -54,8 +56,9 @@ theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Ins
   simp only [bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
   repeat (split at h <;> try (cases h; done))
   cases h
-  rename_i _ noBad fewResults _ _ _ noFault _ pro hpro _ body hbody
-  refine ⟨fun loc mem => ?_, by simpa using fewResults, ?_, pro, body, hpro, hbody, rfl⟩
+  rename_i _ noBad fewResults _ _ fits _ noFault _ pro hpro _ body hbody
+  refine ⟨fun loc mem => ?_, by simpa using fewResults, by have := fits; simp only [ge_iff_le, Nat.not_le] at this; exact this, ?_, pro, body, hpro,
+    hbody, rfl⟩
   · simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem
   · exact Option.eq_none_iff_forall_ne_some.mpr noFault
 
@@ -95,7 +98,7 @@ theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
       (∃ before after, instrs = before ++ pat ++ after ∧ before.length = t.patternStart fn pc) ∧
       PieceAt instrs pat (t.patternStart fn pc) ∧
       t.patternStart fn (pc + 1) = t.patternStart fn pc + pat.length := by
-  obtain ⟨-, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
+  obtain ⟨-, -, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
   have hpc : pc < fn.code.length := (List.getElem?_eq_some_iff.mp hget).1
   -- the code before the instruction and up to it are selected
   obtain ⟨upTo, after, hupTo, -, hbodyEq⟩ :=
@@ -488,7 +491,7 @@ theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     t.labelIndex instrs x = some (t.patternStart fn pc + k) := by
   obtain ⟨pat, hpat, ⟨before, after, split, hlen⟩, -, -⟩ := pattern_at h at_
   -- the code before the pattern is the prologue and the patterns of the instructions before `pc`
-  obtain ⟨-, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
+  obtain ⟨-, -, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
   obtain ⟨upTo, rest, hupTo, -, hbodyEq⟩ := selectCode_append_ok _ (fn.code.take pc)
     (fn.code.drop pc) 0 body (by rw [List.take_append_drop]; exact hbody)
   have hstart : t.patternStart fn pc = pro.length + upTo.length := by
