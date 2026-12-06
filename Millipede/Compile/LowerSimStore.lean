@@ -81,9 +81,7 @@ theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Al
         · rw [same]; exact inv.untouched a notFree notSpans
         obtain ⟨t, w, ht, ct⟩ := changed a same
         rcases ((inv.spans c (List.mem_of_getElem? hc) t ht).2.2 w).2 a ct with
-          free | ⟨span, mem, ex, contains⟩
-        · simp [free] at notFree
-        · simp [notSpans span mem ex] at contains
+          free | ⟨span, mem, ex, contains⟩ <;> simp_all
       world := write.world.trans inv.world
       hidden := fun n h => by
         rw [write.slots n (.inr h) fun c' hc' inC => (inv.allocated.slots n
@@ -241,24 +239,19 @@ theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {all
   have place := destOk.place path rfl
   have fits := destOk.fits
   have noRef := destOk.noRef path rfl
-  -- the slots a cell or the hidden pointer occupies were allocated before
-  have below : ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope) →
-      m < alloc.nextSlot := fun m hm => hm.elim (fun hm => (inv.allocated.slots m hm).1)
-        (inv.allocated.hidden m)
+  have below : ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope →
+      m < alloc.nextSlot := fun _ => (·.elim (inv.allocated.slots _ · |>.1) (inv.allocated.hidden _))
   cases dest with
   | mem a o => exact absurd rfl (notMem a o)
   | none =>
     obtain ⟨sel, c, hc, cPlace, cTy⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
-    have holdsOld := inv.cells.2 _ c old cell value
-    simp only [Holds, cPlace] at holdsOld
-    obtain ⟨isUnit, rfl⟩ := holdsOld
+    obtain ⟨isUnit, rfl⟩ := (by simpa only [Holds, cPlace] using inv.cells.2 _ c old cell value)
     obtain rfl := unit (cTy ▸ isUnit)
     refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
       fun m hm _ => stored.slots m (below m hm), fun a ne => absurd (by rw [stored.mem]) ne,
       by rw [stored.mem], stored.dataAddr, stored.world, fun c' hc' => ?_, rfl⟩⟩
-    rw [cell] at hc'; cases hc'
-    simp [Holds, cPlace, isUnit]
+    rw [cell] at hc'; cases hc'; simp [Holds, cPlace, isUnit]
   | slot n =>
     obtain ⟨sel, c, hc, head, cTy, -⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
@@ -273,13 +266,10 @@ theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {all
     refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
       fun m hm other => ?_, fun a ne => absurd (by rw [fresh.mem]) ne, by rw [fresh.mem],
       fresh.dataAddr, fresh.world, fun c' hc' => ?_, ?_⟩⟩
-    · have ne : m ≠ n := fun eq => other c cell (by simp [Cell.slots, cPlace, eq])
-      rw [fresh.slots m (below m hm)]; simp [ne]
-    · rw [cell] at hc'; cases hc'
-      obtain ⟨_, _, _⟩ := c
-      cases cTy; cases cPlace; exact holds
-    · obtain ⟨-, w', word, -⟩ := holds
-      cases v <;> simp [wordOf] at word; rfl
+    · rw [fresh.slots m (below m hm)]
+      simp [show m ≠ n from fun eq => other c cell (by simp [Cell.slots, cPlace, eq])]
+    · rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace; exact holds
+    · obtain ⟨-, w', word, -⟩ := holds; cases v <;> simp [wordOf] at word; rfl
   | pair n =>
     -- a slice holds a reference, so no place of one is a destination
     cases ty <;> simp_all [destFits, Ty.holdsRef]
@@ -353,12 +343,9 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
       fresh.world, fun c' hc' => ?_,
       pointsBelow_set vFree (pointsDown_iff.1 inv.refsDown _ old value) nset⟩⟩
     · -- a byte that changes lies in the place, inside the root cell
-      rw [fresh.mem] at ne
-      have := writeBytes_changed ne
-      refine ⟨_, _, cell, rfl, rfl, ?_⟩
+      have := writeBytes_changed (fresh.mem ▸ ne)
       have : (pre ++ pb ++ post).length = ty₀.size width := by rw [← split, olen]
-      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq, List.length_append] at this ⊢
-      omega
+      exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
     · rw [cell] at hc'; cases hc'
       refine ⟨pre ++ bytes ++ post, nenc, ?_⟩
       rw [fresh.mem, ← faddr, ← paddr]
