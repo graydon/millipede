@@ -92,20 +92,17 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
   have hlen := hinv.len
   have hlvl : lvl < g.ctx.vars.length := Ghost.varTy_lt h.varTy
   have hvmem : v ∈ st.cells := by
-    unfold State.cellAt at hcell
-    split at hcell <;> first | exact List.mem_of_getElem? hcell | cases hcell
+    unfold State.cellAt at hcell; split at hcell <;> grind [List.mem_of_getElem?]
   -- the new variable has the copied variable's loans and exclusiveness
   have hown : ∀ l ∈ g.loans, l.holder = lvl →
-      ⟨g.ctx.vars.length, l.target⟩ ∈ (g.pushed ⟨ty, .local, targets, v⟩).loans := by
-    intro l hl hh
-    simp [Ghost.pushed, h.inherits l hl hh]
+      ⟨g.ctx.vars.length, l.target⟩ ∈ (g.pushed ⟨ty, .local, targets, v⟩).loans :=
+    fun l hl hh => by simp [Ghost.pushed, h.inherits l hl hh]
   have hexv : ∀ x, (g.pushed ⟨ty, .local, targets, v⟩).exclusiveAt g.ctx.vars.length x =
       g.exclusiveAt lvl x :=
     fun x => by simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, h.varTy]
   have hdown := hinv.down
   simp only [pointsDown, List.all_eq_true, List.mem_range] at hdown
-  have hdown := hdown (g.base + lvl) (by omega)
-  rw [hcell] at hdown
+  have hdown := hcell ▸ hdown (g.base + lvl) (by omega)
   refine Ghost.Inv.push (p := ⟨ty, .local, targets, v⟩)
     { old := hinv
       liveSub := fun x hx hlt => by simp at hx ⊢; exact hx.imp_right (by omega)
@@ -166,10 +163,8 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
 none, and a copy of one with references meets `CopyOk`. -/
 theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   intro g st _ hgood
+  refine ⟨by simp [cvisits, hgood], fun out hout => ?_⟩
   have hgood := good_iff.mp hgood
-  refine ⟨fun cv hcv => by
-    simp only [cvisits, List.mem_singleton] at hcv; subst hcv; exact good_iff.mpr hgood,
-    fun out hout => ?_⟩
   -- the variable is in scope, its read is accepted, and the copy points where it does
   obtain ⟨t, hty⟩ := hgood.typed
   obtain ⟨_, hvty, ht⟩ := bind_eq_ok hty

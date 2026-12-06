@@ -213,10 +213,8 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
     exact ⟨this.1, fun out hout => post_congr out (hseqT ty htyA) hseqB ▸ this.2 out hout⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons, List.mem_append] at hcv
-    rcases hcv with (rfl | hcv) | hcv
-    · exact good_iff.mpr hgood
-    · exact hvisA cv hcv
-    · split at hcv <;> first | exact (hsecond _ _ ‹_›).1 cv hcv | simp at hcv
+    rcases hcv with (rfl | hcv) | hcv; exact good_iff.mpr hgood; exact hvisA cv hcv
+    split at hcv <;> first | exact (hsecond _ _ ‹_›).1 cv hcv | simp at hcv
   · simp only [Exp.eval] at hout
     split at hout
     · exact (hsecond _ _ (by assumption)).2 out hout
@@ -425,9 +423,8 @@ theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx a) (hkb
     (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
-    rcases hcv with rfl | hcv
-    · exact good_iff.mpr hgood
-    · split at hcv <;> first | exact ka.1 cv hcv | exact kb.1 cv hcv | simp at hcv
+    rcases hcv with rfl | hcv; exact good_iff.mpr hgood
+    split at hcv <;> first | exact ka.1 cv hcv | exact kb.1 cv hcv | simp at hcv
   · simp only [Exp.eval] at hout
     split at hout <;> first | exact ka.2 out hout | exact kb.2 out hout | simp at hout
 
@@ -548,8 +545,7 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
       (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls) hgood
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
-    rcases hcv with rfl | hcv
-    · exact good_iff.mpr hgood
+    rcases hcv with rfl | hcv; exact good_iff.mpr hgood
     split at hcv <;> (try split at hcv) <;> (try rw [cvisitArm_eq] at hcv; split at hcv)
     all_goals first | exact (karm _ _ ‹_›).1 cv hcv | exact kd.1 cv hcv | simp at hcv
   · simp only [Exp.eval] at hout
@@ -670,8 +666,7 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
             exact Ghost.inv_iff.mpr ((hnext s i _ hs ‹_›).mono fun _ => List.mem_append_left _)
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
-    rcases hcv with rfl | hcv
-    · exact good_iff.mpr hgood
+    rcases hcv with rfl | hcv; exact good_iff.mpr hgood
     split at hcv <;> (try split at hcv) <;>
       first | exact (hiter _ _ _ hgood.inv.tick).1 cv hcv | simp at hcv
   · simp only [Exp.eval] at hout
