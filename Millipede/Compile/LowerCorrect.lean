@@ -166,11 +166,12 @@ def resultWords (bytes : List UInt8) (count : Nat) : List Nat :=
 /-- Whether the result words `results` and memory `mem` represent the Core result `v` of type
 `ty` under the result class `cls`, where `words` are the call's argument words. The words are
 exactly `resultWords` of the encoding, zero above a narrow value, as a lowered function returns
-them. A result of class `none` takes no word and is `()`. -/
+them. A result of class `none` takes no word and is a value of a type of no bytes, such as
+`()` or an empty structure. -/
 def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
-  | .none => results.isEmpty && v == .unit
+  | .none => results.isEmpty && ty.encode width v == some []
   | .words count _ =>
     match ty.encode width v with
     | some bytes => results == resultWords bytes count
