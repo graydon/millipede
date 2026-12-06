@@ -183,6 +183,11 @@ forgets the test, so it cannot show that the loop's bound is at most 5. -/
 
 example : kindOf.body.check [.range .u64 0 (2 ^ 64 - 1)] false = some .top := by decide
 example : capped.body.check [.range .u64 0 (2 ^ 64 - 1)] false = none := by decide
+
+/-- `kindOf` is safe on every target, for any specs of its callees, by the analysis. -/
+theorem kindOf_safe (width : Width) (specs : Specs) :
+    kindOf.Safe width specs ⟨kindOf.sig, .trivial⟩ :=
+  Fn.safe_of_check rfl (by decide)
 example : (kindOfWith 4).body.check [.range .u64 0 (2 ^ 64 - 1)] false = none := by decide
 
 end Millipede.Core.Tests
