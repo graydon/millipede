@@ -67,11 +67,13 @@ do what a C compiler would do, and preserve modularity.
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
   unit. So no module can forge another's interface, bounds or contract.
-- An imported definition is judged by its visible value as well as its type, with one exception:
-  `g.Agrees` as `mp def g` made it in `g`'s own module, which `mp def` records in the owned
-  contract registry and which has the type `FnMeaning → Prop`. A definition of that name that `mp`
-  did not make, as for an extern or an effectful function, which get none, is judged like any other. It says what it means for a meaning to
-  agree with `g`, names `g` but nothing of its body, and every caller's `denote_eq` takes it, so a
+- An imported definition is judged by its visible value as well as its type, with two exceptions:
+  `g.Agrees` and `g.coreSpec` as `mp def g` made them in `g`'s own module, which `mp def` records
+  in the owned contract registry and which have the types `FnMeaning → Prop` and `Core.Spec`. A
+  definition of either name that `mp` did not make is judged like any other. `g.Agrees` says what
+  it means for a meaning to agree with `g`, and `g.coreSpec`'s postcondition says that a call
+  gives what the normal form `g` gives; both name `g` but nothing of its body. Every caller's
+  `denote_eq` takes `g.Agrees`, and every caller's `safe` and `contract` read `g.coreSpec`, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
   definition whose value carries a fact about a body is refused.
@@ -190,6 +192,18 @@ do what a C compiler would do, and preserve modularity.
   covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
   attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
   theorem unproved with a message rather than failing the command.
+- A function's `safe` and `contract` hold for every environment that meets its callees' specs,
+  while `denote_eq` takes each callee's agreement with its normal form, so the specs say enough to
+  give the agreement. The postcondition of `g.coreSpec`, for a function with a normal form, says
+  that the result is the normal form's wherever it gives one. The normal form of a function with a
+  `requires` clause tests the precondition first, so `g.pre_of_isSome` says that a result of `g`
+  means the precondition held, and a caller whose normal form gave a result called `g` only where
+  `g`'s spec applies. A precondition that is not decidable is tested classically.
+- `mp def` proves `f.safe` from `f.denote_eq` and either `f.spec` or a triple that says only that
+  the normal form gives a result, which `vcgen` proves with the invariant `True` for each loop. An
+  unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
+  which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
+  normal form keeps the warning, because its safety rests on the interval analysis alone.
 
 ## Bounds
 

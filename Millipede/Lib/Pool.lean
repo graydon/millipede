@@ -114,6 +114,11 @@ mp prove free by
   vcgen [free, free.Pre, free.Post]
   -- only the flag of `k` changes, to `false`
   all_goals simp_all [free.Pre, free.Post, Owns, Vector.getElem?_set]
+  -- the precondition's test passes, so its failing branch is impossible
+  case vc4 _ hpre hfull =>
+    obtain ⟨hk, hown⟩ := hpre
+    rw [Vector.getElem?_eq_getElem hk, hfull] at hown
+    simp at hown
   intro j hj
   simp [Ne.symm hj]
 

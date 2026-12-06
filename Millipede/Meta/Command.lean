@@ -18,11 +18,18 @@ as the natural number it stands for:
 - `f.Pre` and `f.Post`, the precondition and postcondition;
 - `f.SafeGoal`, the statement that `f` meets every obligation when `f.Pre` holds, and
   `f.Contract`, the statement that its result meets `f.Post`;
-- `f.spec`, the Hoare triple that implies both, tagged `@[spec]` so that `vcgen` uses it at calls.
+- `f.spec`, the Hoare triple that implies both, tagged `@[spec]` so that `vcgen` uses it at calls;
+- `f.pre_of_isSome`, which says that `f.Pre` held where `f` gives a result, because the normal form
+  of a function with a `requires` clause tests it first.
 
 `mp def` tries to prove `f.spec` with `vcgen` and `grind`. When it succeeds it also proves
 `f.safe : f.SafeGoal` and `f.contract : f.Contract`, and when it fails it reports the goals left,
-which `mp prove f by tac` proves.
+which `mp prove f by tac` proves. `f.safe` also follows from a triple that says only that the
+normal form gives a result, which `vcgen` often proves when `f.spec` needs a loop invariant. Both
+hold for every environment that meets the callees' specs: the postcondition of `g.coreSpec` says
+that a call of a callee `g` gives the normal form's result, and `g.pre_of_isSome` that the call met
+`g`'s precondition, which gives `f.denote_eq` the agreement of `g` that it takes. An unproved
+`f.safe` is an error once `f.spec` is proved.
 
 A module that imports `f`'s module sees `f`'s declaration and contract and nothing of its body.
 The values of `f.sig`, `f.Pre`, `f.Post`, `f.cost`, `f.coreSpec` and `f.Agrees` are public,
@@ -331,6 +338,21 @@ def specStatement (info : FnDecl) (fn : Ident := mkCIdent info.name) : TermElabM
     `(∀ $binders*, Std.WP.Triple ($f $xs*) ($pre $xs*) (fun $r:ident => $post $xs* $parts*)
         Lean.Order.bot))
 
+/-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
+def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
+    m Term :=
+  if xs.isEmpty then pure f else `($f $xs*)
+
+/-- The statement `f.pre_of_isSome`: where the normal form `f` gives a result, the precondition
+`f.Pre` held of the arguments. A caller reads a callee's contract at a call with it. -/
+def preOfSomeStatement (info : FnDecl) : TermElabM Term := do
+  let binders ← paramBinders info.params
+  let xs := info.paramIdents
+  let f := mkCIdent info.name
+  let pre := mkCIdent (info.name ++ `Pre)
+  if binders.isEmpty then `(($f).isSome = true → $pre)
+  else `(∀ $binders*, ($f $xs*).isSome = true → $pre $xs*)
+
 /-- Run `x` with the scoped instances of `Std.WP` active, which make `Prop` the assertion lattice
 of triples, as `open Std.WP` would. -/
 def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
@@ -400,6 +422,10 @@ def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := 
   match thm with
   | .str _ "spec" =>
     let ty ← elabType (← specStatement decl)
+    synthesizeSyntheticMVarsNoPostponing
+    return some (← instantiateMVars ty)
+  | .str _ "pre_of_isSome" =>
+    let ty ← elabType (← preOfSomeStatement decl)
     synthesizeSyntheticMVarsNoPostponing
     return some (← instantiateMVars ty)
   | .str _ "safe" => goal `SafeGoal
@@ -531,17 +557,22 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     if (env.getModuleIdxFor? c).isSome then
       -- `g.Agrees`, which `mp def g` makes in `g`'s own module, says what it means for a meaning
       -- to agree with `g`; its value names `g` but nothing of its body, and every caller's
-      -- `denote_eq` takes it, from an import as from its own module (DECISIONS 17)
-      let agreesOf? : Option Name :=
-        if c.isStr && c.getString! == "Agrees" then some c.getPrefix else none
-      if let some fn := agreesOf? then
-        -- only the `Agrees` that `mp def` made and recorded in `fn`'s own module, with the type it
-        -- gives it; the record's import already requires `fn`'s module to have made it
+      -- `denote_eq` takes it, from an import as from its own module (DECISIONS 17); likewise
+      -- `g.coreSpec`, `g`'s contract over Core values, whose postcondition names `g` to say that
+      -- a call gives the normal form's result, and which every caller's `safe` reads
+      let partOf? : Option Name :=
+        if c.isStr && ["Agrees", "coreSpec"].contains c.getString! then some c.getPrefix
+        else none
+      if let some fn := partOf? then
+        -- only the `Agrees` or `coreSpec` that `mp def` made and recorded in `fn`'s own module,
+        -- with the type it gives it; the record's import already requires `fn`'s module to have
+        -- made it
         let recorded := contractFn? env c == some fn && (findFn? env fn).isSome &&
           env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig)
-        let shaped := match info.type with
-          | .forallE _ (.const ``Millipede.Core.FnMeaning []) (.sort .zero) _ => true
-          | _ => false
+        let shaped := match c.getString!, info.type with
+          | "Agrees", .forallE _ (.const ``Millipede.Core.FnMeaning []) (.sort .zero) _ => true
+          | "coreSpec", .const ``Millipede.Core.Spec [] => true
+          | _, _ => false
         if recorded && shaped then continue
       -- any other imported definition is judged by its visible value too, which may carry a claim
       -- about a function and its proof even when its type names none
@@ -638,36 +669,115 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
 made any other way does not count. -/
 def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← getEnv) name).isSome
 
-/-- The tactic that proves `f.safe` or `f.contract` from the specification of the normal form
-and `f.denote_eq`, for a function that calls no other function. The precondition gives the
-arguments as encodings of Lean values, the specification gives the normal form's result, and
-`f.denote_eq` says that the Core meaning gives the same. -/
-def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tactic) := do
+/-- The tactic step that proves `hyp : g.Agrees (setting.env "g")` for a callee `g` of `f` in the
+proof of `f.safe` or `f.contract`, from the hypothesis that the environment meets `g`'s spec,
+`g.coreSpec`. Where the normal form `g` gives a result, `g.pre_of_isSome` says that `g`'s
+precondition held, so the spec says that the environment's meaning gives a result, which
+`g.coreSpec`'s postcondition says is the normal form's. Nothing of `g`'s body is read. -/
+def calleeAgreement (info callee : FnDecl) (hyp : Ident) : CommandElabM (TSyntax `tactic) := do
+  let ys := (Array.range callee.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let agrees := mkCIdent (callee.name ++ `Agrees)
+  let coreSpec := mkCIdent (callee.name ++ `coreSpec)
+  let specs := mkCIdent (info.name ++ `specs)
+  let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
+  let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
+    (← `(⟨rfl, $preOfSome __mp_some⟩))
+  let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
+  let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)
+    else `($agree $ys* rfl __mp_res __mp_hres)
+  `(tactic| have $hyp:ident : $agrees (setting.env $(quote callee.sym)) := by
+      intro $ys* __mp_w __mp_some
+      obtain ⟨__mp_res, __mp_hres⟩ := Option.isSome_iff_exists.mp __mp_some
+      obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ := setting.meets $(quote callee.sym) $coreSpec
+        (by simp [$specs:ident]) [$vals,*] __mp_w
+        (by simp [$coreSpec:ident, $(mkCIdent (callee.name ++ `sig)):ident,
+          Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
+          Millipede.toNat_lt_u64, Millipede.toNat_lt_u8])
+        (by dsimp only [$coreSpec:ident]; exact $held)
+      dsimp only [$coreSpec:ident] at __mp_ens
+      rw [__mp_hr, __mp_hres, Option.map_some]
+      exact congrArg some $agree)
+
+/-- What a proof by `bridgeTactic` proves: `f.safe` from the normal form's specification `f.spec`,
+`f.safe` from a triple that says only that the normal form gives a result, proved by the tactic
+given, or `f.contract`. -/
+inductive BridgeGoal where
+  /-- `f.safe` from `f.spec` -/
+  | safeBySpec
+  /-- `f.safe` from a triple without a postcondition, proved by the tactic -/
+  | safeByTriple (tac : TSyntax `tactic)
+  /-- `f.contract` -/
+  | contract
+
+/-- The tactic that proves `f.safe` or `f.contract` of a function with a normal form from the
+normal form's specification and `f.denote_eq`. The precondition gives the arguments as encodings
+of Lean values, the specification gives the normal form's result, and `f.denote_eq`, applied to the
+callees' agreements that `calleeAgreement` proves from their specs, says that the Core meaning
+gives the same. The postcondition of `f.contract` says that the result is the normal form's,
+which `f.denote_eq` gives for all arguments with a result, and, when the function has an
+`ensures` clause, that it meets the clause, which `f.spec` gives. -/
+def bridgeTactic (info : FnDecl) (callees : List FnDecl) (goal : BridgeGoal) :
+    CommandElabM (TSyntax `tactic) := do
   let xs := info.paramIdents
-  let spec := mkCIdent (info.name ++ `spec)
+  let f := mkCIdent info.name
   let denote := mkCIdent (info.name ++ `denote_eq)
-  -- peel the arguments off the precondition, one existential at a time
+  let hyps := (Array.range callees.length).map fun k => mkIdent (.mkSimple s!"__mp_callee{k}")
+  let contract := goal matches .contract
   let mut tacs : Array (TSyntax `tactic) := #[]
-  let goal := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
-  tacs := tacs.push (← `(tactic| unfold $goal:ident))
+  let stmt := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
+  tacs := tacs.push (← `(tactic| unfold $stmt:ident))
   tacs := tacs.push (← if contract then `(tactic| intro width setting res hres)
     else `(tactic| intro width setting))
+  -- peel the arguments off the precondition, one existential at a time
   tacs := tacs.push (← `(tactic| have hreq := setting.«requires»))
   for x in xs do
     tacs := tacs.push (← `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq))
   tacs := tacs.push (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
-  tacs := tacs.push (← `(tactic|
-    obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some ($spec $xs*) hpre))
-  tacs := tacs.push (← `(tactic|
-    have hm := $denote width setting.env setting.oracle $xs* setting.world (by simp [hr])))
-  tacs := tacs.push (← `(tactic| rw [hr, Option.map_some] at hm))
-  if contract then
+  -- the callees' meanings agree with their normal forms where their contracts apply
+  for (callee, hyp) in callees.zip hyps.toList do
+    tacs := tacs.push (← calleeAgreement info callee hyp)
+  -- the meaning of `f.core` at arguments where the normal form gives `r`
+  let meaningAt (ys : Array Ident) (r : Term) : CommandElabM (TSyntax `tactic) := do
+    `(tactic| have hm := $denote width setting.env setting.oracle $hyps* $ys* setting.world
+        (by simp only [$r:term, Option.isSome_some]))
+  match goal with
+  | .contract =>
+    let ys := (Array.range xs.size).map fun k => mkIdent (.mkSimple s!"__mp_x{k}")
+    let agree ← `(tactic| (
+      intro $ys* hy res' hres'
+      $(← meaningAt ys (← `(hres'))):tactic
+      rw [hres', Option.map_some] at hm
+      simp only [Millipede.Core.Fn.Setting.ctx, hy, hm, Option.some.injEq] at hres
+      exact hres.symm))
+    if info.hasEnsures then
+      let spec ← appIdents (mkCIdent (info.name ++ `spec)) xs
+      let witnesses ← (xs.map (fun x => (⟨x.raw⟩ : Term)) ++ #[← `(hargs)]).foldrM
+        (fun w acc => `(⟨$w, $acc⟩)) (← `(⟨r, hres.symm, hpost⟩))
+      let meetsPost ← `(tactic| (
+        obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $spec hpre
+        $(← meaningAt xs (← `(hr))):tactic
+        rw [hr, Option.map_some] at hm
+        simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres
+        exact $witnesses))
+      -- each block closes the first goal left
+      tacs := tacs.push (← `(tactic| refine ⟨?_, ?_⟩))
+      tacs := tacs.push agree
+      tacs := tacs.push meetsPost
+    else
+      tacs := tacs.push agree
+  | .safeBySpec | .safeByTriple _ =>
+    let triple ← match goal with
+      | .safeByTriple tac =>
+        let pre ← appIdents (mkCIdent (info.name ++ `Pre)) xs
+        `((show Std.WP.Triple $(← appIdents f xs) $pre (fun _ => True) Lean.Order.bot by
+            simp only [$f:ident]; $tac:tactic))
+      | _ => appIdents (mkCIdent (info.name ++ `spec)) xs
     tacs := tacs.push (← `(tactic|
-      simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres))
-    let witnesses ← (xs.map (fun x => (⟨x.raw⟩ : Term)) ++ #[← `(hargs)]).foldrM
-      (fun w acc => `(⟨$w, $acc⟩)) (← `(⟨r, hres.symm, hpost⟩))
-    tacs := tacs.push (← `(tactic| exact $witnesses))
-  else
+      obtain ⟨r, hr, -⟩ := Millipede.Triple.option_some $triple hpre))
+    tacs := tacs.push (← meaningAt xs (← `(hr)))
+    tacs := tacs.push (← `(tactic| rw [hr, Option.map_some] at hm))
     tacs := tacs.push (← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs]))
     tacs := tacs.push (← `(tactic| rw [hm]))
     tacs := tacs.push (← `(tactic| simp))
@@ -675,8 +785,10 @@ def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tact
 
 /-- The first steps of the proof of `f.DenoteEq`: unfold the statement, introduce the arguments
 and the callees' agreements, take the normal form's result `r` as `h : f xs = some r`, and unfold
-the bodies of `f` in `h` and of `f.core` in the goal. -/
-def denoteSetup (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+the bodies of `f` in `h` and of `f.core` in the goal. The test of the precondition that the normal
+form of a function with a `requires` clause starts with, when `guarded`, becomes a hypothesis. -/
+def denoteSetup (info : FnDecl) (callees : List Name) (guarded : Bool) :
+    CoreM (TSyntax `tactic) := do
   let simpLemmas (names : Array Name) : CoreM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
     names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   let env ← getEnv
@@ -687,29 +799,49 @@ def denoteSetup (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) 
   let hyps := (List.range callees.length).toArray.map fun k =>
     mkIdent (Name.appendIndexAfter `hcallee k)
   let xs := info.paramIdents
+  let guard ← if guarded then
+      pure #[← `(tactic| simp only [Millipede.ite_throw_eq_some] at h),
+        ← `(tactic| obtain ⟨_, h⟩ := h)]
+    else pure #[]
   let tacs : Array (TSyntax `tactic) :=
     #[← `(tactic| simp only [$unfold,*]),
       ← `(tactic| intro width env oracle $hyps* $xs* world hsome),
       ← `(tactic| obtain ⟨r, h⟩ := Option.isSome_iff_exists.mp hsome),
       ← `(tactic| rw [h, Option.map_some]),
-      ← `(tactic| simp only [$nf,*] at h),
-      ← `(tactic| simp only [$core,*])]
+      ← `(tactic| simp only [$nf,*] at h)] ++ guard ++
+    #[← `(tactic| simp only [$core,*])]
   `(tactic| ($tacs;*))
 
 /-- The tactic that proves `f.DenoteEq` by evaluating the Core term symbolically next to the normal
 form, with `mp_eval`, after splitting each parameter of an enum type into its constructors. -/
-def denoteTactic (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+def denoteTactic (info : FnDecl) (callees : List Name) (guarded : Bool := false) :
+    CoreM (TSyntax `tactic) := do
   let splits ← (info.params.toArray.zip info.paramIdents).filterMapM fun ((_, ty), x) => do
     match ty with
     | .enum .. | .result .. => return some (← `(tactic| cases $x:ident))
     | _ => return none
-  let tacs := #[← denoteSetup info callees] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
+  let tacs := #[← denoteSetup info callees guarded] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
   `(tactic| ($tacs;*))
 
+/-- Prove `f.pre_of_isSome` of a function with a normal form: by the test the normal form starts
+with when the function has a `requires` clause, and trivially otherwise. -/
+def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
+  let name := info.name ++ `pre_of_isSome
+  if info.effectful || (← hasTheorem name) then return
+  let xs := info.paramIdents
+  let nf ← liftTermElabM <| Denote.simpArgs #[info.name, hiddenName (← getEnv) info.name]
+  let tac ← if info.hasRequires then
+      `(tactic| (intro $xs* h; simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h))
+    else `(tactic| (intro $xs* _; trivial))
+  if let some msg ← tryProve name (← liftTermElabM (preOfSomeStatement info.toFnDecl)) tac then
+    logError msg
+
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
-or given up on: `f.denote_eq`, then `f.safe` by the interval analysis or from `f.spec` and
-`f.denote_eq`, then `f.contract` from them. Returns the messages of what is left. -/
-def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List MessageData) := do
+or given up on: `f.denote_eq`, then `f.safe` by the interval analysis, from `f.spec` and
+`f.denote_eq`, or from `f.denote_eq` and a triple that `triple?` proves, which says only that the
+normal form gives a result, then `f.contract`. Returns the messages of what is left. -/
+def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax `tactic) := none) :
+    CommandElabM (List MessageData) := do
   let mut left := []
   let denoteName := info.name ++ `denote_eq
   if info.effectful then
@@ -717,44 +849,58 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
   else if !(← hasTheorem denoteName) then
     -- the symbolic evaluation proves every function with a normal form, so a failure is an error
     if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
-        (← liftCoreM (denoteTactic info.toFnDecl callees)) then
+        (← liftCoreM (denoteTactic info.toFnDecl callees info.hasRequires)) then
       logError msg
+  let env ← getEnv
+  let calleeDecls := callees.filterMap (findFn? env)
   let specProved ← hasTheorem (info.name ++ `spec)
-  let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
+  let denoteProved := !info.effectful && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
   if !(← hasTheorem safeName) then
-    let core := coreIdent (← getEnv) info.name
+    let core := coreIdent env info.name
     let checked ← `((by decide : Millipede.Core.Fn.check $core = true))
     let safeGoal := mkCIdent (info.name ++ `SafeGoal)
     let exactCheck ← `(tactic| exact Millipede.Core.Fn.safe_of_check rfl $checked)
-    let interval ← `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
-    let viaSpec ← bridgeTactic info.toFnDecl false
-    let tac ← if bridge then `(tactic| first | $interval:tactic | $viaSpec:tactic) else pure interval
-    if let some msg ← tryProve safeName (mkCIdent (info.name ++ `SafeGoal)) tac then
+    let mut tacs := #[← `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))]
+    if denoteProved && specProved then
+      tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
+    if let (true, some triple) := (denoteProved, triple?) then
+      tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
+    let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
+      `(tactic| first | $acc:tactic | $t:tactic)
+    if let some msg ← tryProve safeName safeGoal tac then
       left := left ++ [msg]
   let contractName := info.name ++ `contract
-  if !(← hasTheorem contractName) && !info.hasEnsures then
-    let contractGoal := mkCIdent (info.name ++ `Contract)
-    if let some msg ← tryProve contractName contractGoal
-        (← `(tactic| (unfold $contractGoal:ident; intro _ _ _ _; trivial))) then
-      left := left ++ [msg]
-  if !(← hasTheorem contractName) && bridge then
-    if let some msg ← tryProve contractName (mkCIdent (info.name ++ `Contract))
-        (← bridgeTactic info.toFnDecl true) then
-      left := left ++ [msg]
-  else if !(← hasTheorem contractName) then
-    let reason :=
-      if !callees.isEmpty then m!"it follows from `{info.name}.spec` and `{denoteName}` only for \
-        a function that calls no other function"
-      else if !specProved then m!"`{info.name}.spec` is not proved"
-      else m!"`{denoteName}` is not proved"
-    left := left ++ [m!"`{contractName}` is not proved, because {reason}"]
+  let contractGoal := mkCIdent (info.name ++ `Contract)
+  if !(← hasTheorem contractName) then
+    if info.effectful && !info.hasEnsures then
+      if let some msg ← tryProve contractName contractGoal
+          (← `(tactic| (unfold $contractGoal:ident; intro _ _ _ _; trivial))) then
+        left := left ++ [msg]
+    else if denoteProved && (specProved || !info.hasEnsures) then
+      if let some msg ← tryProve contractName contractGoal
+          (← bridgeTactic info.toFnDecl calleeDecls .contract) then
+        left := left ++ [msg]
+    else
+      let reason :=
+        if info.effectful then m!"a function without a normal form has no proof of it yet"
+        else if !denoteProved then m!"`{denoteName}` is not proved"
+        else m!"`{info.name}.spec` is not proved"
+      left := left ++ [m!"`{contractName}` is not proved, because {reason}"]
   let proved := (← hasTheorem safeName) && (← hasTheorem contractName)
   let claims := if info.effectful then [`safe, `contract] else [`spec, `denote_eq, `safe, `contract]
   let openClaims ← claims.filterM fun n => do
     return !(← hasTheorem (info.name ++ n))
   modifyEnv fun env => addLocalFn env { info with proved, openClaims }
   return left
+
+/-- Whether `f.safe` is left unproved while `f.spec` is proved, for a function with a normal form.
+`f.safe` follows from `f.spec` and `f.denote_eq`, so this is an error rather than a goal left for
+`mp prove`, which proves only the specification. -/
+def safeLeftWithSpec (info : LocalFn) : CommandElabM Bool := do
+  return !info.effectful && coreStated (← getEnv) info &&
+    (← hasTheorem (info.name ++ `spec)) &&
+    !(← hasTheorem (info.name ++ `safe))
 
 /-- Prove the specification `f.spec` of the normal form with `tac` and tag it `@[spec]`. -/
 def proveSpec (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (Option MessageData) := do
@@ -832,21 +978,35 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
 body in `do` notation, after `let`s of the standard axioms. The body is held by a private
 definition with a hidden name, which is defined in `f`'s namespace, and `f` is an alias of it.
 Both are noncomputable, so that an importer cannot run them either. The equation lemmas of the
-body leave the `let`s out, and those of `f` give only the alias. -/
-def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
+body leave the `let`s out, and those of `f` give only the alias.
+
+A function with a `requires` clause, `guarded`, has a normal form that is `none` where its
+precondition fails, so that a result of `f` tells a caller that the precondition held, as
+`f.pre_of_isSome` states. A precondition that is not decidable is tested classically. -/
+def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false) :
+    CommandElabM Unit := do
   let finals := info.finals.toArray.map fun (x, _) => mkIdent x
   let (binders, result, seq) ← liftTermElabM do
     let copies ← finals.mapM fun x => `(doElem| let mut $x:ident := $x:ident)
     let elems ← nfBlock { finals, tail := true, result := ← info.result.lean } body
     return (← paramBinders info.params, ← info.nfResult, ← mkDoSeq (copies ++ elems))
+  let pre := mkCIdent (info.name ++ `Pre)
+  let xs := info.paramIdents
+  let preXs ← appIdents pre xs
+  -- the precondition is unfolded to find its test, which is classical only when no decidable one
+  -- is found; unfolding by `delta` leaves no cast in the test, so the kernel evaluates it
+  let value ← if guarded then
+      `(haveI : Decidable $preXs := by delta $pre:ident; exact inferInstance
+        if $preXs then do $seq else throw ())
+    else `(do $seq)
   let env ← getEnv
   withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
-    elabGenerated (← `(private noncomputable def $(mkIdent (hiddenShort env info.name)):ident
-      $binders* : Option $result :=
+    elabGenerated (← `(open scoped Classical in private noncomputable def
+      $(mkIdent (hiddenShort env info.name)):ident $binders* : Option $result :=
         let _propext := @propext
         let _choice := @Classical.choice.{1}
         let _sound := @Quot.sound.{1}
-        do $seq)) [hiddenName env info.name]
+        $value)) [hiddenName env info.name]
   let hidden := hiddenName env info.name
   elabGenerated (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
     Option $result := $(mkCIdent hidden) $info.paramIdents*)) [info.name]
@@ -879,13 +1039,23 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let call ← liftTermElabM (callResultTerm info.toFnDecl res world)
   let ensBody ← withArgs (← `($argsEq ∧ ∃ $res:ident : $(← liftTermElabM info.nfResult),
       $r = $call ∧ $post $xs* $resParts*))
-  let ensuresFn ← if info.hasEnsures then `(fun _ $args:ident $world:ident $r:ident => $ensBody)
-    else `(fun _ _ _ _ => True)
+  -- a function with a normal form also promises the normal form's result, wherever there is one
+  let agree ← info.params.foldrM (init := ← `($argsEq → ∀ $res:ident : $(← liftTermElabM info.nfResult),
+      $(← appIdents (mkCIdent name) xs) = some $res → $r = $call)) fun (x, ty) acc => do
+    `(∀ $(mkIdent x):ident : $(← liftTermElabM ty.lean), $acc)
+  let ensuresFn ← match info.effectful, info.hasEnsures with
+    | false, true => `(fun _ $args:ident $world:ident $r:ident => $agree ∧ $ensBody)
+    | false, false => `(fun _ $args:ident $world:ident $r:ident => $agree)
+    | true, true => `(fun _ $args:ident $world:ident $r:ident => $ensBody)
+    | true, false => `(fun _ _ _ _ => True)
   let coreSpec := rootIdent (name ++ `coreSpec)
   elabGenerated (← `(@[expose] public noncomputable def $coreSpec : Millipede.Core.Spec :=
     { sig := $(mkCIdent (name ++ `sig))
       contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } }))
     [name ++ `coreSpec]
+  -- record that `mp` made this `coreSpec`, so that a caller's proof may read it from an importing
+  -- module, as it reads `g.Agrees`
+  modifyEnv fun env => recordContract env (name ++ `coreSpec) name
   -- externs are answered by the oracle and have no spec in the environment
   let env ← getEnv
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
@@ -991,7 +1161,8 @@ def reservedNames (name : Name) : List Name :=
   [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost,
     name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
     name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
-    name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le]
+    name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
+    name ++ `pre_of_isSome]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
 equation lemmas of one of them, is already taken, public or private, because `mp` would then take
@@ -1027,8 +1198,9 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
                                     body := { info.body with params := generic.map (·.2) } }
   -- a function that calls an extern, directly or through a callee, has no normal form
   let env ← getEnv
-  let info := { info with effectful := info.callees.any fun c => (findFn? env c).any (·.effectful) }
-  unless info.effectful do defineNormalForm info.toFnDecl body
+  let info := { info with
+    effectful := info.callees.any fun c => (findFn? env c).any (·.effectful)
+    hasRequires := requires?.isSome && generic.isEmpty }
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
@@ -1043,6 +1215,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     let post ← generalizeVars (← elabContract (info.params ++ [(`result, info.result)] ++ primed)
       ensures?)
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+  unless info.effectful do defineNormalForm info.toFnDecl body (guarded := info.hasRequires)
   let cost? : Option Term := stx[7].getOptional?.map fun c => ⟨c[1]⟩
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
@@ -1052,17 +1225,24 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
   unless info.effectful || !stated do withNamedQuotContext name "denote" (defineDenoteStatement info)
   modifyEnv fun env => addLocalFn env info
+  if stated then provePreOfSome info
   -- try to prove the specification of the normal form, then the Core statements
-  let specMsg ← if info.effectful then pure none else
-    proveSpec info.toFnDecl (← liftTermElabM (autoTactic info.toFnDecl (loopCount body) info.callees))
-  let coreMsgs ← if stated then proveCore info info.callees else recordUnstated info
+  let auto ← liftTermElabM (autoTactic info.toFnDecl (loopCount body) info.callees)
+  let specMsg ← if info.effectful then pure none else proveSpec info.toFnDecl auto
+  let coreMsgs ← if stated then
+      proveCore info info.callees (if info.effectful then none else some auto)
+    else recordUnstated info
   sealBodies info.toFnDecl
   setGenericScope []
   let msgs := specMsg.toList ++ coreMsgs
   let hint := if specMsg.isSome then
       [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
   unless msgs.isEmpty do
-    logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+    -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
+    if ← safeLeftWithSpec info then
+      logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+    else
+      logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
 
 /-- `tac` with each identifier that names the normal form `f` replaced by the definition that
 holds its body, which the goals of `f`'s own proofs name. -/
@@ -1096,7 +1276,10 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
     let msgs ← if coreStated (← getEnv) info then proveCore info info.callees
       else recordUnstated info
     unless msgs.isEmpty do
-      logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
+      if ← safeLeftWithSpec info then
+        logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
+      else
+        logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
   setGenericScope []
 
 end Millipede.Meta
