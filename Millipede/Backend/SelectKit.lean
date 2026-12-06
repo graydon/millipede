@@ -307,6 +307,8 @@ def select [Repr R] (fn : Lin.Fn (Loc R)) : Except String (List I) := do
   if fn.results > kit.conv.results.length then
     ctx.refuse s!"{fn.results} result words, where at most {kit.conv.results.length} return in registers"
   if let some fault := kit.frameCheck ctx.frame fn.params.length then ctx.refuse fault
+  if ctx.frame.stackBytes + 8 * fn.params.length ≥ 2 ^ 63 then
+    ctx.refuse s!"{fn.params.length} parameter words, whose stack words wrap around memory"
   if let some fault := ctx.live.check (kit.conv.callerSaved.map kit.regNum)
       (fn.params.map kit.locIndex) then
     ctx.refuse fault
