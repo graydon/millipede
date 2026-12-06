@@ -8,23 +8,17 @@ public import Millipede.Compile.FlatSem
 
 A Lin function runs one instruction at a time over a state that holds the index of the next
 instruction, the word at every location, the byte memory and the world. The semantics is generic
-in the type `L` of locations, so it serves Lin over frame slots `Nat` before register allocation
-and Lin over `Loc R` after it, and in the width of a word.
+in the type `L` of locations, so it serves Lin over frame slots before register allocation and
+over `Loc R` after it, and in the width of a word.
 
-A jump goes to the index of its label in the function's code. A call names a symbol, and its
-meaning comes from the call environment of the setting, so a call to a function of the same
-module is run exactly as a call to an import. After a call every location the setting marks as
-clobbered holds a junk word, which models the caller-saved registers of a machine, and before
-allocation no location is clobbered. The junk words differ from call to call, because the state
-counts the calls and system calls made so far and the setting gives junk words for each count. A
-system call is made as `SyscallSpec.perform` says and destroys no location. Words, accesses,
-calls and system calls mean what they mean in Flat, through `Millipede.Compile.Syscall`, and a
-`tick` charges cost as in Flat.
+A jump goes to the index of its label. A call names a symbol whose meaning the setting gives, so
+a call within the module runs exactly as a call to an import. After a call every location the
+setting marks as clobbered holds a junk word, which models the caller-saved registers, and the
+junk differs from call to call because the state counts the calls made so far. Words, accesses,
+calls and system calls mean what they mean in Flat, through `Millipede.Compile.Syscall`.
 
 `step` gives the next configuration or `none` when the function is stuck, `runSteps` runs a
-number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`. A run adds the
-fresh writable region of the function's data block to memory at entry and removes it at return,
-as a run of Flat does.
+number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`.
 -/
 
 @[expose] public section

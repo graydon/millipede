@@ -6,24 +6,19 @@ public import Millipede.Compile.Syscall
 /-!
 # The semantics of Flat
 
-The meaning of a Flat function, given as a definitional interpreter `exec` that runs a statement
-from a state with a budget of fuel. A word is a `BitVec` of the target's width, which is a
-parameter of the semantics, so one semantics serves every target. Memory is the
-byte memory `Millipede.Memory`, and the world records the extern calls made so far.
+The meaning of a Flat function is a definitional interpreter, `exec`, that runs a statement from
+a state with a budget of fuel. A word is a `BitVec` of the target's width, which is a parameter,
+so one semantics serves every target.
 
 A run takes its frame's data block at an address given from outside, which models the stack
-oracle: a theorem about a pass holds for every such address whose bytes are writable, so the
-compiled code may be placed wherever the machine's stack puts it. A call names its callee by
-symbol, and an environment gives each symbol a meaning on argument words and memory, so a
-function is run and proved without the bodies of the functions it calls. A system call is one
-event in the world, and the target's `SyscallSpec` says which bytes it reads and writes. The
-meaning of words, accesses, calls and system calls is shared with Lin through
-`Millipede.Compile.Syscall`.
+oracle, so a theorem about a pass holds wherever the machine's stack puts the frame. A call names
+its callee by symbol and an environment gives the symbol its meaning, so a function is run and
+proved without the bodies of the functions it calls. Words, accesses, calls and system calls mean
+what `Millipede.Compile.Syscall` says, as they do in Lin.
 
-The interpreter is a function, so every run is deterministic, and `exec_fuel_mono` shows that
-more fuel never changes an outcome that did not run out of fuel. Together these make the
-semantics convenient for forward simulation: a proof exhibits one fuel for which the target
-reaches the outcome of the source.
+The interpreter is a function, so every run is deterministic, and `exec_fuel_mono` shows that more
+fuel never changes an outcome that did not run out of fuel. A forward simulation therefore exhibits
+one fuel for which the target reaches the outcome of the source.
 -/
 
 @[expose] public section
@@ -167,12 +162,6 @@ inductive RunResult (width : Nat) where
 other slot zero, and the data block at `dataAddr`. -/
 def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
-
-/-- Whether `dataAddr` is a placement of the data block of `fn` that the stack oracle may give:
-aligned, and with no region of the caller's memory overlapping the block. A theorem about a pass
-holds for every placement. -/
-def Fn.placementOk (fn : Fn) (mem : Memory) (dataAddr : Nat) : Bool :=
-  dataAddr % fn.dataAlign == 0 && (enterFrame mem dataAddr fn.dataBytes).isSome
 
 /-- Run a function on its argument words from `world` and `mem`, with its data block at
 `dataAddr`. The block is a fresh writable region added at entry and removed at return, as

@@ -7,18 +7,15 @@ public import Millipede.Compile.LinSem
 # Correctness of linearize
 
 `Linearize.correct` proves `Linearize.Correctness`: when a Flat function returns, its linearized
-code run under the Lin semantics returns the same result words, memory, events and cost. The Lin
-run uses the Flat context's calls, oracle and system calls, the same data block, and no location
-is destroyed by a call.
+code returns the same result words, memory, events and cost under the Lin semantics, with the
+Flat context's calls, oracle and system calls and the same data block.
 
-The proof is a forward simulation. A Flat state corresponds to the Lin state with the same slots,
-memory, world and cost, at the index in the code that the simulation is at. `exec_sim` shows, by
-induction on the fuel of the Flat interpreter, that when the code of a statement lies at index
-`pc` of the function's code, the Lin code from `pc` reaches the state that corresponds to the
-statement's outcome: the index just past its code when it falls through, the label of the
-enclosing `block` or `loop` when it branches, and the return when it returns. A jump finds its
-label because `stmt_labels` shows that the labels a statement places are distinct, so
-`findLabel_of_getElem?` finds each one where it was placed.
+The proof is a forward simulation in which a Flat state corresponds to the Lin state with the same
+slots, memory, world and cost. `exec_sim` shows, by induction on the fuel, that the Lin code of a
+statement reaches the state that corresponds to the statement's outcome: the end of its code when
+it falls through, the label of the enclosing `block` or `loop` when it branches, and the return
+when it returns. A jump finds its label because `stmt_labels` shows that the labels are distinct,
+so `findLabel_of_getElem?` finds each where it was placed.
 -/
 
 @[expose] public section
@@ -50,9 +47,8 @@ def labelsOf {L : Type} (code : List (Instr L)) : List Nat := code.filterMap lab
 
 /-- A label placed at some index of the code is among the code's labels. -/
 theorem mem_labelsOf {L : Type} {code : List (Instr L)} {pc l : Nat}
-    (h : code[pc]? = some (.label l)) : l ∈ labelsOf code := by
-  simp only [labelsOf, List.mem_filterMap]
-  exact ⟨.label l, List.mem_of_getElem? h, rfl⟩
+    (h : code[pc]? = some (.label l)) : l ∈ labelsOf code :=
+  List.mem_filterMap.mpr ⟨.label l, List.mem_of_getElem? h, rfl⟩
 
 /-- In code whose labels are distinct, `findLabel` finds a label at the index where it is
 placed. -/
@@ -169,11 +165,9 @@ theorem Reaches.trans {lin : LinCode width} {start middle finish : Config Nat wi
     Reaches lin start finish :=
   let ⟨n, hn⟩ := first; let ⟨m, hm⟩ := second; ⟨n + m, by rw [Lin.runSteps_add, hn]; exact hm⟩
 
-theorem Reaches.single {lin : LinCode width}
-    {state : Lin.State Nat width} {finish : Config Nat width}
-    (h : Lin.step lin.setting lin.code state = some finish) :
-    Reaches lin (.running state) finish :=
-  ⟨1, by simp [runSteps, h]⟩
+theorem Reaches.single {lin : LinCode width} {state : Lin.State Nat width}
+    {finish : Config Nat width} (h : Lin.step lin.setting lin.code state = some finish) :
+    Reaches lin (.running state) finish := ⟨1, by simp [runSteps, h]⟩
 
 /-- What the Lin code from `start` does when the Flat statement whose code ends at index `pcEnd`
 has the outcome `outcome`. It reaches the corresponding state at `pcEnd` when the statement falls
@@ -194,9 +188,8 @@ def Matches (lin : LinCode width) (targets : List Nat)
   | .outOfFuel => True
 
 /-- A run that first reaches `middle` and then does what an outcome says does what it says. -/
-theorem Matches.pre {lin : LinCode width}
-    {targets : List Nat} {start middle : Lin.State Nat width} {pcEnd : Nat}
-    {outcome : Flat.Outcome width}
+theorem Matches.pre {lin : LinCode width} {targets : List Nat} {start middle : Lin.State Nat width}
+    {pcEnd : Nat} {outcome : Flat.Outcome width}
     (first : Reaches lin (.running start) (.running middle))
     (rest : Matches lin targets middle pcEnd outcome) :
     Matches lin targets start pcEnd outcome := by
@@ -254,39 +247,28 @@ theorem matches_finishCall {lin : LinCode width} {targets : List Nat} {st : Flat
     · trivial
 
 /-- The end index of a matched outcome can be restated by an equal one. -/
-theorem Matches.congr_pc {lin : LinCode width}
-    {targets : List Nat} {start : Lin.State Nat width} {pcEnd pcEnd' : Nat}
-    {outcome : Flat.Outcome width} (same : pcEnd = pcEnd')
-    (h : Matches lin targets start pcEnd outcome) :
-    Matches lin targets start pcEnd' outcome := same ▸ h
+theorem Matches.congr_pc {lin : LinCode width} {targets : List Nat} {start : Lin.State Nat width}
+    {pcEnd pcEnd' : Nat} {outcome : Flat.Outcome width} (same : pcEnd = pcEnd')
+    (h : Matches lin targets start pcEnd outcome) : Matches lin targets start pcEnd' outcome :=
+  same ▸ h
 
 /-- When the code from `pcMid` reaches `pcEnd` without changing the state, an outcome that
 falls through at `pcMid` falls through at `pcEnd`, and every other outcome is unchanged. -/
-theorem Matches.post {lin : LinCode width}
-    {targets : List Nat} {start : Lin.State Nat width} {pcMid pcEnd : Nat}
-    {outcome : Flat.Outcome width}
+theorem Matches.post {lin : LinCode width} {targets : List Nat} {start : Lin.State Nat width}
+    {pcMid pcEnd : Nat} {outcome : Flat.Outcome width}
     (rest : Matches lin targets start pcMid outcome)
     (after : ∀ (st' : Flat.State width) (calls : Nat),
-      Reaches lin (.running (toLin st' pcMid calls))
-        (.running (toLin st' pcEnd calls))) :
+      Reaches lin (.running (toLin st' pcMid calls)) (.running (toLin st' pcEnd calls))) :
     Matches lin targets start pcEnd outcome := by
   cases outcome with
   | normal st' => exact ⟨rest.1, rest.2.imp fun calls reach => reach.trans (after st' calls)⟩
   | _ => exact rest
 
 /-- A label instruction steps to the next index. -/
-theorem reaches_label {lin : LinCode width}
-    {pc label : Nat} (st : Flat.State width) (calls : Nat)
-    (h : lin.code[pc]? = some (.label label)) :
+theorem reaches_label {lin : LinCode width} {pc label : Nat} (st : Flat.State width)
+    (calls : Nat) (h : lin.code[pc]? = some (.label label)) :
     Reaches lin (.running (toLin st pc calls)) (.running (toLin st (pc + 1) calls)) :=
   Reaches.single (by simp [Lin.step, toLin, h, Lin.State.next])
-
-/-- A jump steps to the index of its label. -/
-theorem reaches_jmp {lin : LinCode width}
-    {pc label target : Nat} (st : Flat.State width) (calls : Nat)
-    (h : lin.code[pc]? = some (.jmp label)) (found : findLabel lin.code label = some target) :
-    Reaches lin (.running (toLin st pc calls)) (.running (toLin st target calls)) :=
-  Reaches.single (by simp [Lin.step, toLin, h, Lin.State.jump, found])
 
 /-! ## The simulation of statements -/
 
@@ -346,7 +328,8 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
           (hElse ▸ hat.tail.left) addr
         rw [hElse] at elseSim
         refine Matches.pre (Reaches.single ?_) (Matches.post elseSim fun st' calls' =>
-          (reaches_jmp st' calls' atJmp findEnd).trans (reaches_label st' calls' atEnd))
+          (Reaches.single (by simp [Lin.step, toLin, atJmp, Lin.State.jump, findEnd])).trans
+            (reaches_label st' calls' atEnd))
         simp [Lin.step, toLin, hat.head, isZero, Lin.State.next]
       · next nonZero =>
         -- the `jnz` jumps to the label of the then-branch
