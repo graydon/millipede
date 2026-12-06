@@ -142,6 +142,88 @@ def stackNeeds {L : Type} (frameBytes : Lin.Fn L → Nat) (fns : List (Lin.Fn L)
       ((known.find? (·.1 = sym)).map (·.2)).join
     (fn.name, (maxKnown callees).map (frameBytes fn + ·)) :: known) []
 
+/-! ## Cost -/
+
+mutual
+/-- The number of nodes of a Core term. -/
+def expNodes : Core.Exp → Nat
+  | .letIn _ bound body => 1 + expNodes bound + expNodes body
+  | .assign _ rhs => 1 + expNodes rhs
+  | .seq first second => 1 + expNodes first + expNodes second
+  | .ite _ thenBranch elseBranch => 1 + expNodes thenBranch + expNodes elseBranch
+  | .matchEnum _ arms => 1 + armNodes arms
+  | .switch _ _ arms dflt => 1 + armNodes arms + expNodes dflt
+  | .loop _ _ _ _ body => 1 + expNodes body
+  | _ => 1
+/-- The number of nodes of the arms of a `match`. -/
+def armNodes : Core.ExpList → Nat
+  | .nil => 0
+  | .cons arm rest => expNodes arm + armNodes rest
+end
+
+mutual
+/-- The types a Core term names. -/
+def expTypes : Core.Exp → List Core.Ty
+  | .letIn ty bound body => ty :: (expTypes bound ++ expTypes body)
+  | .mk ty _ | .ctor ty _ _ => [ty]
+  | .call _ sig _ => sig.result :: sig.params
+  | .assign _ rhs => expTypes rhs
+  | .seq first second => expTypes first ++ expTypes second
+  | .ite _ thenBranch elseBranch => expTypes thenBranch ++ expTypes elseBranch
+  | .matchEnum _ arms => armTypes arms
+  | .switch _ _ arms dflt => armTypes arms ++ expTypes dflt
+  | .loop _ _ _ _ body => expTypes body
+  | _ => []
+/-- The types the arms of a `match` name. -/
+def armTypes : Core.ExpList → List Core.Ty
+  | .nil => []
+  | .cons arm rest => expTypes arm ++ armTypes rest
+end
+
+/-- The most words of any type that functions name in their signatures and bodies, or that the
+root has. -/
+def maxWords (width : Core.Width) (root : Core.Ty) (fns : List Core.Fn) : Nat :=
+  let tys : List Core.Ty :=
+    root :: fns.flatMap fun fn => fn.sig.result :: fn.sig.params ++ expTypes fn.body
+  (tys.map fun ty => (ty.size width + 7) / 8).foldl max 0
+
+/-- The sum of some numbers, or `none` when one of them is unknown. -/
+def sumKnown : List (Option Nat) → Option Nat
+  | [] => some 0
+  | none :: _ => none
+  | some n :: rest => (sumKnown rest).map (n + ·)
+
+/-- The bound on the machine instructions of one call of each function of a list under a cost
+model, as `Core.Fn.costBound` gives it with each callee's bound in place of its declared cost. A
+function calls only functions before it, and a call of any other symbol makes the bound unknown.
+The result lists the functions last first. -/
+def callCosts (model : Core.CostModel) (width : Core.Width) (fns : List Core.Fn) :
+    List (String × Option Nat) :=
+  fns.foldl (fun known fn =>
+    let bound : Core.LinExpr := fn.costBound model width
+    let callees : List (Option Nat) := bound.terms.map fun term =>
+      (((known.find? (·.1 = term.1)).map (·.2)).join).map (term.2 * ·)
+    (fn.name, (sumKnown callees).map (bound.const + ·)) :: known) []
+
+/-- The least power of two at or above a number, to which the build rounds its step bound so that
+small edits of a body rarely change it. -/
+def powerOfTwoAbove (n : Nat) : Nat := 2 ^ Nat.log2 (2 * n - 1)
+
+/-- Check that the selected code of every function is no longer than the cost model allows for
+one pass over its body: its node count times the cost of a node, and the call's entry and exit.
+A longer function would show that the model undercounts. -/
+def checkCodeLengths (toolchain : Toolchain) (model : Core.CostModel) (fns : List Core.Fn)
+    (allocated : List (Lin.Fn (Lin.Loc toolchain.Reg))) : Except String Unit := do
+  for fn in allocated do
+    match fns.find? (·.name = fn.name) with
+    | none => pure ()
+    | some core =>
+      let length ← toolchain.codeLength fn
+      let allowed : Nat := model.node toolchain.width core.body * expNodes core.body + model.entry
+      if allowed < length then
+        throw s!"build: the cost model allows {allowed} instructions for one pass over \
+          {fn.name}, whose code has {length}"
+
 /-- What `build` gives for a program. This is data. -/
 structure Build where
   /-- the relocatable object of each module, then of the start module and of the entry stub -/
@@ -153,8 +235,9 @@ structure Build where
   /-- the bytes of stack the program needs below the stack pointer it starts with, when every
   function it calls is compiled by Millipede -/
   stackBound : Option Nat
-  /-- the most instructions one call of `init` or `step` runs; not computed yet, because the cost
-  model is not built -/
+  /-- a bound on the instructions the machine runs for one call of `init` or `step`, the reactor's
+  own instructions included, rounded up to a power of two, when every function the program calls
+  is compiled by Millipede -/
   stepBound : Option Nat
 
 /-- Compile and link a program for a toolchain, or refuse it with a message. The reactor's
@@ -180,9 +263,18 @@ def build (toolchain : Toolchain) (program : Program) : Except String Build := d
   let image ← toolchain.objectFormat.link objects { entry := toolchain.entrySymbol }
   let needs := stackNeeds toolchain.frameBytes (modules.flatMap (·.allocated.fns))
   let need (sym : String) : Option Nat := ((needs.find? (·.1 = sym)).map (·.2)).join
+  -- the bound on instructions, from the Core functions after the Core passes
+  let coreFns : List Core.Fn := modules.flatMap (·.core)
+  let model : Core.CostModel :=
+    toolchain.costModel (maxWords toolchain.width program.root coreFns)
+  checkCodeLengths toolchain model coreFns (modules.flatMap (·.allocated.fns))
+  let costs := callCosts model toolchain.width coreFns
+  let cost (sym : String) : Option Nat := ((costs.find? (·.1 = sym)).map (·.2)).join
+  let stub : Nat × Nat := toolchain.stubSteps rootBytes
   return { objects, image, executable := toolchain.objectFormat.writeExecutable image,
            stackBound := (maxKnown [need program.init, need program.step]).map
              (toolchain.stubStack rootBytes + ·),
-           stepBound := none }
+           stepBound := (maxKnown [(cost program.init).map (stub.1 + ·),
+             (cost program.step).map (stub.2 + ·)]).map powerOfTwoAbove }
 
 end Millipede.Link

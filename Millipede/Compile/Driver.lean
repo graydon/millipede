@@ -49,6 +49,9 @@ def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat
 /-- What compiling one module gives: the module after register allocation, from which the build
 computes the stack each function needs, and the relocatable object. This is data. -/
 structure Compiled (toolchain : Toolchain) where
+  /-- the Core module after the Core passes, which the build's cost bounds are computed from; empty
+  when the module was compiled from Flat -/
+  core : List Core.Fn := []
   /-- the module after the branch pass and register allocation -/
   allocated : Lin.Module (Lin.Loc toolchain.Reg)
   /-- the relocatable object -/
@@ -71,7 +74,8 @@ def compileModuleParts (toolchain : Toolchain) (imported : List Core.Fn) (module
   let checked ← stage "check" (checkModule toolchain.width module)
   let rewritten ← stage "core passes" (corePasses imported checked)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
-  compileFlatParts toolchain flatModule
+  let compiled ← compileFlatParts toolchain flatModule
+  return { compiled with core := rewritten.fns }
 
 /-- Compile a Flat module to a relocatable object. -/
 def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object :=

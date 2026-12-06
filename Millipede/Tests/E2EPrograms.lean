@@ -165,35 +165,53 @@ structure MachineRun where
   exitStatus : Option Nat
   /-- the least value `rsp` held -/
   lowestRsp : Nat
+  /-- the number of instructions the machine ran -/
+  steps : Nat
   deriving DecidableEq, Repr
 
-/-- Run the machine for at most `fuel` steps from `state`, tracking the least stack pointer. -/
-def runMachine (env : X64.MachEnv) : Nat → X64.MachState → Nat → MachineRun
-  | 0, state, lowest => ⟨state.world, state.exitStatus, lowest⟩
-  | fuel + 1, state, lowest =>
+/-- Run the machine for at most `fuel` steps from `state`, tracking the least stack pointer and
+counting the steps after `taken`. -/
+def runMachine (env : X64.MachEnv) : Nat → X64.MachState → Nat → Nat → MachineRun
+  | 0, state, lowest, taken => ⟨state.world, state.exitStatus, lowest, taken⟩
+  | fuel + 1, state, lowest, taken =>
     let rsp : Nat := ((state.regs .rsp).map BitVec.toNat).getD 0
     let lowest : Nat := min lowest rsp
     match X64.step env state with
-    | some next => runMachine env fuel next lowest
-    | none => ⟨state.world, state.exitStatus, lowest⟩
+    | some next => runMachine env fuel next lowest (taken + 1)
+    | none => ⟨state.world, state.exitStatus, lowest, taken⟩
 
 /-- Build a program, load it and run it on the machine model with the oracle of the source runs,
 giving the run and the build's stack bound. -/
-def machineRun (program : Link.Program) : Option (MachineRun × Option Nat) := do
+def machineRun (program : Link.Program) : Option (MachineRun × Link.Build) := do
   let built ← (Link.build X64.linuxToolchain program).toOption
   let loaded ← (Loader.load loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
-  return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop, built.stackBound)
+  return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop 0, built)
+
+/-- The number of calls of `init` and `step` the source reactor of a program makes before it
+ends, within `fuel` calls. -/
+def reactorCalls (program : Link.Program) : Nat → Link.Reactor.State → Nat
+  | 0, _ => 0
+  | _, .ended _ => 0
+  | fuel + 1, state =>
+    match Link.Reactor.transition .w64 zeroOracle linuxExits program state with
+    | none => 0
+    | some transition => 1 + reactorCalls program fuel transition.next
 
 /-- Whether the machine model's run of a program agrees with the source reactor's on the
-example: the same events, the process ended, and the stack pointer stayed within the bound.
-This checks the conclusion of `Link.Headline.Holds` on one complete run. -/
+example: the same events, the process ended, the stack pointer stayed within the stack bound,
+and the instructions stayed within the step bound for each call of `init` or `step`. This checks
+the conclusion of `Link.Headline.Holds` on one complete run. -/
 def machineAgrees (program : Link.Program) : Bool :=
-  match machineRun program, runFromStart program with
-  | some (run, some bound), some (events, true) =>
-    run.events == events && run.exitStatus.isSome &&
-      loadConfig.stackTop - bound ≤ run.lowestRsp
-  | _, _ => false
+  match machineRun program, runFromStart program, Link.Reactor.start .w64 program with
+  | some (run, built), some (events, true), some start =>
+    match built.stackBound, built.stepBound with
+    | some stack, some step =>
+      run.events == events && run.exitStatus.isSome &&
+        loadConfig.stackTop - stack ≤ run.lowestRsp &&
+        run.steps ≤ reactorCalls program 10 start * step
+    | _, _ => false
+  | _, _, _ => false
 
 #guard machineAgrees countdown
 #guard machineAgrees hello

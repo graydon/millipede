@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Value
+public import Millipede.Core.Cost
 public import Millipede.Compile.LinSyntax
 public import Millipede.Compile.Syscall
 public import Millipede.Object.Loader
@@ -79,6 +80,14 @@ structure Toolchain where
   entryStub : ReactorStub → Except String Obj.Object
   /-- the bytes of stack the reactor's own frame occupies, for a root of the given size -/
   stubStack : Nat → Nat
+  /-- the instructions the reactor runs before its call of `init`, and around each call of
+  `step`, for a root of the given size -/
+  stubSteps : Nat → Nat × Nat
+  /-- the cost model: the machine instructions one Core node may take, given the most words of
+  any type of the program, and the instructions of a call's entry and exit -/
+  costModel : Nat → Core.CostModel
+  /-- the number of machine instructions selection gives for an allocated function -/
+  codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
   /-- whether an extern call ends the process -/
   exits : ExternCall → Bool
 
@@ -138,6 +147,24 @@ def reactorInstrs (stub : ReactorStub) : List Instr :=
 /-- The bytes of stack the reactor's frame occupies: the saved `rbp` and the reserve. -/
 def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
 
+/-- The instructions the reactor runs before it calls `init`, its call included, and on each
+round of its loop, the call of `step` included. -/
+def reactorSteps (rootBytes : Nat) : Nat × Nat :=
+  (12 + rootBytes / 8 + rootBytes % 8, 3)
+
+/-- The cost model of x86-64, a generous bound rather than a count: each Core node may take
+`64 + 16 * words` instructions, where `words` is the most words of any type of the program, which
+bounds the copies of an aggregate, and each call 128 instructions for its entry, exit and the
+moves of its arguments. The build checks that the code of every function is no longer than this
+allows for one pass over its body. -/
+def costModel (words : Nat) : Core.CostModel :=
+  { node := fun _ _ => 64 + 16 * words, entry := 128 }
+
+/-- The number of instructions selection gives for an allocated function, labels left out. -/
+def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
+  let instrs ← select fn
+  return (instrs.filter fun | .label _ => false | _ => true).length
+
 /-- The object of the reactor, which defines `_start` and imports `init` and `step`. -/
 def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
   if 2 ^ 31 ≤ rootReserve stub.rootBytes then throw "the root is too large for the reactor's frame"
@@ -161,6 +188,9 @@ def linuxToolchain : Toolchain where
   entrySymbol := "_start"
   entryStub := reactorObject
   stubStack := reactorStack
+  stubSteps := reactorSteps
+  costModel := costModel
+  codeLength := codeLength
   exits := fun call => match call.name with
     | .syscall number => linuxSyscallExits number
     | .cfn _ => false
