@@ -1186,7 +1186,6 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
     head store
     (fun m hm word hw => by
       obtain ⟨loc, hloc, e⟩ := paramSpot _ (dstParam m hm)
-      have _frameWord := (spot_ok fn loc (locs loc hloc) stackFits).2 word (e.trans hw)
       cases loc with
       | reg r => simp [SelCtx.spot] at e; rw [← e] at hw; cases hw
       | stack n =>
@@ -1224,5 +1223,347 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
     exact ((spot_ok fn loc (locs loc hloc) stackFits).1 r (e.trans hr)).1
   · simp only [body, BitVec.toNat_ofNat]; omega
   · simp only [body, BitVec.toNat_ofNat]; omega
+
+/-! ## Agreement at entry -/
+
+theorem inRange_false {low count a : Nat} :
+    inRange low count a = false ↔ a < low ∨ low + count ≤ a := by
+  simp [inRange]; omega
+
+theorem inRange_true {low count a : Nat} : inRange low count a = true ↔ low ≤ a ∧ a < low + count := by
+  simp [inRange]
+
+/-- Lin's entry state: the parameters set to the argument words, and the caller's memory with the
+data block's region added. -/
+theorem fn_entry_some {setting : Lin.Setting (Loc Reg) 64} {fn : Lin.Fn (Loc Reg)}
+    {args : List (Word 64)} {mem : Memory} {world : World} {lin : Lin.State (Loc Reg) 64}
+    (h : fn.entry setting args mem world = some lin) :
+    ∃ vals, Lin.setVals (setting.junk 0) fn.params args = some vals ∧ lin.pc = 0 ∧
+      lin.vals = vals ∧ lin.world = world ∧ lin.mem.bytes = mem.bytes ∧
+      lin.mem.regions = frameRegion setting.dataAddr fn.dataBytes :: mem.regions := by
+  simp only [Lin.Fn.entry, enterFrame, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+  obtain ⟨entryMem, hmem, vals, hvals, rfl⟩ := h
+  split at hmem
+  · cases hmem; exact ⟨vals, hvals, rfl, rfl, rfl, rfl, rfl⟩
+  · cases hmem
+
+theorem Region.contains_true {r : Region} {a : Nat} (h : r.contains a = true) :
+    r.base ≤ a ∧ a < r.base + r.size := by
+  unfold Region.contains at h
+  simp only [Bool.and_eq_true] at h
+  exact ⟨of_decide_eq_true h.1, of_decide_eq_true h.2⟩
+
+theorem readable_cons {mem : Memory} {region : Region} {rest : List Region} {a : Nat}
+    (regions : mem.regions = region :: rest) (h : mem.readable a 1 = true) :
+    region.contains a = true ∨ ∃ r ∈ rest, r.contains a = true := by
+  simp [Memory.readable, regions] at h
+  simpa using h
+
+theorem writable_cons {mem : Memory} {region : Region} {rest : List Region} {a : Nat}
+    (regions : mem.regions = region :: rest) (h : mem.writable a 1 = true) :
+    region.contains a = true ∨ ∃ r ∈ rest, r.writable = true ∧ r.contains a = true := by
+  simp [Memory.writable, regions] at h
+  rcases h with h | h
+  · exact .inl h.2
+  · exact .inr h
+
+/-- **The prologue leaves a state that agrees with Lin's entry.** -/
+theorem entry_agrees (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : SelectOk fn instrs)
+    (distinct : allDistinct (fn.params.map (SelCtx.ofFn fn).spot) = true)
+    (fits : (Frame.ofFn fn).stackBytes + 8 * fn.params.length < 2 ^ 31)
+    (env : MachEnv) (calls : CallEnv 64) (junk : Nat → Loc Reg → Word 64) (entry head mach : MachState)
+    (rsp retAddr : BitVec 64) (need : Nat) (args : List (BitVec 64)) (linMem : Memory)
+    (callerHidden : Nat → Bool) (lin : Lin.State (Loc Reg) 64)
+    (hneed : (Frame.ofFn fn).stackBytes ≤ need)
+    (ok : EntryOk entry.rip.toNat args retAddr need entry rsp)
+    (view : MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a))
+    (hlin : fn.entry (frameSetting env calls fn
+        (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden) junk) args
+      (withMachineBlock linMem entry.mem
+        (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes + (Frame.ofFn fn).dataOffset)
+        (Frame.ofFn fn).dataBytes) entry.world = some lin)
+    (done : HeadDone (Frame.ofFn fn) rsp entry head)
+    (values : ∀ i (h : i < fn.params.length) (h' : i < args.length),
+        mach.spotValue ((SelCtx.ofFn fn).spot fn.params[i]) = some args[i])
+    (writes : Writes (.r11 :: .r10 :: (fn.params.map (SelCtx.ofFn fn).spot).flatMap Spot.regs)
+        ((fn.params.map (SelCtx.ofFn fn).spot).flatMap
+          (Spot.words (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)))) head mach) :
+    Agrees (SelCtx.ofFn fn) (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden) lin mach := by
+  have ctxFrame : (SelCtx.ofFn fn).frame = Frame.ofFn fn := rfl
+  have room := ok.stackRoom
+  have noWrap := ok.noWrap
+  have savedLen := savedRegs_length (Frame.ofFn fn)
+  have dataBelow := (Frame.ofFn fn).data_below_saved
+  have bodyLe : (Frame.ofFn fn).bodyBytes + 8 * (Frame.ofFn fn).savedRegs.length + 16 = (Frame.ofFn fn).stackBytes := by
+    unfold Frame.stackBytes Frame.rbpOffset; omega
+  have stackFits : (Frame.ofFn fn).stackBytes < 2 ^ 31 := by omega
+  have bodyNat : (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)).toNat = (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) := by simp only [BitVec.toNat_ofNat]; omega
+  obtain ⟨vals, hvals, linPc, linVals, linWorld, linBytes, linRegions⟩ := fn_entry_some hlin
+  -- the words the parameter moves write are spill slots, below the data block
+  have privateWord : ∀ w ∈ (fn.params.map (SelCtx.ofFn fn).spot).flatMap
+      (Spot.words (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))), (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) ≤ w ∧ w + 8 ≤ (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + (Frame.ofFn fn).dataOffset := by
+    intro w hw
+    simp only [List.mem_flatMap, List.mem_map] at hw
+    obtain ⟨_, ⟨loc, hloc, rfl⟩, hw⟩ := hw
+    cases loc with
+    | reg r => simp [SelCtx.spot, Spot.words] at hw
+    | stack n =>
+      simp only [SelCtx.spot, Spot.words, List.mem_singleton, Frame.spillMem] at hw
+      subst hw
+      have slot : n < (Frame.ofFn fn).spillSlots := by
+        simpa [locOk, Frame.ofFn] using
+          selOk.locs _ (List.mem_append_left _ hloc)
+      have := (Frame.ofFn fn).spill_below_data n slot
+      rw [wordAddr_nat, bodyNat]
+      simp only [show (SelCtx.ofFn fn).frame = (Frame.ofFn fn) from rfl]
+      rw [Nat.mod_eq_of_lt (by omega)]
+      omega
+  -- the machine's bytes are the entry's, but for the saved area and the spill slots
+  have savedBytes : ∀ a, ((rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + (Frame.ofFn fn).dataOffset ≤ a ∨ a < (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)) →
+      mach.mem.bytes a = savedBytesOf (Frame.ofFn fn) entry rsp a := by
+    intro a ha
+    rw [writes.bytes a fun w hw => by have := privateWord w hw; omega, done.mem]
+    rfl
+  have entryBytes : ∀ a, ((rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + (Frame.ofFn fn).dataOffset ≤ a ∧ a < (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + (Frame.ofFn fn).bodyBytes) ∨ a < (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) ∨
+      rsp.toNat ≤ a → mach.mem.bytes a = entry.mem.bytes a := by
+    intro a ha
+    rw [savedBytes a (by omega)]
+    exact pushedMem_bytes_apart _ _ _ _ _ (by simp; omega) (by simp; omega)
+  have regions : mach.mem.regions = entry.mem.regions := by
+    rw [writes.regions, done.mem, pushedMem_regions]
+  have stackWritable : ∀ a, rsp.toNat + 8 - need ≤ a → a < rsp.toNat + 8 →
+      mach.mem.writable a 1 = true := fun a lo hi => by
+    rw [Memory.writable_congr regions]; exact Memory.writable_sub room.2 (by omega) (by omega)
+  have notWritten : ∀ r, r ∈ Reg.rsp :: Reg.rbp :: calleeSaved.filter (· ∉ (Frame.ofFn fn).savedRegs) →
+      r ∉ Reg.r11 :: Reg.r10 :: (fn.params.map (SelCtx.ofFn fn).spot).flatMap Spot.regs := by
+    intro r hr hin
+    simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hin
+    rcases hin with rfl | rfl | ⟨_, ⟨loc, hloc, rfl⟩, hr'⟩
+    · simp [calleeSaved] at hr
+    · simp [calleeSaved] at hr
+    · cases loc with
+      | stack _ => simp [SelCtx.spot, Spot.regs] at hr'
+      | reg r' =>
+        simp only [SelCtx.spot, Spot.regs, List.mem_singleton] at hr'
+        subst hr'
+        have reserved := selOk.locs _ (List.mem_append_left _ hloc)
+        simp only [List.mem_cons, List.mem_filter] at hr
+        rcases hr with rfl | rfl | ⟨callee, notSaved⟩
+        · simp [locOk, reservedRegs] at reserved
+        · simp [locOk, reservedRegs] at reserved
+        · have saved : r ∈ (Frame.ofFn fn).savedRegs := by
+            simp only [Frame.ofFn, savedRegsOf, List.mem_filter, List.contains_iff_mem,
+              List.mem_append, List.mem_flatMap]
+            exact ⟨callee, .inl ⟨.reg r, hloc, by simp [locRegs]⟩⟩
+          simp [saved] at notSaved
+  have machRegs : ∀ r, r ∈ Reg.rsp :: Reg.rbp :: calleeSaved.filter (· ∉ (Frame.ofFn fn).savedRegs) →
+      mach.regs r = head.regs r := fun r hr => writes.regs r (notWritten r hr)
+  have frameAtRsp : (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden).rsp.toNat = (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) := bodyNat
+  refine
+    { live := fun loc live => ?_
+      rsp := (machRegs .rsp (by simp)).trans done.rspBody
+      mem := ?_
+      callerKept := fun a _ outside => by
+        simp only [FrameAt.ofEntry, inRange_false] at outside
+        exact entryBytes a (by omega)
+      savedKept := fun a inSaved => by
+        simp only [FrameAt.savedArea, inRange_true, frameAtRsp, ctxFrame] at inSaved
+        exact savedBytes a (by omega)
+      world := by rw [writes.world, done.world, linWorld]
+      running := by rw [writes.exitStatus, done.exitStatus, ok.running]
+      frameTop := by
+        rw [frameAtRsp]; show _ + (Frame.ofFn fn).stackBytes = rsp.toNat + 8; omega
+      stackWritable := ⟨by rw [frameAtRsp]; show rsp.toNat + 8 - need ≤ _; omega,
+        by
+          rw [Memory.writable_congr regions]
+          simpa [FrameAt.ofEntry, show rsp.toNat + 8 - (rsp.toNat + 8 - need) = need by omega]
+            using room.2⟩
+      noWrap := by simp only [FrameAt.ofEntry]; omega
+      defined := writes.defined done.defined
+      regions := regions
+      aligned := ok.aligned
+      savedDefined := fun r hr => by
+        simp only [List.mem_cons] at hr
+        rcases hr with rfl | hr
+        · rw [machRegs .rbp (by simp)]; exact done.rbp
+        · by_cases w : r ∈ Reg.r11 :: Reg.r10 ::
+              (fn.params.map (SelCtx.ofFn fn).spot).flatMap Spot.regs
+          · apply writes.defRegs
+            obtain ⟨ne, ne'⟩ := calleeSaved_ne hr
+            rw [done.regs r ne ne']; exact ok.savedDefined r (by simp [hr])
+          · rw [writes.regs r w]
+            obtain ⟨ne, ne'⟩ := calleeSaved_ne hr
+            rw [done.regs r ne ne']; exact ok.savedDefined r (by simp [hr])
+      unsavedKept := fun r callee notSaved => by
+        obtain ⟨ne, ne'⟩ := calleeSaved_ne callee
+        rw [ctxFrame] at notSaved
+        rw [machRegs r (by simp [callee, notSaved]), done.regs r ne ne']; rfl
+      leaveView := fun a h => by
+        rw [frameAtRsp, ctxFrame] at h
+        have regs : (leaveFrame lin.mem (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes +
+            (Frame.ofFn fn).dataOffset) (Frame.ofFn fn).dataBytes).regions = linMem.regions := by
+          simp only [leaveFrame, linRegions, frameSetting, frameAtRsp]
+          exact List.erase_cons_head _ _
+        have := (view.readable a (by simpa [Memory.readable, regs] using h)).2
+        simp only [Bool.or_eq_false_iff] at this
+        simpa [FrameAt.ofEntry, show rsp.toNat + 8 - (rsp.toNat + 8 - need) = need by omega]
+          using this.2 }
+  · -- a live location at entry is a parameter, whose word the moves placed
+    have check := selOk.live
+    simp only [LiveInfo.check] at check
+    split at check
+    · cases check
+    rename_i noOther
+    rw [linPc] at live
+    have inParams : loc ∈ fn.params := by
+      apply contains_map_locIndex.mp
+      apply Classical.byContradiction
+      intro notIn
+      apply noOther
+      simp only [List.any_eq_true]
+      exact ⟨locIndex loc, List.contains_iff_mem.mp live, by simpa using notIn⟩
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem inParams
+    obtain ⟨len, get⟩ := setVals_getElem hvals
+      (List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup distinct))
+    rw [linVals, get i hi (len ▸ hi)]
+    exact values i hi (len ▸ hi)
+  · -- Lin sees the data block and the caller's memory, which the prologue did not write
+    have dataAddr : (frameSetting env calls fn
+        (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden) junk).dataAddr =
+        rsp.toNat + 8 - (Frame.ofFn fn).stackBytes + (Frame.ofFn fn).dataOffset := by
+      simp only [frameSetting]; rw [frameAtRsp]
+    have stackRange : ∀ a, inRange (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden).low
+        ((FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden).top -
+          (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden).low) a =
+        inRange (rsp.toNat + 8 - need) need a := fun a => by
+      simp only [FrameAt.ofEntry]; congr 1; omega
+    have inData : ∀ a, (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden).inData
+        (SelCtx.ofFn fn).frame a = inRange (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes +
+          (Frame.ofFn fn).dataOffset) (Frame.ofFn fn).dataBytes a := fun a => by
+      simp only [FrameAt.inData, frameAtRsp, ctxFrame]
+    have outsideBlock : ∀ a, inRange (rsp.toNat + 8 - need) need a = false →
+        lin.mem.bytes a = linMem.bytes a := fun a out => by
+      rw [inRange_false] at out
+      rw [linBytes]
+      simp only [withMachineBlock]
+      rw [ite_eq_right_iff.mpr (by omega)]
+    rw [dataAddr, show fn.dataBytes = (Frame.ofFn fn).dataBytes from rfl] at linRegions
+    refine ⟨fun a notHidden => ?_, fun a h => ?_, fun a h => ?_⟩
+    · simp only [FrameAt.hidden, stackRange, inData] at notHidden
+      split at notHidden
+      · rename_i inStack
+        simp only [Bool.not_eq_false', inRange_true] at notHidden inStack
+        rw [entryBytes a (.inl (by omega)), linBytes]
+        simp only [withMachineBlock]
+        rw [ite_eq_left_iff.mpr (by omega)]
+      · rename_i inStack
+        simp only [Bool.not_eq_true] at inStack
+        rw [outsideBlock a inStack, ← view.agree a
+          (by simp only [Bool.or_eq_false_iff]; exact ⟨notHidden, inStack⟩)]
+        rw [inRange_false] at inStack
+        exact entryBytes a (by omega)
+    · rcases readable_cons linRegions h with inBlock | ⟨region, mem, contains⟩
+      · have inBlock := Region.contains_true inBlock
+        simp only [frameRegion] at inBlock
+        refine ⟨Memory.readable_of_writable (stackWritable a (by omega) (by omega)), ?_⟩
+        simp only [FrameAt.hidden, stackRange, inData]
+        rw [ite_eq_left_iff.mpr (fun h => absurd (inRange_true.mpr ⟨by omega, by omega⟩) h),
+          inRange_true.mpr ⟨by omega, by omega⟩]
+        rfl
+      · have linReadable : linMem.readable a 1 = true := by
+          simp only [Memory.readable, List.range_one, List.all_cons, List.all_nil, Bool.and_true,
+            Nat.add_zero, List.any_eq_true]
+          exact ⟨region, mem, contains⟩
+        obtain ⟨machReadable, notHidden⟩ := view.readable a linReadable
+        simp only [Bool.or_eq_false_iff] at notHidden
+        refine ⟨by simpa [Memory.readable, regions] using machReadable, ?_⟩
+        simp only [FrameAt.hidden, stackRange, notHidden.2]
+        exact notHidden.1
+    · rcases writable_cons linRegions h with inBlock | ⟨region, mem, writable, contains⟩
+      · have inBlock := Region.contains_true inBlock
+        simp only [frameRegion] at inBlock
+        exact stackWritable a (by omega) (by omega)
+      · have linWritable : linMem.writable a 1 = true := by
+          simp only [Memory.writable, List.range_one, List.all_cons, List.all_nil, Bool.and_true,
+            Nat.add_zero, List.any_eq_true, Bool.and_eq_true]
+          exact ⟨region, mem, writable, contains⟩
+        rw [Memory.writable_congr regions]
+        exact view.writable a linWritable
+
+/-! ## The prologue simulates Lin's entry -/
+
+theorem movesCode_straight (scratch : Reg) (seq : List Move) :
+    ∀ i ∈ movesCode scratch seq, i.isStraight = true := by
+  intro i hi
+  simp only [movesCode, List.mem_flatMap] at hi
+  obtain ⟨⟨dst, src⟩, -, hi⟩ := hi
+  cases dst <;> cases src <;> rename_i spot <;> try cases spot
+  all_goals simp only [moveTo] at hi; try split at hi
+  all_goals simp at hi; try rcases hi with rfl | rfl
+  all_goals (try subst hi); rfl
+
+theorem RspIn.widen {low high low' : Nat} {state : MachState} (h : RspIn low high state)
+    (le : low' ≤ low) : RspIn low' high state := by
+  obtain ⟨r, hr, lo, hi⟩ := h; exact ⟨r, hr, by omega, hi⟩
+
+/-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
+selected instructions run the prologue to the start of the first pattern, with `rsp` between the
+body's and the return address's before each instruction, in a state that agrees with Lin's entry
+state. The head of the prologue pushes `rbp` and the saved registers, which `EntryOk` says hold
+values, the parameter moves place the argument words, and `entry_agrees` checks each part of
+`Agrees`. -/
+theorem selectEntry : SelectEntry.Statement := by
+  intro fn instrs env calls junk entry rsp retAddr need args linMem callerHidden lin hsel hneed ok
+    view defined frameAt setting hlin
+  have selOk := select_ok hsel
+  obtain ⟨pro, body, hpro, hbody, hinstrs⟩ := selOk.code
+  obtain ⟨distinct, fits, paramCode, hparams, rfl⟩ := prologue_ok hpro
+  simp only [List.length_map] at fits
+  have room := ok.stackRoom
+  have noWrap := ok.noWrap
+  -- the head of the prologue, then the parameter moves
+  obtain ⟨head, runHead, done, beforeHead⟩ := head_run fn entry rsp ok.rspAt ok.savedDefined
+    (by omega) noWrap (Memory.writable_sub room.2 (by omega) (by omega)) defined
+  have beforeHead : BeforeEach (prologueHead (Frame.ofFn fn)) entry
+      (RspIn (rsp.toNat + 8 - need) (rsp.toNat + 8)) :=
+    fun k st hk ran => (beforeHead k st hk ran).widen (by omega)
+  have dataAddr : setting.dataAddr =
+      rsp.toNat + 8 - (Frame.ofFn fn).stackBytes + (Frame.ofFn fn).dataOffset := by
+    simp only [setting, frameAt, frameSetting, FrameAt.ofEntry, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (by omega)]
+  rw [dataAddr] at hlin
+  obtain ⟨vals, hvals, -⟩ := fn_entry_some hlin
+  have len := (setVals_getElem hvals
+    (List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup distinct))).1
+  obtain ⟨mach, runParams, values, writes, beforeParams⟩ := params_run fn paramCode hparams
+    distinct fits (fun loc hloc => selOk.locs loc (List.mem_append_left _ hloc)) entry head rsp
+    retAddr need args ok len.symm hneed defined done
+  refine ⟨mach, ?_, entry_agrees fn _ selOk distinct fits env calls junk entry head mach rsp
+    retAddr need args linMem callerHidden lin hneed ok view hlin done values writes⟩
+  -- the run of the whole prologue in `stepCode`
+  have start : patternStart fn 0 = (prologueHead (Frame.ofFn fn) ++ paramCode).length := by
+    simp [patternStart, hpro, selectCode, Except.toOption]; rfl
+  rw [start, hinstrs, show (SelCtx.ofFn fn).frame = Frame.ofFn fn from rfl]
+  show CodeStepsIn _ (rsp.toNat + 8 - need) (rsp.toNat + 8) _ _ _ _
+  have run : execStraight (prologueHead (Frame.ofFn fn) ++ paramCode) entry = some mach := by
+    rw [execStraight_append, runHead, Option.bind_some, runParams]
+  have := codeSteps_straight (prologueHead (Frame.ofFn fn) ++ paramCode ++ body)
+    (rsp.toNat + 8 - need) (rsp.toNat + 8) (prologueHead (Frame.ofFn fn) ++ paramCode) 0 entry mach
+    (by
+      intro i hi
+      simp only [List.mem_append] at hi
+      rcases hi with hi | hi
+      · simp only [prologueHead, List.mem_append, List.mem_cons, List.mem_map,
+          List.not_mem_nil, or_false] at hi
+        rcases hi with (hi | ⟨_, -, rfl⟩) | hi
+        · rcases hi with rfl | rfl <;> rfl
+        · rfl
+        · split at hi <;> simp at hi; subst hi; rfl
+      · obtain ⟨seq, -, rfl⟩ := parallelMove_seq hparams
+        exact movesCode_straight _ seq i hi)
+    (fun i h => by rw [Nat.zero_add, List.getElem?_append_left h, List.getElem?_eq_getElem h])
+    (fun k st hk ran => (beforeHead.append runHead beforeParams) k st hk ran)
+    run
+  simpa using this
 
 end Millipede.X64
