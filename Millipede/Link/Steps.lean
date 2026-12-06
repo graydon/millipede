@@ -113,9 +113,9 @@ def stepNames (steps : List CompileStep) : List String :=
   steps.flatMap fun step => step.module.fns.map (·.name)
 
 /-- The compiles of a program, in link order, as `Separate` makes them: each module compiles
-against declarations of the units before it, the units are the program's, and the source
-meanings extend one module at a time. This is proof-only evidence. -/
-structure Steps (toolchain : Toolchain) (meaning : Oracle → Core.Env) (units : List CompiledUnit)
+against declarations of the units before it, and the units are the program's. This is
+proof-only evidence. -/
+structure Steps (toolchain : Toolchain) (units : List CompiledUnit)
     (steps : List CompileStep) : Prop where
   /-- each module compiles against declarations of the units before it -/
   compile : ∀ (index : Nat) (step : CompileStep), steps[index]? = some step →
@@ -169,7 +169,7 @@ module is an earlier one's, so the earlier functions' meanings stay and `extendE
 the new ones. -/
 theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {units : List CompiledUnit} (separate : Separate toolchain meaning units) :
-    ∃ steps, Steps toolchain meaning units steps ∧
+    ∃ steps, Steps toolchain units steps ∧
       ((declaredSymbols units).Nodup → StepsMean toolchain.width meaning steps) := by
   induction separate with
   | empty =>
@@ -286,9 +286,9 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
 /-- **A linked program of Millipede modules calls no C function.** When the units of a program's
 compiles link, each unit lists no C function: a C function must be defined by some unit's object,
 which defines only what the unit declares, and must be declared by no unit. -/
-theorem Steps.noC {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+theorem Steps.noC {toolchain : Toolchain}
     {units : List CompiledUnit} {steps : List CompileStep}
-    (compiles : Steps toolchain meaning units steps) {entry : ProgramEntry} {built : Build}
+    (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
     (links : linkUnits toolchain units entry = .ok built) :
     ∀ step ∈ steps, step.unit.cImports = [] := by
   intro step member
