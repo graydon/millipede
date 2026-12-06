@@ -5,6 +5,7 @@ public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
+public import Millipede.Compile.LowerSimCall
 
 /-!
 # lower's correctness from its parts
@@ -240,9 +241,10 @@ def MatchEnum.Statement : Prop :=
 def Assign.Statement : Prop :=
   ∀ width p rhs, ExpSim width rhs → ExpSim width (.assign p rhs)
 
-/-- A call leaves the Core call's result at the destination and its final values in the
-arguments' places. -/
-def Call.Statement : Prop := ∀ width callee sig args, ExpSim width (.call callee sig args)
+/-- A system call leaves the Core call's result at the destination and its final values in the
+arguments' places; `call_sim` proves this for calls of Millipede functions and C functions. -/
+def Call.Syscall.Statement : Prop :=
+  ∀ width number sig args, ExpSim width (.call (.syscall number) sig args)
 
 /-- A lowered function realises its Core function when its body simulates, under the premises of
 `Lower.Statement`. -/
@@ -271,8 +273,8 @@ structure Parts : Prop where
   build : Mk.Statement
   /-- enum constructors -/
   ctor : Ctor.Statement
-  /-- calls -/
-  call : Call.Statement
+  /-- system calls -/
+  syscall : Call.Syscall.Statement
   /-- assignments -/
   assign : Assign.Statement
   /-- `match` on an enum -/
@@ -295,7 +297,9 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .len p => parts.len width p
   | .mk ty args => parts.build width ty args
   | .ctor ty tag payload => parts.ctor width ty tag payload
-  | .call callee sig args => parts.call width callee sig args
+  | .call (.fn _) _ _ => call_sim width (.inl rfl)
+  | .call (.externC _) _ _ => call_sim width (.inr rfl)
+  | .call (.syscall number) sig args => parts.syscall width number sig args
   | .letIn _ bound body =>
     letIn_sim width (expSim parts width bound) (expSim parts width body)
   | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
