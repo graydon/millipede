@@ -26,8 +26,6 @@ The claims of the passes that the first of these will be proved from are the fol
 - `Millipede.X64.Select.Statement` says that the selected and assembled code of a Lin function
   realises the function's Lin meaning on the machine. Its evidence is
   `Millipede/Tests/SelectExample.lean` and `scripts/test-select.sh`.
-- `Millipede.X64.AssembledRuns.Statement` says that the machine runs assembled bytes as their
-  instruction list runs. Its evidence is `scripts/test-x64-exec.sh`.
 - `Millipede.Loader.load_executableBytes.Statement` says that loading the executable the writer
   gives for an image maps the image's segments. Its evidence is `Millipede/Tests/Object.lean`.
 

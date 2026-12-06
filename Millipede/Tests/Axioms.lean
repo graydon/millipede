@@ -3,6 +3,7 @@ module
 public import Millipede.Link
 public import Millipede.Core
 public import Millipede.Target.X64.RoundTrip
+public import Millipede.Target.X64.AsmRuns
 
 /-!
 # Axioms of the headline's theorems
@@ -81,3 +82,6 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Core.Fn.realizes_of' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Millipede.Core.Fn.realizes_of
+
+/-- info: 'Millipede.X64.assembledRuns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.X64.assembledRuns
