@@ -53,21 +53,23 @@ mp def capped (n : UInt64) : UInt64 := do
     c := c +% 1
   c *% 100 +% n
 
--- the normal form's specification and the Core safety goal are proved
+-- the normal form's specification and the Core safety goal are proved; the examples below read
+-- the bodies, which `mp def` makes irreducible, so they unfold everything, as no proof of a
+-- Millipede function may
 #check (kindOf.spec : ∀ _, _)
 #check (kindOf.safe : kindOf.SafeGoal)
 #check (capped.safe : capped.SafeGoal)
 #check (capped.contract : capped.Contract)
 
-example : kindOf 91 = some 1 := by decide
-example : kindOf 7 = some 3 := by decide
-example : runCore kindOf.core [.u64 91] = some ⟨.u64 1, [], []⟩ := by decide
-example : runCore kindOf.core [.u64 7] = some ⟨.u64 3, [], []⟩ := by decide
-example : capped 7 = some 512 := by decide
-example : runCore capped.core [.u64 7] = some ⟨.u64 512, [], []⟩ := by decide
+example : kindOf 91 = some 1 := by with_unfolding_all decide
+example : kindOf 7 = some 3 := by with_unfolding_all decide
+example : runCore kindOf.core [.u64 91] = some ⟨.u64 1, [], []⟩ := by with_unfolding_all decide
+example : runCore kindOf.core [.u64 7] = some ⟨.u64 3, [], []⟩ := by with_unfolding_all decide
+example : capped 7 = some 512 := by with_unfolding_all decide
+example : runCore capped.core [.u64 7] = some ⟨.u64 512, [], []⟩ := by with_unfolding_all decide
 -- the run-time bound of a loop is read once, before the loop
-example : capped 1 = some 102 := by decide
-example : runCore capped.core [.u64 1] = some ⟨.u64 102, [], []⟩ := by decide
+example : capped 1 = some 102 := by with_unfolding_all decide
+example : runCore capped.core [.u64 1] = some ⟨.u64 102, [], []⟩ := by with_unfolding_all decide
 
 /-! ## Statements, references, structures and enums -/
 
@@ -88,14 +90,18 @@ end MetaTestNs
 -- a namespaced `mp def` defines each declaration once, in its namespace
 #check (MetaTestNs.ab3.core : Core.Fn)
 #check (MetaTestNs.ab3.denote_eq : MetaTestNs.ab3.DenoteEq)
-example : MetaTestNs.ab3 false = some 3 := by decide
-example : MetaTestNs.ab3 true = some 1 := by decide
-example : runCore MetaTestNs.ab3.core [.bool false] = some ⟨.u64 3, [], []⟩ := by decide
-example : runCore MetaTestNs.ab3.core [.bool true] = some ⟨.u64 1, [], []⟩ := by decide
-example : MetaTestNs.chain 1 = some 11 := by decide
-example : MetaTestNs.chain 9 = some 12 := by decide
-example : runCore MetaTestNs.chain.core [.u64 1] = some ⟨.u64 11, [], []⟩ := by decide
-example : runCore MetaTestNs.chain.core [.u64 9] = some ⟨.u64 12, [], []⟩ := by decide
+example : MetaTestNs.ab3 false = some 3 := by with_unfolding_all decide
+example : MetaTestNs.ab3 true = some 1 := by with_unfolding_all decide
+example : runCore MetaTestNs.ab3.core [.bool false] = some ⟨.u64 3, [], []⟩ := by
+  with_unfolding_all decide
+example : runCore MetaTestNs.ab3.core [.bool true] = some ⟨.u64 1, [], []⟩ := by
+  with_unfolding_all decide
+example : MetaTestNs.chain 1 = some 11 := by with_unfolding_all decide
+example : MetaTestNs.chain 9 = some 12 := by with_unfolding_all decide
+example : runCore MetaTestNs.chain.core [.u64 1] = some ⟨.u64 11, [], []⟩ := by
+  with_unfolding_all decide
+example : runCore MetaTestNs.chain.core [.u64 9] = some ⟨.u64 12, [], []⟩ := by
+  with_unfolding_all decide
 
 structure Depth where
   cur : UInt64
@@ -134,16 +140,18 @@ mp def swapPair (x : UInt64) (y : UInt64) : UInt64 := do
   p.cur *% 10 +% p.max
 
 -- an `&mut` parameter's final value is an extra result
-example : swap 1 2 = some ((), 2, 1) := by decide
-example : runCore swap.core [.u64 1, .u64 2] = some ⟨.unit, [.u64 2, .u64 1], []⟩ := by decide
-example : enter ⟨3, 3⟩ = some ((), ⟨4, 4⟩) := by decide
-example : swapPair 1 2 = some 21 := by decide
+example : swap 1 2 = some ((), 2, 1) := by with_unfolding_all decide
+example : runCore swap.core [.u64 1, .u64 2] = some ⟨.unit, [.u64 2, .u64 1], []⟩ := by
+  with_unfolding_all decide
+example : enter ⟨3, 3⟩ = some ((), ⟨4, 4⟩) := by with_unfolding_all decide
+example : swapPair 1 2 = some 21 := by with_unfolding_all decide
 example : runWith [swap.core] swapPair.core [.u64 1, .u64 2] = some ⟨.u64 21, [], []⟩ := by
-  decide
-example : useR (.err 5) = some 5 := by decide
-example : runCore useR.core [.err (.u64 5)] = some ⟨.u64 5, [], []⟩ := by decide
-example : kindCode (.other 7) = some 7 := by decide
-example : runCore kindCode.core [.enum 1 (.u64 7)] = some ⟨.u64 7, [], []⟩ := by decide
+  with_unfolding_all decide
+example : useR (.err 5) = some 5 := by with_unfolding_all decide
+example : runCore useR.core [.err (.u64 5)] = some ⟨.u64 5, [], []⟩ := by with_unfolding_all decide
+example : kindCode (.other 7) = some 7 := by with_unfolding_all decide
+example : runCore kindCode.core [.enum 1 (.u64 7)] = some ⟨.u64 7, [], []⟩ := by
+  with_unfolding_all decide
 -- the layout certificate of a derived structure
 #check (Depth.layout_ty : Data.ty Depth = _)
 #check (swap.denote_eq : swap.DenoteEq)

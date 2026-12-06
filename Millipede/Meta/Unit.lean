@@ -15,10 +15,13 @@ public meta import Millipede.Target.Target
 `mp unit` ends a Millipede module. It compiles the module's own functions for x86-64 Linux with
 `Driver.compileUnit`, against the declarations of the functions they call from other modules, and
 publishes the compiled unit: its interface to every module that imports this one, and its object
-to a module that imports this one with `import all`, which is how a program's link reads it. It
-also defines `M.interface : Core.Interface` for the module `M`. `mp emit "path.o"` writes the
-current module's object as an ELF relocatable file, compiling the unit first when `mp unit` has
-not run, and `mp emit M "path.o"` writes the object of an imported module's unit.
+only to a file that sees the module's private part, a file that is not a module or that imports
+it with `import all`. It also defines `M.interface : Core.Interface` for the module `M`.
+`mp emit "path.o"` writes the current module's object as an ELF relocatable file, compiling the
+unit first when `mp unit` has not run, and `mp emit M "path.o"` writes the object of an imported
+module's unit. A program is linked by such a file, which only links: it runs `mp emit` and
+`mp build`, while `mp def`, `mp prove`, `mp unit` and `mp program` refuse to run there, because
+it sees the bodies of the functions it imports.
 
 The compile reads nothing of another module but the interface its unit publishes. A function
 called from another module must therefore come from a module that ends with `mp unit`, and its
@@ -48,13 +51,12 @@ structure PublishedUnit where
   interface : Core.Interface
   /-- the functions of the module whose theorems are not all proved -/
   unproved : List Name
-  /-- the relocatable object, present in the module itself and in a module that imports it with
-  `import all` -/
+  /-- the relocatable object, present in the module itself and in a file that only links -/
   object : Option Obj.Object
   deriving Inhabited
 
 /-- The extension of published units, by module. An importing module sees the interface of each
-unit, and only an importer with `import all` sees the object too, so an edit of a body that keeps
+unit, and only a file that only links sees the object too, so an edit of a body that keeps
 the declarations leaves the public part of the module, and so every ordinary importer, as it
 was. -/
 initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap PublishedUnit) ←
@@ -118,10 +120,11 @@ def currentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
 syntax (name := mpUnit) "mp " &"unit" : command
 
 /-- `mp emit "path.o"` writes the current module's object file, and `mp emit M "path.o"` the
-object of the imported module `M`'s unit, which is visible through `import all M`. -/
+object of the imported module `M`'s unit, which a file that only links sees. -/
 syntax (name := mpEmit) "mp " "emit " (ident)? str : command
 
 @[command_elab mpUnit] def elabMpUnit : CommandElab := fun stx => do
+  requireModule stx "mp unit"
   let env ← getEnv
   if (findUnit? env env.mainModule).isSome then
     throwErrorAt stx "this module's unit is already published"
@@ -141,7 +144,7 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
     match findUnit? (← getEnv) moduleId.getId with
     | some { object := some object, .. } => Emit.writeObjectFile path object
     | some _ => throwErrorAt moduleId "the object of `{moduleId.getId}` is not visible; it is \
-        read through `import all {moduleId.getId}`"
+        read by a file that only links, which is not a module"
     | none => throwErrorAt moduleId "`{moduleId.getId}` publishes no unit"
 
 end Millipede.Meta

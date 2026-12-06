@@ -5,3 +5,4 @@ public import Millipede.Examples.Upper
 public import Millipede.Examples.Http
 public import Millipede.Examples.MultiMain
 public import Millipede.Examples.MultiImporter
+public import Millipede.Examples.MultiSame

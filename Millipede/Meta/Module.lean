@@ -11,8 +11,8 @@ the current module's own functions, in order of definition, into a `Core.Module`
 the signatures of the functions they call from other modules, which it takes from the calls
 themselves and so from the callees' declarations. `#mp_module` shows that module, and
 `mp module m` defines the constant `m : Core.Module` that holds it. The constant is private to
-the module, because it holds every body, so only the module itself or a module that imports it
-with `import all` reads it.
+the module, because it holds every body, so only the module itself or a file that only links
+reads it.
 -/
 
 @[expose] public meta section
