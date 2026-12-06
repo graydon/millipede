@@ -135,6 +135,10 @@ do what a C compiler would do, and preserve modularity.
   reference, and when it is nowhere it is a whole variable of `Unit`. Without the first, a term
   could write a reference into an older cell and break the rule that references point down, and
   without the second, a term could change a place in Core that its code never writes.
+- The lowering proof finds the home of a path only when each index of the path is below its
+  array's length, so a cell that holds its value has a part at every path that has a home. Without
+  the check, a destination could stand for an element past the end of an array, which Core cannot
+  write, and a term with such a destination could not finish as its statement says.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
