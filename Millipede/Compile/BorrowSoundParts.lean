@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.BorrowSoundCompound
+public import Millipede.Compile.BorrowSoundCopy
 
 /-!
 # The borrow checker's guarantee from its parts
@@ -10,7 +10,7 @@ of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms al
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
-`switch_keeps`, and loops by `loop_keeps`.
+`switch_keeps`, loops by `loop_keeps`, and atoms by `atom_keeps`.
 -/
 
 @[expose] public section
@@ -21,8 +21,6 @@ open Millipede.Core
 
 /-- The statements that compose into `Preserved.Statement`. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- atoms -/
-  atom : Atom.Statement
   /-- reads -/
   read : Read.Statement
   /-- borrows and slices -/
@@ -38,7 +36,7 @@ structure Parts : Prop where
 
 mutual
 theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
-  | .atom a => parts.atom ctx a
+  | .atom a => atom_keeps ctx a
   | .bin op ty l r => keeps_bin ctx op ty l r
   | .checked op ty l r => keeps_checked ctx op ty l r
   | .un op ty a => keeps_un ctx op ty a

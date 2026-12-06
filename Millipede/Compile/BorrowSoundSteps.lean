@@ -49,9 +49,6 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 
 /-! ## One statement per constructor -/
 
-/-- An atom keeps the invariant: a variable's value is copied, with the places it points at. -/
-def Atom.Statement : Prop := ∀ (ctx : Ctx) (a : Atom), Keeps ctx (.atom a)
-
 /-- A read of a place keeps the invariant. -/
 def Read.Statement : Prop := ∀ (ctx : Ctx) (p : Place), Keeps ctx (.read p)
 
