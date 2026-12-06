@@ -54,7 +54,9 @@ place, measuring its length and borrowing it are proved by `Millipede.Lower.Sim.
 of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
 of the home that `homeIn` gives the path `Place.resolve` finds, and from
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
-share none.
+share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its right side
+runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
+copied to the place's home.
 
 - `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. It follows from
   `Millipede.Lower.Sim.resolvePlace_found` as `Millipede.Lower.Sim.read_sim` does, and waits for
@@ -70,10 +72,6 @@ share none.
   and input bytes, the output buffer laid over the exclusive slice as `externFinals` lays it, and
   a result word that the mask cuts to the result's bytes; a system call returns a word even when
   its result is `()`, so its outcome is not a `Represents` one as `Realises` states it.
-- `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
-  one that the path Core resolves after the right side is the one resolved before it, which the
-  type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
 - `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
   an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
