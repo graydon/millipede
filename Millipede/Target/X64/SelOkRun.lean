@@ -119,6 +119,29 @@ theorem writes_regs {regs : List Reg} {state : MachState} {newRegs : Reg → Opt
     target.Writes regs [] state { state with regs := newRegs } :=
   ⟨⟨kept, defRegs, rfl, rfl⟩, fun _ _ => rfl, rfl, fun h => h⟩
 
+/-- `Writes.trans` over x86-64's registers. -/
+theorem writes_trans {regs regs' : List Reg} {words words' : List Nat} {first second third : MachState}
+    (one : target.Writes regs words first second) (two : target.Writes regs' words' second third) :
+    target.Writes (regs ++ regs') (words ++ words') first third :=
+  one.trans two
+
+/-- `Writes.mono` over x86-64's registers. -/
+theorem writes_mono {regs regs' : List Reg} {words words' : List Nat} {state next : MachState}
+    (writes : target.Writes regs words state next) (subRegs : ∀ r ∈ regs, r ∈ regs')
+    (subWords : ∀ w ∈ words, w ∈ words') : target.Writes regs' words' state next :=
+  writes.mono subRegs subWords
+
+/-- A register outside those written keeps its value. -/
+theorem writes_kept {regs : List Reg} {words : List Nat} {state next : MachState}
+    (writes : target.Writes regs words state next) {r : Reg} (h : r ∉ regs) :
+    next.regs r = state.regs r :=
+  writes.regs r h
+
+/-- Code that writes no word leaves memory as it was. -/
+theorem writes_mem {regs : List Reg} {state next : MachState}
+    (writes : target.Writes regs [] state next) : next.mem = state.mem :=
+  writes.mem_eq
+
 /-- Setting the next address and the flags writes nothing `Writes` tracks. -/
 theorem writes_ripFlags {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (rip : BitVec 64) (flags : Flags) :
@@ -134,7 +157,7 @@ theorem writes_rip {regs : List Reg} {words : List Nat} {state next : MachState}
 
 /-- Setting a register to a value writes that register. -/
 theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
-    target.Writes [r] [] state (state.setReg r value) :=
+    target.Writes ([r] : List Reg) [] state (state.setReg r value) :=
   writes_regs (fun other h => ite_eq_right fun e => h (by rw [e]; exact List.mem_singleton_self _))
     (fun other h => by by_cases e : other = r <;> simp [e, h])
 
@@ -251,7 +274,7 @@ else. -/
 theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (moveTo (.reg d) src) state = some next ∧ next.regs d = some value ∧
-      target.Writes [d] [] state next := by
+      target.Writes ([d] : List Reg) [] state next := by
   have setReg := writes_rip (writes_setReg state d value) state.rip
   rcases src with (s | offset) | imm
   · by_cases same : d = s
@@ -272,7 +295,8 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
     (addr : state.addr (slotMem offset) = some a) (writable : state.mem.writable a 8 = true)
     (held : state.regs s = some value) :
     ∃ next, run [.store64 (slotMem offset) s] state = some next ∧
-      target.spotValue next (.slot offset) = some value ∧ target.Writes [] [a] state next := by
+      target.spotValue next (.slot offset) = some value ∧
+      target.Writes ([] : List Reg) [a] state next := by
   refine ⟨{ stored state 8 a value with rip := state.rip }, ?_, ?_,
     writes_rip (writes_stored state a value) _⟩
   · simp [execPlain, held, MachState.store, addr, storeAt_some value writable]
@@ -308,14 +332,14 @@ theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp =
         moveTo (.slot offset) src' = moveTo (.reg .r11) src' ++ [.store64 (slotMem offset) .r11] →
         ∃ next, run (moveTo (.slot offset) src') state = some next ∧
           target.spotValue next (.slot offset) = some value ∧
-          target.Writes [.r11] [rsp.toNat + offset] state next := by
+          target.Writes ([.r11] : List Reg) [rsp.toNat + offset] state next := by
       intro src' held' split
       obtain ⟨loaded, runLoad, valueLoad, writesLoad⟩ := run_moveTo_reg .r11 src' held'
       obtain ⟨final, runStore, valueStore, writesStore⟩ := run_store (state := loaded)
         (offset := offset) (addr_rsp ((writesLoad.regs .rsp rsp_not_r11).trans sp) (by omega))
         ((SelTarget.access_of_regions writesLoad.regions _ _).2.trans writable) valueLoad
       exact ⟨final, by rw [split, run_append, runLoad, Option.bind_some, runStore],
-        valueStore, (writesLoad.trans writesStore).mono (by simp) (by simp)⟩
+        valueStore, writes_mono (writes_trans writesLoad writesStore) (by simp) (by simp)⟩
     rcases src with (s | offset') | imm
     · obtain ⟨next, ran, value', writes⟩ := run_store addr writable held
       exact ⟨next, ran, value', [], writes, fun r hr => by cases hr⟩
