@@ -99,6 +99,16 @@ theorem _root_.Millipede.Backend.MemView.readBytes {linMem machMem : Memory} {hi
   intro i hi
   exact view.agree _ (view.readable _ (Memory.readable_byte readable (by simpa using hi))).2
 
+/-- The input buffers of a call Lin's memory lets through hold the machine's bytes. -/
+theorem _root_.Millipede.Backend.MemView.inputs {linMem machMem : Memory} {hidden : Nat → Bool}
+    (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
+    (access : buffers.accessible args linMem = true) :
+    (buffers.inputs.flatMap fun buf => machMem.readBytes (buf.addr args) buf.len) =
+      buffers.inputs.flatMap fun buf => linMem.readBytes (buf.addr args) buf.len := by
+  refine congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)
+  simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
+  exact view.readBytes (access.1 buf hbuf)
+
 /-- A byte of a buffer Lin may write is not hidden. -/
 theorem _root_.Millipede.Backend.MemView.buffer_visible {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
@@ -165,17 +175,10 @@ theorem callC_exits (env : MachEnv) (call : CallFrom) (ready : CallReady call) (
     simp only [callC, ready.held, regs, stack, hpush, Option.bind_eq_bind, Option.bind_some,
       List.take_append_drop]
     -- the machine's checks pass, and it reads the bytes Lin reads
-    have bytesIn : (entry.buffers (call.args.map (·.toNat))).inputs.flatMap (fun buf =>
-          call.state.mem.readBytes (buf.addr (call.args.map (·.toNat))) buf.len) =
-        (entry.buffers (call.args.map (·.toNat))).inputs.flatMap (fun buf =>
-          call.linMem.readBytes (buf.addr (call.args.map (·.toNat))) buf.len) := by
-      refine congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)
-      simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
-      exact ready.view.readBytes (access.1 buf hbuf)
     have defIn : ∀ words : List Nat, (entry.buffers words).definedIn words call.state = true := by
       intro words; simp [SyscallBuffers.definedIn, MachState.anyUndef, ready.defined]
     simp only [show (call.rsp.toNat % 16 != 0) = false by simp [ready.aligned],
-      ready.view.accessible access, bytesIn, defIn, Bool.not_true, Bool.or_false,
+      ready.view.accessible access, ready.view.inputs access, defIn, Bool.not_true, Bool.or_false,
       Bool.false_eq_true, ite_false]
     -- name the words, the buffers and the extern call's outcome
     generalize call.args.map (·.toNat) = words at *

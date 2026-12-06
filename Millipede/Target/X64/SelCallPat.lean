@@ -162,6 +162,26 @@ theorem CallStepDone.of_piece {image : SelImage} (placed : SelPlaced image) {fra
 
 /-! ## Operands and register moves -/
 
+/-- The spots of locations selection accepts, followed by registers other than `rsp` and the
+scratch register and by words of the frame, are laid out apart. -/
+theorem spotsApart_locs {fn : Lin.Fn (Loc Reg)} (fits : (Frame.ofFn fn).stackBytes < 2 ^ 31)
+    {scratch : Reg} (scratchOk : scratch = .r10 ∨ scratch = .r11) (rsp : BitVec 64)
+    {locs : List (Loc Reg)} (ok : ∀ l ∈ locs, locOk fn l = true) {others : List Spot}
+    (regs : ∀ r, Spot.reg r ∈ others → r ≠ .rsp ∧ r ≠ scratch)
+    (mems : ∀ m, Spot.mem m ∈ others → FrameWord m) :
+    SpotsApart scratch rsp (locs.map (SelCtx.ofFn fn).spot ++ others) := by
+  refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
+    (by rcases scratchOk with rfl | rfl <;> decide)
+  · rcases List.mem_append.mp hr with hr | hr
+    · obtain ⟨l, hl, e⟩ := List.mem_map.mp hr
+      have := (spot_ok fn l (ok l hl) fits).1 r e
+      rcases scratchOk with rfl | rfl <;> simp [this]
+    · exact regs r hr
+  · rcases List.mem_append.mp hm with hm | hm
+    · obtain ⟨l, hl, e⟩ := List.mem_map.mp hm
+      exact (spot_ok fn l (ok l hl) fits).2 m e
+    · exact mems m hm
+
 /-- The operands of a Lin instruction hold their words in a state that agrees with Lin there: an
 operand's source, read from the spots, is the operand's word, and a source in a spot is the spot
 of a location the instruction uses. -/
@@ -423,22 +443,18 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
   let known : List Spot := uses.map ctx.spot
   let outs : List Spot := (List.range (args.length - argRegs.length)).map (.mem ∘ Frame.outgoingMem)
   have outsEq : (stackArgMoves srcs).map (·.dst) = outs := by rw [stackArgMoves_dsts, srcsLen]
-  let spots : List Spot := known ++ outs ++ argRegs.map Spot.reg ++ [.reg .r10]
-  have apart : SpotsApart .r11 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
-    · simp only [spots, known, outs, List.mem_append, List.mem_map, List.mem_singleton,
-        Function.comp] at hr
-      rcases hr with ((⟨l, hl, e⟩ | ⟨i, -, e⟩) | ⟨r', hr', e⟩) | e
-      · exact ((spot_ok fn l (usesOk l hl) fits).1 r e).imp_right And.left
-      · cases e
-      · cases e; exact (by decide : ∀ r ∈ argRegs, r ≠ .rsp ∧ r ≠ .r11) _ hr'
-      · cases e; decide
-    · simp only [spots, known, outs, List.mem_append, List.mem_map, List.mem_singleton,
-        Function.comp, List.mem_range] at hm
-      rcases hm with ((⟨l, hl, e⟩ | ⟨i, hi, e⟩) | ⟨r', -, e⟩) | e
-      · exact (spot_ok fn l (usesOk l hl) fits).2 m e
-      · cases e; exact outgoingMem_frameWord fits (by omega)
-      all_goals cases e
+  let spots : List Spot := known ++ (outs ++ argRegs.map Spot.reg ++ [.reg .r10])
+  have apart : SpotsApart .r11 frameAt.rsp spots :=
+    spotsApart_locs (others := outs ++ argRegs.map Spot.reg ++ [.reg .r10]) fits (.inr rfl) _ usesOk
+      (fun r hr => by
+        simp [outs] at hr
+        rcases hr with hr | rfl
+        · exact (by decide : ∀ r ∈ argRegs, r ≠ .rsp ∧ r ≠ .r11) _ hr
+        · decide)
+      fun m hm => by
+        obtain ⟨i, hi, rfl⟩ : ∃ i, i < args.length - argRegs.length ∧ Frame.outgoingMem i = m := by
+          simpa [outs] using hm
+        exact outgoingMem_frameWord fits (by omega)
   -- the words Lin's arguments hold
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
   have useHolds : ∀ l ∈ uses, mach.spotValue (ctx.spot l) = some (lin.vals l) :=
@@ -521,7 +537,7 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
     (state := mid1) (store := store')
     { apart := apart
       knownIn := fun s hs => by
-        simp only [place, spots, List.mem_append] at hs ⊢; exact .inl (.inl hs)
+        simp only [place, spots, List.mem_append] at hs ⊢; rcases hs with hs | hs <;> simp [hs]
       dstsIn := fun m hm => by
         obtain ⟨k, hk, -, e', -⟩ := regMove m hm
         rw [e']; simp [place, spots, List.getElem_mem]
@@ -564,21 +580,14 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
     exact spotValue_outgoing held (by omega) kept
   · -- only the scratch and argument registers and the outgoing words are written
     refine (writes1.trans writes2).mono (fun r hr => ?_) (fun w hw => ?_)
-    · simp only [outs, List.flatMap_map, Function.comp, Spot.regs, List.mem_append, List.mem_cons,
-        List.mem_flatMap, List.not_mem_nil, or_false] at hr
-      simp only [List.mem_cons]
-      rcases hr with (rfl | ⟨_, -, h⟩) | rfl | rfl | ⟨r, hr, rfl⟩
-      · exact .inl rfl
-      · cases h
-      · exact .inl rfl
-      · exact .inr (.inl rfl)
-      · exact .inr (.inr (List.mem_of_mem_take hr))
+    · simp [outs, place] at hr ⊢
+      rcases hr with (⟨_, ⟨_, _, rfl⟩, h⟩ | h) | h <;> simp_all [Spot.regs] <;>
+        grind [List.mem_of_mem_take]
     · simp only [outs, List.flatMap_map, Function.comp, Spot.words, List.mem_append,
         List.mem_flatMap, List.mem_singleton, List.mem_range] at hw
       simp only [List.mem_map, List.mem_range, Lin.Operand.evalList, List.length_map]
-      rcases hw with ⟨i, lt, rfl⟩ | ⟨_, -, h⟩
-      · exact ⟨i, lt, (wordAddr_outgoing _ _ (by omega)).symm⟩
-      · cases h
+      obtain ⟨i, lt, rfl⟩ | ⟨_, -, ⟨⟩⟩ := hw
+      exact ⟨i, lt, (wordAddr_outgoing _ _ (by omega)).symm⟩
 
 /-! ## The results -/
 
@@ -646,18 +655,9 @@ theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : Ma
   have few := ready.count.2
   have count := ready.count.1
   have dstsEq := resultMoves_dsts (dsts := dsts.map ctx.spot) (by simpa using few)
-  have apart : SpotsApart .r11 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
-    · simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
-        or_false] at hr
-      rcases hr with ⟨l, hl, e⟩ | e | e | e
-      · have := (spot_ok fn l (ready.ok l hl) ready.fits).1 r e; exact ⟨this.1, this.2.1⟩
-      all_goals cases e; decide
-    · simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
-        or_false] at hm
-      rcases hm with ⟨l, hl, e⟩ | e | e | e
-      · exact (spot_ok fn l (ready.ok l hl) ready.fits).2 m e
-      all_goals cases e
+  have apart : SpotsApart .r11 frameAt.rsp spots :=
+    spotsApart_locs ready.fits (.inr rfl) _ ready.ok
+      (fun r hr => by simp at hr; rcases hr with rfl | rfl | rfl <;> decide) (by simp)
   have moveAt : ∀ m ∈ resultMoves (dsts.map ctx.spot), ∃ j, ∃ h : j < dsts.length,
       m = ⟨ctx.spot dsts[j], .loc (.reg (resultRegs[j]'(by omega)))⟩ := by
     intro m hm

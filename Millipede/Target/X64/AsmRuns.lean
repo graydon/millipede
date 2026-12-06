@@ -196,33 +196,36 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases hget : instrs[pc]? with
   | none => simp [stepCode, hget] at hstep
   | some instr =>
+  have stepAt := fun {expected} (notLabel : ∀ label, instr ≠ .label label) noReloc
+    (hexp : expectedAt asm.labels instr (asm.offsets.getD pc 0) = some expected) =>
+    step_at layout hpatch hplaced hwrap hrun hrip hget notLabel noReloc hexp
+  -- every instruction but a label takes one step
+  by_cases hlabel : ∃ label, instr = .label label
+  · -- no step: a label takes no bytes
+    obtain ⟨label, rfl⟩ := hlabel
+    simp only [stepCode, hget, Option.some.injEq] at hstep
+    subst hstep
+    have hok := layout.instrOk pc _ hget
+    simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
+    exact ⟨0, Nat.zero_le _, by simp only [stepN, hok.1, ← hrip]⟩
+  refine ⟨1, Nat.le_refl _, ?_⟩
+  show (step env state).bind (stepN env 0) = _
   by_cases hplain : instr.isPlainStep = true
-  · -- a plain instruction: one step, which falls through
+  · -- a plain instruction, which falls through
     have plain : instr.PlainFacts := instr.isPlainStep_facts hplain
     rw [stepCode_plain instrs pc state instr hget hplain] at hstep
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine ⟨1, Nat.le_refl _, ?_⟩
-    show (step env state).bind (stepN env 0) = _
-    rw [step_at layout hpatch hplaced hwrap hrun hrip hget plain.notLabel (plain.noReloc _)
-      (plain.expected _ _), plain.execs, execPlain_rip state state.rip _ instr plain.notRet, hafter]
+    rw [stepAt plain.notLabel (plain.noReloc _) (plain.expected _ _), plain.execs,
+      execPlain_rip state state.rip _ instr plain.notRet, hafter]
     rfl
   · cases instr <;> simp [Instr.isPlainStep] at hplain
-    case label label =>
-      -- no step: a label takes no bytes
-      simp only [stepCode, hget, Option.some.injEq] at hstep
-      subst hstep
-      have hok := layout.instrOk pc _ hget
-      simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
-      exact ⟨0, Nat.zero_le _, by simp only [stepN, hok.1, ← hrip]⟩
+    case label label => exact absurd ⟨label, rfl⟩ hlabel
     case jmp label =>
       simp only [stepCode, hget, Option.map_eq_some_iff] at hstep
       obtain ⟨target, htarget, rfl⟩ := hstep
-      have hexp : expectedAt asm.labels (.jmp label) (asm.offsets.getD pc 0) =
-          some (.jmpRel ((asm.offsets.getD target 0 : Int) - asm.offsets.getD pc 0)) := by
-        simp [expectedAt, layout.label_offset label target (labelIndex_get instrs label target htarget)]
-      refine ⟨1, Nat.le_refl _, ?_⟩
-      show (step env state).bind (stepN env 0) = _
-      rw [step_at layout hpatch hplaced hwrap hrun hrip hget (by simp) rfl hexp]
+      rw [stepAt (expected := .jmpRel ((asm.offsets.getD target 0 : Int) - asm.offsets.getD pc 0))
+        (by simp) rfl (by simp [expectedAt, layout.label_offset label target
+        (labelIndex_get instrs label target htarget)])]
       simp only [exec, hrip, ofNat_add_ofInt_sub]
       rfl
     case jcc cond label =>
@@ -237,12 +240,8 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
         cases hf : asm.labels.find? (·.label == label) with
         | none => simp [AsmOut.instrOk, expectedAt, hf] at hok
         | some found => exact ⟨found, rfl⟩
-      have hexp : expectedAt asm.labels (.jcc cond label) (asm.offsets.getD pc 0) =
-          some (.jccRel cond ((found.offset : Int) - asm.offsets.getD pc 0)) := by
-        simp [expectedAt, hfound]
-      refine ⟨1, Nat.le_refl _, ?_⟩
-      show (step env state).bind (stepN env 0) = _
-      rw [step_at layout hpatch hplaced hwrap hrun hrip hget (by simp) rfl hexp]
+      rw [stepAt (expected := .jccRel cond ((found.offset : Int) - asm.offsets.getD pc 0))
+        (by simp) rfl (by simp [expectedAt, hfound])]
       cases holds
       · simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hstep
         subst hstep; simp only [exec, hholds]; rfl

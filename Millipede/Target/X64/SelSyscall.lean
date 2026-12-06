@@ -76,14 +76,7 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
   · simp [access] at perform
   simp only [access, ↓reduceIte, Option.some.injEq] at perform
   subst perform
-  have bytesIn : ((spec.buffers number.toNat (rest.map (·.toNat))).inputs.flatMap fun buf =>
-      machMem.readBytes (buf.addr (rest.map (·.toNat))) buf.len) =
-      (spec.buffers number.toNat (rest.map (·.toNat))).inputs.flatMap fun buf =>
-        linMem.readBytes (buf.addr (rest.map (·.toNat))) buf.len := by
-    refine congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)
-    simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
-    exact view.readBytes (access.1 buf hbuf)
-  simp only [view.accessible access, ↓reduceIte, bytesIn]
+  simp only [view.accessible access, ↓reduceIte, view.inputs access]
   refine ⟨_, rfl, rfl, rfl, ?_, by split <;> rfl, fun a hidden' => ?_⟩
   · -- the answer is written at the same buffer on both sides, which Lin sees
     split
@@ -296,20 +289,6 @@ theorem Agrees.of_syscall {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Sta
       leaveView := fun a h => agrees.leaveView a (by
         simpa [leaveFrame, Memory.readable, after.1, keepsRegions] using h) }
 
-/-- Two states with the same `rsp`, regions and bytes of a word of the frame, and every byte
-defined, load the same word there. -/
-theorem load_frame_congr {state state' : MachState} {rsp : BitVec 64} {offset : Nat}
-    (held : state.regs .rsp = some rsp) (held' : state'.regs .rsp = some rsp)
-    (fits : rsp.toNat + offset < 2 ^ 64) (regions : state'.mem.regions = state.mem.regions)
-    (defined : ∀ a, state.undef a = false) (defined' : ∀ a, state'.undef a = false)
-    (bytes : ∀ i, i < 8 → state'.mem.bytes (rsp.toNat + offset + i) =
-      state.mem.bytes (rsp.toNat + offset + i)) :
-    state'.load 8 { base := .rsp, disp := (offset : Int) } =
-      state.load 8 { base := .rsp, disp := (offset : Int) } := by
-  simp only [MachState.load, MachState.addr_rsp held offset fits,
-    MachState.addr_rsp held' offset fits, Option.bind_eq_bind, Option.bind_some]
-  rw [MachState.loadAt_congr regions bytes (fun i _ => by rw [defined, defined'])]
-
 /-- Moves to registers do not use the scratch register. -/
 theorem movesCode_regs_scratch (scratch scratch' : Reg) :
     ∀ (seq : List Move), (∀ m ∈ seq, ∀ word, m.dst ≠ .mem word) →
@@ -389,7 +368,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have usesOk : ∀ l ∈ uses, locOk image.fn l = true := fun l hl => live_locOk selOk (reads l hl)
   let known : List Spot := uses.map ctx.spot
   let regDsts : List Spot := (syscallRegs.take srcs.length).map Spot.reg
-  let spots : List Spot := known ++ regDsts ++ [.reg .r11]
+  let spots : List Spot := known ++ (regDsts ++ [.reg .r11])
   have srcsLen : srcs.length = rest.length + 1 := by simp [srcs]
   have dstRegs : ∀ r ∈ regDsts.flatMap Spot.regs, r ∈ saveOrder := by
     have four : ∀ r ∈ syscallRegs.take 4, r ∈ saveOrder := by decide
@@ -399,17 +378,13 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     exact four _ ((List.take_sublist_take_left (by omega)).subset hr')
   have regDstsOk : ∀ r, Spot.reg r ∈ regDsts → r ∈ saveOrder := fun r hr =>
     dstRegs r (List.mem_flatMap.mpr ⟨_, hr, List.mem_singleton_self _⟩)
-  have apart : SpotsApart .r10 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
-    · simp only [spots, known, List.mem_append, List.mem_map, List.mem_singleton] at hr
-      rcases hr with (⟨l, hl, e⟩ | hr) | e
-      · have := (spot_ok image.fn l (usesOk l hl) fits).1 r e; exact ⟨this.1, this.2.2⟩
-      · have := saveOrder_reg (regDstsOk r (by simpa [regDsts] using hr)); exact ⟨this.1, this.2.1⟩
-      · cases e; decide
-    · simp only [spots, known, regDsts, List.mem_append, List.mem_map, List.mem_singleton] at hm
-      rcases hm with (⟨l, hl, e⟩ | ⟨r, -, e⟩) | e
-      · exact (spot_ok image.fn l (usesOk l hl) fits).2 m e
-      all_goals cases e
+  have apart : SpotsApart .r10 frameAt.rsp spots :=
+    spotsApart_locs (others := regDsts ++ [.reg .r11]) fits (.inl rfl) _ usesOk
+      (fun r hr => by
+        rcases List.mem_append.mp hr with hr | hr
+        · exact ⟨(saveOrder_reg (regDstsOk r hr)).1, (saveOrder_reg (regDstsOk r hr)).2.1⟩
+        · simp at hr; subst hr; decide)
+      fun m hm => by simp [regDsts, List.mem_take_iff_getElem] at hm
   -- the words Lin's operands hold
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
   have useHolds : ∀ l ∈ uses, mach.spotValue (ctx.spot l) = some (lin.vals l) :=
@@ -453,7 +428,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         obtain ⟨k, hk, hk', e', -⟩ := moveAt m hm
         rw [e']
         simp only [place, spots, List.mem_append]
-        exact .inl (.inr (List.mem_map_of_mem (List.mem_iff_getElem.mpr
+        exact .inr (.inl (List.mem_map_of_mem (List.mem_iff_getElem.mpr
           ⟨k, by simp; omega, by simp [List.getElem_take]⟩)))
       writable := fun m hm word e => by
         obtain ⟨k, hk, -, e', -⟩ := moveAt m hm; rw [e'] at e; cases e

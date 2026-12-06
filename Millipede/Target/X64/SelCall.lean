@@ -183,6 +183,20 @@ theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rs
     Option.bind_some]
   rfl
 
+/-- Two states with the same `rsp`, regions and bytes of a word of the frame, and every byte
+defined, load the same word there. -/
+theorem load_frame_congr {state state' : MachState} {rsp : BitVec 64} {offset : Nat}
+    (held : state.regs .rsp = some rsp) (held' : state'.regs .rsp = some rsp)
+    (fits : rsp.toNat + offset < 2 ^ 64) (regions : state'.mem.regions = state.mem.regions)
+    (defined : ∀ a, state.undef a = false) (defined' : ∀ a, state'.undef a = false)
+    (bytes : ∀ i, i < 8 → state'.mem.bytes (rsp.toNat + offset + i) =
+      state.mem.bytes (rsp.toNat + offset + i)) :
+    state'.load 8 { base := .rsp, disp := (offset : Int) } =
+      state.load 8 { base := .rsp, disp := (offset : Int) } := by
+  simp only [MachState.load, MachState.addr_rsp held offset fits,
+    MachState.addr_rsp held' offset fits, Option.bind_eq_bind, Option.bind_some]
+  rw [MachState.loadAt_congr regions bytes (fun i _ => by rw [defined, defined'])]
+
 /-- A load does not depend on the registers. -/
 theorem setReg_loadAt (state : MachState) (r : Reg) (value : BitVec 64) (count addr : Nat) :
     (state.setReg r value).loadAt count addr = state.loadAt count addr := rfl
@@ -652,16 +666,12 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
   obtain ⟨hlen, hset⟩ := setVals_getElem hvals nodup
   have dstOk := fun loc mem => dst_locOk ok hget (loc := loc) mem
   have rspNotPost : Reg.rsp ∉ postRegs := fun h => by
-    rcases postRegsIn _ h with e | e | e
-    · cases e
-    · cases e
-    · simpa [locOk, reservedRegs] using dstOk _ e
+    rcases postRegsIn _ h with e | e | e <;>
+      first | simpa [locOk, reservedRegs] using dstOk _ e | cases e
   refine Agrees.of_writes back post rspNotPost (fun r hr callee => ?_) (fun w hw => ?_) rfl rfl
     (fun loc live => ?_)
-  · rcases postRegsIn r hr with e | e | e
-    · subst e; simp [calleeSaved] at callee
-    · subst e; simp [calleeSaved] at callee
-    · exact dst_saved hget e callee
+  · rcases postRegsIn r hr with rfl | rfl | e <;>
+      first | exact dst_saved hget e callee | simp [calleeSaved] at callee
   · obtain ⟨n, hn, rfl⟩ := postWordsIn w hw
     have slot : n < fn.stackSlots := by simpa [locOk] using dstOk _ hn
     have := (Frame.ofFn fn).spill_below_data n (by simpa [Frame.ofFn] using slot)
@@ -684,10 +694,8 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
     show after.regs r = before.regs r
     rw [post.regs r fun hr => ?_, made.regs (List.mem_cons_of_mem _
       (calleeSaved_of_kept (by simpa [locOk] using locOk') (notCaller r rfl)))]
-    rcases postRegsIn r hr with rfl | rfl | e
-    · simp [locOk, reservedRegs] at locOk'
-    · simp [locOk, reservedRegs] at locOk'
-    · exact hdst e
+    rcases postRegsIn r hr with rfl | rfl | e <;>
+      first | exact hdst e | simp [locOk, reservedRegs] at locOk'
   | stack n =>
     -- a kept spill slot is hidden, outside the callee's stack and apart from the result moves
     have slot : n < fn.stackSlots := by simpa [locOk] using locOk'
@@ -696,25 +704,18 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
     have noWrap := agrees.noWrap
     have low := agrees.stackWritable.1
     have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
-    show after.load 8 _ = before.load 8 _
-    simp only [SelCtx.ofFn, Frame.spillMem]
-    rw [load_at_rsp ((post.regs _ rspNotPost).trans back.rsp) (by omega),
-      load_at_rsp agrees.rsp (by omega)]
-    congr 1
     obtain ⟨_, _, pre, -, -⟩ := made.pre
-    apply MachState.loadAt_congr
-    · rw [post.regions, made.exit.regions, CallFrom.entry, (calleeEntry_facts _ _ _ _).2.2.1,
-        pre.regions]
-    · intro i hi
-      rw [post.bytes _ fun w hw => ?_, made.kept_byte (FrameAt.private_byte
-        (frame := Frame.ofFn fn) (w := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n)
-        ⟨by omega, by omega⟩ (a := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n + i)
-        (by omega) (by omega) frameTop low).2.1 (by simp only [Frame.spillOffset]; omega)]
-      obtain ⟨n', hn', rfl⟩ := postWordsIn w hw
-      have ne : n' ≠ n := fun h => hdst (h ▸ hn')
-      simp only [Frame.spillOffset]
-      omega
-    · intro i _
-      rw [post.defined made.exit.defined _, agrees.defined]
+    refine load_frame_congr (offset := (Frame.ofFn fn).spillOffset n) agrees.rsp
+      ((post.regs _ rspNotPost).trans back.rsp) (by omega)
+      (by rw [post.regions, made.exit.regions, CallFrom.entry, (calleeEntry_facts _ _ _ _).2.2.1,
+        pre.regions]) agrees.defined (post.defined made.exit.defined) fun i hi => ?_
+    rw [post.bytes _ fun w hw => ?_, made.kept_byte (FrameAt.private_byte
+      (frame := Frame.ofFn fn) (w := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n)
+      ⟨by omega, by omega⟩ (a := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n + i)
+      (by omega) (by omega) frameTop low).2.1 (by simp only [Frame.spillOffset]; omega)]
+    obtain ⟨n', hn', rfl⟩ := postWordsIn w hw
+    have ne : n' ≠ n := fun h => hdst (h ▸ hn')
+    simp only [Frame.spillOffset]
+    omega
 
 end Millipede.X64
