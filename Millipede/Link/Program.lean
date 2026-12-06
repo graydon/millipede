@@ -69,6 +69,7 @@ inductive State where
   | running (root : Core.Val) (world : World)
   /-- an extern call has ended the process -/
   | ended (world : World)
+  deriving DecidableEq, Repr
 
 /-- What one call of `init` or `step` does to the reactor: the events it emits and the state it
 leaves. This is data. -/
@@ -77,6 +78,7 @@ structure Transition where
   events : List Event
   /-- the state after the call -/
   next : State
+  deriving DecidableEq, Repr
 
 /-- The events up to and including the first that ends the process, and whether one does. -/
 def cutAtExit (exits : ExternCall → Bool) : List Event → List Event × Bool
@@ -105,7 +107,7 @@ def transition (width : Core.Width) (oracle : Oracle) (exits : ExternCall → Bo
   | .ended _ => none
 
 /-- The source reactor's semantics for one oracle: each step is one call of `init` or `step`. -/
-def semantics (width : Core.Width) (oracle : Oracle) (exits : ExternCall → Bool)
+@[reducible] def semantics (width : Core.Width) (oracle : Oracle) (exits : ExternCall → Bool)
     (program : Program) : Sim.Semantics where
   State := State
   Step state events next := transition width oracle exits program state = some { events, next }

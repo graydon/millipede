@@ -256,9 +256,16 @@ structure Example where
   /-- the root's address, the argument -/
   root : BitVec 64
 
-/-- The example, computed the way the build computes it, or `none` if the recomputed objects are
-not the build's. -/
-def stepExample : Option Example := do
+/-- Run the machine to its `calls`-th arrival at `target`, counting from zero. -/
+def runToCall (env : X64.MachEnv) (target : Nat) : Nat → X64.MachState → Option X64.MachState
+  | 0, state => runUntil env target 10000 state
+  | calls + 1, state => do
+    let arrived ← runUntil env target 10000 state
+    runToCall env target calls (← X64.step env arrived)
+
+/-- The example at the `calls`-th call of `countdown_step`, computed the way the build computes
+it, or `none` if the recomputed objects are not the build's. -/
+def stepExample (calls : Nat) : Option Example := do
   let module ← countdown.modules.head?
   let compiled ← (Driver.compileModuleParts X64.linuxToolchain [] module).toOption
   let stubSpec : ReactorStub := { init := countdown.init, step := countdown.step, rootBytes := 8 }
@@ -276,7 +283,7 @@ def stepExample : Option Example := do
       code := fnPieces ++ [stubPiece] }
   let loaded ← (Loader.load loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
-  let entry ← runUntil env base 10000 (X64.startState loaded)
+  let entry ← runToCall env base calls (X64.startState loaded)
   let rsp ← entry.regs .rsp
   let retAddr ← entry.load 8 (X64.rspMem 0)
   let root ← entry.regs .rdi
@@ -286,13 +293,13 @@ def stepExample : Option Example := do
 def exampleCore : Core.Ctx := { width := .w64, env := fun _ _ _ => none, oracle := zeroOracle }
 
 /-- Whether every premise of `core_realises`, and of `flat_realises` within it, and every premise
-of the `RealisesCore` it concludes holds on the example, at the first call of `countdown_step`,
-where the root holds 40: the stages accept the function and place its code, `lower`'s premises
+of the `RealisesCore` it concludes holds on the example, at the `calls`-th call of
+`countdown_step`, where the root holds `root`: the stages accept the function and place its code, `lower`'s premises
 hold, the code is in the entry's memory, the entry is a C call with the root's address as its
 argument, Lin's view of memory is the root alone, no stack byte is undefined, the argument
 represents the root, and the Core call returns. -/
-def premisesHold : Bool :=
-  match stepExample with
+def premisesHold (calls root : Nat) : Bool :=
+  match stepExample calls with
   | none => false
   | some ex =>
     match flatCompiledCheck ex.flatFn ex.placement with
@@ -310,10 +317,12 @@ def premisesHold : Bool :=
         (match Lower.Convention.ofSig .w64 countdownStep.sig with
           | .error _ => false
           | .ok conv =>
-            (Lower.callView .w64 countdownStep.sig conv [.u64 40] [ex.root.toNat] linMem).represents
-              && (countdownStep.meaning exampleCore [.u64 40] ex.entry.world).isSome)
+            (Lower.callView .w64 countdownStep.sig conv [.u64 root] [ex.root.toNat] linMem).represents
+              && (countdownStep.meaning exampleCore [.u64 root] ex.entry.world).isSome)
 
-#guard premisesHold
+#guard premisesHold 0 40
+#guard premisesHold 1 41
+#guard !premisesHold 0 41
 
 /-- The system calls `countdown_step` makes agree with Linux's model, the premise of `lower` that
 the guard cannot evaluate. -/
@@ -323,5 +332,95 @@ theorem countdownStep_syscalls : ∀ number sig, (number, sig) ∈ Lower.syscall
   simp [countdownStep, Lower.syscallSites] at member
   obtain ⟨rfl, rfl⟩ := member
   exact syscallAgrees_exit
+
+/-! ## The headline's assumptions -/
+
+/-- The event of `countdown`'s `exit(42)`, answered by the zero oracle. -/
+def exitEvent : Event :=
+  { call := { name := .syscall 60, args := [42], bytesIn := [] },
+    answer := { result := 0, bytesOut := [] } }
+
+/-- The source reactor of `countdown`. -/
+abbrev countdownSource : Sim.Semantics :=
+  Reactor.semantics .w64 zeroOracle X64.linuxToolchain.exits countdown
+
+/-- The states the source reactor of `countdown` reaches under the zero oracle. -/
+def countdownStates : List countdownSource.State :=
+  [.beforeInit (.u64 0) [], .running (.u64 40) [], .running (.u64 41) [], .ended [exitEvent]]
+
+/-- A state of `countdownStates` is one of its four. -/
+theorem mem_countdownStates {state : countdownSource.State} (member : state ∈ countdownStates) :
+    state = .beforeInit (.u64 0) [] ∨ state = .running (.u64 40) [] ∨
+      state = .running (.u64 41) [] ∨ state = .ended [exitEvent] := by
+  unfold countdownStates at member
+  rcases List.mem_cons.mp member with first | member
+  · exact Or.inl first
+  rcases List.mem_cons.mp member with second | member
+  · exact Or.inr (Or.inl second)
+  rcases List.mem_cons.mp member with third | member
+  · exact Or.inr (Or.inr (Or.inl third))
+  rcases List.mem_cons.mp member with fourth | member
+  · exact Or.inr (Or.inr (Or.inr fourth))
+  cases member
+
+/-- Every step from a state of `countdownStates` reaches one of them. Each transition is computed
+by the kernel. -/
+theorem countdownStates_closed {state next : countdownSource.State} {events : List Event}
+    (member : state ∈ countdownStates) (step : countdownSource.Step state events next) :
+    next ∈ countdownStates := by
+  change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown state =
+    some { events, next } at step
+  rcases mem_countdownStates member with rfl | rfl | rfl | rfl
+  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+        (.beforeInit (.u64 0) []) = some { events := [], next := .running (.u64 40) [] } by decide]
+      at step
+    cases step; unfold countdownStates; simp
+  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+        (.running (.u64 40) []) = some { events := [], next := .running (.u64 41) [] } by decide]
+      at step
+    cases step; unfold countdownStates; simp
+  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+        (.running (.u64 41) []) = some { events := [exitEvent], next := .ended [exitEvent] } by
+        decide] at step
+    cases step; unfold countdownStates; simp
+  · simp [Reactor.transition] at step
+
+/-- The source reactor of `countdown` never gets stuck under the zero oracle: it reaches only the
+states of `countdownStates`, each of which steps or has ended. This is the assumption of the
+headline theorem that the guard below cannot evaluate. -/
+theorem countdown_safe : countdownSource.Safe (.beforeInit (.u64 0) []) := by
+  intro steps trace last run
+  -- every state the run reaches is one of the four
+  have invariant : Semantics.Invariant countdownSource (.beforeInit (.u64 0) [])
+      (fun state => state ∈ countdownStates) :=
+    ⟨List.Mem.head _, fun member step => countdownStates_closed member step⟩
+  have reached : last ∈ countdownStates :=
+    invariant.holds_of_starN invariant.atStart run
+  rcases mem_countdownStates reached with rfl | rfl | rfl | rfl
+  · refine Or.inr ⟨[], .running (.u64 40) [], ?_⟩
+    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    decide
+  · refine Or.inr ⟨[], .running (.u64 41) [], ?_⟩
+    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    decide
+  · refine Or.inr ⟨[exitEvent], .ended [exitEvent], ?_⟩
+    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    decide
+  · exact Or.inl ⟨[exitEvent], rfl⟩
+
+/-- Whether the assumptions of the headline theorem other than the source's safety hold for
+`countdown` under the test's load: it builds, its reactor starts where `countdown_safe` starts, the
+loader loads it, and the stack fits. -/
+def headlineAssumptionsHold : Bool :=
+  match Link.build X64.linuxToolchain countdown with
+  | .error _ => false
+  | .ok built =>
+    Reactor.start .w64 countdown == some (.beforeInit (.u64 0) []) &&
+      (Loader.load loadConfig built.executable).toOption.isSome &&
+      match built.stackBound with
+      | some bound => decide (bound ≤ loadConfig.stackSize)
+      | none => true
+
+#guard headlineAssumptionsHold
 
 end Millipede.Tests.NonVacuous
