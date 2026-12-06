@@ -138,4 +138,46 @@ theorem represents_cut {width : Width} {free : Nat → Bool} {sig : Sig} {conv :
       omega]
     exact Nat.mod_eq_of_lt xLt
 
+/-- What a call of a Millipede function or a C function needs of its input to reach the callee
+through `Callees`: the words fit in a word and represent the passed values, and no region of
+memory covers the callee's free stack. Proof-only evidence. -/
+structure CallInput {width : Width} (run : Run width) (sig : Sig) (conv : Convention)
+    (passed : List Val) (words : List Nat) (mem : Memory) : Prop where
+  /-- the convention is the signature's -/
+  convOk : Convention.ofSig width sig = .ok conv
+  /-- the words fit in a word -/
+  bounded : ∀ w ∈ words, w < 2 ^ width.bits
+  /-- the words represent the passed values -/
+  view : (callView width sig conv passed words mem).represents = true
+  /-- no region covers the callee's free stack -/
+  free : ∀ a, calleeFree run a = true → (mem.regions.any fun region => region.contains a) = false
+
+/-- A call of a Millipede function or a C function that the Core call answers gives back, through
+`Callees` alone, an outcome whose words agree with those of an outcome that represents the Core
+call's on the bytes the result carries. -/
+theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig : Sig}
+    {args : List Atom} (callees : Callees run (.call callee sig args)) {sym : String}
+    (hsym : callee = .fn sym ∨ callee = .externC sym) {conv : Convention} {passed : List Val}
+    {world : World} {r : CallResult} {words : List Nat} {mem : Memory}
+    (input : CallInput run sig conv passed words mem)
+    (core : run.core.call callee sig passed world = some r) (bits : width.bits = 64) :
+    ∃ raw out, run.flat.env sym world (words.map (BitVec.ofNat width.bits)) mem = some raw ∧
+      Represents width (calleeFree run) sig conv words mem
+        (callView width sig conv passed words mem).spans r out ∧
+      raw.mem = out.mem ∧ raw.world = out.world ∧ CutTo width sig raw.results out.results := by
+  obtain ⟨convOk, bounded, view, free⟩ := input
+  rcases hsym with rfl | rfl
+  · obtain ⟨out, env, rep⟩ := callees.fns sym sig (by simp [callSites]) conv convOk passed world r
+      words mem bounded view free core
+    exact ⟨out, out, env, rep, rfl, rfl, represents_cut bits convOk rep⟩
+  · obtain ⟨out, ⟨raw, env, rfl⟩, rep⟩ := callees.externs sym sig (by simp [externSites]) conv
+      convOk passed world r words mem bounded view free core
+    refine ⟨raw, _, env, rep, rfl, rfl, by simp [cutResults], fun k x y hx hy => ?_⟩
+    simp only [cutResults, List.getElem?_mapIdx, hx, Option.map_some, Option.some.injEq] at hy
+    subst hy
+    rw [BitVec.toNat_ofNat]
+    exact Eq.symm <| Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _))
+      (Nat.pow_le_pow_right (by decide)
+        (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)))
+
 end Millipede.Lower.Sim
