@@ -6,7 +6,7 @@ public import Millipede.Core.Memory
 /-!
 # ELF writer
 
-The writer gives the bytes of an ELF64 file for Linux on the object's machine, x86-64 or AArch64,
+The writer gives the bytes of an ELF64 file for Linux on the object's machine, x86-64, AArch64 or RISC-V 64,
 either a relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked
 `Obj.Image`. The model of each
 file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and `writeRelocatable`
@@ -103,6 +103,11 @@ def rX86_64_64 : Nat := 1
 def rAArch64_ABS64 : Nat := 257
 @[inherit_doc rAArch64_ABS64] def rAArch64_PREL32 : Nat := 261
 @[inherit_doc rAArch64_ABS64] def rAArch64_CALL26 : Nat := 283
+
+/-- Relocation types: `R_RISCV_64`, `R_RISCV_32_PCREL` and `R_RISCV_JAL`. -/
+def rRiscv_64 : Nat := 2
+@[inherit_doc rRiscv_64] def rRiscv_32_PCREL : Nat := 57
+@[inherit_doc rRiscv_64] def rRiscv_JAL : Nat := 17
 
 /-- The section flags of a section kind: `SHF_ALLOC` with `SHF_EXECINSTR` for code and
 `SHF_WRITE` for data. -/
@@ -219,10 +224,15 @@ def relocType (obj : Object) (reloc : Reloc) : Nat :=
     match (obj.symbols[reloc.symbol]?).bind Symbol.def? with
     | none => rX86_64_PLT32
     | some place => if isTextSection obj place.1 then rX86_64_PLT32 else rX86_64_PC32
-  | .x86_64, .call26 => 0
+  | .x86_64, .call26 | .x86_64, .jal => 0
   | .aarch64, .abs64 => rAArch64_ABS64
   | .aarch64, .pc32 => rAArch64_PREL32
   | .aarch64, .call26 => rAArch64_CALL26
+  | .aarch64, .jal => 0
+  | .riscv64, .abs64 => rRiscv_64
+  | .riscv64, .pc32 => rRiscv_32_PCREL
+  | .riscv64, .jal => rRiscv_JAL
+  | .riscv64, .call26 => 0
 
 /-- The 24 bytes of one relocation with addend. -/
 def relocBytes (obj : Object) (reloc : Reloc) : List UInt8 :=

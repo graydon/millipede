@@ -5,7 +5,7 @@ public import Millipede.Object.Loader
 /-!
 # ELF reader
 
-The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64 or AArch64, so that
+The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64, so that
 Millipede's linker
 can take objects from disk. It reads the sections that are loaded, which are those with the
 `SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations of
@@ -106,6 +106,9 @@ def relocKindOf : Machine → Nat → Option RelocKind
   | .aarch64, 257 => some .abs64
   | .aarch64, 261 => some .pc32
   | .aarch64, 283 => some .call26
+  | .riscv64, 2 => some .abs64
+  | .riscv64, 57 => some .pc32
+  | .riscv64, 17 => some .jal
   | _, _ => none
 
 /-- The relocation whose 24 bytes start at `offset`, in the object section `sectionIdx` of a file
@@ -124,7 +127,7 @@ def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (section
          kind := kind,
          addend := if addend < 2 ^ 63 then addend else (addend : Int) - 2 ^ 64 }
 
-/-- The object of an ELF64 relocatable file for x86-64 or AArch64, or a message saying why it is
+/-- The object of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64, or a message saying why it is
 refused. -/
 def readRelocatable (file : List UInt8) : Except String Object := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
