@@ -34,6 +34,15 @@ for pattern in "${patterns[@]}"; do
   fi
 done
 
+# an `import all` split across lines or by a comment, which a scan line by line misses
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  if perl -0777 -ne 'exit 1 if /(^|\n)[ \t]*(public[ \t\n]+)?(meta[ \t\n]+)?import(\s|\/-.*?-\/|--[^\n]*\n)+all\b/s' "$file"; then :; else
+    echo "modularity: an import of private bodies (import all) in $file"
+    status=1
+  fi
+done
+
 if [ "$status" = 0 ]; then
   echo "modularity: ok"
 else

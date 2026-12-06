@@ -9,8 +9,9 @@ the second.
   it links with `Millipede.Link.linkUnits`, the machine's run from
   the loaded executable never gets stuck, has the source reactor's trace prefixes and keeps the
   stack and step bounds. It assumes of the source only `Millipede.Link.SourceObligations`: each
-  function of each module realises its spec against the specs of its imports and of the functions
-  before it in its module, and `init` and `step` keep an invariant of the root.
+  function of each module realises its spec against the specs of the functions its body calls,
+  each an import or an earlier function of its module, and `init` and `step` keep an invariant
+  of the root.
   `Millipede.Link.SourceObligations.safe` proves from these, by the fold over modules of
   `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claim below,
   from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.

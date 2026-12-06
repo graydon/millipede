@@ -177,7 +177,7 @@ structure ProgramSpecs where
 
 /-- What the proofs of a program's obligations give about its source, one function at a time, as
 `mp def` and `mp program` state them: each function of each module realises its spec against the
-specs of its imports, `init` and `step` have the reactor's signature, `init`'s precondition holds
+specs of the functions its body calls (`calleeSpecs`), `init` and `step` have the reactor's signature, `init`'s precondition holds
 of the root's starting value and its postcondition establishes the invariant, and `step`'s
 precondition holds under the invariant and its postcondition preserves it, whenever the reactor
 goes on. This is proof-only evidence. -/

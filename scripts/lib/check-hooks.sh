@@ -14,5 +14,18 @@ esac
 for hook in pre-commit pre-merge-commit reference-transaction; do
   [ -x "scripts/githooks/$hook" ] || { echo "check-hooks: scripts/githooks/$hook is missing or not executable"; status=1; }
 done
+# the hooks and the scanner run from the working tree, so an uncommitted change to them takes
+# effect at once: they must be as committed
+guards="scripts/githooks scripts/lib scripts/precommit-modularity.sh scripts/test-modularity.sh scripts/test-ref-guard.sh scripts/test-commit-guard.sh scripts/test-multimodule.sh .claude/settings.json"
+if ! git diff --quiet HEAD -- $guards; then
+  echo "check-hooks: the guard files differ from the last commit:"
+  git diff --stat HEAD -- $guards
+  status=1
+fi
+untracked=$(git ls-files --others --exclude-standard -- $guards)
+if [ -n "$untracked" ]; then
+  echo "check-hooks: untracked files among the guards: $untracked"
+  status=1
+fi
 [ "$status" = 0 ] && echo "check-hooks: ok"
 exit $status

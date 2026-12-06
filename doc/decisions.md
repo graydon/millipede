@@ -11,7 +11,7 @@ do what a C compiler would do, and preserve modularity.
   declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
   The compile of another module and the linker read only units. A C compiler's object file and
   header play the same parts.
-- `f.core`, the constant of `mp module`, and every proof are private. The normal form is
+- `f.core` and every proof are private, and no command defines a constant holding a module's bodies. The normal form is
   noncomputable. Equation lemmas and lemmas that proofs make on demand are private copies, and
   every generated declaration records the three standard axioms. So a body edit leaves a
   module's public `.olean` unchanged and rebuilds no importer.
