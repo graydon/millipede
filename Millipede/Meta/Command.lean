@@ -244,7 +244,8 @@ def bridgeTactic (info : FnInfo) (contract : Bool) : CommandElabM (TSyntax `tact
   tacs := tacs.push (← `(tactic|
     obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some ($spec $xs*) hpre))
   tacs := tacs.push (← `(tactic|
-    have hm := $denote width setting.env setting.oracle $xs* r setting.world hr))
+    have hm := $denote width setting.env setting.oracle $xs* setting.world (by simp [hr])))
+  tacs := tacs.push (← `(tactic| rw [hr, Option.map_some] at hm))
   if contract then
     tacs := tacs.push (← `(tactic|
       simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres))
@@ -296,10 +297,15 @@ def denoteTactic (info : FnInfo) (callees : List Name) : CommandElabM (TSyntax `
     | _ => return none
   let tacs : Array (TSyntax `tactic) :=
     #[← `(tactic| simp only [$unfold,*]),
-      ← `(tactic| intro width env oracle $hyps* $xs* r world h)] ++ splits ++
+      ← `(tactic| intro width env oracle $hyps* $xs* world hsome),
+      ← `(tactic| obtain ⟨r, h⟩ := Option.isSome_iff_exists.mp hsome),
+      ← `(tactic| rw [h, Option.map_some])] ++ splits ++
     #[← `(tactic| all_goals (try simp only [$(mkCIdent info.name):ident, Option.bind_eq_some_iff,
-        Option.pure_def, Option.bind_eq_bind, bind, Option.bind] at h)),
+        Option.pure_def, Option.bind_eq_bind, bind] at h)),
       ← `(tactic| all_goals (repeat (obtain ⟨_, _, h⟩ := h))),
+      ← `(tactic| all_goals (try simp only [Millipede.Data.toVal_u64, Millipede.Data.toVal_u8,
+        Millipede.Data.toVal_bool, Millipede.Data.toVal_usize, Millipede.Data.toVal_unit] at *)),
+      ← `(tactic| all_goals (try simp [*, $lemmas,*])),
       ← `(tactic| all_goals simp_all [$lemmas,*]),
       ← `(tactic| all_goals (try (split <;> simp_all [$lemmas,*]))),
       ← `(tactic| all_goals (try (split <;> simp_all [$lemmas,*]))),
@@ -493,9 +499,10 @@ def defineDenoteStatement (info : FnInfo) : CommandElabM Unit := do
   let world := mkIdent `__mp_world
   let (binders, result, call) ← liftTermElabM do
     return (← paramBinders info.params, ← info.nfResult, ← callResultTerm info r world)
+  -- stated as an equation with a condition, so that `simp` rewrites a call with it
   elabCommand (← `(public def $(rootIdent (name ++ `Agrees)) (m : Millipede.Core.FnMeaning) : Prop :=
-      ∀ $binders*, ∀ ($r : $result) ($world : Millipede.World), $f $xs* = some $r →
-        m [$valTerms,*] $world = some $call))
+      ∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
+        m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call))
   let hyps ← info.callees.toArray.mapM fun c => do
     let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
     `($(mkCIdent (c ++ `Agrees)) (env $(quote sym)))
