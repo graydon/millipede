@@ -127,28 +127,31 @@ structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
     X64.select allocated = .ok instrs ∧ X64.assemble instrs = .ok asm ∧
       X64.patchedBytes placement asm = some bytes ∧ ∀ mem, X64.CodePlaced env mem placement bytes
 
-/-- The meaning a Flat function gives a call from `rsp`, with its data block where the frame of
-the allocated function `allocated` puts it: the function returns `out` from the memory with the
-data block's region added, and the caller sees the outcome without that region. -/
+/-- The meaning a Flat function gives a call from `rsp` on the machine memory `machMem`, with its
+data block where the frame of the allocated function `allocated` puts it, holding the machine's
+bytes there: the function returns `out`, its run adding the block's region at entry and removing
+it at return. -/
 def flatMeaning (ctx : Flat.Ctx 64) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
-    (rsp : BitVec 64) (world : World) (args : List (BitVec 64)) (linMem : Memory)
-    (outcome : CallOutcome 64) : Prop :=
+    (rsp : BitVec 64) (machMem : Memory) (world : World) (args : List (BitVec 64))
+    (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
   let frame : X64.Frame := X64.Frame.ofFn allocated
   let dataAddr : Nat := X64.dataAddrAt frame rsp
   ∃ (fuel : Nat) (out : Flat.Returned 64),
-    flatFn.run ctx fuel dataAddr world args (X64.withDataBlock linMem dataAddr frame.dataBytes) =
+    flatFn.run ctx fuel dataAddr world args
+        (X64.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
       .returned out ∧
-    outcome = { out.outcome with mem := X64.dropDataBlock out.outcome.mem }
+    outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
 theorem realises_mono {env : X64.MachEnv} {addr need : Nat}
-    {weaker stronger : BitVec 64 → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (sub : ∀ rsp world args mem outcome, weaker rsp world args mem outcome →
-      stronger rsp world args mem outcome)
+    {weaker stronger :
+      BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    (sub : ∀ rsp machMem world args mem outcome, weaker rsp machMem world args mem outcome →
+      stronger rsp machMem world args mem outcome)
     (realises : X64.Realises env addr need stronger) : X64.Realises env addr need weaker :=
   fun entry rsp retAddr args linMem hidden outcome entryOk view holds =>
     realises entry rsp retAddr args linMem hidden outcome entryOk view
-      (sub rsp entry.world args linMem outcome holds)
+      (sub rsp entry.mem entry.world args linMem outcome holds)
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
@@ -166,7 +169,7 @@ theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
   apply realises_mono _ (select allocated instrs asm env placement bytes calls selected assembled
     patched placed callees)
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
-  rintro rsp world args linMem outcome ⟨fuel, out, ran, rfl⟩
+  rintro rsp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
   exact Backend.runFn_sound (by decide) compiled.backend
     { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,

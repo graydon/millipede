@@ -21,8 +21,8 @@ Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside
 addresses, which hold the private parts of the frames, and every address Lin may access the machine
 may access too. The private part of a frame is everything in it except its data block: the
 return address, the saved registers, the spill and save slots and the outgoing arguments. Lin's
-memory gives the data block of the running function a writable region, which `withDataBlock`
-adds at entry and the caller's view does not have.
+run adds a fresh writable region for the data block at entry and removes it at return, and its
+bytes there are the machine's at entry, which `withMachineBlock` puts in Lin's memory.
 
 The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
 run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
@@ -173,15 +173,18 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : MachState) : Prop wher
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
 C convention whose memory Lin views as `linMem`, with the call's stack hidden, the machine
-returns as the meaning's outcome says, or ends the process at a system call `exit` on the way. The meaning may depend on `rsp` at entry, which places the
-callee's frame. This is a `Prop`. -/
+returns as the meaning's outcome says, or ends the process at a system call `exit` on the way.
+The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
+memory at entry, whose bytes in the callee's stack are what the callee's data block starts with.
+This is a `Prop`. -/
 def Realises (env : MachEnv) (addr need : Nat)
-    (meaning : BitVec 64 → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) : Prop :=
+    (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+    Prop :=
   ∀ (entry : MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
     EntryOk addr args retAddr need entry rsp →
     MemView linMem entry.mem (fun a => hidden a || inRange (rsp.toNat + 8 - need) need a) →
-    meaning rsp entry.world args linMem outcome →
+    meaning rsp entry.mem entry.world args linMem outcome →
     ∃ (steps : Nat) (final : MachState), stepN env steps entry = some final ∧
       (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final)
 
@@ -191,36 +194,35 @@ def Realises (env : MachEnv) (addr need : Nat)
 def dataAddrAt (frame : Frame) (rsp : BitVec 64) : Nat :=
   rsp.toNat + 8 - frame.stackBytes + frame.dataOffset
 
-/-- Lin's memory with a writable region for the data block added, as the function sees it while
-it runs. -/
-def withDataBlock (mem : Memory) (addr bytes : Nat) : Memory :=
-  { mem with regions := { base := addr, size := bytes, writable := true } :: mem.regions }
+/-- The caller's memory with the bytes of the data block taken from the machine's memory at
+entry. Those bytes lie in the stack below the caller's `rsp`, which the caller's memory does not
+constrain, and Lin's entry adds the block's region over them, so a read of the block before a
+write gives the word the machine reads. -/
+def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
+  { linMem with bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a
+                                  else linMem.bytes a }
 
-/-- Lin's memory with the data block's region dropped again, as the caller sees it after the
-call. -/
-def dropDataBlock (mem : Memory) : Memory :=
-  { mem with regions := mem.regions.drop 1 }
-
-/-- The meaning a Lin function gives a call from `rsp`: Lin, with calls clobbering the
-caller-saved registers, runs the function with its data block where the selected frame puts it,
-and the caller sees the outcome without the data block's region. The junk words are any. -/
+/-- The meaning a Lin function gives a call from `rsp` on the machine memory `machMem`: Lin, with
+calls clobbering the caller-saved registers, runs the function with its data block where the
+selected frame puts it, holding the machine's bytes there. Lin's entry adds the block's region
+and its return removes it. The junk words are any. -/
 def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
-    (fn : Lin.Fn (Loc Reg)) (rsp : BitVec 64) (world : World) (args : List (BitVec 64))
-    (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+    (fn : Lin.Fn (Loc Reg)) (rsp : BitVec 64) (machMem : Memory) (world : World)
+    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
   let frame : Frame := Frame.ofFn fn
   let dataAddr : Nat := dataAddrAt frame rsp
   ∃ (junk : Nat → Loc Reg → Word 64) (out : Lin.Returned 64),
     Lin.Fn.Runs { oracle, syscalls, calls, dataAddr, junk,
                   clobbered := Backend.x64Regs.callClobbers } fn args
-      (withDataBlock linMem dataAddr frame.dataBytes) world out ∧
-    outcome = { out.outcome with mem := dropDataBlock out.outcome.mem }
+      (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
+    outcome = out.outcome
 
 /-- The machine meets Lin's call environment: every symbol the function calls is placed at an
 address whose code realises the meaning the environment gives it, within the stack the placement
 allows it. -/
 def CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop :=
   ∀ sym addr, placement.symbolAddr sym = some addr →
-    Realises env addr (placement.symbolStack sym) fun _ world args mem outcome =>
+    Realises env addr (placement.symbolStack sym) fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
 
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
@@ -236,27 +238,21 @@ def Select.Statement : Prop :=
     Realises env placement.codeBase (stackNeed placement fn)
       (linMeaning env.oracle env.syscalls calls fn)
 
-/-- The offset of each instruction of a list in its assembled bytes, laid out as `assemble` lays
-it out, by the same steps. -/
-def instrOffsets (instrs : List Instr) : Except String (List Nat) := do
-  let items ← instrs.mapM AsmItem.ofInstr
-  let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
-  return itemOffsets (growJumps (jumpCount + 1) items) 0
-
 /-- **The assembler's bytes run as its instructions do.** When the patched bytes of an assembled
-instruction list are placed at the code address, a machine state at the instruction of index
-`pc` takes no step for a label and one step otherwise to the state `stepCode` gives, at the
-address of the next instruction. -/
+instruction list are placed at the code address, below the end of the address space, a machine
+state at the instruction of index `pc` takes no step for a label and one step otherwise to the
+state `stepCode` gives, at the address of the next instruction. `Millipede.X64.assembledRuns`
+proves it. -/
 def AssembledRuns.Statement : Prop :=
-  ∀ (instrs : List Instr) (asm : AsmOut) (offsets : List Nat) (env : MachEnv)
-    (placement : Placement) (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep),
-    assemble instrs = .ok asm → instrOffsets instrs = .ok offsets →
+  ∀ (instrs : List Instr) (asm : AsmOut) (env : MachEnv) (placement : Placement)
+    (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep),
+    assemble instrs = .ok asm →
     patchedBytes placement asm = some bytes → CodePlaced env state.mem placement bytes →
+    placement.codeBase + bytes.length < 2 ^ 64 →
     state.exitStatus = none →
-    state.rip = BitVec.ofNat 64 (placement.codeBase + offsets.getD pc 0) →
+    state.rip = BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0) →
     stepCode instrs pc state = some next →
     ∃ steps : Nat, steps ≤ 1 ∧ stepN env steps state =
-      some { next.state with
-        rip := BitVec.ofNat 64 (placement.codeBase + offsets.getD next.pc bytes.length) }
+      some { next.state with rip := BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD next.pc 0) }
 
 end Millipede.X64
