@@ -30,15 +30,6 @@ theorem Ghost.varTy_value_top (g : Ghost) (ty : Ty) (targets : List Target) :
     (g.value ty targets).varTy g.ctx.vars.length = some ty := by
   simp [Ghost.value, Ghost.pushed, Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
 
-theorem Ghost.exclusiveAt_value_top (g : Ghost) (ty : Ty) (targets : List Target) (x : Held) :
-    (g.value ty targets).exclusiveAt g.ctx.vars.length x = slotExclusive ty x.sel := by
-  simp [Ghost.exclusiveAt, Ghost.varTy_value_top]
-
-theorem Ghost.exclusiveAt_level {g : Ghost} {idx : Nat} {var : Check.Var}
-    (hvar : g.ctx.vars[idx]? = some var) (x : Held) :
-    g.exclusiveAt (level g.ctx idx) x = slotExclusive var.ty x.sel := by
-  simp [Ghost.exclusiveAt, Ghost.varTy_level hvar]
-
 mutual
 theorem slotExclusive_holds : ∀ (t : Ty) (sel : List Nat), slotExclusive t sel = true →
     holdsExclusive t = true

@@ -15,7 +15,8 @@ prove from it and from the checker's access to the place that the new reference 
 linked to every live reference it touches: a reference into the root's cell is covered by a loan
 whose steps overlap the place's, and a reference that touches one reached through the root
 variable touches the root's reference, to which the invariant links it. `borrow_keeps`,
-`borrow2_keeps` and `slice_keeps` put this together for the three terms.
+`borrow2_keeps` and `slice_keeps` put this together for the three terms, and `read_keeps` for a
+read, whose value is a new reference when it is a field of a pair of references.
 -/
 
 @[expose] public section
@@ -1004,5 +1005,157 @@ theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q) := by
         rcases hx with rfl | rfl
         · exact hN1.pairs rfl (hex 0 (.inl rfl) _)
         · exact hN2.pairs rfl (hex 1 (.inr rfl) _) }) rfl
+
+/-! ## Reads -/
+
+/-- A read of a place keeps the invariant. -/
+theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
+  intro g st hcalls hgood
+  have hgood := good_iff.mp hgood
+  refine ⟨fun cv hcv => by
+    simp only [cvisits, List.mem_singleton] at hcv; subst hcv; exact good_iff.mpr hgood,
+    fun out hout => ?_⟩
+  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨ty, hpt, hacc, htargets⟩ := readChecked_ok hb
+  have hpt' : Check.placeTy g.ctx p = .ok ty := by
+    rw [← placeTy_congr (c := g.borrowCtx) (c' := g.ctx) rfl rfl p]; exact hpt
+  have htyR : Check.typeOf g.ctx (.read p) = .ok (some ty) := by
+    simp [Check.typeOf, hpt', bind, Except.bind, pure, Except.pure]
+  simp only [Exp.eval] at hout
+  split at hout
+  · rename_i path hres
+    simp only [Option.map_eq_some_iff] at hout
+    obtain ⟨v, hget, rfl⟩ := hout
+    have hinv := hgood.inv.tick
+    have hplace := resolve_placeAt hgood.inv hpt' hres
+    refine post_normal.mpr ⟨ty, targets, htyR, hb, ?_⟩
+    cases hr : Lower.Ty.holdsRef ty
+    · -- a value of a type without references
+      simp only [hr, Bool.false_eq_true, ↓reduceIte] at htargets
+      subst htargets
+      have hv := refFree_of_shapeOk hr (hplace.shape v hget)
+      have := hinv.pushRefFree hv hr .local (g.liveAfter ++ [g.ctx.vars.length]) (by
+        intro x hx hlt
+        simp only [List.mem_append, List.mem_singleton] at hx ⊢
+        rcases hx with hx | hx
+        · exact .inl hx
+        · omega)
+      exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
+    · rcases (place_ref_cases hgood.inv hpt').2 hr with ⟨idx, rfl⟩ | ⟨idx, k, var, a, b, rfl, hvar, hvty⟩
+      · -- a read of a variable is a copy of it
+        have hsame : usedLevels g.ctx (.read (.var idx)) = usedLevels g.ctx (.atom (.var idx)) := by
+          simp [usedLevels, placeLevels, atomLevels]
+        have hbA : borrowExp g.borrowCtx g.loans g.liveAfter (.atom (.var idx)) =
+            borrowExp g.borrowCtx g.loans g.liveAfter (.read (.var idx)) := by
+          simp [borrowExp, usedLevels, placeLevels, atomLevels]
+        have htyA : Check.typeOf g.ctx (.atom (.var idx)) = Check.typeOf g.ctx (.read (.var idx)) := by
+          simp [Check.typeOf, Check.atomTy, Check.placeTy, Check.placeWritable.placeTy]
+        have hgoodA : CVisit.good ⟨⟨.atom (.var idx), st⟩, g⟩ = true := by
+          refine good_iff.mpr ⟨by rw [← hsame]; exact hgood.inv, ?_, ?_⟩
+          · rw [htyA]; exact hgood.typed
+          · rw [hbA]; exact hgood.borrowed
+        have hevA : (Exp.atom (.var idx)).eval ctx st = some ⟨.normal v, st.tick⟩ := by
+          simp only [Place.resolve] at hres
+          split at hres
+          · rename_i hlt
+            cases hres
+            have hv : st.cells[idx]? = some v := by
+              rw [State.get_eq] at hget
+              have hc : st.cellAt (st.cells.length - 1 - idx) = st.cells[idx]? := by
+                unfold State.cellAt
+                rw [ite_eq_left (by omega)]
+                congr 1
+                omega
+              rw [hc] at hget
+              cases hw : st.cells[idx]? with
+              | none => simp [hw] at hget
+              | some w =>
+                simp only [hw, Option.bind_some, Val.get, Option.some.injEq] at hget
+                rw [hget]
+            simp [Exp.eval, Atom.eval, hv, Outcome.value]
+          · cases hres
+        have := (var_keeps ctx idx g st (fun s hs => by simp [Exp.callees] at hs) hgoodA).2 _ hevA
+        rw [post_congr _ htyA hbA] at this
+        obtain ⟨ty', tgs', h1, h2, h3⟩ := post_normal.mp this
+        rw [htyR] at h1
+        cases h1
+        rw [hb] at h2
+        cases h2
+        exact h3
+      · -- a read of a field of a pair copies one of its references
+        have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
+        have hk : (TyList.cons (.ref true a) (.cons (.ref true b) .nil)).get? k = some ty := by
+          have h := hpt'
+          simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar, hvty, bind,
+            Except.bind, pure, Except.pure] at h
+          split at h
+          · rename_i t' ht'; cases h; exact ht'
+          · exact absurd h throw_ne_ok
+        have hslot := pair_get hk
+        obtain ⟨tyT, hyT, hyFree⟩ : ∃ tyT, ty = .ref true tyT ∧ Lower.Ty.holdsRef tyT = false := by
+          rcases hslot with ⟨_, rfl⟩ | ⟨_, rfl⟩
+          · exact ⟨a, rfl, (TyOk.of_shapeOk (hplace.shape v hget)).ref⟩
+          · exact ⟨b, rfl, (TyOk.of_shapeOk (hplace.shape v hget)).ref⟩
+        subst hyT
+        obtain ⟨_, target, rfl⟩ := shapeOk_ref (hplace.shape _ hget)
+        -- the field's path in the pair's cell
+        have hlen : st.cells.length = g.base + g.ctx.vars.length := hinv.len
+        have hres' : path = ⟨st.cells.length - 1 - idx, [k]⟩ := by
+          simp only [Place.resolve] at hres
+          split at hres
+          · rename_i bp hbp
+            split at hbp
+            · cases hbp; cases hres; rfl
+            · cases hbp
+          · cases hres
+        subst hres'
+        have hcell : st.tick.cellAt (g.base + level g.ctx idx) = st.cells[idx]? :=
+          cellAt_var hlen hidx
+        cases hc : st.cells[idx]? with
+        | none => have := List.getElem?_eq_none_iff.mp hc; rw [hlen] at this; omega
+        | some cell =>
+          rw [hc] at hcell
+          have hget' : cell.get [k] = some (.ref target) := by
+            rw [State.get_eq] at hget
+            have hroot : st.cells.length - 1 - idx = g.base + level g.ctx idx := by
+              rw [hlen]; unfold level; omega
+            simp only [hroot] at hget
+            rw [show st.cellAt (g.base + level g.ctx idx) = some cell from hcell] at hget
+            simpa using hget
+          have htg : targets = ⟨level g.ctx idx, [.field k], true⟩ ::
+              heldBy g.loans (level g.ctx idx) := by
+            rw [htargets]
+            simp [Lower.Ty.holdsRef, holdsExclusive, rootPath, level, Ghost.borrowCtx]
+          have hused : usedLevels g.ctx (.read (.field (.var idx) k)) = [level g.ctx idx] := by
+            simp [usedLevels, placeLevels]
+          have hN : NewRefOk g st.tick ⟨level g.ctx idx, [.field k], ⟨target, none⟩, true⟩
+              targets := by
+            refine ⟨by rw [← hused]; exact hinv, ?_, fun l hl hlive hne hroot hov => ?_,
+              by simp [htg], fun l hl hh => by
+                have hh : l.holder = level g.ctx idx := hh
+                rw [htg]; exact List.mem_cons_of_mem _ (hh ▸ mem_heldBy hl)⟩
+            · -- the read copies the pair's reference at the field
+              obtain ⟨_, _, p0, q0, rfl⟩ := shapeOk_pair
+                (hinv.shapes _ _ cell (by rw [Ghost.varTy_level hvar, hvty]) hcell)
+              refine .via _ ⟨[k], ⟨target, none⟩⟩ hcell ?_
+                ⟨rfl, List.prefix_refl _, ⟨[], by simp [afterSlot], .copy rfl⟩⟩
+                (.whole rfl rfl (.inl rfl)) fun _ => ?_
+              · rcases hslot with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp [Val.get] at hget' <;>
+                  subst hget' <;> simp [held, heldElems]
+              · simp only [Ghost.exclusiveAt, Ghost.varTy_level hvar, hvty]
+                rcases hslot with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+            · have := access_refuses hacc hl (by simp [hlive]) (by simpa [rootPath, level,
+                Ghost.borrowCtx] using hne) (by simpa [rootPath, level, Ghost.borrowCtx] using hroot)
+                (by simpa [rootPath] using hov)
+              simp [holdsExclusive] at this
+          have hlt : level g.ctx idx < g.ctx.vars.length := by unfold level; omega
+          exact hN.push (p := ⟨.ref true tyT, .local, targets, .ref target⟩) hinv
+            ⟨by simp [held], by simp [shapeOk, hyFree], ⟨rfl, rfl⟩, hlt, fun x hx => by
+              rw [htg] at hx
+              rcases List.mem_cons.mp hx with rfl | hx
+              · exact Nat.le_of_lt hlt
+              · exact Nat.le_trans (heldBy_le (fun l hl => (hinv.scope l hl).2) hx)
+                  (Nat.le_of_lt hlt)⟩
+  · simp at hout
 
 end Millipede.Borrow.NoAlias

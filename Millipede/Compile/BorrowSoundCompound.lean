@@ -653,12 +653,6 @@ theorem join_ok {a b r : Option Ty} {what : String} (h : Check.join a b what = .
       simp
     · cases h
 
-theorem bind_ok_iff {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β} :
-    (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x with
-  | error e => simp [bind, Except.bind]
-  | ok a => simp [bind, Except.bind]
-
 theorem expectAtom_bind {c : Check.Ctx} {a : Atom} {ty : Ty} {what : String} {α : Type}
     {k : Unit → Except String α} {r : α} (h : (Check.expectAtom c a ty what >>= k) = .ok r) :
     k () = .ok r := by

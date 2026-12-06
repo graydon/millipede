@@ -95,20 +95,6 @@ theorem Ghost.exclusiveAt_pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) 
     (g.pushVar ty binder).exclusiveAt h x = g.exclusiveAt h x := by
   simp only [Ghost.exclusiveAt, Ghost.varTy_pushVar g ty binder hh]
 
-theorem Ghost.heldAt_pushVar {g : Ghost} {st : State} {v : Val} (ty : Ty) (binder : Check.Binder)
-    (hlen : st.cells.length = g.base + g.ctx.vars.length) (hv : refFree v = true) :
-    (g.pushVar ty binder).heldAt (st.push v) = g.heldAt st := by
-  simp only [Ghost.heldAt, Ghost.pushVar, Check.Ctx.push, List.length_cons, List.range_succ,
-    List.flatMap_append]
-  have hlast : (st.push v).cellAt (g.base + g.ctx.vars.length) = some v := by
-    simp [cellAt_push, hlen]
-  simp only [List.flatMap_cons, List.flatMap_nil, hlast, held_of_refFree v hv, List.map_nil,
-    List.append_nil]
-  apply flatMap_congr
-  intro h hh
-  rw [List.mem_range] at hh
-  simp [cellAt_push, show g.base + h ≠ st.cells.length by omega]
-
 /-! ## Shapes -/
 
 theorem refPair_eq {fields : TyList} {linear : Bool} {a b : Ty}
@@ -195,13 +181,6 @@ theorem root_lt_of_down {st : State} (hdown : pointsDown st = true) {w : Val}
 
 theorem Span.touches_comm (a b : Span) : a.touches b = b.touches a := by
   unfold Span.touches
-  by_cases h : a.path.root = b.path.root
-  · simp [h, Bool.or_comm]
-  · rw [beq_false_of_ne h, beq_false_of_ne (Ne.symm h)]
-    rfl
-
-theorem Span.overlaps_comm (a b : Span) : a.overlaps b = b.overlaps a := by
-  unfold Span.overlaps
   by_cases h : a.path.root = b.path.root
   · simp [h, Bool.or_comm]
   · rw [beq_false_of_ne h, beq_false_of_ne (Ne.symm h)]
@@ -335,11 +314,6 @@ theorem Ghost.exclusiveAt_pushed (g : Ghost) (p : Pushed) {h : Nat}
     (hh : h < g.ctx.vars.length) (x : Held) :
     (g.pushed p).exclusiveAt h x = g.exclusiveAt h x :=
   Ghost.exclusiveAt_pushVar g p.ty p.binder hh x
-
-theorem Ghost.exclusiveAt_value (g : Ghost) (ty : Ty) (targets : List Target) {h : Nat}
-    (hh : h < g.ctx.vars.length) (x : Held) :
-    (g.value ty targets).exclusiveAt h x = g.exclusiveAt h x :=
-  Ghost.exclusiveAt_pushVar g ty .local hh x
 
 theorem Ghost.varTy_pushed_top (g : Ghost) (p : Pushed) :
     (g.pushed p).varTy g.ctx.vars.length = some p.ty := by
@@ -509,8 +483,6 @@ theorem keeps_of_refFree_value {ctx : Ctx} {e : Exp}
       · omega)
   simp only [Ghost.post, hsig, ht, hbt, List.map_nil, List.nil_append, hst]
   exact Ghost.inv_iff.mpr hpush
-
-theorem refFree_scalar {ty : Scalar} {n : Nat} : refFree (.scalar ty n) = true := rfl
 
 /-- A binary operation, a checked operation, a unary operation and a length give values without
 references. -/
