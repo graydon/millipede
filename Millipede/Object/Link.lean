@@ -20,11 +20,7 @@ C libraries are not linked yet, so an import that names a declared C function is
 message saying so; the statement `Linker.cLibraries.Statement` records what linking them must
 give.
 
-The headline lemma of the relocation arithmetic is `relocField_pc32`, which says the field
-written for a relative relocation reads back, as a signed 32-bit number, the distance from the
-end of the field to the target. `patch_field` says a patch puts its field at its offset, and
-`patchAll_field` that every relocation of a section, whose fields do not overlap, holds its own
-field after all of them are applied.
+The proofs of the relocation arithmetic are in `Millipede.Object.LinkProofs`.
 -/
 
 @[expose] public section
@@ -244,15 +240,20 @@ def pairwiseDisjoint : List Fix → Bool
   | [] => true
   | fix :: rest => rest.all fix.disjoint && pairwiseDisjoint rest
 
+/-- The fix of one relocation of a placed section, given the addresses of its object's symbols. -/
+def relocFix (opts : LinkOptions) (symbolAddrs : List Nat) (placed : Placed) (reloc : Reloc) :
+    Except String Fix := do
+  let target : Nat := symbolAddrs.getD reloc.symbol 0
+  let field : List UInt8 ←
+    relocField reloc.kind opts.positionIndependent target (placed.addr + reloc.offset)
+      reloc.addend
+  pure { offset := reloc.offset, field := field }
+
 /-- The fixes of one placed section: one for each relocation of its object that patches it. -/
 def sectionFixes (opts : LinkOptions) (obj : Object) (symbolAddrs : List Nat) (placed : Placed) :
     Except String (List Fix) :=
-  (obj.relocs.filter fun reloc => reloc.sectionIdx = placed.ref.index).mapM fun reloc => do
-    let target : Nat := symbolAddrs.getD reloc.symbol 0
-    let field : List UInt8 ←
-      relocField reloc.kind opts.positionIndependent target (placed.addr + reloc.offset)
-        reloc.addend
-    pure { offset := reloc.offset, field := field }
+  (obj.relocs.filter fun reloc => reloc.sectionIdx = placed.ref.index).mapM
+    (relocFix opts symbolAddrs placed)
 
 /-- The bytes of a placed section after its relocations are applied. -/
 def linkedSection (opts : LinkOptions) (objects : List Object) (resolution : Resolution)
@@ -275,7 +276,8 @@ def runSegment (opts : LinkOptions) (objects : List Object) (resolution : Resolu
     (run : KindRun) : Except String (Option Segment) := do
   if run.placed.isEmpty then return none
   if run.kind = .bss then
-    return some { kind := run.kind, vaddr := run.start, bytes := [], memSize := run.stop - run.start }
+    return some
+      { kind := run.kind, vaddr := run.start, bytes := [], memSize := run.stop - run.start }
   let contents : List (Placed × List UInt8) ← run.placed.mapM fun placed => do
     pure (placed, ← linkedSection opts objects resolution placed)
   return some { kind := run.kind, vaddr := run.start, bytes := runBytes run.start contents,

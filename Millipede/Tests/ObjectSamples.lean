@@ -55,4 +55,11 @@ def answer : Object where
   relocs := [{ sectionIdx := 0, offset := 3, symbol := 0, kind := .pc32, addend := -4 },
              { sectionIdx := 0, offset := 10, symbol := 2, kind := .pc32, addend := -4 }]
 
+/-- An object holding `exit_answer` as `mov edi, 42; mov eax, 60; syscall`, which the machine
+model decodes, so that `[exitCall, start]` runs on the model. -/
+def exitCall : Object where
+  sections := exit42.sections
+  symbols := [{ name := "exit_answer", def? := some (0, 0), global := true, size := 12 }]
+  relocs := []
+
 end Millipede.Tests.ObjectSamples

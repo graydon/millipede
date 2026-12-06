@@ -120,7 +120,8 @@ def disjointRegions : List Region → Bool
 
 /-- Load an executable, or refuse it when Linux would not run it as the model describes: it must
 be an ELF64 little-endian x86-64 executable whose loadable segments fit in the file, lie below
-`2^47` and overlap neither each other nor the stack, and whose stack is not executable. -/
+`2^47` and overlap neither each other nor the stack, and whose stack is not executable. The
+stack top must be 16-byte aligned, as the kernel leaves it at the entry. -/
 def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
   let fileType : Nat := readLe file 16 2
@@ -128,7 +129,8 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if readLe file 18 2 ≠ machineX86_64 then throw "not an x86-64 file"
   let phoff : Nat := readLe file 32 8
   let phnum : Nat := readLe file 56 2
-  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then throw "unexpected program header size"
+  if phnum ≠ 0 ∧ readLe file 54 2 ≠ programHeaderSize then
+    throw "unexpected program header size"
   let headers : List ProgramHeader :=
     (List.range phnum).map fun i => readProgramHeader file (phoff + i * programHeaderSize)
   let bias : Nat := if fileType = 3 then config.loadBias else 0
@@ -141,6 +143,7 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
   if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
     throw "the stack is executable"
   if config.stackSize > config.stackTop then throw "the stack region starts below address zero"
+  if config.stackTop % 16 ≠ 0 then throw "the stack top is not 16-byte aligned"
   let segments : List Mapping := loads.map (segmentMapping file bias)
   let stack : Mapping :=
     { region := { base := config.stackTop - config.stackSize, size := config.stackSize,

@@ -1,0 +1,4 @@
+# Open claims of the object writer, linker and loader
+
+- `Millipede.Loader.load_executableBytes.Statement`: loading the executable that `Elf.executableBytes` gives for an image maps each segment at its address plus the load bias, with its bytes and memory size, and starts at the image's entry. Blocked by read-back lemmas for the little-endian header fields the writer emits and by bounds on the image's addresses; `Millipede/Tests/Object.lean` checks it on the sample program.
+- `Millipede.Reader.readRelocatable_relocatableBytes.Statement`: reading the ELF bytes `Elf.relocatableBytes` gives for a well-formed object gives the object back with its local symbols first, every import global and its relocations grouped by section. Blocked by read-back lemmas for the little-endian fields, the string tables and the placement of sections in the file; `Millipede/Tests/Object.lean` checks it on the sample objects.
