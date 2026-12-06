@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # The calling-convention conformance test. scripts/abi/Gen.lean compiles each case of
-# Millipede/Tests/AbiCases.lean with the driver to an object, gcc links the objects with the C
-# harness scripts/abi/harness.c, and the harness runs on the host and under qemu-x86_64. C calls
-# each Millipede function and checks its results, the memory it writes, the hidden result
-# pointer and the callee-saved registers, and each Millipede function that calls C has its
-# arguments, its stack alignment and its use of the results checked by the C callee. A case the
-# compiler refuses fails the test with the compiler's message.
+# Millipede/Tests/AbiCases.lean with Driver.compileModule to an object, gcc links the objects with
+# the C harness scripts/abi/harness.c, and the harness runs on the host and under qemu-x86_64. C
+# calls each Millipede function and checks its results, the memory it writes, the hidden result
+# pointer and the callee-saved registers. Each Millipede function that calls C has its arguments and
+# stack alignment checked by the C callee, and its use of the results checked by the C caller. A
+# case the compiler refuses fails the test with the compiler's message.
 #
-# The suite then seeds bugs into the compiled objects with scripts/abi/seed.py and fails unless
-# the harness reports each one at the function it was seeded into: argument registers swapped in
-# a callee and in a caller, rbx not restored, rsp misaligned at a call into C, and the wrong
-# pointer returned for a hidden result.
+# The suite then seeds bugs into the compiled objects with scripts/abi/seed.py, runs each on the
+# host, and fails unless the harness prints the expected FAIL line for each one: argument registers
+# swapped in a callee and in a caller, rbx not restored, rsp misaligned at a call into C, and the
+# wrong pointer returned for a hidden result.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -25,7 +25,8 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "test-abi: $*"; failures=$((failures + 1)); }
 
-lake env lean --run scripts/abi/Gen.lean "$work/obj" || { echo "test-abi: Gen.lean failed"; exit 1; }
+lake env lean --run scripts/abi/Gen.lean "$work/obj" ||
+  { echo "test-abi: Gen.lean failed"; exit 1; }
 while IFS=$'\t' read -r name message; do
   fail "the compiler refuses $name: $message"
 done <"$work/obj/refused"

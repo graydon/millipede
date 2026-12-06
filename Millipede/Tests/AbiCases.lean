@@ -6,18 +6,18 @@ meta import Millipede.Compile.Abi
 /-!
 # Cases of the calling-convention conformance test
 
-The Core modules that `scripts/test-abi.sh` compiles with the driver and links with gcc-compiled C
-from `scripts/abi/harness.c`. Each case is one module, so a module the compiler refuses costs only
-its own case, and the script reports the refusal with the compiler's message.
+The Core modules that `scripts/test-abi.sh` compiles with `Driver.compileModule` and links with
+gcc-compiled C from `scripts/abi/harness.c`. Each case is one module, so a module the compiler refuses
+costs only its own case, and the script reports the refusal with the compiler's message.
 
 The cases come in two directions. In the first, C calls a Millipede function `mp_*` with known
 arguments and checks its result and the memory it writes. In the second, a Millipede function
 `mp_x_*` or `mp_y_*` calls a C function, and the C function checks the arguments it receives
 and returns a known value, which the Millipede function passes back to C. An `mp_x_*` function
 calls C through `Callee.externC`. An `mp_y_*` function calls an import `cimp_*` through
-`Callee.fn`, and the harness defines that symbol in C, which tests the caller's side of every
-shape a Millipede function can be called with, because a call of an import compiles exactly as a
-call within the module.
+`Callee.fn`, and the harness defines that symbol in C. Because a call of an import compiles
+exactly as a call within the module, these cases test the caller's side of the shapes they pass
+and receive, which `Callee.externC` does not all accept.
 
 Most functions fold their words into one result with `h := h *% 31 +% w`, starting from 7, so a
 swapped or lost word changes the result. The harness computes the same fold in C.
@@ -52,7 +52,7 @@ def wordOrByte : Ty := .enum (TyList.ofList [.u64, .u8]) false
 
 /-- The fold continues from depth `depth`, which counts the variables bound since the fold
 started, the running value `h` at index 0. Each item is a variable of the context the fold
-started in, with its scalar type; a byte, `Bool` or size is first converted to a word. `finish`
+started in, with its scalar type, and a byte, `Bool` or size is first converted to a word. `finish`
 gets the depth at the end, with the folded word at index 0. -/
 def foldFrom (finish : Nat → Exp) : Nat → List (Scalar × Nat) → Exp
   | depth, [] => finish depth
@@ -101,7 +101,7 @@ def mixedFn : Fn where
   sig := ⟨mixedTys.map .scalar, .u64⟩
   body := fold (params mixedTys)
 
-/-- `mp_unit_param(a, (), b)` returns the fold of `a` and `b`; `Unit` takes no word. -/
+/-- `mp_unit_param(a, (), b)` returns the fold of `a` and `b`, and its `Unit` takes no word. -/
 def unitParamFn : Fn where
   name := "mp_unit_param"
   sig := ⟨[.u64, .unit, .u64], .u64⟩
@@ -316,7 +316,7 @@ def xMixedFn : Fn where
       [.var 2, .var 1, .var 3, .var 0, byte 0xCD, .lit .bool 0, .var 2, .var 3]) <|
     .bin .addW .u64 (.var 0) (.var 4)
 
-/-- `mp_x_ret_u8(x)` returns `c_ret_u8(x)` as a word plus `x`; the harness leaves garbage above
+/-- `mp_x_ret_u8(x)` returns `c_ret_u8(x)` as a word plus `x`. The harness leaves garbage above
 the byte in `rax`. -/
 def xRetU8Fn : Fn where
   name := "mp_x_ret_u8"
@@ -326,7 +326,7 @@ def xRetU8Fn : Fn where
     .letIn .u64 (.un .toU64 .u8 (.var 0)) <|
     .bin .addW .u64 (.var 0) (.var 2)
 
-/-- `mp_x_ret_bool(x)` returns 100 when `c_ret_bool(x)` holds and 200 otherwise; the harness
+/-- `mp_x_ret_bool(x)` returns 100 when `c_ret_bool(x)` holds and 200 otherwise. The harness
 leaves garbage above the byte in `rax`. -/
 def xRetBoolFn : Fn where
   name := "mp_x_ret_bool"

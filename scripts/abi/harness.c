@@ -5,14 +5,14 @@
    callee-saved registers rbx, rbp and r12 to r15 before the call and records them after it, so a
    check finds a callee that does not preserve them. Each C function a Millipede function calls
    is entered through a trampoline, which records rsp and rdi at entry, calls a C function that
-   checks the call, and then overwrites every caller-saved register the convention leaves undefined,
-   the bits of a byte result above the byte included, so a caller that relies on more than the
+   checks the call, and then overwrites every caller-saved register the convention leaves
+   undefined, including the bits above a byte result, so a caller that relies on more than the
    convention promises computes a wrong value. Every C function checks that rsp was a multiple of
    16 at the call and that each argument is the one the Millipede caller was built to pass.
 
    Every Millipede function is declared weak, so a case the compiler refused has a null address
-   and is left out. The harness prints a FAIL line for each failed check and exits with status 1 when any
-   check fails. */
+   and is left out. The harness prints a FAIL line for each failed check and exits with status 1
+   when any check fails. */
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
