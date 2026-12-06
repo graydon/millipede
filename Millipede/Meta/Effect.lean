@@ -1,0 +1,124 @@
+module
+
+public import Millipede.Meta.Loop
+
+/-!
+# The normal forms of effectful functions
+
+A function that calls an extern, directly or through a callee, is effectful: what it gives back
+depends on the oracle's answers and on its callees' meanings, not only on its arguments. Its
+normal form `f ctx world xs` takes the context of a Core run, `ctx`, whose environment holds the
+callees' meanings and whose oracle answers the externs, and the world before the call. It gives
+back what the pure normal form gives, with the world after the call as the last component.
+
+The normal form makes each call of an extern or of an effectful function with `Effect.call`,
+which is Core's own `Ctx.call` with what it gives back read as Lean values. So the normal form
+never reads a callee's body: a call of a Millipede function `g` is the meaning `ctx.env` gives
+`g`'s symbol, which the proofs know only through `g`'s contract, and a call of an extern is the
+oracle's answer. Reading what a call gives back picks Lean values whose encodings are its values,
+which exist whenever the callee meets its contract, and are unique because encodings are
+injective on the types of what effectful functions give back (`Effect.Exact`).
+
+`Effect.spec` is the Core contract of an effectful function, which the caller's proofs read at a
+call by `Effect.call_spec`: the precondition holds of the encodings of Lean arguments, and what
+the call gives back encodes Lean values that meet the postcondition, with a world that extends
+the one before the call by the events the postcondition names.
+-/
+
+@[expose] public section
+
+namespace Millipede.Effect
+
+open Millipede.Core
+
+/-- A call of `callee` in an effectful normal form, against the context `ctx` from `world`: Core's
+call of the encoded arguments `args`, with its result and final values read back as a Lean value
+whose encoding `enc` gives them, and the world after the call. It is `none` where Core's call is
+stuck or gives back values that encode no Lean value. -/
+noncomputable def call {β : Type} (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Val)
+    (world : World) (enc : β → Val × List Val) : Option (β × World) :=
+  match ctx.call callee sig args world with
+  | some r =>
+    haveI := Classical.propDecidable
+    if h : ∃ b, enc b = (r.result, r.finals) then some (Classical.choose h, r.world) else none
+  | none => none
+
+/-- What a call that gives back `v` in a normal form is in Core: the call of the same arguments,
+which gives back the encoding of `v` and its world. The proofs of `f.denote_eq` read each call of
+the normal form with it. -/
+theorem call_some {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Val}
+    {world : World} {enc : β → Val × List Val} {v : β × World}
+    (h : call ctx callee sig args world enc = some v) :
+    ctx.call callee sig args world = some ⟨(enc v.1).1, (enc v.1).2, v.2⟩ := by
+  unfold call at h
+  split at h
+  · rename_i r hr
+    split at h
+    · rename_i found
+      cases h
+      have spec := Classical.choose_spec found
+      rw [hr, spec]
+    · cases h
+  · cases h
+
+/-- An encoding that is injective: two values with the same encoding are equal. A caller reads
+the postcondition of an effectful callee of the value it gets back through it. -/
+def Exact {β : Type} (enc : β → Val × List Val) : Prop := ∀ a b, enc a = enc b → a = b
+
+/-- A call whose Core call gives back the encoding of `b` gives back `b`, when the encoding is
+exact. -/
+theorem call_of_core {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Val}
+    {world world' : World} {enc : β → Val × List Val} {b : β} (exact : Exact enc)
+    (h : ctx.call callee sig args world = some ⟨(enc b).1, (enc b).2, world'⟩) :
+    call ctx callee sig args world enc = some (b, world') := by
+  have found : ∃ b', enc b' = ((enc b).1, (enc b).2) := ⟨b, rfl⟩
+  simp only [call, h, found, dite_true, Option.some.injEq, Prod.mk.injEq, and_true]
+  exact exact _ _ (Classical.choose_spec found)
+
+/-- The Core contract of an effectful function. Its arguments are the encodings `vals xs` of Lean
+arguments `xs` that meet `pre`. For all such `xs`, what a call gives back is the encoding `enc b`
+of a Lean value `b`, with a world that extends the one before the call by `events`, and `post`
+holds of the width, `xs`, `b`, the world before the call and `events`. This is proof-only. -/
+def spec {α β : Type} (sig : Sig) (vals : α → List Val) (pre : α → Prop)
+    (enc : β → Val × List Val) (post : Width → α → β → World → List Event → Prop) : Spec where
+  sig := sig
+  contract :=
+    { «requires» := fun _ args => ∃ xs, args = vals xs ∧ pre xs
+      «ensures» := fun width args world r => ∀ xs, args = vals xs → pre xs →
+        ∃ b events, enc b = (r.result, r.finals) ∧ r.world = world ++ events ∧
+          post width xs b world events }
+
+/-- A call of a function whose meaning meets an effectful contract, on encoded arguments that the
+signature admits and that meet the precondition, gives back a Lean value and a world after the
+call that meet the postcondition. -/
+theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
+    {pre : α → Prop} {enc : β → Val × List Val}
+    {post : Width → α → β → World → List Event → Prop}
+    (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
+    (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true)
+    (hpre : pre xs) :
+    ∃ b events, call ctx (.fn sym) sig (vals xs) world enc = some (b, world ++ events) ∧
+      post ctx.width xs b world events := by
+  obtain ⟨r, hr, -, ens⟩ := holds (vals xs) world admits ⟨xs, rfl, hpre⟩
+  obtain ⟨b, events, henc, hworld, hpost⟩ := ens xs rfl hpre
+  refine ⟨b, events, call_of_core exact ?_, hpost⟩
+  rw [Ctx.call, hr, henc, ← hworld]
+
+open Std.WP in
+/-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal
+form. -/
+theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
+    {pre : α → Prop} {enc : β → Val × List Val}
+    {post : Width → α → β → World → List Event → Prop}
+    (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
+    (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true) :
+    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc) (pre xs)
+      (fun v => ∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events)
+      Lean.Order.bot := by
+  apply Std.WP.Triple.intro
+  intro hpre
+  obtain ⟨b, events, h, hpost⟩ := call_spec holds exact xs world admits hpre
+  rw [h]
+  exact ⟨events, rfl, hpost⟩
+
+end Millipede.Effect
