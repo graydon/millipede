@@ -5,3 +5,4 @@ public import Millipede.Link.Program
 public import Millipede.Link.Headline
 public import Millipede.Link.Compose
 public import Millipede.Link.Modules
+public import Millipede.Link.CoreChain
