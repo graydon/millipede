@@ -212,9 +212,6 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 
 /-! ## The open constructs and the composition -/
 
-/-- Reading a place copies the value at its path to the destination. -/
-def Read.Statement : Prop := ∀ width p, ExpSim width (.read p)
-
 /-- A borrow of a place puts the address of its path in the destination. -/
 def Borrow.Statement : Prop := ∀ width exclusive p, ExpSim width (.borrow exclusive p)
 
@@ -252,8 +249,6 @@ def Fn.Statement : Prop :=
 /-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
 one for a whole function. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- reading a place -/
-  read : Read.Statement
   /-- borrows -/
   borrow : Borrow.Statement
   /-- double borrows -/
@@ -279,7 +274,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
   | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
   | .un op ty arg => un_sim width op ty arg
-  | .read p => parts.read width p
+  | .read p => read_sim width p
   | .borrow exclusive p => parts.borrow width exclusive p
   | .borrow2 p q => parts.borrow2 width p q
   | .slice exclusive p lo hi => parts.slice width exclusive p lo hi

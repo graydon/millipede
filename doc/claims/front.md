@@ -43,15 +43,17 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
 `Millipede.Lower.Sim.copyBytes_reaches` and `Millipede.Lower.Sim.zeroBytes_reaches` show what the
 code that reads, copies and zeroes bytes does, the last two with one loop over words,
 `Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
-`Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory.
+`Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
+place is proved by `Millipede.Lower.Sim.read_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
+of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
+of the home that `homeIn` gives the path `Place.resolve` finds, and from
+`Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
+share none.
 
-- `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
-  `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
-  `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
-  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.homeIn` gives the path
-  `Place.resolve` finds, and for a read into a place by one that two places of one type in one
-  cell are the same or share no byte, which `Millipede.Lower.Sim.DestOk.apartCell` shows only for
-  a whole cell.
+- `Millipede.Lower.Sim.Borrow.Statement`, `Millipede.Lower.Sim.Borrow2.Statement`,
+  `Millipede.Lower.Sim.Slice.Statement`, `Millipede.Lower.Sim.Len.Statement`: borrowing, slicing
+  and measuring a place. They follow from `Millipede.Lower.Sim.resolvePlace_found` as
+  `Millipede.Lower.Sim.read_sim` does, and wait for that proof.
 - `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's

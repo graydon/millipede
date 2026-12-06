@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimBuild
+public import Millipede.Core.SemSteps
 
 /-!
 # Resolving a place in the simulation of lower
@@ -19,43 +20,6 @@ cell that may be written.
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
-
-/-! ## Paths one step longer -/
-
-/-- Selecting one more part selects it in the part selected so far. -/
-theorem selAddr_snoc {width : Width} (k : Nat) : ∀ (sel : List Nat) (ty : Ty) (addr : Nat),
-    selAddr width ty addr (sel ++ [k]) =
-      (selAddr width ty addr sel).bind fun f => selAddr width f.2 f.1 [k]
-  | [], ty, addr => by simp [selAddr]
-  | j :: rest, ty, addr => by
-    cases ty <;> simp only [selAddr, List.cons_append, Option.bind_none] <;>
-      (try split) <;> simp [selAddr_snoc k rest]
-
-/-- The home of a path one step longer is the step's part of the path's home. -/
-theorem homeIn_snoc {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) (k : Nat) :
-    homeIn run scope { path with sel := path.sel ++ [k] } =
-      (selAddr width home.ty home.addr [k]).map fun f => ⟨f.1, f.2, home.writable⟩ := by
-  unfold homeIn pathHome at h ⊢
-  split at h
-  · next hcell =>
-    obtain ⟨found, sel, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp [hcell, selAddr_snoc, sel]
-  · simp at h
-
-/-- The part of a path's home lies inside the home. -/
-theorem Inv.partWithin {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) {sel : List Nat} {f : Nat × Ty}
-    (part : selAddr width home.ty home.addr sel = some f) :
-    home.addr ≤ f.1 ∧ f.1 + f.2.size width ≤ home.addr + home.ty.size width := by
-  obtain ⟨-, v, -, bytes, enc, -⟩ := inv.pathValue h
-  obtain ⟨_part, pb, pre, post, -, penc, split, paddr, -⟩ :=
-    Ty.encodeIn_set sel home.ty v bytes home.addr f enc part
-  have l₁ : bytes.length = home.ty.size width := Ty.encodeIn_length width _ _ _ _ enc
-  have l₂ := Ty.encodeIn_length width _ _ _ _ penc
-  have : bytes.length = pre.length + pb.length + post.length := by simp [split]; omega
-  omega
 
 /-! ## Whole cells -/
 
@@ -629,5 +593,79 @@ theorem resolvePlace_found (inv : Inv run scope alloc st fst) (agrees : Agrees s
   | .deref base, _, _, _, _, h => found_deref inv h (resolvePlace_found inv agrees base)
 
 end found
+
+/-! ## Reading a place -/
+
+/-- The value at a resolved place is where its location says, as a source to copy from. -/
+theorem LocAt.srcOk {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty}
+    {path : Path} {loc : Loc} {v : Val} (at_ : LocAt run scope fst ty path loc)
+    (below : ∀ n ∈ locSlots loc, n < mid.nextSlot ∧ n ∉ hiddenSlots scope)
+    (get : st.get path = some v) : SrcOk run scope mid fst ty v loc.src := by
+  cases loc with
+  | mem a o =>
+    obtain ⟨home, hh, rfl, addr, -⟩ := at_
+    obtain ⟨-, v', get', bytes, enc, read⟩ := inv.pathValue hh
+    rw [get, Option.some.injEq] at get'
+    subst get'
+    have len := Ty.encodeIn_length width _ _ _ _ enc
+    simp only at len
+    refine ⟨⟨bytes, enc, fun pos => ?_, ?_, ?_⟩, fun n hn => ?_, by simp [Loc.src],
+      fun t o' h => ?_⟩
+    · have := (inv.pathValue hh).1; rw [addr (by omega)]; omega
+    · rcases Nat.eq_zero_or_pos bytes.length with zero | pos
+      · simp [zero, Memory.readable]
+      · rw [addr (by omega), len]; exact inv.homeReadable hh
+    · rcases Nat.eq_zero_or_pos bytes.length with zero | pos
+      · rw [List.eq_nil_of_length_eq_zero zero]; simp [Memory.readBytes]
+      · rw [addr (by omega)]; exact read
+    · simp only [Loc.src, srcSlots, List.mem_singleton] at hn; subst hn
+      exact (below n (by simp [locSlots])).1
+    · cases h; exact ⟨path, home, hh, rfl, addr⟩
+  | _ =>
+    obtain ⟨sel, c, hc, place, rfl⟩ := at_
+    have holds := inv.rootHolds hc (by rw [← get]; cases path; simp_all)
+    simp only [cellPlaceOf, Option.some.injEq] at place
+    refine ⟨?_, fun n hn => (below n (by simp_all [Loc.src, srcSlots, locSlots])).1,
+      fun f hf => ?_, fun _ _ h => by simp [Loc.src] at h⟩
+    · simp only [Holds, ← place] at holds
+      simpa [Loc.src, SrcAt, Holds] using holds
+    · revert hf
+      simp only [Loc.src, Src.pair.injEq, reduceCtorEq, false_implies]
+      try (intro hf; subst hf; exact ⟨c, List.mem_of_getElem? (cellAt_index hc).2,
+        by simp [Cell.slots, ← place], by simp [Cell.slots, ← place]⟩)
+
+/-- Reading a place copies the value at its path, which the resolved place's code leaves where
+its location says, to the destination. -/
+theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
+  intro run low chk target st fst out before eval
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
+  obtain ⟨r, mid, rOk, copyCode, after, copyOk, lowCode, rfl⟩ := lowered
+  have typed := before.typed
+  simp only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] at typed
+  obtain ⟨t, typedP, chkTy⟩ := typed
+  have sw : low.scope.width = run.core.width := by
+    rw [before.inv.scopeWidth, before.inv.runOk.coreWidth]
+  simp only [Exp.eval] at eval
+  cases hres : p.resolve run.core.width st with
+  | none => simp [hres] at eval
+  | some path =>
+  cases hget : st.get path with
+  | none => simp [hres, hget] at eval
+  | some v =>
+  simp only [hres, hget, Option.map_some, Option.some.injEq] at eval
+  subst eval
+  have start := before.start chkTy.symm
+  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := resolvePlace_found start.inv before.agrees p
+    ⟨rOk, typedP, by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 p).trans hres⟩
+  obtain ⟨ready, pre⟩ := start.prefixed found.fresh (grows_resolvePlace _ _ _ _ _ rOk)
+    (grows_copy _ _ _ _ _ _ _ copyOk)
+  have src := found.at_.srcOk (found.fresh.inv start.inv) found.below hget
+  rw [before.inv.scopeWidth] at copyOk
+  obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (src.copyReady ready) copyOk
+  have finish := (stored_finish ready stored fun unit => (unit ▸ src.holds).unit).after pre
+  rw [← lowCode, ← chkTy]
+  exact finish_after_tick (found.reach.seq reach) finish
 
 end Millipede.Lower.Sim
