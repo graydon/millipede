@@ -470,6 +470,10 @@ structure Laws : Prop where
   /-- running an instruction does not depend on the next address, and keeps it -/
   exec_withPc : ∀ state addr instr,
     t.exec (t.withPc state addr) instr = (t.exec state instr).map (t.withPc · addr)
+  /-- where a return goes and what a trap reads do not depend on the next address -/
+  retAt_withPc : ∀ state addr retAddr, t.retAt (t.withPc state addr) retAddr ↔ t.retAt state retAddr
+  trapReady_withPc : ∀ state addr vals,
+    t.trapReady (t.withPc state addr) vals ↔ t.trapReady state vals
   /-- a condition does not depend on the next address -/
   branch_withPc : ∀ instr holds l state addr, t.ctl instr = .branch holds l →
     holds (t.withPc state addr) = holds state
