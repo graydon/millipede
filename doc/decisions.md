@@ -131,6 +131,10 @@ do what a C compiler would do, and preserve modularity.
 - The borrow checker refuses: assignment of a reference; a reference that outlives its variable;
   an assignment nested in a value; reading a reference twice out of a pair. These close the holes
   that broke the inliner's and lowering's statements.
+- A destination that stands for a place, which only an assignment gives, has a type that holds no
+  reference, and when it is nowhere it is a whole variable of `Unit`. Without the first, a term
+  could write a reference into an older cell and break the rule that references point down, and
+  without the second, a term could change a place in Core that its code never writes.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers

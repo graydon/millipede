@@ -169,6 +169,7 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
           | none => true
     | none => true
   | .place path =>
+    !Lower.Ty.holdsRef ty &&
     match dest with
     | .slot n | .pair n => path.sel.isEmpty &&
         match cellAt cells path.root with
@@ -176,7 +177,10 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
         | none => false
     | .mem a o => homeIn run scope path == some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ &&
         cells.all fun c => !c.slots.contains a || c.isRef
-    | .none => true
+    | .none => path.sel.isEmpty &&
+        match cellAt cells path.root with
+        | some c => c.place == .none && c.ty == ty
+        | none => false
 
 /-- `Keeps` as a check. -/
 def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (dest : Dest)

@@ -429,9 +429,9 @@ def destFits (ty : Ty) : Dest → Bool
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is either storage that no cell occupies, inside the data
-block below its top, or the home of the place `target` names, which has the type `ty` and may be written. A
-place in memory is reached through a slot that no cell occupies or that holds a reference, which
-no code writes. This is proof-only evidence. -/
+block below its top, or the home of the place `target` names, which has the type `ty`, holds no
+reference and may be written. A place in memory is reached through a slot that no cell occupies or
+that holds a reference, which no code writes. This is proof-only evidence. -/
 structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) : Prop where
   /-- the destination's slots were allocated before the term -/
@@ -453,7 +453,11 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
     | .mem a o =>
       homeIn run scope path = some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
-    | .none => True
+    | .none =>
+      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
+        c.ty = ty
+  /-- a place's type holds no reference, because the checks refuse an assignment of one -/
+  noRef : ∀ path, target = .place path → Lower.Ty.holdsRef ty = false
 
 /-! ## Finishing a term -/
 
