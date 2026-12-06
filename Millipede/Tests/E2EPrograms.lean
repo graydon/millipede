@@ -12,7 +12,9 @@ oracle, and the guards check the events it emits and that it ends, so the test o
 compares the machine with a source behaviour that is known.
 
 `countdown` keeps a word in its root. `init` sets it to 40, and each `step` adds one and, once
-the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps.
+the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps. `hello` keeps three bytes in its root, which
+`init` sets to `hi` and a newline, and its first `step` writes them to standard output and
+exits with status 0.
 Seeding a bug in `Reactor.cutAtExit`, such as dropping the exiting event, makes the guard on its
 events fail.
 -/
@@ -53,8 +55,46 @@ def countdown : Link.Program where
   init := "countdown_init"
   step := "countdown_step"
 
-/-- The programs of the test, each with the exit status the host must see. -/
-def programs : List (Link.Program × Nat) := [(countdown, 42)]
+/-- The place `(*root)[index]` of a byte array behind the reference in variable 0. -/
+def rootByte (index : Nat) : Place := .index (.deref (.var 0)) (.lit .usize index)
+
+/-- `init` of `hello`: write the bytes of `hi` and a newline into the root. -/
+def helloInit : Core.Fn where
+  name := "hello_init"
+  sig := ⟨[.ref true (.arr .u8 3)], .unit⟩
+  body :=
+    .seq (.assign (rootByte 0) (.atom (.lit .u8 104))) <|
+    .seq (.assign (rootByte 1) (.atom (.lit .u8 105)))
+      (.assign (rootByte 2) (.atom (.lit .u8 10)))
+
+/-- `step` of `hello`: `write(1, &(*root)[0...<3])`, then `exit(0)`. -/
+def helloStep : Core.Fn where
+  name := "hello_step"
+  sig := ⟨[.ref true (.arr .u8 3)], .unit⟩
+  body :=
+    .letIn (.slice false .u8) (.slice false (.deref (.var 0)) (.lit .usize 0) (.lit .usize 3)) <|
+    -- the slice is variable 0
+    .letIn .u64 (.call (.syscall 1) ⟨[.u64, .slice false .u8], .u64⟩ [.lit .u64 1, .var 0]) <|
+    .letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.lit .u64 0]) (.atom .unit)
+
+/-- The program `hello`, which writes `hi` and a newline and exits with status 0. -/
+def hello : Link.Program where
+  name := "hello"
+  modules := [{ name := "hello", fns := [helloInit, helloStep], imports := [] }]
+  root := .arr .u8 3
+  init := "hello_init"
+  step := "hello_step"
+
+/-- What the host must see of a program's run: its exit status and its output. This is data. -/
+structure Expected where
+  /-- the exit status -/
+  status : Nat
+  /-- the bytes written to standard output -/
+  output : String
+
+/-- The programs of the test, each with what the host must see. -/
+def programs : List (Link.Program × Expected) :=
+  [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩)]
 
 /-- An oracle that answers every extern call with zero. -/
 def zeroOracle : Oracle := fun _ _ => ⟨0, []⟩
@@ -81,6 +121,12 @@ def runFromStart (program : Link.Program) : Option (List Event × Bool) :=
 
 #guard runFromStart countdown =
   some ([{ call := { name := .syscall 60, args := [42], bytesIn := [] },
+           answer := { result := 0, bytesOut := [] } }], true)
+
+#guard runFromStart hello =
+  some ([{ call := { name := .syscall 1, args := [1, 3], bytesIn := [104, 105, 10] },
+           answer := { result := 0, bytesOut := [] } },
+         { call := { name := .syscall 60, args := [0], bytesIn := [] },
            answer := { result := 0, bytesOut := [] } }], true)
 
 end Millipede.Tests.E2E

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The end-to-end test. `millipede-e2e` builds each example program of
 # Millipede/Tests/E2EPrograms.lean for x86-64 Linux, from its Core modules to an executable
-# linked by Millipede's linker. This script runs each executable and checks its exit status
-# against the one the program's source behaviour gives, then links the same relocatable objects
-# with `gcc -nostdlib` and checks that executable too. A program the build refuses fails the test
+# linked by Millipede's linker. This script runs each executable and checks its exit status and
+# its output against the ones the program's source behaviour gives, then links the same
+# relocatable objects with `gcc -nostdlib` and checks that executable too. A program the build refuses fails the test
 # with the build's message. Seeding a wrong exit status in the source of `countdown`, such as
 # comparing with 43, makes the run of both executables fail the check.
 set -u
@@ -18,22 +18,24 @@ fi
 for expect in "$work"/*.expect; do
   [ -e "$expect" ] || continue
   name=$(basename "$expect" .expect)
-  want=$(cat "$expect")
-  timeout 10 "$work/$name"; got=$?
-  if [ "$got" != "$want" ]; then
-    echo "test-e2e: $name linked by Millipede exited with $got, expected $want"
-    failures=$((failures + 1))
-  fi
   objects=$(ls "$work/$name".*.o | sort -t. -k2 -n)
   if gcc -nostdlib -static -o "$work/$name.gcc" $objects; then
-    timeout 10 "$work/$name.gcc"; got=$?
-    if [ "$got" != "$want" ]; then
-      echo "test-e2e: $name linked by gcc exited with $got, expected $want"
-      failures=$((failures + 1))
-    fi
+    executables="$name $name.gcc"
   else
     echo "test-e2e: gcc could not link the objects of $name"
     failures=$((failures + 1))
+    executables="$name"
   fi
+  for executable in $executables; do
+    timeout 10 "$work/$executable" >"$work/$executable.stdout"; got=$?
+    if [ "$got" != "$(cat "$expect")" ]; then
+      echo "test-e2e: $executable exited with $got, expected $(cat "$expect")"
+      failures=$((failures + 1))
+    fi
+    if ! cmp -s "$work/$executable.stdout" "$work/$name.out"; then
+      echo "test-e2e: the output of $executable differs from $name.out"
+      failures=$((failures + 1))
+    fi
+  done
 done
 if [ "$failures" = 0 ]; then echo "test-e2e: green"; else echo "test-e2e: red"; exit 1; fi

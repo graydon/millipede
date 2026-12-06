@@ -3,6 +3,7 @@ module
 public import Millipede.Core.Syntax
 public import Millipede.Compile.Linearize
 public import Millipede.Compile.Lower
+public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
 public import Millipede.Target.Target
@@ -16,8 +17,7 @@ and register allocation, and the target's selection and encoding. It returns the
 refuses the module with a message that starts with the name of the stage that refused.
 
 `compileFlat` runs the stages from `linearize` on, which lets a test compile a Flat module written
-by hand. A stage that is not built yet refuses every module with a message that names it, so the
-driver never gives an object that a missing stage should have made.
+by hand, and the build compiles the module that runs a program's reactor with it.
 -/
 
 @[expose] public section
@@ -37,10 +37,10 @@ def checkModule (width : Core.Width) (module : Core.Module) : Except String Core
   Borrow.module width module
   return module
 
-/-- The Core passes. The list of passes is empty, because the inliner is not built, so a module
-leaves them unchanged. -/
-def corePasses (module : Core.Module) : Except String Core.Module :=
-  .ok module
+/-- The Core passes, which are the inliner alone: each call of a function marked `inline` is
+replaced by the function's body, taking the bodies of imported functions from `imported`. -/
+def corePasses (imported : List Core.Fn) (module : Core.Module) : Except String Core.Module :=
+  .ok (Inline.module imported module)
 
 /-- `lower`, from Core to Flat for words of the given width. -/
 def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat.Module :=
@@ -63,11 +63,13 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
   let object ← stage "emit" (toolchain.emit allocated)
   return { allocated, object }
 
-/-- Compile a Core module, or refuse it with a message naming the stage that refused. -/
-def compileModuleParts (toolchain : Toolchain) (module : Core.Module) :
+/-- Compile a Core module, or refuse it with a message naming the stage that refused. The
+functions of `imported` are the inline functions of the modules it imports, whose bodies their
+declarations publish. -/
+def compileModuleParts (toolchain : Toolchain) (imported : List Core.Fn) (module : Core.Module) :
     Except String (Compiled toolchain) := do
   let checked ← stage "check" (checkModule toolchain.width module)
-  let rewritten ← stage "core passes" (corePasses checked)
+  let rewritten ← stage "core passes" (corePasses imported checked)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   compileFlatParts toolchain flatModule
 
@@ -77,7 +79,8 @@ def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except Stri
 
 /-- Compile a Core module to a relocatable object, or refuse it with a message naming the stage
 that refused. -/
-def compileModule (toolchain : Toolchain) (module : Core.Module) : Except String Obj.Object :=
-  (compileModuleParts toolchain module).map Compiled.object
+def compileModule (toolchain : Toolchain) (imported : List Core.Fn) (module : Core.Module) :
+    Except String Obj.Object :=
+  (compileModuleParts toolchain imported module).map Compiled.object
 
 end Millipede.Driver

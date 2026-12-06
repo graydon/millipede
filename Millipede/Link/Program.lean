@@ -200,7 +200,11 @@ def build (toolchain : Toolchain) (program : Program) : Except String Build := d
         throw s!"build: {sym} does not have the signature (&mut root) → Unit"
   if (program.rootStart toolchain.width).isNone then
     throw "build: the root's type has no value whose bytes are all zero"
-  let modules ← program.modules.mapM (Driver.compileModuleParts toolchain)
+  -- each module sees the inline functions of the modules before it
+  let modules ← (program.modules.zip (List.range program.modules.length)).mapM fun (module, i) =>
+    let imported : List Core.Fn :=
+      ((program.modules.take i).flatMap Core.Module.fns).filter (·.inline)
+    Driver.compileModuleParts toolchain imported module
   let start ← Driver.compileFlatParts toolchain (startModule toolchain.width program)
   let stub ← toolchain.entryStub mainSymbol
   let objects : List Obj.Object := modules.map (·.object) ++ [start.object, stub]
