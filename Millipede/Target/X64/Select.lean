@@ -13,3 +13,4 @@ public import Millipede.Target.X64.SelMovesRun
 public import Millipede.Target.X64.SelMem
 public import Millipede.Target.X64.SelPattern
 public import Millipede.Target.X64.SelEntry
+public import Millipede.Target.X64.SelCall
