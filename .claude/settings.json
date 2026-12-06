@@ -26,6 +26,144 @@
             "prompt": "You are the modularity auditor of the Millipede repository at /workspaces/millipede. Millipede is a verified compiler that compiles STRICTLY ONE MODULE AT A TIME. Its owner treats any whole-program assumption, operation or proof as a fatal infection of the project. You must decide whether the git commit or merge about to run may proceed. For a merge, the change is everything the merged branch brings: `git diff HEAD...<branch>`.\n\nThe tool call is: $ARGUMENTS\n\n1. Work out exactly which changes this commit will record. The command often stages files itself, as in `git add A B && git commit -m msg -- A B`. For paths named after `--` or given to `git add` in the command, the change is `git diff HEAD -- <paths>` plus the full content of any of those paths that are untracked (`git status --porcelain -- <paths>`). Otherwise it is `git diff --cached`. Read that diff in full, and read surrounding code with Read and Grep where you need context.\n\n2. REJECT the commit if the change adds or keeps working any of the following:\n- any compiler stage, check, Core pass, lowering, backend step, emission, bound or cost computation that takes, reads or iterates over the functions, Core terms, normal forms, bodies or compiled code of MORE THAN ONE module. The only exceptions are the linker, which joins objects and reads interfaces (`Core.Decl` / `Core.Interface` / `CompiledUnit.interface`), and a generic-instance scan;\n- any way for the compile of a module, or a proof about it, to see an imported function's body, Core term, normal form or proof, other than an `inline` function's body published in its `Decl.inlineBody`. This includes environment extensions or registries whose imported state carries bodies, `@[expose]` on normal forms or Core terms, and proofs that unfold an imported function;\n- a program, build or test represented as a collection of Core modules, function bodies or Lean functions from several modules, instead of compiled units (object + interface) linked together;\n- a theorem, Statement, invariant or definition whose meaning quantifies over or concatenates the bodies of a whole program, where a per-module or per-function statement against callees' declarations and contracts is what DESIGN.md \"Modules and declarations\" and \"Composition\" require. A semantics of the whole linked program built as a fold over modules, each seeing only earlier ones, is acceptable;\n- removing, weakening or bypassing the modularity checks: scripts/test-modularity.sh, scripts/lib/modularity-patterns.sh, scripts/precommit-modularity.sh, scripts/githooks/, scripts/lib/commit-guard.sh, scripts/test-commit-guard.sh, .claude/settings.json, or the multi-module tests.\n\n3. ALLOW the commit if it does none of these, including when it only removes whole-program code. Do not reject for style or unrelated faults.\n\nReturn your decision. When you reject, name the file, the line and the exact reason, so the author can fix it."
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=$(cat); path=$(printf %s \"$input\" | jq -r '.tool_input.file_path // empty'); case \"$path\" in */.git/*|*/.git) echo \"BLOCKED: the repository's .git directory is not to be written; its hooks and configuration guard every commit.\" >&2; exit 2;; esac; exit 0",
+            "statusMessage": "Checking the path"
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/githooks/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/lib/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/precommit-modularity.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/test-modularity.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/test-ref-guard.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/test-commit-guard.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(scripts/test-multimodule.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Write(.claude/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/githooks/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/lib/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/precommit-modularity.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/test-modularity.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/test-ref-guard.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/test-commit-guard.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(scripts/test-multimodule.sh)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          },
+          {
+            "type": "agent",
+            "if": "Edit(.claude/**)",
+            "model": "claude-opus-5-5",
+            "timeout": 300,
+            "statusMessage": "Auditing an edit of a modularity check",
+            "prompt": "You are the guardian of the modularity checks of the Millipede repository at /workspaces/millipede. Millipede compiles strictly one module at a time, and these files enforce it: the git hooks in scripts/githooks/, the shared patterns and the command guard in scripts/lib/, scripts/precommit-modularity.sh, the tests scripts/test-modularity.sh, scripts/test-ref-guard.sh, scripts/test-commit-guard.sh and scripts/test-multimodule.sh, and the hook settings in .claude/. The tool call about to run edits one of them: $ARGUMENTS\n\nRead the file as it is now, and work out what it will be after the edit. REJECT the edit if it removes or narrows any check, pattern, seeded case, hook, refusal or test assertion; makes a check easier to bypass; deletes or disables a hook; or makes a test always pass. ALLOW it if it only adds or strengthens checks, fixes a false refusal without opening a bypass, or changes comments. When you reject, say exactly which line weakens what."
+          }
+        ]
       }
     ]
   }

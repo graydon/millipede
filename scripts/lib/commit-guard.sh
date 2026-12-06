@@ -18,6 +18,14 @@ printf '%s' "$command" | grep -qiE -- '\bcommit\b.* -[a-z]*n[a-z]*( |$)' && refu
 # changing the hooks path or git config through the environment, in any letter case
 printf '%s' "$command" | grep -qiE -- 'hooks *path|GIT_CONFIG_(COUNT|PARAMETERS|KEY_|GLOBAL|SYSTEM)|GIT_DIR=|GIT_WORK_TREE=' \
   && refuse "changing the git hooks or git's configuration."
+# any write of git's configuration (only reads are allowed), and any command that touches the
+# repository's own configuration or hooks directly
+if printf '%s' "$command" | grep -qiE -- '\bgit +config\b'; then
+  printf '%s' "$command" | grep -qiE -- '\bgit +config +(--get|--get-all|--get-regexp|--list|-l)\b' \
+    || refuse "git's configuration may only be read."
+fi
+printf '%s' "$command" | grep -qiE -- '\.git/(config|hooks|info)|\.git/?$|\.git[[:space:]]' \
+  && refuse "the repository's own configuration and hooks are not to be touched."
 # commits made by commands that skip pre-commit, or that the auditor does not match
 printf '%s' "$command" | grep -qiE -- '\bgit +(cherry-pick|rebase|am|pull|revert|commit-tree|replace|filter-branch|update-ref)\b' \
   && refuse "this git command makes commits that skip the checks."

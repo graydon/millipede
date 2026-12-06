@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
-# Refuse a commit whose staged changes add a whole-program pattern. It reads the lines the commit
-# adds, so another agent's uncommitted work does not block an unrelated commit, and a commit that
-# removes a whole-program pattern always passes. Called by the PreToolUse hook on `git commit`;
-# exit code 2 blocks the commit and shows the reason.
+# Refuse a change that adds a whole-program pattern. With no arguments it reads the lines the
+# commit being made adds (the staged index, or the temporary index git uses for
+# `git commit -- <paths>`); with two commits OLD NEW it reads the lines that NEW adds to OLD, so
+# the reference-transaction hook can check every branch update, however it is made. Only added
+# lines are read, so another agent's uncommitted work does not block an unrelated commit, and a
+# change that removes a whole-program pattern always passes. Exit code 2 refuses the change.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . "$root/scripts/lib/modularity-patterns.sh"
-added=$(git diff --cached --unified=0 -- 'Millipede/*.lean' 'scripts/*.lean' 'scripts/*.sh' \
-  'scripts/*.py' ':!scripts/test-modularity.sh' ':!scripts/lib/modularity-patterns.sh' \
-  ':!scripts/precommit-modularity.sh' | grep -E '^\+[^+]' || true)
+scope=(-- '*.lean' '*.sh' '*.py' '*.toml' '*.md' '*.json'
+  ':!scripts/test-modularity.sh' ':!scripts/lib/modularity-patterns.sh'
+  ':!scripts/precommit-modularity.sh' ':!doc/agents/*')
+if [ $# -eq 2 ]; then
+  diff_output=$(git diff --unified=0 "$1" "$2" "${scope[@]}")
+else
+  diff_output=$(git diff --cached --unified=0 "${scope[@]}")
+fi
+added=$(printf '%s\n' "$diff_output" | grep -E '^\+[^+]' || true)
 hits=""
 for pattern in "${patterns[@]}"; do
   found=$(printf '%s\n' "$added" | grep -E -- "$pattern" || true)
   [ -n "$found" ] && hits="$hits\npattern '$pattern':\n$found"
 done
 if [ -n "$hits" ]; then
-  printf 'BLOCKED: this commit adds a whole-program operation. Millipede compiles strictly one module at a time; a caller sees a callee only through its declaration.%b\n' "$hits" >&2
+  printf 'BLOCKED: this change adds a whole-program operation. Millipede compiles strictly one module at a time; a caller sees a callee only through its declaration.%b\n' "$hits" >&2
   exit 2
 fi
 exit 0

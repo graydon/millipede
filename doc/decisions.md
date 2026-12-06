@@ -23,6 +23,16 @@ do what a C compiler would do, and preserve modularity.
   (`scripts/lib/commit-guard.sh`), and an auditor agent on each commit and merge. An independent
   audit runs every hour.
 
+- The guard that matters is a git `reference-transaction` hook. It runs for every update of a
+  branch, however the update is made, and no option skips it. A list of forbidden commands can
+  never be complete; it only adds depth. Write and Edit of `.git/` are refused, and edits of the
+  guard files pass an auditor that rejects any weakening. `scripts/test-ref-guard.sh` tries each
+  route the audits found, in a throwaway clone.
+- Whether a function's `spec`, `safe` or `contract` theorem is proved is part of its public
+  interface, because callers cite those theorems. A body edit that changes a proof's outcome
+  therefore rebuilds importers. This is accepted: it is a change of what the module promises, not
+  a leak of its body.
+
 ## Semantics and proofs
 
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
