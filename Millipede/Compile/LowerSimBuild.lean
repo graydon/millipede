@@ -622,3 +622,146 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
     · rw [effectiveAddr_ofNat (ok.ready.dest.noWrap a o rfl pos) rfl]; exact now'.2
   rw [code]
   exact finish_stored start growsAll notUnit (Reaches.seqs_cons reach₂ reach') stored
+
+/-! ## Enum values -/
+
+/-- A constructor the types accept builds an enum value without references from an atom of its
+payload's type. -/
+theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t : Option Ty}
+    (h : Check.typeOf ctx (.ctor ty tag payload) = .ok t) :
+    t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ payloads name pty, ty = .enum payloads name ∧
+      payloads.get? tag = some pty ∧ Check.atomTy ctx payload = .ok pty := by
+  simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
+  all_goals simp_all [Lower.Ty.holdsRef]
+  exact Borrow.NoAlias.expectAtom_ok ‹_›
+
+/-- The payload of constructor `tag` is encoded as its type. -/
+theorem encodeAtIn_get {width : Width} {homeOf : Path → Option PathHome} :
+    ∀ {payloads : TyList} {tag : Nat} {pty : Ty}, payloads.get? tag = some pty → ∀ v,
+      TyList.encodeAtIn width homeOf payloads tag v = Ty.encodeIn width homeOf pty v
+  | .nil, _, _, h, _ => by simp [TyList.get?] at h
+  | .cons _ _, 0, _, h, _ => by simp only [TyList.get?, Option.some.injEq] at h; subst h; rfl
+  | .cons _ ts, k + 1, _, h, v => encodeAtIn_get (payloads := ts) (tag := k) h v
+
+/-- A tag written over zeros and then a payload at its offset leave an enum value's bytes. -/
+theorem overlay_tag {n p : Nat} {t q : List UInt8} (tp : t.length ≤ p) (fits : p + q.length ≤ n) :
+    overlay (overlay (Layout.zeros n) 0 t) p q =
+      t ++ Layout.zeros (p - t.length) ++ q ++ Layout.zeros (n - p - q.length) := by
+  apply List.ext_getElem
+  · simp [overlay, Layout.zeros]; omega
+  intro i h₁ h₂
+  simp only [overlay, Layout.zeros, List.length_append, List.length_take, List.length_drop,
+    List.length_replicate] at h₁ h₂ ⊢
+  simp only [List.getElem_append, List.getElem_take, List.getElem_drop, List.length_append,
+    List.length_take, List.length_drop, List.getElem_replicate, List.length_replicate]
+  repeat' split
+  all_goals first | rfl | omega | (congr 1; omega)
+
+/-- An enum value built from a constructor and a payload atom is encoded at the destination: its
+code writes zeros over the value's bytes, then the tag, then the payload's encoding at the
+payload's offset. -/
+theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
+    ExpSim width (.ctor ty tag payload) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨chkTy, noRef, payloads, name, pty, rfl, hpty, typed⟩ := typed_ctor before.typed
+  simp only [Exp.eval, Option.map_eq_some_iff] at eval
+  obtain ⟨v, value, rfl⟩ := eval
+  rw [before.inv.runOk.coreWidth] at value
+  have start := before.start chkTy
+  have growsAll := lowerExp_grows _ _ _ _ _ _ before.lowered
+  have scopeWidth := before.inv.scopeWidth
+  have lowered := before.lowered
+  simp only [lowerExp] at lowered
+  rw [chkTy]
+  cases hd : low.dest with
+  | none =>
+    simp only [hd, M.pure_ok] at lowered
+    obtain ⟨code, -⟩ := lowered
+    rw [hd] at start
+    obtain ⟨fuel, ran⟩ := Reaches.tick (ctx := run.flat) fst 1
+    exact ⟨fuel, by
+      rw [← code, ran]
+      exact (stored_finish ⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩
+        (OnlyFresh.refl _ _) (by simp)).restart rfl rfl⟩
+  | slot n | pair n => simp [hd, memDest, refuse, throw, throwThe, MonadExceptOf.throw,
+      StateT.lift, M.bind_ok, Functor.map, Except.map] at lowered
+  | mem a o =>
+  rw [hd] at start
+  simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
+  obtain ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, rest⟩ := lowered
+  simp only [hpty, M.bind_ok, M.pure_ok] at rest
+  obtain ⟨_, _, ⟨rfl, rfl⟩, rest⟩ := rest
+  split at rest
+  · simp [M.bind_ok, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+      Except.map] at rest
+  next tagFits =>
+  simp only [M.bind_ok, M.pure_ok] at rest
+  obtain ⟨zero, a₃, zeroOk, tagW, a₄, tagOk, ⟨c, src, aty⟩, a₅, srcOk, write, a₆, copyOk, code,
+    -⟩ := rest
+  have bits := start.inv.runOk.bits
+  rw [scopeWidth] at zeroOk tagOk tagFits
+  obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk
+  obtain rfl : tagW = .w8 := by cases tagW <;> simp_all [Flat.Width.bytes, Width.bytes]
+  -- the layout of the enum: the tag word, then the payload at its offset
+  have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
+  have payAfter : 8 ≤ Layout.payloadOffset width (payloads.shapes width) := by
+    rw [← bytes8]; exact Layout.roundUp_ge _ _ (Layout.maxAlign_pos _)
+  have payInside : Layout.payloadOffset width (payloads.shapes width) + pty.size width ≤
+      (Ty.enum payloads name).size width := by
+    have := maxSize_ge width payloads tag pty hpty
+    refine Nat.le_trans (by omega) (Layout.roundUp_ge _ _ ?_)
+    exact Nat.lt_of_lt_of_le (_root_.Millipede.Core.Width.bytes_pos width) (Nat.le_max_left _ _)
+  have ok : Building.Ok (width := width) ⟨run, low.scope, low.before, st.tick,
+      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, target, chk.ctx⟩ :=
+    ⟨⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩, before.agrees⟩
+  have pos : 0 < (Ty.enum payloads name).size width := by omega
+  obtain ⟨fits, writable⟩ := DestOk.room ok.ready pos
+  dsimp only at fits writable
+  have aBelow := ok.ready.dest.reads a (by simp [destReads])
+  -- zeros over the value's bytes
+  obtain ⟨fst₂, reach₂, fresh₂⟩ := zeroBytes_reaches (ctx := run.flat)
+    (st := { fst with cost := fst.cost + 1 }) zeroOk
+    { bits, below := aBelow, fits := fun _ => by rw [← bits]; exact fits, writable }
+  -- the tag
+  have store := Reaches.store (ctx := run.flat) (st := fst₂) (width := .w8) (base := .slot a)
+    (offset := o) (src := .imm tag)
+    (effectiveAddr_ofNat (base := (fst.frame.slots a).toNat) (by omega)
+      (by simp [Flat.Operand.eval, fresh₂.slots a aBelow]))
+    (by rw [fresh₂.mem, writable_writeBytes]
+        exact writable_within (start := 0) (len := 8) (by simpa using writable) (by omega))
+  have now₃ : Building.At (width := width) ⟨run, low.scope, low.before, st.tick,
+      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, target, chk.ctx⟩
+      (overlay (Layout.zeros ((Ty.enum payloads name).size width)) 0 (Memory.natBytes tag 8))
+      { fst₂ with mem := (fst₂.mem.writeNat ((fst.frame.slots a).toNat + o) Flat.Width.w8.bytes
+        ((Flat.Operand.imm tag).eval fst₂.frame).toNat) } := by
+    refine ⟨by simp [overlay, Layout.zeros]; omega, fresh₂.slots, fresh₂.dataAddr, ?_,
+      fresh₂.world, fresh₂.cost⟩
+    have inside := writeBytes_inside fst.mem ((fst.frame.slots a).toNat + o) 0
+      (Layout.zeros ((Ty.enum payloads name).size width)) (Memory.natBytes tag 8)
+      (by simp [Layout.zeros]; omega)
+    simp only [Nat.add_zero] at inside
+    simp only [Memory.writeNat, Flat.Width.bytes, Operand.eval_imm, BitVec.toNat_ofNat, bits,
+      Nat.mod_eq_of_lt (show tag < 2 ^ 64 by rw [← bits]; omega), fresh₂.mem]
+    exact inside
+  -- the payload
+  obtain ⟨fst', bytes, reach', enc, now'⟩ := part_written ok
+    (part := ((pty, Layout.payloadOffset low.scope.width (payloads.shapes low.scope.width)),
+      payload))
+    ⟨typed, Borrow.NoAlias.holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) hpty,
+      Nat.lt_of_lt_of_le (TyList.sizeOf_get _ _ _ hpty) (by simp; omega),
+      by rw [scopeWidth]; exact payInside⟩ value now₃
+    ((show Grows (zeroBytes ((Ty.enum payloads name).size width) a o) by grows) _ _ _ zeroOk)
+    (by simp only [partWrite, M.bind_ok, M.pure_ok]; exact ⟨_, _, srcOk, _, _, copyOk, rfl, rfl⟩)
+  simp only [scopeWidth] at enc now'
+  have blen := Ty.encodeIn_length width _ pty v bytes enc
+  have stored : Stored (homeIn run low.scope) low.before (.enum payloads name) (.enum tag v)
+      { fst with cost := fst.cost + 1 } fst' (.mem a o) := by
+    refine ⟨_, ?_, by
+      rw [effectiveAddr_ofNat (base := (fst.frame.slots a).toNat) (by omega) rfl]; exact now'.2⟩
+    rw [overlay_tag (by simp; omega) (by omega)]
+    simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_get hpty, enc,
+      Layout.enumBytes, bytes8, Ty.size, Ty.shape]
+  rw [← code]
+  exact finish_stored start growsAll (by simp) (Reaches.seqs_cons reach₂
+    (Reaches.seqs_cons store reach')) stored
