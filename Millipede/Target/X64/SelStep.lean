@@ -719,7 +719,7 @@ theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
       loaded.rip)) (by simp [resNotRsp.symm]) (resultReg ((SelCtx.ofFn fn).spot dst))
       (by simp [MachState.setReg])
   replace writes := writes.mono (regs' := [.r10, .r11] ++ locRegs dst) (fun r hr => by
-    simp only [List.mem_append, List.mem_singleton, List.mem_cons, or_false] at hr
+    simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hr
     rcases hr with (rfl | rfl) | hr
     · simp
     · exact inRes
