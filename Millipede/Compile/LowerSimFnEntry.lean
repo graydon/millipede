@@ -857,7 +857,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
       ParamsAt e tys classes vals (words.drop cls.wordCount) (slot + cls.wordCount)
         (next + pre.length) a₁ (scope.push nv) (st.push pv) fst₁ ∧
       entryCells tys vals (next + pre.length) = some later ∧ en.params = pv :: later.params ∧
-      cls.wordCount ≤ words.length := by
+      cls.wordCount ≤ words.length ∧ nv.ty = ty := by
   obtain ⟨index, clsOk⟩ := at_.classOk
   simp only [paramClasses, bind, Except.bind] at clsOk
   split at clsOk; · cases clsOk
@@ -903,7 +903,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           fun _ _ _ => rfl⟩
         (Nat.zero_le _) (Nat.le_refl _)
         (fun spans => by rw [paramView_span rfl]; simp [targetCells]),
-      laterOk, rfl, Nat.zero_le _⟩
+      laterOk, rfl, Nat.zero_le _, rfl⟩
   | scalar s =>
     simp only [ParamClass.ofTy, Except.ok.injEq] at hc
     subst hc
@@ -942,7 +942,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           w, Memory.natBytes n (s.bytes width), slotWord, wSmall, by simp [Ty.encode, nLt],
           by simpa [Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt nSmall, Nat.pow_mul] using rep⟩
         (by simp [Ty.size, Ty.shape]) rfl wcLe alloc write restOk fits
-      exact ⟨_, _, rest, a₃, fst₁, _, [], later, rfl, restOk, reach, nextAt, laterOk, rfl, wcLe⟩
+      exact ⟨_, _, rest, a₃, fst₁, _, [], later, rfl, restOk, reach, nextAt, laterOk, rfl, wcLe, rfl⟩
     · -- an unborrowed scalar stays in its slot, cut to its bytes when it is narrower than a word
       have bind : ∀ {code : Flat.Stmt} {fst₁ : Flat.State width.bits} {rest : Params},
           lowerParams width e.fn.body tys classes (slot + 1) count a = .ok (rest, a') →
@@ -959,7 +959,8 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
             ParamsAt e tys classes vals (words.drop 1) (slot + 1) (next + pre.length) a₁
               (scope.push nv) (st.push pv) fst₁ ∧
             entryCells tys vals (next + pre.length) = some later' ∧
-            Val.scalar s n :: later.params = pv :: later'.params ∧ 1 ≤ words.length :=
+            Val.scalar s n :: later.params = pv :: later'.params ∧ 1 ≤ words.length ∧
+            nv.ty = .scalar s :=
         fun restOk reach inv₁ value kept =>
           have g := grows_lowerParams width e.fn.body tys classes _ _ _ _ _ restOk
           ⟨_, _, _, a, _, .scalar s n, [], later, rfl, restOk, reach,
@@ -969,7 +970,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
                 by simpa [varCell, Holds, Ty.admits, wordOf, nLt] using value, rfl,
                 fun m lo _ => kept m lo⟩
               wcLe (Nat.le_refl _) (fun spans => by rw [paramView_span rfl]; simp [targetCells]),
-            laterOk, rfl, wcLe⟩
+            laterOk, rfl, wcLe, rfl⟩
       have wn : w < 2 ^ 64 := bits ▸ wSmall
       have nSmall : n < 2 ^ 64 := by rw [← rep]; exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) wn
       split at lowered
@@ -1026,7 +1027,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩
         wcLe (Nat.le_refl _)
         (fun spans => by simp [paramView, hw, henc, targetCells, ParamClass.wordCount]),
-      laterOk, rfl, wcLe⟩
+      laterOk, rfl, wcLe, rfl⟩
   | slice ex elem =>
     simp only [ParamClass.ofTy] at hc
     split at hc; · cases hc
@@ -1072,7 +1073,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩
         wcLe (Nat.le_refl _)
         (fun spans => by simp [paramView, hw, henc, targetCells, ParamClass.wordCount]),
-      laterOk, rfl, wcLe⟩
+      laterOk, rfl, wcLe, rfl⟩
   | arr _ _ | struct _ _ | enum _ _ | slots _ _ =>
     -- an aggregate of at most a word is kept in the data block
     simp only [ParamClass.ofTy] at hc
@@ -1103,7 +1104,7 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     obtain ⟨fst₁, reach, nextAt⟩ := at_.frame
       ⟨inv, slotBelow, by simp [Width.bytes, bits] at fitsWord; omega, by simpa using noRef,
         w, bytes, slotWord, wSmall, enc, rep⟩ rfl rfl wcLe alloc write restOk fits
-    exact ⟨_, _, rest, a₃, fst₁, _, [], later, rfl, restOk, reach, nextAt, laterOk, rfl, wcLe⟩
+    exact ⟨_, _, rest, a₃, fst₁, _, [], later, rfl, restOk, reach, nextAt, laterOk, rfl, wcLe, rfl⟩
 
 /-- The code of the parameters binds each of them, as `Inv.push` binds a variable. -/
 theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}
@@ -1114,7 +1115,7 @@ theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}
     lowerParams width e.fn.body tys classes slot count a = .ok (params, a') →
     entryCells tys vals next = some en →
     a'.dataMax ≤ e.flatFn.dataBytes →
-    ∃ fst', Reaches e.flat params.entry fst fst' ∧
+    params.vars.map (·.ty) = tys ∧ ∃ fst', Reaches e.flat params.entry fst fst' ∧
       Inv e.run { scope with vars := params.vars.reverse ++ scope.vars }
         { a' with nextSlot := slot + words.length }
         { st with cells := en.params.reverse ++ st.cells } fst'
@@ -1126,13 +1127,13 @@ theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}
     have none : words = [] := by
       have := at_.represents; cases words <;> simp_all [argsView]
     subst none
-    exact ⟨fst, Reaches.skip fst, by simpa using at_.inv⟩
+    exact ⟨rfl, fst, Reaches.skip fst, by simpa using at_.inv⟩
   | ty :: tys, cls :: classes, v :: vals, words, slot, next, count, a, a', params, scope, st,
       fst, en, at_, lowered, entry, fits => by
     obtain ⟨nv, code, rest, a₁, fst₁, pv, pre, later, rfl, restOk, reach, nextAt, laterOk,
-      enParams, wcLe⟩ := ParamsAt.step at_ lowered entry fits
-    obtain ⟨fst', reachRest, inv⟩ := ParamsAt.entry nextAt restOk laterOk fits
-    refine ⟨fst', reach.seq reachRest, ?_⟩
+      enParams, wcLe, nvTy⟩ := ParamsAt.step at_ lowered entry fits
+    obtain ⟨tysEq, fst', reachRest, inv⟩ := ParamsAt.entry nextAt restOk laterOk fits
+    refine ⟨by simp [nvTy, tysEq], fst', reach.seq reachRest, ?_⟩
     simp only [List.length_drop, Scope.push, State.push, enParams] at inv ⊢
     rw [show slot + cls.wordCount + (words.length - cls.wordCount) = slot + words.length by omega]
       at inv
@@ -1143,5 +1144,55 @@ theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}
   | _ :: _, _ :: _, [], _, _, _, _, _, _, _, _, _, _, _, _, _, entry, _ => by
     first | simp [entryCells] at entry | simp [lowerParams, refuse, throw, throwThe,
       MonadExceptOf.throw, StateT.lift, Functor.map, Except.map] at lowered
+
+/-- The words after the hidden result pointer are those from its count on. -/
+theorem Entry.paramWords_eq {width : Width} (e : Entry width) :
+    paramWords e.conv e.words = e.words.drop e.hiddenCount := by
+  cases h : e.conv.result <;> simp [paramWords, Entry.hiddenCount, h]
+
+/-- At the end of the parameters' code, every parameter is bound and `Inv` holds of the scope
+of the function's body, with the parameters' types. -/
+theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : EntryCells}
+    (hen : entryCells e.fn.sig.params e.vals 0 = some en) {params : Params} {a' : Alloc}
+    (lowered : lowerParams width e.fn.body e.fn.sig.params e.conv.params e.hiddenCount
+      e.fn.sig.params.length { nextSlot := e.conv.argWords } = .ok (params, a'))
+    (fits : a'.dataMax ≤ e.flatFn.dataBytes) :
+    params.vars.map (·.ty) = e.fn.sig.params ∧ ∃ fst', Reaches e.flat params.entry e.start fst' ∧
+      Inv e.run { e.scope with vars := params.vars.reverse } a'
+        { cells := en.params.reverse ++ en.targets.reverse, world := e.world, steps := 0 } fst' := by
+  obtain ⟨len, rep, -, -, -⟩ := ok.parts
+  obtain ⟨lc, ls, -⟩ := (ok.targets hen).get
+  have hw := e.paramWords_eq
+  have count : e.hiddenCount ≤ 1 := by unfold Entry.hiddenCount; split <;> simp
+  have argWords : e.conv.argWords = e.hiddenCount + (paramWords e.conv e.words).length := by
+    rw [hw, List.length_drop, ← len]
+    have : e.hiddenCount ≤ e.words.length := by
+      rw [len]; unfold Convention.argWords Entry.hiddenCount; split <;> simp_all
+    omega
+  have at_ : ParamsAt e e.fn.sig.params e.conv.params e.vals (paramWords e.conv e.words)
+      e.hiddenCount 0 { nextSlot := e.conv.argWords } e.scope
+      { cells := en.targets.reverse, world := e.world, steps := 0 } e.start :=
+    { inv := ok.baseInv hen
+      classOk := ⟨0, (ofSig_classes ok.conv).1⟩
+      represents := rep
+      held := fun j h => by
+        simp only [hw, List.length_drop] at h
+        simp [hw, Entry.start, Flat.Frame.entry, List.getD_eq_getElem?_getD,
+          show e.hiddenCount + j < e.words.length by omega]
+      small := fun w h => ok.small w (by rw [hw] at h; exact List.mem_of_mem_drop h)
+      below := by show _ ≤ e.conv.argWords; omega
+      targets := fun k c h => by
+        change (targetCells e.fn.sig.params e.vals e.args.spans)[k]? = some c at h
+        rw [cellsOf_scope, Nat.zero_add]
+        have lt := (List.getElem?_eq_some_iff.1 h).1
+        simp only [cellAt, List.length_reverse, lt, ↓reduceIte]
+        rw [List.getElem?_reverse (by omega), Nat.sub_sub_self (by omega)]
+        exact h }
+  obtain ⟨tys, fst', reach, inv⟩ := at_.entry lowered hen fits
+  have g := grows_lowerParams width e.fn.body _ _ _ _ _ _ _ lowered
+  rw [show e.scope.vars = [] from rfl, List.append_nil] at inv
+  refine ⟨tys, fst', reach,
+    inv.realloc (inv.allocated.grow ⟨?_, Nat.le_refl _, Nat.le_refl _, id⟩)⟩
+  show e.hiddenCount + _ ≤ a'.nextSlot; have := g.slots; simp at this; omega
 
 end Millipede.Lower.Sim

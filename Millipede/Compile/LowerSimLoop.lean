@@ -792,7 +792,7 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
           obtain ⟨_, h⟩ := before.borrowed
           simp only [Borrow.borrowExp, except_bind_ok] at h
           obtain ⟨-, -, -, -, r, body, -⟩ := h
-          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _).trans body⟩
+          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _ _).trans body⟩
         agrees := before.agrees
         callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
           fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩
