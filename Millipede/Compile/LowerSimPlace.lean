@@ -866,4 +866,117 @@ theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
   rw [← lowCode, chkTy]
   exact finish_after_tick (found.reach.seq reach) finish
 
+/-- The two references of a double borrow are encoded as their two words. -/
+theorem encodeIn_refPair {width : Width} (bits : width.bits = 64)
+    {homeOf : Path → Option PathHome} {tp tq : Ty} {pp qp : Path} {hp hq : PathHome}
+    (hP : homeOf pp = some hp) (hQ : homeOf qp = some hq) (tyP : hp.ty = tp) (tyQ : hq.ty = tq)
+    (wP : hp.writable = true) (wQ : hq.writable = true) :
+    Ty.encodeIn width homeOf (.pair (.ref true tp) (.ref true tq)) (.agg [.ref pp, .ref qp]) =
+      some (Memory.natBytes hp.addr 8 ++ Memory.natBytes hq.addr 8) := by
+  have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
+  simp [Ty.encodeIn, TyList.encodeFieldsIn, refAddr, hP, hQ, tyP, tyQ, wP, wQ, b8, Ty.align,
+    Ty.size, Ty.shape, Layout.roundUp, Layout.structShape, Layout.fieldsEnd, Layout.maxAlign,
+    TyList.shapes, Layout.zeros]
+
+/-- A double borrow puts the addresses of its two places' homes at the destination, as the two
+words of a pair, each the address slot of its resolved place plus its offset. -/
+theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 p q) := by
+  intro run low chk target st fst out before eval
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok] at lowered
+  obtain ⟨rp, m₁, pOk, rq, m₂, qOk, rest⟩ := lowered
+  have typed := before.typed
+  simp only [Check.typeOf, except_bind_ok] at typed
+  obtain ⟨tp, typedP, tq, typedQ, u₁, wp, u₂, wq, rest'⟩ := typed
+  have chkTy : chk.ty = some (.pair (.ref true tp) (.ref true tq)) := by
+    split at rest' <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+  have bits := before.inv.runOk.bits
+  have sw : low.scope.width = run.core.width := by
+    rw [before.inv.scopeWidth, before.inv.runOk.coreWidth]
+  simp only [Exp.eval] at eval
+  cases hp : p.resolve run.core.width st with
+  | none => simp [hp] at eval
+  | some pp =>
+  cases hq : q.resolve run.core.width st with
+  | none => simp [hp, hq] at eval
+  | some qp =>
+  simp only [hp, hq] at eval
+  split at eval <;> simp only [Option.some.injEq, reduceCtorEq] at eval
+  subst eval
+  have start := before.start chkTy
+  have g₁ := grows_resolvePlace _ _ _ _ _ pOk
+  have g₂ := grows_resolvePlace _ _ _ _ _ qOk
+  obtain ⟨rfl, ⟨fst₁, fP⟩, writP⟩ := resolvePlace_found start.inv before.agrees p
+    ⟨pOk, typedP, by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 p).trans hp⟩
+  have inv₁ := (fP.fresh.inv start.inv).realloc (start.inv.allocated.grow g₁)
+  obtain ⟨rfl, ⟨fst₂, fQ⟩, writQ⟩ := resolvePlace_found inv₁ before.agrees q
+    ⟨qOk, typedQ, by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 q).trans hq⟩
+  rcases rp with ⟨cp, lp, tp'⟩
+  rcases rq with ⟨cq, lq, tq'⟩
+  cases lp <;> cases lq <;> simp only [M.refuse_ok] at rest
+  rename_i a o b o'
+  obtain ⟨hP, hhP, homeP, -, wordP, -⟩ := fP.at_
+  obtain ⟨hQ, hhQ, homeQ, -, wordQ, -⟩ := fQ.at_
+  have aBelow : a < m₁.nextSlot := (fP.below a (by simp [locSlots])).1
+  have bBelow : b < m₂.nextSlot := (fQ.below b (by simp [locSlots])).1
+  rw [← fQ.fresh.slots a aBelow] at wordP
+  have fresh := fP.fresh.trans (fQ.fresh.mono g₁.slots)
+  have encoded := encodeIn_refPair bits hhP hhQ homeP homeQ
+    ((writP (expectWritable_ok wp)).home hhP) ((writQ (expectWritable_ok wq)).home hhQ)
+  have size16 : Ty.size width (.pair (.ref true tp') (.ref true tq')) = 16 := by
+    have := Ty.encodeIn_length width _ _ _ _ encoded; simpa using this.symm
+  cases hd : low.dest with
+  | none =>
+    simp only [hd, M.pure_ok] at rest
+    obtain ⟨lowCode, rfl⟩ := rest
+    obtain ⟨ready, pre⟩ := start.prefixed fresh (g₁.trans g₂) (Alloc.Grows.refl _)
+    simp only [hd] at ready pre
+    have finish := (stored_finish (v := .agg [.ref pp, .ref qp]) ready (OnlyFresh.refl _ _)
+      (by simp)).after pre
+    rw [← lowCode, chkTy]
+    exact finish_after_tick (Reaches.seqs_cons fP.reach fQ.reach) finish
+  | mem d e =>
+    simp only [hd, memDest, M.bind_ok, M.pure_ok, freshSlot_ok] at rest
+    obtain ⟨_, _, ⟨rfl, rfl⟩, t, a₁, ⟨rfl, rfl⟩, u, a₂, ⟨rfl, rfl⟩, lowCode, lowAfter⟩ := rest
+    obtain ⟨ready, pre⟩ := start.prefixed fresh (g₁.trans g₂)
+      (by rw [← lowAfter]; constructor <;> simp <;> omega)
+    simp only [hd] at ready pre
+    have dBelow : d < m₂.nextSlot := ready.dest.reads d (by simp [destReads])
+    obtain ⟨room, writable⟩ := DestOk.room ready (by omega)
+    rw [size16] at room writable
+    -- the two words, then their stores
+    have dt : d ≠ m₂.nextSlot := by omega
+    have du : d ≠ m₂.nextSlot + 1 := by omega
+    have at₁ : effectiveAddr (fst₂.frame.slots d) e = (fst₂.frame.slots d).toNat + e :=
+      effectiveAddr_of_fits (size := 16) (by omega) room
+    have at₂ : effectiveAddr (fst₂.frame.slots d) (e + 8) = (fst₂.frame.slots d).toNat + e + 8 := by
+      rw [effectiveAddr_of_fits (size := 8) (by omega) (by omega)]; omega
+    have w₁ := writable_within writable (start := 0) (len := 8) (by omega)
+    have w₂ := writable_within writable (start := 8) (len := 8) (by omega)
+    simp only [Nat.add_zero] at w₁
+    have reach := Reaches.seqs_cons fP.reach (Reaches.seqs_cons fQ.reach
+      (Reaches.seqs_cons (Reaches.bin fst₂ m₂.nextSlot .add (.slot a) (.imm o))
+      (Reaches.seqs_cons (Reaches.bin _ (m₂.nextSlot + 1) .add (.slot b) (.imm o'))
+      (Reaches.seqs_cons (ss := [_]) (Reaches.store (width := .w8) (base := .slot d) (offset := e)
+        (src := .slot m₂.nextSlot) (by simpa [Frame.set_slots, dt, du] using at₁)
+        (by simpa [Frame.set_slots, Flat.Width.bytes] using w₁))
+      (Reaches.store (width := .w8) (base := .slot d) (offset := e + 8)
+        (src := .slot (m₂.nextSlot + 1)) (by simpa [Frame.set_slots, dt, du] using at₂)
+        (by simpa [Frame.set_slots, Memory.writeNat, writable_writeBytes, Flat.Width.bytes]
+          using w₂))))))
+    rw [← lowCode, chkTy]
+    refine finish_after_tick reach ((stored_finish ready (v := .agg [.ref pp, .ref qp]) (by
+      refine ⟨_, encoded, fun n lt => ?_, rfl, ?_, rfl, rfl⟩
+      · simp [Frame.set_slots, show n ≠ m₂.nextSlot by omega,
+          show n ≠ m₂.nextSlot + 1 by omega]
+      · simp only [Frame.set_slots, Operand.eval_slot, ↓reduceIte, Memory.writeNat, at₁,
+          show m₂.nextSlot ≠ m₂.nextSlot + 1 by omega,
+          show b ≠ m₂.nextSlot by omega, Flat.Width.bytes, Flat.BinOp.eval, Operand.eval_imm,
+          wordP, wordQ]
+        rw [← writeBytes_append, Memory.natBytes_length]
+        have cut : ∀ x, Memory.natBytes (x % 2 ^ width.bits) 8 = Memory.natBytes x 8 := fun x => by
+          rw [bits]; exact natBytes_mod x 8 (by omega)
+        simp only [BitVec.toNat_ofNat, cut]) (by simp)).after pre)
+  | slot _ | pair _ => simp [hd, memDest, M.bind_ok] at rest
+
 end Millipede.Lower.Sim
