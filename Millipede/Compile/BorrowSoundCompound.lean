@@ -250,12 +250,14 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
 
 /-! ## The places a value points at are rooted at variables in scope -/
 
-/-- The places that `Borrow.escape` keeps are among those it is given, and none is rooted at the
-variable going out of scope. -/
-theorem escape_sub {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
-    (h : escape lvl ty binder targets = .ok t) : ∀ x ∈ t, x ∈ targets ∧ x.root ≠ lvl := by
+/-- The places that `Borrow.escape` keeps are rooted at variables older than the one going out
+of scope, when those it is given are rooted at it or older ones: it keeps none rooted at it. -/
+theorem escape_le {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
+    (h : escape lvl ty binder targets = .ok t) (hle : ∀ x ∈ targets, x.root ≤ lvl) :
+    ∀ x ∈ t, x.root ≤ lvl - 1 := by
+  intro x hx
   unfold escape at h
-  split at h <;> (try split at h) <;> cases h <;> simp_all [List.all_eq_true]
+  split at h <;> (try split at h) <;> cases h <;> simp_all [List.all_eq_true] <;> grind
 
 theorem rootPath_le (c : Check.Ctx) : ∀ p : Place, (rootPath c p).1 ≤ c.vars.length - 1
   | .var idx => by simp [rootPath, level]
@@ -296,66 +298,34 @@ theorem borrowExp_le : ∀ (e : Exp) {c : Check.Ctx} {loans : List Loan} {live :
     {t : List Target}, (∀ l ∈ loans, l.target.root ≤ l.holder) →
     borrowExp c loans live e = .ok t → ∀ x ∈ t, x.root ≤ c.vars.length - 1
   | .atom (.var _), _, _, _, _, hl, h | .read _, _, _, _, _, hl, h => readChecked_le hl h
-  | .atom (.lit ..), _, _, _, _, _, h | .atom .unit, _, _, _, _, _, h => by
-    simp [borrowExp, pure, Except.pure] at h; subst h; simp
-  | .borrow .., _, _, _, _, hl, h => by
-    simp only [borrowExp] at h
-    have h := bind_unit_ok h; cases pure_eq_ok h
-    exact borrowTargets_le hl
-  | .slice .., _, _, _, _, hl, h => by
-    simp only [borrowExp] at h
-    have h := bind_unit_ok (bind_unit_ok (bind_unit_ok h)); cases pure_eq_ok h
-    exact borrowTargets_le hl
-  | .borrow2 p q, c, loans, live, t, hl, h => by
-    simp only [borrowExp] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨_, _, h⟩ := bind_eq_ok h
-    split at h
-    · cases h
-    · have h := bind_unit_ok (bind_unit_ok h); cases pure_eq_ok h
-      exact List.forall_mem_append.mpr ⟨borrowTargets_le hl, borrowTargets_le hl⟩
   | .letIn ty bound body, c, loans, live, t, hl, h => by
     simp only [borrowExp] at h
     obtain ⟨tb, hb, h⟩ := bind_eq_ok h
     obtain ⟨tv, hv, h⟩ := bind_eq_ok h
     have hbl := borrowExp_le bound hl hb
-    have hvl := borrowExp_le body (c := c.push ty .local) (fun l hl' => by
-      simp only [List.mem_append, List.mem_map, Check.Ctx.push] at hl' ⊢
-      grind) hv
-    intro x hx
-    have := escape_sub h x hx
-    have := hvl x this.1
-    simp only [Check.Ctx.push, List.length_cons] at *
-    omega
-  | .seq a b, c, loans, live, t, hl, h => by
-    simp only [borrowExp] at h
-    exact borrowExp_le b hl (bind_eq_ok h).choose_spec.2
-  | .ite cond a b, c, loans, live, t, hl, h => by
-    simp only [borrowExp] at h
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
-    obtain ⟨tb, hb, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
-    exact List.forall_mem_append.mpr ⟨borrowExp_le a hl ha, borrowExp_le b hl hb⟩
-  | .matchEnum p arms, c, loans, live, t, hl, h => by
-    simp only [borrowExp] at h
-    obtain ⟨ty, _, h⟩ := bind_eq_ok (bind_unit_ok h)
-    split at h
-    · exact borrowArms_le arms hl h
-    · cases h
-  | .switch a cases arms dflt, c, loans, live, t, hl, h => by
-    simp only [borrowExp] at h
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
-    obtain ⟨tb, hb, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
-    exact List.forall_mem_append.mpr ⟨borrowCases_le arms hl ha, borrowExp_le dflt hl hb⟩
-  | .bin .., _, _, _, t, _, h | .checked .., _, _, _, t, _, h | .un .., _, _, _, t, _, h
-  | .ctor .., _, _, _, t, _, h | .ret _, _, _, _, t, _, h | .mk .., _, _, _, t, _, h
-  | .call .., _, _, _, t, _, h | .len _, _, _, _, t, _, h | .assign .., _, _, _, t, _, h
-  | .loop .., _, _, _, t, _, h | .brk, _, _, _, t, _, h | .cont, _, _, _, t, _, h => by
-    have : t = [] := by
-      simp only [borrowExp, bind, Except.bind, pure, Except.pure] at h
-      repeat' (split at h <;> try cases h)
-      all_goals (try cases h) <;> rfl
-    simp [this]
+    simpa [Check.Ctx.push] using escape_le h <| by
+      simpa [Check.Ctx.push] using borrowExp_le body (c := c.push ty .local) (fun l hl' => by
+        simp only [List.mem_append, List.mem_map, Check.Ctx.push] at hl' ⊢
+        grind) hv
+  | .atom (.lit ..), _, _, _, _, hl, h | .atom .unit, _, _, _, _, hl, h
+  | .bin .., _, _, _, _, hl, h | .checked .., _, _, _, _, hl, h | .un .., _, _, _, _, hl, h
+  | .ctor .., _, _, _, _, hl, h | .ret _, _, _, _, _, hl, h | .mk .., _, _, _, _, hl, h
+  | .call .., _, _, _, _, hl, h | .len _, _, _, _, _, hl, h | .assign .., _, _, _, _, hl, h
+  | .loop .., _, _, _, _, hl, h | .brk, _, _, _, _, hl, h | .cont, _, _, _, _, hl, h
+  | .borrow .., _, _, _, _, hl, h | .slice .., _, _, _, _, hl, h | .borrow2 .., _, _, _, _, hl, h
+  | .seq .., _, _, _, _, hl, h | .ite .., _, _, _, _, hl, h | .matchEnum .., _, _, _, _, hl, h
+  | .switch .., _, _, _, _, hl, h => by
+    -- the other terms give no places, the places they borrow, or those of their parts
+    simp only [borrowExp, bind, Except.bind, pure, Except.pure] at h
+    repeat' (split at h <;> try cases h)
+    all_goals (try cases h) <;> first
+      | exact borrowTargets_le hl
+      | exact List.forall_mem_append.mpr ⟨borrowTargets_le hl, borrowTargets_le hl⟩
+      | exact List.forall_mem_append.mpr ⟨borrowExp_le _ hl ‹_›, borrowExp_le _ hl ‹_›⟩
+      | exact List.forall_mem_append.mpr ⟨borrowCases_le _ hl ‹_›, borrowExp_le _ hl ‹_›⟩
+      | exact borrowArms_le _ hl ‹_›
+      | exact borrowExp_le _ hl ‹_›
+      | simp
 theorem borrowArms_le : ∀ (arms : ExpList) {c : Check.Ctx} {loans : List Loan} {live : List Nat}
     {tys : TyList} {t : List Target}, (∀ l ∈ loans, l.target.root ≤ l.holder) →
     borrowArms c loans live tys arms = .ok t → ∀ x ∈ t, x.root ≤ c.vars.length - 1
@@ -367,22 +337,16 @@ theorem borrowArms_le : ∀ (arms : ExpList) {c : Check.Ctx} {loans : List Loan}
     obtain ⟨te, he, h⟩ := bind_eq_ok h
     obtain ⟨tr, hr, h⟩ := bind_eq_ok h
     cases pure_eq_ok h
-    have hal := borrowExp_le arm (c := c.push ty .payload) hl ha
-    refine List.forall_mem_append.mpr ⟨fun x hx => ?_, borrowArms_le rest hl hr⟩
-    have := hal x (escape_sub he x hx).1
-    have := (escape_sub he x hx).2
-    simp only [Check.Ctx.push, List.length_cons] at *
-    omega
+    refine List.forall_mem_append.mpr ⟨escape_le he ?_, borrowArms_le rest hl hr⟩
+    simpa [Check.Ctx.push] using borrowExp_le arm (c := c.push ty .payload) hl ha
 theorem borrowCases_le : ∀ (arms : ExpList) {c : Check.Ctx} {loans : List Loan}
     {live : List Nat} {t : List Target}, (∀ l ∈ loans, l.target.root ≤ l.holder) →
     borrowCases c loans live arms = .ok t → ∀ x ∈ t, x.root ≤ c.vars.length - 1
-  | .nil, c, loans, live, t, hl, h => by simp [borrowCases] at h; subst h; simp
-  | .cons arm rest, c, loans, live, t, hl, h => by
-    simp only [borrowCases] at h
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok h
-    obtain ⟨tr, hr, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
-    exact List.forall_mem_append.mpr ⟨borrowExp_le arm hl ha, borrowCases_le rest hl hr⟩
+  | .nil, _, _, _, _, _, h | .cons .., _, _, _, _, hl, h => by
+    simp only [borrowCases, bind, Except.bind, pure, Except.pure] at h
+    repeat' (split at h <;> try cases h)
+    all_goals (try cases h) <;> first | simp; done |
+      exact List.forall_mem_append.mpr ⟨borrowExp_le _ hl ‹_›, borrowCases_le _ hl ‹_›⟩
 end
 
 /-! ## Branches -/
