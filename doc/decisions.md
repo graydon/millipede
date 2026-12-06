@@ -75,8 +75,9 @@ do what a C compiler would do, and preserve modularity.
   gives what the normal form `g` gives; both name `g` but nothing of its body. Every caller's
   `denote_eq` takes `g.Agrees`, and every caller's `safe` and `contract` read `g.coreSpec`, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
-  `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
-  definition whose value carries a fact about a body is refused.
+  `scripts/test-multimodule.sh` checks both sides for each of the two: the cross-module caller's
+  `denote_eq`, `safe` and `contract` are proved, and a hand-written `Agrees` or `coreSpec` of the
+  exempt type whose value carries a fact about a body is refused.
 - A value that must be known before the program runs, such as an array's length, a constant used
   as a literal, the bound of `min` or a written cost, is evaluated with every definition unfolded,
   which sees through the seal on a body. `reduceStatic` therefore refuses a value whose constants
