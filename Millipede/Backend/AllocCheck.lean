@@ -24,8 +24,9 @@ parameters have distinct locations.
 function returns, for every setting of the old function and every setting of the new one that
 agree on everything but the locations a call destroys and the junk words they receive. The proof
 is a forward simulation, `alloc_step`, in which each location holds the word of every live slot
-assigned to it, and `AllocCheck.runSteps_sim` extends it to runs of any length, which also covers
-runs that have not returned yet.
+assigned to it. `runSteps_sim` extends it to runs of any length, and `AllocCheck.run_sim` states
+it for whole functions, so it also covers runs that have not returned yet and the events they
+have made.
 -/
 
 @[expose] public section

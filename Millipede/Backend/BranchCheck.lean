@@ -16,8 +16,8 @@ one, for every setting, argument list and number of steps, on a target whose wor
 one bit. The proof keeps an invariant of the old run, `FusedHold`, which says that when the next
 instruction is a `jnz d l` that the pass rewrote, the slot `d` holds the comparison of the
 instruction before it. Under the invariant one step of the new code is one step of the old code
-(`step_branch_eq`), and every step keeps the invariant (`fusedHold_step`), because a fused `jnz`
-is not a label, so it is reached only from the comparison before it.
+(`step_branch_eq`), and every step establishes the invariant (`fusedHold_step`), because a fused
+`jnz` is not a label, so it is reached only from the comparison before it.
 -/
 
 @[expose] public section
