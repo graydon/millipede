@@ -6,7 +6,8 @@ public import Millipede.Object.Emit
 # The `millipede-link` command
 
 `millipede-link -o OUT [-e ENTRY] [--fixed] FILE.o …` reads ELF relocatable files, links them in
-the order given with Millipede's linker and writes the executable `OUT`. The entry symbol is
+the order given with Millipede's linker for the machine of the first file and writes the
+executable `OUT`. The entry symbol is
 `_start` unless `-e` names another, and the executable is position independent unless `--fixed`
 asks for one loaded at its link address. It writes no ledger, which `mp emit` writes for a
 program it compiled.
@@ -52,8 +53,10 @@ public def main (argv : List String) : IO UInt32 := do
   | .ok args@{ output := some path, .. } =>
     try
       let objects ← args.inputs.mapM fun (input : String) => Emit.readObjectFile input
+      -- the program is linked for the machine of its first object
+      let machine : Obj.Machine := (objects.head?.map (·.machine)).getD .x86_64
       match Linker.link objects
-          { entry := args.entry, positionIndependent := args.positionIndependent } with
+          { entry := args.entry, positionIndependent := args.positionIndependent, machine } with
       | .error message => IO.eprintln s!"millipede-link: {message}"; pure 1
       | .ok image =>
         Emit.writeExecutableFile path (Elf.writeExecutable image)

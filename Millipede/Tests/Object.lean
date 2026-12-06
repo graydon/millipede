@@ -83,7 +83,7 @@ def config : Loader.LoadConfig :=
 
 /-- The sample program as loaded. -/
 def loaded : Except String Loader.Loaded := do
-  Loader.load config (Elf.executableBytes (← image))
+  Loader.load .x86_64 config (Elf.executableBytes (← image))
 
 -- The sample image fits the file's fields, and loading it gives the mappings, entry and stack
 -- pointer of `Loader.Loaded.ofImage`, which `Loader.load_executableBytes` proves in general.

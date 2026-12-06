@@ -1,4 +1,5 @@
 import Millipede.Compile.Driver
+import Millipede.Target.X64.Toolchain
 import Millipede.Object.Emit
 import Millipede.Tests.AbiCases
 

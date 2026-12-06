@@ -121,12 +121,15 @@ def moduleC : Module :=
   { name := "gC", fns := [stepC], imports := [], instances := [fillBytes, fillWords, total4] }
 
 /-- The units of `gA`, `gB` and `gC`, each compiled against the interfaces before it. -/
-def sourceUnits : Except String (List CompiledUnit) := do
-  let a ← Driver.compileUnit X64.linuxToolchain [] moduleA
-  let b ← Driver.compileUnit X64.linuxToolchain a.interface.exports moduleB
-  let c ← Driver.compileUnit X64.linuxToolchain (a.interface.exports ++ b.interface.exports)
-    moduleC
+def sourceUnitsFor (toolchain : Toolchain) : Except String (List CompiledUnit) := do
+  let a ← Driver.compileUnit toolchain [] moduleA
+  let b ← Driver.compileUnit toolchain a.interface.exports moduleB
+  let c ← Driver.compileUnit toolchain (a.interface.exports ++ b.interface.exports) moduleC
   return [a, b, c]
+
+/-- The units of `gA`, `gB` and `gC` for x86-64 Linux. -/
+def sourceUnits : Except String (List CompiledUnit) :=
+  sourceUnitsFor X64.linuxToolchain
 
 /-- The instance of `request` as a Core module, for the source meanings. -/
 def instanceModule (request : Instance) (generic : Fn) : Module :=
@@ -135,8 +138,8 @@ def instanceModule (request : Instance) (generic : Fn) : Module :=
 /-- The program, linked from the three units and the units of their instances. -/
 def program : TestProgram where
   entry := { name := "generic", root := rootTy, init := "gB_init", step := "gC_step" }
-  units := do
-    Driver.withInstances X64.linuxToolchain (← sourceUnits)
+  compile toolchain := do
+    Driver.withInstances toolchain (← sourceUnitsFor toolchain)
   meaning oracle :=
     let a := Link.moduleEnv .w64 oracle (fun _ _ _ => none) moduleA
     let instances := [(fillWords, fill), (fillBytes, fill), (total4, total)].foldl

@@ -9,7 +9,7 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
-public import Millipede.Target.Target
+public import Millipede.Backend.Toolchain
 
 /-!
 # The driver

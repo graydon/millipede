@@ -184,3 +184,46 @@ do what a C compiler would do, and preserve modularity.
 - The Core statements of a generic function, and of a function that calls an instance, are not
   stated yet, so their theorems about Core terms stay open and `mp build` links such a program
   only when marked `unproved`.
+
+## Targets
+
+- The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
+  layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
+  register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
+  frame layout (`Backend.Frame R`), the assembled function (`Backend.AsmOut`) and its placement in
+  an object (`Backend.emitModule`). A target gives its registers and convention, its selector,
+  encoder and decoder, and its machine, system-call and cost models, as a C compiler's backend
+  does.
+- The frame layout is shared because x86-64 and AArch64 both keep a 16-byte record of the
+  caller's frame pointer and the return address at the top of the frame, with the callee-saved
+  registers below it and everything else addressed from the stack pointer. A target whose frame
+  differs gives its own layout.
+- An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
+  it in the file header and picks the relocation type numbers by it, the reader reads it back, the
+  linker refuses an object for another machine than the one it links for, and the loader model
+  takes the machine it loads for. The linker's relocation kinds are shared, with `call26` added
+  for the AArch64 `bl`, whose field is the whole instruction word, so the linker writes the word
+  rather than merging bits into it.
+- Core and every level down to Lin name a system call by its x86-64 Linux number, so a trace
+  means the same on every target. The AArch64 selector puts the AArch64 number in `x8`, and the
+  AArch64 model records the event under the x86-64 number. A target with other numbers translates
+  them the same way.
+- AArch64 Linux (`A64.linuxToolchain`) is the second target. The selector keeps `x16` and `x17`,
+  the registers AAPCS64 leaves to code between a call and its callee, as its scratch registers,
+  and uses `x30` as a third inside one pattern, since every frame record saves it. `x18`, the
+  platform register, is never allocated. A system call keeps every register it overwrites in a
+  save slot, without consulting liveness, which costs a few stores and keeps the pattern simple.
+- On AArch64 every word of a frame is addressed from `sp` with the scaled 12-bit offset of `ldr`
+  and `str`, so a frame larger than 32760 bytes is refused, and `sp` moves in steps of 4080
+  bytes, the largest multiple of 16 that `add` and `sub` take. A function longer than the reach
+  of `b.cond`, one MiB, is refused by the assembler.
+- The AArch64 reactor sets every register to zero before anything reads it, and the AArch64 model
+  starts with every register but `sp` undefined and is stuck on a read of an undefined register,
+  as the x86-64 model is.
+- AArch64 passes the hidden result pointer of a result wider than two words as the first argument
+  word in `x0`, as `lower` lays the words out for every target, where AAPCS64 passes it in `x8`.
+  Calls between Millipede functions agree, and no AArch64 program calls C yet, since the AArch64
+  model has no entries of C functions. This deviation from the C convention is a defect to fix
+  before AArch64 calls C.
+- AArch64 executables align their segments to 4 KiB pages, as x86-64's do, which a kernel with
+  64 KiB pages refuses.

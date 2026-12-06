@@ -40,6 +40,8 @@ structure LinkOptions where
   positionIndependent : Bool := true
   /-- the address of the first segment -/
   base : Nat := 0x400000
+  /-- the machine every object must be for, which the image is for -/
+  machine : Machine := .x86_64
 
 /-! ## Checking objects -/
 
@@ -47,6 +49,7 @@ structure LinkOptions where
 def fieldWidth : RelocKind → Nat
   | .pc32 => 4
   | .abs64 => 8
+  | .call26 => 4
 
 /-- Why a symbol of an object cannot be placed, or nothing when it is an import or lies inside
 the section it names. -/
@@ -247,10 +250,14 @@ structure FieldRequest where
 def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
   { kind := reloc.kind, target, place, addend := reloc.addend }
 
+/-- The opcode of the AArch64 instruction `bl`, whose low 26 bits a `call26` field fills. -/
+def call26Opcode : Nat := 0x94000000
+
 /-- The bytes written into a relocation's field for `request`. A relative field holds
 `target + addend - place` as a signed 32-bit number, and an absolute field holds
 `target + addend`, which a position independent image cannot hold because its load address is
-not known. -/
+not known. A `call26` field is the instruction `bl` whose word offset is
+`(target + addend - place) / 4`, which must be exact and fit 26 bits. -/
 def relocField (request : FieldRequest) (positionIndependent : Bool) :
     Except String (List UInt8) :=
   match request.kind with
@@ -266,6 +273,11 @@ def relocField (request : FieldRequest) (positionIndependent : Bool) :
       let value : Int := request.target + request.addend
       if 0 ≤ value ∧ value < 2 ^ 64 then pure (le 8 value.toNat)
       else throw s!"an absolute relocation at {request.place} gives an address out of range"
+  | .call26 =>
+    let value : Int := request.target + request.addend - request.place
+    if value % 4 = 0 ∧ -2 ^ 27 ≤ value ∧ value < 2 ^ 27 then
+      pure (le 4 (call26Opcode + (value / 4 % 2 ^ 26).toNat))
+    else throw s!"a call at {request.place} cannot reach {request.target}"
 
 /-- Replace the bytes from `offset` by `field`. -/
 def patch (bytes : List UInt8) (offset : Nat) (field : List UInt8) : List UInt8 :=
@@ -369,7 +381,9 @@ def link (objects : List Object) (opts : LinkOptions) : Except String Image := d
   match resolution.exports.find? fun ex => ex.name = opts.entry with
   | none => throw s!"the entry symbol {opts.entry} is not defined"
   | some ex =>
+    if objects.any (·.machine ≠ opts.machine) then
+      throw "an object is not for the machine the program is linked for"
     pure { segments := segments.filterMap id, entry := ex.addr,
-           positionIndependent := opts.positionIndependent }
+           positionIndependent := opts.positionIndependent, machine := opts.machine }
 
 end Millipede.Linker

@@ -25,6 +25,7 @@ the first event that ends it, by `stepN_events`, as the source reactor cuts the 
 namespace Millipede.Link
 
 open X64
+open Millipede.Backend (roundUp16 Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-! ## A call of `init` or `step` from the reactor -/
 
@@ -162,7 +163,7 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
     refine ⟨fun _ _ => rfl, fun a readable => ?_, fun a writable => ?_⟩
     · obtain ⟨lo, hi⟩ := inRoot a readable
       refine ⟨Memory.readable_of_writable (machWritable a lo hi), ?_⟩
-      simp only [callStack, X64.inRange, Bool.false_or, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      simp only [callStack, Backend.inRange, Bool.false_or, Bool.and_eq_false_iff, decide_eq_false_iff_not]
       omega
     · obtain ⟨lo, hi⟩ := inRoot a (Memory.readable_of_writable writable)
       exact machWritable a lo hi
@@ -204,7 +205,7 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
         obtain ⟨bytes', encoded', held'⟩ := finalsRepresent_root finalsHeld
         refine ⟨bytes', encoded', ?_⟩
         refine Eq.trans (Memory.readBytes_congr (mem := outcome.mem) fun i _ => ?_) held'
-        rw [returned.mem _ (by simp only [X64.inRange, Bool.and_eq_false_iff,
+        rw [returned.mem _ (by simp only [Backend.inRange, Bool.and_eq_false_iff,
           decide_eq_false_iff_not]; omega)]
         rfl
     · exact Or.inr ⟨ended.ended, represents.world ▸ ended.eventsPrefix⟩
@@ -214,8 +215,8 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
 /-- When the loader loads a file, the top of the stack is aligned to 16 bytes and above the
 stack's size, the stack lies above the first page and below `2^47`, `rsp` starts at its top, and
 the stack region may be written. -/
-theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
-    (loads : Loader.load config file = .ok loaded) :
+theorem load_stack {machine : Obj.Machine} {config : Loader.LoadConfig} {file : List UInt8}
+    {loaded : Loader.Loaded} (loads : Loader.load machine config file = .ok loaded) :
     config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
       (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
       loaded.stackPointer = config.stackTop ∧

@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Backend.Pipeline
+public import Millipede.Target.X64.RegConv
 meta import Millipede.Backend.Pipeline
+meta import Millipede.Target.X64.RegConv
 
 /-!
 # Tests of the backend's passes over Lin
@@ -59,7 +61,7 @@ def dstSetting : Setting (Loc Reg) 64 where
   syscalls := .linux
   calls := testCalls
   dataAddr := 4096
-  clobbered := x64Regs.callClobbers
+  clobbered := X64.regConv.callClobbers
   junk := fun count _ => BitVec.ofNat 64 (0xdead0000 + count)
 
 /-- The result words of a run that returned within the steps. -/
@@ -82,7 +84,7 @@ def isOk {α : Type} : Except String α → Bool
 
 /-- The function the backend gives, or a function with no code when it refuses. -/
 def backend (fn : Fn Nat) : Fn (Loc Reg) :=
-  match runFn fn with
+  match runFn X64.regConv fn with
   | .ok fn' => fn'
   | .error _ => { name := "refused", params := [], results := 0, dataBytes := 0, stackSlots := 0,
                   code := [] }
@@ -90,7 +92,7 @@ def backend (fn : Fn Nat) : Fn (Loc Reg) :=
 /-- Whether the backend accepts a function and the result computes what the function computes
 on every list of arguments given. -/
 def agrees (fn : Fn Nat) (argss : List (List Nat)) : Bool :=
-  isOk (runFn fn) && argss.all fun args =>
+  isOk (runFn X64.regConv fn) && argss.all fun args =>
     (runSrc fn args).isSome && runSrc fn args == runDst (backend fn) args
 
 /-- A function with its header filled in. -/
@@ -143,7 +145,7 @@ def uninitFn : Fn Nat := mkFn "uninit" [0] 1 [.bin 1 .add (s 0) (s 2), .ret [s 1
 #guard !(backend umaxFn).code.any (fun | .bin .. => true | _ => false)
 
 -- A value live across a call sits in a register that calls keep.
-#guard (backend acrossFn).params.all x64Regs.keptByCalls
+#guard (backend acrossFn).params.all X64.regConv.keptByCalls
 
 -- A function with more live values than registers spills to stack slots.
 #guard (backend pressureFn).stackSlots > 0
@@ -152,23 +154,23 @@ def uninitFn : Fn Nat := mkFn "uninit" [0] 1 [.bin 1 .add (s 0) (s 2), .ret [s 1
 #guard (backend addFn).params == [.reg .rdi, .reg .rsi]
 
 -- A slot read before it is written is refused.
-#guard !isOk (runFn uninitFn)
+#guard !isOk (runFn X64.regConv uninitFn)
 
 /-! ## Seeded bugs -/
 
 /-- An allocation of `fn` with the slot locations `locs` in place of the allocator's, and the code
 renamed to match. -/
 def withLocs (fn : Fn Nat) (locs : List (Loc Reg)) : Allocation (Loc Reg) :=
-  let alloc : Allocation (Loc Reg) := allocate x64Regs fn
+  let alloc : Allocation (Loc Reg) := allocate X64.regConv fn
   let loc : Nat → Loc Reg := fun slot => locs.getD slot default
   { alloc with locs, code := fn.code.map fun instr => some (renameInstr loc instr) }
 
 /-- The allocated function, or a function with no code when the checker refuses. -/
 def checked (fn : Fn Nat) (alloc : Allocation (Loc Reg)) : Except String (Fn (Loc Reg)) :=
-  checkAlloc x64Regs.callClobbers fn alloc
+  checkAlloc X64.regConv.callClobbers fn alloc
 
 -- The allocator's own locations pass.
-#guard isOk (checked acrossFn (allocate x64Regs acrossFn))
+#guard isOk (checked acrossFn (allocate X64.regConv acrossFn))
 
 /-- Seeded bug: `a` kept across the call in `rdi`, which the call destroys. The checker refuses,
 and run without the check the function returns junk. -/
@@ -184,9 +186,9 @@ def addShared : Allocation (Loc Reg) := withLocs addFn [.reg .rdi, .reg .rdi, .r
 
 /-- Seeded bug: the live annotation misses the loop counter of `sum`. -/
 def sumBadLive : Allocation (Loc Reg) :=
-  let alloc : Allocation (Loc Reg) := allocate x64Regs sumFn
+  let alloc : Allocation (Loc Reg) := allocate X64.regConv sumFn
   { alloc with live := alloc.live.map (·.filter (· != 2)) }
-#guard isOk (checked sumFn (allocate x64Regs sumFn))
+#guard isOk (checked sumFn (allocate X64.regConv sumFn))
 #guard !isOk (checked sumFn sumBadLive)
 
 /-- Seeded bug: a branch pass that fuses `ult` into `ule`. -/

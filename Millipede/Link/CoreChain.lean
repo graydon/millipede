@@ -15,7 +15,7 @@ that the function's callees realise their meanings.
 
 The two statements meet at the memory a call sees. Lower's view is the caller's memory, in which
 no region covers the stack below the caller, and Flat runs on that memory with the bytes of the
-callee's data block taken from the machine, which `X64.withMachineBlock` gives. The block lies in
+callee's data block taken from the machine, which `Backend.withMachineBlock` gives. The block lies in
 the callee's stack, which the caller's memory does not cover, so the two memories agree at every
 address the caller's memory covers. `callView_congr` and `Represents.of_agree` show that what
 Lower reads and promises depends only on those addresses.
@@ -142,7 +142,7 @@ theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
 /-- The stack a call from `rsp` may use, the `need` bytes below its return address, which is
 the free stack of `Lower.Realises` for the call. -/
 def callStack (rsp : BitVec 64) (need : Nat) : Nat → Bool :=
-  X64.inRange (rsp.toNat + 8 - need) need
+  Backend.inRange (rsp.toNat + 8 - need) need
 
 /-- The Flat context in which the compiled functions run on the machine `env`, with the calls
 meaning `calls`. -/
@@ -156,14 +156,14 @@ memory, as Lin views it with the call's stack hidden, represents the Core argume
 the Core call gives back a result, the machine returns with an outcome that represents the result,
 or ends the process on the way, and its stack pointer stays within the call's stack. This is a
 `Prop`. -/
-def RealisesCore (env : X64.MachEnv) (code : List X64.CodePiece) (addr need : Nat)
+def RealisesCore (env : X64.MachEnv) (code : List Backend.CodePiece) (addr need : Nat)
     (cost : Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : X64.MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
     X64.CodeIn env entry.mem code →
     X64.EntryOk addr args retAddr need entry rsp →
-    X64.MemView linMem entry.mem (fun a => hidden a || callStack rsp need a) →
+    Backend.MemView linMem entry.mem (fun a => hidden a || callStack rsp need a) →
     (∀ addr, entry.undef addr = false) →
     Convention.ofSig .w64 sig = .ok conv →
     (callView .w64 sig conv vals (args.map BitVec.toNat) linMem).represents = true →
@@ -181,7 +181,7 @@ every entry: lowered to `flatFn`, compiled from there as `FlatCompiled` says, an
 aligned entry with room for its stack, its data block placed and its callees, C functions and
 system calls meeting `Lower.Premises`. This is proof-only evidence. -/
 structure CoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
-    (allocated : Lin.Fn (Lin.Loc X64.Reg)) (env : X64.MachEnv) (placement : X64.Placement)
+    (allocated : Lin.Fn (Lin.Loc X64.Reg)) (env : X64.MachEnv) (placement : Backend.Placement)
     (calls : CallEnv 64) : Prop where
   /-- `lower` accepts the function -/
   lowered : Lower.lowerFn .w64 f = .ok flatFn
@@ -197,11 +197,11 @@ structure CoreCompiled (core : Core.Ctx) (f : Core.Fn) (flatFn : Flat.Fn)
 /-- A frame's data block lies inside the stack the frame occupies. -/
 theorem Frame.data_le_stackBytes (frame : X64.Frame) :
     frame.dataOffset + frame.dataBytes ≤ frame.stackBytes := by
-  simp only [X64.Frame.stackBytes, X64.Frame.rbpOffset, X64.Frame.bodyBytes, X64.roundUp16]
+  simp only [Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes, Backend.roundUp16]
   omega
 
 /-- The stack a compiled function needs holds its own frame. -/
-theorem stackBytes_le_stackNeed (placement : X64.Placement) (fn : Lin.Fn (Lin.Loc X64.Reg)) :
+theorem stackBytes_le_stackNeed (placement : Backend.Placement) (fn : Lin.Fn (Lin.Loc X64.Reg)) :
     (X64.Frame.ofFn fn).stackBytes ≤ X64.stackNeed placement fn :=
   Nat.le_add_right _ _
 
@@ -212,7 +212,7 @@ theorem dataBlock_in_callStack {frame : X64.Frame} {rsp : BitVec 64} {need : Nat
     (below : addr < X64.dataAddrAt frame rsp + frame.dataBytes) : callStack rsp need addr = true := by
   have inside := Frame.data_le_stackBytes frame
   simp only [X64.dataAddrAt] at above below
-  simp only [callStack, X64.inRange, Bool.and_eq_true, decide_eq_true_eq]
+  simp only [callStack, Backend.inRange, Bool.and_eq_true, decide_eq_true_eq]
   omega
 
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
@@ -222,9 +222,9 @@ block's bytes taken from the machine, gives a Flat run that represents the Core 
 in the data block, which lies in the call's stack, where the caller's memory has no region. -/
 theorem core_realises (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc X64.Reg)}
-    {env : X64.MachEnv} {placement : X64.Placement} {calls : CallEnv 64}
+    {env : X64.MachEnv} {placement : Backend.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
+    (callees : X64.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
     RealisesCore env placement.code placement.codeBase (X64.stackNeed placement allocated) none
       f.sig (f.meaning core) := by
   intro entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
@@ -233,7 +233,7 @@ theorem core_realises (lower : Lower.Statement)
   let need : Nat := X64.stackNeed placement allocated
   let frame : X64.Frame := X64.Frame.ofFn allocated
   let dataAddr : Nat := X64.dataAddrAt frame rsp
-  let flatMem : Memory := X64.withMachineBlock linMem entry.mem dataAddr frame.dataBytes
+  let flatMem : Memory := Backend.withMachineBlock linMem entry.mem dataAddr frame.dataBytes
   have inBlock : ∀ addr, dataAddr ≤ addr → addr < dataAddr + frame.dataBytes →
       callStack rsp need addr = true :=
     fun _ => dataBlock_in_callStack (stackBytes_le_stackNeed placement allocated)
@@ -243,7 +243,7 @@ theorem core_realises (lower : Lower.Statement)
     intro addr notFree
     have notBlock : ¬ (dataAddr ≤ addr ∧ addr < dataAddr + frame.dataBytes) := fun ⟨above, below⟩ =>
       by simp [inBlock addr above below] at notFree
-    simp only [flatMem, X64.withMachineBlock, if_neg notBlock]
+    simp only [flatMem, Backend.withMachineBlock, if_neg notBlock]
   -- an address the caller's memory covers is outside the call's stack
   have notStack : ∀ addr, linMem.readable addr 1 = true → callStack rsp need addr = false := by
     intro addr readable

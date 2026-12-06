@@ -18,6 +18,18 @@ source's behaviour in `Millipede/Tests/E2EPrograms.lean`. The same file checks t
 body that keeps the module's declarations leaves an importer's object byte-identical, and that a
 call at a signature other than its declaration's is refused.
 
+## Targets
+
+The compiler builds for two targets, x86-64 Linux and AArch64 Linux, from the same Core modules,
+each module compiled on its own for the target `Millipede.toolchainNamed?` names. The backend's
+generic layer in `Millipede/Backend/` holds the toolchain record, register allocation, the frame
+layout, the parallel move and the placement of functions in an object, and each target gives its
+registers, selector, encoder and models. The headline theorem is proved for x86-64 only. For
+AArch64 the encoder is proved inverse to the decoder by `Millipede.A64.decode_encode`, selection
+is the open claim `Millipede.A64.SelectCorrect.Statement` of `doc/claims/a64.md`, and
+`scripts/test-a64.sh` runs the programs of the end-to-end test under qemu-aarch64 against their
+x86-64 runs and compares the encoder with the GNU assembler.
+
 ## Open assumptions of the headline
 
 `Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. Two are
