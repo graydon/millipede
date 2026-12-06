@@ -306,9 +306,10 @@ inductive Target where
   | place (path : Path)
   deriving DecidableEq, Repr, Inhabited
 
-/-- Where a destination's value lives, as a cell of type `ty` would. -/
+/-- Where a destination's value lives, as a cell of type `ty` would, or `none` when the value is
+discarded. -/
 def destCell {width : Nat} (fst : Flat.State width) (ty : Ty) : Dest → Option Cell
-  | .none => some ⟨ty, .none, true⟩
+  | .none => none
   | .slot n => some ⟨ty, .slot n, true⟩
   | .pair n => some ⟨ty, .pair n, true⟩
   | .mem a o => some ⟨ty, .mem (effectiveAddr (fst.frame.slots a) o), true⟩
@@ -363,7 +364,7 @@ def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty
       match target with
       | .fresh =>
         Inv run scope alloc out.state fst ∧
-          ∀ t, ty = some t → ∃ cell, destCell fst t dest = some cell ∧
+          ∀ t cell, ty = some t → destCell fst t dest = some cell →
             Holds width (addrIn run scope) fst cell v
       | .place path =>
         ∃ st', out.state.set path v = some st' ∧ Inv run scope alloc st' fst
@@ -447,7 +448,7 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   /-- the term passed the type checker -/
   typed : Check.typeOf chk.ctx e = .ok chk.ty
   /-- the term passed the borrow checker -/
-  borrowed : Borrow.borrowExp chk.ctx chk.loans chk.liveAfter e = .ok ()
+  borrowed : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter e = .ok result
   /-- the checker's context describes the scope -/
   agrees : Agrees low.scope chk.ctx
   /-- the callees realise their meanings -/
