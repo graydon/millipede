@@ -26,34 +26,33 @@ open Millipede.Core
 
 mutual
 /-- A value points below a level exactly when every reference it holds does. -/
-theorem pointsBelow_iff {lvl : Nat} :
+theorem pointsBelow_held {lvl : Nat} :
     ∀ (v : Val), pointsBelow lvl v = true ↔ ∀ x ∈ held v, x.span.path.root < lvl
   | .unit | .scalar .. | .ref _ | .slice .. => by simp [pointsBelow, held]
-  | .agg elems => allPointBelow_iff elems 0
-  | .enum _ payload => pointsBelow_iff payload
+  | .agg elems => allPointBelow_held elems 0
+  | .enum _ payload => pointsBelow_held payload
 /-- A list of values points below a level exactly when every reference it holds does. -/
-theorem allPointBelow_iff {lvl : Nat} : ∀ (vs : List Val) (k : Nat),
+theorem allPointBelow_held {lvl : Nat} : ∀ (vs : List Val) (k : Nat),
     allPointBelow lvl vs = true ↔ ∀ x ∈ heldElems k vs, x.span.path.root < lvl
   | [], _ => by simp [allPointBelow, heldElems]
   | v :: vs, k => by
-    simp [allPointBelow, heldElems, pointsBelow_iff v, allPointBelow_iff vs (k + 1), or_imp,
+    simp [allPointBelow, heldElems, pointsBelow_held v, allPointBelow_held vs (k + 1), or_imp,
       forall_and]
 end
 
 theorem pointsBelow_mono {a b : Nat} (hab : a ≤ b) :
     ∀ (v : Val), pointsBelow a v = true → pointsBelow b v = true := fun v h =>
-  (pointsBelow_iff v).mpr fun x hx => Nat.le_trans ((pointsBelow_iff v).mp h x hx) hab
+  (pointsBelow_held v).mpr fun x hx => Nat.le_trans ((pointsBelow_held v).mp h x hx) hab
 
 theorem allPointBelow_mono {a b : Nat} (hab : a ≤ b) :
     ∀ (vs : List Val), allPointBelow a vs = true → allPointBelow b vs = true := fun vs h =>
-  (allPointBelow_iff vs 0).mpr fun x hx => Nat.le_trans ((allPointBelow_iff vs 0).mp h x hx) hab
+  (allPointBelow_held vs 0).mpr fun x hx => Nat.le_trans ((allPointBelow_held vs 0).mp h x hx) hab
 
 /-! ## The store and the checker's state after a push -/
 
 theorem cellAt_push (st : State) (v : Val) (lvl : Nat) :
     (st.push v).cellAt lvl = if lvl = st.cells.length then some v else st.cellAt lvl := by
-  unfold State.cellAt State.push
-  grind
+  unfold State.cellAt State.push; grind
 
 /-- The checker's state with one more variable, of type `ty`. -/
 def Ghost.pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) : Ghost :=
@@ -61,8 +60,7 @@ def Ghost.pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) : Ghost :=
 
 theorem Ghost.varTy_pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) {h : Nat}
     (hh : h < g.ctx.vars.length) : (g.pushVar ty binder).varTy h = g.varTy h := by
-  simp only [Ghost.varTy, Ghost.pushVar, Check.Ctx.push]
-  grind
+  simp only [Ghost.varTy, Ghost.pushVar, Check.Ctx.push]; grind
 
 theorem Ghost.exclusiveAt_pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) {h : Nat}
     (hh : h < g.ctx.vars.length) (x : Held) :
@@ -74,8 +72,7 @@ theorem Ghost.exclusiveAt_pushVar (g : Ghost) (ty : Ty) (binder : Check.Binder) 
 theorem refPair_eq {fields : TyList} {linear : Bool} {a b : Ty}
     (h : refPair fields linear = some (a, b)) :
     fields = .cons (.ref true a) (.cons (.ref true b) .nil) ∧ linear = false := by
-  unfold refPair at h
-  split at h <;> cases h; exact ⟨rfl, rfl⟩
+  unfold refPair at h; split at h <;> cases h; exact ⟨rfl, rfl⟩
 
 /-- A value has the shape of a type without references exactly when it holds no reference. -/
 theorem shapeOk_eq_refFree {ty : Ty} (v : Val) (hty : Lower.Ty.holdsRef ty = false) :
@@ -101,7 +98,7 @@ theorem refFree_of_shapeOk {ty : Ty} {v : Val} (hty : Lower.Ty.holdsRef ty = fal
 
 theorem held_root_lt {lvl : Nat} :
     ∀ (v : Val), pointsBelow lvl v = true → ∀ x ∈ held v, x.span.path.root < lvl :=
-  fun v => (pointsBelow_iff v).mp
+  fun v => (pointsBelow_held v).mp
 
 theorem held_of_refFree : ∀ (v : Val), refFree v = true → held v = [] := fun v h =>
   List.eq_nil_iff_forall_not_mem.mpr fun x hx => Nat.not_lt_zero _ (held_root_lt v h x hx)
@@ -122,8 +119,7 @@ theorem root_lt_of_down {st : State} (hdown : pointsDown st = true) {w : Val}
 /-! ## Pairs -/
 
 theorem Span.touches_comm (a b : Span) : a.touches b = b.touches a := by
-  unfold Span.touches
-  grind
+  unfold Span.touches; grind
 
 theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × Held) :
     g.pairOk live a b = g.pairOk live b a := by
@@ -131,8 +127,7 @@ theorem Ghost.pairOk_comm (g : Ghost) (live : List Nat) (a b : Nat × Held) :
   simp only [Ghost.pairOk, Span.touches_comm x2.span x1.span, bne_comm (a := h2)]
   grind
 
-/-- A pair that is fine in one state of the checker is fine in another with more loans, the same
-exclusiveness for its two holders, and no more of them live. -/
+/-- A fine pair stays fine with more loans, the same exclusiveness and no more live holders. -/
 theorem Ghost.pairOk_transfer {g g' : Ghost} {live live' : List Nat} {a b : Nat × Held}
     (h : g.pairOk live a b = true) (hloans : ∀ l ∈ g.loans, l ∈ g'.loans)
     (hexa : g'.exclusiveAt a.1 a.2 = g.exclusiveAt a.1 a.2)
@@ -161,8 +156,7 @@ theorem mem_heldAt_lt {g : Ghost} {st : State} {a : Nat × Held} (ha : a ∈ g.h
     a.1 < g.ctx.vars.length := by
   simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at ha; grind
 
-/-- A value pushed as a new variable: its type, how it is bound, the places it points at, which
-become the new variable's loans, and the value. This is data. -/
+/-- A value pushed as a new variable, with its type, binder and targets. This is data. -/
 structure Pushed where
   /-- the type of the new variable -/
   ty : Ty
@@ -173,18 +167,15 @@ structure Pushed where
   /-- the value -/
   v : Val
 
-/-- The checker's state after a value is pushed as a new variable, whose loans are the places
-the value points at. -/
+/-- The checker's state after a value is pushed as a new variable that borrows its targets. -/
 def Ghost.pushed (g : Ghost) (p : Pushed) : Ghost :=
   { g.pushVar p.ty p.binder with loans := p.targets.map (⟨g.ctx.vars.length, ·⟩) ++ g.loans }
 
-/-- The checker's state after a value of type `ty` that points at `targets` is pushed as a new
-variable, as a `let` binds it. -/
+/-- The checker's state after a `let` binds a value of type `ty` that points at `targets`. -/
 def Ghost.value (g : Ghost) (ty : Ty) (targets : List Target) : Ghost :=
   g.pushed ⟨ty, .local, targets, .unit⟩
 
-/-- What pushing a value as a new variable needs, given the invariant before. This is
-proof-only evidence. -/
+/-- What pushing a value as a new variable needs. This is proof-only evidence. -/
 structure PushOk (g : Ghost) (live : List Nat) (st : State) (p : Pushed) (live' : List Nat) :
     Prop where
   /-- the invariant before the push -/
@@ -231,10 +222,8 @@ theorem Ghost.Inv.push {g : Ghost} {live : List Nat} {st : State} {p : Pushed}
   refine ⟨?_, ?_, fun lvl (hl : lvl < g.base) => ?_, fun w hw => ?_, fun hv t w ht hw => ?_,
     fun l hl => ?_, fun a ha => ?_, fun a ha b hb => ?_⟩
   · simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, hlen]; omega
-  · have hdown := hold.down
-    simp only [pointsDown, List.all_eq_true, List.mem_range] at hdown ⊢
-    intro lvl hl
-    by_cases heq : lvl = st.cells.length
+  · have hdown := hold.down; simp only [pointsDown, List.all_eq_true, List.mem_range] at hdown ⊢
+    intro lvl hl; by_cases heq : lvl = st.cells.length
     · simpa [cellAt_push, heq] using h.down
     · simpa [cellAt_push, heq] using hdown lvl (by simp [State.push] at hl; omega)
   · rw [hcell lvl (by omega)]; exact hold.targets lvl hl
@@ -300,16 +289,14 @@ theorem keeps_of_refFree_value {ctx : Ctx} {e : Exp}
   refine ⟨by simp [hvisits, hgood], fun out hout => ?_⟩
   obtain ⟨hst, v, hsig, hv⟩ := heval g st out hgood hout
   simp only [CVisit.good, Bool.and_eq_true] at hgood
-  obtain ⟨t, ht⟩ := isSome_toOption hgood.1.2
-  obtain ⟨targets, hbt⟩ := isSome_toOption hgood.2
+  obtain ⟨t, ht⟩ := isSome_toOption hgood.1.2; obtain ⟨targets, hbt⟩ := isSome_toOption hgood.2
   cases hborrow _ _ _ _ hbt
   obtain ⟨ty, rfl, hfree⟩ := htype _ _ ht
   have hpush := (Ghost.inv_iff.mp hgood.1.1 : g.Inv _ st.tick).pushRefFree hv hfree .local
     (g.liveAfter ++ [g.ctx.vars.length]) (fun h hh hlt => by simp at hh ⊢; grind)
   simpa [Ghost.post, hsig, ht, hbt, hst, Ghost.pushVar] using Ghost.inv_iff.mpr hpush
 
-/-- A binary operation, a checked operation, a unary operation and a length give values without
-references. -/
+/-- Binary, checked and unary operations give values without references. -/
 theorem refFree_of_apply {v : Val} :
     (∀ w op ty a b, BinOp.apply w op ty a b = some v → refFree v = true) ∧
       (∀ w op ty a b, CheckedOp.apply w op ty a b = some v → refFree v = true) ∧
@@ -325,8 +312,7 @@ theorem keeps_bin (ctx : Ctx) (op : BinOp) (ty : Scalar) (l r : Atom) :
     Keeps ctx (.bin op ty l r) := by
   refine keeps_of_refFree_value (fun _ _ => by simp [cvisits]) (fun _ _ _ _ h => ?_)
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
-  · simp only [Exp.eval] at h
-    split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+  · simp only [Exp.eval] at h; split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
     obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.1 _ _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, bind, Except.bind] at h; (repeat' split at h) <;> cases h
@@ -337,8 +323,7 @@ theorem keeps_checked (ctx : Ctx) (op : CheckedOp) (ty : Scalar) (l r : Atom) :
     Keeps ctx (.checked op ty l r) := by
   refine keeps_of_refFree_value (fun _ _ => by simp [cvisits]) (fun _ _ _ _ h => ?_)
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
-  · simp only [Exp.eval] at h
-    split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+  · simp only [Exp.eval] at h; split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
     obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.2.1 _ _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
@@ -347,8 +332,7 @@ theorem keeps_checked (ctx : Ctx) (op : CheckedOp) (ty : Scalar) (l r : Atom) :
 theorem keeps_un (ctx : Ctx) (op : UnOp) (ty : Scalar) (a : Atom) : Keeps ctx (.un op ty a) := by
   refine keeps_of_refFree_value (fun _ _ => by simp [cvisits]) (fun _ _ _ _ h => ?_)
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
-  · simp only [Exp.eval] at h
-    split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+  · simp only [Exp.eval] at h; split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
     obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.2.2 _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, Check.unTy, bind, Except.bind] at h; (repeat' split at h) <;> cases h
@@ -414,8 +398,7 @@ theorem holdsRef_get_false :
 theorem throw_ne_ok {α : Type} {msg : String} {a : α} :
     (throw msg : Except String α) ≠ .ok a := nofun
 
-/-- A construction the types accept builds a type without references from atoms of types
-without references. -/
+/-- A construction the types accept has a type without references, built from such atoms. -/
 theorem typeOf_mk_ok {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.mk ty args) = .ok t) :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ tys, Check.checkArgs ctx tys args = .ok () ∧
@@ -442,8 +425,7 @@ theorem keeps_mk (ctx : Ctx) (ty : Ty) (args : List Atom) : Keeps ctx (.mk ty ar
     exact refFree_atom hgood.1.1 (htys _ ht') (hfree t' (List.of_mem_zip ht').1) hav
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
 
-/-- An enum constructor the types accept builds a type without references from a payload of a
-type without references. -/
+/-- An enum constructor the types accept has a type and a payload without references. -/
 theorem typeOf_ctor_ok {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.ctor ty tag payload) = .ok t) :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧

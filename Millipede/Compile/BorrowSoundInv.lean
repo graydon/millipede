@@ -38,8 +38,7 @@ open Millipede.Core
 
 /-! ## The references a store holds -/
 
-/-- A reference or slice inside a value: the field and element numbers from the value to it,
-and the places it passes. This is data. -/
+/-- A reference or slice inside a value: the selectors to it and its span. This is data. -/
 structure Held where
   /-- the field and element numbers from the value to the reference -/
   sel : List Nat
@@ -62,14 +61,12 @@ def heldElems (k : Nat) : List Val → List Held
 end
 
 mutual
-/-- Whether the part of a value of a type at a list of field numbers is an exclusive reference
-or slice. -/
+/-- Whether the part at a list of field numbers of a value of a type is an exclusive reference. -/
 def slotExclusive : Ty → List Nat → Bool
   | .ref exclusive _, [] | .slice exclusive _, [] => exclusive
   | .struct fields _, k :: rest => fieldExclusive fields k rest
   | _, _ => false
-/-- Whether the part at a list of field numbers of field `k` of a list of field types is an
-exclusive reference or slice. -/
+/-- `slotExclusive` of field `k` of a list of field types. -/
 def fieldExclusive : TyList → Nat → List Nat → Bool
   | .nil, _, _ => false
   | .cons t _, 0, rest => slotExclusive t rest
@@ -114,8 +111,7 @@ def heldApart : List Held → Bool
 
 /-! ## The shapes of variables -/
 
-/-- The target types of a pair of exclusive references, the type of a double borrow, given a
-structure's fields and whether it is declared linear. -/
+/-- The target types of a double borrow's pair of exclusive references, given a structure type. -/
 def refPair : TyList → Bool → Option (Ty × Ty)
   | .cons (.ref true a) (.cons (.ref true b) .nil), false => some (a, b)
   | _, _ => none
@@ -145,8 +141,7 @@ def afterSlot : List Nat → List Step → Option (List Step)
   | k :: sel, .field j :: steps => if k == j then afterSlot sel steps else none
   | _ :: _, _ :: _ => none
 
-/-- Whether an index atom may select element `j` of a slice whose first element is `start`: a
-literal selects one element, and a variable any. -/
+/-- Whether an index atom may select element `j` of a slice that starts at element `start`. -/
 def indexMay (a : Atom) (start j : Nat) : Bool :=
   match a with
   | .lit _ i => j == start + i
@@ -166,8 +161,7 @@ def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
 
 /-! ## The checker's state at a term -/
 
-/-- The borrow checker's state at a term of a run. This is data, computed while the term is
-checked. -/
+/-- The borrow checker's state at a term of a run. This is data, computed while checking it. -/
 structure Ghost where
   /-- the variables in scope, with the function's result type and callable functions -/
   ctx : Check.Ctx
@@ -175,8 +169,7 @@ structure Ghost where
   loans : List Loan
   /-- the levels of the variables used after the term -/
   liveAfter : List Nat
-  /-- the number of cells below the first variable's, which hold the targets of the reference
-  parameters -/
+  /-- the number of cells below the first variable's, which hold the reference targets -/
   base : Nat
 
 namespace Ghost
@@ -189,8 +182,7 @@ def borrowCtx (g : Ghost) : Check.Ctx := { g.ctx with inLoop := false, callable 
 def varTy (g : Ghost) (h : Nat) : Option Ty :=
   if h < g.ctx.vars.length then (g.ctx.vars[g.ctx.vars.length - 1 - h]?).map (·.ty) else none
 
-/-- Whether the reference `x` held by the variable at level `h` is exclusive, by the variable's
-type. -/
+/-- Whether the reference `x` held by the variable at level `h` is exclusive, by its type. -/
 def exclusiveAt (g : Ghost) (h : Nat) (x : Held) : Bool :=
   match g.varTy h with
   | some ty => slotExclusive ty x.sel
@@ -232,8 +224,7 @@ def pairOk (g : Ghost) (live : List Nat) (a b : Nat × Held) : Bool :=
       (g.exclusiveAt h x || g.exclusiveAt h' x')) ||
     g.linked h h' x x' || g.linked h' h x' x
 
-/-- The invariant that ties the checker's state to a state of the run, given the levels of the
-live variables. -/
+/-- The invariant that ties the checker's state to a state of the run, given the live levels. -/
 def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
   st.cells.length == g.base + g.ctx.vars.length &&
     pointsDown st &&
@@ -249,8 +240,7 @@ def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
     let all := g.heldAt st
     all.all fun a => all.all fun b => g.pairOk live a b
 
-/-- The invariant `Ghost.inv`, one field per conjunct, which the proofs read by name. This is
-proof-only evidence. -/
+/-- `Ghost.inv`, one field per conjunct, read by name in proofs. This is proof-only evidence. -/
 structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
   /-- the store has a cell for each target and each variable -/
   len : st.cells.length = g.base + g.ctx.vars.length
@@ -307,8 +297,7 @@ structure CVisit where
   /-- the checker's state at the visit's term -/
   ghost : Ghost
 
-/-- The checker's state at the arm of a `match`, given the state at the `match`, the payload
-types of its enum and the arm's index. -/
+/-- The checker's state at arm `k` of a `match` on an enum with the given payload types. -/
 def Ghost.arm (g : Ghost) (payloads : TyList) (k : Nat) : Ghost :=
   { g with ctx := g.ctx.push ((payloads.get? k).getD .unit) .payload }
 
@@ -376,8 +365,7 @@ def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
             (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) (h - l) l st.tick
         else []
       | _, _ => []
-/-- The visits of a run of arm `k` of a list of arms, with the checker's state at each arm given
-by its index. -/
+/-- The visits of a run of arm `k` of a list of arms, with the checker's state at each arm. -/
 def cvisitArm (ctx : Ctx) (armGhost : Nat → Ghost) : ExpList → Nat → State → List CVisit
   | .nil, _, _ => []
   | .cons arm rest, k, st =>
@@ -394,8 +382,7 @@ def CVisit.good (cv : CVisit) : Bool :=
     (Check.typeOf g.ctx cv.visit.exp).toOption.isSome &&
     (borrowExp g.borrowCtx g.loans g.liveAfter cv.visit.exp).toOption.isSome
 
-/-- The checker's state at the body of a function, as `Check.fn` and `Borrow.fn` start it, with
-`base` target cells below the parameters. -/
+/-- The checker's state at a function's body, with `base` target cells below the parameters. -/
 def Ghost.entry (width : Width) (callable : List (String × Sig)) (f : Fn) (base : Nat) : Ghost where
   ctx := { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
            inLoop := false, callable }

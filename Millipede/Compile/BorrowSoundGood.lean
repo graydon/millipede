@@ -38,13 +38,11 @@ theorem cvisits_map (ctx : Ctx) :
   | _, .borrow .., _ | _, .borrow2 .., _ | _, .slice .., _ | _, .len _, _ | _, .mk .., _
   | _, .ctor .., _ | _, .call .., _ | _, .brk, _ | _, .cont, _ | _, .ret _, _ => by
     simp [cvisits, visits]
-  | g, .letIn ty bound body, st => by
-    simp only [cvisits, visits, List.map_cons, List.map_append, cvisits_map ctx _ bound]
-    split <;> simp_all [cvisits_map ctx _ body]
+  | g, .letIn ty b body, st => by
+    simp only [cvisits, visits]; split <;> simp_all [cvisits_map ctx _ b, cvisits_map ctx _ body]
   | g, .assign p rhs, st => by simp [cvisits, visits, cvisits_map ctx _ rhs]
-  | g, .seq first second, st => by
-    simp only [cvisits, visits, List.map_cons, List.map_append, cvisits_map ctx _ first]
-    split <;> simp_all [cvisits_map ctx _ second]
+  | g, .seq a b, st => by
+    simp only [cvisits, visits]; split <;> simp_all [cvisits_map ctx _ a, cvisits_map ctx _ b]
   | g, .ite cond a b, st => by
     simp only [cvisits, visits]; split <;> simp_all [cvisits_map ctx _ a, cvisits_map ctx _ b]
   | g, .matchEnum scrut arms, st => by
@@ -63,8 +61,7 @@ theorem cvisitArm_map (ctx : Ctx) :
     cases k <;> simp [cvisitArm, visitArm, cvisits_map ctx _ arm, cvisitArm_map ctx _ rest]
 end
 
-/-- Every visit of a run of a function is the visit of one of its visits with the checker's
-state. -/
+/-- Every visit of a function's run is the visit of one of its visits with the checker's state. -/
 theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World) (visit : Visit) (h : visit ∈ fnVisits ctx f args world) :
     ∃ cv ∈ fnCVisits ctx callable f args world, cv.visit = visit := by
@@ -77,8 +74,7 @@ theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (ar
 
 /-! ## The checks at a call -/
 
-/-- A loop over a list whose body never stops it early succeeds only when its body succeeds
-on every element. -/
+/-- A loop whose body never stops it early succeeds only when its body succeeds on each element. -/
 theorem forIn_ok {α : Type} {xs : List α} {f : α → PUnit → Except String (ForInStep PUnit)}
     (h : forIn xs PUnit.unit f = .ok PUnit.unit)
     (hf : ∀ x, f x PUnit.unit ≠ .ok (.done PUnit.unit)) :
@@ -158,8 +154,7 @@ theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
     Except.pure]) idx hidx
   split at this <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
-/-- A call the checker accepts passes no variable twice when it is exclusive, and passes each
-argument with an access that conflicts with no live loan. -/
+/-- A call the checker accepts passes no exclusive variable twice and no argument against a loan. -/
 theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : List Nat}
     {callee : Callee} {sig : Sig} {args : List Atom} {targets : List Target}
     (h : borrowExp ctx loans liveAfter (.call callee sig args) = .ok targets) :
@@ -186,8 +181,7 @@ theorem apart_iff (spans : List (Span × Bool)) :
       spans.Pairwise fun a b => (!(a.2 || b.2) || !a.1.overlaps b.1) = true := by
   induction spans <;> simp_all [apart]
 
-/-- The span an argument passes, with whether its parameter is exclusive, given its parameter's
-type and the atom passed. -/
+/-- The span an argument passes and whether its parameter is exclusive, given that parameter. -/
 def argSpan (width : Width) (cells : List Val) (p : Ty × Atom) : Option (Span × Bool) :=
   if p.1.isByRef then ((p.2.eval width cells).bind Span.ofVal).map (·, p.1.isExclusive) else none
 
@@ -214,14 +208,12 @@ theorem held_of_ofVal {v : Val} {span : Span} (h : Span.ofVal v = some span) :
 theorem cellAt_var {g : Ghost} {st : State} {idx : Nat}
     (hlen : st.cells.length = g.base + g.ctx.vars.length) (hidx : idx < g.ctx.vars.length) :
     st.cellAt (g.base + level g.ctx idx) = st.cells[idx]? := by
-  unfold State.cellAt level
-  grind
+  unfold State.cellAt level; grind
 
 theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {v : Val} {x : Held}
     (hh : h < g.ctx.vars.length) (hv : st.cellAt (g.base + h) = some v) (hx : x ∈ held v) :
     (h, x) ∈ g.heldAt st := by
-  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range]
-  exact ⟨h, hh, by simp [hv, hx]⟩
+  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range]; exact ⟨h, hh, by simp [hv, hx]⟩
 
 theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
     (h : Check.atomTy ctx (.var idx) = .ok t) : ∃ v, ctx.vars[idx]? = some v ∧ v.ty = t := by
@@ -259,8 +251,7 @@ theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : 
 theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
     (hvar : g.ctx.vars[idx]? = some var) : g.varTy (level g.ctx idx) = some var.ty := by
   have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
-  simp only [Ghost.varTy, level]
-  grind
+  simp only [Ghost.varTy, level]; grind
 
 theorem exclusiveAt_var {g : Ghost} {idx : Nat} {var : Check.Var} {span : Span}
     (hvar : g.ctx.vars[idx]? = some var) (hby : var.ty.isByRef = true) :
@@ -287,11 +278,9 @@ theorem GoodCall.not_linked {g : Ghost} {st : State} {sig : Sig} {args : List At
   obtain ⟨loan, hloan, ⟨⟨⟨⟨hholder, hroot⟩, _⟩, _⟩, hk⟩⟩ := hl
   have := access_var_ok hacc loan hloan (by simp [hholder, mem_atomLevels hx]) (hholder ▸ hne)
     hroot
-  rw [exclusiveAt_var hvar' hby'] at hk
-  simp_all
+  simp_all [exclusiveAt_var hvar' hby']
 
-/-- Two arguments of a good call that pass spans do not conflict: they do not overlap or both
-are shared. -/
+/-- Two arguments of a good call that pass spans do not conflict: they are apart or both shared. -/
 theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
     (hc : GoodCall g st sig args) (width : Width) :
     ∀ {p q : Ty × Atom}, List.Sublist [p, q] (sig.params.zip args) →
@@ -365,8 +354,7 @@ theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
     List.pairwise_iff_forall_sublist]
   exact hc.pair_ok width
 
-/-- The borrow checker's guarantee holds when every visit of a run of a checked function is
-good. -/
+/-- The borrow checker's guarantee holds when every visit of a run of a checked function is good. -/
 theorem statement_of_preserved (h : Preserved) : Statement := by
   intro ctx callable f args world hprem visit hvisit
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hvisit

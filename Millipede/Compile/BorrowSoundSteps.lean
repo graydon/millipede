@@ -20,14 +20,12 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
-/-- Every function a term calls gives back a result and final values that hold no
-reference. -/
+/-- Every function a term calls gives back a result and final values that hold no reference. -/
 def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
   ∀ sym ∈ e.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
     ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
-/-- A term keeps the invariant: from a good visit of it, every visit of its run is good, and its
-outcome keeps the invariant. -/
+/-- A term keeps the invariant: from a good visit, its run's visits and its outcome are good. -/
 def Keeps (ctx : Ctx) (e : Exp) : Prop :=
   ∀ (g : Ghost) (st : State), CallsRefFree ctx e → CVisit.good ⟨⟨e, st⟩, g⟩ = true →
     (∀ cv ∈ cvisits ctx g e st, cv.good = true) ∧
@@ -69,8 +67,6 @@ theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, K
   refine ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, keeps_of_exit (fun _ _ => by
     simp [cvisits]) ?_, fun a => keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩ <;>
     intro st out h <;> simp only [Exp.eval, Option.map_eq_some_iff, Option.some.injEq] at h
-  · subst h; simp
-  · subst h; simp
-  · obtain ⟨v, _, rfl⟩ := h; exact ⟨rfl, v, by simp⟩
+  all_goals first | (subst h; simp) | (obtain ⟨v, _, rfl⟩ := h; exact ⟨rfl, v, by simp⟩)
 
 end Millipede.Borrow.NoAlias

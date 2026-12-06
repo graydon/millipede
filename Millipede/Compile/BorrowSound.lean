@@ -102,8 +102,7 @@ def visitArm (ctx : Ctx) : ExpList → Nat → State → List Visit
     | k + 1 => visitArm ctx rest k st
 end
 
-/-- The visits of a run of a function's body on cells that hold the arguments, from the state
-that `Core.Fn.meaning` starts it in. -/
+/-- The visits of a run of a function's body, from the state `Core.Fn.meaning` starts it in. -/
 def fnVisits (ctx : Ctx) (f : Fn) (args : List Val) (world : World) : List Visit :=
   match entryCells f.sig.params args 0 with
   | some entry =>
@@ -127,8 +126,7 @@ def Span.ofVal : Val → Option Span
   | .slice array start len => some ⟨array, some (start, len)⟩
   | _ => none
 
-/-- Whether a span has an element at selector `index` below its path; a reference has every
-element of the place it names. -/
+/-- Whether a span has an element at selector `index` below its path; a reference has all. -/
 def Span.hasElem (s : Span) (index : Nat) : Bool :=
   match s.run with
   | none => true
@@ -158,8 +156,7 @@ def Span.overlaps (a b : Span) : Bool :=
     ((a.path.sel.isPrefixOf b.path.sel && a.meetBelow b) ||
       (b.path.sel.isPrefixOf a.path.sel && b.meetBelow a))
 
-/-- The spans of a call's arguments passed by reference, each with whether its parameter is
-exclusive. -/
+/-- The spans of a call's arguments passed by reference, each with whether it is exclusive. -/
 def argSpans : List Ty → List Val → List (Span × Bool)
   | ty :: tys, v :: vs =>
     let rest := argSpans tys vs
@@ -195,8 +192,7 @@ end
 /-- Whether a value holds no reference and no slice. -/
 abbrev refFree (v : Val) : Bool := pointsBelow 0 v
 
-/-- Whether every reference and slice in a state's cells names a cell older than the one that
-holds it. -/
+/-- Whether every reference and slice in a state's cells names a cell older than its own. -/
 def pointsDown (st : State) : Bool :=
   (List.range st.cells.length).all fun lvl =>
     match st.cellAt lvl with
@@ -229,8 +225,7 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
     ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
-/-- The borrow checker is sound: every visit of a run of a function that passes the checks keeps
-the guarantee, `Visit.sound`. -/
+/-- The borrow checker is sound: every visit of a run of a checked function is `Visit.sound`. -/
 def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.sound ctx.width
