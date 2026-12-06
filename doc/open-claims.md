@@ -106,10 +106,6 @@ are not affected.
 - `MemberExport.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of an own member
   realizes the member's meaning within its declared charge and stack (`ExportRealizes`).
   `memberExport_of_lin` (Millipede/Link/BuildISim/Iface.lean) proves it from `MemberLin.Statement`.
-- `RModes.KeepsFull` of an export — Millipede/Link/Iface.lean — that each `&mut` final value of an
-  export keeps full the cells its value had full, which the hook of a call with references takes. The
-  export side must carry it in `IfaceAnswers.writes`, proved from the Core function's meaning; no
-  theorem gives it yet.
 - `MemberLin.Statement` — Millipede/Link/BuildISim/Sim.lean — that the open Lin call of a member's
   function realizes the member within its body's steps (`LinRealizes`). `memberLin_of_pieces`
   (Millipede/Link/BuildISim/Member.lean) proves it from the two open pieces below, carrying the call
@@ -184,8 +180,8 @@ are not affected.
   `Exp.HookOk` under `Part.calleeImps`. `Part.importSigHook` (MemberRunHooks.lean) proves it for one
   by-value import call. It still needs every `fnRen` target of a member part to be an import
   index, the interface side conditions (kinds from the types, `Fits`, a result, six words) from the
-  declaration checks, and, for a call by reference, `KeepsFull` of the import's meaning and the
-  call's modes equal to the interface's, which nothing states today.
+  declaration checks, and, for a call by reference, the call's modes equal to the interface's and
+  the two declaration facts `refSigHook` takes, which nothing states today.
 - `ImportsInline` — Millipede/Link/BuildISim/MemberRun.lean — a premise of `MemberOpt.Statement`,
   which is proved (`memberOpt_holds`): each import's inline body has the import's meaning and fits
   its declared charge. No link fact supplies it yet.
@@ -201,17 +197,15 @@ are not affected.
   fewer bytes, because `ModuleAbi` equates the machine's memory after the call with the outcome's
   bytes and a `Meaning` is a function, so the clause needs that the compiled run's writes to lent
   ranges do not depend on the placement, from the body's simulation.
-- `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes `RModes.KeepsFull` of the import's
-  meaning and leaves out slice parameters, and both are fixed in the caller's contract
-  `RefSigHookSound` (Millipede/Compile/LowerCallRefSig.lean). Its entry gives a slice argument's whole
-  referent but not that the value is a view of the cells its length word counts (`ViewOK`), which
-  the interface's entry asks and the export needs, since it reads only those cells.
-  `lowerCallRefSig_sound` can prove the view for a range `p[lo..lo+len]` passed after `len`, and
-  `RArgs.lensOk` would refuse a whole `Slots` place passed by signature. `RModes.FinalAt` asks every
-  `&mut` final value to keep its full cells, which the meaning does not give for a struct with a
-  `Slots` field, where the callee may empty a cell. The write-back reads that fact only of a slice
-  (`Place.backOk_of_keep`), where it follows from the views of the argument and of the final value
-  at one length, so `FinalAt` should ask it of slices only.
+- `refSigHook` — Millipede/Link/BuildISim/Hook.lean — takes two facts of the imported declaration:
+  `RModes.LensBefore`, that each slice parameter follows its `usize` length passed as a word, and
+  `RModes.Views` of its `requires`, that a slice's cells below its length are full. The elaborator
+  declares every slice parameter so, but nothing in the link checks either of an imported
+  declaration yet; a check of the declaration's parameters and `requires` would give them. It also
+  leaves out `&mut` slice parameters (`RModes.MutRefs`): the interface's outputs state only the
+  cells of the final value below its length, while a caller may pass its own `&mut` slice whole (as
+  `Format.writeLBytes` does) and read back the whole referent. The interface needs to promise that
+  the cells at and above the length come back as they were, proved on the export side.
 - `RootPart.Statement` — Millipede/Link/BuildISim.lean — that the compiled part of a module's root runs
   every program whose events, step bounds and stack bound (`LibRootI.stackBound`) cover the root's,
   with each import charged its declared charge and stack. `rootPart_of_pieces`

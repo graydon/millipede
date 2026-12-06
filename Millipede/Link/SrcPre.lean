@@ -29,28 +29,34 @@ namespace Millipede.Comp.X64
 open Millipede.Flat
 
 /-- The bytes a slice of `len` cells of type `t` views: `len` cells of its element shape, and none
-when `t` is not a `Slots` type. -/
-def sliceBytes (t : Ty) (len : Nat) : Nat :=
+when `t` is not laid out as cells. -/
+def _root_.Millipede.Ty.sliceBytes (t : Ty) (len : Nat) : Nat :=
   match t.data.shape with
   | .slots _ sh => len * sh.size
   | _ => 0
+
+/-- The value `v` of type `t` is laid out as at least `len` cells, and its first `len` cells are
+full. A slice argument of length `len` meets it, which a function's `requires` states of each of
+its slice parameters. This is proof-only. -/
+def SliceAt (t : Ty) (v : t.carrier) (len : Nat) : Prop :=
+  ∃ (cnt : Nat) (sh : Shape), t.data.shape = .slots cnt sh ∧ len ≤ cnt ∧ OccsFull len (Data.occs v)
 
 /-- The byte range `[address, address + size)` that a reference or slice parameter of type `t`
 lends, read from its argument words, and `none` for a word parameter. -/
 def _root_.Millipede.ParamKind.range (t : Ty) : ParamKind → List UInt64 → Option (Nat × Nat)
   | .ref _, [a] => some (a.toNat, t.size)
-  | .slice _, [a, n] => some (a.toNat, sliceBytes t n.toNat)
+  | .slice _, [a, n] => some (a.toNat, t.sliceBytes n.toNat)
   | _, _ => none
 
 /-- The value `v` of type `t` is represented by the `t.size` bytes of memory `h` at address `A`. -/
 def RefDenotes (h : Heap) (t : Ty) (A : Nat) (v : t.carrier) : Prop :=
   ∃ B, Data.reprBytes v B ∧ rd h A t.size = B
 
-/-- The `Slots` value `v` of type `t` views `len` cells, and the bytes of memory `h` from `A` are
-the first `sliceBytes t len` bytes of a representation of it. -/
+/-- The `Slots` value `v` of type `t` has its first `len` cells full, and the bytes of memory `h`
+from `A` are the first `t.sliceBytes len` bytes of a representation of it. -/
 def SliceDenotes (h : Heap) (t : Ty) (A len : Nat) (v : t.carrier) : Prop :=
-  ViewOK t v (sliceBytes t len) ∧
-    ∃ B, Data.reprBytes v B ∧ rd h A (sliceBytes t len) = B.take (sliceBytes t len)
+  SliceAt t v len ∧
+    ∃ B, Data.reprBytes v B ∧ rd h A (t.sliceBytes len) = B.take (t.sliceBytes len)
 
 /-- The Core value `v` of type `t` that a parameter of kind `k` denotes from its argument words `ws`
 and memory `h`. A word parameter denotes the value its word represents, as `WordRel` reads it. A

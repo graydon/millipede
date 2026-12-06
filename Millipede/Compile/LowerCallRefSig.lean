@@ -16,7 +16,7 @@ word parameter, its length, so a shared slice crosses the call as the address of
 its length word, and the callee reads, or for a `&mut` slice writes, as many cells as the length
 word says (`Ty.lenBytes`). A view `p[lo..lo+len]` is passed with the length argument `len` itself
 (`RArgs.lensOk`), so these cells are the view's. The callee writes each `&mut` referent in place and
-keeps every full cell of a `&mut` slice full, so the slice keeps the length it was passed and
+keeps the cells of a `&mut` slice below its length full, so the slice keeps the length it was passed and
 nothing is copied back after the call. An open run runs the call in one step as the callee's hook,
 and sees the same callee as for a call by signature with the declared result (`importCallee`).
 
@@ -26,7 +26,7 @@ and whose writable ranges (`refLent`, the copies, the `&mut` referents and the r
 no byte with each other or with the shared referents, the hook leaves the world of the callee's
 meaning, costs at most its charge, keeps every byte outside the writable ranges, returns the
 declared result as a call by signature does (`SigRetAt`), and leaves each `&mut` parameter's final
-value at its referent with the full cells of its argument still full (`RModes.FinalAt`).
+value at its referent with the cells of a slice below its length full (`RModes.FinalAt`).
 
 `CallRefSigOk` says that a run hooks the callee of a member of the callee signatures with such a
 hook, and `LowerCallRefSig.Statement` says that the lowered call then simulates the Core call.
@@ -42,7 +42,7 @@ Theorem map:
   protected byte outside them.
 - `RArgs.final_compAt` turns the hook's final values into the in-place components that the
   write-back reads (`callRef_writeBack`), `RArgs.backOk_of_final` with `Place.backOk_of_keep` gives
-  the write-back condition of each `&mut` slice from its kept full cells, and `callRef_word_cont`
+  the write-back condition of each `&mut` slice from its full cells, and `callRef_word_cont`
   or `callRef_cont` runs the continuation.
 - `lowerM_sound` and `lowerM_soundR` (Millipede/Compile/LowerSound.lean) use
   `lowerCallRefSig_sound` at each call with reference arguments by signature.
@@ -103,18 +103,19 @@ def _root_.Millipede.RModes.shrRanges :
   | _, _, _, _, _, _ => []
 
 /-- The memory `h` holds the final values `outs` of the `&mut` parameters of modes `modes` at the
-referents whose addresses are their argument words `ws`, and each final value keeps full the cells
-that its value in `penv` has full, so a slice comes back with the length it was passed. -/
+referents whose addresses are their argument words `ws`, and the final value of a slice has full
+the cells below its length, which the length parameter before it holds and `len` before the first
+parameter, so the slice comes back with the length it was passed. -/
 def _root_.Millipede.RModes.FinalAt (h : Heap) :
-    {ps os : List Ty} → RModes ps os → Env ps → (Ty.tup os).carrier → List UInt64 → Prop
-  | _, _, .nil, _, _, _ => True
-  | _, _, .own m, env, outs, _ :: ws => m.FinalAt h env.tail outs ws
-  | _, _, .shr m, env, outs, _ :: ws => m.FinalAt h env.tail outs ws
-  | _, _, .mut (t := t) m, env, outs, w :: ws =>
+    {ps os : List Ty} → RModes ps os → Env ps → (Ty.tup os).carrier → List UInt64 → Nat → Prop
+  | _, _, .nil, _, _, _, _ => True
+  | _, _, .own (t := t) m, env, outs, _ :: ws, _ => m.FinalAt h env.tail outs ws (t.num env.head)
+  | _, _, .shr m, env, outs, _ :: ws, _ => m.FinalAt h env.tail outs ws 0
+  | _, _, .mut (t := t) m, env, outs, w :: ws, len =>
     Data.reprBytes outs.1 (rd h w.toNat t.size) ∧
-      (∀ n, OccsFull n (Data.occs env.head) → OccsFull n (Data.occs outs.1)) ∧
-      m.FinalAt h env.tail outs.2 ws
-  | _, _, _, _, _, _ => False
+      (ParamKind.ofRef t true = .slice true → OccsFull len (Data.occs outs.1)) ∧
+      m.FinalAt h env.tail outs.2 ws 0
+  | _, _, _, _, _, _, _ => False
 
 /-- The ranges that a call with reference arguments of convention `c` and modes `modes` lends its
 callee to write: the result's bytes at `rp` when the result comes back through memory, and the
@@ -154,7 +155,7 @@ structure RefSigHookAnswers (c : SigConv) {ps os : List Ty} (modes : RModes ps o
   /-- in a running world the hook returns the meaning's declared result -/
   result : (hk.out vs h w).world.halted = false → SigRetAt c r out.1.1 rp (hk.out vs h w)
   /-- in a running world each `&mut` parameter's final value is at its referent -/
-  outs : (hk.out vs h w).world.halted = false → modes.FinalAt (hk.out vs h w).mem penv out.1.2 ws
+  outs : (hk.out vs h w).world.halted = false → modes.FinalAt (hk.out vs h w).mem penv out.1.2 ws 0
 
 /-- The hook `hk` realizes the meaning `sem` of a function with parameters `ps` of modes `modes`,
 declared result `r`, precondition `req`, convention `c` and call charge `bound`. From every running
@@ -583,7 +584,7 @@ of the memory lowering reads. -/
 theorem _root_.Millipede.RArgs.final_compAt {bl : Blocks} {free : Nat} (hsep : bl.Sep) {m : Heap} :
     ∀ {ps os : List Ty} (as : RArgs varTypes ps os) {len : Nat} (A j : Nat) (outs : (Ty.tup os).carrier),
       as.Words wp env S f A j → as.RefsLive bl free S env len →
-      as.rmodes.FinalAt m (as.denote env) outs (argWords f ps j) →
+      as.rmodes.FinalAt m (as.denote env) outs (argWords f ps j) len →
       ∃ TB : List UInt8, Data.reprBytes outs TB ∧ as.CompAt S env m TB
   | _, _, .nil, _, _, _, outs, _, _, _ => ⟨_, Data.reprBytes_encode outs, trivial⟩
   | _, _, .own _ as, _, _, j, outs, hw, hr, hfin =>
@@ -639,12 +640,13 @@ theorem _root_.Millipede.RArgs.viewBack_of_refsLive {bl : Blocks} {free : Nat} :
       · cases p <;> simp [Place.isRange, Place.isVarAt] at hrg hv,
       RArgs.viewBack_of_refsLive as outs.2 hr.2.2.2⟩
 
-/-- A `&mut` slice argument's handed-back view meets the write-back condition when it keeps full
-the cells that the argument's view has full. -/
+/-- A `&mut` argument's handed-back value meets the write-back condition when, if it is a slice, its
+cells below the view's length `len` are full. -/
 theorem _root_.Millipede.Place.backOk_of_keep {t : Ty} (p : Place varTypes t) {v : t.carrier}
-    (hok : p.ok env) (hk : ∀ n, OccsFull n (Data.occs (p.get env)) → OccsFull n (Data.occs v)) :
+    {len : Nat} (hl : ∀ l, p.lenAtom? = some l → len = (l.denote env).toNat)
+    (hk : ParamKind.ofRef t true = .slice true → OccsFull len (Data.occs v)) :
     p.backOk env v := by
-  -- the argument's view has its cells below its length full, so the handed-back view does
+  -- the handed-back view has its cells below the view's length full
   have gen : ∀ {T : Ty} {N : Nat} (v' : Slots T.carrier N) (len : Nat),
       OccsFull len (Data.occs v') → ∀ k, k < len → v'.isFull k = true := by
     intro T N v' len ⟨l, hl, hf⟩ k hk
@@ -652,26 +654,31 @@ theorem _root_.Millipede.Place.backOk_of_keep {t : Ty} (p : Place varTypes t) {v
     simp only [List.cons.injEq, Option.some.injEq, and_true] at hl
     rw [← Slots.getD_occ, hl]; exact hf k hk
   cases p with
-  | range q lo len =>
-    have hfit := hok.2
-    exact gen _ _ (hk _ ⟨_, Slots.occs_eq _, fun k hk => by
-      rw [Slots.getD_occ]; simp only [Place.get, vview_isFull]; simp; omega⟩)
-  | rangeS m lo len =>
-    exact gen _ _ (hk _ ⟨_, Slots.occs_eq _, fun k hk => by
-      rw [Slots.getD_occ]; exact sview_full _ hok.1 hok.2 hk⟩)
+  | range _ _ l | rangeS _ _ l => obtain rfl := hl l rfl; exact gen _ _ (hk rfl)
   | _ => trivial
 
-/-- The handed-back values of the `&mut` arguments meet their write-back conditions when each keeps
-full the cells of its argument, as the hook's final values do (`RModes.FinalAt`). -/
+/-- The handed-back values of the `&mut` arguments meet their write-back conditions when each slice
+has the cells below its length full, as the hook's final values do (`RModes.FinalAt`), and each view
+`p[lo..lo+len]` follows its length argument `len` (`RArgs.lensOk`). `key` is the key of the
+argument before the first one and `len` the number it denotes. -/
 theorem _root_.Millipede.RArgs.backOk_of_final {m : Heap} :
-    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (ws : List UInt64) (outs : (Ty.tup os).carrier),
-      as.ok env → as.rmodes.FinalAt m (as.denote env) outs ws → as.backOk env outs
-  | _, _, .nil, _, _, _, _ => trivial
-  | _, _, .own _ as, _ :: ws, outs, hok, hf => RArgs.backOk_of_final as ws outs hok hf
-  | _, _, .shr _ as, _ :: ws, outs, hok, hf => RArgs.backOk_of_final as ws outs hok.2 hf
-  | _, _, .mut p as, _ :: ws, outs, hok, hf =>
-    ⟨p.backOk_of_keep hok.1 hf.2.1, RArgs.backOk_of_final as ws outs.2 hok.2 hf.2.2⟩
-  | _, _, .own _ _, [], _, _, hf | _, _, .shr _ _, [], _, _, hf | _, _, .mut _ _, [], _, _, hf => by
+    ∀ {ps os : List Ty} (as : RArgs varTypes ps os) (ws : List UInt64) (outs : (Ty.tup os).carrier)
+      {len : Nat} (key : Option (Nat ⊕ List UInt8)), as.lensOk key = true →
+      (∀ l : Atom varTypes .usize, key = some l.lenKey → len = (l.denote env).toNat) →
+      as.rmodes.FinalAt m (as.denote env) outs ws len → as.backOk env outs
+  | _, _, .nil, _, _, _, _, _, _, _ => trivial
+  | _, _, .own a as, _ :: ws, outs, _, _, hl, _, hf =>
+    RArgs.backOk_of_final as ws outs _ (by simpa [RArgs.lensOk] using hl)
+      (fun l hk => Atom.num_of_lenKey env a l (by simpa using hk)) hf
+  | _, _, .shr _ as, _ :: ws, outs, _, _, hl, _, hf => by
+    simp only [RArgs.lensOk, Bool.and_eq_true] at hl
+    exact RArgs.backOk_of_final as ws outs none hl.2 (fun _ h => by cases h) hf
+  | _, _, .mut p as, _ :: ws, outs, _, _, hl, hk, hf => by
+    simp only [RArgs.lensOk, Bool.and_eq_true] at hl
+    exact ⟨p.backOk_of_keep (fun l hpl => hk l (by simpa [hpl] using hl.1)) hf.2.1,
+      RArgs.backOk_of_final as ws outs.2 none hl.2 (fun _ h => by cases h) hf.2.2⟩
+  | _, _, .own _ _, [], _, _, _, _, _, hf | _, _, .shr _ _, [], _, _, _, _, _, hf
+  | _, _, .mut _ _, [], _, _, _, _, _, hf => by
     simp [RArgs.rmodes, RModes.FinalAt] at hf
 
 end
@@ -747,12 +754,12 @@ theorem lowerCallRefSig_sound : LowerCallRefSig.Statement := by
       rp.toNat = shape.frameBase + (shape.frameBytes + T)) →
       (∀ a, a < 2 ^ 64 → (∀ x ∈ refLent tg.conv args.rmodes r (args.denote env) (argWords f₁ ps 0) rp,
         ¬ InR x.1 x.2 a) → out.mem (UInt64.ofNat a) = h₁ (UInt64.ofNat a)) →
-      args.rmodes.FinalAt out.mem (args.denote env) O.1.2 (argWords f₁ ps 0) →
+      args.rmodes.FinalAt out.mem (args.denote env) O.1.2 (argWords f₁ ps 0) 0 →
       MEnvRel out.mem shape.frameBase (args.writeBack env O.1.2) shape.locations shape.slotInfo :=
     fun rp out hR hkeep hfin => by
       obtain ⟨TB, hTB, hcomp⟩ := RArgs.final_compAt H.sep args _ 0 O.1.2 pass.words hRL hfin
       exact callRef_writeBack H H.frozen.1 H.restr.1 hmo F pass.heapRep bl rfl rfl rfl H.sep
-        (RArgs.backOk_of_final args _ O.1.2 H.safe.1 hfin)
+        (RArgs.backOk_of_final args _ O.1.2 none hlens (fun _ h => by cases h) hfin)
         (RArgs.viewBack_of_refsLive args O.1.2 hRL) hTB hcomp fun a hl ha hn =>
           hkeep a (hl.lt64 H.sep) ((hLR rp hR).2 a (by rw [hbase]; exact ha) hn)
   -- the frame after the hook, which writes only the scratch slots from `REXT`
