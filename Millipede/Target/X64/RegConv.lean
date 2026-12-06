@@ -32,9 +32,9 @@ def regConv : RegConv Reg where
   scratch := scratchRegs
   reserved := [.rsp, .rbp]
 
-/-- The allocatable registers are the ones the selector's frame model allows, none of them is
-reserved or a scratch register, every register is caller-saved, callee-saved or reserved, and
-none is both caller-saved and callee-saved. -/
+/-- The allocatable registers are the ones the frame model allows and none is reserved or
+scratch, every register is caller-saved, callee-saved or reserved, and none is both of the
+first two. -/
 theorem regConv_ok (r : Reg) :
     regConv.allocatable.contains r = allocatable.contains r ∧
       (regConv.allocatable.contains r →

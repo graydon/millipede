@@ -81,8 +81,7 @@ inductive AluSrc where
   | reg (r : Reg)
   | imm (value : Int)
 
-/-- An ALU operand prepared from a source: the code that loads it and the operand. This is
-data. -/
+/-- An ALU operand prepared from a source: the code that loads it and the operand. This is data. -/
 structure AluIn where
   /-- the code that loads the operand -/
   code : List Instr

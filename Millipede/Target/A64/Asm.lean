@@ -14,9 +14,8 @@ bytes and a label none. A call becomes `bl` with a `call26` relocation against t
 
 namespace Millipede.A64
 
-/-- The machine instruction an instruction of a function stands for at `offset`, as its bytes
-read before the linker patches a call: a branch reaches its label, a call reads as a call of
-itself, and a label stands for none. -/
+/-- The machine instruction an instruction stands for at `offset` before the linker patches a
+call: a branch reaches its label, a call calls itself, and a label stands for none. -/
 def machInstrAt (labels : List Backend.LabelOffset) (instr : Instr) (offset : Nat) :
     Except String (List MachInstr) :=
   match instr with

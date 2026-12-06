@@ -23,9 +23,7 @@ namespace Millipede.A64
 
 open Millipede.Lin (Loc)
 
-/-- The registers of AArch64 under AAPCS64, as register allocation and the selector see them. The
-allocatable registers list the argument registers first, so a parameter can stay where it
-arrives, and the callee-saved registers last, so a function that makes no call saves none. -/
+/-- The registers of AArch64 under AAPCS64, the allocatable ones in order of preference. -/
 def regConv : Backend.RegConv Reg where
   allocatable := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
     .x15, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]

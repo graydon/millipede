@@ -23,9 +23,8 @@ namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
 
-/-- The registers of RISC-V under its standard convention, as register allocation and the selector see them. The
-allocatable registers list the argument registers first, so a parameter can stay where it
-arrives, and the callee-saved registers last, so a function that makes no call saves none. -/
+/-- The registers of RISC-V under its standard convention, the allocatable ones in order of
+preference. -/
 def regConv : Backend.RegConv Reg where
   allocatable := [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t0, .t1, .t2, .t3,
     .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11]

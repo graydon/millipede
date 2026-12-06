@@ -16,10 +16,9 @@ becomes the inverted branch over a `j label`, whose reach is 1 MiB.
 
 namespace Millipede.RV64
 
-/-- The machine instructions an instruction of a function stands for at `offset`, as its bytes
-read before the linker patches a call: a jump or branch reaches its label, a long branch skips
-the jump that follows it when its condition fails, a call reads as a call of itself, and a label
-stands for none. -/
+/-- The machine instructions an instruction stands for at `offset` before the linker patches a
+call: a jump or branch reaches its label, a long branch skips a jump, a call calls itself, and a
+label stands for none. -/
 def machInstrsAt (long : Bool) (labels : List Backend.LabelOffset) (instr : Instr)
     (offset : Nat) : Except String (List MachInstr) :=
   match instr with

@@ -28,8 +28,7 @@ theorem findLabel_cons {L : Type} (instr : Instr L) (code : List (Instr L)) (l :
       if labelOf instr = some l then some 0 else (findLabel code l).map (· + 1) := by
   cases instr <;> simp [findLabel, labelOf]
 
-/-- Two codes that define the same labels at the same indices find every label at the same
-index. -/
+/-- Two codes that define the same labels at the same indices find every label at the same index. -/
 theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Instr M)}
     (agree : code.map labelOf = code'.map labelOf) (l : Nat) :
     findLabel code l = findLabel code' l := by

@@ -58,9 +58,8 @@ bytes. -/
 def dataOffset (frame : Frame R) : Nat :=
   roundUp16 (8 * frame.outArgWords + 8 * frame.saveSlots + 8 * frame.spillSlots)
 
-/-- The bytes below the saved registers, which hold everything from the stack pointer up to them.
-Together with the saved registers it is a multiple of 16, so the stack pointer is aligned in the
-body. -/
+/-- The bytes below the saved registers, which with them make a multiple of 16, so the stack
+pointer is aligned in the body. -/
 def bodyBytes (frame : Frame R) : Nat :=
   roundUp16 (frame.dataOffset + frame.dataBytes + 8 * frame.savedRegs.length)
     - 8 * frame.savedRegs.length
@@ -69,18 +68,16 @@ def bodyBytes (frame : Frame R) : Nat :=
 pointer points in the body. -/
 def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + 8 * frame.savedRegs.length
 
-/-- The offset from the stack pointer of incoming stack argument word `i`, the first argument
-word that the convention passes on the stack being `i = 0`. It lies above the record of the
-frame pointer and the return address. -/
+/-- The offset from the stack pointer of incoming stack argument word `i`, counted from the first
+word passed on the stack, above the frame record. -/
 def incomingOffset (frame : Frame R) (i : Nat) : Nat := frame.rbpOffset + 16 + 8 * i
 
 /-- The stack one call of the function occupies: the bytes between the caller's stack pointer at
 the call and the function's stack pointer in its body. -/
 def stackBytes (frame : Frame R) : Nat := frame.rbpOffset + 16
 
-/-- In the body the stack pointer is 16-byte aligned: the record of the frame pointer and the
-return address, the saved registers and the body bytes add up to a multiple of 16, and the
-caller's stack pointer was a multiple of 16 at its call. -/
+/-- In the body the stack pointer is 16-byte aligned: the frame record, the saved registers and
+the body bytes add up to a multiple of 16. -/
 theorem stackBytes_aligned (frame : Frame R) : frame.stackBytes % 16 = 0 := by
   simp only [stackBytes, rbpOffset, bodyBytes, roundUp16]
   omega
@@ -112,16 +109,14 @@ def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
   | .call _ _ dsts => dsts.flatMap locRegs
   | _ => []
 
-/-- The callee-saved registers of `calleeSaved` that a Lin function writes, in the order of
-`calleeSaved`. A parameter location counts as written, because the prologue moves the parameter
-there. -/
+/-- The registers of `calleeSaved` that a Lin function writes, parameter locations included, in
+the order of `calleeSaved`. -/
 def savedRegsOf {R : Type} [BEq R] (calleeSaved : List R) (fn : Lin.Fn (Loc R)) : List R :=
   let written := fn.params.flatMap locRegs ++ fn.code.flatMap instrWrittenRegs
   calleeSaved.filter (written.contains ·)
 
-/-- What the frame layout of a target needs to know of its convention: the callee-saved
-registers, the number of registers that carry argument words, and the save slots a function
-that makes a system call needs. This is data, one value per target. -/
+/-- What the frame layout of a target needs to know of its convention. This is data, one value
+per target. -/
 structure FrameConv (R : Type) where
   /-- the registers a function saves when it writes them, in the order the prologue saves them -/
   calleeSaved : List R

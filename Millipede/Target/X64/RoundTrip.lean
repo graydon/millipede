@@ -42,8 +42,7 @@ theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
     rw [UInt8.toNat_ofNat', show 256 ^ (count + 1) = 256 * 256 ^ count by
       rw [Nat.pow_succ, Nat.mul_comm], Nat.mod_mul]
 
-/-- Reading back the two's complement bytes of an integer that fits one or four bytes gives
-it. -/
+/-- Reading back the two's complement bytes of an integer that fits one or four bytes gives it. -/
 theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     (hc : count = 1 ∨ count = 4) (fits : fitsSigned (8 * count) value) :
     readSigned count (leSigned count value ++ rest) = some { value, rest } := by
@@ -176,8 +175,7 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩, fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
     h.2.2.2.2.2⟩⟩
 
-/-- The prefixes of an instruction read back, when the reading stops at the opcode's first
-byte. -/
+/-- The prefixes of an instruction read back, when the reading stops at the opcode's first byte. -/
 theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (stops : pre.DecodesAt op) :
     readPrefixes (pre.bytes ++ op :: tail) =

@@ -22,9 +22,8 @@ and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists th
 
 namespace Millipede
 
-/-- The object format of a target: how a relocatable object is written, how objects are linked
-into an image, how an image is written as an executable, and how the operating system loads an
-executable. This is data. -/
+/-- The object format of a target: its object and executable writers, its linker and its loader.
+This is data. -/
 structure ObjectFormat where
   /-- the bytes of a relocatable object file -/
   writeObject : Obj.Object → List UInt8
@@ -36,17 +35,15 @@ structure ObjectFormat where
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
 
-/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for it:
-the entry and each segment's address and memory size in 64 bits, the program headers in 16 bits
-and each segment's bytes below `2^47`. -/
+/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for
+it. -/
 def imageFits (image : Obj.Image) : Bool :=
   decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
     image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
       decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
 
-/-- The object format of Linux on a machine: ELF64 objects and executables for the machine,
-Millipede's linker, which refuses an image whose numbers do not fit an ELF executable, and the
-loader model of Linux. -/
+/-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
+image that does not fit an ELF executable, and the loader model of Linux. -/
 def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   writeObject := Elf.relocatableBytes
   link objects opts := do
@@ -106,9 +103,7 @@ structure Toolchain where
   names them -/
   entryCode : String
 
-/-- The trusted model of a machine: its semantics for each oracle and loaded program, the state
-it starts in, and the stack pointer of a state. Each step of the semantics is one instruction, so
-a count of steps is a count of instructions. This is data. -/
+/-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
   /-- the machine's semantics, for the oracle that answers its extern calls and the program the
   loader has loaded -/

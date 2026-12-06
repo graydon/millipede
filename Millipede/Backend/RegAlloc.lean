@@ -37,8 +37,7 @@ def Interference.addEdge (graph : Interference) (a b : Nat) : Interference :=
   if a = b then graph
   else { graph with neighbours := (graph.neighbours.modify a (b :: ·)).modify b (a :: ·) }
 
-/-- Add the edges, call crossings and hints of one instruction, whose live-after slots are
-`out`. -/
+/-- Add the edges, call crossings and hints of one instruction, whose live-after slots are `out`. -/
 def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List Nat) :
     Interference :=
   let withDefs : Interference := (defsOf instr).foldl (fun g d =>

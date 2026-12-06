@@ -338,14 +338,13 @@ def MachState.writeBuffers (state : MachState) (args : List Nat) : List Buffer ‚
       mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) }
     written.writeBuffers args bufs (out.drop buf.len)
 
-/-- The state after a call of the C function `entry`: one extern call against the oracle, with
-the argument words from the argument registers and then from the stack above `rsp`, then a
-return to `next` with the result in `rax`, the other caller-saved registers and the flags
-undefined, and the return address written below `rsp`. The answer's bytes fill the buffers the
-call writes, in order. Two result words return in `rax` and `rdx` as the number
-`rax + 2^64 * rdx`, and a hidden result pointer returns in `rax`. The event records the argument
-words as a system call's does, cut to `entry.argBytes`. The call is stuck unless `rsp` is 16-byte
-aligned. -/
+/-- The state after a call of the C function `entry`: one extern call against the oracle, with the
+argument words from the argument registers and then from the stack above `rsp`, then a return to
+`next` with the result in `rax`, the other caller-saved registers and the flags undefined, and the
+return address written below `rsp`. The answer's bytes fill the buffers the call writes, in order.
+Two result words return in `rax` and `rdx` as the number `rax + 2^64 * rdx`, and a hidden result
+pointer returns in `rax`. The event records the argument words as a system call's does, cut to
+`entry.argBytes`. The call is stuck unless `rsp` is 16-byte aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ‚Üê state.regs .rsp

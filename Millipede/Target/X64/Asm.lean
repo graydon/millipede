@@ -196,9 +196,8 @@ def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :
   instrs.zipIdx.filterMap fun (instr, index) => relocAt instr (out.offsets.getD index 0)
 
 /-- Whether the bytes of an assembled function hold its instructions: there is an offset for each
-instruction and one for the end of the bytes, each instruction is laid out right between its
-offset and the next, the relocations are those the instructions ask for, and no label is listed
-twice. -/
+instruction and one for the end of the bytes, each instruction is laid out right between its offset
+and the next, the relocations are those the instructions ask for, and no label is listed twice. -/
 def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
   out.offsets.length == instrs.length + 1 &&
     out.offsets.getD instrs.length 0 == out.bytes.length &&

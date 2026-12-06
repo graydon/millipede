@@ -41,11 +41,9 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
     (List.range (rootBytes % 8)).map fun i =>
       .store8 { base := .rsp, disp := 8 * (rootBytes / 8) + i } .rax
 
-/-- The instructions of the reactor, `_start`. Linux starts it with `rsp` aligned to 16 bytes and
-every other register undefined. It gives `rbp`, `rbx` and `r12` to `r15` the value zero, which
-the callees' convention needs defined, pushes the zero `rbp` as the null link of the frame-pointer
-chain and points `rbp` at it, reserves the root below, sets the root to zero, calls `init` with
-the root's address, and then calls `step` with it forever. The label `0` is the loop. -/
+/-- The instructions of the reactor, `_start`: zero `rbp`, `rbx` and `r12` to `r15`, which the
+callees need defined, push `rbp` as the null link, reserve and zero the root, call `init` on it,
+then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
    .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve stub.rootBytes), .movRI .rax 0] ++

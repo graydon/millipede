@@ -385,9 +385,8 @@ theorem vals_drop {loc : Nat → M} {vals : Nat → Word width} {vals' : M → W
   rcases closed x hx with h | h <;> grind [setVal]
 
 omit [Inhabited M] in
-/-- After a definition of `d` that the allocation keeps, every live slot's location holds the
-slot's word, when no other live slot shares `d`'s location or the one that does holds the
-defined word. -/
+/-- After a definition of `d` that the allocation keeps, every live slot's location holds the slot's
+word, when no other live slot shares `d`'s location or the one that does holds the defined word. -/
 theorem vals_def {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {inn out : List Nat} {d : Nat} {value : Word width}
     (agree : ∀ x ∈ inn, vals' (loc x) = vals x) (closed : ∀ x ∈ out, x ∈ [d] ∨ x ∈ inn)

@@ -71,9 +71,8 @@ def toReg (scratch : Reg) : Src → InReg Reg Instr
   | .loc (.reg r) => { code := [], reg := r }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The pieces AArch64 gives the shared patterns: `x16` breaks cycles of moves, a save slot is a
-word at an offset from `sp`, the frame record is pushed and popped through `sp`, and a system
-call puts its generic number in `x8` and traps with `svc`. -/
+/-- The pieces AArch64 gives the shared patterns: save slots at offsets from `sp`, and a system
+call that puts its generic number in `x8` and traps with `svc`. -/
 def kit : SelKit Reg Instr where
   conv := regConv
   scratch0 := scratch0

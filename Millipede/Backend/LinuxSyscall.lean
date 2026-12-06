@@ -27,8 +27,7 @@ def genericNumber : Nat → Option Nat
   | 231 => some 94
   | _ => none
 
-/-- The x86-64 number of a system call of the kernel's generic table, which names it in an
-event. -/
+/-- The x86-64 number of a system call of the kernel's generic table, which names it in an event. -/
 def genericCanonical : Nat → Option Nat
   | 63 => some 0
   | 64 => some 1
@@ -69,9 +68,8 @@ structure SyscallEffect where
   /-- the exit status, when the call ends the process -/
   exitStatus : Option Nat
 
-/-- Make the Linux system call whose number and arguments the registers of `machine` hold, or
-`none` when the number is not modelled, a register it reads is undefined or a buffer is not
-accessible. -/
+/-- Make the Linux system call whose number and arguments the registers of `machine` hold, or `none`
+when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
 def SyscallAbi.perform {R : Type} (abi : SyscallAbi R) (spec : SyscallSpec) (oracle : Oracle)
     (machine : SyscallMachine R) : Option SyscallEffect := do
   let number ← abi.canonical (← machine.regs abi.numberReg).toNat

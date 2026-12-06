@@ -83,9 +83,8 @@ theorem scaledField_toInt {scale : Int} {bits : Nat} {offset : Int} {field : Bit
 
 /-! ## Form tables -/
 
-/-- The forms of an instruction set of 32-bit words: each form's pattern, the bits it fixes, and
-the list of every form in the order a decoder tries them. This is data, one value per
-instruction set. -/
+/-- The forms of an instruction set of 32-bit words, with each form's pattern and fixed bits.
+This is data, one value per instruction set. -/
 structure FormTable (Form : Type) where
   /-- every form -/
   forms : List Form

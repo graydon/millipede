@@ -207,10 +207,8 @@ def isTextSection (obj : Object) (index : Nat) : Bool :=
   | some sec => sec.kind = .text
   | none => false
 
-/-- The ELF relocation type of a relocation. On x86-64 a relative relocation to a function, which
-is an import or a symbol defined in code, is `R_X86_64_PLT32` as for a `call`, and any other
-relative relocation is `R_X86_64_PC32`. A kind the machine does not have is type 0, `R_*_NONE`,
-which no well-formed object holds. -/
+/-- The ELF relocation type of a relocation. On x86-64 a relative relocation to a function is
+`R_X86_64_PLT32`, and any other is `R_X86_64_PC32`. A kind the machine lacks is type 0. -/
 def relocType (obj : Object) (reloc : Reloc) : Nat :=
   match obj.machine, reloc.kind with
   | .x86_64, .abs64 => rX86_64_64
@@ -381,8 +379,7 @@ def congruentOffset (pos vaddr : Nat) : Nat :=
   let candidate : Nat := pos / pageSize * pageSize + vaddr % pageSize
   if pos ≤ candidate then candidate else candidate + pageSize
 
-/-- Place segments one after another from `pos`, each at a file offset congruent to its
-address. -/
+/-- Place segments one after another from `pos`, each at a file offset congruent to its address. -/
 def placeSegments (pos : Nat) : List Segment → List PlacedSegment
   | [] => []
   | segment :: rest =>

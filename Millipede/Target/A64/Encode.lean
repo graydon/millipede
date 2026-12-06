@@ -19,9 +19,8 @@ namespace Millipede.A64
 
 open Millipede.Backend (immField scaledField wordBytes)
 
-/-- A machine instruction: a plain instruction, or a branch or call whose target is given as a
-byte offset from the address of the instruction. A `plain` instruction is never a label, a
-branch or a call. -/
+/-- A machine instruction: a plain instruction, never a label, branch or call, or a branch or call
+to a byte offset from the instruction. -/
 inductive MachInstr where
   /-- an instruction other than a label, branch or call -/
   | plain (instr : Instr)

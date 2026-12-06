@@ -29,8 +29,7 @@ theorem Form.free {form : Form} {shape : Shape} (hs : form.shape = shape) :
     form.pattern &&& shape.fields = 0 := by
   subst hs; cases form <;> (try rename_i x; cases x) <;> decide
 
-/-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads
-it. -/
+/-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads it. -/
 theorem decodeWord_of_matches {word : BitVec 32} (form : Form) {shape : Shape}
     (hs : form.shape = shape) (holds : word &&& shape.mask = form.pattern) :
     decodeWord word = form.read word := by

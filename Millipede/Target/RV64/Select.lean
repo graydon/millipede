@@ -132,10 +132,8 @@ def toReg (scratch : Reg) : Src → InReg Reg Instr
     else { code := moveTo (.reg scratch) src, reg := scratch }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The pieces RISC-V gives the shared patterns: `t5` breaks cycles of moves, a save slot is a
-word at an offset from `sp`, through `t4` when the offset is out of reach, the frame record is
-pushed and popped through `sp` with `s0` above it, and a system call puts its generic number in
-`a7` and traps with `ecall`. -/
+/-- The pieces RISC-V gives the shared patterns: save slots at offsets from `sp`, through `t4`
+when out of reach, and a system call that puts its generic number in `a7` and traps with `ecall`. -/
 def kit : SelKit Reg Instr where
   conv := regConv
   scratch0 := scratch0

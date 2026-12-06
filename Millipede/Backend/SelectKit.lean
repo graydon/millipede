@@ -141,10 +141,9 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
     kit.moveTo (.slot (8 * i)) src
   return stackArgCode ++ argCode ++ [kit.call sym] ++ resultCode
 
-/-- The pattern of a system call, whose number must be a constant the model supports. The
-registers of `saveOrder` other than the destination go to their save slots, the arguments move
-as one parallel move, and after the trap the result goes to the destination and the saved
-registers come back. -/
+/-- The pattern of a system call, whose number must be a constant the model supports. The registers
+of `saveOrder` other than the destination go to their save slots, the arguments move as one parallel
+move, and after the trap the result goes to the destination and the saved registers come back. -/
 def selectSyscall (ctx : SelCtx R) (args : List (Src (Spot R))) (dst : Spot R) :
     Except String (List I) := do
   let number ← match args.head? with

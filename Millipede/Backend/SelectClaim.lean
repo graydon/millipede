@@ -123,11 +123,9 @@ structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (
   /-- the `need` bytes below the stack pointer may be written, without wrapping below zero -/
   stackRoom : need ≤ sp.toNat ∧ (t.mem state).writable (sp.toNat - need) need = true
 
-/-- The machine state a call returns in, from the entry state `entry` with the stack pointer at
-`sp`: at the return address with the stack pointer and the kept registers as at entry, the result
-words in the result registers, the world of the outcome, and memory changed as Lin changed it
-into `outcome.mem`, except for hidden addresses, which keep their bytes, and the `need` bytes of
-stack below `sp`, which the call may use. This is proof-only evidence. -/
+/-- The machine state a call from `entry` with the stack pointer at `sp` returns in, as `outcome`
+says, except for hidden addresses and the `need` bytes of stack below `sp`. This is proof-only
+evidence. -/
 structure ExitOk (entry : t.State) (sp retAddr : BitVec 64) (need : Nat) (hidden : Nat → Bool)
     (outcome : CallOutcome 64) (final : t.State) : Prop where
   /-- the next instruction is at the return address -/
@@ -168,9 +166,8 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : t.State) : Prop where
     linuxSyscallExits number = true
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry whose
-memory Lin views as `linMem`, with the call's stack hidden, the machine returns as the meaning's
-outcome says, or ends the process at an `exit` on the way, and the stack pointer stays within the
-`need` bytes below its entry value in every state of the run. -/
+memory Lin views as `linMem`, the machine returns as the meaning's outcome says, or ends the
+process at an `exit`, and the stack pointer stays within the `need` bytes below its entry value. -/
 def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
@@ -197,10 +194,9 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
       fn args (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
 
-/-- The machine meets Lin's call environment at the symbols `syms` a function calls: each is
-placed at an address whose code realises the meaning the environment gives it, within the stack
-the placement allows it, and a call of each only appends events to the world and keeps the
-accessible regions. This is proof-only evidence. -/
+/-- The machine meets Lin's call environment at the symbols `syms` a function calls: each one's
+code realises its meaning, and a call of each only appends events and keeps the accessible
+regions. This is proof-only evidence. -/
 structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64)
     (syms : List String) : Prop where
   /-- the code at each called symbol's address realises the symbol's meaning -/
@@ -214,10 +210,9 @@ structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEn
   keepsRegions : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
     outcome.mem.regions = mem.regions
 
-/-- What the target's selection is to achieve: when `select` accepts a Lin function and the
-assembler assembles its instructions, the bytes patched for a placement and placed in executable
-memory realise the function's Lin meaning, with the stack `stackNeed` gives, provided the symbols
-its `call` instructions name realise theirs. -/
+/-- What the target's selection is to achieve: the patched bytes of a selected and assembled Lin
+function, placed in executable memory, realise its Lin meaning with the stack `stackNeed` gives,
+provided the symbols it calls realise theirs. -/
 def SelectCorrect : Prop :=
   ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),

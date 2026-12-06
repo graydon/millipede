@@ -33,9 +33,7 @@ def syscallRegs : List Reg := [.rax, .rdi, .rsi, .rdx, .r10, .r8, .r9]
 which the prologue and epilogue keep. -/
 def calleeSaved : List Reg := [.rbx, .r12, .r13, .r14, .r15]
 
-/-- The selector's own scratch registers, which register allocation never assigns. `r11` holds
-an operand that is not in a register, and `r10` holds a second such operand or the word that
-breaks a cycle of moves. -/
+/-- The selector's own scratch registers, which register allocation never assigns. -/
 def scratchRegs : List Reg := [.r10, .r11]
 
 /-- The registers register allocation may assign: every register except `rsp`, `rbp` and the

@@ -30,9 +30,8 @@ def textLayout : Backend.TextLayout := { machine := .aarch64, fnAlign := 16, pad
 def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
   Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
 
-/-- The registers the reactor sets to zero before anything reads them: every register but `sp`,
-so that no value of the program is ever undefined, and `x29`, the null link of the frame-pointer
-chain. -/
+/-- The registers the reactor sets to zero, every one but `sp`, so that no value is ever
+undefined. -/
 def zeroedRegs : List Reg :=
   [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
    .x17, .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
@@ -43,10 +42,8 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
   (List.range (rootBytes / 8)).map (fun i => .str .w8 .x0 .sp (8 * i)) ++
     (List.range (rootBytes % 8)).map fun i => .str .w1 .x0 .sp (8 * (rootBytes / 8) + i)
 
-/-- The instructions of the reactor, `_start`. Linux starts it with `sp` a multiple of 16. It sets
-every register to zero, pushes a frame record with a null link and points `x29` at it, reserves
-the root below, sets the root to zero, calls `init` with the root's address, and then calls
-`step` with it forever. The label `0` is the loop. -/
+/-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
+null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   zeroedRegs.map (fun r => .movz r 0 0) ++
   kit.pushRecord ++

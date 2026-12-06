@@ -83,8 +83,7 @@ namespace FixedAsm
 
 variable {I M : Type} (asm : FixedAsm I M)
 
-/-- The offset of each instruction from the function's first byte, then the length of the
-bytes. -/
+/-- The offset of each instruction from the function's first byte, then the length of the bytes. -/
 def offsets : List I → Nat → List Nat
   | [], start => [start]
   | instr :: rest, start => start :: offsets rest (start + asm.size instr)

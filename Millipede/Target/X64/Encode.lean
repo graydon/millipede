@@ -14,9 +14,8 @@ and a number that no form can hold, so every instruction it accepts has exactly 
 
 namespace Millipede.X64
 
-/-- A machine instruction: a plain instruction, or a jump, call or address computation whose target
-is given as an offset from the address of the instruction's first byte. A `plain` instruction is
-never a label, jump, call or `leaSym`. -/
+/-- A machine instruction: a plain instruction, never a label, jump, call or `leaSym`, or a jump,
+call or address computation to an offset from the instruction's first byte. -/
 inductive MachInstr where
   /-- an instruction other than a label, jump or call -/
   | plain (instr : Instr)
@@ -79,10 +78,9 @@ def modrm (mode reg rm : Nat) : UInt8 := UInt8.ofNat (64 * mode + 8 * reg + rm)
 /-- The SIB byte that a base of `rsp` or `r12` needs, which names the base with no index. -/
 def sibBytes (base : Reg) : List UInt8 := if base.lo = 4 then [0x24] else []
 
-/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in
-the reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a
-base of `rbp` or `r13` always takes a displacement, because the shorter forms mean something
-else. -/
+/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in the
+reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a base of
+`rbp` or `r13` always takes a displacement, because the shorter forms mean something else. -/
 def memBytes (reg : Nat) (mem : Mem) : Option (List UInt8) :=
   if mem.disp = 0 && mem.base.lo != 5 then
     some (modrm 0 reg mem.base.lo :: sibBytes mem.base)

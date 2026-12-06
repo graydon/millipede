@@ -38,8 +38,7 @@ def Src.reads (spot : S) : Src S → Bool
 def Move.redirect (old new : S) (move : Move S) : Move S :=
   if move.src.reads old then { move with src := .loc new } else move
 
-/-- A move none of whose other moves reads its destination, and the other moves. This is
-data. -/
+/-- A move none of whose other moves reads its destination, and the other moves. This is data. -/
 structure Picked (S : Type) where
   /-- the move that can be made now -/
   move : Move S
@@ -93,9 +92,8 @@ theorem Src.eval_set (store : S → BitVec 64) (spot : S) (value : BitVec 64) (s
     src.eval (fun s => if s = spot then value else store s) = src.eval store := by
   cases src <;> simp_all [Src.eval, Src.reads]
 
-/-- What a sequence of moves achieves for a set of moves: every destination holds its source's
-word in the store before, and every other spot but `temp` keeps its word. This is proof-only
-evidence. -/
+/-- What a sequence of moves achieves for a set of moves: every destination holds its source's word
+in the store before, and every other spot but `temp` keeps its word. This is proof-only evidence. -/
 structure MovesDone (temp : S) (store : S → BitVec 64) (moves : List (Move S))
     (final : S → BitVec 64) : Prop where
   /-- every destination holds its source's word -/
@@ -153,9 +151,8 @@ theorem pickFree_spec {moves : List (Move S)} {picked : Picked S} (h : pickFree 
   simp only [List.all_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at free
   exact ⟨List.mem_of_find?_eq_some found, free, rfl⟩
 
-/-- **The parallel move is correct.** When `parallelMoveGo` orders moves with distinct
-destinations, none of which is `temp`, into a sequence, running the sequence achieves the moves
-at once. -/
+/-- **The parallel move is correct.** When `parallelMoveGo` orders moves with distinct destinations,
+none of which is `temp`, into a sequence, running the sequence achieves the moves at once. -/
 theorem parallelMoveGo_correct (temp : S) :
     ∀ (fuel : Nat) (moves seq : List (Move S)) (store : S → BitVec 64),
       (moves.map (·.dst)).Nodup → (∀ move ∈ moves, move.dst ≠ temp) →

@@ -57,8 +57,7 @@ def Cond.ofCode : Nat → Option Cond
   | 0 => some .eq | 1 => some .ne | 2 => some .hs | 3 => some .lo | 8 => some .hi
   | 9 => some .ls | _ => none
 
-/-- The condition that holds exactly when this one does not, whose code differs in its low
-bit. -/
+/-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
 def Cond.invert : Cond → Cond
   | .eq => .ne | .ne => .eq | .hs => .lo | .lo => .hs | .hi => .ls | .ls => .hi
 

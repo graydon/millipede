@@ -98,9 +98,8 @@ def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array 
     let next : Array (List Nat) := livenessPass code live
     if next == live then live else livenessIter code fuel next
 
-/-- The slots live before each instruction of `code`, indexed by the instruction's position. The
-iteration stops at a fixpoint, which it reaches within one pass per pair of an instruction and a
-slot, because every pass only adds slots. -/
+/-- The slots live before each instruction of `code`, by the iteration to a fixpoint, which every
+pass approaches by only adding slots. -/
 def liveness (code : List (Instr Nat)) : List (List Nat) :=
   let slots : Nat := (code.flatMap fun instr => usesOf instr ++ defsOf instr).foldl max 0 + 1
   (livenessIter code (code.length * slots + 2) (Array.replicate code.length [])).toList

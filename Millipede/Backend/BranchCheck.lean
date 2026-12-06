@@ -51,10 +51,9 @@ theorem prevAt_cons (prev : Option (Instr Nat)) (instr : Instr Nat) (rest : List
     (pc : Nat) : prevAt prev (instr :: rest) (pc + 1) = prevAt (some instr) rest pc := by
   cases pc <;> rfl
 
-/-- What the checker establishes about the old code `code` and the new code `code'` of the
-branch pass, where `prev` comes before both: the same labels at the same indices, and every new
-instruction is the old one or its fusion with the instruction before it. This is proof-only
-evidence. -/
+/-- What the checker establishes about the old code `code` and the new code `code'` of the branch
+pass, where `prev` comes before both: the same labels at the same indices, and every new instruction
+is the old one or its fusion with the instruction before it. This is proof-only evidence. -/
 structure BranchCodes (prev : Option (Instr Nat)) (code code' : List (Instr Nat)) : Prop where
   /-- the two codes have the same labels at the same indices -/
   labels : code.map labelOf = code'.map labelOf

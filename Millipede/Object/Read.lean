@@ -75,9 +75,8 @@ def objectIndex (loaded : List Nat) (elfIndex : Nat) : Except String Nat :=
   if loaded.contains elfIndex then pure (loaded.idxOf elfIndex)
   else throw s!"section {elfIndex} is referred to but is not a loaded section"
 
-/-- The symbol whose 24 bytes start at `offset`, given the string table of its names, or
-nothing for a symbol the linker has no use for: a source file's name, or a section symbol of a
-section that is not loaded. -/
+/-- The symbol whose 24 bytes start at `offset`, or nothing for a source file's name or a section
+symbol of a section that is not loaded. -/
 def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (offset : Nat) :
     Except String (Option Symbol) := do
   let name : String ← readName names (readLe file offset 4)
@@ -169,10 +168,8 @@ def normalize (obj : Object) : Object :=
         { reloc with symbol := order.idxOf reloc.symbol },
     machine := obj.machine }
 
-/-- An object the writer stores faithfully, so that reading its file gives it back. Every index
-names something in the object, no name holds a zero byte, a zero-initialised section holds only
-zeros, every number fits in its field, and the file is shorter than `2^32` bytes, which keeps every
-offset into the file and into its string tables within its field. This is proof-only evidence. -/
+/-- An object the writer stores faithfully, so that reading its file gives it back. The file
+shorter than `2^32` bytes keeps every offset within its field. This is proof-only evidence. -/
 structure WellFormed (obj : Object) : Prop where
   /-- each symbol's section exists, its offset and size fit in 64 bits and its name has no zero
   byte -/
