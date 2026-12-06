@@ -245,4 +245,56 @@ theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Lo
       · exact .inr ((show ∀ r ∈ [Reg.t4, .t5, .t6], r ∈ [Reg.t5, .t6, .t4] by decide) r h)
     · exact .inl ((show ∀ r ∈ [Reg.a7], r ∈ saveOrder by decide) r hr)
 
+
+/-! ## Labels -/
+
+@[simp] theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
+  unfold toReg; split <;> (try split) <;> simp
+
+@[simp] theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
+  unfold moveSp; split <;> (try split) <;> simp
+
+/-- **A binary operation defines no label of its own**, as RISC-V's patterns define none. -/
+theorem bin_labels : ∀ (ctx : SelCtx) pc dst op lhs rhs,
+    ∀ instr ∈ target.kit.bin ctx pc dst op lhs rhs, ∀ l, target.ctl instr = .label l →
+      l = ctx.freshBase + pc := by
+  intro ctx pc (dst : Spot) op (lhs : Src) (rhs : Src) instr mem l hctl
+  have none : NoLabel (selectBin dst op lhs rhs) := by
+    unfold selectBin binOpCode finish
+    split <;> simp <;> (try split) <;> (try simp) <;> (try split) <;> (try simp)
+  exact absurd hctl (none.noLabels instr mem l)
+
+/-- **The pieces other than binary operations define no label.** -/
+theorem pieces_noLabels : ∀ (ctx : SelCtx), (∀ dst total code,
+      target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
+    (∀ dst width addr offset code, target.kit.load ctx dst width addr offset = .ok code →
+      target.NoLabels code) ∧
+    (∀ width addr offset src code, target.kit.store ctx width addr offset src = .ok code →
+      target.NoLabels code) ∧
+    (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
+    (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
+    (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
+    target.NoLabels target.kit.trapPost ∧ (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
+    (∀ frame, target.NoLabels (target.kit.leave frame)) := by
+  intro ctx
+  refine ⟨fun (dst : Spot) total code h => ?_, fun (dst : Spot) width (addr : Src) offset code h => ?_,
+    fun width (addr : Src) offset (src : Src) code h => ?_, fun (src : Src) l => ?_,
+    fun cmp (lhs : Src) (rhs : Src) l => ?_,
+    fun (args : List Src) code h => ?_, ?_, fun (frame : Frame) => ?_, fun (frame : Frame) => ?_⟩
+  all_goals try (cases h)
+  all_goals apply NoLabel.noLabels
+  · simp [selectFrameAddr, finish]
+  · simp [selectLoad, finish]
+  · simp [selectStore]
+  · simp [kit]
+  · simp only [target_kit, kit, noLabel_append, toReg_noLabel, true_and]
+    cases cmp <;> simp [branchOf]
+  · obtain ⟨_, _, _, _, -, -, -, hmove, rfl⟩ := syscallSetup_ok h
+    obtain ⟨seq, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) hmove
+    exact (noLabel_append _ _).mpr ⟨(noLabel_flatMap _ _).mpr fun _ _ => moveTo_noLabel _ _,
+      movImm_noLabel _ _⟩
+  · simp [kit]
+  · simp [kit, enter, pushRecord, storeSlot]
+  · simp [kit, leave, loadSlot]
+
 end Millipede.RV64

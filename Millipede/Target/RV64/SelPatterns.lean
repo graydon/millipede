@@ -460,32 +460,43 @@ theorem moveTo_runs : target.MoveToRuns := by
         exact moveTo_done (by simpa [moveTo, zero, SelTarget.spotWords, scratch1] using run) stored
           (by simp)
 
+
+/-! ## Labels -/
+
+/-- No instruction of the code is a label. -/
+def NoLabel (code : List Instr) : Prop := ∀ instr ∈ code, ∀ l, instr ≠ .label l
+
+@[simp] theorem noLabel_nil : NoLabel [] := by simp [NoLabel]
+@[simp] theorem noLabel_cons (instr : Instr) (code : List Instr) :
+    NoLabel (instr :: code) ↔ (∀ l, instr ≠ .label l) ∧ NoLabel code := by simp [NoLabel]
+@[simp] theorem noLabel_append (first second : List Instr) :
+    NoLabel (first ++ second) ↔ NoLabel first ∧ NoLabel second := by
+  simp [NoLabel, or_imp, forall_and]
+@[simp] theorem noLabel_flatMap {α : Type} (items : List α) (code : α → List Instr) :
+    NoLabel (items.flatMap code) ↔ ∀ item ∈ items, NoLabel (code item) := by
+  simp only [NoLabel, List.mem_flatMap]; grind
+@[simp] theorem noLabel_ite (c : Prop) [Decidable c] (yes no : List Instr) :
+    NoLabel (if c then yes else no) ↔ (c → NoLabel yes) ∧ (¬ c → NoLabel no) := by
+  split <;> simp_all
+
 /-- Code none of whose instructions is a label defines no label. -/
-theorem noLabels_of {code : List Instr} (none : ∀ instr ∈ code, ∀ l, instr ≠ .label l) :
-    target.NoLabels code := by
+theorem NoLabel.noLabels {code : List Instr} (none : NoLabel code) : target.NoLabels code := by
   intro instr mem l hctl
   cases instr <;> simp [target] at hctl
   exact none _ mem _ rfl
 
-/-- `movImm` makes no label. -/
-theorem movImm_noLabel (dst : Reg) (value : Nat) : ∀ instr ∈ movImm dst value, ∀ l, instr ≠ .label l := by
-  intro instr mem l rfl
-  simp only [movImm] at mem
-  split at mem
-  · simp at mem
-  split at mem
-  · split at mem <;> simp at mem
-  split at mem <;> simp at mem
+@[simp] theorem movImm_noLabel (dst : Reg) (value : Nat) : NoLabel (movImm dst value) := by
+  simp only [movImm]; split <;> (try split) <;> (try simp) <;> (try split) <;> simp
+
+@[simp] theorem addressFor_noLabel (base : Reg) (offset : Nat) :
+    NoLabel (addressFor base offset).code := by
+  unfold addressFor; split <;> simp
+
+@[simp] theorem moveTo_noLabel (dst : Spot) (src : Src) : NoLabel (moveTo dst src) := by
+  unfold moveTo loadSlot storeSlot; split <;> simp
 
 /-- **A move defines no label.** -/
-theorem moveTo_noLabels (dst : Spot) (src : Src) : target.NoLabels (target.kit.moveTo dst src) := by
-  apply noLabels_of
-  intro instr mem l rfl
-  have := movImm_noLabel
-  simp only [target_kit] at mem
-  change Instr.label l ∈ moveTo dst src at mem
-  unfold moveTo loadSlot storeSlot addressFor at mem
-  split at mem <;> (repeat' split at mem) <;> (try simp at mem) <;>
-    (try rcases mem with mem | mem) <;> exact this _ _ _ mem _ rfl
+theorem moveTo_noLabels (dst : Spot) (src : Src) : target.NoLabels (target.kit.moveTo dst src) :=
+  (moveTo_noLabel dst src).noLabels
 
 end Millipede.RV64
