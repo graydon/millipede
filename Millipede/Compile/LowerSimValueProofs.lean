@@ -413,4 +413,133 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
   rw [lowCode, chkTy]
   exact finish_after_tick (reach c₃ fst₃ reach₃) finish
 
+/-! ## Unary operations -/
+
+/-- The scalar type of a unary operation's result. -/
+def unResult (op : Core.UnOp) (ty : Scalar) : Scalar :=
+  match op with
+  | .not => ty
+  | .toU64 => .u64
+  | .toU8 | .toU8W => .u8
+  | .toUsize => .usize
+
+/-- The Flat code of a unary operation into slot `t`, as `lower` writes it. -/
+def unMake (width : Width) (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (t : Nat) :
+    Flat.Stmt :=
+  match op, ty with
+  | .not, .bool => .bin t .bxor a (.imm 1)
+  | .not, s => .bin t .bxor a (.imm (s.size width - 1))
+  | .toU8W, _ => .bin t .band a (.imm 255)
+  | _, _ => .mov t a
+
+/-- Complementing the low `k` bits of a number below `2 ^ k` subtracts it from `2 ^ k - 1`. -/
+theorem xor_allOnes_nat (k a : Nat) (lt : a < 2 ^ k) : a ^^^ (2 ^ k - 1) = 2 ^ k - 1 - a := by
+  have := congrArg BitVec.toNat (BitVec.xor_allOnes (x := BitVec.ofNat k a))
+  simp only [BitVec.toNat_xor, BitVec.toNat_ofNat, BitVec.toNat_allOnes, BitVec.toNat_not,
+    Nat.mod_eq_of_lt lt] at this
+  exact this
+
+/-- A unary operation on a number of its type gives a scalar of its result type, and its Flat
+code puts that number in its slot, on a 64-bit target. -/
+theorem un_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
+    {st : Flat.State width.bits} {op : Core.UnOp} {ty : Scalar} {x : Nat} {v : Val}
+    {a : Flat.Operand} (ha : a.eval st.frame = BitVec.ofNat width.bits x) (hx : x < ty.size width)
+    (h : op.apply width ty x = some v) :
+    v = .scalar (unResult op ty) (valNumber v) ∧ valNumber v < (unResult op ty).size width ∧
+      ∀ t, Reaches ctx (unMake width op ty a t) st
+        { st with frame := st.frame.set t (BitVec.ofNat width.bits (valNumber v)) } := by
+  obtain ⟨wb, valid⟩ := width
+  simp only at bits
+  subst bits
+  -- the words of complement and masking
+  have e₁ : x < 2 ^ 64 → BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 (2 ^ 64 - 1) =
+      BitVec.ofNat 64 (2 ^ 64 - 1 - x) := fun lt => by
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_xor, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt,
+      Nat.mod_eq_of_lt (show 2 ^ 64 - 1 < 2 ^ 64 by omega), xor_allOnes_nat 64 x lt]
+    omega
+  have e₂ : x < 256 → BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 (256 - 1) =
+      BitVec.ofNat 64 (256 - 1 - x) := fun lt => by
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_xor, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show x < 2 ^ 64 by omega)]
+    rw [show (256 - 1) % 2 ^ 64 = 2 ^ 8 - 1 from rfl, xor_allOnes_nat 8 x lt]; omega
+  have e₃ : x < 2 → BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 1 = BitVec.ofNat 64 (1 - x) := fun lt => by
+    rcases (show x = 0 ∨ x = 1 by omega) with rfl | rfl <;> decide
+  have e₄ : BitVec.ofNat 64 x &&& BitVec.ofNat 64 255 = BitVec.ofNat 64 (x % 256) :=
+    mask_ofNat x 8 (by omega)
+  have imm : ∀ n, (Flat.Operand.imm n).eval st.frame = BitVec.ofNat 64 n := fun _ => rfl
+  cases op <;> cases ty <;> simp only [Core.UnOp.apply, reduceCtorEq] at h <;> (try split at h) <;>
+    (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
+    simp only [unResult, valNumber, unMake, true_and] <;>
+    simp only [Scalar.size] at hx ⊢
+  all_goals refine ⟨by omega, fun t => ?_⟩
+  all_goals first
+    | (have r := Reaches.mov (ctx := ctx) st t a
+       rwa [ha] at r)
+    | (have r := Reaches.bin (ctx := ctx) st t .bxor a (.imm (2 ^ 64 - 1))
+       simp only [imm, ha, Flat.BinOp.eval, e₁ hx] at r
+       exact r)
+    | (have r := Reaches.bin (ctx := ctx) st t .bxor a (.imm (256 - 1))
+       simp only [imm, ha, Flat.BinOp.eval, e₂ hx] at r
+       exact r)
+    | (have r := Reaches.bin (ctx := ctx) st t .bxor a (.imm 1)
+       simp only [imm, ha, Flat.BinOp.eval, e₃ hx] at r
+       exact r)
+    | (have r := Reaches.bin (ctx := ctx) st t .band a (.imm 255)
+       simp only [imm, ha, Flat.BinOp.eval, e₄] at r
+       exact r)
+
+/-- How `lower` lowers a unary operation: the operand's code, then the operation put at the
+destination. -/
+theorem lowered_un {op : Core.UnOp} {ty : Scalar} {arg : Atom} {low : Lowered}
+    (h : lowerExp low.scope (.un op ty arg) low.dest low.before = .ok (low.code, low.after)) :
+    ∃ c a mid c₂, atomOperand low.scope arg low.before = .ok ((c, a), mid) ∧
+      toDest low.scope.width (.scalar (unResult op ty)) low.dest
+        (unMake low.scope.width op ty a) mid = .ok (c₂, low.after) ∧
+      low.code = .seq (.tick 1) (.seq c c₂) := by
+  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
+  obtain ⟨⟨c, a⟩, mid, h₁, c₂, m₂, h₂, eq, rfl⟩ := h
+  refine ⟨c, a, mid, c₂, h₁, ?_, eq.symm⟩
+  cases op <;> cases ty <;> exact h₂
+
+/-- The checker gives a unary operation its result type. -/
+theorem typed_un {ctx : Check.Ctx} {op : Core.UnOp} {s : Scalar} {arg : Atom} {ty : Option Ty}
+    (h : Check.typeOf ctx (.un op s arg) = .ok ty) : ty = some (.scalar (unResult op s)) := by
+  simp only [Check.typeOf, except_bind_ok] at h
+  obtain ⟨-, -, t, typed, eq⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq] at eq
+  subst eq
+  cases op <;> cases s <;> simp only [Check.unTy] at typed <;> first | (cases typed; rfl) | cases typed
+
+/-- A unary operation simulates: the operand's code leaves its word, the operation's code
+computes the Core result's number, and `toDest` stores it. -/
+theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
+    ExpSim width (.un op ty arg) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨c, a, mid, c₂, h₁, h₂, lowCode⟩ := lowered_un before.lowered
+  have chkTy := typed_un before.typed
+  have coreWidth := before.inv.runOk.coreWidth
+  simp only [Exp.eval, coreWidth] at eval
+  cases hx : arg.evalScalar width st.cells ty with
+  | none => simp [hx] at eval
+  | some x =>
+  simp only [hx, Option.map_eq_some_iff] at eval
+  obtain ⟨v, applied, rfl⟩ := eval
+  have start := before.start chkTy
+  have vx := Atom.evalScalar_eval hx
+  have ltx := start.inv.atom_lt vx
+  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word start.inv h₁ vx
+  have g₁ := grows_atomOperand _ _ _ _ _ h₁
+  have g₂ := grows_toDest _ _ _ _ _ _ _ h₂
+  obtain ⟨ready, pre⟩ := start.prefixed fresh g₁ g₂
+  obtain ⟨vEq, vLt, makes⟩ := un_reaches (ctx := run.flat) before.inv.runOk.bits aw ltx applied
+  generalize valNumber v = n at vEq vLt makes
+  subst vEq
+  rw [before.inv.scopeWidth] at h₂
+  obtain ⟨fst₂, reach₂, stored⟩ := toDest_stored ready (word := n) (v := .scalar (unResult op ty) n)
+    (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₂
+  have finish := (stored_finish ready stored (by simp)).after pre
+  rw [lowCode, chkTy]
+  exact finish_after_tick (Reaches.seq (ctx := run.flat) ⟨fuel, exec₁⟩ reach₂) finish
+
 end Millipede.Lower.Sim

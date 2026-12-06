@@ -24,8 +24,9 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. Atoms, binary operations, `break`, `continue`, sequences, conditionals and `return` are
-proved, by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
+hold. Atoms, binary and unary operations, `break`, `continue`, sequences, conditionals and
+`return` are proved, by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.bin_sim`,
+`Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
@@ -37,10 +38,10 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
 `Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
 `Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
 
-- `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: a checked or
-  unary operation on scalars leaves its value at the destination. Blocked by lemmas that the
-  Flat code of each unary operation computes it, and for a checked operation that `zeroBytes`
-  writes zeros and the stores of the tag and the payload write the `Result`'s encoding.
+- `Millipede.Lower.Sim.Checked.Statement`: a checked operation leaves its `Result` at the
+  destination. Blocked by lemmas that `zeroBytes` writes zeros, that the stores of the tag and
+  the payload write the `Result`'s encoding, and that the overflow test of each operation is
+  the Core test.
 - `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
   or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
   writes zeros and `copy` writes a part's encoding at its offset, and that the result is
