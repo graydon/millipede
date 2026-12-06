@@ -156,7 +156,7 @@ meaning, by `Select.Statement`. -/
 theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : X64.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : X64.CalleesRealise env placement calls) :
+    (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
     X64.Realises env placement.code placement.codeBase (X64.stackNeed placement allocated)
       (flatMeaning { env := calls, oracle := env.oracle, syscalls := env.syscalls } flatFn
         allocated) := by

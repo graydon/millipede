@@ -13,9 +13,9 @@ its caller as the Lin function returns, for every placement of the stack. To ret
 to put the result words in `rax` and `rdx`, keep `rsp`, `rbp` and the callee-saved registers, make
 the same extern calls, and change memory as Lin changes it, except for the stack below the return
 address, which the call may use. A function realises a meaning when it does this from every entry
-for which the meaning gives an outcome, and `Realises` says so. The statement assumes that every
-symbol the function calls is placed at an address whose code realises the meaning Lin's call
-environment gives it.
+for which the meaning gives an outcome, and `Realises` says so. The statement assumes that each
+symbol the function's own `call` instructions name, and no other, is placed at an address whose
+code realises the meaning Lin's call environment gives it.
 
 Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside a set of hidden
 addresses, which hold the private parts of the frames, and every address Lin may access the machine
@@ -255,36 +255,48 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
 
-/-- The machine meets Lin's call environment: every symbol the function calls is placed at an
-address whose code realises the meaning the environment gives it, within the stack the placement
-allows it, and a call only appends events to the world and keeps the accessible regions. This is
-proof-only evidence. -/
-structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop where
-  /-- the code at each symbol's address realises the symbol's meaning -/
-  realise : ∀ sym addr, placement.symbolAddr sym = some addr →
+/-- The symbols the `call` instructions of Lin code name, in order. -/
+def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
+  code.filterMap fun | .call sym _ _ => some sym | _ => none
+
+/-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
+theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
+    {args : List (Lin.Operand L)} {dsts : List L} (found : code[pc]? = some (.call sym args dsts)) :
+    sym ∈ callSyms code :=
+  List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
+
+/-- The machine meets Lin's call environment at the symbols `syms` a function calls: each is
+placed at an address whose code realises the meaning the environment gives it, within the stack
+the placement allows it, and a call of each only appends events to the world and keeps the
+accessible regions. Nothing is asked of any other symbol. This is proof-only evidence. -/
+structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64)
+    (syms : List String) : Prop where
+  /-- the code at each called symbol's address realises the symbol's meaning -/
+  realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr →
     Realises env placement.code addr (placement.symbolStack sym)
       fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
   /-- a call's world extends the world it starts from -/
-  appends : ∀ sym world args mem outcome, calls sym world args mem = some outcome →
+  appends : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
     world <+: outcome.world
   /-- a call keeps the accessible regions of the memory it starts from -/
-  keepsRegions : ∀ sym world args mem outcome, calls sym world args mem = some outcome →
+  keepsRegions : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
     outcome.mem.regions = mem.regions
-  /-- a symbol that a call can reach may use at least the word of its return address -/
-  stackRoom : ∀ sym addr world args mem outcome, placement.symbolAddr sym = some addr →
+  /-- a called symbol that a call can reach may use at least the word of its return address -/
+  stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → 8 ≤ placement.symbolStack sym
 
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin
-meaning, with the stack `stackNeed` gives, provided the symbols it calls realise theirs. -/
+meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
+realise theirs. -/
 def Select.Statement : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
     select fn = .ok instrs → assemble instrs = .ok asm →
     patchedBytes placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
-    CalleesRealise env placement calls →
+    CalleesRealise env placement calls (callSyms fn.code) →
     Realises env placement.code placement.codeBase (stackNeed placement fn)
       (linMeaning env.oracle env.syscalls calls fn)
 

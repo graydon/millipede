@@ -206,8 +206,8 @@ structure SelPlaced (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
   /-- the patched bytes are a piece of the loaded code -/
   placed : ∃ bytes, patchedBytes placement asm = some bytes ∧
     ⟨placement.codeBase, bytes⟩ ∈ placement.code
-  /-- the callees realise the call environment -/
-  callees : CalleesRealise env placement calls
+  /-- the symbols the function calls realise the call environment -/
+  callees : CalleesRealise env placement calls (callSyms fn.code)
 
 /-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
 agrees with a Lin state at a call or a system call, at the address of its pattern, the machine

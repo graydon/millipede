@@ -350,6 +350,8 @@ def bumperCalls : CallEnv 64 :=
 with each symbol's stack its compiled need, the machine, the state at the callee's entry, its
 `rsp`, return address and argument, and the state the machine returns in. This is data. -/
 structure CallExample where
+  /-- the symbols the caller's compiled `call` instructions name -/
+  callerCalls : List String
   /-- where the caller's code sits -/
   placement : X64.Placement
   /-- the machine -/
@@ -380,6 +382,7 @@ def callExample : Option CallExample := do
   let fnPieces ← compiled.allocated.fns.mapM fun fn => do
     pieceOf objects fn.name (← (X64.select fn).toOption)
   let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
+  let caller ← compiled.allocated.fns.find? (·.name = bumperStep.name)
   let placement : X64.Placement :=
     { codeBase := ← linkedAddr objects bumperStep.name, symbolAddr := linkedAddr objects,
       symbolStack := fun sym =>
@@ -392,13 +395,15 @@ def callExample : Option CallExample := do
   let retAddr ← entry.load 8 (X64.rspMem 0)
   let root ← entry.regs .rdi
   let final ← runUntil env retAddr.toNat 10000 (← X64.step env entry)
-  return { placement, env, entry, rsp, retAddr, root, final }
+  return { callerCalls := X64.callSyms caller.code, placement, env, entry, rsp, retAddr, root,
+           final }
 
 /-- Whether the facts `X64.CalleesRealise` asks of the canonical environment hold at a real call
-with a nonempty outcome: the canonical environment gives an outcome, in which the root holds 41,
-that outcome extends the world and keeps the regions, the callee may use at least the word of
-its return address, and the machine returns from the callee as `X64.ExitOk` says of that
-outcome, with Lin seeing only the root. -/
+with a nonempty outcome: the callee is among the symbols the caller's code calls, which are the
+only ones `CalleesRealise` speaks of, the canonical environment gives an outcome, in which the
+root holds 41, that outcome extends the world and keeps the regions, the callee may use at least
+the word of its return address, and the machine returns from the callee as `X64.ExitOk` says of
+that outcome, with Lin seeing only the root. -/
 def calleeFactsHold : Bool :=
   match callExample with
   | none => false
@@ -407,7 +412,8 @@ def calleeFactsHold : Bool :=
     match bumperCalls bump.name ex.entry.world [ex.root] linMem with
     | none => false
     | some outcome =>
-      outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
+      ex.callerCalls.contains bump.name &&
+        outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
         ex.entry.world.isPrefixOf outcome.world && outcome.mem.regions == linMem.regions &&
         decide (8 ≤ ex.placement.symbolStack bump.name) &&
         ex.final.rip == ex.retAddr && ex.final.exitStatus.isNone &&

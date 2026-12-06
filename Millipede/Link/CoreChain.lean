@@ -222,7 +222,7 @@ theorem core_realises (lower : Lower.Statement) (select : X64.Select.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc X64.Reg)}
     {env : X64.MachEnv} {placement : X64.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (callees : X64.CalleesRealise env placement calls) :
+    (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
     RealisesCore env placement.code placement.codeBase (X64.stackNeed placement allocated) f.sig
       (f.meaning core) := by
   intro entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
