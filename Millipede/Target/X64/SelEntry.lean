@@ -7,7 +7,7 @@ public import Millipede.Backend.LinStep
 /-!
 # Moves on the machine and the prologue
 
-`selectEntry` proves `SelectEntry.Statement`: from an entry under the C convention, the prologue
+`selectEntry` proves that from an entry under the C convention, the prologue
 of a selected function runs in `stepCode` to the first pattern, with `rsp` within the call's
 stack before each instruction, and leaves a state that agrees with Lin's entry state.
 `head_run` runs `push rbp`, `mov rbp, rsp`, the pushes of the saved registers with `pushes_run`,
@@ -1585,12 +1585,24 @@ theorem RspIn.widen {low high low' : Nat} {state : MachState} (h : RspIn low hig
   obtain ⟨r, hr, lo, hi⟩ := h; exact ⟨r, hr, by omega, hi⟩
 
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
-selected instructions run the prologue to the start of the first pattern, with `rsp` between the
-body's and the return address's before each instruction, in a state that agrees with Lin's entry
-state. The head of the prologue pushes `rbp` and the saved registers, which `EntryOk` says hold
-values, the parameter moves place the argument words, and `entry_agrees` checks each part of
-`Agrees`. -/
-theorem selectEntry : SelectEntry.Statement := by
+selected instructions run the prologue to the start of the first pattern, in a state that agrees
+with Lin's entry state on the caller's memory with the machine's bytes in the data block. -/
+theorem selectEntry :
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (env : MachEnv) (calls : CallEnv 64)
+    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat)
+    (args : List (BitVec 64)) (linMem : Memory) (callerHidden : Nat → Bool)
+    (lin : Lin.State (Loc Reg) 64),
+    select fn = .ok instrs → (Frame.ofFn fn).stackBytes ≤ need →
+    EntryOk entry.rip.toNat args retAddr need entry rsp →
+    MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a) →
+    (∀ addr, entry.undef addr = false) →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden
+    let setting := frameSetting env calls fn frameAt junk
+    fn.entry setting args
+      (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
+        some lin →
+    ∃ mach : MachState, CodeStepsIn instrs frameAt.low frameAt.top 0 entry (patternStart fn 0) mach ∧
+      Agrees (SelCtx.ofFn fn) frameAt lin mach := by
   intro fn instrs env calls junk entry rsp retAddr need args linMem callerHidden lin hsel hneed ok
     view defined frameAt setting hlin
   have selOk := select_ok hsel

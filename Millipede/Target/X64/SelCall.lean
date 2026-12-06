@@ -5,16 +5,16 @@ public import Millipede.Target.X64.SelRunsIn
 public import Millipede.Target.X64.SelEntry
 
 /-!
-# Calls and system calls on the machine
+# Calls on the machine
 
-The pieces of `SelectCall.Statement` for a call of a symbol whose code realises its meaning.
+The facts about a call that `call_pattern` in `SelCallPat.lean` joins.
 
 `call_step` runs the `call` of a selected function on the machine: the patched field of the
 instruction reaches the symbol's address, because `patchedBytes` patched it and no other
 relocation touches the instruction's bytes, and the machine decodes it as a call of that
-address. `calleeEntry_ok` shows that the state the `call` leaves is an entry under the C
-convention, and `callee_runs` applies the callee's `Realises` there, so the machine returns as
-`ExitOk` says or exits on the way.
+address. `calleeEntry_ok` shows that the state the `call` leaves, from a state `CallReady`
+describes, is an entry under the C convention, where `call_runs` in `SelCCall.lean` applies the
+callee's `Realises`.
 
 `lin_step_call`, `setVals_spec` and `live_after_call` say what Lin's step at a call does and what
 is live after it: a destination, or a location live before the call that is not caller-saved.

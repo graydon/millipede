@@ -7,15 +7,17 @@ public import Millipede.Compile.LinSem
 /-!
 # The correctness of selection
 
-`Select.Statement` says what selection must achieve: the assembled code of a selected Lin function,
-placed in memory and run by the machine model from an entry under the C convention, returns to
-its caller as the Lin function returns, for every placement of the stack. To return as Lin does is
+`SelectCorrect` says what selection achieves, and `select_correct` in `SelCompose.lean` proves
+it: the assembled code of a selected Lin function, placed in memory and run by the machine model
+from an entry under the C convention, returns to its caller as the Lin function returns, for every
+placement of the stack. To return as Lin does is
 to put the result words in `rax` and `rdx`, keep `rsp`, `rbp` and the callee-saved registers, make
 the same extern calls, and change memory as Lin changes it, except for the stack below the return
 address, which the call may use. A function realises a meaning when it does this from every entry
 for which the meaning gives an outcome, and `Realises` says so. The statement assumes that each
 symbol the function's own `call` instructions name, and no other, is placed at an address whose
-code realises the meaning Lin's call environment gives it.
+code realises the meaning Lin's call environment gives it, or at the entry of a C function whose
+call, made by the machine in one step, means what `cCallMeaning` gives.
 
 Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside a set of hidden
 addresses, which hold the private parts of the frames, and every address Lin may access the machine
@@ -24,11 +26,9 @@ return address, the saved registers, the spill and save slots and the outgoing a
 run adds a fresh writable region for the data block at entry and removes it at return, and its
 bytes there are the machine's at entry, which `withMachineBlock` puts in Lin's memory.
 
-The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
-run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
-exhaustively over small domains and the lemmas of `SelLemmas.lean` begin to prove, and on
-`Millipede.X64.assembledRuns`, which proves that the machine running the assembled bytes runs the
-instruction list as `runCode` does.
+The proof rests on `Millipede.X64.assembledRuns`, which proves that the machine running the
+assembled bytes runs the instruction list as `stepCode` does, and on the trusted model of the
+machine, whose call of a C function and whose system calls are each one step.
 -/
 
 @[expose] public section
@@ -339,11 +339,11 @@ structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEn
   stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → 8 ≤ placement.symbolStack sym
 
-/-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
+/-- What selection achieves: when `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin
 meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
-realise theirs. -/
-def Select.Statement : Prop :=
+realise theirs. `select_correct` proves it. -/
+def SelectCorrect : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
     select fn = .ok instrs → assemble instrs = .ok asm →

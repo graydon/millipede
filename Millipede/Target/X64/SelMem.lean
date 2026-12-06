@@ -7,7 +7,7 @@ public import Millipede.Target.X64.SelPattern
 # Loads and stores in the machine model
 
 Lemmas about the machine's memory, about what straight-line code writes, and about the
-liveness and labels of a selected function, which the proofs of the pieces of `Select.Statement`
+liveness and labels of a selected function, which the proofs of the pieces of `select_correct`
 share.
 
 A store writes the little-endian bytes of a word and leaves every other byte, the regions and

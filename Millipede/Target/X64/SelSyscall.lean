@@ -875,4 +875,21 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   congr 1
   omega
 
+/-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
+agrees with a Lin state at a call or a system call, at the address of its pattern, the machine
+steps to the address of the next pattern in a state that agrees with Lin's state after the call,
+or ends the process at an `exit` whose events begin Lin's. -/
+theorem select_call (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.State (Loc Reg) 64)
+    (mach : MachState) (at_ : CallStepAt image frameAt lin lin' mach)
+    (kind : (image.fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) =
+      true) :
+    ∃ steps mach', CallStepDone image frameAt lin' mach steps mach' := by
+  cases hget : image.fn.code[lin.pc]? with
+  | none => simp [hget] at kind
+  | some instr =>
+    rw [hget] at kind
+    cases instr <;> simp at kind
+    case call sym args dsts => exact call_pattern image frameAt lin lin' mach at_ hget
+    case syscall args dst => exact syscall_pattern image frameAt lin lin' mach at_ hget
+
 end Millipede.X64

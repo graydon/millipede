@@ -9,7 +9,7 @@ public import Millipede.Core.LayoutProofs
 A compiled function calls the other functions of the program by symbol. Its Flat and Lin
 meanings take the meaning of each call from a call environment, a function from the world, the
 argument words and the memory to what the call leaves behind, and `Lower.Statement` and
-`X64.Select.Statement` both assume that the callees realise their meanings in one such
+`X64.SelectCorrect` both assume that the callees realise their meanings in one such
 environment. Composing the functions of a program needs one environment that the machine code of
 every callee realises and that realises every callee's Core meaning.
 

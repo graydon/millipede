@@ -6,7 +6,7 @@ public import Millipede.Target.X64.SelLemmas
 /-!
 # The patterns that neither call nor return
 
-`selectStep` proves `SelectStep.Statement`: the pattern of a Lin instruction that neither calls
+`selectStep` proves that the pattern of a Lin instruction that neither calls
 nor returns runs in `stepCode` from a state that agrees with Lin to the start of the pattern Lin
 goes to next, in a state that agrees with Lin's state after its step.
 
@@ -2073,8 +2073,20 @@ theorem step_bin {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
   case shl => exact step_shift h (sop := .shl) (by simp) selected
   case shr => exact step_shift h (sop := .shr) (by simp) selected
 
-/-- **A pattern that neither calls nor returns simulates Lin's step.** -/
-theorem selectStep : SelectStep.Statement := by
+/-- **A pattern that neither calls nor returns simulates Lin's step.** From a machine state that
+agrees with a Lin state at the start of the pattern of Lin's next instruction, `stepCode` runs
+the selected instructions to the start of the pattern of the instruction after Lin's step, in a
+state that agrees with Lin's state there. -/
+theorem selectStep :
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (frameAt : FrameAt) (env : MachEnv)
+    (calls : CallEnv 64) (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64)
+    (mach : MachState),
+    select fn = .ok instrs →
+    Agrees (SelCtx.ofFn fn) frameAt lin mach →
+    (fn.code[lin.pc]?).any isStraight = true →
+    Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
+    ∃ mach' : MachState, CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+      (patternStart fn lin'.pc) mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
   intro fn instrs frameAt env calls junk lin lin' mach sel agrees straight step
   obtain ⟨instr, hget⟩ : ∃ instr, fn.code[lin.pc]? = some instr := by
     cases e : fn.code[lin.pc]? with

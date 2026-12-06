@@ -5,7 +5,7 @@ public import Millipede.Target.X64.SelRun
 /-!
 # Lemmas of the patterns of selection
 
-Facts about single patterns of the selector, the pieces of a proof of `Select.Statement`. The
+Facts about single patterns of the selector, the pieces of the proof of `select_correct`. The
 arithmetic lemmas say that the machine operation a pattern uses computes Lin's operation:
 `aluOpOf_value` for the ALU operations, `shiftOp_shl` and `shiftOp_shr` for shifts by a register
 count, `cmp_flags` for the conditional jumps and `condOfBinOp_eval` for comparisons as words, and

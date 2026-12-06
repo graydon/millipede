@@ -23,7 +23,7 @@ the passes and of the linker and loader, composed function by function and modul
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
-`Linearize.correct`, `Backend.runFn_sound` and `X64.Select.Statement`.
+`Linearize.correct`, `Backend.runFn_sound` and `X64.SelectCorrect`.
 -/
 
 @[expose] public section
@@ -133,8 +133,8 @@ theorem realises_mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
-meaning, by `Select.Statement`. -/
-theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
+meaning, by `SelectCorrect`. -/
+theorem flat_realises (select : X64.SelectCorrect) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : X64.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :

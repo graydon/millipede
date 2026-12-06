@@ -5,18 +5,18 @@ public import Millipede.Target.X64.AsmRuns
 /-!
 # The simulation of Lin by selected code
 
-The pieces `Select.Statement` splits into. While a selected function runs, a machine state
+The pieces `select_correct` splits into. While a selected function runs, a machine state
 agrees with a Lin state, `Agrees`, when every location live at Lin's next instruction holds its
 Lin word in its spot, `rsp` is the body's, Lin's memory is a view of the machine's that hides the
 private part of the frame, the events are the same, and the saved registers and return address
 are as the prologue left them.
 
-`SelectStep.Statement` says that the pattern of an instruction that neither calls nor returns
-takes an agreeing state to one that agrees after Lin's step, running the selected instructions
-with `stepCode` from the start of the pattern to the start of the pattern Lin goes to next.
-`SelectEntry.Statement`, `SelectCall.Statement` and `SelectReturn.Statement` say the same of the
-prologue, of calls and system calls, and of returns, on the machine itself, and
-`select_of_pieces` in `SelCompose.lean` proves that these give `Select.Statement`.
+`selectStep` proves that the pattern of an instruction that neither calls nor returns takes an
+agreeing state to one that agrees after Lin's step, running the selected instructions with
+`stepCode` from the start of the pattern to the start of the pattern Lin goes to next.
+`selectEntry`, `select_call` and `selectReturn` prove the same of the prologue, of calls and
+system calls, and of returns, on the machine itself, and `select_correct` in `SelCompose.lean`
+joins them.
 `Millipede.Tests.SelectSim` checks `Agrees` at every instruction of whole runs of the samples.
 -/
 
@@ -138,21 +138,6 @@ def frameSetting (env : MachEnv) (calls : CallEnv 64) (fn : Lin.Fn (Loc Reg))
     dataAddr := frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset,
     clobbered := Backend.x64Regs.callClobbers }
 
-/-- **A pattern that neither calls nor returns simulates Lin's step.** From a machine state that
-agrees with a Lin state at the start of the pattern of Lin's next instruction, `stepCode` runs
-the selected instructions to the start of the pattern of the instruction after Lin's step, in a
-state that agrees with Lin's state there. -/
-def SelectStep.Statement : Prop :=
-  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (frameAt : FrameAt) (env : MachEnv)
-    (calls : CallEnv 64) (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64)
-    (mach : MachState),
-    select fn = .ok instrs →
-    Agrees (SelCtx.ofFn fn) frameAt lin mach →
-    (fn.code[lin.pc]?).any isStraight = true →
-    Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
-    ∃ mach' : MachState, CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-      (patternStart fn lin'.pc) mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach'
-
 /-- The bytes the prologue leaves in the saved area: the return address as at entry, then `rbp`
 and the saved registers as at entry, pushed in order below it. -/
 def savedBytesOf (frame : Frame) (entry : MachState) (rsp : BitVec 64) : Nat → UInt8 :=
@@ -168,26 +153,6 @@ def FrameAt.ofEntry (frame : Frame) (entry : MachState) (rsp : BitVec 64) (need 
     low := rsp.toNat + 8 - need,
     callerHidden, entryBytes := entry.mem.bytes, saved := savedBytesOf frame entry rsp,
     entryRegs := entry.regs, entryRegions := entry.mem.regions }
-
-/-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
-selected instructions run the prologue to the start of the first pattern, in a state that agrees
-with Lin's entry state on the caller's memory with the machine's bytes in the data block. -/
-def SelectEntry.Statement : Prop :=
-  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (env : MachEnv) (calls : CallEnv 64)
-    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat)
-    (args : List (BitVec 64)) (linMem : Memory) (callerHidden : Nat → Bool)
-    (lin : Lin.State (Loc Reg) 64),
-    select fn = .ok instrs → (Frame.ofFn fn).stackBytes ≤ need →
-    EntryOk entry.rip.toNat args retAddr need entry rsp →
-    MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a) →
-    (∀ addr, entry.undef addr = false) →
-    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden
-    let setting := frameSetting env calls fn frameAt junk
-    fn.entry setting args
-      (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
-        some lin →
-    ∃ mach : MachState, CodeStepsIn instrs frameAt.low frameAt.top 0 entry (patternStart fn 0) mach ∧
-      Agrees (SelCtx.ofFn fn) frameAt lin mach
 
 /-- The address of the start of the pattern of the Lin instruction at `pc` in placed code. -/
 def patternAddr (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc Reg)) (pc : Nat) :
@@ -224,48 +189,5 @@ structure SelPlaced (image : SelImage) : Prop where
     ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
   /-- the symbols the function calls realise the call environment -/
   callees : CalleesRealise image.env image.placement image.calls (callSyms image.fn.code)
-
-/-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
-agrees with a Lin state at a call or a system call, at the address of its pattern, the machine
-steps to the address of the next pattern in a state that agrees with Lin's state after the call,
-or ends the process at an `exit` whose events begin Lin's. -/
-def SelectCall.Statement : Prop :=
-  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
-    (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (frameAt : FrameAt)
-    (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64) (mach : MachState),
-    SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ → CodeIn env mach.mem placement.code →
-    Agrees (SelCtx.ofFn fn) frameAt lin mach →
-    mach.rip = patternAddr placement asm fn lin.pc →
-    (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
-    stackNeed placement fn ≤ frameAt.top - frameAt.low → 8 ≤ frameAt.low →
-    Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
-    ∃ (steps : Nat) (mach' : MachState), stepN env steps mach = some mach' ∧
-      RspWithin env mach steps frameAt.low frameAt.top ∧
-      ((mach'.rip = patternAddr placement asm fn lin'.pc ∧
-        Agrees (SelCtx.ofFn fn) frameAt lin' mach') ∨
-       ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } mach')
-
-/-- **A return gives back what Lin returns.** From a machine state that agrees with a Lin state
-at a `ret`, at the address of its pattern, the machine runs the epilogue and returns as
-`ExitOk` says, with the outcome Lin's return leaves. -/
-def SelectReturn.Statement : Prop :=
-  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
-    (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (entry : MachState)
-    (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (callerHidden : Nat → Bool)
-    (junk : Nat → Loc Reg → Word 64) (lin : Lin.State (Loc Reg) 64) (mach : MachState)
-    (out : Lin.Returned 64),
-    SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ →
-    EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
-    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden
-    CodeIn env mach.mem placement.code →
-    Agrees (SelCtx.ofFn fn) frameAt lin mach →
-    mach.rip = patternAddr placement asm fn lin.pc →
-    (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map
-        (Lin.Config.leave (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset)
-          (Frame.ofFn fn).dataBytes) =
-      some (.returned out) →
-    ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
-      RspWithin env mach steps frameAt.low frameAt.top ∧
-      ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final
 
 end Millipede.X64
