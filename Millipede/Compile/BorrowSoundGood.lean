@@ -46,16 +46,14 @@ theorem cvisits_map (ctx : Ctx) :
     simp only [cvisits, visits, List.map_cons, List.map_append, cvisits_map ctx _ first]
     split <;> simp_all [cvisits_map ctx _ second]
   | g, .ite cond a b, st => by
-    simp only [cvisits, visits, List.map_cons]
-    split <;> simp_all [cvisits_map ctx _ a, cvisits_map ctx _ b]
+    simp only [cvisits, visits]; split <;> simp_all [cvisits_map ctx _ a, cvisits_map ctx _ b]
   | g, .matchEnum scrut arms, st => by
-    simp only [cvisits, visits, List.map_cons]
-    split <;> (try split) <;> simp_all [cvisitArm_map ctx _ arms]
+    simp only [cvisits, visits]; split <;> (try split) <;> simp_all [cvisitArm_map ctx _ arms]
   | g, .switch scrut cases arms dflt, st => by
-    simp only [cvisits, visits, List.map_cons]
+    simp only [cvisits, visits]
     split <;> (try split) <;> simp_all [cvisitArm_map ctx _ arms, cvisits_map ctx _ dflt]
   | g, .loop ty lo hi limit body, st => by
-    simp only [cvisits, visits, List.map_cons]
+    simp only [cvisits, visits]
     split <;> (try split) <;> simp_all [visitIterate_map, cvisits_map ctx _ body] <;> (intro; omega)
 theorem cvisitArm_map (ctx : Ctx) :
     ∀ (armGhost : Nat → Ghost) (arms : ExpList) (k : Nat) (st : State),
@@ -70,8 +68,7 @@ state. -/
 theorem mem_fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World) (visit : Visit) (h : visit ∈ fnVisits ctx f args world) :
     ∃ cv ∈ fnCVisits ctx callable f args world, cv.visit = visit := by
-  unfold fnVisits at h
-  unfold fnCVisits
+  unfold fnVisits at h; unfold fnCVisits
   cases hentry : entryCells f.sig.params args 0 with
   | none => simp [hentry] at h
   | some entry =>
@@ -118,15 +115,12 @@ theorem access_var_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {w
       loan.target.root = level ctx idx → (loan.target.exclusive || write) = false := by
   intro loan hl hlive hne hroot
   have := access_ok h loan hl
-  have hover : ∀ path, overlap path [] = true := by intro path; cases path <;> simp [overlap]
-  simp_all [rootPath]
+  simp_all [rootPath, show ∀ path, overlap path [] = true by intro path; cases path <;> rfl]
 
 /-- A sequence of two steps succeeds only when the first does. -/
 theorem bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
-    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x with
-  | error e => cases h
-  | ok a => exact ⟨a, rfl, h⟩
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b :=
+  match x, h with | .ok a, h => ⟨a, rfl, h⟩
 
 /-- An atom the types accept as of type `t` has type `t`. -/
 theorem expectAtom_ok {ctx : Check.Ctx} {a : Atom} {t : Ty} {what : String} {u : Unit}
@@ -239,10 +233,8 @@ theorem mem_heldAt {g : Ghost} {st : State} {h : Nat} {v : Val} {x : Held}
 
 theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
     (h : Check.atomTy ctx (.var idx) = .ok t) : ∃ v, ctx.vars[idx]? = some v ∧ v.ty = t := by
-  simp only [Check.atomTy, Check.Ctx.var] at h
-  cases hv : ctx.vars[idx]? with
-  | none => simp [hv, bind, Except.bind] at h
-  | some v => simp_all [bind, Except.bind, pure, Except.pure]
+  cases hv : ctx.vars[idx]? <;>
+    simp_all [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure]
 
 theorem mem_zip_swap {α β : Type} :
     ∀ {l1 : List α} {l2 : List β} {a : α} {b : β}, (a, b) ∈ l1.zip l2 → (b, a) ∈ l2.zip l1
@@ -365,9 +357,7 @@ theorem GoodCall.pair_ok {g : Ghost} {st : State} {sig : Sig} {args : List Atom}
 
 theorem isSome_toOption {ε α : Type} {x : Except ε α} (h : x.toOption.isSome = true) :
     ∃ a, x = .ok a := by
-  cases x with
-  | error e => simp [Except.toOption] at h
-  | ok a => exact ⟨a, rfl⟩
+  cases x <;> simp_all [Except.toOption]
 
 /-- A good visit keeps the borrow checker's guarantee. -/
 theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :

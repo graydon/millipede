@@ -328,10 +328,7 @@ theorem keeps_of_refFree_value {ctx : Ctx} {e : Exp}
   cases hborrow _ _ _ _ hbt
   obtain ⟨ty, rfl, hfree⟩ := htype _ _ ht
   have hpush := (Ghost.inv_iff.mp hgood.1.1 : g.Inv _ st.tick).pushRefFree hv hfree .local
-    (g.liveAfter ++ [g.ctx.vars.length]) (by
-      intro h hh hlt
-      simp only [List.mem_append, List.mem_singleton] at hh
-      exact hh.elim (List.mem_append_left _) (by omega))
+    (g.liveAfter ++ [g.ctx.vars.length]) (fun h hh hlt => by simp at hh ⊢; grind)
   simp only [Ghost.post, hsig, ht, hbt, List.map_nil, List.nil_append, hst]
   exact Ghost.inv_iff.mpr hpush
 
@@ -345,9 +342,8 @@ theorem refFree_of_apply {v : Val} :
     cases op <;> simp only [BinOp.apply, CheckedOp.apply, UnOp.apply, Scalar.result] at h <;>
     (repeat' split at h) <;> simp_all <;> subst h <;> rfl
 
-theorem pure_eq_ok {α : Type} {a b : α} (h : (pure a : Except String α) = .ok b) : b = a := by
-  cases h
-  rfl
+theorem pure_eq_ok {α : Type} {a b : α} (h : (pure a : Except String α) = .ok b) : b = a :=
+  (Except.ok.inj h).symm
 
 theorem keeps_bin (ctx : Ctx) (op : BinOp) (ty : Scalar) (l r : Atom) :
     Keeps ctx (.bin op ty l r) := by
@@ -355,8 +351,7 @@ theorem keeps_bin (ctx : Ctx) (op : BinOp) (ty : Scalar) (l r : Atom) :
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
   · simp only [Exp.eval] at h
     split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
-    obtain ⟨v, hv, rfl⟩ := h
-    exact ⟨rfl, v, rfl, refFree_of_apply.1 _ _ _ _ _ hv⟩
+    obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.1 _ _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, bind, Except.bind] at h; (repeat' split at h) <;> cases h
     exact ⟨_, rfl, by cases op <;> simp only [Check.binTy] at * <;> (try split at *) <;>
@@ -368,8 +363,7 @@ theorem keeps_checked (ctx : Ctx) (op : CheckedOp) (ty : Scalar) (l r : Atom) :
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
   · simp only [Exp.eval] at h
     split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
-    obtain ⟨v, hv, rfl⟩ := h
-    exact ⟨rfl, v, rfl, refFree_of_apply.2.1 _ _ _ _ _ hv⟩
+    obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.2.1 _ _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
     (repeat' split at h) <;> cases h; exact ⟨_, rfl, rfl⟩
@@ -379,8 +373,7 @@ theorem keeps_un (ctx : Ctx) (op : UnOp) (ty : Scalar) (a : Atom) : Keeps ctx (.
     (fun _ _ _ _ h => ?_) (fun _ _ h => ?_)
   · simp only [Exp.eval] at h
     split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
-    obtain ⟨v, hv, rfl⟩ := h
-    exact ⟨rfl, v, rfl, refFree_of_apply.2.2 _ _ _ _ hv⟩
+    obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.2.2 _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, Check.unTy, bind, Except.bind] at h; (repeat' split at h) <;> cases h
     exact ⟨_, rfl, by split at * <;> cases ‹_ = Except.ok _› <;> rfl⟩
@@ -446,8 +439,7 @@ theorem holdsRef_get_false :
     exact holdsRef_get_false h.2 hk
 
 theorem throw_ne_ok {α : Type} {msg : String} {a : α} :
-    (throw msg : Except String α) ≠ .ok a := by
-  simp [throw, throwThe, MonadExceptOf.throw]
+    (throw msg : Except String α) ≠ .ok a := nofun
 
 /-- A construction the types accept builds a type without references from atoms of types
 without references. -/

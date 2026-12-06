@@ -6,18 +6,12 @@ public import Millipede.Core.Cost
 /-!
 # The invariant, term by term
 
-`Borrow.NoAlias.Preserved` says that every visit of a run of a checked function is good. This
-file states what each term must do for it, `Keeps`, so that each constructor is one arm of
-`Core.Exp.eval` and is proved on its own.
-
 A term keeps the invariant, `Keeps`, when every run of it from a good visit has only good visits
-and ends in an outcome that keeps the invariant in the sense of `Ghost.post`: the value it
-finishes with, pushed as a new variable whose loans are the places the checker says it points
-at, or the state it leaves with. `exit_keeps` proves the arms of `break`, `continue` and
-`return`, and `Millipede.Compile.BorrowSoundParts` composes the arms by induction over the term.
-
-`Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of runs
-of the accepted examples, which is what `Keeps` says of those runs.
+and ends in an outcome that keeps the invariant in the sense of `Ghost.post`. Each constructor
+is proved on its own (`exit_keeps` for `break`, `continue` and `return`), and
+`Millipede.Compile.BorrowSoundParts` composes them by induction over the term into
+`Borrow.NoAlias.Preserved`. `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` along runs
+of the accepted examples.
 -/
 
 @[expose] public section
@@ -48,8 +42,7 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 
 theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
     {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
-  obtain ⟨h1, x1⟩ := a
-  obtain ⟨h2, x2⟩ := b
+  obtain ⟨h1, x1⟩ := a; obtain ⟨h2, x2⟩ := b
   simp only [Ghost.pairOk] at h ⊢
   by_cases hc1 : h1 ∈ live' <;> by_cases hc2 : h2 ∈ live' <;> simp_all
 

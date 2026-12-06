@@ -6,20 +6,15 @@ public import Millipede.Core.Cost
 /-!
 # What the borrow checker guarantees
 
-The borrow checker's guarantee is a property of every run of a function that passes the checks,
-stated as `Millipede.Borrow.NoAlias.Statement`. Each call the run makes is passed exclusive
-references and slices that overlap no other argument passed by reference, and every reference
-held in the store points at a cell older than its own. The second half means that a reference
-always names a live variable, because a cell is freed only after every younger cell is.
+`Millipede.Borrow.NoAlias.Statement` is the borrow checker's guarantee for every run of a
+function that passes the checks: each call is passed exclusive references and slices that
+overlap no other argument passed by reference, and every reference in the store points at an
+older cell, so at a live variable, because a cell is freed only after every younger one is.
 
 Core's evaluator gives only a run's outcome, so `visits` lists the points of a run, each a term
-and the state it is evaluated in, in the order the evaluator reaches them. It follows
-`Core.Exp.eval` arm by arm and calls it for the outcome of each part that a later part depends
-on, so a run's visits are exactly the terms the evaluator evaluates. A run that gets stuck stops
-listing visits at the stuck term.
-
-The inliner and the lowering proof take the statement as their source of disjointness and
-liveness. It is not proved yet.
+and the state it is evaluated in, in the order that `Core.Exp.eval` reaches them; a run that gets
+stuck stops at the stuck term. The inliner and the lowering proof take the statement as their
+source of disjointness and liveness, and `Millipede.Compile.BorrowSoundParts` proves it.
 -/
 
 @[expose] public section
