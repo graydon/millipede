@@ -905,7 +905,9 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
         (fun spans => by rw [paramView_span rfl]; simp [targetCells]),
       laterOk, rfl, Nat.zero_le _, rfl⟩
   | scalar s =>
-    simp only [ParamClass.ofTy, Except.ok.injEq] at hc
+    have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
+    have sBytes : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
+    simp only [ParamClass.ofTy, bytes8, sBytes, ↓reduceIte, Except.ok.injEq] at hc
     subst hc
     simp only [entryCells, Option.map_eq_some_iff] at entry
     obtain ⟨later, laterOk, rfl⟩ := entry
@@ -927,8 +929,6 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
         refine ⟨n, rfl, lt, here.trans (Nat.mod_eq_of_lt ?_)⟩
         exact Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
       · simp [ok] at here
-    have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
-    have sBytes : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
     simp only [lowerParams] at lowered
     split at lowered
     · -- a borrowed scalar is kept in the data block

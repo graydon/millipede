@@ -41,7 +41,7 @@ theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
   · simp at h
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
-theorem State.cellAt_index {st : Core.State} {level : Nat} (lt : level < st.cells.length) :
+theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :
     st.cellAt level = st.cells[st.cells.length - 1 - level]? := by
   simp [State.cellAt, lt]
 
@@ -50,7 +50,7 @@ type, whose bytes memory holds at the home's address, and the home's bytes end b
 `2 ^ bits`. The value is the part of the root cell's value at the path's selectors, which
 `Ty.encodeIn_set` finds in the cell's bytes. -/
 theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
     home.addr + home.ty.size width ≤ 2 ^ width.bits ∧ ∃ v, st.get path = some v ∧
       Holds width (homeIn run scope) fst ⟨home.ty, .mem home.addr, home.writable⟩ v := by

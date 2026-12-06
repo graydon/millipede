@@ -1,0 +1,69 @@
+# The environment extensions a module outside Millipede/Meta/ may add entries to, one full name a
+# line, which scripts/lib/Statements.lean reads on its standard input when it audits the library's
+# code (scripts/lib/meta-audit.sh passes this file). They are those the library, its examples and
+# its tests use: they record plain declarations, their equations, compiled code and documentation,
+# instances, simp and grind sets, one-line tactic macros, and the registries of the `mp` commands.
+# Any other extension a module writes is refused, which is how a simplification procedure, an
+# elaborator attribute, a load-time initializer or any other registry write is found, whatever it
+# is called. A name is added here only for a kind of declaration that runs no code at elaboration
+# or load time.
+internalSpecMap
+recExt
+reducibilityCore
+Lean.auxRecExt
+Lean.backwardDefeqAttr
+Lean.Compiler.inlineAttrs
+Lean.Compiler.LCNF.baseExt
+Lean.Compiler.LCNF.impureSigExt
+Lean.Compiler.LCNF.monoExt
+Lean.Compiler.LCNF.monoTypeExt
+Lean.Compiler.LCNF.specExtension
+Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt
+Lean.declRangeExt
+Lean.defeqAttr
+Lean.deprecatedModuleExt
+Lean.docStringExt
+Lean.Elab.macroAttribute
+Lean.Elab.Structural.eqnInfoExt
+Lean.Elab.Term.elabAsElim
+Lean.IR.declMapExt
+Lean.Linter.lintLogExt
+Lean.Meta.completionBlackListExt
+Lean.Meta.congrKindsExt
+Lean.Meta.funIndInfoExt
+Lean.Meta.Grind.grindExt
+Lean.Meta.instanceExtension
+Lean.Meta.matcherLikeExt
+Lean.Meta.Match.Extension.extension
+Lean.Meta.simpExtension
+Lean.noConfusionExt
+Lean.noncomputableExt
+Lean.Parser.parserExtension
+Lean.projectionFnInfoExt
+Lean.protectedExt
+Millipede.Meta.contractExt
+Millipede.Meta.declExt
+Millipede.Meta.programExt
+Millipede.Meta.unitExt
+_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt
+_private.Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt
+_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt
+_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt
+_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt
+_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt
+_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt
+_private.Lean.Compiler.MetaAttr.0.Lean.metaExt
+_private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt
+_private.Lean.DocString.Extension.0.Lean.inheritDocStringExt
+_private.Lean.DocString.Extension.0.Lean.moduleDocExt
+_private.Lean.ExtraModUses.0.Lean.extraModUses
+_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt
+_private.Lean.Namespace.0.Lean.namespacesExt
+_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt
+_private.Lean.Structure.0.Lean.structureExt
+_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt
+# not used by the library yet, but by the clean module of the seeded check: the equations of a
+# definition by well-founded recursion (`termination_by`), and the rewriting rules of a derived
+# instance such as `BEq`
+Lean.Elab.WF.eqnInfoExt
+_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr

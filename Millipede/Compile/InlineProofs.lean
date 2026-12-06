@@ -2,16 +2,16 @@ module
 
 public import Millipede.Compile.Inline
 public import Millipede.Core.SemSteps
-public import Millipede.Compile.BorrowSound
+public import Millipede.Compile.BorrowSoundParts
 
 /-!
 # The inliner keeps the meaning of a function
 
-`statement_of_call` proves `Inline.Statement` from two claims about single functions.
-`Call.Statement` says that each substitute the inliner makes runs as the call it replaces, from
-a state in which the call passes a reference for each reference parameter and values without
-references, and `RefArgs.Statement` says that every call in a run of a checked function does so
-when its arguments and its callees' results hold no reference. The proof
+`statement_of_call` proves `Inline.Statement` from a claim about single functions,
+`Call.Statement`, which says that each substitute the inliner makes runs as the call it replaces,
+from a state in which the call passes a reference for each reference parameter and values without
+references. Every call in a run of a checked function does so when its arguments and its callees'
+results hold no reference, by `Borrow.NoAlias.callArgs`. The proof
 follows the run of the body through `inlineExp_eval`: every node but a substituted call runs as
 before, from a state whose cells and world are the same, and a substituted call runs as the call.
 Runs are compared by their signals, cells and world, because a substitute counts other steps than
@@ -571,35 +571,6 @@ def Call.Statement : Prop :=
     ctx.env g.name = g.meaning ctx → (∀ sym ∈ g.body.callees, RefFree (ctx.env sym)) →
     SubstitutesRun ctx g
 
-/-- A run of a function: the context, the function, its arguments and the world it starts in.
-This is data. -/
-structure Run where
-  /-- the context of the run -/
-  ctx : Ctx
-  /-- the function that runs -/
-  fn : Fn
-  /-- its arguments -/
-  args : List Val
-  /-- the world it starts in -/
-  world : World
-
-/-- What a run of a checked function assumes. This is proof-only evidence. -/
-structure Run.Premises (run : Run) (callable : List (String × Sig)) : Prop where
-  /-- the function passes the checks -/
-  checked : checked run.ctx.width callable run.fn
-  /-- the arguments hold no reference -/
-  args : ∀ v ∈ run.args, Borrow.NoAlias.refFree v = true
-  /-- the functions the body calls give back no reference when passed none -/
-  calleesRefFree : ∀ sym ∈ run.fn.body.callees, RefFree (run.ctx.env sym)
-
-/-- **A checked function passes what a substitute reads**: every call in a run of a function that
-passes the checks, from arguments without references and with callees that give back none,
-passes a reference for each reference parameter and values without references. -/
-def RefArgs.Statement : Prop :=
-  ∀ (run : Run) (callable : List (String × Sig)), run.Premises callable →
-    ∀ visit ∈ Borrow.NoAlias.fnVisits run.ctx run.fn run.args run.world,
-      passesArgs run.ctx.width visit
-
 /-- The final values of a function's parameters depend only on the cells. -/
 theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
     ∀ (tys : List Ty) (next : Nat), finalValues a tys next = finalValues b tys next
@@ -625,10 +596,10 @@ theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : S
   simpa using called
 
 /-- **The inliner keeps the meaning of a function**, when every substitute runs as the call it
-replaces and every call of a checked function passes references where they are taken. The run
+replaces, since every call of a checked function passes references where they are taken. The run
 of the inlined body follows the run of the body by `inlineExp_eval`, so it ends with the same
 signal, cells and world, and so with the same result, final values and world. -/
-theorem statement_of_call (call : Call.Statement) (refArgs : RefArgs.Statement) : Statement := by
+theorem statement_of_call (call : Call.Statement) : Statement := by
   intro ctx callable inlinable f args world r premises free called
   unfold Fn.meaning at called ⊢
   simp only
@@ -655,9 +626,13 @@ theorem statement_of_call (call : Call.Statement) (refArgs : RefArgs.Statement) 
           { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 },
           passesArgs ctx.width visit := by
         intro visit member
-        exact refArgs ⟨ctx, f, args, world⟩ callable ⟨premises.fnChecked, free,
-          fun sym called => premises.calleesRefFree sym (List.mem_append_left _ called)⟩ visit
-          (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member)
+        unfold passesArgs
+        split
+        · exact Borrow.NoAlias.callArgs ctx callable f args world
+            ⟨premises.fnChecked.1, premises.fnChecked.2, free,
+              fun sym called => premises.calleesRefFree sym (List.mem_append_left _ called)⟩
+            visit (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member) _ _ _ ‹_›
+        · trivial
       obtain ⟨out', ranInlined, same⟩ :=
         inlineExp_eval ctx inlinable f.body _ _ ⟨calls,
           good⟩ ran _ (State.Same.refl _)

@@ -96,12 +96,12 @@ namespace FormTable
 variable {Form : Type}
 
 /-- Whether a word holds a form's pattern in the bits the form fixes. -/
-def «matches» (table : FormTable Form) (form : Form) (word : BitVec 32) : Bool :=
+def fits (table : FormTable Form) (form : Form) (word : BitVec 32) : Bool :=
   word &&& table.mask form == table.pattern form
 
 /-- The first form of the table whose pattern a word holds. -/
 def find? (table : FormTable Form) (word : BitVec 32) : Option Form :=
-  table.forms.find? (table.matches · word)
+  table.forms.find? (table.fits · word)
 
 /-- Two forms are apart when their patterns differ in a bit both fix, so no word matches both. -/
 def Apart (table : FormTable Form) (form other : Form) : Prop :=
@@ -122,17 +122,17 @@ theorem bits_apart (word mask other : BitVec 32) :
 theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
     (holds : word &&& table.mask form = table.pattern form) :
     ∀ {forms : List Form}, forms.Pairwise table.Apart → form ∈ forms →
-      forms.find? (table.matches · word) = some form
+      forms.find? (table.fits · word) = some form
   | [], _, mem => by cases mem
   | first :: rest, apart, mem => by
     rw [List.pairwise_cons] at apart
     by_cases same : first = form
-    · subst same; simp [FormTable.matches, holds]
+    · subst same; simp [FormTable.fits, holds]
     · have inRest : form ∈ rest := (List.mem_cons.mp mem).resolve_left (Ne.symm same)
-      have notFirst : table.matches first word = false := by
-        cases h : table.matches first word
+      have notFirst : table.fits first word = false := by
+        cases h : table.fits first word
         · rfl
-        · simp only [FormTable.matches, beq_iff_eq] at h
+        · simp only [FormTable.fits, beq_iff_eq] at h
           have zero := bits_apart word (table.mask first) (table.mask form)
           rw [h, holds] at zero
           exact absurd zero (apart.1 form inRest)
