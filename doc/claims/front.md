@@ -79,6 +79,48 @@ states of `kindOf` and `bump` is the first step for each.
   reference, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
-  functions, each of which breaks it, and of accepted ones, which keep it. The proof is blocked
-  by an invariant that relates the borrow checker's loans and live variables at each term to the
-  paths that the references in the store hold, preserved by every arm of `Core.Exp.eval`.
+  functions, each of which breaks it, and of accepted ones, which keep it.
+  `Millipede.Borrow.NoAlias.statement_of_preserved` proves it from the statement below, by
+  `Millipede.Borrow.NoAlias.good_sound`, which proves that a visit at which the invariant holds
+  and whose call the checks accept passes no two conflicting arguments.
+- `Millipede.Borrow.NoAlias.Preserved.Statement`: every visit of a run of a function that passes
+  the checks is good, `Millipede.Borrow.NoAlias.CVisit.good`: the invariant
+  `Millipede.Borrow.NoAlias.Ghost.inv` holds with the checker's loans and live variables that
+  `Millipede.Borrow.NoAlias.cvisits` gives the visit, and the checks accept its term.
+  `Millipede/Tests/BorrowHoles.lean` evaluates it at every visit of the accepted examples, with
+  and without parameters, and shows that it fails without the loans.
+  `Millipede.Borrow.NoAlias.preserved_of_parts` proves it, and
+  `Millipede.Borrow.NoAlias.statement_of_parts` the guarantee, from the statements below, one
+  per constructor of `Core.Exp`, each saying that the constructor keeps the invariant,
+  `Millipede.Borrow.NoAlias.Keeps`, when its parts do: every visit of a run from a good visit
+  is good, and the outcome keeps `Millipede.Borrow.NoAlias.Ghost.post`, which pushes a value as
+  a new live variable whose loans are the places `Borrow.borrowExp` says it points at.
+  `break`, `continue` and `return` are proved, by `Millipede.Borrow.NoAlias.exit_keeps`, and
+  the operations on scalars, lengths and constructions by `Millipede.Borrow.NoAlias.keeps_bin`
+  and its neighbours down to `Millipede.Borrow.NoAlias.keeps_ctor`, from
+  `Millipede.Borrow.NoAlias.Ghost.inv_push_refFree`, which proves that pushing a value without
+  references keeps the invariant. `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee,
+  the invariant and `Ghost.post` at every visit of runs of random accepted functions.
+  `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of the
+  accepted examples, which is what the statements below say of them together. Every statement
+  below needs a lemma that the type check gives each value the shape of its type, so that a
+  value of a type without references holds none and a reference variable holds one reference.
+- `Millipede.Borrow.NoAlias.Entry.Statement`: the visit of a checked function's body at its
+  entry is good. Blocked by lemmas that `Core.entryCells` lays each reference parameter over its
+  own target cell and that an encoded argument holds no reference.
+- `Millipede.Borrow.NoAlias.Atom.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`: a copy
+  of a variable or a place holds the references of the place, which the loans of its root
+  cover. Blocked by a lemma that `Place.resolve` finds a path that the place's steps match.
+- `Millipede.Borrow.NoAlias.Borrows.Statement`: a borrow, a double borrow and a slice give a
+  reference covered by `Borrow.borrowTargets`. Blocked by the lemma for `Place.resolve` and by
+  a lemma that `Borrow.overlap` holds of two places whose paths overlap.
+- `Millipede.Borrow.NoAlias.Call.Statement`: a call writes back values without references.
+  Blocked by a lemma that `State.writeBack` writes only places that the exclusive arguments'
+  references name, which hold no reference.
+- `Millipede.Borrow.NoAlias.LetIn.Statement`, `Millipede.Borrow.NoAlias.Assign.Statement`,
+  `Millipede.Borrow.NoAlias.Seq.Statement`, `Millipede.Borrow.NoAlias.Ite.Statement`,
+  `Millipede.Borrow.NoAlias.MatchEnum.Statement`, `Millipede.Borrow.NoAlias.Switch.Statement`,
+  `Millipede.Borrow.NoAlias.Loop.Statement`: the compound terms keep the invariant when their
+  parts do. Blocked by lemmas that the invariant survives popping a cell whose variable the
+  value does not borrow, which `Borrow.escape` checks, and adding live variables used later;
+  for the loop by an induction over `visitIterate`.
