@@ -12,18 +12,10 @@ public import Millipede.Compile.LowerSimSwitch
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim`,
-`loop_sim` or `letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the
-simulation of a function's body into the function's realising its Core meaning. The constructs
-still open are stated here: the places, read, borrowed, sliced or measured at the location
-`resolvePlace` finds; assignments, which lower the right side into the place's home; calls, whose
-callees realise their meanings by `Callees`; and a whole function, whose `Run` is built at entry.
-
-`ret_sim` proves that `return` simulates: `atomSrc_found` finds the returned atom, and
-`emitReturn` turns its value into the words `Lower.resultRepresents` asks for. A scalar is its own
-word, a value of at most two words in the data block is read into words by `bytesToWord`, which
-leaves the little-endian number of its bytes, and a wider value is copied into the hidden result
-buffer, which lies apart from every cell and inside the spans the caller passed.
+statement of its construct or a proved theorem such as `ret_sim`, `loop_sim` or `letIn_sim`. The
+constructs still open are stated here. `ret_sim` proves that `return` simulates: `atomSrc_found`
+finds the returned atom, and `emitReturn` returns it in words, read from its bytes, or through
+the hidden result buffer, which lies apart from every cell.
 -/
 
 @[expose] public section
@@ -69,16 +61,12 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
   cases src with
   | pair n =>
     -- the source is never a pair, since the result type holds no slice
-    simp only [SrcAt, Holds] at holds
-    split at holds
-    · simp_all [Ty.holdsRef]
-    · exact holds.elim
+    simp only [SrcAt, Holds] at holds; split at holds <;> simp_all [Ty.holdsRef]
   | none =>
     obtain ⟨unitTy, rfl⟩ := holds
     have : scope.result = .none := by
-      rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩
-      · exact h
-      all_goals (rw [unitTy] at pos; simp [Ty.size, Ty.shape] at pos)
+      rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩ <;>
+        simp_all [Ty.size, Ty.shape]
     simp only [emitReturn, this, M.pure_ok] at lowered
     obtain ⟨rfl, rfl⟩ := lowered
     exact ⟨[], fst, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
@@ -89,7 +77,6 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         n < s.size width := by
       generalize scope.resultTy = ty at noRef admits hw
       cases ty <;> cases v <;> simp_all [wordOf, Ty.holdsRef, Ty.admits]
-    have small := Layout.scalar_size_le width s
     have sBytes : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
     have sPos : 0 < s.bytes width := by cases s <;> simp [Scalar.bytes, bytes8]
     have size : scope.resultTy.size width = s.bytes width := by rw [sTy]; rfl
@@ -99,9 +86,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     simp only [emitReturn, one, M.pure_ok] at lowered
     obtain ⟨rfl, rfl⟩ := lowered
     refine ⟨_, fst, Ends.ret fst [op], ?_, inv⟩
-    have nLt : n < 2 ^ width.bits := by
-      rw [bits]; have : 256 ^ s.bytes width ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) sBytes
-      simp at this; omega
+    have nLt : n < 2 ^ width.bits := bits ▸ Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s)
     simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
       List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLt,
       resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
@@ -121,16 +106,14 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     · -- a value of one word is read into one slot
       simp only [emitReturn, one, M.bind_ok, freshSlot_ok, ↓reduceIte, M.pure_ok] at lowered
       obtain ⟨r1, a₁, ⟨rfl, rfl⟩, first, a₂, firstOk, rfl, rfl⟩ := lowered
-      obtain ⟨fst₂, reach, fresh⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst) firstOk
+      obtain ⟨fst₂, reach, fresh, -, r1Word⟩ := bytesToWord_fresh (ctx := run.flat) (fst := fst)
+        firstOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := Nat.min_le_right _ _, fits := by have := fitsAddr pos; omega,
           readable := by
             simpa using readable_within readable (start := 0)
               (len := min (scope.resultTy.size width) 8) (by omega) }
-      have r1Word := fresh.slots mid.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r1Word
-      refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
-        ((OnlyFresh.set (alloc := alloc) (by omega) _).trans (fresh.mono (by simp; omega))).inv inv⟩
+      refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_, (fresh.mono below).inv inv⟩
       simp only [Returns, resultRepresents, one, enc, (resultWords_read _ _ _).1,
         List.map_cons, List.map_nil, Flat.Operand.eval, r1Word, BitVec.toNat_ofNat, bits,
         Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)), beq_self_eq_true]
@@ -139,36 +122,26 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         ↓reduceIte, M.pure_ok] at lowered
       obtain ⟨r1, a₁, ⟨rfl, rfl⟩, first, a₂, firstOk, r2, a₃, ⟨rfl, rfl⟩, second, a₄, secondOk,
         rfl, rfl⟩ := lowered
-      have a₂Slot := bytesToWord_after firstOk
-      dsimp only at a₂Slot
       have pos : 0 < scope.resultTy.size width := by omega
       have fits := fitsAddr pos
       have minFirst : min (scope.resultTy.size width) 8 = 8 := by omega
       rw [minFirst] at firstOk
-      obtain ⟨fst₂, reach₁, fresh₁⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst) firstOk
+      obtain ⟨fst₂, reach₁, fresh₁, a₂Slot, r1Word⟩ := bytesToWord_fresh (ctx := run.flat)
+        (fst := fst) firstOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := Nat.le_refl _, fits := by omega,
           readable := by simpa using readable_within readable (start := 0) (len := 8) (by omega) }
-      have tSame : fst₂.frame.slots t = fst.frame.slots t := by
-        simpa [show t ≠ mid.nextSlot by omega] using fresh₁.slots t (by simp; omega)
-      obtain ⟨fst₃, reach₂, fresh₂⟩ := bytesToWord_reaches (ctx := run.flat) (st := fst₂)
+      have tSame : fst₂.frame.slots t = fst.frame.slots t := fresh₁.slots t tBelow
+      obtain ⟨fst₃, reach₂, fresh₂, -, r2Word⟩ := bytesToWord_fresh (ctx := run.flat) (fst := fst₂)
         secondOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega,
           small := by omega, fits := by rw [tSame]; omega,
           readable := by
             rw [tSame, fresh₁.mem, ← Nat.add_assoc]
             exact readable_within readable (by omega) }
-      have r1Word := fresh₁.slots mid.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r1Word
-      have r1Kept := fresh₂.slots mid.nextSlot (by simp; omega)
-      simp only [Frame.set_slots, show mid.nextSlot ≠ a₂.nextSlot by omega, ite_false] at r1Kept
-      have r2Word := fresh₂.slots a₂.nextSlot (by simp)
-      simp only [Frame.set_slots, ↓reduceIte] at r2Word
+      have r1Kept := fresh₂.slots mid.nextSlot (by omega)
       refine ⟨_, fst₃, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
-        ((OnlyFresh.set (alloc := alloc) (by omega) _).trans
-          ((fresh₁.mono (by simp; omega)).trans
-            ((OnlyFresh.set (alloc := alloc) (by omega) _).trans
-              (fresh₂.mono (by simp; omega))))).inv inv⟩
+        ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
       have minSecond : min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 := by
         omega
       simp only [Returns, resultRepresents, two, enc, fresh₁.mem,
@@ -187,6 +160,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       rw [bits] at hiddenFits
       have hiddenSlot : scope.hiddenSlot ∈ hiddenSlots scope := by simp [hiddenSlots, hidden]
       have hiddenWord := inv.hidden _ hiddenSlot
+      have hiddenBelow := Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below
       have hiddenAt : (fst.frame.slots scope.hiddenSlot).toNat = run.hidden := by
         rw [hiddenWord, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega)]
       -- the value's bytes are a cell's, which shares none with the hidden buffer
@@ -200,37 +174,27 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩)
         copied
         { bits, srcBelow := tBelow
-          dstBelow := Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below
+          dstBelow := hiddenBelow
           ok := ⟨fitsAddr pos, hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-      have hiddenKept := fresh.slots scope.hiddenSlot
-        (Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below)
+      have hiddenKept := fresh.slots scope.hiddenSlot hiddenBelow
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
         (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
           fun a lo hi => .inr (inside a lo (by simpa [readBytes_length] using hi)).2)⟩
-      have written := readBytes_writeBytes_self fst.mem run.hidden
+      have written := readBytes_length .. ▸ readBytes_writeBytes_self fst.mem run.hidden
         (fst.mem.readBytes ((fst.frame.slots t).toNat + o) (scope.resultTy.size width))
-      rw [readBytes_length] at written
       simp only [Returns, resultRepresents, hidden, enc, fresh.mem, ByteCopy.after,
         List.map_cons, List.map_nil, Flat.Operand.eval, hiddenKept, hiddenWord,
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64),
         readBytes_length, written, beq_self_eq_true, Bool.and_self]
 
-/-- How `lower` lowers `return`: the code that finds the atom, then `emitReturn`. -/
-theorem lowered_ret {a : Atom} {low : Lowered}
-    (h : lowerExp low.scope (.ret a) low.dest low.before = .ok (low.code, low.after)) :
-    ∃ code src ty mid ret, atomSrc low.scope a low.before = .ok ((code, src, ty), mid) ∧
-      emitReturn low.scope src mid = .ok (ret, low.after) ∧
-      low.code = .seq (.tick 1) (.seq code ret) := by
-  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
-  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, eq, rfl⟩ := h
-  exact ⟨code, src, ty, mid, ret, srcOk, retOk, eq.symm⟩
-
 /-- `return` simulates: its code finds the atom and returns words that represent its value, with
 `Inv` kept, so it finishes as Core's `return` does. -/
 theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk target st fst out before eval
-  obtain ⟨code, src, ty, mid, ret, srcOk, retOk, lowCode⟩ := lowered_ret before.lowered
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
+  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := lowered
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
   obtain ⟨v, value, rfl⟩ := eval
   rw [before.inv.runOk.coreWidth] at value
@@ -243,7 +207,7 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   obtain ⟨vals, fst₂, ends, returns, inv₂⟩ := emitReturn_ends
     ⟨inv, found, before.agrees.resultClass, (grows_atomSrc _ _ _ _ _ srcOk).slots⟩ retOk
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
-  exact ⟨fuel, by rw [lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
+  exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
 
 /-! ## The open constructs and the composition -/
 

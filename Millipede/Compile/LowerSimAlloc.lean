@@ -153,20 +153,14 @@ theorem lowerExp_grows : (e : Core.Exp) → (scope : Scope) → (dest : Dest) �
   | .borrow .., _, _ | .borrow2 .., _, _ | .slice .., _, _ | .len _, _, _ | .mk .., _, _
   | .ctor .., _, _ | .call .., _, _ | .brk, _, _ | .cont, _, _ | .ret _, _, _ => by
     simp only [lowerExp]; grows
-  | .letIn _ bound body, _, _ => by
-    have := lowerExp_grows bound; have := lowerExp_grows body; simp only [lowerExp]; grows
-  | .assign _ rhs, _, _ => by
-    have := lowerExp_grows rhs; simp only [lowerExp]; grows
-  | .seq a b, _, _ => by
+  | .letIn _ a b, _, _ | .seq a b, _, _ | .ite _ a b, _, _ => by
     have := lowerExp_grows a; have := lowerExp_grows b; simp only [lowerExp]; grows
-  | .ite _ a b, _, _ => by
-    have := lowerExp_grows a; have := lowerExp_grows b; simp only [lowerExp]; grows
+  | .assign _ e, _, _ | .loop _ _ _ _ e, _, _ => by
+    have := lowerExp_grows e; simp only [lowerExp]; grows
   | .matchEnum _ arms, _, _ => by
     have := lowerArms_grows arms; simp only [lowerExp]; grows
   | .switch _ _ arms dflt, _, _ => by
     have := lowerCases_grows arms; have := lowerExp_grows dflt; simp only [lowerExp]; grows
-  | .loop _ _ _ _ body, _, _ => by
-    have := lowerExp_grows body; simp only [lowerExp]; grows
 /-- Lowering the arms of an enum `match` grows the allocation state. -/
 theorem lowerArms_grows : (arms : Core.ExpList) → (scope : Scope) → (payloads : Core.TyList) →
     (k : Nat) → (tag : Flat.Operand) → (payload : Src) → (dest : Dest) →

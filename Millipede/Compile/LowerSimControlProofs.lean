@@ -29,15 +29,12 @@ theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {
     {msg : String} (h : (if scope.inLoop = true then
       (pure ((Flat.Stmt.tick 1).seq (Flat.Stmt.br depth)) : M Flat.Stmt) else refuse msg) before =
         .ok (code, after)) : code = (Flat.Stmt.tick 1).seq (Flat.Stmt.br depth) := by
-  split at h
-  · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h; exact h.1.symm
-  · simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map] at h
+  split at h <;> simp_all [M.pure_ok]
 
 /-- `break` simulates: its code charges one unit and branches by `br 2`. -/
 theorem brk_sim (width : Width) : ExpSim width .brk := by
   intro run low chk target st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp] at lowered
+  have lowered := before.lowered; simp only [lowerExp] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inl ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
@@ -45,8 +42,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := by
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
 theorem cont_sim (width : Width) : ExpSim width .cont := by
   intro run low chk target st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp] at lowered
+  have lowered := before.lowered; simp only [lowerExp] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inr ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
@@ -100,9 +96,9 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
       codeSecond⟩ ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ target stFirst fstFirst _
       { lowered := lowSecond, fits := before.fits
         typed := by
-          subst isSome; simp only at typedSecond; split at typedSecond
-          · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at typedSecond
-          · exact typedSecond
+          subst isSome; simp only at typedSecond
+          split at typedSecond <;>
+            simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
         inv := invFirst.realloc (before.inv.allocated.grow growsFirst)

@@ -6,14 +6,10 @@ public import Millipede.Compile.BorrowSoundCall
 /-!
 # Entering and leaving a variable's scope in the simulation of lower
 
-A `let`, a loop and a `match` arm bind a variable for the term they run, and `Inv` must then hold
-of the scope with one more innermost cell. `Inv.push` gives it from `Inv` of the outer scope, a
-home for the variable in storage allocated after the outer cells, and the variable's value held
-there, and `Inv.pop` drops the cell again when the term ends.
-
-Both rest on `Holds.congrHome`: whether a cell holds a value depends only on where the paths its
-references name live, and every reference points at an older cell, so the cells below the new one
-hold their values whether or not it is in scope.
+A `let`, a loop and a `match` arm bind a variable, and `Inv.push` extends `Inv` to the scope with
+one more innermost cell, given a home allocated after the outer cells that holds the value;
+`Inv.pop` drops the cell again. Both rest on `Holds.congrHome`: every reference points at an older
+cell, so the cells below the new one hold their values whether or not it is in scope.
 -/
 
 @[expose] public section
@@ -33,9 +29,7 @@ theorem cellsOf_push {width : Width} (run : Run width) (scope : Scope) (v : Var)
 /-- A new innermost cell leaves the cells at the existing levels where they were. -/
 theorem cellAt_cons {cells : List Cell} {level : Nat} (cell : Cell) (lt : level < cells.length) :
     cellAt (cell :: cells) level = cellAt cells level := by
-  simp only [cellAt, List.length_cons, lt, Nat.lt_succ_of_lt lt, ite_true]
-  rw [show cells.length + 1 - 1 - level = (cells.length - 1 - level) + 1 by omega]
-  rfl
+  simp only [cellAt]; grind
 
 /-- A new innermost cell leaves where the paths into the existing cells live. -/
 theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : Cell)
@@ -131,9 +125,7 @@ theorem Span.disjoint_of_bytes {s t : Span}
 
 /-- Disjointness of spans does not depend on their order. -/
 theorem Span.disjoint_comm (s t : Span) : s.disjoint t = t.disjoint s := by
-  simp only [Span.disjoint]
-  cases s.len == 0 <;> cases t.len == 0 <;>
-    simp only [Bool.or_true, Bool.true_or, Bool.false_or, Bool.or_comm]
+  simp only [Span.disjoint]; grind
 
 /-- The bytes of the data block below its size are readable and writable. -/
 theorem frame_access {mem : Memory} {dataAddr dataBytes : Nat} {rest : List Region}
@@ -153,28 +145,11 @@ theorem pointsDown_iff {st : State} :
     pointsDown st = true ↔ ∀ i v, st.cells[i]? = some v →
       pointsBelow (st.cells.length - 1 - i) v = true := by
   simp only [pointsDown, State.cellAt, List.all_eq_true, List.mem_range]
-  constructor
-  · intro h i v hv
-    have lt := (List.getElem?_eq_some_iff.1 hv).1
-    have := h (st.cells.length - 1 - i) (by omega)
-    have lt' : st.cells.length - 1 - i < st.cells.length := by omega
-    rwa [ite_eq_left lt', show st.cells.length - 1 - (st.cells.length - 1 - i) = i by omega,
-      hv] at this
-  · intro h lvl lt
-    rw [ite_eq_left lt]
-    split
-    · next v hv =>
-      have := h _ v hv
-      rwa [show st.cells.length - 1 - (st.cells.length - 1 - lvl) = lvl by omega] at this
-    · rfl
+  grind
 
 /-- Dropping the newest cell keeps every reference pointing down. -/
 theorem pointsDown_pop {st : State} (h : pointsDown st = true) : pointsDown st.pop = true := by
-  rw [pointsDown_iff] at h ⊢
-  intro i v hv
-  simp only [State.pop, List.getElem?_tail, List.length_tail] at hv ⊢
-  have := h (i + 1) v hv
-  rwa [show st.cells.length - 1 - (i + 1) = st.cells.length - 1 - 1 - i by omega] at this
+  simp only [pointsDown_iff, State.pop, List.getElem?_tail, List.length_tail] at h ⊢; grind
 
 /-! ## Leaving a scope -/
 
@@ -197,11 +172,9 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       cells := ⟨by simp [State.pop, len], fun i cell v hc hv => ?_⟩
       slots := (List.nodup_append.1 (by simpa [cellsOf_push] using inv.slots)).2.1
       allocated :=
-        { slots := fun n h => inv.allocated.slots n (by
-            rw [cellsOf_push, List.flatMap_cons]; exact List.mem_append_right _ h)
-          hidden := inv.allocated.hidden
-          data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h)
-          top := inv.allocated.top }
+        { inv.allocated with
+          slots := fun n h => inv.allocated.slots n (by simp_all [cellsOf_push])
+          data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h) }
       apart := fun i j ne s t hs ht => inv.apart (i + 1) (j + 1) (by omega) s t
         (by simpa [cellsOf_push] using hs) (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)

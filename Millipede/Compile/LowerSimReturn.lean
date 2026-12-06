@@ -45,10 +45,7 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
 /-- A byte that a write changes lies in the bytes written. -/
 theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
     (ne : (mem.writeBytes addr data).bytes a ≠ mem.bytes a) : addr ≤ a ∧ a < addr + data.length := by
-  simp only [Memory.writeBytes] at ne
-  split at ne
-  · assumption
-  · exact absurd rfl ne
+  simp only [Memory.writeBytes] at ne; split at ne <;> simp_all
 
 /-! ## Writing storage no cell occupies -/
 
@@ -171,12 +168,20 @@ theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8
   · intro i h₁ h₂
     simp [Memory.readBytes, Memory.writeBytes, List.getD_eq_getElem?_getD, h₂]
 
-/-- `bytesToWord` takes one fresh slot. -/
-theorem bytesToWord_after {size src offset dst : Nat} {alloc after : Alloc} {code : Flat.Stmt}
-    (h : bytesToWord size src offset dst alloc = .ok (code, after)) :
-    after.nextSlot = alloc.nextSlot + 1 := by
-  simp only [bytesToWord, M.bind_ok, freshSlot_ok, M.pure_ok] at h
-  obtain ⟨_, _, ⟨rfl, rfl⟩, -, rfl⟩ := h
+/-- `bytesToWord` into the first free slot leaves there the number of the bytes it reads,
+changes no slot allocated before, and takes one more fresh slot. -/
+theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc} {size src off : Nat}
+    {code : Flat.Stmt} {fst : Flat.State w} (lowered : bytesToWord size src off mid.nextSlot
+      { mid with nextSlot := mid.nextSlot + 1 } = .ok (code, after))
+    (ok : WordReadOk { mid with nextSlot := mid.nextSlot + 1 } fst size src off mid.nextSlot) :
+    ∃ fst', Reaches ctx code fst fst' ∧ OnlyFresh mid fst fst' ∧
+      after.nextSlot = mid.nextSlot + 2 ∧ fst'.frame.slots mid.nextSlot = BitVec.ofNat w
+        (Layout.bytesToNat (fst.mem.readBytes ((fst.frame.slots src).toNat + off) size)) := by
+  obtain ⟨fst', reach, fresh⟩ := bytesToWord_reaches lowered ok
+  refine ⟨fst', reach, (OnlyFresh.set (Nat.le_refl _) _).trans (fresh.mono (by simp)), ?_,
+    by simpa using fresh.slots mid.nextSlot (by simp)⟩
+  simp only [bytesToWord, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+  obtain ⟨_, _, ⟨rfl, rfl⟩, -, rfl⟩ := lowered
   rfl
 
 /-- The number of at most eight bytes is below `2 ^ 64`. -/
