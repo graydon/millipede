@@ -38,8 +38,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := by
   intro run low chk target st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp] at lowered
-  simp only [Exp.eval, Option.some.injEq] at eval
-  subst eval
+  simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inl ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
 
@@ -48,26 +47,11 @@ theorem cont_sim (width : Width) : ExpSim width .cont := by
   intro run low chk target st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp] at lowered
-  simp only [Exp.eval, Option.some.injEq] at eval
-  subst eval
+  simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inr ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
 
 /-! ## Sequences -/
-
-/-- How the type checker sees a sequence: its first term has a type, and when that type is some
-type the second term has the sequence's type, and otherwise so does the sequence. -/
-theorem typed_seq {ctx : Check.Ctx} {first second : Exp} {ty : Option Ty}
-    (h : Check.typeOf ctx (.seq first second) = .ok ty) :
-    ∃ tyFirst, Check.typeOf ctx first = .ok tyFirst ∧ (tyFirst = none → ty = none) ∧
-      ∀ t, tyFirst = some t → Check.typeOf ctx second = .ok ty := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨tyFirst, typed, rest⟩ := h
-  refine ⟨tyFirst, typed, fun none => ?_, fun t some => ?_⟩ <;> subst_vars
-  · simp only [pure, Except.pure, Except.ok.injEq] at rest; exact rest.symm
-  · simp only at rest; split at rest
-    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-    · exact rest
 
 /-- A sequence simulates when its two terms do. The first term runs with no destination, and
 when it finishes normally the second runs from the state it leaves and its finish is the
@@ -78,7 +62,9 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
   obtain ⟨codeFirst, mid, lowFirst, codeSecond, _, lowSecond, code, rfl⟩ := lowered
-  obtain ⟨tyFirst, typedFirst, -, typedSecond⟩ := typed_seq before.typed
+  have typed := before.typed
+  simp only [Check.typeOf, except_bind_ok] at typed
+  obtain ⟨tyFirst, typedFirst, typedSecond⟩ := typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
   obtain ⟨_, borrowFirst, borrowSecond⟩ := borrowed
@@ -112,7 +98,11 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     have destSecond := fun t ht => (before.dest t ht).keep keepsFirst growsFirst
     obtain ⟨fuelSecond, finishSecond⟩ := simSecond run ⟨low.scope, low.dest, mid, low.after,
       codeSecond⟩ ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ target stFirst fstFirst _
-      { lowered := lowSecond, fits := before.fits, typed := typedSecond tFirst isSome
+      { lowered := lowSecond, fits := before.fits
+        typed := by
+          subst isSome; simp only at typedSecond; split at typedSecond
+          · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at typedSecond
+          · exact typedSecond
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
         inv := invFirst.realloc (before.inv.allocated.grow growsFirst)
