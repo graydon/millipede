@@ -3,6 +3,8 @@ module
 public import Millipede.Core.Syntax
 public import Millipede.Compile.Linearize
 public import Millipede.Compile.Lower
+public import Millipede.Compile.Check
+public import Millipede.Compile.Borrow
 public import Millipede.Target.Target
 
 /-!
@@ -28,9 +30,12 @@ def stage {α : Type} (name : String) (result : Except String α) : Except Strin
   | .ok value => .ok value
   | .error message => .error s!"{name}: {message}"
 
-/-- The checks: the borrow checker, the signature rules and the structures' certificates. -/
-def checkModule (_module : Core.Module) : Except String Core.Module :=
-  .error "the checks are not built yet"
+/-- The checks: the rules of types, signatures, assignment and linearity, then the borrow
+checker. -/
+def checkModule (width : Core.Width) (module : Core.Module) : Except String Core.Module := do
+  Check.module width module
+  Borrow.module width module
+  return module
 
 /-- The Core passes. The list of passes is empty, because the inliner is not built, so a module
 leaves them unchanged. -/
@@ -61,7 +66,7 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
 /-- Compile a Core module, or refuse it with a message naming the stage that refused. -/
 def compileModuleParts (toolchain : Toolchain) (module : Core.Module) :
     Except String (Compiled toolchain) := do
-  let checked ← stage "check" (checkModule module)
+  let checked ← stage "check" (checkModule toolchain.width module)
   let rewritten ← stage "core passes" (corePasses checked)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   compileFlatParts toolchain flatModule

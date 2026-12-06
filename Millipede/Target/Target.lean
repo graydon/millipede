@@ -10,6 +10,7 @@ public import Millipede.Target.X64.Emit
 public import Millipede.Target.X64.Frame
 public import Millipede.Target.X64.Syscall
 public import Millipede.Target.X64.Sem
+public import Millipede.Backend.Pipeline
 
 /-!
 # Targets
@@ -111,14 +112,13 @@ def startStub (main : String) : Except String Obj.Object := do
   return { sections := [{ name := ".text", kind := .text, align := fnAlign, bytes := textBytes placed }]
            symbols, relocs }
 
-/-- The toolchain of x86-64 Linux. The branch pass and register allocation are not built yet, so
-`allocate` refuses every module with a message that says so. -/
+/-- The toolchain of x86-64 Linux. -/
 def linuxToolchain : Toolchain where
   name := "x86_64-linux"
   width := Core.Width.w64
   syscalls := SyscallSpec.linux
   Reg := Reg
-  allocate := fun _ => .error "the branch pass and register allocation are not built yet"
+  allocate := Backend.run
   emit := emitModule
   frameBytes := fun fn => (Frame.ofFn fn).stackBytes
   objectFormat := elfFormat
