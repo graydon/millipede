@@ -32,9 +32,12 @@ it, and the Core term is private, so no importer names it. A function marked `in
 its body in its module's interface, which the compile of a caller reads.
 
 The public part of the module holds no body, so an edit of a body that keeps the declaration
-leaves it byte for byte as it was and Lake rebuilds no importer. For that, `mp def` adds the
-equation lemmas of each definition whose body is private itself, as private theorems, because
-Lean exports the equation lemmas it makes on demand with the body in their statements.
+leaves it byte for byte as it was and Lake rebuilds no importer. Lean exports every lemma it
+makes on demand, such as the equations of a definition or of a `match`, whatever its name, so
+`mp def` adds the equation lemmas of each definition whose body is private itself, as private
+theorems, and replaces each lemma that a proof made by a private copy. The public part also lists
+the axioms each declaration depends on, so every normal form and theorem depends on the same
+three.
 -/
 
 @[expose] public meta section
@@ -70,6 +73,25 @@ def coreName (env : Environment) (name : Name) : Name := mkPrivateName env (name
 /-- The Core term `f.core` of the function `f` as an identifier. -/
 def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
 
+/-- The axioms `propext`, `Classical.choice` and `Quot.sound`. The public part of a module lists the
+axioms that each of its declarations depends on, computed from the private bodies too, so `mp def`
+makes every normal form and every theorem it proves depend on these three, whatever the body or
+the tactic, and an edit of a body leaves the list as it was. No body or proof here uses any other
+axiom. -/
+def standardAxioms : List Expr :=
+  [Lean.mkConst ``propext, Lean.mkConst ``Classical.choice [.one], Lean.mkConst ``Quot.sound [.one]]
+
+/-- `e` with the standard axioms bound in unused `let`s in front of it. -/
+def withStandardAxioms (e : Expr) : MetaM Expr :=
+  standardAxioms.foldrM (init := e) fun ax body => do
+    return mkLet `_axiom (← inferType ax) ax body (nondep := true)
+
+/-- `e` without the `let`s of the standard axioms in front of it. -/
+def dropAxiomLets : Expr → Expr
+  | e@(.letE _ _ v body _) =>
+    if standardAxioms.contains v && !body.hasLooseBVars then dropAxiomLets body else e
+  | e => e
+
 /-- Add the equation lemmas `name.eq_1` and `name.eq_def` of the definition `name`, whose body is
 private, as private theorems which say that `name` applied to its parameters equals its body.
 `simp`, `rw`, `unfold` and `vcgen` find them under these names and use them. Without them, Lean
@@ -80,7 +102,7 @@ def addEqnLemmas (name : Name) : MetaM Unit := withoutExporting do
   let some (.defnInfo info) := (← getEnv).find? name
     | throwError "`{name}` is not a definition"
   let type ← lambdaTelescope info.value fun xs body => do
-    mkForallFVars xs (← mkEq (mkAppN (mkConst name) xs) body)
+    mkForallFVars xs (← mkEq (mkAppN (mkConst name) xs) (dropAxiomLets body))
   let value ← lambdaTelescope info.value fun xs _ => do
     mkLambdaFVars xs (← mkEqRefl (mkAppN (mkConst name) xs))
   for suffix in ["eq_1", "eq_def"] do
@@ -242,33 +264,95 @@ def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
   activateScoped `Std.WP
   try x finally popScope
 
+/-- The constants that `e` uses and `before` lacks, looked up in `after`, each listed after the
+new constants it uses, or `none` when one of them is not a definition or a theorem. -/
+partial def newConstants (before after : Environment) (e : Expr)
+    (acc : NameSet × Array ConstantInfo := ({}, #[])) : Option (NameSet × Array ConstantInfo) :=
+  e.getUsedConstants.foldlM (init := acc) fun (seen, order) c => do
+    if seen.contains c || before.contains c then return (seen, order)
+    let info ← after.find? c
+    let value ← match info with
+      | .defnInfo d => some d.value
+      | .thmInfo t => some t.value
+      | _ => none
+    let acc ← newConstants before after info.type (seen.insert c, order)
+    let (seen, order) ← newConstants before after value acc
+    return (seen, order.push info)
+
+/-- Replace `value`'s uses of the constants that a tactic added since `before` by private copies,
+and set the environment back to `before` with only those copies added. Lean adds the lemmas a
+tactic realizes on demand under reserved names, such as the equations and splitter of a `match`
+or the equations of a library function, and exports each into the public part of the module
+whatever its name, so the public part would depend on which lemmas the proofs of the bodies
+needed. A copy is named after its original with the suffix `_mp`, and is shared by later proofs
+when they need the same lemma. When a new constant is neither a definition nor a theorem, the
+environment stays as the tactic left it. -/
+def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM Expr := do
+  let some (_, order) := newConstants (before.setExporting false) ((← getEnv).setExporting false)
+      value
+    | return value
+  setEnv before
+  let rename (copies : NameMap Name) (e : Expr) : Expr := e.replace fun
+    | .const n us => (copies.find? n).map (mkConst · us)
+    | _ => none
+  let mut copies : NameMap Name := {}
+  for info in order do
+    let base := mkPrivateName before (privateToUserName info.name ++ `_mp)
+    let type := rename copies info.type
+    let value := rename copies (info.value? (allowOpaque := true)).get!
+    -- a copy made for an earlier proof is shared when it is the same, and otherwise numbered
+    let mut k := 1
+    repeat
+      let copy := if k == 1 then base else base.appendIndexAfter k
+      match (← getEnv).setExporting false |>.find? copy with
+      | some old =>
+        if old.type == type && old.value? (allowOpaque := true) == some value then
+          copies := copies.insert info.name copy
+          break
+        k := k + 1
+      | none =>
+        addDecl <| match info with
+          | .defnInfo d => .defnDecl { d with name := copy, type, value }
+          | _ => .thmDecl { name := copy, levelParams := info.levelParams, type, value }
+        copies := copies.insert info.name copy
+        break
+  return rename copies value
+
 /-- Run a tactic on a statement and add the theorem `name` when it proves it. On failure, return
-the errors or the goals left as a message and add nothing. -/
+the errors or the goals left as a message and add nothing. The lemmas that the tactic realizes
+stay private to the module either way. -/
 def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) :
     CommandElabM (Option MessageData) := withStdWP <| liftTermElabM do
   let ty ← elabType stmt
   synthesizeSyntheticMVarsNoPostponing
   let ty ← instantiateMVars ty
   let goal ← mkFreshExprMVar ty
+  let env ← getEnv
   let before ← Core.getMessageLog
   Core.resetMessageLog
   let remaining ← try
       Tactic.run goal.mvarId! (Tactic.evalTactic tac)
     catch ex =>
       Core.setMessageLog before
+      setEnv env
       return some m!"`{name}` is not proved: {ex.toMessageData}"
   let remaining ← remaining.filterM fun g => return !(← g.isAssigned)
   let logged ← Core.getMessageLog
   Core.setMessageLog before
-  if logged.hasErrors then
-    let errs := logged.toList.filter (·.severity == .error) |>.map (·.data)
-    return some m!"`{name}` is not proved:\n{MessageData.joinSep errs "\n"}"
-  unless remaining.isEmpty do
-    let goals ← remaining.mapM fun g => do pure m!"{← Meta.ppGoal g}"
-    return some m!"`{name}` is not proved; goals left:\n{MessageData.joinSep goals "\n\n"}"
   let value ← instantiateMVars goal
-  if value.hasSyntheticSorry || value.hasMVar then
-    return some m!"`{name}` is not proved"
+  let failure? ← if logged.hasErrors then
+      let errs := logged.toList.filter (·.severity == .error) |>.map (·.data)
+      pure (some m!"`{name}` is not proved:\n{MessageData.joinSep errs "\n"}")
+    else if !remaining.isEmpty then
+      let goals ← remaining.mapM fun g => do pure m!"{← Meta.ppGoal g}"
+      pure (some m!"`{name}` is not proved; goals left:\n{MessageData.joinSep goals "\n\n"}")
+    else if value.hasSyntheticSorry || value.hasMVar then
+      pure (some m!"`{name}` is not proved")
+    else pure none
+  if let some msg := failure? then
+    setEnv env
+    return some msg
+  let value ← withStandardAxioms (← keepNewConstantsPrivate env value)
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value }
   enableRealizationsForConst name
   return none
@@ -494,7 +578,8 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
   go.run' 0
 
 /-- Define the normal form `f`: the parameters, a mutable copy of each `&mut` parameter, and the
-body in `do` notation. It is noncomputable, so that an importer cannot run it either. -/
+body in `do` notation, after `let`s of the standard axioms. It is noncomputable, so that an
+importer cannot run it either. Its equation lemmas leave the `let`s out. -/
 def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
   let finals := info.finals.toArray.map fun (x, _) => mkIdent x
   let (binders, result, seq) ← liftTermElabM do
@@ -502,7 +587,11 @@ def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
     let elems ← nfBlock { finals, tail := true } body
     return (← paramBinders info.params, ← info.nfResult, ← mkDoSeq (copies ++ elems))
   elabCommand (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
-    Option $result := do $seq))
+    Option $result :=
+      let _propext := @propext
+      let _choice := @Classical.choice.{1}
+      let _sound := @Quot.sound.{1}
+      do $seq))
   liftTermElabM (addEqnLemmas info.name)
 
 /-- Define `f.coreSpec`, `f.specs`, `f.SafeGoal` and `f.Contract`, the statements of the

@@ -14,13 +14,18 @@
 # MultiMain: the build after the edit runs no job of theirs and leaves their oleans, ilean and
 # traces as they were. The object of MultiB must be as before. The edit is a seeded bug,
 # `c -% 47` for `c -% 48`, so the comparison with the reference must now fail on the input
-# `mixed`. The source is restored on exit. Last, a module that calls `digitOf` at a signature
-# other than its declaration's must be refused by Driver.compileUnit.
+# `mixed`. The script then edits an arm of the `match` of `orZero` on the line marked
+# MULTI-A-MATCH, from `| ok a => a +% 1` to `| ok b => b <<< 1`, and checks the oleans and the
+# build in the same way. The source is restored on exit. Last, a module that calls `digitOf` at a
+# signature other than its declaration's must be refused by Driver.compileUnit.
 #
-# The check of the public olean catches a body that leaks into it. When `mp def` does not add the
-# equation lemmas of the normal form itself, its proofs make Lean add `digitOf.eq_1`, which Lean
-# exports with the body in its statement, and the test fails because MultiA's public olean changed
-# and MultiB and MultiMain were rebuilt.
+# The checks of the public olean catch a body that leaks into it, and each of the following seeded
+# leaks makes the test fail because MultiA's public olean changed and MultiB and MultiMain were
+# rebuilt. When `mp def` does not add the equation lemmas of the normal form itself, its proofs
+# make Lean add `digitOf.eq_1`, which Lean exports with the body in its statement. When `tryProve`
+# keeps the lemmas a proof realizes, Lean exports the congruence equations of `orZero`'s `match`,
+# whose statements name the arm's variable. When the normal form of `orZero` does not bind the
+# standard axioms, the list of the axioms it depends on gains `propext` with the shift.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -99,30 +104,36 @@ if [ -n "$failed" ]; then
   echo "test-multimodule: runs differ from the reference: $(echo $failed)"
   status=1
 fi
-mkdir -p "$work/before"
-cp $(module_files MultiA MultiB MultiMain) "$work/before/"
-
-# The seeded edit of a body of MultiA, which keeps every declaration.
-grep -q 'c -% 48 else 0 -- MULTI-A-BODY' "$source_a" || { echo "test-multimodule: no marked line"; exit 1; }
-sed -i 's/c -% 48 else 0 -- MULTI-A-BODY/c -% 47 else 0 -- MULTI-A-BODY/' "$source_a"
-: >"$work/build.log"
-build_modules || { echo "test-multimodule: the edited modules do not build"; exit 1; }
-changed() { ! cmp -s "$work/before/$1" "$olean/$1"; }
-if ! changed MultiA.olean.private; then
-  echo "test-multimodule: the edit of MultiA did not change the private part of its olean"; status=1
-fi
-if changed MultiA.olean; then
-  echo "test-multimodule: an edit of a body of MultiA changed its public olean"; status=1
-fi
-for file in MultiB.olean MultiB.ilean MultiB.trace MultiMain.olean MultiMain.ilean MultiMain.trace; do
-  if changed "$file"; then
-    echo "test-multimodule: an edit of a body of MultiA changed $file"; status=1
+# Replace OLD by NEW on the line of MultiA marked MARK, an edit of a body that keeps every
+# declaration, and rebuild. MultiA's private olean must change, while its public olean and the
+# files of MultiB and MultiMain must stay as they were and Lake must rebuild neither of them.
+edit_body() {
+  local mark=$1 old=$2 new=$3
+  mkdir -p "$work/before"
+  cp $(module_files MultiA MultiB MultiMain) "$work/before/"
+  grep -qF -- "$old -- $mark" "$source_a" || { echo "test-multimodule: no line marked $mark"; exit 1; }
+  sed -i "s/$old -- $mark/$new -- $mark/" "$source_a"
+  : >"$work/build.log"
+  build_modules || { echo "test-multimodule: the modules do not build after the edit at $mark"; exit 1; }
+  changed() { ! cmp -s "$work/before/$1" "$olean/$1"; }
+  if ! changed MultiA.olean.private; then
+    echo "test-multimodule: the edit at $mark did not change the private part of MultiA's olean"
+    status=1
   fi
-done
-rebuilt=$(grep -oE 'Built Millipede\.Examples\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
-if [ -n "$rebuilt" ]; then
-  echo "test-multimodule: an edit of a body of MultiA rebuilt importers: $(echo $rebuilt)"; status=1
-fi
+  if changed MultiA.olean; then
+    echo "test-multimodule: the edit at $mark changed the public olean of MultiA"; status=1
+  fi
+  for file in MultiB.olean MultiB.ilean MultiB.trace MultiMain.olean MultiMain.ilean MultiMain.trace; do
+    if changed "$file"; then echo "test-multimodule: the edit at $mark changed $file"; status=1; fi
+  done
+  rebuilt=$(grep -oE 'Built Millipede\.Examples\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
+  if [ -n "$rebuilt" ]; then
+    echo "test-multimodule: the edit at $mark rebuilt importers: $(echo $rebuilt)"; status=1
+  fi
+}
+
+# The seeded edit of the body of `digitOf`.
+edit_body MULTI-A-BODY 'c -% 48 else 0' 'c -% 47 else 0'
 emit_and_link "$work/seeded" || { echo "test-multimodule: emit or link of the edit failed"; exit 1; }
 if cmp -s "$work/clean/a.o" "$work/seeded/a.o"; then
   echo "test-multimodule: the edit of MultiA did not change its object"; status=1
@@ -134,6 +145,11 @@ seeded=$(run_corpus "$work/seeded")
 if ! echo "$seeded" | grep -qx run/mixed || ! echo "$seeded" | grep -qx gcc/mixed; then
   echo "test-multimodule: the seeded bug was not caught (failures: $(echo $seeded))"; status=1
 fi
+cp "$work/MultiA.lean.orig" "$source_a"
+build_modules || { echo "test-multimodule: the restored modules do not build"; exit 1; }
+
+# The edit of an arm of the `match` of `orZero`, which renames the arm's variable and shifts it.
+edit_body MULTI-A-MATCH '| ok a => a +% 1' '| ok b => b <<< 1'
 cp "$work/MultiA.lean.orig" "$source_a"
 build_modules || { echo "test-multimodule: the restored modules do not build"; exit 1; }
 
