@@ -4,3 +4,4 @@ public import Millipede.Object.Obj
 public import Millipede.Object.Image
 public import Millipede.Object.Elf
 public import Millipede.Object.Link
+public import Millipede.Object.Loader

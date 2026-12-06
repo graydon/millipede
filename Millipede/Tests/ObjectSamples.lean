@@ -6,9 +6,10 @@ public import Millipede.Object.Obj
 # Sample objects
 
 Hand-built objects whose code is hand-encoded x86-64, used by the tests of the ELF writer, the
-linker and the loader. Linked in the order `[start, answer]`, they form a program whose `_start`
-calls `exit_answer`, which loads the byte `answer` from read-only data, adds the word `bump` from
-writable data and exits with the sum, 42.
+linker and the loader. Together they form a program whose `_start` calls `exit_answer`, which
+loads the byte `answer` from read-only data, adds the word `bump` from writable data and exits
+with the sum, 42. They link in the order `[answer, start]`, because an import resolves only to
+an export of an earlier object.
 -/
 
 @[expose] public section
