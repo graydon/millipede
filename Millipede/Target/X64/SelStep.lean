@@ -704,12 +704,6 @@ theorem toReg_reg_ok {op : Lin.Operand (Loc Reg)} (ok : ∀ loc, op = .loc loc �
   · exact ⟨(locOk_reg (ok _ rfl)).1, (locOk_reg (ok _ rfl)).2.2.1⟩
   all_goals exact ⟨nofun, nofun⟩
 
-/-- A spill slot of the frame is private to it. -/
-theorem spill_private (frameAt : FrameAt) {n : Nat} (ok : n < fn.stackSlots) :
-    frameAt.Private (SelCtx.ofFn fn).frame (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) := by
-  have := spill_fits fn ok
-  exact ⟨by omega, by omega⟩
-
 /-- An operand the instruction reads names a location selection accepts, so not a scratch
 register. -/
 theorem StepAt.operandOk
@@ -717,12 +711,6 @@ theorem StepAt.operandOk
     (mem : ∀ loc, op = .loc loc → loc ∈ Backend.usesOf instr) :
     ∀ loc, op = .loc loc → locOk fn loc = true :=
   fun loc e => (h.reads (mem loc e)).2
-
-/-- An operand selection accepts is not in the scratch registers. -/
-theorem operand_not_scratch {op : Lin.Operand (Loc Reg)}
-    (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
-    ∀ r, op = .loc (.reg r) → r ∉ [Reg.r10, .r11] := by
-  intro r e; have := locOk_reg (ok _ e); simp [this.2.2.1, this.2.2.2]
 
 /-- An operand the instruction reads still holds Lin's word after code that writes only scratch
 registers. -/
@@ -738,7 +726,7 @@ theorem StepAt.srcKept (h : StepAt fn instrs frameAt lin mach instr pat) (op : L
   | loc loc =>
     exact spotValue_kept h.agrees.inFrame writes (fun e => by rcases scratch _ e with e | e <;> cases e)
       (ok _ rfl) (fun r e hr => by
-        have := operand_not_scratch ok r (e ▸ rfl); rcases scratch r hr with rfl | rfl <;> simp_all)
+        subst e; have := locOk_reg (ok _ rfl); rcases scratch r hr with rfl | rfl <;> simp_all)
       (fun n _ w hw => .inr (apart w hw n))
 
 /-- **The pattern of `store` simulates Lin's step.** -/
@@ -787,7 +775,7 @@ theorem step_store {width : Width}
       | stack n =>
         have ok := live_locOk (select_ok h.sel) live'
         simp only [locOk, decide_eq_true_eq] at ok
-        exact before.load_linStore store (spill_private frameAt ok)
+        exact before.load_linStore store (by have := spill_fits fn ok; exact ⟨by omega, by omega⟩)
   refine ⟨_, h.next ▸ codeSteps_plain instrs (by cases width <;> simp [storeInstr, Instr.plain,
     Instr.isStraight, Instr.keepsRsp]) h.at_ h.bound ?_, after⟩
   rw [execStraight_append, execStraight_append, runAddr, Option.bind_some, runSrc, Option.bind_some]
@@ -832,13 +820,6 @@ theorem step_tick {n : Nat} (h : StepAt fn instrs frameAt lin mach (.tick n) pat
   exact agrees_flow h rfl (by simp [successors_next _ _ (Lin.Instr.tick n) trivial]) rfl rfl rfl
     (Writes.refl mach) (by simp)
 
-/-- A jump lands where Lin's jump goes. -/
-theorem stepCode_jmp (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
-    (named : l ∈ instrLabels instr) {q : Nat} (found : Lin.findLabel fn.code l = some q)
-    {i : Nat} (at_ : instrs[i]? = some (.jmp l)) (state : MachState) :
-    stepCode instrs i state = some { pc := patternStart fn q, state } := by
-  simp [stepCode, at_, labelIndex_lin h.sel h.get named found]
-
 /-- The successors of a jump include its target. -/
 theorem target_successor {l q : Nat} (found : Lin.findLabel fn.code l = some q) :
     q ∈ (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
@@ -852,8 +833,9 @@ theorem step_jump (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
     (found : Lin.findLabel fn.code l = some q) :
     Reaches fn instrs frameAt lin { lin with pc := q } mach := by
   subst shape
-  refine ⟨mach, .step _ _ _ _ _ h.bound
-    (stepCode_jmp h named found (by simpa using h.at_ 0 (by simp)) mach) (.refl _ _), ?_⟩
+  have at0 : instrs[patternStart fn lin.pc]? = some (.jmp l) := by simpa using h.at_ 0 (by simp)
+  refine ⟨mach, .step _ _ ⟨patternStart fn q, mach⟩ _ _ h.bound
+    (by simp [stepCode, at0, labelIndex_lin h.sel h.get named found]) (.refl _ _), ?_⟩
   exact agrees_flow h noDefs (succs (target_successor found)) rfl rfl rfl (Writes.refl mach)
     (by simp)
 
