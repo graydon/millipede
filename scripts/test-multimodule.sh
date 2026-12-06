@@ -32,6 +32,13 @@
 # `mp program` must each be refused there, while such a file runs `mp emit` and `mp build`, as
 # the file that links does. The check catches the seeded bug of `requireModule` accepting every
 # file, which leaves the commands unrefused.
+#
+# A proof of a Millipede function may cite a statement about another function only when it is
+# one of that function's contract theorems as `mp def` and `mp prove` made them. The modules
+# MultiCiteA, MultiCiteH and MultiCiteB test this with `#guard_msgs`, and the script checks it of
+# a fact proved in a module that imports MultiCiteA with `import all`. The check catches the
+# seeded bug of `checkSealed` skipping the statements of imported constants, the rule before
+# this one, which accepts the proof that cites that fact.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -203,6 +210,24 @@ fi
 if ! lake env lean "$work/importall.lean" 2>&1 \
     | grep -q 'imports `Millipede.Examples.MultiA` with'; then
   echo "test-multimodule: a module with \`import all\` defined a function"; status=1
+fi
+
+# A proof cites another module's function only through its contract theorems, so MultiCiteB's
+# refusals hold. A fact about `g` that a module importing `g`'s module with `import all` proves is
+# refused too, though the module that cites it imports that module plainly. That module is built
+# outside Lake, since no committed module may say `import all`.
+lake build Millipede.Examples.MultiCiteB >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: MultiCiteB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+mkdir -p "$work/cite"
+printf 'module\npublic import Millipede.Examples.MultiCiteA\nimport all Millipede.Examples.MultiCiteA\nopen Millipede.Examples.MultiCite\npublic theorem CiteH.g_two : g 2 = pure 7 := by with_unfolding_all decide\n' \
+  >"$work/cite/CiteH.lean"
+printf 'module\npublic import Millipede.Meta\npublic import Millipede.Examples.MultiCiteA\nimport CiteH\nset_option experimental.vcgen true\nopen Millipede.Examples.MultiCite\nmp def seven ensures result = 7 : UInt64 := g 2\nmp prove seven by\n  simp only [seven, seven.Pre, seven.Post, CiteH.g_two]\n  vcgen\n  all_goals simp\n' \
+  >"$work/cite/CiteC.lean"
+cited=$(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"
+  lean --root="$1" -o "$1/CiteH.olean" "$1/CiteH.lean" && lean --root="$1" "$1/CiteC.lean"' \
+  _ "$work/cite" 2>&1)
+if ! echo "$cited" | grep -q 'the proof uses `CiteH.g_two`, a statement about'; then
+  echo "test-multimodule: a fact proved under \`import all\` was cited: $cited"; status=1
 fi
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

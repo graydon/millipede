@@ -25,3 +25,4 @@ its own module, add these claims.
 
 - `Millipede.Examples.MultiSame.atLeastTwo.denote_eq.Statement`: the Core term of `atLeastTwo` means its normal form. Blocked by the symbolic evaluation of `mp def` through a call whose callee's normal form does not unfold after the callee's own proofs, here a function of the same module.
 - `Millipede.Examples.MultiSame.exactlySeven.denote_eq.Statement`: the Core term of `exactlySeven` means its normal form. Blocked as the claim of `atLeastTwo` is.
+- `Millipede.Examples.MultiSame.sevenOfH.denote_eq.Statement`: the Core term of `sevenOfH` means its normal form. Blocked as the claim of `atLeastTwo` is.

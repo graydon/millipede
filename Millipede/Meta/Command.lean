@@ -39,6 +39,14 @@ and `f.core` are aliases, and `mp def` ends by making all four irreducible, so `
 of the module's other functions sealed as opaque constants, together with the lemmas of the
 module it uses, so a proof that unfolds another function's body by any route is refused.
 
+A proof may use a statement about another function, of this module or imported, only when it is
+one of that function's contract theorems as `mp def` or `mp prove` made them, which an extension
+records and publishes, or when it holds by definition with the bodies sealed, as an equation
+lemma of `g.Agrees` does. Any other theorem about another function may have been proved from its
+body, by its own module or by a module that imports it with `import all`, so it is refused
+whatever its name. A theorem under the name of a contract theorem that `mp` did not make is not
+recorded, and `mp` does not count it as proved.
+
 The public part of the module holds no body, so an edit of a body that keeps the declaration
 leaves it byte for byte as it was and Lake rebuilds no importer. Lean exports every lemma it
 makes on demand, such as the equations of a definition or of a `match`, whatever its name, so
@@ -380,19 +388,96 @@ def keepNewConstantsPrivate (before : Environment) (value : Expr) : MetaM Expr :
         break
   return rename copies value
 
-/-- Check a proof of a theorem of the function `owner` again in the kernel, with the bodies of
-the current module's other functions sealed: each constant that holds one becomes an opaque
-constant, which the kernel never unfolds. The constants of the module that the proof uses are
-checked again the same way, except the theorems of the other functions, which are their
-contracts. Return why the proof is refused, if it is. -/
-def checkSealed (owner : Name) (type value : Expr) : MetaM (Option MessageData) := do
+/-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
+states `specStatement`, and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state
+`f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
+def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
+  let goal (part : Name) : TermElabM (Option Expr) := pure (some (mkConst (decl.name ++ part)))
+  match thm with
+  | .str _ "spec" =>
+    let ty ← elabType (← specStatement decl)
+    synthesizeSyntheticMVarsNoPostponing
+    return some (← instantiateMVars ty)
+  | .str _ "safe" => goal `SafeGoal
+  | .str _ "contract" => goal `Contract
+  | .str _ "denote_eq" => goal `DenoteEq
+  | .str _ "cost_le" => goal `CostLe
+  | _ => return none
+
+/-- Whether the constant `c` is a contract theorem as `mp def` or `mp prove` made it: recorded as
+one, and stating what `mp` states of its function. -/
+def isMpContract (c : Name) : TermElabM Bool := do
+  let env := (← getEnv).setExporting false
+  let some fn := contractFn? env c | return false
+  let (some decl, some info) := (findFn? env fn, env.find? c) | return false
+  let some stmt ← (try contractStatement decl c catch _ => pure none) | return false
+  isDefEq info.type stmt
+
+/-- The constants that stand for a function other than `owner` or for a statement about its body,
+each with its function: its normal form, the definitions that hold the bodies of a function of
+this module, and its `Agrees`, `DenoteEq`, `SafeGoal`, `Contract` and `CostLe`. -/
+def fnConstants (env : Environment) (owner : Name) : NameMap Name := Id.run do
+  let mut fns : NameMap Name := {}
+  for (name, _) in (declExt.getState env).toList do
+    if name != owner then
+      for part in [Name.anonymous, `Agrees, `DenoteEq, `SafeGoal, `Contract, `CostLe] do
+        fns := fns.insert (name ++ part) name
+  for fn in moduleFns env do
+    if fn.name != owner then
+      for c in bodyConsts env fn.toFnDecl do fns := fns.insert c fn.name
+  return fns
+
+/-- Whether `c` comes from a module of Lean itself, which no Millipede function precedes. -/
+def isLeanConst (env : Environment) (c : Name) : Bool :=
+  match env.getModuleIdxFor? c with
+  | some idx => [`Init, `Std, `Lean].contains (env.header.moduleNames[idx.toNat]!).getRoot
+  | none => false
+
+/-- The function among `fns` that `e` mentions, looking through the types and the visible values
+of the definitions it uses. The state holds what is known of each definition looked through. -/
+partial def mentionedFn (env : Environment) (fns : NameMap Name) (e : Expr) :
+    StateM (NameMap (Option Name)) (Option Name) := do
+  for c in e.getUsedConstants do
+    if let some fn := fns.find? c then return some fn
+    if isLeanConst env c then continue
+    let known ← match (← get).find? c with
+      | some known => pure known
+      | none =>
+        modify (·.insert c none)
+        let found ← match env.find? c with
+          | some (.defnInfo d) => do
+            pure ((← mentionedFn env fns d.type) <|> (← mentionedFn env fns d.value))
+          | _ => pure none
+        modify (·.insert c found)
+        pure found
+    if known.isSome then return known
+  return none
+
+/-- Whether the statement `type` holds by definition in `sealedEnv`, where the bodies of the other
+functions are opaque, as the equation lemma of a definition does: it is `∀ xs, a = b` with sides
+that the kernel finds equal. Such a statement tells nothing of a body. -/
+def holdsByDefinition (sealedEnv : Environment) (type : Expr) : MetaM Bool :=
+  forallTelescope type fun _ body => do
+    let some (_, a, b) := body.eq? | return false
+    return Kernel.isDefEqGuarded sealedEnv (← getLCtx) a b
+
+/-- Check a proof of a theorem of the function `owner`, with the bodies of the current module's
+other functions sealed: each constant that holds one becomes an opaque constant, which the kernel
+never unfolds. The proof is checked again in the kernel, and so is each constant of the module
+that it uses, through the constants that they use in turn.
+
+Every constant used, of this module or imported, whose statement mentions another Millipede
+function is refused unless it is one of that function's contract theorems as `mp def` or
+`mp prove` made them, or a statement that holds by definition with the bodies sealed. A theorem
+proved any other way may rest on the function's body, which its own module and a module that
+imports it with `import all` see. Return why the proof is refused, if it is. -/
+def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageData) := do
   let env := (← getEnv).setExporting false
   let others := (moduleFns env).filter (·.name != owner) |>.map (·.toFnDecl)
   let sealedNames := others.flatMap (bodyConsts env)
   -- a proof names another function's normal form, as its contract does, but nothing else of it
   let hidden := others.flatMap fun fn => (bodyConsts env fn).filter (· != fn.name)
-  let contracts := others.flatMap fun fn =>
-    [`spec, `safe, `contract, `denote_eq, `cost_le].map (fn.name ++ ·)
+  let fns := fnConstants env owner
   let mut kenv := env.toKernelEnv
   for n in sealedNames do
     if let some (.defnInfo d) := env.find? n then
@@ -408,17 +493,24 @@ def checkSealed (owner : Name) (type value : Expr) : MetaM (Option MessageData) 
     return some m!"the proof unfolds the body of another function of this module, {refusal}"
   let mut todo := (type.getUsedConstants ++ value.getUsedConstants).toList
   let mut seen : NameSet := {}
+  let mut known : NameMap (Option Name) := {}
   while !todo.isEmpty do
     let c := todo.head!
     todo := todo.tail
-    if seen.contains c || contracts.contains c || sealedNames.contains c && !hidden.contains c ||
-        (env.getModuleIdxFor? c).isSome then
-      continue
+    if seen.contains c || isLeanConst env c then continue
     seen := seen.insert c
     if hidden.contains c then
       return some m!"the proof names `{privateToUserName c}`, the body of another function of \
         this module, {refusal}"
+    if ← isMpContract c then continue
     let some info := env.find? c | continue
+    let (fn?, known') := (mentionedFn env fns info.type).run known
+    known := known'
+    if let some fn := fn? then
+      unless ← holdsByDefinition sealedEnv info.type do
+        return some m!"the proof uses `{privateToUserName c}`, a statement about `{fn}` that is \
+          not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
+    if sealedNames.contains c || (env.getModuleIdxFor? c).isSome then continue
     let some v := info.value? (allowOpaque := true) | continue
     let levels := info.levelParams.map fun _ => Level.zero
     let t := info.type.instantiateLevelParams info.levelParams levels
@@ -441,6 +533,9 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
     let ty ← elabType t
     synthesizeSyntheticMVarsNoPostponing
     instantiateMVars ty
+  if (← getEnv).contains name then
+    return some m!"`{name}` is refused: a declaration that `mp` did not make has its name, which \
+      is reserved for a contract theorem of `{name.getPrefix}`"
   let ty ← elabStmt stmt
   let goal ← mkFreshExprMVar (← match goal? with | some g => elabStmt g | none => pure ty)
   let env ← getEnv
@@ -474,10 +569,12 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
     return some m!"`{name}` is refused: {why}"
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
   enableRealizationsForConst name
+  modifyEnv (recordContract · name name.getPrefix)
   return none
 
-/-- Whether the theorem `name` exists. -/
-def hasTheorem (name : Name) : CommandElabM Bool := return (← getEnv).contains name
+/-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
+made any other way does not count. -/
+def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← getEnv) name).isSome
 
 /-- The tactic that proves `f.safe` or `f.contract` from the specification of the normal form
 and `f.denote_eq`, for a function that calls no other function. The precondition gives the
@@ -588,7 +685,7 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
       left := left ++ [msg]
   -- an unproved `denote_eq` is an open claim, which the audit lists
   let claimName := denoteName ++ `Statement
-  if !info.effectful && !(← hasTheorem denoteName) && !(← hasTheorem claimName) then
+  if !info.effectful && !(← hasTheorem denoteName) && !(← getEnv).contains claimName then
     elabCommand (← `(public def $(rootIdent claimName) : Prop := $(mkCIdent (info.name ++ `DenoteEq))))
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)

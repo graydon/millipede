@@ -83,6 +83,26 @@ initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
     exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
   }
 
+/-- The extension of contract records: each theorem that `mp def` or `mp prove` made of a
+function, `f.spec`, `f.safe`, `f.contract`, `f.denote_eq` or `f.cost_le`, with the function. It is
+published, so an importer knows which theorems about a function are its contract. A theorem made
+any other way is not recorded, whatever its name, and no proof of a Millipede function may use
+it. -/
+initialize contractExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m (thm, fn) => m.insert thm fn
+    addImportedFn := fun mods =>
+      mods.foldl (fun m es => es.foldl (fun m (thm, fn) => m.insert thm fn) m) {}
+  }
+
+/-- Record the theorem `thm` as a contract theorem of the function `fn`. -/
+def recordContract (env : Environment) (thm fn : Name) : Environment :=
+  contractExt.addEntry env (thm, fn)
+
+/-- The function of which `mp def` or `mp prove` made the theorem `thm`, if it did. -/
+def contractFn? (env : Environment) (thm : Name) : Option Name :=
+  (contractExt.getState env).find? thm
+
 /-- The declaration record of the Millipede function `name`, if there is one. -/
 def findFn? (env : Environment) (name : Name) : Option FnDecl :=
   (declExt.getState env).find? name
