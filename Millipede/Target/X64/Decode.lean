@@ -154,11 +154,22 @@ def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
 def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
   some { value := .plain instr, rest }
 
-/-- Decode an instruction of the subset with a ModRM byte in register-direct mode, given its
-opcode `op` after the prefix `0x0F` when `twoByte` holds. -/
-def decodeRegForm (rex : Rex) (twoByte : Bool) (op : Nat) (modrm : ModRM) (dst : Reg)
-    (rest : List UInt8) : Option (Parsed MachInstr) :=
-  if twoByte then
+/-- The opcode of an instruction with a ModRM byte: one byte, after the escape byte `0x0F` when
+`twoByte` holds. This is data the decoder reads. -/
+structure Opcode where
+  /-- whether the escape byte `0x0F` came first -/
+  twoByte : Bool
+  /-- the opcode byte, after the escape byte if there is one -/
+  byte : Nat
+
+/-- Decode an instruction of the subset with a ModRM byte in register-direct mode, whose rm field
+names `dst`, from its opcode and its parsed ModRM byte with the bytes after it. -/
+def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Reg) :
+    Option (Parsed MachInstr) :=
+  let op := opcode.byte
+  let rest := modrm.rest
+  let modrm := modrm.value
+  if opcode.twoByte then
     if op = 0xAF && rex.w = 1 then plainAt (.imulRR (Reg.ofNum modrm.reg) dst) rest else none
   else if rex.w != 1 then none
   else if op = 0x89 then plainAt (.movRR dst (Reg.ofNum modrm.reg)) rest
@@ -186,13 +197,15 @@ def decodeRegForm (rex : Rex) (twoByte : Bool) (op : Nat) (modrm : ModRM) (dst :
   else
     (AluOp.ofOpcodeRM op).bind fun aluOp => plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 
-/-- Decode an instruction of the subset with a memory operand, given its opcode `op` after the
-prefix `0x0F` when `twoByte` holds. -/
-def decodeMemForm (pre : Prefixes) (twoByte : Bool) (op : Nat) (modrm : ModRM) (mem : Mem)
-    (rest : List UInt8) : Option (Parsed MachInstr) :=
-  let reg : Reg := Reg.ofNum modrm.reg
+/-- Decode an instruction of the subset with the memory operand `mem`, from its opcode and its
+parsed ModRM byte with the bytes after it. -/
+def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
+    Option (Parsed MachInstr) :=
+  let op := opcode.byte
+  let rest := modrm.rest
+  let reg : Reg := Reg.ofNum modrm.value.reg
   let w := pre.rex.w
-  if twoByte then
+  if opcode.twoByte then
     if pre.opsize || w != 0 then none
     else if op = 0xB7 then plainAt (.load16 reg mem) rest
     else if op = 0xB6 then plainAt (.load8 reg mem) rest
@@ -288,8 +301,8 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
         else
           (readModRM rex tail).bind fun modrm =>
             match modrm.value.operand with
-            | .reg dst => decodeRegForm rex true op2 modrm.value dst modrm.rest
-            | .mem mem => decodeMemForm pre true op2 modrm.value mem modrm.rest
+            | .reg dst => decodeRegForm rex { twoByte := true, byte := op2 } modrm dst
+            | .mem mem => decodeMemForm pre { twoByte := true, byte := op2 } modrm mem
     else if op = 0x8D && isRipModRM rest then
       match rest with
       | modrm :: tail =>
@@ -303,8 +316,8 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
     else
       (readModRM rex rest).bind fun modrm =>
         match modrm.value.operand with
-        | .reg dst => decodeRegForm rex false op modrm.value dst modrm.rest
-        | .mem mem => decodeMemForm pre false op modrm.value mem modrm.rest
+        | .reg dst => decodeRegForm rex { twoByte := false, byte := op } modrm dst
+        | .mem mem => decodeMemForm pre { twoByte := false, byte := op } modrm mem
 
 /-- Decode `div src` after its leading `xor edx, edx`. -/
 def decodeDivTail (bytes : List UInt8) : Option (Parsed MachInstr) :=
