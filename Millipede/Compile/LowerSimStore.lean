@@ -10,11 +10,8 @@ public import Millipede.Compile.LowerSimScope
 # Putting a value at a destination
 
 Every term that computes a value ends with code that puts the value at its destination, and
-`stored_finish` proves once that such code finishes as `Finish` asks, from what `Stored` says the
-code leaves. A destination in fresh storage shares no slot or byte with a cell, so the cells keep
-their values. A destination that is the home of a place changes one cell, and `Inv.update` shows
-that `Inv` then holds of the Core state with that cell's new value, given what `CellWrite`
-collects.
+`stored_finish` proves once that such code finishes as `Finish` asks. A destination that is the
+home of a place changes one cell, and `Inv.update` keeps `Inv` with that cell's new value.
 -/
 
 @[expose] public section
@@ -64,8 +61,7 @@ theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodu
   · exact pairwise j i hj hi lt n inD n inC rfl
 
 /-- Changing one cell as `CellWrite` says keeps `Inv` of the Core state with that cell's new
-value. The other cells keep their slots, being distinct, and their bytes, because the changed
-cell may be written and so shares no byte with another. -/
+value, because the changed cell may be written and so shares no byte with another. -/
 theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {i : Nat} {v : Val}
     (inv : Inv run scope alloc st fst₀) (write : CellWrite run scope st fst₀ fst i v) :
@@ -120,10 +116,8 @@ theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 
 /-! ## What code that stores a value leaves -/
 
-/-- What code that puts the value `v` of type `ty` at a destination leaves, run from `fst₀`, when
-it was lowered from `alloc`: nothing but temporaries changed for no destination, the value's word
-in a slot, a slice's two words in two slots, or the value's bytes written over memory at the
-destination's address. This is proof-only evidence. -/
+/-- What code lowered from `alloc` that puts the value `v` of type `ty` at a destination leaves,
+run from `fst₀`, besides temporaries. This is proof-only evidence. -/
 def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
     (fst₀ fst : Flat.State width.bits) : Dest → Prop
   | .none => OnlyFresh alloc fst₀ fst
@@ -347,9 +341,8 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
   | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
-/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`: the bytes
-written are the part of the root cell's bytes that the place's value has, by `Ty.encodeIn_set`,
-and the cell may be written. -/
+/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`, because the
+bytes written are the place's part of its root cell's bytes. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))

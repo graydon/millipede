@@ -5,11 +5,8 @@ public import Millipede.Compile.LowerSimStore
 /-!
 # Copying a value to a destination
 
-`copy` moves a value of a type from where it is, a `Src`, to a destination: a word between slots
-and memory, a slice's two words between slots, or bytes from memory to memory. `copy_stored`
-proves that its code leaves what `Stored` says, from a state where the source holds the value as
-`SrcAt` says. A word in memory is its little-endian bytes, `encodeIn_word`, so a store of the word
-writes the value's encoding and a load of the encoding gives the word.
+`copy` moves a value from where it is, a `Src`, to a destination, and `copy_stored` proves that
+its code leaves what `Stored` says when the source holds the value as `SrcAt` says.
 -/
 
 @[expose] public section
@@ -65,21 +62,20 @@ theorem encodeIn_word_inv {width : Width} {homeOf : Path → Option PathHome} {t
     obtain ⟨addr, ref, rfl⟩ := enc
     exact ⟨rfl, addr, ref, rfl, .inr rfl⟩
 
+/-- A refusal never succeeds. -/
+@[simp] theorem refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
+    (refuse msg : M α) a = .ok (r, a') ↔ False := by
+  simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map]
+
 /-- The number of bytes `wordBytes` gives a word-held type is its size. -/
 theorem wordBytes_ok {width : Width} {ty : Ty} {k : Nat} {a a' : Alloc}
     (h : wordBytes width ty a = .ok (k, a')) : k = ty.size width ∧ a' = a := by
-  unfold wordBytes at h
-  split at h
-  · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h; exact ⟨rfl, rfl⟩
-  · obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h; exact ⟨rfl, rfl⟩
-  · simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-      Except.map] at h
+  cases ty <;> simp_all [wordBytes, M.pure_ok, Ty.size, Ty.shape]
 
 /-! ## Sources -/
 
-/-- Where a source holds the value `v` of type `ty` in the state `fst`: `()` nowhere, a word in an
-operand, a slice in two slots, or the value's bytes in memory at the address in a slot plus an
-offset, which does not wrap. This is proof-only evidence. -/
+/-- Where a source holds the value `v` of type `ty` in the state `fst`, with bytes in memory at an
+address that does not wrap. This is proof-only evidence. -/
 def SrcAt {width : Width} (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (ty : Ty) (v : Val) : Src → Prop
   | .none => ty = .unit ∧ v = .unit
@@ -98,16 +94,13 @@ def srcSlots : Src → List Nat
   | .mem a _ => [a]
   | _ => []
 
-/-- The address at a slot plus an offset is the slot's number plus the offset, when that does not
-wrap. -/
+/-- The address at a slot plus an offset is their sum when that does not wrap. -/
 theorem effectiveAddr_of_fits {w : Nat} {word : Word w} {o size : Nat} (pos : 0 < size)
     (fits : word.toNat + o + size ≤ 2 ^ w) : effectiveAddr word o = word.toNat + o :=
   effectiveAddr_ofNat (by omega) rfl
 
-/-- What `copy` needs: 64-bit words, the code lowered after the term began, the source holding
-the value with its slots allocated before, the destination's kind fitting the type, its address
-slot allocated before and its bytes writable without wrapping, and a source and destination that
-are apart or the same. This is proof-only evidence. -/
+/-- What `copy` needs of the state and of its source and destination. This is proof-only
+evidence. -/
 structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc mid : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) (dest : Dest) : Prop where
   /-- the words are 64 bits wide -/
@@ -134,18 +127,12 @@ structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc m
     (fst.frame.slots b).toNat + p + ty.size width ≤ (fst.frame.slots a).toNat + o ∨
     (fst.frame.slots a).toNat + o = (fst.frame.slots b).toNat + p
 
-/-- A refusal never succeeds. -/
-@[simp] theorem refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
-    (refuse msg : M α) a = .ok (r, a') ↔ False := by
-  simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map]
-
 /-- A word of the number of a word-held value's bytes is the value's word. -/
 theorem ofNat_bytesToNat_word {bits x k : Nat} (small : x < 256 ^ k ∨ 256 ^ k = 2 ^ bits) :
     BitVec.ofNat bits (Layout.bytesToNat (Memory.natBytes x k)) = BitVec.ofNat bits x := by
   rw [Layout.bytesToNat_natBytes]
-  rcases small with lt | eq
-  · rw [Nat.mod_eq_of_lt lt]
-  · apply BitVec.eq_of_toNat_eq; simp [eq]
+  exact small.elim (fun lt => by rw [Nat.mod_eq_of_lt lt]) fun eq =>
+    BitVec.eq_of_toNat_eq (by simp [eq])
 
 /-- `copy` leaves what `Stored` says: a word moved to a slot or stored to memory, a slice's words
 moved between slots, a word loaded from memory, or bytes copied from memory to memory. -/
@@ -269,9 +256,7 @@ theorem cellsOf_var {width : Width} {run : Run width} {scope : Scope} {idx : Nat
   rfl
 
 /-- What the code that finds an atom leaves, from `fst` to `fst'`, when it was lowered from
-`alloc` to `mid`: it runs and changes only temporaries, the source holds the atom's value, its
-slots were allocated before `mid`, a slice's slots are a cell's, and bytes in memory are a cell's
-whole bytes. This is proof-only evidence. -/
+`alloc` to `mid`. This is proof-only evidence. -/
 structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
     (code : Flat.Stmt) (fst fst' : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) :
     Prop where
@@ -289,9 +274,7 @@ structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid
   memCell : ∀ t o, src = .mem t o → ∃ (j : Nat) (c : Cell) (base : Nat), (cellsOf run scope)[j]? = some c ∧
     c.ty = ty ∧ c.place = .mem base ∧ (0 < ty.size width → (fst'.frame.slots t).toNat + o = base)
 
-/-- The code that finds an atom leaves its value where `AtomFound` says: a literal is an
-immediate, a variable in a slot is its slot or two, and a variable in the data block is its cell,
-whose address goes to a fresh slot. -/
+/-- The code that finds an atom leaves its value where `AtomFound` says. -/
 theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
     {code : Flat.Stmt} {src : Src} {ty : Ty}
@@ -383,9 +366,8 @@ theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc m
 
 /-! ## Destinations a copy can write -/
 
-/-- A path's home lies inside its root cell's bytes: the cell is at some index, lives in memory
-from `base`, may be written when the home may, and the home's bytes lie between `base` and the
-cell's end. -/
+/-- A path's home lies inside the bytes of its root cell, which lives in memory and may be
+written when the home may. -/
 theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
@@ -438,9 +420,7 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
     exact ⟨by omega, within⟩
 
 /-- A destination in memory and the whole bytes of a cell of the destination's type share none,
-or are the same bytes. Fresh storage shares no byte with a cell. A place lies in its root cell,
-which may be written and so shares no byte with another cell, and when it is the same cell, the
-place has the cell's type and so is the whole cell. -/
+or are the same bytes. -/
 theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
     (ready : StoreReady run scope alloc st fst ty (.mem b p) target) {j : Nat} {c : Cell} {x y : Nat}

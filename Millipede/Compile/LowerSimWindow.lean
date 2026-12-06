@@ -5,10 +5,8 @@ public import Millipede.Compile.LowerSimBytes
 /-!
 # The bytes of a part of a value
 
-A field of a structure or an element of an array is a run of the value's bytes, `Ty.encodeIn`, at
-the part's offset, and replacing the part replaces just those bytes. `encodeIn_field` and
-`encodeIn_elem` give the bytes as a prefix, the part's bytes and a suffix, and `Ty.encodeIn_set`
-composes them along a path.
+A field or an element of a value is a run of the value's bytes at the part's offset, and
+replacing the part replaces just those bytes, along a whole path by `Ty.encodeIn_set`.
 -/
 
 @[expose] public section
@@ -125,9 +123,8 @@ theorem encodeIn_field {fields : TyList} {name : Bool} {elems : List Val} {bytes
     (Ty.encodeIn_length width homeOf fty e eb heb).symm
   simp [Ty.encodeIn, replace e' eb' h', split, same]
 
-/-- A value has a part at every list of field and element numbers that `selAddr` accepts, whose
-bytes lie between a prefix that ends at the part's address and a suffix, and replacing the part
-replaces just those bytes. -/
+/-- A value has a part at every path that `selAddr` accepts, whose bytes follow a prefix ending
+at the part's address, and replacing the part replaces just those bytes. -/
 theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : List UInt8)
     (addr : Nat) (found : Nat × Ty),
     Ty.encodeIn width homeOf ty v = some bytes → selAddr width ty addr sel = some found →
