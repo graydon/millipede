@@ -258,7 +258,7 @@ structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid
 
 /-- The code that finds an atom leaves its value where `AtomFound` says. -/
 theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
     {code : Flat.Stmt} {src : Src} {ty : Ty}
     (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {v : Val}
     (value : a.eval width st.cells = some v) :
@@ -345,7 +345,7 @@ theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc m
 
 /-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
 theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
@@ -368,7 +368,7 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
 
 /-- A destination in memory does not wrap and its bytes may be written. -/
 theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
     (ready : StoreReady run scope alloc st fst ty (.mem a o) target) (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
       fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
@@ -396,7 +396,7 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
 
 /-- A destination in memory and a whole cell of its type share no byte or are the same bytes. -/
 theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
     (ready : StoreReady run scope alloc st fst ty (.mem b p) target) {j : Nat} {c : Cell} {x y : Nat}
     (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x) (cty : c.ty = ty)
     (at_ : 0 < ty.size width → y = x) :
@@ -429,7 +429,7 @@ theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {allo
 
 /-- A found atom can be copied to a destination that may receive its value. -/
 theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
-    {code : Flat.Stmt} {st : Core.State} {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val}
+    {code : Flat.Stmt} {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val}
     {src : Src} {dest : Dest} {target : Target}
     (found : AtomFound run scope alloc mid code fst fst' ty v src)
     (ready : StoreReady run scope mid st fst' ty dest target) :
@@ -478,7 +478,7 @@ theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc
 
 /-- `toDest` stores the word that `make` computes at the destination. -/
 theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
     {target : Target} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
     (ready : StoreReady run scope mid st fst ty dest target)
     (admits : ty.admits width v = true) (isWord : wordOf (homeIn run scope) ty v = some word)

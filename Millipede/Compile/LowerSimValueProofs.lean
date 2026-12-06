@@ -20,7 +20,7 @@ open Millipede.Core
 
 /-- What a term that stores a value starts from, after its tick. Proof-only evidence. -/
 structure TermStart {width : Width} (run : Run width) (scope : Scope) (alloc after : Alloc)
-    (st : Core.State) (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
+    (st : State) (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
     Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
@@ -31,7 +31,7 @@ structure TermStart {width : Width} (run : Run width) (scope : Scope) (alloc aft
 
 /-- A term with a type starts, after its tick, as `TermStart` says. -/
 theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
-    {target : Target} {st : Core.State} {fst : Flat.State width.bits} {ty : Ty}
+    {target : Target} {st : State} {fst : Flat.State width.bits} {ty : Ty}
     (before : Before run low chk e target st fst) (typed : chk.ty = some ty) :
     TermStart run low.scope low.before low.after st.tick { fst with cost := fst.cost + 1 } ty
       low.dest target :=
@@ -40,7 +40,7 @@ theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Ch
 
 /-- Code that changes only temporaries keeps what the term starts from, and is a `Prefix`. -/
 theorem TermStart.prefixed {width : Width} {run : Run width} {scope : Scope}
-    {alloc mid after : Alloc} {st : Core.State} {fst fst' : Flat.State width.bits} {ty : Ty}
+    {alloc mid after : Alloc} {st : State} {fst fst' : Flat.State width.bits} {ty : Ty}
     {dest : Dest} {target : Target} (start : TermStart run scope alloc after st fst ty dest target)
     (fresh : OnlyFresh alloc fst fst') (first : Alloc.Grows alloc mid)
     (rest : Alloc.Grows mid after) :
@@ -144,7 +144,7 @@ theorem Holds.scalar_lt {width : Width} {homeOf : Path → Option PathHome}
 
 /-- An atom whose value is a scalar has a number below its type's size. -/
 theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
     {s : Scalar} {n : Nat} (value : a.eval width st.cells = some (.scalar s n)) :
     n < s.size width := by
   cases a with
@@ -157,7 +157,7 @@ theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : A
 
 /-- The slot `atomOperand` gives an atom was allocated before the lowering after it. -/
 theorem atomOperand_below {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
     {code : Flat.Stmt} {k : Nat}
     (lowered : atomOperand scope a alloc = .ok ((code, .slot k), after)) : k < after.nextSlot := by
   simp only [atomOperand, M.bind_ok] at lowered
@@ -233,7 +233,7 @@ structure Operands {width : Width} (alloc : Alloc) (fst fst' : Flat.State width.
 
 /-- The code of two scalar operands runs one after the other, and both keep their words. -/
 theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc m₁ m₂ : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {lhs rhs : Atom} {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {s : Scalar} {x y : Nat}
     (h₁ : atomOperand scope lhs alloc = .ok ((c₁, a), m₁))
     (h₂ : atomOperand scope rhs m₁ = .ok ((c₂, b), m₂))

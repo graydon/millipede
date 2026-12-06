@@ -9,13 +9,20 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 . "$root/scripts/lib/modularity-patterns.sh"
+# Only the documents of doc/agents/ are left out, which describe the patterns in prose; a Lean file,
+# a script or a lakefile there is read like any other (`:!doc/agents/*` once left out every file
+# there, Lean files included).
 scope=(-- '*.lean' '*.sh' '*.py' '*.toml' '*.md' '*.json'
   ':!scripts/test-modularity.sh' ':!scripts/lib/modularity-patterns.sh'
-  ':!scripts/precommit-modularity.sh' ':!doc/agents/*')
+  ':!scripts/precommit-modularity.sh' ':!doc/agents/*.md')
+# Every diff is read as text, without the conversions or external programs that git attributes or
+# configuration can attach to a path, which would print "Binary files differ" or other text in place
+# of the lines a change adds.
+plain=(--text --no-textconv --no-ext-diff)
 if [ $# -eq 2 ]; then
-  diff_output=$(git diff --unified=0 "$1" "$2" "${scope[@]}")
+  diff_output=$(git diff "${plain[@]}" --unified=0 "$1" "$2" "${scope[@]}")
 else
-  diff_output=$(git diff --cached --unified=0 "${scope[@]}")
+  diff_output=$(git diff "${plain[@]}" --cached --unified=0 "${scope[@]}")
 fi
 added=$(printf '%s\n' "$diff_output" | grep -E '^\+[^+]' || true)
 hits=""
@@ -43,16 +50,100 @@ else
   links=$(git diff --cached --raw --no-abbrev --diff-filter=ACMRT | awk '$2 == "120000" { print $NF }')
 fi
 [ -n "$links" ] && hits="$hits\nsymbolic links (the checks cannot vouch for their targets):\n$links"
+# the same read safely: `tr` above splits a name holding a newline into two plain-looking lines, so
+# each name the change adds or modifies is read whole, separated by NUL, and refused when it holds
+# anything but plain characters
+odd_names=""
+while IFS= read -r -d '' path; do
+  case "$path" in
+    *[!A-Za-z0-9_./+-]*|'') odd_names="$odd_names$(printf '%q' "$path")"$'\n' ;;
+  esac
+done < <(if [ $# -eq 2 ]; then git diff -z --name-only --diff-filter=ACMRTUXB "$1" "$2"; else git diff --cached -z --name-only --diff-filter=ACMRTUXB; fi)
+[ -n "$odd_names" ] && hits="$hits\npaths with characters the checks cannot read, newlines included (use plain names):\n$odd_names"
+# and git's own quoting: a path git prints in quotes is one the checks cannot read
+if [ $# -eq 2 ]; then
+  quoted=$(git diff --name-only "$1" "$2" | grep -E '^"' || true)
+else
+  quoted=$(git diff --cached --name-only | grep -E '^"' || true)
+fi
+[ -n "$quoted" ] && hits="$hits\npaths git prints quoted (use plain names):\n$quoted"
+# a submodule the change adds, whose files the checks do not read
+if [ $# -eq 2 ]; then
+  gitlinks=$(git diff --raw --no-abbrev --diff-filter=ACMRT "$1" "$2" | awk '$2 == "160000" { print $NF }')
+else
+  gitlinks=$(git diff --cached --raw --no-abbrev --diff-filter=ACMRT | awk '$2 == "160000" { print $NF }')
+fi
+[ -n "$gitlinks" ] && hits="$hits\nsubmodules (the checks do not read their files):\n$gitlinks"
+# git attributes and submodule lists, which can make `git diff` hide the lines a change adds, run
+# filters on checkout, or bring in files the checks do not read
+attributes=$(printf '%s\n' "$every" | grep -E '(^|/)\.git(attributes|modules)$' || true)
+[ -n "$attributes" ] && hits="$hits\n.gitattributes or .gitmodules (they can hide a change from the checks):\n$attributes"
+# a Lean file outside the library and the scripts
+stray=$(printf '%s\n' "$every" | grep -E '\.lean$' | grep -vE '^(Millipede\.lean|Millipede/.+|scripts/.+)$' || true)
+[ -n "$stray" ] && hits="$hits\nLean files outside Millipede/ and scripts/:\n$stray"
+# a lakefile that builds or loads code from outside Millipede/: the lines it adds, and the roots of
+# its libraries and executables as it is after the change
+if printf '%s\n' "$every" | grep -qxE 'lakefile\.toml'; then
+  if [ $# -eq 2 ]; then
+    lake_added=$(git diff "${plain[@]}" --unified=0 "$1" "$2" -- lakefile.toml | grep -E '^\+[^+]' || true)
+    lake_content=$(git show --no-textconv "$2:lakefile.toml")
+  else
+    lake_added=$(git diff "${plain[@]}" --cached --unified=0 -- lakefile.toml | grep -E '^\+[^+]' || true)
+    lake_content=$(git show --no-textconv ":lakefile.toml")
+  fi
+  for pattern in "${lakefile_patterns[@]}"; do
+    found=$(printf '%s\n' "$lake_added" | grep -E -- "$pattern" || true)
+    [ -n "$found" ] && hits="$hits\nthe lakefile builds or loads code from outside Millipede/ ('$pattern'):\n$found"
+  done
+  if ! roots=$(printf '%s\n' "$lake_content" | perl "$root/scripts/lib/lakefile-roots.pl"); then
+    hits="$hits\nthe lakefile has a library or executable whose root is outside Millipede/:\n$roots"
+  fi
+fi
+if printf '%s\n' "$every" | grep -qE '(^|/)lakefile\.lean$'; then
+  hits="$hits\na lakefile.lean, which Lake reads before lakefile.toml"
+fi
 for file in $changed; do
-  if [ $# -eq 2 ]; then content=$(git show "$2:$file"); else content=$(git show ":$file"); fi
+  if [ $# -eq 2 ]; then content=$(git show --no-textconv "$2:$file"); else content=$(git show --no-textconv ":$file"); fi
   if ! printf '%s' "$content" | perl -0777 -ne 'exit 1 if /(^|\n)[ \t]*(public[ \t\n]+)?(meta[ \t\n]+)?import(\s|\/-.*?-\/|--[^\n]*\n)+all\b/s' \
      || ! printf '%s' "$content" | perl -0777 -ne 's{(--[^\n]*)|(/-.*?-/)}{ }gs; exit 1 if /\bimport\s+all\b/s'; then
     hits="$hits\nan import of private bodies (import all) in $file"
   fi
   if [ $# -eq 2 ]; then
-    file_added=$(git diff --unified=0 "$1" "$2" -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
+    file_added=$(git diff "${plain[@]}" --unified=0 "$1" "$2" -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
   else
-    file_added=$(git diff --cached --unified=0 -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
+    file_added=$(git diff "${plain[@]}" --cached --unified=0 -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
+  fi
+  # input and output on files and processes outside the files listed in `io_exempt`
+  if ! printf '%s\n' "$file" | grep -qE "$io_exempt"; then
+    for pattern in "${io_patterns[@]}"; do
+      found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
+      [ -n "$found" ] && hits="$hits\ninput and output on files or processes ('$pattern') in $file:\n$found"
+    done
+  fi
+  if ! printf '%s\n' "$file" | grep -qE "$meta_exempt"; then
+    # meta code split across lines, read in the whole file as it is after the change
+    if ! printf '%s' "$content" | perl -0777 -ne "exit 1 if /${meta_multiline[0]}/s" \
+       || ! printf '%s' "$content" | perl -0777 -ne "s{(--[^\n]*)|(/-.*?-/)}{ }gs; exit 1 if /${meta_multiline[1]}/s"; then
+      hits="$hits\nmeta code outside Millipede/Meta/, across lines, in $file"
+    fi
+    # the elaborator's state by its short name, in a file that opens, enters or imports Lean
+    if printf '%s\n' "$content" | grep -qE "$lean_open_marker"; then
+      for pattern in "${lean_open_patterns[@]}"; do
+        found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
+        [ -n "$found" ] && hits="$hits\nthe elaborator's state outside Millipede/Meta/ ('$pattern') in $file:\n$found"
+      done
+    fi
+    # `getThe`, except in a list of simp lemmas of the file of `getthe_exempt`
+    found=$(printf '%s\n' "$file_added" | grep -E -- "$getthe_pattern" || true)
+    if printf '%s\n' "$file" | grep -qE "$getthe_exempt"; then
+      found=$(printf '%s\n' "$found" | grep -vE -- "$getthe_simp_line" || true)
+    fi
+    [ -n "$found" ] && hits="$hits\nmeta code outside Millipede/Meta/ ('$getthe_pattern') in $file:\n$found"
+    # `Core.State` outside the files of `core_state_exempt`
+    if ! printf '%s\n' "$file" | grep -qE "$core_state_exempt"; then
+      found=$(printf '%s\n' "$file_added" | perl -ne "print if /$core_state_pcre/")
+      [ -n "$found" ] && hits="$hits\nCore.State, which may be the elaborator's, outside Millipede/Meta/ in $file:\n$found"
+    fi
   fi
   if ! printf '%s\n' "$file" | grep -qE "$import_exempt"; then
     for pattern in "${import_patterns[@]}"; do

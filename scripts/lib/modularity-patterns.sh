@@ -31,6 +31,9 @@ patterns=(
   'ProgramCode\.Ok\b|program\.Ok\b'
   '∀ decl ∈ CompiledUnit\.exports run\.units'
   '∀ \(?sym( : String\)?)?,[[:space:]]*[[:alnum:]_.]*Realises\b'
+  # the same with any name for the bound symbol, which the pattern above, kept as it was, matches
+  # only for `sym`
+  '∀[[:space:]]*\(?[[:alnum:]_]+([[:space:]]*:[[:space:]]*String)?\)?[[:space:]]*,[[:space:]]*[[:alnum:]_.]*Realises\b'
   # the inliner's premises about the meanings of every callee, imports included, given as build
   # data rather than taken from the callees' own conclusions
   'Premises program\.coreCtx'
@@ -73,6 +76,85 @@ meta_patterns=(
   '\bunsafe(Base|E)?IO\b|\bunsafeCast\b'
   # code run when a program starts or a module is loaded
   '@\[[^]]*\b(init|builtin_init)\b'
+  # the same and code implemented elsewhere, however the attribute is spaced or given: `@[ extern`,
+  # `attribute [init f] x`, `public initialize`, `private initialize`, and an attribute whose
+  # name starts a line of its own, as in `@[` followed by `init f]` on the next line
+  '@\[[^]]*\b(extern|export|implemented_by)\b'
+  '\battribute[[:space:]]*\[[^]]*\b(init|builtin_init|extern|export|implemented_by)\b'
+  '\b(builtin_)?initialize\b'
+  '^[[:space:]]*(init|builtin_init|implemented_by)[[:space:]]+[A-Za-z_]'
+  '^[[:space:]]*(extern|export)[[:space:]]*("|[0-9]|$)'
+  # simplification procedures, which run elaborator code inside `simp` and can replace the
+  # environment, and the elaborator's state they would reach. `Core.State` is refused by
+  # `core_state_pcre` below, which both scanners apply to every Lean file outside Millipede/Meta/
+  # but the five files of `core_state_exempt` that use Millipede's own `Core.State`; in those,
+  # `lean_open_patterns`, also applied by both, refuses it as soon as the file mentions the word
+  # `Lean` anywhere or imports the elaborator.
+  'simproc|Simproc|sevalproc|modifyThe|StateRefT'
+  # the same, spelled by the elaborator's full name; `getThe` is refused in every form through
+  # `getthe_pattern` below, which both scanners apply to every Lean file outside Millipede/Meta/,
+  # with the one exception of a simp lemma list in the file of `getthe_exempt`
+  '\bLean\.Core\b'
+  # `getThe` applied to anything, its argument on the same line or the next (only the bare name in
+  # a list of simp lemmas, followed by `,` or `]`, as the proofs use it to unfold `StateT`, is not)
+  '\bgetThe\b[[:space:]]*([^],[:space:]]|$)'
+  # escaped names, such as `«Lean».Core.State`, which can spell any name past the patterns
+  '«|»'
+  # `meta` at the end of a line, with the declaration it marks on the next
+  '\bmeta[[:space:]]*($|--|/-)'
+)
+
+# The elaborator's state and context by their short names, which Millipede's own `Core.State`
+# shares: the scanners apply these patterns to each Lean file outside Millipede/Meta/ that opens,
+# enters or imports Lean, where a short name can name the elaborator's (`core_state_pcre` below
+# refuses `Core.State` in every such file as well, except in the files it exempts, where this one
+# still applies).
+# The marker is any mention of the word `Lean` anywhere in the file (an `open Lean in` inside a
+# term, or `open` and `Lean` on two lines, included) or an import of the elaborator, which brings
+# Lean with it.
+lean_open_marker='\bLean\b|^[[:space:]]*(public[[:space:]]+)?(meta[[:space:]]+)?import[[:space:]]+(Lean|Millipede\.Meta)\b|^[[:space:]]*(open|namespace|export|section)\b.*\bLean\b'
+lean_open_patterns=(
+  '\bCore\.(State|Context|Cache|CoreM|Exception)\b|\b(Meta|Elab|Term|Command|Tactic)\.(State|Context|SavedState)\b'
+)
+
+# `Core.State` in every spelling, refused (a perl pattern) in each Lean file outside
+# Millipede/Meta/ except the files of `core_state_exempt`, which use Millipede's own `Core.State`
+# and neither mention Lean nor import the elaborator; `lean_open_patterns` still applies to them,
+# and refuses it there as soon as the file mentions Lean or imports the elaborator.
+core_state_pcre='Core\.State'
+
+# `getThe` in any form, refused in each Lean file outside Millipede/Meta/ except the one file of
+# `getthe_exempt`, whose proofs name it in a list of simp lemmas to unfold Lean's `StateT`; there
+# every line that holds `getThe` must start a list of lemmas of `simp` (`getthe_simp_line`), and
+# the pattern of `meta_patterns` for `getThe` applied to anything still refuses every other use.
+getthe_pattern='getThe'
+getthe_exempt='^Millipede/Compile/LowerSimAlloc\.lean$'
+getthe_simp_line='^[[:space:]]*(simp|simp only|simp_all|dsimp|dsimp only)[[:space:]]*\['
+core_state_exempt='^Millipede/(Compile/LowerSimFresh|Compile/LowerSimInv|Compile/LowerSimReturn|Compile/LowerSimScope|Tests/LowerSimCheck)\.lean$'
+
+# The same refusals read across lines, for a declaration or an attribute split over several lines
+# such as `@[` and `init f]`, or `meta` and `def`. The scanners apply these perl patterns to the
+# whole of each Lean file whose path does not match `meta_exempt`, with comments removed for the
+# second (the first also finds an attribute behind a comment).
+meta_multiline=(
+  '@\[[^\]]*\b(init|builtin_init|extern|export|implemented_by)\b'
+  '\bmeta\b(?!\s+import\b)'
+)
+
+# Input and output on files and processes, which a module could use at elaboration or load time to
+# read another module's private part or to run a child `lean`, is refused in every Lean file except
+# these: the writing and reading of objects, the two executables' mains and the scripts' mains.
+io_exempt='^(Millipede/Object/Emit\.lean|Millipede/Object/Main\.lean|Millipede/Tests/E2EMain\.lean|scripts/elf/WriteObjects\.lean|scripts/select/WriteObject\.lean|scripts/abi/Gen\.lean)$'
+io_patterns=(
+  '\bIO\.(Process|FS|Prim)\b|\b(FS|Process)\.[A-Za-z]|^[[:space:]]*open\b.*\b(IO|FS|Process)\b'
+)
+
+# A lakefile that builds or loads code from outside Millipede/: a dependency, another source
+# directory, more modules by glob, extra arguments to `lean`, a plugin or a shared library to load.
+# The scanners refuse each line of lakefile.toml that matches; the roots and names of its libraries
+# and executables are checked separately.
+lakefile_patterns=(
+  '\brequire\b|\bsrcDir\b|\bglobs\b|[Aa]rgs\b|load-dynlib|plugin|dynlib|extern_lib|input_file|input_dir|extraDepTargets|\bneeds\b|buildDir|packagesDir'
 )
 
 # Loading modules at run time, which reads what an `import` would not show when combined with the

@@ -124,6 +124,40 @@ do what a C compiler would do, and preserve modularity.
   quotations, and every `syntax`, `macro` and `macro_rules` that is not a one-line tactic form.
   Tactic macros are kept because a tactic only builds a proof, which the kernel and `checkSealed`
   judge.
+- Meta code is also audited from what the build made, not only from the source's spelling. The
+  hourly audit kept finding spellings the line scanners missed: a simplification procedure that
+  runs elaborator code inside `simp` (one replaced the environment, another ran a child `lean`
+  that read another module's private part), `public` and `private initialize`, `attribute [init
+  …]`, an attribute or `meta` split across lines, and `@[ extern`. The scanners now refuse those
+  spellings too, but the defence that does not depend on spelling is `scripts/test-meta-audit.sh`:
+  `scripts/lib/Statements.lean --audit-code` imports every module of the library outside
+  `Millipede/Meta/` with its private part and refuses a constant whose type or definition
+  mentions the elaborator (any constant of a module of `Lean` or `Lake`), input and output outside
+  the executables' entry points, an `unsafe` constant, a load-time, foreign or exported
+  implementation, a direct import of Lean, and any write to an environment extension not listed
+  in `scripts/lib/code-audit-extensions.txt`, which is how a registered simplification procedure
+  or any other registry write is found whatever it is called. Its seeded run compiles one module
+  per refusal and a clean module outside the repository. The reader lives in `Statements.lean`
+  because that is the one Lean file outside the elaborator allowed to load modules, and the hooks
+  that check an agent's commits run the main checkout's scanners, which would refuse a new one.
+- The scanners read what git hides or splits. A path holding a newline was split into two
+  plain-looking names by `-z | tr`, so names are now read NUL-separated and whole; a
+  `.gitattributes` with `-diff` made `git diff` print "Binary files differ", so every diff the
+  scanners read is `--text --no-textconv --no-ext-diff` and `.gitattributes` and `.gitmodules`
+  are refused, as are submodules; `:!doc/agents/*` also left out Lean files there, so only the
+  documents are left out and a Lean file outside `Millipede/` and `scripts/` is refused. Input and
+  output on files and processes is refused outside the object writer, the two executables' mains
+  and the scripts' mains, and the lakefile may build only modules under `Millipede`, with no
+  dependency, source directory, glob, extra arguments, plugin or shared library. The statement
+  about every symbol's realisation is refused under any binder name. `scripts/test-scan-seeds.sh`
+  plants each of these in a clone and checks that the full scan and the pre-commit scan, on the
+  index and on a range of commits, refuse each one.
+- Millipede's own `Core.State` shares the short name of the elaborator's, so the refusal of
+  `Core.State` applies to every file but the five proof files that use Millipede's, and in those
+  the elaborator's state is still refused as soon as the file mentions `Lean` or imports the
+  elaborator; `getThe` is refused everywhere but in a simp lemma list of
+  `Compile/LowerSimAlloc.lean`. A new file that uses Millipede's `Core.State` is added to
+  `core_state_exempt` by an audited edit.
 
 - Modularity was declared closed when an independent closure audit found no whole-program route
   within the threat model above, after eight audits whose findings were each fixed with a test

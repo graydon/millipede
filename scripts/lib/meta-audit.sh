@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# The audit of meta code from what the build made, independent of how the source is spelled: every
+# module of the library outside Millipede/Meta/ is built and read by scripts/lib/Statements.lean
+# with `--audit-code`, which refuses code run at elaboration or load time (elaborator types, input
+# and output, load-time and foreign-code attributes, unsafe constants, imports of Lean and writes
+# to any environment extension not listed in scripts/lib/code-audit-extensions.txt). It complements
+# the line scanners of scripts/lib/modularity-patterns.sh, which each new spelling escapes.
+# scripts/test-meta-audit.sh runs it in the gate.
+#
+# Seeded check: `--seed` compiles, outside the repository, one module for each refusal (and a clean
+# module that uses the kinds of declaration the library does), audits them, and fails unless every
+# seeded module is refused for its reason and the clean one is not. A seed is refused by name, so
+# a check that stops firing shows as the seed it no longer catches.
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+reader=scripts/lib/Statements.lean
+allowed=scripts/lib/code-audit-extensions.txt
+
+if [ "${1:-}" != "--seed" ]; then
+  # every tracked Lean file of the library outside the elaborator, read whole (NUL-separated)
+  modules=()
+  while IFS= read -r -d '' path; do
+    case "$path" in
+      Millipede/Meta/*|Millipede/Meta.lean) continue ;;
+      *[!A-Za-z0-9_./]*) echo "meta-audit: a path that is not a module name: $(printf '%q' "$path")"; exit 1 ;;
+    esac
+    module=${path%.lean}
+    modules+=("${module//\//.}")
+  done < <(git ls-files -z 'Millipede.lean' 'Millipede/*.lean')
+  if [ ${#modules[@]} -eq 0 ]; then echo "meta-audit: no modules"; exit 1; fi
+  if ! build_log=$(lake build "${modules[@]}" 2>&1); then
+    printf '%s\n' "$build_log" | grep -E 'error' | head -20
+    echo "meta-audit: red (the library does not build)"
+    exit 1
+  fi
+  if lake env lean --run "$reader" --audit-code "${modules[@]}" <"$allowed"; then
+    echo "meta-audit: ok"
+    exit 0
+  fi
+  echo "meta-audit: red"
+  exit 1
+fi
+
+# --seed: each seeded module, the reason it must be refused for, and its source
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+seeds=()
+seed() { seeds+=("$1|$2"); cat >"$work/$1.lean"; }
+
+seed SeedSimproc 'adds .* entries to the extension Lean.Meta.Simp.simprocDeclExt' <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Lean Meta Simp
+simproc seedSp (Nat.succ _) := fun _ => do
+  modifyThe Core.State fun s => { s with env := s.env }
+  return .continue
+EOF
+seed SeedElabType 'mentions Lean.Environment, a part of the elaborator' <<'EOF'
+module
+public import Millipede.Meta
+public section
+def seedHasMain (env : Lean.Environment) : Bool := env.contains `main
+EOF
+seed SeedInitialize 'runs code when it is loaded' <<'EOF'
+module
+public section
+public initialize pure ()
+EOF
+seed SeedAttrInit 'is run when its module is loaded' <<'EOF'
+module
+public section
+def seedSayHi : IO Nat := pure 5
+opaque seedFive : Nat
+attribute [init seedSayHi] seedFive
+EOF
+seed SeedExtern 'is implemented outside Lean' <<'EOF'
+module
+public section
+@[ extern "seed_read"]
+opaque seedRead (n : Nat) : Nat
+EOF
+seed SeedImplementedBy 'is implemented by other code' <<'EOF'
+module
+public section
+def seedImpl (n : Nat) : Nat := n + 1
+@[implemented_by seedImpl] opaque seedSpec (n : Nat) : Nat
+EOF
+seed SeedExport 'is exported to C' <<'EOF'
+module
+public section
+@[export seed_exported] def seedExported (n : Nat) : Nat := n
+EOF
+seed SeedUnsafe 'is unsafe' <<'EOF'
+module
+public section
+unsafe def seedUnsafe (n : Nat) : Nat := n
+EOF
+seed SeedIOType 'has a type that performs input and output' <<'EOF'
+module
+public section
+def seedPrint : IO Unit := pure ()
+EOF
+seed SeedIOValue 'mentions IO.FS.writeFile, which performs input and output' <<'EOF'
+module
+public section
+def seedWrite : Nat := (fun (_ : IO Unit) => 1) (IO.FS.writeFile "/dev/null" "")
+EOF
+seed SeedImportLean 'imports Lean, a part of the elaborator' <<'EOF'
+module
+public import Lean
+EOF
+seed SeedExtension 'adds .* entries to the extension' <<'EOF'
+module
+public section
+@[deprecated "seed" (since := "2026-01-01")] def seedOld : Nat := 1
+EOF
+# the clean module: the kinds of declaration the library uses, which must pass
+cat >"$work/SeedClean.lean" <<'EOF'
+module
+@[expose] public section
+namespace SeedClean
+inductive Shape where
+  | dot
+  | line (n : Nat)
+  deriving Repr, DecidableEq, BEq, Hashable, Inhabited
+structure Box where
+  width : Nat
+  height : Nat
+  deriving Repr, DecidableEq
+@[simp] def Box.area (b : Box) : Nat := b.width * b.height
+@[reducible] def Size := Nat
+instance : Inhabited Box := ⟨⟨1, 1⟩⟩
+def sum : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + sum xs
+def halve (n : Nat) : Nat := if n < 2 then 0 else 1 + halve (n - 2)
+termination_by n
+decreasing_by omega
+mutual
+def isEven : Nat → Bool
+  | 0 => true
+  | n + 1 => isOdd n
+def isOdd : Nat → Bool
+  | 0 => false
+  | n + 1 => isEven n
+end
+@[grind =] theorem sum_nil : sum [] = 0 := rfl
+theorem area_comm (b : Box) : b.area = b.height * b.width := by
+  simp [Nat.mul_comm]
+example : isEven 4 = true := by decide
+abbrev Pair := Nat × Nat
+noncomputable def pick (p : Pair) : Nat := Classical.choice ⟨p.1⟩
+end SeedClean
+EOF
+
+names=()
+for entry in "${seeds[@]}"; do names+=("${entry%%|*}"); done
+names+=(SeedClean)
+# compile the seeded modules outside the repository, against the built library
+compiled=$(lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"
+  for m in "$@"; do lean --root="$dir" -o "$dir/$m.olean" "$dir/$m.lean" || { echo "seed $m does not compile"; exit 1; }; done' \
+  _ "$work" "${names[@]}" 2>&1) || { printf '%s\n' "$compiled"; echo "meta-audit: BROKEN SEED (a seeded module does not compile)"; exit 0; }
+output=$(lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"; lean --run "$@"' \
+  _ "$work" "$reader" --audit-code "${names[@]}" <"$allowed" 2>&1)
+missed=0
+for entry in "${seeds[@]}"; do
+  name=${entry%%|*}
+  reason=${entry#*|}
+  if ! printf '%s\n' "$output" | grep -qE "^CODE $name: .*$reason"; then
+    echo "meta-audit: the seeded $name was not refused for: $reason"
+    missed=$((missed + 1))
+  fi
+done
+if printf '%s\n' "$output" | grep -qE '^CODE SeedClean:'; then
+  echo "meta-audit: the clean seeded module was refused:"
+  printf '%s\n' "$output" | grep -E '^CODE SeedClean:'
+  missed=$((missed + 1))
+fi
+if [ "$missed" = 0 ]; then
+  echo "meta-audit: red (seeded: each of the ${#seeds[@]} seeded modules was refused for its reason, the clean one was not)"
+  exit 1
+fi
+printf '%s\n' "$output" | tail -40
+echo "meta-audit: BROKEN CHECK ($missed seeds not caught as expected)"
+exit 0
