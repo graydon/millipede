@@ -227,6 +227,11 @@ do what a C compiler would do, and preserve modularity.
 
 ## Targets
 
+- The compiler stays under 50,000 lines (`scripts/loc.sh`), as WORKING.md requires. Main reached
+  49,755 with x86-64 and AArch64, so the RISC-V 64 target lands only together with a shrinking of
+  `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
+  layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
+  room in the same way.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
