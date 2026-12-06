@@ -464,7 +464,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
           fits := fitsAll
           typed := typedBody
           borrowed := ⟨_, borrowBody⟩
-          agrees := before.agrees.push ty vhome true .local
+          agrees := before.agrees.push ty vhome rfl
           callees := before.callees.mono (by sites_within)
           inv := invBody
           sound := fun visit mem => soundLet visit

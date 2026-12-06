@@ -438,3 +438,6 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
+  call number that does not, because an enum's encoding holds its tag in one word and Core gives
+  no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.

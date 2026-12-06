@@ -6,6 +6,7 @@ public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimFn
+public import Millipede.Compile.LowerSimBuild
 
 /-!
 # lower's correctness from its parts
@@ -64,12 +65,6 @@ def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice 
 /-- The length of an array or slice place is put in the destination. -/
 def Len.Statement : Prop := ∀ width p, ExpSim width (.len p)
 
-/-- A structure or array built from atoms is encoded at the destination. -/
-def Mk.Statement : Prop := ∀ width ty args, ExpSim width (.mk ty args)
-
-/-- An enum value built from a constructor and a payload atom is encoded at the destination. -/
-def Ctor.Statement : Prop := ∀ width ty tag payload, ExpSim width (.ctor ty tag payload)
-
 /-- A `match` on an enum simulates when its arms do. -/
 def MatchEnum.Statement : Prop :=
   ∀ width scrut arms, ArmsSim width arms → ExpSim width (.matchEnum scrut arms)
@@ -95,10 +90,6 @@ structure Parts : Prop where
   slice : Slice.Statement
   /-- lengths -/
   len : Len.Statement
-  /-- structures and arrays -/
-  build : Mk.Statement
-  /-- enum constructors -/
-  ctor : Ctor.Statement
   /-- calls -/
   call : Call.Statement
   /-- assignments -/
@@ -119,8 +110,8 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .borrow2 p q => parts.borrow2 width p q
   | .slice exclusive p lo hi => parts.slice width exclusive p lo hi
   | .len p => parts.len width p
-  | .mk ty args => parts.build width ty args
-  | .ctor ty tag payload => parts.ctor width ty tag payload
+  | .mk ty args => mk_sim width ty args
+  | .ctor ty tag payload => ctor_sim width ty tag payload
   | .call callee sig args => parts.call width callee sig args
   | .letIn _ bound body =>
     letIn_sim width (expSim parts width bound) (expSim parts width body)

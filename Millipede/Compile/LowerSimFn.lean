@@ -468,7 +468,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     simp only at align
     rw [dataBytes]
     exact Nat.le_trans g.size (Layout.roundUp_ge _ _ (by omega))
-  obtain ⟨paramTys, fstP, reachP, invP⟩ := ok.paramsInv hen paramsOk
+  obtain ⟨paramTys, paramW, fstP, reachP, invP⟩ := ok.paramsInv hen paramsOk
     (fitsAt _ (g₂.trans (g₃.trans g₄)))
   -- the result's temporary, a fresh destination, and the code that clears its slots
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape tempOk
@@ -524,7 +524,11 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       typed
       borrowed := ⟨_, borrowOk⟩
       agrees := ⟨rfl, by simp [ctx, List.map_reverse, Function.comp_def, paramTys]; rfl, rfl, rfl,
-        (Entry.ofSig_classes convOk).2⟩
+        (Entry.ofSig_classes convOk).2, by
+          simp only [ctx, List.map_map, Function.comp_def]
+          rw [← paramTys, List.map_reverse, List.map_reverse, List.map_map]
+          congr 1
+          exact List.map_congr_left fun v h => by simp [paramW v h]⟩
       callees := ⟨premises.callees, premises.externs, premises.syscalls⟩
       inv := inv₂
       sound := fun visit mem => by
