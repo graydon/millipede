@@ -488,7 +488,7 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
   if args.size != info.params.length then
     throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
   let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
-  return .call info.name info.sym info.sig args info.result
+  return .call info.name info.callee info.sig args info.result
 
 end
 

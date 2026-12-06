@@ -143,8 +143,8 @@ inductive Ex where
   | read (p : Pl)
   /-- a structure, a pair or an array built from its fields or elements -/
   | mk (ty : MTy) (args : List Ex)
-  /-- the call of an earlier `mp def`; `fn` is its normal form, `sym` its symbol -/
-  | call (fn : Name) (sym : String) (sig : Sig) (args : List Ex) (res : MTy)
+  /-- the call of an earlier `mp def` or an extern; `fn` is its Lean name, `callee` what Core calls -/
+  | call (fn : Name) (callee : Callee) (sig : Sig) (args : List Ex) (res : MTy)
   /-- an `if` expression with a value -/
   | ite (cond : Ex) (thenBranch elseBranch : Ex) (ty : MTy)
   /-- constructor `tag`, named `ctor`, of an enum type, with its payload -/
@@ -274,7 +274,7 @@ partial def genExp (g : GenEnv) : Ex → Exp
       .letIn .bool (.bin .lt s a (.lit s n)) (.ite (.var g.depth) (.atom a) (.atom (.lit s n)))
   | .read p => genPlace g p fun _ p => .read p
   | .mk ty args => genAtoms g args fun _ args => .mk ty.core args
-  | .call _ sym sig args _ => genAtoms g args fun _ args => .call (.fn sym) sig args
+  | .call _ callee sig args _ => genAtoms g args fun _ args => .call callee sig args
   | .ite c a b _ => genAtom g c fun g c => .ite c (genExp g a) (genExp g b)
   | .ctor ty tag _ payload => genAtom g payload fun _ a => .ctor ty.core tag a
   | .borrow x p => genPlace g p fun _ p => .borrow x p
@@ -286,6 +286,13 @@ partial def genAtom (g : GenEnv) (e : Ex) (k : GenEnv → Atom → Exp) : Exp :=
   | .var id _ _ => k g (.var (g.level id))
   | .lit s n => k g (.lit s n)
   | .unit => k g .unit
+  | _ => .letIn e.ty.core (genExp g e) (k g.push (.var g.depth))
+
+/-- Bind an expression to an atom whose value cannot change: a literal is its own atom, and
+anything else, a variable included, is copied into a fresh variable by a `let`. -/
+partial def genSnapshot (g : GenEnv) (e : Ex) (k : GenEnv → Atom → Exp) : Exp :=
+  match e with
+  | .lit s n => k g (.lit s n)
   | _ => .letIn e.ty.core (genExp g e) (k g.push (.var g.depth))
 
 /-- Bind a list of expressions to atoms, left to right. -/
@@ -318,8 +325,10 @@ partial def genStmt (g : GenEnv) : St → Exp
     genAtom g c fun g c => .ite c (genBlock g thenBlock) (genBlock g elseBlock)
   | .loop id _ s lo (.minLit e _ n) limit body =>
     -- `for i in lo...<min e n` runs to the static bound `n` and leaves when `e ≤ i`, so the
-    -- loop's bound is a literal and the interval analysis bounds the counter by it
-    genAtom g lo fun g lo => genAtom g e fun g e =>
+    -- loop's bound is a literal and the interval analysis bounds the counter by it; `e` is
+    -- evaluated once, into a fresh variable, before the loop, because the body may assign the
+    -- variables it reads
+    genAtom g lo fun g lo => genSnapshot g e fun g e =>
       let g' := g.bind id
       let i : Atom := .var (g'.level id)
       let guard : Exp := .letIn .bool (.bin .le s e i) (.ite (.var g'.depth) .brk (.atom .unit))

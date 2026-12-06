@@ -77,3 +77,11 @@ example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestN
 open Millipede.Core in
 example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestNs.chain.core
     [.u64 9] [] = some ⟨.u64 12, [], []⟩ := by decide
+
+/-! The run-time bound of a loop is read once, before the loop, even when the body assigns the
+variable it is read from. -/
+
+example : capped 1 = some 102 := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ capped.core [.u64 1] [] =
+    some ⟨.u64 102, [], []⟩ := by decide

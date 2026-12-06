@@ -41,6 +41,11 @@ structure FnInfo where
   hasEnsures : Bool
   /-- the declared bound on the instructions of one call -/
   costBound : Nat := 0
+  /-- for an extern, what Core calls: a C function or a system call -/
+  extern? : Option Callee := none
+  /-- whether the function calls an extern, directly or through its callees; such a function
+  has no normal form, because its meaning depends on the world -/
+  effectful : Bool := false
   deriving Inhabited
 
 /-- The extension that holds the record of every Millipede function, of this module and of the
@@ -55,10 +60,14 @@ initialize fnExt : SimplePersistentEnvExtension FnInfo (NameMap FnInfo) ←
 def findFn? (env : Environment) (name : Name) : Option FnInfo :=
   (fnExt.getState env).find? name
 
+/-- What Core calls for a function: an extern's C function or system call, or the function's
+symbol. -/
+def FnInfo.callee (info : FnInfo) : Callee := info.extern?.getD (.fn info.sym)
+
 /-- The records of the current module's functions, in order of definition. Only the last record
 of a function counts, because `mp prove` adds a new record when it proves a specification. -/
 def moduleFns (env : Environment) : List FnInfo :=
   let names := ((fnExt.getEntries env).reverse.map (·.name)).eraseDups
-  names.filterMap (findFn? env)
+  (names.filterMap (findFn? env)).filter (·.extern?.isNone)
 
 end Millipede.Meta

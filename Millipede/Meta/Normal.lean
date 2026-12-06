@@ -273,7 +273,7 @@ partial def nfCallStmt (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn : N
 partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
   | .letDecl _ name ty mutable (.call fn _ sig args _) =>
     if exclusiveCount sig > 0 then nfCallStmt ctx (some (name, ty, mutable)) fn sig args
-    else nfLet name ty mutable (.call fn "" sig args ty)
+    else nfLet name ty mutable (.call fn (.fn "") sig args ty)
   | .letDecl _ name ty mutable rhs => nfLet name ty mutable rhs
   | .assign p rhs => do
     let r ← nfExp rhs
