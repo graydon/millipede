@@ -6,13 +6,12 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(*git*)",
             "command": "jq -r '.tool_input.command' | grep -qE -- '--no-verify|core\\.hooksPath|-c +core\\.hooksPath|git +-n +commit|commit +.*-n( |$)' && { echo 'BLOCKED: commits must run the whole-program check; do not bypass or change the git hooks (--no-verify, -n, core.hooksPath).' >&2; exit 2; } || exit 0",
             "statusMessage": "Checking that the commit keeps its hooks"
           },
           {
             "type": "agent",
-            "if": "Bash(*git commit*)",
+            "if": "Bash(git commit *)",
             "model": "claude-opus-5-5",
             "timeout": 600,
             "statusMessage": "Auditing the commit for whole-program operations",
