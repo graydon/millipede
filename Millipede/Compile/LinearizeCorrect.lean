@@ -62,23 +62,14 @@ theorem findLabel_of_getElem? {L : Type} {code : List (Instr L)} {pc l : Nat}
   induction code generalizing pc with
   | nil => simp at h
   | cons instr code ih =>
+    rw [labelsOf_cons, List.nodup_append] at distinct
     cases pc with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-      subst h
-      simp [findLabel]
+    | zero => simp_all [findLabel]
     | succ pc =>
       simp only [List.getElem?_cons_succ] at h
-      rw [labelsOf_cons, List.nodup_append] at distinct
-      have found : findLabel code l = some pc := ih distinct.2.1 h
-      cases instr with
-      | label l' =>
-        have differ : l' ≠ l := by
-          intro same
-          subst same
-          exact distinct.2.2 l' (by simp [labelOf?]) l' (mem_labelsOf h) rfl
-        simp [findLabel, differ, found]
-      | _ => simp [findLabel, found]
+      have := ih distinct.2.1 h
+      have := mem_labelsOf h
+      cases instr <;> simp_all [findLabel, labelOf?]
 
 /-- The code of a statement uses label numbers from `next` on, places each of its labels once,
 and places only labels below the next unused number. -/
@@ -86,38 +77,28 @@ theorem stmt_labels (s : Stmt) (targets : List Nat) (next : Nat) :
     next ≤ (stmt s targets next).next ∧ (labelsOf (stmt s targets next).code).Nodup ∧
       ∀ l ∈ labelsOf (stmt s targets next).code, next ≤ l ∧ l < (stmt s targets next).next := by
   induction s generalizing targets next with
-  | br depth =>
-    simp only [stmt]
-    split <;> simp [labelOf?]
+  | br depth => simp only [stmt]; split <;> simp [labelOf?]
   | seq first second ihFirst ihSecond =>
-    have firstFacts := ihFirst targets next
-    have secondFacts := ihSecond targets (stmt first targets next).next
+    have := ihFirst targets next
+    have := ihSecond targets (stmt first targets next).next
     simp only [stmt]
     generalize stmt first targets next = firstOut at *
     generalize stmt second targets firstOut.next = secondOut at *
     simp only [labelsOf_append, List.nodup_append]
     grind
   | ite cond thenBranch elseBranch ihThen ihElse =>
-    have elseFacts := ihElse targets (next + 2)
-    have thenFacts := ihThen targets (stmt elseBranch targets (next + 2)).next
+    have := ihElse targets (next + 2)
+    have := ihThen targets (stmt elseBranch targets (next + 2)).next
     simp only [stmt]
     generalize stmt elseBranch targets (next + 2) = elseOut at *
     generalize stmt thenBranch targets elseOut.next = thenOut at *
-    simp only [labelsOf_cons, labelsOf_append, labelOf?, Option.toList_some, Option.toList_none,
-      labelsOf_nil, List.nodup_append, List.nodup_cons, List.nil_append, List.singleton_append]
+    simp [labelOf?, List.nodup_append]
     grind
-  | block body ih =>
-    have bodyFacts := ih (next :: targets) (next + 1)
+  | block body ih | loop body ih =>
+    have := ih (next :: targets) (next + 1)
     simp only [stmt]
     generalize stmt body (next :: targets) (next + 1) = bodyOut at *
-    simp only [labelsOf_cons, labelsOf_append, labelOf?, Option.toList_some, labelsOf_nil,
-      List.nodup_append, List.nodup_cons, List.append_nil]
-    grind
-  | loop body ih =>
-    have bodyFacts := ih (next :: targets) (next + 1)
-    simp only [stmt]
-    generalize stmt body (next :: targets) (next + 1) = bodyOut at *
-    simp only [labelsOf_cons, labelOf?, Option.toList_some, List.nodup_cons, List.singleton_append]
+    simp [labelOf?, List.nodup_append]
     grind
   | _ => simp [stmt, labelOf?]
 
@@ -128,29 +109,20 @@ def At {L : Type} (code : List (Instr L)) (pc : Nat) (piece : List (Instr L)) : 
   ∀ i, i < piece.length → code[pc + i]? = piece[i]?
 
 theorem At.left {L : Type} {code first second : List (Instr L)} {pc : Nat}
-    (h : At code pc (first ++ second)) : At code pc first := by
-  intro i hi
-  have := h i (by simp; omega)
-  rw [this, List.getElem?_append_left hi]
+    (h : At code pc (first ++ second)) : At code pc first := fun i hi => by
+  rw [h i (by simp; omega), List.getElem?_append_left hi]
 
 theorem At.right {L : Type} {code first second : List (Instr L)} {pc : Nat}
-    (h : At code pc (first ++ second)) : At code (pc + first.length) second := by
-  intro i hi
-  have := h (first.length + i) (by simp; omega)
-  rw [← Nat.add_assoc] at this
-  rw [this, List.getElem?_append_right (by omega)]
-  simp
+    (h : At code pc (first ++ second)) : At code (pc + first.length) second := fun i hi => by
+  simpa [Nat.add_assoc, List.getElem?_append_right] using h (first.length + i) (by simp; omega)
 
 theorem At.head {L : Type} {code piece : List (Instr L)} {instr : Instr L} {pc : Nat}
     (h : At code pc (instr :: piece)) : code[pc]? = some instr := by
   simpa using h 0 (by simp)
 
 theorem At.tail {L : Type} {code piece : List (Instr L)} {instr : Instr L} {pc : Nat}
-    (h : At code pc (instr :: piece)) : At code (pc + 1) piece := by
-  intro i hi
-  have := h (i + 1) (by simp; omega)
-  rw [show pc + (i + 1) = pc + 1 + i by omega] at this
-  simpa using this
+    (h : At code pc (instr :: piece)) : At code (pc + 1) piece := fun i hi => by
+  simpa [Nat.add_assoc, Nat.add_comm 1] using h (i + 1) (by simp; omega)
 
 /-! ## The simulation -/
 
@@ -192,11 +164,10 @@ def Reaches (lin : LinCode width) (start finish : Config Nat width) : Prop :=
 theorem Reaches.refl (lin : LinCode width) (config : Config Nat width) :
     Reaches lin config config := ⟨0, rfl⟩
 
-theorem Reaches.trans {lin : LinCode width} {start middle finish : Config Nat width} (first : Reaches lin start middle)
-    (second : Reaches lin middle finish) : Reaches lin start finish := by
-  obtain ⟨n, hn⟩ := first
-  obtain ⟨m, hm⟩ := second
-  exact ⟨n + m, by rw [Lin.runSteps_add, hn]; exact hm⟩
+theorem Reaches.trans {lin : LinCode width} {start middle finish : Config Nat width}
+    (first : Reaches lin start middle) (second : Reaches lin middle finish) :
+    Reaches lin start finish :=
+  let ⟨n, hn⟩ := first; let ⟨m, hm⟩ := second; ⟨n + m, by rw [Lin.runSteps_add, hn]; exact hm⟩
 
 theorem Reaches.single {lin : LinCode width}
     {state : Lin.State Nat width} {finish : Config Nat width}
@@ -230,17 +201,10 @@ theorem Matches.pre {lin : LinCode width}
     (rest : Matches lin targets middle pcEnd outcome) :
     Matches lin targets start pcEnd outcome := by
   cases outcome with
-  | normal st' =>
-    obtain ⟨addr, calls, reach⟩ := rest
-    exact ⟨addr, calls, first.trans reach⟩
-  | branch depth st' =>
-    obtain ⟨addr, reach⟩ := rest
-    refine ⟨addr, fun label pc hl hp => ?_⟩
-    obtain ⟨calls, reach⟩ := reach label pc hl hp
-    exact ⟨calls, first.trans reach⟩
-  | ret vals st' => exact first.trans rest
-  | stuck => trivial
-  | outOfFuel => trivial
+  | normal _ => exact ⟨rest.1, rest.2.imp fun _ => first.trans⟩
+  | branch _ _ => exact ⟨rest.1, fun l pc hl hp => (rest.2 l pc hl hp).imp fun _ => first.trans⟩
+  | ret _ _ => exact first.trans rest
+  | _ => trivial
 
 /-! ## Instructions that are not control -/
 
@@ -260,21 +224,13 @@ Flat's `Frame.setAll` does. -/
 theorem setVals_eq_setAll (frame : Flat.Frame width) (dsts : List Nat)
     (results : List (Word width)) (same : results.length = dsts.length) :
     Lin.setVals frame.slots dsts results = some (frame.setAll dsts results).slots := by
-  induction dsts generalizing frame results with
-  | nil => cases results <;> simp_all [Lin.setVals, Flat.Frame.setAll]
-  | cons dst dsts ih =>
-    cases results with
-    | nil => simp at same
-    | cons result results =>
-      simp only [List.length_cons, Nat.add_right_cancel_iff] at same
-      simp only [Lin.setVals, Flat.Frame.setAll]
-      exact ih (frame.set dst result) results same
+  induction dsts generalizing frame results <;> cases results <;>
+    simp_all [Lin.setVals, Flat.Frame.setAll]
 
 @[simp] theorem setAll_dataAddr (frame : Flat.Frame width) (dsts : List Nat)
     (results : List (Word width)) : (frame.setAll dsts results).dataAddr = frame.dataAddr := by
-  induction dsts generalizing frame results with
-  | nil => rfl
-  | cons dst dsts ih => cases results <;> simp [Flat.Frame.setAll, ih, Flat.Frame.set]
+  induction dsts generalizing frame results <;> cases results <;>
+    simp [Flat.Frame.setAll, Flat.Frame.set, *]
 
 /-- The Lin code of a call or system call does what Flat's `finishCall` says. -/
 theorem matches_finishCall {lin : LinCode width} {targets : List Nat} {st : Flat.State width}
@@ -317,9 +273,7 @@ theorem Matches.post {lin : LinCode width}
         (.running (toLin st' pcEnd calls))) :
     Matches lin targets start pcEnd outcome := by
   cases outcome with
-  | normal st' =>
-    obtain ⟨addr, calls, reach⟩ := rest
-    exact ⟨addr, calls, reach.trans (after st' calls)⟩
+  | normal st' => exact ⟨rest.1, rest.2.imp fun calls reach => reach.trans (after st' calls)⟩
   | _ => exact rest
 
 /-- A label instruction steps to the next index. -/
@@ -359,53 +313,6 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
   | succ fuel ih =>
     intro s targets next st pc calls hat addr
     cases s with
-    | skip =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      exact ⟨addr, calls, Reaches.refl ..⟩
-    | mov dst src =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      refine ⟨addr, calls, Reaches.single ?_⟩
-      simp [Lin.step, toLin, hat.head, Lin.State.next]
-    | bin dst op lhs rhs =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      refine ⟨addr, calls, Reaches.single ?_⟩
-      simp [Lin.step, toLin, hat.head, Lin.State.next]
-    | frameAddr dst offset =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      refine ⟨addr, calls, Reaches.single ?_⟩
-      simp [Lin.step, toLin, hat.head, Lin.State.next, setting, addr]
-    | load dst accessWidth addrOp offset =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      split
-      · trivial
-      · next value hload =>
-        refine ⟨addr, calls, Reaches.single ?_⟩
-        simp [Lin.step, toLin, hat.head, hload, Lin.State.next]
-    | store accessWidth addrOp offset src =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      split
-      · trivial
-      · next mem' hstore =>
-        refine ⟨addr, calls, Reaches.single ?_⟩
-        simp [Lin.step, toLin, hat.head, hstore]
-    | call sym args dsts =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      apply matches_finishCall addr
-      intro out hout _
-      simp [Lin.step, toLin, hat.head, setting, hout]
-    | syscall args dst =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      apply matches_finishCall addr
-      intro out hout _
-      simp [Lin.step, toLin, hat.head, setting, hout]
-    | ret vals =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      apply Reaches.single
-      simp [Lin.step, toLin, hat.head]
-    | tick n =>
-      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      refine ⟨addr, calls, Reaches.single ?_⟩
-      simp [Lin.step, toLin, hat.head]
     | br depth =>
       simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
       refine ⟨addr, fun label target hl hp => ⟨calls, Reaches.single ?_⟩⟩
@@ -504,6 +411,18 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
             obtain ⟨calls', reach⟩ := reach label target (by simpa using hl) hp
             exact ⟨calls', enter.trans reach⟩⟩
       | _ => rw [hbody] at bodySim; exact Matches.pre enter bodySim
+    | _ =>
+      -- an instruction that is not control takes one step, or none for `skip`
+      simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
+      try split
+      all_goals first
+        | trivial
+        | exact ⟨addr, calls, Reaches.refl ..⟩
+        | (refine ⟨addr, calls, Reaches.single ?_⟩
+           simp [Lin.step, toLin, hat.head, Lin.State.next, setting, *])
+        | (apply Reaches.single; simp [Lin.step, toLin, hat.head])
+        | (apply matches_finishCall addr; intro out hout _
+           simp [Lin.step, toLin, hat.head, setting, hout])
 
 /-! ## The simulation of functions -/
 
