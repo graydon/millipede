@@ -1,22 +1,15 @@
 module
 
 public import Millipede.Compile.LowerSimLoop
+public import Millipede.Core.SemSteps
 
 /-!
 # The simulation of a `let`
 
 `letIn_sim` proves that a `let` simulates when its bound term and its body do, given
-`LetEscape.Statement`, which says that a `let`'s value holds no reference to the variable the
-`let` binds. `lower` gives the new variable a home with `homeFor`, lowers the bound term into the
-home's destination with `homeDest` and lowers the body in the scope with the variable, into the
-`let`'s destination.
-
-The proof runs the bound term with the home as a fresh destination, which `letHome` shows it is,
-so that the home holds the bound value afterwards, and the home is a `FreshHome`. `Inv.push`
-then binds the variable and the body runs in the scope with it. `Finish.leaveLet` turns the
-body's finish into the `let`'s: `Inv.pop` drops the variable, `Keeps.pop` carries what the body
-kept to the `let`'s scope, and a value the body leaves at a fresh destination is held in the
-`let`'s scope because it holds no reference to the variable, which `LetEscape.Statement` gives.
+`LetEscape.Statement`, which says that a `let`'s value holds no reference to its variable. The
+bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
+variable for the body, and `Finish.leaveLet` drops it from the body's finish.
 -/
 
 @[expose] public section
@@ -27,59 +20,6 @@ open Millipede.Core
 
 /-! ## The lowered `let` -/
 
-/-- The pieces of a `let`'s lowered code. This is data. -/
-structure LetCode where
-  /-- the new variable's home -/
-  home : Home
-  /-- the allocation state after the home -/
-  afterHome : Alloc
-  /-- the code that computes the address of the home's destination -/
-  homeCode : Flat.Stmt
-  /-- the home's destination -/
-  homeDest : Dest
-  /-- the allocation state the bound term is lowered from -/
-  inBound : Alloc
-  /-- the bound term's code -/
-  bound : Flat.Stmt
-  /-- the allocation state the body is lowered from -/
-  inBody : Alloc
-  /-- the body's code -/
-  body : Flat.Stmt
-  /-- the allocation state after the body -/
-  afterBody : Alloc
-
-/-- The new variable of a `let` of type `ty`. -/
-def LetCode.var (c : LetCode) (ty : Ty) : Var := ⟨ty, c.home, true⟩
-
-/-- What `lower` did with a `let`: the pieces of its code, each lowered from the allocation state
-the one before left. This is proof-only evidence. -/
-structure LetCode.Ok (ty : Ty) (bound body : Exp) (low : Lowered) (c : LetCode) : Prop where
-  /-- the new variable's home -/
-  home : homeFor low.scope.width ty (borrowsAt 0 body) low.before = .ok (c.home, c.afterHome)
-  /-- the home's destination -/
-  dest : Lower.homeDest ty c.home c.afterHome = .ok ((c.homeCode, c.homeDest), c.inBound)
-  /-- the bound term, into the home -/
-  bound : lowerExp low.scope bound c.homeDest c.inBound = .ok (c.bound, c.inBody)
-  /-- the body, in the scope with the variable -/
-  body : lowerExp (low.scope.push (c.var ty)) body low.dest c.inBody = .ok (c.body, c.afterBody)
-  /-- the allocation state after the `let` gives back the variable's bytes -/
-  after : low.after = { c.afterBody with dataTop := low.before.dataTop }
-  /-- the `let`'s code -/
-  code : low.code = seqs [.tick 1, c.homeCode, c.bound, c.body]
-
-/-- How `lower` lowers a `let`. -/
-theorem lowered_let {ty : Ty} {bound body : Exp} {low : Lowered}
-    (h : lowerExp low.scope (.letIn ty bound body) low.dest low.before = .ok (low.code, low.after)) :
-    ∃ c : LetCode, c.Ok ty bound body low := by
-  simp only [lowerExp] at h
-  obtain ⟨a₁, inner, after⟩ := withinScope_ok h
-  simp only [M.bind_ok] at inner
-  obtain ⟨home, a₂, homeOk, ⟨hc, hd⟩, a₃, destOk, b, a₄, boundOk, rest, a₅, bodyOk, pureOk⟩ := inner
-  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
-  exact ⟨⟨home, a₂, hc, hd, a₃, b, a₄, rest, _⟩,
-    { home := homeOk, dest := destOk, bound := boundOk, body := bodyOk, after := after
-      code := codeEq.symm }⟩
-
 /-- How the type checker sees a `let`: the bound term's type, which is the variable's whenever it
 is some type, and the body's type in the context with the variable, which is the `let`'s. -/
 theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
@@ -87,38 +27,11 @@ theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     ∃ tyBound, Check.typeOf ctx bound = .ok tyBound ∧ (tyBound = none → t = none) ∧
       ∀ tb, tyBound = some tb → tb = ty ∧ Check.typeOf (ctx.push ty .local) body = .ok t := by
   simp only [Check.typeOf] at h
-  cases hloc : Check.localTyOk ty <;>
-    simp only [hloc, Bool.false_eq_true, ite_false, ite_true, pure, Except.pure, bind,
-      Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  · cases h
-  cases hout : Check.assignsOutside 0 bound <;>
-    simp only [hout, Bool.false_eq_true, ite_false, ite_true] at h
-  · cases typed : Check.typeOf ctx bound with
-    | error e => simp [typed] at h
-    | ok tyBound =>
-      refine ⟨tyBound, rfl, fun none => ?_, fun tb some => ?_⟩
-      · subst none; simp_all
-      · subst some
-        simp only [typed] at h
-        split at h
-        · next same => exact ⟨by simpa using same, h⟩
-        · cases h
-  · cases h
-
-/-- How the borrow checker sees a `let`: its bound term with the levels the body uses live after
-it, and its body in the context with the variable and the loans of the bound value. -/
-theorem borrowed_let {chk : Checked} {ty : Ty} {bound body : Exp}
-    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter (.letIn ty bound body) =
-      .ok result) :
-    ∃ targets, Borrow.borrowExp chk.ctx chk.loans
-        (chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body) bound = .ok targets ∧
-      ∃ result, Borrow.borrowExp (chk.ctx.push ty .local)
-        (targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans)
-        chk.liveAfter body = .ok result := by
-  obtain ⟨result, h⟩ := h
-  simp only [Borrow.borrowExp, except_bind_ok] at h
-  obtain ⟨targets, boundOk, value, bodyOk, -⟩ := h
-  exact ⟨targets, boundOk, value, bodyOk⟩
+  split at h <;> (try split at h) <;>
+    simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
+  obtain ⟨a, typed, rest⟩ := h
+  refine ⟨a, typed, fun h => by simp_all [pure, Except.pure], fun tb h => ?_⟩
+  subst h; split at rest <;> simp_all [bind, Except.bind]; split at rest <;> simp_all
 
 /-! ## The new variable's home -/
 
@@ -146,55 +59,24 @@ inductive HomeShape (width : Width) (ty : Ty) (alloc : Alloc) :
 /-- `homeFor` and `homeDest` give one of the homes `HomeShape` lists. -/
 theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁ a₂ : Alloc} {home : Home}
     {hc : Flat.Stmt} {hd : Dest} (homeOk : homeFor width ty borrowed alloc = .ok (home, a₁))
-    (destOk : Lower.homeDest ty home a₁ = .ok ((hc, hd), a₂)) : HomeShape width ty alloc home hc hd a₂ := by
-  -- a home in the data block
-  have frame : ∀ off, allocData width ty alloc = .ok (off, a₁) → home = .frame off →
-      (∀ e x, ty ≠ .slice e x) → ty ≠ .unit → HomeShape width ty alloc home hc hd a₂ := by
-    intro off alloc' rfl notSlice notUnit
-    simp only [Lower.homeDest, M.bind_ok] at destOk
-    obtain ⟨t, a₃, tOk, pureOk⟩ := destOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 pureOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .frame off a₁ notSlice notUnit alloc'
-  cases ty with
-  | unit =>
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 homeOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .none rfl
-  | slice exclusive elem =>
-    simp only [homeFor, M.bind_ok] at homeOk
-    obtain ⟨n, a₃, nOk, m, a₄, mOk, pureOk⟩ := homeOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 nOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 mOk
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨rfl, rfl⟩ := eq
-    exact .pair exclusive elem rfl
-  | scalar _ | ref _ _ =>
-    simp only [homeFor] at homeOk
-    split at homeOk
-    · simp only [M.bind_ok] at homeOk
-      obtain ⟨off, a₃, offOk, pureOk⟩ := homeOk
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-      exact frame off offOk rfl (by simp) (by simp)
-    · simp only [M.bind_ok] at homeOk
-      obtain ⟨n, a₃, nOk, pureOk⟩ := homeOk
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 nOk
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-      obtain ⟨eq, rfl⟩ := M.pure_ok.1 destOk
-      simp only [Prod.mk.injEq] at eq
-      obtain ⟨rfl, rfl⟩ := eq
-      exact .slot rfl
-  | arr _ _ | struct _ _ | enum _ _ | slots _ _ =>
-    simp only [homeFor, M.bind_ok] at homeOk
-    obtain ⟨off, a₃, offOk, pureOk⟩ := homeOk
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 pureOk
-    exact frame off offOk rfl (by simp) (by simp)
+    (destOk : Lower.homeDest ty home a₁ = .ok ((hc, hd), a₂)) :
+    HomeShape width ty alloc home hc hd a₂ := by
+  cases ty <;> simp only [homeFor] at homeOk <;> (try split at homeOk) <;>
+    simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at homeOk
+  all_goals first
+    | obtain ⟨rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, (⟨rfl, rfl⟩ : _ ∧ _), _, _, ⟨rfl, rfl⟩, rfl, rfl⟩ := homeOk
+    | obtain ⟨_, _, data, rfl, rfl⟩ := homeOk
+  all_goals simp only [Lower.homeDest, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at destOk
+  all_goals first
+    | obtain ⟨⟨rfl, rfl⟩, rfl⟩ := destOk
+    | obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := destOk
+  all_goals first
+    | exact .none rfl
+    | exact .slot rfl
+    | exact .pair _ _ rfl
+    | exact .frame _ _ (by simp) (by simp) ‹_›
 
 /-- What a new variable's home gives, once the code that computes its destination's address has
 run to `fst`: the destination is fresh storage for a value of the variable's type, a value held
@@ -223,7 +105,8 @@ the address of the home's bytes in a new slot. Either way the home is a `LetHome
 theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {nv : Var} {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc} (writable : nv.writable = true)
-    (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂) (fits : a₂.dataMax ≤ run.dataBytes) :
+    (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂)
+    (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst', Reaches run.flat hc fst fst' ∧ OnlyFresh alloc fst fst' ∧
       LetHome run scope alloc a₂ nv hd fst' := by
   have newSlot : ∀ n, alloc.nextSlot ≤ n →
@@ -231,60 +114,33 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
     fun n le => ⟨fun cell hc hn => by
         have := (inv.allocated.slots n (List.mem_flatMap.2 ⟨cell, hc, hn⟩)).1; omega,
       fun hn => by have := inv.allocated.hidden n hn; omega⟩
-  have notFresh : ∀ path, (Target.fresh = .place path) → False := fun _ h => nomatch h
   generalize homeEq : nv.home = home at shape
   cases shape with
   | none unit =>
     refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
       { dest := ⟨by simp [destSlots], rfl, fun _ => ⟨by simp [destSlots], by simp [destCell]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
+          nofun, nofun, by simp⟩
         holds := fun homeOf fstB v _ isUnit _ => by
           simp only [varCell, homeEq, Holds]; exact ⟨unit, isUnit unit⟩
         fresh := fun a₃ grows fitsAll => ⟨grows, fitsAll, by simp [varCell, homeEq, Cell.slots],
           by simp [homeEq]⟩
         slotsAbove := by simp [destSlots]
         bytesAbove := by simp [destCell] }⟩
-  | slot word =>
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .slot alloc.nextSlot, true⟩ := by
-      simp only [varCell, homeEq, writable]; split <;> simp_all [Ty.isWord]
+  | slot _ | pair _ _ _ =>
     refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-      { dest := ⟨by simpa [destSlots] using (newSlot _ (Nat.le_refl _)).2, by simpa [destFits],
-          fun _ => ⟨by simpa [destSlots] using (newSlot _ (Nat.le_refl _)).1,
-            by simp [destCell, Cell.span]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
-        holds := fun homeOf fstB v _ _ h => by rw [vc]; exact h _ (by simp [destCell])
-        fresh := fun a₃ grows fitsAll =>
-          ⟨(⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows alloc
-              { alloc with nextSlot := alloc.nextSlot + 1 }).trans grows, fitsAll,
-            fun n hn => by
-              simp only [vc, Cell.slots, List.mem_singleton] at hn
-              have := grows.slots; simp only at this; omega,
+      { dest := ⟨fun n hn => ⟨by simp [destSlots] at hn ⊢; omega,
+            (newSlot n (by simp [destSlots] at hn; omega)).2⟩, by simp_all [destFits],
+          fun _ => ⟨fun n hn => (newSlot n (by simp [destSlots] at hn; omega)).1,
+            by simp [destCell, Cell.span]⟩, nofun, nofun, by simp⟩
+        holds := fun homeOf fstB v _ _ h => h _ (by
+          simp only [destCell, varCell, homeEq, writable]; split <;> simp_all [Ty.isWord])
+        fresh := fun a₃ grows fitsAll => by
+          have := grows.slots
+          simp only at this
+          refine ⟨⟨by omega, grows.top, grows.size, grows.fit⟩, fitsAll, fun n hn => ?_,
             by simp [homeEq]⟩
-        slotsAbove := by simp [destSlots]
-        bytesAbove := by simp [destCell, Cell.span] }⟩
-  | pair exclusive elem slice =>
-    have vc : varCell run.dataAddr nv = ⟨nv.ty, .pair alloc.nextSlot, true⟩ := by
-      simp [varCell, homeEq, writable, slice]
-    refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-      { dest := ⟨fun n hn => by
-            simp only [destSlots, List.mem_cons, List.not_mem_nil, or_false] at hn
-            rcases hn with rfl | rfl
-            · exact ⟨by simp, (newSlot _ (Nat.le_refl _)).2⟩
-            · exact ⟨by simp, (newSlot _ (Nat.le_succ _)).2⟩, by simp [destFits, slice],
-          fun _ => ⟨fun n hn => by
-            simp only [destSlots, List.mem_cons, List.not_mem_nil, or_false] at hn
-            rcases hn with rfl | rfl
-            · exact (newSlot _ (Nat.le_refl _)).1
-            · exact (newSlot _ (Nat.le_succ _)).1, by simp [destCell, Cell.span]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
-        holds := fun homeOf fstB v _ _ h => by rw [vc]; exact h _ (by simp [destCell])
-        fresh := fun a₃ grows fitsAll =>
-          ⟨(⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows alloc
-              { alloc with nextSlot := alloc.nextSlot + 2 }).trans grows, fitsAll,
-            fun n hn => by
-              simp only [vc, Cell.slots, List.mem_cons, List.not_mem_nil, or_false] at hn
-              have := grows.slots; simp only at this; omega,
-            by simp [homeEq]⟩
+          simp only [varCell, homeEq, writable] at hn
+          split at hn <;> simp_all [Cell.slots, Ty.isWord] <;> omega
         slotsAbove := by simp [destSlots]
         bytesAbove := by simp [destCell, Cell.span] }⟩
   | frame off a notSlice notUnit alloc' =>
@@ -303,61 +159,47 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       (BitVec.ofNat width.bits (fst.frame.dataAddr + off))) }
     have eff : ∀ fstB : Flat.State width.bits, fstB.frame.slots a.nextSlot =
         fst'.frame.slots a.nextSlot → 0 < nv.ty.size width →
-        effectiveAddr (fstB.frame.slots a.nextSlot) 0 = run.dataAddr + off := fun fstB same pos => by
+        effectiveAddr (fstB.frame.slots a.nextSlot) 0 = run.dataAddr + off :=
+        fun fstB same pos => by
       rw [same]
       have lt : run.dataAddr + off < 2 ^ width.bits := by omega
       exact effectiveAddr_ofNat (base := run.dataAddr + off) (by omega)
         (by simp [fst', dataAddr, Nat.mod_eq_of_lt lt])
     have home : ∀ a₃, Alloc.Grows { a with nextSlot := a.nextSlot + 1 } a₃ →
-        a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll =>
-      ⟨(growsA.trans (⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows a
-          { a with nextSlot := a.nextSlot + 1 })).trans grows, fitsAll,
-        by simp [vc, Cell.slots],
-        fun off' h => by
-          simp only [homeEq, Home.frame.injEq] at h
-          subst h
-          have := grows.top; simp only at this; omega⟩
+        a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll => by
+      have := grows.slots; have := grows.top; simp only at this
+      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit⟩, fitsAll,
+        by simp [vc, Cell.slots], fun off' h => by simp only [homeEq, Home.frame.injEq] at h; omega⟩
     have span := (home _ (Alloc.Grows.refl _) fits).span inv
       (s := ⟨run.dataAddr + off, nv.ty.size width, true⟩) (by rw [vc]; rfl)
     have tFresh := newSlot a.nextSlot (by omega)
     refine ⟨fst', Reaches.frameAddr fst a.nextSlot off, OnlyFresh.set (by omega) _,
-      { dest := ⟨by simpa [destSlots] using tFresh.2, ?_, fun _ => ⟨by simpa [destSlots] using tFresh.1,
-            fun cell hc s hs pos => ?_⟩, (fun path h => nomatch h), (fun path h => nomatch h),
-            fun a' o hd pos => ?_⟩
+      { dest := ⟨by simpa [destSlots] using tFresh.2, ?_,
+          fun _ => ⟨by simpa [destSlots] using tFresh.1,
+            fun cell hc s hs pos => ?_⟩, nofun, nofun, fun a' o hd pos => ?_⟩
         holds := fun homeOf fstB v same _ h => ?_
         fresh := home
         slotsAbove := by simp [destSlots]; omega
         bytesAbove := fun cell hc s hs pos => ?_ }⟩
     · cases hty : nv.ty <;> simp_all [destFits]
-    · simp only [destCell, Option.some.injEq] at hc
-      subst hc
-      simp only [Cell.span, Option.some.injEq] at hs
-      subst hs
-      simp only at pos
+    · cases hc; cases hs
       rw [eff fst' rfl pos]
       exact ⟨by simp, by simp; omega, span.1⟩
-    · simp only [Dest.mem.injEq] at hd
-      obtain ⟨rfl, rfl⟩ := hd
+    · cases hd
       simp [fst', dataAddr, Nat.mod_eq_of_lt (show run.dataAddr + off < 2 ^ width.bits by omega)]
       omega
     · -- the home's bytes are where the destination's address slot points
-      have holds := h _ rfl
       rw [vc]
-      obtain ⟨bytes, enc, read⟩ := holds
+      obtain ⟨bytes, enc, read⟩ := h _ rfl
       refine ⟨bytes, enc, ?_⟩
       have len := Ty.encodeIn_length width homeOf nv.ty v bytes enc
       by_cases pos : 0 < nv.ty.size width
       · rwa [eff fstB (same a.nextSlot (by simp [destReads])) pos] at read
       · rw [show bytes.length = 0 by omega] at read ⊢
-        simp [Memory.readBytes] at read ⊢
-        exact read
-    · simp only [destCell, Option.some.injEq] at hc
-      subst hc
-      simp only [Cell.span, Option.some.injEq] at hs
-      subst hs
-      simp only at pos ⊢
+        simpa [Memory.readBytes] using read
+    · cases hc; cases hs
       rw [eff fst' rfl pos]
-      omega
+      simp only; omega
 
 /-! ## Moving between the scopes of a `let` -/
 
@@ -374,14 +216,11 @@ theorem Keeps.fromFresh {width : Width} {run : Run width} {scope : Scope} {a b :
     have := slots n (by cases dest <;> simp_all [destWrites, destSlots]); omega)
   bytes addr lo hi cells _ := h.bytes addr lo (Nat.lt_of_lt_of_le hi
       (Nat.add_le_add_left grows.top _)) cells (fun t' cell ht hc s hs => by
+    simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not,
+      Nat.not_lt]
     by_cases pos : 0 < s.len
-    · have := bytes t' cell ht hc s hs pos
-      simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not,
-        Nat.not_lt]
-      omega
-    · simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not,
-        Nat.not_lt]
-      omega)
+    · have := bytes t' cell ht hc s hs pos; omega
+    · omega)
 
 /-- What a term leaves alone in a scope it leaves alone in the scope with one more variable, which
 asks it to keep less. -/
@@ -392,111 +231,6 @@ theorem Keeps.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
     rw [cellsOf_push]; exact List.mem_cons_of_mem _ hc) hn) notDest
   bytes addr lo hi cells notDest := h.bytes addr lo hi (fun c hc t ht => cells c (by
     rw [cellsOf_push]; exact List.mem_cons_of_mem _ hc) t ht) notDest
-
-/-- A destination in a scope is one in the scope with one more variable whose storage lies above
-the allocation state: its slots and bytes are not the variable's, and a place's home is the
-same, because the variable is newer than every place's root. -/
-theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc} {nv : Var}
-    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
-    (h : DestOk run scope a fst ty dest target)
-    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, a.nextSlot ≤ n)
-    (bytes : ∀ off, nv.home = .frame off → a.dataTop ≤ off) :
-    DestOk run (scope.push nv) a fst ty dest target where
-  below := h.below
-  fits := h.fits
-  fresh fresh := by
-    obtain ⟨freeSlots, freeBytes⟩ := h.fresh fresh
-    refine ⟨fun n hn cell hc => ?_, fun cell hc s hs pos => ?_⟩
-    · rw [cellsOf_push] at hc
-      rcases List.mem_cons.1 hc with rfl | hc
-      · intro inCell
-        have := slots n inCell
-        have := (h.below n hn).1
-        omega
-      · exact freeSlots n hn cell hc
-    · obtain ⟨lo, hi, apart⟩ := freeBytes cell hc s hs pos
-      refine ⟨lo, hi, fun c hc' t ht => ?_⟩
-      rw [cellsOf_push] at hc'
-      rcases List.mem_cons.1 hc' with rfl | hc'
-      · -- the variable's bytes lie above the top the destination's bytes end below
-        cases hh : nv.home with
-        | none => simp [varCell, Cell.span, hh] at ht
-        | slot n => cases hty : nv.ty <;> simp [varCell, Cell.span, hh, hty] at ht
-        | frame off =>
-          simp only [varCell, Cell.span, hh, Option.some.injEq] at ht
-          subst ht
-          have := bytes off hh
-          simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
-          omega
-      · exact apart c hc' t ht
-  place path isPlace := by
-    have place := h.place path isPlace
-    -- the path's root is an outer cell, below the new one
-    have rootLt : ∀ c, cellAt (cellsOf run scope) path.root = some c →
-        cellAt (cellsOf run (scope.push nv)) path.root = some c := fun c hc => by
-      rw [cellsOf_push, cellAt_cons _ (cellAt_index hc).1]; exact hc
-    cases dest with
-    | slot n | pair n =>
-      obtain ⟨sel, c, hc, rest⟩ := place
-      exact ⟨sel, c, rootLt c hc, rest⟩
-    | none =>
-      obtain ⟨sel, c, hc, rest⟩ := place
-      exact ⟨sel, c, rootLt c hc, rest⟩
-    | mem addr off =>
-      obtain ⟨home, refs⟩ := place
-      have lt : path.root < (cellsOf run scope).length := by
-        unfold homeIn pathHome at home
-        split at home
-        · next hc => exact (cellAt_index hc).1
-        · simp at home
-      refine ⟨by simp only [homeIn, cellsOf_push, pathHome_cons _ lt]; exact home,
-        fun c hc hn => ?_⟩
-      rw [cellsOf_push] at hc
-      rcases List.mem_cons.1 hc with rfl | hc
-      · have := slots addr hn
-        have := (h.below addr (by simp [destSlots])).1
-        omega
-      · exact refs c hc hn
-  noRef := h.noRef
-  noWrap := h.noWrap
-
-/-- Setting an element past the head commutes with dropping the head. -/
-theorem list_tail_set {α : Type} (l : List α) (n : Nat) (a : α) :
-    (l.set (n + 1) a).tail = l.tail.set n a := by
-  cases l <;> rfl
-
-/-- Setting a place below the newest cell commutes with dropping the newest cell. -/
-theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
-    (lt : path.root < st.cells.length - 1) (h : st.set path v = some st') :
-    st.pop.set path v = some st'.pop := by
-  simp only [State.set, State.cellAt] at h ⊢
-  simp only [State.pop, List.length_tail, show path.root < st.cells.length - 1 from lt,
-    show path.root < st.cells.length by omega, ite_true] at h ⊢
-  rw [List.getElem?_tail, show st.cells.length - 1 - 1 - path.root + 1 =
-    st.cells.length - 1 - path.root by omega]
-  split at h
-  · next cell hcell =>
-    split at h
-    · next cell' hset =>
-      simp only [Option.some.injEq] at h
-      subst h
-      simp only [Option.some.injEq, State.mk.injEq, and_true]
-      rw [show st.cells.length - 1 - path.root = (st.cells.length - 1 - 1 - path.root) + 1 by omega,
-        list_tail_set]
-    · simp at h
-  · simp at h
-
-/-- The checker's context with a `let`'s variable describes the scope with it. -/
-theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
-    (writable : Bool) (binder : Check.Binder) :
-    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
-  width := h.width
-  vars := by simp [Scope.push, Check.Ctx.push, h.vars]
-  inLoop := h.inLoop
-  result := h.result
-  resultClass := h.resultClass
-
-/-! ## Leaving a `let` -/
 
 /-- A place destination's root is a cell of the scope. -/
 theorem DestOk.root {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -515,15 +249,72 @@ theorem DestOk.root {width : Width} {run : Run width} {scope : Scope} {alloc : A
     · next hc => exact (cellAt_index hc).1
     · simp at home
 
-/-- Setting a place keeps the number of cells. -/
-theorem State.set_length {st st' : Core.State} {path : Path} {v : Val} (h : st.set path v = some st') :
-    st'.cells.length = st.cells.length := by
-  simp only [State.set] at h
-  split at h
-  · split at h
-    · simp only [Option.some.injEq] at h; subst h; simp
-    · simp at h
-  · simp at h
+/-- A destination in a scope is one in the scope with one more variable whose storage lies above
+the allocation state: its slots and bytes are not the variable's, and a place's home is the
+same, because the variable is newer than every place's root. -/
+theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc} {nv : Var}
+    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
+    (h : DestOk run scope a fst ty dest target)
+    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, a.nextSlot ≤ n)
+    (bytes : ∀ off, nv.home = .frame off → a.dataTop ≤ off) :
+    DestOk run (scope.push nv) a fst ty dest target where
+  below := h.below
+  fits := h.fits
+  fresh fresh := by
+    obtain ⟨freeSlots, freeBytes⟩ := h.fresh fresh
+    simp only [cellsOf_push, List.mem_cons, forall_eq_or_imp]
+    refine ⟨fun n hn => ⟨fun inCell => ?_, freeSlots n hn⟩, fun cell hc s hs pos => ?_⟩
+    · have := slots n inCell; have := (h.below n hn).1; omega
+    obtain ⟨lo, hi, apart⟩ := freeBytes cell hc s hs pos
+    refine ⟨lo, hi, fun t ht => ?_, apart⟩
+    -- the variable's bytes lie above the top the destination's bytes end below
+    cases hh : nv.home with
+    | none => simp [varCell, Cell.span, hh] at ht
+    | slot n => cases hty : nv.ty <;> simp [varCell, Cell.span, hh, hty] at ht
+    | frame off =>
+      simp only [varCell, Cell.span, hh, Option.some.injEq] at ht
+      subst ht
+      have := bytes off hh
+      simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+      omega
+  place path isPlace := by
+    subst isPlace
+    have lt := h.root
+    have place := h.place path rfl
+    cases dest with
+    | slot n | pair n | none =>
+      simpa only [cellsOf_push, cellAt_cons _ lt] using place
+    | mem addr off =>
+      simp only [homeIn, cellsOf_push, pathHome_cons _ lt, List.mem_cons, forall_eq_or_imp]
+      refine ⟨place.1, fun hn => ?_, place.2⟩
+      have := slots addr hn; have := (h.below addr (by simp [destSlots])).1; omega
+  noRef := h.noRef
+  noWrap := h.noWrap
+
+/-- Setting a place below the newest cell commutes with dropping the newest cell. -/
+theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
+    (lt : path.root < st.cells.length - 1) (h : st.set path v = some st') :
+    st.pop.set path v = some st'.pop := by
+  obtain ⟨_ | ⟨c, cells⟩, world, steps⟩ := st
+  · simp at lt
+  simp only [List.length_cons, Nat.add_sub_cancel] at lt
+  simp only [State.set, State.cellAt, State.pop, List.length_cons, List.tail_cons, lt,
+    show path.root < cells.length + 1 by omega, ite_true,
+    show cells.length + 1 - 1 - path.root = (cells.length - 1 - path.root) + 1 by omega,
+    List.getElem?_cons_succ] at h ⊢
+  split at h <;> (try split at h) <;> simp_all <;> (subst h; simp)
+
+/-- The checker's context with a `let`'s variable describes the scope with it. -/
+theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
+    (writable : Bool) (binder : Check.Binder) :
+    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
+  width := h.width
+  vars := by simp [Scope.push, Check.Ctx.push, h.vars]
+  inLoop := h.inLoop
+  result := h.result
+  resultClass := h.resultClass
+
+/-! ## Leaving a `let` -/
 
 /-- What the code of a `let` before its body did, from the `let`'s state `fst` to the body's
 state `fstB`: it kept what every term keeps and the slot of the destination's address, the
@@ -551,7 +342,8 @@ theorem Finish.leaveLet {width : Width} {run : Run width} {scope : Scope} {befor
     (h : Finish run (scope.push nv) inBody ty dest target fstB out o) :
     Finish run scope before ty dest target fst out.pop o := by
   have keeps : ∀ {fstE : Flat.State width.bits},
-      Keeps run (scope.push nv) inBody ty dest fstB fstE → Keeps run scope before ty dest fst fstE :=
+      Keeps run (scope.push nv) inBody ty dest fstB fstE →
+        Keeps run scope before ty dest fst fstE :=
     fun k => pre.keeps.trans (k.pop pre.fresh.grows (fun n hn => (pre.fresh.slots n hn).1)
       (fun off h => (pre.fresh.bytes off h).1)) (Alloc.Grows.refl _)
       (fun t ht => (destOk t ht).2)
@@ -611,22 +403,27 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
     (simBound : ExpSim width bound) (simBody : ExpSim width body) :
     ExpSim width (.letIn ty bound body) := by
   intro run low chk target st fst out before eval
-  obtain ⟨c, codeOk⟩ := lowered_let before.lowered
+  have lowered := before.lowered
+  simp only [lowerExp] at lowered
+  obtain ⟨_, inner, after⟩ := withinScope_ok lowered
+  simp only [M.bind_ok] at inner
+  obtain ⟨vhome, aHome, homeOk, ⟨hcode, hdest⟩, aBound, destOk, boundCode, aBody, boundOk,
+    bodyCode, aAfter, bodyOk, pureOk⟩ := inner
+  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
+  let nv : Var := ⟨ty, vhome, true⟩
   obtain ⟨tyBound, typedBound, noneBound, someBound⟩ := typed_let before.typed
-  obtain ⟨targets, borrowBound, borrowBody⟩ := borrowed_let before.borrowed
-  have growsHome := (grows_homeFor _ _ _ _ _ _ codeOk.home).trans
-    (grows_homeDest _ _ _ _ _ codeOk.dest)
-  have growsBound := lowerExp_grows _ _ _ _ _ _ codeOk.bound
-  have growsBody := lowerExp_grows _ _ _ _ _ _ codeOk.body
-  have fitsAll : c.afterBody.dataMax ≤ run.dataBytes := by
-    have := before.fits; rw [codeOk.after] at this; exact this
-  have fitsBound : c.inBound.dataMax ≤ run.dataBytes :=
-    Nat.le_trans (growsBound.trans growsBody).size fitsAll
-  have fitsBody : c.inBody.dataMax ≤ run.dataBytes := Nat.le_trans growsBody.size fitsAll
+  obtain ⟨_, borrowed⟩ := before.borrowed
+  simp only [Borrow.borrowExp, except_bind_ok] at borrowed
+  obtain ⟨targets, borrowBound, _, borrowBody, -⟩ := borrowed
+  have growsHome := (grows_homeFor _ _ _ _ _ _ homeOk).trans
+    (grows_homeDest _ _ _ _ _ destOk)
+  have growsBound := lowerExp_grows _ _ _ _ _ _ boundOk
+  have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
+  have fitsAll : aAfter.dataMax ≤ run.dataBytes := by simpa [after] using before.fits
   -- the code of the home's address changes only a temporary
   have invT := before.inv.tick 1
-  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := c.var ty) rfl
-    (homeShape codeOk.home codeOk.dest) fitsBound
+  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := nv) rfl
+    (homeShape homeOk destOk) (Nat.le_trans (growsBound.trans growsBody).size fitsAll)
   have keepsH : Keeps run low.scope low.before none .none fst fstH :=
     (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
       Keeps run low.scope low.before none .none fst { fst with cost := fst.cost + 1 }).then
@@ -641,33 +438,26 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
   cases evalBound : bound.eval run.core st.tick with
   | none => simp [evalBound] at eval
   | some outB =>
-  obtain ⟨fuelB, finB⟩ := simBound run ⟨low.scope, c.homeDest, c.inBound, c.inBody, c.bound⟩
+  obtain ⟨fuelB, finB⟩ := simBound run ⟨low.scope, hdest, aBound, aBody, boundCode⟩
     ⟨chk.ctx, tyBound, chk.loans, chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body⟩
     .fresh st.tick fstH outB
-    { lowered := codeOk.bound
+    { lowered := boundOk
       fits := Nat.le_trans growsBody.size fitsAll
       typed := typedBound
       borrowed := ⟨targets, borrowBound⟩
       agrees := before.agrees
-      callees := before.callees.mono ⟨fun x h => by simp [callSites, h],
-        fun x h => by simp [externSites, h], fun x h => by simp [syscallSites, h]⟩
+      callees := before.callees.mono (by sites_within)
       inv := (freshH.inv invT).realloc (before.inv.allocated.grow growsHome)
       sound := fun visit mem => soundLet visit (List.mem_cons_of_mem _ (List.mem_append_left _ mem))
       dest := fun t ht => by obtain ⟨rfl, -⟩ := someBound t ht; exact home.dest } evalBound
   rw [evalBound] at eval soundLet
-  generalize execB : Flat.exec run.flat fuelB c.bound fstH = flatB at finB
+  generalize execB : Flat.exec run.flat fuelB boundCode fstH = flatB at finB
   -- what the bound term kept, as a term with no destination
   have keepsBound : ∀ {fstB : Flat.State width.bits},
-      Keeps run low.scope c.inBound tyBound c.homeDest fstH fstB →
+      Keeps run low.scope aBound tyBound hdest fstH fstB →
       Keeps run low.scope low.before none .none fst fstB := fun k =>
     keepsH.then (Keeps.fromFresh k growsHome home.slotsAbove (fun t cell ht hc => by
       obtain ⟨rfl, -⟩ := someBound t ht; exact home.bytesAbove cell hc))
-  have prefixEnds : ∀ o, o ≠ .outOfFuel → (∀ s, o ≠ .normal s) →
-      Ends run.flat c.bound fstH o → ∃ fuel, Flat.exec run.flat fuel low.code fst = o := by
-    intro o fueled stops ends
-    rw [codeOk.code]
-    exact (Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH
-      (Ends.seqs_stop (ys := [c.body]) ends stops))).2
   obtain ⟨signal, stB⟩ := outB
   cases signal with
   | normal v =>
@@ -678,11 +468,13 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
       obtain ⟨tEq, typedBody⟩ := someBound t htB
       have tyEq := tEq.symm
       subst tyEq
-      have pre : LetPrefix run low.scope low.before c.inBody (c.var ty) fst fstB :=
-        ⟨keepsBound keepsB, before.inv.allocated, home.fresh c.inBody growsBound fitsBody⟩
-      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (c.var ty)) v :=
+      have pre : LetPrefix run low.scope low.before aBody (nv) fst fstB :=
+        ⟨keepsBound keepsB, before.inv.allocated,
+          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩
+      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (nv)) v :=
         home.holds _ fstB v (fun n hn => keepsB.slots n (home.dest.below n (destReads_slots hn).1).1
-            (fun cell hc hn' => absurd hn' ((home.dest.fresh rfl).1 n (destReads_slots hn).1 cell hc))
+            (fun cell hc hn' =>
+              absurd hn' ((home.dest.fresh rfl).1 n (destReads_slots hn).1 cell hc))
             (destReads_slots hn).2)
           unitImp (fun cell hc => holdsB _ cell htB hc)
       have down : Borrow.NoAlias.pointsDown (stB.push v) = true := by
@@ -690,11 +482,11 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
           (visits_self _ _ _)))
         simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true] at this
         exact this.1
-      have invBody : Inv run (low.scope.push (c.var ty)) c.inBody (stB.push v) fstB :=
+      have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=
         (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
       -- the `let`'s destination is the body's
       have destBody : ∀ t, chk.ty = some t →
-          DestOk run (low.scope.push (c.var ty)) c.inBody fstB t low.dest target ∧
+          DestOk run (low.scope.push (nv)) aBody fstB t low.dest target ∧
             ∀ n ∈ destReads low.dest, fstB.frame.slots n = fst.frame.slots n := fun t ht =>
         ((before.dest t ht).push (fun n hn => (pre.fresh.slots n hn).1)
           (fun off h => (pre.fresh.bytes off h).1)).keep pre.keeps.push (growsHome.trans growsBound)
@@ -706,17 +498,16 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
       simp only [evalBody, Option.map_some, Option.some.injEq] at eval
       subst eval
       obtain ⟨fuelBody, finBody⟩ := simBody run
-        ⟨low.scope.push (c.var ty), low.dest, c.inBody, c.afterBody, c.body⟩
+        ⟨low.scope.push (nv), low.dest, aBody, aAfter, bodyCode⟩
         ⟨chk.ctx.push ty .local, chk.ty,
           targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans, chk.liveAfter⟩
         target (stB.push v) fstB outBody
-        { lowered := codeOk.body
+        { lowered := bodyOk
           fits := fitsAll
           typed := typedBody
-          borrowed := borrowBody
-          agrees := before.agrees.push ty c.home true .local
-          callees := before.callees.mono ⟨fun x h => by simp [callSites, h],
-            fun x h => by simp [externSites, h], fun x h => by simp [syscallSites, h]⟩
+          borrowed := ⟨_, borrowBody⟩
+          agrees := before.agrees.push ty vhome true .local
+          callees := before.callees.mono (by sites_within)
           inv := invBody
           sound := fun visit mem => soundLet visit
             (List.mem_cons_of_mem _ (List.mem_append_right _ mem))
@@ -730,8 +521,8 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
       have fin := finBody.leaveLet pre (fun t ht => ⟨before.dest t ht, (destBody t ht).2⟩) noEscape
       obtain ⟨fueled, fuel, exec⟩ : Ends run.flat low.code fst
-          (Flat.exec run.flat fuelBody c.body fstB) := by
-        rw [codeOk.code]
+          (Flat.exec run.flat fuelBody bodyCode fstB) := by
+        rw [← codeEq]
         exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH
           (Ends.seqs_cons (ys := []) ⟨fuelB, execB⟩ ⟨finBody.fueled, fuelBody, rfl⟩))
       exact ⟨fuel, by rw [exec]; exact fin⟩
@@ -742,16 +533,18 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
     -- the bound term did not finish normally, and neither does the `let`
     simp only [Option.some.injEq] at eval
     subst eval
+    obtain ⟨fuel, exec⟩ : ∃ fuel, Flat.exec run.flat fuel low.code fst = flatB := by
+      rw [← codeEq]
+      exact (Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH (Ends.seqs_stop
+        (ys := [bodyCode]) ⟨finB.fueled, fuelB, execB⟩ fun _ h => by subst h; exact finB.2.elim))).2
+    refine ⟨fuel, exec ▸ ?_⟩
     cases flatB with
     | branch depth fstB =>
       obtain ⟨keepsB, signal, invB⟩ := finB
-      obtain ⟨fuel, exec⟩ := prefixEnds _ (by simp) (by simp) ⟨by simp, fuelB, execB⟩
-      exact ⟨fuel, by rw [exec]; exact ⟨(keepsBound keepsB).weaken, signal,
-        invB.realloc before.inv.allocated⟩⟩
+      exact ⟨(keepsBound keepsB).weaken, signal, invB.realloc before.inv.allocated⟩
     | ret vals fstB =>
       obtain ⟨v', signal, returns, invB⟩ := finB
-      obtain ⟨fuel, exec⟩ := prefixEnds _ (by simp) (by simp) ⟨by simp, fuelB, execB⟩
-      exact ⟨fuel, by rw [exec]; exact ⟨v', signal, returns, invB.realloc before.inv.allocated⟩⟩
+      exact ⟨v', signal, returns, invB.realloc before.inv.allocated⟩
     | normal _ => exact finB.2.elim
     | stuck | outOfFuel => exact finB.elim
 

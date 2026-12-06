@@ -22,12 +22,6 @@ open Millipede.Core
 
 variable {w : Nat} {ctx : Flat.Ctx w}
 
-theorem Ends.ite_true {cond : Flat.Operand} {a b : Flat.Stmt} {st : Flat.State w}
-    {out : Flat.Outcome w} (nonzero : cond.eval st.frame ≠ 0) (h : Ends ctx a st out) :
-    Ends ctx (.ite cond a b) st out :=
-  let ⟨fueled, fuel, e⟩ := h
-  ⟨fueled, fuel + 1, by simp only [Flat.exec, nonzero, ↓reduceIte]; exact e⟩
-
 /-- Arm `k` of a list of arms. -/
 def armAt : ExpList → Nat → Option Exp
   | .nil, _ => none
@@ -68,8 +62,8 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
     obtain ⟨rfl, rfl⟩ := lowered
     exact dfltOk rfl fst (OnlyFresh.refl _ _)
   | c :: cs, .cons arm rest, m, m', code, fst, lowered, ready, dfltOk, armOk => by
-    have ih := cases_ends (G := G) (n := n) (scope := scope) (dflt := dflt) (op := op) (dest := dest)
-      cs rest
+    have ih := cases_ends (G := G) (n := n) (scope := scope) (dflt := dflt) (op := op)
+      (dest := dest) cs rest
     obtain ⟨bits, word, below, small, casesSmall⟩ := ready
     subst bits
     simp only [lowerCases, testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
@@ -103,9 +97,7 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
           word := by
             cases op with
             | imm _ => exact word
-            | slot j =>
-              have := below j rfl
-              simpa [fst₁, show j ≠ m.nextSlot by omega] using word
+            | slot j => simpa [fst₁, show j ≠ m.nextSlot by have := below j rfl; omega] using word
           below := fun j h => Nat.lt_of_lt_of_le (below j h) grows₁.slots
           small, casesSmall := fun c' h => casesSmall c' (by simp [h]) }
         (fun none fst' fresh => dfltOk (by simp [rest', none]) fst'
@@ -119,53 +111,37 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
 
 /-! ## Arms -/
 
-/-- Arm `k` of a list runs as the list's arm `k`. -/
-theorem evalArm_at {ctx : Core.Ctx} : ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : Core.State},
-    armAt arms k = some arm → arms.evalArm ctx k st = arm.eval ctx st
-  | .cons _ _, 0, _, _, h => by simp only [armAt, Option.some.injEq] at h; subst h; rfl
-  | .cons _ rest, k + 1, _, _, h => evalArm_at (arms := rest) h
-  | .nil, _, _, _, h => by simp [armAt] at h
+/-- What arm `k` of a list is when it is `arm`: it runs, is visited and simulates as `arm`, and
+makes only the list's calls. This is proof-only evidence. -/
+structure ArmAt (arms : ExpList) (k : Nat) (arm : Exp) : Prop where
+  /-- it runs as the arm -/
+  eval : ∀ ctx st, arms.evalArm ctx k st = arm.eval ctx st
+  /-- it is visited as the arm -/
+  visit : ∀ ctx st, Borrow.NoAlias.visitArm ctx arms k st = Borrow.NoAlias.visits ctx arm st
+  /-- it simulates when the list does -/
+  sim : ∀ width, ArmsSim width arms → ExpSim width arm
+  /-- its calls are among the list's -/
+  calls : ∀ x ∈ callSites arm, x ∈ callSites.armSites arms
+  /-- its C calls are among the list's -/
+  externs : ∀ x ∈ externSites arm, x ∈ externSites.armSites arms
+  /-- its system calls are among the list's -/
+  syscalls : ∀ x ∈ syscallSites arm, x ∈ syscallSites.armSites arms
 
-/-- Arm `k` of a list is visited as the list's arm `k`. -/
-theorem visitArm_at {ctx : Core.Ctx} : ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : Core.State},
-    armAt arms k = some arm → Borrow.NoAlias.visitArm ctx arms k st = Borrow.NoAlias.visits ctx arm st
-  | .cons _ _, 0, _, _, h => by
-    simp only [armAt, Option.some.injEq] at h; subst h; simp [Borrow.NoAlias.visitArm]
-  | .cons _ rest, k + 1, _, _, h => by
-    simp only [Borrow.NoAlias.visitArm]; exact visitArm_at (arms := rest) h
-  | .nil, _, _, _, h => by simp [armAt] at h
-
-/-- The calls an arm makes are among its list's. -/
-theorem armSites_at : ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm →
-    (∀ x ∈ callSites arm, x ∈ callSites.armSites arms) ∧
-    (∀ x ∈ externSites arm, x ∈ externSites.armSites arms) ∧
-    (∀ x ∈ syscallSites arm, x ∈ syscallSites.armSites arms)
+/-- Arm `k` of a list is what `ArmAt` says. -/
+theorem armAt_some : ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm →
+    ArmAt arms k arm
   | .cons _ _, 0, _, h => by
     simp only [armAt, Option.some.injEq] at h; subst h
-    simp only [callSites.armSites, externSites.armSites, syscallSites.armSites, List.mem_append]
-    exact ⟨fun _ m => .inl m, fun _ m => .inl m, fun _ m => .inl m⟩
+    exact ⟨fun _ _ => rfl, fun _ _ => by simp [Borrow.NoAlias.visitArm], fun _ h => h.1,
+      by simp_all [callSites.armSites], by simp_all [externSites.armSites],
+      by simp_all [syscallSites.armSites]⟩
   | .cons _ rest, k + 1, _, h => by
-    obtain ⟨a, b, c⟩ := armSites_at (arms := rest) h
-    simp only [callSites.armSites, externSites.armSites, syscallSites.armSites, List.mem_append]
-    exact ⟨fun x m => .inr (a x m), fun x m => .inr (b x m), fun x m => .inr (c x m)⟩
+    have ih := armAt_some (arms := rest) h
+    exact ⟨ih.eval, fun _ _ => by simp [Borrow.NoAlias.visitArm, ih.visit], fun w h => ih.sim w h.2,
+      fun x m => by simp [callSites.armSites, ih.calls x m],
+      fun x m => by simp [externSites.armSites, ih.externs x m],
+      fun x m => by simp [syscallSites.armSites, ih.syscalls x m]⟩
   | .nil, _, _, h => by simp [armAt] at h
-
-/-- The common type of two branches is each one's whenever that is some type. -/
-theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b what = .ok c) :
-    (∀ t, a = some t → c = some t) ∧ ∀ t, b = some t → c = some t := by
-  cases a with
-  | none =>
-    cases b <;> (simp only [Check.join, Except.ok.injEq] at h; subst h; simp)
-  | some s =>
-    cases b with
-    | none => simp only [Check.join, Except.ok.injEq] at h; subst h; simp
-    | some t =>
-      simp only [Check.join] at h
-      split at h
-      · next same =>
-        simp only [Except.ok.injEq] at h; subst h
-        rw [eq_of_beq same]; simp
-      · cases h
 
 /-- Each arm of a `match` on numerals has a type that is the arms' whenever it is some type. -/
 theorem casesTy_at {ctx : Check.Ctx} : ∀ {count : Nat} {arms : ExpList} {ty : Option Ty} {k : Nat}
@@ -176,15 +152,12 @@ theorem casesTy_at {ctx : Check.Ctx} : ∀ {count : Nat} {arms : ExpList} {ty : 
     obtain ⟨ta, ha, trest, hrest, joined⟩ := h
     have both := join_some joined
     cases k with
-    | zero =>
-      simp only [armAt, Option.some.injEq] at at_; subst at_
-      exact ⟨ta, ha, both.1⟩
+    | zero => simp only [armAt, Option.some.injEq] at at_; subst at_; exact ⟨ta, ha, both.1⟩
     | succ k =>
       obtain ⟨tk, typed, same⟩ := casesTy_at (count := n) hrest at_
       exact ⟨tk, typed, fun t ht => both.2 t (same t ht)⟩
   | 0, .nil, _, _, _, _, at_ => by simp [armAt] at at_
-  | 0, .cons _ _, _, _, _, h, _ => by simp [Check.casesTy] at h
-  | _ + 1, .nil, _, _, _, h, _ => by simp [Check.casesTy] at h
+  | 0, .cons _ _, _, _, _, h, _ | _ + 1, .nil, _, _, _, h, _ => by simp [Check.casesTy] at h
 
 /-- Each arm of a `match` on numerals passes the borrow checker when the arms do. -/
 theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List Nat} :
@@ -199,86 +172,7 @@ theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List
     | succ k => exact borrowCases_at hrest at_
   | .nil, _, _, _, _, at_ => by simp [armAt] at at_
 
-/-! ## A branch after a prefix -/
-
-/-- What a branch of a term starts from: the term's lowering, checker's view and destination,
-the Core state after the term's tick and the Flat state `fst₀` after its tick, related by `Inv`,
-and a later Flat state `fst'` that differs from it only in temporaries. This is proof-only
-evidence. -/
-structure BranchStart {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
-    (target : Target) (st : Core.State) (fst₀ fst' : Flat.State width.bits) : Prop where
-  /-- the states are related -/
-  inv : Inv run low.scope low.before st fst₀
-  /-- the checker's context describes the scope -/
-  agrees : Agrees low.scope chk.ctx
-  /-- the destination may receive the term's value -/
-  dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst₀ t low.dest target
-  /-- the data block holds what the term allocates -/
-  fits : low.after.dataMax ≤ run.dataBytes
-  /-- the later state differs only in temporaries -/
-  fresh : OnlyFresh low.before fst₀ fst'
-
-/-- A branch of a term that its code runs after code that changes only temporaries ends as the
-term finishes. The branch's `Before` comes from the term's, and its finish from the state after
-the prefix becomes the term's by `Finish.after`. -/
-theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {whole e : Exp} {branchLow : Lowered} {ty : Option Ty} {target : Target} {st : Core.State}
-    {fst₀ fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
-    (part : IteBranch low chk whole e branchLow ty)
-    (start : BranchStart run low chk target st fst₀ fst') (callees : Callees run whole)
-    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width)
-    (eval : e.eval run.core st = some out) :
-    ∃ o, Ends run.flat branchLow.code fst' o ∧
-      Finish run low.scope low.before chk.ty low.dest target fst₀ out o := by
-  have keeps := start.fresh.keeps (run := run) (scope := low.scope) (ty := none)
-  have dest := fun t ht => (start.dest t (part.same t ht)).keep keeps part.growsBefore
-  obtain ⟨fuel, finish⟩ := sim run ⟨low.scope, low.dest, branchLow.before, branchLow.after,
-      branchLow.code⟩ ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ target st fst' out
-    { lowered := part.lowered
-      fits := Nat.le_trans part.growsAfter.size start.fits
-      typed := part.typed
-      borrowed := part.borrowed
-      agrees := start.agrees
-      callees := callees.mono part.sites
-      inv := (start.fresh.inv start.inv).realloc (start.inv.allocated.grow part.growsBefore)
-      sound
-      dest := fun t ht => (dest t ht).1 }
-    eval
-  exact ⟨_, ⟨finish.fueled, fuel, rfl⟩, (finish.retype part.same).after
-    ⟨keeps, part.growsBefore, start.inv.allocated,
-      fun t ht => ((start.dest t ht).keep keeps part.growsBefore).2⟩⟩
-
 /-! ## `match` on numerals -/
-
-/-- Every arm of a list that simulates simulates. -/
-theorem ArmsSim.at {width : Width} : ∀ {arms : ExpList} {k : Nat} {arm : Exp},
-    ArmsSim width arms → armAt arms k = some arm → ExpSim width arm
-  | .cons _ _, 0, _, h, at_ => by simp only [armAt, Option.some.injEq] at at_; subst at_; exact h.1
-  | .cons _ rest, k + 1, _, h, at_ => ArmsSim.at (arms := rest) h.2 at_
-  | .nil, _, _, _, at_ => by simp [armAt] at at_
-
-/-- A destination stays one after the tick, which changes only the cost. -/
-theorem Before.destTick {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {e : Exp} {target : Target} {st : Core.State} {fst : Flat.State width.bits}
-    (before : Before run low chk e target st fst) :
-    ∀ t, chk.ty = some t →
-      DestOk run low.scope low.before { fst with cost := fst.cost + 1 } t low.dest target :=
-  fun t ht => ((before.dest t ht).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
-    ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1
-
-/-- How `lower` lowers a `match` on numerals: the scrutinee's operand, the default, and the
-chain of tests that ends in the default. -/
-theorem lowered_switch {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
-    {low : Lowered}
-    (h : lowerExp low.scope (.switch scrut cases arms dflt) low.dest low.before =
-      .ok (low.code, low.after)) :
-    ∃ c op m₁ dfltCode m₂ chain, atomOperand low.scope scrut low.before = .ok ((c, op), m₁) ∧
-      lowerExp low.scope dflt low.dest m₁ = .ok (dfltCode, m₂) ∧
-      lowerCases low.scope cases arms dfltCode op low.dest m₂ = .ok (chain, low.after) ∧
-      low.code = .seq (.tick 1) (.seq c chain) := by
-  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
-  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, m₃, h₃, eq, rfl⟩ := h
-  exact ⟨c, op, m₁, dfltCode, m₂, chain, h₁, h₂, h₃, eq.symm⟩
 
 /-- How the checker sees a `match` on numerals: a scalar scrutinee, cases that fit its type,
 and arms and a default whose types join into the `match`'s. -/
@@ -291,39 +185,8 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
   simp only [Check.typeOf, except_bind_ok] at h
   obtain ⟨t, typed, rest⟩ := h
-  cases t with
-  | scalar s =>
-    simp only at rest
-    split at rest
-    · next hall =>
-      simp only [except_bind_ok] at rest
-      obtain ⟨armsTy, harms, dfltTy, hdflt, joined⟩ := rest
-      refine ⟨s, armsTy, dfltTy, typed, fun c mem => ?_, harms, hdflt, joined⟩
-      simp only [List.all_eq_true, decide_eq_true_eq] at hall
-      exact hall c mem
-    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-  | _ => simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-
-/-- How the borrow checker sees a `match` on numerals: its arms and its default each with the
-`match`'s loans and live levels. -/
-theorem borrowed_switch {chk : Checked} {scrut : Atom} {cases : List Nat} {arms : ExpList}
-    {dflt : Exp}
-    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter
-      (.switch scrut cases arms dflt) = .ok result) :
-    (∃ r, Borrow.borrowCases chk.ctx chk.loans chk.liveAfter arms = .ok r) ∧
-      ∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter dflt = .ok r := by
-  obtain ⟨result, h⟩ := h
-  simp only [Borrow.borrowExp, except_bind_ok] at h
-  obtain ⟨-, -, r₁, first, r₂, second, -⟩ := h
-  exact ⟨⟨r₁, first⟩, ⟨r₂, second⟩⟩
-
-/-- An atom whose value is any scalar has that value. -/
-theorem Atom.evalNat_eval {width : Width} {cells : List Val} {a : Atom} {n : Nat}
-    (h : a.evalNat width cells = some n) : ∃ s, a.eval width cells = some (.scalar s n) := by
-  unfold Atom.evalNat at h
-  split at h
-  · next s m heq => simp only [Option.some.injEq] at h; subst h; exact ⟨s, heq⟩
-  · cases h
+  cases t <;> simp only at rest <;> try split at rest
+  all_goals simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
 
 /-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
 leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,
@@ -332,65 +195,60 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     {dflt : Exp} (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
     ExpSim width (.switch scrut cases arms dflt) := by
   intro run low chk target st fst out before eval
-  obtain ⟨c, op, m₁, dfltCode, m₂, chain, h₁, h₂, h₃, lowCode⟩ := lowered_switch before.lowered
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
+  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := lowered
+  dsimp only at h₃
   obtain ⟨s, armsTy, dfltTy, scrutTy, fits, armsTyped, dfltTyped, joined⟩ :=
     typed_switch before.typed
-  obtain ⟨borrowArms, borrowDflt⟩ := borrowed_switch before.borrowed
+  obtain ⟨_, borrowed⟩ := before.borrowed
+  simp only [Borrow.borrowExp, except_bind_ok] at borrowed
+  obtain ⟨-, -, _, borrowArms, _, borrowDflt, -⟩ := borrowed
   have both := join_some joined
   have bits := before.inv.runOk.bits
-  have coreWidth := before.inv.runOk.coreWidth
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
   have g₂ := lowerExp_grows _ _ _ _ _ _ h₂
-  have g₃ := lowerCases_grows _ _ _ _ _ _ _ _ _ h₃
   have soundAll := before.sound
   rw [Borrow.NoAlias.visits.eq_def] at soundAll
-  simp only [Exp.eval, coreWidth] at eval soundAll
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval soundAll
   cases hn : scrut.evalNat width st.cells with
   | none => simp [hn] at eval
   | some n =>
   simp only [hn] at eval soundAll
-  obtain ⟨s', vScrut⟩ := Atom.evalNat_eval hn
+  obtain ⟨s', vScrut⟩ : ∃ s, scrut.eval width st.cells = some (.scalar s n) := by
+    unfold Atom.evalNat at hn; split at hn <;> simp_all
   have inv₀ := before.inv.tick 1
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
-  have nSmall := Nat.lt_of_lt_of_le (inv₀.atom_lt vScrut) (Scalar.size_le_64 bits s')
-  have ctxWidth : chk.ctx.width = width := before.agrees.width.trans before.inv.scopeWidth
-  have start : ∀ fst', OnlyFresh low.before { fst with cost := fst.cost + 1 } fst' →
+  have start : ∀ fst', OnlyFresh m₂ fst₁ fst' →
       BranchStart run low chk target st.tick { fst with cost := fst.cost + 1 } fst' :=
-    fun fst' fresh => ⟨inv₀, before.agrees, before.destTick, before.fits, fresh⟩
-  have callSub : ∀ x ∈ callSites dflt, x ∈ callSites (.switch scrut cases arms dflt) :=
-    fun x h => by simp [callSites, h]
+    fun fst' fresh => ⟨inv₀, before.agrees, before.destTick, before.fits,
+      fresh₁.trans (fresh.mono (g₁.trans g₂).slots)⟩
   obtain ⟨o, ends, finish⟩ := cases_ends (ctx := run.flat)
     (G := Finish run low.scope low.before chk.ty low.dest target { fst with cost := fst.cost + 1 }
-      out) cases arms m₂ low.after chain fst₁ h₃
+      out) cases arms m₂ _ chain fst₁ h₃
     { bits, word
       below := fun j hj => Nat.lt_of_lt_of_le (atomOperand_below inv₀ (hj ▸ h₁)) g₂.slots
-      small := nSmall
-      casesSmall := fun c' mem => Nat.lt_of_lt_of_le (fits c' mem)
-        (by rw [ctxWidth]; exact Scalar.size_le_64 bits s) }
+      small := Nat.lt_of_lt_of_le (inv₀.atom_lt vScrut) (Scalar.size_le_64 bits s')
+      casesSmall := fun c' mem => Nat.lt_of_lt_of_le (fits c' mem) (by
+        rw [before.agrees.width.trans before.inv.scopeWidth]; exact Scalar.size_le_64 bits s) }
     (fun none fst' fresh => by
       simp only [none] at eval soundAll
       exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₁, m₂, dfltCode⟩)
-        simDflt ⟨h₂, g₁, g₃, dfltTyped, both.2, borrowDflt,
-          ⟨callSub, fun x h => by simp [externSites, h], fun x h => by simp [syscallSites, h]⟩⟩
-        (start fst' (fresh₁.trans (fresh.mono (g₁.trans g₂).slots))) before.callees
+        simDflt ⟨h₂, g₁, lowerCases_grows _ _ _ _ _ _ _ _ _ h₃, dfltTyped, both.2,
+          ⟨_, borrowDflt⟩, by sites_within⟩ (start fst' fresh) before.callees
         (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
     (fun k arm m₀ m₀' armCode first at_ lowArm g g' fst' fresh => by
-      simp only [first] at eval soundAll
-      rw [evalArm_at at_] at eval
-      rw [visitArm_at at_] at soundAll
+      have ar := armAt_some at_
+      simp only [first, ar.eval, ar.visit] at eval soundAll
       obtain ⟨tk, armTyped, same⟩ := casesTy_at armsTyped at_
-      obtain ⟨sc, se, ss⟩ := armSites_at at_
       exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₀, m₀', armCode⟩)
-        (simArms.at at_) ⟨lowArm, g₁.trans (g₂.trans g), g', armTyped,
-          fun t ht => both.1 t (same t ht), borrowCases_at borrowArms.choose_spec at_,
-          ⟨fun x h => by simp [callSites, sc x h], fun x h => by simp [externSites, se x h],
-            fun x h => by simp [syscallSites, ss x h]⟩⟩
-        (start fst' (fresh₁.trans (fresh.mono (g₁.trans g₂).slots)))
-        before.callees (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
+        (ar.sim width simArms) ⟨lowArm, g₁.trans (g₂.trans g), g', armTyped,
+          fun t ht => both.1 t (same t ht), borrowCases_at borrowArms at_,
+          ⟨fun x h => by simp [callSites, ar.calls x h], fun x h => by simp [externSites,
+            ar.externs x h], fun x h => by simp [syscallSites, ar.syscalls x h]⟩⟩
+        (start fst' fresh) before.callees (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
   obtain ⟨fueled, fuel, ran⟩ := Ends.seq_normal (Reaches.tick (ctx := run.flat) fst 1)
     (Ends.seq_normal ⟨fuel₁, exec₁⟩ ends)
-  refine ⟨fuel, ?_⟩
-  rw [lowCode, ran]
-  exact finish.restart rfl rfl
+  exact ⟨fuel, by rw [← lowCode, ran]; exact finish.restart rfl rfl⟩
 
 end Millipede.Lower.Sim
