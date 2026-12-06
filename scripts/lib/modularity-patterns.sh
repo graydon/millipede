@@ -77,4 +77,6 @@ meta_patterns=(
 import_exempt='^(Millipede/Meta/|scripts/lib/Statements\.lean$)'
 import_patterns=(
   '\b(with)?[Ii]mportModules\b|\breadModuleData\b'
+  # every spelling of loading modules or elaborating source at run time, prefixes included
+  '\bElab\b|\brunFrontend\b|\bprocessHeader\b|\bimportModulesCore\b|\bfinalizeImport\b|\b(with)?[Ii]mportModules|\breadModuleData'
 )

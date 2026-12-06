@@ -109,6 +109,13 @@ do what a C compiler would do, and preserve modularity.
   every Lean file but the elaborator and the audit's own reader of claims,
   `scripts/lib/Statements.lean`. The two negative tests in `Examples/MultiImporter.lean` that
   used `#eval` now use a definition and an `example`.
+- The scanners read every file they are meant to. The hourly audit showed that a path with a
+  non-ASCII character or whitespace was quoted or split and so skipped, that a symbolic link
+  replaced by a file escaped the per-file checks of a commit, and that `runFrontend` and other
+  spellings loaded modules unseen. Tracked paths are now plain (letters, digits and `_./+-`),
+  tracked symbolic links are refused, the per-file checks cover added, copied, modified, renamed
+  and retyped files, and the run-time loading patterns cover the `Elab` namespace, the frontend
+  and every prefix of `importModules` and `readModuleData`.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
