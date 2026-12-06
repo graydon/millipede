@@ -513,6 +513,9 @@ structure Laws : Prop where
   results_ok : ∀ r ∈ t.kit.conv.results, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   saveOrder_ok : ∀ r ∈ t.kit.saveOrder, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   saveOrder_nodup : t.kit.saveOrder.Nodup
+  /-- the argument and result registers are distinct, so a parallel move to them is one -/
+  args_nodup : t.kit.conv.args.Nodup
+  results_nodup : t.kit.conv.results.Nodup
   /-- the callee-saved registers may be allocated -/
   calleeSaved_ok : ∀ r ∈ t.kit.conv.calleeSaved, r ∈ t.kit.conv.allocatable
   /-- the scratch registers of selection are scratch -/
