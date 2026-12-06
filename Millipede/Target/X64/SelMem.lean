@@ -94,12 +94,6 @@ theorem readNat_writeNat (mem : Memory) (addr count value : Nat) :
     (mem.writeNat addr count value).readNat addr count = value % 256 ^ count :=
   readNat_of_bytes _ _ _ _ fun i lt => by rw [writeNat_bytes]; simp [lt]
 
-/-- A write of a number leaves a read of bytes apart from it as it was. -/
-theorem readNat_writeNat_apart (mem : Memory) {addr count : Nat} (value : Nat) {at_ size : Nat}
-    (apart : at_ + size ≤ addr ∨ addr + count ≤ at_) :
-    (mem.writeNat addr count value).readNat at_ size = mem.readNat at_ size :=
-  readNat_congr fun i lt => writeNat_bytes_apart mem value (by omega)
-
 /-- A run of bytes is readable when each byte is. -/
 theorem readable_of_each {mem : Memory} {addr count : Nat}
     (each : ∀ i, i < count → mem.readable (addr + i) 1 = true) : mem.readable addr count = true := by
@@ -357,11 +351,6 @@ theorem stored (state : MachState) (addr : Nat) (value : BitVec 64) :
   world := rfl
   exitStatus := rfl
 
-/-- A register outside `regs` keeps its spot value. -/
-theorem spotValue_reg {regs : List Reg} {words : List Nat} {state next : MachState}
-    (writes : Writes regs words state next) {r : Reg} (h : r ∉ regs) :
-    next.spotValue (.reg r) = state.spotValue (.reg r) := writes.regs r h
-
 /-- A word addressed from `rsp`, apart from every word written, loads as it did, when `rsp` is
 not written and every byte is defined. -/
 theorem load_apart {regs : List Reg} {words : List Nat} {state next : MachState}
@@ -501,12 +490,6 @@ theorem FrameAt.private_byte {frameAt : FrameAt} {frame : Frame} {w a : Nat}
   refine ⟨range, ?_, ?_⟩
   · simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
   · simp [FrameAt.savedArea, inRange]; omega
-
-/-- A byte that a private word holds is not one of a run of bytes that Lin may read. -/
-theorem MemView.not_private {linMem machMem : Memory} {frameAt : FrameAt} {frame : Frame}
-    (view : MemView linMem machMem (frameAt.hidden frame)) {a : Nat}
-    (readable : linMem.readable a 1 = true) (hidden : frameAt.hidden frame a = true) : False := by
-  have := (view.readable a readable).2; simp_all
 
 /-- **Agrees survives straight-line code that writes only registers other than `rsp` and private
 words of the frame.** The new Lin state has the same memory and events, every register written
