@@ -419,4 +419,53 @@ if [ -z "$cost_without" ] || [ "$cost_with" != "$cost_without" ]; then
   status=1
 fi
 
+# A call to an import is proved exactly as a call within the module (DECISIONS 17): a caller's
+# `denote_eq` takes its callee's `Agrees`, which the callee's own module made, so the automatic
+# proof must go through for an imported callee as it does for one of the same module. AgSame and
+# AgCross are the same caller, with the callee in the same module and imported. The check catches
+# the seeded bug of judging the imported `g.Agrees` by its value, which refuses AgCross's proof.
+mkdir -p "$work/agrees"
+cat >"$work/agrees/AgA.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+end AgA
+mp unit
+EOF
+cat >"$work/agrees/AgSame.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgSame
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
+#mp_open
+end AgSame
+mp unit
+EOF
+cat >"$work/agrees/AgCross.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgA
+set_option experimental.vcgen true
+namespace AgCross
+open AgA
+mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
+#mp_open
+end AgCross
+mp unit
+EOF
+same=$(lean_outside "$work/agrees" AgSame)
+cross=$(lean_outside "$work/agrees" AgA AgCross)
+if echo "$same" | grep -q 'callsG.denote_eq'; then
+  echo "test-multimodule: the same-module control left callsG.denote_eq open: $same"
+  status=1
+fi
+if echo "$cross" | grep -qE 'callsG.denote_eq|denote_eq` is refused'; then
+  echo "test-multimodule: a call to an import was not proved as a call within the module: $cross"
+  status=1
+fi
+
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

@@ -67,6 +67,13 @@ do what a C compiler would do, and preserve modularity.
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
   unit. So no module can forge another's interface, bounds or contract.
+- An imported definition is judged by its visible value as well as its type, with one exception:
+  `g.Agrees` as `mp def g` made it in `g`'s own module. It says what it means for a meaning to
+  agree with `g`, names `g` but nothing of its body, and every caller's `denote_eq` takes it, so a
+  call to an import is proved exactly as a call within the module (DECISIONS 17).
+  `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
+  definition whose value carries a fact about a body is refused.
+- Agent worktrees are removed once merged, so no old tree is left to merge from.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.

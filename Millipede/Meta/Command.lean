@@ -532,8 +532,16 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
           not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
     if sealedNames.contains c then continue
     if (env.getModuleIdxFor? c).isSome then
-      -- an imported definition is judged by its visible value too, which may carry a claim about
-      -- a function and its proof even when its type names none
+      -- `g.Agrees`, which `mp def g` makes in `g`'s own module, says what it means for a meaning
+      -- to agree with `g`; its value names `g` but nothing of its body, and every caller's
+      -- `denote_eq` takes it, from an import as from its own module (DECISIONS 17)
+      let agreesOf? : Option Name :=
+        if c.isStr && c.getString! == "Agrees" then some c.getPrefix else none
+      if let some fn := agreesOf? then
+        if (findFn? env fn).isSome && env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig) then
+          continue
+      -- any other imported definition is judged by its visible value too, which may carry a claim
+      -- about a function and its proof even when its type names none
       if let some v := info.value? (allowOpaque := true) then
         let (fn?, known') := (mentionedFn env fns v).run known
         known := known'

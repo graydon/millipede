@@ -6,6 +6,7 @@ patterns=(
   'flatMap \(·\.fns\)'
   '\(·\.fns\)'
   '\.fns \+\+ [A-Za-z_0-9]+\.fns'
+  '\.fns \+\+ [A-Za-z_0-9.]+\.fns'
   'flatMap \(·\.core\)'
   'flatMap \(·\.allocated\.fns\)'
   # a program as a list of Core modules

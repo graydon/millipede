@@ -12,7 +12,7 @@ cd "$root"
 
 . "$root/scripts/lib/modularity-patterns.sh"
 
-files=$(git ls-files 'Millipede/*.lean' 'scripts/*.lean' 'scripts/*.sh' 'scripts/*.py' 'doc/*.md' \
+files=$(git ls-files '*.lean' 'Millipede/*.lean' 'scripts/*.lean' 'scripts/*.sh' 'scripts/*.py' 'doc/*.md' \
   'lakefile.toml' ':!doc/agents/*' \
   | grep -v -e '^scripts/test-modularity\.sh$' -e '^scripts/lib/modularity-patterns\.sh$' -e '^scripts/precommit-modularity\.sh$')
 
