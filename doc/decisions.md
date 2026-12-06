@@ -273,6 +273,37 @@ do what a C compiler would do, and preserve modularity.
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning, because its safety rests on the interval analysis alone.
 
+## Ghost data
+
+- Ghost data, a structure field whose type is a proposition or the proposition of a refinement
+  type, is erased by the elaborator, where DESIGN.md has `lower` erase it. `MTy.struct` lists the
+  data fields only, so Core, `lower`, the backend and the correctness theorem never see a
+  proposition, and a structure lays out as it would without its ghost fields, as a C structure
+  with the same members does.
+- A refinement type is an `abbrev` of a Lean `Subtype` and lays out as a structure of one field,
+  its value, so it is passed as its value is when that is a word, and `p.val` reads the field.
+- The obligation of building a value with ghost data lives in the normal form alone, where the
+  checked constructor returns `none` when a proposition fails, and the Core term builds the value
+  with no test, as a plain partial operation compiles to the plain instruction. A function that
+  builds a bad value may therefore have `f.safe` proved, since its Core term is safe, while
+  `f.spec` stays unproved, and no caller's proof can use it, because every proof about a caller
+  is about normal forms and a callee's `coreSpec` takes only Lean values of its parameter types.
+- Assigning a field that no proposition mentions keeps the proofs, and assigning one that a
+  proposition mentions builds the value again through its checked constructor. Checking every
+  update would add an obligation that the old value's invariant always discharges.
+- `deriving Data` tags each ghost field that mentions a data field `@[grind! .]`, so `grind`
+  adds the invariant of a value whenever a goal mentions one of its fields, from any module that
+  imports the type, as Lean tags `Subtype.property`. A tag for which `grind` finds no pattern is
+  dropped silently, and a proof then names the field itself.
+- The proof that a call's arguments fit the callee's Core types unfolds the fields of a structure
+  and the elements of an array, and bounds each size with the callee's precondition and the
+  invariants of the values passed, by `grind`. Without that, every call that passed a structure
+  or a size left `safe` unproved. A size passed with no bound still does, because a Lean size is
+  a natural number with no upper bound.
+- The `?` form of a construction, a run-time test of a decidable proposition returning a
+  `Result`, is not built, because a body writes the test as an `if` whose condition discharges
+  the obligation. Validated decoding waits for slices in the surface.
+
 ## Bounds
 
 - Cost and stack bounds are loose linear bounds in symbolic inputs and part of the declaration, as
