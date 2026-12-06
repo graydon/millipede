@@ -22,6 +22,8 @@ The suite catches seeded bugs, each of which makes one `#guard` fail:
 - returning `[]` for `.ite` in `Borrow.borrowExp` accepts `fromIf`;
 - making `Borrow.escape` keep every place accepts `dangle` and `dangleArm`;
 - dropping `Borrow.indexKept` from the `.assign` arm accepts `lateCall` and `lateBorrow`;
+- dropping the test of `Lower.Ty.holdsRef` from the `.borrow2` arm of `Borrow.borrowExp` accepts
+  `borrowRefs`;
 - counting the arms of a `match` on numerals as binding a variable, in `Borrow.usedCases` and
   `Borrow.exclusiveRootsCases`, accepts `fromSwitchArm` and `lateBorrowArm`;
 - dropping the test of `Lower.Ty.holdsRef` from the `.assign` arm of `Check.typeOf` accepts
@@ -264,6 +266,15 @@ def refPair : Fn := fnOf "refPair" <| twoLocals <|
 
 #guard refuses refPair "holds a reference" callable
 
+/-- A double borrow of the two references of a double borrow's pair, which would point at a
+cell that holds references. -/
+def borrowRefs : Fn := fnOf "borrowRefs" <| twoLocals <|
+  .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+  .seq (.borrow2 (.field (.var 0) 0) (.field (.var 0) 1)) <|
+  .ret (.lit .u64 0)
+
+#guard refuses borrowRefs "holds a reference" callable
+
 /-- An array of references, which no value may hold. -/
 def refArray : Fn := fnOf "refArray" <| twoLocals <|
   .letIn (.ref false .u64) (.borrow false (.var 1)) <|
@@ -484,9 +495,10 @@ def reborrowParams : Fn where
 
 `Borrow.NoAlias.Keeps` asks a term to keep the invariant from every good visit, and the
 invariant admits checker states that no run of a checked function reaches, at which a borrow, a
-read and an enum `match` break it. Each test below builds such a visit, shows that it is good,
-and shows that the outcome or a later visit is not, so `Borrow.NoAlias.Read.Statement`,
-`Borrow.NoAlias.Borrows.Statement` and `Borrow.NoAlias.MatchEnum.Statement` do not hold of the
+read, an enum `match` and a `let` break it. Each test below builds such a visit, shows that it
+is good, and shows that the outcome or a later visit is not, so
+`Borrow.NoAlias.Borrows.Statement`, `Borrow.NoAlias.Read.Statement`,
+`Borrow.NoAlias.MatchEnum.Statement` and `Borrow.NoAlias.LetIn.Statement` do not hold of the
 invariant as it stands. -/
 
 /-- A checker's state with variables of the types `tys`, innermost first, `base` target cells,
@@ -526,5 +538,11 @@ def four : Ty := .struct (.ofList [.u64, .u64, .u64, .u64]) false
   let st : State := { cells := [.enum 0 (.ref ⟨0, []⟩), .u64 0], world := [], steps := 0 }
   Borrow.NoAlias.CVisit.good ⟨⟨e, st⟩, g⟩ &&
     !(Borrow.NoAlias.cvisits runCtx g e st).all (·.good)
+
+-- a slice variable that holds an array: a copy of it bound by a `let` is indexed in place, and
+-- the reference to its element outlives the `let`
+#guard breaksPost
+  (.letIn (.slice false .u64) (.read (.var 0)) (.borrow false (.index (.var 0) (.lit .usize 0))))
+  (ghostOf [.slice false .u64] 0 [] []) [.agg [.u64 0]]
 
 end Millipede.Tests.BorrowHoles

@@ -494,6 +494,9 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
     accessAtom ctx loans live lo; accessAtom ctx loans live hi
     return borrowTargets ctx loans exclusive p
   | e@(.borrow2 p q) => do
+    -- as for a single borrow, no reference may point at a value that holds a reference
+    if Lower.Ty.holdsRef (← placeTy ctx p) || Lower.Ty.holdsRef (← placeTy ctx q) then
+      throw "a double borrow of a value that holds a reference"
     let live := liveAfter ++ usedLevels ctx e
     accessPlace ctx loans live true p; accessPlace ctx loans live true q
     return borrowTargets ctx loans true p ++ borrowTargets ctx loans true q

@@ -1,12 +1,13 @@
 module
 
-public import Millipede.Compile.BorrowSoundCall
+public import Millipede.Compile.BorrowSoundEntry
 
 /-!
 # The borrow checker's guarantee from its parts
 
 `statement_of_parts` proves `Borrow.NoAlias.Statement` from the open statements per constructor
-of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms already proved:
+of `Millipede.Compile.BorrowSoundSteps`, using the visit at entry, which `entry_good` proves,
+and the arms already proved:
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
@@ -64,9 +65,9 @@ theorem keepsArms_of_parts (parts : Parts) (ctx : Ctx) : ∀ arms, KeepsArms ctx
   | .cons arm rest => ⟨keeps_of_parts parts ctx arm, keepsArms_of_parts parts ctx rest⟩
 end
 
-/-- Every visit of a run of a checked function is good, given the statements per constructor
-and at entry. -/
-theorem preserved_of_parts (parts : Parts) (entry : Entry.Statement) : Preserved.Statement := by
+/-- Every visit of a run of a checked function is good, given the statements per
+constructor. -/
+theorem preserved_of_parts (parts : Parts) : Preserved.Statement := by
   intro ctx callable f args world hprem cv hcv
   unfold fnCVisits at hcv
   cases hentry : entryCells f.sig.params args 0 with
@@ -74,10 +75,10 @@ theorem preserved_of_parts (parts : Parts) (entry : Entry.Statement) : Preserved
   | some cells =>
     simp only [hentry] at hcv
     exact (keeps_of_parts parts ctx f.body _ _ hprem.calleesRefFree
-      (entry ctx callable f args world cells hprem hentry)).1 cv hcv
+      (entry_good ctx callable f args world hprem hentry)).1 cv hcv
 
-/-- The borrow checker is sound, given the statements per constructor and at entry. -/
-theorem statement_of_parts (parts : Parts) (entry : Entry.Statement) : Statement :=
-  statement_of_preserved (preserved_of_parts parts entry)
+/-- The borrow checker is sound, given the statements per constructor. -/
+theorem statement_of_parts (parts : Parts) : Statement :=
+  statement_of_preserved (preserved_of_parts parts)
 
 end Millipede.Borrow.NoAlias

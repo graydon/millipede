@@ -14,8 +14,7 @@ A term keeps the invariant, `Keeps`, when every run of it from a good visit has 
 and ends in an outcome that keeps the invariant in the sense of `Ghost.post`: the value it
 finishes with, pushed as a new variable whose loans are the places the checker says it points
 at, or the state it leaves with. One statement per constructor says that the constructor keeps
-the invariant when its parts do, and `Entry.Statement` says that the visit of a checked
-function's body at its entry is good. `exit_keeps` proves the arms of `break`, `continue` and
+the invariant when its parts do. `exit_keeps` proves the arms of `break`, `continue` and
 `return`, and `Millipede.Compile.BorrowSoundParts` composes the statements by induction over the
 term.
 
@@ -68,15 +67,6 @@ def LetIn.Statement : Prop :=
 def MatchEnum.Statement : Prop :=
   ∀ (ctx : Ctx) (scrut : Place) (arms : ExpList), KeepsArms ctx arms →
     Keeps ctx (.matchEnum scrut arms)
-
-/-- The visit of the body of a function that passes the checks, at its entry, is good. -/
-def Entry.Statement : Prop :=
-  ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World)
-    (entry : EntryCells), Premises ctx callable f args → entryCells f.sig.params args 0 = some entry →
-    let start : State :=
-      { cells := entry.params.reverse ++ entry.targets.reverse, world := world, steps := 0 }
-    let ghost := Ghost.entry ctx.width callable f entry.targets.length
-    CVisit.good { visit := { exp := f.body, state := start }, ghost } = true
 
 /-! ## `break`, `continue` and `return` -/
 
