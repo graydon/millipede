@@ -8,19 +8,15 @@ public import Millipede.Backend.ParallelMove
 /-!
 # Instruction selection for x86-64
 
-`select` translates one Lin function after register allocation into x86-64 instructions. It
-lays out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign or a call with more than two result words.
-
-A Lin location becomes a spot, which is a register or a word of the frame addressed from `rsp`.
-A pattern computes in the register of its destination when it can, and otherwise in the scratch
-register `r11`, with `r10` holding a second operand that is not in a register. A division needs
-`rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those registers
-and give them back when they are live after the instruction. Calls, system calls, returns and the function's entry move several words at
-once, and `parallelMove` orders such a set of moves so that no source is overwritten before it is
-read, breaking each cycle of moves with a scratch register, as `Backend.parallelMoveGo` does.
+`select` translates one Lin function after register allocation into x86-64 instructions: the
+prologue of the frame `Frame.ofFn` lays out, then a machine sequence for each Lin instruction from
+a fixed set of patterns. It refuses a function outside the patterns with a message that names the
+construct. A Lin location becomes a spot, a register or a word of the frame addressed from `rsp`.
+A pattern computes in its destination's register when it can, and otherwise in the scratch
+register `r11`, with `r10` holding a second operand not in a register. A division needs `rax` and
+`rdx` and a shift by a register needs `rcx`, so their patterns save those registers when they are
+live after the instruction. `parallelMove` moves several words at once for calls, system calls,
+returns and the entry, breaking each cycle with a scratch register.
 -/
 
 @[expose] public section

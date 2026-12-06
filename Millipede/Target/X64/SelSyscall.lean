@@ -5,15 +5,12 @@ public import Millipede.Target.X64.SelCallPat
 /-!
 # The pattern of a system call
 
-`syscall_pattern` proves that the pattern of a Lin `syscall` simulates Lin's step on the
-machine. The pattern stores the registers that are live after the call and that it overwrites to
-their save slots, moves the number and the argument words to their registers at once, makes the
-system call, copies the result to `r11`, loads the saved registers back and stores the result to
-the destination. A system call that ends the process ends the run there, with Lin's events.
-
-`perform_view` shows that a system call Lin makes on its view of memory is the call the machine
-makes on its memory, with the same result and events, and `syscall_exec` runs the `syscall`
-instruction from a state that holds the number and the arguments in their registers.
+`syscall_pattern` proves that the pattern of a Lin `syscall` simulates Lin's step. The pattern
+stores the registers live after the call to their save slots, moves the number and the arguments
+to their registers at once, makes the call, copies the result to `r11`, loads the saved registers
+back and stores the result to the destination. A call that ends the process ends the run there,
+with Lin's events. `perform_view` shows that the call Lin makes on its view of memory is the
+machine's, and `syscall_exec` runs the `syscall` instruction.
 -/
 
 @[expose] public section
@@ -26,10 +23,26 @@ open Millipede.Lin (Loc)
 
 /-! ## A system call seen through Lin's view of memory -/
 
+/-- A system call keeps the regions, gives one result word and appends one event, the call of the
+number its first argument word holds. -/
+theorem perform_shape {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
+    {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
+    (perform : spec.perform oracle world mem args = some out) :
+    out.mem.regions = mem.regions ∧ ∃ number rest result call, args = number :: rest ∧
+      out.results = [result] ∧ out.world = world ++ [call] ∧
+      call.call.name = .syscall number.toNat := by
+  unfold SyscallSpec.perform at perform
+  split at perform
+  · cases perform
+  simp only at perform
+  split at perform
+  · cases perform
+    exact ⟨by split <;> rfl, _, _, _, _, rfl, rfl, rfl, rfl⟩
+  · cases perform
+
 /-- The machine's outcome `out'` of a system call is Lin's outcome `out` seen through the view
-that hides `hidden`: the same results and events, a memory Lin's memory after the call views,
-with the regions and the hidden bytes of the machine's memory before. This is proof-only
-evidence. -/
+that hides `hidden`, with the regions and the hidden bytes of the machine's memory before. This is
+proof-only evidence. -/
 structure SyscallView (out out' : CallOutcome 64) (machMem : Memory) (hidden : Nat → Bool) :
     Prop where
   /-- the same result words -/
@@ -70,25 +83,19 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
     refine congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)
     simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
     exact view.readBytes (access.1 buf hbuf)
-  simp only [view.accessible access, ↓reduceIte]
-  rw [bytesIn]
-  refine ⟨_, rfl, rfl, rfl, ?_, ?_, ?_⟩
+  simp only [view.accessible access, ↓reduceIte, bytesIn]
+  refine ⟨_, rfl, rfl, rfl, ?_, by split <;> rfl, fun a hidden' => ?_⟩
   · -- the answer is written at the same buffer on both sides, which Lin sees
     split
     · exact view
-    · rename_i buf hbuf
-      have written : buf ∈ (spec.buffers number.toNat (rest.map (·.toNat))).writes := by
-        simp [SyscallBuffers.writes, hbuf]
-      refine ⟨fun a notHidden => ?_, fun a h => ?_, fun a h => ?_⟩
-      · simp only [Memory.writeBytes]
-        split
-        · rfl
-        · exact view.agree a notHidden
-      · exact view.readable a (by simpa [Memory.readable, Memory.writeBytes] using h)
-      · exact view.writable a (by simpa [Memory.writable, Memory.writeBytes] using h)
-  · split <;> rfl
-  · intro a hidden'
-    split
+    · refine ⟨fun a notHidden => ?_, fun a h => view.readable a (by
+        simpa [Memory.readable, Memory.writeBytes] using h), fun a h => view.writable a (by
+        simpa [Memory.writable, Memory.writeBytes] using h)⟩
+      simp only [Memory.writeBytes]
+      split
+      · rfl
+      · exact view.agree a notHidden
+  · split
     · rfl
     · rename_i buf hbuf
       have written : buf ∈ (spec.buffers number.toNat (rest.map (·.toNat))).writes := by
@@ -96,8 +103,8 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
       simp only [Memory.writeBytes, List.length_take]
       split
       · rename_i inside
-        have := view.buffer_visible access written (a := a) ⟨inside.1, by omega⟩
-        rw [this] at hidden'; cases hidden'
+        rw [view.buffer_visible access written (a := a) ⟨inside.1, by omega⟩] at hidden'
+        cases hidden'
       · rfl
 
 /-! ## The `syscall` instruction -/
@@ -144,7 +151,7 @@ structure SyscallDone (state final : MachState) (number : Nat) (out : CallOutcom
   /-- the process ends exactly at `exit` and `exit_group` -/
   ends : final.exitStatus.isSome = linuxSyscallExits number
 
-/-- A modelled system call's number is below `2^64`. -/
+/-- A modelled system call's number is below `2^64` and it takes at most three arguments. -/
 theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 ∧ arity ≤ 3 := by
   unfold linuxSyscallArity at h
@@ -168,36 +175,19 @@ theorem syscall_exec (env : MachEnv) (state : MachState) {number : Nat} {rest : 
     mapM_some _ _ _ (by simp [syscallArgRegs]; omega) fun i h h' => by
       simp only [List.getElem_take]
       exact ready.args i h' (by simp [syscallArgRegs] at h ⊢; omega)
-  -- the outcome's result and events
-  have shape : ∃ result call, out.results = [result] ∧ out.world = state.world ++ [call] ∧
-      call.call.name = .syscall number := by
-    unfold SyscallSpec.perform at perform
-    simp only at perform
-    split at perform
-    · simp only [Option.some.injEq] at perform
-      subst perform
-      exact ⟨_, _, rfl, rfl, by simp [numberNat]⟩
-    · cases perform
-  obtain ⟨result, call, results, world, name⟩ := shape
-  have machResults : out'.results = [result] := sv.results.trans results
+  obtain ⟨-, _, _, result, call, hargs, results, world, name⟩ := perform_shape perform
+  obtain ⟨rfl, rfl⟩ := List.cons.inj hargs
   simp only [exec, linuxSyscall, ready.rax, numberNat, ready.arity, regs, machPerform,
-    machResults, Option.bind_eq_bind, Option.bind_some, Option.pure_def, List.head?_cons]
+    sv.results.trans results, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+    List.head?_cons]
   have defIn : ∀ (buffers : SyscallBuffers) (args : List Nat), buffers.definedIn args state = true :=
     fun buffers args => by simp [SyscallBuffers.definedIn, MachState.anyUndef, ready.defined]
   simp only [defIn, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
     exists_eq_left']
-  refine ⟨by simp, ?_⟩
-  refine
-    { regs := fun r rax rcx r11 => ?_
-      rax := by simp [MachState.forgetRegs, MachState.setReg, results]
-      view := sv.view
-      hiddenKept := sv.hiddenKept
-      regions := sv.regions
-      defined := fun a => ?_
-      world := sv.world
-      lastEvent := by simp [sv.world, world, name]
-      ends := by
-        cases linuxSyscallExits number <;> simp }
+  refine ⟨by simp, fun r rax rcx r11 => ?_,
+    by simp [MachState.forgetRegs, MachState.setReg, results],
+    sv.view, sv.hiddenKept, sv.regions, fun a => ?_, sv.world,
+    by simp [sv.world, world, name, numberNat], by cases linuxSyscallExits number <;> simp⟩
   · split <;> simp [MachState.forgetRegs, MachState.setReg, MachState.markBytes, rax, rcx, r11]
   · split <;> simp [MachState.markBytes, MachState.forgetRegs, MachState.setReg, ready.defined]
 
@@ -234,16 +224,11 @@ theorem selectSyscall_ok {ctx : SelCtx} {pc : Nat} {srcs : List Src} {dst : Spot
     rename_i arity
     have arity' : linuxSyscallArity number = some (srcs.length - 1) := by simpa using arity
     have few := (linuxSyscallArity_lt arity').2
-    have len : srcs.length ≤ 4 := by
-      cases srcs with
-      | nil => simp at hhead
-      | cons _ _ => simp at few ⊢; omega
-    have none4 : srcs[4]? = none := List.getElem?_eq_none (by omega)
     have filtered : (syscallRegs.zip srcs).filter (fun x => x.fst != .r10) =
         syscallRegs.zip srcs := by
       rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, rest⟩⟩⟩⟩⟩ <;>
         simp_all [syscallRegs]
-    rw [filtered, none4] at h
+    rw [filtered, List.getElem?_eq_none (by cases srcs <;> simp_all <;> omega)] at h
     split at h
     · cases h
     rename_i argCode hcode
@@ -252,22 +237,6 @@ theorem selectSyscall_ok {ctx : SelCtx} {pc : Nat} {srcs : List Src} {dst : Spot
   · cases h
 
 /-! ## Lin's system call -/
-
-/-- A system call keeps the regions and gives one result word. -/
-theorem perform_shape {spec : SyscallSpec} {oracle : Oracle} {world : World} {mem : Memory}
-    {args : List (BitVec 64)} {out : CallOutcome 64}
-    (perform : spec.perform oracle world mem args = some out) :
-    out.mem.regions = mem.regions ∧ ∃ result, out.results = [result] := by
-  unfold SyscallSpec.perform at perform
-  split at perform
-  · cases perform
-  simp only at perform
-  split at perform
-  · simp only [Option.some.injEq] at perform
-    subst perform
-    refine ⟨?_, _, rfl⟩
-    split <;> rfl
-  · cases perform
 
 /-- What Lin's step at a system call does: the system call gives an outcome with one result
 word, which the destination takes, and the memory and the events are the outcome's. -/
@@ -283,7 +252,7 @@ theorem lin_step_syscall {setting : Lin.Setting (Loc Reg) 64} {code : List (Lin.
   split at h
   · cases h
   rename_i outcome hperform
-  obtain ⟨-, result, hresult⟩ := perform_shape hperform
+  obtain ⟨-, _, _, result, _, -, hresult, -⟩ := perform_shape hperform
   rw [hresult] at h
   simp only [Lin.setVals, Option.map_some, Option.some.injEq, Lin.Config.running.injEq] at h
   exact ⟨outcome, result, hperform, hresult, h.symm⟩
@@ -301,11 +270,7 @@ theorem Agrees.of_syscall {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Sta
       final.spotValue (ctx.spot loc) = some (lin'.vals loc)) :
     Agrees ctx frameAt lin' final := by
   have regs : ∀ r ∈ Reg.rbp :: Reg.rsp :: calleeSaved, final.regs r = mach.regs r := by
-    intro r hr
-    simp only [calleeSaved, List.mem_cons, List.not_mem_nil, or_false] at hr
-    apply done.regs <;> rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-  have writable : ∀ addr count, final.mem.writable addr count = mach.mem.writable addr count :=
-    fun _ _ => by simp [Memory.writable, done.regions]
+    intro r hr; apply done.regs <;> rintro rfl <;> simp [calleeSaved] at hr
   have frameTop := agrees.frameTop
   have low := agrees.stackWritable.1
   refine
@@ -321,13 +286,13 @@ theorem Agrees.of_syscall {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Sta
       world := done.world.trans after.2.symm
       running := running
       frameTop := frameTop
-      stackWritable := ⟨low, by rw [writable]; exact agrees.stackWritable.2⟩
+      stackWritable := ⟨low, by simpa [Memory.writable, done.regions] using agrees.stackWritable.2⟩
       noWrap := agrees.noWrap
       defined := done.defined
       regions := done.regions.trans agrees.regions
       aligned := agrees.aligned
       savedDefined := fun r hr => by
-        rw [regs r (by simp only [List.mem_cons] at hr ⊢; rcases hr with h | h <;> simp [h])]
+        rw [regs r (by rcases List.mem_cons.mp hr with h | h <;> simp [h])]
         exact agrees.savedDefined r hr
       unsavedKept := fun r callee notSaved => by
         rw [regs r (by simp [callee])]
@@ -354,16 +319,20 @@ theorem movesCode_regs_scratch (scratch scratch' : Reg) :
     ∀ (seq : List Move), (∀ m ∈ seq, ∀ word, m.dst ≠ .mem word) →
       movesCode scratch seq = movesCode scratch' seq
   | [], _ => rfl
-  | m :: rest, regs => by
-    simp only [movesCode, List.flatMap_cons] at ⊢
+  | ⟨dst, src⟩ :: rest, regs => by
     have restEq := movesCode_regs_scratch scratch scratch' rest
       (fun m' hm => regs m' (by simp [hm]))
-    simp only [movesCode] at restEq
+    simp only [movesCode, List.flatMap_cons] at restEq ⊢
     rw [restEq]
-    obtain ⟨dst, src⟩ := m
     cases dst with
     | mem word => exact absurd rfl (regs _ (List.mem_cons_self ..) word)
     | reg d => rcases src with (s | s) | imm <;> simp [moveTo]
+
+/-- A register of `saveOrder` is neither `rsp`, a scratch register nor callee-saved. -/
+theorem saveOrder_reg {r : Reg} (h : r ∈ saveOrder) :
+    r ≠ .rsp ∧ r ≠ .r10 ∧ r ≠ .r11 ∧ r ∉ calleeSaved := by
+  simp only [saveOrder, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
 
 /-! ## The system call -/
 
@@ -390,23 +359,19 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have inFrame := agrees.inFrame
   have noWrap : frameAt.rsp.toNat + (Frame.ofFn image.fn).stackBytes < 2 ^ 64 := inFrame.noWrap
   have dataLe := (Frame.ofFn image.fn).dataOffset_le_stackBytes
-  -- the pattern
+  -- the pattern, whose number is a constant and whose other operands are the arguments
   obtain ⟨pat, hpat, -, hat, hnextStart⟩ := pattern_at placed.selected hget
   have h : StepAt image.fn image.instrs frameAt lin mach (.syscall args dst) pat :=
     ⟨placed.selected, agrees, hget, hpat, hat, hnextStart⟩
   simp only [selectInstr] at hpat
   obtain ⟨number, argCode, shape⟩ := selectSyscall_ok hpat
-  -- the number is a constant, and the other operands are the arguments
   obtain ⟨rest, rfl⟩ : ∃ rest, args = .imm number :: rest := by
     obtain ⟨hhead, -⟩ := shape.number
-    cases args with
-    | nil => simp at hhead
-    | cons a rest =>
-      cases a with
-      | loc l => simp [SelCtx.src] at hhead
-      | imm n => simp [SelCtx.src] at hhead; exact ⟨rest, by rw [hhead]⟩
+    rcases args with _ | ⟨_ | n, rest⟩ <;> simp [SelCtx.src] at hhead
+    exact ⟨rest, by rw [hhead]⟩
   have arity : linuxSyscallArity number = some rest.length := by simpa using shape.number.2
   obtain ⟨small, few⟩ := linuxSyscallArity_lt arity
+  have syscallNot : ∀ r ∈ syscallRegs, r ≠ .rsp ∧ r ≠ .r11 := by decide
   -- Lin's step
   obtain ⟨outcome, result, hperform, hresult, rfl⟩ := lin_step_syscall hget hstep
   have slots := h.saveSlots rfl
@@ -430,30 +395,25 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   let regDsts : List Spot := (syscallRegs.take srcs.length).map Spot.reg
   let spots : List Spot := known ++ regDsts ++ [.reg .r11]
   have srcsLen : srcs.length = rest.length + 1 := by simp [srcs]
-  have regDstsOk : ∀ r, Spot.reg r ∈ regDsts → r ∈ saveOrder := by
+  have dstRegs : ∀ r ∈ regDsts.flatMap Spot.regs, r ∈ saveOrder := by
+    have four : ∀ r ∈ syscallRegs.take 4, r ∈ saveOrder := by decide
     intro r hr
-    simp only [regDsts, List.mem_map, Spot.reg.injEq] at hr
+    simp only [regDsts, List.flatMap_map, Spot.regs, List.mem_flatMap, List.mem_singleton] at hr
     obtain ⟨r', hr', rfl⟩ := hr
-    have : r' ∈ syscallRegs.take 4 :=
-      (List.take_sublist_take_left (by omega)).subset hr'
-    simp only [syscallRegs, List.take_succ_cons, List.take_zero, List.mem_cons,
-      List.not_mem_nil, or_false] at this
-    rcases this with rfl | rfl | rfl | rfl <;> decide
+    exact four _ ((List.take_sublist_take_left (by omega)).subset hr')
+  have regDstsOk : ∀ r, Spot.reg r ∈ regDsts → r ∈ saveOrder := fun r hr =>
+    dstRegs r (List.mem_flatMap.mpr ⟨_, hr, List.mem_singleton_self _⟩)
   have apart : SpotsApart .r10 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ ?_ ?_
-    · intro r hr
-      simp only [spots, known, List.mem_append, List.mem_map, List.mem_singleton] at hr
+    refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
+    · simp only [spots, known, List.mem_append, List.mem_map, List.mem_singleton] at hr
       rcases hr with (⟨l, hl, e⟩ | hr) | e
       · have := (spot_ok image.fn l (usesOk l hl) fits).1 r e; exact ⟨this.1, this.2.2⟩
-      · have := regDstsOk r (by simpa [regDsts] using hr)
-        simp [saveOrder] at this; rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+      · have := saveOrder_reg (regDstsOk r (by simpa [regDsts] using hr)); exact ⟨this.1, this.2.1⟩
       · cases e; decide
-    · intro m hm
-      simp only [spots, known, regDsts, List.mem_append, List.mem_map, List.mem_singleton] at hm
+    · simp only [spots, known, regDsts, List.mem_append, List.mem_map, List.mem_singleton] at hm
       rcases hm with (⟨l, hl, e⟩ | ⟨r, -, e⟩) | e
       · exact (spot_ok image.fn l (usesOk l hl) fits).2 m e
-      · cases e
-      · cases e
+      all_goals cases e
   -- the words Lin's operands hold
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
   have useHolds : ∀ l ∈ uses, mach.spotValue (ctx.spot l) = some (lin.vals l) :=
@@ -502,13 +462,10 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   let place : MoveSpots := { temp := .r11, scratch := .r10, rsp := frameAt.rsp, spots, known }
   have okB : ParallelOk place moves :=
     { tempIn := by simp [place, spots]
-      distinct := by
-        rw [movesDsts]; exact ((List.take_sublist _ _).map _).nodup (by decide)
+      distinct := by rw [movesDsts]; exact ((List.take_sublist _ _).map _).nodup (by decide)
       noTemp := fun m hm e => by
         obtain ⟨k, hk, -, e', -⟩ := moveAt m hm
-        rw [e', Spot.reg.injEq] at e
-        have := List.getElem_mem hk
-        rw [e] at this; simp [syscallRegs] at this
+        exact (syscallNot _ (List.getElem_mem hk)).2 (Spot.reg.inj (e'.symm.trans e))
       srcsKnown := fun m hm s e => by
         obtain ⟨k, hk, -, -, hsrc⟩ := moveAt m hm
         exact srcKnown _ hsrc s e }
@@ -529,58 +486,50 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         simp [store, holdsA l (usesOk l hl), useHolds l hl]
       held := m1Rsp
       defined := writesA.defined agrees.defined }
-  have seqRegs : ∀ m ∈ seq, ∀ word, m.dst ≠ .mem word := by
+  -- the moves the sequence makes write registers other than `rsp`
+  have seqDst : ∀ m ∈ seq, ∃ r, m.dst = .reg r ∧ r ≠ .rsp := by
     obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads (.reg .r11) _ _ seq known hgo
       (fun m hm => okB.srcsKnown m (List.mem_filter.mp hm).1)
-    intro m hm word e
+    intro m hm
     rcases dstsSeq m hm with h' | h'
     · obtain ⟨m', hm', e'⟩ := List.mem_map.mp h'
-      obtain ⟨k, hk, hlt, e'', hsrc⟩ := moveAt m' (List.mem_filter.mp hm').1
-      rw [← e', e''] at e; cases e
-    · rw [e] at h'; cases h'
-  have codeEq : argCode = movesCode .r10 seq := hcode.trans (movesCode_regs_scratch _ _ seq seqRegs)
+      obtain ⟨k, hk, -, e'', -⟩ := moveAt m' (List.mem_filter.mp hm').1
+      exact ⟨_, e'.symm.trans e'', (syscallNot _ (List.getElem_mem hk)).1⟩
+    · exact ⟨_, h', by decide⟩
+  have codeEq : argCode = movesCode .r10 seq := hcode.trans (movesCode_regs_scratch _ _ seq
+    fun m hm word e => by obtain ⟨r, e', -⟩ := seqDst m hm; rw [e'] at e; cases e)
   -- what the moves leave
   have m2Regs : ∀ k (h : k < srcs.length) (h' : k < syscallRegs.length),
       m2.regs syscallRegs[k] = some ((srcs[k]).eval store) := by
     intro k h h'
     have hm : moves[k]'(by simp [moves, syscallMoves]; omega) ∈ moves := List.getElem_mem _
-    have := doneB.dsts _ hm
-    simpa [moves, syscallMoves, MachState.spotValue] using this
+    simpa [moves, syscallMoves, MachState.spotValue] using doneB.dsts _ hm
   have writesAB := writesA.trans doneB.writes
-  have notRspAB : Reg.rsp ∉ ([] : List Reg) ++ (place.scratch :: place.temp ::
-      (moves.map (·.dst)).flatMap Spot.regs) := by
-    rw [movesDsts]
-    simp only [List.nil_append, List.mem_cons, List.mem_flatMap, place]
-    rintro (e | e | ⟨s, hs, hr⟩)
-    · cases e
-    · cases e
-    · obtain ⟨r, -, rfl⟩ := List.mem_map.mp hs
-      simp only [Spot.regs, List.mem_singleton] at hr; subst hr
-      have := regDstsOk .rsp (by simpa [regDsts] using hs)
-      simp [saveOrder] at this
+  have abRegs : ∀ r ∈ ([] : List Reg) ++ (place.scratch :: place.temp ::
+      (moves.map (·.dst)).flatMap Spot.regs), r = .r10 ∨ r = .r11 ∨ r ∈ saveOrder := by
+    rw [movesDsts]; intro r hr
+    simp only [List.nil_append, List.mem_cons, place] at hr
+    rcases hr with rfl | rfl | hr
+    · exact .inl rfl
+    · exact .inr (.inl rfl)
+    · exact .inr (.inr (dstRegs r hr))
   -- the state after the moves agrees with Lin on everything but the locations
   have agreesM2 : Agrees ctx frameAt { lin with pc := pastCode image.fn } m2 :=
-    agrees.of_writes writesAB notRspAB
+    agrees.of_writes writesAB
+      (fun hr => by
+        rcases abRegs _ hr with e | e | e <;> first | exact (saveOrder_reg e).1 rfl | cases e)
       (fun r hr callee => by
-        rw [movesDsts] at hr
-        simp only [List.nil_append, List.mem_cons, List.mem_flatMap, place] at hr
-        rcases hr with rfl | rfl | ⟨s, hs, hr⟩
+        rcases abRegs r hr with rfl | rfl | e
         · simp [calleeSaved] at callee
         · simp [calleeSaved] at callee
-        · obtain ⟨r', -, rfl⟩ := List.mem_map.mp hs
-          simp only [Spot.regs, List.mem_singleton] at hr; subst hr
-          have := regDstsOk r (by simpa [regDsts] using hs)
-          simp [saveOrder] at this
-          simp [calleeSaved] at callee
-          rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp at callee)
+        · exact absurd callee (saveOrder_reg e).2.2.2)
       (fun w hw => by
         rw [movesDsts] at hw
-        simp only [List.mem_append, List.mem_flatMap] at hw
-        rcases hw with hw | ⟨s, hs, hw⟩
+        rcases List.mem_append.mp hw with hw | hw
         · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hw
           exact (save_private frameAt slots (inKept r hr).1).1
-        · obtain ⟨r, -, rfl⟩ := List.mem_map.mp hs
-          simp [Spot.words] at hw)
+        · simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words, List.not_mem_nil,
+            and_false, exists_false] at hw)
       rfl rfl (fun loc h => by simp [liveBefore_pastCode] at h)
   -- the saves and the moves in `stepCode`, then on the machine
   let start : Nat := patternStart image.fn lin.pc
@@ -595,19 +544,11 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     rcases hi with ⟨r, -, rfl⟩ | hi
     · exact ⟨rfl, rfl⟩
     · rw [codeEq] at hi
-      refine ⟨movesCode_straight _ _ i hi, movesCode_keepsRsp _ (by decide) _ (fun m hm r e => ?_) i hi⟩
-      obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads (.reg .r11) _ _ seq known hgo
-        (fun m hm => okB.srcsKnown m (List.mem_filter.mp hm).1)
-      rcases dstsSeq m hm with h' | h'
-      · obtain ⟨m', hm', e'⟩ := List.mem_map.mp h'
-        obtain ⟨k, hk, -, e'', -⟩ := moveAt m' (List.mem_filter.mp hm').1
-        rw [← e', e'', Spot.reg.injEq] at e; subst e
-        have := List.getElem_mem hk; intro e; rw [e] at this; simp [syscallRegs] at this
-      · rw [e] at h'; cases h'; decide
+      exact ⟨movesCode_straight _ _ i hi, movesCode_keepsRsp _ (by decide) _ (fun m hm r e => by
+        obtain ⟨r', e', ne⟩ := seqDst m hm; exact Spot.reg.inj (e'.symm.trans e) ▸ ne) i hi⟩
   have runPre : execStraight pre mach = some m2 := by
     rw [show pre = saves ++ movesCode .r10 seq by simp [pre, codeEq], execStraight_append,
       show execStraight saves mach = some m1 from runA, Option.bind_some, runB]
-  have m2Rsp : m2.regs .rsp = some frameAt.rsp := agreesM2.rsp
   have firstSteps : CodeStepsIn image.instrs frameAt.low frameAt.top start mach
       (start + pre.length) m2 :=
     codeSteps_keepsRsp image.instrs (fun i hi => (preKeeps i hi).1) (fun i hi => (preKeeps i hi).2)
@@ -625,9 +566,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have hgetSys : image.instrs[index]? = some .syscall := by
     rw [hat pre.length (by rw [patEq]; simp), List.getElem_of_eq patEq]; simp
   let atSys : MachState := { m2 with rip := codeAddr image.placement image.asm index }
-  have codeSys : CodeIn image.env atSys.mem image.placement.code :=
-    CodeIn.of_kept at_.codeIn (MemKept.of_stepN first hfirst)
-  have placedSys := codeSys _ hpiece
+  have placedSys := CodeIn.of_kept at_.codeIn (MemKept.of_stepN first hfirst) _ hpiece
   have layout := image.asm.layout_of_holds image.instrs
     (assemble_holds image.instrs image.asm placed.assembled)
   have stepSys : step image.env atSys = exec image.env atSys
@@ -639,9 +578,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have ready : SyscallReady atSys number restWords lin.mem (frameAt.hidden ctx.frame) :=
     { arity := by simpa [restWords, Lin.Operand.evalList] using arity
       rax := by
-        have := m2Regs 0 (by simp [srcsLen]) (by decide)
-        show m2.regs .rax = _
-        simpa [srcs, SelCtx.src, Src.eval, syscallRegs] using this
+        simpa [srcs, SelCtx.src, Src.eval, syscallRegs] using
+          m2Regs 0 (by simp [srcsLen]) (by decide)
       args := fun i h h' => by
         simp only [restWords, Lin.Operand.evalList, List.length_map] at h
         have := m2Regs (i + 1) (by simp [srcsLen]; omega) (by simp [regsEq]; omega)
@@ -652,54 +590,40 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         rw [srcEval _ (List.mem_cons_of_mem _ (List.getElem_mem _))]
       defined := agreesM2.defined
       view := agreesM2.mem }
-  have performM : image.env.syscalls.perform image.env.oracle atSys.world lin.mem
-      (BitVec.ofNat 64 number :: restWords) = some outcome := by
-    rw [show atSys.world = lin.world from agreesM2.world]; exact hperform
-  obtain ⟨sysState, ranSys, sysRip, done⟩ := syscall_exec image.env atSys ready performM
+  obtain ⟨sysState, ranSys, sysRip, done⟩ := syscall_exec image.env atSys ready
+    (by rw [show atSys.world = lin.world from agreesM2.world]; exact hperform)
     (codeAddr image.placement image.asm (index + 1))
-  have stepped : step image.env atSys = some sysState := by rw [stepSys]; exact ranSys
   have hsecond : stepN image.env (first + 1) mach = some sysState := by
-    rw [stepN_add, hfirst]; simp [stepN, atSys, index, stepped]
+    rw [stepN_add, hfirst]; simp [stepN, atSys, index, stepSys, ranSys]
   have sysRsp : sysState.regs .rsp = some frameAt.rsp :=
     (done.regs .rsp (by decide) (by decide) (by decide)).trans agreesM2.rsp
   have withinTwo : RspWithin image.env mach (first + 1) frameAt.low frameAt.top :=
     withinFirst.append hfirst (RspWithin.upToOne (agreesM2.withRip _).rspIn
-      (by simp [stepN, atSys, index, stepped]) (Nat.le_refl 1)
+      (by simp [stepN, atSys, index, stepSys, ranSys]) (Nat.le_refl 1)
       ⟨frameAt.rsp, sysRsp, lowLe, by omega⟩)
-  have keepsRegions : outcome.mem.regions = lin.mem.regions := (perform_shape hperform).1
   by_cases ends : linuxSyscallExits number = true
   · -- the call ends the process, with Lin's events
     refine ⟨first + 1, sysState, hsecond, withinTwo, .inr ⟨?_, ?_, ⟨number, done.lastEvent, ends⟩⟩⟩
     · rw [done.ends]; exact ends
     · rw [done.world]; exact List.prefix_refl _
-  have running : sysState.exitStatus = none := by
-    have := done.ends
-    cases h : sysState.exitStatus
-    · rfl
-    · simp [h] at this; exact absurd this ends
+  have running : sysState.exitStatus = none :=
+    Option.not_isSome_iff_eq_none.mp (by rw [done.ends]; exact ends)
   have agreesSys : Agrees ctx frameAt
       { lin with pc := pastCode image.fn, mem := outcome.mem, world := outcome.world } sysState :=
-    (agreesM2.withRip _).of_syscall done running keepsRegions ⟨rfl, rfl⟩
+    (agreesM2.withRip _).of_syscall done running (perform_shape hperform).1 ⟨rfl, rfl⟩
       (fun loc h => by simp [ctx, liveBefore_pastCode] at h)
   -- the result to `r11`
-  have raxHeld : sysState.regs .rax = some result := by rw [done.rax, hresult]; rfl
   let t1 : MachState := { sysState.setReg .r11 result with rip := sysState.rip }
   have runMov : execStraight [.movRR .r11 .rax] sysState = some t1 := by
-    simp [execStraight, execPlain, raxHeld, t1]
+    simp [execStraight, execPlain, t1, done.rax, hresult]
   have writesMov : Writes [.r11] [] sysState t1 := Writes.setRegRip _ _ _ _
   -- the kept registers back from their save slots, which the moves and the call kept
-  have keptNotRsp : ∀ r ∈ kept, r ≠ .rsp ∧ r ≠ .r11 := fun r hr => by
-    have := (inKept r hr).1
-    simp only [saveOrder, List.mem_cons, List.not_mem_nil, or_false] at this
-    rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
   have m2Bytes : ∀ a, m2.mem.bytes a = m1.mem.bytes a := fun a =>
     doneB.writes.bytes a fun w hw => by
       rw [movesDsts] at hw
-      simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words] at hw
-      obtain ⟨_, _, hw⟩ := hw; simp at hw
+      simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words, List.not_mem_nil,
+        and_false, exists_false] at hw
   have t1Rsp : t1.regs .rsp = some frameAt.rsp := (writesMov.regs .rsp (by decide)).trans sysRsp
-  have t1Regions : t1.mem.regions = m1.mem.regions := by
-    rw [writesMov.regions, done.regions]; exact doneB.writes.regions
   have loadsT1 : ∀ r ∈ kept, t1.load 8 (ctx.saveMem r) = some (lin.vals (.reg r)) := by
     intro r hr
     obtain ⟨priv, -, memEq⟩ := save_private frameAt slots (inKept r hr).1
@@ -708,27 +632,28 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
       priv
     have addrEq : saveAddr image.fn frameAt r =
         frameAt.rsp.toNat + ctx.frame.saveOffset (saveOrder.idxOf r) := rfl
-    have bytes : ∀ i, i < 8 → t1.mem.bytes (frameAt.rsp.toNat +
-        ctx.frame.saveOffset (saveOrder.idxOf r) + i) = m1.mem.bytes (frameAt.rsp.toNat +
-        ctx.frame.saveOffset (saveOrder.idxOf r) + i) := by
-      intro i lt
-      have hidden := (FrameAt.private_byte priv (a := saveAddr image.fn frameAt r + i)
-        (by omega) (by omega) frameTop lowLe).2.1
-      rw [addrEq] at hidden
-      rw [writesMov.bytes _ (by simp), done.hiddenKept _ hidden]
-      exact m2Bytes _
-    rw [memEq, load_frame_congr m1Rsp t1Rsp (by omega) t1Regions (writesA.defined agrees.defined)
-      (writesMov.defined done.defined) bytes, ← memEq, loadsA r hr, (inKept r hr).2.1]
+    rw [memEq, load_frame_congr (offset := ctx.frame.saveOffset (saveOrder.idxOf r)) m1Rsp t1Rsp
+      (by omega)
+      (by rw [writesMov.regions, done.regions]; exact doneB.writes.regions)
+      (writesA.defined agrees.defined) (writesMov.defined done.defined) fun i lt => ?_,
+      ← memEq, loadsA r hr, (inKept r hr).2.1]
+    have hidden := (FrameAt.private_byte priv (a := saveAddr image.fn frameAt r + i)
+      (by omega) (by omega) frameTop lowLe).2.1
+    rw [addrEq] at hidden
+    rw [writesMov.bytes _ (by simp), done.hiddenKept _ hidden]
+    exact m2Bytes _
   obtain ⟨t2, runR, writesR, restored⟩ := run_restores (fn := image.fn) (frameAt := frameAt)
-    (fun r => lin.vals (.reg r)) kept t1 (fun r hr => (keptNotRsp r hr).1) keptNodup loadsT1
+    (fun r => lin.vals (.reg r)) kept t1 (fun r hr => (saveOrder_reg (inKept r hr).1).1)
+    keptNodup loadsT1
   -- the result to the destination
   have noRspT : Reg.rsp ∉ [Reg.r11] ++ kept := by
     simp only [List.mem_append, List.mem_singleton, not_or]
-    exact ⟨by decide, fun h => (keptNotRsp _ h).1 rfl⟩
-  have t2InFrame : InFrame ctx frameAt t2 := agreesSys.inFrame.writes (writesMov.trans writesR) noRspT
+    exact ⟨by decide, fun h => (saveOrder_reg (inKept _ h).1).1 rfl⟩
   have r11Held : t2.regs .r11 = some result := by
-    rw [writesR.regs .r11 (fun h => (keptNotRsp _ h).2 rfl)]; simp [t1, MachState.setReg]
-  obtain ⟨t3, runF, dstHeld, writesF, -⟩ := run_storeLoc t2InFrame dstOk .r11 .r11 r11Held
+    rw [writesR.regs .r11 (fun h => (saveOrder_reg (inKept _ h).1).2.2.1 rfl)]
+    simp [t1, MachState.setReg]
+  obtain ⟨t3, runF, dstHeld, writesF, -⟩ :=
+    run_storeLoc (agreesSys.inFrame.writes (writesMov.trans writesR) noRspT) dstOk .r11 .r11 r11Held
   have runTail : execStraight (.movRR .r11 .rax :: tail) sysState = some t3 := by
     rw [show Instr.movRR .r11 .rax :: tail = [.movRR .r11 .rax] ++
         kept.map (fun r => .load64 r (ctx.saveMem r)) ++ finish (ctx.spot dst) by simp [tail],
@@ -741,17 +666,13 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     simp only [tail, List.mem_cons, List.mem_append, List.mem_map] at hi
     rcases hi with rfl | ⟨r, hr, rfl⟩ | hi
     · exact ⟨rfl, rfl⟩
-    · exact ⟨rfl, by simp [Instr.keepsRsp, (keptNotRsp r hr).1]⟩
-    · have := moveTo_plain (scratch := .r11) (dst := ctx.spot dst) (.loc (.reg .r11)) (by decide)
-        (spot_not_rsp dstOk) i hi
-      simp only [Instr.plain, Bool.and_eq_true] at this
-      exact this
-  have noRspAll : Reg.rsp ∉ [Reg.r11] ++ kept ++ locRegs dst := by
-    simp only [List.mem_append, List.mem_singleton, not_or]
-    refine ⟨⟨by decide, fun h => (keptNotRsp _ h).1 rfl⟩, ?_⟩
-    cases dst with
-    | reg d => simp only [locRegs, List.mem_singleton]; exact fun e => (locOk_reg dstOk).1 e.symm
-    | stack _ => simp [locRegs]
+    · exact ⟨rfl, by simp [Instr.keepsRsp, (saveOrder_reg (inKept r hr).1).1]⟩
+    · simpa only [Instr.plain, Bool.and_eq_true] using moveTo_plain (scratch := .r11)
+        (dst := ctx.spot dst) (.loc (.reg .r11)) (by decide) (spot_not_rsp dstOk) i hi
+  have noRspAll : Reg.rsp ∉ [Reg.r11] ++ kept ++ locRegs dst := fun h => by
+    rcases List.mem_append.mp h with h | h
+    · exact noRspT h
+    · cases dst <;> simp [locRegs] at h; exact (locOk_reg dstOk).1 h.symm
   have writesT := (writesMov.trans writesR).trans writesF
   have t3Rsp : t3.regs .rsp = some frameAt.rsp := (writesT.regs .rsp noRspAll).trans sysRsp
   have thirdSteps : CodeStepsIn image.instrs frameAt.low frameAt.top (index + 1) sysState
@@ -768,9 +689,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   obtain ⟨third, hthird, withinThird⟩ := thirdSteps.machine placed.assembled hpatch hpiece
     (CodeIn.of_kept at_.codeIn (MemKept.of_stepN _ hsecond)) running
     ⟨frameAt.rsp, t3Rsp, lowLe, by omega⟩
-  have sysAt : { sysState with rip := codeAddr image.placement image.asm (index + 1) } =
-      sysState := by rw [← sysRip]
-  rw [sysAt] at hthird withinThird
+  rw [show { sysState with rip := codeAddr image.placement image.asm (index + 1) } = sysState by
+    rw [← sysRip]] at hthird withinThird
   -- the state after the pattern agrees with Lin's after the call
   have succ : lin.pc + 1 ∈ Backend.successors ctx.live.code lin.pc
       (instrIndex (.syscall (.imm number :: rest) dst)) := by
@@ -783,10 +703,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     · simp only [List.mem_append, List.mem_singleton] at hr
       rcases hr with (rfl | hr) | hr
       · simp [calleeSaved] at callee
-      · have := (inKept r hr).1
-        simp only [saveOrder, List.mem_cons, List.not_mem_nil, or_false] at this
-        simp [calleeSaved] at callee
-        rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp at callee
+      · exact absurd callee (saveOrder_reg (inKept r hr).1).2.2.2
       · cases dst with
         | reg d =>
           simp only [locRegs, List.mem_singleton] at hr; subst hr
@@ -794,65 +711,55 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         | stack _ => simp [locRegs] at hr
     · simp only [List.nil_append] at hw
       exact ((h.writesDst (mach' := t3) (dst := dst) (by simp [Backend.defsOf])).wordOk w hw).1
-    · by_cases isDst : loc = dst
+    · -- the destination holds the result, and any other live location kept its word
+      by_cases isDst : loc = dst
       · subst isDst
         simpa [Lin.setVal] using dstHeld
-      have valEq : Lin.setVal lin.vals dst result loc = lin.vals loc := by
-        simp [Lin.setVal, isDst]
       show t3.spotValue (ctx.spot loc) = some (Lin.setVal lin.vals dst result loc)
-      rw [valEq]
+      rw [show Lin.setVal lin.vals dst result loc = lin.vals loc by simp [Lin.setVal, isDst]]
       rcases (liveAt selOk hget).after _ succ loc live with isDef | before
       · simp [Backend.defsOf] at isDef; exact absurd isDef isDst
       have okLoc := live_locOk selOk before
       rw [← agrees.live loc before]
       cases loc with
       | reg r =>
-        have notDstReg : r ∉ locRegs dst := by
-          cases dst with
-          | reg d => simp only [locRegs, List.mem_singleton]; rintro rfl; exact isDst rfl
-          | stack _ => simp [locRegs]
         obtain ⟨-, -, notR10, notR11⟩ := locOk_reg okLoc
         show t3.regs r = mach.regs r
-        rw [writesF.regs r notDstReg]
+        rw [writesF.regs r (by cases dst <;> simp [locRegs] <;> rintro rfl <;> exact isDst rfl)]
         by_cases inK : r ∈ kept
         · rw [restored r inK, (inKept r inK).2.1]
-        · have notSave : r ∉ saveOrder := fun hs => inK (by
-            simp only [kept, syscallKept, List.mem_filter, SelCtx.keeps, Bool.and_eq_true,
-              Bool.not_eq_true']
-            refine ⟨hs, regLiveAfter_of_succ hget succ live, ?_⟩
-            cases h' : ((SelCtx.ofFn image.fn).spot dst).isReg r
-            · rfl
-            · exact absurd ((spot_isReg dst r).mp h').symm isDst)
-          have notRax : r ≠ .rax := fun e => notSave (e ▸ by decide)
-          have notRcx : r ≠ .rcx := fun e => notSave (e ▸ by decide)
-          rw [writesR.regs r inK, writesMov.regs r (by simpa using notR11),
-            done.regs r notRax notRcx notR11]
-          show m2.regs r = mach.regs r
-          refine writesAB.regs r ?_
-          rw [movesDsts]
-          simp only [List.nil_append, List.mem_cons, List.mem_flatMap, place, not_or]
-          refine ⟨notR10, notR11, fun ⟨s, hs, hr⟩ => ?_⟩
-          obtain ⟨r', -, rfl⟩ := List.mem_map.mp hs
-          simp only [Spot.regs, List.mem_singleton] at hr; subst hr
-          exact notSave (regDstsOk _ (by simpa [regDsts] using hs))
+        -- a register not kept is not in `saveOrder`, so neither the moves nor the call write it
+        have notSave : r ∉ saveOrder := fun hs => inK (by
+          simp only [kept, syscallKept, List.mem_filter, SelCtx.keeps, Bool.and_eq_true,
+            Bool.not_eq_true']
+          refine ⟨hs, regLiveAfter_of_succ hget succ live, ?_⟩
+          cases h' : ((SelCtx.ofFn image.fn).spot dst).isReg r
+          · rfl
+          · exact absurd ((spot_isReg dst r).mp h').symm isDst)
+        rw [writesR.regs r inK, writesMov.regs r (by simpa using notR11),
+          done.regs r (fun e => notSave (e ▸ by decide)) (fun e => notSave (e ▸ by decide)) notR11]
+        exact writesAB.regs r fun hr => by
+          rcases abRegs r hr with rfl | rfl | e
+          · exact notR10 rfl
+          · exact notR11 rfl
+          · exact notSave e
       | stack n =>
-        have slot : n < image.fn.stackSlots := by simpa [locOk] using okLoc
         have spillFits : (Frame.ofFn image.fn).spillOffset n + 8 ≤
             (Frame.ofFn image.fn).dataOffset ∧ (Frame.ofFn image.fn).dataOffset ≤
-              (Frame.ofFn image.fn).stackBytes := spill_fits image.fn slot
+              (Frame.ofFn image.fn).stackBytes := spill_fits image.fn (by simpa [locOk] using okLoc)
         show t3.load 8 ((Frame.ofFn image.fn).spillMem n) =
           mach.load 8 ((Frame.ofFn image.fn).spillMem n)
         refine load_frame_congr agrees.rsp t3Rsp (by omega)
           (by rw [writesT.regions, done.regions, doneB.writes.regions, writesA.regions])
           agrees.defined (writesT.defined done.defined) (fun i lt => ?_)
+        -- the slot is hidden, so the call keeps it, and apart from every word the code writes
         have hidden := (FrameAt.private_byte (frame := Frame.ofFn image.fn)
           (w := frameAt.rsp.toNat + (Frame.ofFn image.fn).spillOffset n) ⟨by omega, by omega⟩
           (a := frameAt.rsp.toNat + (Frame.ofFn image.fn).spillOffset n + i) (by omega) (by omega)
           frameTop lowLe).2.1
         rw [writesT.bytes _ (fun w hw => ?_), done.hiddenKept _ hidden]
         · show m2.mem.bytes _ = _
-          rw [m2Bytes, writesA.bytes _ (fun w hw => by
-            have := saveApart w hw n; omega)]
+          rw [m2Bytes, writesA.bytes _ (fun w hw => by have := saveApart w hw n; omega)]
         · simp only [List.nil_append, List.append_nil] at hw
           cases dst with
           | reg _ => simp [SelCtx.locWords] at hw

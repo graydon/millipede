@@ -10,21 +10,16 @@ public import Millipede.Compile.CCall
 The model of the x86-64 machine that runs compiled code. One step fetches the bytes at `rip`
 from executable memory, decodes one instruction of the subset and executes it. A step is stuck,
 `none`, when the bytes are not executable or not an instruction of the subset, when an access
-leaves the accessible memory, when an instruction reads a register or flag whose value is
-undefined, and on a division by zero, which faults on the processor.
+leaves the accessible memory, when an instruction reads an undefined register or flag, and on a
+division by zero. A register or flag is undefined when the processor leaves it unspecified, such
+as the flags after `div`, or when the model does not track it, such as `r11` after `syscall`, so
+code that never gets stuck never depends on such a value.
 
-A register or flag is undefined when the processor leaves its value unspecified, such as the
-flags after `div`, or when the model does not track it, such as `r11` after `syscall` and the
-caller-saved registers after a call of C. Code that reads one is stuck, so a proof that compiled
-code never gets stuck also shows that it never depends on such a value.
-
-A call to an address that the loader marks as the entry of a C function is one step, which
-makes one extern call against the oracle. The step rests on the trusted assumption that the C
-function keeps the System V convention: it returns to its caller, keeps `rbx`, `rbp`, `rsp` and
-`r12` to `r15`, touches only the memory its contract names besides its own stack below `rsp`,
-and returns its result as the convention says. What a call reads and writes and what its event
-records follow from the function's Core signature by `CEntry.ofSig`, which gives the event that
-Core's meaning of the call gives.
+A call to an address that the loader marks as the entry of a C function is one step, which makes
+one extern call against the oracle. It rests on the trusted assumption that the C function keeps
+the System V convention, touches only the memory its contract names besides its own stack below
+`rsp`, and returns its result as the convention says. What a call reads, writes and records
+follows from the function's Core signature by `CEntry.ofSig`.
 -/
 
 @[expose] public section
@@ -346,13 +341,11 @@ def MachState.writeBuffers (state : MachState) (args : List Nat) : List Buffer ‚
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with
 the argument words from the argument registers and then from the stack above `rsp`, then a
 return to `next` with the result in `rax`, the other caller-saved registers and the flags
-undefined, and the return address written below `rsp` as the call writes it. The answer's bytes
-fill the buffers the call writes, in order. A function with two result words returns them in
-`rax` and `rdx`, and the oracle's result is then the number `rax + 2^64 * rdx`, while a function
-whose result goes through a hidden pointer returns that pointer in `rax`. As for a system call,
-the event records the argument words without the addresses of the buffers, and of each the bytes
-`entry.argBytes` gives. The call is stuck unless `rsp` is 16-byte aligned, as the convention
-requires. -/
+undefined, and the return address written below `rsp`. The answer's bytes fill the buffers the
+call writes, in order. Two result words return in `rax` and `rdx` as the number
+`rax + 2^64 * rdx`, and a hidden result pointer returns in `rax`. The event records the argument
+words as a system call's does, cut to `entry.argBytes`. The call is stuck unless `rsp` is 16-byte
+aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ‚Üê state.regs .rsp
