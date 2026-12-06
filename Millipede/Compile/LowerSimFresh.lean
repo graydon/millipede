@@ -389,10 +389,7 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
     | some v =>
     -- the variable's cell holds its number
     have cell : (cellsOf run scope)[idx]? = some (varCell run.dataAddr v) := by
-      simp only [cellsOf]
-      rw [List.getElem?_append_left (by simp [(List.getElem?_eq_some_iff.1 hv).1]),
-        List.getElem?_map, hv]
-      rfl
+      grind [cellsOf, List.getElem?_append_left, List.getElem?_eq_some_iff]
     have holds := inv.cells.2 idx _ _ cell value
     simp only [atomSrc, varSrc, hv] at srcOk
     cases home : v.home with
