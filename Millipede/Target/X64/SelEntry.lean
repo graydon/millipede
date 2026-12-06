@@ -415,6 +415,26 @@ theorem parallelMoveGo_reads (temp : Reg) :
             simp only [Move.redirect] at this
             split at this <;> exact List.mem_cons_of_mem _ this
 
+/-- The code `parallelMove` gives is that of the moves `parallelMoveGo` orders from the moves
+that are not of a spot to itself. -/
+theorem parallelMove_seq {temp scratch : Reg} {moves : List Move} {code : List Instr}
+    (ran : parallelMove temp scratch moves = .ok code) :
+    ∃ seq, parallelMoveGo temp (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
+        (moves.filter fun move => !move.src.reads move.dst) = .ok seq ∧
+      code = movesCode scratch seq := by
+  simp only [parallelMove] at ran
+  split at ran
+  · simp at ran
+  split at ran
+  · simp at ran
+  split at ran
+  · simp at ran
+  cases hgo : parallelMoveGo temp _ (moves.filter fun move => !move.src.reads move.dst) with
+  | error _ => simp [hgo, Functor.map, Except.map] at ran
+  | ok seq =>
+    simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at ran
+    exact ⟨seq, rfl, ran.symm⟩
+
 /-- **The parallel move runs on the machine.** When `parallelMove` gives code for moves with
 distinct destinations, none of them the temporary, between spots of a set laid out as
 `SpotsApart` says, reading spots that hold their words, the code leaves every destination
@@ -440,20 +460,7 @@ theorem parallelMove_runs {temp scratch : Reg} {rspValue : BitVec 64} {spots : L
   -- the guards of `parallelMove` pass, and the code is that of the ordered moves
   let kept := moves.filter fun move => !move.src.reads move.dst
   have keptIn : ∀ m ∈ kept, m ∈ moves := fun m hm => (List.mem_filter.mp hm).1
-  obtain ⟨seq, hgo, rfl⟩ : ∃ seq, parallelMoveGo temp (2 * kept.length + 1) kept = .ok seq ∧
-      code = movesCode scratch seq := by
-    simp only [parallelMove] at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · simp at ran
-    cases hgo : parallelMoveGo temp (2 * kept.length + 1) kept with
-    | error _ => simp [kept, hgo, Functor.map, Except.map] at ran
-    | ok seq =>
-      simp only [kept, hgo, Functor.map, Except.map, Except.ok.injEq] at ran
-      exact ⟨seq, rfl, ran.symm⟩
+  obtain ⟨seq, hgo, rfl⟩ := parallelMove_seq ran
   have keptDistinct : (kept.map (·.dst)).Nodup := distinct.sublist (List.filter_sublist.map _)
   have done := parallelMoveGo_correct temp _ kept seq store keptDistinct
     (fun m hm => noTemp m (keptIn m hm)) hgo
@@ -691,6 +698,22 @@ theorem movesCode_keepsRsp (scratch : Reg) (scratchOk : scratch ≠ .rsp) (seq :
   all_goals simp only [moveTo] at hi; try split at hi
   all_goals simp at hi; try rcases hi with rfl | rfl
   all_goals (try subst hi); (simp [Instr.keepsRsp, scratchOk]; try exact dstOk _ rfl)
+
+/-- The code of a parallel move whose destinations are not `rsp` keeps `rsp`. -/
+theorem parallelMove_keepsRsp {temp scratch : Reg} {moves : List Move} {code : List Instr}
+    (ran : parallelMove temp scratch moves = .ok code) (scratchOk : scratch ≠ .rsp)
+    (tempOk : temp ≠ .rsp) (dsts : ∀ m ∈ moves, ∀ r, m.dst = .reg r → r ≠ .rsp) :
+    ∀ i ∈ code, i.keepsRsp = true := by
+  obtain ⟨seq, hgo, rfl⟩ := parallelMove_seq ran
+  let kept := moves.filter fun move => !move.src.reads move.dst
+  obtain ⟨-, seqDsts, -⟩ := parallelMoveGo_reads temp _ kept seq
+    (kept.flatMap fun m => match m.src with | .loc s => [s] | .imm _ => []) hgo
+    (fun m hm s hs => List.mem_flatMap.mpr ⟨m, hm, by simp [hs]⟩)
+  refine movesCode_keepsRsp scratch scratchOk seq fun m hm r hr => ?_
+  rcases seqDsts m hm with h | h
+  · obtain ⟨m', hm', e⟩ := List.mem_map.mp h
+    exact dsts m' (List.mem_filter.mp hm').1 r (e.trans hr)
+  · rw [hr] at h; cases h; exact tempOk
 
 /-! ## The prologue -/
 
@@ -1043,5 +1066,163 @@ theorem srcSpot_value (fn : Lin.Fn (Loc Reg)) (entry head : MachState) (rsp retA
     rw [done.mem, pushedMem_bytes_apart _ _ _ _ _ ?_ (by simp; omega)]
     simp only [List.length_map, List.length_cons]
     omega
+
+/-- The spot of a location selection accepts is a register other than `rsp`, `r10` and `r11`,
+or a word of the frame. -/
+theorem spot_ok (fn : Lin.Fn (Loc Reg)) (loc : Loc Reg) (ok : locOk fn loc = true)
+    (fits : (Frame.ofFn fn).stackBytes < 2 ^ 31) :
+    (∀ r, (SelCtx.ofFn fn).spot loc = .reg r → r ≠ .rsp ∧ r ≠ .r11 ∧ r ≠ .r10) ∧
+      (∀ m, (SelCtx.ofFn fn).spot loc = .mem m → FrameWord m) := by
+  cases loc with
+  | reg r =>
+    simp only [locOk, reservedRegs, Bool.not_eq_true', List.contains_eq_any_beq, List.any_cons,
+      List.any_nil, Bool.or_false, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at ok
+    refine ⟨fun r' h => ?_, fun m h => by simp [SelCtx.spot] at h⟩
+    simp only [SelCtx.spot, Spot.reg.injEq] at h
+    subst h
+    exact ⟨ok.1, ok.2.2.2, ok.2.2.1⟩
+  | stack n =>
+    refine ⟨fun r h => by simp [SelCtx.spot] at h, fun m h => ?_⟩
+    simp only [SelCtx.spot, Spot.mem.injEq] at h
+    subst h
+    exact spillMem_frameWord _ n (by simpa [locOk, Frame.ofFn, SelCtx.ofFn] using ok) fits
+
+/-- **The parameter moves run.** After the head of the prologue, the parameter moves leave each
+parameter's argument word in its spot, writing nothing but the parameters' spots and the scratch
+registers, with `rsp` the body's throughout. -/
+theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
+    (ran : parallelMove .r10 .r11
+      (paramMoves (Frame.ofFn fn) (fn.params.map (SelCtx.ofFn fn).spot)) = .ok paramCode)
+    (distinct : allDistinct (fn.params.map (SelCtx.ofFn fn).spot) = true)
+    (fits : (Frame.ofFn fn).stackBytes + 8 * fn.params.length < 2 ^ 31)
+    (locs : ∀ loc ∈ fn.params, locOk fn loc = true)
+    (entry head : MachState) (rsp retAddr : BitVec 64) (need : Nat) (args : List (BitVec 64))
+    (ok : EntryOk entry.rip.toNat args retAddr need entry rsp) (len : args.length = fn.params.length)
+    (hneed : (Frame.ofFn fn).stackBytes ≤ need) (defined : ∀ a, entry.undef a = false)
+    (done : HeadDone (Frame.ofFn fn) rsp entry head) :
+    ∃ mach, execStraight paramCode head = some mach ∧
+      (∀ i (h : i < fn.params.length) (h' : i < args.length),
+        mach.spotValue ((SelCtx.ofFn fn).spot fn.params[i]) = some args[i]) ∧
+      Writes (.r11 :: .r10 :: (fn.params.map (SelCtx.ofFn fn).spot).flatMap Spot.regs)
+        ((fn.params.map (SelCtx.ofFn fn).spot).flatMap
+          (Spot.words (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)))) head mach ∧
+      BeforeEach paramCode head
+        (RspIn (rsp.toNat + 8 - need) (rsp.toNat + 8)) := by
+  let ctx := SelCtx.ofFn fn
+  let params : List Spot := fn.params.map ctx.spot
+  let body : BitVec 64 := BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+  let known : List Spot := (List.range params.length).map (srcSpot (Frame.ofFn fn))
+  let spots : List Spot := params ++ known ++ [.reg .r10]
+  have room := ok.stackRoom
+  have noWrap := ok.noWrap
+  have stackFits : (Frame.ofFn fn).stackBytes < 2 ^ 31 := by omega
+  have paramSpot : ∀ s ∈ params, ∃ loc ∈ fn.params, ctx.spot loc = s := by
+    intro s hs; simpa [params] using hs
+  have knownSpot : ∀ s ∈ known, ∃ i < fn.params.length, srcSpot (Frame.ofFn fn) i = s := by
+    intro s hs; simpa [known, params] using hs
+  -- the spots are laid out as the frame lays them out
+  have apart : SpotsApart .r11 body spots := by
+    apply SpotsApart.frame
+    · intro r hr
+      simp only [spots, List.mem_append, List.mem_singleton] at hr
+      rcases hr with (hr | hr) | hr
+      · obtain ⟨loc, hloc, e⟩ := paramSpot _ hr
+        have := (spot_ok fn loc (locs loc hloc) stackFits).1 r e
+        exact ⟨this.1, this.2.1⟩
+      · obtain ⟨i, hi, e⟩ := knownSpot _ hr
+        simp only [srcSpot] at e
+        split at e
+        · rename_i small
+          have mem : argRegs[i] ∈ argRegs := List.getElem_mem small
+          simp only [Spot.reg.injEq] at e
+          rw [e] at mem
+          simp only [argRegs, List.mem_cons, List.not_mem_nil, or_false] at mem
+          rcases mem with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+        · cases e
+      · cases hr; decide
+    · intro m hm
+      simp only [spots, List.mem_append, List.mem_singleton] at hm
+      rcases hm with (hm | hm) | hm
+      · obtain ⟨loc, hloc, e⟩ := paramSpot _ hm
+        exact (spot_ok fn loc (locs loc hloc) stackFits).2 m e
+      · obtain ⟨i, hi, e⟩ := knownSpot _ hm
+        simp only [srcSpot] at e
+        split at e
+        · cases e
+        · simp only [Spot.mem.injEq] at e
+          subst e
+          exact incomingMem_frameWord _ _ (by omega)
+      · cases hm
+  have held : head.regs .rsp = some body := done.rspBody
+  -- the parameter words are in the spots they arrive in
+  let store : Spot → BitVec 64 := fun s => (head.spotValue s).getD 0
+  have arrived : ∀ i (h : i < args.length),
+      head.spotValue (srcSpot (Frame.ofFn fn) i) = some args[i] := fun i h =>
+    srcSpot_value fn entry head rsp retAddr need args ok defined done (by omega) (by omega) i h
+  have holds : SpotsHold head store known := by
+    intro s hs
+    obtain ⟨i, hi, rfl⟩ := knownSpot s hs
+    simp only [store, arrived i (by omega), Option.getD_some]
+  have moveAt : ∀ m ∈ paramMoves (Frame.ofFn fn) params, ∃ i, ∃ hi : i < fn.params.length,
+      m = { dst := params[i]'(by simpa [params] using hi), src := .loc (srcSpot (Frame.ofFn fn) i) } := by
+    intro m hm
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hm
+    have hi' : i < fn.params.length := by simpa [paramMoves_length, params] using hi
+    exact ⟨i, hi', paramMoves_getElem _ _ i hi (by simpa [params] using hi')⟩
+  have dstParam : ∀ m ∈ paramMoves (Frame.ofFn fn) params, m.dst ∈ params := by
+    intro m hm; rw [← paramMoves_dsts (Frame.ofFn fn) params]; exact List.mem_map_of_mem hm
+  obtain ⟨mach, run, dsts, -, writes⟩ := parallelMove_runs apart (by simp [spots])
+    (paramMoves (Frame.ofFn fn) params) paramCode ran
+    (by rw [paramMoves_dsts]; exact allDistinct_nodup distinct)
+    (fun m hm e => by
+      obtain ⟨loc, hloc, e'⟩ := paramSpot _ (dstParam m hm)
+      exact ((spot_ok fn loc (locs loc hloc) stackFits).1 _ (e'.trans e)).2.2 rfl)
+    (fun m hm => by simp [spots, dstParam m hm])
+    known (fun s hs => by simp [spots, hs])
+    (fun m hm s hs => by
+      obtain ⟨i, hi, rfl⟩ := moveAt m hm
+      cases hs
+      exact List.mem_map_of_mem (List.mem_range.mpr (by simpa [params] using hi)))
+    head store
+    (fun m hm word hw => by
+      obtain ⟨loc, hloc, e⟩ := paramSpot _ (dstParam m hm)
+      have _frameWord := (spot_ok fn loc (locs loc hloc) stackFits).2 word (e.trans hw)
+      cases loc with
+      | reg r => simp [SelCtx.spot] at e; rw [← e] at hw; cases hw
+      | stack n =>
+        simp only [ctx, SelCtx.spot] at e
+        rw [← e] at hw
+        cases hw
+        have slot : n < (Frame.ofFn fn).spillSlots := by
+          simpa [locOk, Frame.ofFn] using locs _ hloc
+        have below := (Frame.ofFn fn).spill_below_data n slot
+        have dataBelow := (Frame.ofFn fn).data_below_saved
+        have bodyBelow : (Frame.ofFn fn).bodyBytes ≤ (Frame.ofFn fn).stackBytes := by
+          simp only [Frame.stackBytes, Frame.rbpOffset]; omega
+        rw [Memory.writable_congr (mem := entry.mem) (by rw [done.mem]; simp)]
+        simp only [Frame.spillMem]
+        rw [wordAddr_nat]
+        simp only [body, BitVec.toNat_ofNat]
+        simp only [show (SelCtx.ofFn fn).frame = Frame.ofFn fn from rfl]
+        rw [Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes < 2 ^ 64 by omega),
+          Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes +
+            (Frame.ofFn fn).spillOffset n < 2 ^ 64 by omega)]
+        exact Memory.writable_sub room.2 (by omega) (by omega))
+    holds held done.defined
+  refine ⟨mach, run, fun i h h' => ?_,
+    writes.mono (fun r hr => by simpa [paramMoves_dsts, params, ctx] using hr)
+      (fun w hw => by simpa [paramMoves_dsts, params, ctx] using hw),
+    BeforeEach.keepsRsp ?_ ⟨body, held, ?_, ?_⟩⟩
+  · -- each parameter's spot holds its word
+    have hm : (paramMoves (Frame.ofFn fn) params)[i]'(by simpa [paramMoves_length, params] using h)
+        ∈ paramMoves (Frame.ofFn fn) params := List.getElem_mem _
+    have := dsts _ hm
+    rw [paramMoves_getElem _ _ i _ (by simpa [params] using h)] at this
+    simpa [params, Src.eval, store, arrived i h'] using this
+  · refine parallelMove_keepsRsp ran (by decide) (by decide) fun m hm r hr => ?_
+    obtain ⟨loc, hloc, e⟩ := paramSpot _ (dstParam m hm)
+    exact ((spot_ok fn loc (locs loc hloc) stackFits).1 r (e.trans hr)).1
+  · simp only [body, BitVec.toNat_ofNat]; omega
+  · simp only [body, BitVec.toNat_ofNat]; omega
 
 end Millipede.X64
