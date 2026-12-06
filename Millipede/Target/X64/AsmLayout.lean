@@ -163,26 +163,29 @@ theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : o
     (i : Nat) (hi : i ≤ instrs.length) : out.offsets.getD i 0 ≤ out.bytes.length :=
   layout.last ▸ layout.mono i instrs.length hi (Nat.le_refl _)
 
-/-- Whether an instruction asks for a relocation. -/
-def Instr.hasReloc : Instr → Bool
-  | .call _ => true
-  | .leaSym _ _ _ => true
-  | _ => false
-
-/-- Each relocation's field lies within the bytes of an instruction that asks for one. -/
+/-- Each relocation is the one an instruction asks for, and its field lies within that
+instruction's bytes. -/
 theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr}
     (layout : out.Layout instrs) (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
-    ∃ index instr, instrs[index]? = some instr ∧ instr.hasReloc = true ∧
+    ∃ index instr, instrs[index]? = some instr ∧
+      relocAt instr (out.offsets.getD index 0) = some reloc ∧
       out.offsets.getD index 0 ≤ reloc.offset ∧
       reloc.offset + 4 ≤ out.offsets.getD (index + 1) 0 := by
   rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap] at hmem
   obtain ⟨⟨instr, index⟩, hzip, hreloc⟩ := hmem
   rw [List.mem_zipIdx_iff_getElem?] at hzip
   have hok := layout.instrOk index instr hzip
-  refine ⟨index, instr, hzip, ?_⟩
+  refine ⟨index, instr, hzip, hreloc, ?_⟩
   cases instr <;> simp [relocAt] at hreloc <;> subst hreloc <;>
-    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength,
-      Instr.hasReloc] at hok ⊢ <;> omega
+    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢ <;>
+    omega
+
+/-- Each relocation's field lies within the bytes. -/
+theorem AsmOut.Layout.reloc_fit {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs) :
+    ∀ reloc ∈ out.relocs, reloc.offset + 4 ≤ out.bytes.length := fun reloc hmem => by
+  obtain ⟨index, _, hget, -, -, hend⟩ := layout.reloc_field reloc hmem
+  have := layout.le_length (index + 1) (by have := (List.getElem?_eq_some_iff.mp hget).1; omega)
+  omega
 
 /-- In a list of labels with no label twice, looking a listed label up finds its entry. -/
 theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).Nodup)

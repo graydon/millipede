@@ -18,73 +18,64 @@ namespace Millipede.X64
 
 open Millipede.Backend
 
-/-- An assembled function with its relocations patched: the instructions, what the assembler
-gave for them, the placement and the patched bytes. This is data, used in proofs. -/
-structure PatchedAsm where
-  /-- the function's instructions -/
-  instrs : List Instr
-  /-- the assembler's output for them -/
-  asm : AsmOut
-  /-- where the code and the symbols are placed -/
-  placement : Placement
-  /-- the assembled bytes with the relocations patched for the placement -/
-  bytes : List UInt8
+/-- One patch of `patchedBytes`. -/
+def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
+    Option (List UInt8) := do
+  let target ← placement.symbolAddr reloc.symbol
+  let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
+  if fitsSigned 32 field then
+    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
+      bytes.drop (reloc.offset + 4))
+  else none
 
-/-- The patched bytes are those of a checked layout: the assembler's layout holds for the
-instructions and `bytes` is what patching gives. This is proof-only evidence. -/
-structure PatchedAsm.Ok (code : PatchedAsm) : Prop where
-  /-- the layout the assembler checked -/
-  layout : code.asm.Layout code.instrs
-  /-- the bytes are the patched ones -/
-  patched : patchedBytes code.placement code.asm = some code.bytes
+theorem patchedBytes_eq (placement : Placement) (asm : AsmOut) :
+    patchedBytes placement asm = asm.relocs.foldlM (patchStep placement) asm.bytes := rfl
+
+/-- A patch keeps the length and every byte outside its field. -/
+theorem patchStep_keeps (placement : Placement) :
+    ∀ bytes reloc out, patchStep placement bytes reloc = some out →
+      reloc.offset + 4 ≤ bytes.length → out.length = bytes.length ∧
+        ∀ p, p < reloc.offset ∨ reloc.offset + 4 ≤ p → out[p]? = bytes[p]? := by
+  intro bytes reloc out h hfit
+  simp only [patchStep] at h
+  cases htarget : placement.symbolAddr reloc.symbol <;>
+    simp only [htarget, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
+  split at h <;> cases h
+  exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
+
+/-- Patching keeps the length of the bytes and every byte outside all the relocations' fields. -/
+theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placement}
+    {bytes : List UInt8} (layout : asm.Layout instrs) (patched : patchedBytes placement asm = some bytes)
+    (p : Nat) (hp : ∀ reloc ∈ asm.relocs, p < reloc.offset ∨ reloc.offset + 4 ≤ p) :
+    bytes.length = asm.bytes.length ∧ bytes[p]? = asm.bytes[p]? :=
+  foldlM_patch _ (patchStep_keeps placement) asm.relocs asm.bytes bytes patched layout.reloc_fit p hp
 
 /-- Patching the relocations of an assembled function keeps its length and the bytes of every
 instruction that asks for no relocation, such as the one at index `pc`. -/
-theorem patched_slice (code : PatchedAsm) (ok : code.Ok) (pc : Nat)
-    (noReloc : ∃ instr, code.instrs[pc]? = some instr ∧ instr.hasReloc = false) :
-    code.bytes.length = code.asm.bytes.length ∧
-      ∀ count, code.asm.offsets.getD pc 0 + count ≤ code.asm.offsets.getD (pc + 1) 0 →
-        (code.bytes.drop (code.asm.offsets.getD pc 0)).take count =
-          (code.asm.bytes.drop (code.asm.offsets.getD pc 0)).take count := by
-  obtain ⟨instrs, asm, placement, bytes⟩ := code
-  obtain ⟨layout, hpatch⟩ := ok
-  obtain ⟨instr, hget, hreloc⟩ := noReloc
-  dsimp only at layout hpatch hget ⊢
+theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
+    {bytes : List UInt8} (layout : asm.Layout instrs) (patched : patchedBytes placement asm = some bytes)
+    {pc : Nat} {instr : Instr} (hget : instrs[pc]? = some instr)
+    (noReloc : relocAt instr (asm.offsets.getD pc 0) = none) :
+    bytes.length = asm.bytes.length ∧
+      ∀ count, asm.offsets.getD pc 0 + count ≤ asm.offsets.getD (pc + 1) 0 →
+        (bytes.drop (asm.offsets.getD pc 0)).take count =
+          (asm.bytes.drop (asm.offsets.getD pc 0)).take count := by
   have hpc : pc < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   -- every relocation field lies in the bytes of another instruction
-  have hfield := layout.reloc_field
-  have hfit : ∀ reloc ∈ asm.relocs, reloc.offset + 4 ≤ asm.bytes.length := by
-    intro reloc hmem
-    obtain ⟨index, other, hother, -, -, hend⟩ := hfield reloc hmem
-    have := layout.le_length (index + 1)
-      (by have := (List.getElem?_eq_some_iff.mp hother).1; omega)
-    omega
   have hapart : ∀ p, asm.offsets.getD pc 0 ≤ p → p < asm.offsets.getD (pc + 1) 0 →
       ∀ reloc ∈ asm.relocs, p < reloc.offset ∨ reloc.offset + 4 ≤ p := by
     intro p hlow hhigh reloc hmem
-    obtain ⟨index, other, hother, hhas, hstart, hend⟩ := hfield reloc hmem
+    obtain ⟨index, other, hother, hhas, hstart, hend⟩ := layout.reloc_field reloc hmem
     have hindex : index < instrs.length := (List.getElem?_eq_some_iff.mp hother).1
     have hne : index ≠ pc := by rintro rfl; simp_all
     rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
     · have := layout.mono (index + 1) pc (by omega) (by omega); omega
     · have := layout.mono (pc + 1) index (by omega) (by omega); omega
-  -- each patch writes four bytes inside the bytes and keeps the rest
-  unfold patchedBytes at hpatch
-  have hkeep := fun p hp => foldlM_patch _ (by
-    intro current reloc out hout hfitOne
-    revert hout
-    cases htarget : placement.symbolAddr reloc.symbol <;> simp only [Option.bind_eq_bind,
-      Option.bind_none, Option.bind_some, reduceCtorEq, false_implies]
-    intro hout
-    split at hout <;> cases hout
-    exact patch_preserves current _ reloc.offset (by simp [Memory.natBytes]) hfitOne)
-    asm.relocs asm.bytes bytes hpatch hfit p hp
-  refine ⟨(hkeep asm.bytes.length fun reloc hmem => .inr (hfit reloc hmem)).1, ?_⟩
-  intro count hcount
-  refine List.ext_getElem? fun i => ?_
+  refine ⟨(patched_keeps layout patched asm.bytes.length fun r hr => .inr (layout.reloc_fit r hr)).1,
+    fun count hcount => List.ext_getElem? fun i => ?_⟩
   simp only [List.getElem?_take, List.getElem?_drop]
   split
-  · exact (hkeep _ (hapart _ (by omega) (by omega))).2
+  · exact (patched_keeps layout patched _ (hapart _ (by omega) (by omega))).2
   · rfl
 
 /-- From the offset of an instruction that is not a label and asks for no relocation, the
@@ -97,7 +88,7 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
     (hwrap : placement.codeBase + bytes.length < 2 ^ 64) (hrun : state.exitStatus = none)
     (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0))
     (hget : instrs[pc]? = some instr) (hnotLabel : ∀ label, instr ≠ .label label)
-    (hreloc : instr.hasReloc = false)
+    (hreloc : relocAt instr (asm.offsets.getD pc 0) = none)
     (hexp : expectedAt asm.labels instr (asm.offsets.getD pc 0) = some expected) :
     step env state = exec env state
       (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (pc + 1) 0)) expected := by
@@ -111,11 +102,8 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
   · rename_i enc henc
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
     obtain ⟨⟨hlen, hnext⟩, hslice⟩ := hok
-    -- the bytes of the instruction are the assembled ones; `dsimp` reads the bundle's fields
-    have sliced := patched_slice ⟨instrs, asm, placement, bytes⟩ ⟨layout, hpatch⟩ pc
-      ⟨instr, hget, hreloc⟩
-    dsimp only at sliced
-    obtain ⟨hbytesLen, hsame⟩ := sliced
+    -- the bytes of the instruction are the assembled ones
+    obtain ⟨hbytesLen, hsame⟩ := patched_slice layout hpatch hget hreloc
     have hend := layout.le_length (pc + 1) (by omega)
     have hfetch := fetch_at env state placement.codeBase (asm.offsets.getD pc 0) bytes enc expected
       ⟨hplaced.bytesAt, hplaced.fetchable, hwrap⟩ hrip henc hlen (by omega)
@@ -137,7 +125,7 @@ structure Instr.PlainFacts (instr : Instr) : Prop where
   /-- at every offset, whatever the labels, the assembler expects the instruction itself -/
   expected : ∀ labels offset, expectedAt labels instr offset = some (.plain instr)
   /-- it asks for no relocation -/
-  noReloc : instr.hasReloc = false
+  noReloc : ∀ offset, relocAt instr offset = none
   /-- it is not a label -/
   notLabel : ∀ label, instr ≠ .label label
   /-- it is not `ret` -/
@@ -148,7 +136,7 @@ structure Instr.PlainFacts (instr : Instr) : Prop where
 /-- A plain instruction has the facts of `Instr.PlainFacts`. -/
 theorem Instr.isPlainStep_facts (instr : Instr) (hplain : instr.isPlainStep = true) :
     instr.PlainFacts := by
-  constructor <;> cases instr <;> simp_all [Instr.isPlainStep, expectedAt, Instr.hasReloc, exec]
+  constructor <;> cases instr <;> simp_all [Instr.isPlainStep, expectedAt, relocAt, exec]
 
 /-- `stepCode` on a plain instruction executes it and goes on to the next index. -/
 theorem stepCode_plain (code : List Instr) (pc : Nat) (state : MachState) (instr : Instr)
@@ -208,33 +196,36 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases hget : instrs[pc]? with
   | none => simp [stepCode, hget] at hstep
   | some instr =>
+  have stepAt := fun {expected} (notLabel : ∀ label, instr ≠ .label label) noReloc
+    (hexp : expectedAt asm.labels instr (asm.offsets.getD pc 0) = some expected) =>
+    step_at layout hpatch hplaced hwrap hrun hrip hget notLabel noReloc hexp
+  -- every instruction but a label takes one step
+  by_cases hlabel : ∃ label, instr = .label label
+  · -- no step: a label takes no bytes
+    obtain ⟨label, rfl⟩ := hlabel
+    simp only [stepCode, hget, Option.some.injEq] at hstep
+    subst hstep
+    have hok := layout.instrOk pc _ hget
+    simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
+    exact ⟨0, Nat.zero_le _, by simp only [stepN, hok.1, ← hrip]⟩
+  refine ⟨1, Nat.le_refl _, ?_⟩
+  show (step env state).bind (stepN env 0) = _
   by_cases hplain : instr.isPlainStep = true
-  · -- a plain instruction: one step, which falls through
+  · -- a plain instruction, which falls through
     have plain : instr.PlainFacts := instr.isPlainStep_facts hplain
     rw [stepCode_plain instrs pc state instr hget hplain] at hstep
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine ⟨1, Nat.le_refl _, ?_⟩
-    show (step env state).bind (stepN env 0) = _
-    rw [step_at layout hpatch hplaced hwrap hrun hrip hget plain.notLabel plain.noReloc
-      (plain.expected _ _), plain.execs, execPlain_rip state state.rip _ instr plain.notRet, hafter]
+    rw [stepAt plain.notLabel (plain.noReloc _) (plain.expected _ _), plain.execs,
+      execPlain_rip state state.rip _ instr plain.notRet, hafter]
     rfl
   · cases instr <;> simp [Instr.isPlainStep] at hplain
-    case label label =>
-      -- no step: a label takes no bytes
-      simp only [stepCode, hget, Option.some.injEq] at hstep
-      subst hstep
-      have hok := layout.instrOk pc _ hget
-      simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
-      exact ⟨0, Nat.zero_le _, by simp only [stepN, hok.1, ← hrip]⟩
+    case label label => exact absurd ⟨label, rfl⟩ hlabel
     case jmp label =>
       simp only [stepCode, hget, Option.map_eq_some_iff] at hstep
       obtain ⟨target, htarget, rfl⟩ := hstep
-      have hexp : expectedAt asm.labels (.jmp label) (asm.offsets.getD pc 0) =
-          some (.jmpRel ((asm.offsets.getD target 0 : Int) - asm.offsets.getD pc 0)) := by
-        simp [expectedAt, layout.label_offset label target (labelIndex_get instrs label target htarget)]
-      refine ⟨1, Nat.le_refl _, ?_⟩
-      show (step env state).bind (stepN env 0) = _
-      rw [step_at layout hpatch hplaced hwrap hrun hrip hget (by simp) rfl hexp]
+      rw [stepAt (expected := .jmpRel ((asm.offsets.getD target 0 : Int) - asm.offsets.getD pc 0))
+        (by simp) rfl (by simp [expectedAt, layout.label_offset label target
+        (labelIndex_get instrs label target htarget)])]
       simp only [exec, hrip, ofNat_add_ofInt_sub]
       rfl
     case jcc cond label =>
@@ -249,12 +240,8 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
         cases hf : asm.labels.find? (·.label == label) with
         | none => simp [AsmOut.instrOk, expectedAt, hf] at hok
         | some found => exact ⟨found, rfl⟩
-      have hexp : expectedAt asm.labels (.jcc cond label) (asm.offsets.getD pc 0) =
-          some (.jccRel cond ((found.offset : Int) - asm.offsets.getD pc 0)) := by
-        simp [expectedAt, hfound]
-      refine ⟨1, Nat.le_refl _, ?_⟩
-      show (step env state).bind (stepN env 0) = _
-      rw [step_at layout hpatch hplaced hwrap hrun hrip hget (by simp) rfl hexp]
+      rw [stepAt (expected := .jccRel cond ((found.offset : Int) - asm.offsets.getD pc 0))
+        (by simp) rfl (by simp [expectedAt, hfound])]
       cases holds
       · simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hstep
         subst hstep; simp only [exec, hholds]; rfl
