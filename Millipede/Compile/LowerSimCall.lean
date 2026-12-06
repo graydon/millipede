@@ -88,55 +88,8 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
 carries, as a C function leaves them. Proof-only evidence. -/
 def CutTo {bits : Nat} (width : Width) (sig : Sig) (raw out : List (Word bits)) : Prop :=
   raw.length = out.length ∧ ∀ k x y, raw[k]? = some x → out[k]? = some y →
-    x.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k)) = y.toNat
-
-/-- The result words of a represented result carry no bytes above the result's. -/
-theorem represents_cut {width : Width} {free : Nat → Bool} {sig : Sig} {conv : Convention}
-    {words : List Nat} {mem : Memory} {spans : List Span} {r : CallResult}
-    {out : CallOutcome width.bits} (bits : width.bits = 64)
-    (convOk : Convention.ofSig width sig = .ok conv)
-    (rep : Represents width free sig conv words mem spans r out) : CutTo width sig out.results out.results := by
-  refine ⟨rfl, fun k x y hx hy => ?_⟩
-  rw [hx] at hy; cases hy
-  simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
-  obtain ⟨_, -, cls, clsOk, rfl⟩ := convOk
-  have result := rep.result
-  have xLt := x.isLt
-  rw [show (2 : Nat) ^ width.bits = 2 ^ 64 by rw [bits]] at xLt
-  obtain ⟨-, shape⟩ := ofTy_ok clsOk
-  simp only [resultRepresents] at result
-  split at result
-  · simp at result; simp [result] at hx
-  · split at result <;> try cases result
-    next bytes enc =>
-    have blen := (Layout.roundTrip width _ _ _ enc).1
-    have := congrArg (·[k]?) (beq_iff_eq.1 result)
-    simp only [List.getElem?_map, hx, Option.map_some, resultWords] at this
-    generalize hk : (List.range _)[k]? = o at this
-    cases o with
-    | none => simp at this
-    | some j =>
-    obtain ⟨_, hj⟩ := List.getElem?_eq_some_iff.1 hk
-    simp only [List.getElem_range] at hj
-    subst hj
-    simp only [Option.map_some, Option.some.injEq] at this
-    rw [this]
-    have wlen : (Layout.window bytes (8 * k) 8).length = min 8 (sig.result.size width - 8 * k) := by
-      simp [Layout.window, blen]
-    have lt := bytesToNat_lt (Layout.window bytes (8 * k) 8)
-    rw [wlen, show (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
-      2 ^ (8 * min 8 (sig.result.size width - 8 * k)) by rw [Nat.pow_mul]] at lt
-    exact Nat.mod_eq_of_lt lt
-  · split at result <;> simp only [Bool.and_eq_true, beq_iff_eq, reduceCtorEq] at result
-    have len := congrArg List.length result.1
-    simp only [List.length_map, List.length_cons, List.length_nil] at len
-    have : k = 0 := by have := (List.getElem?_eq_some_iff.1 hx).1; omega
-    subst this
-    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
-    rw [show min 8 (sig.result.size width - 8 * 0) = 8 by
-      have : width.bytes = 8 := by simp [Width.bytes, bits]
-      omega]
-    exact Nat.mod_eq_of_lt xLt
+    x.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k)) =
+      y.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k))
 
 /-- What a call of a Millipede function or a C function needs of its input to reach the callee
 through `Callees`: the words fit in a word and represent the passed values, and no region of
@@ -169,16 +122,15 @@ theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig 
   rcases hsym with rfl | rfl
   · obtain ⟨out, env, rep⟩ := callees.fns sym sig (by simp [callSites]) conv convOk passed world r
       words mem bounded view free core
-    exact ⟨out, out, env, rep, rfl, rfl, represents_cut bits convOk rep⟩
+    exact ⟨out, out, env, rep, rfl, rfl, rfl, fun k x y hx hy => by rw [hx] at hy; cases hy; rfl⟩
   · obtain ⟨out, ⟨raw, env, rfl⟩, rep⟩ := callees.externs sym sig (by simp [externSites]) conv
       convOk passed world r words mem bounded view free core
     refine ⟨raw, _, env, rep, rfl, rfl, by simp [cutResults], fun k x y hx hy => ?_⟩
     simp only [cutResults, List.getElem?_mapIdx, hx, Option.map_some, Option.some.injEq] at hy
     subst hy
-    rw [BitVec.toNat_ofNat]
-    exact Eq.symm <| Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _))
-      (Nat.pow_le_pow_right (by decide)
-        (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)))
+    rw [BitVec.toNat_ofNat, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2
+      (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)),
+      Nat.mod_mod]
 
 /-! ## The hidden result buffer -/
 
@@ -284,57 +236,6 @@ theorem Inv.cell_notFree {width : Width} {run : Run width} {scope : Scope} {allo
     simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
     simp [calleeFree]; omega
   · simp [calleeFree, inv.runOk.targets c target s hs a ha]
-
-/-- A callee's final values are read from the spans of the arguments alone, whatever spans follow
-them. -/
-theorem finalsRepresent_append {width : Width} {homeOf : Path → Option PathHome} {M : Memory}
-    (extra : List Span) : ∀ (tys : List Ty) (vals finals : List Val),
-      ArgsOk width homeOf tys vals →
-      finalsRepresent width M tys (argSpans width homeOf tys vals ++ extra) finals =
-        finalsRepresent width M tys (argSpans width homeOf tys vals) finals
-  | [], _, finals, _ => by cases finals <;> simp [finalsRepresent]
-  | ty :: tys, v :: vs, finals, ⟨_, ws, i, classes, holds⟩ => by
-    simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq] at classes
-    obtain ⟨c, classOk, cs, csOk, rfl⟩ := classes
-    obtain ⟨here, rest⟩ := holds
-    have restOk : ArgsOk width homeOf tys vs := ⟨_, _, _, csOk, rest⟩
-    have ih := finalsRepresent_append (width := width) (homeOf := homeOf) (M := M) extra tys vs
-    cases ty with
-    | ref ex t =>
-      simp only [ParamClass.ofTy] at classOk
-      split at classOk <;> cases classOk
-      cases v <;> simp only [ArgHolds] at here
-      rename_i path
-      obtain ⟨home, hh, hty, w, -⟩ := here
-      have span : argSpan width homeOf (.ref ex t) (.ref path) =
-          some ⟨home.addr % 2 ^ width.bits, t.size width, ex⟩ := by
-        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, runIn, hty]
-        cases ex <;> simp_all
-      simp only [argSpans, span, Option.toList_some, List.cons_append,
-        finalsRepresent]
-      cases ex <;> cases finals <;> simp [ih _ restOk]
-    | slice ex elem =>
-      simp only [ParamClass.ofTy] at classOk
-      split at classOk <;> cases classOk
-      cases v <;> simp only [ArgHolds] at here
-      rename_i array start len
-      obtain ⟨home, count, hh, hty, fit, w, -, -⟩ := here
-      have span : argSpan width homeOf (.slice ex elem) (.slice array start len) =
-          some ⟨(home.addr + start * elem.size width) % 2 ^ width.bits, len * elem.size width,
-            ex⟩ := by
-        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, runIn, hty,
-          fit]
-        cases ex <;> simp_all
-      simp only [argSpans, span, Option.toList_some, List.cons_append,
-        finalsRepresent]
-      cases ex
-      · simp [ih _ restOk]
-      · rcases finals with _ | ⟨_ | _ | _ | _ | _ | _, finals⟩ <;> simp [ih _ restOk]
-    | _ =>
-      simp only [argSpans, argSpan, Ty.isByRef, Bool.false_eq_true, ↓reduceIte, Option.toList_none,
-        List.nil_append, finalsRepresent]
-      exact ih _ restOk
-  | _ :: _, [], _, ⟨_, _, _, _, holds⟩ => by simp [ArgsHold] at holds
 
 /-- What the call statement of a call starts from: the states are related, the words of the
 hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
@@ -471,7 +372,6 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
     · simp
   -- the final values written back keep `Inv`, and so does the callee's memory
   have finals := rep.finals
-  rw [finalsRepresent_append _ _ _ _ argsOk] at finals
   have invBack := writeBack_inv sig.params vals r.finals inv argsOk finals back
   have notDst : ∀ n, n < alloc.nextSlot → n ∉ dsts := fun n lt h => by
     have := dstsAbove n h; omega
@@ -543,6 +443,11 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
     have := (List.getElem?_eq_some_iff.1 hx).1; rw [← cut.1]; exact this
   have hy := List.getElem?_eq_getElem lt
   rw [blen, cut.2 k _ _ hx hy]
+  have wlen : (Layout.window bytes (8 * k) 8).length = min 8 (sig.result.size width - 8 * k) := by
+    simp [Layout.window, blen]
+  have wlt := bytesToNat_lt (Layout.window bytes (8 * k) 8)
+  rw [wlen, show (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
+    2 ^ (8 * min 8 (sig.result.size width - 8 * k)) by rw [Nat.pow_mul]] at wlt
   have := congrArg (·[k]?) rep
   simp only [List.getElem?_map, hy, Option.map_some, resultWords] at this
   generalize hk : (List.range _)[k]? = o at this
@@ -552,7 +457,8 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
   obtain ⟨_, hj⟩ := List.getElem?_eq_some_iff.1 hk
   simp only [List.getElem_range] at hj
   subst hj
-  simpa using this
+  simp only [Option.map_some, Option.some.injEq] at this
+  rw [this, Nat.mod_eq_of_lt wlt]
 
 /-! ## The whole call -/
 

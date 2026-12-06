@@ -61,10 +61,11 @@ def ArgsOk (width : Width) (homeOf : Path → Option PathHome) (tys : List Ty) (
 /-- Writing the final values of a call's exclusive references and slices back to their places
 keeps `Inv`, with memory that holds the bytes of the callee's memory `M` over their spans. -/
 theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {M : Memory} : ∀ (tys : List Ty) (vals finals : List Val) {st st' : State}
+    {M : Memory} {extra : List Span} : ∀ (tys : List Ty) (vals finals : List Val) {st st' : State}
       {F : Flat.State width.bits}, Inv run scope alloc st F →
       ArgsOk width (homeIn run scope) tys vals →
-      finalsRepresent width M tys (argSpans width (homeIn run scope) tys vals) finals = true →
+      finalsRepresent width M tys (argSpans width (homeIn run scope) tys vals ++ extra) finals =
+        true →
       st.writeBack tys vals finals = some st' →
       Inv run scope alloc st'
         { F with mem := copyBack M (argSpans width (homeIn run scope) tys vals) F.mem }
@@ -81,9 +82,9 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
         Bool.false_eq_true, ↓reduceIte, Option.toList_none, List.nil_append] at reps back ⊢
       exact writeBack_inv tys vs finals inv restOk reps back
     · have exF : ty.isExclusive = false := by cases ty <;> simp_all [Ty.isByRef, Ty.isExclusive]
-      have repsTail : finalsRepresent width M (ty :: tys) (argSpans width (homeIn run scope) tys vs)
-          finals = finalsRepresent width M tys (argSpans width (homeIn run scope) tys vs) finals := by
-        cases ty <;> simp_all [finalsRepresent, Ty.isByRef]
+      have repsTail : ∀ sp, finalsRepresent width M (ty :: tys) sp finals =
+          finalsRepresent width M tys sp finals := by
+        intro sp; cases ty <;> simp_all [finalsRepresent, Ty.isByRef]
       simp only [State.writeBack, exF, Bool.false_eq_true, ↓reduceIte, argSpans, argSpan, byVal,
         Option.toList_none, List.nil_append, repsTail] at reps back ⊢
       exact writeBack_inv tys vs finals inv restOk reps back
@@ -96,7 +97,7 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
           some ⟨home.addr % 2 ^ width.bits, target.size width, ex⟩ := by
         simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, hr]
         cases ex <;> simp_all
-      simp only [argSpans, span, Option.toList_some, List.singleton_append, finalsRepresent,
+      simp only [argSpans, span, Option.toList_some, List.cons_append, finalsRepresent,
         State.writeBack, Ty.isExclusive] at reps back ⊢
       cases ex
       · simp only [Bool.false_eq_true, ↓reduceIte] at reps back ⊢
@@ -145,7 +146,7 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
             len * elem.size width, ex⟩ := by
         simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, hr]
         cases ex <;> simp_all
-      simp only [argSpans, span, Option.toList_some, List.singleton_append, finalsRepresent,
+      simp only [argSpans, span, Option.toList_some, List.cons_append, finalsRepresent,
         State.writeBack, Ty.isExclusive] at reps back ⊢
       cases ex
       · simp only [Bool.false_eq_true, ↓reduceIte] at reps back ⊢
