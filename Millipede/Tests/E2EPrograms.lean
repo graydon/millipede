@@ -296,6 +296,33 @@ def separateCompileHolds : Bool :=
 
 #guard separateCompileHolds
 
+/-! Each function is compiled as its own part, so adding `wide`, which names an array of 64 words
+and is called by nothing, before the functions of `counter` leaves their declarations as they
+were. Choosing one cost model for the whole module by the widest type any of its functions names
+makes `siblingKeepsDecls` false, because the cost of `counter_bump` then grows with `wide`. -/
+
+/-- `wide (x : UInt64) : UInt64`, which makes an array of 64 words and gives back `x`. -/
+def wide : Core.Fn where
+  name := "wide"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn (.arr .u64 64) (.mk (.arr .u64 64) (List.replicate 64 (.lit .u64 0))) <|
+    -- the array is 0, `x` 1
+    .atom (.var 1)
+
+/-- Whether `counter` compiled alone and with `wide` before its functions declares them alike, and
+whether `wide` is compiled under a wider cost model than they are, so the comparison is not
+vacuous. -/
+def siblingKeepsDecls : Bool :=
+  let withWide : Core.Module := { counterModule with fns := wide :: counterModule.fns }
+  match counterUnit, Driver.compileUnit X64.linuxToolchain [] withWide with
+  | .ok alone, .ok withWide =>
+    alone.interface.exports.map declView == (withWide.interface.exports.drop 1).map declView &&
+      Driver.maxWords .w64 counterBump < Driver.maxWords .w64 wide
+  | _, _ => false
+
+#guard siblingKeepsDecls
+
 /-- `twice` with its calls of `counter_bump` made at a signature that differs from the
 declaration's, `(u64) → Unit`. -/
 def twiceMismatched : Core.Module :=
