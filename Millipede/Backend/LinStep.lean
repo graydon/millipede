@@ -121,24 +121,29 @@ section Step
 variable {L : Type} [DecidableEq L] {width : Nat} (setting : Setting L width)
   {code : List (Instr L)} {state : State L width}
 
+/-- A step past the end of the code is stuck. -/
 theorem step_none (h : code[state.pc]? = none) : step setting code state = none := by
   simp [step, h]
 
+/-- A `mov` sets its destination to the word of its source. -/
 theorem step_mov {dst : L} {src : Operand L} (h : code[state.pc]? = some (.mov dst src)) :
     step setting code state = some (state.next (setVal state.vals dst (Operand.eval state.vals src))) := by
   simp [step, h]
 
+/-- A `bin` sets its destination to the operation on the words of its operands. -/
 theorem step_bin {dst : L} {op : Flat.BinOp} {lhs rhs : Operand L}
     (h : code[state.pc]? = some (.bin dst op lhs rhs)) :
     step setting code state = some (state.next (setVal state.vals dst
       (op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs)))) := by
   simp [step, h]
 
+/-- A `frameAddr` sets its destination to an address in the frame's data block. -/
 theorem step_frameAddr {dst : L} {offset : Nat} (h : code[state.pc]? = some (.frameAddr dst offset)) :
     step setting code state = some (state.next (setVal state.vals dst
       (BitVec.ofNat width (setting.dataAddr + offset)))) := by
   simp [step, h]
 
+/-- A `load` sets its destination to the word it reads, and is stuck when it cannot read. -/
 theorem step_load {dst : L} {w : Flat.Width} {addr : Operand L} {offset : Nat}
     (h : code[state.pc]? = some (.load dst w addr offset)) :
     step setting code state =
@@ -146,6 +151,7 @@ theorem step_load {dst : L} {w : Flat.Width} {addr : Operand L} {offset : Nat}
         fun value => state.next (setVal state.vals dst value) := by
   simp [step, h]
 
+/-- A `store` writes memory, and is stuck when it cannot write. -/
 theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
     (h : code[state.pc]? = some (.store w addr offset src)) :
     step setting code state =
@@ -154,6 +160,8 @@ theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
         fun mem => .running { state with pc := state.pc + 1, mem } := by
   simp [step, h]
 
+/-- A `call` runs the callee, destroys the clobbered locations and sets its destinations to the
+results. -/
 theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
     (h : code[state.pc]? = some (.call sym args dsts)) :
     step setting code state =
@@ -166,6 +174,7 @@ theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
   simp only [step, h]
   cases setting.calls sym state.world (Operand.evalList state.vals args) state.mem <;> rfl
 
+/-- A `syscall` makes the system call and sets its destination to the result. -/
 theorem step_syscall {args : List (Operand L)} {dst : L}
     (h : code[state.pc]? = some (.syscall args dst)) :
     step setting code state =
@@ -178,25 +187,30 @@ theorem step_syscall {args : List (Operand L)} {dst : L}
   cases setting.syscalls.perform setting.oracle state.world state.mem
     (Operand.evalList state.vals args) <;> rfl
 
+/-- A `label` does nothing. -/
 theorem step_label {l : Nat} (h : code[state.pc]? = some (.label l)) :
     step setting code state = some (state.next state.vals) := by
   simp [step, h]
 
+/-- A `tick` charges its cost. -/
 theorem step_tick {n : Nat} (h : code[state.pc]? = some (.tick n)) :
     step setting code state =
       some (.running { state with pc := state.pc + 1, cost := state.cost + n }) := by
   simp [step, h]
 
+/-- A `jmp` jumps to its label. -/
 theorem step_jmp {l : Nat} (h : code[state.pc]? = some (.jmp l)) :
     step setting code state = state.jump code l := by
   simp [step, h]
 
+/-- A `jnz` jumps when its operand is not zero and goes on otherwise. -/
 theorem step_jnz {cond : Operand L} {l : Nat} (h : code[state.pc]? = some (.jnz cond l)) :
     step setting code state =
       if Operand.eval state.vals cond ≠ 0 then state.jump code l
       else some (state.next state.vals) := by
   simp [step, h]
 
+/-- A `jcmp` jumps when its comparison holds and goes on otherwise. -/
 theorem step_jcmp {cmp : Cmp} {lhs rhs : Operand L} {l : Nat}
     (h : code[state.pc]? = some (.jcmp cmp lhs rhs l)) :
     step setting code state =
@@ -205,6 +219,7 @@ theorem step_jcmp {cmp : Cmp} {lhs rhs : Operand L} {l : Nat}
       else some (state.next state.vals) := by
   simp [step, h]
 
+/-- A `ret` returns the words of its operands, the memory, the world and the cost. -/
 theorem step_ret {vals : List (Operand L)} (h : code[state.pc]? = some (.ret vals)) :
     step setting code state =
       some (.returned { outcome := { results := Operand.evalList state.vals vals,

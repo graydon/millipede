@@ -59,6 +59,7 @@ def renameInstr (loc : Nat → M) : Instr Nat → Instr M
   | .ret vals => .ret (vals.map (renameOperand loc))
   | .tick n => .tick n
 
+omit [DecidableEq M] in
 /-- Renaming keeps the labels. -/
 @[simp] theorem labelOf_renameInstr (loc : Nat → M) (instr : Instr Nat) :
     labelOf (renameInstr loc instr) = labelOf instr := by
@@ -179,6 +180,8 @@ structure CheckedAt (loc : Nat → M) (clobbers : M → Bool) (code : List (Inst
         keptOk loc clobbers instr (liveAfter code live pc instr) = true
     | none => droppable loc instr (liveAfter code live pc instr) = true
 
+omit [Inhabited M] in
+/-- The facts of `CheckedAt` follow from the success of `checkAt`. -/
 theorem checkAt_ok {loc : Nat → M} {clobbers : M → Bool} {code : List (Instr Nat)}
     {live : List (List Nat)} {pc : Nat} {instr : Instr Nat} {entry : Option (Instr M)}
     (ok : checkAt loc clobbers code live pc instr entry = .ok ()) :
@@ -192,7 +195,7 @@ theorem checkAt_ok {loc : Nat → M} {clobbers : M → Bool} {code : List (Instr
     · simp at ok
     · rename_i closed
       simp only [Bool.not_eq_true', List.all_eq_false, List.contains_iff_mem, Bool.or_eq_true,
-        decide_eq_true_eq, not_exists, not_and, not_or, Bool.not_eq_false] at uses closed
+        not_exists, not_and, not_or] at uses closed
       refine ⟨fun x hx => by simpa using uses x hx, fun x hx => ?_, ?_⟩
       · by_cases hd : x ∈ defsOf instr
         · exact .inl hd
@@ -211,6 +214,9 @@ theorem checkAt_ok {loc : Nat → M} {clobbers : M → Bool} {code : List (Instr
           · assumption
           · simp at ok
 
+omit [Inhabited M] in
+/-- The success of `checkCode` gives one entry per instruction and the facts of `CheckedAt` at
+every index. -/
 theorem checkCode_ok {loc : Nat → M} {clobbers : M → Bool} {code : List (Instr Nat)}
     {live : List (List Nat)} {pc : Nat} {instrs : List (Instr Nat)}
     {entries : List (Option (Instr M))}
@@ -251,6 +257,8 @@ structure AllocChecked (clobbers : M → Bool) (fn : Fn Nat) (alloc : Allocation
   at_ : ∀ pc instr, fn.code[pc]? = some instr → ∃ entry, alloc.code[pc]? = some entry ∧
     CheckedAt alloc.loc clobbers fn.code alloc.live pc instr entry
 
+/-- The success of `checkAlloc` gives the facts of `AllocChecked`, and the function it gives is
+the allocation applied. -/
 theorem checkAlloc_ok {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M} {fn' : Fn M}
     (ok : checkAlloc clobbers fn alloc = .ok fn') :
     AllocChecked clobbers fn alloc ∧ fn' = alloc.apply fn := by
@@ -395,12 +403,16 @@ def ConfigMatches (alloc : Allocation M) : Config Nat width → Config M width �
   | .returned out, .returned out' => out' = out
   | _, _ => False
 
+omit [DecidableEq M] [Inhabited M] in
 /-- An operand whose slots have their words at their locations evaluates alike after renaming. -/
 theorem eval_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {op : Operand Nat} (agree : ∀ x ∈ operandLocs op, vals' (loc x) = vals x) :
     Operand.eval vals' (renameOperand loc op) = Operand.eval vals op := by
   cases op <;> simp_all [operandLocs, renameOperand, Operand.eval]
 
+omit [DecidableEq M] [Inhabited M] in
+/-- A list of operands whose slots have their words at their locations evaluates alike after
+renaming. -/
 theorem evalList_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {ops : List (Operand Nat)} (agree : ∀ x ∈ ops.flatMap operandLocs, vals' (loc x) = vals x) :
     Operand.evalList vals' (ops.map (renameOperand loc)) = Operand.evalList vals ops := by
@@ -415,6 +427,7 @@ theorem liveAt_succ_sub {code : List (Instr Nat)} {live : List (List Nat)} {pc q
     ∀ x ∈ liveAt live q, x ∈ liveAfter code live pc instr :=
   fun _ hx => List.mem_flatMap.mpr ⟨q, hq, hx⟩
 
+omit [DecidableEq M] [Inhabited M] in
 /-- After a definition of `d` that the allocation drops, the live slots keep their words. -/
 theorem vals_drop {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {inn out : List Nat} {d : Nat} {value : Word width}
@@ -426,6 +439,7 @@ theorem vals_drop {loc : Nat → M} {vals : Nat → Word width} {vals' : M → W
   · simp_all
   · simp [setVal, hne, agree x h]
 
+omit [Inhabited M] in
 /-- After a definition of `d` that the allocation keeps, every live slot's location holds the
 slot's word, when no other live slot shares `d`'s location or the one that does holds the
 defined word. -/
@@ -498,6 +512,7 @@ section Step
 variable {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
   {src : Setting Nat width} {dst : Setting M width}
 
+omit [DecidableEq M] in
 /-- A match after a step of both functions to their next instructions, from the facts about the
 new states. -/
 theorem matches_next {state state' : State Nat width} {tstate tstate' : State M width}
@@ -531,7 +546,6 @@ theorem alloc_step_drop {instr : Instr Nat} {state : State Nat width} {tstate : 
       (∀ x ∈ liveAt alloc.live (state.pc + 1), tstate.vals (alloc.loc x) = vals x) →
       ConfigMatches alloc (state.next vals) (.running tstate) := fun vals agree =>
     { pc := by
-        simp only [State.next]
         rw [m.pc, keptBefore_succ he]; simp
       mem := m.mem, world := m.world, cost := m.cost, calls := m.calls, vals := agree }
   cases instr with
@@ -543,8 +557,7 @@ theorem alloc_step_drop {instr : Instr Nat} {state : State Nat width} {tstate : 
     have hout := next x hx
     cases source with
     | loc y =>
-      simp only [droppable, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
-        List.contains_iff_mem] at drop
+      simp only [droppable, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at drop
       rcases drop with same | dead
       · -- `d` and `y` share a location, which holds `y`'s word
         by_cases hxd : x = d
@@ -556,24 +569,24 @@ theorem alloc_step_drop {instr : Instr Nat} {state : State Nat width} {tstate : 
           simp [setVal, hxd, m.vals x hin]
       · exact vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using dead) x hout
     | imm _ =>
-      simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+      simp only [droppable, Bool.not_eq_true'] at drop
       exact vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x hout
   | bin d =>
     rw [step_bin src hi] at h
     cases h
-    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    simp only [droppable, Bool.not_eq_true'] at drop
     exact stay _ fun x hx =>
       vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
   | frameAddr d =>
     rw [step_frameAddr src hi] at h
     cases h
-    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    simp only [droppable, Bool.not_eq_true'] at drop
     exact stay _ fun x hx =>
       vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
   | load d =>
     rw [step_load src hi, Option.map_eq_some_iff] at h
     obtain ⟨value, -, rfl⟩ := h
-    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    simp only [droppable, Bool.not_eq_true'] at drop
     exact stay _ fun x hx =>
       vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
   | _ => simp [droppable] at drop
@@ -693,7 +706,7 @@ theorem alloc_step_kept (agree : SettingsAgree clobbers src dst) {instr : Instr 
         else state.vals l) = state.vals := funext fun l => by simp [agree.srcKeeps]
     rw [kept] at hset
     simp only [keptOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true,
-      List.contains_iff_mem, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true] at keep
+      List.contains_iff_mem, Bool.not_eq_eq_eq_not, Bool.not_true] at keep
     obtain ⟨distinct, across⟩ := keep
     obtain ⟨tvals', htset⟩ := setVals_isSome
       (fun l => if dst.clobbered l = true then dst.junk (tstate.calls + 1) l else tstate.vals l)

@@ -46,13 +46,56 @@ def runFn (fn : Fn Nat) : Except String (Fn (Loc Reg)) := do
   checkAssignable x64Regs allocated
   return allocated
 
+/-- The backend's passes over Lin on a list of functions, refusing with the name of the first
+function refused. -/
+def runFns : List (Fn Nat) → Except String (List (Fn (Loc Reg)))
+  | [] => .ok []
+  | fn :: fns =>
+    match runFn fn with
+    | .ok fn' => (runFns fns).map (fn' :: ·)
+    | .error msg => .error s!"{fn.name}: {msg}"
+
 /-- The backend's passes over Lin on a module. -/
 def run (mod : Module Nat) : Except String (Module (Loc Reg)) := do
-  let fns ← mod.fns.mapM fun fn =>
-    match runFn fn with
-    | .ok fn' => .ok fn'
-    | .error msg => .error s!"{fn.name}: {msg}"
+  let fns ← runFns mod.fns
   return { name := mod.name, fns, externs := mod.externs }
+
+/-- When the backend accepts a list of functions, it gives one function for each, at the same
+index, which is what `runFn` gives for it. -/
+theorem runFns_ok {fns : List (Fn Nat)} {fns' : List (Fn (Loc Reg))}
+    (ok : runFns fns = .ok fns') :
+    fns'.length = fns.length ∧
+      ∀ (i : Nat) (fn : Fn Nat), fns[i]? = some fn → ∃ fn', fns'[i]? = some fn' ∧ runFn fn = .ok fn' := by
+  induction fns generalizing fns' with
+  | nil => simp only [runFns, Except.ok.injEq] at ok; subst ok; simp
+  | cons fn fns ih =>
+    simp only [runFns] at ok
+    split at ok
+    · rename_i fn' hfn
+      cases hrest : runFns fns with
+      | error _ => simp [hrest, Except.map] at ok
+      | ok rest =>
+        simp only [hrest, Except.map, Except.ok.injEq] at ok
+        subst ok
+        obtain ⟨len, at_⟩ := ih hrest
+        refine ⟨by simp [len], fun i g hg => ?_⟩
+        cases i with
+        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hg; subst hg; simp [hfn]
+        | succ i => simpa using at_ i g (by simpa using hg)
+    · simp at ok
+
+/-- When the backend accepts a module, each function of the result is what `runFn` gives for the
+function at the same index of the module, so `runFn_sound` applies to it. -/
+theorem run_ok {mod : Module Nat} {mod' : Module (Loc Reg)} (ok : run mod = .ok mod') :
+    mod'.name = mod.name ∧ mod'.externs = mod.externs ∧ mod'.fns.length = mod.fns.length ∧
+      ∀ (i : Nat) (fn : Fn Nat), mod.fns[i]? = some fn → ∃ fn', mod'.fns[i]? = some fn' ∧ runFn fn = .ok fn' := by
+  simp only [run, bind, Except.bind, pure, Except.pure] at ok
+  split at ok
+  · simp at ok
+  · rename_i fns' hfns
+    simp only [Except.ok.injEq] at ok
+    subst ok
+    exact ⟨rfl, rfl, runFns_ok hfns⟩
 
 /-- When the backend accepts a function, whatever the function returns under the setting `src`
 of Lin over slots, the function it gives returns under the setting `dst` of Lin over the
