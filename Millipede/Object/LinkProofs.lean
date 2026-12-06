@@ -246,6 +246,34 @@ def SectionFits (obj : Object) (placed : Placed) : Prop :=
   ∀ reloc ∈ obj.relocs, reloc.sectionIdx = placed.ref.index →
     reloc.offset + fieldWidth reloc.kind ≤ placed.ref.sec.bytes.length
 
+/-- Every fix of a placed section lies inside the section. -/
+theorem sectionFixes_fit {opts : LinkOptions} {obj : Object} {symbolAddrs : List Nat}
+    {placed : Placed} {fixes : List Fix} (fits : SectionFits obj placed)
+    (fixesOk : sectionFixes opts obj symbolAddrs placed = .ok fixes) :
+    ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ placed.ref.sec.bytes.length := by
+  intro fix fixMem
+  obtain ⟨source, sourceMem, sourceOk⟩ := mapM_ok_result fixesOk fix fixMem
+  have ⟨atOffset, written⟩ := relocFix_ok sourceOk
+  simp only [List.mem_filter, decide_eq_true_eq] at sourceMem
+  rw [atOffset, relocField_length written]
+  exact fits source sourceMem.1 sourceMem.2
+
+/-- The bytes the linker gives for a placed section are as long as the section. -/
+theorem linkedSection_length {opts : LinkOptions} {objects : List Object}
+    {resolution : Resolution} {placed : Placed} {bytes : List UInt8}
+    (linked : linkedSection opts objects resolution placed = .ok bytes)
+    (fits : SectionFits (objects.getD placed.ref.object default) placed) :
+    bytes.length = placed.ref.sec.bytes.length := by
+  simp only [linkedSection, bind, Except.bind] at linked
+  split at linked
+  · cases linked
+  · rename_i fixes fixesOk
+    split at linked
+    · cases linked
+    · simp only [pure, Except.pure, Except.ok.injEq] at linked
+      subst linked
+      exact patchAll_length (sectionFixes_fit fits fixesOk)
+
 /-- In the bytes the linker gives for a placed section, the field of each relocation of the
 section holds what the relocation's kind asks for, given the address the resolution gives its
 symbol and the field's own address. The proof finds the relocation's fix with `mapM_ok_mem`,
@@ -270,15 +298,7 @@ theorem linkedSection_field {opts : LinkOptions} {objects : List Object}
       simp only [pure, Except.pure, Except.ok.injEq] at linked
       subst linked
       have disjoint : pairwiseDisjoint fixes = true := by simpa using disjoint
-      -- every fix comes from a relocation of the section, so it lies inside the section
-      have allFit :
-          ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ placed.ref.sec.bytes.length := by
-        intro fix fixMem
-        obtain ⟨source, sourceMem, sourceOk⟩ := mapM_ok_result fixesOk fix fixMem
-        have ⟨atOffset, written⟩ := relocFix_ok sourceOk
-        simp only [List.mem_filter, decide_eq_true_eq] at sourceMem
-        rw [atOffset, relocField_length written]
-        exact fits source sourceMem.1 sourceMem.2
+      have allFit := sectionFixes_fit fits fixesOk
       -- the relocation's own fix holds its field
       have relocMem : reloc ∈ (objects.getD placed.ref.object default).relocs.filter
           (fun other => other.sectionIdx = placed.ref.index) := by
