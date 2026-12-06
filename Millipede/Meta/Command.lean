@@ -191,12 +191,33 @@ def withNamedQuotContext (name : Name) (part : String) (x : CommandElabM Unit) :
     CommandElabM Unit :=
   withInitQuotContext (some (hash (name.str part))) x
 
-/-- The number of loops in a block, in the order `vcgen` meets them. -/
-partial def loopCount (b : List St) : Nat :=
-  b.foldl (fun n st => n + match st with
-    | .ite _ t e => loopCount t + loopCount e
-    | .loop _ _ _ _ _ _ body => 1 + loopCount body
-    | _ => 0) 0
+/-- The loops of a block, in the order `vcgen` meets them, each with the number of variables it
+carries when it carries the world, last, as a loop of an effectful function that calls the world
+does. -/
+partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List (Option Nat)) :=
+  b.foldlM (init := []) fun acc st => return acc ++ (← match st with
+    | .ite _ t e => return (← loopWorlds effectful t) ++ (← loopWorlds effectful e)
+    | .loop _ _ _ _ _ _ body => do
+      let world := effectful && (← (blockCallees body).anyM isEffectful)
+      let here := if world then some ((loopCarried body).size + 1) else none
+      return here :: (← loopWorlds effectful body)
+    | _ => pure [])
+
+/-- The lemmas that evaluate an extern call that passes and returns scalars, at a width that is
+known, and read what the specification of an effectful function says of the world. -/
+def effectLemmas : Array Name :=
+  #[``Millipede.Core.Ctx.callExtern, ``Millipede.Core.Sig.syscallForm,
+    ``Millipede.Core.externParams, ``Millipede.Core.externParam, ``Millipede.Core.Ty.encode,
+    ``Millipede.Core.externFinals, ``Millipede.Core.externResult, ``Millipede.Core.Ty.ofBytes?,
+    ``Millipede.Core.Ty.decode, ``Millipede.Core.Ty.size, ``Millipede.Core.Ty.shape,
+    ``Millipede.Core.Scalar.size, ``Millipede.World.callExtern, ``Millipede.Core.Scalar.bytes,
+    ``Millipede.Core.Width.bytes, ``Millipede.Core.Width.w32, ``Millipede.Core.Width.w64,
+    ``Millipede.Data.toVal_u64, ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool,
+    ``Millipede.Data.toVal_unit, ``Prod.mk.injEq, ``List.append_assoc, ``List.cons_append,
+    ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left', ``exists_eq_left,
+    ``Option.some.injEq, ``exists_eq', ``and_true, ``true_and, ``ite_true, ``ite_false,
+    ``Nat.reduceDiv, ``Nat.reduceLT, ``Nat.reduceLeDiff, ``List.length_cons, ``List.length_nil,
+    ``Millipede.Memory.natBytes, ``Millipede.Trace.Calls]
 
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
 world, with the tactics that make them: for each effectful callee `g` among `callees`, the triple
@@ -275,7 +296,7 @@ def effectHyps (info : FnDecl) (callees : List Name) :
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
 of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. -/
-def autoTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
+def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name) :
     TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
   let pre := mkCIdent (info.name ++ `Pre)
@@ -287,22 +308,35 @@ def autoTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
-  let invs ← (List.replicate loops ()).toArray.mapM fun _ =>
-    `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ _ => True)
+  -- a loop that carries the world keeps it an extension of the world before the call
+  let invs ← loops.toArray.mapM fun
+    | none => `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ _ => True)
+    | some k => do
+      let s := mkIdent `__mp_s
+      let world ← (List.range (k - 1)).foldlM (init := ← `(($s).2)) fun t _ => `(($t).2)
+      `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ $s:ident =>
+          ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
   -- an effectful function's calls of the world are read with their triples
   let (fxSetup, fxHyps) ← if info.effectful then effectHyps info callees else pure (#[], #[])
   let assoc := mkCIdent ``List.append_assoc
   let appendNil := mkCIdent ``List.append_nil
   let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.grindParam| $assoc:ident),
     ← `(Lean.Parser.Tactic.grindParam| $appendNil:ident)]
-  let vc ← if loops == 0 then
+  let vc ← if loops.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $fxHyps,*])
     else
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $fxHyps,*] invariants $invs*)
   if info.effectful then
-    let tacs := #[← `(tactic| intro $(mkIdent `__mp_ctx) $(mkIdent `__mp_meets)
-        $(mkIdent `__mp_world)), ← `(tactic| intros)] ++
-      fxSetup ++ #[← `(tactic| $vc <;> grind [$lemmas,*])]
+    -- the extern calls are evaluated at each width of a word in turn
+    let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.extern?.isSome)).map
+      (· ++ `sig)
+    let evalExtern ← Denote.simpArgs (effectLemmas ++ sigs.toArray)
+    let ctx := mkIdent `__mp_ctx
+    let wid := mkIdent `__mp_width
+    let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
+        ← `(tactic| intros)] ++ fxSetup ++
+      #[← `(tactic| rcases $ctx:ident with ⟨⟨_, $wid:ident | $wid:ident⟩, _, _⟩ <;> subst $wid:ident),
+        ← `(tactic| all_goals ($vc <;> (try simp [$evalExtern,*] at *) <;> grind [$lemmas,*]))]
     return ← `(tactic| ($tacs;*))
   `(tactic| (intros; first
       | (simp only [$f:ident, $pre:ident, $post:ident]; decide)
@@ -933,14 +967,49 @@ def effectContractTactic (info : FnDecl) (callees : List (FnDecl × Option Insta
   let outs := parts.pop
   let b ← if k == 0 then pure outs[0]! else `(($(outs[0]!), $(outs[1:].toArray),*))
   tacs := tacs ++ #[
-    ← `(tactic| obtain ⟨r, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
+    ← `(tactic| obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
       ($spec setting.ctx setting.meets setting.world $xs*) hpre),
+    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost),
     ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
       (by simp only [hr, Option.isSome_some])),
     ← `(tactic| rw [hr, Option.map_some] at hm),
     ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres),
     ← `(tactic| subst hres),
     ← `(tactic| exact ⟨$b, events, rfl, hev, hpost⟩)]
+  `(tactic| ($tacs;*))
+
+/-- The tactic that proves `f.safe` of an effectful function from `f.spec` and `f.denote_eq`: the
+precondition of `Effect.spec` gives Lean arguments that meet `f.Pre`, `f.spec` says that the normal
+form gives a result on them, and `f.denote_eq` that the Core meaning gives its encoding. -/
+def effectSafeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)) :
+    CommandElabM (TSyntax `tactic) := do
+  let xs := info.paramIdents
+  let hyps := (Array.range callees.length).map fun k => mkIdent (.mkSimple s!"__mp_callee{k}")
+  let coreSpec := mkCIdent (info.name ++ `coreSpec)
+  let spec := mkCIdent (info.name ++ `spec)
+  let denote := mkCIdent (info.name ++ `denote_eq)
+  let r := mkIdent `r
+  let mut tacs : Array (TSyntax `tactic) := #[
+    ← `(tactic| unfold $(mkCIdent (info.name ++ `SafeGoal)):ident),
+    ← `(tactic| intro width setting),
+    ← `(tactic| have hreq := setting.«requires»),
+    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq)]
+  -- the arguments, one existential at a time
+  for x in (if xs.isEmpty then #[mkIdent `__mp_unit] else xs) do
+    tacs := tacs.push (← `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq))
+  tacs := tacs.push (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
+  for ((callee, call?), hyp) in callees.zip hyps.toList do
+    tacs := tacs.push (← calleeAgreement info callee call? hyp)
+  tacs := tacs ++ #[
+    ← `(tactic| obtain ⟨$r:ident, hr, -⟩ := Millipede.Triple.option_some
+      ($spec setting.ctx setting.meets setting.world $xs*) hpre),
+    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr),
+    ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
+      (by simp only [hr, Option.isSome_some])),
+    ← `(tactic| rw [hr, Option.map_some] at hm),
+    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs]),
+    ← `(tactic| rw [hm]),
+    ← `(tactic| simp)]
   `(tactic| ($tacs;*))
 
 /-- The first steps of the proof of `f.DenoteEq`: unfold the statement, introduce the arguments
@@ -1044,6 +1113,8 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
       else `(tactic| fail "the interval analysis does not read a generic function")]
     if denoteProved && specProved && !info.effectful then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
+    if denoteProved && specProved && info.effectful then
+      tacs := tacs.push (← effectSafeTactic info.toFnDecl calleeDecls)
     if let (true, some triple) := (denoteProved && !info.effectful, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
     let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
@@ -1481,7 +1552,8 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   modifyEnv fun env => addLocalFn env info
   if stated then provePreOfSome info
   -- try to prove the specification of the normal form, then the Core statements
-  let auto ← liftTermElabM (autoTactic info.toFnDecl (loopCount body) info.callees)
+  let auto ← liftTermElabM do
+    autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
   let specMsg ← if info.hasNormalForm then proveSpec info.toFnDecl auto else pure none
   let coreMsgs ← if stated then
       proveCore info info.callees (if info.hasNormalForm then some auto else none)

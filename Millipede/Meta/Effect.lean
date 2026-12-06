@@ -105,6 +105,12 @@ theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : 
   refine ⟨b, events, call_of_core exact ?_, hpost⟩
   rw [Ctx.call, hr, henc, ← hworld]
 
+/-- The value of `true`, as a Core term has it after evaluating a literal. -/
+theorem bool_true : Val.bool true = .scalar .bool 1 := (rfl)
+
+/-- The value of `false`, as a Core term has it after evaluating a literal. -/
+theorem bool_false : Val.bool false = .scalar .bool 0 := (rfl)
+
 open Std.WP in
 /-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal
 form. -/

@@ -217,7 +217,8 @@ partial def instantiateEffects : TacticM Unit := withMainContext do
     evalTactic (← `(tactic| simp only [$unfold,*, $(← simpArgs #[``Millipede.Data.toVal_u64,
       ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize,
       ``Millipede.Data.toVal_unit, ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat,
-      ``UInt8.toNat_toUInt64, ``Nat.reduceMod, ``Nat.reducePow]),*] at $call:ident))
+      ``UInt8.toNat_toUInt64, ``Nat.reduceMod, ``Nat.reducePow, ``Millipede.Effect.bool_true,
+      ``Millipede.Effect.bool_false]),*] at $call:ident))
     replaceMainGoal [← (← getMainGoal).clear decl.fvarId]
     return ← instantiateEffects
 

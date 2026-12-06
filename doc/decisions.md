@@ -273,6 +273,35 @@ do what a C compiler would do, and preserve modularity.
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning, because its safety rests on the interval analysis alone.
 
+## Effects and traces
+
+- An effectful function has a normal form `f ctx world xs`. Its first argument is the context of a
+  Core run, `ctx`, and its result has the world after the call as its last component. It makes
+  each call of an extern or of an effectful function with `Effect.call`. That is Core's own
+  `Ctx.call`, and it reads what the call gives back as Lean values by choice. So the normal form
+  calls the meaning the environment gives the callee's symbol. It never calls the callee's normal
+  form, and its proofs read the callee only through `g.coreSpec`. Giving the normal form the
+  oracle alone would not work, because an environment that meets the callees' specs need not agree
+  with their normal forms under the same oracle.
+- The Core contract of an effectful function is `Effect.spec`. It quantifies over every tuple of
+  Lean arguments whose encodings are the arguments, so a caller needs no injectivity of encodings
+  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this for
+  scalars, `Unit` and pairs of them. A caller that reads the postcondition of a callee whose result
+  is a structure is not supported yet.
+- The `ensures` clause of an effectful function may name `trace`, the world before the call,
+  `events`, the events the call appends, and `width`, the width of a word. An extern call's event
+  holds words, and on a 32-bit target a 64-bit argument takes two of them, so a contract about
+  an event's words must say which width it means.
+- An effectful call is a statement of its own (`let x := g …`), because the normal form updates the
+  world after each call. A call nested in an expression is refused with a message. Every program in
+  the repository already writes its calls this way.
+- A loop of an effectful normal form carries the world as its last carried variable. The loop's
+  simulation (`Loop.Frame.worldOf`) reads the Core state's world from the carried state.
+- `Effect.spec` promises more than the empty contract that an effectful function without `ensures`
+  used to have. A call gives back the encoding of a Lean value and a world that extends the one
+  before. A caller needs both to prove that its own normal form gives a result. So the contract of
+  every effectful function is now proved from its `spec`, which needs the extern calls evaluated.
+
 ## Bounds
 
 - Cost and stack bounds are loose linear bounds in symbolic inputs and part of the declaration, as
