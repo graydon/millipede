@@ -9,3 +9,7 @@ experimental.module = true
 
 [[lean_lib]]
 name = "Millipede"
+
+[[lean_exe]]
+name = "millipede-link"
+root = "Millipede.Object.Main"

@@ -3,13 +3,15 @@
 #
 # The sample objects of Millipede.Tests.ObjectSamples are written as ELF relocatable files, read
 # back by readelf and objdump, which must report no warning, and linked both by gcc and by
-# Millipede's own linker. Every executable must exit with status 42. The suite then writes the
-# samples again with a seeded bug, every relative relocation off by one byte, and fails unless
+# Millipede's own linker, both from Lean and through the millipede-link command, which also links
+# a gcc-compiled C object. Every executable must exit with status 42. The suite then writes the
+# samples again with a seeded bug, every relocation addend 4 too large, and fails unless
 # the seeded executables are caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lake build Millipede.Object Millipede.Tests.ObjectSamples >/dev/null
+lake build Millipede.Object Millipede.Tests.ObjectSamples millipede-link >/dev/null
+link=.lake/build/bin/millipede-link
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -54,6 +56,18 @@ check() {
     readable "$dir/$exe" || n=$((n + 1))
     expect42 "$dir/$exe" || n=$((n + 1))
   done
+  gcc -c -O1 -fno-asynchronous-unwind-tables -fcf-protection=none -fno-stack-protector \
+    -o "$dir/c.o" scripts/elf/exit_answer.c
+  "$link" -o "$dir/link-answer" "$dir/answer.o" "$dir/start.o" \
+    && readable "$dir/link-answer" && expect42 "$dir/link-answer" || n=$((n + 1))
+  "$link" -o "$dir/link-c" "$dir/c.o" "$dir/start.o" \
+    && readable "$dir/link-c" && expect42 "$dir/link-c" || n=$((n + 1))
+  "$link" --fixed -o "$dir/link-fixed" "$dir/c.o" "$dir/start.o" \
+    && expect42 "$dir/link-fixed" || n=$((n + 1))
+  # An import must resolve to an export of an earlier object.
+  if "$link" -o "$dir/link-bad" "$dir/start.o" "$dir/answer.o" 2>/dev/null; then
+    echo "  millipede-link accepted objects in the wrong order"; n=$((n + 1))
+  fi
   return "$n"
 }
 
@@ -63,7 +77,7 @@ check "$work/good" || status=$?
 
 seeded=0
 check "$work/seeded" seed >/dev/null 2>&1 || seeded=$?
-[ "$seeded" -ge 3 ] || fail "the seeded bug was caught by only $seeded checks"
+[ "$seeded" -ge 6 ] && [ "$seeded" -lt 99 ] || fail "the seeded bug was caught by only $seeded checks"
 
 if [ "$failures" -eq 0 ]; then
   echo "test-elf: ok (seeded bug caught by $seeded checks)"

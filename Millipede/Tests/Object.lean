@@ -14,7 +14,9 @@ the addresses the linker gives, the fields it patches, its refusals, and that lo
 written executable maps each segment of the image at its address, which checks
 `Loader.load_executableBytes.Statement` on this example. Seeding the bug of an addend off by one
 in `Linker.relocField` fails the guards on the patched fields, and seeding a wrong offset in
-`Elf.loadHeaderBytes` fails the guard on the loaded mappings.
+`Elf.loadHeaderBytes` fails the guard on the loaded mappings. Reading back the written sample
+objects checks `Reader.readRelocatable_relocatableBytes.Statement` on them, and seeding a symbol
+index off by one in `Reader.readReloc` fails those guards.
 -/
 
 namespace Millipede.Tests.Object
@@ -102,5 +104,18 @@ def loaded : Except String Loader.Loaded := do
      loaded.memory.bytes 0x7ffeff00, loaded.memory.readable 0x10403008 1,
      loaded.memory.writable 0x10400000 1, loaded.memory.writable 0x7fffffff 1)) =
   some ([0xe8, 0xdb], 0, 0xcc, false, false, false)
+
+-- Reading the written objects gives them back in the form the writer stores them.
+#guard [exit42, start, answer, absolute].all fun obj =>
+  (Reader.readRelocatable (Elf.relocatableBytes obj)).toOption == some (Reader.normalize obj)
+
+-- The form differs from the object only by the order of the symbols in `answer`, where the
+-- global `exit_answer` moves after the locals.
+#guard [exit42, start].all fun obj => Reader.normalize obj == obj
+#guard (Reader.normalize answer).symbols.map Symbol.name =
+  ["answer", "bump", "scratch", "exit_answer"]
+
+-- A file that is not an ELF relocatable object is refused.
+#guard (Reader.readRelocatable ((Elf.relocatableBytes exit42).set 16 2)).toOption.isNone
 
 end Millipede.Tests.Object
