@@ -189,6 +189,28 @@ theorem ShiftOp.ext_lt (op : ShiftOp) : op.ext < 8 := by cases op <;> decide
 
 attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
 
+/-- The bytes of a memory operand never name `[rip + disp32]`. -/
+theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
+    (enc : memBytes reg mem = some tail) : isRipModRM (tail ++ rest) = false := by
+  have hlo := mem.base.lo_lt
+  unfold memBytes at enc
+  -- mode 0 only for a base other than `rbp` and `r13`, and modes 1 and 2 otherwise
+  split at enc
+  · rename_i hzero
+    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hzero
+    obtain ⟨hm, -, hr⟩ := modrm_fields 0 reg mem.base.lo (by omega) hreg hlo
+    cases enc
+    simp [isRipModRM, hm, hr, hzero.2]
+  split at enc
+  · obtain ⟨hm, -, -⟩ := modrm_fields 1 reg mem.base.lo (by omega) hreg hlo
+    cases enc
+    simp [isRipModRM, hm]
+  split at enc
+  · obtain ⟨hm, -, -⟩ := modrm_fields 2 reg mem.base.lo (by omega) hreg hlo
+    cases enc
+    simp [isRipModRM, hm]
+  · cases enc
+
 /-- The bytes of an instruction with a memory operand: prefixes, opcode, then the operand. -/
 theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem}
     {bytes : List UInt8} (enc : memForm pre opcode reg mem = some bytes) :
@@ -219,7 +241,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
   case load64 dst src | load32 dst src | load16 dst src | load8 dst src | lea dst src =>
     obtain ⟨tail, htail, rfl⟩ := memForm_some enc
     simp [decodeParsed_prefix, decodeOpcode, readModRM_mem (enc := htail), decodeMemForm,
-      Prefix.rex]
+      Prefix.rex, memBytes_not_rip (enc := htail)]
   case store64 dst src | store32 dst src | store16 dst src | store8 dst src =>
     obtain ⟨tail, htail, rfl⟩ := memForm_some enc
     simp [decodeParsed_prefix, decodeOpcode, readModRM_mem (enc := htail), decodeMemForm,
@@ -253,7 +275,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
   case ret | syscall =>
     cases enc
     cases rest <;> simp [decodeParsed, readPrefixes, readRex, decodeOpcode]
-  case label | jmp | jcc | call => cases enc
+  case label | jmp | jcc | call | leaSym => cases enc
   case movRI dst imm =>
     simp only [encodeInstr, encodeMovImm] at enc
     obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0xB8 dst (by decide) (by decide)
@@ -377,6 +399,15 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     · rename_i fits
       cases enc
       simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned_four _ _ fits]
+    · cases enc
+  | leaRel dst offset =>
+    simp only [encode] at enc
+    split at enc
+    · rename_i fits
+      cases enc
+      obtain ⟨hm, hf, hr⟩ := modrm_fields 0 dst.lo 5 (by omega) dst.lo_lt (by omega)
+      simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex, hm, hf, hr,
+        readSigned_leSigned_four _ _ fits]
     · cases enc
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the

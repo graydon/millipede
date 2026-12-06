@@ -54,6 +54,12 @@ def longJumpFunction : List Instr :=
   | .ok out => out.bytes.take 2 == [0x0F, 0x85] && out.bytes.length = 6 + 160 + 5 + 1
   | .error _ => false
 
+#guard match assemble [.ret, .leaSym .r9 "table" 16] with
+  | .ok out =>
+    out.bytes == [0xC3, 0x4C, 0x8D, 0x0D, 0, 0, 0, 0] &&
+    out.relocs == [{ offset := 4, symbol := "table", kind := .pc32, addend := 12 }]
+  | .error _ => false
+
 #guard (assemble [.jmp 3]).toOption.isNone
 #guard (assemble [.label 1, .label 1]).toOption.isNone
 

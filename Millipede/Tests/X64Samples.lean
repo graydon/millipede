@@ -55,7 +55,8 @@ def samples : List MachInstr :=
     [.ret, .syscall]
   plain.map .plain ++
     sampleOffsets.flatMap fun offset =>
-      [.jmpRel offset, .callRel offset] ++ conds.map fun c => .jccRel c offset
+      [.jmpRel offset, .callRel offset] ++ (conds.map fun c => .jccRel c offset) ++
+        [Reg.rax, .rsp, .rbp, .r12, .r13, .r15].map fun dst => .leaRel dst offset
 
 end Millipede.X64.Tests
 
@@ -131,7 +132,7 @@ def Instr.intel : Instr → List String
   | .pop dst => [s!"pop {Reg.name 64 dst}"]
   | .ret => ["ret"]
   | .syscall => ["syscall"]
-  | .label _ | .jmp _ | .jcc _ _ | .call _ => []
+  | .label _ | .jmp _ | .jcc _ _ | .call _ | .leaSym _ _ _ => []
 
 /-- The lines `objdump` prints for a machine instruction at address `addr`. -/
 def MachInstr.intel (addr : Nat) : MachInstr → List String
@@ -139,5 +140,7 @@ def MachInstr.intel (addr : Nat) : MachInstr → List String
   | .jmpRel offset => [s!"jmp {intelHex (addr + offset).toNat}"]
   | .jccRel c offset => [s!"j{c.suffix} {intelHex (addr + offset).toNat}"]
   | .callRel offset => [s!"call {intelHex (addr + offset).toNat}"]
+  | .leaRel dst offset =>
+    [s!"lea {Reg.name 64 dst},[rip+{intelImm64 (offset - 7)}] # {intelHex (addr + offset).toNat}"]
 
 end Millipede.X64

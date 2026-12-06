@@ -21,9 +21,9 @@ one encoding and the decoder recovers it.
 
 namespace Millipede.X64
 
-/-- A machine instruction: a plain instruction, or a jump or call whose target is given as an
-offset from the address of the instruction's first byte. A `plain` instruction is never a label,
-jump or call. -/
+/-- A machine instruction: a plain instruction, or a jump, call or address computation whose target
+is given as an offset from the address of the instruction's first byte. A `plain` instruction is
+never a label, jump, call or `leaSym`. -/
 inductive MachInstr where
   /-- an instruction other than a label, jump or call -/
   | plain (instr : Instr)
@@ -33,6 +33,8 @@ inductive MachInstr where
   | jccRel (cond : Cond) (offset : Int)
   /-- `call` to the instruction's own address plus `offset` -/
   | callRel (offset : Int)
+  /-- `lea dst, [rip + disp]`, the instruction's own address plus `offset` -/
+  | leaRel (dst : Reg) (offset : Int)
   deriving DecidableEq, Repr, Inhabited
 
 /-- Whether an integer fits a two's complement field of `bits` bits. -/
@@ -183,8 +185,17 @@ def encodeInstr : Instr → Option (List UInt8)
   | .jmp _ => none
   | .jcc _ _ => none
   | .call _ => none
+  | .leaSym _ _ _ => none
   | .ret => some [0xC3]
   | .syscall => some [0x0F, 0x05]
+
+/-- The bytes of `lea dst, [rip + disp]` before its displacement: REX.W, the opcode, and a ModRM
+byte with mode 0 and rm 5, which names `rip`. -/
+def leaRelPrefix (dst : Reg) : List UInt8 :=
+  Prefix.bytes { w := 1, r := dst.hi } ++ [0x8D, modrm 0 dst.lo 5]
+
+/-- The length of `lea dst, [rip + disp]`, whose displacement is always four bytes. -/
+def leaRelLength : Nat := 7
 
 /-- Whether a jump at offset `offset` from its own address fits the two-byte form. -/
 def shortJumpFits (offset : Int) : Bool := fitsSigned 8 (offset - 2)
@@ -205,5 +216,9 @@ def encode : MachInstr → Option (List UInt8)
       else none
   | .callRel offset =>
       if fitsSigned 32 (offset - 5) then some (0xE8 :: leSigned 4 (offset - 5)) else none
+  | .leaRel dst offset =>
+      if fitsSigned 32 (offset - leaRelLength) then
+        some (leaRelPrefix dst ++ leSigned 4 (offset - leaRelLength))
+      else none
 
 end Millipede.X64

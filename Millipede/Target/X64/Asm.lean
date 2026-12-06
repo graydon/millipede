@@ -8,8 +8,8 @@ public import Millipede.Object.Obj
 
 The assembler gives the bytes of one function from its instructions. It resolves each jump to a
 label of the function into an offset, choosing the two-byte form of every jump whose target is in
-reach, and it turns each call of a symbol into a `call rel32` whose field the linker patches
-through a relocation.
+reach. It turns each call of a symbol into a `call rel32`, and each `leaSym` into a
+`lea dst, [rip + disp32]`, whose field the linker patches through a relocation.
 
 The layout starts with every jump in its short form and grows, round after round, each jump
 whose target is out of reach of the short form. Offsets are measured from the jump's own first
@@ -66,6 +66,8 @@ inductive AsmItem where
   | jump (cond : Option Cond) (label : Nat) (short : Bool)
   /-- a call of a symbol -/
   | call (symbol : String)
+  /-- the address of a symbol plus an addend, computed relative to `rip` -/
+  | addrOf (dst : Reg) (symbol : String) (addend : Int)
 
 /-- The number of bytes an item takes. -/
 def AsmItem.size : AsmItem → Nat
@@ -75,6 +77,7 @@ def AsmItem.size : AsmItem → Nat
   | .jump none _ false => 5
   | .jump (some _) _ false => 6
   | .call _ => 5
+  | .addrOf _ _ _ => leaRelLength
 
 /-- The item of one instruction, with every jump in its short form. -/
 def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
@@ -83,6 +86,7 @@ def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
   | .jmp l => .ok (.jump none l true)
   | .jcc c l => .ok (.jump (some c) l true)
   | .call sym => .ok (.call sym)
+  | .leaSym dst sym addend => .ok (.addrOf dst sym addend)
   | _ =>
     match encodeInstr instr with
     | some bytes => .ok (.fixed bytes)
@@ -144,6 +148,11 @@ def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
   | .call symbol =>
     .ok { bytes := [0xE8, 0, 0, 0, 0],
           relocs := [{ offset := offset + 1, symbol, kind := .pc32, addend := -4 }] }
+  | .addrOf dst symbol addend =>
+    -- the field ends the instruction, so the address is taken from the field's end
+    .ok { bytes := leaRelPrefix dst ++ [0, 0, 0, 0],
+          relocs := [{ offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
+                       addend := addend - 4 }] }
   | .jump cond label _ => do
     let target ← findLabel labels label
     let relative : Int := (target : Int) - offset

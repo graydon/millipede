@@ -109,4 +109,15 @@ def semMisaligned : Bool :=
 
 #guard semMisaligned
 
+/-- `lea` relative to `rip` gives the instruction's own address plus its offset. -/
+def semLeaRel : Option (BitVec 64) :=
+  let code : List UInt8 := (encode (.leaRel .rbx (-0x100))).getD []
+  let start : MachState := { semStart with
+    mem := { semStart.mem with bytes := fun addr => code.getD (addr - semCodeBase) 0 } }
+  let env : MachEnv := { semEnv with
+    code := [{ base := semCodeBase, size := code.length, writable := false }] }
+  (step env start).bind fun state => state.regs .rbx
+
+#guard semLeaRel == some (BitVec.ofNat 64 (semCodeBase - 0x100))
+
 end Millipede.X64.Tests

@@ -263,6 +263,7 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .jmp _ => none
   | .jcc _ _ => none
   | .call _ => none
+  | .leaSym _ _ _ => none
 
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with
 the argument words from the argument registers, then a return to `next` with the result in
@@ -308,6 +309,8 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     match env.cEntries.find? (·.addr == target.toNat) with
     | some entry => callC env state entry next
     | none => return { (← state.push next) with rip := target }
+  | .leaRel dst offset =>
+    return { (state.setReg dst (state.rip + BitVec.ofInt 64 offset)) with rip := next }
 
 /-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
 def executable (env : MachEnv) (addr count : Nat) : Bool :=

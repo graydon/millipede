@@ -120,6 +120,9 @@ inductive Instr where
   | ret
   /-- `syscall` -/
   | syscall
+  /-- `lea dst, [rip + disp]` with the address of `sym` plus `addend`, which the encoder turns into
+  a relocation; position-independent code reaches its data through it -/
+  | leaSym (dst : Reg) (sym : String) (addend : Int)
   deriving DecidableEq, Repr, Inhabited
 
 end Millipede.X64

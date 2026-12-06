@@ -14,7 +14,8 @@ gives the instruction back.
 The decoder works on the numbers of the bytes. It reads the prefixes, then the opcode, then the
 operand bytes the opcode calls for. Two instructions of the subset take two machine instructions,
 `div`, which clears `edx` first, and `setcc`, which zero-extends the byte it sets, and the
-decoder reads each pair as one.
+decoder reads each pair as one. Of the forms that address memory relative to `rip`, the decoder
+reads only `lea`.
 -/
 
 @[expose] public section
@@ -221,6 +222,11 @@ def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed
       | .mem _ => none
   | _ => none
 
+/-- Whether the bytes start with a ModRM byte that names `[rip + disp32]`: mode 0 and rm 5. -/
+def isRipModRM : List UInt8 → Bool
+  | modrm :: _ => modrm.toNat / 64 = 0 && modrm.toNat % 8 = 5
+  | [] => false
+
 /-- Decode the instruction after the prefixes. -/
 def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
   | [] => none
@@ -284,6 +290,16 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
             match modrm.value.operand with
             | .reg dst => decodeRegForm rex true op2 modrm.value dst modrm.rest
             | .mem mem => decodeMemForm pre true op2 modrm.value mem modrm.rest
+    else if op = 0x8D && isRipModRM rest then
+      match rest with
+      | modrm :: tail =>
+        if rex.w = 1 && rex.b = 0 then
+          (readSigned 4 tail).map fun disp =>
+            { value := .leaRel (Reg.ofNum (8 * rex.r + modrm.toNat / 8 % 8))
+                (disp.value + leaRelLength),
+              rest := disp.rest }
+        else none
+      | [] => none
     else
       (readModRM rex rest).bind fun modrm =>
         match modrm.value.operand with
