@@ -77,7 +77,7 @@ def scalarWidth : Core.Scalar → Nat
 /-- Evaluate a `Nat` term known before the program runs, such as a numeral or a `Nat` constant,
 to its value. -/
 def evalStaticNat (stx : Term) : CheckM Nat := do
-  let e ← elabTermEnsuringType stx (some (mkConst ``Nat))
+  let e ← withoutErrToSorry <| elabTermEnsuringType stx (some (mkConst ``Nat))
   synthesizeSyntheticMVarsNoPostponing
   let e ← instantiateMVars e
   let e ← withTransparency .all <| reduce e
