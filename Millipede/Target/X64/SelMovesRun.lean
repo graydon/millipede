@@ -6,8 +6,8 @@ public import Millipede.Target.X64.Patterns
 /-!
 # Running straight-line code
 
-A pattern is mostly straight-line code, and `codeSteps_straight` runs a straight-line piece of
-the selected instructions as `execStraight` gives it.
+`codeSteps_straight` runs a straight-line piece of the selected instructions as `execStraight`
+gives it.
 -/
 
 @[expose] public section
@@ -30,8 +30,7 @@ theorem execStraight_append (first second : List Instr) (state : MachState) :
   induction first generalizing state with
   | nil => rfl
   | cons instr rest ih =>
-    simp only [List.cons_append, execStraight]
-    cases execPlain state state.rip instr <;> simp [ih]
+    simp only [List.cons_append, execStraight]; cases execPlain state state.rip instr <;> simp [ih]
 
 /-- A straight-line piece of a list of instructions runs in `stepCode` from its first index to
 the index after it, as `execStraight` gives, when `rsp` is in `[low, high]` before each of its
@@ -52,25 +51,21 @@ theorem codeSteps_straight (code : List Instr) (low high : Nat) :
     subst ran; exact .refl _ _
   | cons instr rest ih =>
     intro start state final straight at_ within ran
-    simp only [execStraight] at ran
-    cases hexec : execPlain state state.rip instr with
-    | none => simp [hexec] at ran
-    | some next =>
-      rw [hexec] at ran
-      have hget : code[start]? = some instr := by
-        have := at_ 0 (by simp); rwa [List.getElem_cons_zero, Nat.add_zero] at this
-      have hstep : stepCode code start state = some { pc := start + 1, state := next } := by
-        have hs := straight instr (by simp)
-        cases instr <;> simp_all [stepCode, Instr.isStraight]
-      refine .step _ _ _ _ _ (within 0 state (by simp) rfl) hstep ?_
-      have := ih (start + 1) next final (fun i hi => straight i (by simp [hi]))
-        (fun i h => by
-          have := at_ (i + 1) (by simp; omega)
-          rw [List.getElem_cons_succ] at this
-          rwa [Nat.add_assoc, Nat.add_comm 1 i])
-        (fun k st hk ran' => within (k + 1) st (by simp; omega)
-          (by simp only [List.take_succ_cons, execStraight, hexec, Option.bind_some]; exact ran'))
-        (by simpa using ran)
-      simpa [Nat.add_assoc, Nat.add_comm 1] using this
+    simp only [execStraight, Option.bind_eq_some_iff] at ran
+    obtain ⟨next, hexec, ran⟩ := ran
+    have hget : code[start]? = some instr := by
+      have := at_ 0 (by simp); rwa [List.getElem_cons_zero, Nat.add_zero] at this
+    have hstep : stepCode code start state = some { pc := start + 1, state := next } := by
+      have hs := straight instr (by simp)
+      cases instr <;> simp_all [stepCode, Instr.isStraight]
+    refine .step _ _ _ _ _ (within 0 state (by simp) rfl) hstep ?_
+    have := ih (start + 1) next final (fun i hi => straight i (by simp [hi]))
+      (fun i h => by
+        have := at_ (i + 1) (by simp; omega)
+        rw [List.getElem_cons_succ] at this; rwa [Nat.add_assoc, Nat.add_comm 1 i])
+      (fun k st hk ran' => within (k + 1) st (by simp; omega)
+        (by simp only [List.take_succ_cons, execStraight, hexec, Option.bind_some]; exact ran'))
+      ran
+    simpa [Nat.add_assoc, Nat.add_comm 1] using this
 
 end Millipede.X64

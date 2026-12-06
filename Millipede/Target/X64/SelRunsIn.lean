@@ -6,15 +6,9 @@ public import Millipede.Target.X64.SelSim
 # Runs of selected code on the machine
 
 `CodeStepsIn.machine` turns a run of `stepCode` over the selected instructions of a function into
-a run of the machine over its placed bytes, which keeps `rsp` within the bounds the run keeps it in.
-It applies `assembledRuns` at each step, and the two facts that let it go on are proved here: a
-machine step writes no byte that may not be written and keeps the regions, so placed code stays
-placed, `CodeIn.of_kept`, and a plain instruction keeps the exit status, so the process keeps
-running. `stepCode_withRip` shows that `stepCode` does not read `rip`, so each step may start at
-the address of its instruction.
-
-The file also joins runs of the machine, `stepN_add`, and their bounds on `rsp`,
-`RspWithin.append`.
+a run of the machine over its placed bytes, applying `assembledRuns` at each step. It can go on
+because a machine step keeps every byte that may not be written, `CodeIn.of_kept`, and a plain
+instruction keeps the exit status.
 -/
 
 @[expose] public section
@@ -30,10 +24,7 @@ theorem stepN_add (env : MachEnv) (first second : Nat) (state : MachState) :
     stepN env (first + second) state = (stepN env first state).bind (stepN env second) := by
   induction first generalizing state with
   | zero => simp [stepN]
-  | succ first ih =>
-    rw [Nat.succ_add]
-    simp only [stepN]
-    cases step env state <;> simp [ih]
+  | succ first ih => rw [Nat.succ_add]; simp only [stepN]; cases step env state <;> simp [ih]
 
 /-- `rsp` holds a value in `[low, high]`. -/
 def RspIn (low high : Nat) (state : MachState) : Prop :=
@@ -69,16 +60,13 @@ structure MemKept (before after : Memory) : Prop where
   /-- a byte that may not be written keeps its value -/
   bytes : ∀ addr, before.writable addr 1 = false → after.bytes addr = before.bytes addr
 
-/-- Memory left as it is keeps the code. -/
 theorem MemKept.refl (mem : Memory) : MemKept mem mem := ⟨rfl, fun _ _ => rfl⟩
 
-/-- Two steps that keep the code make one. -/
 theorem MemKept.trans {first middle last : Memory} (hfirst : MemKept first middle)
     (hsecond : MemKept middle last) : MemKept first last := by
   refine ⟨hsecond.regions.trans hfirst.regions, fun addr hnot => ?_⟩
-  have hmid : middle.writable addr 1 = false := by
-    simpa [Memory.writable, hfirst.regions] using hnot
-  rw [hsecond.bytes addr hmid, hfirst.bytes addr hnot]
+  rw [hsecond.bytes addr (by simpa [Memory.writable, hfirst.regions] using hnot),
+    hfirst.bytes addr hnot]
 
 /-- Writing bytes into memory that may be written keeps the code. -/
 theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
@@ -87,51 +75,44 @@ theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UIn
   refine ⟨rfl, fun a hnot => ?_⟩
   simp only [Memory.writeBytes]
   split
-  · rename_i hin
-    simp only [Memory.writable, List.all_eq_true, List.mem_range] at hwritable hnot
+  · simp only [Memory.writable, List.all_eq_true, List.mem_range] at hwritable hnot
     have := hwritable (a - addr) (by omega)
     rw [show addr + (a - addr) = a by omega] at this
     simp [this] at hnot
   · rfl
 
-/-- A store of a word keeps the code. -/
-theorem MemKept.of_storeWord {mem mem' : Memory} {count addr : Nat} {value : BitVec 64}
-    (hstore : storeWord mem count addr value = some mem') : MemKept mem mem' := by
-  unfold storeWord at hstore
-  split at hstore
-  · cases hstore
-    exact MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes])
-  · cases hstore
-
-/-- A store, defined or not, keeps the code. -/
+/-- A store, defined or not, keeps the code and the exit status. -/
 theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
-    (hstore : state.storeAt count addr value = some next) : MemKept state.mem next.mem := by
-  unfold MachState.storeAt at hstore
-  split at hstore
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstore
-    obtain ⟨mem', hword, rfl⟩ := hstore
-    exact MemKept.of_storeWord hword
-  · split at hstore
-    · cases hstore
-      exact MemKept.refl _
-    · cases hstore
+    (hstore : state.storeAt count addr value = some next) :
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
+  unfold MachState.storeAt storeWord at hstore
+  split at hstore <;> (try split at hstore) <;>
+    simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, reduceCtorEq] at hstore
+  all_goals first
+    | (obtain ⟨_, rfl, rfl⟩ := hstore
+       exact ⟨MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl⟩)
+    | (obtain ⟨_, h, _⟩ := hstore; exact h.elim)
+    | (subst hstore; exact ⟨MemKept.refl _, rfl⟩)
 
-/-- A push keeps the code. -/
+/-- A push keeps the code and the exit status. -/
 theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
-    (hpush : state.pushOpt value = some next) : MemKept state.mem next.mem := by
+    (hpush : state.pushOpt value = some next) :
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
   simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
-  obtain ⟨rsp, -, hstored⟩ := hpush
-  have hkept := MemKept.of_storeAt hstored
-  exact hkept
+  obtain ⟨_, -, hstored⟩ := hpush
+  have kept := MemKept.of_storeAt hstored
+  exact kept
 
-/-- A plain instruction keeps the code. -/
+/-- A plain instruction keeps the code and the exit status. -/
 theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
-    (hexec : execPlain state nextRip instr = some next) : MemKept state.mem next.mem := by
+    (hexec : execPlain state nextRip instr = some next) :
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
   cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
     MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
   case div =>
     split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;> exact MemKept.refl _
+      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;>
+      exact ⟨MemKept.refl _, rfl⟩
   all_goals grind [MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
 /-- Two memories with the same regions may write the same addresses. -/
@@ -157,7 +138,6 @@ theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} 
     split at hperform
     · rename_i haccess
       cases hperform
-      simp only
       split
       · exact MemKept.refl _
       · rename_i buf hout
@@ -200,46 +180,13 @@ theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntr
   · rename_i hok
     simp only [Option.some.injEq] at hrest
     subst hrest
-    have hpush := MemKept.of_pushOpt hpushed
+    have hpush := (MemKept.of_pushOpt hpushed).1
     simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not, Bool.not_true,
       not_or, Bool.not_eq_false] at hok
     refine hpush.trans ?_
     have hwritable := fun buf hbuf => (writable_of_regions hpush.regions _ _).trans
       (SyscallBuffers.writes_writable hok.1.2 buf hbuf)
-    split
-    · exact MemKept.of_writeBuffers _ _ pushed _ hwritable
-    · split
-      · exact MemKept.of_writeBuffers _ _ pushed _ hwritable
-      · exact MemKept.of_writeBuffers _ _ pushed _ hwritable
-
-/-- A machine instruction keeps the code. -/
-theorem MemKept.of_exec {env : MachEnv} {state next : MachState} {nextRip : BitVec 64}
-    {instr : MachInstr} (hexec : exec env state nextRip instr = some next) :
-    MemKept state.mem next.mem := by
-  unfold exec at hexec
-  split at hexec
-  · simp only [bind, Option.bind_eq_some_iff, pure] at hexec
-    obtain ⟨effect, heffect, hrest⟩ := hexec
-    split at hrest
-    · cases hrest
-    · simp only [Option.some.injEq] at hrest
-      subst hrest
-      exact MemKept.of_linuxSyscall heffect
-  · exact MemKept.of_execPlain hexec
-  · cases hexec
-    exact MemKept.refl _
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
-    obtain ⟨_, _, rfl⟩ := hexec
-    exact MemKept.refl _
-  · simp only at hexec
-    split at hexec
-    · exact MemKept.of_callC hexec
-    · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
-      obtain ⟨pushed, hpushed, rfl⟩ := hexec
-      have hkept := MemKept.of_pushOpt hpushed
-      exact hkept
-  · cases hexec
-    exact MemKept.refl _
+    split <;> (try split) <;> exact MemKept.of_writeBuffers _ _ pushed _ hwritable
 
 /-- A step of the machine keeps the code. -/
 theorem MemKept.of_step {env : MachEnv} {state next : MachState}
@@ -247,9 +194,24 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
   simp only [step, bind] at hstep
   split at hstep
   · simp at hstep
-  · simp only [Option.bind_eq_some_iff] at hstep
-    obtain ⟨_, _, hexec⟩ := hstep
-    exact MemKept.of_exec hexec
+  simp only [Option.bind_eq_some_iff] at hstep
+  obtain ⟨_, _, hexec⟩ := hstep
+  unfold exec at hexec
+  split at hexec <;> try
+    simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hexec
+  · obtain ⟨effect, heffect, hrest⟩ := hexec
+    split at hrest <;> cases hrest
+    exact MemKept.of_linuxSyscall heffect
+  · exact (MemKept.of_execPlain hexec).1
+  all_goals first
+    | (subst hexec; exact MemKept.refl _)
+    | (obtain ⟨_, _, rfl⟩ := hexec; exact MemKept.refl _)
+    | skip
+  split at hexec
+  · exact MemKept.of_callC hexec
+  · simp only [Option.bind_eq_some_iff, Option.some.injEq] at hexec
+    obtain ⟨_, hpushed, rfl⟩ := hexec
+    exact (MemKept.of_pushOpt hpushed).1
 
 /-- A run of the machine keeps the code. -/
 theorem MemKept.of_stepN {env : MachEnv} :
@@ -268,14 +230,10 @@ theorem CodeIn.of_kept {env : MachEnv} {mem mem' : Memory} {code : List CodePiec
     (hcode : CodeIn env mem code) (hkept : MemKept mem mem') : CodeIn env mem' code := by
   intro piece hpiece
   have hplaced := hcode piece hpiece
-  refine ⟨?_, hplaced.fetchable, fun i hi => ?_, hplaced.noWrap⟩
-  · refine Eq.trans ?_ hplaced.bytesAt
-    simp only [Memory.readBytes]
-    apply List.map_congr_left
-    intro i hi
-    exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
-  · rw [writable_of_regions hkept.regions]
-    exact hplaced.readOnly i hi
+  refine ⟨Eq.trans (List.map_congr_left fun i hi => ?_) hplaced.bytesAt, hplaced.fetchable,
+    fun i hi => ?_, hplaced.noWrap⟩
+  · exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
+  · rw [writable_of_regions hkept.regions]; exact hplaced.readOnly i hi
 
 /-! ## Selected code on the machine -/
 
@@ -299,37 +257,15 @@ theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : In
     | (simp only [execPlain, bind]; congr 1; funext a; congr 1; funext b; split <;> rfl)
     | (simp only [execPlain, bind]; congr 1; funext a; split <;> rfl)
 
-/-- A store keeps the exit status. -/
-theorem MachState.storeAt_exitStatus {state next : MachState} {count addr : Nat}
-    {value : Option (BitVec 64)} (hstore : state.storeAt count addr value = some next) :
-    next.exitStatus = state.exitStatus := by
-  unfold MachState.storeAt at hstore
-  split at hstore
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstore
-    obtain ⟨_, _, rfl⟩ := hstore
-    rfl
-  · split at hstore
-    · cases hstore
-      rfl
-    · cases hstore
-
 /-- A push keeps the exit status. -/
 theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (BitVec 64)}
-    (hpush : state.pushOpt value = some next) : next.exitStatus = state.exitStatus := by
-  simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
-  obtain ⟨_, -, hstored⟩ := hpush
-  have hsame := MachState.storeAt_exitStatus hstored
-  exact hsame
+    (hpush : state.pushOpt value = some next) : next.exitStatus = state.exitStatus :=
+  (MemKept.of_pushOpt hpush).2
 
 /-- A plain instruction keeps the exit status. -/
 theorem execPlain_exitStatus {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
-    (hexec : execPlain state nextRip instr = some next) : next.exitStatus = state.exitStatus := by
-  cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
-    MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
-  case div =>
-    split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;> rfl
-  all_goals grind [MachState.storeAt_exitStatus, MachState.pushOpt_exitStatus]
+    (hexec : execPlain state nextRip instr = some next) : next.exitStatus = state.exitStatus :=
+  (MemKept.of_execPlain hexec).2
 
 /-- `stepCode` does not read `rip`, and leaves it as it was. -/
 theorem stepCode_withRip (code : List Instr) (pc : Nat) (state : MachState) (rip : BitVec 64) :
@@ -337,18 +273,10 @@ theorem stepCode_withRip (code : List Instr) (pc : Nat) (state : MachState) (rip
       (stepCode code pc state).map fun next => { next with state := { next.state with rip } } := by
   unfold stepCode
   split
-  · rfl
-  · rfl
-  · simp only [Option.map_map]
-    rfl
+  any_goals (simp only [Option.map_map]; rfl)
   · cases Cond.eval _ state.flags
     · rfl
-    · simp only [Option.bind_some]
-      split
-      · simp only [Option.map_map]
-        rfl
-      · rfl
-  · rfl
+    · simp only [Option.bind_some]; split <;> (try simp only [Option.map_map]) <;> rfl
   · rename_i instr _ _ _ hret _
     rw [execPlain_withRip, execPlain_rip state rip state.rip instr hret,
       execPlain_rip state state.rip rip instr hret]
@@ -360,20 +288,15 @@ theorem stepCode_exitStatus {code : List Instr} {pc : Nat} {state : MachState} {
     (hstep : stepCode code pc state = some next) : next.state.exitStatus = state.exitStatus := by
   unfold stepCode at hstep
   split at hstep
-  · cases hstep
-  · cases hstep
-    rfl
-  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    rfl
+  any_goals (cases hstep; done)
+  any_goals (cases hstep; rfl)
+  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
   · cases hholds : Cond.eval _ state.flags <;> rw [hholds] at hstep
     · cases hstep
     · simp only [Option.bind_some] at hstep
       split at hstep
-      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep
-        rfl
-      · cases hstep
-        rfl
-  · cases hstep
+      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
+      · cases hstep; rfl
   · obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact execPlain_exitStatus hafter
 
@@ -383,12 +306,9 @@ theorem RspWithin.upToOne {env : MachEnv} {state next : MachState} {steps low hi
     (hnext : RspIn low high next) : RspWithin env state steps low high := by
   intro k reached hk hreached
   cases k with
-  | zero =>
-    simp only [stepN, Option.some.injEq] at hreached
-    exact hreached ▸ hstart
+  | zero => simp only [stepN, Option.some.injEq] at hreached; exact hreached ▸ hstart
   | succ k =>
-    obtain rfl : k = 0 := by omega
-    obtain rfl : steps = 1 := by omega
+    obtain ⟨rfl, rfl⟩ : k = 0 ∧ steps = 1 := by omega
     rw [hrun, Option.some.injEq] at hreached
     exact hreached ▸ hnext
 
@@ -402,9 +322,8 @@ keeps `rsp` in `[low, high]` before each step, ending in a state whose `rsp` is 
 is a run of the machine from the address of its first instruction to the address of its last,
 which keeps `rsp` in bounds in every state.
 
-The proof takes the steps one at a time. `assembledRuns` runs each on the machine, which needs
-the code placed and the process running, and both hold all along: a machine step keeps every byte
-that may not be written, and a plain instruction keeps the exit status. -/
+The proof takes the steps one at a time with `assembledRuns`, which needs the code placed and the
+process running; a machine step keeps the code and a plain instruction keeps the exit status. -/
 theorem CodeStepsIn.machine {env : MachEnv} {placement : Placement} {instrs : List Instr}
     {asm : AsmOut} {bytes : List UInt8} {low high : Nat}
     (hasm : assemble instrs = .ok asm) (hpatch : patchedBytes placement asm = some bytes)
@@ -416,27 +335,22 @@ theorem CodeStepsIn.machine {env : MachEnv} {placement : Placement} {instrs : Li
         some { state' with rip := codeAddr placement asm pc' } ∧
       RspWithin env { state with rip := codeAddr placement asm pc } steps low high := by
   induction run with
-  | refl pc state =>
-    intro _ _ hend
-    exact ⟨0, rfl, RspWithin.zero hend⟩
+  | refl pc state => exact fun _ _ hend => ⟨0, rfl, RspWithin.zero hend⟩
   | step pc state next pc' state' hin hstep _ ih =>
     intro hcode hrun hend
     -- the first step, on the machine, from the address of its instruction
     have hstepAt := stepCode_withRip instrs pc state (codeAddr placement asm pc)
     rw [hstep, Option.map_some] at hstepAt
     have hplaced := hcode _ hpiece
-    have hassembled : AssembledAt env placement instrs asm bytes state.mem :=
-      ⟨hasm, hpatch, ⟨hplaced.1, hplaced.2, hplaced.3, hplaced.4⟩, hplaced.4⟩
     obtain ⟨first, hle, hfirst⟩ := assembledRuns env placement instrs asm bytes
-      { state with rip := codeAddr placement asm pc } pc _ hassembled hrun rfl hstepAt
+      { state with rip := codeAddr placement asm pc } pc _
+      ⟨hasm, hpatch, ⟨hplaced.1, hplaced.2, hplaced.3, hplaced.4⟩, hplaced.4⟩ hrun rfl hstepAt
     -- the rest, from a state where the code is still placed and the process still runs
     have hkept := MemKept.of_stepN first hfirst
     obtain ⟨rest, hrest, hwithin⟩ :=
       ih (CodeIn.of_kept hcode hkept) ((stepCode_exitStatus hstep).trans hrun) hend
-    refine ⟨first + rest, ?_, ?_⟩
-    · rw [stepN_add, hfirst, Option.bind_some]
-      exact hrest
-    · refine RspWithin.append (RspWithin.upToOne hin hfirst hle ?_) hfirst hwithin
-      exact hwithin 0 _ (Nat.zero_le _) rfl
+    refine ⟨first + rest, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest, ?_⟩
+    exact RspWithin.append (RspWithin.upToOne hin hfirst hle (hwithin 0 _ (Nat.zero_le _) rfl))
+      hfirst hwithin
 
 end Millipede.X64
