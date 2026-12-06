@@ -64,12 +64,10 @@ end
 theorem preserved : Preserved := by
   intro ctx callable f args world hprem cv hcv
   unfold fnCVisits at hcv
-  cases hentry : entryCells f.sig.params args 0 with
-  | none => simp [hentry] at hcv
-  | some cells =>
-    simp only [hentry] at hcv
-    exact (keeps_all ctx f.body _ _ hprem.calleesRefFree
-      (entry_good ctx callable f args world hprem hentry)).1 cv hcv
+  split at hcv
+  · exact (keeps_all ctx f.body _ _ hprem.calleesRefFree
+      (entry_good ctx callable f args world hprem ‹_›)).1 cv hcv
+  · simp at hcv
 
 /-- The borrow checker is sound. -/
 theorem statement : Statement := statement_of_preserved preserved

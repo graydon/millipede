@@ -9,12 +9,8 @@ A `let` and the arm of an enum `match` bind a variable, run a term with it in sc
 when the term finishes. When the term finishes normally its value is pushed above the variable,
 so the variable is dropped from under the value: the value's cell moves down one level and the
 variable's cell and loans go. `Ghost.Inv.drop` proves that this keeps the invariant when the
-value holds no reference into the dropped cell, the places the value points at keep those not
-rooted at the dropped variable, and the old loans' holders are older than the dropped
-variable, which the invariant's scope of loans gives.
-
-`pairOk_move` is the step that carries one pair of references from the state with the variable
-to the state without it, where the holders' levels may change.
+places the value points at pass `Borrow.escape`, carrying each pair of references to the new
+levels by `Ghost.pairOk_move`.
 -/
 
 @[expose] public section
@@ -37,17 +33,6 @@ theorem Ghost.pairOk_move {g g' : Ghost} {live live' : List Nat} {h1 h2 h1' h2' 
     g'.pairOk live' (h1', x1) (h2', x2) = true := by
   simp only [Ghost.pairOk, Bool.or_eq_true, hex1, hex2] at h ⊢
   grind
-
-/-- A link whose loan is carried to a holder at another level, with a place that is kept, and
-the same exclusiveness, is a link in the second state. -/
-theorem Ghost.linked_move {g g' : Ghost} {h h' hb : Nat} {x y : Held}
-    (hl : g.linked h hb x y = true)
-    (hloans : ∀ l ∈ g.loans, l.holder = h → l.target.root = hb → ⟨h', l.target⟩ ∈ g'.loans)
-    (hex : g'.exclusiveAt h' x = g.exclusiveAt h x)
-    (hey : g'.exclusiveAt hb y = g.exclusiveAt hb y) : g'.linked h' hb x y = true := by
-  simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, hex, hey] at hl ⊢
-  obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
-  exact ⟨_, hloans l hl hh hr, ⟨⟨⟨⟨rfl, hr⟩, hreach⟩, he1⟩, he2⟩⟩
 
 /-- `Borrow.escape` keeps every place not rooted at the variable going out of scope. -/
 theorem escape_keep {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
@@ -156,13 +141,11 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d 
     · simp at hh
     · have := h.scope l hl; omega
   -- the value's references point below the dropped cell
-  have hroot : ∀ x ∈ held d.value.v, x.span.path.root < d.st.cells.length := by
-    intro x hx
+  have hroot : ∀ x ∈ held d.value.v, x.span.path.root < d.st.cells.length := fun x hx => by
     have hd := hold.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
-    have := hd (d.st.cells.length + 1) (by simp [State.push])
-    rw [hvtop] at this
-    have := held_root_lt _ this x hx
+    have := held_root_lt _ (by simpa [hvtop] using hd (d.st.cells.length + 1) (by simp [State.push]))
+      x hx
     have := hnoRef x hx
     omega
   have hvarTop : ((g.pushed d.dropped).pushed d.value).varTy (g.ctx.vars.length + 1) =
@@ -170,8 +153,7 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d 
   -- the value's exclusiveness, and the old variables', are as they were
   have hexTop : ∀ x, (g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩).exclusiveAt
       g.ctx.vars.length x =
-      ((g.pushed d.dropped).pushed d.value).exclusiveAt (g.ctx.vars.length + 1) x := by
-    intro x
+      ((g.pushed d.dropped).pushed d.value).exclusiveAt (g.ctx.vars.length + 1) x := fun x => by
     simp only [Ghost.exclusiveAt, Ghost.varTy_pushed_top, hvarTop]
   have hexOld : ∀ b ∈ g.heldAt d.st, ∀ x,
       (g.pushed ⟨d.value.ty, d.value.binder, d.targets, d.value.v⟩).exclusiveAt b.1 x =
@@ -199,8 +181,7 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d 
       pointsAt := fun x hx => by
         rw [← hcell _ (hroot x hx)]; exact (hold.cells _ hvmem).2 x hx
       shape := hold.shapes _ _ _ hvarTop (by
-        rw [show ((g.pushed d.dropped).pushed d.value).base = g.base from rfl,
-          show g.base + (g.ctx.vars.length + 1) = d.st.cells.length + 1 by omega, hvtop])
+        rw [hbase, show g.base + (g.ctx.vars.length + 1) = d.st.cells.length + 1 by omega, hvtop])
       scope := h.rooted
       covered := fun x hx => by
         have hc := hold.covered _ (hmem x hx)
@@ -217,13 +198,14 @@ theorem Ghost.Inv.drop {g : Ghost} {d : Drop} {live : List Nat} (h : DropOk g d 
         have hlt := mem_heldAt_lt hb
         refine Ghost.pairOk_move (hold.pairs _ (hmem x hx) b (by rw [hheld]; simp [hb]))
           (fun _ => by omega) (fun _ h2 => ⟨by simp, hliveSub _ h2 hlt⟩)
-          (hexTop x) (hexOld b hb _) (fun hl => Ghost.linked_move hl
-            (fun l hl hh hr => hloanTop l hl hh (by omega)) (hexTop x) (hexOld b hb _))
-          (fun hl => ?_)
-        -- no old loan is on the value, which is younger than every old holder
-        simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
-        obtain ⟨l, hl', ⟨⟨⟨⟨hh, hr⟩, _⟩, _⟩, _⟩⟩ := hl
-        have := hold.scope l hl'
-        omega }
+          (hexTop x) (hexOld b hb _) (fun hl => ?_) (fun hl => ?_) <;>
+          simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, hexTop,
+            hexOld b hb] at hl ⊢ <;>
+          obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
+        · -- a link of the value is carried to its new level
+          exact ⟨_, hloanTop l hl hh (by omega), ⟨⟨⟨⟨rfl, hr⟩, hreach⟩, he1⟩, he2⟩⟩
+        · -- no old loan is on the value, which is younger than every old holder
+          have := hold.scope l hl
+          omega }
 
 end Millipede.Borrow.NoAlias

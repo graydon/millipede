@@ -7,14 +7,8 @@ public import Millipede.Compile.BorrowSoundDrop
 
 A `let` binds the value of its first term as a new variable, runs its body, and drops the
 variable, and an enum `match` binds the payload of the matched constructor and runs that arm.
-`letIn_keeps` and `matchEnum_keeps` prove that both keep the invariant when their parts do.
-
-The variable is dropped from under the body's value by `Ghost.Inv.drop`, which needs the value
-to hold no reference into the variable's cell. `noRef_of_escape` proves it from the check
-`Borrow.escape` makes: a reference into the cell would be covered by a loan rooted at the
-variable, which `escape` refuses unless the variable holds references, and no reference points
-into a cell that holds references. `letIn_below` states the same of a run of a `let`, in the
-form the lowering proof uses.
+`letIn_keeps` and `matchEnum_keeps` prove that both keep the invariant when their parts do,
+and `Scoped.post` drops the variable when the body finishes, by `Ghost.Inv.drop`.
 -/
 
 @[expose] public section
@@ -42,8 +36,7 @@ structure Scoped (g : Ghost) (e body : Exp) (p : Pushed) (targets : List Target)
 
 /-- The outcome of the body of a term that binds a variable keeps the invariant for the term
 once the variable is popped: a value is pushed in place of the variable by `Ghost.Inv.drop`,
-whose value holds no reference into the variable's cell by `noRef_of_escape`, and an early exit
-drops the variable with its loans. -/
+and an early exit drops the variable with its loans. -/
 theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Target}
     (hs : Scoped g e body p targets) {out : Outcome} (h : (g.pushed p).post body out = true) :
     g.post e out.pop = true := by
@@ -82,21 +75,18 @@ theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty
       ∀ tyb, tb = some tyb → tyb = ty ∧ Check.typeOf (c.push ty .local) body = .ok t := by
   simp only [Check.typeOf] at h
   split at h
-  · split at h
-    · obtain ⟨_, h, _⟩ := bind_eq_ok h
-      exact absurd h throw_ne_ok
-    · obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-      refine ⟨tb, htb, fun tyb htyb => ?_⟩
-      subst htyb
-      simp only at h
-      split at h
-      · rename_i heq
-        exact ⟨eq_of_beq heq, h⟩
-      · obtain ⟨_, h, _⟩ := bind_eq_ok h
-        exact absurd h throw_ne_ok
+  · split at h <;> obtain ⟨tb, htb, h⟩ := bind_eq_ok h
+    · exact absurd htb throw_ne_ok
+    refine ⟨tb, htb, fun tyb htyb => ?_⟩
+    subst htyb
+    simp only at h
+    split at h
+    · exact ⟨eq_of_beq ‹_›, h⟩
+    · exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
   · first
     | exact absurd h throw_ne_ok
-    | (obtain ⟨_, h, _⟩ := bind_eq_ok h; exact absurd h throw_ne_ok)
+    | exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
+
 
 theorem borrowExp_letIn {c : Check.Ctx} {loans : List Loan} {live : List Nat} {ty : Ty}
     {bound body : Exp} {t : List Target}
@@ -128,10 +118,9 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
   -- the bound term runs with the body's variables live after it
   let gb : Ghost := { g with liveAfter := g.liveAfter ++ usedLevels (g.ctx.push ty .local) body }
   have hgoodB : CVisit.good ⟨⟨bound, st.tick⟩, gb⟩ = true := by
-    refine good_iff.mpr ⟨(hgood.inv.tick.mono ?_).withLive _, ⟨tb, htb⟩, ⟨tB, hB⟩⟩
-    intro x hx
+    refine good_iff.mpr ⟨(hgood.inv.tick.mono fun x hx => ?_).withLive _, ⟨tb, htb⟩, ⟨tB, hB⟩⟩
     simp only [gb, usedLevels, List.mem_append] at hx ⊢
-    rcases hx with (h | h) | h <;> simp [h]
+    grind
   obtain ⟨hvisB, hpostB⟩ := hkb gb st.tick
     (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgoodB
   -- after the bound term, the body runs from a good visit with the new variable
@@ -146,8 +135,8 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
     rw [htb] at htyb
     obtain ⟨rfl, hbody'⟩ := hbody tyb (by cases htyb; rfl)
     refine ⟨hbody', hkd _ _ (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls)
-      (good_iff.mpr ⟨Ghost.Inv.congr (hinv.mono ?_) rfl rfl rfl, ⟨t, hbody'⟩, ⟨tV, hV⟩⟩)⟩
-    intro x hx
+      (good_iff.mpr ⟨Ghost.Inv.congr (hinv.mono fun x hx => ?_) rfl rfl rfl, ⟨t, hbody'⟩,
+        ⟨tV, hV⟩⟩)⟩
     simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢
     exact .inl hx
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
@@ -232,7 +221,6 @@ theorem borrowArms_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
       obtain ⟨tk, tk', h1, h2, h3⟩ := borrowArms_at ht3 hat hp
       exact ⟨tk, tk', h1, h2, fun x hx => List.mem_append_right _ (h3 x hx)⟩
 
-
 /-- An enum `match` keeps the invariant when its arms do: the matched constructor's payload,
 which holds no reference because the enum's type holds none, is pushed as the arm's variable, and
 dropped from under the arm's value when the arm finishes. -/
@@ -304,6 +292,5 @@ theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : Keep
     simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hout
     obtain ⟨o, ⟨arm, hat, hev⟩, rfl⟩ := hout
     exact (harm _ _ _ ‹_› ‹_› arm hat).2 o hev
-
 
 end Millipede.Borrow.NoAlias
