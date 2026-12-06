@@ -106,16 +106,24 @@ def inlineArms (inlinable : List Fn) : ExpList → ExpList
   | .cons arm rest => .cons (inlineExp inlinable arm) (inlineArms inlinable rest)
 end
 
-/-- Inline a module's calls. A function's calls are replaced using the bodies that the
-declarations `imports` publish for `inline` functions, and the functions of the module before it.
-The inliner sees an imported function only through its declaration. -/
+/-- The bodies the inliner may substitute into a function: those that the declarations
+`imports` publish, and those of the functions `earlier` in the module that are marked `inline`.
+The body of a function not marked `inline` is never handed to the inliner, so an edit of it changes
+no other function. -/
+def visible (imports : List Decl) (earlier : List Fn) : List Fn :=
+  imports.filterMap (·.inlineBody) ++ earlier.filter (·.inline)
+
+/-- Inline a module's calls. A function's calls are replaced using the bodies `visible` gives
+it from the functions of the module before it, so the inliner sees an imported function only
+through its declaration and a function of the module only when it is marked `inline`. -/
 def module (imports : List Decl) (m : Module) : Module :=
-  let published : List Fn := imports.filterMap (·.inlineBody)
-  let step (acc : List Fn × List Fn) (f : Fn) : List Fn × List Fn :=
-    let (done, avail) := acc
-    let f' := { f with body := inlineExp avail f.body }
-    (done ++ [f'], avail ++ [f])
-  { m with fns := (m.fns.foldl step ([], published)).1 }
+  { m with fns := m.fns.mapIdx fun i f =>
+      { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
+
+/-- The functions among `inlinable` that are marked `inline` and that the body of `f` calls,
+which are the only ones whose bodies inlining into `f` substitutes. -/
+def callees (inlinable : List Fn) (f : Fn) : List Fn :=
+  inlinable.filter fun g => g.inline && f.body.callees.contains g.name
 
 /-- A function passes every check: its types and signature, and its linearity and borrows. -/
 def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=
@@ -124,15 +132,15 @@ def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=
 /-- What inlining into one function assumes. This is proof-only evidence. -/
 structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn)
     (f : Fn) : Prop where
-  /-- the environment gives each inlinable function the meaning of its own body -/
-  envMeans : ∀ g ∈ inlinable, ctx.env g.name = g.meaning ctx
-  /-- each inlinable function passes the checks -/
-  inlinableChecked : ∀ g ∈ inlinable, checked ctx.width callable g
+  /-- the environment gives each `inline` function the body calls the meaning of its own body -/
+  envMeans : ∀ g ∈ callees inlinable f, ctx.env g.name = g.meaning ctx
+  /-- each `inline` function the body calls passes the checks -/
+  inlinableChecked : ∀ g ∈ callees inlinable f, checked ctx.width callable g
   /-- the function inlined into passes the checks -/
   fnChecked : checked ctx.width callable f
 
-/-- Inlining keeps the meaning of a function: when the function and the inlinable functions pass
-the checks and the environment gives each inlinable function the meaning of its body, a call
+/-- Inlining keeps the meaning of a function: when the function and the `inline` functions it
+calls pass the checks and the environment gives each of those the meaning of its body, a call
 of the function that gives back a result gives back the same result, final values and world
 after inlining. The cost counted in steps may differ, which is why only these are compared. The
 checks matter: without the borrow checker, a callee given one exclusive reference twice would

@@ -18,7 +18,10 @@ returns from inside a loop is not inlined.
 
 The suite catches a seeded bug: binding the arguments without `shiftAtom` in `Inline.bindArgs`
 makes the test of `addBoth` fail, because its second argument then names the first parameter's
-binding.
+binding. Handing `Inline.visible` the module's earlier functions without keeping only those
+marked `inline` makes its test fail, and so does dropping the test of the callee's name from
+`Inline.callees`. The premises of `Inline.Statement` for `addBoth` are checked in a context where
+only `sub2`, the one `inline` function it calls, means its body.
 
 The last tests show why `Inline.Statement` needs the checks to refuse a call that is passed two
 exclusive references to one place. `writeTwo` writes 1 through its first reference and 2 through
@@ -106,6 +109,27 @@ def meaningOf (f : Fn) (args : List Val) : Option (Val × List Val × World) :=
     | .returned r => r.outcome.results.map (·.toNat) == [42]
     | _ => false
   | .error _ => false
+
+-- the inliner is handed the module's earlier functions marked `inline` and no other body
+#guard (Inline.visible [] [sub2, addBoth, bump]).map (·.name) == ["sub2", "bump"]
+-- a call of a function later in the module stays a call
+#guard
+  let m : Module := { name := "m", fns := [addBoth, sub2, bump, twice], imports := [] }
+  (Inline.module [] m).fns.map (·.body.callees) == [["sub2"], [], [], []]
+
+-- the premises of `Inline.Statement` for `twice` name only `bump`, the inline function it calls
+#guard (Inline.callees [bump, sub2, addBoth, twice] twice).map (·.name) == ["bump"]
+
+/-- The context in which only `sub2` means its body, which is all the premises of
+`Inline.Statement` for `addBoth` ask. -/
+def sub2Ctx : Ctx :=
+  { ctx with env := fun sym => if sym = "sub2" then ctx.env sym else fun _ _ => none }
+
+#guard (Inline.callees [bump, sub2] addBoth).map (·.name) == ["sub2"]
+#guard
+  let inlined : Fn := { addBoth with body := Inline.inlineExp [bump, sub2] addBoth.body }
+  (inlined.meaning sub2Ctx [.u64 10, .u64 3] []).map (·.result) == some (.u64 7) &&
+    (addBoth.meaning sub2Ctx [.u64 10, .u64 3] []).map (·.result) == some (.u64 7)
 
 /-- A function that returns from inside a loop is called, not inlined. -/
 def loopRet : Fn where
