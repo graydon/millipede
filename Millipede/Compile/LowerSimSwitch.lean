@@ -97,9 +97,7 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
           word := by
             cases op with
             | imm _ => exact word
-            | slot j =>
-              have := below j rfl
-              simpa [fst₁, show j ≠ m.nextSlot by omega] using word
+            | slot j => simpa [fst₁, show j ≠ m.nextSlot by have := below j rfl; omega] using word
           below := fun j h => Nat.lt_of_lt_of_le (below j h) grows₁.slots
           small, casesSmall := fun c' h => casesSmall c' (by simp [h]) }
         (fun none fst' fresh => dfltOk (by simp [rest', none]) fst'

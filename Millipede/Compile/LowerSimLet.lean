@@ -164,13 +164,12 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
     fun n le => ⟨fun cell hc hn => by
         have := (inv.allocated.slots n (List.mem_flatMap.2 ⟨cell, hc, hn⟩)).1; omega,
       fun hn => by have := inv.allocated.hidden n hn; omega⟩
-  have notFresh : ∀ path, (Target.fresh = .place path) → False := fun _ h => nomatch h
   generalize homeEq : nv.home = home at shape
   cases shape with
   | none unit =>
     refine ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
       { dest := ⟨by simp [destSlots], rfl, fun _ => ⟨by simp [destSlots], by simp [destCell]⟩,
-          (fun path h => nomatch h), (fun path h => nomatch h), by simp⟩
+          nofun, nofun, by simp⟩
         holds := fun homeOf fstB v _ isUnit _ => by
           simp only [varCell, homeEq, Holds]; exact ⟨unit, isUnit unit⟩
         fresh := fun a₃ grows fitsAll => ⟨grows, fitsAll, by simp [varCell, homeEq, Cell.slots],
@@ -215,21 +214,16 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       exact effectiveAddr_ofNat (base := run.dataAddr + off) (by omega)
         (by simp [fst', dataAddr, Nat.mod_eq_of_lt lt])
     have home : ∀ a₃, Alloc.Grows { a with nextSlot := a.nextSlot + 1 } a₃ →
-        a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll =>
-      ⟨(growsA.trans (⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ : Alloc.Grows a
-          { a with nextSlot := a.nextSlot + 1 })).trans grows, fitsAll,
-        by simp [vc, Cell.slots],
-        fun off' h => by
-          simp only [homeEq, Home.frame.injEq] at h
-          subst h
-          have := grows.top; simp only at this; omega⟩
+        a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll => by
+      have := grows.slots; have := grows.top; simp only at this
+      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit⟩, fitsAll,
+        by simp [vc, Cell.slots], fun off' h => by simp only [homeEq, Home.frame.injEq] at h; omega⟩
     have span := (home _ (Alloc.Grows.refl _) fits).span inv
       (s := ⟨run.dataAddr + off, nv.ty.size width, true⟩) (by rw [vc]; rfl)
     have tFresh := newSlot a.nextSlot (by omega)
     refine ⟨fst', Reaches.frameAddr fst a.nextSlot off, OnlyFresh.set (by omega) _,
       { dest := ⟨by simpa [destSlots] using tFresh.2, ?_, fun _ => ⟨by simpa [destSlots] using tFresh.1,
-            fun cell hc s hs pos => ?_⟩, (fun path h => nomatch h), (fun path h => nomatch h),
-            fun a' o hd pos => ?_⟩
+            fun cell hc s hs pos => ?_⟩, nofun, nofun, fun a' o hd pos => ?_⟩
         holds := fun homeOf fstB v same _ h => ?_
         fresh := home
         slotsAbove := by simp [destSlots]; omega
