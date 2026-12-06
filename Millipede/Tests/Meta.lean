@@ -18,7 +18,7 @@ mp prove kindOf by
   <;> grind [kindOf.Pre, kindOf.Post, Millipede.Range.bounds_of_split, Millipede.sizeMax]
 
 #check kindOf.spec
-#check kindOf.contract
+#check kindOf.safe
 
 mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
@@ -31,3 +31,12 @@ mp def capped (n : UInt64) : UInt64 := do
 #check capped.contract
 example : capped 7 = some 512 := by decide
 example : kindOf 91 = some 1 := by decide
+
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ kindOf.core [.u64 91] [] =
+    some ⟨.u64 1, [], []⟩ := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ capped.core [.u64 7] [] =
+    some ⟨.u64 512, [], []⟩ := by decide
+#print capped.DenoteEq
+#print capped.Agrees

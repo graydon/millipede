@@ -290,6 +290,14 @@ partial def genStmt (g : GenEnv) : St → Exp
   | .assign p rhs => genPlace g p fun g p => .assign p (genExp g rhs)
   | .ite c thenBlock elseBlock =>
     genAtom g c fun g c => .ite c (genBlock g thenBlock) (genBlock g elseBlock)
+  | .loop id _ s lo (.minLit e _ n) limit body =>
+    -- `for i in lo...<min e n` runs to the static bound `n` and leaves when `e ≤ i`, so the
+    -- loop's bound is a literal and the interval analysis bounds the counter by it
+    genAtom g lo fun g lo => genAtom g e fun g e =>
+      let g' := g.bind id
+      let i : Atom := .var (g'.level id)
+      let guard : Exp := .letIn .bool (.bin .le s e i) (.ite (.var g'.depth) .brk (.atom .unit))
+      .loop s lo (.lit s n) limit (.seq guard (genBlock g' body))
   | .loop id _ s lo hi limit body =>
     genAtom g lo fun g lo => genAtom g hi fun g hi => .loop s lo hi limit (genBlock (g.bind id) body)
   | .brk => .brk

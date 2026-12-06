@@ -31,10 +31,14 @@ structure FnInfo where
   result : MTy
   /-- the Core signature -/
   sig : Sig
-  /-- whether the function's specification `f.spec` has been proved -/
+  /-- whether `f.safe` and `f.contract` are proved, so the function may be compiled -/
   proved : Bool
   /-- the function as Core -/
   core : Fn
+  /-- the Millipede functions the body calls -/
+  callees : List Name
+  /-- whether the function has an `ensures` clause; without one its contract promises nothing -/
+  hasEnsures : Bool
   deriving Inhabited
 
 /-- The extension that holds the record of every Millipede function, of this module and of the
