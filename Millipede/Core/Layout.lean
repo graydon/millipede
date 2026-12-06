@@ -18,8 +18,9 @@ suits every payload. A cell of `Slots elem n` is laid out as the enum whose cons
 empty cell and constructor 1 holds an `elem`.
 
 `Ty.encode` gives the bytes of a value, with every padding byte zero, and `Ty.decode` reads a
-value back from them. `Layout.RoundTrip.Statement` says that decoding an encoding gives back the
-value.
+value back from them. An enum value whose tag does not fit in the tag word has no encoding.
+`Millipede.Core.Layout.roundTrip` in `Millipede.Core.LayoutProofs` proves that an encoding takes
+exactly the type's size and decodes back to the value.
 -/
 
 @[expose] public section
@@ -158,7 +159,8 @@ end Layout
 
 mutual
 /-- The bytes of a value of a type, with padding zero, or `none` when the value is not of the
-type or the type has no value in memory, which is so for references and slices. -/
+type, when the type has no value in memory, which is so for references and slices, or when an
+enum tag does not fit in the tag word. -/
 def Ty.encode (width : Width) : Ty → Val → Option (List UInt8)
   | .unit, v =>
     match v with
@@ -183,8 +185,10 @@ def Ty.encode (width : Width) : Ty → Val → Option (List UInt8)
   | .enum payloads _, v =>
     match v with
     | .enum tag payload =>
-      (payloads.encodeAt width tag payload).map
-        (Layout.enumBytes width (payloads.shapes width) tag)
+      if tag < 2 ^ width.bits then
+        (payloads.encodeAt width tag payload).map
+          (Layout.enumBytes width (payloads.shapes width) tag)
+      else none
     | _ => none
   | .ref _ _, _ => none
   | .slice _ _, _ => none
@@ -263,14 +267,5 @@ def TyList.decodeAt (width : Width) : TyList → Nat → List UInt8 → Option V
     | 0 => t.decode width (bytes.take (t.size width))
     | k + 1 => ts.decodeAt width k bytes
 end
-
-/-- Decoding the encoding of a value of a type gives back the value, and the encoding takes
-exactly the type's size: whenever `ty` admits `v` and `ty.encode width v` gives bytes, there are
-`ty.size width` of them and `ty.decode width` reads `v` from them. A type that holds a
-reference or slice has no encoding, which is why the encoding is assumed to exist. -/
-def Layout.RoundTrip.Statement : Prop :=
-  ∀ (width : Width) (ty : Ty) (v : Val) (bytes : List UInt8), ty.admits width v = true →
-    ty.encode width v = some bytes →
-      bytes.length = ty.size width ∧ ty.decode width bytes = some v
 
 end Millipede.Core

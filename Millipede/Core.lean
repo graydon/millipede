@@ -5,6 +5,7 @@ public import Millipede.Core.Syntax
 public import Millipede.Core.Memory
 public import Millipede.Core.Value
 public import Millipede.Core.Layout
+public import Millipede.Core.LayoutProofs
 public import Millipede.Core.Sem
 public import Millipede.Core.Contract
 public import Millipede.Core.Cost

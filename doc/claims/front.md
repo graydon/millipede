@@ -10,7 +10,7 @@ compiled examples before any proof is attempted.
   memory that represent the result, holds the final values of its exclusive references and
   slices, and changes no other byte its caller can reach. The proof is blocked by the simulation
   lemmas of each Core construct against its Flat code, which need a relation between the Core
-  store and the frame's slots and data block, and by `Millipede.Core.Layout.RoundTrip.Statement`.
+  store and the frame's slots and data block.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
