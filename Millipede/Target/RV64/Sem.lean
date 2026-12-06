@@ -2,6 +2,7 @@ module
 
 public import Millipede.Target.RV64.Decode
 public import Millipede.Backend.LinuxSyscall
+public import Millipede.Backend.Machine
 
 /-!
 # The RISC-V 64 machine
@@ -78,15 +79,8 @@ structure MachState where
   /-- the exit status, once an `exit` system call has ended the process -/
   exitStatus : Option Nat := none
 
-/-- What the machine runs against: the executable regions, the system-call model and the oracle.
-This is data, fixed for a whole run. -/
-structure MachEnv where
-  /-- the regions from which instructions may be fetched -/
-  code : List Region
-  /-- which buffers each system call reads and writes -/
-  syscalls : SyscallSpec
-  /-- the oracle that answers extern calls -/
-  oracle : Oracle
+/-- What the machine runs against, as on every fixed-width target. -/
+abbrev MachEnv := Backend.MachEnv
 
 namespace MachState
 
@@ -149,15 +143,10 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     let holds := cond.eval (← state.get lhs) (← state.get rhs)
     return { state with pc := if holds then state.pc + BitVec.ofInt 64 offset else next }
 
-/-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
-def executable (env : MachEnv) (addr count : Nat) : Bool :=
-  (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)
-
 /-- The instruction at the program counter, when it is aligned, its bytes are executable and they
 decode. -/
-def fetch (env : MachEnv) (state : MachState) : Option MachInstr := do
-  if state.pc.toNat % 4 != 0 || !executable env state.pc.toNat instrLength then none
-  decode (state.mem.readBytes state.pc.toNat instrLength)
+def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
+  (env.fetchBytes state.mem state.pc).bind decode
 
 /-- One step of the machine, or `none` when it is stuck or the process has ended. -/
 def step (env : MachEnv) (state : MachState) : Option MachState := do

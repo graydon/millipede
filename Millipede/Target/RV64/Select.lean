@@ -2,8 +2,7 @@ module
 
 public import Millipede.Target.RV64.Frame
 public import Millipede.Target.RV64.Sem
-public import Millipede.Backend.ParallelMove
-public import Millipede.Backend.Pipeline
+public import Millipede.Backend.SelectKit
 
 /-!
 # Instruction selection for RISC-V 64
@@ -37,14 +36,10 @@ namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
-open Millipede.Backend (Move parallelMoveGo allDistinct)
+open Millipede.Backend (SelKit InReg wordOf)
 
-/-- Where a word lives while the selected code runs: a register, or the word of the frame at an
-offset from `sp`. -/
-inductive Spot where
-  | reg (r : Reg)
-  | slot (offset : Nat)
-  deriving DecidableEq, Repr, Inhabited
+/-- Where a word lives while the selected code runs. -/
+abbrev Spot := Backend.Spot Reg
 
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
 abbrev Src := Backend.Src Spot
@@ -61,9 +56,6 @@ def scratch1 : Reg := .t6
 def addrScratch : Reg := .t4
 
 /-! ## Constants and addresses -/
-
-/-- An immediate as a 64-bit word. -/
-def wordOf (value : Nat) : Nat := value % 2 ^ 64
 
 /-- A 64-bit word read as a signed number. -/
 def signedOf (word : Nat) : Int := if word < 2 ^ 63 then word else (word : Int) - 2 ^ 64
@@ -143,75 +135,42 @@ def moveTo (dst : Spot) (src : Src) : List Instr :=
     if wordOf value = 0 then storeSlot .zero offset
     else movImm scratch1 value ++ storeSlot scratch1 offset
 
-/-- A source brought into a register: the code that loads it and the register that then holds
-it. This is data. -/
-structure InReg where
-  /-- the code that loads the source -/
-  code : List Instr
-  /-- the register that holds the source after the code -/
-  reg : Reg
-
 /-- Bring a source into a register: a register source stays where it is, the constant 0 is
 `zero`, and any other source is loaded into `scratch`. -/
-def toReg (scratch : Reg) : Src → InReg
+def toReg (scratch : Reg) : Src → InReg Reg Instr
   | .loc (.reg r) => { code := [], reg := r }
   | src@(.imm value) =>
     if wordOf value = 0 then { code := [], reg := .zero }
     else { code := moveTo (.reg scratch) src, reg := scratch }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The register a pattern computes a result in: the destination's register, or `t5` when the
-destination is in memory. -/
-def resultReg : Spot → Reg
-  | .reg r => r
-  | .slot _ => scratch0
+/-- The pieces RISC-V gives the shared patterns: `t5` breaks cycles of moves, a save slot is a
+word at an offset from `sp`, through `t4` when the offset is out of reach, the frame record is
+pushed and popped through `sp` with `s0` above it, and a system call puts its generic number in
+`a7` and traps with `ecall`. -/
+def kit : SelKit Reg Instr where
+  conv := regConv
+  scratch0 := scratch0
+  saveOrder := saveOrder
+  syscallArgRegs := syscallArgRegs
+  moveTo := moveTo
+  storeSlot := storeSlot
+  loadSlot := loadSlot
+  moveSp := moveSp
+  call := .call
+  pushRecord := [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8,
+    .imm .addi .s0 .sp 16]
+  popRecord := [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16, .ret]
+  trap number := movImm .a7 number ++ [.ecall, .imm .addi scratch0 .a0 0]
 
-/-- Store the result held in `resultReg dst` to the destination, which is the last step of a
-pattern. -/
-def finish (dst : Spot) : List Instr := moveTo dst (.loc (.reg (resultReg dst)))
+/-- The register a pattern computes a result in. -/
+abbrev resultReg : Spot → Reg := kit.resultReg
 
-/-- The machine code of a sequence of moves. -/
-def movesCode (moves : List (Move Spot)) : List Instr :=
-  moves.flatMap fun move => moveTo move.dst move.src
+/-- Store the result held in `resultReg dst` to the destination. -/
+abbrev finish : Spot → List Instr := kit.finish
 
-/-- Whether a spot is one of the scratch registers. -/
-def Spot.isScratch : Spot → Bool
-  | .reg r => scratchRegs.contains r
-  | .slot _ => false
-
-/-- Make a set of moves at once, as `Backend.parallelMoveGo` orders them, with `t5` breaking
-cycles and `t6` carrying moves between words of the frame, after dropping the moves of a spot to
-itself. It refuses moves with a repeated destination or that name a scratch register. -/
-def parallelMove (moves : List (Move Spot)) : Except String (List Instr) :=
-  let moves := moves.filter fun move => !move.src.reads move.dst
-  if !allDistinct (moves.map (·.dst)) then .error "select: two moves write one location"
-  else if moves.any (fun move => move.dst.isScratch ||
-      match move.src with | .loc spot => spot.isScratch | .imm _ => false) then
-    .error "select: a move names a scratch register"
-  else movesCode <$> parallelMoveGo (.reg scratch0) (2 * moves.length + 1) moves
-
-/-! ## The context of selection -/
-
-/-- What every pattern of one function needs to know. This is data computed once per function. -/
-structure SelCtx where
-  /-- the function's name, for messages -/
-  name : String
-  /-- the frame -/
-  frame : Frame
-
-/-- The spot of a Lin location: its register, or its spill slot in the frame. -/
-def SelCtx.spot (ctx : SelCtx) : Loc Reg → Spot
-  | .reg r => .reg r
-  | .stack n => .slot (ctx.frame.spillOffset n)
-
-/-- The source of a Lin operand. -/
-def SelCtx.src (ctx : SelCtx) : Lin.Operand (Loc Reg) → Src
-  | .loc l => .loc (ctx.spot l)
-  | .imm value => .imm value
-
-/-- A refusal that names the function. -/
-def SelCtx.refuse {α : Type} (ctx : SelCtx) (what : String) : Except String α :=
-  .error s!"select: function {ctx.name}: {what}"
+/-- What every pattern of one function needs to know. -/
+abbrev SelCtx := Backend.SelCtx Reg
 
 /-! ## Patterns -/
 
@@ -269,62 +228,6 @@ def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
   | .ugt => .branch .ltu rhs lhs l
   | .ule => .branch .geu rhs lhs l
 
-/-- The moves that place call arguments: the first eight in the argument registers, in order. -/
-def regArgMoves (args : List Src) : List (Move Spot) :=
-  (argRegs.zip args).map fun (r, src) => { dst := .reg r, src }
-
-/-- Store the call arguments after the eighth to the outgoing argument words at the bottom of the
-frame. Every source is read before any argument register is written. -/
-def stackArgCode (args : List Src) : List Instr :=
-  ((args.drop argRegs.length).zipIdx).flatMap fun (src, i) => moveTo (.slot (8 * i)) src
-
-/-- The pattern of a call: the stack arguments, the register arguments as one parallel move, the
-call, and the results from `a0` and `a1` as another. -/
-def selectCall (ctx : SelCtx) (sym : String) (args : List Src) (dsts : List Spot) :
-    Except String (List Instr) := do
-  if dsts.length > resultRegs.length then
-    ctx.refuse s!"a call of {sym} with {dsts.length} result words"
-  if !allDistinct dsts then ctx.refuse s!"a call of {sym} that names a result location twice"
-  let argCode ← parallelMove (regArgMoves args)
-  let resultCode ← parallelMove ((dsts.zip resultRegs).map fun (dst, r) => { dst, src := .loc (.reg r) })
-  return stackArgCode args ++ argCode ++ [.call sym] ++ resultCode
-
-/-- The pattern of a system call, whose number must be a constant that the machine model supports
-with as many arguments as the call passes. The registers of `saveOrder` other than the
-destination are kept in their save slots, the arguments move to `a0` and on as one parallel move,
-the generic number goes to `a7`, and after the `ecall` the result goes to `t5` while the saved
-registers come back. -/
-def selectSyscall (ctx : SelCtx) (args : List Src) (dst : Spot) : Except String (List Instr) := do
-  let number ← match args.head? with
-    | some (.imm number) =>
-      match Backend.genericNumber number, linuxSyscallArity number with
-      | some native, some arity =>
-        if arity = args.length - 1 then pure native
-        else ctx.refuse s!"system call {number} with {args.length - 1} arguments"
-      | _, _ => ctx.refuse s!"system call {number}, which the machine model does not support"
-    | _ => ctx.refuse "a system call whose number is not a constant"
-  let kept : List Reg := saveOrder.filter fun r => dst != .reg r
-  let saveSlot (r : Reg) : Nat := ctx.frame.saveOffset (saveOrder.idxOf r)
-  let argCode ← parallelMove ((syscallArgRegs.zip (args.drop 1)).map fun (r, src) =>
-    { dst := .reg r, src })
-  return kept.flatMap (fun r => storeSlot r (saveSlot r)) ++ argCode ++ movImm .a7 number ++
-    [.ecall, .imm .addi scratch0 .a0 0] ++ kept.flatMap (fun r => loadSlot r (saveSlot r)) ++
-    moveTo dst (.loc (.reg scratch0))
-
-/-- The epilogue: restore the saved registers, release the frame, restore the frame record and
-return. -/
-def epilogue (frame : Frame) : List Instr :=
-  frame.savedRegs.zipIdx.flatMap (fun (r, i) => loadSlot r (frame.bodyBytes + 8 * i)) ++
-    moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++
-    [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16, .ret]
-
-/-- The pattern of a return: the result words to `a0` and `a1` as one parallel move, then the
-epilogue. -/
-def selectRet (ctx : SelCtx) (vals : List Src) : Except String (List Instr) := do
-  if vals.length > resultRegs.length then ctx.refuse s!"a return of {vals.length} words"
-  let code ← parallelMove ((resultRegs.zip vals).map fun (r, src) => { dst := .reg r, src })
-  return code ++ epilogue ctx.frame
-
 /-- The pattern of one Lin instruction. -/
 def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Instr)
   | .mov dst src => .ok (moveTo (ctx.spot dst) (ctx.src src))
@@ -345,8 +248,8 @@ def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Ins
     let addrIn := toReg scratch0 (ctx.src addr)
     let at_ := addressFor addrIn.reg offset
     .ok (srcIn.code ++ addrIn.code ++ at_.code ++ [.store width srcIn.reg at_.base at_.offset])
-  | .call sym args dsts => selectCall ctx sym (args.map ctx.src) (dsts.map ctx.spot)
-  | .syscall args dst => selectSyscall ctx (args.map ctx.src) (ctx.spot dst)
+  | .call sym args dsts => kit.selectCall ctx sym (args.map ctx.src) (dsts.map ctx.spot)
+  | .syscall args dst => kit.selectSyscall ctx (args.map ctx.src) (ctx.spot dst)
   | .label l => .ok [.label l]
   | .jmp l => .ok [.j l]
   | .jnz cond l =>
@@ -357,50 +260,11 @@ def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Ins
     let lhsIn := toReg scratch0 (ctx.src lhs)
     let rhsIn := toReg scratch1 (ctx.src rhs)
     .ok (lhsIn.code ++ rhsIn.code ++ [branchOf cmp lhsIn.reg rhsIn.reg l])
-  | .ret vals => selectRet ctx (vals.map ctx.src)
+  | .ret vals => kit.selectRet ctx (vals.map ctx.src)
   | .tick _ => .ok []
 
-/-! ## Functions -/
-
-/-- The sources the parameter words arrive in under the convention: the first eight in the
-argument registers, the rest in the caller's outgoing argument words above the frame record. -/
-def paramSources (frame : Frame) (count : Nat) : List Src :=
-  (List.range count).map fun i =>
-    if h : i < argRegs.length then .loc (.reg argRegs[i])
-    else .loc (.slot (frame.incomingOffset (i - argRegs.length)))
-
-/-- The prologue: push the frame record and point `s0` above it, reserve the frame, save the
-callee-saved registers the function writes at its top, and move the parameter words to their Lin
-locations at once. -/
-def prologue (ctx : SelCtx) (params : List Spot) : Except String (List Instr) := do
-  if !allDistinct params then ctx.refuse "a parameter location named twice"
-  let moves : List (Move Spot) := (params.zip (paramSources ctx.frame params.length)).map
-    fun (dst, src) => { dst, src }
-  let paramCode ← parallelMove moves
-  let frame := ctx.frame
-  return [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8,
-      .imm .addi .s0 .sp 16] ++
-    moveSp true (frame.bodyBytes + 8 * frame.savedRegs.length) ++
-    frame.savedRegs.zipIdx.flatMap (fun (r, i) => storeSlot r (frame.bodyBytes + 8 * i)) ++
-    paramCode
-
-/-- Whether a location is one selection accepts: a register that allocation may assign, or a
-spill slot of the frame. -/
-def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
-  | .reg r => allocatable.contains r
-  | .stack n => n < fn.stackSlots
-
-/-- Select a Lin function: check its locations, lay out its frame, and emit its prologue and the
-pattern of each instruction. -/
-def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := do
-  let frame := Frame.ofFn fn
-  let ctx : SelCtx := { name := fn.name, frame }
-  if let some loc := (Backend.locsOf fn).find? (!locOk fn ·) then
-    ctx.refuse s!"the location {repr loc}, which is reserved or outside the spill slots"
-  if fn.results > resultRegs.length then
-    ctx.refuse s!"{fn.results} result words, where at most two return in registers"
-  let prologueCode ← prologue ctx (fn.params.map ctx.spot)
-  let bodyCode ← fn.code.mapM (selectInstr ctx)
-  return prologueCode ++ bodyCode.flatten
+/-- Select a Lin function: emit the shared prologue and the pattern of each instruction. -/
+def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) :=
+  kit.select (Frame.ofFn fn) selectInstr fn
 
 end Millipede.RV64
