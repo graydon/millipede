@@ -655,4 +655,80 @@ theorem step_frameAddr {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : 
     (by rw [execStraight_append, lea, Option.bind_some]; exact ran) writes
     (h.writesDst (by simp [Backend.defsOf])) holds
 
+/-- A load of a width loads that many bytes into the register. -/
+theorem exec_loadInstr (width : Width) (d : Reg) (m : Mem) {state : MachState} {value : BitVec 64}
+    (rip : BitVec 64) (load : state.load width.bytes m = some value) :
+    execPlain state rip (loadInstr width d m) = some { state.setReg d value with rip } := by
+  cases width <;> simp_all [loadInstr, execPlain, Width.bytes]
+
+/-- A store of a width stores that many bytes of the register. -/
+theorem exec_storeInstr (width : Width) (m : Mem) (s : Reg) {state : MachState}
+    {value : BitVec 64} {addr : Nat} (rip : BitVec 64) (held : state.regs s = some value)
+    (at_ : state.addr m = some addr) (writable : state.mem.writable addr width.bytes = true) :
+    execPlain state rip (storeInstr width m s) =
+      some { state.stored width.bytes addr value with rip } := by
+  cases width <;> simp_all [storeInstr, execPlain, Width.bytes, MachState.store,
+    MachState.storeAt_some]
+
+/-- The address `[base + offset]` the machine computes is Lin's effective address. -/
+theorem addr_effective {state : MachState} {base : Reg} {word : BitVec 64} (offset : Nat)
+    (held : state.regs base = some word) :
+    state.addr { base, disp := (offset : Int) } = some (effectiveAddr word offset) := by
+  simp [MachState.addr, held, effectiveAddr]
+
+/-- **The pattern of `load` simulates Lin's step.** -/
+theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {width : Width}
+    {addr : Lin.Operand (Loc Reg)} {offset : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat) {value : BitVec 64}
+    (load : loadWord 64 lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset) =
+      some value) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt
+        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
+  split at selected
+  · cases selected
+  rename_i disp hdisp
+  obtain ⟨rfl, -⟩ := SelCtx.disp_ok hdisp
+  simp only [Except.ok.injEq] at selected; subst selected
+  have dstOk := h.defOk (loc := dst) (by simp [Backend.defsOf])
+  obtain ⟨inRes, resNotRsp⟩ := resultReg_spot dstOk
+  -- the address into a register, then the load into the result register
+  obtain ⟨loaded, runAddr, addrHeld, writesAddr, -⟩ := run_toReg .r11 ((SelCtx.ofFn fn).src addr)
+    (h.srcValue addr fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs])
+  have memSame := writesAddr.mem_eq
+  have machLoad : loaded.load width.bytes
+      { base := (toReg .r11 ((SelCtx.ofFn fn).src addr)).reg, disp := (offset : Int) } =
+      some value := by
+    simp only [MachState.load, addr_effective offset addrHeld, Option.bind_eq_bind,
+      Option.bind_some]
+    have view : MemView lin.mem loaded.mem ((frameAt).hidden (SelCtx.ofFn fn).frame) := by
+      rw [memSame]; exact h.agrees.mem
+    rw [view.loadAt (writesAddr.defined h.agrees.defined) load]
+    rfl
+  obtain ⟨next, ran, holds, writes⟩ := run_result h.agrees.inFrame dstOk (value := value)
+    (writesAddr.trans (writes_setRegRip loaded (resultReg ((SelCtx.ofFn fn).spot dst)) value
+      loaded.rip))
+    (fun r hr => by
+      simp only [List.mem_append, List.mem_singleton] at hr
+      rcases hr with rfl | rfl
+      · simp
+      · exact inRes)
+    (by simp [MachState.setReg])
+  exact step_def h (dst := dst) (by simp [Backend.defsOf]) (successors_next _ _ _ trivial)
+    (fun i hi => by
+      simp only [List.mem_append, List.mem_singleton] at hi
+      rcases hi with (hi | rfl) | hi
+      · exact toReg_plain _ (by decide) i hi
+      · cases width <;> simp [loadInstr, Instr.plain, Instr.isStraight, Instr.keepsRsp, resNotRsp]
+      · exact moveTo_plain _ (by decide) (spot_not_rsp dstOk) i hi)
+    (by
+      rw [execStraight_append, execStraight_append, runAddr, Option.bind_some]
+      simp only [execStraight, exec_loadInstr width _ _ loaded.rip machLoad, Option.bind_some]
+      exact ran)
+    writes (h.writesDst (by simp [Backend.defsOf])) holds
+
 end Millipede.X64

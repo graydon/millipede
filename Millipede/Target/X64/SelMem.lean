@@ -592,6 +592,29 @@ theorem MemView.writable_visible {linMem machMem : Memory} {hidden : Nat → Boo
   rw [show addr + (a - addr) = a by omega] at this
   exact (view.readable a (by simpa using Memory.readable_of_writable this)).2
 
+/-- Each byte of a readable run is readable. -/
+theorem Memory.readable_byte {mem : Memory} {addr count i : Nat}
+    (readable : mem.readable addr count = true) (lt : i < count) :
+    mem.readable (addr + i) 1 = true := by
+  simp only [Memory.readable, List.all_eq_true, List.mem_range] at readable
+  simpa [Memory.readable] using readable i lt
+
+/-- **A load Lin makes reads the same word on the machine**, when Lin's memory is a view of the
+machine's and every byte is defined. -/
+theorem MemView.loadAt {linMem : Memory} {mach : MachState} {hidden : Nat → Bool}
+    (view : MemView linMem mach.mem hidden) (defined : ∀ a, mach.undef a = false)
+    {count addr : Nat} {value : BitVec 64} (load : loadWord 64 linMem count addr = some value) :
+    mach.loadAt count addr = some (some value) := by
+  simp only [loadWord] at load
+  split at load
+  · rename_i readable
+    simp only [Option.some.injEq] at load; subst load
+    have each := fun i (lt : i < count) => view.readable _ (Memory.readable_byte readable lt)
+    rw [MachState.loadAt_eq (Memory.readable_of_each fun i lt => (each i lt).1)
+      (fun i _ => defined _), Memory.readNat_congr (mem := linMem)
+      (fun i lt => view.agree _ (each i lt).2)]
+  · cases load
+
 /-- **Agrees survives a store that Lin makes.** When Lin stores `count` bytes of `value` at
 `addr`, the machine may store them at the same address, and the stored state agrees with Lin's
 state after the store when every location live there holds its word. -/
