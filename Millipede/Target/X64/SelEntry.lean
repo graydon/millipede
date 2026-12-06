@@ -647,6 +647,24 @@ address. -/
 theorem stackBytes_eq (frame : Frame) :
     frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
 
+/-- Adding a number of bytes to `rsp`, or subtracting it, when the number is not zero, moves
+`rsp` from `a` to `b` and writes nothing but `rsp`. -/
+theorem adjustRsp_run {op : AluOp} {bytes a b low high : Nat} {state : MachState}
+    (held : state.regs .rsp = some (BitVec.ofNat 64 a))
+    (eval : (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b))
+    (zero : bytes = 0 → a = b) (lo : low ≤ a) (hi : a ≤ high) (fits : a < 2 ^ 64) :
+    ∃ final, RunsWith (RspIn low high) (if bytes = 0 then [] else [.aluRI op .rsp bytes]) state
+        final ∧ final.regs .rsp = some (BitVec.ofNat 64 b) ∧ Writes [.rsp] [] state final := by
+  by_cases none : bytes = 0
+  · exact ⟨state, by simpa [none] using RunsWith.nil state, by rw [held, zero none],
+      (Writes.refl _).mono (by simp) (by simp)⟩
+  refine ⟨{ state.setReg .rsp (BitVec.ofNat 64 b) with
+      flags := (op.eval (BitVec.ofNat 64 a) (BitVec.ofInt 64 (bytes : Int))).flags,
+      rip := state.rip }, ?_, by simp [MachState.setReg],
+    ((Writes.setReg _ _ _).trans (Writes.ripFlags _ _ _)).mono (by simp) (by simp)⟩
+  simp only [none, ite_false]
+  exact .single (RspIn.ofNat held lo hi fits) (by simp [execPlain, held, eval])
+
 /-- **The head of the prologue runs.** From an entry whose `rbp` and saved registers hold values,
 with the frame's bytes below the return address writable, `push rbp`, `mov rbp, rsp`, the pushes
 of the saved registers and the reservation of the body run, keeping `rsp` within the frame and
@@ -690,40 +708,27 @@ theorem head_run (fn : Lin.Fn (Loc Reg)) (entry : MachState) (rsp : BitVec 64)
     List.map_congr_left fun r hr => by
       obtain ⟨ne, ne'⟩ := calleeSaved_ne (savedRegs_ok fn r hr); rw [framedRegs r ne ne']
   have pushes := (runRbp.append runMov).append runSaved
-  -- a state that differs from `pushedAll` only in `rsp`, the flags and `rip` is done
-  have done : ∀ final, final.regs .rsp =
-        some (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)) →
-      (∀ r, r ≠ .rsp → final.regs r = pushedAll.regs r) → final.mem = pushedAll.mem →
-      final.undef = pushedAll.undef → final.world = pushedAll.world →
-      final.exitStatus = pushedAll.exitStatus → HeadDone (Frame.ofFn fn) rsp entry final := by
-    intro final hrsp hregs hmem hundef hworld hexit
-    refine ⟨hrsp, ?_, fun r ne ne' => (hregs r ne).trans ((savedDone.regs r ne).trans
-      (framedRegs r ne ne')), ?_, fun a => by rw [hundef]; exact savedDone.defined a, ?_, ?_⟩
-    · rw [hregs .rbp (by decide), savedDone.regs .rbp (by decide)]; simp [framed, MachState.setReg]
-    · rw [hmem, savedDone.mem, savedWords, show framed.mem = pushedRbp.mem from rfl, rbpDone.mem]
-      rfl
-    · rw [hworld, savedDone.world]; exact rbpDone.world
-    · rw [hexit, savedDone.exitStatus]; exact rbpDone.exitStatus
-  by_cases noBody : (Frame.ofFn fn).bodyBytes = 0
-  · -- no reservation: the pushes already reach the body's `rsp`
-    exact ⟨pushedAll, by simpa [prologueHead, noBody] using pushes,
-      done pushedAll (by rw [savedDone.rsp]; congr 2; omega) (fun _ _ => rfl) rfl rfl rfl rfl⟩
   -- `sub rsp, body` reaches the body's `rsp`
-  let reserved : MachState :=
-    { pushedAll.setReg .rsp (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)) with
-      flags := (AluOp.eval .sub
-        (BitVec.ofNat 64 (rsp.toNat - 8 * (1 + (Frame.ofFn fn).savedRegs.length)))
-        (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).flags,
-      rip := pushedAll.rip }
-  have sub : BitVec.ofNat 64 (rsp.toNat - 8 * (1 + (Frame.ofFn fn).savedRegs.length)) -
-      BitVec.ofNat 64 (Frame.ofFn fn).bodyBytes =
-      BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) := by
-    apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
-  refine ⟨reserved, ?_, done reserved (by simp [reserved, MachState.setReg])
-    (fun r ne => by simp [reserved, MachState.setReg, ne]) rfl rfl rfl rfl⟩
-  simp only [prologueHead, noBody, ite_false]
-  exact pushes.append (.single (RspIn.ofNat savedDone.rsp (by omega) (by omega) (by omega))
-    (by simp [execPlain, savedDone.rsp, AluOp.eval, sub, reserved]))
+  obtain ⟨reserved, runSub, rspSub, writesSub⟩ := adjustRsp_run (op := .sub)
+    (bytes := (Frame.ofFn fn).bodyBytes) (low := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (high := rsp.toNat + 8) savedDone.rsp (b := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (by
+      simp only [AluOp.eval, Option.some.injEq]
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+      omega)
+    (by omega) (by omega) (by omega) (by omega)
+  refine ⟨reserved, by simpa [prologueHead, List.append_assoc] using pushes.append runSub,
+    rspSub, ?_, fun r ne ne' => (writesSub.regs r (by simpa using ne)).trans
+      ((savedDone.regs r ne).trans (framedRegs r ne ne')), ?_,
+    writesSub.defined savedDone.defined, ?_, ?_⟩
+  · rw [writesSub.regs .rbp (by decide), savedDone.regs .rbp (by decide)]
+    simp [framed, MachState.setReg]
+  · rw [writesSub.mem_eq, savedDone.mem, savedWords, show framed.mem = pushedRbp.mem from rfl,
+      rbpDone.mem]
+    rfl
+  · rw [writesSub.world, savedDone.world]; exact rbpDone.world
+  · rw [writesSub.exitStatus, savedDone.exitStatus]; exact rbpDone.exitStatus
 
 /-! ## Words of the frame do not overlap -/
 
