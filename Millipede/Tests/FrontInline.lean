@@ -19,6 +19,15 @@ returns from inside a loop is not inlined.
 The suite catches a seeded bug: binding the arguments without `shiftAtom` in `Inline.bindArgs`
 makes the test of `addBoth` fail, because its second argument then names the first parameter's
 binding.
+
+The last tests show that `Inline.Statement` is false while the borrow checker accepts two
+exclusive references to one place passed to one call. `writeTwo` writes 1 through its first
+reference and 2 through its second and returns the value behind the first, so a call of it with
+two references to one place returns 1, and the inlined body returns 2. The borrow checker accepts
+such a call when one reference is read out of a double borrow's pair twice, which
+`not_statement` turns into a proof that the statement is false, and when a reference variable is
+assigned a new borrow, which creates no loan. Both tests fail once the borrow checker refuses
+these functions, and `not_statement` then no longer compiles.
 -/
 
 namespace Millipede.Tests.FrontInline
@@ -108,5 +117,83 @@ def loopRet : Fn where
   body := .seq (.loop .u64 (.lit .u64 0) (.lit .u64 3) 3 (.ret (.var 0))) (.ret (.lit .u64 9))
 
 #guard Inline.substitute [loopRet] "loopRet" loopRet.sig [] |>.isNone
+
+/-- `writeTwo (a b : &mut UInt64) : UInt64`, marked inline, which writes 1 through `a` and 2
+through `b` and returns the value behind `a`. -/
+def writeTwo : Fn where
+  name := "writeTwo"
+  sig := ⟨[.ref true .u64, .ref true .u64], .u64⟩
+  inline := true
+  body :=
+    .seq (.assign (.deref (.var 1)) (.atom (.lit .u64 1))) <|
+    .seq (.assign (.deref (.var 0)) (.atom (.lit .u64 2))) <|
+    .read (.deref (.var 1))
+
+/-- A function that reads the first reference of a double borrow's pair twice and passes both
+copies to `writeTwo`. -/
+def fromPair : Fn where
+  name := "fromPair"
+  sig := ⟨[], .u64⟩
+  body :=
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+    .letIn (.ref true .u64) (.read (.field (.var 0) 0)) <|
+    .letIn (.ref true .u64) (.read (.field (.var 1) 0)) <|
+    .letIn .u64 (.call (.fn "writeTwo") writeTwo.sig [.var 1, .var 0]) <|
+    .ret (.var 0)
+
+/-- A function that points a reference at `y`, then assigns it a borrow of `x`, borrows `x`
+again and passes both references to `writeTwo`. -/
+def repoint : Fn where
+  name := "repoint"
+  sig := ⟨[], .u64⟩
+  body :=
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+    .seq (.assign (.var 0) (.borrow true (.var 2))) <|
+    .letIn (.ref true .u64) (.borrow true (.var 2)) <|
+    .letIn .u64 (.call (.fn "writeTwo") writeTwo.sig [.var 0, .var 1]) <|
+    .ret (.var 0)
+
+/-- The context in which `writeTwo` means its body. -/
+def aliasCtx : Ctx where
+  width := .w64
+  env := fun sym =>
+    if sym = "writeTwo" then
+      writeTwo.meaning { width := .w64, env := fun _ _ _ => none, oracle := fun _ _ => ⟨0, []⟩ }
+    else fun _ _ => none
+  oracle := fun _ _ => ⟨0, []⟩
+
+/-- The result of a function with no parameters in `aliasCtx`, before or after inlining
+`writeTwo`. -/
+def aliasResult (f : Fn) (inlined : Bool) : Option Val :=
+  let body := if inlined then Inline.inlineExp [writeTwo] f.body else f.body
+  (({ f with body } : Fn).meaning aliasCtx [] []).map (·.result)
+
+-- both functions pass the checks, and inlining changes their result from 1 to 2
+#guard [fromPair, repoint].all fun f =>
+  (Check.fn .w64 [(writeTwo.name, writeTwo.sig)] f).toOption.isSome &&
+  (Borrow.fn .w64 f).toOption.isSome &&
+  aliasResult f false == some (.u64 1) && aliasResult f true == some (.u64 2)
+
+/-- `aliasCtx` gives `writeTwo` the meaning of its body, because the body calls nothing. -/
+theorem aliasCtx_env : aliasCtx.env writeTwo.name = writeTwo.meaning aliasCtx := by
+  funext args world
+  rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> rfl
+
+/-- `Inline.Statement` is false: `fromPair` and `writeTwo` pass the checks, and inlining
+`writeTwo` into `fromPair` changes its result. -/
+theorem not_statement : ¬ Inline.Statement := by
+  intro statement
+  have premises : Inline.Premises aliasCtx [(writeTwo.name, writeTwo.sig)] [writeTwo] fromPair :=
+    { envMeans := by simp [aliasCtx_env]
+      inlinableChecked := by simp only [List.mem_singleton, forall_eq]; exact ⟨rfl, rfl⟩
+      fnChecked := ⟨rfl, rfl⟩ }
+  -- both meanings compute, and the results 2 and 1 differ
+  have := statement _ _ _ _ [] [] _ premises rfl
+  revert this
+  decide
 
 end Millipede.Tests.FrontInline

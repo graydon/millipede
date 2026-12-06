@@ -16,8 +16,11 @@ compiled examples before any proof is attempted.
   `kindOf`, `bump` and `twice`.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the environment gives each inlinable function the meaning
-  of its own body. The proof is blocked by a lemma that a call, which copies its reference
-  arguments in and their final values out, gives the same result as writing through the
-  references directly when the borrow checker has accepted the caller.
-  `Millipede/Tests/FrontInline.lean` checks it on `twice` with `bump` inlined and on a call with
-  two arguments.
+  of its own body. It is false, as `Millipede.Tests.FrontInline.not_statement` proves, because
+  the borrow checker accepts a call that is passed two exclusive references to one place, and
+  such a call writes back through both references in turn while the inlined body writes through
+  each at once. The borrow checker accepts it when a reference is read out of a double borrow's
+  pair twice, since only a whole variable's copy carries loans, and when a reference variable is
+  assigned a new borrow, since only a `let` creates loans. `Millipede/Tests/FrontInline.lean`
+  checks the statement on `twice` with `bump` inlined and on a call with two arguments, and
+  shows both failures on `fromPair` and `repoint`.
