@@ -831,6 +831,7 @@ end Millipede.Backend
 
 namespace Millipede.X64
 
+open Millipede.Backend
 open Millipede.Lin (Loc)
 
 /-! ## Liveness of a selected function -/
@@ -971,6 +972,7 @@ end Millipede.X64
 
 namespace Millipede.X64
 
+open Millipede.Backend
 open Millipede.Lin (Loc)
 
 /-! ## Where a label is in the selected code -/
@@ -992,7 +994,7 @@ theorem parallelMove_noLabel {temp scratch : Reg} {moves : List Move} {code : Li
   · cases h
   split at h
   · cases h
-  cases hgo : parallelMoveGo temp (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
+  cases hgo : parallelMoveGo (.reg temp) (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
       (moves.filter fun move => !move.src.reads move.dst) with
   | error _ => simp [hgo, Functor.map, Except.map] at h
   | ok seq =>

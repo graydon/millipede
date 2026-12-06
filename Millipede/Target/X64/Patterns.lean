@@ -3,7 +3,7 @@ module
 public import Millipede.Target.X64.Frame
 public import Millipede.Target.X64.SelLive
 public import Millipede.Target.X64.Syscall
-public import Millipede.Backend.Asm
+public import Millipede.Backend.ParallelMove
 
 /-!
 # Instruction selection for x86-64
@@ -20,7 +20,7 @@ register `r11`, with `r10` holding a second operand that is not in a register. A
 `rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those registers
 and give them back when they are live after the instruction. Calls, system calls, returns and the function's entry move several words at
 once, and `parallelMove` orders such a set of moves so that no source is overwritten before it is
-read, breaking each cycle of moves with a scratch register.
+read, breaking each cycle of moves with a scratch register, as `Backend.parallelMoveGo` does.
 -/
 
 @[expose] public section
@@ -39,15 +39,10 @@ inductive Spot where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
-abbrev Src := Lin.Operand Spot
+abbrev Src := Backend.Src Spot
 
-/-- One move of a word from a source to a spot. This is data. -/
-structure Move where
-  /-- the spot written -/
-  dst : Spot
-  /-- the word read -/
-  src : Src
-  deriving DecidableEq, Repr, Inhabited
+/-- One move of a word from a source to a spot. -/
+abbrev Move := Backend.Move Spot
 
 /-- An immediate as a 64-bit word. -/
 def wordOf (value : Nat) : Nat := value % 2 ^ 64
@@ -113,11 +108,6 @@ def aluInstr (op : AluOp) (dst : Reg) : AluSrc → Instr
   | .reg r => .aluRR op dst r
   | .imm value => .aluRI op dst value
 
-/-- Whether a source reads a spot. -/
-def Src.reads (spot : Spot) : Src → Bool
-  | .loc s => s == spot
-  | .imm _ => false
-
 /-- The registers that the frame and the selector own, which no Lin location may name. -/
 def reservedRegs : List Reg := [.rsp, .rbp, .r10, .r11]
 
@@ -127,43 +117,6 @@ def Spot.isReg (r : Reg) : Spot → Bool
   | .mem _ => false
 
 /-! ## Parallel moves -/
-
-/-- Replace each read of `old` by a read of `new`. -/
-def Move.redirect (old new : Spot) (move : Move) : Move :=
-  if move.src.reads old then { move with src := .loc new } else move
-
-/-- A move none of whose other moves reads its destination, and the other moves. This is
-data. -/
-structure Picked where
-  /-- the move that can be made now -/
-  move : Move
-  /-- the moves still to make -/
-  rest : List Move
-
-/-- Find a move whose destination no move reads, which can therefore be made first. -/
-def pickFree (moves : List Move) : Option Picked :=
-  (moves.find? fun move => moves.all fun other => !other.src.reads move.dst).map fun move =>
-    { move, rest := moves.filter (·.dst != move.dst) }
-
-/-- Order a set of moves whose destinations are distinct into a sequence that reads every source
-before it is overwritten. While some move's destination is read by no other move, it is made
-next. When none is, the remaining moves form cycles, and the destination of one of them is
-copied to `temp` and read from there; that copy is refused when a pending move still reads
-`temp`, which cannot happen because each cycle unwinds completely before the next is broken.
-`fuel` bounds the rounds, and two per move suffice. -/
-def parallelMoveGo (temp : Reg) : Nat → List Move → Except String (List Move)
-  | _, [] => .ok []
-  | 0, _ => .error "select: a parallel move did not finish"
-  | fuel + 1, moves =>
-    match pickFree moves with
-    | some picked => (picked.move :: ·) <$> parallelMoveGo temp fuel picked.rest
-    | none =>
-      match moves with
-      | [] => .ok []
-      | move :: _ =>
-        if moves.any (·.src.reads (.reg temp)) then .error "select: a parallel move reads its temporary"
-        else ({ dst := .reg temp, src := .loc move.dst } :: ·) <$>
-          parallelMoveGo temp fuel (moves.map (Move.redirect move.dst (.reg temp)))
 
 /-- The machine code of a sequence of moves, each through `scratch` when it needs it. -/
 def movesCode (scratch : Reg) (moves : List Move) : List Instr :=
@@ -183,7 +136,7 @@ def parallelMove (temp scratch : Reg) (moves : List Move) : Except String (List 
   else if temp == scratch && moves.any (fun move => !move.dst.isReg temp && match move.dst with
       | .mem _ => true | .reg _ => false) then
     .error "select: a move to memory needs a second scratch register"
-  else movesCode scratch <$> parallelMoveGo temp (2 * moves.length + 1) moves
+  else movesCode scratch <$> parallelMoveGo (.reg temp) (2 * moves.length + 1) moves
 
 /-! ## The context of selection -/
 

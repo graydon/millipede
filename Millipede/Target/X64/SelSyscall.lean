@@ -530,7 +530,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
       held := m1Rsp
       defined := writesA.defined agrees.defined }
   have seqRegs : ∀ m ∈ seq, ∀ word, m.dst ≠ .mem word := by
-    obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads .r11 _ _ seq known hgo
+    obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads (.reg .r11) _ _ seq known hgo
       (fun m hm => okB.srcsKnown m (List.mem_filter.mp hm).1)
     intro m hm word e
     rcases dstsSeq m hm with h' | h'
@@ -596,7 +596,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
     · exact ⟨rfl, rfl⟩
     · rw [codeEq] at hi
       refine ⟨movesCode_straight _ _ i hi, movesCode_keepsRsp _ (by decide) _ (fun m hm r e => ?_) i hi⟩
-      obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads .r11 _ _ seq known hgo
+      obtain ⟨-, dstsSeq, -⟩ := parallelMoveGo_reads (.reg .r11) _ _ seq known hgo
         (fun m hm => okB.srcsKnown m (List.mem_filter.mp hm).1)
       rcases dstsSeq m hm with h' | h'
       · obtain ⟨m', hm', e'⟩ := List.mem_map.mp h'
