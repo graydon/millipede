@@ -19,8 +19,10 @@ caller's proof never unfolds a callee.
 A value is represented in memory by its encoding, `Core.Ty.encode`, with padding zero. A scalar
 argument word is its number, a reference is the address of its target's encoding and a slice is
 the address of the encoding of its elements and their number. An aggregate of at most one word is
-the little-endian number of its bytes, and a result of at most two words is its bytes read as two
-such numbers. A wider result is written through the hidden pointer, the first argument word.
+the little-endian number of its bytes. Only the bytes of an argument narrower than a word count,
+because a C caller leaves the bytes above them unspecified. A result of at most two words is its
+bytes read as two such numbers. A wider result is written through the hidden pointer, the first
+argument word.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists
 from its entry to its return, placed by the stack oracle in the free stack, a set of addresses
@@ -75,9 +77,9 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
     (words : List Nat) : ParamView :=
   match cls, ty, words with
   | .none, _, [] => ⟨v == .unit, none⟩
-  | .word _, _, [w] =>
+  | .word size, _, [w] =>
     match ty.encode width v with
-    | some bytes => ⟨w == Layout.bytesToNat bytes, none⟩
+    | some bytes => ⟨w % 2 ^ (8 * size) == Layout.bytesToNat bytes, none⟩
     | none => ⟨false, none⟩
   | .ref, .ref exclusive target, [addr] =>
     match target.encode width v with

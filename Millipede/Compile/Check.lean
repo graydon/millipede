@@ -88,12 +88,17 @@ def expectAtom (ctx : Ctx) (a : Atom) (ty : Ty) (what : String) : Except String 
   let t ← atomTy ctx a
   unless t == ty do throw s!"{what}: expected {repr ty}, found {repr t}"
 
-/-- Whether a place may be written: it is reached through an exclusive reference, or its root
-is a local variable and the path to it has no dereference. -/
+/-- Whether a place may be written: it is an element of an exclusive slice, it is reached
+through an exclusive reference, or its root is a local variable and the path to it has neither a
+dereference nor a slice. -/
 def placeWritable (ctx : Ctx) : Place → Except String Bool
   | .var idx => return (← ctx.var idx).binder == .local
   | .field base _ => placeWritable ctx base
-  | .index base _ => placeWritable ctx base
+  | .index base _ => do
+    -- an element of a slice is writable exactly when the slice is exclusive
+    match ← placeTy ctx base with
+    | .slice exclusive _ => return exclusive
+    | _ => placeWritable ctx base
   | .deref base => do
     let t ← placeTy ctx base
     match t with
@@ -171,7 +176,7 @@ def join (a b : Option Ty) (what : String) : Except String (Option Ty) :=
   | some s, some t =>
     if s == t then .ok (some s) else .error s!"{what} have different types {repr s} and {repr t}"
 
-/-- Whether a parameter type may be passed to an extern: a scalar, or a slice of bytes. -/
+/-- Whether a parameter type may be passed to a system call: a scalar, or a slice of bytes. -/
 def externParamOk : Ty → Bool
   | .scalar _ | .slice _ (.scalar .u8) => true
   | _ => false
@@ -216,9 +221,10 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .slice exclusive p lo hi => do
     expectAtom ctx lo .usize "the start of a slice"
     expectAtom ctx hi .usize "the end of a slice"
-    if exclusive then expectWritable ctx p "`&mut` slice"
     match ← placeTy ctx p with
-    | .arr elem _ => return some (.slice exclusive elem)
+    | .arr elem _ =>
+      if exclusive then expectWritable ctx p "`&mut` slice"
+      return some (.slice exclusive elem)
     | .slice ex elem =>
       if exclusive && !ex then throw "an exclusive slice of a shared slice"
       return some (.slice exclusive elem)
@@ -255,7 +261,8 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
       | none => throw s!"a call of {sym}, which is neither defined before nor imported"
       | some declared =>
         unless declared == sig do throw s!"a call of {sym} with a signature it does not declare"
-    | .externC _ | .syscall _ =>
+    | .externC _ => pure ()
+    | .syscall _ =>
       unless sig.params.all externParamOk do
         throw s!"a call of {repr callee} with a parameter that is not a scalar or a byte slice"
       match sig.result with

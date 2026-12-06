@@ -12,8 +12,9 @@ functions use a borrow passed to calls, a borrow that ends before its place is w
 linear `Result` taken apart by a `match`, and a linear variable moved and assigned again.
 
 The suite catches seeded bugs: dropping the test `live.contains loan.holder` from
-`Borrow.access` refuses `borrowThenWrite`, and dropping the test of `m.contains lvl` from the
-scope end in `Borrow.endScope` accepts `dropResult`.
+`Borrow.access` refuses `borrowThenWrite`, dropping the test of `m.contains lvl` from the scope
+end in `Borrow.endScope` accepts `dropResult`, and making an element of a slice writable whatever
+the slice's exclusivity in `Check.placeWritable` accepts `writeShared`.
 -/
 
 namespace Millipede.Tests.FrontCheck
@@ -190,6 +191,39 @@ def widePair : Fn where
   body := .read (.field (.var 0) 0)
 
 #guard refuses widePair "pass it by reference"
+
+/-- `fill (s : &mut [UInt64]) : Unit`, which writes through an exclusive slice parameter and
+through an exclusive slice of it. -/
+def fill : Fn where
+  name := "fill"
+  sig := ⟨[.slice true .u64], .unit⟩
+  body :=
+    .seq (.assign (.index (.var 0) (.lit .usize 0)) (.atom (.lit .u64 1))) <|
+    .letIn (.slice true .u64) (.slice true (.var 0) (.lit .usize 0) (.lit .usize 1)) <|
+    .assign (.index (.var 0) (.lit .usize 0)) (.atom (.lit .u64 2))
+
+#guard accepts fill
+
+/-- A write through a shared slice of a local array. -/
+def writeShared : Fn where
+  name := "writeShared"
+  sig := ⟨[], .u64⟩
+  body :=
+    .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 1, .lit .u64 2]) <|
+    .letIn (.slice false .u64) (.slice false (.var 0) (.lit .usize 0) (.lit .usize 2)) <|
+    .seq (.assign (.index (.var 0) (.lit .usize 0)) (.atom (.lit .u64 9)))
+      (.read (.index (.var 1) (.lit .usize 0)))
+
+#guard refuses writeShared "not a `let mut` variable"
+
+/-- An exclusive slice of a shared slice parameter. -/
+def sliceShared : Fn where
+  name := "sliceShared"
+  sig := ⟨[.slice false .u64], .unit⟩
+  body :=
+    .letIn (.slice true .u64) (.slice true (.var 0) (.lit .usize 0) (.lit .usize 1)) (.atom .unit)
+
+#guard refuses sliceShared "an exclusive slice of a shared slice"
 
 /-! ## Linearity -/
 

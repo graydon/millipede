@@ -318,6 +318,15 @@ def sumBytes : Core.Fn where
         .assign (.var 3) (.bin .addW .u64 (.var 3) (.var 0)))
       (.atom (.var 0))
 
+/-- `fillTwo (s : &mut [UInt8]) : Unit`, which writes 7 to the first element of an exclusive
+slice of its parameter. -/
+def fillTwo : Core.Fn where
+  name := "fillTwo"
+  sig := ⟨[.slice true .u8], .unit⟩
+  body :=
+    .letIn (.slice true .u8) (.slice true (.var 0) (.lit .usize 1) (.lit .usize 3)) <|
+    .assign (.index (.var 0) (.lit .usize 0)) (.atom (.lit .u8 7))
+
 /-- A memory holding the bytes 1 to 5 at 12288. -/
 def memBytes : Memory := mem0.writeBytes 12288 [1, 2, 3, 4, 5]
 

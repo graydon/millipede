@@ -399,7 +399,8 @@ def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home := do
   | .scalar _ | .ref _ _ =>
     if borrowed then return .frame (← allocData width ty) else return .slot (← freshSlot)
   | .slice _ _ =>
-    if borrowed then refuse "a slice variable cannot be borrowed"
+    -- a borrow of a slice's elements goes through the address it holds, so a slice stays in
+    -- its slots whether or not it is borrowed
     let n ← freshSlot
     let _ ← freshSlot
     return .slot n
@@ -826,9 +827,7 @@ def lowerParams (width : Width) (body : Exp) :
     let (v, entry) ← match cls, ty with
       | .none, _ => pure (Var.mk ty .none, Flat.Stmt.skip)
       | .ref, _ => pure (⟨ty, .slot slot⟩, .skip)
-      | .slice, _ =>
-        if borrowed then refuse "a slice parameter cannot be borrowed"
-        else pure (⟨ty, .slot slot⟩, .skip)
+      | .slice, _ => pure (⟨ty, .slot slot⟩, .skip)
       | .word bytes, .scalar _ =>
         if borrowed then do
           let off ← allocData width ty
