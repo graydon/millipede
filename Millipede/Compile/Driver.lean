@@ -1,0 +1,57 @@
+module
+
+public import Millipede.Core.Syntax
+public import Millipede.Compile.Linearize
+public import Millipede.Target.Target
+
+/-!
+# The driver
+
+`compileModule` compiles one Core module to a relocatable object for a target, running the stages
+of DESIGN.md in order: the checks, the Core passes, `lower`, `linearize`, the target's branch pass
+and register allocation, and the target's selection and encoding. It returns the object or
+refuses the module with a message that starts with the name of the stage that refused.
+
+`compileFlat` runs the stages from `linearize` on, which lets a test compile a Flat module written
+by hand. A stage that is not built yet refuses every module with a message that names it, so the
+driver never gives an object that a missing stage should have made.
+-/
+
+@[expose] public section
+
+namespace Millipede.Driver
+
+/-- Run one stage, prefixing its refusal with the stage's name. -/
+def stage {α : Type} (name : String) (result : Except String α) : Except String α :=
+  match result with
+  | .ok value => .ok value
+  | .error message => .error s!"{name}: {message}"
+
+/-- The checks: the borrow checker, the signature rules and the structures' certificates. -/
+def checkModule (_module : Core.Module) : Except String Core.Module :=
+  .error "the checks are not built yet"
+
+/-- The Core passes, among them the inliner. -/
+def corePasses (_module : Core.Module) : Except String Core.Module :=
+  .error "the Core passes are not built yet"
+
+/-- `lower`, from Core to Flat for words of the given width. -/
+def lowerModule (_width : Core.Width) (_module : Core.Module) : Except String Flat.Module :=
+  .error "lower is not built yet"
+
+/-- Compile a Flat module to a relocatable object: `linearize`, then the target's branch pass and
+register allocation, then its selection and encoding. -/
+def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object := do
+  let linModule : Lin.Module Nat := linearize flatModule
+  let allocated ← stage "allocate" (toolchain.allocate linModule)
+  stage "emit" (toolchain.emit allocated)
+
+/-- Compile a Core module to a relocatable object, or refuse it with a message naming the stage
+that refused. -/
+def compileModule (toolchain : Toolchain) (module : Core.Module) : Except String Obj.Object := do
+  let checked ← stage "check" (checkModule module)
+  let rewritten ← stage "core passes" (corePasses checked)
+  let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
+  compileFlat toolchain flatModule
+
+end Millipede.Driver
