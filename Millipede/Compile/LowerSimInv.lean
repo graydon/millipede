@@ -34,9 +34,6 @@ which gives the disjointness of a call's arguments.
 `Inv` takes the allocation state that the term was lowered with, and only `Allocated`, which says
 that the cells lie in storage allocated before it, depends on it. A compound term lowers its
 parts with later allocation states, and moves `Inv` between them with `Inv.realloc`.
-
-The per-construct statements that `ExpSim` is proved from are in the files
-`Compile/LowerSim*.lean`, and `Compile/LowerSim.lean` composes them into `Lower.Statement`.
 -/
 
 @[expose] public section

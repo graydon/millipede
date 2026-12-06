@@ -190,7 +190,8 @@ theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8
     Layout.bytesToNat (mem.readBytes a n) < 2 ^ 64 := by
   have := bytesToNat_lt (mem.readBytes a n)
   have : (256 : Nat) ^ n ≤ 2 ^ 64 := by
-    rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]; exact Nat.pow_le_pow_right (by decide) (by omega)
+    rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
+    exact Nat.pow_le_pow_right (by decide) (by omega)
   simp only [readBytes_length] at *; omega
 
 end Millipede.Lower.Sim

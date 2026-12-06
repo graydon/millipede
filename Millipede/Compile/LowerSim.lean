@@ -175,7 +175,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         (resultWords_read _ _ _).2, minFirst, minSecond, List.map_cons, List.map_nil,
         Flat.Operand.eval, r1Kept, r1Word, r2Word, tSame, Nat.add_assoc,
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.le_refl 8)),
-        Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)),
+        Nat.mod_eq_of_lt
+          (bytesToNat_readBytes_lt _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)),
         beq_self_eq_true]
     · -- a wider value is copied into the hidden buffer, whose address is returned
       simp only [emitReturn, hidden, M.bind_ok, M.pure_ok, copy] at lowered

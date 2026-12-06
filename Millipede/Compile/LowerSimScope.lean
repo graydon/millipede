@@ -195,30 +195,23 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
     { inv with
       scopeWidth := inv.scopeWidth
       cells := ⟨by simp [State.pop, len], fun i cell v hc hv => ?_⟩
-      slots := by
-        have := inv.slots
-        rw [cellsOf_push, List.flatMap_cons] at this
-        exact (List.nodup_append.1 this).2.1
+      slots := (List.nodup_append.1 (by simpa [cellsOf_push] using inv.slots)).2.1
       allocated :=
         { slots := fun n h => inv.allocated.slots n (by
             rw [cellsOf_push, List.flatMap_cons]; exact List.mem_append_right _ h)
           hidden := inv.allocated.hidden
           data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h)
           top := inv.allocated.top }
-      apart := fun i j ne s t hs ht => by
-        have := inv.apart (i + 1) (j + 1) (by omega) s t
-        simp only [cellsOf_push, List.getElem?_cons_succ] at this
-        exact this hs ht
+      apart := fun i j ne s t hs ht => inv.apart (i + 1) (j + 1) (by omega) s t
+        (by simpa [cellsOf_push] using hs) (by simpa [cellsOf_push] using ht)
       spans := fun c h => inv.spans c (mem c h)
-      hiddenBuf := fun bytes h => by
-        obtain ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
-        exact ⟨a, b, c, fun cell hc => d cell (mem cell hc)⟩
+      hiddenBuf := fun bytes h =>
+        let ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h; ⟨a, b, c, fun cell hc => d cell (mem cell hc)⟩
       refsDown := pointsDown_pop inv.refsDown }
   -- a cell below the innermost holds its value, whose references name cells below it
   simp only [State.pop, List.getElem?_tail] at hv
-  have holds := inv.cells.2 (i + 1) cell v (by rw [cellsOf_push]; exact hc) hv
   have lt := (List.getElem?_eq_some_iff.1 hc).1
-  exact holds.congrHome agree
+  exact (inv.cells.2 (i + 1) cell v (by rw [cellsOf_push]; exact hc) hv).congrHome agree
     (pointsBelow_mono (by omega) v (down (i + 1) v hv))
 
 /-! ## Entering a scope -/
@@ -322,20 +315,15 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
           top := home.grows.fit inv.allocated.top }
       apart := fun i j ne s t hs ht _ => by
         rw [cellsOf_push] at hs ht
-        cases i with
-        | zero =>
-          cases j with
-          | zero => exact absurd rfl ne
-          | succ j =>
-            exact (home.span inv hs).1 _ (List.mem_of_getElem? (Option.bind_eq_some_iff.1 ht).choose_spec.1) t
-              (Option.bind_eq_some_iff.1 ht).choose_spec.2
-        | succ i =>
-          cases j with
-          | zero =>
-            obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
-            rw [Span.disjoint_comm]
-            exact (home.span inv ht).1 c (List.mem_of_getElem? hc) s span
-          | succ j => exact inv.apart i j (by omega) s t hs ht ‹_›
+        match i, j, hs, ht with
+        | 0, 0, _, _ => exact absurd rfl ne
+        | 0, _ + 1, hs, ht =>
+          obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 ht
+          exact (home.span inv hs).1 c (List.mem_of_getElem? hc) t span
+        | _ + 1, 0, hs, ht =>
+          obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
+          rw [Span.disjoint_comm]; exact (home.span inv ht).1 c (List.mem_of_getElem? hc) s span
+        | i + 1, j + 1, hs, ht => exact inv.apart i j (by omega) s t hs ht ‹_›
       spans := fun c h s hs => by
         rw [cellsOf_push] at h
         rcases List.mem_cons.1 h with rfl | h
@@ -345,8 +333,7 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
       hiddenBuf := fun bytes h => by
         obtain ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
         refine ⟨a, b, c, fun cell hc s hs => ?_⟩
-        rw [cellsOf_push] at hc
-        rcases List.mem_cons.1 hc with rfl | hc
+        rcases List.mem_cons.1 (cellsOf_push .. ▸ hc) with rfl | hc
         · exact (home.span inv hs).2.1 bytes h
         · exact d cell hc s hs
       refsDown := down }
