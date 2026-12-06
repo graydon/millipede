@@ -951,9 +951,7 @@ theorem step_jnz {cond : Lin.Operand (Loc Reg)} {l : Nat}
   | imm value =>
     simp only [selectInstr, SelCtx.src, Except.ok.injEq] at selected
     have word : (BitVec.ofNat 64 value = 0) ↔ wordOf value = 0 := by
-      rw [← ofNat_wordOf]; constructor
-      · intro e; have := congrArg BitVec.toNat e; simpa [wordOf] using this
-      · intro e; rw [e]; rfl
+      simp [BitVec.toNat_eq, wordOf]
     split at selected
     · -- the condition is zero: no code, and Lin falls through
       rename_i zero
@@ -970,23 +968,19 @@ theorem step_jnz {cond : Lin.Operand (Loc Reg)} {l : Nat}
     have value := h.srcValue (.loc loc) fun loc' e => by
       cases e; simp [Backend.usesOf, Backend.operandLocs]
     obtain ⟨m1, run, held, writes, -⟩ := run_toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc)) value
-    have test : execStraight [.testRR (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg
-        (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg] m1 =
-        some { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
-          (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip } := by
-      simp [execStraight, execPlain, held]
-    refine step_cond h (lin' := { lin with pc := next })
-      (pre := (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).code ++
-        [.testRR (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg
-          (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg])
-      (mid := { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
-          (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip })
-      (by rw [← selected]; simp)
-      ⟨by simp [Instr.plain, Instr.isStraight, Instr.keepsRsp],
+    let t := toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))
+    let x := (Lin.Operand.loc loc).eval lin.vals
+    have test : execStraight [.testRR t.reg t.reg] m1 =
+        some { m1 with flags := resultFlags (x &&& x) false false, rip := m1.rip } := by
+      simp [execStraight, execPlain, held, t, x]
+    refine step_cond h (lin' := { lin with pc := next }) (pre := t.code ++ [.testRR t.reg t.reg])
+      (mid := { m1 with flags := resultFlags (x &&& x) false false, rip := m1.rip })
+      (by rw [← selected]; simp [t])
+      ⟨by simp [t, Instr.plain, Instr.isStraight, Instr.keepsRsp],
         by rw [execStraight_append, run, Option.bind_some, test],
         ⟨_, writes.trans (Writes.ripFlags _ _ _), by simp⟩, testRR_ne _⟩
       ⟨by simp [instrLabels], rfl, succs, ?_, rfl, rfl, rfl⟩
-    by_cases zero : (Lin.Operand.loc loc).eval lin.vals = 0
+    by_cases zero : x = 0
     · simp [zero, fallen zero]
     · simp only [zero, ne_eq, not_false_eq_true, decide_true, ite_true]; exact taken zero
 
@@ -1025,17 +1019,16 @@ theorem step_jcmp {cmp : Lin.Cmp} {lhs rhs : Lin.Operand (Loc Reg)} {l : Nat}
     run_operands h lhs rhs (used lhs (.inl rfl)) (used rhs (.inr rfl))
   let x := lhs.eval lin.vals
   let y := rhs.eval lin.vals
+  let lhsIn := toReg .r11 ((SelCtx.ofFn fn).src lhs)
+  let rhsIn := toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)
   have compare := exec_aluInstr .cmp _ _ m2.rip lhsHeld rhsHeld
   refine step_cond h (lin' := { lin with pc := next }) (l := l) (c := condOfCmp cmp)
-    (pre := (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code ++
-      (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code ++
-      [aluInstr .cmp (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg
-        (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand])
+    (pre := lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand])
     (mid := { m2 with flags := (AluOp.eval .cmp x y).flags, rip := m2.rip })
-    (by rw [← selected]; simp)
-    ⟨by simp [(toReg_reg_ok (h.operandOk lhs (used lhs (.inl rfl)))).1], by
+    (by rw [← selected]; simp [lhsIn, rhsIn])
+    ⟨by simp [lhsIn, rhsIn, (toReg_reg_ok (h.operandOk lhs (used lhs (.inl rfl)))).1], by
       rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2,
-        Option.bind_some]; simp only [execStraight, compare, Option.bind_some]; rfl,
+        Option.bind_some]; simp only [execStraight, lhsIn, rhsIn, compare, Option.bind_some]; rfl,
       ⟨_, writes.trans (Writes.ripFlags _ _ _), by simp⟩, cmp_flags cmp x y⟩
     ⟨by simp [instrLabels], rfl, by simp [Backend.successors, instrIndex], ?_, rfl, rfl, rfl⟩
   cases e : cmp.eval x y
@@ -1181,10 +1174,7 @@ theorem bin_mul {dst : Loc Reg} {lhs rhs : Lin.Operand (Loc Reg)}
   let overflow := product.toInt != (lhs.eval lin.vals).toInt * (rhs.eval lin.vals).toInt
   let m3 : MachState := { m2.setReg .r11 product with
     flags := { zf := none, sf := none, cf := some overflow, of := some overflow }, rip := m2.rip }
-  refine binRan_r11 h (pre := moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
-      (toReg .r10 ((SelCtx.ofFn fn).src rhs)).code ++
-      [.imulRR .r11 (toReg .r10 ((SelCtx.ofFn fn).src rhs)).reg])
-    (by rw [shape]; simp [selectMul, finish]) (by simp [Instr.plain, Instr.isStraight, Instr.keepsRsp])
+  refine binRan_r11 h shape (by simp [Instr.plain, Instr.isStraight, Instr.keepsRsp])
     (m := m3) (by
       rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2, Option.bind_some]
       simp [execStraight, execPlain, held1', held2, m3, product, overflow])
@@ -1211,12 +1201,7 @@ theorem bin_setcc {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     | none => simp [e] at this
     | some holds => exact ⟨holds, rfl, by simpa [e] using this⟩
   let m3 : MachState := { m2 with flags := (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).flags, rip := m2.rip }
-  refine binRan_r11 h (pre := (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code ++
-      (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code ++
-      [aluInstr .cmp (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg
-        (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand, .setcc cond .r11])
-    (by rw [shape]; simp [selectSetcc, finish])
-    (by simp [(toReg_reg_ok (h.operandOk lhs lhsUsed)).1]; rfl)
+  refine binRan_r11 h shape (by simp [(toReg_reg_ok (h.operandOk lhs lhsUsed)).1]; rfl)
     (m := { m3.setReg .r11 (if holds then 1 else 0) with rip := m3.rip }) (by
       rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2, Option.bind_some]
       have cmpNone : (AluOp.eval .cmp (lhs.eval lin.vals) (rhs.eval lin.vals)).value = none := rfl
@@ -1245,9 +1230,7 @@ theorem bin_shiftI {dst : Loc Reg} {op : BinOp} {lhs : Lin.Operand (Loc Reg)} {c
       (op.eval (lhs.eval lin.vals) ((Lin.Operand.imm count).eval lin.vals)) := by
   obtain ⟨lhsUsed, -, dstOk⟩ := h.binOperands
   obtain ⟨m1, run1, held1, writes1, -⟩ := run_moveTo_reg .r11 .r11 _ (h.srcValue lhs lhsUsed)
-  refine binRan_r11 h (pre := moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
-      [.shiftI sop .r11 (count % 64)])
-    (by rw [shape]; simp [finish]) (by simp [Instr.plain, Instr.isStraight, Instr.keepsRsp])
+  refine binRan_r11 h shape (by simp [Instr.plain, Instr.isStraight, Instr.keepsRsp])
     (m := { m1.setReg .r11 (sop.eval (lhs.eval lin.vals) (count % 64 % 64) m1.flags).value with flags := (sop.eval (lhs.eval lin.vals) (count % 64 % 64) m1.flags).flags, rip := m1.rip }) (by
       rw [execStraight_append, run1, Option.bind_some]
       simp [execStraight, execPlain, held1])
