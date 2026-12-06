@@ -25,7 +25,7 @@ A call passes values. For a reference parameter it passes the value at the place
 names, and for a slice parameter the array of the slice's elements. The callee's meaning returns
 its result and the final values of its exclusive reference and slice parameters, which the call
 writes back to the places the caller's references name. `Fn.meaning` gives a whole function this
-form, which is how DESIGN.md has a `&mut` parameter become an extra result.
+form, so an exclusive reference parameter becomes an extra result.
 
 An extern call, to a C function or a system call, passes its scalar arguments as words. A byte
 slice passes its length as a word, and a shared byte slice also passes its bytes as the bytes

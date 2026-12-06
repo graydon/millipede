@@ -51,10 +51,12 @@ def Scalar.maxAll : Scalar → Nat
   | .bool => 1
   | .usize => 2 ^ 64 - 1
 
+/-- The size of a scalar type on every target is at most its size on any one. -/
 theorem Scalar.minSize_le (width : Width) (s : Scalar) : s.minSize ≤ s.size width := by
   cases s <;> simp [Scalar.minSize, Scalar.size]
   rcases width.valid with h | h <;> simp [h]
 
+/-- A number below the size of its type on some target is at most the type's largest number. -/
 theorem Scalar.lt_size_le_maxAll (width : Width) (s : Scalar) (n : Nat) (h : n < s.size width) :
     n ≤ s.maxAll := by
   cases s <;> simp [Scalar.maxAll, Scalar.size] at h ⊢ <;> try omega
@@ -262,6 +264,7 @@ theorem AEnv.Sound.length_eq {width : Width} :
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => by simp [AEnv.Sound.length_eq h.2]
 
+/-- The variable at an index has a value, which its abstract value describes. -/
 theorem AEnv.Sound.get {width : Width} :
     ∀ {env : AEnv} {cells : List Val} {i : Nat} {a : AVal}, AEnv.Sound width env cells →
       env[i]? = some a → ∃ v, cells[i]? = some v ∧ a.Holds width v
@@ -269,6 +272,8 @@ theorem AEnv.Sound.get {width : Width} :
   | _ :: _, _ :: _, _ + 1, _, h, ha => by simpa using AEnv.Sound.get h.2 (by simpa using ha)
   | [], _, _, _, _, ha => by simp at ha
 
+/-- Replacing a variable's value by one its abstract value describes keeps every variable
+described. -/
 theorem AEnv.Sound.set {width : Width} :
     ∀ {env : AEnv} {cells : List Val} {i : Nat} {a : AVal} {v : Val}, AEnv.Sound width env cells →
       env[i]? = some a → a.Holds width v → AEnv.Sound width env (cells.set i v)
@@ -276,6 +281,7 @@ theorem AEnv.Sound.set {width : Width} :
   | _ :: _, _ :: _, _ + 1, _, _, h, ha, hv => ⟨h.1, AEnv.Sound.set h.2 (by simpa using ha) hv⟩
   | [], _, _, _, _, _, ha, _ => by simp at ha
 
+/-- What an abstract value describes, a larger one describes too. -/
 theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a.le b = true)
     (h : a.Holds width v) : b.Holds width v := by
   cases a <;> cases b <;> simp [AVal.le, AVal.Holds] at hle h ⊢
@@ -285,18 +291,21 @@ theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a.le b = 
   · obtain ⟨rfl, rfl⟩ := hle
     exact h
 
+/-- The join of two abstract values describes what the first describes. -/
 theorem AVal.holds_join_left {width : Width} {a b : AVal} {v : Val} (h : a.Holds width v) :
     (a.join b).Holds width v := by
   cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds]
   · obtain ⟨n, rfl, h1, h2, h3⟩ := h
     exact ⟨n, rfl, by omega, by omega, h3⟩
 
+/-- The join of two abstract values describes what the second describes. -/
 theorem AVal.holds_join_right {width : Width} {a b : AVal} {v : Val} (h : b.Holds width v) :
     (a.join b).Holds width v := by
   cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds]
   · obtain ⟨n, rfl, h1, h2, h3⟩ := h
     exact ⟨n, rfl, by omega, by omega, h3⟩
 
+/-- Widening an abstract value keeps every value it describes. -/
 theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Holds width v) :
     a.widen.Holds width v := by
   cases a <;> simp [AVal.widen, AVal.Holds] at h ⊢
@@ -304,12 +313,14 @@ theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Holds width
     exact ⟨n, rfl, Scalar.lt_size_le_maxAll width _ n h3, h3⟩
   · exact h
 
+/-- An element of a scalar type is described by the abstract value of its type's elements. -/
 theorem AVal.holds_ofElem {width : Width} {elem : Option Scalar} {v : Val}
     (h : AVal.ElemHolds width elem v) : (AVal.ofElem elem).Holds width v := by
   cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢
   obtain ⟨n, rfl, h1⟩ := h
   exact ⟨n, rfl, Scalar.lt_size_le_maxAll width _ n h1, h1⟩
 
+/-- An atom that the analysis accepts has a value, which its abstract value describes. -/
 theorem Atom.check_sound {width : Width} {env : AEnv} {cells : List Val} {a : Atom} {av : AVal}
     (hs : AEnv.Sound width env cells) (h : a.check env = some av) :
     ∃ v, a.eval width cells = some v ∧ av.Holds width v := by
@@ -324,6 +335,8 @@ theorem Atom.check_sound {width : Width} {env : AEnv} {cells : List Val} {a : At
     · cases h
   | unit => cases h; exact ⟨.unit, rfl, trivial⟩
 
+/-- An atom that the analysis gives a range is a scalar of its type whose number lies in the
+range. -/
 theorem Atom.checkRange_sound {width : Width} {env : AEnv} {cells : List Val} {a : Atom}
     {ty : Scalar} {lo hi : Nat} (hs : AEnv.Sound width env cells)
     (h : a.checkRange env ty = some (lo, hi)) :
@@ -348,6 +361,7 @@ theorem AVal.holds_whole {width : Width} {ty : Scalar} {n : Nat} (h : n < ty.siz
     (AVal.range ty 0 ty.maxAll).Holds width (.scalar ty n) :=
   ⟨n, rfl, Nat.zero_le _, Scalar.lt_size_le_maxAll width ty n h, h⟩
 
+/-- Every scalar type has a value. -/
 theorem Scalar.size_pos (width : Width) (ty : Scalar) : 0 < ty.size width := by
   cases ty <;> simp [Scalar.size] <;> exact Nat.two_pow_pos _
 
@@ -359,6 +373,8 @@ theorem Scalar.size_eq_pow {width : Width} {ty : Scalar} (h : ty.hasBits = true)
   · exact ⟨8, rfl⟩
   · exact ⟨1, rfl⟩
 
+/-- A binary operation that the analysis accepts on two ranges is defined on every two numbers
+in them, and its abstract value describes the result. -/
 theorem BinOp.check_sound {width : Width} {op : BinOp} {ty : Scalar} {a1 a2 b1 b2 a b : Nat}
     {av : AVal} (h : op.check ty (a1, a2) (b1, b2) = some av)
     (ha1 : a1 ≤ a) (ha2 : a ≤ a2) (ha : a < ty.size width)
@@ -411,13 +427,17 @@ theorem BinOp.check_sound {width : Width} {op : BinOp} {ty : Scalar} {a1 a2 b1 b
     unfold Val.bool
     split <;> exact AVal.holds_range (by omega) (by omega) (by simp [Scalar.size])
 
+/-- No scalar type is larger than a `UInt64`. -/
 theorem Scalar.size_le_u64 (width : Width) (ty : Scalar) : ty.size width ≤ 2 ^ 64 := by
   cases ty <;> simp [Scalar.size]
   rcases width.valid with h | h <;> simp [h]
 
+/-- `Word.max` is at least `2^32 - 1` on every target. -/
 theorem Width.le_max (width : Width) : 2 ^ 32 - 1 ≤ width.max := by
   rcases width.valid with h | h <;> simp [Width.max, h]
 
+/-- A unary operation that the analysis accepts on a range is defined on every number in it, and
+its abstract value describes the result. -/
 theorem UnOp.check_sound {width : Width} {op : UnOp} {ty : Scalar} {a1 a2 a : Nat} {av : AVal}
     (h : op.check ty (a1, a2) = some av) (ha1 : a1 ≤ a) (ha2 : a ≤ a2) (ha : a < ty.size width) :
     ∃ v, op.apply width ty a = some v ∧ av.Holds width v := by
@@ -437,6 +457,7 @@ theorem UnOp.check_sound {width : Width} {op : UnOp} {ty : Scalar} {a1 a2 a : Na
     simp only [Scalar.size]
     rcases width.valid with hw | hw <;> simp [hw] <;> omega
 
+/-- A value described by the abstract value of an array's elements is such an element. -/
 theorem AVal.elemHolds_of_ofElem {width : Width} {elem : Option Scalar} {v : Val}
     (h : (AVal.ofElem elem).Holds width v) : AVal.ElemHolds width elem v := by
   cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢
@@ -450,11 +471,13 @@ theorem State.cellAt_var {st : State} {idx : Nat} (h : idx < st.cells.length) :
   simp only [State.cellAt]
   rw [ite_eq_left (by omega), show st.cells.length - 1 - (st.cells.length - 1 - idx) = idx by omega]
 
+/-- The value at a path that starts at variable `idx` is selected from that variable's cell. -/
 theorem State.get_var {st : State} {idx : Nat} {sel : List Nat} (h : idx < st.cells.length) :
     st.get ⟨st.cells.length - 1 - idx, sel⟩ = (st.cells[idx]?).bind (·.get sel) := by
   simp only [State.get, State.cellAt_var h]
   cases st.cells[idx]? <;> rfl
 
+/-- A write at a path that starts at variable `idx` replaces part of that variable's cell. -/
 theorem State.set_var {st : State} {idx : Nat} {sel : List Nat} {v : Val}
     (h : idx < st.cells.length) :
     st.set ⟨st.cells.length - 1 - idx, sel⟩ v =
@@ -467,6 +490,7 @@ theorem State.set_var {st : State} {idx : Nat} {sel : List Nat} {v : Val}
   | none => rfl
   | some cell => dsimp only; cases cell.set sel v <;> rfl
 
+/-- A variable that exists resolves to the path of its cell. -/
 theorem Place.resolve_var {width : Width} {st : State} {idx : Nat} (h : idx < st.cells.length) :
     (Place.var idx).resolve width st = some ⟨st.cells.length - 1 - idx, []⟩ := by
   simp [Place.resolve, h]
@@ -494,7 +518,8 @@ theorem Place.checkRead_sound {width : Width} {env : AEnv} {st : State} {p : Pla
         have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp hcell).1
         obtain ⟨i, hi', _, hhi, _⟩ := Atom.checkRange_sound hs hrange
         have hk : i < elems.length := by omega
-        refine ⟨⟨st.cells.length - 1 - idx, [i]⟩, elems[i], ?_, ?_, AVal.holds_ofElem (helems _ (List.getElem_mem hk))⟩
+        refine ⟨⟨st.cells.length - 1 - idx, [i]⟩, elems[i], ?_, ?_,
+          AVal.holds_ofElem (helems _ (List.getElem_mem hk))⟩
         · simp only [Place.resolve, ite_eq_left hi, hi']
           simp [State.get_var hi, hcell, Val.get, hk]
         · simp [State.get_var hi, hcell, Val.get, hk]
@@ -540,6 +565,7 @@ theorem Place.checkWrite_sound {width : Width} {env : AEnv} {st : State} {p : Pl
         · exact AVal.elemHolds_of_ofElem (AVal.holds_of_le hle hv)
     · cases h
 
+/-- Dropping the innermost variable keeps the others described. -/
 theorem AEnv.Sound.tail {width : Width} {a : AVal} {env : AEnv} {cells : List Val}
     (h : AEnv.Sound width (a :: env) cells) : AEnv.Sound width env cells.tail := by
   cases cells with
@@ -829,6 +855,7 @@ def Fn.check (f : Fn) : Bool :=
   | some avs => (f.body.check avs.reverse false).isSome
   | none => false
 
+/-- An argument that fits its parameter's type is described by the parameter's abstract value. -/
 theorem AVal.holds_ofParam {width : Width} {ty : Ty} {av : AVal} {v : Val}
     (h : AVal.ofParam ty = some av) (hv : ty.admitsPassed width v = true) : av.Holds width v := by
   cases ty with
@@ -861,6 +888,7 @@ theorem AVal.holds_ofParam {width : Width} {ty : Ty} {av : AVal} {v : Val}
   | slice _ _ => cases h
   | _ => cases h; trivial
 
+/-- Described variables appended to described variables are described. -/
 theorem AEnv.Sound.append {width : Width} {env' : AEnv} {cells' : List Val}
     (h' : AEnv.Sound width env' cells') :
     ∀ {env : AEnv} {cells : List Val}, AEnv.Sound width env cells →
@@ -870,6 +898,7 @@ theorem AEnv.Sound.append {width : Width} {env' : AEnv} {cells' : List Val}
   | [], _ :: _, h => h.elim
   | _ :: _, [], h => h.elim
 
+/-- Reversing described variables keeps them described. -/
 theorem AEnv.Sound.reverse {width : Width} :
     ∀ {env : AEnv} {cells : List Val}, AEnv.Sound width env cells →
       AEnv.Sound width env.reverse cells.reverse

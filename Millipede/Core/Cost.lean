@@ -195,7 +195,8 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
     · obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
       have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
       have h2 := Exp.eval_steps_le ctx body _ _ hbody
-      simp [Outcome.pop, State.pop, State.push, State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 h2 ⊢
+      simp [Outcome.pop, State.pop, State.push, State.tick,
+        Exp.localBound, CostModel.unit, Exp.stepBound_unfold] at h1 h2 ⊢
       omega
     · cases h
       have h1 := Exp.eval_steps_le ctx bound _ _ (by assumption)
@@ -208,7 +209,8 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
     · split at h
       · obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
         have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
-        simp [State.set_steps hset, Outcome.value, State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
+        simp [State.set_steps hset, Outcome.value, State.tick,
+          Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
           at h1 ⊢
         omega
       · cases h
@@ -245,7 +247,8 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
     · split at h
       · obtain ⟨o, harm, rfl⟩ := Option.map_eq_some_iff.mp h
         have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ harm
-        simp [Outcome.pop, State.pop, State.push, State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
+        simp [Outcome.pop, State.pop, State.push, State.tick,
+          Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
           at h1 ⊢
         omega
       · cases h
@@ -282,7 +285,8 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
   | _ =>
     simp only [Exp.eval] at h
     all_goals (repeat' split at h) <;>
-      simp_all [Option.map_eq_some_iff, Outcome.value, State.tick, Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
+      simp_all [Option.map_eq_some_iff, Outcome.value, State.tick,
+        Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
     all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
     all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
 /-- The steps of a run of an arm stay within the largest bound of the arms. -/

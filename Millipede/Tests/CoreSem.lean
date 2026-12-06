@@ -74,7 +74,8 @@ example : resultOf kindOf [.u64 7] = some (.u64 3) := by decide
 theorem kindOfPastEnd_stuck : resultOf (kindOfWith 4) [.u64 7] = none := by decide
 
 /-- A loop whose bound exceeds its static limit is stuck. -/
-theorem loopOverLimit_stuck : resultOf { kindOf with body := .loop .u64 (.lit .u64 0) (.lit .u64 4) 3 (.atom .unit) }
+theorem loopOverLimit_stuck : resultOf
+    { kindOf with body := .loop .u64 (.lit .u64 0) (.lit .u64 4) 3 (.atom .unit) }
     [.u64 7] = none := by decide
 
 /-- `capped` of the language document, whose bound `min n 5` is computed before the loop:
@@ -145,7 +146,8 @@ def twice : Fn where
     .ret (.var 1)
 
 /-- The context in which `bump` means what its body says. -/
-def ctxBump : Ctx := { ctx with env := fun sym => if sym = "bump" then bump.meaning ctx else ctx.env sym }
+def ctxBump : Ctx := { ctx with env := fun sym =>
+    if sym = "bump" then bump.meaning ctx else ctx.env sym }
 
 example : (twice.meaning ctxBump [.u64 40] []).map (·.result) = some (.u64 42) := by decide
 
