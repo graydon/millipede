@@ -58,6 +58,17 @@ syntax (name := mpModuleShow) "#mp_module" : command
 /-- `mp module m` defines `m : Core.Module`, the current module's Millipede functions. -/
 syntax (name := mpModuleDef) "mp " "module " ident : command
 
+/-- `#mp_open` lists the theorems of the current module's Millipede functions that are not proved
+yet. -/
+syntax (name := mpOpen) "#mp_open" : command
+
+@[command_elab mpOpen] def elabMpOpen : CommandElab := fun stx => do
+  let lines := (moduleFns (← getEnv)).filterMap fun info =>
+    if info.openClaims.isEmpty then none
+    else some m!"{info.name}: {info.openClaims.map (info.name ++ ·)}"
+  if lines.isEmpty then logInfoAt stx "every theorem of this module's functions is proved"
+  else logInfoAt stx (MessageData.joinSep lines "\n")
+
 @[command_elab mpModuleShow] def elabMpModuleShow : CommandElab := fun stx => do
   let m ← liftCoreM currentModule
   logInfoAt stx m!"{repr m}"

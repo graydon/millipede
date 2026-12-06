@@ -319,6 +319,10 @@ def proveCore (info : FnInfo) (callees : List Name) : CommandElabM (List Message
     if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
         (← denoteTactic info callees) then
       left := left ++ [msg]
+  -- an unproved `denote_eq` is an open claim, which the audit lists
+  let claimName := denoteName ++ `Statement
+  if !(← hasTheorem denoteName) && !(← hasTheorem claimName) then
+    elabCommand (← `(public def $(rootIdent claimName) : Prop := $(mkCIdent (info.name ++ `DenoteEq))))
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
@@ -350,7 +354,9 @@ def proveCore (info : FnInfo) (callees : List Name) : CommandElabM (List Message
       else m!"`{denoteName}` is not proved"
     left := left ++ [m!"`{contractName}` is not proved, because {reason}"]
   let proved := (← hasTheorem safeName) && (← hasTheorem contractName)
-  modifyEnv fun env => fnExt.addEntry env { info with proved }
+  let openClaims ← [`spec, `denote_eq, `safe, `contract].filterM fun n => do
+    return !(← hasTheorem (info.name ++ n))
+  modifyEnv fun env => fnExt.addEntry env { info with proved, openClaims }
   return left
 
 /-- Prove the specification `f.spec` of the normal form with `tac` and tag it `@[spec]`. -/
@@ -573,7 +579,7 @@ def declareCost (info : FnInfo) (written? : Option Term) : CommandElabM FnInfo :
   let hint := if specMsg.isSome then
       [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
   unless msgs.isEmpty do
-    logInfoAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
+    logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
@@ -587,6 +593,6 @@ def declareCost (info : FnInfo) (written? : Option Term) : CommandElabM FnInfo :
     throwErrorAt id msg
   let msgs ← proveCore info info.callees
   unless msgs.isEmpty do
-    logInfoAt id m!"{MessageData.joinSep msgs "\n\n"}"
+    logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
 
 end Millipede.Meta

@@ -46,6 +46,8 @@ structure FnInfo where
   /-- whether the function calls an extern, directly or through its callees; such a function
   has no normal form, because its meaning depends on the world -/
   effectful : Bool := false
+  /-- the generated theorems not proved yet, among `spec`, `denote_eq`, `safe` and `contract` -/
+  openClaims : List Name := []
   deriving Inhabited
 
 /-- The extension that holds the record of every Millipede function, of this module and of the

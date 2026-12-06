@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Meta.Command
+public import Millipede.Meta.Derive
+public import Millipede.Meta.Module
 open Millipede
 
 set_option experimental.vcgen true
@@ -85,3 +86,4 @@ example : capped 1 = some 102 := by decide
 open Millipede.Core in
 example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ capped.core [.u64 1] [] =
     some ⟨.u64 102, [], []⟩ := by decide
+#mp_open
