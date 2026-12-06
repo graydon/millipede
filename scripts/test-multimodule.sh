@@ -457,6 +457,40 @@ mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
 end AgCross
 mp unit
 EOF
+# The exemption covers only the `Agrees` that `mp def` made and recorded. An extern has none, so a
+# hand-written definition under the name `e.Agrees`, carrying a fact about `h`'s body, is judged by
+# its value like any other, and AgForgedB's proof that cites it must be refused. The check catches
+# the seeded bug of exempting any `Agrees` by its name.
+cat >"$work/agrees/AgForged.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgForged
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.Agrees : {p : Prop // p} := ⟨h 2 = pure 7, by with_unfolding_all decide⟩
+end AgForged
+mp unit
+EOF
+cat >"$work/agrees/AgForgedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgForged
+set_option experimental.vcgen true
+namespace AgForgedB
+open AgForged
+mp def seven ensures result = 7 : UInt64 := h 2
+mp prove seven by
+  have hh : h 2 = pure 7 := e.Agrees.2
+  simp only [seven, seven.Pre, seven.Post]
+  rw [hh]; vcgen; all_goals simp
+end AgForgedB
+EOF
+forged_agrees=$(lean_outside "$work/agrees" AgForged AgForgedB)
+if ! echo "$forged_agrees" | grep -q "whose value is a statement about"; then
+  echo "test-multimodule: a hand-written \`Agrees\` carrying a fact about a body was cited: $forged_agrees"
+  status=1
+fi
 same=$(lean_outside "$work/agrees" AgSame)
 cross=$(lean_outside "$work/agrees" AgA AgCross)
 if echo "$same" | grep -q 'callsG.denote_eq'; then

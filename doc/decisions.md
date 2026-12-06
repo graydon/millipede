@@ -68,7 +68,9 @@ do what a C compiler would do, and preserve modularity.
   defines the function's `f.sig`. A function's declaration is read only from its own module's
   unit. So no module can forge another's interface, bounds or contract.
 - An imported definition is judged by its visible value as well as its type, with one exception:
-  `g.Agrees` as `mp def g` made it in `g`'s own module. It says what it means for a meaning to
+  `g.Agrees` as `mp def g` made it in `g`'s own module, which `mp def` records in the owned
+  contract registry and which has the type `FnMeaning → Prop`. A definition of that name that `mp`
+  did not make, as for an extern or an effectful function, which get none, is judged like any other. It says what it means for a meaning to
   agree with `g`, names `g` but nothing of its body, and every caller's `denote_eq` takes it, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a

@@ -538,8 +538,14 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
       let agreesOf? : Option Name :=
         if c.isStr && c.getString! == "Agrees" then some c.getPrefix else none
       if let some fn := agreesOf? then
-        if (findFn? env fn).isSome && env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig) then
-          continue
+        -- only the `Agrees` that `mp def` made and recorded in `fn`'s own module, with the type it
+        -- gives it; the record's import already requires `fn`'s module to have made it
+        let recorded := contractFn? env c == some fn && (findFn? env fn).isSome &&
+          env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig)
+        let shaped := match info.type with
+          | .forallE _ (.const ``Millipede.Core.FnMeaning []) (.sort .zero) _ => true
+          | _ => false
+        if recorded && shaped then continue
       -- any other imported definition is judged by its visible value too, which may carry a claim
       -- about a function and its proof even when its type names none
       if let some v := info.value? (allowOpaque := true) then
@@ -927,6 +933,9 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
       Prop :=
       ∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
         m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call))
+  -- record that `mp` made this `Agrees`, so that a proof may cite it from an importing module; a
+  -- definition of that name that `mp` did not make is judged like any other
+  modifyEnv fun env => recordContract env (name ++ `Agrees) name
   let hyps ← info.callees.toArray.mapM fun c => do
     let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
     `($(mkCIdent (c ++ `Agrees)) (env $(quote sym)))
