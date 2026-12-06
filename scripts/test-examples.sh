@@ -7,10 +7,10 @@
 # convention, runs every corpus through the executable and compares its output with those
 # results.
 #
-# The program Millipede/Examples/Upper.lean, a reactor, is linked with the C functions of
-# scripts/examples/sys.c and run on each input of scripts/examples/upper, and its output and exit
-# status are compared with those of the source reactor's run under an oracle that answers its
-# reads with the same input.
+# The reactors `upper` and `http` of Millipede/Examples are linked with the C functions of
+# scripts/examples/sys.c and run on each input of scripts/examples/upper and
+# scripts/examples/http, and their output and exit status are compared with those of the source
+# reactor's run under an oracle that answers its reads with the same input.
 #
 # The test then shows that it catches seeded bugs: `millipede-examples --seed` compiles `kindOf`
 # from a copy whose table holds 92 where it should hold 91, and `upper` with a copy of `upperOf`
@@ -40,33 +40,36 @@ run_examples() {
   done
 }
 
-# Link the program `upper` built into DIR with the C functions of scripts/examples/sys.c, run it
-# on each input of scripts/examples/upper and print the name of each input on which its output
-# or exit status differs from the source semantics'.
-run_upper() {
+# Link each reactor P built into DIR with the C functions of scripts/examples/sys.c, run it on
+# each input of scripts/examples/P and print P/NAME for each input NAME on which its output or
+# exit status differs from the source reactor's.
+run_reactors() {
   local dir=$1
   gcc -O1 -ffreestanding -fno-stack-protector -c -o "$dir/sys.o" "$corpus/sys.c" \
-    && gcc -nostdlib -static -o "$dir/upper.run" "$dir/upper.0.o" "$dir/upper.1.o" "$dir/sys.o" \
-    || { echo "upper-link"; return; }
-  for input in "$corpus"/upper/*.txt; do
-    name=$(basename "$input" .txt)
-    timeout 10 "$dir/upper.run" < "$input" > "$dir/upper/$name.got"
-    echo $? > "$dir/upper/$name.gotstatus"
-    if ! cmp -s "$dir/upper/$name.out" "$dir/upper/$name.got" \
-        || ! cmp -s "$dir/upper/$name.status" "$dir/upper/$name.gotstatus"; then
-      echo "upper/$name"
-    fi
+    || { echo "sys"; return; }
+  for program in upper http; do
+    gcc -nostdlib -static -o "$dir/$program.run" "$dir/$program.0.o" "$dir/$program.1.o" \
+      "$dir/sys.o" || { echo "$program-link"; continue; }
+    for input in "$corpus/$program"/*.txt; do
+      name=$(basename "$input" .txt)
+      timeout 10 "$dir/$program.run" < "$input" > "$dir/$program/$name.got"
+      echo $? > "$dir/$program/$name.gotstatus"
+      if ! cmp -s "$dir/$program/$name.out" "$dir/$program/$name.got" \
+          || ! cmp -s "$dir/$program/$name.status" "$dir/$program/$name.gotstatus"; then
+        echo "$program/$name"
+      fi
+    done
   done
 }
 
-failed=$(run_examples "$work/clean"; run_upper "$work/clean")
+failed=$(run_examples "$work/clean"; run_reactors "$work/clean")
 status=0
 for name in $failed; do
   echo "test-examples: $name differs from its normal form"
   diff "$work/clean/$name.expect" "$work/clean/$name.got" | head -5
   status=1
 done
-seeded=$(run_examples "$work/seeded" --seed; run_upper "$work/seeded")
+seeded=$(run_examples "$work/seeded" --seed; run_reactors "$work/seeded")
 if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1
