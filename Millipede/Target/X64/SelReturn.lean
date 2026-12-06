@@ -25,45 +25,38 @@ open Millipede.Lin (Loc)
 /-! ## Pops -/
 
 /-- What a run of pops leaves: `rsp` raised by eight bytes a word, each popped register holding
-its word, and everything else as it was. This is proof-only evidence. -/
+its word, and nothing else written. This is proof-only evidence. -/
 structure PoppedAll (top count : Nat) (regs : List Reg) (word : Nat → BitVec 64)
     (state final : MachState) : Prop where
   /-- `rsp` is raised -/
   rsp : final.regs .rsp = some (BitVec.ofNat 64 (top - 8 * count))
-  /-- every register not popped is kept -/
-  others : ∀ r, r ∉ regs → r ≠ .rsp → final.regs r = state.regs r
   /-- the register popped `j`-th holds the word at its place, when no register is popped twice -/
   popped : regs.Nodup → ∀ j (h : j < regs.length),
     final.regs regs[j] = some (word (count + regs.length - j - 1))
-  /-- the memory is kept -/
-  mem : final.mem = state.mem
-  /-- the marks of undefined bytes are kept -/
-  undef : final.undef = state.undef
-  /-- the events are kept -/
-  world : final.world = state.world
-  /-- the exit status is kept -/
-  exitStatus : final.exitStatus = state.exitStatus
+  /-- only `rsp` and the popped registers are written -/
+  writes : Writes (.rsp :: regs) [] state final
 
 /-- **Pops run.** From `rsp` at `top - 8 * n`, pops of registers other than `rsp`, from stack
-words that hold defined words, raise `rsp` and leave each popped register holding its word. The
-word at `top - 8 * (k + 1)` is `word k`. -/
-theorem pops_run (top : Nat) (fits : top < 2 ^ 64) (word : Nat → BitVec 64) :
+words that hold defined words, raise `rsp` and leave each popped register holding its word, with
+`rsp` in `[low, high]` before each pop when the range holds the `rsp` of every pop. The word at
+`top - 8 * (k + 1)` is `word k`. -/
+theorem pops_run (top : Nat) (fits : top < 2 ^ 64) (word : Nat → BitVec 64) {low high : Nat} :
     ∀ (regs : List Reg) (n : Nat) (state : MachState),
       state.regs .rsp = some (BitVec.ofNat 64 (top - 8 * n)) → regs.length ≤ n → 8 * n ≤ top →
-      (∀ r ∈ regs, r ≠ .rsp) →
+      low ≤ top - 8 * n → top - 8 * (n + 1 - regs.length) ≤ high → (∀ r ∈ regs, r ≠ .rsp) →
       (∀ j, j < regs.length →
         state.loadAt 8 (top - 8 * (n - j)) = some (some (word (n - j - 1)))) →
-      ∃ final, execStraight (regs.map .pop) state = some final ∧
+      ∃ final, RunsWith (RspIn low high) (regs.map .pop) state final ∧
         PoppedAll top (n - regs.length) regs word state final := by
   intro regs
   induction regs with
   | nil =>
-    intro n state held _ _ _ _
-    exact ⟨state, rfl, ⟨by simpa using held, fun _ _ _ => rfl, fun _ _ h => by simp at h, rfl, rfl,
-      rfl, rfl⟩⟩
+    intro n state held _ _ _ _ _ _
+    exact ⟨state, .nil state, by simpa using held, fun _ _ h => by simp at h,
+      (Writes.refl state).mono (by simp) (by simp)⟩
   | cons r rest ih =>
-    intro n state held len fitsN notRsp loads
-    simp only [List.length_cons] at len
+    intro n state held len fitsN lowOk highOk notRsp loads
+    simp only [List.length_cons] at len highOk
     have first := loads 0 (by simp)
     simp only [Nat.sub_zero] at first
     let raised : MachState :=
@@ -76,33 +69,32 @@ theorem pops_run (top : Nat) (fits : top < 2 ^ 64) (word : Nat → BitVec 64) :
     have runFirst : execPlain state state.rip (.pop r) = some raised := by
       simp [execPlain, MachState.pop, held, toNat, first, add, raised]
     have rNe := notRsp r (by simp)
-    have raisedRsp : raised.regs .rsp = some (BitVec.ofNat 64 (top - 8 * (n - 1))) := by
-      simp [raised, MachState.setRegOpt, MachState.setReg, Ne.symm rNe]
-    obtain ⟨final, runRest, popped⟩ := ih (n - 1) raised raisedRsp (by omega) (by omega)
-      (fun r' hr' => notRsp r' (by simp [hr']))
+    obtain ⟨final, runRest, popped⟩ := ih (n - 1) raised
+      (by simp [raised, MachState.setRegOpt, MachState.setReg, Ne.symm rNe]) (by omega) (by omega)
+      (by omega) (by omega) (fun r' hr' => notRsp r' (by simp [hr']))
       (fun j hj => by
         rw [show raised.loadAt 8 = state.loadAt 8 from rfl,
           show n - 1 - j = n - (j + 1) by omega]
         exact loads (j + 1) (by simp; omega))
-    refine ⟨final, by simp [execStraight, runFirst, runRest], ?_⟩
-    have raisedOthers : ∀ r', r' ≠ r → r' ≠ .rsp → raised.regs r' = state.regs r' := by
-      intro r' ne ne'; simp [raised, MachState.setRegOpt, MachState.setReg, ne, ne']
-    refine ⟨by rw [popped.rsp, List.length_cons, show n - 1 - rest.length = n - (rest.length + 1) by omega],
-      fun r' notIn ne => ?_, fun nodup j hj => ?_, popped.mem, popped.undef, popped.world,
-      popped.exitStatus⟩
-    · simp only [List.mem_cons, not_or] at notIn
-      rw [popped.others r' notIn.2 ne, raisedOthers r' notIn.1 ne]
-    · have restNodup := (List.nodup_cons.mp nodup)
-      cases j with
-      | zero =>
-        simp only [List.getElem_cons_zero]
-        rw [popped.others r restNodup.1 rNe]
-        simp [raised, MachState.setRegOpt]
-        congr 1; omega
-      | succ j =>
-        simp only [List.getElem_cons_succ]
-        rw [popped.popped restNodup.2 j (by simpa using hj)]
-        congr 2; simp; omega
+    have raisedWrites : Writes [.rsp, r] [] state raised :=
+      ((Writes.setReg state .rsp _).trans ((Writes.setReg _ r (word (n - 1)) :
+        Writes [r] [] _ (MachState.setRegOpt _ r (some _))).trans (Writes.rip _ state.rip))).mono
+        (by simp) (by simp)
+    refine ⟨final, (RunsWith.single (RspIn.ofNat held lowOk (by omega) (by omega))
+      runFirst).append runRest, by rw [popped.rsp, List.length_cons,
+        show n - 1 - rest.length = n - (rest.length + 1) by omega], fun nodup j hj => ?_,
+      (raisedWrites.trans popped.writes).mono (by simp +contextual) (by simp)⟩
+    have restNodup := (List.nodup_cons.mp nodup)
+    cases j with
+    | zero =>
+      simp only [List.getElem_cons_zero]
+      rw [popped.writes.regs r (by simp [restNodup.1, rNe])]
+      simp [raised, MachState.setRegOpt]
+      congr 1; omega
+    | succ j =>
+      simp only [List.getElem_cons_succ]
+      rw [popped.popped restNodup.2 j (by simpa using hj)]
+      congr 2; simp; omega
 
 /-! ## Lin's return and its pattern -/
 
@@ -163,12 +155,6 @@ theorem resultMoves_distinct (srcs : List Src) (few : srcs.length ≤ resultRegs
   | [_], _ => simp [resultRegs]
   | [_, _], _ => simp [resultRegs]
 
-theorem mem_resultMoves {srcs : List Src} {m : Move}
-    (hm : m ∈ (resultRegs.zip srcs).map fun (r, src) => ({ dst := .reg r, src } : Move)) :
-    ∃ r ∈ resultRegs, ∃ src ∈ srcs, m = { dst := .reg r, src } := by
-  obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
-  exact ⟨r, List.of_mem_zip hp |>.1, src, List.of_mem_zip hp |>.2, rfl⟩
-
 /-- **The result moves run.** At a `ret`, from a state that agrees with Lin, the parallel move of
 the result words leaves each in its result register, writing nothing but the result registers
 and the scratch registers, and keeps `rsp`. -/
@@ -188,75 +174,58 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
         st.regs .rsp = some frameAt.rsp := by
   let moves : List Move := (resultRegs.zip (vals.map (SelCtx.ofFn fn).src)).map
     fun (r, src) => { dst := .reg r, src }
-  let uses := Backend.usesOf (Lin.Instr.ret vals)
-  let known : List Spot := uses.map (SelCtx.ofFn fn).spot
+  let known : List Spot := (Backend.usesOf (Lin.Instr.ret vals)).map (SelCtx.ofFn fn).spot
   let spots : List Spot := [.reg .rax, .reg .rdx] ++ known ++ [.reg .r10]
   have reads := (liveAt selOk hget).reads
-  have usesOk : ∀ l ∈ uses, locOk fn l = true := fun l hl => live_locOk selOk (reads l hl)
   have resultReg : ∀ r ∈ resultRegs, r = .rax ∨ r = .rdx := by simp [resultRegs]
-  have apart : SpotsApart .r11 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ ?_ ?_
-    · intro r hr
-      simp only [spots, known, List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil,
-        or_false] at hr
-      rcases hr with ((e | e) | ⟨l, hl, e⟩) | e
-      · cases e; decide
-      · cases e; decide
-      · have := (spot_ok fn l (usesOk l hl) fits).1 r e; exact ⟨this.1, this.2.1⟩
-      · cases e; decide
-    · intro m hm
-      simp only [spots, known, List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil,
-        or_false] at hm
-      rcases hm with ((e | e) | ⟨l, hl, e⟩) | e
-      · cases e
-      · cases e
-      · exact (spot_ok fn l (usesOk l hl) fits).2 m e
-      · cases e
+  have useIn : ∀ v ∈ vals, ∀ l, v = .loc l → l ∈ Backend.usesOf (Lin.Instr.ret vals) :=
+    fun v hv l e => List.mem_flatMap.mpr ⟨v, hv, by simp [e, Backend.operandLocs]⟩
+  have apart : SpotsApart .r11 frameAt.rsp spots := .of_ok fun s hs => by
+    simp only [spots, known, List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil,
+      or_false] at hs
+    rcases hs with ((rfl | rfl) | ⟨l, hl, rfl⟩) | rfl
+    rotate_left 2
+    · exact spot_frameOk (live_locOk selOk (reads l hl)) fits
+    all_goals exact ⟨by decide, by decide⟩
   let store : Spot → BitVec 64 := fun s => (mach.spotValue s).getD 0
-  have holdsLoc : ∀ l ∈ uses, store ((SelCtx.ofFn fn).spot l) = lin.vals l := fun l hl => by
-    simp [store, agrees.live l (reads l hl)]
   have srcEval : ∀ v ∈ vals, ((SelCtx.ofFn fn).src v).eval store = Lin.Operand.eval lin.vals v := by
     intro v hv
     cases v with
-    | loc l =>
-      exact holdsLoc l (List.mem_flatMap.mpr ⟨.loc l, hv, by simp [Backend.operandLocs]⟩)
+    | loc l => simp [store, Src.eval, SelCtx.src, agrees.live l (reads l (useIn _ hv l rfl)),
+      Lin.Operand.eval]
     | imm value => rfl
-  have srcIn : ∀ v ∈ vals, ∀ s, (SelCtx.ofFn fn).src v = .loc s → s ∈ known := by
-    intro v hv s hs
-    cases v with
-    | loc l =>
-      simp only [SelCtx.src, Lin.Operand.loc.injEq] at hs
-      subst hs
-      exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨.loc l, hv, by simp [Backend.operandLocs]⟩)
-    | imm _ => cases hs
   let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
   obtain ⟨mach1, run, ⟨dsts, -, writes⟩⟩ := parallelMove_runs place moves
     { tempIn := by simp [place, spots]
       distinct := resultMoves_distinct _ (by simpa using few)
       noTemp := fun m hm e => by
-        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-        cases e; simp [resultRegs] at hr
+        obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
+        cases e; simpa [resultRegs] using (List.of_mem_zip hp).1
       srcsKnown := fun m hm s hs => by
-        obtain ⟨r, hr, src, hsrc, rfl⟩ := mem_resultMoves hm
-        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hsrc
-        exact srcIn v hv s hs }
+        obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
+        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp (List.of_mem_zip hp).2
+        cases v with
+        | loc l => cases hs; exact List.mem_map_of_mem (useIn _ hv l rfl)
+        | imm _ => cases hs }
     (state := mach) (store := store)
     { apart := apart
       knownIn := fun s hs => by simp [place, spots, hs]
       dstsIn := fun m hm => by
-        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-        rcases resultReg r hr with rfl | rfl <;> simp [place, spots]
-      writable := fun m hm word e => by obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm; cases e
+        obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
+        rcases resultReg r (List.of_mem_zip hp).1 with rfl | rfl <;> simp [place, spots]
+      writable := fun m hm word e => by obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm; cases e
       holds := fun s hs => by
         obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
         simp [store, agrees.live l (reads l hl)]
       held := agrees.rsp
       defined := agrees.defined }
     hcode
+  have dstReg : ∀ m ∈ moves, ∃ r, m.dst = .reg r ∧ (r = .rax ∨ r = .rdx) := fun m hm => by
+    obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
+    exact ⟨r, rfl, resultReg r (List.of_mem_zip hp).1⟩
   refine ⟨mach1, run, fun i h h' => ?_, writes.mono (fun r hr => ?_) (fun w hw => ?_),
     fun k st _ ran => ?_⟩
-  · have hm : moves[i]'(by simp [moves]; omega) ∈ moves := List.getElem_mem _
-    have := dsts _ hm
+  · have := dsts _ (List.getElem_mem (l := moves) (n := i) (by simp [moves]; omega))
     simp only [moves, List.getElem_map, List.getElem_zip] at this
     rw [srcEval _ (List.getElem_mem _)] at this
     simpa [MachState.spotValue] using this
@@ -264,18 +233,18 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
     rcases hr with rfl | rfl | ⟨_, ⟨m, hm, rfl⟩, hr⟩
     · simp [place]
     · simp [place]
-    · obtain ⟨r', hr', _, _, rfl⟩ := mem_resultMoves hm
-      simp only [Spot.regs, List.mem_singleton] at hr
+    · obtain ⟨r', e, hr'⟩ := dstReg m hm
+      rw [e, Spot.regs, List.mem_singleton] at hr
       subst hr
-      rcases resultReg _ hr' with rfl | rfl <;> simp
+      rcases hr' with rfl | rfl <;> simp
   · simp only [List.mem_flatMap, List.mem_map] at hw
     obtain ⟨_, ⟨m, hm, rfl⟩, hw⟩ := hw
-    obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm
-    simp [Spot.words] at hw
+    obtain ⟨r', e, -⟩ := dstReg m hm
+    simp [e, Spot.words] at hw
   · rw [execStraight_rsp (fun i hi => parallelMove_keepsRsp hcode (by decide) (by decide)
       (fun m hm r e => by
-        obtain ⟨r', hr', _, _, rfl⟩ := mem_resultMoves hm
-        cases e; rcases resultReg _ hr' with rfl | rfl <;> decide) i
+        obtain ⟨r', e', hr'⟩ := dstReg m hm
+        rw [e'] at e; cases e; rcases hr' with rfl | rfl <;> decide) i
       (List.mem_of_mem_take hi)) ran]
     exact agrees.rsp
 
@@ -286,15 +255,9 @@ def epilogueHead (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     (frame.savedRegs.reverse ++ [Reg.rbp]).map Instr.pop
 
-theorem epilogue_eq (frame : Frame) : epilogue frame = epilogueHead frame ++ [.ret] := by
-  simp [epilogue, epilogueHead]
-
-theorem savedRegs_nodup (fn : Lin.Fn (Loc Reg)) : (Frame.ofFn fn).savedRegs.Nodup :=
-  List.Nodup.sublist List.filter_sublist (by decide)
-
 /-- What the epilogue before its `ret` leaves: `rsp` at the return address, `rbp` and the saved
-registers holding the words the prologue pushed, and everything else as it was. This is
-proof-only evidence. -/
+registers holding the words the prologue pushed, and nothing else written. This is proof-only
+evidence. -/
 structure Restored (frame : Frame) (entry : MachState) (rsp : BitVec 64)
     (state final : MachState) : Prop where
   /-- `rsp` points at the return address -/
@@ -303,16 +266,8 @@ structure Restored (frame : Frame) (entry : MachState) (rsp : BitVec 64)
   rbp : final.regs Reg.rbp = some ((entry.regs Reg.rbp).getD 0)
   /-- each saved register holds its word at entry -/
   saved : ∀ r ∈ frame.savedRegs, final.regs r = some ((entry.regs r).getD 0)
-  /-- every other register is kept -/
-  others : ∀ r, r ∉ frame.savedRegs → r ≠ Reg.rbp → r ≠ Reg.rsp → final.regs r = state.regs r
-  /-- the memory is kept -/
-  mem : final.mem = state.mem
-  /-- the marks of undefined bytes are kept -/
-  undef : final.undef = state.undef
-  /-- the events are kept -/
-  world : final.world = state.world
-  /-- the exit status is kept -/
-  exitStatus : final.exitStatus = state.exitStatus
+  /-- only `rsp`, `rbp` and the saved registers are written -/
+  writes : Writes (.rsp :: .rbp :: frame.savedRegs) [] state final
 
 /-- **The epilogue runs up to its `ret`.** From the body's `rsp`, with the saved area holding the
 words the prologue pushed, releasing the body and popping the saved registers and `rbp` restores
@@ -326,62 +281,24 @@ theorem epilogue_run (fn : Lin.Fn (Loc Reg)) (entry state : MachState) (rsp : Bi
       a < rsp.toNat + 8 → state.mem.bytes a = (pushedMem entry.mem rsp.toNat 0
         ((Reg.rbp :: (Frame.ofFn fn).savedRegs).map fun r => (entry.regs r).getD 0)).bytes a)
     (defined : ∀ a, state.undef a = false) :
-    ∃ final, execStraight (epilogueHead (Frame.ofFn fn)) state = some final ∧
-      Restored (Frame.ofFn fn) entry rsp state final ∧
-      BeforeEach (epilogueHead (Frame.ofFn fn)) state
-        (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8)) := by
-  have savedLen := savedRegs_length (Frame.ofFn fn)
-  have bodyLe : (Frame.ofFn fn).bodyBytes + 8 * (Frame.ofFn fn).savedRegs.length + 16 =
-      (Frame.ofFn fn).stackBytes := by
-    unfold Frame.stackBytes Frame.rbpOffset; omega
+    ∃ final, RunsWith (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8))
+        (epilogueHead (Frame.ofFn fn)) state final ∧ Restored (Frame.ofFn fn) entry rsp state final := by
+  have stack := stackBytes_eq (Frame.ofFn fn)
   let words : List (BitVec 64) :=
     (Reg.rbp :: (Frame.ofFn fn).savedRegs).map fun r => (entry.regs r).getD 0
   let count := (Frame.ofFn fn).savedRegs.length + 1
-  have wordsLen : words.length = count := by simp [words, count]
   let popped : List Reg := (Frame.ofFn fn).savedRegs.reverse ++ [Reg.rbp]
   have poppedLen : popped.length = count := by simp [popped, count]
-  have inBounds : ∀ (st : MachState) (n : Nat), st.regs .rsp = some (BitVec.ofNat 64 n) →
-      rsp.toNat + 8 - (Frame.ofFn fn).stackBytes ≤ n → n ≤ rsp.toNat + 8 →
-      RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8) st := fun st n h lo hi =>
-    ⟨_, h, by simp only [BitVec.toNat_ofNat]; omega, by simp only [BitVec.toNat_ofNat]; omega⟩
   -- release the body
-  obtain ⟨released, runAdd, releasedRsp, releasedRegs, releasedMem, releasedUndef, releasedWorld,
-      releasedExit, beforeAdd⟩ : ∃ released,
-      execStraight (if (Frame.ofFn fn).bodyBytes = 0 then [] else
-        [.aluRI .add .rsp (Frame.ofFn fn).bodyBytes]) state = some released ∧
-      released.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) ∧
-      (∀ r, r ≠ .rsp → released.regs r = state.regs r) ∧ released.mem = state.mem ∧
-      released.undef = state.undef ∧ released.world = state.world ∧
-      released.exitStatus = state.exitStatus ∧
-      BeforeEach (if (Frame.ofFn fn).bodyBytes = 0 then [] else
-        [.aluRI .add .rsp (Frame.ofFn fn).bodyBytes]) state
-        (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8)) := by
-    by_cases noBody : (Frame.ofFn fn).bodyBytes = 0
-    · refine ⟨state, by simp [noBody, execStraight], by rw [held]; congr 2; omega,
-        fun _ _ => rfl, rfl, rfl, rfl, rfl, fun k st hk => by simp [noBody] at hk⟩
-    · have add : BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int) =
-          BitVec.ofNat 64 (rsp.toNat - 8 * count) := by
-        apply BitVec.eq_of_toNat_eq
-        simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt, count]
-        omega
-      let released : MachState :=
-        { state.setReg .rsp (BitVec.ofNat 64 (rsp.toNat - 8 * count)) with
-          flags := (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
-            (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).flags,
-          rip := state.rip }
-      have run : execPlain state state.rip (.aluRI .add .rsp (Frame.ofFn fn).bodyBytes) =
-          some released := by
-        simp only [execPlain, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
-          released, Option.some.injEq]
-        rw [show (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
-          (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).value =
-          some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) by rw [← add]; rfl]
-      refine ⟨released, by simp only [noBody, ite_false, execStraight, run, Option.bind_some], ?_, ?_,
-        rfl, rfl, rfl, rfl, ?_⟩
-      · simp [released, MachState.setReg]
-      · intro r ne; simp [released, MachState.setReg, ne]
-      · simp only [noBody, ite_false]
-        exact .single _ (inBounds _ _ held (by omega) (by omega))
+  obtain ⟨released, runAdd, releasedRsp, releasedWrites⟩ := adjustRsp_run (op := .add)
+    (bytes := (Frame.ofFn fn).bodyBytes) (low := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+    (high := rsp.toNat + 8) held (b := rsp.toNat - 8 * count)
+    (by
+      simp only [AluOp.eval, Option.some.injEq]
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_add, BitVec.toNat_ofNat, count]
+      omega)
+    (by omega) (by omega) (by omega) (by omega)
   -- pop the saved registers and `rbp`
   have notRsp : ∀ r ∈ popped, r ≠ .rsp := by
     intro r hr
@@ -389,35 +306,32 @@ theorem epilogue_run (fn : Lin.Fn (Loc Reg)) (entry state : MachState) (rsp : Bi
     rcases hr with hr | rfl
     · exact (calleeSaved_ne (savedRegs_ok fn r hr)).1
     · decide
-  have loads : ∀ (k j : Nat), j < k → k ≤ count →
-      released.loadAt 8 (rsp.toNat - 8 * (count - j)) =
-        some (some (words.getD (count - j - 1) 0)) := by
-    intro k j hj hk
-    rw [MachState.loadAt_eq (by
-        rw [releasedMem]
-        exact Memory.readable_of_writable (Memory.writable_sub writable (by omega) (by omega)))
-      (fun i _ => by rw [releasedUndef, defined])]
-    rw [releasedMem, Memory.readNat_congr (mem := pushedMem entry.mem rsp.toNat 0 words)
-      (fun i lt => savedBytes _ (by omega) (by omega))]
-    have := pushedMem_readNat entry.mem rsp.toNat 0 words (count - j - 1) (by omega) (by omega)
-    rw [show rsp.toNat - 8 * (count - j) = rsp.toNat - 8 * (0 + (count - j - 1) + 1) by
-      congr 1; omega, this, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
-    simp
-  have releasedHeld : released.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) :=
-    releasedRsp
-  obtain ⟨final, runPops, done⟩ := pops_run rsp.toNat (by omega) (fun k => words.getD k 0) popped
-    count released releasedHeld (by omega) (by omega) notRsp
-    (fun j hj => loads popped.length j hj (by omega))
+  have releasedDefined := releasedWrites.defined defined
+  obtain ⟨final, runPops, done⟩ := pops_run rsp.toNat (by omega) (fun k => words.getD k 0)
+    (low := rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (high := rsp.toNat + 8) popped count
+    released releasedRsp (by omega) (by omega) (by omega) (by omega) notRsp fun j hj => by
+      rw [MachState.loadAt_eq (by
+          rw [releasedWrites.mem_eq]
+          exact Memory.readable_of_writable (Memory.writable_sub writable (by omega) (by omega)))
+        (fun i _ => releasedDefined _)]
+      rw [releasedWrites.mem_eq, Memory.readNat_congr (mem := pushedMem entry.mem rsp.toNat 0 words)
+        (fun i lt => savedBytes _ (by omega) (by omega))]
+      rw [show rsp.toNat - 8 * (count - j) = rsp.toNat - 8 * (0 + (count - j - 1) + 1) by
+        congr 1; omega, pushedMem_readNat entry.mem rsp.toNat 0 words (count - j - 1)
+          (by simp [words]; omega) (by simp [words]; omega), List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem (by simp [words]; omega)]
+      simp
   have nodup : popped.Nodup := by
-    refine List.nodup_append.mpr ⟨List.pairwise_reverse.mpr ((savedRegs_nodup fn).imp
-      fun h e => h e.symm), by simp, fun r hr r' hr' e => ?_⟩
-    simp only [List.mem_reverse] at hr
-    simp only [List.mem_singleton] at hr'
-    subst hr' e
-    exact (calleeSaved_ne (savedRegs_ok fn _ hr)).2 rfl
+    refine List.nodup_append.mpr ⟨List.pairwise_reverse.mpr (
+      (List.Nodup.sublist List.filter_sublist (by decide) : (Frame.ofFn fn).savedRegs.Nodup).imp
+        fun h e => h e.symm), by simp, fun r hr r' hr' e => ?_⟩
+    cases List.mem_singleton.mp hr'
+    subst e
+    exact (calleeSaved_ne (savedRegs_ok fn _ (List.mem_reverse.mp hr))).2 rfl
   have get := done.popped nodup
-  refine ⟨final, ?_, ⟨?_, ?_, fun r hr => ?_, fun r notSaved ne ne' => ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
-  · simp only [epilogueHead, execStraight_append, runAdd, Option.bind_some]; exact runPops
+  refine ⟨final, ?_, ⟨?_, ?_, fun r hr => ?_, (releasedWrites.trans done.writes).mono
+    (by simp only [popped]; grind) (by simp)⟩⟩
+  · simp only [epilogueHead]; exact runAdd.append runPops
   · rw [done.rsp, poppedLen, Nat.sub_self, Nat.mul_zero, Nat.sub_zero]; simp
   · have at_ : popped[count - 1]'(by omega) = Reg.rbp := by
       simp only [popped]
@@ -438,23 +352,6 @@ theorem epilogue_run (fn : Lin.Fn (Loc Reg)) (entry state : MachState) (rsp : Bi
       ((Frame.ofFn fn).savedRegs.length - 1 - j) - 1 = j + 1 by omega] at this
     rw [this]
     simp [words, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj]
-  · rw [done.others r (by simp [popped, notSaved, ne]) ne', releasedRegs r ne']
-  · rw [done.mem, releasedMem]
-  · rw [done.undef, releasedUndef]
-  · rw [done.world, releasedWorld]
-  · rw [done.exitStatus, releasedExit]
-  · -- `rsp` before each instruction
-    simp only [epilogueHead]
-    refine beforeAdd.append runAdd fun k st hk ran => ?_
-    rw [← List.map_take] at ran
-    have takeLen : (popped.take k).length = k := by simp at hk; simp; omega
-    obtain ⟨st', ran', done'⟩ := pops_run rsp.toNat (by omega) (fun k => words.getD k 0)
-      (popped.take k) count released releasedHeld (by simp; omega) (by omega)
-      (fun r hr => notRsp r (List.mem_of_mem_take hr))
-      (fun j hj => loads k j (by simp at hj; omega) (by simp at hk; omega))
-    rw [ran', Option.some.injEq] at ran
-    subst ran
-    exact inBounds _ _ done'.rsp (by rw [takeLen]; omega) (by omega)
 
 /-! ## The return -/
 
@@ -470,19 +367,13 @@ theorem loadAt_value {state : MachState} {addr : Nat} {value : BitVec 64}
     · exact (Option.some.inj h).symm
   · cases h
 
-theorem leaveFrame_readable {mem : Memory} {addr bytes a : Nat}
-    (h : (leaveFrame mem addr bytes).readable a 1 = true) : mem.readable a 1 = true := by
-  simp only [leaveFrame, Memory.readable, List.all_eq_true, List.any_eq_true] at h ⊢
-  intro i hi
-  obtain ⟨r, hr, c⟩ := h i hi
-  exact ⟨r, List.mem_of_mem_erase hr, c⟩
-
-theorem leaveFrame_writable {mem : Memory} {addr bytes a : Nat}
-    (h : (leaveFrame mem addr bytes).writable a 1 = true) : mem.writable a 1 = true := by
-  simp only [leaveFrame, Memory.writable, List.all_eq_true, List.any_eq_true] at h ⊢
-  intro i hi
-  obtain ⟨r, hr, c⟩ := h i hi
-  exact ⟨r, List.mem_of_mem_erase hr, c⟩
+/-- Leaving the frame only drops a region, so what may be read or written after is so before. -/
+theorem leaveFrame_access {mem : Memory} {addr bytes a : Nat} :
+    ((leaveFrame mem addr bytes).readable a 1 = true → mem.readable a 1 = true) ∧
+      ((leaveFrame mem addr bytes).writable a 1 = true → mem.writable a 1 = true) := by
+  constructor <;>
+    simp only [leaveFrame, Memory.readable, Memory.writable, List.all_eq_true, List.any_eq_true] <;>
+    exact fun h i hi => let ⟨r, hr, c⟩ := h i hi; ⟨r, List.mem_of_mem_erase hr, c⟩
 
 /-- **A return gives back what Lin returns.** From a machine state that agrees with a Lin state
 at a `ret`, at the address of its pattern, the machine runs the epilogue and returns as
@@ -519,16 +410,15 @@ theorem selectReturn :
   have noWrap := ok.noWrap
   have needLe : (Frame.ofFn fn).stackBytes ≤ stackNeed placement fn := by
     simp only [stackNeed]; omega
-  have savedLen := savedRegs_length (Frame.ofFn fn)
-  have dataBelow := (Frame.ofFn fn).data_below_saved
-  have bodyLe : (Frame.ofFn fn).bodyBytes + 8 * (Frame.ofFn fn).savedRegs.length + 16 =
-      (Frame.ofFn fn).stackBytes := by
-    unfold Frame.stackBytes Frame.rbpOffset; omega
+  have stack := stackBytes_eq (Frame.ofFn fn)
   have frameRsp : frameAt.rsp.toNat = rsp.toNat + 8 - (Frame.ofFn fn).stackBytes := by
     simp only [frameAt, FrameAt.ofEntry, BitVec.toNat_ofNat]; omega
   have stackRange : ∀ a, inRange frameAt.low (frameAt.top - frameAt.low) a =
       inRange (rsp.toNat + 8 - stackNeed placement fn) (stackNeed placement fn) a := fun a => by
     simp only [frameAt, FrameAt.ofEntry]; congr 1; omega
+  have savedKept : ∀ a, rsp.toNat + 8 - (Frame.ofFn fn).stackBytes + (Frame.ofFn fn).bodyBytes ≤ a →
+      a < rsp.toNat + 8 → mach.mem.bytes a = frameAt.saved a := fun a lo hi =>
+    agrees.savedKept a (by simp only [FrameAt.savedArea, inRange_true, frameRsp, ctxFrame]; omega)
   -- Lin returns at a `ret`, whose pattern is the result moves and the epilogue
   obtain ⟨vals, hget, outResults, outMem, outWorld⟩ := step_returned hstep
   obtain ⟨pat, hpat, -, hat, -⟩ := pattern_at hsel hget
@@ -536,31 +426,23 @@ theorem selectReturn :
   simp only [List.length_map] at few
   obtain ⟨moved, runMoves, results, writes, rspMoves⟩ :=
     return_moves fn instrs selOk fits frameAt lin mach agrees vals hget code hmoves few
-  have movedRsp : moved.regs .rsp = some frameAt.rsp := (writes.regs .rsp (by decide)).trans agrees.rsp
-  have movedRegions : moved.mem.regions = entry.mem.regions := writes.regions.trans agrees.regions
-  have movedBytes : ∀ a, moved.mem.bytes a = mach.mem.bytes a := fun a => writes.bytes a (by simp)
-  obtain ⟨restored, runEpi, done, beforeEpi⟩ := epilogue_run fn entry moved rsp movedRsp (by omega)
-    noWrap
+  have machRegions : mach.mem.regions = entry.mem.regions := agrees.regions
+  have movedRegions : moved.mem.regions = entry.mem.regions := writes.regions.trans machRegions
+  have movedMem := writes.mem_eq
+  obtain ⟨restored, ⟨runEpi, beforeEpi⟩, done⟩ := epilogue_run fn entry moved rsp
+    ((writes.regs .rsp (by decide)).trans agrees.rsp) (by omega) noWrap
     (by
       rw [writable_of_regions movedRegions]
       exact Memory.writable_sub room.2 (by omega) (by omega))
-    (fun a lo hi => by
-      rw [movedBytes, agrees.savedKept a (by
-        simp only [FrameAt.savedArea, inRange_true, frameRsp, ctxFrame]
-        omega)]
-      rfl)
+    (fun a lo hi => by rw [movedMem, savedKept a lo hi]; rfl)
     (writes.defined agrees.defined)
+  have restoredMem : restored.mem = mach.mem := done.writes.mem_eq.trans movedMem
+  have restoredDefined := done.writes.defined (writes.defined agrees.defined)
   -- the moves and the epilogue up to the `ret` run in `stepCode`, and so on the machine
   let start := patternStart fn lin.pc
   let piece := code ++ epilogueHead (Frame.ofFn fn)
   have patEq : code ++ epilogue (SelCtx.ofFn fn).frame = piece ++ [.ret] := by
-    simp [piece, ctxFrame, epilogue_eq]
-  have inRsp : ∀ st : MachState, st.regs .rsp = some frameAt.rsp →
-      RspIn frameAt.low frameAt.top st := fun st h =>
-    ⟨_, h, by rw [frameRsp]; show rsp.toNat + 8 - stackNeed placement fn ≤ _; omega,
-      by rw [frameRsp]; show _ ≤ rsp.toNat + 8; omega⟩
-  have runPiece : execStraight piece mach = some restored := by
-    simp only [piece, execStraight_append, runMoves, Option.bind_some, runEpi]
+    simp [piece, ctxFrame, epilogue, epilogueHead]
   have steps := codeSteps_straight instrs frameAt.low frameAt.top piece start mach restored
     (by
       intro i hi
@@ -577,36 +459,23 @@ theorem selectReturn :
       congr 1
       rw [List.getElem_of_eq patEq]
       exact List.getElem_append_left h)
-    (fun k st hk ran => by
-      have before : BeforeEach piece mach (RspIn frameAt.low frameAt.top) :=
-        BeforeEach.append (fun k st hk ran => inRsp st (rspMoves k st hk ran)) runMoves
-          fun k st hk ran => (beforeEpi k st hk ran).widen
-            (show rsp.toNat + 8 - stackNeed placement fn ≤ _ by omega)
-      exact before k st hk ran)
-    runPiece
-  have restoredIn : RspIn frameAt.low frameAt.top restored :=
-    ⟨rsp, done.rspAt, by simp [frameAt, FrameAt.ofEntry]; omega,
-      by simp [frameAt, FrameAt.ofEntry]⟩
+    (BeforeEach.append (fun k st hk ran => ⟨_, rspMoves k st hk ran,
+        by rw [frameRsp]; show rsp.toNat + 8 - stackNeed placement fn ≤ _; omega,
+        by rw [frameRsp]; show _ ≤ rsp.toNat + 8; omega⟩) runMoves
+      fun k st hk ran => (beforeEpi k st hk ran).widen
+        (show rsp.toNat + 8 - stackNeed placement fn ≤ _ by omega))
+    (by simp only [piece, execStraight_append, runMoves, Option.bind_some, runEpi])
   obtain ⟨count, machine, within⟩ := steps.machine (env := env) hasm hpatch hpiece hcode
-    agrees.running restoredIn
-  have machEq : { mach with rip := codeAddr placement asm start } = mach := by
-    rw [show codeAddr placement asm start = mach.rip from hrip.symm]
-  rw [machEq] at machine within
-  -- the `ret`
+    agrees.running ⟨rsp, done.rspAt, by simp [frameAt, FrameAt.ofEntry]; omega,
+      by simp [frameAt, FrameAt.ofEntry]⟩
+  rw [show { mach with rip := codeAddr placement asm start } = mach by
+    rw [show codeAddr placement asm start = mach.rip from hrip.symm]] at machine within
+  -- the `ret`, to the return address where the prologue found it
   let retIndex := start + piece.length
-  have hgetRet : instrs[retIndex]? = some .ret := by
-    rw [hat piece.length (by rw [patEq]; simp)]
-    congr 1
-    rw [List.getElem_of_eq patEq]
-    simp
   let atRet : MachState := { restored with rip := codeAddr placement asm retIndex }
-  have restoredMem : restored.mem = moved.mem := done.mem
-  have codeAtRet : CodeIn env atRet.mem placement.code :=
-    CodeIn.of_kept hcode ⟨by simp [atRet, restoredMem, movedRegions, agrees.regions, frameAt,
-      FrameAt.ofEntry], fun a _ => by simp [atRet, restoredMem, movedBytes]⟩
+  have codeAtRet : CodeIn env atRet.mem placement.code := by
+    rw [show atRet.mem = mach.mem from restoredMem]; exact hcode
   have placedAt := codeAtRet _ hpiece
-  have atRetRsp : atRet.regs .rsp = some rsp := done.rspAt
-  -- the return address is where the prologue found it
   have entryAddr : entry.addr (rspMem 0) = some rsp.toNat := by
     rw [addr_wordAddr ok.rspAt rfl]; simp [rspMem, wordAddr]
   have entryLoad : entry.loadAt 8 rsp.toNat = some (some retAddr) := by
@@ -617,106 +486,94 @@ theorem selectReturn :
     | some v => simp only [h, Option.bind_some] at this; rw [this]
   have retWord : atRet.loadAt 8 rsp.toNat = some (some retAddr) := by
     rw [MachState.loadAt_eq (by
-        rw [show atRet.mem = moved.mem from restoredMem]
-        rw [Memory.readable_of_writable (Memory.writable_sub (by
-          rw [writable_of_regions movedRegions]; exact room.2) (by omega) (by omega))])
-      (fun i _ => by
-        show restored.undef _ = false
-        rw [done.undef]; exact writes.defined agrees.defined _), loadAt_value entryLoad]
+        rw [show atRet.mem = mach.mem from restoredMem, Memory.readable_of_writable
+          (Memory.writable_sub (by rw [writable_of_regions machRegions]; exact room.2)
+            (by omega) (by omega))])
+      (fun i _ => show atRet.undef _ = false from restoredDefined _), loadAt_value entryLoad]
     rw [show atRet.mem.readNat rsp.toNat 8 = entry.mem.readNat rsp.toNat 8 from
       Memory.readNat_congr fun i lt => by
         show restored.mem.bytes _ = _
-        rw [restoredMem, movedBytes, agrees.savedKept _ (by
-          simp only [FrameAt.savedArea, inRange_true, frameRsp, ctxFrame]; omega)]
+        rw [restoredMem, savedKept _ (by omega) (by omega)]
         exact pushedMem_bytes_apart _ _ _ _ _ (by omega) (by simp; omega)]
   have running : restored.exitStatus = none := by
-    rw [done.exitStatus, writes.exitStatus, agrees.running]
+    rw [done.writes.exitStatus, writes.exitStatus, agrees.running]
   let final : MachState := { atRet.setReg .rsp (rsp + 8) with rip := retAddr }
-  have stepRet : step env atRet = some final := by
+  have stepRet : stepN env 1 atRet = some final := by
     have layout := asm.layout_of_holds instrs (assemble_holds instrs asm hasm)
-    rw [step_at layout hpatch ⟨placedAt.1, placedAt.2, placedAt.3, placedAt.4⟩ placedAt.4 running rfl
-      hgetRet (by simp) rfl rfl]
-    simp [exec, execPlain, MachState.pop, atRetRsp, retWord, final]
+    show (step env atRet).bind (stepN env 0) = _
+    have hgetRet : instrs[retIndex]? = some .ret := by
+      rw [hat piece.length (by rw [patEq]; simp)]
+      congr 1
+      rw [List.getElem_of_eq patEq]
+      simp
+    rw [step_at layout hpatch ⟨placedAt.1, placedAt.2, placedAt.3, placedAt.4⟩ placedAt.4 running
+      rfl hgetRet (by simp) rfl rfl]
+    simp [exec, execPlain, MachState.pop, done.rspAt, atRet, retWord, final, stepN]
   have finalRegs : ∀ r, r ≠ .rsp → final.regs r = restored.regs r := fun r ne => by
     simp [final, atRet, MachState.setReg, ne]
-  have finalBytes : ∀ a, final.mem.bytes a = mach.mem.bytes a := fun a => by
-    show restored.mem.bytes a = _; rw [restoredMem, movedBytes]
-  have finalRegions : final.mem.regions = mach.mem.regions := by
-    show restored.mem.regions = _; rw [restoredMem, writes.regions]
   have outside : ∀ a, inRange (rsp.toNat + 8 - stackNeed placement fn) (stackNeed placement fn) a =
       false → frameAt.hidden (SelCtx.ofFn fn).frame a = callerHidden a := fun a h => by
     simp only [FrameAt.hidden, stackRange, h]; rfl
-  refine ⟨count + 1, final, ?_, ?_, ?_⟩
-  · rw [stepN_add, machine]
-    show (step env atRet).bind (stepN env 0) = _
-    rw [stepRet]; rfl
-  · refine within.append machine (RspWithin.upToOne ⟨rsp, atRetRsp, ?_, ?_⟩
-      (by show (step env atRet).bind (stepN env 0) = _; rw [stepRet]; rfl) (Nat.le_refl 1)
-      ⟨rsp + 8, by simp [final, MachState.setReg], ?_, ?_⟩)
+  refine ⟨count + 1, final, by rw [stepN_add, machine, Option.bind_some]; exact stepRet, ?_, ?_⟩
+  · refine within.append machine (RspWithin.upToOne ⟨rsp, done.rspAt, ?_, ?_⟩ stepRet
+      (Nat.le_refl 1) ⟨rsp + 8, by simp [final, MachState.setReg], ?_, ?_⟩)
     all_goals simp [frameAt, FrameAt.ofEntry, BitVec.toNat_add]
     all_goals omega
-  · refine
-      { rip := rfl
-        running := running
-        rspPopped := by simp [final, MachState.setReg]
-        saved := fun r hr => ?_
-        results := fun i h h' => ?_
-        world := by
-          show restored.world = _
-          rw [done.world, writes.world, agrees.world, outWorld]
-        mem := fun a out => ?_
-        regions := by rw [finalRegions, agrees.regions]; rfl
-        defined := fun a => by
-          show restored.undef a = false
-          rw [done.undef]; exact writes.defined agrees.defined a
-        readable := fun a h => ?_
-        writable := fun a h => ?_ }
-    · -- `rbp` and the callee-saved registers are as at entry
-      have defined := ok.savedDefined r hr
-      simp only [List.mem_cons] at hr
-      rcases hr with rfl | callee
-      · rw [finalRegs _ (by decide), done.rbp]
-        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp defined
-        simp [hv]
-      · obtain ⟨ne, ne'⟩ := calleeSaved_ne callee
-        rw [finalRegs r ne]
-        by_cases saved : r ∈ (Frame.ofFn fn).savedRegs
-        · rw [done.saved r saved]
-          obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp defined
-          simp [hv]
-        · rw [done.others r saved ne' ne, writes.regs r (by
-            simp only [calleeSaved, List.mem_cons, List.not_mem_nil, or_false] at callee
-            rcases callee with rfl | rfl | rfl | rfl | rfl <;> decide),
-            agrees.unsavedKept r callee saved]
-          rfl
-    · -- the result words are in `rax` and `rdx`
-      have hv : i < vals.length := by
-        rw [outResults] at h; simpa [Lin.Operand.evalList] using h
-      have key : ∀ r ∈ resultRegs, r ∉ (Frame.ofFn fn).savedRegs ∧ r ≠ .rsp ∧ r ≠ .rbp := by
-        intro r hr
-        simp only [resultRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
-        refine ⟨fun hs => ?_, ?_, ?_⟩ <;> rcases hr with rfl | rfl <;>
-          first | decide | (have := savedRegs_ok fn _ hs; simp [calleeSaved] at this)
-      obtain ⟨notSaved, ne1, ne2⟩ := key _ (List.getElem_mem h')
-      rw [finalRegs _ ne1, done.others _ notSaved ne2 ne1, results i hv h']
-      simp [outResults, Lin.Operand.evalList]
-    · -- memory outside the call's stack is Lin's, or the entry's where the caller hides it
-      rw [finalBytes]
-      by_cases caller : callerHidden a = true
-      · simp only [caller, ↓reduceIte]
-        exact agrees.callerKept a caller (by rw [stackRange]; exact out)
-      · simp only [caller, Bool.false_eq_true, ↓reduceIte]
-        rw [agrees.mem.agree a (by rw [outside a out]; simpa using caller), outMem]
-        rfl
-    · -- what Lin may read after leaving is outside the stack and visible on the machine
-      rw [outMem] at h
-      have outStack := agrees.leaveView a h
-      obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_readable h)
-      rw [stackRange] at outStack
-      refine ⟨by simpa [Memory.readable, finalRegions] using readable, ?_⟩
-      rw [← outside a outStack]; exact notHidden
-    · rw [outMem] at h
-      have := agrees.mem.writable a (leaveFrame_writable h)
-      simpa [Memory.writable, finalRegions] using this
+  refine
+    { rip := rfl
+      running := running
+      rspPopped := by simp [final, MachState.setReg]
+      saved := fun r hr => ?_
+      results := fun i h h' => ?_
+      world := by
+        show restored.world = _
+        rw [done.writes.world, writes.world, agrees.world, outWorld]
+      mem := fun a out => ?_
+      regions := by show restored.mem.regions = _; rw [restoredMem, agrees.regions]; rfl
+      defined := restoredDefined
+      readable := fun a h => ?_
+      writable := fun a h => ?_ }
+  · -- `rbp` and the callee-saved registers are as at entry
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (ok.savedDefined r hr)
+    rcases List.mem_cons.mp hr with rfl | callee
+    · rw [finalRegs _ (by decide), done.rbp, hv]; rfl
+    obtain ⟨ne, ne'⟩ := calleeSaved_ne callee
+    rw [finalRegs r ne]
+    by_cases saved : r ∈ (Frame.ofFn fn).savedRegs
+    · rw [done.saved r saved, hv]; rfl
+    · rw [done.writes.regs r (by simp [saved, ne, ne']), writes.regs r (by
+        simp only [calleeSaved, List.mem_cons, List.not_mem_nil, or_false] at callee
+        rcases callee with rfl | rfl | rfl | rfl | rfl <;> decide),
+        agrees.unsavedKept r callee saved]
+      rfl
+  · -- the result words are in `rax` and `rdx`
+    have hv : i < vals.length := by
+      rw [outResults] at h; simpa [Lin.Operand.evalList] using h
+    have key : ∀ r ∈ resultRegs, r ∉ (Frame.ofFn fn).savedRegs ∧ r ≠ .rsp ∧ r ≠ .rbp := by
+      intro r hr
+      simp only [resultRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+      refine ⟨fun hs => ?_, ?_, ?_⟩ <;> rcases hr with rfl | rfl <;>
+        first | decide | (have := savedRegs_ok fn _ hs; simp [calleeSaved] at this)
+    obtain ⟨notSaved, ne1, ne2⟩ := key _ (List.getElem_mem h')
+    rw [finalRegs _ ne1, done.writes.regs _ (by simp [notSaved, ne1, ne2]), results i hv h']
+    simp [outResults, Lin.Operand.evalList]
+  · -- memory outside the call's stack is Lin's, or the entry's where the caller hides it
+    show restored.mem.bytes a = _
+    rw [restoredMem]
+    by_cases caller : callerHidden a = true
+    · simp only [caller, ↓reduceIte]
+      exact agrees.callerKept a caller (by rw [stackRange]; exact out)
+    · simp only [caller, Bool.false_eq_true, ↓reduceIte]
+      rw [agrees.mem.agree a (by rw [outside a out]; simpa using caller), outMem]
+      rfl
+  · -- what Lin may read after leaving is outside the stack and visible on the machine
+    rw [outMem] at h
+    have outStack := agrees.leaveView a h
+    obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_access.1 h)
+    rw [stackRange] at outStack
+    refine ⟨by simpa [Memory.readable, restoredMem, final, atRet, MachState.setReg] using readable, ?_⟩
+    rw [← outside a outStack]; exact notHidden
+  · rw [outMem] at h
+    simpa [Memory.writable, restoredMem, final, atRet, MachState.setReg] using agrees.mem.writable a (leaveFrame_access.2 h)
 
 end Millipede.X64

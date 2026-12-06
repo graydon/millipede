@@ -11,25 +11,16 @@ public import Millipede.Backend.Realise
 `SelectCorrect` says what selection achieves, and `select_correct` in `SelCompose.lean` proves
 it: the assembled code of a selected Lin function, placed in memory and run by the machine model
 from an entry under the C convention, returns to its caller as the Lin function returns, for every
-placement of the stack. To return as Lin does is
-to put the result words in `rax` and `rdx`, keep `rsp`, `rbp` and the callee-saved registers, make
-the same extern calls, and change memory as Lin changes it, except for the stack below the return
-address, which the call may use. A function realises a meaning when it does this from every entry
-for which the meaning gives an outcome, and `Realises` says so. The statement assumes that each
-symbol the function's own `call` instructions name, and no other, is placed at an address whose
-code realises the meaning Lin's call environment gives it, or at the entry of a C function whose
-call, made by the machine in one step, means what `cCallMeaning` gives.
+placement of the stack. To return as Lin does is to put the result words in `rax` and `rdx`, keep
+`rsp`, `rbp` and the callee-saved registers, make the same extern calls, and change memory as Lin
+changes it, except for the stack below the return address. The statement assumes that each symbol
+the function's own `call` instructions name is placed at code that realises the meaning Lin's call
+environment gives it, or at the entry of a C function whose call means what `cCallMeaning` gives.
 
-Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside a set of hidden
-addresses, which hold the private parts of the frames, and every address Lin may access the machine
-may access too. The private part of a frame is everything in it except its data block: the
-return address, the saved registers, the spill and save slots and the outgoing arguments. Lin's
-run adds a fresh writable region for the data block at entry and removes it at return, and its
-bytes there are the machine's at entry, which `withMachineBlock` puts in Lin's memory.
-
-The proof rests on `Millipede.X64.assembledRuns`, which proves that the machine running the
-assembled bytes runs the instruction list as `stepCode` does, and on the trusted model of the
-machine, whose call of a C function and whose system calls are each one step.
+Lin sees memory through `MemView`, which hides the private part of each frame: all of it but the
+data block, whose bytes at entry are the machine's, as `withMachineBlock` puts them. The proof
+rests on `assembledRuns` and on the trusted model of the machine, whose call of a C function and
+whose system calls are each one step.
 -/
 
 @[expose] public section
@@ -53,9 +44,8 @@ def rspMem (disp : Nat) : Mem := { base := .rsp, disp := disp }
 /-! ## Placing code -/
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
-symbol's address plus the addend, less the address of the field, as a signed 32-bit number. It
-is `none` when a symbol has no address or the field does not fit, as a linker refuses a
-relocation that overflows, because the processor sign-extends the field. -/
+symbol's address plus the addend, less the address of the field, as a signed 32-bit number, or
+`none` when a symbol has no address or the field does not fit, as a linker refuses it. -/
 def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
   asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
     let target ← placement.symbolAddr reloc.symbol
@@ -77,8 +67,8 @@ structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (byt
   /-- the bytes end below the end of the address space -/
   noWrap : placement.codeBase + bytes.length < 2 ^ 64
 
-/-- Every piece of `code` lies in executable, read-only memory at its address. The machine cannot
-write a byte that is not writable, so this holds all along a run once it holds at the start. -/
+/-- Every piece of `code` lies in executable, read-only memory at its address, which holds all
+along a run once it holds at the start. -/
 def CodeIn (env : MachEnv) (mem : Memory) (code : List CodePiece) : Prop :=
   ∀ piece ∈ code, CodePlaced env mem
     { codeBase := piece.base, symbolAddr := fun _ => none, symbolStack := fun _ => 0 } piece.bytes
@@ -174,11 +164,10 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : MachState) : Prop wher
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
 C convention whose memory Lin views as `linMem`, with the call's stack hidden, and with no byte
-undefined, the machine returns as the meaning's outcome says, or ends the process at a system call `exit` on the way,
-and `rsp` stays within the `need` bytes below the return address and the return address itself
-in every state of the run. The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
-memory at entry, whose bytes in the callee's stack are what the callee's data block starts with.
-This is a `Prop`. -/
+undefined, the machine returns as the meaning's outcome says, or ends the process at a system
+call `exit` on the way, and `rsp` stays within the `need` bytes below the return address and the
+return address itself. The meaning may depend on `rsp` at entry, which places the callee's frame,
+and on the machine's memory at entry, whose bytes in the callee's stack start its data block. -/
 def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
@@ -239,9 +228,9 @@ def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVe
 /-- What a call of the C function `entry` with the argument words `args` does to the memory
 `mem` and the world, as the machine's `callC` does it, read on Lin's memory: the call reads its
 input buffers, the oracle answers one extern call, the answer's bytes fill the buffers the call
-writes, and the result words are what `callC` leaves in `rax` and `rdx`. A result word holds the
-oracle's whole result; Core compares it with a narrower result on its value bytes only. The call
-is stuck when the number of words is not the entry's or a buffer is not accessible. -/
+writes, and the result words are what `callC` leaves in `rax` and `rdx`, each holding the oracle's
+whole result. The call is stuck when the number of words is not the entry's or a buffer is not
+accessible. -/
 def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
     (mem : Memory) : Option (CallOutcome 64) :=
   let argWords : List Nat := args.map (·.toNat)
@@ -291,7 +280,7 @@ structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEn
 /-- What selection achieves: when `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin
 meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
-realise theirs. `select_correct` proves it. -/
+realise theirs. -/
 def SelectCorrect : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),

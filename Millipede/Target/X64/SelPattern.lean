@@ -59,34 +59,12 @@ theorem select_ok {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (h : select fn =
     SelectOk fn instrs := by
   unfold select at h
   simp only [bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h
-  · cases h
-  rename_i noBad
-  split at h
-  · cases h
-  rename_i fewResults
-  split at h
-  · cases h
-  split at h
-  · cases h
-  rename_i noFault
-  split at h
-  · cases h
-  rename_i pro hpro
-  split at h
-  · cases h
-  rename_i body hbody
+  repeat (split at h <;> try (cases h; done))
   cases h
+  rename_i noBad fewResults _ _ noFault _ pro hpro _ body hbody
   refine ⟨fun loc mem => ?_, by simpa using fewResults, ?_, pro, body, hpro, hbody, rfl⟩
-  · cases hok : locOk fn loc
-    · exact absurd (List.find?_eq_none.mp (by
-        cases hf : List.find? (fun x => !locOk fn x) (usedLocsOf fn) with
-        | none => rfl
-        | some l => exact absurd hf (noBad l)) loc mem) (by simp [hok])
-    · rfl
-  · cases hc : (SelCtx.ofFn fn).live.check fn.params with
-    | none => rfl
-    | some fault => exact absurd hc (noFault fault)
+  · simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem
+  · exact Option.eq_none_iff_forall_ne_some.mpr noFault
 
 /-- The code selected for one instruction is its pattern. -/
 theorem selectCode_single (ctx : SelCtx) (pc : Nat) (instr : Lin.Instr (Loc Reg))

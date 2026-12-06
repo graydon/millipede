@@ -6,21 +6,10 @@ public import Millipede.Backend.AllocCheck
 /-!
 # Register allocation
 
-`allocate` gives every frame slot of a Lin function a location, by greedy colouring of the graph
-of slots that interfere, and proposes the function over locations as an `Allocation`, which
-`checkAlloc` validates. Nothing here is proved, because the checker refuses a wrong proposal.
-
-The allocator computes the live slots with `liveness`. A slot interferes with every other slot
-live after an instruction that writes it, except the source of a move, and the parameters
-interfere with each other because they arrive together. A slot live across a call must not lose
-its word to the call, so it gets a register that calls keep or a stack slot. The slots are
-coloured in order of their numbers, each with the first register of the target's preference
-that no neighbour holds, trying first the argument register a parameter arrives in and the
-location of a slot it is moved from or to. A slot that finds no register goes to the lowest stack
-slot that no neighbour holds, so spilled slots that never interfere share a stack slot.
-
-The new code keeps every instruction renamed, except a definition of a slot that is dead after
-it and a move between two slots at one location, which it drops.
+`allocate` gives every frame slot a location by greedy colouring of the interference graph and
+proposes the result as an `Allocation`, which `checkAlloc` validates, so nothing here is proved.
+Each slot takes the first allowed register, preferring a parameter's argument register and the
+location of a move's other side, or else the lowest stack slot no neighbour holds.
 -/
 
 @[expose] public section
@@ -31,8 +20,7 @@ open Millipede.Lin
 
 variable {R : Type} [DecidableEq R]
 
-/-- The interference graph of a function and the slots live across a call. This is data the
-allocator computes. -/
+/-- The interference graph and the slots live across a call. This is data. -/
 structure Interference where
   /-- the number of slots, one more than the largest slot the function names -/
   slots : Nat
@@ -48,8 +36,7 @@ def Interference.addEdge (graph : Interference) (a b : Nat) : Interference :=
   if a = b then graph
   else { graph with neighbours := (graph.neighbours.modify a (b :: ·)).modify b (a :: ·) }
 
-/-- Add the edges, call crossings and hints of one instruction, whose live-after slots are
-`out`. -/
+/-- Add the edges, call crossings and hints of one instruction, whose live-after slots are `out`. -/
 def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List Nat) :
     Interference :=
   let withDefs : Interference := (defsOf instr).foldl (fun g d =>

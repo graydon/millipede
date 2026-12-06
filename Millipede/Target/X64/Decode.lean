@@ -5,17 +5,9 @@ public import Millipede.Target.X64.Encode
 /-!
 # The x86-64 decoder
 
-The decoder reads one machine instruction from the front of a list of bytes. It accepts exactly
-the forms the encoder in `Millipede.Target.X64.Encode` produces, and it refuses every other byte
-sequence, so the semantics in `Millipede.Target.X64.Sem` is stuck on an instruction outside the
-subset. `Millipede.Target.X64.RoundTrip` proves that decoding the bytes of an encoded instruction
-gives the instruction back.
-
-The decoder works on the numbers of the bytes. It reads the prefixes, then the opcode, then the
-operand bytes the opcode calls for. Two instructions of the subset take two machine instructions,
-`div`, which clears `edx` first, and `setcc`, which zero-extends the byte it sets, and the
-decoder reads each pair as one. Of the forms that address memory relative to `rip`, the decoder
-reads only `lea`.
+The decoder reads one machine instruction from the front of a list of bytes: the prefixes, the
+opcode and its operand bytes. It refuses bytes outside the subset, so the semantics is stuck on
+them, and reads the pairs that `div` and `setcc` encode to as one instruction.
 -/
 
 @[expose] public section
@@ -154,8 +146,7 @@ def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
 def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
   some { value := .plain instr, rest }
 
-/-- The opcode of an instruction with a ModRM byte: one byte, after the escape byte `0x0F` when
-`twoByte` holds. This is data the decoder reads. -/
+/-- An opcode with a ModRM byte, after `0x0F` when `twoByte` holds. This is data. -/
 structure Opcode where
   /-- whether the escape byte `0x0F` came first -/
   twoByte : Bool
@@ -197,8 +188,7 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
   else
     (AluOp.ofOpcodeRM op).bind fun aluOp => plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 
-/-- Decode an instruction of the subset with the memory operand `mem`, from its opcode and its
-parsed ModRM byte with the bytes after it. -/
+/-- Decode an instruction with the memory operand `mem` from its opcode and parsed ModRM byte. -/
 def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte
@@ -219,8 +209,7 @@ def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem
     if reg.byteNeedsRex && !pre.rex.present then none else plainAt (.store8 mem reg) rest
   else none
 
-/-- Decode the second half of `setcc`, `movzx dst32, dst8`, and give `setcc` when it names the
-register the first half set. -/
+/-- Decode `setcc`'s second half, `movzx dst32, dst8`, when it names the register the first set. -/
 def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with

@@ -18,10 +18,8 @@ public import Millipede.Backend.Toolchain
 /-!
 # The x86-64 Linux target
 
-`X64.linuxToolchain` is the toolchain of x86-64 Linux: the backend's generic passes over the
-registers of the System V convention, the x86-64 selector and encoder, the generic placement of
-functions in an ELF64 object, Millipede's linker and the loader model of Linux.
-`X64.machineModel` is the trusted model of the machine, and `X64.linux` joins the two.
+`X64.linuxToolchain` is the toolchain of x86-64 Linux, `X64.machineModel` the trusted model of
+the machine, and `X64.linux` joins the two.
 -/
 
 @[expose] public section
@@ -36,18 +34,15 @@ open Millipede.Backend (roundUp16)
 up to 16 bytes, and 8 more, so that `rsp` is aligned to 16 bytes at each call. -/
 def rootReserve (rootBytes : Nat) : Nat := roundUp16 rootBytes + 8
 
-/-- The stores that set the `rootBytes` bytes at `rsp` to zero, with `rax` holding zero: whole
-words while they fit, then single bytes. -/
+/-- Stores of a zero `rax` that clear the `rootBytes` bytes at `rsp`: words, then bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
   (List.range (rootBytes / 8)).map (fun i => .store64 { base := .rsp, disp := 8 * i } .rax) ++
     (List.range (rootBytes % 8)).map fun i =>
       .store8 { base := .rsp, disp := 8 * (rootBytes / 8) + i } .rax
 
-/-- The instructions of the reactor, `_start`. Linux starts it with `rsp` aligned to 16 bytes and
-every other register undefined. It gives `rbp`, `rbx` and `r12` to `r15` the value zero, which
-the callees' convention needs defined, pushes the zero `rbp` as the null link of the frame-pointer
-chain and points `rbp` at it, reserves the root below, sets the root to zero, calls `init` with
-the root's address, and then calls `step` with it forever. The label `0` is the loop. -/
+/-- The instructions of the reactor, `_start`: zero `rbp`, `rbx` and `r12` to `r15`, which the
+callees need defined, push `rbp` as the null link, reserve and zero the root, call `init` on it,
+then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
    .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve stub.rootBytes), .movRI .rax 0] ++
@@ -57,18 +52,9 @@ def reactorInstrs (stub : ReactorStub) : List Instr :=
 /-- The bytes of stack the reactor's frame occupies: the saved `rbp` and the reserve. -/
 def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
 
-/-- The instructions the reactor runs before it calls `init`, its call included, and on each
-round of its loop, the call of `step` included. -/
+/-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (12 + rootBytes / 8 + rootBytes % 8, 3)
-
-/-- The cost model of x86-64, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type the function being
-compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
-entry, exit and the moves of its arguments. The build checks that the code of every function is
-no longer than this allows for one pass over its body. -/
-def costModel (words : Nat) : Core.CostModel :=
-  { node := fun _ _ => 64 + 16 * words, entry := 128 }
 
 /-- The number of instructions selection gives for an allocated function, labels left out. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
@@ -96,7 +82,7 @@ def linuxToolchain : Toolchain where
   entryStub := reactorObject
   stubStack := reactorStack
   stubSteps := reactorSteps
-  costModel := costModel
+  costModel := Backend.costModel
   codeLength := codeLength
   exits := fun call => match call.name with
     | .syscall number => linuxSyscallExits number

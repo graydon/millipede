@@ -1,0 +1,115 @@
+module
+
+public import Millipede.Target.RV64.Select
+public import Millipede.Target.RV64.Asm
+public import Millipede.Backend.Emit
+public import Millipede.Backend.Pipeline
+public import Millipede.Backend.Toolchain
+
+/-!
+# The RISC-V 64 Linux target
+
+`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux, `RV64.machineModel` the trusted model
+of the machine, and `RV64.linux` joins the two.
+-/
+
+@[expose] public section
+
+namespace Millipede
+
+namespace RV64
+
+open Millipede.Backend (roundUp16)
+
+/-- How RISC-V code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
+bytes, which are an illegal instruction, in the gaps. -/
+def textLayout : Backend.TextLayout := { machine := .riscv64, fnAlign := 16, padByte := 0 }
+
+/-- The relocatable object of a Lin module after register allocation. -/
+def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
+  Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
+
+/-- The registers the reactor zeroes, all but `zero` and `sp`, so no value is ever undefined. -/
+def zeroedRegs : List Reg :=
+  [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
+   .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
+
+/-- The stores of `zero` that clear the `rootBytes` bytes at `sp`: words, then single bytes. -/
+def zeroRoot (rootBytes : Nat) : List Instr :=
+  let byteAt (width : Flat.Width) (offset : Nat) : List Instr :=
+    let at_ := addressFor .sp offset
+    at_.code ++ [.store width .zero at_.base at_.offset]
+  (List.range (rootBytes / 8)).flatMap (fun i => byteAt .w8 (8 * i)) ++
+    (List.range (rootBytes % 8)).flatMap fun i => byteAt .w1 (8 * (rootBytes / 8) + i)
+
+/-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
+null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
+def reactorInstrs (stub : ReactorStub) : List Instr :=
+  zeroedRegs.map (fun r => .imm .addi r .zero 0) ++
+  kit.pushRecord ++
+  moveSp true (roundUp16 stub.rootBytes) ++ zeroRoot stub.rootBytes ++
+  [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
+
+/-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
+def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
+
+/-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
+def reactorSteps (rootBytes : Nat) : Nat × Nat :=
+  let instrs := reactorInstrs { init := "", step := "", rootBytes }
+  ((instrs.takeWhile (· != .label 0)).length, 3)
+
+/-- The object of the reactor, which defines `_start` and imports `init` and `step`. -/
+def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
+  let asm ← assemble (reactorInstrs stub)
+  Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
+
+/-- The number of machine instructions selection and assembly give an allocated function. -/
+def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
+  let asm ← assemble (← select fn)
+  return asm.bytes.length / instrLength
+
+/-- The toolchain of RISC-V 64 Linux. -/
+def linuxToolchain : Toolchain where
+  name := "riscv64-linux"
+  width := Core.Width.w64
+  syscalls := SyscallSpec.linux
+  syscallAgrees := SyscallSpec.linuxAgrees .w64
+  Reg := Reg
+  allocate := Backend.run regConv
+  emit := emitModule
+  frameBytes := fun fn => (Frame.ofFn fn).stackBytes
+  objectFormat := .elf .riscv64
+  entrySymbol := "_start"
+  entryStub := reactorObject
+  stubStack := reactorStack
+  stubSteps := reactorSteps
+  costModel := Backend.costModel
+  codeLength := codeLength
+  exits := Backend.linuxExits
+  entryCode := "RV64.reactorInstrs, run by no theorem yet (doc/claims/rv64.md)"
+
+/-- What the machine runs a loaded program against. -/
+abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
+
+/-- The machine as a semantics, whose steps are those of `step`. -/
+def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+  Backend.stepSemantics (step (machEnv oracle loaded)) (·.world) (·.exitStatus.isSome)
+
+/-- The state Linux starts a loaded program in, as the model has it: the program counter at the
+entry, `sp` at the top of the stack, every other register undefined, and no events. -/
+def startState (loaded : Loader.Loaded) : MachState :=
+  { regs := fun reg => if reg = .sp then some (BitVec.ofNat 64 loaded.stackPointer) else none,
+    pc := BitVec.ofNat 64 loaded.entry, mem := loaded.memory, world := [] }
+
+/-- The machine model of RISC-V 64 Linux. -/
+def machineModel : MachineModel where
+  semantics := machineSemantics
+  start _ loaded := startState loaded
+  stackPointer _ _ state := ((state.regs .sp).map BitVec.toNat).getD 0
+
+/-- The target RISC-V 64 Linux. -/
+def linux : Target := { toolchain := linuxToolchain, machine := machineModel }
+
+end RV64
+
+end Millipede

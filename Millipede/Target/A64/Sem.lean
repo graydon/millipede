@@ -1,26 +1,30 @@
 module
 
 public import Millipede.Target.A64.Decode
-public import Millipede.Target.A64.Syscall
+public import Millipede.Backend.LinuxSyscall
+public import Millipede.Backend.Machine
 
 /-!
 # The AArch64 machine
 
-The model of the AArch64 machine that runs compiled code. One step fetches the four bytes at the
-program counter from executable memory, decodes one instruction of the subset and executes it.
-A step is stuck, `none`, when the bytes are not executable or not an instruction of the subset,
-when the program counter is not a multiple of four, when an access leaves the accessible memory,
-when an access through `sp` finds it not a multiple of 16, which faults on Linux, and when an
-instruction reads a register or flag whose value is undefined. Code proved not to get stuck
-therefore never depends on such a value.
-
-The model has no entries of C functions, so a call of C is a branch to an address with no code
-and is stuck. A system call is the Linux call that `linuxSyscall` models.
+The model of the AArch64 machine. One step fetches the four bytes at the program counter from
+executable memory, decodes one instruction and executes it. A step is stuck when the bytes are
+not executable or not an instruction of the subset, when an access leaves the accessible memory
+or goes through an `sp` that is not a multiple of 16, and when an instruction reads an undefined
+register or flag. A call of C is stuck. A system call is `Backend.SyscallAbi.perform` with the
+number in `x8`, the arguments in `x0` to `x5` and the result in `x0`.
 -/
 
 @[expose] public section
 
 namespace Millipede.A64
+
+/-- The registers that carry the arguments of a Linux system call, in order. -/
+def syscallArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5]
+
+/-- How AArch64 Linux takes a system call: the generic number in `x8`, arguments from `x0`. -/
+def syscallAbi : Backend.SyscallAbi Reg :=
+  { numberReg := .x8, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
 /-- The four condition flags. A flag is `none` when its value is undefined. This is data. -/
 structure Flags where
@@ -83,15 +87,8 @@ structure MachState where
   /-- the exit status, once an `exit` system call has ended the process -/
   exitStatus : Option Nat := none
 
-/-- What the machine runs against: the executable regions, the system-call model and the oracle.
-This is data, fixed for a whole run. -/
-structure MachEnv where
-  /-- the regions from which instructions may be fetched -/
-  code : List Region
-  /-- which buffers each system call reads and writes -/
-  syscalls : SyscallSpec
-  /-- the oracle that answers extern calls -/
-  oracle : Oracle
+/-- What the machine runs against, as on every fixed-width target. -/
+abbrev MachEnv := Backend.MachEnv
 
 namespace MachState
 
@@ -122,8 +119,7 @@ end MachState
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
 def wideMask (shift : Nat) : BitVec 64 := BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-branches and calls are never plain. -/
+/-- The state after a plain instruction, never a label, branch or call, given the next address. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     Instr → Option MachState
   | .reg op dst lhs rhs => do
@@ -154,13 +150,13 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     return { (← state.store width base offset (← state.regs src)) with pc := next }
   | .ret => do return { state with pc := ← state.regs .x30 }
   | .svc => do
-    let effect ← linuxSyscall env.syscalls env.oracle state.world state.mem state.regs
+    let effect ← syscallAbi.perform env.syscalls env.oracle
+      { regs := state.regs, mem := state.mem, world := state.world }
     return { state.setReg .x0 effect.result with
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | .label _ | .b _ | .bcond _ _ | .bl _ => none
 
-/-- The state after a machine instruction at `state.pc`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
   | .bRel offset => return { state with pc := state.pc + BitVec.ofInt 64 offset }
@@ -170,36 +166,14 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
   | .blRel offset =>
     return { state.setReg .x30 next with pc := state.pc + BitVec.ofInt 64 offset }
 
-/-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
-def executable (env : MachEnv) (addr count : Nat) : Bool :=
-  (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)
-
-/-- The instruction at the program counter, when it is aligned, its bytes are executable and they
-decode. -/
-def fetch (env : MachEnv) (state : MachState) : Option MachInstr := do
-  if state.pc.toNat % 4 != 0 || !executable env state.pc.toNat instrLength then none
-  decode (state.mem.readBytes state.pc.toNat instrLength)
+/-- The instruction at the program counter, when it is aligned, executable and decodes. -/
+def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
+  (env.fetchBytes state.mem state.pc).bind decode
 
 /-- One step of the machine, or `none` when it is stuck or the process has ended. -/
 def step (env : MachEnv) (state : MachState) : Option MachState := do
   if state.exitStatus.isSome then none
   let instr ← fetch env state
   exec env state (state.pc + BitVec.ofNat 64 instrLength) instr
-
-/-- How a run of the machine ends: the process exits, a step is stuck, or the steps allowed run
-out. Each carries the last state. -/
-inductive RunEnd where
-  | exited (state : MachState)
-  | stuck (state : MachState)
-  | running (state : MachState)
-
-/-- Run the machine for at most `fuel` steps. -/
-def run (env : MachEnv) : Nat → MachState → RunEnd
-  | 0, state => .running state
-  | fuel + 1, state =>
-    if state.exitStatus.isSome then .exited state
-    else match step env state with
-      | some next => run env fuel next
-      | none => .stuck state
 
 end Millipede.A64

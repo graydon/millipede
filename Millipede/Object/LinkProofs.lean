@@ -42,6 +42,13 @@ def signed32 (value : Nat) : Int :=
 def signed26 (value : Nat) : Int :=
   if value < 2 ^ 25 then value else (value : Int) - 2 ^ 26
 
+/-- The offset the J-type immediate of a RISC-V `jal` word holds, read from the upper 20 bits as
+`jalImmBits` places it and sign-extended from 21 bits. -/
+def jalOffset (word : Nat) : Int :=
+  let imm : Nat := word / 2 ^ 31 % 2 * 2 ^ 20 + word / 2 ^ 21 % 2 ^ 10 * 2 +
+    word / 2 ^ 20 % 2 * 2 ^ 11 + word / 2 ^ 12 % 2 ^ 8 * 2 ^ 12
+  if imm < 2 ^ 20 then imm else (imm : Int) - 2 ^ 21
+
 /-- The little-endian bytes of the low `count` bytes of a number read back as the number modulo
 `256 ^ count`. -/
 theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 ^ count :=
@@ -49,6 +56,44 @@ theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 
 
 theorem length_le (count value : Nat) : (le count value).length = count := by
   simp [le, Memory.natBytes]
+
+/-- The word `relocField` writes for a `jal` relocation holds `jal ra` in its low 12 bits and the
+offset in its immediate. The proof splits the offset into the four groups of bits `jalImmBits`
+moves, each of which `omega` reads back on its own. -/
+theorem jal_word_reads {value : Int} (even : value % 2 = 0) (low : -2 ^ 20 ≤ value)
+    (high : value < 2 ^ 20) :
+    (0x0EF + jalImmBits (value % 2 ^ 21).toNat) % 256 ^ 4 % 2 ^ 12 = 0x0EF ∧
+      jalOffset ((0x0EF + jalImmBits (value % 2 ^ 21).toNat) % 256 ^ 4) = value := by
+  -- the offset held in 21 bits, and its four groups of bits
+  generalize hImm : (value % 2 ^ 21).toNat = imm
+  have immValue : value = if imm < 2 ^ 20 then (imm : Int) else (imm : Int) - 2 ^ 21 := by
+    split <;> omega
+  have immEven : imm % 2 = 0 := by omega
+  have immLt : imm < 2 ^ 21 := by omega
+  generalize hTop : imm / 2 ^ 20 % 2 = top
+  generalize hMid : imm / 2 ^ 12 % 2 ^ 8 = mid
+  generalize hEleven : imm / 2 ^ 11 % 2 = eleven
+  generalize hLow : imm / 2 % 2 ^ 10 = lowBits
+  have split : imm = top * 2 ^ 20 + mid * 2 ^ 12 + eleven * 2 ^ 11 + lowBits * 2 := by omega
+  have topLt : top < 2 := by omega
+  have midLt : mid < 2 ^ 8 := by omega
+  have elevenLt : eleven < 2 := by omega
+  have lowLt : lowBits < 2 ^ 10 := by omega
+  -- the word, below 2^32, and its fields
+  simp only [jalImmBits, hTop, hMid, hEleven, hLow]
+  generalize hWord : 0x0EF + (top * 2 ^ 31 + lowBits * 2 ^ 21 + eleven * 2 ^ 20 + mid * 2 ^ 12) =
+    word
+  clear hTop hMid hEleven hLow hImm
+  have wordMod : word % 256 ^ 4 = word := by omega
+  rw [wordMod]
+  have f31 : word / 2 ^ 31 % 2 = top := by clear immValue split; omega
+  have f21 : word / 2 ^ 21 % 2 ^ 10 = lowBits := by clear immValue split; omega
+  have f20 : word / 2 ^ 20 % 2 = eleven := by clear immValue split; omega
+  have f12 : word / 2 ^ 12 % 2 ^ 8 = mid := by clear immValue split; omega
+  refine ⟨by clear immValue split; omega, ?_⟩
+  simp only [jalOffset, f31, f21, f20, f12]
+  rw [immValue, split]
+  split <;> split <;> omega
 
 /-- What a relocation's field holds once it is patched, for `request`: a relative field holds, as
 a signed 32-bit number, the target's address plus the addend less the field's address, and an
@@ -60,6 +105,8 @@ def FieldHolds (request : FieldRequest) (field : List UInt8) : Prop :=
   | .abs64 => field.length = 8 ∧ (leValue field : Int) = request.target + request.addend
   | .call26 => field.length = 4 ∧ leValue field / 2 ^ 26 = call26Opcode / 2 ^ 26 ∧
       4 * signed26 (leValue field % 2 ^ 26) = request.target + request.addend - request.place
+  | .jal => field.length = 4 ∧ leValue field % 2 ^ 12 = jalRaOpcode ∧
+      jalOffset (leValue field) = request.target + request.addend - request.place
 
 /-- The field `relocField` writes for a request holds what the request's kind asks for. The proof
 reads the little-endian bytes back with `leValue_le` and checks the range by `omega`. -/
@@ -98,6 +145,16 @@ theorem relocField_holds {request : FieldRequest} {positionIndependent : Bool}
       constructor
       · omega
       · split <;> omega
+    · cases written
+  | jal =>
+    simp only [relocField] at written
+    simp only [FieldHolds]
+    split at written
+    · cases written
+      refine ⟨length_le 4 _, ?_⟩
+      rw [leValue_le, jalRaOpcode]
+      rename_i fits
+      exact jal_word_reads fits.1 fits.2.1 fits.2.2
     · cases written
 
 /-! ## Patching -/

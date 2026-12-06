@@ -6,15 +6,10 @@ public import Std.Tactic.Do
 # The ledger
 
 The ledger is a text file the compiler writes next to each executable, which says what a reader
-must trust to believe that the executable behaves as its source does. It names the program, the
-system calls and C functions the program calls, each trusted model with the evidence that backs
-it, the theorem that covers the executable's bytes, the entry code and the theorems that run it,
-the stack and instruction bounds, and every assumption about the world stronger than what every
-run of the real system satisfies.
-
-The driver fills a `Ledger` from what the build decided and `Ledger.render` gives its text, one
-entry per line, so that two ledgers compare with `diff`. A bound or a theorem the build could not
-establish is written as absent rather than left out, so the ledger always shows what is missing.
+must trust to believe that the executable behaves as its source does: the trusted models with
+their evidence, the theorem that covers the executable's bytes, the entry code, the bounds, and
+every assumption about the world. `Ledger.render` gives its text one entry per line, so two
+ledgers compare with `diff`, and writes what the build could not establish as absent.
 -/
 
 @[expose] public section
@@ -29,8 +24,7 @@ structure TrustedModel where
   evidence : String
   deriving DecidableEq, Repr
 
-/-- A C function the program calls, with the cost and stack it declares, both trusted. This is
-data. -/
+/-- A C function the program calls, with its declared, trusted cost and stack. This is data. -/
 structure CFunction where
   /-- the C symbol -/
   symbol : String
@@ -54,8 +48,7 @@ structure Ledger where
   cFunctions : List CFunction
   /-- the trusted models and their evidence -/
   models : List TrustedModel
-  /-- the Lean name of the theorem that covers the executable's bytes, or `none` when it is not
-  yet proved for this program -/
+  /-- the theorem that covers the executable's bytes, or `none` when not yet proved for it -/
   theoremName : Option String
   /-- the code the executable starts in and the theorems that run it on the machine model -/
   entryCode : String

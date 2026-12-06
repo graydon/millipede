@@ -5,17 +5,9 @@ public import Millipede.Compile.LinSyntax
 /-!
 # The registers a target gives register allocation
 
-Register allocation is written once for every target, against a description of the target's
-registers and its C calling convention. The description says which registers the allocator may
-assign, which of them a call destroys and which it keeps, where the C convention passes argument
-and result words, and which registers the selector keeps for itself.
-
-The allocator assigns only the registers of `allocatable`, so a register the selector reserves as
-scratch, or the stack and frame pointers, never holds a value of the program. A value that is
-live across a call goes to a register of `calleeSaved` or to a stack slot, because a call leaves
-junk in every register of `callerSaved`. Moving argument words into the convention's registers
-around a call and at a function's entry is the selector's work, so the convention's argument
-registers serve the allocator only as a preference for where a parameter lives.
+Register allocation is written once, against a description of the target's registers and its C
+calling convention. The allocator assigns only the registers of `allocatable`, and a value live
+across a call goes to a register of `calleeSaved` or to a stack slot.
 -/
 
 @[expose] public section
@@ -24,8 +16,7 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
-/-- What register allocation needs to know about a target's registers. This is data, one value
-per target. -/
+/-- What register allocation needs to know of a target's registers. This is data. -/
 structure RegConv (R : Type) where
   /-- the registers the allocator may assign, the most preferred first -/
   allocatable : List R

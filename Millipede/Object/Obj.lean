@@ -21,17 +21,21 @@ inductive Machine where
   | x86_64
   /-- AArch64, `EM_AARCH64` -/
   | aarch64
+  /-- RISC-V 64, `EM_RISCV` -/
+  | riscv64
   deriving DecidableEq, Repr, Inhabited
 
 /-- The ELF machine number of a machine. -/
 def Machine.number : Machine → Nat
   | .x86_64 => 62
   | .aarch64 => 183
+  | .riscv64 => 243
 
 /-- The machine with an ELF machine number, if it is one Millipede knows. -/
 def Machine.ofNumber : Nat → Option Machine
   | 62 => some .x86_64
   | 183 => some .aarch64
+  | 243 => some .riscv64
   | _ => none
 
 theorem Machine.ofNumber_number (machine : Machine) : Machine.ofNumber machine.number = machine := by
@@ -61,8 +65,7 @@ structure Section where
   bytes : List UInt8
   deriving DecidableEq, Repr, Inhabited
 
-/-- A symbol: its name, and either the section and offset it is defined at or nothing when it
-is undefined here. -/
+/-- A symbol: its name, and the section and offset it is defined at, if it is defined here. -/
 structure Symbol where
   /-- the symbol's name -/
   name : String
@@ -85,11 +88,17 @@ inductive RelocKind where
   the opcode `0x94000000` with the word offset from the field to the address in its low 26 bits;
   `R_AARCH64_CALL26` in ELF -/
   | call26
+  /-- the RISC-V instruction `jal ra` to the address, whose field is the whole instruction word:
+  the opcode `0x0EF` with the offset from the field to the address scattered over its upper 20
+  bits as the J-type immediate; `R_RISCV_JAL` in ELF -/
+  | jal
   deriving DecidableEq, Repr, Inhabited
 
-/-- Whether a machine has a relocation of a kind: x86-64 has no `call26`. -/
+/-- Whether a machine has a relocation of a kind: `call26` is AArch64's and `jal` is RISC-V's. -/
 def Machine.hasReloc : Machine → RelocKind → Bool
-  | .x86_64, .call26 => false
+  | .x86_64, .call26 | .x86_64, .jal => false
+  | .aarch64, .jal => false
+  | .riscv64, .call26 => false
   | _, _ => true
 
 /-- A relocation: patch the bytes at `offset` of section `sectionIdx` with the address of symbol
@@ -119,8 +128,7 @@ structure Object where
   machine : Machine := .x86_64
   deriving DecidableEq, Repr, Inhabited
 
-/-- The names of the symbols an object defines and shows to other objects, which the linker
-resolves other objects' imports to. -/
+/-- The names of the global symbols an object defines, to which the linker resolves imports. -/
 def Object.definedGlobals (obj : Object) : List String :=
   (obj.symbols.filter fun sym => sym.global && sym.def?.isSome).map (·.name)
 

@@ -7,10 +7,8 @@ public import Millipede.Backend.Emit
 /-!
 # Emitting an x86-64 object
 
-`emitModule` gives the relocatable object of a Lin module after register allocation: it selects
-and assembles each function on its own and places them with the generic `Backend.emitModule`,
-each at a multiple of 16 bytes with `int3` bytes in the gaps. Every call becomes a `call rel32`
-with a relocation against the called symbol.
+`emitModule` selects and assembles each function of a Lin module on its own and places them with
+the generic `Backend.emitModule`.
 -/
 
 @[expose] public section

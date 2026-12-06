@@ -7,10 +7,8 @@ public import Millipede.Target.X64.Sem
 # Starting the x86-64 machine
 
 The x86-64 machine starts from the state the loader model gives: `rip` at the entry, `rsp` at
-the top of the stack region, the memory of the loaded segments and the stack, and no events yet.
-Every other register and every flag is undefined, which is weaker than the kernel, which clears
-them, so a program proved not to get stuck from this state never reads one before writing it.
-Instructions are fetched only from the segments the program headers mark executable.
+the top of the stack, the loaded memory and no events. Every other register and flag is
+undefined, which is weaker than the kernel, which clears them.
 -/
 
 @[expose] public section

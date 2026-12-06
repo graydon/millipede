@@ -6,15 +6,11 @@ public import Millipede.Compile.LinSyntax
 /-!
 # Emitting an object
 
-`emitModule` gives the relocatable object of a Lin module after register allocation, given the
-target's way of selecting and assembling one function. It assembles each function on its own and
-lays the functions out one after another in a single `.text` section, each starting at a
-multiple of the target's alignment, with the target's trapping byte in the gaps. Each function
-gets a global symbol at its offset, and each extern gets an undefined symbol.
-
-Every call is relocated against the called symbol, a call of a function of the same module
-included, so the parts of a module are joined by the linker exactly as modules are. The code has
-no absolute addresses, so it is position independent, and its section is never writable.
+`emitModule` assembles each function of an allocated Lin module on its own and lays them out in
+one `.text` section, each at a multiple of the target's alignment with its trapping byte in the
+gaps, under a global symbol, with an undefined symbol for each extern. Every call, within the
+module too, is relocated against the called symbol, so the linker joins the parts of a module as
+it joins modules. The code has no absolute addresses, and its section is never writable.
 -/
 
 @[expose] public section
@@ -51,8 +47,7 @@ def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
   placed.foldl (fun bytes fn =>
     bytes ++ List.replicate (fn.offset - bytes.length) padByte ++ fn.asm.bytes) []
 
-/-- The symbols of a module: a global symbol for each function, then an undefined one for each
-extern. -/
+/-- The symbols of a module: a global one per function, then an undefined one per extern. -/
 def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
   placed.map (fun fn =>
       { name := fn.name, def? := some (0, fn.offset), global := true, size := fn.asm.bytes.length })
@@ -70,8 +65,7 @@ def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List O
       .error s!"select: function {fn.name} calls {reloc.symbol}, which is neither defined nor \
         declared extern"
 
-/-- The object of assembled functions placed in one `.text` section, with an undefined symbol for
-each extern. -/
+/-- The object of assembled functions in one `.text` section, with a symbol for each extern. -/
 def placeObject (layout : TextLayout) (assembled : List (String × AsmOut))
     (externs : List String) : Except String Obj.Object := do
   let placed := placeFns layout.fnAlign 0 assembled

@@ -5,12 +5,9 @@ public import Millipede.Object.Emit
 /-!
 # The `millipede-link` command
 
-`millipede-link -o OUT [-e ENTRY] [--fixed] FILE.o …` reads ELF relocatable files, links them in
-the order given with Millipede's linker for the machine of the first file and writes the
-executable `OUT`. The entry symbol is
-`_start` unless `-e` names another, and the executable is position independent unless `--fixed`
-asks for one loaded at its link address. It writes no ledger, which `mp emit` writes for a
-program it compiled.
+`millipede-link -o OUT [-e ENTRY] [--fixed] FILE.o …` links ELF relocatable files in order for
+the machine of the first and writes the executable `OUT`, entered at `_start` unless `-e` names
+another, and position independent unless `--fixed` is given. It writes no ledger.
 -/
 
 @[expose] public section

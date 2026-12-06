@@ -5,19 +5,11 @@ public import Millipede.Target.X64.AsmRuns
 /-!
 # The simulation of Lin by selected code
 
-The pieces `select_correct` splits into. While a selected function runs, a machine state
-agrees with a Lin state, `Agrees`, when every location live at Lin's next instruction holds its
-Lin word in its spot, `rsp` is the body's, Lin's memory is a view of the machine's that hides the
-private part of the frame, the events are the same, and the saved registers and return address
-are as the prologue left them.
-
-`selectStep` proves that the pattern of an instruction that neither calls nor returns takes an
-agreeing state to one that agrees after Lin's step, running the selected instructions with
-`stepCode` from the start of the pattern to the start of the pattern Lin goes to next.
-`selectEntry`, `select_call` and `selectReturn` prove the same of the prologue, of calls and
-system calls, and of returns, on the machine itself, and `select_correct` in `SelCompose.lean`
-joins them.
-`Millipede.Tests.SelectSim` checks `Agrees` at every instruction of whole runs of the samples.
+While a selected function runs, a machine state agrees with a Lin state, `Agrees`, when every
+location live at Lin's next instruction holds its Lin word in its spot, Lin's memory is a view of
+the machine's that hides the private part of the frame, and the saved registers and return
+address are as the prologue left them. `selectStep`, `selectEntry`, `select_call` and
+`selectReturn` prove that the patterns keep agreement, and `select_correct` joins them.
 -/
 
 @[expose] public section

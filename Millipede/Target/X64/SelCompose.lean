@@ -6,18 +6,11 @@ public import Millipede.Target.X64.SelReturn
 /-!
 # Selection is correct
 
-`select_correct` proves `SelectCorrect`, which says that a selected function realises its Lin
-meaning. The proof follows Lin's run from its entry to its `ret`. The prologue runs by
-`selectEntry`, and then `run_composes` takes one Lin instruction at a time: a straight
-instruction's pattern runs on the machine by `selectStep` and `CodeStepsIn.machine`, a call or a
-system call by `select_call`, and the `ret` by `selectReturn`. Along the way the machine state
-agrees with Lin's, sits at the address of the next pattern, keeps its code placed and keeps `rsp`
-in the call's stack.
-
-A call may end the process at an `exit` while Lin goes on, and then the run ends early. The
-events of the machine are a prefix of Lin's at that point, and `run_world` shows that Lin's later
-steps only add events, because a system call appends its event and the callees only append to the
-world, as `CalleesRealise.appends` says.
+`select_correct` proves `SelectCorrect` by following Lin's run from its entry to its `ret`. The
+prologue runs by `selectEntry`, and `run_composes` answers one Lin instruction at a time with
+`selectStep`, `select_call` or `selectReturn`, keeping the machine in agreement with Lin at the
+address of the next pattern. When a call ends the process at an `exit` while Lin goes on, the run
+ends early, and `run_world` shows that Lin's later steps only add events to the machine's.
 -/
 
 @[expose] public section
@@ -31,39 +24,29 @@ open Millipede.Lin (Loc)
 /-! ## Facts about the pieces' records -/
 
 /-- An assembled function's first instruction is at offset zero. -/
-theorem assembleUnchecked_offset_zero (instrs : List Instr) (out : AsmOut)
-    (h : assembleUnchecked instrs = .ok out) : out.offsets.getD 0 0 = 0 := by
-  unfold assembleUnchecked at h
-  simp only [bind, Except.bind, pure, Except.pure] at h
-  split at h
-  · cases h
-  · rename_i items _
-    generalize growJumps _ items = grown at h
-    split at h
-    · simp [throw, throwThe, MonadExceptOf.throw] at h
-    · split at h
-      · cases h
-      · rename_i result hresult
-        cases h
-        -- with no items the loop emits no bytes, and otherwise the first item is at zero
-        cases grown with
-        | nil =>
-          simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hresult
-          cases hresult
-          rfl
-        | cons item rest => simp [itemOffsets]
-
-/-- An assembled function's first instruction is at offset zero. -/
 theorem assemble_offset_zero {instrs : List Instr} {asm : AsmOut}
     (h : assemble instrs = .ok asm) : asm.offsets.getD 0 0 = 0 := by
   unfold assemble at h
   split at h
   · cases h
-  · rename_i out hout
-    split at h
-    · cases h
-      exact assembleUnchecked_offset_zero instrs asm hout
-    · cases h
+  rename_i out hout
+  split at h <;> cases h
+  unfold assembleUnchecked at hout
+  simp only [bind, Except.bind, pure, Except.pure] at hout
+  split at hout
+  · cases hout
+  rename_i items _
+  generalize growJumps _ items = grown at hout
+  split at hout
+  · simp [throw, throwThe, MonadExceptOf.throw] at hout
+  split at hout
+  · cases hout
+  rename_i result hresult
+  cases hout
+  -- with no items the loop emits no bytes, and otherwise the first item is at zero
+  cases grown with
+  | nil => simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hresult; cases hresult; rfl
+  | cons item rest => simp [itemOffsets]
 
 /-! ## Lin's events only grow -/
 
@@ -71,14 +54,8 @@ theorem assemble_offset_zero {instrs : List Instr} {asm : AsmOut}
 theorem perform_world {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
     (hperform : spec.perform oracle world mem args = some out) : world <+: out.world := by
-  unfold SyscallSpec.perform at hperform
-  split at hperform
-  · cases hperform
-  · simp only at hperform
-    split at hperform
-    · cases hperform
-      exact List.prefix_append _ _
-    · cases hperform
+  obtain ⟨-, _, _, _, _, -, -, world, -⟩ := perform_shape hperform
+  exact world ▸ List.prefix_append _ _
 
 /-- The events a Lin configuration has made: a running state's or a return's. -/
 def configWorld {L : Type} {width : Nat} : Lin.Config L width → World
@@ -96,27 +73,14 @@ theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setti
   split at hstep
   · cases hstep
   · rename_i instr found
-    cases instr <;> simp only [Lin.State.next, Lin.State.jump] at hstep
     -- a call or a system call appends, and the other instructions keep the world
-    case call sym args dsts =>
-      split at hstep
-      · cases hstep
-      · rename_i outcome houtcome
-        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep
-        exact appends _ (mem_callSyms found) _ _ _ _ houtcome
-    case syscall args dst =>
-      split at hstep
-      · cases hstep
-      · rename_i outcome houtcome
-        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep
-        exact perform_world houtcome
-    all_goals first
-      | (cases hstep; exact List.prefix_refl _)
-      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; exact List.prefix_refl _)
-      | (split at hstep <;>
-          first
-            | (cases hstep; exact List.prefix_refl _)
-            | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; exact List.prefix_refl _))
+    cases instr <;> simp only [Lin.State.next, Lin.State.jump] at hstep <;> (repeat' split at hstep)
+      <;> simp only [Option.some.injEq, Option.map_eq_some_iff, reduceCtorEq] at hstep
+      <;> (try obtain ⟨_, _, rfl⟩ := hstep) <;> (try subst hstep)
+      <;> first
+        | exact List.prefix_refl _
+        | exact appends _ (mem_callSyms found) _ _ _ _ ‹_›
+        | exact perform_world ‹_›
 
 /-- A run of Lin only adds events, when every call of a symbol the code calls does. -/
 theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
@@ -177,13 +141,9 @@ def EntryRun.frameAt (image : SelImage) (run : EntryRun) : FrameAt :=
 
 /-- **Lin's run from an agreeing state is the machine's.** From a machine state that agrees with
 a running Lin state, at the address of its next pattern and with the code placed, a run of Lin
-that returns `last` is answered by a run of the machine that returns as `ExitOk` says with what
-the caller sees of `last`, or ends the process on the way, and keeps `rsp` in the call's stack.
-
-The proof is an induction over the number of Lin's steps. Each step is answered by `selectStep`,
-`select_call` or `selectReturn` for its kind of instruction, and the state it reaches agrees again
-and sits at the next pattern, with the code still placed because no machine step writes a byte
-that may not be written. -/
+that returns `last` is answered by a run of the machine that returns as `ExitOk` says, or ends
+the process on the way, and keeps `rsp` in the call's stack. The proof is an induction over Lin's
+steps; the code stays placed because no machine step writes a byte that may not be written. -/
 theorem run_composes (image : SelImage) (placed : SelPlaced image) (run : EntryRun)
     (hentry : EntryOk run.entry.rip.toNat run.args run.retAddr
       (stackNeed image.placement image.fn) run.entry run.rsp)
@@ -226,37 +186,37 @@ theorem run_composes (image : SelImage) (placed : SelPlaced image) (run : EntryR
         (by rw [hstep, Option.map_some, hleave])
       exact ⟨steps, final, hsteps, .inl hexit, hwithin⟩
     | running lin' =>
-    rcases step_running_kind hstep with hstraight | hcall
-    · -- a straight instruction: its pattern runs in `stepCode`, and so on the machine
-      obtain ⟨mach', hcodeSteps, hagree'⟩ := selectStep fn instrs _ env calls junk lin lin' mach
-        placed.selected hagree hstraight hstep
-      obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine placed.assembled hpatch hpiece
-        hcodeSteps hcode hagree.running hagree'.rspIn
-      have hself : ({ mach with rip := codeAddr placement asm (patternStart fn lin.pc) } :
-          MachState) = mach := by
-        show { mach with rip := patternAddr placement asm fn lin.pc } = mach
-        rw [← hrip]
-      rw [hself] at hfirst hwithinFirst
-      obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' _
-        (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) (hagree'.withRip _) rfl hrun
-      exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest, hend,
-        RspWithin.append hwithinFirst hfirst hwithinRest⟩
-    · -- a call or a system call: the machine runs the callee, or ends the process on the way
-      have hroom := hentry.stackRoom.1
-      obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ := select_call
-        ⟨fn, instrs, asm, env, placement, calls⟩ _ lin lin' mach
-        ⟨placed, hcode, hagree, hrip, by simp only [FrameAt.ofEntry]; omega,
-          by simp only [FrameAt.ofEntry]; omega, ⟨junk, hstep⟩⟩ hcall
-      rcases hcase with ⟨hrip', hagree'⟩ | hexit
-      · obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' mach'
-          (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) hagree' hrip' hrun
-        exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
-          hend, RspWithin.append hwithinFirst hfirst hwithinRest⟩
-      · -- Lin goes on after the exit, and only adds events
-        have hworld := run_world placed.callees.appends count _ _ hrun
-        simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
-        subst hleave
-        exact ⟨first, mach', hfirst, .inr (hexit.extend hworld), hwithinFirst⟩
+    -- the machine answers Lin's step, reaching the next pattern or ending the process
+    obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ :
+        ∃ steps mach', CallStepDone ⟨fn, instrs, asm, env, placement, calls⟩ _ lin' mach steps mach' := by
+      rcases step_running_kind hstep with hstraight | hcall
+      · -- a straight instruction: its pattern runs in `stepCode`, and so on the machine
+        obtain ⟨mach', hcodeSteps, hagree'⟩ := selectStep fn instrs _ env calls junk lin lin' mach
+          placed.selected hagree hstraight hstep
+        obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine placed.assembled hpatch hpiece
+          hcodeSteps hcode hagree.running hagree'.rspIn
+        have hself : ({ mach with rip := codeAddr placement asm (patternStart fn lin.pc) } :
+            MachState) = mach := by
+          show { mach with rip := patternAddr placement asm fn lin.pc } = mach
+          rw [← hrip]
+        dsimp only at hfirst hwithinFirst
+        rw [hself] at hfirst hwithinFirst
+        exact ⟨first, _, hfirst, hwithinFirst, .inl ⟨rfl, hagree'.withRip _⟩⟩
+      · -- a call or a system call: the machine runs the callee, or ends the process on the way
+        have hroom := hentry.stackRoom.1
+        exact select_call ⟨fn, instrs, asm, env, placement, calls⟩ _ lin lin' mach
+          ⟨placed, hcode, hagree, hrip, by simp only [FrameAt.ofEntry]; omega,
+            by simp only [FrameAt.ofEntry]; omega, ⟨junk, hstep⟩⟩ hcall
+    rcases hcase with ⟨hrip', hagree'⟩ | hexit
+    · obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' mach'
+        (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) hagree' hrip' hrun
+      exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
+        hend, RspWithin.append hwithinFirst hfirst hwithinRest⟩
+    · -- Lin goes on after the exit, and only adds events
+      have hworld := run_world placed.callees.appends count _ _ hrun
+      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
+      subst hleave
+      exact ⟨first, mach', hfirst, .inr (hexit.extend hworld), hwithinFirst⟩
 
 /-- The Lin setting of the frame a selected function's entry places is the setting of its meaning:
 the data block is where `dataAddrAt` puts it. -/
@@ -272,12 +232,9 @@ theorem frameSetting_ofEntry (image : SelImage) (run : EntryRun)
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin
 meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
-realise theirs.
-
-From an entry under the C convention, Lin's meaning gives a run from Lin's entry to a `ret`. The
-prologue runs on the machine to the first pattern by `selectEntry` and `CodeStepsIn.machine`,
-starting at the function's address because the first instruction is at offset zero, and
-`run_composes` answers the rest of Lin's run. -/
+realise theirs. The prologue runs to the first pattern by `selectEntry`, starting at the
+function's address because the first instruction is at offset zero, and `run_composes` answers
+the rest of Lin's run. -/
 theorem select_correct : SelectCorrect := by
   intro fn instrs asm env placement bytes calls hsel hasm hpatch hpiece hcallees
   intro entry rsp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
@@ -297,9 +254,7 @@ theorem select_correct : SelectCorrect := by
   obtain ⟨lin, hlin, config, hconfig, hleave⟩ := hrun
   rw [← hsetting] at hconfig
   have hdata : (run.frameAt image).rsp.toNat + (Frame.ofFn fn).dataOffset =
-      dataAddrAt (Frame.ofFn fn) rsp := by
-    have := congrArg Lin.Setting.dataAddr hsetting
-    exact this
+      dataAddrAt (Frame.ofFn fn) rsp := congrArg Lin.Setting.dataAddr hsetting
   cases config with
   | running _ => simp [Lin.Config.leave] at hleave
   | returned last =>

@@ -8,19 +8,15 @@ public import Millipede.Backend.ParallelMove
 /-!
 # Instruction selection for x86-64
 
-`select` translates one Lin function after register allocation into x86-64 instructions. It
-lays out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign or a call with more than two result words.
-
-A Lin location becomes a spot, which is a register or a word of the frame addressed from `rsp`.
-A pattern computes in the register of its destination when it can, and otherwise in the scratch
-register `r11`, with `r10` holding a second operand that is not in a register. A division needs
-`rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those registers
-and give them back when they are live after the instruction. Calls, system calls, returns and the function's entry move several words at
-once, and `parallelMove` orders such a set of moves so that no source is overwritten before it is
-read, breaking each cycle of moves with a scratch register, as `Backend.parallelMoveGo` does.
+`select` translates one Lin function after register allocation into x86-64 instructions: the
+prologue of the frame `Frame.ofFn` lays out, then a machine sequence for each Lin instruction from
+a fixed set of patterns. It refuses a function outside the patterns with a message that names the
+construct. A Lin location becomes a spot, a register or a word of the frame addressed from `rsp`.
+A pattern computes in its destination's register when it can, and otherwise in the scratch
+register `r11`, with `r10` holding a second operand not in a register. A division needs `rax` and
+`rdx` and a shift by a register needs `rcx`, so their patterns save those registers when they are
+live after the instruction. `parallelMove` moves several words at once for calls, system calls,
+returns and the entry, breaking each cycle with a scratch register.
 -/
 
 @[expose] public section
@@ -47,8 +43,7 @@ abbrev Move := Backend.Move Spot
 /-- An immediate as a 64-bit word. -/
 def wordOf (value : Nat) : Nat := value % 2 ^ 64
 
-/-- The 32-bit immediate that an ALU instruction sign-extends to the word `value`, when there is
-one. -/
+/-- The 32-bit immediate an ALU instruction sign-extends to the word `value`, if any. -/
 def imm32Of (value : Nat) : Option Int :=
   let word := wordOf value
   if word < 2 ^ 31 then some word
@@ -66,16 +61,14 @@ def moveTo (scratch : Reg) (dst : Spot) (src : Src) : List Instr :=
   | .mem m, .loc (.mem m') => if m = m' then [] else [.load64 scratch m', .store64 m scratch]
   | .mem m, .imm value => [.movRI scratch (wordOf value), .store64 m scratch]
 
-/-- A source brought into a register: the code that loads it and the register that then holds
-it. This is data. -/
+/-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg where
   /-- the code that loads the source -/
   code : List Instr
   /-- the register that holds the source after the code -/
   reg : Reg
 
-/-- Bring a source into a register: a register source stays where it is, and any other source is
-loaded into `scratch`. -/
+/-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
 def toReg (scratch : Reg) : Src → InReg
   | .loc (.reg r) => { code := [], reg := r }
   | src => { code := moveTo scratch (.reg scratch) src, reg := scratch }
@@ -85,8 +78,7 @@ inductive AluSrc where
   | reg (r : Reg)
   | imm (value : Int)
 
-/-- An ALU operand prepared from a source: the code that loads it and the operand. This is
-data. -/
+/-- An ALU operand prepared from a source: the code that loads it and the operand. This is data. -/
 structure AluIn where
   /-- the code that loads the operand -/
   code : List Instr
@@ -146,11 +138,9 @@ structure SelCtx where
   name : String
   /-- the frame -/
   frame : Frame
-  /-- the function's liveness, checked, which says which borrowed registers a pattern must give
-  back -/
+  /-- the function's checked liveness, which says what borrowed registers to give back -/
   live : LiveInfo
-  /-- the first label number that the Lin code does not use, from which patterns take their own
-  labels -/
+  /-- the first label the Lin code does not use, from which patterns take their own -/
   freshBase : Nat
 
 /-- The spot of a Lin location: its register, or its spill slot in the frame. -/
@@ -178,8 +168,7 @@ def SelCtx.refuse {α : Type} (ctx : SelCtx) (what : String) : Except String α 
 
 /-! ## Patterns -/
 
-/-- Store the result held in `r11` to the destination, which is the last step of a pattern that
-computes in the scratch register. -/
+/-- Store the result in `r11` to the destination, the last step of a pattern computing in `r11`. -/
 def finish (dst : Spot) : List Instr := moveTo .r11 dst (.loc (.reg .r11))
 
 /-- The ALU operation of a Lin binary operation that has one. -/
@@ -274,8 +263,7 @@ def storeInstr (width : Width) (dst : Mem) (src : Reg) : Instr :=
   | .w1 => .store8 dst src | .w2 => .store16 dst src | .w4 => .store32 dst src
   | .w8 => .store64 dst src
 
-/-- The register a pattern computes a result in: the destination's register, or `r11` when the
-destination is in memory. -/
+/-- The register a pattern computes in: the destination's, or `r11` for one in memory. -/
 def resultReg : Spot → Reg
   | .reg r => r
   | .mem _ => .r11
@@ -335,8 +323,7 @@ def epilogue (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     frame.savedRegs.reverse.map .pop ++ [.pop .rbp, .ret]
 
-/-- The pattern of a return: the result words to `rax` and `rdx` as one parallel move, then the
-epilogue. -/
+/-- A return: the result words to `rax` and `rdx` as one parallel move, then the epilogue. -/
 def selectRet (ctx : SelCtx) (vals : List Src) : Except String (List Instr) := do
   if vals.length > resultRegs.length then
     ctx.refuse s!"a return of {vals.length} words"
@@ -414,20 +401,17 @@ def prologue (ctx : SelCtx) (params : List Spot) : Except String (List Instr) :=
   return [.push .rbp, .movRR .rbp .rsp] ++ ctx.frame.savedRegs.map .push ++
     (if ctx.frame.bodyBytes = 0 then [] else [.aluRI .sub .rsp ctx.frame.bodyBytes]) ++ paramCode
 
-/-- Whether a location is one selection accepts: a register that allocation may assign, or a
-spill slot of the frame. -/
+/-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
 def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
   | .reg r => !reservedRegs.contains r
   | .stack n => n < fn.stackSlots
 
-/-- The selection context of a Lin function: its frame, its liveness, and the first label its
-code does not use. -/
+/-- The selection context of a Lin function: its frame, liveness and first unused label. -/
 def SelCtx.ofFn (fn : Lin.Fn (Loc Reg)) : SelCtx :=
   { name := fn.name, frame := Frame.ofFn fn, live := liveInfo fn,
     freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1 }
 
-/-- Select a Lin function: check its locations and its liveness, lay out its frame, and emit its
-prologue and the pattern of each instruction. -/
+/-- Select a Lin function: check its locations and liveness, lay out its frame, emit its code. -/
 def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := do
   let frame := Frame.ofFn fn
   let ctx := SelCtx.ofFn fn
