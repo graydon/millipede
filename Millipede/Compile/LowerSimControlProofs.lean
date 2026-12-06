@@ -18,16 +18,8 @@ open Millipede.Core
 /-- Counting a Core step and charging Flat cost keep `Inv`, which mentions neither. -/
 theorem Inv.tick {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) (n : Nat) :
-    Inv run scope alloc st.tick { fst with cost := fst.cost + n } where
-  cells := inv.cells
-  slots := inv.slots
-  data := inv.data
-  apart := inv.apart
-  dataAddr := inv.dataAddr
-  regions := inv.regions
-  untouched := inv.untouched
-  world := inv.world
-  hidden := inv.hidden
+    Inv run scope alloc st.tick { fst with cost := fst.cost + n } :=
+  { inv with }
 
 /-- The code of `break` or `continue` that `lower` accepts: one unit of cost and a branch. -/
 theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt}
