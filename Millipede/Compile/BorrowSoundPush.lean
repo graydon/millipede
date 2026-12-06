@@ -435,12 +435,6 @@ theorem allPointBelow_of_forall {lvl : Nat} :
     simp only [allPointBelow, Bool.and_eq_true]
     exact ⟨h v (by simp), allPointBelow_of_forall (fun w hw => h w (by simp [hw]))⟩
 
-theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
-    (hvar : g.ctx.vars[idx]? = some var) : g.varTy (level g.ctx idx) = some var.ty := by
-  have hidx : idx < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
-  simp only [Ghost.varTy, level]
-  grind
-
 /-- An atom of a type without references, at a good visit, has a value without references. -/
 theorem refFree_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom}
     {t : Ty} {v : Val} (hinv : g.inv live st = true) (hty : Check.atomTy g.ctx a = .ok t)
