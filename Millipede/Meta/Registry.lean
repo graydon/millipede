@@ -67,6 +67,8 @@ structure LocalFn extends FnDecl where
   proved : Bool
   /-- the generated theorems not proved yet, among `spec`, `denote_eq`, `safe` and `contract` -/
   openClaims : List Name := []
+  /-- whether the function has a `requires` clause, so that its normal form tests it -/
+  hasRequires : Bool := false
   deriving Inhabited
 
 /-- Whether the constant `n` is defined by the imported module `m`. -/

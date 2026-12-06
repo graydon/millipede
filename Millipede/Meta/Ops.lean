@@ -228,6 +228,21 @@ theorem Triple.option_some {α : Type} {x : Option α} {pre : Prop} {post : α �
   | none => exact (Lean.Order.bot_le (fun _ : Unit => False) () hwp).elim
   | some a => exact ⟨a, rfl, hwp⟩
 
+/-- A normal form that starts with a test of its precondition gives a result exactly when the test
+passes and the rest gives one. -/
+theorem ite_throw_eq_some {α : Type} {p : Prop} [Decidable p] {x : Option α} {a : α} :
+    (if p then x else throw ()) = some a ↔ p ∧ x = some a := by
+  split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+
+/-- A failed normal form gives no result. -/
+theorem isSome_throw {α : Type} : (throw () : Option α).isSome = false := (rfl)
+
+/-- A word's number is below `2^64`, written as the numeral that `simp` leaves. -/
+theorem toNat_lt_u64 (x : UInt64) : x.toNat < 18446744073709551616 := x.toNat_lt_size
+
+/-- A byte's number is below `2^8`, written as the numeral that `simp` leaves. -/
+theorem toNat_lt_u8 (x : UInt8) : x.toNat < 256 := x.toNat_lt_size
+
 end Millipede
 
 namespace Millipede.Syntax
