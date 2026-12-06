@@ -532,8 +532,6 @@ structure Laws : Prop where
   resultScratch_scratch : t.kit.resultScratch ∈ t.kit.conv.scratch
   moveScratch_scratch : t.kit.moveScratch ∈ t.kit.conv.scratch
   temp_ne_moveScratch : t.kit.temp ≠ t.kit.moveScratch
-  /-- the stack pointer is not a scratch register, so a system call keeps it -/
-  sp_scratch : t.sp ∉ t.kit.conv.scratch
   /-- the result of a system call waits in the temporary or in `moveScratch`, which a move to a
   register does not write, while the saved registers come back -/
   resultScratch_kept : t.kit.resultScratch = t.kit.temp ∨ t.kit.resultScratch = t.kit.moveScratch
@@ -779,15 +777,17 @@ structure Patterns : Prop where
     ∃ next, t.Straight code state next ∧ t.trapReady next vals ∧
       ∃ regs, t.Writes regs [] state next ∧
         ∀ r ∈ regs, r ∈ t.kit.saveOrder ∨ r ∈ t.kit.conv.scratch
-  /-- the trap makes the system call: it ends the process at an `exit`, and otherwise the trap
-  and the code after it leave the result in `resultScratch`, memory and events as the call
-  gives them, and every register outside the save order and the scratch registers as it was -/
+  /-- the trap makes the system call, keeping the stack pointer: it ends the process at an
+  `exit`, and otherwise the trap and the code after it leave the result in `resultScratch`, memory
+  and events as the call gives them, and every register outside the save order and the scratch
+  registers as it was -/
   trap_step : ∀ env placement instrs asm state i vals outcome,
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.trap →
     t.pc state = codeAddr placement asm i → t.exitStatus state = none →
     t.trapReady state vals → (∀ a, t.undef state a = false) →
     (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
-    ∃ next, t.step env state = some next ∧ t.world next = outcome.world ∧
+    ∃ next, t.step env state = some next ∧ t.regs next t.sp = t.regs state t.sp ∧
+      t.world next = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → (t.exitStatus next).isSome) ∧
       (linuxSyscallExits (vals.headD 0).toNat = false → t.exitStatus next = none ∧ t.pc next = codeAddr placement asm (i + 1) ∧
         ∃ final, t.Straight t.kit.trapPost next final ∧
