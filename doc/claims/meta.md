@@ -19,3 +19,9 @@ The program of three modules in `Millipede/Examples/Multi*.lean` adds these clai
 - `Millipede.Examples.Multi.digitOf.denote_eq.Statement`: the Core term of `digitOf` means its normal form. Blocked by the symbolic evaluation of `mp def` through `&&` in the condition of an `if` expression.
 - `Millipede.Examples.Multi.pushDigit.denote_eq.Statement`: the Core term of `pushDigit` means its normal form. Blocked by the symbolic evaluation of `mp def` through a call: the proof must rewrite the call with the callee's `Agrees` hypothesis, which `DenoteEq` already takes, and the callee's `spec`, which says the call returns `some`. It needs neither the callee's body nor its claim.
 - `Millipede.Examples.Multi.orZero.denote_eq.Statement`: the Core term of `orZero` means its normal form. Blocked by the symbolic evaluation of `mp def` through a `match` on a `Result` built in the body.
+
+The tests of `Millipede/Examples/MultiSame.lean`, of what a function sees of another function of
+its own module, add these claims.
+
+- `Millipede.Examples.MultiSame.atLeastTwo.denote_eq.Statement`: the Core term of `atLeastTwo` means its normal form. Blocked by the symbolic evaluation of `mp def` through a call whose callee's normal form does not unfold after the callee's own proofs, here a function of the same module.
+- `Millipede.Examples.MultiSame.exactlySeven.denote_eq.Statement`: the Core term of `exactlySeven` means its normal form. Blocked as the claim of `atLeastTwo` is.

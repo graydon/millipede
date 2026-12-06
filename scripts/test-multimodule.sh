@@ -27,12 +27,11 @@
 # whose statements name the arm's variable. When the normal form of `orZero` does not bind the
 # standard axioms, the list of the axioms it depends on gains `propext` with the shift.
 #
-# The compiled code of a module, its .ir file, is loaded by every module that imports it with
-# `meta import`, so it must hold no body either. The script checks that no .ir file of the
-# example modules names a Core term `f.core`: Lean stores each component of a name once, so the
-# string `core` appears in the file exactly when a compiled declaration has it in its name. The
-# check catches the seeded leak of `addMpDef` compiling every definition, the Core term with
-# the rest, as `addAndCompile` does.
+# A file that is not a module, or a module that imports another with `import all`, sees the
+# bodies of the functions it imports, so `mp def`, `mp prove`, `mp unit`, `mp extern` and
+# `mp program` must each be refused there, while such a file runs `mp emit` and `mp build`, as
+# the file that links does. The check catches the seeded bug of `requireModule` accepting every
+# file, which leaves the commands unrefused.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -107,11 +106,6 @@ gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf
 build_modules || { echo "test-multimodule: the modules do not build"; exit 1; }
 lake build Millipede.Examples.MultiImporter >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: MultiImporter does not build"; exit 1; }
-for ir in "$olean"/Multi*.ir; do
-  if strings "$ir" | grep -qx core; then
-    echo "test-multimodule: the compiled code $ir holds a Core term"; status=1
-  fi
-done
 emit_and_link "$work/clean" || { echo "test-multimodule: emit or link failed"; exit 1; }
 failed=$(run_corpus "$work/clean")
 if [ -n "$failed" ]; then
@@ -189,6 +183,26 @@ EOF
 mismatch=$(lake env lean "$work/mismatch.lean" 2>&1)
 if ! echo "$mismatch" | grep -q '"refused: imports:'; then
   echo "test-multimodule: a call at a mismatched signature was not refused: $mismatch"; status=1
+fi
+
+# The commands that define, prove or compile functions are refused where bodies are visible.
+cat >"$work/nonmodule.lean" <<'EOF'
+import Millipede.Examples.MultiA
+mp def seen (c : UInt64) : UInt64 := c
+mp prove Millipede.Examples.Multi.digitOf by rfl
+mp extern c "seen" seenC (c : UInt64) : UInt64
+mp program seenP (root : UInt64) init seen step seen invariant fun _ => True
+mp unit
+EOF
+printf 'module\nimport all Millipede.Examples.MultiA\nmp def seen (c : UInt64) : UInt64 := c\n' \
+  >"$work/importall.lean"
+refused=$(lake env lean "$work/nonmodule.lean" 2>&1 | grep -c 'is refused in a file that is not')
+if [ "$refused" != 5 ]; then
+  echo "test-multimodule: a file that is not a module ran $((5 - refused)) commands"; status=1
+fi
+if ! lake env lean "$work/importall.lean" 2>&1 \
+    | grep -q 'imports `Millipede.Examples.MultiA` with'; then
+  echo "test-multimodule: a module with \`import all\` defined a function"; status=1
 fi
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

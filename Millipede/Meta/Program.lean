@@ -18,9 +18,11 @@ type `R`, which `f` sets up once and `g` updates again and again, each with the 
 `(&mut R) → Unit`. Its code is the compiled units of the modules `A` and `B`, and of the current
 module when it ends with `mp unit`, in that order. It defines `p : Link.ProgramEntry`, the
 program's name, root and entry symbols, and `mp build p "path"` links the units with
-`Link.linkUnits` for x86-64 Linux and writes the executable. The link reads each unit's object,
-which a module publishes only to an importer that writes `import all`, so the module that
-declares a program imports each listed module that way.
+`Link.linkUnits` for x86-64 Linux and writes the executable. A program is declared in a module,
+which imports the listed modules as any caller does. The link reads each unit's object, which a
+module publishes only to a file that sees its private part, so `mp build` runs in a separate file
+that only links: a file that is not a module, which imports the program's module, and which
+defines and proves nothing.
 -/
 
 @[expose] public meta section
@@ -60,10 +62,12 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
 
 @[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
   let sym := stx[3].isStrLit?.getD ""
+  requireModule stx "mp extern"
   declareExtern ⟨stx[4]⟩ (.externC sym) stx[5].getArgs ⟨stx[7]⟩
 
 @[command_elab mpExternSyscall] def elabMpExternSyscall : CommandElab := fun stx => do
   let number := stx[3].isNatLit?.getD 0
+  requireModule stx "mp extern"
   declareExtern ⟨stx[4]⟩ (.syscall number) stx[5].getArgs ⟨stx[7]⟩
 
 /-- A program declared in this module: its entry and the modules whose units it links. This is
@@ -115,6 +119,7 @@ def reactorFn (id : Ident) (root : MTy) : CommandElabM FnDecl := do
 deriving instance ToExpr for Link.ProgramEntry
 
 @[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => do
+  requireModule stx "mp program"
   let id : Ident := ⟨stx[2]⟩
   let name := (← getCurrNamespace) ++ id.getId
   let listed : Array Ident := match stx[3].getOptional? with
@@ -160,8 +165,8 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
   match findUnit? env moduleName with
   | none => throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
   | some { object := none, .. } =>
-    throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it through \
-      `import all {moduleName}`"
+    throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
+      that only links, which is not a module"
   | some { interface, unproved, object := some object, .. } =>
     return ({ interface, object }, unproved)
 

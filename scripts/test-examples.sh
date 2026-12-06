@@ -16,14 +16,20 @@
 # in the objects of Basic and Upper and links them with the object of Seeded, so the calls reach
 # the seeded functions, and the comparison must fail on the corpus of `kindOf` and on the input
 # `mixed` of `upper`. The script fails if a seeded bug goes unnoticed.
+#
+# The compiled code of a module, its .ir file, is loaded by every module that imports it with
+# `meta import`, so it must hold no body either. The script checks that the .ir file of every
+# example and library module names no Core term `f.core` and no hidden definition `f_body` that
+# holds a body: Lean stores each component of a name once, so the string appears in the file
+# exactly when a compiled declaration has it in its name. The check catches the seeded leak of
+# `addMpDef` compiling every definition, the Core term with the rest, as `addAndCompile` does.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 corpus=scripts/examples
 clean=$work/clean
-lake build Millipede.Examples.Basic Millipede.Examples.Http Millipede.Lib \
-    Millipede.Examples.Seeded >"$work/build.log" 2>&1 \
+lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded >"$work/build.log" 2>&1 \
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
@@ -92,6 +98,14 @@ run_reactor() {
 }
 
 status=0
+for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
+  ir=.lake/build/lib/lean/${source%.lean}.ir
+  if [ ! -e "$ir" ]; then
+    echo "test-examples: $ir is missing"; status=1
+  elif strings "$ir" | grep -qxE 'core|.*_body'; then
+    echo "test-examples: the compiled code $ir holds a body"; status=1
+  fi
+done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http); do
   echo "test-examples: $name differs from the reference"
