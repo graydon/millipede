@@ -142,7 +142,7 @@ def wideRun (instrs : List MachInstr) (regs : Reg → Option (BitVec 64)) (steps
 /-- Registers 1 to 6 in the argument registers, `rsp` 16-byte aligned. -/
 def wideRegs : Reg → Option (BitVec 64) := fun reg =>
   if reg = .rsp then some (BitVec.ofNat 64 (semDataBase + 0x1000))
-  else match syscallArgRegs.idxOf? reg with
+  else match cArgRegs.idxOf? reg with
     | some i => some (BitVec.ofNat 64 (i + 1))
     | none => some 0
 

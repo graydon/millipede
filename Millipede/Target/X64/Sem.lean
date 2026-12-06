@@ -320,9 +320,9 @@ convention requires. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ← state.regs .rsp
-  let regArgs ← (syscallArgRegs.take entry.arity).mapM state.regs
+  let regArgs ← (cArgRegs.take entry.arity).mapM state.regs
   -- the seventh argument word and those after it are on the stack, from `rsp` up
-  let stackArgs ← (List.range (entry.arity - syscallArgRegs.length)).mapM fun i => do
+  let stackArgs ← (List.range (entry.arity - cArgRegs.length)).mapM fun i => do
     (← state.loadAt 8 (rsp + BitVec.ofNat 64 (8 * i)).toNat)
   let argNats : List Nat := (regArgs ++ stackArgs).map (·.toNat)
   let buffers : SyscallBuffers := entry.buffers argNats
