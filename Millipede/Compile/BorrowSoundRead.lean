@@ -96,7 +96,8 @@ theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv li
     rcases hok.struct with ⟨a, b, hpair, ha, hb⟩ | hfree
     · obtain ⟨rfl, rfl⟩ := refPair_eq hpair
       have hk' := pair_get hk
-      refine ⟨by rcases hk' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩,
+      refine ⟨by
+        rcases hk' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩,
         fun _ => .inr ?_⟩
       -- the pair is a variable, since a field of a pair is a reference
       rcases ih (by simp [Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef]) with
@@ -146,7 +147,8 @@ root at an overlapping place, unless both are shared. -/
 theorem access_refuses {c : Check.Ctx} {loans : List Loan} {live : List Nat} {write : Bool}
     {p : Place} (h : access c loans live write p = .ok ()) {l : Loan} (hl : l ∈ loans)
     (hlive : l.holder ∈ live) (hne : l.holder ≠ (rootPath c p).1)
-    (hroot : l.target.root = (rootPath c p).1) (hov : overlap l.target.path (rootPath c p).2 = true) :
+    (hroot : l.target.root = (rootPath c p).1)
+    (hov : overlap l.target.path (rootPath c p).2 = true) :
     l.target.exclusive = false ∧ write = false := by
   simpa [hlive, hne, hroot, hov] using access_ok h l hl
 

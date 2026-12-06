@@ -45,7 +45,8 @@ theorem stepsMatch_nil_right (s : Step) (steps : List Step) :
 
 theorem overlap_cons (a b : Step) (as bs : List Step) :
     overlap (a :: as) (b :: bs) = (stepMeet a b && overlap as bs) := by
-  rcases a with _ | ⟨_ | _ | _⟩ | _ <;> rcases b with _ | ⟨_ | _ | _⟩ | _ <;> simp [overlap, stepMeet]
+  rcases a with _ | ⟨_ | _ | _⟩ | _ <;> rcases b with _ | ⟨_ | _ | _⟩ | _ <;>
+    simp [overlap, stepMeet]
 
 theorem stepMeet_of_may {a b : Step} {j : Nat} (ha : stepMay a j = true)
     (hb : stepMay b j = true) : stepMeet a b = true := by
@@ -125,10 +126,6 @@ theorem Span.touches_iff {a b : Span} : a.touches b = true ↔ a.path.root = b.p
       exact ⟨⟨t, rfl⟩, by cases t <;> exact h⟩
   simp only [Span.touches, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, below]
 
-theorem Span.touchAtPath_comm (a b : Span) : a.touchAtPath b = b.touchAtPath a := by
-  unfold Span.touchAtPath
-  rcases a.run with _ | ⟨s, n⟩ <;> rcases b.run with _ | ⟨t, m⟩ <;> simp [Bool.and_comm]
-
 /-- How a new reference lies inside a reference or slice it is made through: below the place,
 at an element of it, or at the place itself with a run inside the slice's. This is proof-only
 evidence. -/
@@ -140,14 +137,6 @@ inductive Within (X Y : Span) : Prop
   | whole (hroot : X.path.root = Y.path.root) (hsel : X.path.sel = Y.path.sel)
       (hrun : Y.run = none ∨ ∃ s n s' n', Y.run = some (s, n) ∧ X.run = some (s', n') ∧
         s ≤ s' ∧ s' + n' ≤ s + n)
-
-theorem Within.root {X Y : Span} (h : Within X Y) : X.path.root = Y.path.root := by
-  cases h <;> assumption
-
-theorem Within.prefix {X Y : Span} (h : Within X Y) : Y.path.sel <+: X.path.sel := by
-  cases h with
-  | below j u _ hsel _ => exact ⟨j :: u, hsel.symm⟩
-  | whole _ hsel _ => rw [hsel]; exact List.prefix_refl _
 
 /-- A span that touches an element of a span touches the span at its path. -/
 theorem touchAtPath_of_elem {a Y : Span} {j : Nat} (ha : a.hasElem j = true)
@@ -170,7 +159,7 @@ slice. -/
 theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true) :
     a.touches Y = true := by
   obtain ⟨hr, h⟩ := Span.touches_iff.mp h
-  refine Span.touches_iff.mpr ⟨hr.trans hw.root, ?_⟩
+  refine Span.touches_iff.mpr ⟨hr.trans (by cases hw <;> assumption), ?_⟩
   cases hw with
   | below j u hroot hsel helem =>
     rw [hsel] at h
@@ -179,7 +168,7 @@ theorem touches_within {a X Y : Span} (hw : Within X Y) (h : a.touches X = true)
       · -- `a` is at the place or below it
         refine .inr ⟨c, hc, ?_⟩
         rcases c with _ | ⟨j', c⟩ <;> simp at hct
-        · subst hct; rw [Span.touchTail, Span.touchAtPath_comm]; exact touchAtPath_of_elem hb helem
+        · subst hct; exact touchAtPath_of_elem helem hb
         · rw [Span.touchTail, ← hct.1]; exact helem
       · -- `a` is above the place
         refine .inl ⟨m, hm, ?_⟩
