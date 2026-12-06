@@ -27,7 +27,7 @@ bytes there are the machine's at entry, which `withMachineBlock` puts in Lin's m
 The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
 run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
 exhaustively over small domains and the lemmas of `SelLemmas.lean` begin to prove, and on
-`AssembledRuns.Statement`, which says that the machine running the assembled bytes runs the
+`Millipede.X64.assembledRuns`, which proves that the machine running the assembled bytes runs the
 instruction list as `runCode` does.
 -/
 
@@ -237,22 +237,5 @@ def Select.Statement : Prop :=
     CalleesRealise env placement calls →
     Realises env placement.codeBase (stackNeed placement fn)
       (linMeaning env.oracle env.syscalls calls fn)
-
-/-- **The assembler's bytes run as its instructions do.** When the patched bytes of an assembled
-instruction list are placed at the code address, below the end of the address space, a machine
-state at the instruction of index `pc` takes no step for a label and one step otherwise to the
-state `stepCode` gives, at the address of the next instruction. `Millipede.X64.assembledRuns`
-proves it. -/
-def AssembledRuns.Statement : Prop :=
-  ∀ (instrs : List Instr) (asm : AsmOut) (env : MachEnv) (placement : Placement)
-    (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep),
-    assemble instrs = .ok asm →
-    patchedBytes placement asm = some bytes → CodePlaced env state.mem placement bytes →
-    placement.codeBase + bytes.length < 2 ^ 64 →
-    state.exitStatus = none →
-    state.rip = BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0) →
-    stepCode instrs pc state = some next →
-    ∃ steps : Nat, steps ≤ 1 ∧ stepN env steps state =
-      some { next.state with rip := BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD next.pc 0) }
 
 end Millipede.X64

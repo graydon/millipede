@@ -328,6 +328,9 @@ def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
     else decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
   | _ => decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
 
+/-- The longest x86-64 instruction, in bytes. -/
+def maxInstrLength : Nat := 15
+
 /-- A decoded instruction and the number of bytes it takes. This is data. -/
 structure Decoded where
   /-- the instruction -/

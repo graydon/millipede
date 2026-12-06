@@ -49,10 +49,12 @@ label. This is data. -/
 structure AsmOut where
   /-- the function's bytes -/
   bytes : List UInt8
-  /-- one relocation for each call, in order -/
+  /-- one relocation for each call and `leaSym`, in order -/
   relocs : List AsmReloc
   /-- the offset of each label -/
   labels : List LabelOffset
+  /-- the offset of each instruction, labels included, and then the length of the bytes -/
+  offsets : List Nat
   deriving DecidableEq, Repr, Inhabited
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
@@ -183,7 +185,8 @@ def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
     let emitted ← emitItem labels item offset
     bytes := bytes ++ emitted.bytes.toArray
     relocs := relocs ++ emitted.relocs.toArray
-  return { bytes := bytes.toList, relocs := relocs.toList, labels }
+  return { bytes := bytes.toList, relocs := relocs.toList, labels,
+           offsets := itemOffsets items 0 ++ [bytes.size] }
 
 /-- The machine instruction that an instruction of a function stands for at `offset`, as its
 bytes read before the linker patches their relocation fields, which are zero then: a call reads
@@ -209,42 +212,56 @@ def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
            addend := addend - 4 }
   | _ => none
 
-/-- Whether the bytes of an assembled function hold its instructions from `offset` on. Each label
-is listed at the offset reached; each other instruction decodes, at the offset reached, to the
-machine instruction it stands for, and the next one starts where it ends; each call and `leaSym`
-has its relocation; and the last instruction ends the bytes. -/
-def AsmOut.holdsFrom (out : AsmOut) : List Instr → Nat → Bool
-  | [], offset => offset == out.bytes.length
-  | instr :: rest, offset =>
-    match instr with
-    | .label label => out.labels.contains { label, offset } && out.holdsFrom rest offset
-    | _ =>
-      match expectedAt out.labels instr offset, decode (out.bytes.drop offset) with
-      | some expected, some decoded =>
-        decoded.instr == expected &&
-          (match relocAt instr offset with
-           | some reloc => out.relocs.contains reloc
-           | none => true) &&
-          out.holdsFrom rest (offset + decoded.length)
-      | _, _ => false
+/-- Whether one instruction of an assembled function, at `offset` with the next instruction at
+`next`, is laid out right. A label takes no bytes and is listed at its offset. Any other
+instruction stands for a machine instruction whose encoding, at most `maxInstrLength` bytes, is
+what the bytes hold from `offset` to `next`. -/
+def AsmOut.instrOk (out : AsmOut) (instr : Instr) (offset next : Nat) : Bool :=
+  match instr with
+  | .label label => next == offset && out.labels.contains { label, offset }
+  | _ =>
+    match expectedAt out.labels instr offset with
+    | some expected =>
+      match encode expected with
+      | some enc =>
+        decide (enc.length ≤ maxInstrLength) && next == offset + enc.length &&
+          (out.bytes.drop offset).take enc.length == enc
+      | none => false
+    | none => false
+
+/-- The relocations the instructions of a function ask for at their offsets, in order. -/
+def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :=
+  instrs.zipIdx.filterMap fun (instr, index) => relocAt instr (out.offsets.getD index 0)
+
+/-- Whether the bytes of an assembled function hold its instructions: there is an offset for each
+instruction and one for the end of the bytes, each instruction is laid out right between its
+offset and the next, the relocations are those the instructions ask for, and no label is listed
+twice. -/
+def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
+  out.offsets.length == instrs.length + 1 &&
+    out.offsets.getD instrs.length 0 == out.bytes.length &&
+    (List.range instrs.length).all (fun index =>
+      out.instrOk (instrs.getD index .ret) (out.offsets.getD index 0)
+        (out.offsets.getD (index + 1) 0)) &&
+    out.relocs == out.expectedRelocs instrs &&
+    decide (out.labels.map (·.label)).Nodup
 
 /-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
 relocation for each call and `leaSym`. A label defined twice, a jump to an undefined label and
-an instruction without an encoding are errors. The result is checked with `AsmOut.holdsFrom`, and
-a result that fails the check is an error, so every function assembled holds its instructions,
-as `assemble_holds` says. -/
+an instruction without an encoding are errors. The result is checked with `AsmOut.holds`, and a
+result that fails the check is an error, so every function assembled holds its instructions, as
+`assemble_holds` says. -/
 def assemble (instrs : List Instr) : Except String AsmOut :=
   match assembleUnchecked instrs with
   | .error message => .error message
   | .ok out =>
-    if out.holdsFrom instrs 0 then .ok out
-    else .error "x64 assembler: the bytes do not decode to the instructions"
+    if out.holds instrs then .ok out
+    else .error "x64 assembler: the bytes do not hold the instructions"
 
-/-- The bytes of every assembled function hold its instructions: each decodes, at its offset, to
-the machine instruction it stands for. The assembler checks this of its result, so the proof
-reads it off the check. -/
+/-- The bytes of every assembled function hold its instructions. The assembler checks this of its
+result, so the proof reads it off the check. -/
 theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
-    out.holdsFrom instrs 0 = true := by
+    out.holds instrs = true := by
   unfold assemble at h
   split at h
   · cases h

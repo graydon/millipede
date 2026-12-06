@@ -377,9 +377,6 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
 def executable (env : MachEnv) (addr count : Nat) : Bool :=
   (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)
 
-/-- The longest x86-64 instruction, in bytes. -/
-def maxInstrLength : Nat := 15
-
 /-- The instruction at `rip`, when its bytes are executable and decode. -/
 def fetch (env : MachEnv) (state : MachState) : Option Decoded := do
   let decoded ← decode (state.mem.readBytes state.rip.toNat maxInstrLength)

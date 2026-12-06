@@ -7,3 +7,5 @@ public import Millipede.Target.X64.Decode
 public import Millipede.Target.X64.Syscall
 public import Millipede.Target.X64.Sem
 public import Millipede.Target.X64.RoundTrip
+public import Millipede.Target.X64.AsmLayout
+public import Millipede.Target.X64.AsmRuns

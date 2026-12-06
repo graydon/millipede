@@ -10,7 +10,8 @@ A program writes five bytes with `write`, calls a C function whose entry the loa
 exits with the C function's result. The checks run it on the model and compare the events of
 the run and the exit status with what the oracle answered. Recording the address of the buffer
 in the `write` event, or failing to forget a caller-saved register after the C call, makes a
-check fail.
+check fail. Further checks call a C function with eight arguments and two result words, and
+push and pop an undefined register.
 -/
 
 @[expose] public section
@@ -119,5 +120,57 @@ def semLeaRel : Option (BitVec 64) :=
   (step env start).bind fun state => state.regs .rbx
 
 #guard semLeaRel == some (BitVec.ofNat 64 (semCodeBase - 0x100))
+
+/-- A machine whose code is `instrs` at `semCodeBase`, with a C entry `wide` of eight arguments
+and two result words at `semCEntry`, and the state at its start. -/
+def wideRun (instrs : List MachInstr) (regs : Reg → Option (BitVec 64)) (steps : Nat) :
+    Option MachState :=
+  let code : List UInt8 := encodeAll instrs
+  let env : MachEnv := { semEnv with
+    code := [{ base := semCodeBase, size := code.length, writable := false }],
+    cEntries := [{ addr := semCEntry, symbol := "wide", arity := 8, resultWords := 2,
+                   buffers := fun _ => { inputs := [], output := none } }],
+    oracle := fun _ call => { result := call.args.foldl (· + ·) 0 + 5 * 2 ^ 64, bytesOut := [] } }
+  let start : MachState := { semStart with
+    regs, mem := { semStart.mem with bytes := fun addr =>
+      if semCodeBase ≤ addr ∧ addr < semCodeBase + code.length then code.getD (addr - semCodeBase) 0
+      else 0 } }
+  match run env steps start with
+  | .running state => some state
+  | _ => none
+
+/-- Registers 1 to 6 in the argument registers, `rsp` 16-byte aligned. -/
+def wideRegs : Reg → Option (BitVec 64) := fun reg =>
+  if reg = .rsp then some (BitVec.ofNat 64 (semDataBase + 0x1000))
+  else match syscallArgRegs.idxOf? reg with
+    | some i => some (BitVec.ofNat 64 (i + 1))
+    | none => some 0
+
+/-- The C call of eight words reads the seventh and eighth from the stack, which two pushes put
+there with `rsp` aligned again, and returns the two words of its result in `rax` and `rdx`. -/
+def wideCall : Option MachState :=
+  let callAddr : Nat := semCodeBase + (encodeAll [.plain (.movRI .rax 8), .plain (.push .rax),
+    .plain (.movRI .rax 7), .plain (.push .rax)]).length
+  wideRun [.plain (.movRI .rax 8), .plain (.push .rax), .plain (.movRI .rax 7),
+    .plain (.push .rax), .callRel ((semCEntry : Int) - callAddr)] wideRegs 5
+
+#guard (wideCall.map fun state => state.world.map (·.call.args)) == some [[1, 2, 3, 4, 5, 6, 7, 8]]
+#guard (wideCall.bind fun state => state.regs .rax) == some (BitVec.ofNat 64 36)
+#guard (wideCall.bind fun state => state.regs .rdx) == some 5
+
+/-- Pushing an undefined register and popping it carries the undefined value through, and the
+push is not stuck. -/
+def undefinedRoundTrip : Option MachState :=
+  wideRun [.plain (.push .rbx), .plain (.pop .r12)]
+    (fun reg => if reg = .rbx then none else wideRegs reg) 2
+
+#guard (undefinedRoundTrip.map fun state => (state.regs .r12).isNone) == some true
+
+/-- A load of the bytes an undefined push wrote is stuck. -/
+def undefinedLoad : Bool :=
+  (wideRun [.plain (.push .rbx), .plain (.load64 .rax { base := .rsp, disp := 0 })]
+    (fun reg => if reg = .rbx then none else wideRegs reg) 2).isNone
+
+#guard undefinedLoad
 
 end Millipede.X64.Tests
