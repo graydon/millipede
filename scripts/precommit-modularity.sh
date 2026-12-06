@@ -36,12 +36,18 @@ for file in $changed; do
      || ! printf '%s' "$content" | perl -0777 -ne 's{(--[^\n]*)|(/-.*?-/)}{ }gs; exit 1 if /\bimport\s+all\b/s'; then
     hits="$hits\nan import of private bodies (import all) in $file"
   fi
-  printf '%s\n' "$file" | grep -qE "$meta_exempt" && continue
   if [ $# -eq 2 ]; then
     file_added=$(git diff --unified=0 "$1" "$2" -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
   else
     file_added=$(git diff --cached --unified=0 -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
   fi
+  if ! printf '%s\n' "$file" | grep -qE "$import_exempt"; then
+    for pattern in "${import_patterns[@]}"; do
+      found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
+      [ -n "$found" ] && hits="$hits\nmodules loaded at run time ('$pattern') in $file:\n$found"
+    done
+  fi
+  printf '%s\n' "$file" | grep -qE "$meta_exempt" && continue
   for pattern in "${meta_patterns[@]}"; do
     found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
     [ -n "$found" ] && hits="$hits\nmeta code outside Millipede/Meta/ ('$pattern') in $file:\n$found"

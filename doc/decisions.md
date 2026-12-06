@@ -67,11 +67,13 @@ do what a C compiler would do, and preserve modularity.
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
   unit. So no module can forge another's interface, bounds or contract.
-- An imported definition is judged by its visible value as well as its type, with one exception:
-  `g.Agrees` as `mp def g` made it in `g`'s own module, which `mp def` records in the owned
-  contract registry and which has the type `FnMeaning → Prop`. A definition of that name that `mp`
-  did not make, as for an extern or an effectful function, which get none, is judged like any other. It says what it means for a meaning to
-  agree with `g`, names `g` but nothing of its body, and every caller's `denote_eq` takes it, so a
+- An imported definition is judged by its visible value as well as its type, with two exceptions:
+  `g.Agrees` and `g.coreSpec` as `mp def g` made them in `g`'s own module, which `mp def` records
+  in the owned contract registry and which have the types `FnMeaning → Prop` and `Core.Spec`. A
+  definition of either name that `mp` did not make is judged like any other. `g.Agrees` says what
+  it means for a meaning to agree with `g`, and `g.coreSpec`'s postcondition says that a call
+  gives what the normal form `g` gives; both name `g` but nothing of its body. Every caller's
+  `denote_eq` takes `g.Agrees`, and every caller's `safe` and `contract` read `g.coreSpec`, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
   `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
   definition whose value carries a fact about a body is refused.
@@ -92,6 +94,21 @@ do what a C compiler would do, and preserve modularity.
 - A structure or inductive whose fields mention another Millipede function counts as a statement
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.
+- The audit's scan of forbidden tactics skips an agent's live work tree, which is a checkout of
+  another branch audited on that branch, so one agent's unfinished proof does not turn the gate
+  of the primary checkout red. It skips only a work tree directly in `.claude/worktrees` that git
+  registers and does not mark prunable, whose `.git` file and registration name each other, and
+  under which the checkout tracks no file; seeded cases show that a work tree in the sources, one
+  whose `.git` file is gone, and a made-up `.git` file are all still scanned.
+- Elaborator code run in place is meta code too. The hourly audit showed that an `#eval` whose
+  do-block Lean infers as a command, or a `by_elab` term, could elaborate a notation from a string
+  or call `importModules` with `importAll` and read another module's private bodies, while naming
+  none of the refused types. Outside `Millipede/Meta/` the scanners now refuse `#eval`, `by_elab`,
+  `elabCommand`, `runParserCategory`, `importAll`, the `Lean.Elab` namespaces and the unsafe IO
+  escapes, and loading modules at run time (`importModules`, `readModuleData`) is refused in
+  every Lean file but the elaborator and the audit's own reader of claims,
+  `scripts/lib/Statements.lean`. The two negative tests in `Examples/MultiImporter.lean` that
+  used `#eval` now use a definition and an `example`.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
@@ -141,6 +158,13 @@ do what a C compiler would do, and preserve modularity.
 
 ## Semantics and proofs
 
+- The inliner's substitute copies in and out as a call does: it binds each reference argument and
+  a copy of the value it points at, runs the body on parameters that borrow the copies, and
+  assigns each exclusive copy back through its reference in parameter order. So the substitute
+  keeps a call's meaning even when two arguments name one place, and whether a substitute is
+  right depends only on the callee. A C compiler would pass the pointer through, which needs the
+  borrow checker's guarantee about every caller. A function with a slice parameter or a
+  reference to a linear value is not inlined, because Core cannot copy its target.
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
   as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
 - A function's data block is a memory region that exists from entry to return, as CompCert does.
@@ -176,6 +200,18 @@ do what a C compiler would do, and preserve modularity.
   covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
   attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
   theorem unproved with a message rather than failing the command.
+- A function's `safe` and `contract` hold for every environment that meets its callees' specs,
+  while `denote_eq` takes each callee's agreement with its normal form, so the specs say enough to
+  give the agreement. The postcondition of `g.coreSpec`, for a function with a normal form, says
+  that the result is the normal form's wherever it gives one. The normal form of a function with a
+  `requires` clause tests the precondition first, so `g.pre_of_isSome` says that a result of `g`
+  means the precondition held, and a caller whose normal form gave a result called `g` only where
+  `g`'s spec applies. A precondition that is not decidable is tested classically.
+- `mp def` proves `f.safe` from `f.denote_eq` and either `f.spec` or a triple that says only that
+  the normal form gives a result, which `vcgen` proves with the invariant `True` for each loop. An
+  unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
+  which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
+  normal form keeps the warning, because its safety rests on the interval analysis alone.
 
 ## Bounds
 
@@ -222,6 +258,11 @@ do what a C compiler would do, and preserve modularity.
 
 ## Targets
 
+- The compiler stays under 50,000 lines (`scripts/loc.sh`), as WORKING.md requires. Main reached
+  49,755 with x86-64 and AArch64, so the RISC-V 64 target lands only together with a shrinking of
+  `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
+  layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
+  room in the same way.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the

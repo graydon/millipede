@@ -33,6 +33,30 @@ mkdir -p "$work/clean/Millipede/A/scratch"
 echo 'theorem t : True := by sorry' >"$work/clean/Millipede/A/scratch/Try.lean"
 python3 -I scripts/lib/forbidden.py "$work/clean" >/dev/null; check "scratch directory" 0 $?
 
+# An agent's live work tree in `.claude/worktrees` is skipped; a work tree anywhere else, one
+# whose `.git` file is gone, and a directory holding a made-up `.git` file are all scanned.
+repo="$work/repo"
+cp -r "$work/clean" "$repo"
+rm -rf "$repo/Millipede/A/scratch"
+gitq() { git -C "$repo" -c user.name=audit -c user.email=audit@example.invalid \
+  -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+gitq init -q && gitq add -A && gitq commit -q -m base
+sorry_in() { mkdir -p "$1/Millipede"; echo 'theorem t : True := by sorry' >"$1/Millipede/W.lean"; }
+gitq worktree add -q "$repo/.claude/worktrees/agent" -b agent
+sorry_in "$repo/.claude/worktrees/agent"
+python3 -I scripts/lib/forbidden.py "$repo" >/dev/null; check "agent work tree" 0 $?
+gitq worktree add -q "$repo/Millipede/Nested" -b nested
+sorry_in "$repo/Millipede/Nested"
+python3 -I scripts/lib/forbidden.py "$repo" >/dev/null; check "work tree in the sources" 1 $?
+gitq worktree remove --force "$repo/Millipede/Nested"
+rm -f "$repo/.claude/worktrees/agent/.git"
+python3 -I scripts/lib/forbidden.py "$repo" >/dev/null; check "work tree without .git" 1 $?
+rm -rf "$repo/.claude/worktrees/agent"; gitq worktree prune
+mkdir -p "$repo/.claude/worktrees/fake"
+echo "gitdir: $repo/.git/worktrees/fake" >"$repo/.claude/worktrees/fake/.git"
+sorry_in "$repo/.claude/worktrees/fake"
+python3 -I scripts/lib/forbidden.py "$repo" >/dev/null; check "made-up .git file" 1 $?
+
 mkdir -p "$work/claims"
 printf 'Millipede.A.Statement\nMillipede.B.C.Statement\n' >"$work/defined"
 printf -- '- `Millipede.A.Statement`: a.\n- `B.C.Statement`: c.\n' >"$work/claims/a.md"
