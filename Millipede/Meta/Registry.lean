@@ -3,12 +3,18 @@ module
 public import Millipede.Meta.Ir
 
 /-!
-# The registry of Millipede functions
+# The records of Millipede functions
 
-Every `mp def` adds a record of its function to an environment extension, so a later function can
-call it and the module's functions can be collected into a `Core.Module`. A record holds what a
-caller needs, which is the function's signature, the names of its parameters, the names of the
-declarations `mp def` generated for it, and whether its obligations and contract are proved.
+Every `mp def` and `mp extern` makes two records of its function. The declaration record,
+`FnDecl`, is what a caller needs: the function's signature, the names and types of its
+parameters, its declared cost, and whether it calls the world. It is published, so a module that
+imports the function's module reads it, and it holds no body. The local record, `LocalFn`, adds
+the function's Core term and the state of its proofs, and it is kept by the module that defines
+the function and never reaches an importer.
+
+A module therefore sees the functions of the modules it imports only through their declaration
+records and the statements of their contracts, and `moduleFns` lists the current module's own
+functions alone.
 -/
 
 @[expose] public meta section
@@ -18,9 +24,10 @@ namespace Millipede.Meta
 open Lean
 open Millipede.Core
 
-/-- The record of one Millipede function. This is data, read by callers and by the commands that
-build a module. -/
-structure FnInfo where
+/-- The declaration record of a Millipede function or extern: what a caller's check, its normal
+form and its proofs read of the function. This is data, published to importing modules, and it
+holds no body. -/
+structure FnDecl where
   /-- the Lean name of the function, which is also the name of its normal form -/
   name : Name
   /-- the symbol under which the function is compiled -/
@@ -31,12 +38,6 @@ structure FnInfo where
   result : MTy
   /-- the Core signature -/
   sig : Sig
-  /-- whether `f.safe` and `f.contract` are proved, so the function may be compiled -/
-  proved : Bool
-  /-- the function as Core -/
-  core : Fn
-  /-- the Millipede functions the body calls -/
-  callees : List Name
   /-- whether the function has an `ensures` clause; without one its contract promises nothing -/
   hasEnsures : Bool
   /-- the declared bound on the instructions of one call -/
@@ -46,30 +47,67 @@ structure FnInfo where
   /-- whether the function calls an extern, directly or through its callees; such a function
   has no normal form, because its meaning depends on the world -/
   effectful : Bool := false
+  /-- whether the function is marked `inline`, so that its module's interface publishes its
+  body -/
+  inline : Bool := false
+  deriving Inhabited
+
+/-- The local record of a function of the current module: its declaration, its Core term and the
+state of its proofs. This is data, kept by the defining module only. -/
+structure LocalFn extends FnDecl where
+  /-- the function as Core -/
+  body : Core.Fn
+  /-- the Millipede functions the body calls -/
+  callees : List Name
+  /-- whether `f.safe` and `f.contract` are proved, so the function may be compiled -/
+  proved : Bool
   /-- the generated theorems not proved yet, among `spec`, `denote_eq`, `safe` and `contract` -/
   openClaims : List Name := []
   deriving Inhabited
 
-/-- The extension that holds the record of every Millipede function, of this module and of the
-imports. The current module's records are its entries, newest first. -/
-initialize fnExt : SimplePersistentEnvExtension FnInfo (NameMap FnInfo) ←
+/-- The extension of declaration records, of this module's functions and of every imported
+module's. -/
+initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
   registerSimplePersistentEnvExtension {
     addEntryFn := fun m info => m.insert info.name info
-    addImportedFn := fun mods => mods.foldl (fun m es => es.foldl (fun m info => m.insert info.name info) m) {}
+    addImportedFn := fun mods =>
+      mods.foldl (fun m es => es.foldl (fun m info => m.insert info.name info) m) {}
   }
 
-/-- The record of the Millipede function `name`, if there is one. -/
-def findFn? (env : Environment) (name : Name) : Option FnInfo :=
-  (fnExt.getState env).find? name
+/-- The extension of local records, of the current module's functions only. It exports nothing,
+so no importer sees a body through it. -/
+initialize localExt : SimplePersistentEnvExtension LocalFn (NameMap LocalFn) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m info => m.insert info.name info
+    addImportedFn := fun _ => {}
+    exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
+  }
+
+/-- The declaration record of the Millipede function `name`, if there is one. -/
+def findFn? (env : Environment) (name : Name) : Option FnDecl :=
+  (declExt.getState env).find? name
+
+/-- The declaration record of the Millipede function with symbol `sym`, if there is one. -/
+def findSym? (env : Environment) (sym : String) : Option FnDecl :=
+  ((declExt.getState env).toList.find? (·.2.sym == sym)).map (·.2)
 
 /-- What Core calls for a function: an extern's C function or system call, or the function's
 symbol. -/
-def FnInfo.callee (info : FnInfo) : Callee := info.extern?.getD (.fn info.sym)
+def FnDecl.callee (info : FnDecl) : Callee := info.extern?.getD (.fn info.sym)
 
-/-- The records of the current module's functions, in order of definition. Only the last record
-of a function counts, because `mp prove` adds a new record when it proves a specification. -/
-def moduleFns (env : Environment) : List FnInfo :=
-  let names := ((fnExt.getEntries env).reverse.map (·.name)).eraseDups
-  (names.filterMap (findFn? env)).filter (·.extern?.isNone)
+/-- Add the records of a function of the current module. -/
+def addLocalFn (env : Environment) (info : LocalFn) : Environment :=
+  localExt.addEntry (declExt.addEntry env info.toFnDecl) info
+
+/-- The local record of the current module's function `name`, if there is one. -/
+def findLocal? (env : Environment) (name : Name) : Option LocalFn :=
+  (localExt.getState env).find? name
+
+/-- The local records of the current module's functions, in order of definition. Only the last
+record of a function counts, because `mp prove` adds a new record when it proves a
+specification. -/
+def moduleFns (env : Environment) : List LocalFn :=
+  let names := ((localExt.getEntries env).reverse.map (·.name)).eraseDups
+  names.filterMap (findLocal? env)
 
 end Millipede.Meta

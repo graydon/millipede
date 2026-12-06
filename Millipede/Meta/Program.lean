@@ -1,11 +1,9 @@
 module
 
-public import Millipede.Meta.Module
+public import Millipede.Meta.Unit
 public import Millipede.Link.Program
-public import Millipede.Object.Emit
-public meta import Millipede.Meta.Module
+public meta import Millipede.Meta.Unit
 public meta import Millipede.Link.Program
-public meta import Millipede.Object.Emit
 
 /-!
 # Externs and programs
@@ -15,11 +13,14 @@ a Linux system call. A call of an extern is an event of the world, answered by t
 function that calls an extern, directly or through a callee, has no normal form, and its
 obligations are proved on its Core term, by the interval analysis or with `mp prove`.
 
-`mp program p (root : R) init f step g invariant I` declares a reactor: the root of type `R`, which
-`f` sets up once and `g` updates again and again, each with the signature `(&mut R) → Unit`. It
-defines `p : Link.Program` from the current module, and `mp build p "path"` compiles and links it
-for x86-64 Linux and writes the executable. A program whose functions are not all proved is
-refused, with a message that names the functions left.
+`mp program p units [A, B] (root : R) init f step g invariant I` declares a reactor: the root of
+type `R`, which `f` sets up once and `g` updates again and again, each with the signature
+`(&mut R) → Unit`. Its code is the compiled units of the modules `A` and `B`, and of the current
+module when it ends with `mp unit`, in that order. It defines `p : Link.ProgramEntry`, the
+program's name, root and entry symbols, and `mp build p "path"` links the units with
+`Link.linkUnits` for x86-64 Linux and writes the executable. The link reads each unit's object,
+which a module publishes only to an importer that writes `import all`, so the module that
+declares a program imports each listed module that way.
 -/
 
 @[expose] public meta section
@@ -28,8 +29,6 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 open Millipede.Core
-
-deriving instance ToExpr for Link.Program
 
 /-- `mp extern c "sym" f (params) : T` declares the C function `sym` as `f`. -/
 syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBinder)* " : " term :
@@ -55,9 +54,8 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
   let sym := match callee with
     | .externC s => s
     | _ => toString name
-  modifyEnv fun env => fnExt.addEntry env
-    { name, sym, params, result, sig, proved := true, hasEnsures := false,
-      core := { name := sym, sig, body := .atom .unit }, callees := [], extern? := some callee,
+  modifyEnv fun env => declExt.addEntry env
+    { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
       effectful := true }
 
 @[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
@@ -68,22 +66,37 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
   let number := stx[3].isNatLit?.getD 0
   declareExtern ⟨stx[4]⟩ (.syscall number) stx[5].getArgs ⟨stx[7]⟩
 
-/-- The programs declared in this module and their imports, by name. -/
-initialize programExt : SimplePersistentEnvExtension (Name × Link.Program) (NameMap Link.Program) ←
+/-- A program declared in this module: its entry and the modules whose units it links. This is
+data. -/
+structure DeclaredProgram where
+  /-- the program's name, root and entry symbols -/
+  entry : Link.ProgramEntry
+  /-- the modules whose units the program links, in link order -/
+  units : List Name
+
+/-- The programs declared in this module, by name. Programs are not published to importers. -/
+initialize programExt : SimplePersistentEnvExtension (Name × DeclaredProgram)
+    (NameMap DeclaredProgram) ←
   registerSimplePersistentEnvExtension {
     addEntryFn := fun m (n, p) => m.insert n p
-    addImportedFn := fun mods => mods.foldl (fun m es => es.foldl (fun m (n, p) => m.insert n p) m) {}
+    addImportedFn := fun _ => {}
+    exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
   }
 
-/-- `mp program p (root : R) init f step g invariant I` declares a reactor program. -/
-syntax (name := mpProgram) "mp " "program " ident "(" ident " : " term ")" &" init " ident
-  &" step " ident &" invariant " term : command
+/-- The list of modules whose units a program links. -/
+syntax mpUnits := &" units " "[" ident,* "]"
 
-/-- `mp build p "path"` compiles and links the program `p` and writes the executable. -/
+/-- `mp program p units [A, B] (root : R) init f step g invariant I` declares a reactor
+program. -/
+syntax (name := mpProgram) "mp " "program " ident (mpUnits)? "(" ident " : " term ")" &" init "
+  ident &" step " ident &" invariant " term : command
+
+/-- `mp build p "path"` links the program `p` and writes the executable. -/
 syntax (name := mpBuild) "mp " "build " ident str : command
 
-/-- The record of a reactor function, checked to have the signature `(&mut root) → Unit`. -/
-def reactorFn (id : Ident) (root : MTy) : CommandElabM FnInfo := do
+/-- The declaration record of a reactor function, checked to have the signature
+`(&mut root) → Unit`. -/
+def reactorFn (id : Ident) (root : MTy) : CommandElabM FnDecl := do
   let some info ← liftCoreM (resolveFn? id)
     | throwErrorAt id "`{id.getId}` is not a Millipede function"
   let name := info.name
@@ -91,24 +104,36 @@ def reactorFn (id : Ident) (root : MTy) : CommandElabM FnInfo := do
     throwErrorAt id "`{name}` must have the signature (&mut {root.display}) → Unit"
   return info
 
+deriving instance ToExpr for Link.ProgramEntry
+
 @[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
   let name := (← getCurrNamespace) ++ id.getId
-  let rootStx : Term := ⟨stx[6]⟩
+  let listed : Array Ident := match stx[3].getOptional? with
+    | some units => units[2].getSepArgs.map (⟨·⟩)
+    | none => #[]
+  let rootStx : Term := ⟨stx[7]⟩
   let root ← liftTermElabM do
     let go : CheckM MTy := checkType rootStx
     go.run' 0
-  let init ← reactorFn ⟨stx[9]⟩ root
-  let step ← reactorFn ⟨stx[11]⟩ root
-  let coreModule ← liftCoreM currentModule
-  let prog : Link.Program :=
-    { name := toString name, modules := [coreModule], root := root.core, init := init.sym,
-      step := step.sym }
+  let init ← reactorFn ⟨stx[10]⟩ root
+  let step ← reactorFn ⟨stx[12]⟩ root
+  -- the listed modules, which must be imported, then the current module
+  let env ← getEnv
+  let mut linked : List Name := []
+  for unitId in listed do
+    let moduleName := unitId.getId
+    unless env.getModuleIdx? moduleName |>.isSome do
+      throwErrorAt unitId "`{moduleName}` is not an imported module"
+    linked := linked ++ [moduleName]
+  let units := linked ++ [env.mainModule]
+  let entry : Link.ProgramEntry :=
+    { name := toString name, root := root.core, init := init.sym, step := step.sym }
   liftTermElabM do
-    addMpDef name (mkConst ``Link.Program) (toExpr prog)
-  modifyEnv fun env => programExt.addEntry env (name, prog)
+    addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
+  modifyEnv fun env => programExt.addEntry env (name, { entry, units })
   -- the invariant, which `init` establishes and `step` preserves, over normal forms
-  let inv : Term := ⟨stx[13]⟩
+  let inv : Term := ⟨stx[14]⟩
   let rootTy ← liftTermElabM root.lean
   elabCommand (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
   if !init.effectful && !step.effectful then
@@ -119,16 +144,26 @@ def reactorFn (id : Ident) (root : MTy) : CommandElabM FnInfo := do
       ∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r → $(mkCIdent step.name) r = some r' →
         $invId r'.2))
 
+/-- The compiled unit of a module, for a link: its interface and its object. The current module's
+unit is the one `mp unit` published or a fresh compile. -/
+def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM CompiledUnit := do
+  let env ← getEnv
+  if moduleName == env.mainModule then return ← currentUnit ref
+  match findUnit? env moduleName with
+  | none => throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
+  | some { object := none, .. } =>
+    throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it through \
+      `import all {moduleName}`"
+  | some { interface, object := some object, .. } => return { interface, object }
+
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
   let path := stx[3].isStrLit?.getD ""
   let name ← liftCoreM (realizeGlobalConstNoOverload id)
-  let some prog := (programExt.getState (← getEnv)).find? name
-    | throwErrorAt id "`{name}` is not a Millipede program"
-  let unproved := (moduleFns (← getEnv)).filter (!·.proved) |>.map (·.name)
-  unless unproved.isEmpty do
-    throwErrorAt stx "the theorems of {unproved} are not all proved, so the program is not built"
-  match Link.build X64.linuxToolchain prog with
+  let some declared := (programExt.getState (← getEnv)).find? name
+    | throwErrorAt id "`{name}` is not a Millipede program of this module"
+  let units ← declared.units.mapM (linkedUnit stx)
+  match Link.linkUnits X64.linuxToolchain units declared.entry with
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
   | .ok built => Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
 

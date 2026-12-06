@@ -195,7 +195,7 @@ def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
 /-- The Millipede function or extern that an identifier names: a Lean constant with a record, or
 a record whose name is the identifier in the current namespace or an enclosing one. A function
 that calls an extern has no normal form, so no Lean constant of its name. -/
-def resolveFn? (f : Syntax) : CoreM (Option FnInfo) := do
+def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
   let env ← getEnv
   if let some n ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none) then
     if let some info := findFn? env n then return some info
