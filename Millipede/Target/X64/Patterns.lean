@@ -448,8 +448,10 @@ def paramSources (frame : Frame) (count : Nat) : List Src :=
     if h : i < argRegs.length then .loc (.reg argRegs[i]) else .loc (.mem (frame.incomingMem (i - argRegs.length)))
 
 /-- The prologue: keep the frame-pointer chain, push the callee-saved registers the function
-writes, reserve the frame, and move the parameter words to their Lin locations at once. -/
+writes, reserve the frame, and move the parameter words to their Lin locations at once. It
+refuses parameters that name one location twice, whose words a parallel move cannot all place. -/
 def prologue (ctx : SelCtx) (params : List Spot) : Except String (List Instr) := do
+  if !allDistinct params then ctx.refuse "a parameter location named twice"
   let moves : List Move := (params.zip (paramSources ctx.frame params.length)).map
     fun (dst, src) => { dst, src }
   let paramCode ← parallelMove .r10 .r11 moves
