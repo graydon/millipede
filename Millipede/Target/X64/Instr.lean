@@ -1,0 +1,125 @@
+module
+
+public import Std.Tactic.Do
+
+/-!
+# x86-64 instructions
+
+The subset of x86-64 instructions that the selector emits, with symbolic jump targets and call
+symbols. The encoder in `Millipede.Target.X64.Encode` gives their bytes, choosing the shortest
+form of each immediate and displacement, and the semantics in `Millipede.Target.X64.Sem` gives
+their effect. Every instruction operates on 64-bit operands unless its name says otherwise.
+-/
+
+@[expose] public section
+
+namespace Millipede.X64
+
+/-- A general-purpose register, numbered as the encoding numbers it. -/
+inductive Reg where
+  | rax | rcx | rdx | rbx | rsp | rbp | rsi | rdi
+  | r8 | r9 | r10 | r11 | r12 | r13 | r14 | r15
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The register's number in the encoding, 0 to 15. -/
+def Reg.num : Reg → Nat
+  | .rax => 0 | .rcx => 1 | .rdx => 2 | .rbx => 3 | .rsp => 4 | .rbp => 5 | .rsi => 6
+  | .rdi => 7 | .r8 => 8 | .r9 => 9 | .r10 => 10 | .r11 => 11 | .r12 => 12 | .r13 => 13
+  | .r14 => 14 | .r15 => 15
+
+/-- A memory operand `[base + disp]`. -/
+structure Mem where
+  /-- the base register -/
+  base : Reg
+  /-- the signed displacement -/
+  disp : Int
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A condition code, as `jcc` and `setcc` test it. -/
+inductive Cond where
+  /-- equal, ZF -/
+  | e
+  /-- not equal -/
+  | ne
+  /-- unsigned below, CF -/
+  | b
+  /-- unsigned below or equal -/
+  | be
+  /-- unsigned above -/
+  | a
+  /-- unsigned above or equal -/
+  | ae
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A two-operand arithmetic or logical operation, `dst := dst op src`, which sets the flags. -/
+inductive AluOp where
+  | add | sub | and | or | xor | cmp
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A shift. -/
+inductive ShiftOp where
+  | shl | shr
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An x86-64 instruction. A jump names a label local to its function, and a call names a
+symbol, which the encoder turns into a relocation. -/
+inductive Instr where
+  /-- `mov dst, src` between registers -/
+  | movRR (dst src : Reg)
+  /-- `mov dst, imm`, with the shortest encoding of the immediate -/
+  | movRI (dst : Reg) (imm : Nat)
+  /-- `mov dst, qword [mem]` -/
+  | load64 (dst : Reg) (src : Mem)
+  /-- `mov dword dst, [mem]`, which zero-extends -/
+  | load32 (dst : Reg) (src : Mem)
+  /-- `movzx dst, word [mem]` -/
+  | load16 (dst : Reg) (src : Mem)
+  /-- `movzx dst, byte [mem]` -/
+  | load8 (dst : Reg) (src : Mem)
+  /-- `mov qword [mem], src` -/
+  | store64 (dst : Mem) (src : Reg)
+  /-- `mov dword [mem], src` -/
+  | store32 (dst : Mem) (src : Reg)
+  /-- `mov word [mem], src` -/
+  | store16 (dst : Mem) (src : Reg)
+  /-- `mov byte [mem], src` -/
+  | store8 (dst : Mem) (src : Reg)
+  /-- `lea dst, [mem]` -/
+  | lea (dst : Reg) (src : Mem)
+  /-- `op dst, src` between registers -/
+  | aluRR (op : AluOp) (dst src : Reg)
+  /-- `op dst, imm32`, sign-extended -/
+  | aluRI (op : AluOp) (dst : Reg) (imm : Int)
+  /-- `imul dst, src` -/
+  | imulRR (dst src : Reg)
+  /-- `xor edx, edx; div src`: unsigned divide `rdx:rax` by `src` -/
+  | div (src : Reg)
+  /-- `op dst, cl` -/
+  | shiftCL (op : ShiftOp) (dst : Reg)
+  /-- `op dst, imm8` -/
+  | shiftI (op : ShiftOp) (dst : Reg) (amount : Nat)
+  /-- `not dst` -/
+  | notR (dst : Reg)
+  /-- `setcc dst8; movzx dst, dst8`: dst := 1 when the condition holds, else 0 -/
+  | setcc (c : Cond) (dst : Reg)
+  /-- `test a, b` -/
+  | testRR (a b : Reg)
+  /-- `push src` -/
+  | push (src : Reg)
+  /-- `pop dst` -/
+  | pop (dst : Reg)
+  /-- a label, which encodes to no bytes -/
+  | label (l : Nat)
+  /-- `jmp label` -/
+  | jmp (l : Nat)
+  /-- `jcc label` -/
+  | jcc (c : Cond) (l : Nat)
+  /-- `call sym`, a relative call relocated against the symbol -/
+  | call (sym : String)
+  /-- `ret` -/
+  | ret
+  /-- `syscall` -/
+  | syscall
+  deriving DecidableEq, Repr, Inhabited
+
+end Millipede.X64

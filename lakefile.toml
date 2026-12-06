@@ -1,0 +1,11 @@
+name = "millipede"
+version = "0.1.0"
+defaultTargets = ["Millipede"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+experimental.module = true
+
+[[lean_lib]]
+name = "Millipede"

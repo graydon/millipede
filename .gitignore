@@ -1,0 +1,4 @@
+/.lake
+doc/agents/style/rust-reference-sample.texi
+*.o
+/build

@@ -1,0 +1,95 @@
+module
+
+public import Millipede.Compile.FlatSyntax
+
+/-!
+# Lin
+
+Lin is a list of instructions with labels and jumps, over locations of a type `L`. Before
+register allocation a location is a frame slot, a `Nat`, and after it a location is a machine
+register or a stack slot, a `Loc`. `linearize` translates Flat to Lin, the branch pass turns a
+test of a condition slot into a compare and jump, register allocation replaces slots by
+locations, and `select` translates Lin to machine instructions.
+-/
+
+@[expose] public section
+
+namespace Millipede.Lin
+
+open Millipede.Flat (Width BinOp)
+
+/-- An operand: the word at a location or an immediate. -/
+inductive Operand (L : Type) where
+  | loc (l : L)
+  | imm (value : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A comparison for a conditional jump, unsigned. -/
+inductive Cmp where
+  | eq | ne | ult | ule | ugt | uge
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A Lin instruction over locations of type `L`. Labels are numbers local to a function. -/
+inductive Instr (L : Type) where
+  /-- `dst := src` -/
+  | mov (dst : L) (src : Operand L)
+  /-- `dst := lhs op rhs` -/
+  | bin (dst : L) (op : BinOp) (lhs rhs : Operand L)
+  /-- `dst := the address of byte `offset` of the frame's data block` -/
+  | frameAddr (dst : L) (offset : Nat)
+  /-- `dst := zero-extended load of `width` bytes at `addr + offset`` -/
+  | load (dst : L) (width : Width) (addr : Operand L) (offset : Nat)
+  /-- store the low `width` bytes of `src` at `addr + offset` -/
+  | store (width : Width) (addr : Operand L) (offset : Nat) (src : Operand L)
+  /-- call a function by symbol -/
+  | call (sym : String) (args : List (Operand L)) (dsts : List L)
+  /-- a system call -/
+  | syscall (args : List (Operand L)) (dst : L)
+  /-- a label, the target of jumps -/
+  | label (l : Nat)
+  /-- jump to a label -/
+  | jmp (l : Nat)
+  /-- jump to a label when the operand is not zero -/
+  | jnz (cond : Operand L) (l : Nat)
+  /-- jump to a label when the comparison holds -/
+  | jcmp (cmp : Cmp) (lhs rhs : Operand L) (l : Nat)
+  /-- leave the function with result words -/
+  | ret (vals : List (Operand L))
+  /-- charge `n` units of cost -/
+  | tick (n : Nat)
+  deriving Repr, Inhabited
+
+/-- A location after register allocation: a machine register of type `R`, or a stack slot
+numbered from zero in the frame's spill area. -/
+inductive Loc (R : Type) where
+  | reg (r : R)
+  | stack (n : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A Lin function over locations of type `L`. This is data. -/
+structure Fn (L : Type) where
+  /-- the function's symbol -/
+  name : String
+  /-- the locations the parameter words arrive in -/
+  params : List L
+  /-- the number of result words -/
+  results : Nat
+  /-- the size in bytes of the frame's data block -/
+  dataBytes : Nat
+  /-- the number of stack slots for spills, zero before allocation -/
+  stackSlots : Nat
+  /-- the instructions -/
+  code : List (Instr L)
+  deriving Repr, Inhabited
+
+/-- A Lin module. This is data. -/
+structure Module (L : Type) where
+  /-- the module's name -/
+  name : String
+  /-- the functions, numbered by position -/
+  fns : List (Fn L)
+  /-- the external symbols the functions call -/
+  externs : List String
+  deriving Repr, Inhabited
+
+end Millipede.Lin
