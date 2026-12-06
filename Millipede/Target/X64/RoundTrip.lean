@@ -52,21 +52,11 @@ theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
       Parsed.mk.injEq, and_true] <;> split <;> omega
 
-/-- The three fields of a ModRM byte fit their bits: two for the mode and three each for the reg
-and rm fields. This is proof-only evidence. -/
-structure ModRMFieldsFit (mode reg rm : Nat) : Prop where
-  /-- the mode fits two bits -/
-  modeLt : mode < 4
-  /-- the reg field fits three bits -/
-  regLt : reg < 8
-  /-- the rm field fits three bits -/
-  rmLt : rm < 8
-
-/-- The fields of a ModRM byte read back. -/
-theorem modrm_fields (mode reg rm : Nat) (fit : ModRMFieldsFit mode reg rm) :
+/-- The fields of a ModRM byte read back, when the mode fits two bits and the reg and rm fields
+three each. -/
+theorem modrm_fields {mode reg rm : Nat} (modeLt : mode < 4) (regLt : reg < 8) (rmLt : rm < 8) :
     (modrm mode reg rm).toNat / 64 = mode ∧ (modrm mode reg rm).toNat / 8 % 8 = reg ∧
       (modrm mode reg rm).toNat % 8 = rm := by
-  have := fit.modeLt; have := fit.regLt; have := fit.rmLt
   rw [modrm, toNat_ofNat_of_lt (by omega)]
   omega
 
@@ -75,7 +65,7 @@ theorem readModRM_reg (rex : Rex) (reg : Nat) (rm : Reg) (rest : List UInt8) (hr
     (hb : rex.b = rm.hi) :
     readModRM rex (modrm 3 reg rm.lo :: rest) =
       some { value := { reg := 8 * rex.r + reg, ext := reg, operand := .reg rm }, rest } := by
-  obtain ⟨hmode, hfield, hrm⟩ := modrm_fields 3 reg rm.lo ⟨by omega, hreg, rm.lo_lt⟩
+  obtain ⟨hmode, hfield, hrm⟩ := modrm_fields (mode := 3) (by omega) hreg rm.lo_lt
   simp [readModRM, hmode, hfield, hrm, hb]
 
 /-- A memory operand as the encoder writes it after the opcode: the low bits of the reg field,
@@ -123,7 +113,7 @@ theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest : List U
   obtain ⟨hmode, hreg, hb, hzero, hdisp⟩ := encodes
   dsimp only at hmode hreg hb hzero hdisp ⊢
   have hlo := mem.base.lo_lt
-  obtain ⟨hm, hf, hr⟩ := modrm_fields mode reg mem.base.lo ⟨by omega, hreg, hlo⟩
+  obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := mode) (by omega) hreg hlo
   -- the SIB byte is there exactly when the base is `rsp` or `r12`
   by_cases h4 : mem.base.lo = 4
   · have hbase : Reg.ofNum (8 * mem.base.hi + 4) = mem.base := h4 ▸ mem.base.ofNum_hi_lo
@@ -243,9 +233,9 @@ attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
 /-- The bytes of a memory operand never name `[rip + disp32]`. -/
 theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
     (enc : memBytes reg mem = some tail) : isRipModRM (tail ++ rest) = false := by
-  obtain ⟨m0, -, r0⟩ := modrm_fields 0 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
-  obtain ⟨m1, -, -⟩ := modrm_fields 1 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
-  obtain ⟨m2, -, -⟩ := modrm_fields 2 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
+  obtain ⟨m0, -, r0⟩ := modrm_fields (mode := 0) (by omega) hreg mem.base.lo_lt
+  obtain ⟨m1, -, -⟩ := modrm_fields (mode := 1) (by omega) hreg mem.base.lo_lt
+  obtain ⟨m2, -, -⟩ := modrm_fields (mode := 2) (by omega) hreg mem.base.lo_lt
   -- mode 0 only for a base other than `rbp` and `r13`, and modes 1 and 2 otherwise
   unfold memBytes at enc
   repeat' split at enc
@@ -373,7 +363,7 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     all_goals cases c <;> simp_all [shortJumpFits, decodeParsed_noPrefix, decodeOpcode, Cond.code,
       Cond.ofCode, readSigned_leSigned]
   | leaRel dst offset =>
-    obtain ⟨hm, hf, hr⟩ := modrm_fields 0 dst.lo 5 ⟨by omega, dst.lo_lt, by omega⟩
+    obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := 0) (rm := 5) (by omega) dst.lo_lt (by omega)
     simp only [encode] at enc
     split at enc <;> cases enc
     simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex,
