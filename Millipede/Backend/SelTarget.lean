@@ -499,6 +499,11 @@ structure Laws : Prop where
         t.regs inner t.sp = t.regs state t.sp
   /-- an assembled function's first instruction is at its first byte -/
   offset_zero : ∀ instrs asm, t.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
+  /-- a symbol that a call of an assembled function names has an address in every placement that
+  patches the function -/
+  call_symbol : ∀ placement instrs asm bytes (i : Nat) sym, t.assemble instrs = .ok asm →
+    t.patch placement asm = some bytes → instrs[i]? = some (t.kit.call sym) →
+    ∃ addr, placement.symbolAddr sym = some addr
   /-- the register numbers of liveness are distinct and below the bound -/
   regNum_inj : ∀ r r', t.kit.regNum r = t.kit.regNum r' → r = r'
   regNum_lt : ∀ r, t.kit.regNum r < t.kit.regCount
@@ -527,6 +532,11 @@ structure Laws : Prop where
   resultScratch_scratch : t.kit.resultScratch ∈ t.kit.conv.scratch
   moveScratch_scratch : t.kit.moveScratch ∈ t.kit.conv.scratch
   temp_ne_moveScratch : t.kit.temp ≠ t.kit.moveScratch
+  /-- the stack pointer is not a scratch register, so a system call keeps it -/
+  sp_scratch : t.sp ∉ t.kit.conv.scratch
+  /-- the result of a system call waits in the temporary or in `moveScratch`, which a move to a
+  register does not write, while the saved registers come back -/
+  resultScratch_kept : t.kit.resultScratch = t.kit.temp ∨ t.kit.resultScratch = t.kit.moveScratch
   /-- the frame layout follows the convention, with a save slot for each register of the save
   order whenever a system call needs them -/
   frameConv_calleeSaved : t.kit.frameConv.calleeSaved = t.kit.conv.calleeSaved
