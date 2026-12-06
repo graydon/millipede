@@ -48,10 +48,10 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
 code that reads, copies and zeroes bytes does, the last two with one loop over words,
 `Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
 `Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
-place, measuring its length and borrowing it are proved by `Millipede.Lower.Sim.read_sim`,
-`Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim` and
-`Millipede.Lower.Sim.borrow2_sim`, and a `match` on an enum by `Millipede.Lower.Sim.matchEnum_sim`,
-which binds the payload as a `let` binds its value and follows the tests by
+place, measuring its length, borrowing it and slicing it are proved by
+`Millipede.Lower.Sim.read_sim`, `Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim`,
+`Millipede.Lower.Sim.borrow2_sim` and `Millipede.Lower.Sim.slice_sim`, and a `match` on an enum
+by `Millipede.Lower.Sim.matchEnum_sim`, which binds the payload as a `let` binds its value and follows the tests by
 `Millipede.Lower.Sim.arms_ends`. They rest on `Millipede.Lower.Sim.resolvePlace_found` of
 `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
 the home that `homeIn` gives the path `Place.resolve` finds, and on
@@ -60,9 +60,6 @@ share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its rig
 runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
 copied to the place's home.
 
-- `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. It follows from
-  `Millipede.Lower.Sim.resolvePlace_found` as `Millipede.Lower.Sim.read_sim` does, and waits for
-  that proof.
 - `Millipede.Lower.Sim.Call.Syscall.Statement`: a system call leaves the Core result at the
   destination and the final values in the arguments' places. Calls of Millipede functions and C
   functions are proved, by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and

@@ -53,9 +53,6 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 
 /-! ## The open constructs and the composition -/
 
-/-- A slice puts the address of its first element and its length in the destination. -/
-def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice exclusive p lo hi)
-
 /-- A system call leaves the Core call's result at the destination and its final values in the
 arguments' places; `call_sim` proves this for calls of Millipede functions and C functions. -/
 def Call.Syscall.Statement : Prop :=
@@ -64,8 +61,6 @@ def Call.Syscall.Statement : Prop :=
 /-- The simulation statements `Lower.Statement` is proved from, one for each open Core construct.
 This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- slices -/
-  slice : Slice.Statement
   /-- system calls -/
   syscall : Call.Syscall.Statement
 
@@ -80,7 +75,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .read p => read_sim width p
   | .borrow exclusive p => borrow_sim width exclusive p
   | .borrow2 p q => borrow2_sim width p q
-  | .slice exclusive p lo hi => parts.slice width exclusive p lo hi
+  | .slice exclusive p lo hi => slice_sim width exclusive p lo hi
   | .len p => len_sim width p
   | .mk ty args => mk_sim width ty args
   | .ctor ty tag payload => ctor_sim width ty tag payload
