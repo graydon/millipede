@@ -566,4 +566,93 @@ theorem step_mov {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
     (moveTo_plain _ (by decide) (spot_not_rsp dstOk)) ran writes'
     (h.writesDst (by simp [Backend.defsOf])) holds
 
+/-- The register a pattern computes a location's word in is a scratch register or the
+location's own, and not `rsp`. -/
+theorem resultReg_spot {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn dst = true) :
+    resultReg ((SelCtx.ofFn fn).spot dst) ∈ [Reg.r10, .r11] ++ locRegs dst ∧
+      resultReg ((SelCtx.ofFn fn).spot dst) ≠ .rsp := by
+  cases dst with
+  | reg d => simp [SelCtx.spot, resultReg, locRegs, (locOk_reg ok).1]
+  | stack n => simp [SelCtx.spot, resultReg]
+
+/-- Computing a word into the result register and storing it to the destination's spot writes
+as `PatternWrites` asks. -/
+theorem run_result {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {mach mid : MachState}
+    (inFrame : InFrame (SelCtx.ofFn fn) frameAt mach) {dst : Loc Reg} (ok : locOk fn dst = true)
+    {regs : List Reg} (computed : Writes regs [] mach mid)
+    (sub : ∀ r ∈ regs, r ∈ [Reg.r10, .r11] ++ locRegs dst) {value : BitVec 64}
+    (held : mid.regs (resultReg ((SelCtx.ofFn fn).spot dst)) = some value) :
+    ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst)
+        (.loc (.reg (resultReg ((SelCtx.ofFn fn).spot dst))))) mid = some next ∧
+      next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
+      Writes ([.r10, .r11] ++ locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) mach next := by
+  have noRsp : Reg.rsp ∉ regs := fun h => by
+    have := sub _ h
+    cases dst with
+    | reg d => simp [locRegs, (locOk_reg ok).1.symm] at this
+    | stack n => simp [locRegs] at this
+  obtain ⟨next, ran, holds, writes, -⟩ :=
+    run_storeLoc (inFrame.writes computed noRsp) ok .r11 _ held
+  exact ⟨next, ran, holds, (computed.trans writes).mono (fun r hr => by
+    rcases List.mem_append.mp hr with hr | hr
+    · exact sub r hr
+    · exact List.mem_append_right _ hr) (by simp)⟩
+
+/-- A displacement selection accepts is the offset, below `2^31`. -/
+theorem SelCtx.disp_ok {ctx : SelCtx} {offset : Nat} {disp : Int} (h : ctx.disp offset = .ok disp) :
+    disp = (offset : Int) ∧ offset < 2 ^ 31 := by
+  simp only [SelCtx.disp, SelCtx.refuse] at h
+  split at h
+  · simp only [Except.ok.injEq] at h; exact ⟨h.symm, by assumption⟩
+  · cases h
+
+/-- **The pattern of `frameAddr` simulates Lin's step.** -/
+theorem step_frameAddr {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {offset : Nat}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach (.frameAddr dst offset) pat) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt
+        { lin with pc := lin.pc + 1,
+                   vals := Lin.setVal lin.vals dst
+                     (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) }
+        mach' := by
+  have selected := h.selected
+  simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
+  split at selected
+  · cases selected
+  rename_i disp hdisp
+  obtain ⟨rfl, small⟩ := SelCtx.disp_ok hdisp
+  simp only [Except.ok.injEq] at selected; subst selected
+  have dstOk := h.defOk (loc := dst) (by simp [Backend.defsOf])
+  obtain ⟨inRes, resNotRsp⟩ := resultReg_spot dstOk
+  -- `lea` computes the address of the data block's byte, wrapping as Lin does
+  have lea : execStraight [.lea (resultReg ((SelCtx.ofFn fn).spot dst))
+        { base := .rsp, disp := (((SelCtx.ofFn fn).frame.dataOffset + offset : Nat) : Int) }] mach =
+      some { mach.setReg (resultReg ((SelCtx.ofFn fn).spot dst))
+        (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset))
+          with rip := mach.rip } := by
+    have address : BitVec.ofNat 64 ((frameAt.rsp + BitVec.ofInt 64
+        (((SelCtx.ofFn fn).frame.dataOffset + offset : Nat) : Int)).toNat) =
+        BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset) := by
+      rw [disp_ofInt]
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_ofNat, BitVec.toNat_add]
+      show _ = (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.dataOffset + offset) % 2 ^ 64
+      omega
+    simp only [execStraight, execPlain, MachState.addr, h.agrees.rsp, Option.bind_eq_bind,
+      Option.bind_some, Option.pure_def, address]
+  obtain ⟨next, ran, holds, writes⟩ := run_result h.agrees.inFrame dstOk
+    (value := BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset))
+    (writes_setRegRip mach (resultReg ((SelCtx.ofFn fn).spot dst))
+      (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) mach.rip)
+    (fun r hr => by simp at hr; subst hr; exact inRes) (by simp [MachState.setReg])
+  exact step_def h (dst := dst) (by simp [Backend.defsOf]) (successors_next _ _ _ trivial)
+    (fun i hi => by
+      rcases List.mem_append.mp hi with hi | hi
+      · simp at hi; subst hi; simp [Instr.plain, Instr.isStraight, Instr.keepsRsp, resNotRsp]
+      · exact moveTo_plain _ (by decide) (spot_not_rsp dstOk) i hi)
+    (by rw [execStraight_append, lea, Option.bind_some]; exact ran) writes
+    (h.writesDst (by simp [Backend.defsOf])) holds
+
 end Millipede.X64
