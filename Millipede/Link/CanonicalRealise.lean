@@ -35,7 +35,7 @@ theorem ParamClass.ofTy_word {width : Core.Width} {index : Nat} {ty : Core.Ty} {
   dsimp only at h
   split at h
   · cases h
-  · cases h; rfl
+  · injection h with h; split at h <;> cases h; rfl
   · split at h <;> cases h
   · split at h <;> cases h
   · split at h
