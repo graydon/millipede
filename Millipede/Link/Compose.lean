@@ -147,9 +147,9 @@ theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rintro rsp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
-  exact Backend.runFn_sound (by decide) compiled.backend
-    { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
-      dstClobbers := fun _ clobbers => clobbers }
-    (Linearize.correct 64 _ flatFn fuel _ world args _ out ran)
+  exact Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
+    ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
+             srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
+    ⟨args, _, world⟩ out (Linearize.correct 64 ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

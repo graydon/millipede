@@ -100,10 +100,10 @@ def memBytes (reg : Nat) (mem : Mem) : Option (List UInt8) :=
   else none
 
 /-- An instruction with a register operand in the rm field: prefix, opcode, then a ModRM byte in
-register-direct mode. -/
-def regForm (w : Nat) (force : Bool) (opcode : List UInt8) (reg : Nat) (regHi : Nat) (rm : Reg) :
-    List UInt8 :=
-  Prefix.bytes { w, r := regHi, b := rm.hi, force } ++ opcode ++ [modrm 3 reg rm.lo]
+register-direct mode with the low bits `reg` in its reg field. The prefix `pre` gives REX.W, the
+forcing of a REX prefix and in REX.R the high bit of the reg field; REX.B comes from `rm`. -/
+def regForm (pre : Prefix) (opcode : List UInt8) (reg : Nat) (rm : Reg) : List UInt8 :=
+  Prefix.bytes { pre with b := rm.hi } ++ opcode ++ [modrm 3 reg rm.lo]
 
 /-- An instruction with a memory operand: prefix, opcode, then the operand's bytes. -/
 def memForm (pre : Prefix) (opcode : List UInt8) (reg : Reg) (mem : Mem) :
@@ -134,7 +134,7 @@ def encodeMovImm (dst : Reg) (imm : Nat) : Option (List UInt8) :=
   if imm < 2 ^ 32 then
     some (Prefix.bytes { b := dst.hi } ++ [UInt8.ofNat (0xB8 + dst.lo)] ++ leBytes 4 imm)
   else if 2 ^ 64 - 2 ^ 31 ≤ imm && imm < 2 ^ 64 then
-    some (regForm 1 false [0xC7] 0 0 dst ++ leBytes 4 imm)
+    some (regForm { w := 1 } [0xC7] 0 dst ++ leBytes 4 imm)
   else if imm < 2 ^ 64 then
     some (Prefix.bytes { w := 1, b := dst.hi } ++ [UInt8.ofNat (0xB8 + dst.lo)] ++ leBytes 8 imm)
   else none
@@ -143,18 +143,18 @@ def encodeMovImm (dst : Reg) (imm : Nat) : Option (List UInt8) :=
 form for `rax` or a 32-bit immediate. -/
 def encodeAluImm (op : AluOp) (dst : Reg) (imm : Int) : Option (List UInt8) :=
   if fitsSigned 8 imm then
-    some (regForm 1 false [0x83] op.ext 0 dst ++ leSigned 1 imm)
+    some (regForm { w := 1 } [0x83] op.ext dst ++ leSigned 1 imm)
   else if fitsSigned 32 imm then
     if dst = .rax then
       some ([0x48, UInt8.ofNat (8 * op.ext + 5)] ++ leSigned 4 imm)
     else
-      some (regForm 1 false [0x81] op.ext 0 dst ++ leSigned 4 imm)
+      some (regForm { w := 1 } [0x81] op.ext dst ++ leSigned 4 imm)
   else none
 
 /-- The bytes of a plain instruction, or `none` for a label, a symbolic jump or call, or an
 operand out of range. -/
 def encodeInstr : Instr → Option (List UInt8)
-  | .movRR dst src => some (regForm 1 false [0x89] src.lo src.hi dst)
+  | .movRR dst src => some (regForm { w := 1, r := src.hi } [0x89] src.lo dst)
   | .movRI dst imm => encodeMovImm dst imm
   | .load64 dst src => memForm { w := 1 } [0x8B] dst src
   | .load32 dst src => memForm {} [0x8B] dst src
@@ -165,20 +165,20 @@ def encodeInstr : Instr → Option (List UInt8)
   | .store16 dst src => memForm { opsize := true } [0x89] src dst
   | .store8 dst src => memForm { force := src.byteNeedsRex } [0x88] src dst
   | .lea dst src => memForm { w := 1 } [0x8D] dst src
-  | .aluRR op dst src => some (regForm 1 false [op.opcodeRM] src.lo src.hi dst)
+  | .aluRR op dst src => some (regForm { w := 1, r := src.hi } [op.opcodeRM] src.lo dst)
   | .aluRI op dst imm => encodeAluImm op dst imm
-  | .imulRR dst src => some (regForm 1 false [0x0F, 0xAF] dst.lo dst.hi src)
-  | .div src => some ([0x31, 0xD2] ++ regForm 1 false [0xF7] 6 0 src)
-  | .shiftCL op dst => some (regForm 1 false [0xD3] op.ext 0 dst)
+  | .imulRR dst src => some (regForm { w := 1, r := dst.hi } [0x0F, 0xAF] dst.lo src)
+  | .div src => some ([0x31, 0xD2] ++ regForm { w := 1 } [0xF7] 6 src)
+  | .shiftCL op dst => some (regForm { w := 1 } [0xD3] op.ext dst)
   | .shiftI op dst amount =>
-      if amount = 1 then some (regForm 1 false [0xD1] op.ext 0 dst)
-      else if amount < 64 then some (regForm 1 false [0xC1] op.ext 0 dst ++ [UInt8.ofNat amount])
+      if amount = 1 then some (regForm { w := 1 } [0xD1] op.ext dst)
+      else if amount < 64 then some (regForm { w := 1 } [0xC1] op.ext dst ++ [UInt8.ofNat amount])
       else none
-  | .notR dst => some (regForm 1 false [0xF7] 2 0 dst)
+  | .notR dst => some (regForm { w := 1 } [0xF7] 2 dst)
   | .setcc c dst =>
-      some (regForm 0 dst.byteNeedsRex [0x0F, UInt8.ofNat (0x90 + c.code)] 0 0 dst ++
-        regForm 0 dst.byteNeedsRex [0x0F, 0xB6] dst.lo dst.hi dst)
-  | .testRR a b => some (regForm 1 false [0x85] b.lo b.hi a)
+      some (regForm { force := dst.byteNeedsRex } [0x0F, UInt8.ofNat (0x90 + c.code)] 0 dst ++
+        regForm { r := dst.hi, force := dst.byteNeedsRex } [0x0F, 0xB6] dst.lo dst)
+  | .testRR a b => some (regForm { w := 1, r := b.hi } [0x85] b.lo a)
   | .push src => some (Prefix.bytes { b := src.hi } ++ [UInt8.ofNat (0x50 + src.lo)])
   | .pop dst => some (Prefix.bytes { b := dst.hi } ++ [UInt8.ofNat (0x58 + dst.lo)])
   | .label _ => none

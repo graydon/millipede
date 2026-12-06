@@ -8,8 +8,8 @@ public import Millipede.Target.X64.RoundTrip
 # The layout of assembled code
 
 Lemmas about the code `assemble` gives, which `Millipede.Target.X64.AsmRuns` uses to show that
-the machine runs it as its instructions. `AsmOut.holds_at` reads the layout of one instruction off
-the assembler's check, `offsets_mono` orders the offsets, `fetch_at` fetches and decodes an
+the machine runs it as its instructions. `AsmOut.layout_of_holds` reads the layout off
+the assembler's check, `AsmOut.Layout.mono` orders the offsets, `fetch_at` fetches and decodes an
 instruction from placed code, `patch_preserves` shows that patching a relocation field leaves the
 bytes outside it alone, and `execPlain_rip` shows that a plain instruction's effect does not
 depend on the address it falls through to.
@@ -21,37 +21,11 @@ namespace Millipede.X64
 
 /-! ## Reading placed code -/
 
-/-- Each byte of placed code is in memory at its address. -/
-theorem byte_placed (mem : Memory) (base : Nat) (bytes : List UInt8)
-    (placed : mem.readBytes base bytes.length = bytes) (i : Nat) (h : i < bytes.length) :
-    mem.bytes (base + i) = bytes[i] := by
-  have := congrArg (·[i]?) placed
-  simpa [Memory.readBytes, h] using this
-
-/-- The bytes read from placed code at an offset are the code's bytes from that offset. -/
-theorem readBytes_placed (mem : Memory) (base : Nat) (bytes : List UInt8)
-    (placed : mem.readBytes base bytes.length = bytes) (offset count : Nat)
-    (fits : offset + count ≤ bytes.length) :
-    mem.readBytes (base + offset) count = (bytes.drop offset).take count := by
-  apply List.ext_getElem
-  · simp [Memory.readBytes]; omega
-  · intro i h1 _
-    simp only [Memory.readBytes, List.length_map, List.length_range] at h1
-    simp [Memory.readBytes, Nat.add_assoc, byte_placed mem base bytes placed (offset + i) (by omega)]
-
 /-- Reading `count + more` bytes reads `count` bytes and then `more`. -/
 theorem readBytes_add (mem : Memory) (addr count more : Nat) :
     mem.readBytes addr (count + more) =
       mem.readBytes addr count ++ mem.readBytes (addr + count) more := by
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
-
-/-- Executable code is executable from each of its offsets. -/
-theorem executable_sub (env : MachEnv) (base length offset count : Nat)
-    (fetchable : executable env base length = true) (fits : offset + count ≤ length) :
-    executable env (base + offset) count = true := by
-  simp only [executable, List.all_eq_true, List.mem_range] at fetchable ⊢
-  intro i hi
-  simpa [Nat.add_assoc] using fetchable (offset + i) (by omega)
 
 /-- What placed code is: its bytes in memory at `base`, executable, below the end of the address
 space. This is proof-only evidence. -/
@@ -65,7 +39,7 @@ structure Placed (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List UInt8
 
 /-- The machine fetches from placed code, at an offset that holds the encoding of a machine
 instruction, that instruction. The proof reads the bytes at `rip`, which start with the encoding,
-and decodes them by the round trip. -/
+and decodes them by the round trip; the bytes there are executable because the whole code is. -/
 theorem fetch_at (env : MachEnv) (state : MachState) (base offset : Nat) (bytes enc : List UInt8)
     (instr : MachInstr) (placed : Placed env state.mem base bytes)
     (hrip : state.rip = BitVec.ofNat 64 (base + offset)) (henc : encode instr = some enc)
@@ -74,13 +48,30 @@ theorem fetch_at (env : MachEnv) (state : MachState) (base offset : Nat) (bytes 
     fetch env state = some { instr, length := enc.length } := by
   have hripNat : state.rip.toNat = base + offset := by
     rw [hrip, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := placed.noWrap; omega)]
+  -- each byte of the code is in memory at its address
+  have byteAt : ∀ i (h : i < bytes.length), state.mem.bytes (base + i) = bytes[i] := fun i h => by
+    have := congrArg (·[i]?) placed.bytesAt
+    simpa [Memory.readBytes, h] using this
+  -- so the bytes from the offset are the encoding
+  have hencAt : state.mem.readBytes (base + offset) enc.length = enc := by
+    refine Eq.trans ?_ hslice
+    apply List.ext_getElem
+    · simp [Memory.readBytes]; omega
+    · intro i h1 _
+      simp only [Memory.readBytes, List.length_map, List.length_range] at h1
+      simp [Memory.readBytes, Nat.add_assoc, byteAt (offset + i) (by omega)]
   have hread : state.mem.readBytes (base + offset) maxInstrLength =
       enc ++ state.mem.readBytes (base + offset + enc.length) (maxInstrLength - enc.length) := by
     rw [show maxInstrLength = enc.length + (maxInstrLength - enc.length) by omega, readBytes_add,
-      readBytes_placed state.mem base bytes placed.bytesAt offset enc.length hfit, hslice]
+      hencAt]
     simp
-  simp [fetch, hripNat, hread, decode_encode instr enc _ henc,
-    executable_sub env base bytes.length offset enc.length placed.fetchable hfit]
+  -- the encoding's bytes are executable, as the whole code is
+  have hexec : executable env (base + offset) enc.length = true := by
+    have fetchable := placed.fetchable
+    simp only [executable, List.all_eq_true, List.mem_range] at fetchable ⊢
+    intro i hi
+    simpa [Nat.add_assoc] using fetchable (offset + i) (by omega)
+  simp [fetch, hripNat, hread, decode_encode instr enc _ henc, hexec]
 
 /-! ## Patching relocation fields -/
 
@@ -164,29 +155,29 @@ theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.hol
   have := hall index hlt
   rwa [List.getD_eq_getElem?_getD, hget, Option.getD_some] at this
 
-/-- An instruction's offset is at most the next one's. -/
-theorem AsmOut.instrOk_le (out : AsmOut) (instr : Instr) (offset next : Nat)
-    (h : out.instrOk instr offset next = true) : offset ≤ next := by
-  unfold AsmOut.instrOk at h
-  split at h
-  · simp at h; omega
-  · split at h
-    · split at h
-      · simp at h; omega
-      · cases h
-    · cases h
-
-/-- The offsets increase along the instructions. -/
+/-- The offsets increase along the instructions. The proof reads off the check of each
+instruction that its offset is at most the next one's. -/
 theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (i j : Nat) (hij : i ≤ j) (hj : j ≤ instrs.length) :
     out.offsets.getD i 0 ≤ out.offsets.getD j 0 := by
+  -- an instruction laid out between two offsets has the first at most the second
+  have instrOk_le : ∀ instr offset next, out.instrOk instr offset next = true → offset ≤ next := by
+    intro instr offset next h
+    unfold AsmOut.instrOk at h
+    split at h
+    · simp at h; omega
+    · split at h
+      · split at h
+        · simp at h; omega
+        · cases h
+      · cases h
   obtain ⟨gap, rfl⟩ := Nat.exists_eq_add_of_le hij
   induction gap with
   | zero => exact Nat.le_refl _
   | succ gap ih =>
     have hlt : i + gap < instrs.length := by omega
     exact Nat.le_trans (ih (by omega) (by omega))
-      (out.instrOk_le _ _ _ (layout.instrOk (i + gap) instrs[i + gap] (List.getElem?_eq_getElem hlt)))
+      (instrOk_le _ _ _ (layout.instrOk (i + gap) instrs[i + gap] (List.getElem?_eq_getElem hlt)))
 
 /-- Every offset is within the bytes. -/
 theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)

@@ -20,15 +20,39 @@ each kind of instruction in turn.
 
 namespace Millipede.X64
 
+/-- An assembled function with its relocations patched: the instructions, what the assembler
+gave for them, the placement and the patched bytes. This is data, used in proofs. -/
+structure PatchedAsm where
+  /-- the function's instructions -/
+  instrs : List Instr
+  /-- the assembler's output for them -/
+  asm : AsmOut
+  /-- where the code and the symbols are placed -/
+  placement : Placement
+  /-- the assembled bytes with the relocations patched for the placement -/
+  bytes : List UInt8
+
+/-- The patched bytes are those of a checked layout: the assembler's layout holds for the
+instructions and `bytes` is what patching gives. This is proof-only evidence. -/
+structure PatchedAsm.Ok (code : PatchedAsm) : Prop where
+  /-- the layout the assembler checked -/
+  layout : code.asm.Layout code.instrs
+  /-- the bytes are the patched ones -/
+  patched : patchedBytes code.placement code.asm = some code.bytes
+
 /-- Patching the relocations of an assembled function keeps its length and the bytes of every
-instruction that asks for no relocation. -/
-theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
-    {bytes : List UInt8} (layout : asm.Layout instrs) (hpatch : patchedBytes placement asm = some bytes)
-    (pc : Nat) (instr : Instr) (hget : instrs[pc]? = some instr) (hreloc : instr.hasReloc = false) :
-    bytes.length = asm.bytes.length ∧
-      ∀ count, asm.offsets.getD pc 0 + count ≤ asm.offsets.getD (pc + 1) 0 →
-        (bytes.drop (asm.offsets.getD pc 0)).take count =
-          (asm.bytes.drop (asm.offsets.getD pc 0)).take count := by
+instruction that asks for no relocation, such as the one at index `pc`. -/
+theorem patched_slice (code : PatchedAsm) (ok : code.Ok) (pc : Nat)
+    (noReloc : ∃ instr, code.instrs[pc]? = some instr ∧ instr.hasReloc = false) :
+    code.bytes.length = code.asm.bytes.length ∧
+      ∀ count, code.asm.offsets.getD pc 0 + count ≤ code.asm.offsets.getD (pc + 1) 0 →
+        (code.bytes.drop (code.asm.offsets.getD pc 0)).take count =
+          (code.asm.bytes.drop (code.asm.offsets.getD pc 0)).take count := by
+  -- the pieces as plain names
+  obtain ⟨instrs, asm, placement, bytes⟩ := code
+  obtain ⟨layout, hpatch⟩ := ok
+  obtain ⟨instr, hget, hreloc⟩ := noReloc
+  dsimp only at layout hpatch hget ⊢
   have hpc : pc < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   -- every relocation field lies in the bytes of another instruction
   have hfield := layout.reloc_field
@@ -100,7 +124,11 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
   · rename_i enc henc
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
     obtain ⟨⟨hlen, hnext⟩, hslice⟩ := hok
-    obtain ⟨hbytesLen, hsame⟩ := patched_slice layout hpatch pc instr hget hreloc
+    -- the bytes of the instruction are the assembled ones; `dsimp` reads the bundle's fields
+    have sliced := patched_slice ⟨instrs, asm, placement, bytes⟩ ⟨layout, hpatch⟩ pc
+      ⟨instr, hget, hreloc⟩
+    dsimp only at sliced
+    obtain ⟨hbytesLen, hsame⟩ := sliced
     have hend := layout.le_length (pc + 1) (by omega)
     have hfetch := fetch_at env state placement.codeBase (asm.offsets.getD pc 0) bytes enc expected
       ⟨hplaced.bytesAt, hplaced.fetchable, hwrap⟩ hrip henc hlen (by omega)
@@ -116,14 +144,24 @@ def Instr.isPlainStep : Instr → Bool
   | _ => true
 
 /-- What a plain instruction is for the assembler and the machine: it stands for itself, asks for
-no relocation, and the machine executes it as `execPlain` does. -/
-theorem Instr.isPlainStep_facts (instr : Instr) (hplain : instr.isPlainStep = true)
-    (labels : List LabelOffset) (offset : Nat) (env : MachEnv) (state : MachState)
-    (next : BitVec 64) :
-    expectedAt labels instr offset = some (.plain instr) ∧ instr.hasReloc = false ∧
-      (∀ label, instr ≠ .label label) ∧ instr ≠ .ret ∧
-      exec env state next (.plain instr) = execPlain state next instr := by
-  cases instr <;> simp_all [Instr.isPlainStep, expectedAt, Instr.hasReloc, exec]
+no relocation, is neither a label nor `ret`, and the machine executes it as `execPlain` does. This
+is proof-only evidence. -/
+structure Instr.PlainFacts (instr : Instr) : Prop where
+  /-- at every offset, whatever the labels, the assembler expects the instruction itself -/
+  expected : ∀ labels offset, expectedAt labels instr offset = some (.plain instr)
+  /-- it asks for no relocation -/
+  noReloc : instr.hasReloc = false
+  /-- it is not a label -/
+  notLabel : ∀ label, instr ≠ .label label
+  /-- it is not `ret` -/
+  notRet : instr ≠ .ret
+  /-- the machine executes it as `execPlain` does -/
+  execs : ∀ env state next, exec env state next (.plain instr) = execPlain state next instr
+
+/-- A plain instruction has the facts of `Instr.PlainFacts`. -/
+theorem Instr.isPlainStep_facts (instr : Instr) (hplain : instr.isPlainStep = true) :
+    instr.PlainFacts := by
+  constructor <;> cases instr <;> simp_all [Instr.isPlainStep, expectedAt, Instr.hasReloc, exec]
 
 /-- `stepCode` on a plain instruction executes it and goes on to the next index. -/
 theorem stepCode_plain (code : List Instr) (pc : Nat) (state : MachState) (instr : Instr)
@@ -188,15 +226,13 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   have hpc : pc < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   by_cases hplain : instr.isPlainStep = true
   · -- a plain instruction: one step, which falls through
-    obtain ⟨hexp, hreloc, hnotLabel, hret, hexec⟩ :=
-      instr.isPlainStep_facts hplain asm.labels (asm.offsets.getD pc 0) env state
-        (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (pc + 1) 0))
+    have plain : instr.PlainFacts := instr.isPlainStep_facts hplain
     rw [stepCode_plain instrs pc state instr hget hplain] at hstep
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
     refine ⟨1, Nat.le_refl _, ?_⟩
     show (step env state).bind (stepN env 0) = _
-    rw [step_at layout hpatch hplaced hwrap hrun hrip hget hnotLabel hreloc hexp, hexec,
-      execPlain_rip state state.rip _ instr hret, hafter]
+    rw [step_at layout hpatch hplaced hwrap hrun hrip hget plain.notLabel plain.noReloc
+      (plain.expected _ _), plain.execs, execPlain_rip state state.rip _ instr plain.notRet, hafter]
     rfl
   · cases instr <;> simp [Instr.isPlainStep] at hplain
     case label label =>

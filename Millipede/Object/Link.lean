@@ -149,6 +149,11 @@ def layoutRuns (refs : List SectionRef) (pos : Nat) : List SectionKind → List 
     let stop : Nat := runEnd start placed
     { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs stop rest
 
+/-- The layout of the sections of `objects` that `link` makes with `opts`: kind by kind from the
+base address. -/
+def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
+  layoutRuns (sectionRefs objects) opts.base kindOrder
+
 /-- The address given to a section of an object. -/
 def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
   ((runs.flatMap KindRun.placed).find? fun placed =>
@@ -163,21 +168,32 @@ structure Export where
   /-- the symbol's address -/
   addr : Nat
 
-/-- The address of a symbol of the object at position `object`: its section's address plus its
-offset when it is defined there, and otherwise the address of the export of an earlier object
+/-- What the resolution of the symbols of one object sees: the layout, the declared C functions,
+the object's position and the exports of the objects before it. This is data. -/
+structure SymbolScope where
+  /-- the layout of every section -/
+  runs : List KindRun
+  /-- the names of the C functions the program declares -/
+  externs : List String
+  /-- the position of the object whose symbols are resolved -/
+  object : Nat
+  /-- the exports of the objects before it -/
+  exports : List Export
+
+/-- The address of a symbol of the object at position `scope.object`: its section's address plus
+its offset when it is defined there, and otherwise the address of the export of an earlier object
 with its name. -/
-def symbolAddress (runs : List KindRun) (exports : List Export) (externs : List String)
-    (object : Nat) (sym : Symbol) : Except String Nat :=
+def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
   match sym.def? with
   | some place =>
-    match sectionAddress runs object place.1 with
+    match sectionAddress scope.runs scope.object place.1 with
     | some addr => pure (addr + place.2)
     | none => throw s!"symbol {sym.name} names section {place.1}, which is missing"
   | none =>
-    match exports.find? fun ex => ex.name = sym.name with
+    match scope.exports.find? fun ex => ex.name = sym.name with
     | some ex => pure ex.addr
     | none =>
-      if externs.contains sym.name then
+      if scope.externs.contains sym.name then
         throw s!"{sym.name} is a C function, and linking C libraries is not supported yet"
       else
         throw s!"{sym.name} is not defined by an earlier object or declared as a C function"
@@ -203,7 +219,8 @@ def resolve (runs : List KindRun) (externs : List String) :
     Nat → List Export → List Object → Except String Resolution
   | _, exports, [] => pure { addrs := [], exports := exports }
   | object, exports, obj :: rest => do
-    let addrs : List Nat ← obj.symbols.mapM (symbolAddress runs exports externs object)
+    let scope : SymbolScope := { runs, externs, object, exports }
+    let addrs : List Nat ← obj.symbols.mapM (symbolAddress scope)
     let mine : List Export := exportsOf obj addrs
     for ex in mine do
       if exports.any (fun earlier => earlier.name = ex.name) ||
@@ -214,25 +231,41 @@ def resolve (runs : List KindRun) (externs : List String) :
 
 /-! ## Relocations -/
 
-/-- The bytes written into a relocation's field, given the address `target` of its symbol and the
-address `place` of the field. A relative field holds `target + addend - place` as a signed 32-bit
-number, and an absolute field holds `target + addend`, which a position independent image cannot
-hold because its load address is not known. -/
-def relocField (kind : RelocKind) (positionIndependent : Bool) (target place : Nat)
-    (addend : Int) : Except String (List UInt8) :=
-  match kind with
+/-- What a relocation's field is computed from: the relocation's kind and addend, the address of
+its symbol and the address of the field. This is data. -/
+structure FieldRequest where
+  /-- the kind of the relocation -/
+  kind : RelocKind
+  /-- the address of the relocation's symbol -/
+  target : Nat
+  /-- the address of the field -/
+  place : Nat
+  /-- the relocation's addend -/
+  addend : Int
+
+/-- The request of relocation `reloc` whose symbol is at `target` and whose field is at `place`. -/
+def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
+  { kind := reloc.kind, target, place, addend := reloc.addend }
+
+/-- The bytes written into a relocation's field for `request`. A relative field holds
+`target + addend - place` as a signed 32-bit number, and an absolute field holds
+`target + addend`, which a position independent image cannot hold because its load address is
+not known. -/
+def relocField (request : FieldRequest) (positionIndependent : Bool) :
+    Except String (List UInt8) :=
+  match request.kind with
   | .pc32 =>
-    let value : Int := target + addend - place
+    let value : Int := request.target + request.addend - request.place
     if -2 ^ 31 ≤ value ∧ value < 2 ^ 31 then pure (le 4 (value % 2 ^ 32).toNat)
-    else throw s!"a relative relocation at {place} cannot reach {target}"
+    else throw s!"a relative relocation at {request.place} cannot reach {request.target}"
   | .abs64 =>
     if positionIndependent then
-      throw s!"an absolute relocation at {place} needs a load-time fix-up, which a position \
-        independent executable without a dynamic loader cannot have"
+      throw s!"an absolute relocation at {request.place} needs a load-time fix-up, which a \
+        position independent executable without a dynamic loader cannot have"
     else
-      let value : Int := target + addend
+      let value : Int := request.target + request.addend
       if 0 ≤ value ∧ value < 2 ^ 64 then pure (le 8 value.toNat)
-      else throw s!"an absolute relocation at {place} gives an address out of range"
+      else throw s!"an absolute relocation at {request.place} gives an address out of range"
 
 /-- Replace the bytes from `offset` by `field`. -/
 def patch (bytes : List UInt8) (offset : Nat) (field : List UInt8) : List UInt8 :=
@@ -260,27 +293,50 @@ def pairwiseDisjoint : List Fix → Bool
   | [] => true
   | fix :: rest => rest.all fix.disjoint && pairwiseDisjoint rest
 
-/-- The fix of one relocation of a placed section, given the addresses of its object's symbols. -/
-def relocFix (opts : LinkOptions) (symbolAddrs : List Nat) (placed : Placed) (reloc : Reloc) :
-    Except String Fix := do
-  let target : Nat := symbolAddrs.getD reloc.symbol 0
-  let field : List UInt8 ←
-    relocField reloc.kind opts.positionIndependent target (placed.addr + reloc.offset)
-      reloc.addend
+/-- One placed section to patch: the link's options, the section's object, the addresses of that
+object's symbols and the placed section. This is data. -/
+structure SectionPatch where
+  /-- what the linker is asked to produce -/
+  opts : LinkOptions
+  /-- the object the section belongs to -/
+  obj : Object
+  /-- the addresses of the object's symbols -/
+  symbolAddrs : List Nat
+  /-- the section with its address -/
+  placed : Placed
+
+/-- The request of relocation `reloc` of the section: its symbol's address and its field's. -/
+def SectionPatch.request (job : SectionPatch) (reloc : Reloc) : FieldRequest :=
+  fieldRequest reloc (job.symbolAddrs.getD reloc.symbol 0) (job.placed.addr + reloc.offset)
+
+/-- The fix of one relocation of a placed section. -/
+def relocFix (job : SectionPatch) (reloc : Reloc) : Except String Fix := do
+  let field : List UInt8 ← relocField (job.request reloc) job.opts.positionIndependent
   pure { offset := reloc.offset, field := field }
 
 /-- The fixes of one placed section: one for each relocation of its object that patches it. -/
-def sectionFixes (opts : LinkOptions) (obj : Object) (symbolAddrs : List Nat) (placed : Placed) :
-    Except String (List Fix) :=
-  (obj.relocs.filter fun reloc => reloc.sectionIdx = placed.ref.index).mapM
-    (relocFix opts symbolAddrs placed)
+def sectionFixes (job : SectionPatch) : Except String (List Fix) :=
+  (job.obj.relocs.filter fun reloc => reloc.sectionIdx = job.placed.ref.index).mapM
+    (relocFix job)
+
+/-- What patching every section of one link reads: the options, the objects in order and the
+resolution of their symbols. This is data, fixed for one link. -/
+structure PatchContext where
+  /-- what the linker is asked to produce -/
+  opts : LinkOptions
+  /-- the linked objects, in order -/
+  objects : List Object
+  /-- the addresses of every object's symbols -/
+  resolution : Resolution
+
+/-- The patch of the placed section `placed` in this link. -/
+def PatchContext.sectionPatch (ctx : PatchContext) (placed : Placed) : SectionPatch :=
+  { opts := ctx.opts, obj := ctx.objects.getD placed.ref.object default,
+    symbolAddrs := ctx.resolution.addrs.getD placed.ref.object [], placed }
 
 /-- The bytes of a placed section after its relocations are applied. -/
-def linkedSection (opts : LinkOptions) (objects : List Object) (resolution : Resolution)
-    (placed : Placed) : Except String (List UInt8) := do
-  let obj : Object := objects.getD placed.ref.object default
-  let fixes : List Fix ←
-    sectionFixes opts obj (resolution.addrs.getD placed.ref.object []) placed
+def linkedSection (ctx : PatchContext) (placed : Placed) : Except String (List UInt8) := do
+  let fixes : List Fix ← sectionFixes (ctx.sectionPatch placed)
   if !pairwiseDisjoint fixes then
     throw s!"two relocations of section {placed.ref.sec.name} overlap"
   pure (patchAll placed.ref.sec.bytes fixes)
@@ -292,14 +348,13 @@ def runBytes (pos : Nat) : List (Placed × List UInt8) → List UInt8
     zeros (entry.1.addr - pos) ++ entry.2 ++ runBytes (entry.1.addr + entry.2.length) rest
 
 /-- The segment of a run of sections, or nothing when the run is empty. -/
-def runSegment (opts : LinkOptions) (objects : List Object) (resolution : Resolution)
-    (run : KindRun) : Except String (Option Segment) := do
+def runSegment (ctx : PatchContext) (run : KindRun) : Except String (Option Segment) := do
   if run.placed.isEmpty then return none
   if run.kind = .bss then
     return some
       { kind := run.kind, vaddr := run.start, bytes := [], memSize := run.stop - run.start }
   let contents : List (Placed × List UInt8) ← run.placed.mapM fun placed => do
-    pure (placed, ← linkedSection opts objects resolution placed)
+    pure (placed, ← linkedSection ctx placed)
   return some { kind := run.kind, vaddr := run.start, bytes := runBytes run.start contents,
                 memSize := run.stop - run.start }
 
@@ -307,9 +362,10 @@ def runSegment (opts : LinkOptions) (objects : List Object) (resolution : Resolu
 message naming what cannot be linked. -/
 def link (objects : List Object) (opts : LinkOptions) : Except String Image := do
   checkObjects 0 objects
-  let runs : List KindRun := layoutRuns (sectionRefs objects) opts.base kindOrder
+  let runs : List KindRun := imageLayout objects opts
   let resolution : Resolution ← resolve runs opts.externs 0 [] objects
-  let segments : List (Option Segment) ← runs.mapM (runSegment opts objects resolution)
+  let ctx : PatchContext := { opts, objects, resolution }
+  let segments : List (Option Segment) ← runs.mapM (runSegment ctx)
   match resolution.exports.find? fun ex => ex.name = opts.entry with
   | none => throw s!"the entry symbol {opts.entry} is not defined"
   | some ex =>
