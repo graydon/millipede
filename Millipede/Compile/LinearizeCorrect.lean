@@ -154,6 +154,7 @@ theorem At.tail {L : Type} {code piece : List (Instr L)} {instr : Instr L} {pc :
 
 /-! ## The simulation -/
 
+-- the width of a word in bits
 variable {width : Nat}
 
 /-- The Lin setting of a run of a Flat function in context `ctx` with its data block at

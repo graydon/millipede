@@ -77,7 +77,12 @@ inductive Config (L : Type) (width : Nat) where
   /-- the function has returned -/
   | returned (outcome : Returned width)
 
-variable {L : Type} [DecidableEq L] {width : Nat}
+-- the type of locations
+variable {L : Type}
+-- locations are compared when one is written
+variable [DecidableEq L]
+-- the width of a word in bits
+variable {width : Nat}
 
 /-- The word an operand denotes. An immediate is taken modulo the width. -/
 def Operand.eval (vals : L → Word width) : Operand L → Word width
