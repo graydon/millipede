@@ -1108,7 +1108,26 @@ def _root_.Millipede.Ctor.slotOk {ps : List Ty} {t : Ty} (c : Ctor ps t) : Bool 
   t.slotTy && wordsFit ps c.plan.1 (if c.plan.2.isSome then 1 else 0) t.slotN &&
     (t.size % 8 == 0 || c.plan.2.isSome || tySizes ps == [t.size])
 
-set_option maxHeartbeats 0 in
+/-- A leaf term other than a variable conforms to tail mode `none`, and to `word k` when `ok`. -/
+@[simp] def Tl.leaf : Tl → Bool → Bool
+  | .none, _ => true
+  | .word _, ok => ok
+  | .whole _, _ | .split .., _ => false
+
+/-- An atom conforms to `none`, to `whole x` when it is the variable `x`, and to `word k` when
+`ok`. -/
+@[simp] def Tl.leafAtom {varTypes : List Ty} {t : Ty} : Tl → Atom varTypes t → Bool → Bool
+  | .none, _, _ => true
+  | .whole x, .var m, _ => m.idx == x
+  | .whole _, .lit _, _ => false
+  | .word _, _, ok => ok
+  | .split .., _, _ => false
+
+/-- A term with subterms conforms to `none`, and to any other mode when its tails conform. -/
+@[simp] def Tl.orNone : Tl → Bool → Bool
+  | .none, _ => true
+  | .whole _, tails | .split .., tails | .word _, tails => tails
+
 /-- The term can be delivered in tail mode `tm`. In a mode other than `none`, every tail of the
 term is `atom (var x)` for `whole x`; a constructor whose first argument is the fresh component and
 whose other arguments are the in-place variables at their offsets for `split`; and for `word k` a
@@ -1116,50 +1135,50 @@ slot-resident atom, primitive, contiguous place read, extern call, call, or cons
 whole-word arguments. The tails are reached through `let`, `if`, `match`, `case`, assignments,
 `put`, `take`, borrows and calls. -/
 def _root_.Millipede.Exp.Conf : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Tl → Bool
-  | _, _, _, .none => true
-  | _, _, .call _ _, _ => false
-  | _, _, .atom (.var m), .whole x => m.idx == x
-  | _, _, .atom (t := t) _, .word _ => t.slotTy
-  | _, _, .prim _ _, .word _ => true
-  | _, _, .read (t := t) p, .word _ => p.contig && t.slotTy
-  | _, _, .ext _ _, .word _ => true
-  | _, _, .callB (r := r) _ _ _, .word _ => r.slotTy
-  | _, _, .ok (ε := ε) (α := α) _, .word _ => Ty.slotSum ε α
-  | _, _, .err (ε := ε) (α := α) _, .word _ => Ty.slotSum ε α
-  | _, _, .mk (ps := ps) c args, .split f0 cs =>
-    match ps, args with
-    | p0 :: ps', .cons _ rest =>
-      decide (c.plan.2 = none) && decide (p0.size = f0) &&
-        decide (c.plan.1 = [0] :: cs.map fun c => [c.2.1]) &&
-        rest.areVars (cs.map (·.1)) && decide (tySizes ps' = cs.map (·.2.2))
-    | _, _ => false
-  | _, _, .mk c _, .word _ => c.slotOk
-  | _, _, .let_ _ e₂, tm => e₂.Conf tm.up
-  | _, _, .ite _ e₁ e₂, tm => e₁.Conf tm && e₂.Conf tm
-  | _, _, .match_ _ eE eO, tm => eE.Conf tm.up && eO.Conf tm.up
-  | _, _, .assign _ _ k, tm => k.Conf tm
-  | _, _, .case _ _ eP eQ, tm => eP.Conf tm.up && eQ.Conf tm.up
-  | _, _, .put _ _ _ k, tm => k.Conf tm
-  | _, _, .take (dflt := _) _ _ k, tm => k.Conf tm.up
-  | _, _, .borrowShr _ _ k, tm => k.Conf tm.up
-  | _, _, .borrowMut _ _ k, tm => k.Conf tm.up
-  | _, _, .borrowMut2 _ _ k, tm => k.Conf tm.up
-  | _, _, .callRefB _ _ _ _ k, tm => k.Conf tm.up
-  | _, _, .callRef _ _ k, tm => k.Conf tm.up
-  | _, _, .extMut _ _ k, tm => k.Conf tm.up
-  | _, _, .loop _ _ _ _ _ k, tm => k.Conf tm.up
-  | _, _, _, _ => false
+  | _, _, .atom (t := t) a, tm => tm.leafAtom a t.slotTy
+  | _, _, .call _ _, tm => tm.leaf false
+  | _, _, .guard .., tm => tm.leaf false
+  | _, _, .prim _ _, tm => tm.leaf true
+  | _, _, .read (t := t) p, tm => tm.leaf (p.contig && t.slotTy)
+  | _, _, .ext _ _, tm => tm.leaf true
+  | _, _, .callB (r := r) _ _ _, tm => tm.leaf r.slotTy
+  | _, _, .ok (ε := ε) (α := α) _, tm => tm.leaf (Ty.slotSum ε α)
+  | _, _, .err (ε := ε) (α := α) _, tm => tm.leaf (Ty.slotSum ε α)
+  | _, _, .mk (ps := ps) c args, tm =>
+    match tm with
+    | .none => true
+    | .word _ => c.slotOk
+    | .whole _ => false
+    | .split f0 cs =>
+      match ps, args with
+      | p0 :: ps', .cons _ rest =>
+        decide (c.plan.2 = none) && decide (p0.size = f0) &&
+          decide (c.plan.1 = [0] :: cs.map fun c => [c.2.1]) &&
+          rest.areVars (cs.map (·.1)) && decide (tySizes ps' = cs.map (·.2.2))
+      | _, _ => false
+  | _, _, .let_ _ e₂, tm => tm.orNone (e₂.Conf tm.up)
+  | _, _, .ite _ e₁ e₂, tm => tm.orNone (e₁.Conf tm && e₂.Conf tm)
+  | _, _, .match_ _ eE eO, tm => tm.orNone (eE.Conf tm.up && eO.Conf tm.up)
+  | _, _, .assign _ _ k, tm => tm.orNone (k.Conf tm)
+  | _, _, .case _ _ eP eQ, tm => tm.orNone (eP.Conf tm.up && eQ.Conf tm.up)
+  | _, _, .put _ _ _ k, tm => tm.orNone (k.Conf tm)
+  | _, _, .take (dflt := _) _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .borrowShr _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .borrowMut _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .borrowMut2 _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .callRefB _ _ _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .callRef _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .extMut _ _ k, tm => tm.orNone (k.Conf tm.up)
+  | _, _, .loop _ _ _ _ _ k, tm => tm.orNone (k.Conf tm.up)
 
 /-- A term conforms to handing back variable `x` in place exactly when every tail of it is `x`,
-which is how the cost semantics decides the reactor step's mode. Its proof also realizes the
-equation lemmas of `Exp.Conf` in this module, which `simp_all [Exp.Conf]` in LowerPlace needs to
-stay within its heartbeats. -/
+which is how the cost semantics decides the reactor step's mode. -/
 theorem _root_.Millipede.Exp.conf_whole {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (x : Nat) :
     e.Conf (.whole x) = e.tailVar x := by
   induction e generalizing x with
   | atom a => cases a <;> rfl
   | call => rfl
-  | _ => simp only [Exp.Conf, Exp.tailVar, Tl.up] <;> simp only [*]
+  | _ => simp only [Exp.Conf, Exp.tailVar, Tl.up, Tl.orNone, Tl.leaf] <;> try simp only [*]
 
 /-! ## Slice views: used only through their elements -/
 
@@ -2436,5 +2455,12 @@ def _root_.Millipede.Exp.memWhy : {varTypes : List Ty} → {t : Ty} → Exp fnSi
         some "a slice view passed to a function by its signature whose length argument is not the view's length"
       else if ps.length + (if resPtr r then 1 else 0) ≤ ABIW then k.memWhy
       else some "a call that passes more than six words: its parameters and a result pointer"
+
+/- Several later modules unfold `Exp.VSafe`, `Exp.noAddr` and `lowerM`. Marking them `simp` in
+this section generates their equation lemmas here, once, so that those modules share them
+instead of each generating them again. -/
+section
+attribute [local simp] Exp.VSafe Exp.noAddr lowerM
+end
 
 end Millipede.Flat

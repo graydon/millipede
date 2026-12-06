@@ -1418,36 +1418,16 @@ theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) 
       Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some ⟨st', d⟩ →
       ChkAgrees cur d st st' (e.check (absL cur (St.toList st))) := by
   induction e with
-  | atom a =>
+  | atom a | ok a | err a | guard a =>
     intro cur st st' d hI _ h
     chk_step at h
     obtain ⟨s, hs, rfl, rfl⟩ := h
     exact (a.useF_step cur hI.1 hs).out hI
-  | prim _ args =>
+  | prim _ args | mk _ args | call _ args =>
     intro cur st st' d hI _ h
     chk_step at h
     obtain ⟨s, hs, rfl, rfl⟩ := h
     exact (args.useF_step cur hI.1 hs).out hI
-  | ok a =>
-    intro cur st st' d hI _ h
-    chk_step at h
-    obtain ⟨s, hs, rfl, rfl⟩ := h
-    exact (a.useF_step cur hI.1 hs).out hI
-  | err a =>
-    intro cur st st' d hI _ h
-    chk_step at h
-    obtain ⟨s, hs, rfl, rfl⟩ := h
-    exact (a.useF_step cur hI.1 hs).out hI
-  | mk _ args =>
-    intro cur st st' d hI _ h
-    chk_step at h
-    obtain ⟨s, hs, rfl, rfl⟩ := h
-    exact (args.useF_step cur hI.1 hs).out hI
-  | guard g =>
-    intro cur st st' d hI _ h
-    chk_step at h
-    obtain ⟨s, hs, rfl, rfl⟩ := h
-    exact (g.useF_step cur hI.1 hs).out hI
   | ext _ args =>
     intro cur st st' d hI _ h
     chk_step at h
@@ -1460,11 +1440,6 @@ theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) 
     obtain ⟨hn, s, hs, rfl, rfl⟩ := h
     simp only [Exp.check, hn, Bool.false_eq_true, ↓reduceIte]
     exact (p.accessF_step cur (by decide) hI.1 hs).1.out hI
-  | call _ args =>
-    intro cur st st' d hI _ h
-    chk_step at h
-    obtain ⟨s, hs, rfl, rfl⟩ := h
-    exact (args.useF_step cur hI.1 hs).out hI
   | callRef _ args k ih => exact Exp.chkSound_callRef _ args k ih
   | callB _ _ args =>
     intro cur st st' d hI hS h

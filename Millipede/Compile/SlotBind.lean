@@ -709,7 +709,9 @@ def Exp.slotNeedA : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t 
           (if Exp.bodyW c body k then max s.slotN (body.slotNeedA (an.c 1))
             else body.slotNeedA (an.c 1)))
       (A + k.slotNeedA (an.c 2))
-  | _, _, e, _ => e.slotNeed
+  | _, _, e@(.atom ..), _ | _, _, e@(.prim ..), _ | _, _, e@(.callB ..), _ | _, _, e@(.call ..), _
+  | _, _, e@(.ok ..), _ | _, _, e@(.err ..), _ | _, _, e@(.ext ..), _ | _, _, e@(.mk ..), _
+  | _, _, e@(.read ..), _ | _, _, e@(.guard ..), _ => e.slotNeed
 
 theorem Exp.slotNeedA_eq {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : e.slotNeedA e.sbt = e.slotNeed := by
   induction e <;> simp only [Exp.slotNeedA, Exp.slotNeed, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero,

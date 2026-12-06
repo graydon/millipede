@@ -770,8 +770,7 @@ theorem atomSlotsS_reach {varTypes : List Ty} {t : Ty} (a : Atom varTypes t) {lo
 
 /-! ## Cases -/
 
-/-- An atom conforms to tail mode `whole x` only when it is the variable `x`. The proof unfolds
-`Exp.Conf`, because `simp` over its equations is slow. -/
+/-- An atom conforms to tail mode `whole x` only when it is the variable `x`. -/
 theorem _root_.Millipede.Exp.conf_atom_whole {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} {a : Atom varTypes t} {x : Nat}
     (h : (Exp.atom (fnSigs := fnSigs) a).Conf (.whole x) = true) : ∃ m, a = .var m ∧ m.idx = x := by
   cases a with
@@ -1135,21 +1134,17 @@ theorem prim_spec {varTypes ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args 
   all_goals first
     | (refine ⟨_, Runs.seq (atomWord_u64 a RX hf henv hfe hl hnh.1 hnL hnU hab hsep)
           (atomWord_u64 b RY (hfx _) henv (hfex _) hl hnh.2.1 hnL hnU hab hsep),
-        by simp [Frame.set], by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
+        rfl, rfl, ?_⟩)
     | (refine ⟨_, Runs.seq (atomWord_bool a RX hf henv hfe hl hnh.1 hnL hnU hab hsep)
           (atomWord_bool b RY (hfx _) henv (hfex _) hl hnh.2.1 hnL hnU hab hsep),
-        by simp [Frame.set], by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
+        rfl, rfl, ?_⟩)
     | (refine ⟨_, Runs.seq (atomWord_usize a RX hf henv hfe hl hnh.1 hnL hnU hab hsep)
           (atomWord_usize b RY (hfx _) henv (hfex _) hl hnh.2.1 hnL hnU hab hsep),
-        by simp [Frame.set], by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
-    | (refine ⟨_, atomWord_u64 a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, by simp [Frame.set],
-        by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
-    | (refine ⟨_, atomWord_usize a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, by simp [Frame.set],
-        by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
-    | (refine ⟨_, atomWord_bool a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, by simp [Frame.set],
-        by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
-    | (refine ⟨_, atomWord_u8 a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, by simp [Frame.set],
-        by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
+        rfl, rfl, ?_⟩)
+    | (refine ⟨_, atomWord_u64 a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, rfl, rfl, ?_⟩)
+    | (refine ⟨_, atomWord_usize a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, rfl, rfl, ?_⟩)
+    | (refine ⟨_, atomWord_bool a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, rfl, rfl, ?_⟩)
+    | (refine ⟨_, atomWord_u8 a RX hf henv hfe hl hnh.1 hnL hnU hab hsep, rfl, rfl, ?_⟩)
   all_goals simp only [primCode, Operand.eval, Frame.set, BinOp.eval, Prim.denote, Args.denote,
     List.getD_cons_zero, List.getD_cons_succ,
     show RX = RY ↔ False by decide, ↓reduceIte, hn,
