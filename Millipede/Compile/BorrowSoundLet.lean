@@ -86,19 +86,6 @@ theorem typeOf_letIn {c : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty
     | exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
 
 
-theorem borrowExp_letIn {c : Check.Ctx} {loans : List Loan} {live : List Nat} {ty : Ty}
-    {bound body : Exp} {t : List Target}
-    (h : borrowExp c loans live (.letIn ty bound body) = .ok t) :
-    ∃ tB tV, borrowExp c loans (live ++ usedLevels (c.push ty .local) body) bound = .ok tB ∧
-      borrowExp (c.push ty .local) (tB.map (⟨c.vars.length, ·⟩) ++ loans) live body = .ok tV ∧
-      escape c.vars.length ty "a `let`" tV = .ok t := by
-  simp only [borrowExp] at h
-  obtain ⟨tB, hB, h⟩ := bind_eq_ok h
-  obtain ⟨tV, hV, h⟩ := bind_eq_ok h
-  have hn : (c.push ty .local).vars.length - 1 = c.vars.length := by simp [Check.Ctx.push]
-  rw [hn] at hV h
-  exact ⟨tB, tV, hB, hV, h⟩
-
 /-- A `let` keeps the invariant when its bound term and its body do: the bound term runs with
 the body's variables live after it, its value is pushed as the new variable with the places it
 points at as loans, and the body's value is pushed in place of the variable when the body
@@ -110,7 +97,10 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨tb, htb, hbody⟩ := typeOf_letIn ht
-  obtain ⟨tB, tV, hB, hV, hesc⟩ := borrowExp_letIn hb
+  have hb' := hb
+  simp only [borrowExp] at hb'
+  obtain ⟨tB, hB, hb'⟩ := bind_eq_ok hb'
+  obtain ⟨tV, hV, hesc⟩ := bind_eq_ok hb'
   rw [usedLevels_congr body (c := g.borrowCtx.push ty .local) (c' := g.ctx.push ty .local)
     rfl] at hB
   -- the bound term runs with the body's variables live after it
