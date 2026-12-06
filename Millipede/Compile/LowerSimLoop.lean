@@ -369,15 +369,22 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   /-- the upper bound is below `2 ^ 64` -/
   upper : r.upper < 2 ^ 64
 
-/-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
-structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fst : Flat.State width.bits) : Prop where
+/-- What holds in a state `fst` of an iteration whose counter is `i`, in a scope with an
+allocation state and a Core state. This is proof-only evidence. -/
+structure LoopRun.At {width : Width} (r : LoopRun width) (scope : Scope) (alloc : Alloc) (i : Nat)
+    (st : Core.State) (fst : Flat.State width.bits) : Prop where
   /-- the states are related -/
-  inv : Inv r.run r.low.scope r.low.before st fst
+  inv : Inv r.run scope alloc st fst
+  /-- the loop's code so far kept what every term keeps -/
+  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fst
   /-- the counter's slot holds the counter -/
   counter : fst.frame.slots r.code.counter = BitVec.ofNat width.bits i
   /-- the bound's slot holds the upper bound -/
   bound : fst.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
+
+/-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
+structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
+    (fst : Flat.State width.bits) : Prop extends r.At r.low.scope r.low.before i st fst where
   /-- the counter is below `2 ^ 64` -/
   small : i < 2 ^ 64
   /-- the iterations from here give the loop's outcome -/
@@ -385,8 +392,6 @@ structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.
   /-- every visit of them is sound -/
   sound : ∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step (r.upper - i) i st,
     visit.sound width
-  /-- the code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fst
 
 /-- How the whole loop finishes when the Flat `loop`'s body ends with `o`. -/
 def LoopRun.done {width : Width} (r : LoopRun width) (o : Flat.Outcome width.bits) : Prop :=
@@ -449,17 +454,10 @@ theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : Core.State) :
   cases e <;> simp [Borrow.NoAlias.visits]
 
 /-- What holds once an iteration has bound its counter, in the state `fstS` before the body's
-code. This is proof-only evidence. -/
-structure LoopRun.Entered {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fst fstS : Flat.State width.bits) : Prop where
-  /-- the body's scope, with the counter bound to `i` -/
-  inv : Inv r.run r.bodyScope r.code.inBody (st.push (.scalar r.ty i)) fstS
-  /-- the loop's code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fstS
-  /-- the counter's slot holds the counter -/
-  counter : fstS.frame.slots r.code.counter = BitVec.ofNat width.bits i
-  /-- the bound's slot holds the upper bound -/
-  bound : fstS.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
+code, in the body's scope. -/
+abbrev LoopRun.Entered (r : LoopRun width) (i : Nat) (st : Core.State)
+    (fstS : Flat.State width.bits) : Prop :=
+  r.At r.bodyScope r.code.inBody i (st.push (.scalar r.ty i)) fstS
 
 /-- The counter's home is a `FreshHome` between the allocation state after the bounds and the
 one the body is lowered from. -/
@@ -494,7 +492,7 @@ theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {allo
 binds the counter's cell. -/
 theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     ∃ fstS, Reaches r.run.flat r.code.store
-      { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fst fstS := by
+      { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fstS := by
   obtain ⟨growsHi, -, -⟩ := ok.grows
   have above := ok.grows.1.slots
   have bits := ok.bits
@@ -576,25 +574,12 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
 
 /-! ## Leaving an iteration -/
 
-/-- What holds once the body has run to `fstB` and left the Core state `st`, whose innermost cell
-is the counter's. This is proof-only evidence. -/
-structure LoopRun.Left {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fstB : Flat.State width.bits) : Prop where
-  /-- the loop's scope, without the counter -/
-  inv : Inv r.run r.low.scope r.low.before st.pop fstB
-  /-- the loop's code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fstB
-  /-- the counter's slot holds the counter -/
-  counter : fstB.frame.slots r.code.counter = BitVec.ofNat width.bits i
-  /-- the bound's slot holds the upper bound -/
-  bound : fstB.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
-
 /-- The body keeps the counter's slot, which is not writable, and the bound's, which no cell
 occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope. -/
 theorem LoopRun.Entered.leave {st' : Core.State} {tyBody : Option Ty} (ok : r.Ok)
-    (head : r.Head i st fst) (ent : r.Entered i st fst fstS)
+    (head : r.Head i st fst) (ent : r.Entered i st fstS)
     (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
-      Inv r.run r.bodyScope r.code.inBody st' fstB) : r.Left i st' fstB := by
+      Inv r.run r.bodyScope r.code.inBody st' fstB) : r.At r.low.scope r.low.before i st'.pop fstB := by
   obtain ⟨growsHi, growsBody, -⟩ := ok.grows
   have above := ok.grows.1.slots
   have home := ok.freshHome
@@ -700,10 +685,10 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
     refine ⟨stB.pop, { fstB with frame := fstB.frame.set r.code.counter next },
       head.prefix ok below store (Ends.seq_normal (ends ▸ block _ fueled rfl).2 (Ends.seqs_cons
         (Reaches.bin fstB r.code.counter .add (.slot r.code.counter) (.imm 1)) (Ends.br _ 0))),
-      (OnlyFresh.set fresh next).inv left.inv, by simp [next, left.counter, BitVec.ofNat_add_ofNat],
-      by simp [left.bound], by have := ok.upper; omega, by rwa [show r.upper - (i + 1) = n by omega],
-      by rwa [show r.upper - (i + 1) = n by omega],
-      left.keeps.then (OnlyFresh.set fresh next).keeps⟩
+      ⟨(OnlyFresh.set fresh next).inv left.inv, left.keeps.then (OnlyFresh.set fresh next).keeps,
+        by simp [next, left.counter, BitVec.ofNat_add_ofNat], by simp [left.bound]⟩,
+      by have := ok.upper; omega, by rwa [show r.upper - (i + 1) = n by omega],
+      by rwa [show r.upper - (i + 1) = n by omega]⟩
   cases flatOut with
   | normal fstB =>
     obtain ⟨keeps, rest⟩ := finish
