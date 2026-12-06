@@ -1,7 +1,8 @@
 module
 
 public import Millipede.Target.X64.SelPattern
-public import Millipede.Target.X64.AsmRuns
+public import Millipede.Target.X64.SelRunsIn
+public import Millipede.Target.X64.SelEntry
 
 /-!
 # Calls and system calls on the machine
@@ -236,7 +237,7 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
       · have := hfield i hi
         simp only [r] at this
         rw [show off + (i + 1) = off + 1 + i by omega, this, natBytes_four]
-        simp [hlen4, hi, leSigned]
+        simp [leSigned]
       · simp [hlen4, hi]; omega
   have hfetch := fetch_at env state placement.codeBase off bytes _ _
     ⟨placed.bytesAt, placed.fetchable, placed.noWrap⟩ hrip henc (by simp [leSigned, leBytes, maxInstrLength])
@@ -246,5 +247,225 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
   congr 1
   · apply BitVec.eq_of_toNat_eq; simp [leSigned, leBytes]; omega
   · congr 1; simp [field, r]; omega
+
+/-! ## The callee's entry -/
+
+/-- The state a `call` leaves before the callee runs: `rsp` lowered by a word and the return
+address stored there. -/
+def calleeEntry (state : MachState) (rsp next : BitVec 64) (addr : Nat) : MachState :=
+  { (state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next with rip := BitVec.ofNat 64 addr }
+
+/-- A load of `[rsp + disp]` reads the bytes at `rsp + disp`. -/
+theorem load_rspMem {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+    (disp : Nat) (fits : rsp.toNat + disp < 2 ^ 64) :
+    state.load 8 (rspMem disp) = (state.loadAt 8 (rsp.toNat + disp)).bind id := by
+  simp only [MachState.load, rspMem, MachState.addr_rsp held disp fits, Option.bind_eq_bind,
+    Option.bind_some]
+  rfl
+
+/-- A load does not depend on the registers. -/
+theorem setReg_loadAt (state : MachState) (r : Reg) (value : BitVec 64) (count addr : Nat) :
+    (state.setReg r value).loadAt count addr = state.loadAt count addr := rfl
+
+/-- The callee's entry loads as the state with the return address stored. -/
+theorem calleeEntry_loadAt (state : MachState) (rsp next : BitVec 64) (addr count at_ : Nat) :
+    (calleeEntry state rsp next addr).loadAt count at_ =
+      ((state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next).loadAt count at_ := rfl
+
+/-- The callee's entry may write what the state before the call may write. -/
+theorem calleeEntry_writable (state : MachState) (rsp next : BitVec 64) (addr at_ count : Nat) :
+    (calleeEntry state rsp next addr).mem.writable at_ count = state.mem.writable at_ count := by
+  simp [calleeEntry, Memory.writable, Memory.writeNat, Memory.writeBytes, MachState.setReg]
+
+/-- A push of a defined word at a writable word below `rsp` stores it there. -/
+theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
+    (held : state.regs .rsp = some rsp)
+    (writable : state.mem.writable (rsp - 8).toNat 8 = true) :
+    state.push value = some ((state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat value) := by
+  simp only [MachState.push, MachState.pushOpt, held, Option.bind_eq_bind, Option.bind_some]
+  rw [MachState.storeAt_some value (by simpa [MachState.setReg] using writable)]
+
+/-- `rsp` less a word, when `rsp` is at least a word. -/
+theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNat = rsp.toNat - 8 := by
+  rw [BitVec.toNat_sub]; simp; omega
+
+/-- **A call enters its callee under the C convention.** From a state with `rsp` aligned, the
+argument words in the argument registers and in the outgoing words above `rsp`, `rbp` and the
+callee-saved registers defined, and `need` writable bytes below `rsp` that
+hold the return address, the `call` stores the return address and enters the callee at `addr`
+as `EntryOk` asks. -/
+theorem calleeEntry_ok {state : MachState} {rsp next : BitVec 64} {addr need : Nat}
+    {args : List (BitVec 64)} (running : state.exitStatus = none)
+    (aligned : rsp.toNat % 16 = 0) (room : 8 ≤ need) (below : need + 8 ≤ rsp.toNat)
+    (writable : state.mem.writable (rsp.toNat - need) need = true)
+    (regArgs : ∀ i (h : i < argRegs.length) (h' : i < args.length),
+      state.regs argRegs[i] = some args[i])
+    (stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
+      state.loadAt 8 (rsp.toNat + 8 * (i - argRegs.length)) = some (some args[i]))
+    (noWrap : rsp.toNat + 8 * (args.length - argRegs.length) < 2 ^ 64)
+    (savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (state.regs r).isSome) :
+    EntryOk addr args next need (calleeEntry state rsp next addr) (rsp - 8) := by
+  have hsub := toNat_sub_eight (rsp := rsp) (by omega)
+  have hwrap : rsp.toNat < 2 ^ 64 := rsp.isLt
+  have pushWritable : state.mem.writable (rsp.toNat - 8) 8 = true :=
+    Memory.writable_sub writable (by omega) (by omega)
+  have heldE : (calleeEntry state rsp next addr).regs .rsp = some (rsp - 8) := by
+    simp [calleeEntry, MachState.setReg]
+  refine
+    { rip := rfl
+      running := running
+      rspAt := heldE
+      aligned := by rw [hsub]; omega
+      retAt := ?_
+      regArgs := fun i h h' => by
+        have hne : argRegs[i] ≠ .rsp :=
+          (by decide : ∀ r ∈ argRegs, r ≠ .rsp) _ (List.getElem_mem h)
+        simp [calleeEntry, MachState.setReg, hne, regArgs i h h']
+      stackArgs := fun i h h6 => ?_
+      savedDefined := fun r hr => by
+        have hne : r ≠ .rsp := by
+          simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+        simpa [calleeEntry, MachState.setReg, hne] using savedDefined r hr
+      stackRoom := ⟨by omega, by
+        rw [hsub, show rsp.toNat - 8 + 8 - need = rsp.toNat - need by omega]
+        rw [calleeEntry_writable]; exact writable⟩
+      noWrap := by omega }
+  · rw [load_rspMem heldE 0 (by omega), Nat.add_zero, calleeEntry_loadAt,
+      MachState.loadAt_stored_same8 _ _ (by rw [hsub]; exact pushWritable)]
+    rfl
+  · rw [load_rspMem heldE _ (by omega), calleeEntry_loadAt, hsub,
+      show rsp.toNat - 8 + 8 * (i - argRegs.length + 1) = rsp.toNat + 8 * (i - argRegs.length) by
+        omega, MachState.loadAt_stored_apart _ _ (by omega), setReg_loadAt, stackArgs i h h6]
+    rfl
+
+/-- The callee's entry has the state's events, exit status and regions, and no byte undefined
+when the state has none. -/
+theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat) :
+    (calleeEntry state rsp next addr).world = state.world ∧
+      (calleeEntry state rsp next addr).exitStatus = state.exitStatus ∧
+      (calleeEntry state rsp next addr).mem.regions = state.mem.regions ∧
+      ((∀ a, state.undef a = false) → ∀ a, (calleeEntry state rsp next addr).undef a = false) ∧
+      (∀ r, r ≠ .rsp → (calleeEntry state rsp next addr).regs r = state.regs r) ∧
+      (calleeEntry state rsp next addr).regs .rsp = some (rsp - 8) ∧
+      (∀ a, a < (rsp - 8).toNat ∨ (rsp - 8).toNat + 8 ≤ a →
+        (calleeEntry state rsp next addr).mem.bytes a = state.mem.bytes a) := by
+  refine ⟨rfl, rfl, rfl, fun h a => MachState.stored_undef_false 8 _ next (by simpa [MachState.setReg]
+    using h) a, fun r hr => by simp [calleeEntry, MachState.setReg, hr], by
+    simp [calleeEntry, MachState.setReg], fun a ha => ?_⟩
+  simp only [calleeEntry, MachState.stored_mem]
+  exact Memory.writeNat_bytes_apart _ _ ha
+
+/-- A view of memory with more addresses hidden is still a view. -/
+theorem MemView.hide {linMem machMem : Memory} {hidden more : Nat → Bool}
+    (view : MemView linMem machMem hidden)
+    (moreHidden : ∀ a, more a = true → linMem.readable a 1 = true → False) :
+    MemView linMem machMem (fun a => hidden a || more a) where
+  agree a h := view.agree a (by simp only [Bool.or_eq_false_iff] at h; exact h.1)
+  readable a h := by
+    refine ⟨(view.readable a h).1, ?_⟩
+    cases hm : more a
+    · simp [(view.readable a h).2]
+    · exact absurd h (fun h' => moreHidden a hm h')
+  writable := view.writable
+
+/-- A view of memory survives a change of hidden bytes that keeps the regions. -/
+theorem MemView.of_hidden_change {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
+    (view : MemView linMem machMem hidden) (regions : machMem'.regions = machMem.regions)
+    (bytes : ∀ a, hidden a = false → machMem'.bytes a = machMem.bytes a) :
+    MemView linMem machMem' hidden where
+  agree a h := (bytes a h).trans (view.agree a h)
+  readable a h := by
+    rw [show machMem'.readable a 1 = machMem.readable a 1 by simp [Memory.readable, regions]]
+    exact view.readable a h
+  writable a h := by
+    rw [show machMem'.writable a 1 = machMem.writable a 1 by simp [Memory.writable, regions]]
+    exact view.writable a h
+
+/-- The address a `call` reaches is the symbol's address. -/
+theorem callRel_target (codeBase off addr : Nat) :
+    BitVec.ofNat 64 (codeBase + off) + BitVec.ofInt 64 ((addr : Int) - (codeBase + off)) =
+      BitVec.ofNat 64 addr := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
+  omega
+
+/-- **A call of a symbol whose code realises its meaning returns as `ExitOk` says.** From the
+`call` of a placed selected function, with the argument words placed and a view of memory that
+hides the callee's stack, the machine enters the callee and runs it to a return as `ExitOk` says
+of the callee's entry, or to an `exit` on the way, keeping `rsp` within the callee's stack and
+the word of the return address. The symbol's address is not the entry of a C function, which the
+machine would call in one step instead. -/
+theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut} {env : MachEnv}
+    {placement : Placement} {calls : CallEnv 64} (placed : SelPlaced fn instrs asm env placement calls)
+    {state : MachState} {index : Nat} {sym : String} {addr : Nat} {rsp : BitVec 64}
+    {args : List (BitVec 64)} {linMem : Memory} {hidden : Nat → Bool} {outcome : CallOutcome 64}
+    (hget : instrs[index]? = some (.call sym)) (hsym : placement.symbolAddr sym = some addr)
+    (notC : env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
+    (codeIn : CodeIn env state.mem placement.code) (running : state.exitStatus = none)
+    (hrip : state.rip = codeAddr placement asm index) (held : state.regs .rsp = some rsp)
+    (aligned : rsp.toNat % 16 = 0) (below : placement.symbolStack sym + 8 ≤ rsp.toNat)
+    (writable : state.mem.writable (rsp.toNat - placement.symbolStack sym)
+      (placement.symbolStack sym) = true)
+    (defined : ∀ a, state.undef a = false)
+    (regArgs : ∀ i (h : i < argRegs.length) (h' : i < args.length),
+      state.regs argRegs[i] = some args[i])
+    (stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
+      state.loadAt 8 (rsp.toNat + 8 * (i - argRegs.length)) = some (some args[i]))
+    (noWrap : rsp.toNat + 8 * (args.length - argRegs.length) < 2 ^ 64)
+    (savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (state.regs r).isSome)
+    (view : MemView linMem state.mem hidden)
+    (hiddenStack : ∀ a, inRange (rsp.toNat - placement.symbolStack sym) (placement.symbolStack sym)
+      a = true → hidden a = true)
+    (meaning : calls sym state.world args linMem = some outcome) :
+    ∃ steps final, stepN env (1 + steps) state = some final ∧
+      RspWithin env state (1 + steps) (rsp.toNat - placement.symbolStack sym) rsp.toNat ∧
+      (ExitOk (calleeEntry state rsp (codeAddr placement asm (index + 1)) addr) (rsp - 8)
+          (codeAddr placement asm (index + 1)) (placement.symbolStack sym) hidden outcome final ∨
+        ExitedEarly outcome final) := by
+  obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
+  have need8 := placed.callees.stackRoom sym addr state.world args linMem outcome hsym meaning
+  have hsub := toNat_sub_eight (rsp := rsp) (by omega)
+  let next := codeAddr placement asm (index + 1)
+  let entry := calleeEntry state rsp next addr
+  have hcode := codeIn _ hpiece
+  -- the `call` enters the callee
+  have hstep : step env state = some entry := by
+    rw [call_step placed.assembled hpatch ⟨hcode.1, hcode.2, hcode.3, hcode.4⟩ hget hsym running
+      hrip]
+    have htarget : BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD index 0) +
+        BitVec.ofInt 64 ((addr : Int) - (placement.codeBase + asm.offsets.getD index 0)) =
+        BitVec.ofNat 64 addr := by
+      have := callRel_target placement.codeBase (asm.offsets.getD index 0) addr
+      push_cast at this; exact this
+    have hwr : state.mem.writable (rsp - 8).toNat 8 = true := by
+      rw [hsub]; exact Memory.writable_sub writable (by omega) (by omega)
+    have hpush := push_eq (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (index + 1) 0))
+      held hwr
+    simp only [exec, hrip, codeAddr, htarget, notC, hpush, Option.bind_eq_bind, Option.bind_some]
+    rfl
+  obtain ⟨hworld, hexit, hregions, hdef, hregs, hrspE, hbytes⟩ := calleeEntry_facts state rsp next addr
+  -- the callee realises its meaning from there
+  have entryOk := calleeEntry_ok (addr := addr) (next := next) running aligned need8 below writable
+    regArgs stackArgs noWrap savedDefined
+  have viewE : MemView linMem entry.mem (fun a => hidden a ||
+      inRange ((rsp - 8).toNat + 8 - placement.symbolStack sym) (placement.symbolStack sym) a) := by
+    rw [hsub, show rsp.toNat - 8 + 8 - placement.symbolStack sym =
+      rsp.toNat - placement.symbolStack sym by omega]
+    refine (view.of_hidden_change hregions fun a ha => hbytes a ?_).hide fun a ha readable => ?_
+    · rw [hsub]
+      by_cases hin : rsp.toNat - 8 ≤ a ∧ a < rsp.toNat
+      · have := hiddenStack a (by simp [inRange]; omega)
+        simp_all
+      · omega
+    · have := (view.readable a readable).2
+      simp_all
+  obtain ⟨steps, final, hrun, hexitOk, hwithin⟩ := placed.callees.realise sym addr hsym entry
+    (rsp - 8) next args linMem hidden outcome (CodeIn.of_kept codeIn (MemKept.of_step hstep))
+    entryOk viewE (hdef defined) (by rw [hworld]; exact meaning)
+  refine ⟨steps, final, by rw [stepN_add]; simp [stepN, hstep, hrun], ?_, hexitOk⟩
+  have hone : stepN env 1 state = some entry := by simp [stepN, hstep]
+  rw [hsub, show rsp.toNat - 8 + 8 = rsp.toNat by omega] at hwithin
+  exact RspWithin.append (RspWithin.upToOne ⟨rsp, held, by omega, by omega⟩ hone (Nat.le_refl 1)
+    ⟨rsp - 8, hrspE, by rw [hsub]; omega, by rw [hsub]; omega⟩) hone hwithin
 
 end Millipede.X64
