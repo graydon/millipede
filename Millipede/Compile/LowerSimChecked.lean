@@ -147,10 +147,7 @@ theorem compute_mul {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
     simp (disch := omega) [Operand.eval_set_above aBelow, Operand.eval_set_above bBelow, ha, hb,
       Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
     by_cases zero : x = 0
-    · subst zero
-      rcases cases with ⟨lt, rfl⟩ | ⟨ge, -⟩
-      · exact .inl ⟨0 * y, rfl, lt, by simp, rfl⟩
-      · simp at ge; omega
+    · subst zero; rcases cases with ⟨lt, rfl⟩ | ⟨ge, -⟩ <;> simp_all
     have small : x * y % 2 ^ 64 / x < 2 ^ 64 :=
       Nat.lt_of_le_of_lt (Nat.div_le_self _ x) (Nat.mod_lt _ (by decide))
     have q : BitVec.ofNat 64 (x * y) / BitVec.ofNat 64 x = BitVec.ofNat 64 (x * y % 2 ^ 64 / x) := by
@@ -165,8 +162,7 @@ theorem compute_mul {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
       have ne : x * y % 2 ^ 64 / x ≠ y := fun eq => by rw [eq, Nat.mul_comm y x] at le; omega
       exact .inr ⟨rfl, by simp [ne]⟩
   · have xy : x * y < 2 ^ 16 := by
-      have := Nat.mul_lt_mul_of_lt_of_le (show x < 256 by omega) (show y ≤ 256 by omega) (by omega)
-      omega
+      have := Nat.mul_le_mul (show x ≤ 255 by omega) (show y ≤ 255 by omega); omega
     refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
       ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
     simp (disch := omega) [ha, hb, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat,
@@ -259,7 +255,8 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
         pay, size, Width.bytes]
       simp [Memory.natBytes, Layout.zeros, List.map_const']
     have t := Reaches.seqs_cons (ss := [_]) z (Reaches.ite_true (cond := .slot bad)
-      (b := seqs [.store .w8 (.slot addr) off (.imm 0), .store acc (.slot addr) (off + 8) (.slot r)])
+      (b := seqs [.store .w8 (.slot addr) off (.imm 0),
+        .store acc (.slot addr) (off + 8) (.slot r)])
       (by simpa using badNe)
       (store _ .w8 0 (.imm 1) rfl rfl (by decide)))
     simp only [Operand.eval_imm, BitVec.toNat_ofNat, Nat.one_mod, Flat.Width.bytes,
@@ -272,16 +269,14 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     ExpSim width (.checked op ty lhs rhs) := by
   obtain ⟨wb, valid⟩ := width
   intro run low chk target st fst out before eval
-  have bits : wb = 64 := before.inv.runOk.bits
-  subst bits
+  obtain rfl : wb = 64 := before.inv.runOk.bits
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨⟨c₁, a⟩, m₁, h₁, ⟨c₂, b⟩, m₂, h₂, rest⟩ := lowered
   have chkTy : chk.ty = some (.result .unit (.scalar ty)) := by
     have h := before.typed
     simp only [Check.typeOf, except_bind_ok] at h
-    obtain ⟨-, -, -, -, rest⟩ := h
-    split at rest <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
+    split at h <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
       Except.bind]
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
@@ -297,14 +292,12 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   | none =>
     obtain ⟨code, after⟩ := M.pure_ok.1 (hd ▸ rest)
     obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) (after ▸ .refl _)
-    rw [hd] at ready pre
-    have finish := (stored_finish ready (OnlyFresh.refl m₂ fst₂) resNotUnit).after pre
-    rw [← code, chkTy]
-    exact finish_after_tick reach₂ finish
+    rw [hd] at ready pre; rw [← code, chkTy]
+    exact finish_after_tick reach₂
+      ((stored_finish ready (OnlyFresh.refl m₂ fst₂) resNotUnit).after pre)
   | slot n | pair n => simp [hd, memDest, M.bind_ok] at rest
   | mem addr off =>
-    rw [hd] at rest
-    simp only [memDest, M.pure_ok, M.bind_ok, freshSlot_ok, before.inv.scopeWidth, result_size,
+    simp only [hd, memDest, M.pure_ok, M.bind_ok, freshSlot_ok, before.inv.scopeWidth, result_size,
       result_payload] at rest
     obtain ⟨_, _, ⟨rfl, rfl⟩, r, a₃, ⟨rfl, rfl⟩, bad, a₄, ⟨rfl, rfl⟩, rest⟩ := rest
     have pieces16 : pieces 16 = [(0, .w8), (8, .w8)] := by decide
@@ -325,8 +318,7 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
       simp only [M.pure_ok, M.bind_ok, freshSlot_ok, and_assoc, exists_and_left, exists_eq_left,
         exists_eq_left'] at rest
       obtain ⟨tagW, a₇, tagOk, cp, a₈, ⟨k, a₉, kOk, acc, a₁₀, accOk, rfl, rfl⟩, code, after⟩ := rest
-      obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk
-      obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
+      obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk; obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
       obtain ⟨accBytes, rfl⟩ := accessOf_ok accOk
       obtain rfl : tagW = .w8 := by cases tagW <;> simp_all [Flat.Width.bytes, Width.bytes]
       obtain ⟨fst₃, compReach, computed⟩ : ∃ fst₃, Reaches run.flat _ fst₂ fst₃ ∧
