@@ -575,28 +575,27 @@ theorem resultReg_spot {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn ds
   | reg d => simp [SelCtx.spot, resultReg, locRegs, (locOk_reg ok).1]
   | stack n => simp [SelCtx.spot, resultReg]
 
-/-- Computing a word into the result register and storing it to the destination's spot writes
-as `PatternWrites` asks. -/
+/-- Storing a computed word from a register to the destination's spot, after code that wrote
+registers other than `rsp` and some words, writes those and the destination. -/
 theorem run_result {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {mach mid : MachState}
     (inFrame : InFrame (SelCtx.ofFn fn) frameAt mach) {dst : Loc Reg} (ok : locOk fn dst = true)
-    {regs : List Reg} (computed : Writes regs [] mach mid)
-    (sub : ∀ r ∈ regs, r ∈ [Reg.r10, .r11] ++ locRegs dst) {value : BitVec 64}
-    (held : mid.regs (resultReg ((SelCtx.ofFn fn).spot dst)) = some value) :
-    ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst)
-        (.loc (.reg (resultReg ((SelCtx.ofFn fn).spot dst))))) mid = some next ∧
+    {regs : List Reg} {words : List Nat} (computed : Writes regs words mach mid)
+    (noRsp : Reg.rsp ∉ regs) (s : Reg) {value : BitVec 64} (held : mid.regs s = some value) :
+    ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg s))) mid = some next ∧
       next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
-      Writes ([.r10, .r11] ++ locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) mach next := by
-  have noRsp : Reg.rsp ∉ regs := fun h => by
+      Writes (regs ++ locRegs dst) (words ++ (SelCtx.ofFn fn).locWords frameAt.rsp dst) mach next := by
+  obtain ⟨next, ran, holds, writes, -⟩ :=
+    run_storeLoc (inFrame.writes computed noRsp) ok .r11 s held
+  exact ⟨next, ran, holds, computed.trans writes⟩
+
+/-- A list of registers within the scratch registers and the destination's has no `rsp`. -/
+theorem no_rsp {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn dst = true)
+    {regs : List Reg} (sub : ∀ r ∈ regs, r ∈ [Reg.r10, .r11] ++ locRegs dst) : Reg.rsp ∉ regs :=
+  fun h => by
     have := sub _ h
     cases dst with
     | reg d => simp [locRegs, (locOk_reg ok).1.symm] at this
     | stack n => simp [locRegs] at this
-  obtain ⟨next, ran, holds, writes, -⟩ :=
-    run_storeLoc (inFrame.writes computed noRsp) ok .r11 _ held
-  exact ⟨next, ran, holds, (computed.trans writes).mono (fun r hr => by
-    rcases List.mem_append.mp hr with hr | hr
-    · exact sub r hr
-    · exact List.mem_append_right _ hr) (by simp)⟩
 
 /-- A displacement selection accepts is the offset, below `2^31`. -/
 theorem SelCtx.disp_ok {ctx : SelCtx} {offset : Nat} {disp : Int} (h : ctx.disp offset = .ok disp) :
@@ -646,7 +645,13 @@ theorem step_frameAddr {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : 
     (value := BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset))
     (writes_setRegRip mach (resultReg ((SelCtx.ofFn fn).spot dst))
       (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) mach.rip)
-    (fun r hr => by simp at hr; subst hr; exact inRes) (by simp [MachState.setReg])
+    (by simp [resNotRsp.symm]) (resultReg ((SelCtx.ofFn fn).spot dst)) (by simp [MachState.setReg])
+  replace writes := writes.mono (regs' := [.r10, .r11] ++ locRegs dst) (fun r hr => by
+    simp only [List.mem_append, List.mem_singleton] at hr
+    rcases hr with rfl | hr
+    · exact inRes
+    · exact List.mem_append_right _ hr) (words' := (SelCtx.ofFn fn).locWords frameAt.rsp dst)
+      (by simp)
   exact step_def h (dst := dst) (by simp [Backend.defsOf]) (successors_next _ _ _ trivial)
     (fun i hi => by
       rcases List.mem_append.mp hi with hi | hi
@@ -711,13 +716,15 @@ theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
     rfl
   obtain ⟨next, ran, holds, writes⟩ := run_result h.agrees.inFrame dstOk (value := value)
     (writesAddr.trans (writes_setRegRip loaded (resultReg ((SelCtx.ofFn fn).spot dst)) value
-      loaded.rip))
-    (fun r hr => by
-      simp only [List.mem_append, List.mem_singleton] at hr
-      rcases hr with rfl | rfl
-      · simp
-      · exact inRes)
-    (by simp [MachState.setReg])
+      loaded.rip)) (by simp [resNotRsp.symm]) (resultReg ((SelCtx.ofFn fn).spot dst))
+      (by simp [MachState.setReg])
+  replace writes := writes.mono (regs' := [.r10, .r11] ++ locRegs dst) (fun r hr => by
+    simp only [List.mem_append, List.mem_singleton, List.mem_cons, or_false] at hr
+    rcases hr with (rfl | rfl) | hr
+    · simp
+    · exact inRes
+    · exact List.mem_append_right _ hr) (words' := (SelCtx.ofFn fn).locWords frameAt.rsp dst)
+      (by simp)
   exact step_def h (dst := dst) (by simp [Backend.defsOf]) (successors_next _ _ _ trivial)
     (fun i hi => by
       simp only [List.mem_append, List.mem_singleton] at hi
