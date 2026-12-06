@@ -5,7 +5,7 @@ public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
-public import Millipede.Compile.LowerSimBuild
+public import Millipede.Compile.LowerSimPlace
 
 /-!
 # lower's correctness from its parts
