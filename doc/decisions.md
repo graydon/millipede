@@ -272,15 +272,14 @@ do what a C compiler would do, and preserve modularity.
 
 ## Targets
 
-- The compiler stays under 50,000 lines (`scripts/loc.sh`), as WORKING.md requires. Main reached
-  49,755 with x86-64 and AArch64, so the RISC-V 64 target lands only together with a shrinking of
-  `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
-  layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
-  room in the same way.
-- The count includes the proofs, the conservative reading of "the compiler". Proof work lands
-  only when it fits, so the lowering proofs wait on a shrinking of `Compile/LowerSim*`. For the
-  owner: if the budget means only the code that runs, the proofs have room, and this rule can be
-  relaxed.
+- The compiler stays under 75,000 lines (`scripts/loc.sh`), proofs included, as WORKING.md
+  requires; the owner raised it from 50,000. Proofs are factored and lean on automation, and
+  state only the facts a theorem needs: many near-copies of lemmas were the failure of the
+  previous implementation. Work that grows the library comes with its shrinking: what the
+  targets share goes into the backend layer, and parallel proofs written by different agents are
+  merged.
+- On a 32-bit target a 64-bit value is passed in two words, as C does, so an extern taking a
+  `UInt64` by value is callable at every word width.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
