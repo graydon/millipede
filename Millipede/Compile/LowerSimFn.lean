@@ -267,6 +267,140 @@ theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals :
   simp only [callView, Bool.and_eq_true] at represents
   exact argsView_refFree represents.1.1.2
 
+/-! ## What a call leaves -/
+
+/-- A data block in the free stack, which no region of the caller's memory covers, enters. -/
+theorem enterFrame_ok {mem : Memory} {addr bytes : Nat}
+    (free : ∀ a, addr ≤ a → a < addr + bytes → (mem.regions.any fun r => r.contains a) = false) :
+    enterFrame mem addr bytes = some { mem with regions := frameRegion addr bytes :: mem.regions } := by
+  rw [enterFrame, ite_eq_left_iff.2 (fun h => absurd ?_ h)]
+  simp only [List.all_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+  intro r hr
+  refine Decidable.byContradiction fun h => ?_
+  have := free (max r.base addr) (by omega) (by omega)
+  simp only [List.any_eq_false, Region.contains, Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this r hr ⟨by omega, by omega⟩
+
+/-- Only the first result word of a call, the hidden pointer when there is one, counts for
+whether its results represent a value. -/
+theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v : Val} {w : Nat}
+    {words : List Nat} {results : List Nat} {mem : Memory}
+    (head : ∀ b, cls = .hidden b → words.head? = some w) :
+    resultRepresents width cls ty v words results mem =
+      resultRepresents width cls ty v [w] results mem := by
+  cases cls with
+  | hidden b =>
+    cases words with
+    | nil => simp at head
+    | cons x tail =>
+      obtain rfl : x = w := by simpa using head b rfl
+      simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
+  | _ => rfl
+
+/-- Results that represent a value are as many as the result class's words. -/
+theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
+    {words results : List Nat} {mem : Memory}
+    (h : resultRepresents width cls ty v words results mem = true) :
+    results.length = cls.wordCount := by
+  unfold resultRepresents at h
+  split at h <;> (try split at h) <;> simp_all [ResultClass.wordCount, resultWords]
+
+/-- The cell at a level below the targets' count is a target's. -/
+theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
+    cellAt (l ++ r.reverse) k = r[k]? := by
+  simp only [cellAt, List.length_append, List.length_reverse, show k < l.length + r.length by omega,
+    ↓reduceIte]
+  rw [List.getElem?_append_right (by omega), List.getElem?_reverse (by omega)]
+  congr 1; omega
+
+/-- The final values of the exclusive references and slices are what the targets' cells hold,
+whose bytes are their encodings. -/
+theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Option PathHome}
+    {fst : Flat.State width.bits} {st : State} : ∀ {tys : List Ty} {vals : List Val}
+    {spans : List Span} {next next' : Nat} {en : EntryCells} {finals : List Val},
+    entryCells tys vals next' = some en →
+    TargetsOk width mem (targetCells tys vals spans) spans en.targets →
+    (∀ k c, (targetCells tys vals spans)[k]? = some c →
+      ∃ v, st.cellAt (next + k) = some v ∧ Holds width homeOf fst c v) →
+    finalValues st tys next = some finals →
+    ∀ extra, finalsRepresent width fst.mem tys (spans ++ extra) finals = true
+  | [], [], spans, _, _, _, finals, _, targets, _, values, extra => by
+    simp only [finalValues, Option.some.injEq] at values; subst values
+    simp [finalsRepresent]
+  | ty :: tys, v :: vals, spans, next, next', en, finals, entry, targets, held, values,
+      extra => by
+    have encodes : ∀ {c : Cell} {s : Span} {tv w : Val},
+        TargetOk width mem c s tv → Holds width homeOf fst c w →
+        ∃ bytes, c.ty.encode width w = some bytes ∧ fst.mem.readBytes s.addr bytes.length = bytes :=
+      fun tok h => by
+        unfold Holds at h; rw [tok.place] at h
+        obtain ⟨bytes, enc, read⟩ := h
+        exact ⟨bytes, by rwa [Ty.encodeIn_eq width homeOf _ tok.noRef] at enc, read⟩
+    cases ty with
+    | ref ex target =>
+      simp only [entryCells, Option.map_eq_some_iff] at entry
+      obtain ⟨later, laterOk, rfl⟩ := entry
+      cases spans with
+      | nil => simp [targetCells, TargetsOk] at targets
+      | cons s spans =>
+      simp only [targetCells, TargetsOk] at targets held
+      obtain ⟨w, hw, hold⟩ := held 0 _ rfl
+      have rest := fun (finals' : List Val) (values' : finalValues st tys (next + 1) = some finals') =>
+        finals_represent (next := next + 1) laterOk targets.2
+          (fun k c h => by simpa [Nat.add_assoc, Nat.add_comm 1] using held (k + 1) c h) values'
+      simp only [finalValues, Ty.isByRef, Ty.isExclusive, ↓reduceIte] at values
+      cases ex with
+      | false => simpa [finalsRepresent] using rest finals values extra
+      | true =>
+        rw [Nat.add_zero] at hw
+        simp only [↓reduceIte, hw] at values
+        cases hr : finalValues st tys (next + 1) with
+        | none => simp [hr] at values
+        | some finals' =>
+          simp only [hr, Option.some.injEq] at values
+          subst values
+          obtain ⟨bytes, enc, read⟩ := encodes targets.1 hold
+          simp [finalsRepresent, enc, read, rest finals' hr extra]
+    | slice ex elem =>
+      cases v with
+      | agg elems =>
+        simp only [entryCells, Option.map_eq_some_iff] at entry
+        obtain ⟨later, laterOk, rfl⟩ := entry
+        cases spans with
+        | nil => simp [targetCells, TargetsOk] at targets
+        | cons s spans =>
+        simp only [targetCells, TargetsOk] at targets held
+        obtain ⟨w, hw, hold⟩ := held 0 _ rfl
+        have rest := fun (finals' : List Val)
+            (values' : finalValues st tys (next + 1) = some finals') =>
+          finals_represent (next := next + 1) laterOk targets.2
+            (fun k c h => by simpa [Nat.add_assoc, Nat.add_comm 1] using held (k + 1) c h) values'
+        simp only [finalValues, Ty.isByRef, Ty.isExclusive, ↓reduceIte] at values
+        cases ex with
+        | false => simpa [finalsRepresent] using rest finals values extra
+        | true =>
+          rw [Nat.add_zero] at hw
+          simp only [↓reduceIte, hw] at values
+          cases hr : finalValues st tys (next + 1) with
+          | none => simp [hr] at values
+          | some finals' =>
+            simp only [hr, Option.some.injEq] at values
+            subst values
+            obtain ⟨bytes, enc, read⟩ := encodes targets.1 hold
+            obtain ⟨elems', rfl, len⟩ : ∃ elems', w = .agg elems' ∧ elems'.length = elems.length := by
+              cases w <;> simp [Ty.encode] at enc
+              exact ⟨_, rfl, enc.1⟩
+            simp [finalsRepresent, ← len] at enc ⊢
+            simp [enc, read, rest finals' hr extra]
+      | _ => simp [entryCells] at entry
+    | _ =>
+      simp only [entryCells, Option.map_eq_some_iff] at entry
+      obtain ⟨later, laterOk, rfl⟩ := entry
+      simp only [finalValues, Ty.isByRef, ↓reduceIte, targetCells] at values targets held
+      simpa [finalsRepresent] using finals_represent laterOk targets held values extra
+  | [], _ :: _, _, _, _, _, _, entry, _, _, _, _
+  | _ :: _, [], _, _, _, _, _, entry, _, _, _, _ => by simp [entryCells] at entry
+
 /-! ## The function -/
 
 theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
