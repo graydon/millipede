@@ -2,10 +2,12 @@ module
 
 public import Millipede.Link.CoreChain
 public import Millipede.Link.Canonical
+public import Millipede.Link.Reactor
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Core.LayoutProofs
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
+meta import Millipede.Link.Reactor
 meta import Millipede.Tests.E2EPrograms
 
 /-!
@@ -650,13 +652,14 @@ end SourceObligations
 
 /-- Whether the assumptions of the headline theorem other than the source obligations hold for a
 program under the test's load: its modules compile and its units link, its reactor starts with
-the root zero, the loader loads it, and the stack fits. -/
+the root zero, the loader loads it, and the stack fits and lies where Linux places a stack. -/
 def headlineAssumptionsHold (program : TestProgram) : Bool :=
   match program.units.bind fun units => Link.linkUnits X64.linuxToolchain units program.entry with
   | .error _ => false
   | .ok built =>
     Reactor.start .w64 program.entry == some (.beforeInit (.u64 0) []) &&
       (Loader.load loadConfig built.executable).toOption.isSome &&
+      decide (4096 ≤ loadConfig.stackTop - loadConfig.stackSize ∧ loadConfig.stackTop ≤ 2 ^ 47) &&
       match built.stackBound with
       | some bound => decide (bound ≤ loadConfig.stackSize)
       | none => true
@@ -683,5 +686,102 @@ def bumperCompiles : Bool :=
   | _ => false
 
 #guard bumperCompiles
+
+
+/-! ## What the build places for the reactor
+
+`Pending.ReactorCode.Statement` asks of the build and the loader that they place the reactor's
+code and the code of `init` and `step`. Every premise of `ReactorCode` but the realisations of
+`init` and `step` is a fact about data, which `reactorCodeHolds` computes on `countdown`, `bumper`
+and `multi`, with `init` and `step` given the stack and cost their declarations state.
+`entryCode_of_check` and `stubPlaced_of_check` show that the checks imply the premises. -/
+
+/-- The callee the reactor's call of `sym` reaches, as the build places it: its linked address,
+and the stack and cost its declaration states. -/
+def placedCallee (objects : List Obj.Object) (decls : List Core.Decl) (meaning : Core.FnMeaning)
+    (sym : String) : Option Callee := do
+  let decl ← Core.Decl.find? decls sym
+  return { sym, addr := ← linkedAddr objects sym, need := decl.stack, meaning,
+           cost := if decl.cost.terms.isEmpty then some decl.cost.const else none }
+
+/-- Whether a callee is placed for a run as `EntryCode` asks, but for its realisation. -/
+def entryCodeCheck (run : HeadlineRun) (placement : X64.Placement) (stubSteps : Nat)
+    (callee : Callee) : Bool :=
+  placement.symbolAddr callee.sym == some callee.addr && decide (8 ≤ callee.need) &&
+    decide (X64.reactorStack run.rootBytes + callee.need ≤ run.config.stackSize) &&
+    (match run.built.stackBound with
+      | some bound => decide (X64.reactorStack run.rootBytes + callee.need ≤ bound)
+      | none => true) &&
+    match run.built.stepBound with
+    | some bound => match callee.cost with
+      | some cost => decide (stubSteps + cost ≤ bound)
+      | none => false
+    | none => true
+
+theorem entryCode_of_check {run : HeadlineRun} {placement : X64.Placement} {stubSteps : Nat}
+    {callee : Callee} (check : entryCodeCheck run placement stubSteps callee = true)
+    (meaning : callee.meaning = run.meaning run.oracle callee.sym)
+    (realises : RealisesCore run.env placement.code callee.addr callee.need callee.cost
+      run.entry.reactorSig callee.meaning) :
+    EntryCode run placement stubSteps callee := by
+  simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
+  obtain ⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩ := check
+  refine ⟨meaning, placed, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_⟩
+  · simpa [hasBound] using stack
+  · rw [hasBound] at steps
+    cases costIs : callee.cost with
+    | none => simp [costIs] at steps
+    | some cost => exact ⟨cost, rfl, by simpa [costIs] using steps⟩
+
+/-- Whether the reactor's code is placed as `ReactorCode` asks: assembled to `asm`, patched to
+`bytes`, a piece of the placement's code, which the memory holds, and at the entry. -/
+def stubPlacedCheck (run : HeadlineRun) (placement : X64.Placement) (asm : X64.AsmOut)
+    (bytes : List UInt8) : Bool :=
+  (X64.assemble (X64.reactorInstrs run.stub)).toOption == some asm && X64.patchedBytes placement asm == some bytes &&
+    decide ((⟨placement.codeBase, bytes⟩ : X64.CodePiece) ∈ placement.code) &&
+    X64.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
+    codeInCheck run.env run.loaded.memory placement.code
+
+theorem stubPlaced_of_check {run : HeadlineRun} {placement : X64.Placement} {asm : X64.AsmOut}
+    {bytes : List UInt8} (check : stubPlacedCheck run placement asm bytes = true) :
+    X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧ X64.patchedBytes placement asm = some bytes ∧
+      (⟨placement.codeBase, bytes⟩ : X64.CodePiece) ∈ placement.code ∧
+      X64.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
+      X64.CodeIn run.env run.loaded.memory placement.code := by
+  simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
+  obtain ⟨⟨⟨⟨assembled, patched⟩, piece⟩, start⟩, code⟩ := check
+  refine ⟨?_, patched, piece, start, codeIn_of_check code⟩
+  revert assembled
+  cases X64.assemble (X64.reactorInstrs run.stub) <;> simp [Except.toOption]
+
+/-- Whether every premise of `ReactorCode` but the realisations of `init` and `step` holds for a
+program under the test's load, its reactor placed as the link places it. The placement's code is
+the reactor's piece, read from the linked objects alone. -/
+def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
+  let units ← program.units.toOption
+  let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
+  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
+    loaded, .ended []⟩
+  let objects := built.objects
+  let asm ← (X64.assemble (X64.reactorInstrs run.stub)).toOption
+  let codeBase ← linkedAddr objects "_start"
+  let placement : X64.Placement :=
+    { codeBase := codeBase, symbolAddr := linkedAddr objects, symbolStack := fun _ => 0 }
+  let bytes ← X64.patchedBytes placement asm
+  let placement := { placement with code := [⟨codeBase, bytes⟩] }
+  let decls := CompiledUnit.exports units
+  let init ← placedCallee objects decls (program.meaning zeroOracle program.entry.init)
+    program.entry.init
+  let step ← placedCallee objects decls (program.meaning zeroOracle program.entry.step)
+    program.entry.step
+  if stubPlacedCheck run placement asm bytes &&
+      entryCodeCheck run placement (X64.reactorSteps run.rootBytes).1 init &&
+      entryCodeCheck run placement (X64.reactorSteps run.rootBytes).2 step
+  then some () else none
+
+#guard reactorCodeHolds countdown
+#guard reactorCodeHolds bumper
+#guard reactorCodeHolds multi
 
 end Millipede.Tests.NonVacuous
