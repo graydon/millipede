@@ -503,6 +503,8 @@ structure Laws : Prop where
   /-- the stack pointer, the frame pointer and the scratch registers are not allocatable -/
   sp_reserved : t.sp ∈ t.kit.conv.reserved
   fp_reserved : t.fp ∈ t.kit.conv.reserved
+  /-- the frame pointer is not the stack pointer -/
+  fp_ne_sp : t.fp ≠ t.sp
   allocatable_ok : ∀ r ∈ t.kit.conv.allocatable, r ∉ t.kit.conv.reserved ∧ r ∉ t.kit.conv.scratch
   /-- a register is caller-saved or callee-saved, never both, unless it is reserved or scratch -/
   saved_ok : ∀ r, r ∉ t.kit.conv.reserved → r ∉ t.kit.conv.scratch →
