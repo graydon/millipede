@@ -673,6 +673,179 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
       hexit.imp_left fun exit => exit.reenter (Nat.le_refl _) (fun r hr => regsN r (.inr hr))
         regionsN fun a h => outside a (by rwa [top] at h)⟩
 
+/-! ## The frame across a call -/
+
+/-- A caller-saved or scratch register is not callee-saved. -/
+theorem not_callee {t : SelTarget} (laws : t.Laws) {r : t.Reg}
+    (h : r ∈ t.kit.conv.callerSaved ∨ r ∈ t.kit.conv.scratch) : r ∉ t.kit.conv.calleeSaved :=
+  fun callee => by
+    have alloc := laws.allocatable_ok r (laws.calleeSaved_ok r callee)
+    rcases h with h | h
+    · exact (laws.saved_ok r alloc.1 alloc.2).2 ⟨h, callee⟩
+    · exact alloc.2 h
+
+/-- A location an instruction of a selected function reads or writes is one selection accepts. -/
+theorem instr_locOk {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+    (ok : t.SelectOk fn instrs) {pc : Nat} {instr : Lin.Instr (Loc t.Reg)}
+    (hget : fn.code[pc]? = some instr) {loc : Loc t.Reg} (mem : loc ∈ defsOf instr) :
+    t.kit.locOk fn loc = true :=
+  ok.locs _ (List.mem_append_right _ (List.mem_flatMap.mpr
+    ⟨instr, List.mem_of_getElem? hget, List.mem_append_right _ mem⟩))
+
+/-- A callee-saved register an instruction writes is one the prologue saves. -/
+theorem defs_saved {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
+    {instr : Lin.Instr (Loc t.Reg)} (hget : fn.code[pc]? = some instr) {r : t.Reg}
+    (mem : Loc.reg r ∈ defsOf instr) (callee : r ∈ t.kit.conv.calleeSaved) :
+    r ∈ (t.frameOf fn).savedRegs := by
+  simp only [frameOf, Frame.layout, savedRegsOf, List.mem_filter, List.contains_iff_mem,
+    List.mem_append, List.mem_flatMap]
+  refine ⟨by rw [laws.frameConv_calleeSaved]; exact callee, .inr ⟨instr, List.mem_of_getElem? hget, ?_⟩⟩
+  cases instr <;> simp only [defsOf, List.mem_singleton, List.not_mem_nil] at mem <;>
+    first
+    | (subst mem; simp [instrWrittenRegs, locRegs])
+    | exact List.mem_flatMap.mpr ⟨_, mem, by simp [locRegs]⟩
+
+/-- A call made from a state `mach` that agrees with Lin at a `call`: the code before the call
+wrote argument and scratch registers and outgoing words, and the callee, entered from `callState`,
+returned to `final` as `ExitOk` says, with its stack, which holds at least a return address, below
+the frame and the frame hidden from it, keeping the regions of Lin's memory. This is proof-only
+evidence. -/
+structure CallMade (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
+    (lin : Lin.State (Loc t.Reg) 64) (mach callState final : t.State) (outcome : CallOutcome 64) :
+    Prop where
+  /-- the state before the call's code agrees with Lin -/
+  agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach
+  /-- the code before the call writes argument and scratch registers and outgoing words -/
+  pre : ∃ regs words, t.Writes regs words mach callState ∧ t.regs callState t.sp = t.regs mach t.sp ∧
+    (∀ r ∈ regs, r ∈ t.kit.conv.args ∨ r ∈ t.kit.conv.scratch) ∧
+    ∀ w ∈ words, frameAt.sp.toNat ≤ w ∧ w + 8 ≤ frameAt.sp.toNat + 8 * (t.frameOf fn).outArgWords
+  /-- the callee returned, with its stack below the frame -/
+  exit : ∃ need retAddr, t.ExitOk callState (frameAt.sp - BitVec.ofNat 64 t.retBytes) retAddr need
+      (frameAt.hidden (t.frameOf fn)) outcome final ∧
+    t.retBytes ≤ need ∧ frameAt.low + need ≤ frameAt.sp.toNat
+  /-- the call keeps the regions of Lin's memory -/
+  keepsRegions : outcome.mem.regions = lin.mem.regions
+
+namespace CallMade
+
+variable {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+  {lin : Lin.State (Loc t.Reg) 64} {mach callState final : t.State} {outcome : CallOutcome 64}
+
+/-- The caller's stack pointer less the stack of a return address, and back. -/
+theorem spSub (made : t.CallMade fn frameAt lin mach callState final outcome) :
+    (frameAt.sp - BitVec.ofNat 64 t.retBytes).toNat + t.retBytes = frameAt.sp.toNat := by
+  obtain ⟨_, _, -, room, needLow⟩ := made.exit
+  have := frameAt.sp.isLt
+  rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+
+/-- A callee-saved register holds after the callee what it held before the call's code. -/
+theorem regKept (laws : t.Laws) (made : t.CallMade fn frameAt lin mach callState final outcome)
+    {r : t.Reg} (callee : r ∈ t.kit.conv.calleeSaved) : t.regs final r = t.regs mach r := by
+  obtain ⟨regs, words, pre, -, preRegs, -⟩ := made.pre
+  obtain ⟨_, _, exit, -⟩ := made.exit
+  rw [exit.kept r (List.mem_cons_of_mem _ callee), pre.regs r fun h => not_callee laws
+    ((preRegs r h).imp_left fun h => (laws.args_ok r h).2) callee]
+
+/-- A byte hidden from Lin outside the callee's stack keeps across the callee. -/
+theorem byteKept (made : t.CallMade fn frameAt lin mach callState final outcome) {a : Nat}
+    (hidden : frameAt.hidden (t.frameOf fn) a = true)
+    (outside : a < frameAt.low ∨ frameAt.sp.toNat ≤ a) :
+    (t.mem final).bytes a = (t.mem callState).bytes a := by
+  have top := made.spSub
+  obtain ⟨_, _, exit, -, needLow⟩ := made.exit
+  rw [exit.mem a (by rw [inRange_false_iff]; omega)]
+  simp [hidden]
+
+/-- A spill slot holds after the callee what it held before the call's code. -/
+theorem slotKept (made : t.CallMade fn frameAt lin mach callState final outcome) {n : Nat}
+    (hn : n < (t.frameOf fn).spillSlots) :
+    t.spotValue final (.slot ((t.frameOf fn).spillOffset n)) =
+      t.spotValue mach (.slot ((t.frameOf fn).spillOffset n)) := by
+  obtain ⟨regs, words, pre, preSp, -, preWords⟩ := made.pre
+  obtain ⟨_, _, exit, -⟩ := made.exit
+  have agrees := made.agrees
+  have below := (t.frameOf fn).spill_below_data n hn
+  have := (frame_words (t.frameOf fn)).2.2.2
+  have frameTop : frameAt.sp.toNat + (t.frameOf fn).stackBytes = frameAt.top := agrees.frameTop
+  have noWrap := agrees.noWrap
+  have spCall : t.regs callState t.sp = some frameAt.sp := preSp.trans agrees.sp
+  have fits : frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ 64 := by omega
+  rw [← pre.slot_apart spCall agrees.sp agrees.defined (by
+    rw [wordAt_addr _ fits]; intro w hw; have := preWords w hw
+    simp only [Frame.spillOffset] at this ⊢; omega)]
+  simp only [spotValue, exit.spKept, BitVec.sub_add_cancel, spCall, Option.bind_some, wordAt,
+    wordAt_addr _ fits]
+  exact load8_congr exit.regions (fun i lt => made.byteKept (FrameAt.private_byte
+      (frame := t.frameOf fn) (w := frameAt.sp.toNat + (t.frameOf fn).spillOffset n)
+      ⟨by omega, by omega⟩ (by omega) (by omega) frameTop agrees.stackWritable.1).2.1 (by omega))
+    (fun i _ => by rw [exit.defined, pre.defined agrees.defined])
+
+end CallMade
+
+/-- **The frame survives the callee.** When the callee returns as `ExitOk` says, with its stack
+below the frame and hidden from Lin, the state agrees with Lin's state with the outcome's memory
+and events on everything but the locations, which Lin's state, taken past the code, does not
+hold. -/
+theorem agrees_after_callee {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
+    {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {mach callState final : t.State}
+    {outcome : CallOutcome 64} (made : t.CallMade fn frameAt lin mach callState final outcome) :
+    t.Agrees (t.kit.ctxOf fn) frameAt
+      { lin with pc := t.pastCode fn, mem := outcome.mem, world := outcome.world } final := by
+  obtain ⟨regs, words, pre, preSp, preRegs, preWords⟩ := made.pre
+  obtain ⟨need, retAddr, exit, room, needLow⟩ := made.exit
+  have top := made.spSub
+  have outBelow : 8 * (t.frameOf fn).outArgWords ≤ (t.frameOf fn).dataOffset := by
+    simp only [Frame.dataOffset, roundUp16]; omega
+  -- the state at the call agrees with Lin but for the locations
+  have agrees : t.Agrees (t.kit.ctxOf fn) frameAt { lin with pc := t.pastCode fn } callState :=
+    made.agrees.of_writes ⟨⟨regs, words, pre, fun r hr callee => absurd callee (not_callee laws
+      ((preRegs r hr).imp_left fun h => (laws.args_ok r h).2)), fun w hw =>
+        ⟨(preWords w hw).1, by have := (preWords w hw).2; rw [ctxOf_frame]; omega⟩⟩, preSp⟩
+      ⟨rfl, rfl⟩ fun loc h => by simp [liveBefore_pastCode] at h
+  have low := agrees.stackWritable.1
+  have frameTop := agrees.frameTop
+  have dl := dataOffset_le (t.frameOf fn)
+  have regions : (t.mem final).regions = (t.mem callState).regions := exit.regions
+  refine
+    { live := fun loc h => by simp [liveBefore_pastCode] at h
+      sp := by rw [exit.spKept, BitVec.sub_add_cancel]
+      mem := ⟨fun a h => ?_, exit.readable, exit.writable⟩
+      callerKept := fun a caller outside => by
+        rw [made.byteKept (FrameAt.callerHidden_hidden caller outside) (by
+          simp [FrameAt.inStack, inRange] at outside; rw [ctxOf_frame] at frameTop; omega)]
+        exact agrees.callerKept a caller outside
+      savedKept := fun a inSaved => by
+        rw [made.byteKept (FrameAt.savedArea_hidden inSaved frameTop low) (by
+          simp [FrameAt.savedArea, inRange] at inSaved; omega)]
+        exact agrees.savedKept a inSaved
+      world := exit.world
+      running := exit.running
+      frameTop := frameTop
+      stackWritable := ⟨low, by
+        rw [(access_of_regions regions _ _).2]; exact agrees.stackWritable.2⟩
+      noWrap := agrees.noWrap
+      defined := exit.defined
+      regions := regions.trans agrees.regions
+      aligned := agrees.aligned
+      keptDefined := fun r hr => by rw [exit.kept r hr]; exact agrees.keptDefined r hr
+      unsavedKept := fun r callee notSaved => by
+        rw [exit.kept r (List.mem_cons_of_mem _ callee)]; exact agrees.unsavedKept r callee notSaved
+      leaveView := fun a h => agrees.leaveView a (by
+        simpa [leaveFrame, Memory.readable, made.keepsRegions] using h)
+      entered := agrees.entered }
+  -- a byte Lin sees is outside the callee's stack, which is hidden, so it is the outcome's
+  have notIn : inRange (frameAt.sp.toNat - need) need a = false := by
+    cases e : inRange (frameAt.sp.toNat - need) need a
+    · rfl
+    · simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at e
+      have range : frameAt.inStack a = true := by
+        simp [FrameAt.inStack, inRange]; rw [ctxOf_frame] at frameTop; omega
+      have : frameAt.hidden (t.frameOf fn) a = true := by
+        simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
+      cases this.symm.trans h
+  rw [exit.mem a (by rw [top]; exact notIn)]
+  simp [show frameAt.hidden (t.frameOf fn) a = false from h]
+
 end SelTarget
 
 end Millipede.Backend
