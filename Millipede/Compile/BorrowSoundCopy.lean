@@ -30,22 +30,15 @@ theorem Ghost.varTy_value_top (g : Ghost) (ty : Ty) (targets : List Target) :
 mutual
 theorem slotExclusive_holds : ∀ (t : Ty) (sel : List Nat), slotExclusive t sel = true →
     holdsExclusive t = true
-  | .ref _ _, [], h | .slice _ _, [], h => by simpa [slotExclusive, holdsExclusive] using h
-  | .struct fields _, k :: rest, h => by
-    simp only [slotExclusive] at h
-    simpa [holdsExclusive] using fieldExclusive_holds fields k rest h
-  | .ref _ _, _ :: _, h | .slice _ _, _ :: _, h | .unit, _, h | .scalar _, _, h
-  | .arr .., _, h | .slots .., _, h | .enum .., _, h | .struct _ _, [], h => by
-    simp [slotExclusive] at h
+  | t, sel, h => by
+    cases t <;> cases sel <;> simp_all [slotExclusive, holdsExclusive]
+    exact fieldExclusive_holds _ _ _ h
 theorem fieldExclusive_holds : ∀ (fields : TyList) (k : Nat) (rest : List Nat),
     fieldExclusive fields k rest = true → holdsExclusive.listHoldsExclusive fields = true
-  | .nil, _, _, h => by simp [fieldExclusive] at h
-  | .cons t _, 0, rest, h => by
-    simp only [fieldExclusive] at h
-    simp [holdsExclusive.listHoldsExclusive, slotExclusive_holds t rest h]
-  | .cons _ ts, k + 1, rest, h => by
-    simp only [fieldExclusive] at h
-    simp [holdsExclusive.listHoldsExclusive, fieldExclusive_holds ts k rest h]
+  | fields, k, rest, h => by
+    cases fields <;> cases k <;> simp_all [fieldExclusive, holdsExclusive.listHoldsExclusive]
+    · exact .inl (slotExclusive_holds _ _ h)
+    · exact .inr (fieldExclusive_holds _ _ _ h)
 end
 
 theorem mem_heldBy {loans : List Loan} {l : Loan} (hl : l ∈ loans) :
@@ -151,10 +144,8 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
       · simp [Ghost.pairOk, hov]
       obtain rfl := heldApart_eq (hinv.cells v hvmem).1 hx (held_of_mem_heldAt hb hcell) hov
       cases hexc : holdsExclusive ty
-      · have hx' : slotExclusive ty x.sel = false := by
-          cases h' : slotExclusive ty x.sel
-          · rfl
-          · rw [slotExclusive_holds _ _ h'] at hexc; cases hexc
+      · have hx' : slotExclusive ty x.sel = false :=
+          Bool.eq_false_iff.mpr fun hs => by simp [slotExclusive_holds _ _ hs] at hexc
         simp only [Ghost.pairOk, hexv, hexy]
         simp [Ghost.exclusiveAt, h.varTy, hx']
       · have hl : (g.pushed ⟨ty, .local, targets, v⟩).linked g.ctx.vars.length h' x x = true := by
@@ -190,30 +181,20 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   refine ⟨fun cv hcv => by
     simp only [cvisits, List.mem_singleton] at hcv; subst hcv; exact good_iff.mpr hgood,
     fun out hout => ?_⟩
-  -- what the borrow checker gives for a copy: the variable's read is accepted, and the places
-  -- the copy points at are the variable's
+  -- the variable is in scope, its read is accepted, and the copy points where it does
+  obtain ⟨t, hty⟩ := hgood.typed
+  obtain ⟨_, hvty, ht⟩ := bind_eq_ok hty
+  obtain ⟨var, hvar, rfl⟩ := atomTy_var hvty
+  cases pure_eq_ok ht
   obtain ⟨targets, hb⟩ := hgood.borrowed
-  have hb' := hb
-  simp only [borrowExp, readChecked, atomLevels, List.filterMap_cons, List.filterMap_nil] at hb'
-  cases hvar : g.ctx.vars[idx]? with
-  | none =>
-    simp [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar, Ghost.borrowCtx, bind,
-      Except.bind] at hb'
-  | some var =>
+  obtain ⟨_, hpty, hrest⟩ := bind_eq_ok hb
+  obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hrest
+  obtain ⟨⟨⟩, hacc, -⟩ := bind_eq_ok hacc
   simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar, Ghost.borrowCtx,
-    bind, Except.bind, pure, Except.pure, accessPlace, indexAtoms] at hb'
-  split at hb'
-  · cases hb'
-  rename_i hacc
-  have hacc : access g.borrowCtx g.loans (g.liveAfter ++ [level g.borrowCtx idx])
-      (holdsExclusive var.ty) (.var idx) = .ok () := by
-    revert hacc; split
-    · intro h; cases h
-    · rename_i u hu; intro; cases u; exact hu
+    bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hpty
+  subst hpty
   simp only [readTargets, Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar,
-    rootPath, bind, Except.bind, pure, Except.pure] at hb'
-  have hty : Check.typeOf g.ctx (.atom (.var idx)) = .ok (some var.ty) := by
-    simp [Check.typeOf, Check.atomTy, Check.Ctx.var, hvar, bind, Except.bind, pure, Except.pure]
+    Ghost.borrowCtx, rootPath, bind, Except.bind, pure, Except.pure] at hb'
   simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hout
   obtain ⟨v, hv, rfl⟩ := hout
   have hinv := hgood.inv.tick
