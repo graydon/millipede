@@ -522,6 +522,72 @@ def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt := do
       return .seq c (.ret [.slot scope.hiddenSlot])
     | _ => refuse "a result through a hidden pointer that is not in memory"
 
+/-- How a call passes its hidden result pointer, if it has one. This is data. -/
+structure Hidden where
+  /-- the code that computes the pointer -/
+  code : Flat.Stmt
+  /-- the pointer as argument words, empty when there is none -/
+  words : List Flat.Operand
+  /-- the code that copies the result from the buffer to the destination after the call -/
+  copyOut : Flat.Stmt
+  /-- where the call's result words go -/
+  dest : Dest
+
+/-- The hidden result pointer of a call whose result has class `result`. Its buffer is fresh,
+because the destination may be a place that a reference argument of the call also reaches, and
+the result is copied there after the call. -/
+def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : M Hidden := do
+  match result with
+  | .hidden _ =>
+    let (c, d, src) ← tempFor scope.width sig.result
+    let (a, o) ← memDest d "a hidden result"
+    let t ← freshSlot
+    let out ← copy scope.width sig.result src dest
+    pure ⟨.seq c (.bin t .add (.slot a) (.imm o)), [Flat.Operand.slot t], out, Dest.none⟩
+  | _ => pure ⟨.skip, [], .skip, dest⟩
+
+/-- The statement of a call by symbol or system call, with the hidden pointer's words
+`hiddenWords`, the argument words `words` and the result slots `dsts`. -/
+def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.Operand)
+    (dsts : List Nat) : M Flat.Stmt := do
+  match callee with
+  | .fn sym | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts)
+  | .syscall number =>
+    if 2 ^ scope.width.bits ≤ number then
+      refuse s!"system call number {number} does not fit in a word"
+    match dsts with
+    | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
+    | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
+    | _ => refuse "a system call returns at most one word"
+
+/-- The code that takes a scalar result narrower than a word modulo the size of its type, as
+Core takes an extern's result, and because a C callee leaves the bytes above it unspecified. -/
+def maskOf (width : Width) (ty : Ty) (dsts : List Nat) : Flat.Stmt :=
+  match ty, dsts with
+  | .scalar s, [r] =>
+    if s.bytes width < width.bytes then
+      .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes width) - 1))
+    else .skip
+  | _, _ => .skip
+
+/-- The code that writes the result words `dsts` of a result of type `ty` and class `result`
+to the destination. -/
+def resultCodeOf (width : Width) (ty : Ty) (result : ResultClass) (dsts : List Nat)
+    (dest : Dest) : M Flat.Stmt := do
+  match result, dsts with
+  | .words 1 _, [r] =>
+    if Ty.isWord ty then copy width ty (.word (.slot r)) dest
+    else match dest with
+      | .mem a o => wordToBytes (ty.size width) (.slot r) a o
+      | _ => pure .skip
+  | .words 2 bytes, [r1, r2] =>
+    match dest with
+    | .mem a o => do
+      let low ← wordToBytes 8 (.slot r1) a o
+      pure (.seq low (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
+    | _ => pure .skip
+  | _, _ => pure .skip
+
 /-- The code of a call: the argument words, the call by symbol or system call, and the result
 words written to the destination. -/
 def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (dest : Dest) :
@@ -530,48 +596,12 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
     | .ok c => pure c
     | .error e => refuse s!"call of {repr callee}: {e}"
   let (argCode, words) ← argsWords scope conv.params args
-  -- the hidden result pointer, whose buffer is fresh, because the destination may be a place
-  -- that a reference argument of the call also reaches; the result is copied there afterwards
-  let (hiddenCode, hiddenWords, hiddenCopy, dest') ← match conv.result with
-    | .hidden _ =>
-      let (c, d, src) ← tempFor scope.width sig.result
-      let (a, o) ← memDest d "a hidden result"
-      let t ← freshSlot
-      let out ← copy scope.width sig.result src dest
-      pure (.seq c (.bin t .add (.slot a) (.imm o)), [Flat.Operand.slot t], out, Dest.none)
-    | _ => pure (.skip, [], .skip, dest)
+  let hidden ← hiddenOf scope sig conv.result dest
   let dsts ← (List.range conv.resultWords).mapM fun _ => freshSlot
-  let callStmt ← match callee with
-    | .fn sym | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts)
-    | .syscall number =>
-      if 2 ^ scope.width.bits ≤ number then
-        refuse s!"system call number {number} does not fit in a word"
-      match dsts with
-      | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
-      | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
-      | _ => refuse "a system call returns at most one word"
-  -- a scalar result narrower than a word is taken modulo the size of its type, as Core takes
-  -- an extern's result, and because a C callee leaves the bytes above it unspecified
-  let maskCode : Flat.Stmt := match sig.result, dsts with
-    | .scalar s, [r] =>
-      if s.bytes scope.width < scope.width.bytes then
-        .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes scope.width) - 1))
-      else .skip
-    | _, _ => .skip
-  let resultCode ← match conv.result, dsts with
-    | .words 1 _, [r] =>
-      if Ty.isWord sig.result then copy scope.width sig.result (.word (.slot r)) dest'
-      else match dest' with
-        | .mem a o => wordToBytes (sig.result.size scope.width) (.slot r) a o
-        | _ => pure .skip
-    | .words 2 bytes, [r1, r2] =>
-      match dest' with
-      | .mem a o => do
-        let low ← wordToBytes 8 (.slot r1) a o
-        pure (.seq low (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
-      | _ => pure .skip
-    | _, _ => pure .skip
-  return seqs [argCode, hiddenCode, callStmt, maskCode, resultCode, hiddenCopy]
+  let callStmt ← callStmtOf scope callee hidden.words words dsts
+  let resultCode ← resultCodeOf scope.width sig.result conv.result dsts hidden.dest
+  return seqs [argCode, hidden.code, callStmt, maskOf scope.width sig.result dsts, resultCode,
+    hidden.copyOut]
 
 /-- Code that tests whether a word equals a number, into a fresh slot. -/
 def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do

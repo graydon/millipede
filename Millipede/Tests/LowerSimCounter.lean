@@ -4,18 +4,19 @@ public import Millipede.Compile.LowerCorrect
 meta import Millipede.Compile.LowerCorrect
 
 /-!
-# Programs on which lower's correctness fails
+# Programs that lower once miscompiled or the checks once let through
 
-Each program here passes the checks and is accepted by `lower`, and yet its lowered code does
-not realise it. `not_statement` proves that `Lower.Statement` is false on `dangle`, whose
-reference outlives the variable it borrows: Core then returns a reference as a `UInt64`, which no
-words represent. The other programs are evaluated. On `late` Core resolves the assigned place
-after the right side runs and the lowered code before. On `fromPair` and `repoint` the borrow
-checker lets two exclusive references to one place reach a call. On `alias` the hidden result
-pointer of a call is the address of a variable whose reference the call also receives.
+Each program here is one on which `Lower.Statement` failed, and each test shows what now rules it
+out. On `dangle` a reference outlives the variable it borrows, so Core returns a reference as a
+`UInt64`, which no words represent. On `late` Core resolves the assigned place after the right
+side runs and the lowered code before. On `fromPair` and `repoint` two exclusive references to
+one place reach a call, where Core passes copies and the lowered code passes one address twice.
+The checks now refuse these four. On `alias` the hidden result pointer of a call was the address
+of a variable whose reference the call also receives, and `lower` now passes a fresh buffer.
 
-The suite catches a seeded bug: making `Check.typeOf` refuse a `let` of a reference bound to a
-`let` makes the first `#guard` on `dangle` fail.
+Each test is its own seeded bug: the checks that accepted the first four, and the `lower` that
+passed the destination as the hidden pointer, make the tests fail, as they did before the
+fixes.
 -/
 
 namespace Millipede.Tests.LowerSimCounter
@@ -42,36 +43,14 @@ def dangle : Fn where
     .letIn .u64 (.read (.deref (.var 0))) <|
     .ret (.var 0)
 
-#guard (Check.fn .w64 [] dangle).toOption.isSome && (Borrow.fn .w64 dangle).toOption.isSome
+-- the borrow checker refuses it
+#guard (Check.fn .w64 [] dangle).toOption.isSome && (Borrow.fn .w64 dangle).toOption.isNone
 
 -- Core reads the reference's own cell, which now sits where the inner variable was
 #guard (dangle.meaning coreCtx [.u64 7] []).map (·.result) == some (.ref ⟨1, []⟩)
 
 /-- Memory with no regions, so the whole address space is free stack. -/
 def emptyMem : Memory := { bytes := fun _ => 0, regions := [] }
-
-/-- `Lower.Statement` is false: `dangle` passes the checks and `lower` accepts it, but its Core
-meaning returns a reference as its `UInt64` result, which no result word represents. The proof
-applies the statement to one call of `dangle` and finds that `Represents.result` is false. -/
-theorem not_statement : ¬ Lower.Statement := by
-  intro statement
-  obtain ⟨flatFn, lowered⟩ : ∃ flatFn, lowerFn .w64 dangle = .ok flatFn := ⟨_, rfl⟩
-  have premises : Premises .w64 coreCtx flatCtx dangle flatFn 0 (fun _ => true) :=
-    { sameWidth := rfl
-      sameOracle := rfl
-      placed := by
-        refine ⟨?_, fun _ _ _ => rfl⟩
-        cases lowered; decide
-      callees := by intro sym sig h; simp [callSites, dangle] at h
-      externs := by intro sym sig h; simp [externSites, dangle] at h
-      syscalls := by intro number sig h; simp [syscallSites, dangle] at h
-      checked := ⟨rfl, rfl⟩ }
-  have realises := statement .w64 coreCtx flatCtx dangle flatFn 0 (fun _ => true) lowered premises
-  obtain ⟨out, _, represents⟩ := realises ⟨[.word 8], .words 1 8⟩ rfl [.u64 7] []
-    ⟨.ref ⟨1, []⟩, [], []⟩ [7] emptyMem (by decide) (fun _ _ => rfl) rfl
-  -- a reference has no encoding as a `UInt64`, so no result words represent it
-  have result := represents.result
-  simp [resultRepresents, Ty.encode, dangle] at result
 
 /-- `late`, which assigns `5` to `a[i]` while the right side of the assignment sets `i` to 1. -/
 def late : Fn where
@@ -96,7 +75,8 @@ def flatResult (ctx : Flat.Ctx 64) (f : Fn) (args : List Nat) : Option (List Nat
   | .error _ => none
 
 -- Core writes `a[1]`, so `a[0]` stays 0, and the lowered code writes `a[0]`
-#guard (Check.fn .w64 [] late).toOption.isSome && (Borrow.fn .w64 late).toOption.isSome
+-- the type checker refuses the assignment nested in the right side of another
+#guard (Check.fn .w64 [] late).toOption.isNone
 #guard (late.meaning coreCtx [.u64 7] []).map (·.result) == some (.u64 0)
 #guard flatResult flatCtx late [7] == some [5]
 
@@ -157,11 +137,11 @@ def twoFlat : Flat.Ctx 64 where
   oracle := oracle
   syscalls := .linux
 
--- both pass the checks; Core's copies give 1, and the lowered code, whose two pointers are
--- equal, gives 2, which is outside what `Realises` constrains of `writeTwo`
+-- Core's copies give 1, and the lowered code, whose two pointers are equal, gives 2, which is
+-- outside what `Realises` constrains of `writeTwo`; the checks refuse both functions
 #guard [fromPair, repoint].all fun f =>
-  (Check.fn .w64 [(writeTwo.name, writeTwo.sig)] f).toOption.isSome &&
-  (Borrow.fn .w64 f).toOption.isSome &&
+  !((Check.fn .w64 [(writeTwo.name, writeTwo.sig)] f).toOption.isSome &&
+    (Borrow.fn .w64 f).toOption.isSome) &&
   (f.meaning twoCore [] []).map (·.result) == some (.u64 1) &&
   flatResult twoFlat f [] == some [2]
 

@@ -13,3 +13,4 @@ public import Millipede.Compile.LowerCorrect
 public import Millipede.Compile.LowerScalar
 public import Millipede.Compile.LowerSim
 public import Millipede.Compile.LowerSimControlProofs
+public import Millipede.Compile.LowerSimAlloc
