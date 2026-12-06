@@ -110,16 +110,13 @@ theorem held_root_lt {lvl : Nat} :
   | .unit, _, _, hx | .scalar .., _, _, hx => by simp [held] at hx
   | .agg elems, h, x, hx => heldElems_root_lt elems 0 h x hx
   | .enum _ payload, h, x, hx => held_root_lt payload h x hx
-  | .ref _, h, x, hx | .slice .., h, x, hx => by
-    simp only [held, List.mem_singleton] at hx
-    simpa [pointsBelow, hx] using h
+  | .ref _, h, x, hx | .slice .., h, x, hx => by simp_all [held, pointsBelow]
 theorem heldElems_root_lt {lvl : Nat} :
     ∀ (vs : List Val) (k : Nat), allPointBelow lvl vs = true → ∀ x ∈ heldElems k vs,
       x.span.path.root < lvl
   | [], _, _, x, hx => by simp [heldElems] at hx
   | v :: vs, k, h, x, hx => by
-    simp only [allPointBelow, Bool.and_eq_true] at h
-    simp only [heldElems, List.mem_append, List.mem_map] at hx
+    simp only [allPointBelow, Bool.and_eq_true, heldElems, List.mem_append, List.mem_map] at h hx
     rcases hx with ⟨y, hy, rfl⟩ | hx
     · exact held_root_lt v h.1 y hy
     · exact heldElems_root_lt vs (k + 1) h.2 x hx
@@ -178,9 +175,7 @@ theorem Ghost.heldAt_push {g : Ghost} {st : State} {v : Val} (ty : Ty) (binder :
 
 theorem mem_heldAt_lt {g : Ghost} {st : State} {a : Nat × Held} (ha : a ∈ g.heldAt st) :
     a.1 < g.ctx.vars.length := by
-  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at ha
-  obtain ⟨h, hh, ha⟩ := ha
-  split at ha <;> grind
+  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at ha; grind
 
 /-- A value pushed as a new variable: its type, how it is bound, the places it points at, which
 become the new variable's loans, and the value. This is data. -/
@@ -329,8 +324,7 @@ theorem keeps_of_refFree_value {ctx : Ctx} {e : Exp}
   obtain ⟨ty, rfl, hfree⟩ := htype _ _ ht
   have hpush := (Ghost.inv_iff.mp hgood.1.1 : g.Inv _ st.tick).pushRefFree hv hfree .local
     (g.liveAfter ++ [g.ctx.vars.length]) (fun h hh hlt => by simp at hh ⊢; grind)
-  simp only [Ghost.post, hsig, ht, hbt, List.map_nil, List.nil_append, hst]
-  exact Ghost.inv_iff.mpr hpush
+  simpa [Ghost.post, hsig, ht, hbt, hst, Ghost.pushVar] using Ghost.inv_iff.mpr hpush
 
 /-- A binary operation, a checked operation, a unary operation and a length give values without
 references. -/
@@ -400,11 +394,8 @@ theorem mem_of_mapM {f : Atom → Option Val} :
     exact ⟨.inl hv, fun w hw => .inr (mem_of_mapM hvs w hw)⟩
 
 theorem allPointBelow_of_forall {lvl : Nat} :
-    ∀ {vs : List Val}, (∀ v ∈ vs, pointsBelow lvl v = true) → allPointBelow lvl vs = true
-  | [], _ => rfl
-  | v :: vs, h => by
-    simp only [allPointBelow, Bool.and_eq_true]
-    exact ⟨h v (by simp), allPointBelow_of_forall (fun w hw => h w (by simp [hw]))⟩
+    ∀ {vs : List Val}, (∀ v ∈ vs, pointsBelow lvl v = true) → allPointBelow lvl vs = true := by
+  intro vs; induction vs <;> simp_all [allPointBelow]
 
 /-- An atom of a type without references, at a good visit, has a value without references. -/
 theorem refFree_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom}

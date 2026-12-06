@@ -104,8 +104,7 @@ theorem access_ok {ctx : Check.Ctx} {loans : List Loan} {live : List Nat} {write
   intro loan hl
   have := forIn_ok ‹_› (fun x => by split <;> simp [throw, throwThe, MonadExceptOf.throw, pure,
     Except.pure]) loan hl
-  revert this
-  split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  split at this <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- An access to a variable that the checker accepts conflicts with no live loan on that
 variable of another holder, unless the loan is shared and the access is a read. -/
@@ -157,8 +156,7 @@ theorem distinctExclusive_ok {ctx : Check.Ctx} {args : List Atom}
   split at h; · cases h
   have := forIn_ok ‹_› (fun x => by split <;> simp [throw, throwThe, MonadExceptOf.throw, pure,
     Except.pure]) idx hidx
-  revert this
-  split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+  split at this <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- A call the checker accepts passes no variable twice when it is exclusive, and passes each
 argument with an access that conflicts with no live loan. -/
@@ -171,10 +169,8 @@ theorem borrowExp_call_ok {ctx : Check.Ctx} {loans : List Loan} {liveAfter : Lis
   obtain ⟨⟨⟩, hd, h⟩ := bind_eq_ok h
   obtain ⟨⟨⟩, hfor, _⟩ := bind_eq_ok h
   refine ⟨hd, fun p hp => ?_⟩
-  have := forIn_ok hfor (fun x hx => by
-    obtain ⟨_, _, hx⟩ := bind_eq_ok hx; simp [pure, Except.pure] at hx) p hp
-  obtain ⟨⟨⟩, hw, _⟩ := bind_eq_ok this
-  exact hw
+  exact (bind_eq_ok (forIn_ok hfor (fun x hx => by
+    obtain ⟨_, _, hx⟩ := bind_eq_ok hx; simp [pure, Except.pure] at hx) p hp)).choose_spec.1
 
 /-! ## No two arguments of a good call conflict -/
 
@@ -260,16 +256,9 @@ theorem argSpan_var {width : Width} {cells : List Val} {t : Ty} {a : Atom} {b : 
     (h : b ∈ argSpan width cells (t, a)) :
     ∃ idx v, a = .var idx ∧ cells[idx]? = some v ∧ Span.ofVal v = some b.1 ∧
       b.2 = t.isExclusive ∧ t.isByRef = true := by
-  simp only [argSpan] at h
-  split at h
-  · cases a with
-    | var idx =>
-      simp only [Atom.eval, Option.mem_def, Option.map_eq_some_iff, Option.bind_eq_some_iff] at h
-      obtain ⟨s, ⟨v, hv, hs⟩, rfl⟩ := h
-      exact ⟨idx, v, rfl, hv, hs, rfl, ‹_›⟩
-    | lit ty value => simp only [Atom.eval] at h; split at h <;> simp [Span.ofVal] at h
-    | unit => simp [Atom.eval, Span.ofVal] at h
-  · simp at h
+  cases a <;> simp only [argSpan, Atom.eval] at h <;> split at h <;> (try split at h) <;>
+    simp_all [Span.ofVal, Option.bind_eq_some_iff, Option.map_eq_some_iff]
+  obtain ⟨v, hv, s, hs, rfl⟩ := h; exact ⟨v, hv, hs, rfl⟩
 
 theorem Ghost.varTy_level {g : Ghost} {idx : Nat} {var : Check.Var}
     (hvar : g.ctx.vars[idx]? = some var) : g.varTy (level g.ctx idx) = some var.ty := by

@@ -33,8 +33,7 @@ structure Visit where
   state : State
 
 /-- The visits of `count` iterations of a loop body from counter value `counter`, given the
-visits and the outcome of one iteration as functions of the counter's value and the state, as
-`Core.Exp.iterate` runs them. A visit may be any record of a point of the run. -/
+visits and the outcome of one iteration, as `Core.Exp.iterate` runs them. -/
 def visitIterate {α : Type} (visitBody : Nat → State → List α)
     (body : Nat → State → Option Outcome) : Nat → Nat → State → List α
   | 0, _, _ => []
@@ -207,8 +206,7 @@ def pointsDown (st : State) : Bool :=
 /-! ## The statement -/
 
 /-- Whether a visit keeps the borrow checker's guarantee: its state's references point at older
-cells, and when it is a call, the call's exclusive arguments passed by reference overlap no other
-argument passed by reference. -/
+cells, and a call's exclusive arguments passed by reference overlap no other such argument. -/
 def Visit.sound (width : Width) (visit : Visit) : Bool :=
   pointsDown visit.state &&
     match visit.exp with
@@ -227,14 +225,12 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   borrowed : Borrow.fn ctx.width f = .ok ()
   /-- the arguments hold no reference -/
   args : ∀ v ∈ args, refFree v = true
-  /-- every function the body calls gives back a result and final values that hold no
-  reference when it is passed values that hold none -/
+  /-- every callee gives back values without references when passed values without them -/
   calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
     ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
-/-- The borrow checker is sound: in a run of a function that passes the checks, every call is
-passed exclusive references and slices that overlap no other argument passed by reference, and
-every reference in the store points at a cell older than its own, so at a live variable. -/
+/-- The borrow checker is sound: every visit of a run of a function that passes the checks keeps
+the guarantee, `Visit.sound`. -/
 def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.sound ctx.width

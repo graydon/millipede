@@ -77,9 +77,8 @@ def fieldExclusive : TyList → Nat → List Nat → Bool
 end
 
 /-- Whether the checker's steps from a variable reach the place at a list of field and element
-numbers in the variable's cell, or a part of it: each step is the field or literal index of the
-number at its position, an index that is a variable reaches any element, and a dereference
-reaches nothing in the cell. -/
+numbers in its cell, or a part of it: an index variable reaches any element, and a dereference
+nothing in the cell. -/
 def stepsMatch : List Step → List Nat → Bool
   | [], _ => true
   | .field k :: steps, j :: sel => k == j && stepsMatch steps sel
@@ -90,9 +89,7 @@ def stepsMatch : List Step → List Nat → Bool
 /-! ## Spans that may touch -/
 
 /-- Whether two spans whose paths are equal may share a place: two runs that intersect, or any
-span and a reference, which passes the whole place. Unlike `Span.meetAtPath`, an empty run
-counts as the place it starts at, so that a span that touches a run inside a reference touches
-the reference. -/
+span and a reference. Unlike `Span.meetAtPath`, an empty run counts as its first place. -/
 def Span.touchAtPath (a b : Span) : Bool :=
   match a.run, b.run with
   | some (s, n), some (t, m) => s < t + m && t < s + n
@@ -104,9 +101,7 @@ def Span.touchBelow (a b : Span) : Bool :=
   | [] => a.touchAtPath b
   | index :: _ => a.hasElem index
 
-/-- Whether two spans may share a place, which `Span.overlaps` implies. The invariant asks two
-references that touch to be linked, so that a new reference inside one of them is linked to
-every reference that touches it. -/
+/-- Whether two spans may share a place, which `Span.overlaps` implies. -/
 def Span.touches (a b : Span) : Bool :=
   a.path.root == b.path.root &&
     ((a.path.sel.isPrefixOf b.path.sel && a.touchBelow b) ||
@@ -125,10 +120,9 @@ def refPair : TyList → Bool → Option (Ty × Ty)
   | .cons (.ref true a) (.cons (.ref true b) .nil), false => some (a, b)
   | _, _ => none
 
-/-- Whether a value has the shape that a variable's type allows. A reference, a slice or a pair
-of exclusive references to values without references holds a reference, a slice or a pair of
-references, and a value of any other type holds no reference, because the checks give no
-variable a type that holds a reference in another way. -/
+/-- Whether a value has the shape that a variable's type allows: a reference, a slice or a pair
+of exclusive references to values without references holds one or two references, and a value
+of any other type holds none, because the checks give no variable such a type. -/
 def shapeOk : Ty → Val → Bool
   | .ref _ t, v => !Lower.Ty.holdsRef t && (match v with | .ref _ => true | _ => false)
   | .slice _ t, v => !Lower.Ty.holdsRef t && (match v with | .slice .. => true | _ => false)
@@ -159,10 +153,8 @@ def indexMay (a : Atom) (start j : Nat) : Bool :=
   | _ => true
 
 /-- Whether a loan's steps, from the variable that holds the reference `via`, reach the
-reference place `path`. The steps select `via`'s slot in the variable's cell, and then either
-stop there, so the loan holds a copy of `via` and every place under it, or go on through `via`,
-by a dereference of a reference or an index into a slice, and match the rest of `path`'s
-selectors. -/
+reference place `path`: they select `via`'s slot and either stop there, covering every place
+under `via`, or go on through it by a dereference or an index and match the rest of `path`. -/
 def reachesVia (via : Held) (steps : List Step) (path : Path) : Bool :=
   let base := via.span.path
   path.root == base.root && base.sel.isPrefixOf path.sel &&
@@ -189,9 +181,8 @@ structure Ghost where
 
 namespace Ghost
 
-/-- The context the borrow checker sees at the term: the variables in scope, without the
-callable functions and the loop flag, which only the type check reads, as `Borrow.fn` starts
-it. -/
+/-- The context the borrow checker sees at the term, without the callable functions and the
+loop flag, which only the type check reads, as `Borrow.fn` starts it. -/
 def borrowCtx (g : Ghost) : Check.Ctx := { g.ctx with inLoop := false, callable := [] }
 
 /-- The type of the variable at level `h`. -/
@@ -425,11 +416,9 @@ def fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : Lis
       { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 }
   | none => []
 
-/-- Whether an outcome of a term keeps the invariant, given the checker's state at the term.
-After a term that finishes normally, the invariant holds with its value pushed as a new
-variable of the term's type, live, whose loans are the places that `Borrow.borrowExp` says the
-value points at, as a `let` would bind it. After a term that leaves by `break`, `continue` or
-`return`, it holds with the variables used after the term. -/
+/-- Whether an outcome of a term keeps the invariant, given the checker's state at the term:
+with its value pushed as a new live variable whose loans are the places `Borrow.borrowExp` gives,
+as a `let` binds it, or, after `break`, `continue` or `return`, with the variables used after. -/
 def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
   match out.signal with
   | .normal v =>
