@@ -1147,14 +1147,15 @@ theorem step_jcmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
 /-- What running the pattern of a binary operation that falls through gives: the result in the
 destination's spot, the scratch registers and the destination written, and every instruction
 plain. This is proof-only evidence. -/
-structure BinRan (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (mach : MachState) (pat : List Instr)
-    (dst : Loc Reg) (extra : List Reg) (value : BitVec 64) : Prop where
+structure BinRan (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (pc : Nat) (mach : MachState)
+    (pat : List Instr) (dst : Loc Reg) (extra : List Reg) (value : BitVec 64) : Prop where
   /-- the pattern runs straight through -/
   ran : ∃ next, execStraight pat mach = some next ∧
     next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
     Writes (extra ++ [.r10, .r11] ++ locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) mach
       next ∧
-    ∀ r ∈ extra, next.regs r = mach.regs r ∨ r = .rcx
+    ∀ r ∈ extra, Loc.reg r = dst ∨ (SelCtx.ofFn fn).live.regLiveAfter pc r = false ∨
+      next.regs r = mach.regs r
   /-- every instruction is plain -/
   plain : ∀ i ∈ pat, i.plain = true
 
@@ -1226,7 +1227,7 @@ theorem bin_alu {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
     (hop : aluOpOf op = some aluOp)
     (shape : pat = selectAlu aluOp ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
       ((SelCtx.ofFn fn).src rhs)) :
-    BinRan fn frameAt mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+    BinRan fn frameAt lin.pc mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
   obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
   have rhsOk := h.operandOk rhs rhsUsed
   -- the pattern computes in a register `t`, the destination's or `r11`
@@ -1235,7 +1236,7 @@ theorem bin_alu {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
       [aluInstr aluOp t (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand] ++
       moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg t)) → t ≠ .r10 → t ≠ .rsp →
       (∀ r, rhs = .loc (.reg r) → r ≠ t) → t ∈ .r11 :: locRegs dst →
-      BinRan fn frameAt mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+      BinRan fn frameAt lin.pc mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
     intro t split t10 tRsp rhsNot tIn
     obtain ⟨m, run, held, writes⟩ := run_aluCore h lhs rhs lhsUsed rhsUsed t t10 tRsp rhsNot aluOp
       (aluOpOf_value op aluOp _ _ hop)
@@ -1267,5 +1268,68 @@ theorem bin_alu {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
         (fun r e => ?_) (by simp [locRegs])
       intro same; subst same
       simp [e, SelCtx.src, SelCtx.spot, Src.reads] at reads
+
+/-- A word computed into `r11` by straight code that writes only scratch registers, then stored
+to the destination, is what `BinRan` asks. -/
+theorem binRan_r11 {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach m : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pat pre : List Instr} {regs : List Reg}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat)
+    (shape : pat = pre ++ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg .r11)))
+    (plain : ∀ i ∈ pre, i.plain = true) (run : execStraight pre mach = some m)
+    (writes : Writes regs [] mach m) (scratch : ∀ r ∈ regs, r = .r10 ∨ r = .r11) {value : BitVec 64}
+    (held : m.regs .r11 = some value) :
+    BinRan fn frameAt lin.pc mach pat dst [] value := by
+  have dstOk := h.binOperands.2.2
+  obtain ⟨next, ran, holds, writes'⟩ := run_result h.agrees.inFrame dstOk writes
+    (fun e => by rcases scratch _ e with e | e <;> cases e) .r11 held
+  refine ⟨⟨next, by rw [shape, execStraight_append, run, Option.bind_some]; exact ran, holds,
+    writes'.mono (fun r hr => ?_) (by simp), by simp⟩, ?_⟩
+  · rcases List.mem_append.mp hr with hr | hr
+    · rcases scratch r hr with rfl | rfl <;> simp
+    · simp [hr]
+  · intro i hi
+    rw [shape] at hi
+    rcases List.mem_append.mp hi with hi | hi
+    · exact plain i hi
+    · exact finish_plain dstOk .r11 i hi
+
+/-- **The multiplication pattern computes Lin's product.** -/
+theorem bin_mul {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst .mul lhs rhs) pat)
+    (shape : pat = selectMul ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
+      ((SelCtx.ofFn fn).src rhs)) :
+    BinRan fn frameAt lin.pc mach pat dst [] (BinOp.eval .mul (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
+  obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
+  have rhsOk := h.operandOk rhs rhsUsed
+  obtain ⟨m1, run1, held1, writes1, -⟩ := run_moveTo_reg .r11 .r11 _ (h.srcValue lhs lhsUsed)
+  have rhsHeld : m1.srcValue ((SelCtx.ofFn fn).src rhs) = some (rhs.eval lin.vals) := by
+    rw [srcValue_kept h.agrees.inFrame writes1 (by decide) rhsOk
+      (fun r e => by have := operand_not_scratch rhsOk r e; simp_all) rfl]
+    exact h.srcValue rhs rhsUsed
+  obtain ⟨m2, run2, held2, writes2, -⟩ := run_toReg .r10 _ rhsHeld
+  have held1' : m2.regs .r11 = some (lhs.eval lin.vals) := by
+    rw [writes2.regs _ (by decide)]; exact held1
+  let product := lhs.eval lin.vals * rhs.eval lin.vals
+  let overflow := product.toInt != (lhs.eval lin.vals).toInt * (rhs.eval lin.vals).toInt
+  let m3 : MachState := { m2.setReg .r11 product with
+    flags := { zf := none, sf := none, cf := some overflow, of := some overflow }, rip := m2.rip }
+  refine binRan_r11 h (pre := moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
+      (toReg .r10 ((SelCtx.ofFn fn).src rhs)).code ++
+      [.imulRR .r11 (toReg .r10 ((SelCtx.ofFn fn).src rhs)).reg])
+    (by rw [shape]; simp [selectMul, finish]) (fun i hi => ?_)
+    (m := m3) (by
+      rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2, Option.bind_some]
+      simp [execStraight, execPlain, held1', held2, m3, product, overflow])
+    (regs := [.r11, .r10, .r11]) ((writes1.trans writes2).trans
+      (((Writes.setReg m2 .r11 product).trans (Writes.ripFlags _ _ _)).mono (by simp) (by simp)))
+    (by simp) (by simp [m3, MachState.setReg, product, BinOp.eval])
+  simp only [List.mem_append, List.mem_singleton] at hi
+  rcases hi with (hi | hi) | rfl
+  · exact moveTo_plain _ (by decide) (by simp) i hi
+  · exact toReg_plain _ (by decide) i hi
+  · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
 
 end Millipede.X64
