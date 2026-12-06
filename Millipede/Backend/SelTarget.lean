@@ -497,6 +497,8 @@ structure Laws : Prop where
         some (t.withPc next.state (codeAddr placement asm next.pc)) ∧
       ∀ k inner, k < steps → t.stepN env k state = some inner →
         t.regs inner t.sp = t.regs state t.sp
+  /-- an assembled function's first instruction is at its first byte -/
+  offset_zero : ∀ instrs asm, t.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
   /-- the register numbers of liveness are distinct and below the bound -/
   regNum_inj : ∀ r r', t.kit.regNum r = t.kit.regNum r' → r = r'
   regNum_lt : ∀ r, t.kit.regNum r < t.kit.regCount

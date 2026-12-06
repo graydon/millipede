@@ -407,6 +407,9 @@ do what a C compiler would do, and preserve modularity.
   bytes of it, or in a link register, and the code of a function sits at an address aligned as the
   machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
   `SelTarget.Laws` and `SelTarget.Patterns`.
+- Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
+  caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
+  the moves of the parameters would write before they read them.
 - RISC-V 64 Linux (`RV64.linuxToolchain`, `riscv64-linux`) is the third target: RV64IM without
   compressed instructions, the LP64 integer convention and ELF objects for `EM_RISCV` whose
   `e_flags` are 0, the soft-float ABI. The selector keeps `t5` and `t6` as its scratch registers
