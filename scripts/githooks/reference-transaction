@@ -19,8 +19,12 @@ while read -r old new ref; do
   case "$ref" in refs/heads/*) ;; *) continue ;; esac
   # a deleted branch adds nothing
   case "$new" in *[!0]*) ;; *) continue ;; esac
-  # a new branch adds everything in its tree that is not already in HEAD's
-  case "$old" in *[!0]*) base=$old ;; *) base=$(git rev-parse -q --verify HEAD || echo "$empty_tree") ;; esac
+  # a new branch adds everything since it left main, or its whole tree when it shares nothing with
+  # main; never compared with HEAD, which may be the new commit itself
+  case "$old" in
+    *[!0]*) base=$old ;;
+    *) base=$(git merge-base refs/heads/main "$new" 2>/dev/null || echo "$empty_tree") ;;
+  esac
   GIT_DIR=$(git rev-parse --absolute-git-dir) bash "$scanner" "$base" "$new" || status=1
 done
 exit $status

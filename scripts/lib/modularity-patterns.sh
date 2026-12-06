@@ -33,6 +33,11 @@ patterns=(
 # apply these patterns only to Lean files whose path does not match `meta_exempt`.
 meta_exempt='^Millipede/Meta/'
 meta_patterns=(
+  '\bmeta[[:space:]]+(def|partial|unsafe|instance|abbrev|structure|section|opaque)\b'
+  '\bsetEnv\b|\baddDecl\b|addDeclWithoutChecking|ofKernelEnv|evalExpr|readModuleData'
+  'command_elab|@\[tactic\b|\brun_tac\b'
+  '\b(addLocalFn|recordContract)\b'
+  'CommandElabM|TermElabM|TacticM|\bMetaM\b|\bCoreM\b'
   'Expr\.proj|mkProj'
   'term_elab|elab_rules|^[[:space:]]*(public[[:space:]]+)?(meta[[:space:]]+)?elab\b'
   'run_cmd|run_elab|run_meta'

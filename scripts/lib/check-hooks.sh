@@ -27,5 +27,17 @@ if [ -n "$untracked" ]; then
   echo "check-hooks: untracked files among the guards: $untracked"
   status=1
 fi
+# the guard files must also match the hashes pinned outside the repository, because comparing
+# with HEAD alone accepts a weakening once it is committed, or an old checkout's older hooks
+pin=/home/dev/.millipede-guard.pin
+if [ -f "$pin" ]; then
+  if ! sha256sum --quiet -c "$pin"; then
+    echo "check-hooks: the guard files differ from the hashes pinned in $pin"
+    status=1
+  fi
+else
+  echo "check-hooks: no pin at $pin"
+  status=1
+fi
 [ "$status" = 0 ] && echo "check-hooks: ok"
 exit $status

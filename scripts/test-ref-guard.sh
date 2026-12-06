@@ -63,6 +63,7 @@ plant; sha=$(made); git branch -q -f other "$sha" >/dev/null 2>&1; check "new br
 plant; sha=$(git stash create); git branch -q -f other "$sha" >/dev/null 2>&1; check "stash create then branch"
 plant; sha=$(made); git -C .git branch -q -f other "$sha" >/dev/null 2>&1; check "git -C into the git directory"
 plant; sha=$(made); mkdir -p "$work/tree"; git --work-tree="$work/tree" branch -q -f other "$sha" >/dev/null 2>&1; check "another work tree"
+plant; git stash -q >/dev/null 2>&1; git checkout -q --detach 'stash@{0}' >/dev/null 2>&1; git switch -q -c other >/dev/null 2>&1; git checkout -q "$branch" >/dev/null 2>&1; check "new branch at a detached head"
 if [ "$seed" = "--seed" ]; then
   if [ "$moved" = "$tried" ]; then
     echo "ref-guard: red (seeded: without the hook, all $tried routes moved the branch)"

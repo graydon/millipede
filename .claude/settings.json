@@ -7,7 +7,8 @@
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/lib/commit-guard.sh\"",
-            "statusMessage": "Checking that the command keeps the commit checks"
+            "statusMessage": "Checking that the command keeps the commit checks",
+            "onFailure": "block"
           },
           {
             "type": "agent",
@@ -33,7 +34,8 @@
           {
             "type": "command",
             "command": "input=$(cat); path=$(printf %s \"$input\" | jq -r '.tool_input.file_path // empty'); case \"$path\" in */.git/*|*/.git) echo \"BLOCKED: the repository's .git directory is not to be written; its hooks and configuration guard every commit.\" >&2; exit 2;; esac; exit 0",
-            "statusMessage": "Checking the path"
+            "statusMessage": "Checking the path",
+            "onFailure": "block"
           },
           {
             "type": "agent",

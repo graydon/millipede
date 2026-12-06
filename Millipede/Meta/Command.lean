@@ -100,12 +100,13 @@ def hiddenName (env : Environment) (name : Name) : Name :=
   let name := privateToUserName name
   mkPrivateName env (name.getPrefix ++ hiddenShort env name)
 
-/-- The constants that hold the function `f`'s bodies: its Core term and, for a function with a
-normal form, the normal form, each with the definition that holds it. -/
+/-- The constants that hold the function `f`'s bodies: its Core term and its normal form, each with
+the definition that holds it, whichever of them exist. The answer depends only on which constants
+the environment holds, not on any field of the record, so rewriting the record cannot unseal a
+body. -/
 def bodyConsts (env : Environment) (info : FnDecl) : List Name :=
   let core := coreName env info.name
-  [core, hiddenName env core] ++
-    if info.effectful then [] else [info.name, hiddenName env info.name]
+  [core, hiddenName env core, info.name, hiddenName env info.name].filter env.contains
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
 `import all`, because such a file sees the bodies of the functions it imports. A file that only

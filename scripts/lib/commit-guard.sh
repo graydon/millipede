@@ -5,7 +5,9 @@
 # `git commit` or `git merge`, or spells a commit so that the commit auditor does not see it.
 # Exit code 2 blocks the command and shows the reason.
 set -u
-command=$(jq -r '.tool_input.command')
+input_json=$(cat)
+command=$(jq -r '.tool_input.command' <<<"$input_json")
+cwd=$(jq -r '.cwd // empty' <<<"$input_json")
 
 refuse() {
   echo "BLOCKED: $1 Every commit must run the whole-program checks: use a plain \`git commit\` (or \`git merge\`), without skipping hooks." >&2
@@ -32,6 +34,16 @@ printf '%s' "$command" | grep -qiE -- '\.git/|\.git["'"'"';&|)]|packed-refs|refs
 # owner pushes; agents never do)
 printf '%s' "$command" | grep -qiE -- '\bgit +push\b|\bgit +send-pack\b|\bgit +bundle\b' \
   && refuse "agents do not push or bundle; the owner publishes."
+# the same with options between `git` and the subcommand, such as -C <dir>, -c k=v or --no-pager
+printf '%s' "$command" | grep -qiE -- '\bgit\b([[:space:]]+(-[Cc][[:space:]]+[^[:space:];&|]+|--?[a-zA-Z-]+(=[^[:space:];&|]+)?))*[[:space:]]+(push|send-pack|bundle)\b' \
+  && refuse "agents do not push or bundle; the owner publishes."
+# the git hooks run from the primary checkout's working tree, so moving that checkout to an old
+# commit (bisect, a detached checkout) would run old, weaker hooks for every worktree; agents
+# examine old commits with `git show` or in a worktree of their own instead
+if [ "$cwd" = "/workspaces/millipede" ]; then
+  printf '%s' "$command" | grep -qiE -- '\bgit +bisect\b|\bgit +(checkout|switch)\b[^;&|]*(--detach|[[:space:]][0-9a-f]{7,40}\b|HEAD[~^])' \
+    && refuse "the primary checkout stays on a branch; examine old commits with git show or in a worktree."
+fi
 # commit objects made without hooks, and git run against another directory or work tree
 printf '%s' "$command" | grep -qiE -- '\bgit +stash +create\b|--git-dir|--work-tree|\bGIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY)\b' \
   && refuse "git must run on the repository itself, with its hooks."

@@ -9,7 +9,7 @@ guard="$root/scripts/lib/commit-guard.sh"
 failures=0
 check() {
   local want=$1 command=$2
-  printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$command" '$c')" \
+  printf '{"cwd":"/workspaces/millipede","tool_input":{"command":%s}}' "$(jq -Rn --arg c "$command" '$c')" \
     | bash "$guard" >/dev/null 2>&1
   local got=$?
   if [ "$got" != "$want" ]; then
@@ -49,7 +49,17 @@ check $blocked 'echo "" > scripts/precommit-modularity.sh'
 check $blocked 'python3 -c "open(\".claude/settings.json\",\"w\")"'
 check $blocked 'git stash -q && git push origin stash@{0}:main'
 check $blocked 'git push'
+check $blocked 'git -C /workspaces/millipede push entrepot stash@{0}:main'
+check $blocked 'git -C . push'
+check $blocked 'git --no-pager push origin HEAD'
+check $blocked 'git -c core.pager=cat push origin HEAD'
 check $blocked 'git bundle create /tmp/x.bundle main'
+check $blocked 'git bisect start'
+check $blocked 'git checkout --detach 5331424'
+check $blocked 'git checkout 5331424'
+check $blocked 'git switch --detach HEAD~3'
+check $allowed 'git checkout main'
+check $allowed 'git show 5331424:scripts/githooks/pre-commit'
 check $allowed 'bash scripts/test-modularity.sh'
 check $allowed 'cat scripts/lib/modularity-patterns.sh'
 check $allowed 'git config --list --local'

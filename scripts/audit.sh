@@ -26,7 +26,7 @@ if ! lake build Millipede Millipede.Lib Millipede.Examples >/dev/null 2>&1; then
   status=1
 fi
 claims_out=$(mktemp)
-if ! lake env lean scripts/lib/Statements.lean >"$claims_out" 2>&1; then
+if ! lake env lean --run scripts/lib/Statements.lean >"$claims_out" 2>&1; then
   cat "$claims_out"
   echo "audit: could not list the library's claims"
   status=1
