@@ -16,11 +16,12 @@ permissions. It then gives every symbol its address and patches each relocation'
 section's bytes. The image is position independent by default, so only relative relocations are
 accepted there, and the kernel may load it at any page-aligned address.
 
-C libraries are not linked yet, so an import that names a declared C function is refused with a
-message saying so; the statement `Linker.cLibraries.Statement` records what linking them must
-give.
+A C object compiled to an ELF relocatable file is read by `Reader.readRelocatable` and links like
+any other object. Static and shared C libraries are not linked, so an import that names a
+declared C function and that no earlier object defines is refused with a message saying so.
 
-The proofs of the relocation arithmetic are in `Millipede.Object.LinkProofs`.
+The proof that the linker places each symbol's definition where the relocations point is
+`link_relocation` in `Millipede.Object.LinkProofs`.
 -/
 
 @[expose] public section
