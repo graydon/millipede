@@ -15,9 +15,7 @@ check evaluates `Agrees` there on every location the function names and every ad
 `0x9000`. This checks the conclusions of `SelectEntry.Statement`, `SelectStep.Statement` and
 `SelectCall.Statement` on every instruction of the runs, and that the machine reaches the return
 address after Lin's `ret`, which `SelectReturn.Statement` concludes. Dropping the store of a
-register to a spill slot in `moveTo` makes the check fail on four of the samples. `mp_call8` is
-left out while the machine model reads a C function's fourth argument from `r10` instead of
-`rcx`.
+register to a spill slot in `moveTo` makes the check fail on four of the samples.
 -/
 
 @[expose] public section
@@ -133,6 +131,7 @@ def simHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
 #guard simHolds compare [3, 5]
 #guard simHolds loop [5]
 #guard simHolds imm [77]
+#guard simHolds call8 [10]
 #guard simHolds callSaved [4, 9]
 
 end Millipede.X64.Tests.SelectSim

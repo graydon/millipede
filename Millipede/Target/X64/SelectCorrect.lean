@@ -160,6 +160,12 @@ structure ExitOk (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat) (hid
   /-- the accessible memory is as at entry -/
   regions : final.mem.regions = entry.mem.regions
 
+/-- Every state of the first `steps` steps of the machine from `entry`, both ends included, has
+`rsp` in `[low, high]`, so the run uses no stack below `low`. This is a `Prop`. -/
+def RspWithin (env : MachEnv) (entry : MachState) (steps low high : Nat) : Prop :=
+  ∀ k state, k ≤ steps → stepN env k entry = some state →
+    ∃ rsp : BitVec 64, state.regs .rsp = some rsp ∧ low ≤ rsp.toNat ∧ rsp.toNat ≤ high
+
 /-- The process has ended by a system call during the call, after the events of the outcome up
 to that system call: the machine's events are a prefix of the outcome's, and the last of them is
 an `exit` or `exit_group`. Lin goes on after such a system call, and the machine does not. This is
@@ -175,8 +181,9 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : MachState) : Prop wher
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
 C convention whose memory Lin views as `linMem`, with the call's stack hidden, the machine
-returns as the meaning's outcome says, or ends the process at a system call `exit` on the way.
-The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
+returns as the meaning's outcome says, or ends the process at a system call `exit` on the way,
+and `rsp` stays within the `need` bytes below the return address and the return address itself
+in every state of the run. The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
 memory at entry, whose bytes in the callee's stack are what the callee's data block starts with.
 This is a `Prop`. -/
 def Realises (env : MachEnv) (addr need : Nat)
@@ -188,7 +195,8 @@ def Realises (env : MachEnv) (addr need : Nat)
     MemView linMem entry.mem (fun a => hidden a || inRange (rsp.toNat + 8 - need) need a) →
     meaning rsp entry.mem entry.world args linMem outcome →
     ∃ (steps : Nat) (final : MachState), stepN env steps entry = some final ∧
-      (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final)
+      (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final) ∧
+      RspWithin env entry steps (rsp.toNat + 8 - need) (rsp.toNat + 8)
 
 /-! ## The statement -/
 
