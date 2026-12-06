@@ -54,7 +54,7 @@ mp def capped (n : UInt64) : UInt64 := do
   c *% 100 +% n
 
 -- the normal form's specification and the Core safety goal are proved
-#check (kindOf.spec : ∀ c, _)
+#check (kindOf.spec : ∀ _, _)
 #check (kindOf.safe : kindOf.SafeGoal)
 #check (capped.safe : capped.SafeGoal)
 #check (capped.contract : capped.Contract)
