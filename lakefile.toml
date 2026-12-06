@@ -18,3 +18,17 @@ root = "Millipede.Object.Main"
 [[lean_exe]]
 name = "millipede-e2e"
 root = "Millipede.Tests.E2EMain"
+
+[[lean_lib]]
+name = "MillipedeLib"
+roots = ["Millipede.Lib"]
+precompileModules = true
+
+[[lean_lib]]
+name = "MillipedeExamples"
+roots = ["Millipede.Examples"]
+precompileModules = true
+
+[[lean_exe]]
+name = "millipede-examples"
+root = "Millipede.Examples.Main"
