@@ -480,4 +480,51 @@ def reborrowParams : Fn where
 #guard !allGood pairApart (forget := fun g => { g with loans := [] })
 #guard !allGood reborrowThenOriginal (forget := fun g => { g with loans := [] })
 
+/-! ## States the invariant admits and no run reaches
+
+`Borrow.NoAlias.Keeps` asks a term to keep the invariant from every good visit, and the
+invariant admits checker states that no run of a checked function reaches, at which a borrow, a
+read and an enum `match` break it. Each test below builds such a visit, shows that it is good,
+and shows that the outcome or a later visit is not, so `Borrow.NoAlias.Read.Statement`,
+`Borrow.NoAlias.Borrows.Statement` and `Borrow.NoAlias.MatchEnum.Statement` do not hold of the
+invariant as it stands. -/
+
+/-- A checker's state with variables of the types `tys`, innermost first, `base` target cells,
+the loans `loans` and the variables at the levels `liveAfter` used later. -/
+def ghostOf (tys : List Ty) (base : Nat) (loans : List Borrow.Loan) (liveAfter : List Nat) :
+    Borrow.NoAlias.Ghost where
+  ctx := { width := .w64, vars := tys.map (⟨·, .local⟩), result := .u64, inLoop := false,
+           callable := [] }
+  loans := loans
+  liveAfter := liveAfter
+  base := base
+
+/-- Whether a visit is good and its outcome breaks the invariant. -/
+def breaksPost (e : Exp) (g : Borrow.NoAlias.Ghost) (cells : List Val) : Bool :=
+  let cv : Borrow.NoAlias.CVisit := ⟨⟨e, { cells, world := [], steps := 0 }⟩, g⟩
+  cv.good && !cv.postOk runCtx
+
+/-- A structure of four words. -/
+def four : Ty := .struct (.ofList [.u64, .u64, .u64, .u64]) false
+
+-- `h` holds `&mut (*x).2` but its loan names `(*x).3`, so a new `&mut (*x).2` is accepted and
+-- overlaps it
+#guard breaksPost (.borrow true (.field (.deref (.var 1)) 2))
+  (ghostOf [.ref true .u64, .ref true four] 1 [⟨1, ⟨0, [.deref, .field 3], true⟩⟩] [1])
+  [.ref ⟨0, [2]⟩, .ref ⟨0, []⟩, .agg [.u64 0, .u64 0, .u64 0, .u64 0]]
+
+-- a structure whose word field holds a reference, read as a word
+#guard breaksPost (.read (.field (.var 0) 1))
+  (ghostOf [.struct (.ofList [.ref true .u64, .u64]) false] 2 [] [])
+  [.agg [.ref ⟨0, []⟩, .ref ⟨1, []⟩], .u64 0, .u64 0]
+
+-- an enum whose payload is an exclusive reference, matched while the enum stays live: the
+-- payload's variable holds the reference without a loan
+#guard
+  let g := ghostOf [.enum (.ofList [.ref true .u64]) false] 1 [] [0]
+  let e : Exp := .matchEnum (.var 0) (.ofList [.atom (.var 0)])
+  let st : State := { cells := [.enum 0 (.ref ⟨0, []⟩), .u64 0], world := [], steps := 0 }
+  Borrow.NoAlias.CVisit.good ⟨⟨e, st⟩, g⟩ &&
+    !(Borrow.NoAlias.cvisits runCtx g e st).all (·.good)
+
 end Millipede.Tests.BorrowHoles

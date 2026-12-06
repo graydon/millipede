@@ -59,11 +59,6 @@ def Borrows.Statement : Prop :=
   ∀ (ctx : Ctx), (∀ exclusive p, Keeps ctx (.borrow exclusive p)) ∧
     (∀ p q, Keeps ctx (.borrow2 p q)) ∧ (∀ exclusive p lo hi, Keeps ctx (.slice exclusive p lo hi))
 
-/-- A call keeps the invariant: the callee gives back no reference, and the final values it
-writes back hold none. -/
-def Call.Statement : Prop :=
-  ∀ (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom), Keeps ctx (.call callee sig args)
-
 /-- A `let` keeps the invariant when its value and its body do. -/
 def LetIn.Statement : Prop :=
   ∀ (ctx : Ctx) (ty : Ty) (bound body : Exp), Keeps ctx bound → Keeps ctx body →

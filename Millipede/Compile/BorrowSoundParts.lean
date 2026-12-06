@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.BorrowSoundCopy
+public import Millipede.Compile.BorrowSoundCall
 
 /-!
 # The borrow checker's guarantee from its parts
@@ -10,7 +10,7 @@ of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms al
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
-`switch_keeps`, loops by `loop_keeps`, and atoms by `atom_keeps`.
+`switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps` and calls by `call_keeps`.
 -/
 
 @[expose] public section
@@ -25,8 +25,6 @@ structure Parts : Prop where
   read : Read.Statement
   /-- borrows and slices -/
   borrow : Borrows.Statement
-  /-- calls -/
-  call : Call.Statement
   /-- `let` -/
   letIn : LetIn.Statement
   /-- assignments -/
@@ -47,7 +45,7 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
   | .borrow exclusive p => (parts.borrow ctx).1 exclusive p
   | .borrow2 p q => (parts.borrow ctx).2.1 p q
   | .slice exclusive p lo hi => (parts.borrow ctx).2.2 exclusive p lo hi
-  | .call callee sig args => parts.call ctx callee sig args
+  | .call callee sig args => call_keeps ctx callee sig args
   | .brk => (exit_keeps ctx).1
   | .cont => (exit_keeps ctx).2.1
   | .ret a => (exit_keeps ctx).2.2 a
