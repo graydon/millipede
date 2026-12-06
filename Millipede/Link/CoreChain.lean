@@ -215,6 +215,16 @@ theorem dataBlock_in_callStack {frame : X64.Frame} {rsp : BitVec 64} {need : Nat
   simp only [callStack, Backend.inRange, Bool.and_eq_true, decide_eq_true_eq]
   omega
 
+/-- The data block of a call ends below `2 ^ 64`, under the saved registers and the return
+address of its frame. -/
+theorem dataBlock_below {frame : X64.Frame} {rsp : BitVec 64} {need : Nat}
+    (fits : frame.stackBytes ≤ need) (room : need ≤ rsp.toNat) :
+    X64.dataAddrAt frame rsp + frame.dataBytes ≤ 2 ^ 64 := by
+  have := frame.data_below_saved
+  have := rsp.isLt
+  simp only [X64.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset] at *
+  omega
+
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the
 symbols it calls realise theirs. `Lower.Statement`, applied to the caller's memory with the data
 block's bytes taken from the machine, gives a Flat run that represents the Core result, and

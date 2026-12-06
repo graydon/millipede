@@ -394,14 +394,19 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
     sameOracle := rfl
     placed := ⟨fn.dataAligned rsp aligned, fun a above below =>
       dataBlock_in_callStack (stackBytes_le_stackNeed _ fn.allocated) room above
-        (by have := fn.dataFits; omega)⟩
+        (by have := fn.dataFits; omega), by
+      have := dataBlock_below (stackBytes_le_stackNeed _ fn.allocated) room
+      have := fn.dataFits
+      simp only [Core.Width.w64]; omega⟩
     callees := fun sym sig member =>
       have callee := callees sym (fn.mem_calls_of_callSites member)
       canonical_realises (fn.callSigs sym sig member)
         (callee.typed sig (fn.callSigs sym sig member)) callee.appends _
     externs := fun sym sig member => by rw [facts.noExterns] at member; cases member
     syscalls := facts.syscalls
-    checked := facts.checked }
+    checked := facts.checked
+    calleesRefFree := fun sym member =>
+      (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).refFree }
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.Lower
-public import Millipede.Compile.Borrow
+public import Millipede.Compile.BorrowSound
 public import Millipede.Compile.FlatSem
 
 /-!
@@ -23,7 +23,9 @@ the little-endian number of its bytes, and only those bytes of an argument word 
 C caller leaves the bytes above a narrow argument unspecified. A result of at most two words is
 its bytes read as one or two such numbers, zero above the bytes, which is how a lowered function
 returns it, while a C function's result counts only by its bytes, which `RealisesC` says. A wider
-result is written through the hidden pointer, the first argument word.
+result is written through the hidden pointer, the first argument word. The memory a reference, a
+slice or the hidden pointer passes ends below `2 ^ bits`, as every address of the machine does, so
+the code's address arithmetic never wraps.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists from
 its entry to its return, placed by the stack oracle in the free stack, a set of addresses that no
@@ -86,14 +88,16 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
   | .ref, .ref exclusive target, [addr] =>
     match target.encode width v with
     | some bytes =>
-      ⟨holdsBytes mem addr bytes exclusive, some ⟨addr, bytes.length, exclusive⟩⟩
+      ⟨holdsBytes mem addr bytes exclusive && decide (addr + bytes.length ≤ 2 ^ width.bits),
+       some ⟨addr, bytes.length, exclusive⟩⟩
     | none => ⟨false, none⟩
   | .slice, .slice exclusive elem, [addr, len] =>
     match v with
     | .agg elems =>
       match (Ty.arr elem elems.length).encode width v with
       | some bytes =>
-        ⟨len == elems.length && holdsBytes mem addr bytes exclusive,
+        ⟨len == elems.length && holdsBytes mem addr bytes exclusive &&
+           decide (addr + bytes.length ≤ 2 ^ width.bits),
          some ⟨addr, bytes.length, exclusive⟩⟩
       | none => ⟨false, none⟩
     | _ => ⟨false, none⟩
@@ -153,7 +157,7 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
   let args := argsView width mem conv.params sig.params vals (paramWords conv words)
   let hidden := (hiddenSpan conv words).toList
   let hiddenOk := match hidden with
-    | [span] => mem.writable span.addr span.len
+    | [span] => mem.writable span.addr span.len && decide (span.addr + span.len ≤ 2 ^ width.bits)
     | _ => true
   let spans := args.spans ++ hidden
   ⟨words.length == conv.argWords && args.represents && hiddenOk && exclusiveApart spans, spans⟩
@@ -355,9 +359,11 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
   sameWidth : core.width = width
   /-- the Flat oracle is the Core oracle -/
   sameOracle : flat.oracle = core.oracle
-  /-- the data block is aligned and lies in the free stack -/
+  /-- the data block is aligned, lies in the free stack and ends below `2 ^ bits`, as every
+  address of the machine does -/
   placed : dataAddr % flatFn.dataAlign = 0 ∧
-    ∀ a, dataAddr ≤ a → a < dataAddr + flatFn.dataBytes → free a = true
+    (∀ a, dataAddr ≤ a → a < dataAddr + flatFn.dataBytes → free a = true) ∧
+    dataAddr + flatFn.dataBytes ≤ 2 ^ width.bits
   /-- the callees realise their Core meanings, with the free stack outside this data block -/
   callees : EnvRealises width
     (fun a => free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes))
@@ -374,6 +380,11 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
     SyscallAgrees width flat.syscalls number sig
   /-- the function passes the checks, with its callees' signatures as it calls them -/
   checked : Check.fn width (callSites f.body) f = .ok () ∧ Borrow.fn width f = .ok ()
+  /-- the functions the body calls give back no reference when passed none, as their
+  declarations say; the borrow checker's guarantee rests on it -/
+  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r,
+    (∀ v ∈ passed, Borrow.NoAlias.refFree v = true) → core.env sym passed world = some r →
+      Borrow.NoAlias.refFree r.result = true ∧ ∀ v ∈ r.finals, Borrow.NoAlias.refFree v = true
 
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack

@@ -61,10 +61,12 @@ def storeWord {width : Nat} (mem : Memory) (bytes addr : Nat) (value : Word widt
 def frameRegion (addr bytes : Nat) : Region := { base := addr, size := bytes, writable := true }
 
 /-- The memory at a function's entry, with the fresh writable region of its data block of `bytes`
-bytes at `addr`, or `none` when a region of the caller's memory overlaps it. The region exists only
-while the function runs, so what a callee keeps in its frame is never reachable from its caller. -/
+bytes at `addr`, or `none` when a region of the caller's memory overlaps it, sharing an address
+with it. An empty block or region shares none. The region exists only while the function runs, so
+what a callee keeps in its frame is never reachable from its caller. -/
 def enterFrame (mem : Memory) (addr bytes : Nat) : Option Memory :=
-  if mem.regions.all fun region => region.base + region.size ≤ addr || addr + bytes ≤ region.base
+  if mem.regions.all fun region => region.size == 0 || bytes == 0 ||
+    region.base + region.size ≤ addr || addr + bytes ≤ region.base
   then some { mem with regions := frameRegion addr bytes :: mem.regions }
   else none
 

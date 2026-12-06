@@ -262,7 +262,7 @@ theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : Par
     · rename_i bytes encoded
       obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width target value bytes encoded
       simp only [Lower.holdsBytes, Bool.and_eq_true, beq_iff_eq] at represents
-      simp only [decodeParam, ← length, represents.1, decoded]
+      simp only [decodeParam, ← length, represents.1.1, decoded]
     · cases represents
   · rename_i exclusive elem addr len
     split at represents
@@ -271,7 +271,7 @@ theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : Par
       · rename_i bytes encoded
         obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width _ _ bytes encoded
         simp only [Lower.holdsBytes, Bool.and_eq_true, beq_iff_eq] at represents
-        obtain ⟨sameLength, held, -⟩ := represents
+        obtain ⟨⟨sameLength, held, -⟩, -⟩ := represents
         subst sameLength
         simp only [decodeParam, ← length, held, decoded]
       · cases represents
