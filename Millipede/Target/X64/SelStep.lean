@@ -6,26 +6,17 @@ public import Millipede.Target.X64.SelLemmas
 /-!
 # The patterns that neither call nor return
 
-`selectStep` proves that the pattern of a Lin instruction that neither calls
-nor returns runs in `stepCode` from a state that agrees with Lin to the start of the pattern Lin
-goes to next, in a state that agrees with Lin's state after its step.
+`selectStep` proves that the pattern of a Lin instruction that neither calls nor returns runs in
+`stepCode` from a state that agrees with Lin to the start of the pattern Lin goes to next, in a
+state that agrees with Lin's state after its step.
 
-Most patterns load their operands into registers, apply one operation and store the result to
-the destination's spot. The run lemmas `run_moveTo_reg`, `run_toReg`, `run_toAluSrc`,
-`run_storeLoc` and `run_result` run those pieces and say what they write, as `Writes`.
-`agrees_step` turns what a pattern writes into agreement after Lin's step. The registers it may
-write are the destination, the scratch registers, registers dead after the instruction and
-registers it gives back, which `PatternWrites` records. The words it may write are the
-destination's spill slot and the save slots.
-
-`step_def` serves the patterns that run straight through and write one destination, and it is
-used by `step_mov`, `step_frameAddr` and `step_load`. Binary operations compute their result
-with `bin_alu`, `bin_mul`, `bin_setcc`, `bin_shiftI` and `bin_shiftCL`, and `step_binRan` then
-gives agreement. `step_div` covers division, whose pattern keeps `rax` and `rdx` in save slots
-with `run_saves` and `run_restores` and jumps over the division when the divisor is zero.
-`step_store` stores what Lin stores through `Agrees.of_linStore`. `step_label`, `step_tick`,
-`step_jmp`, `step_jnz` and `step_jcmp` follow Lin's control flow, and `step_cond` serves the
-conditional jumps.
+Most patterns load their operands into registers, apply one operation and store the result to the
+destination's spot. The `run_` lemmas run those pieces and say what they write, as `Writes`, and
+`agrees_step` turns what a pattern writes into agreement after Lin's step, when the registers and
+words written are those `PatternWrites` allows. `step_def` serves the patterns that write one
+destination, `step_binRan` the binary operations, `step_cond` the conditional jumps, and
+`step_div` division, which keeps `rax` and `rdx` in save slots and jumps over the division when
+the divisor is zero.
 -/
 
 @[expose] public section
@@ -36,6 +27,21 @@ open Millipede.Backend
 
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
+
+-- the selected Lin function
+variable {fn : Lin.Fn (Loc Reg)}
+-- its selected instructions
+variable {instrs : List Instr}
+-- where its frame lies
+variable {frameAt : FrameAt}
+-- Lin's state before the step
+variable {lin : Lin.State (Loc Reg) 64}
+-- the machine's state at the start of the pattern
+variable {mach : MachState}
+-- Lin's next instruction
+variable {instr : Lin.Instr (Loc Reg)}
+-- its pattern
+variable {pat : List Instr}
 
 /-! ## The frame inside a pattern -/
 
@@ -51,13 +57,13 @@ structure InFrame (ctx : SelCtx) (frameAt : FrameAt) (state : MachState) : Prop 
   /-- every byte is defined -/
   defined : ∀ a, state.undef a = false
 
-theorem Agrees.inFrame {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (agrees : Agrees ctx frameAt lin mach) : InFrame ctx frameAt mach :=
+theorem Agrees.inFrame {ctx : SelCtx}
+    (agrees : Agrees ctx frameAt lin mach) : InFrame ctx frameAt mach :=
   have := agrees.frameTop
   ⟨agrees.rsp, Memory.writable_sub agrees.stackWritable.2 agrees.stackWritable.1 (by omega),
     by have := agrees.noWrap; omega, agrees.defined⟩
 
-theorem InFrame.writes {ctx : SelCtx} {frameAt : FrameAt} {state next : MachState}
+theorem InFrame.writes {ctx : SelCtx} {state next : MachState}
     {regs : List Reg} {words : List Nat} (inFrame : InFrame ctx frameAt state)
     (writes : Writes regs words state next) (noRsp : Reg.rsp ∉ regs) : InFrame ctx frameAt next :=
   ⟨(writes.regs _ noRsp).trans inFrame.rsp,
@@ -65,7 +71,7 @@ theorem InFrame.writes {ctx : SelCtx} {frameAt : FrameAt} {state next : MachStat
     writes.defined inFrame.defined⟩
 
 /-- A word of the frame addressed from `rsp` is at `rsp` plus its offset and may be written. -/
-theorem InFrame.word {ctx : SelCtx} {frameAt : FrameAt} {state : MachState}
+theorem InFrame.word {ctx : SelCtx} {state : MachState}
     (inFrame : InFrame ctx frameAt state) {offset : Nat} (fits : offset + 8 ≤ ctx.frame.stackBytes) :
     state.addr { base := .rsp, disp := (offset : Int) } = some (frameAt.rsp.toNat + offset) ∧
       state.mem.writable (frameAt.rsp.toNat + offset) 8 = true :=
@@ -90,7 +96,6 @@ def SelCtx.locWords (ctx : SelCtx) (rsp : BitVec 64) : Loc Reg → List Nat
 immediate modulo `2^64`. -/
 theorem srcValue_imm (state : MachState) (value : Nat) :
     state.srcValue (.imm value) = some (BitVec.ofNat 64 value) := rfl
-
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := by
   apply BitVec.eq_of_toNat_eq; simp [wordOf]
 
@@ -174,7 +179,7 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
 
 /-- Storing a register to the spot of a location that selection accepts leaves the register's
 word in the spot and writes nothing but the spot. -/
-theorem run_storeLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachState}
+theorem run_storeLoc {state : MachState}
     (inFrame : InFrame (SelCtx.ofFn fn) frameAt state) {loc : Loc Reg} (ok : locOk fn loc = true)
     (scratch s : Reg) {value : BitVec 64} (held : state.regs s = some value) :
     ∃ next, execStraight (moveTo scratch ((SelCtx.ofFn fn).spot loc) (.loc (.reg s))) state =
@@ -208,7 +213,7 @@ theorem run_storeLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachSt
 
 /-- Moving a source to the spot of a location, as the pattern of `mov` does, leaves the source's
 word in the spot and writes nothing but the spot and `r11`. -/
-theorem run_moveLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachState}
+theorem run_moveLoc {state : MachState}
     (inFrame : InFrame (SelCtx.ofFn fn) frameAt state) {dst : Loc Reg} (ok : locOk fn dst = true)
     (src : Lin.Operand (Loc Reg)) {value : BitVec 64}
     (held : state.srcValue ((SelCtx.ofFn fn).src src) = some value) :
@@ -253,7 +258,7 @@ theorem run_moveLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachSta
     · exact through _ held (by simp [SelCtx.src, SelCtx.spot, moveTo])
 
 /-- A location the code writes neither as a register nor in a word keeps its spot's word. -/
-theorem spotValue_kept {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state next : MachState}
+theorem spotValue_kept {state next : MachState}
     {regs : List Reg} {words : List Nat} (inFrame : InFrame (SelCtx.ofFn fn) frameAt state)
     (writes : Writes regs words state next) (noRsp : Reg.rsp ∉ regs) {loc : Loc Reg}
     (ok : locOk fn loc = true) (notReg : ∀ r, loc = .reg r → r ∉ regs)
@@ -303,7 +308,7 @@ theorem defsOf_written (instr : Lin.Instr (Loc Reg)) {r : Reg}
   | _ => simp [Backend.defsOf] at h
 
 /-- A callee-saved register an instruction writes is saved by the prologue. -/
-theorem defsOf_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
+theorem defsOf_saved {pc : Nat}
     (at_ : fn.code[pc]? = some instr) {r : Reg} (h : Loc.reg r ∈ Backend.defsOf instr)
     (callee : r ∈ calleeSaved) : r ∈ (SelCtx.ofFn fn).frame.savedRegs := by
   show r ∈ savedRegsOf calleeSaved fn
@@ -314,8 +319,7 @@ theorem defsOf_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {instr : Lin.Instr (Loc 
 new Lin state has the same memory and events, its next instruction is a successor of the
 instruction, the instruction's destinations hold their new words and every other location keeps
 its word, the state after the pattern agrees with it. -/
-theorem agrees_step {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin lin' : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
+theorem agrees_step {lin' : Lin.State (Loc Reg) 64} {mach' : MachState}
     {regs : List Reg} {words : List Nat} (sel : select fn = .ok instrs)
     (agrees : Agrees (SelCtx.ofFn fn) frameAt lin mach) (at_ : fn.code[lin.pc]? = some instr)
     (succ : lin'.pc ∈ Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr))
@@ -384,7 +388,7 @@ theorem toAluSrc_plain {scratch : Reg} (src : Src) (hs : scratch ≠ .rsp) :
   · simp only [toAluSrc]; split <;> simp [Instr.plain, Instr.isStraight, Instr.keepsRsp, hs]
 
 /-- The spot of a location selection accepts is not `rsp`. -/
-theorem spot_not_rsp {fn : Lin.Fn (Loc Reg)} {loc : Loc Reg} (ok : locOk fn loc = true) :
+theorem spot_not_rsp {loc : Loc Reg} (ok : locOk fn loc = true) :
     ∀ d, (SelCtx.ofFn fn).spot loc = .reg d → d ≠ .rsp := by
   intro d h
   cases loc with
@@ -394,15 +398,15 @@ theorem spot_not_rsp {fn : Lin.Fn (Loc Reg)} {loc : Loc Reg} (ok : locOk fn loc 
   | stack n => simp [SelCtx.spot] at h
 
 /-- A location selection accepts is not a scratch register. -/
-theorem locOk_reg {fn : Lin.Fn (Loc Reg)} {r : Reg} (ok : locOk fn (.reg r) = true) :
+theorem locOk_reg {r : Reg} (ok : locOk fn (.reg r) = true) :
     r ≠ .rsp ∧ r ≠ .rbp ∧ r ≠ .r10 ∧ r ≠ .r11 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp [locOk, reservedRegs] at ok
 
 /-! ## Operands -/
 
 /-- An operand whose locations are live holds Lin's word in the machine. -/
-theorem Agrees.srcValue {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (agrees : Agrees ctx frameAt lin mach) (op : Lin.Operand (Loc Reg))
+theorem Agrees.srcValue {ctx : SelCtx}
+    (agrees : Agrees ctx frameAt lin mach) (op : Lin.Operand (Loc Reg))
     (live : ∀ loc, op = .loc loc → (ctx.live.liveBefore lin.pc).contains (locIndex loc) = true) :
     mach.srcValue (ctx.src op) = some (op.eval lin.vals) := by
   cases op with
@@ -410,7 +414,7 @@ theorem Agrees.srcValue {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc
   | imm value => rfl
 
 /-- An operand the code does not write keeps its word. -/
-theorem srcValue_kept {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state next : MachState}
+theorem srcValue_kept {state next : MachState}
     {regs : List Reg} {words : List Nat} (inFrame : InFrame (SelCtx.ofFn fn) frameAt state)
     (writes : Writes regs words state next) (noRsp : Reg.rsp ∉ regs) {op : Lin.Operand (Loc Reg)}
     (ok : ∀ loc, op = .loc loc → locOk fn loc = true)
@@ -441,10 +445,15 @@ structure StepAt (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (frameAt : FrameA
   /-- the next pattern starts after it -/
   next : patternStart fn (lin.pc + 1) = patternStart fn lin.pc + pat.length
 
+/-- What each case of the step concludes: `stepCode` runs from the pattern of `lin`'s instruction,
+in `mach`, to the pattern of `lin'`'s, in a state that agrees with `lin'`. -/
+def Reaches (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (frameAt : FrameAt)
+    (lin lin' : Lin.State (Loc Reg) 64) (mach : MachState) : Prop :=
+  ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+    (patternStart fn lin'.pc) mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach'
+
 /-- Every location an instruction reads is live before it. -/
-theorem StepAt.reads {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {loc : Loc Reg}
+theorem StepAt.reads (h : StepAt fn instrs frameAt lin mach instr pat) {loc : Loc Reg}
     (mem : loc ∈ Backend.usesOf instr) :
     ((SelCtx.ofFn fn).live.liveBefore lin.pc).contains (locIndex loc) = true ∧
       locOk fn loc = true :=
@@ -452,9 +461,8 @@ theorem StepAt.reads {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fr
   ⟨live, live_locOk (select_ok h.sel) live⟩
 
 /-- An operand the instruction reads holds Lin's word in the machine. -/
-theorem StepAt.srcValue {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc Reg))
+theorem StepAt.srcValue
+    (h : StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc Reg))
     (mem : ∀ loc, op = .loc loc → loc ∈ Backend.usesOf instr) :
     mach.srcValue ((SelCtx.ofFn fn).src op) = some (op.eval lin.vals) :=
   h.agrees.srcValue op fun loc e => (h.reads (mem loc e)).1
@@ -462,9 +470,7 @@ theorem StepAt.srcValue {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt :
 /-- **A straight pattern that writes one destination simulates Lin's step.** When the pattern
 runs straight through to a state that writes as `PatternWrites` says and holds `value` in the
 destination's spot, Lin's step to the next instruction with `dst` set to `value` is simulated. -/
-theorem step_def {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} {regs : List Reg} {words : List Nat}
+theorem step_def {mach' : MachState} {regs : List Reg} {words : List Nat}
     (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg} {value : BitVec 64}
     (defs : Backend.defsOf instr = [dst])
     (succ : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) = [lin.pc + 1])
@@ -472,10 +478,8 @@ theorem step_def {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
     (writes : Writes regs words mach mach')
     (pw : PatternWrites fn frameAt lin.pc instr regs words mach mach')
     (holds : mach'.spotValue ((SelCtx.ofFn fn).spot dst) = some value) :
-    ∃ mach'', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach'' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach'' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach := by
   refine ⟨mach', ?_, ?_⟩
   · rw [h.next]
     exact codeSteps_keepsRsp instrs (fun i hi => by have := plain i hi; simp_all [Instr.plain])
@@ -496,18 +500,15 @@ theorem defsOf_sub_instrLocs (instr : Lin.Instr (Loc Reg)) :
   cases instr <;> simp [Backend.defsOf, instrLocs] <;> intro loc h <;> exact .inr h
 
 /-- A location the instruction writes is one selection accepts. -/
-theorem StepAt.defOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {loc : Loc Reg}
+theorem StepAt.defOk (h : StepAt fn instrs frameAt lin mach instr pat) {loc : Loc Reg}
     (mem : loc ∈ Backend.defsOf instr) : locOk fn loc = true :=
   (select_ok h.sel).locs _ (List.mem_append_right _ (List.mem_flatMap.mpr
     ⟨instr, List.mem_of_getElem? h.get, defsOf_sub_instrLocs instr loc mem⟩))
 
 /-- A pattern that writes the scratch registers and its destination's spot writes as
 `PatternWrites` says. -/
-theorem StepAt.writesDst {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg}
+theorem StepAt.writesDst {mach' : MachState}
+    (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg}
     (mem : dst ∈ Backend.defsOf instr) :
     PatternWrites fn frameAt lin.pc instr ([.r10, .r11] ++ locRegs dst)
       ((SelCtx.ofFn fn).locWords frameAt.rsp dst) mach mach' := by
@@ -550,14 +551,10 @@ theorem successors_next (code : List (Lin.Instr Nat)) (pc : Nat) (instr : Lin.In
   cases instr <;> simp_all [Backend.successors, instrIndex]
 
 /-- **The pattern of `mov` simulates Lin's step.** -/
-theorem step_mov {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg}
-    {src : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem step_mov {dst : Loc Reg} {src : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.mov dst src) pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst (src.eval lin.vals) } mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst (src.eval lin.vals) } mach := by
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected; subst selected
   have dstOk := h.defOk (loc := dst) (by simp [Backend.defsOf])
@@ -573,7 +570,7 @@ theorem step_mov {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
 
 /-- The register a pattern computes a location's word in is a scratch register or the
 location's own, and not `rsp`. -/
-theorem resultReg_spot {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn dst = true) :
+theorem resultReg_spot {dst : Loc Reg} (ok : locOk fn dst = true) :
     resultReg ((SelCtx.ofFn fn).spot dst) ∈ [Reg.r10, .r11] ++ locRegs dst ∧
       resultReg ((SelCtx.ofFn fn).spot dst) ≠ .rsp := by
   cases dst with
@@ -582,7 +579,7 @@ theorem resultReg_spot {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn ds
 
 /-- Storing a computed word from a register to the destination's spot, after code that wrote
 registers other than `rsp` and some words, writes those and the destination. -/
-theorem run_result {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {mach mid : MachState}
+theorem run_result {mid : MachState}
     (inFrame : InFrame (SelCtx.ofFn fn) frameAt mach) {dst : Loc Reg} (ok : locOk fn dst = true)
     {regs : List Reg} {words : List Nat} (computed : Writes regs words mach mid)
     (noRsp : Reg.rsp ∉ regs) (s : Reg) {value : BitVec 64} (held : mid.regs s = some value) :
@@ -602,16 +599,11 @@ theorem SelCtx.disp_ok {ctx : SelCtx} {offset : Nat} {disp : Int} (h : ctx.disp 
   · cases h
 
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
-theorem step_frameAddr {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {offset : Nat}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach (.frameAddr dst offset) pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1,
-                   vals := Lin.setVal lin.vals dst
-                     (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) }
-        mach' := by
+theorem step_frameAddr {dst : Loc Reg} {offset : Nat}
+    (h : StepAt fn instrs frameAt lin mach (.frameAddr dst offset) pat) :
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals :=
+        Lin.setVal lin.vals dst (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) } mach := by
   have selected := h.selected
   simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
   split at selected
@@ -678,16 +670,12 @@ theorem addr_effective {state : MachState} {base : Reg} {word : BitVec 64} (offs
   simp [MachState.addr, held, effectiveAddr]
 
 /-- **The pattern of `load` simulates Lin's step.** -/
-theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {width : Width}
-    {addr : Lin.Operand (Loc Reg)} {offset : Nat} {pat : List Instr}
+theorem step_load {dst : Loc Reg} {width : Width} {addr : Lin.Operand (Loc Reg)} {offset : Nat}
     (h : StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat) {value : BitVec 64}
     (load : loadWord 64 lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset) =
       some value) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach := by
   have selected := h.selected
   simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
   split at selected
@@ -736,7 +724,7 @@ theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
 
 /-- The register `toReg` brings an operand selection accepts into is its own or the scratch
 register. -/
-theorem toReg_src_reg {fn : Lin.Fn (Loc Reg)} (scratch : Reg) (op : Lin.Operand (Loc Reg))
+theorem toReg_src_reg (scratch : Reg) (op : Lin.Operand (Loc Reg))
     (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
     (toReg scratch ((SelCtx.ofFn fn).src op)).reg = scratch ∨
       ∃ r, op = .loc (.reg r) ∧ (toReg scratch ((SelCtx.ofFn fn).src op)).reg = r ∧
@@ -746,37 +734,32 @@ theorem toReg_src_reg {fn : Lin.Fn (Loc Reg)} (scratch : Reg) (op : Lin.Operand 
   all_goals exact .inl rfl
 
 /-- A spill slot of the frame is private to it. -/
-theorem spill_private {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt) {n : Nat}
-    (ok : n < fn.stackSlots) :
+theorem spill_private (frameAt : FrameAt) {n : Nat} (ok : n < fn.stackSlots) :
     frameAt.Private (SelCtx.ofFn fn).frame (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) := by
   have := spill_fits fn ok
   exact ⟨by omega, by omega⟩
 
 /-- An operand the instruction reads names a location selection accepts, so not a scratch
 register. -/
-theorem StepAt.operandOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc Reg))
+theorem StepAt.operandOk
+    (h : StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc Reg))
     (mem : ∀ loc, op = .loc loc → loc ∈ Backend.usesOf instr) :
     ∀ loc, op = .loc loc → locOk fn loc = true :=
   fun loc e => (h.reads (mem loc e)).2
 
 /-- An operand selection accepts is not in the scratch registers. -/
-theorem operand_not_scratch {fn : Lin.Fn (Loc Reg)} {op : Lin.Operand (Loc Reg)}
+theorem operand_not_scratch {op : Lin.Operand (Loc Reg)}
     (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
     ∀ r, op = .loc (.reg r) → r ∉ [Reg.r10, .r11] := by
   intro r e; have := locOk_reg (ok _ e); simp [this.2.2.1, this.2.2.2]
 
 /-- **The pattern of `store` simulates Lin's step.** -/
-theorem step_store {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {width : Width}
-    {addr : Lin.Operand (Loc Reg)} {offset : Nat} {src : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem step_store {width : Width}
+    {addr : Lin.Operand (Loc Reg)} {offset : Nat} {src : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.store width addr offset src) pat) {linMem : Memory}
     (store : storeWord lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset)
       (src.eval lin.vals) = some linMem) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1, mem := linMem } mach' := by
+    Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
   have selected := h.selected
   simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
   split at selected
@@ -847,9 +830,8 @@ theorem step_store {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
 
 /-- A pattern that writes only scratch registers keeps agreement across a Lin step that writes no
 location and goes to a successor. -/
-theorem agrees_flow {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin lin' : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} {regs : List Reg} (h : StepAt fn instrs frameAt lin mach instr pat)
+theorem agrees_flow {lin' : Lin.State (Loc Reg) 64} {mach' : MachState}
+    {regs : List Reg} (h : StepAt fn instrs frameAt lin mach instr pat)
     (noDefs : Backend.defsOf instr = [])
     (succ : lin'.pc ∈ Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr))
     (vals : lin'.vals = lin.vals) (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world)
@@ -863,19 +845,13 @@ theorem agrees_flow {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
     (by simp [noDefs]) (fun loc _ => by rw [vals])
 
 /-- The bound on `rsp` at the start of a pattern. -/
-theorem StepAt.bound {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) :
+theorem StepAt.bound (h : StepAt fn instrs frameAt lin mach instr pat) :
     ∃ r, mach.regs .rsp = some r ∧ frameAt.low ≤ r.toNat ∧ r.toNat ≤ frameAt.top :=
   ⟨frameAt.rsp, h.agrees.rsp, h.agrees.stackWritable.1, by have := h.agrees.frameTop; omega⟩
 
 /-- **The pattern of a label simulates Lin's step.** -/
-theorem step_label {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {l : Nat} {pat : List Instr}
-    (h : StepAt fn instrs frameAt lin mach (.label l) pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1 } mach' := by
+theorem step_label {l : Nat} (h : StepAt fn instrs frameAt lin mach (.label l) pat) :
+    Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1 } mach := by
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected; subst selected
   have at0 : instrs[patternStart fn lin.pc]? = some (.label l) := by simpa using h.at_ 0 (by simp)
@@ -885,12 +861,8 @@ theorem step_label {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
     (Writes.refl mach) (by simp)
 
 /-- **The pattern of a tick, which is empty, simulates Lin's step.** -/
-theorem step_tick {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {n : Nat} {pat : List Instr}
-    (h : StepAt fn instrs frameAt lin mach (.tick n) pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1, cost := lin.cost + n } mach' := by
+theorem step_tick {n : Nat} (h : StepAt fn instrs frameAt lin mach (.tick n) pat) :
+    Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, cost := lin.cost + n } mach := by
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected; subst selected
   refine ⟨mach, by rw [h.next]; exact .refl _ _, ?_⟩
@@ -898,31 +870,24 @@ theorem step_tick {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
     (Writes.refl mach) (by simp)
 
 /-- A jump lands where Lin's jump goes. -/
-theorem stepCode_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
+theorem stepCode_jmp (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
     (named : l ∈ instrLabels instr) {q : Nat} (found : Lin.findLabel fn.code l = some q)
     {i : Nat} (at_ : instrs[i]? = some (.jmp l)) (state : MachState) :
     stepCode instrs i state = some { pc := patternStart fn q, state } := by
   simp [stepCode, at_, labelIndex_lin h.sel h.get named found]
 
 /-- The successors of a jump include its target. -/
-theorem target_successor {fn : Lin.Fn (Loc Reg)} {l q : Nat}
-    (found : Lin.findLabel fn.code l = some q) :
+theorem target_successor {l q : Nat} (found : Lin.findLabel fn.code l = some q) :
     q ∈ (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
   simp [SelCtx.ofFn, liveInfo, findLabel_instrIndex, found]
 
 /-- **A pattern that is one jump simulates Lin's jump.** -/
-theorem step_jump {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
+theorem step_jump (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
     (shape : pat = [.jmp l]) (named : l ∈ instrLabels instr) (noDefs : Backend.defsOf instr = [])
     (succs : (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList ⊆
       Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr)) {q : Nat}
     (found : Lin.findLabel fn.code l = some q) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn q) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := q } mach' := by
+    Reaches fn instrs frameAt lin { lin with pc := q } mach := by
   subst shape
   refine ⟨mach, .step _ _ _ _ _ h.bound
     (stepCode_jmp h named found (by simpa using h.at_ 0 (by simp)) mach) (.refl _ _), ?_⟩
@@ -930,13 +895,9 @@ theorem step_jump {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
     (by simp)
 
 /-- **The pattern of a jump simulates Lin's step.** -/
-theorem step_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {l : Nat} {pat : List Instr}
-    (h : StepAt fn instrs frameAt lin mach (.jmp l) pat) {q : Nat}
+theorem step_jmp {l : Nat} (h : StepAt fn instrs frameAt lin mach (.jmp l) pat) {q : Nat}
     (found : Lin.findLabel fn.code l = some q) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn q) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := q } mach' := by
+    Reaches fn instrs frameAt lin { lin with pc := q } mach := by
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected
   exact step_jump h selected.symm (by simp [instrLabels]) rfl
@@ -975,14 +936,11 @@ structure CondBranch (fn : Lin.Fn (Loc Reg)) (lin lin' : Lin.State (Loc Reg) 64)
 /-- **A conditional jump simulates Lin's branch.** When the pattern is straight code that writes
 only scratch registers and leaves the flags so that `jcc c l` takes the branch exactly when Lin
 does, the pattern goes where Lin goes. -/
-theorem step_cond {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin lin' : Lin.State (Loc Reg) 64} {mach mid : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat pre : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat} {c : Cond}
+theorem step_cond {lin' : Lin.State (Loc Reg) 64} {mid : MachState}
+    {pre : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat} {c : Cond}
     {taken : Bool} (shape : pat = pre ++ [.jcc c l]) (ran : CondRan pre mach mid c taken)
     (branch : CondBranch fn lin lin' instr l taken) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn lin'.pc) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
+    Reaches fn instrs frameAt lin lin' mach := by
   obtain ⟨plain, ran, ⟨regs, writes, scratch⟩, holds⟩ := ran
   obtain ⟨named, noDefs, succs, target, vals, mem, world⟩ := branch
   subst shape
@@ -1020,14 +978,11 @@ theorem testRR_ne (value : BitVec 64) :
   cases h : value == 0#64 <;> simp_all [beq_iff_eq]
 
 /-- **The pattern of `jnz` simulates Lin's step.** -/
-theorem step_jnz {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {cond : Lin.Operand (Loc Reg)} {l : Nat}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach (.jnz cond l) pat) {next : Nat}
+theorem step_jnz {cond : Lin.Operand (Loc Reg)} {l : Nat}
+    (h : StepAt fn instrs frameAt lin mach (.jnz cond l) pat) {next : Nat}
     (taken : cond.eval lin.vals ≠ 0 → Lin.findLabel fn.code l = some next)
     (fallen : cond.eval lin.vals = 0 → next = lin.pc + 1) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn next) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := next } mach' := by
+    Reaches fn instrs frameAt lin { lin with pc := next } mach := by
   have selected := h.selected
   have succs : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex (.jnz cond l)) =
       (lin.pc + 1) :: (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
@@ -1081,9 +1036,7 @@ theorem step_jnz {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
 /-- Two operands brought into registers for a comparison or an operation: the left into `r11`
 or its register, the right into `r10`, its register or an immediate, both holding Lin's words, and
 nothing written but the scratch registers. -/
-theorem run_operands {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat)
+theorem run_operands (h : StepAt fn instrs frameAt lin mach instr pat)
     (lhs rhs : Lin.Operand (Loc Reg)) (lhsUsed : ∀ loc, lhs = .loc loc → loc ∈ Backend.usesOf instr)
     (rhsUsed : ∀ loc, rhs = .loc loc → loc ∈ Backend.usesOf instr) :
     ∃ m1 m2, execStraight (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code mach = some m1 ∧
@@ -1114,7 +1067,7 @@ theorem toReg_plain_r11 (src : Src) : ∀ i ∈ (toReg .r11 src).code, i.plain =
   toReg_plain src (by decide)
 
 /-- The left operand's register is not `rsp`. -/
-theorem toReg_not_rsp {fn : Lin.Fn (Loc Reg)} (op : Lin.Operand (Loc Reg))
+theorem toReg_not_rsp (op : Lin.Operand (Loc Reg))
     (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
     (toReg .r11 ((SelCtx.ofFn fn).src op)).reg ≠ .rsp := by
   rcases toReg_src_reg (fn := fn) .r11 op ok with e | ⟨r, e, e', rok⟩
@@ -1122,16 +1075,12 @@ theorem toReg_not_rsp {fn : Lin.Fn (Loc Reg)} (op : Lin.Operand (Loc Reg))
   · rw [e']; exact (locOk_reg rok).1
 
 /-- **The pattern of `jcmp` simulates Lin's step.** -/
-theorem step_jcmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {cmp : Lin.Cmp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {l : Nat} {pat : List Instr}
+theorem step_jcmp {cmp : Lin.Cmp} {lhs rhs : Lin.Operand (Loc Reg)} {l : Nat}
     (h : StepAt fn instrs frameAt lin mach (.jcmp cmp lhs rhs l) pat) {next : Nat}
     (taken : cmp.eval (lhs.eval lin.vals) (rhs.eval lin.vals) = true →
       Lin.findLabel fn.code l = some next)
     (fallen : cmp.eval (lhs.eval lin.vals) (rhs.eval lin.vals) = false → next = lin.pc + 1) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn next) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := next } mach' := by
+    Reaches fn instrs frameAt lin { lin with pc := next } mach := by
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected
   have used : ∀ op : Lin.Operand (Loc Reg), (op = lhs ∨ op = rhs) →
@@ -1183,9 +1132,7 @@ structure BinRan (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (pc : Nat) (mach : 
   plain : ∀ i ∈ pat, i.plain = true
 
 /-- The facts about the operands of a binary operation at the start of its pattern. -/
-theorem StepAt.binOperands {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem StepAt.binOperands {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) :
     (∀ loc, lhs = .loc loc → loc ∈ Backend.usesOf (Lin.Instr.bin dst op lhs rhs)) ∧
       (∀ loc, rhs = .loc loc → loc ∈ Backend.usesOf (Lin.Instr.bin dst op lhs rhs)) ∧
@@ -1196,9 +1143,7 @@ theorem StepAt.binOperands {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameA
 
 /-- The left operand moved into a register and an ALU operation applied with the right operand,
 when the register is not `r10` and the right operand does not read it. -/
-theorem run_aluCore {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat)
+theorem run_aluCore (h : StepAt fn instrs frameAt lin mach instr pat)
     (lhs rhs : Lin.Operand (Loc Reg)) (lhsUsed : ∀ loc, lhs = .loc loc → loc ∈ Backend.usesOf instr)
     (rhsUsed : ∀ loc, rhs = .loc loc → loc ∈ Backend.usesOf instr) (t : Reg) (t10 : t ≠ .r10)
     (tRsp : t ≠ .rsp) (rhsNot : ∀ r, rhs = .loc (.reg r) → r ≠ t) (aluOp : AluOp) {value : BitVec 64}
@@ -1238,14 +1183,12 @@ theorem aluInstr_plain (op : AluOp) {t : Reg} (operand : AluSrc) (ht : t ≠ .rs
   cases operand <;> simp [aluInstr, Instr.plain, Instr.isStraight, Instr.keepsRsp, ht]
 
 /-- The finishing store of a pattern is plain. -/
-theorem finish_plain {fn : Lin.Fn (Loc Reg)} {dst : Loc Reg} (ok : locOk fn dst = true) (s : Reg) :
+theorem finish_plain {dst : Loc Reg} (ok : locOk fn dst = true) (s : Reg) :
     ∀ i ∈ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg s)), i.plain = true :=
   moveTo_plain _ (by decide) (spot_not_rsp ok)
 
 /-- **The ALU pattern computes Lin's operation into the destination.** -/
-theorem bin_alu {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem bin_alu {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {aluOp : AluOp}
     (hop : aluOpOf op = some aluOp)
     (shape : pat = selectAlu aluOp ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
@@ -1294,9 +1237,8 @@ theorem bin_alu {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
 
 /-- A word computed into `r11` by straight code that writes only scratch registers, then stored
 to the destination, is what `BinRan` asks. -/
-theorem binRan_r11 {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach m : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat pre : List Instr} {regs : List Reg}
+theorem binRan_r11 {m : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pre : List Instr} {regs : List Reg}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat)
     (shape : pat = pre ++ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg .r11)))
     (plain : ∀ i ∈ pre, i.plain = true) (run : execStraight pre mach = some m)
@@ -1318,9 +1260,7 @@ theorem binRan_r11 {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
     · exact finish_plain dstOk .r11 i hi
 
 /-- **The multiplication pattern computes Lin's product.** -/
-theorem bin_mul {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem bin_mul {dst : Loc Reg} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst .mul lhs rhs) pat)
     (shape : pat = selectMul ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
       ((SelCtx.ofFn fn).src rhs)) :
@@ -1356,9 +1296,7 @@ theorem bin_mul {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt
   · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
 
 /-- **The comparison pattern computes Lin's comparison as a word.** -/
-theorem bin_setcc {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem bin_setcc {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {cond : Cond}
     (hop : condOfBinOp op = some cond)
     (shape : pat = selectSetcc cond ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs)
@@ -1407,9 +1345,7 @@ theorem shiftI_value (sop : ShiftOp) (op : BinOp) (hop : (op = .shl ∧ sop = .s
   · rw [same]; exact shiftOp_shr value _ flags
 
 /-- **The pattern of a shift by an immediate computes Lin's shift.** -/
-theorem bin_shiftI {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs : Lin.Operand (Loc Reg)} {count : Nat} {pat : List Instr}
+theorem bin_shiftI {dst : Loc Reg} {op : BinOp} {lhs : Lin.Operand (Loc Reg)} {count : Nat}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs (.imm count)) pat) {sop : ShiftOp}
     (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr))
     (shape : pat = moveTo .r11 (.reg .r11) ((SelCtx.ofFn fn).src lhs) ++
@@ -1435,15 +1371,13 @@ theorem bin_shiftI {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
   · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
 
 /-- The spot of a location is a register exactly when the location is that register. -/
-theorem spot_isReg {fn : Lin.Fn (Loc Reg)} (dst : Loc Reg) (r : Reg) :
+theorem spot_isReg (dst : Loc Reg) (r : Reg) :
     ((SelCtx.ofFn fn).spot dst).isReg r = true ↔ dst = .reg r := by
   cases dst <;> simp [SelCtx.spot, Spot.isReg]
 
 /-- A register the pattern at `pc` must give back is live before the instruction, so it holds
 its Lin word, and it is not the destination. -/
-theorem StepAt.keptHeld {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg}
+theorem StepAt.keptHeld (h : StepAt fn instrs frameAt lin mach instr pat) {dst : Loc Reg}
     (defs : Backend.defsOf instr = [dst])
     (falls : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) = [lin.pc + 1])
     {r : Reg} (keep : (SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) r = true) :
@@ -1485,9 +1419,7 @@ theorem run_shiftCL {state : MachState} {x y : BitVec 64} (src : Src) (sop : Shi
 
 /-- **The pattern of a shift by a register computes Lin's shift**, giving `rcx` back when it is
 live after the instruction. -/
-theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem bin_shiftCL {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {sop : ShiftOp}
     (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr)) {keep : Bool}
     (hkeep : keep = (SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) .rcx)
@@ -1594,8 +1526,7 @@ theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
 /-- A pattern that writes its destination writes as `PatternWrites` says with more registers,
 each neither `rsp` nor callee-saved and each the destination, dead after the instruction or given
 back. -/
-theorem PatternWrites.withRegs {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {pc : Nat}
-    {instr : Lin.Instr (Loc Reg)} {regs : List Reg} {words : List Nat} {mach mach' : MachState}
+theorem PatternWrites.withRegs {pc : Nat} {regs : List Reg} {words : List Nat} {mach' : MachState}
     (pw : PatternWrites fn frameAt pc instr regs words mach mach') (extra : List Reg)
     (extraOk : ∀ r ∈ extra, r ≠ .rsp ∧ r ∉ calleeSaved ∧ (Loc.reg r ∈ Backend.defsOf instr ∨
       (SelCtx.ofFn fn).live.regLiveAfter pc r = false ∨ mach'.regs r = mach.regs r)) :
@@ -1619,8 +1550,7 @@ theorem PatternWrites.withRegs {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {pc :
 
 /-- A pattern that writes its destination writes as `PatternWrites` says with more words, each
 private to the frame and below every spill slot. -/
-theorem PatternWrites.withWords {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {pc : Nat}
-    {instr : Lin.Instr (Loc Reg)} {regs : List Reg} {words : List Nat} {mach mach' : MachState}
+theorem PatternWrites.withWords {pc : Nat} {regs : List Reg} {words : List Nat} {mach' : MachState}
     (pw : PatternWrites fn frameAt pc instr regs words mach mach') (extra : List Nat)
     (extraOk : ∀ w ∈ extra, frameAt.Private (SelCtx.ofFn fn).frame w ∧
       ∀ n, w + 8 ≤ frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) :
@@ -1635,16 +1565,13 @@ theorem PatternWrites.withWords {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {pc 
 
 /-- **A binary operation that falls through simulates Lin's step** once its pattern computes
 Lin's word into the destination. -/
-theorem step_binRan {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr} {extra : List Reg} {value : BitVec 64}
+theorem step_binRan {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {extra : List Reg} {value : BitVec 64}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat)
     (ran : BinRan fn frameAt lin.pc mach pat dst extra value)
     (extraOk : ∀ r ∈ extra, r ≠ .rsp ∧ r ∉ calleeSaved) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach := by
   obtain ⟨⟨next, run, holds, writes, kept⟩, plain⟩ := ran
   have mem : dst ∈ Backend.defsOf (Lin.Instr.bin dst op lhs rhs) := by simp [Backend.defsOf]
   refine step_def h (by simp [Backend.defsOf]) (successors_next _ _ _ trivial) plain run
@@ -1659,9 +1586,7 @@ theorem step_binRan {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
 /-! ## Division -/
 
 /-- A function that divides has its save slots. -/
-theorem StepAt.saveSlots {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat)
+theorem StepAt.saveSlots (h : StepAt fn instrs frameAt lin mach instr pat)
     (needs : needsSaveSlots instr = true) :
     (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length := by
   have : fn.code.any needsSaveSlots = true :=
@@ -1674,7 +1599,7 @@ def saveAddr (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (r : Reg) : Nat :=
 
 /-- The save slot of a register of `saveOrder` is private to the frame and below every spill
 slot. -/
-theorem save_private {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt)
+theorem save_private (frameAt : FrameAt)
     (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) {r : Reg} (hr : r ∈ saveOrder) :
     frameAt.Private (SelCtx.ofFn fn).frame (saveAddr fn frameAt r) ∧
       (∀ n, saveAddr fn frameAt r + 8 ≤ frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) ∧
@@ -1687,7 +1612,7 @@ theorem save_private {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt)
       slots, saveOrder, List.length_cons, List.length_nil] at * <;> omega
 
 /-- The save slots of two registers of `saveOrder` do not overlap. -/
-theorem saveAddr_apart {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt) {r r' : Reg}
+theorem saveAddr_apart (frameAt : FrameAt) {r r' : Reg}
     (hr : r ∈ saveOrder) (hr' : r' ∈ saveOrder) (ne : r ≠ r') :
     saveAddr fn frameAt r + 8 ≤ saveAddr fn frameAt r' ∨
       saveAddr fn frameAt r' + 8 ≤ saveAddr fn frameAt r := by
@@ -1700,8 +1625,7 @@ theorem saveAddr_apart {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt) {r r' : Reg}
 
 /-- **Storing kept registers to their save slots** leaves each register's word in its slot and
 writes nothing but the slots. -/
-theorem run_saves {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
-    (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) :
+theorem run_saves (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) :
     ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ∈ saveOrder) → kept.Nodup →
       InFrame (SelCtx.ofFn fn) frameAt state → (∀ r ∈ kept, (state.regs r).isSome) →
       ∃ next, execStraight (kept.map fun r => .store64 ((SelCtx.ofFn fn).saveMem r) r) state =
@@ -1749,7 +1673,7 @@ theorem run_saves {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
 
 /-- **Loading kept registers back from their save slots** gives each its slot's word and writes
 nothing but those registers. -/
-theorem run_restores {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} (value : Reg → BitVec 64) :
+theorem run_restores {frameAt : FrameAt} (value : Reg → BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ≠ .rsp) → kept.Nodup →
       (∀ r ∈ kept, state.load 8 ((SelCtx.ofFn fn).saveMem r) = some (value r)) →
       ∃ next, execStraight (kept.map fun r => .load64 r ((SelCtx.ofFn fn).saveMem r)) state =
@@ -1758,7 +1682,7 @@ theorem run_restores {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} (value : Reg �
   | r :: rest, state, notRsp, distinct, loads => by
     let first : MachState := { state.setReg r (value r) with rip := state.rip }
     have writes1 : Writes [r] [] state first := Writes.setRegRip _ _ _ _
-    obtain ⟨next, run, writes, held⟩ := run_restores (fn := fn) (frameAt := frameAt) value rest first
+    obtain ⟨next, run, writes, held⟩ := run_restores (frameAt := frameAt) value rest first
       (fun r' h => notRsp r' (by simp [h])) (List.nodup_cons.mp distinct).2 (fun r' h => by
         rw [← loads r' (by simp [h])]
         simp only [MachState.load, MachState.addr, SelCtx.saveMem, Frame.saveMem,
@@ -1775,18 +1699,15 @@ theorem run_restores {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} (value : Reg �
       · exact held r' h
 
 /-- The bound on `rsp` of a state whose `rsp` is the body's. -/
-theorem StepAt.boundOf {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {state : MachState}
+theorem StepAt.boundOf (h : StepAt fn instrs frameAt lin mach instr pat) {state : MachState}
     (rsp : state.regs .rsp = some frameAt.rsp) :
     ∃ r, state.regs .rsp = some r ∧ frameAt.low ≤ r.toNat ∧ r.toNat ≤ frameAt.top :=
   ⟨frameAt.rsp, rsp, h.agrees.stackWritable.1, by have := h.agrees.frameTop; omega⟩
 
 /-- A plain piece in the middle of a pattern runs in `stepCode` from its index to the index
 after it. -/
-theorem StepAt.runPiece {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {pre piece post : List Instr}
+theorem StepAt.runPiece
+    (h : StepAt fn instrs frameAt lin mach instr pat) {pre piece post : List Instr}
     (split : pat = pre ++ piece ++ post) (plain : ∀ i ∈ piece, i.plain = true)
     {state next : MachState} (rsp : state.regs .rsp = some frameAt.rsp)
     (ran : execStraight piece state = some next) :
@@ -1802,9 +1723,7 @@ theorem StepAt.runPiece {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt :
     (h.boundOf rsp) ran
 
 /-- The instruction just after a prefix of a pattern. -/
-theorem StepAt.atSplit {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {pre post : List Instr}
+theorem StepAt.atSplit (h : StepAt fn instrs frameAt lin mach instr pat) {pre post : List Instr}
     {i : Instr} (split : pat = pre ++ i :: post) :
     instrs[patternStart fn lin.pc + pre.length]? = some i := by
   have := h.at_ pre.length (by rw [split]; simp)
@@ -1813,17 +1732,12 @@ theorem StepAt.atSplit {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : 
 /-- **The pattern of a division simulates Lin's step.** It keeps `rax` and `rdx` in their save
 slots when they are live after it, jumps over the division when the divisor is zero, which
 leaves the divisor, zero, as Lin's result, and otherwise divides. -/
-theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem step_div {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat)
     (hop : op = .udiv ∨ op = .urem) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1,
-                   vals := Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) }
-        mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals :=
+        Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) } mach := by
   obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
   have lhsOk := h.operandOk lhs lhsUsed
   have slots := h.saveSlots (by rcases hop with rfl | rfl <;> rfl)
@@ -1914,7 +1828,7 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
           next := by
     intro t regs inRegs writesT resultT savedT
     have noRsp : Reg.rsp ∉ regs := fun e => by rcases inRegs _ e with e | e | e <;> cases e
-    obtain ⟨t2, run4, writes4, restored⟩ := run_restores (fn := fn) (frameAt := frameAt)
+    obtain ⟨t2, run4, writes4, restored⟩ := run_restores (frameAt := frameAt)
       (fun r => lin.vals (.reg r)) kept t (fun r hr => (keptRegs r hr).1) keptNodup savedT
     have result2 : t2.regs .r11 = some (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
       rw [writes4.regs _ (fun e => (keptRegs _ e).2.1 rfl)]; exact resultT
@@ -2055,19 +1969,14 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
       simpa [Nat.add_assoc] using this
 
 /-- **The pattern of a shift simulates Lin's step.** -/
-theorem step_shift {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem step_shift {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) {sop : ShiftOp}
     (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr))
     (selected : selectShift ((SelCtx.ofFn fn).keeps lin.pc ((SelCtx.ofFn fn).spot dst) .rcx) sop
       ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src lhs) ((SelCtx.ofFn fn).src rhs) = pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1,
-                   vals := Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) }
-        mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals :=
+        Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) } mach := by
   cases rhs with
   | imm count =>
     exact step_binRan h (bin_shiftI h hop (by simpa [selectShift, SelCtx.src] using selected.symm))
@@ -2077,16 +1986,11 @@ theorem step_shift {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
       (by simp [calleeSaved])
 
 /-- **The pattern of a binary operation simulates Lin's step.** -/
-theorem step_bin {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
-    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
-    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr}
+theorem step_bin {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat) :
-    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
-        (patternStart fn (lin.pc + 1)) mach' ∧
-      Agrees (SelCtx.ofFn fn) frameAt
-        { lin with pc := lin.pc + 1,
-                   vals := Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) }
-        mach' := by
+    Reaches fn instrs frameAt lin
+      { lin with pc := lin.pc + 1, vals :=
+        Lin.setVal lin.vals dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) } mach := by
   have selected := h.selected
   simp only [selectInstr, selectBin, Except.ok.injEq] at selected
   cases op
@@ -2106,8 +2010,7 @@ theorem selectStep :
     (calls : CallEnv 64) (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64)
     (mach : MachState),
     select fn = .ok instrs →
-    Agrees (SelCtx.ofFn fn) frameAt lin mach →
-    (fn.code[lin.pc]?).any isStraight = true →
+    Agrees (SelCtx.ofFn fn) frameAt lin mach → (fn.code[lin.pc]?).any isStraight = true →
     Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
     ∃ mach' : MachState, CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
       (patternStart fn lin'.pc) mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
