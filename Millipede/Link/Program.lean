@@ -170,7 +170,7 @@ declared by no unit, because a symbol a unit declares is Millipede code, which a
 reach with the wrong meaning. -/
 def cImportProblems (units : List CompiledUnit) : List String :=
   units.flatMap fun unit => unit.cImports.filterMap fun sym =>
-    if (declaredSymbols units).contains sym then
+    if sym ∈ declaredSymbols units then
       some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
     else if !(units.any fun other => other.object.definedGlobals.contains sym) then
       some s!"link: no object defines the C function {sym}"

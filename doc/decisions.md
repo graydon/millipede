@@ -75,8 +75,9 @@ do what a C compiler would do, and preserve modularity.
   gives what the normal form `g` gives; both name `g` but nothing of its body. Every caller's
   `denote_eq` takes `g.Agrees`, and every caller's `safe` and `contract` read `g.coreSpec`, so a
   call to an import is proved exactly as a call within the module (DECISIONS 17).
-  `scripts/test-multimodule.sh` checks both sides: the cross-module caller is proved, and a
-  definition whose value carries a fact about a body is refused.
+  `scripts/test-multimodule.sh` checks both sides for each of the two: the cross-module caller's
+  `denote_eq`, `safe` and `contract` are proved, and a hand-written `Agrees` or `coreSpec` of the
+  exempt type whose value carries a fact about a body is refused.
 - A value that must be known before the program runs, such as an array's length, a constant used
   as a literal, the bound of `min` or a written cost, is evaluated with every definition unfolded,
   which sees through the seal on a body. `reduceStatic` therefore refuses a value whose constants
@@ -109,6 +110,13 @@ do what a C compiler would do, and preserve modularity.
   every Lean file but the elaborator and the audit's own reader of claims,
   `scripts/lib/Statements.lean`. The two negative tests in `Examples/MultiImporter.lean` that
   used `#eval` now use a definition and an `example`.
+- The scanners read every file they are meant to. The hourly audit showed that a path with a
+  non-ASCII character or whitespace was quoted or split and so skipped, that a symbolic link
+  replaced by a file escaped the per-file checks of a commit, and that `runFrontend` and other
+  spellings loaded modules unseen. Tracked paths are now plain (letters, digits and `_./+-`),
+  tracked symbolic links are refused, the per-file checks cover added, copied, modified, renamed
+  and retyped files, and the run-time loading patterns cover the `Elab` namespace, the frontend
+  and every prefix of `importModules` and `readModuleData`.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
@@ -141,12 +149,20 @@ do what a C compiler would do, and preserve modularity.
   because a call of C would reach Millipede's code with the wrong meaning, and one that no object
   defines. The compile refuses an object that defines, as a global symbol, anything its unit does
   not declare, so the linker tells Millipede's code from C's by the declarations alone. The unit
-  registry of `Millipede/Meta/` does not keep the list yet, so a unit read back from an imported
-  module lists no C function and `mp build` checks only the current module's.
+  registry keeps the list beside the object, out of the public part of a module, so a body edit
+  that adds a call of C rebuilds no importer.
 - The compile runs the type checker, the borrow checker and the check of call signatures again
   on each function after the inliner, and checks each body an imported declaration publishes
   before substituting it, because `lower` assumes the checks of the code it lowers. A C compiler
   checks the code it inlines in the same way.
+- Each toolchain says by a Boolean check, `Toolchain.syscallAgrees`, whether its model of a system
+  call agrees with Core's view of a call at a signature, and the compile refuses a system call
+  that fails it. For Linux, `Driver.linuxAgrees_sound` proves that the check implies
+  `Lower.SyscallAgrees`: `read` and `write` take their one slice as the second and third of three
+  words, and every other call passes no slice.
+- The theorem covers programs of concrete modules, which define no generic function and call no
+  instance, because the units of instances are compiled apart from the modules, by
+  `Driver.withInstances`, and `Separate` does not list them.
 
 ## Semantics and proofs
 
@@ -157,6 +173,12 @@ do what a C compiler would do, and preserve modularity.
   right depends only on the callee. A C compiler would pass the pointer through, which needs the
   borrow checker's guarantee about every caller. A function with a slice parameter or a
   reference to a linear value is not inlined, because Core cannot copy its target.
+- The inliner's statement assumes that a function's arguments hold no reference, and that the
+  functions it calls give back none when passed none. Core's evaluator follows a slice held in a
+  variable of an array type when the body indexes it, so a value of a type without references
+  that held one would make a substitute, which runs the callee's body higher in the store, read
+  another cell than the call does. The link derives the first from the arguments' encodings, as a
+  C compiler relies on the types of the values it is passed.
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
   as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
 - A function's data block is a memory region that exists from entry to return, as CompCert does.
@@ -244,7 +266,9 @@ do what a C compiler would do, and preserve modularity.
   which DECISIONS 16 allows only for `inline`.
 - A module's unit lists the instances its functions call. `Driver.withInstances` collects the
   lists of a program's units, removes duplicates, and compiles each instance once from the body
-  its owner unit holds, against the declarations of the owner and the units before it. The
+  its owner unit holds, against the owner's declarations and those its module was compiled
+  against, which the unit records, as the owner's own compile is. So an instance compiles alike
+  whatever other modules the program links and in whatever order. The
   instance's unit goes right after its owner, so it precedes every caller in link order, as the
   linker requires. Its symbol is the generic function's followed by `$` and a key for each
   argument, so duplicates coincide.
@@ -253,20 +277,43 @@ do what a C compiler would do, and preserve modularity.
   `n*T.words`. They are computed from the body by the symbolic form of the cost bound, with a
   node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
   compile of each instance checks its own cost and stack against the declaration at its
-  arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
-- A type parameter stands for a type that is not linear. A generic function is not marked
-  `inline` and calls no other generic function.
-- The Core statements of a generic function, and of a function that calls an instance, are not
-  stated yet, so their theorems about Core terms stay open and `mp build` links such a program
-  only when marked `unproved`.
+  arguments, and the generic declaration's signature against the body's, and refuses it
+  otherwise, so the bounds and the signature a caller relies on are checked facts, which
+  `Driver.compileInstance_ok` reads back. Checking each instance is cheaper to prove than a
+  theorem that the symbolic bound bounds every instance, and costs one comparison per instance.
+  Like a module's unit, an instance's unit lists the C functions its compiled body calls and its
+  object defines only the instance, so the linker refuses a C call that a Millipede symbol would
+  answer.
+- `Link.Pending.UnitBuilt.Statement` is about concrete modules only, because a call of an
+  instance has a declaration that the module's imports do not hold, so a module that calls one
+  has no `UnitBuild`. Bringing generic modules and instance units under the headline is the next
+  step of their composition.
+- A type parameter stands for a type that is not linear and is passed by value, so the
+  convention of a parameter of that type is the same at every instance. A generic function is not
+  marked `inline` and calls no other generic function.
+- The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
+  `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
+  every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
+  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  specification, and the symbolic evaluation that proves `denote_eq` of other functions proves it
+  of a generic one, with the placeholders replaced by Lean variables.
+- A caller's statements cite a generic callee's statements at the arguments of the instance it
+  calls, named after the callee's section variables, under the instance's symbol, so a call of an
+  instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
+  checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
+  and of their caller `genInit` are proved.
 
 ## Targets
 
-- The compiler stays under 50,000 lines (`scripts/loc.sh`), as WORKING.md requires. Main reached
-  49,755 with x86-64 and AArch64, so the RISC-V 64 target lands only together with a shrinking of
-  `Target/`, `Backend/` and `Object/`: factoring what the three targets share into the backend
-  layer, bundling, and removing dead code, with no statement weakened. Further targets wait for
-  room in the same way.
+- The compiler stays under 75,000 lines (`scripts/loc.sh`), proofs included, as WORKING.md
+  requires; the owner raised it from 50,000. Proofs are factored and lean on automation, and
+  state only the facts a theorem needs: many near-copies of lemmas were the failure of the
+  previous implementation. Work that grows the library comes with its shrinking: what the
+  targets share goes into the backend layer, and parallel proofs written by different agents are
+  merged.
+- On a 32-bit target a 64-bit value is passed in two words, as C does, so an extern taking a
+  `UInt64` by value is callable at every word width.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the

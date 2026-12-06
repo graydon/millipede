@@ -58,6 +58,10 @@ structure PublishedUnit where
   generics : List Core.Fn := []
   /-- the instances of generic functions the module calls, present where the object is -/
   instances : List Core.Instance := []
+  /-- the C functions the module calls, present where the object is -/
+  cImports : List String := []
+  /-- the declarations the module was compiled against, present where the object is -/
+  imports : List Core.Decl := []
   deriving Inhabited
 
 /-- The extension of published units, by module. An importing module sees the interface of each
@@ -71,7 +75,8 @@ initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap Publish
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
         entries.toArray.map fun unit =>
-          { unit with object := none, generics := [], instances := [] }
+          { unit with object := none, generics := [], instances := [], cImports := [],
+                      imports := [] }
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
   } fun _ m unit => unit.moduleName == m
 
@@ -123,8 +128,8 @@ def compileCurrentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
 def currentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
   let env ← getEnv
   match findUnit? env env.mainModule with
-  | some { interface, object := some object, generics, instances, .. } =>
-    return { interface, object, generics, instances }
+  | some { interface, object := some object, generics, instances, cImports, imports, .. } =>
+    return { interface, object, generics, instances, cImports, imports }
   | _ => compileCurrentUnit ref
 
 /-- `mp unit` compiles the current module and publishes its unit. -/
@@ -147,7 +152,8 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
       (expose := true)
   modifyEnv fun env => unitExt.addEntry env
     { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
-      object := some unit.object, generics := unit.generics, instances := unit.instances }
+      object := some unit.object, generics := unit.generics, instances := unit.instances,
+      cImports := unit.cImports, imports := unit.imports }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
   let path := stx[3].isStrLit?.getD ""

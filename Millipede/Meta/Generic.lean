@@ -63,7 +63,7 @@ def withGenericScope {α : Type} (params : List (Name × GenericParam)) (x : Com
   try x finally modifyEnv (genericScopeExt.setState · #[])
 
 /-- The instances that the body being checked calls, which `mp def` records. -/
-initialize instanceScratchExt : EnvExtension (List Instance) ← registerEnvExtension (pure [])
+initialize instanceScratchExt : EnvExtension (List InstanceCall) ← registerEnvExtension (pure [])
 
 /-- Set the Lean names of the parameters of the function `mp def` is defining; `mp def` sets
 them at its start, so no command sees those of an earlier function. -/
@@ -113,19 +113,6 @@ def forallParams (info : FnDecl) (stmt : Term) : TermElabM Term :=
 
 /-! ## Calls of generic functions -/
 
-/-- An argument of an instance as the checks see it. -/
-inductive MArg where
-  /-- the type given for a type parameter -/
-  | type (ty : MTy)
-  /-- the number given for a size parameter -/
-  | size (n : Nat)
-  deriving BEq, Inhabited
-
-/-- The Core form of an argument. -/
-def MArg.core : MArg → GenericArg
-  | .type ty => .type ty.core
-  | .size n => .size n
-
 /-- Record that parameter `k` is `arg`, which must agree with what is already recorded. -/
 def bindParam (bound : Array (Option MArg)) (k : Nat) (arg : MArg) : Option (Array (Option MArg)) :=
   match bound[k]? with
@@ -165,11 +152,12 @@ partial def MTy.instArgs (args : Array MArg) : MTy → MTy
   | .pair a b => .pair (a.instArgs args) (b.instArgs args)
   | ty => ty
 
-/-- Take the instances recorded since the last call. -/
-def takeInstances : CoreM (List Instance) := do
-  let taken := (instanceScratchExt.getState (← getEnv)).reverse.eraseDups
+/-- Take the calls of instances recorded since the last call, one for each instance. -/
+def takeInstances : CoreM (List InstanceCall) := do
+  let calls := (instanceScratchExt.getState (← getEnv)).reverse
   modifyEnv (instanceScratchExt.setState · [])
-  return taken
+  return calls.foldl (init := []) fun taken call =>
+    if taken.any (·.request == call.request) then taken else taken ++ [call]
 
 /-- Check a call of the generic function `info`. `check` checks one argument against an expected
 type. The arguments whose parameter types name no parameter are checked against those types,
@@ -203,9 +191,10 @@ def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term)
   let coreArgs : List GenericArg := args'.toList.map (·.core)
   unless Generic.argsFit (info.generic.map (·.2)) coreArgs do
     throwErrorAt stx "the arguments of this instance of `{info.name}` do not fit its parameters; \
-      a type parameter stands for a type that is not linear"
+      a type parameter stands for a type that is not linear and not a reference"
   let request : Instance := { generic := info.sym, args := coreArgs }
-  modifyEnv (instanceScratchExt.modifyState · (request :: ·))
+  modifyEnv (instanceScratchExt.modifyState ·
+    ({ fn := info.name, request, args := args'.toList } :: ·))
   return .call info.name (.fn request.symbol) (info.sig.inst coreArgs) exs
     (info.result.instArgs args')
 
@@ -228,10 +217,112 @@ def genericCostOf (env : Environment) (info : LocalFn) : LinExpr :=
       callee := fun sym => .ofNat (((findSym? env sym).map (·.costBound)).getD 0) }
   .ofNat Millipede.declaredCostModel.entry + Generic.expBound ctx info.body.body
 
-/-- Whether `mp def` states the Core statements of `info`: its function is not generic, calls no
-instance of a generic function, and each function it calls that is not an extern has them. -/
+/-! ## The Core statements of generic functions and their callers
+
+The Core statements of a generic function hold for every value of its parameters. A type
+parameter `T` is bound with an instance of `Data T`, whose Core type `Data.ty T` is the argument
+of the instance the statements are about, and a size parameter `n` is bound as a number, which is
+its own argument. They are stated of the Core term of that instance, `Core.Fn.inst` of the
+generic function's Core term under those arguments, and they assume what the arguments of every
+instance fit: each type is passed by value, and each size is below `2^32`, as every size of a
+normal form is. A caller's statements cite the callee's statements at the arguments of the
+instance it calls, under the instance's symbol, and Lean instantiates them.
+-/
+
+/-- The binders of the parameters of the generic function `info`: `{T : Type} [Data T]` for a type
+parameter and `{n : Nat}` for a size parameter. -/
+def genericBinders (info : FnDecl) :
+    TermElabM (Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) :=
+  info.generic.toArray.flatMapM fun (name, param) => do
+    let x := mkIdent name
+    match param with
+    | .type _ => return #[← `(bracketedBinder| {$x : Type}),
+        ← `(bracketedBinder| [$(mkCIdent ``Millipede.Data) $x])]
+    | .size _ => return #[← `(bracketedBinder| {$x : Nat})]
+
+/-- The names that `intro` gives the binders of `genericBinders`, in order. -/
+def genericBinderNames (info : FnDecl) : Array Ident :=
+  info.generic.toArray.flatMap fun (name, param) =>
+    match param with
+    | .type _ => #[mkIdent name, mkIdent (name.appendAfter "_data")]
+    | .size _ => #[mkIdent name]
+
+/-- What the Core statements of the generic function `info` assume of the arguments of an
+instance: the type of each type parameter is not passed by reference, and each size is below
+`2^32`. -/
+def genericHyps (info : FnDecl) : TermElabM (Array Term) :=
+  info.generic.toArray.mapM fun (name, param) => do
+    let x := mkIdent name
+    match param with
+    | .type _ => `(Millipede.Core.Ty.isByRef ($(mkCIdent ``Millipede.Data.ty) $x) = false)
+    | .size _ => `($x < 2 ^ 32)
+
+/-- The names that `intro` gives the hypotheses of `genericHyps`, in order. -/
+def genericHypNames (info : FnDecl) : Array Ident :=
+  info.generic.toArray.map fun (name, _) => mkIdent (name.appendAfter "_fits")
+
+/-- `stmt` for every value of the parameters of the function `info`, bound by `genericBinders`,
+under the hypotheses `genericHyps`, or `stmt` itself for a function that is not generic. -/
+def forallGeneric (info : FnDecl) (stmt : Term) : TermElabM Term := do
+  if info.generic.isEmpty then return stmt
+  let body ← (← genericHyps info).foldrM (fun h acc => `($h → $acc)) stmt
+  `(∀ $(← genericBinders info)*, $body)
+
+/-- The arguments of the instance that the statements of the generic function `info` are about,
+as a Lean term over its parameters: `Data.ty T` for a type parameter and `n` for a size. -/
+def instArgsTerm (info : FnDecl) : TermElabM Term := do
+  let args ← info.generic.toArray.mapM fun (name, param) =>
+    match param with
+    | .type _ => `(Millipede.Core.GenericArg.type ($(mkCIdent ``Millipede.Data.ty) $(mkIdent name)))
+    | .size _ => `(Millipede.Core.GenericArg.size $(mkIdent name))
+  `([$args,*])
+
+/-- The Core term that the statements of the function `info` are about: the term `core` itself,
+or for a generic function its instance under `instArgsTerm`. -/
+def statedCore (info : FnDecl) (core : Term) : TermElabM Term := do
+  if info.generic.isEmpty then return core
+  let args ← instArgsTerm info
+  `(Millipede.Core.Fn.inst (Millipede.Core.Generic.instanceSymbol $(quote info.sym) $args) $args
+      $core)
+
+/-- The named arguments that instantiate a statement of the generic function `generic` at the
+arguments of `call`. -/
+def instanceNamedArgs (generic : FnDecl) (call : InstanceCall) :
+    TermElabM (Array (TSyntax ``Lean.Parser.Term.namedArgument)) :=
+  (generic.generic.zip call.args).toArray.mapM fun ((name, _), arg) => do
+    let value : Term ← match arg with
+      | .type ty => ty.lean
+      | .size n => pure (quote n)
+    `(Lean.Parser.Term.namedArgument| ($(mkIdent name) := $value))
+
+/-- `fn` applied to the named arguments `named`, or `fn` itself when there are none. -/
+def appNamed (fn : Term) (named : Array (TSyntax ``Lean.Parser.Term.namedArgument)) : Term :=
+  if named.isEmpty then fn
+  else ⟨mkNode ``Lean.Parser.Term.app #[fn, mkNullNode (named.map (·.raw))]⟩
+
+/-- The named arguments that pass the parameters of the generic function `info` on to one of its
+own statements, as `(T := T)`. -/
+def selfNamedArgs (info : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.namedArgument)) :=
+  info.generic.toArray.mapM fun (name, _) =>
+    `(Lean.Parser.Term.namedArgument| ($(mkIdent name) := $(mkIdent name)))
+
+/-- The statement `part` of the callee `c` as a caller's statements cite it, with the symbol it
+is called by: for a function that is not generic, `c.part` under `c`'s symbol, and for a generic
+function, `c.part` at the arguments of each instance among `calls`, under the instance's
+symbol. -/
+def calleeStatements (env : Environment) (calls : List InstanceCall) (c : Name) (part : Name) :
+    TermElabM (List (String × Term)) := do
+  let some decl := findFn? env c | return [(toString c, mkCIdent (c ++ part))]
+  if decl.generic.isEmpty then
+    return [(decl.sym, mkCIdent (c ++ part))]
+  (calls.filter (·.fn == c)).mapM fun call => do
+    let named ← instanceNamedArgs decl call
+    return (call.request.symbol, appNamed (mkCIdent (c ++ part)) named)
+
+/-- Whether `mp def` states the Core statements of `info`: each function it calls that is not an
+extern has them, the generic functions whose instances it calls among them. -/
 def coreStated (env : Environment) (info : LocalFn) : Bool :=
-  info.generic.isEmpty && info.instances.isEmpty && info.callees.all fun c =>
+  info.callees.all fun c =>
     (findFn? env c).any (·.extern?.isSome) || env.contains (c ++ `coreSpec)
 
 /-- Record the function `info`, whose Core statements are not stated, with its theorems about its
@@ -240,9 +331,7 @@ def recordUnstated (info : LocalFn) : CommandElabM (List MessageData) := do
   let specProved := (contractFn? (← getEnv) (info.name ++ `spec)).isSome
   let openClaims := (if specProved then [] else [`spec]) ++ [`denote_eq, `safe, `contract]
   modifyEnv fun env => addLocalFn env { info with proved := false, openClaims }
-  let reason := if !info.generic.isEmpty then m!"it is generic"
-    else m!"it calls an instance of a generic function, or a function whose Core statements are \
-      not stated"
-  return [m!"the theorems of `{info.name}` about its Core term are not stated, because {reason}"]
+  return [m!"the theorems of `{info.name}` about its Core term are not stated, because it calls \
+    a function whose Core statements are not stated"]
 
 end Millipede.Meta

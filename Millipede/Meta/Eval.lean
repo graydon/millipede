@@ -50,6 +50,55 @@ theorem le_width_max (width : Width) {n : Nat} (h : n ≤ 2 ^ 32 - 1) : n ≤ wi
   unfold Width.max
   rcases width.valid with hw | hw <;> rw [hw] <;> omega
 
+/-! Whether a type is passed by reference, one equation for each form of type, so that `simp`
+leaves `Ty.isByRef` of a type parameter alone, which a hypothesis of a generic function's
+statements decides. -/
+
+theorem isByRef_ref (exclusive : Bool) (target : Ty) : (Ty.ref exclusive target).isByRef = true := by
+  simp [Ty.isByRef]
+theorem isByRef_slice (exclusive : Bool) (elem : Ty) : (Ty.slice exclusive elem).isByRef = true := by
+  simp [Ty.isByRef]
+theorem isByRef_unit : Ty.unit.isByRef = false := by
+  simp [Ty.isByRef]
+theorem isByRef_scalar (s : Core.Scalar) : (Ty.scalar s).isByRef = false := by
+  simp [Ty.isByRef]
+theorem isByRef_arr (elem : Ty) (len : Nat) : (Ty.arr elem len).isByRef = false := by
+  simp [Ty.isByRef]
+theorem isByRef_struct (fields : TyList) (linear : Bool) :
+    (Ty.struct fields linear).isByRef = false := by
+  simp [Ty.isByRef]
+theorem isByRef_enum (payloads : TyList) (linear : Bool) :
+    (Ty.enum payloads linear).isByRef = false := by
+  simp [Ty.isByRef]
+theorem isByRef_slots (elem : Ty) (len : Nat) : (Ty.slots elem len).isByRef = false := by
+  simp [Ty.isByRef]
+
+/-! The cells a function's body starts with, one equation for each way a parameter is passed,
+which `simp` uses in place of the equations of `entryCells`, so that a parameter of a type
+parameter is passed by value when a hypothesis says it is. -/
+
+theorem entryCells_nil (next : Nat) : entryCells [] [] next = some ⟨[], []⟩ := rfl
+
+theorem entryCells_ref (exclusive : Bool) (target : Ty) (tys : List Ty) (v : Val)
+    (vs : List Val) (next : Nat) :
+    entryCells (.ref exclusive target :: tys) (v :: vs) next =
+      (entryCells tys vs (next + 1)).map fun later =>
+        ⟨.ref ⟨next, []⟩ :: later.params, v :: later.targets⟩ := rfl
+
+theorem entryCells_slice (exclusive : Bool) (elem : Ty) (tys : List Ty) (elems : List Val)
+    (vs : List Val) (next : Nat) :
+    entryCells (.slice exclusive elem :: tys) (.agg elems :: vs) next =
+      (entryCells tys vs (next + 1)).map fun later =>
+        ⟨.slice ⟨next, []⟩ 0 elems.length :: later.params, .agg elems :: later.targets⟩ := rfl
+
+/-- A parameter whose type is not passed by reference starts as its argument, whatever its type,
+which is how the Core term of a generic function takes a value of a type parameter. -/
+theorem entryCells_byValue {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
+    (byValue : ty.isByRef = false) :
+    entryCells (ty :: tys) (v :: vs) next =
+      (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩ := by
+  cases ty <;> simp_all [entryCells, Ty.isByRef]
+
 end Millipede.Eval
 
 namespace Millipede.Op

@@ -56,12 +56,14 @@ structure UnitPlaced (program : ProgramCode) (step : CompileStep) : Prop where
   /-- the machine's system calls are the toolchain's -/
   syscalls : program.env.syscalls = X64.linuxToolchain.syscalls
 
-/-- **The claim that the compile of a module builds its functions.** A module that compiles to a
-unit, in a setting that places it and whose meanings give its own symbols and the bodies its
-imports publish their functions' meanings, has a `UnitBuild` of that compile: its functions are
-the module's, compiled and placed as `FnBuild` says. -/
+/-- **The claim that the compile of a module builds its functions.** A concrete module that
+compiles to a unit, in a setting that places it and whose meanings give its own symbols and the
+bodies its imports publish their functions' meanings, has a `UnitBuild` of that compile: its
+functions are the module's, compiled and placed as `FnBuild` says. The module is concrete
+because a call of an instance has a declaration that `step.imports` does not hold, so a module
+that calls one has no `UnitBuild`. -/
 def Pending.UnitBuilt.Statement : Prop :=
-  ∀ (program : ProgramCode) (step : CompileStep),
+  ∀ (program : ProgramCode) (step : CompileStep), Driver.concrete step.module = true →
     Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit →
     UnitPlaced program step → UnitMeans program step →
     ∃ unit : UnitBuild program, unit.step = step
@@ -124,7 +126,7 @@ for its compiles in link order: each module placed as `UnitPlaced` says and the 
 the entry. -/
 def Pending.Built.Statement : Prop :=
   ∀ run : HeadlineRun, run.Assumptions X64.linux → ∀ steps : List CompileStep,
-    Steps X64.linuxToolchain run.meaning run.units steps → Nonempty (ProgramBuilt run steps)
+    Steps X64.linuxToolchain run.units steps → Nonempty (ProgramBuilt run steps)
 
 /-- The claims of the passes and the build that the reactor's code rests on. This is proof-only
 evidence. -/
@@ -152,7 +154,7 @@ def PassClaims.fn (claims : PassClaims) : FnClaims :=
 each of their functions means the function, and the units link. This is proof-only evidence. -/
 structure StepsLinked (run : HeadlineRun) (steps : List CompileStep) : Prop where
   /-- the compiles are the program's -/
-  compiles : Steps X64.linuxToolchain run.meaning run.units steps
+  compiles : Steps X64.linuxToolchain run.units steps
   /-- each function's symbol means the function -/
   means : StepsMean .w64 run.meaning steps
   /-- the units link -/
@@ -223,11 +225,11 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
           rw [← names]; exact List.mem_map_of_mem exported
         obtain ⟨f, fMember, same⟩ := List.mem_map.mp named
         exact same ▸ ih earlier step' (by omega) found' f fMember
-      obtain ⟨unit, rfl⟩ := claims.unitBuilt built.program step after.compiled
+      obtain ⟨unit, rfl⟩ := claims.unitBuilt built.program step after.concrete after.compiled
         (built.units _ member) means
       have realised := unit.realises claims.fn
         { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
-          means, imports }
+          syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
       -- the module is concrete, so each of its functions has a build
       have concrete := after.concrete

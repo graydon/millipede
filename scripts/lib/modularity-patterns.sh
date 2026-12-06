@@ -30,6 +30,10 @@ patterns=(
   # a premise of a module's theorem about every symbol of the program or every unit of a run
   'ProgramCode\.Ok\b|program\.Ok\b'
   '∀ decl ∈ CompiledUnit\.exports run\.units'
+  '∀ \(?sym( : String\)?)?,[[:space:]]*[[:alnum:]_.]*Realises\b'
+  # the inliner's premises about the meanings of every callee, imports included, given as build
+  # data rather than taken from the callees' own conclusions
+  'Premises program\.coreCtx'
 )
 
 # Meta code, which can write the elaborator's registries or build terms the proof checks do not
@@ -67,6 +71,8 @@ meta_patterns=(
   '\belabCommand\b|\brunParserCategory\b|enableInitializersExecution|\bimportAll\b'
   '\bLean\.Elab\b|^[[:space:]]*open\b.*\bElab\b'
   '\bunsafe(Base|E)?IO\b|\bunsafeCast\b'
+  # code run when a program starts or a module is loaded
+  '@\[[^]]*\b(init|builtin_init)\b'
 )
 
 # Loading modules at run time, which reads what an `import` would not show when combined with the
@@ -77,4 +83,6 @@ meta_patterns=(
 import_exempt='^(Millipede/Meta/|scripts/lib/Statements\.lean$)'
 import_patterns=(
   '\b(with)?[Ii]mportModules\b|\breadModuleData\b'
+  # every spelling of loading modules or elaborating source at run time, prefixes included
+  '\bElab\b|\brunFrontend\b|\bprocessHeader\b|\bimportModulesCore\b|\bfinalizeImport\b|\b(with)?[Ii]mportModules|\breadModuleData'
 )

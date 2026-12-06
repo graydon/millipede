@@ -26,10 +26,23 @@ done
 # each Lean file the change adds or modifies, read whole at the new revision: an import of private
 # bodies however it is spelled, and meta code in the lines it adds outside Millipede/Meta/
 if [ $# -eq 2 ]; then
-  changed=$(git diff --name-only --diff-filter=AMR "$1" "$2" -- '*.lean')
+  changed=$(git diff --name-only --diff-filter=ACMRT "$1" "$2" -- '*.lean')
+  every=$(git diff -z --name-only --diff-filter=ACMRT "$1" "$2" | tr '\0' '\n')
 else
-  changed=$(git diff --cached --name-only --diff-filter=AMR -- '*.lean')
+  changed=$(git diff --cached --name-only --diff-filter=ACMRT -- '*.lean')
+  every=$(git diff --cached -z --name-only --diff-filter=ACMRT | tr '\0' '\n')
 fi
+# a path that the checks below would not read: git quotes a path with other than plain
+# characters, and the shell splits one with whitespace, so such a file would be skipped
+odd=$(printf '%s\n' "$every" | grep -vE '^([A-Za-z0-9_./+-]+)?$' || true)
+[ -n "$odd" ] && hits="$hits\npaths with characters the checks cannot read (use plain names):\n$odd"
+# a symbolic link the change adds, whose target the checks would not read
+if [ $# -eq 2 ]; then
+  links=$(git diff --raw --no-abbrev --diff-filter=ACMRT "$1" "$2" | awk '$2 == "120000" { print $NF }')
+else
+  links=$(git diff --cached --raw --no-abbrev --diff-filter=ACMRT | awk '$2 == "120000" { print $NF }')
+fi
+[ -n "$links" ] && hits="$hits\nsymbolic links (the checks cannot vouch for their targets):\n$links"
 for file in $changed; do
   if [ $# -eq 2 ]; then content=$(git show "$2:$file"); else content=$(git show ":$file"); fi
   if ! printf '%s' "$content" | perl -0777 -ne 'exit 1 if /(^|\n)[ \t]*(public[ \t\n]+)?(meta[ \t\n]+)?import(\s|\/-.*?-\/|--[^\n]*\n)+all\b/s' \

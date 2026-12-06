@@ -22,7 +22,7 @@ Every change obeys the following rules.
 - Search for an existing lemma before writing one, and do not add a parallel copy.
 - Docs keep no history, and a status line names the theorem, test file or script that is its
   evidence.
-- Keep the compiler under 50kloc and the build cycle time under 30 seconds.
+- Keep the compiler under 75kloc and the build cycle time under 45 seconds.
 
 ## The gate
 

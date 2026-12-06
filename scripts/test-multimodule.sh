@@ -586,6 +586,79 @@ if echo "$cross" | grep -qE 'callsG.denote_eq|denote_eq` is refused'; then
   echo "test-multimodule: a call to an import was not proved as a call within the module: $cross"
   status=1
 fi
+# The same two sides for `g.coreSpec`, the other definition `checkSealed` exempts. A hand-written
+# `coreSpec` of exactly the exempt type `Core.Spec`, whose precondition speaks of `h`'s body, is
+# refused, both under an extern's name and under a plain Lean function's, while the recorded
+# `AgA.g.coreSpec` is accepted; `checkSealed` is called directly as in AgShapedB. The check catches
+# the seeded bug of exempting every `coreSpec` of that type whatever the registry says, which
+# accepts both forged ones.
+cat >"$work/agrees/CsShaped.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace CsShaped
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.coreSpec : Millipede.Core.Spec :=
+  { sig := ⟨[.u64], .u64⟩
+    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
+public def q (x : UInt64) : UInt64 := x
+@[expose] public def q.coreSpec : Millipede.Core.Spec :=
+  { sig := ⟨[.u64], .u64⟩
+    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
+end CsShaped
+mp unit
+EOF
+cat >"$work/agrees/CsShapedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import CsShaped
+public import AgA
+open Lean Elab Command Term Millipede.Meta
+run_cmd liftTermElabM do
+  for (label, stmt) in [("forged extern", ``CsShaped.e.coreSpec),
+      ("forged plain", ``CsShaped.q.coreSpec), ("recorded", ``AgA.g.coreSpec)] do
+    let ty ← elabType (← `(($(mkCIdent stmt)).contract.requires .w64 [] → True))
+    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
+    synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let v ← instantiateMVars v
+    match ← checkSealed `CsShapedB.probe ty v with
+    | some msg => logInfo m!"{label}: refused: {msg}"
+    | none => logInfo m!"{label}: accepted"
+EOF
+shaped_spec=$(lean_outside "$work/agrees" AgA CsShaped CsShapedB)
+if ! echo "$shaped_spec" | grep -q "forged extern: refused: .*whose value is a statement about" \
+   || ! echo "$shaped_spec" | grep -q "forged plain: refused: .*whose value is a statement about" \
+   || ! echo "$shaped_spec" | grep -q "recorded: accepted"; then
+  echo "test-multimodule: a hand-written \`coreSpec\` of the exempt type was cited, or the recorded one refused: $shaped_spec"
+  status=1
+fi
+# A caller in another module reads its callee's recorded `coreSpec`, so its `safe` and `contract`
+# must be proved as they are for a callee in its own module; `#check` of each fails when `mp def`
+# left it open. The check catches the seeded bug of judging the imported `g.coreSpec` by its value,
+# which refuses both proofs.
+cat >"$work/agrees/CsCross.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgA
+set_option experimental.vcgen true
+namespace CsCross
+open AgA
+mp def callsG (x : UInt64) requires x < 50 ensures result ≥ x : UInt64 := g x
+#check (callsG.safe : callsG.SafeGoal)
+#check (callsG.contract : callsG.Contract)
+end CsCross
+mp unit
+EOF
+cross_spec=$(lean_outside "$work/agrees" AgA CsCross)
+if echo "$cross_spec" | grep -q 'error' \
+   || ! echo "$cross_spec" | grep -q 'callsG.safe : callsG.SafeGoal' \
+   || ! echo "$cross_spec" | grep -q 'callsG.contract : callsG.Contract'; then
+  echo "test-multimodule: a caller of an import was not proved safe and correct through the callee's coreSpec: $cross_spec"
+  status=1
+fi
 
 # A value that must be known before the program runs, a constant used as a literal, a written cost
 # bound, the length of an array in a signature and the bound of `min`, is evaluated with every
@@ -716,6 +789,12 @@ gen_build || { echo "test-multimodule: the generic modules do not build"; exit 1
 if grep -qE '(fill|total|genInit)\.spec` is not proved' "$work/build.log"; then
   echo "test-multimodule: a specification of the generic program is not proved:"
   grep -E '\.spec` is not proved' "$work/build.log" | head -3; status=1
+fi
+# The Core theorems of `fill` and `total` are proved once for every instance, and those of
+# `genInit` by citing `fill`'s at its instance; a `denote_eq` that is not proved fails the build.
+if grep -qE '(fill|total|genInit)\.(safe|contract)` is not proved|are not stated' "$work/build.log"; then
+  echo "test-multimodule: a Core theorem of the generic program is not proved:"
+  grep -E '(safe|contract)` is not proved|are not stated' "$work/build.log" | head -3; status=1
 fi
 ran=$(gen_link "$work/gen")
 if [ "$ran" != "31 31" ]; then
