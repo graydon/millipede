@@ -265,15 +265,16 @@ def runToCall (env : X64.MachEnv) (target : Nat) : Nat → X64.MachState → Opt
     let arrived ← runUntil env target 10000 state
     runToCall env target calls (← X64.step env arrived)
 
-/-- The example at the `calls`-th call of `countdown_step`, computed the way the build computes
-it, or `none` if the recomputed objects are not the build's. -/
+/-- The example at the `calls`-th call of `countdown_step`, computed the way the compile of its
+one module and the link compute it, or `none` if the recomputed objects are not the link's. -/
 def stepExample (calls : Nat) : Option Example := do
-  let module ← countdown.modules.head?
-  let compiled ← (Driver.compileModuleParts X64.linuxToolchain [] module).toOption
-  let stubSpec : ReactorStub := { init := countdown.init, step := countdown.step, rootBytes := 8 }
+  let compiled ← (Driver.compileUnitParts X64.linuxToolchain [] countdownModule).toOption
+  let units ← countdown.units.toOption
+  let stubSpec : ReactorStub :=
+    { init := countdown.entry.init, step := countdown.entry.step, rootBytes := 8 }
   let stub ← (X64.reactorObject stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
-  let built ← (Link.build X64.linuxToolchain countdown).toOption
+  let built ← (Link.linkUnits X64.linuxToolchain units countdown.entry).toOption
   if built.objects ≠ objects then none
   let fnPieces ← compiled.allocated.fns.mapM fun fn => do
     pieceOf objects fn.name (← (X64.select fn).toOption)
@@ -338,11 +339,11 @@ theorem countdownStep_syscalls : ∀ number sig, (number, sig) ∈ Lower.syscall
 /-! ## A call of a function of the program -/
 
 /-- The functions of `bumper`. -/
-def bumperFns : List Core.Fn := [bump, bumperInit, bumperStep]
+def bumperFns : List Core.Fn := bumperModule.fns
 
 /-- The canonical call environment of `bumper`'s functions. -/
 def bumperCalls : CallEnv 64 :=
-  canonicalCalls .w64 (Link.fnEnv .w64 zeroOracle bumperFns)
+  canonicalCalls .w64 (bumper.meaning zeroOracle)
     fun sym => (bumperFns.find? (·.name = sym)).map (·.sig)
 
 /-- The data of a real call of `bumper_bump` from `bumper_step`: where the caller's code sits,
@@ -364,22 +365,25 @@ structure CallExample where
   /-- the state at the return address -/
   final : X64.MachState
 
-/-- The example of a call, computed the way the build computes the program. -/
+/-- The example of a call, computed the way the compile of `bumper`'s one module and the link
+compute it. Each symbol's stack is the one its declaration in the unit's interface gives. -/
 def callExample : Option CallExample := do
-  let module ← bumper.modules.head?
-  let compiled ← (Driver.compileModuleParts X64.linuxToolchain [] module).toOption
-  let stubSpec : ReactorStub := { init := bumper.init, step := bumper.step, rootBytes := 8 }
+  let compiled ← (Driver.compileUnitParts X64.linuxToolchain [] bumperModule).toOption
+  let units ← bumper.units.toOption
+  let unit ← units.head?
+  let stubSpec : ReactorStub :=
+    { init := bumper.entry.init, step := bumper.entry.step, rootBytes := 8 }
   let stub ← (X64.reactorObject stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
-  let built ← (Link.build X64.linuxToolchain bumper).toOption
+  let built ← (Link.linkUnits X64.linuxToolchain units bumper.entry).toOption
   if built.objects ≠ objects then none
   let fnPieces ← compiled.allocated.fns.mapM fun fn => do
     pieceOf objects fn.name (← (X64.select fn).toOption)
   let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
-  let needs := Link.stackNeeds X64.linuxToolchain.frameBytes compiled.allocated.fns
   let placement : X64.Placement :=
     { codeBase := ← linkedAddr objects bumperStep.name, symbolAddr := linkedAddr objects,
-      symbolStack := fun sym => (((needs.find? (·.1 = sym)).map (·.2)).join).getD 0,
+      symbolStack := fun sym =>
+        ((Core.Decl.find? unit.interface.exports sym).map (·.stack)).getD 0,
       code := fnPieces ++ [stubPiece] }
   let loaded ← (Loader.load loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
@@ -424,7 +428,7 @@ def exitEvent : Event :=
 
 /-- The source reactor of `countdown`. -/
 abbrev countdownSource : Sim.Semantics :=
-  Reactor.semantics .w64 zeroOracle X64.linuxToolchain.exits countdown
+  Reactor.semantics X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
 
 /-- The states the source reactor of `countdown` reaches under the zero oracle. -/
 def countdownStates : List countdownSource.State :=
@@ -450,18 +454,18 @@ by the kernel. -/
 theorem countdownStates_closed {state next : countdownSource.State} {events : List Event}
     (member : state ∈ countdownStates) (step : countdownSource.Step state events next) :
     next ∈ countdownStates := by
-  change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown state =
+  change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry state =
     some { events, next } at step
   rcases mem_countdownStates member with rfl | rfl | rfl | rfl
-  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
         (.beforeInit (.u64 0) []) = some { events := [], next := .running (.u64 40) [] } by decide]
       at step
     cases step; unfold countdownStates; simp
-  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
         (.running (.u64 40) []) = some { events := [], next := .running (.u64 41) [] } by decide]
       at step
     cases step; unfold countdownStates; simp
-  · rw [show Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown
+  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
         (.running (.u64 41) []) = some { events := [exitEvent], next := .ended [exitEvent] } by
         decide] at step
     cases step; unfold countdownStates; simp
@@ -480,29 +484,48 @@ theorem countdown_safe : countdownSource.Safe (.beforeInit (.u64 0) []) := by
     invariant.holds_of_starN invariant.atStart run
   rcases mem_countdownStates reached with rfl | rfl | rfl | rfl
   · refine Or.inr ⟨[], .running (.u64 40) [], ?_⟩
-    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
     decide
   · refine Or.inr ⟨[], .running (.u64 41) [], ?_⟩
-    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
     decide
   · refine Or.inr ⟨[exitEvent], .ended [exitEvent], ?_⟩
-    change Reactor.transition .w64 zeroOracle X64.linuxToolchain.exits countdown _ = _
+    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
     decide
   · exact Or.inl ⟨[exitEvent], rfl⟩
 
 /-- Whether the assumptions of the headline theorem other than the source's safety hold for
-`countdown` under the test's load: it builds, its reactor starts where `countdown_safe` starts, the
-loader loads it, and the stack fits. -/
+`countdown` under the test's load: its one module compiles and its unit links, its reactor starts
+where `countdown_safe` starts, the loader loads it, and the stack fits. -/
 def headlineAssumptionsHold : Bool :=
-  match Link.build X64.linuxToolchain countdown with
+  match countdown.units.bind fun units => Link.linkUnits X64.linuxToolchain units countdown.entry with
   | .error _ => false
   | .ok built =>
-    Reactor.start .w64 countdown == some (.beforeInit (.u64 0) []) &&
+    Reactor.start .w64 countdown.entry == some (.beforeInit (.u64 0) []) &&
       (Loader.load loadConfig built.executable).toOption.isSome &&
       match built.stackBound with
       | some bound => decide (bound ≤ loadConfig.stackSize)
       | none => true
 
 #guard headlineAssumptionsHold
+
+/-- The premise of the headline theorem that `countdown`'s module is compiled one at a time holds
+of the unit its compile gives, with the meanings the source reactor of `countdown` runs. -/
+theorem countdown_separate {unit : CompiledUnit} (compiled : countdown.units = .ok [unit]) :
+    Separate X64.linuxToolchain countdown.meaning [unit] := by
+  have compiledUnit : Driver.compileUnit X64.linuxToolchain [] countdownModule = .ok unit := by
+    revert compiled
+    simp only [countdown, TestProgram.single]
+    cases Driver.compileUnit X64.linuxToolchain [] countdownModule <;>
+      simp [Except.map]
+  exact .add [] countdownModule unit .empty (by simp) compiledUnit
+
+/-- `countdown`'s one module compiles, so `countdown_separate` applies. -/
+def countdownCompiles : Bool :=
+  match countdown.units with
+  | .ok [_] => true
+  | _ => false
+
+#guard countdownCompiles
 
 end Millipede.Tests.NonVacuous
