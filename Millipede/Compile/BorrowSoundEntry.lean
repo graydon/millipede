@@ -40,8 +40,7 @@ theorem entrySpec :
     ∀ {tys : List Ty} {vs : List Val} {next : Nat} {e : EntryCells},
       (∀ v ∈ vs, refFree v = true) → entryCells tys vs next = some e → EntrySpec tys next e
   | [], [], _, e, _, h => by
-    simp [entryCells] at h; subst h
-    exact ⟨rfl, by simp, by simp, by simp, by simp, by simp⟩
+    simp [entryCells] at h; subst h; exact ⟨rfl, by simp, by simp, by simp, by simp, by simp⟩
   | ty :: tys, v :: vs, next, e, hargs, h => by
     have hv := hargs v (by simp)
     simp only [entryCells] at h

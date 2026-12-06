@@ -139,12 +139,6 @@ theorem heldApart_sublist {l l' : List Held} (hsub : l'.Sublist l) (h : heldApar
   | cons a _ ih => simp_all [heldApart]
   | cons_cons a hs ih => simp_all [heldApart]; exact fun x hx => h.1 x (hs.subset hx)
 
-/-- Writing a value without references into a cell without references leaves none. -/
-theorem set_refFree {cell new c : Val} {sel : List Nat} (hc : refFree cell = true)
-    (hn : refFree new = true) (h : cell.set sel new = some c) : refFree c = true :=
-  pointsBelow_of_held fun x hx => by
-    simpa [held_of_refFree _ hc] using (held_set_sublist hn h).subset hx
-
 /-- How writing a value without references into a cell without references changes the store:
 each cell keeps its value, or held no reference and still holds none, and keeps only references
 it held. This is proof-only evidence. -/
@@ -170,8 +164,9 @@ theorem State.setFree {st st' : State} {path : Path} {v : Val}
     rw [List.getElem?_set_self (by omega)] at hw'
     cases hw'
     rw [hc] at hcell ⊢
-    exact ⟨cell, rfl, held_set_sublist hv hset, .inr ⟨by simpa using hcell,
-      set_refFree (by simpa using hcell) hv hset⟩⟩
+    have hfree : refFree cell = true := by simpa using hcell
+    exact ⟨cell, rfl, held_set_sublist hv hset, .inr ⟨hfree, pointsBelow_of_held fun x hx => by
+      simpa [held_of_refFree _ hfree] using (held_set_sublist hv hset).subset hx⟩⟩
   · refine ⟨w', ?_, List.Sublist.refl _, .inl rfl⟩
     unfold State.cellAt at hw' ⊢
     simp only [List.length_set] at hw'
@@ -286,18 +281,6 @@ theorem WriteOk.writeBack {g : Ghost} {live : List Nat} {vals finals : List Val}
 
 /-! ## What a call gives back -/
 
-/-- A call gives back values without references: a function of the program by `CallsRefFree`,
-and an extern call because its values are decoded from bytes. -/
-theorem call_refFree {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
-    {passed : List Val} {world : World} {r : CallResult}
-    (hcalls : CallsRefFree ctx (.call callee sig args)) (hpassed : ∀ v ∈ passed, refFree v = true)
-    (h : ctx.call callee sig passed world = some r) :
-    refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
-  unfold Ctx.call at h
-  split at h
-  · exact hcalls _ (by simp [Exp.callees]) passed world r hpassed h
-  all_goals exact callExtern_refFree h
-
 /-- A call the types accept has its signature's result type, and its signature has a word
 convention. -/
 theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
@@ -318,14 +301,6 @@ theorem typeOf_call {c : Check.Ctx} {callee : Callee} {sig : Sig} {args : List A
        | (obtain ⟨_, h, _⟩ := bind_eq_ok h; exact absurd h throw_ne_ok)
        | exact absurd h throw_ne_ok)
     | exact absurd h throw_ne_ok
-
-theorem borrowExp_call_nil {c : Check.Ctx} {loans : List Loan} {live : List Nat}
-    {callee : Callee} {sig : Sig} {args : List Atom} {t : List Target}
-    (h : borrowExp c loans live (.call callee sig args) = .ok t) : t = [] := by
-  simp only [borrowExp] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact pure_eq_ok h
 
 /-- The references an argument holds point at cells without references. -/
 theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
@@ -383,12 +358,9 @@ theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     obtain ⟨var, hvar, rfl⟩ := atomTy_var hty
     have hx : x < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
     exact hinv.shapes _ _ v (Ghost.varTy_level hvar) (by rw [cellAt_var hinv.len hx]; exact hv)
-  | lit s n =>
-    simp only [Check.atomTy] at hty
-    simp only [Atom.eval] at hv
-    split at hty <;> split at hv <;> cases hty <;> cases hv
-    rfl
-  | unit => cases hty; cases hv; rfl
+  | _ =>
+    simp only [Check.atomTy, Atom.eval] at hty hv
+    (try split at hty) <;> (try split at hv) <;> cases hty <;> cases hv <;> rfl
 
 theorem mapM_getElem? {f : Atom → Option Val} :
     ∀ {args : List Atom} {vals : List Val}, args.mapM f = some vals →
@@ -473,7 +445,9 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain rfl := (typeOf_call ht).1
-  obtain rfl := borrowExp_call_nil hb
+  obtain rfl : targets = [] := by
+    simp only [borrowExp] at hb
+    obtain ⟨_, _, hb⟩ := bind_eq_ok hb; obtain ⟨_, _, hb⟩ := bind_eq_ok hb; exact pure_eq_ok hb
   simp only [Exp.eval] at hout
   split at hout <;> try simp at hout
   rename_i vals hvals
@@ -482,8 +456,14 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
   split at hout <;> try simp at hout
   rename_i r hr
   obtain ⟨st', hwb, rfl⟩ := hout
-  obtain ⟨hres, hfin⟩ := call_refFree hcalls
-    ((hgood.callArgs ctx.width vals hvals).2 passed hpassed) hr
+  -- a function of the program gives back values without references by `CallsRefFree`, and an
+  -- extern call because its values are decoded from bytes
+  obtain ⟨hres, hfin⟩ : refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
+    unfold Ctx.call at hr
+    split at hr
+    · exact hcalls _ (by simp [Exp.callees]) passed _ r
+        ((hgood.callArgs ctx.width vals hvals).2 passed hpassed) hr
+    all_goals exact callExtern_refFree hr
   have hinv := WriteOk.writeBack ⟨hgood.inv, args_pointAt hgood.inv hvals, hfin⟩
     (fun _ h => h) (fun _ h => h) hwb
   refine post_normal.mpr ⟨sig.result, [], ht, hb, ?_⟩
@@ -515,15 +495,6 @@ theorem typeOf_assign {c : Check.Ctx} {p : Place} {rhs : Exp} {tt : Option Ty}
   · simp only [heq] at h
     exact absurd (bind_eq_ok h).choose_spec.1 throw_ne_ok
 
-theorem borrowExp_assign {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p : Place}
-    {rhs : Exp} {t : List Target} (h : borrowExp c loans live (.assign p rhs) = .ok t) :
-    t = [] ∧ ∃ tr, borrowExp c loans (live ++ placeLevels c p) rhs = .ok tr := by
-  simp only [borrowExp] at h
-  obtain ⟨tr, htr, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact ⟨pure_eq_ok h, tr, htr⟩
-
 /-- An assignment keeps the invariant when its right side does: the right side's value is of a
 type without references, so it holds none, and writing it only removes references. -/
 theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
@@ -535,7 +506,9 @@ theorem assign_keeps (ctx : Ctx) (p : Place) (rhs : Exp) (hkr : Keeps ctx rhs) :
   obtain ⟨tt, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨t, tr, hpt, hfree, htr, hsame⟩ := typeOf_assign ht
-  obtain ⟨rfl, xr, hxr⟩ := borrowExp_assign hb
+  obtain ⟨xr, hxr, hb'⟩ := bind_eq_ok (by simpa only [borrowExp] using hb)
+  obtain rfl : targets = [] := by
+    obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'; obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'; exact pure_eq_ok hb'
   -- the right side runs with the variables of the place live after it
   let ga : Ghost := { g with liveAfter := g.liveAfter ++ placeLevels g.ctx p }
   have hgoodR : CVisit.good ⟨⟨rhs, st.tick⟩, ga⟩ = true :=
