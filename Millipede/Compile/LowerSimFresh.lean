@@ -212,12 +212,10 @@ theorem Finish.after (h : Finish run scope b ty dest target fst₁ out o)
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
     refine ⟨pre.keeps.trans keeps pre.grows pre.destKept, ?_⟩
-    revert rest
-    split
-    · split
-      · rintro ⟨some, inv, holds⟩; exact ⟨some, inv.realloc pre.allocated, holds⟩
-      · rintro ⟨some, st', set, inv⟩; exact ⟨some, st', set, inv.realloc pre.allocated⟩
-    · exact id
+    revert rest; split <;> (try split) <;> intro rest
+    · exact ⟨rest.1, rest.2.1.realloc pre.allocated, rest.2.2⟩
+    · obtain ⟨some, st', set, inv⟩ := rest; exact ⟨some, st', set, inv.realloc pre.allocated⟩
+    · exact rest
   | .branch depth fst, ⟨keeps, signal, inv⟩ =>
     exact ⟨pre.keeps.trans keeps pre.grows pre.destKept, signal, inv.realloc pre.allocated⟩
   | .ret vals fst, ⟨v, signal, returns, inv⟩ =>
@@ -230,10 +228,7 @@ theorem Finish.stop (h : Finish run scope alloc ty' .none .fresh fst₀ out o)
     mid, o ≠ .normal mid := by
   match o, h with
   | .normal fst, ⟨_, rest⟩ =>
-    revert rest
-    cases sig : out.signal with
-    | normal v => exact absurd sig (signal v)
-    | _ => exact False.elim
+    revert rest; cases sig : out.signal <;> first | exact absurd sig (signal _) | exact False.elim
   | .branch depth fst, ⟨keeps, sig, inv⟩ => exact ⟨⟨keeps.weaken, sig, inv⟩, nofun⟩
   | .ret vals fst, h => exact ⟨h, nofun⟩
 
@@ -253,11 +248,8 @@ theorem Finish.retype (h : Finish run scope alloc ty dest target fst₀ out o)
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
     refine ⟨keeps.retype same, ?_⟩
-    revert rest
-    split
-    · rintro ⟨⟨t, ht, unit⟩, rest⟩
-      refine ⟨⟨t, same t ht, unit⟩, ?_⟩
-      rw [same t ht]; rw [ht] at rest; exact rest
+    revert rest; split
+    · rintro ⟨⟨t, ht, unit⟩, rest⟩; rw [ht] at rest; exact ⟨⟨t, same t ht, unit⟩, same t ht ▸ rest⟩
     · exact id
   | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.retype same, rest⟩
   | .ret vals fst, h => exact h
@@ -281,8 +273,7 @@ theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest target)
   -- the slot of a destination's address is a fresh temporary's or a reference's
   have kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
     intro n mem
-    cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at mem
-    subst mem
+    cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at mem; subst mem
     refine keeps.slots _ (h.below _ (by simp [destSlots])).1 (fun c hc hn => ?_)
       (by simp [destWrites])
     cases target with
@@ -297,8 +288,7 @@ theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest target)
   · have := h.place path place
     cases dest <;> try exact this
     dsimp only at this ⊢; rw [kept _ (by simp [destReads])]; exact this
-  · subst hd
-    rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos
+  · subst hd; rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos
 
 /-! ## Temporaries -/
 
@@ -369,13 +359,10 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
   cases a with
   | unit => simp [Atom.eval] at value
   | lit ty' v =>
-    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk
-    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := by simpa only [M.pure_ok, Prod.mk.injEq] using rest
+    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk rest
+    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
     simp only [Atom.eval] at value
-    split at value <;> simp only [Option.some.injEq, Val.scalar.injEq, reduceCtorEq] at value
-    obtain ⟨rfl, rfl⟩ := value
-    exact ⟨1, fst, rfl, OnlyFresh.refl _ _, rfl⟩
+    exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by split at value <;> simp_all [Flat.Operand.eval]⟩
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : scope.vars[idx]? with
@@ -395,8 +382,7 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
       cases hty : v.ty <;> obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := by simpa [home, hty] using srcOk
       all_goals simp only [M.pure_ok, Prod.mk.injEq, M.refuse_ok] at rest
       all_goals obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
-      all_goals simp only [varCell, home, hty, Holds] at holds
-      all_goals obtain ⟨-, w, hw, slotEq⟩ := holds
+      all_goals simp only [varCell, home, hty, Holds] at holds; obtain ⟨-, w, hw, slotEq⟩ := holds
       all_goals simp only [wordOf, Option.some.injEq, reduceCtorEq] at hw
       subst hw
       exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by simp [Flat.Operand.eval, slotEq]⟩
@@ -410,16 +396,14 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
       obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
       rw [inv.scopeWidth] at bytesOk
       have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), v.writable⟩ := by
-        unfold varCell; rw [home]
+        simp [varCell, home]
       have spans := inv.spans _ (List.mem_of_getElem? cell)
         ⟨run.dataAddr + off, v.ty.size width, v.writable⟩ (by rw [vc]; rfl)
       rw [vc] at holds
       obtain ⟨enc, encOk, readOk⟩ := holds
       -- the variable is a scalar of the atom's type, whose bytes are its number's
       cases hty : v.ty <;> simp [hty, wordBytes, Ty.encodeIn, Ty.encode] at bytesOk encOk
-      rename_i s'
-      obtain ⟨rfl, rfl⟩ := bytesOk
-      obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
+      rename_i s'; obtain ⟨rfl, rfl⟩ := bytesOk; obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
       rw [hty, show Ty.size width (.scalar s') = s'.bytes width from rfl] at spans
       simp only at spans
       have pos : 0 < s'.bytes width := by cases s' <;> simp [Scalar.bytes, Width.bytes_pos]

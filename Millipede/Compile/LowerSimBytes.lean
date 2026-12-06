@@ -466,7 +466,7 @@ theorem Ends.br (st : Flat.State w) (depth : Nat) : Ends ctx (.br depth) st (.br
 
 theorem Ends.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0)
     (h : Ends ctx b st out) : Ends ctx (.ite cond a b) st out :=
-  let ⟨fueled, fuel, e⟩ := h; ⟨fueled, fuel + 1, by simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
+  let ⟨fueled, fuel, e⟩ := h; ⟨fueled, fuel + 1, by simpa only [Flat.exec, zero, ↓reduceIte]⟩
 
 theorem Reaches.ite_true {cond : Flat.Operand} (nonzero : cond.eval st.frame ≠ 0)
     (h : Reaches ctx a st st') : Reaches ctx (.ite cond a b) st st' :=
@@ -505,19 +505,15 @@ theorem Ends.loop {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
     (.loop body) st (loopExit out) ∧ done out := by
   intro i
   induction h : count - i generalizing i with
-  | zero =>
-    intro st le holds
-    rcases step i st le holds with ⟨lt, -⟩ | ⟨out, ends, notNext, ok⟩
-    · omega
-    · exact ⟨out, Ends.loop_exit ends notNext, ok⟩
-  | succ k ih =>
+  | zero | succ k ih =>
     intro st le holds
     rcases step i st le holds with ⟨lt, st', ⟨-, fuel, e⟩, next⟩ | ⟨out, ends, notNext, ok⟩
-    · obtain ⟨out, ends, ok⟩ := ih (i + 1) (by omega) st' (by omega) next
-      obtain ⟨fueled, fuel', e'⟩ := ends
-      refine ⟨out, ⟨fueled, max fuel fuel' + 1, ?_⟩, ok⟩
-      simp only [Flat.exec, exec_more e (by simp) (Nat.le_max_left _ _)]
-      exact exec_more e' fueled (Nat.le_max_right _ _)
+    · first
+      | omega
+      | obtain ⟨out, ⟨fueled, fuel', e'⟩, ok⟩ := ih (i + 1) (by omega) st' (by omega) next
+        refine ⟨out, ⟨fueled, max fuel fuel' + 1, ?_⟩, ok⟩
+        simp only [Flat.exec, exec_more e (by simp) (Nat.le_max_left _ _)]
+        exact exec_more e' fueled (Nat.le_max_right _ _)
     · exact ⟨out, Ends.loop_exit ends notNext, ok⟩
 
 /-! ## Copying bytes -/
@@ -818,10 +814,9 @@ theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State
       let st₁ : Flat.State 64 :=
         { st with frame := st.frame.set c.test (if i < c.words then 1 else 0) }
       have tested : Reaches ctx (.bin c.test .ult (.slot c.counter) (.imm c.words)) st st₁ := by
-        have := Reaches.bin (ctx := ctx) st c.test .ult (.slot c.counter) (.imm c.words)
-        simp only [Flat.BinOp.eval, Flat.Operand.eval, counter, BitVec.toNat_ofNat,
-          Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt wordsFit] at this
-        exact this
+        simpa only [Flat.BinOp.eval, Flat.Operand.eval, counter, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt wordsFit] using
+          Reaches.bin (ctx := ctx) st c.test .ult (.slot c.counter) (.imm c.words)
       rcases Nat.lt_or_eq_of_le le with left | rfl
       rotate_left
       · -- the test fails and the body leaves by `br 1`
@@ -834,11 +829,11 @@ theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State
         Reaches.ite_true (by simp [st₁, Flat.Operand.eval, left]) (Reaches.skip st₁)
       -- the piece copies the next word
       have srcAt' : (st₁.frame.slots c.src).toNat + c.srcOffset = copy.src + 8 * i := by
-        simp [st₁, srcTest, src, Nat.mod_eq_of_lt (show (st₀.frame.slots c.src).toNat + 8 * i < 2 ^ 64
-          by omega)]; omega
+        simp [st₁, srcTest, src,
+          Nat.mod_eq_of_lt (show (st₀.frame.slots c.src).toNat + 8 * i < 2 ^ 64 by omega)]; omega
       have dstAt' : (st₁.frame.slots c.dst).toNat + c.dstOffset = copy.dst + 8 * i := by
-        simp [st₁, dstTest, dst, Nat.mod_eq_of_lt (show (st₀.frame.slots c.dst).toNat + 8 * i < 2 ^ 64
-          by omega)]; omega
+        simp [st₁, dstTest, dst,
+          Nat.mod_eq_of_lt (show (st₀.frame.slots c.dst).toNat + 8 * i < 2 ^ 64 by omega)]; omega
       obtain ⟨frame', copied, same'⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy) (st := st₁)
         (r := ⟨c.temp, c.src, c.srcOffset, c.dst, c.dstOffset, 8 * i, 8⟩)
         ⟨rfl, ok, by dsimp only; omega, mem, srcAt', dstAt', Ne.symm tSrc, Ne.symm tDst⟩
