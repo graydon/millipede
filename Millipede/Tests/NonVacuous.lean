@@ -449,8 +449,8 @@ syntax "core_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
 macro_rules
   | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
-      Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get, State.set,
-      State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
+      Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
+      State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
       finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
       Ty.isExclusive, Ctx.call, State.passArgs, State.passArg, State.writeBack, State.writeArg,
       Scalar.hasArith, Ctx.callExtern, Sig.syscallForm, externFinals, World.callExtern])
@@ -469,7 +469,8 @@ theorem natBytes_mod (value count : Nat) :
 
 /-- An extern call whose result is a `u64` gives back the answer's word, whatever it is. -/
 theorem externResult_u64 (answer : ExternAnswer) (rest : List UInt8) :
-    externResult .w64 (.scalar .u64) answer rest = some (.scalar .u64 (answer.result % 2 ^ 64)) := by
+    externResult .w64 (.scalar .u64) answer rest =
+      some (.scalar .u64 (answer.result % 2 ^ 64)) := by
   have fits : answer.result % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
   have size : (Ty.scalar .u64).size .w64 = 8 := rfl
   have scalarBytes : Scalar.u64.bytes .w64 = 8 := rfl
@@ -557,13 +558,15 @@ theorem bumperStep_meaning_exit (env : Env) (oracle : Oracle) (world : World)
     (called : env "bumper_bump" [.scalar .u64 41] world =
       some { result := .unit, finals := [.scalar .u64 42], world }) :
     bumperStep.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 41] world =
-      some { result := .unit, finals := [.scalar .u64 42],
-             world := world ++ [{ call := exitCall 42, answer := oracle world (exitCall 42) }] } := by
+      some
+        { result := .unit, finals := [.scalar .u64 42],
+          world := world ++ [{ call := exitCall 42, answer := oracle world (exitCall 42) }] } := by
   have params : externParams .w64 [.u64] [.scalar .u64 42] = some [⟨[42], none, [], false⟩] := rfl
   core_eval [called, params, bumperStep, externResult_u64, exitCall]
 
 theorem bump_realizes :
-    bump.Realizes .w64 (importSpecs bumperContracts []) (fnSpec bumperContracts bump) := by
+    bump.Realizes .w64 (calleeSpecs bump (importSpecs bumperContracts []))
+      (fnSpec bumperContracts bump) := by
   intro env oracle _ args world _ requires
   obtain ⟨n, rfl, lt⟩ := requires
   refine ⟨_, bump_meaning env oracle n world lt, ?_, fun m same => ?_⟩
@@ -575,7 +578,8 @@ theorem bump_realizes :
     rfl
 
 theorem bumperInit_realizes :
-    bumperInit.Realizes .w64 (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump])
+    bumperInit.Realizes .w64
+      (calleeSpecs bumperInit (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump]))
       (fnSpec bumperContracts bumperInit) := by
   intro env oracle _ args world admits _
   obtain ⟨n, rfl⟩ := args_of_admits admits
@@ -584,7 +588,8 @@ theorem bumperInit_realizes :
 /-- `bumper_step` realises its spec, seeing `bumper_bump` only through its spec. -/
 theorem bumperStep_realizes :
     bumperStep.Realizes .w64
-      (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump, bumperInit])
+      (calleeSpecs bumperStep
+        (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump, bumperInit]))
       (fnSpec bumperContracts bumperStep) := by
   intro env oracle meets args world _ requires
   obtain ⟨n, rfl, lt⟩ := requires

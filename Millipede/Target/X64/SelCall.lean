@@ -432,7 +432,8 @@ theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut}
           (codeAddr placement asm (index + 1)) (placement.symbolStack sym) hidden outcome final ∨
         ExitedEarly outcome final) := by
   obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
-  have need8 := placed.callees.stackRoom sym called addr state.world args linMem outcome hsym meaning
+  have need8 :=
+    placed.callees.stackRoom sym called addr state.world args linMem outcome hsym meaning
   have hsub := toNat_sub_eight (rsp := rsp) (by omega)
   let next := codeAddr placement asm (index + 1)
   let entry := calleeEntry state rsp next addr

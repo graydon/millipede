@@ -76,7 +76,7 @@ states of `kindOf` and `bump` is the first step for each.
   arguments of its parameters' types and when the functions its body calls give back no
   reference, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
-  at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused functions, each of which
-  breaks it, and of accepted ones, which keep it. The proof is blocked by an invariant that
-  relates the borrow checker's loans and live variables at each term to the paths that the
-  references in the store hold, preserved by every arm of `Core.Exp.eval`.
+  at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
+  functions, each of which breaks it, and of accepted ones, which keep it. The proof is blocked
+  by an invariant that relates the borrow checker's loans and live variables at each term to the
+  paths that the references in the store hold, preserved by every arm of `Core.Exp.eval`.

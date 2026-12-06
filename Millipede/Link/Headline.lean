@@ -81,21 +81,27 @@ def importSpecs (contracts : String → Core.Contract) (imports : List (String �
     Core.Specs := fun sym =>
   (imports.lookup sym).map fun sig => { sig, contract := contracts sym }
 
-/-- Each function of a module realises its spec against the specs of the functions it may call:
-the specs `callees` of the module's imports, extended by the functions before it in the module,
-which it calls exactly as it calls an import. This is what the proofs of a module's functions
-give, by `Core.Fn.realizes_of` from `Core.Fn.Safe`, `Core.Fn.Satisfies` and `Core.Fn.Typed`. -/
+/-- The specs, out of `specs`, of the functions a function's body calls, and of no other. -/
+def calleeSpecs (f : Core.Fn) (specs : Core.Specs) : Core.Specs := fun sym =>
+  if sym ∈ f.body.callees then specs sym else none
+
+/-- Each function of a module realises its spec against the specs of the functions its body
+calls, which it finds among the specs `callees` of the module's imports, extended by the
+functions before it in the module, each called exactly as an import is. This is what the proofs
+of a module's functions give, as `mp def` states them, by `Core.Fn.realizes_of` from
+`Core.Fn.Safe`, `Core.Fn.Satisfies` and `Core.Fn.Typed`. -/
 def FnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
     Core.Specs → List Core.Fn → Prop
   | _, [] => True
-  | callees, f :: fns => f.Realizes width callees (fnSpec contracts f) ∧
+  | callees, f :: fns => f.Realizes width (calleeSpecs f callees) (fnSpec contracts f) ∧
     FnsRealize width contracts (extendSpecs contracts callees [f]) fns
 
 /-- The source side of a program, built by the same fold over modules as `Separate`: `meaning`
 gives the meanings of the functions of the modules so far, and `specs` their specs. Each module's
 imports, at the signatures `Driver.checkImports` checks against their declarations, resolve to
 functions of earlier modules, and each function of the module realises its spec against the specs
-of its imports and of the module's functions before it, and of nothing else. This is proof-only evidence. -/
+of the functions it calls, among its module's imports and the functions before it, and of nothing
+else. This is proof-only evidence. -/
 inductive Sources (width : Core.Width) (contracts : String → Core.Contract) :
     (Oracle → Core.Env) → Core.Specs → Prop where
   /-- the program with no modules -/
@@ -110,7 +116,8 @@ inductive Sources (width : Core.Width) (contracts : String → Core.Contract) :
 
 /-- An environment that meets some specs meets fewer. -/
 theorem meets_mono {env : Core.Env} {width : Core.Width} {fewer more : Core.Specs}
-    (sub : ∀ sym spec, fewer sym = some spec → more sym = some spec) (meets : env.Meets width more) :
+    (sub : ∀ sym spec, fewer sym = some spec → more sym = some spec)
+    (meets : env.Meets width more) :
     env.Meets width fewer :=
   fun sym spec found => meets sym spec (sub sym spec found)
 
@@ -133,7 +140,9 @@ theorem extendEnv_meets {width : Core.Width} {oracle : Oracle}
       by_cases same : sym = f.name
       · simp only [same, ite_true, Option.some.injEq] at found
         subst found
-        simpa [same] using realizes env oracle (meets_mono sub meets)
+        have own : ∀ sym spec, calleeSpecs f callees sym = some spec → callees sym = some spec :=
+          fun sym spec found => by unfold calleeSpecs at found; split at found <;> simp_all
+        simpa [same] using realizes env oracle (meets_mono own (meets_mono sub meets))
       · simp only [same, ite_false] at found
         simpa [same] using meets sym spec found
     · exact rest
@@ -208,7 +217,8 @@ theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
     ∃ root' world', meaning [root] world =
         some { result := .unit, finals := [root'], world := world' } ∧
       entry.root.admits width root' = true ∧
-      contract.ensures width [root] world { result := .unit, finals := [root'], world := world' } := by
+      contract.ensures width [root] world
+        { result := .unit, finals := [root'], world := world' } := by
   obtain ⟨⟨result, finals, world'⟩, called, typed, ensures⟩ :=
     holds [root] world (by simpa [Core.Sig.admitsArgs, ProgramEntry.reactorSig,
       Core.admitsArgList, Core.Ty.admitsPassed] using admits) requires
