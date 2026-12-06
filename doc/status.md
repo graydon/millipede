@@ -12,10 +12,11 @@ their exit status and output with the source's behaviour in `Millipede/Tests/E2E
 Each is to be proved from the claims of the passes beneath it.
 
 - `Millipede.Link.Pending.ReactorSim.Statement` says that the machine simulates the source
-  reactor, step bound included. Its evidence is `scripts/test-e2e.sh`.
+  reactor, step bound included. Its evidence is `scripts/test-e2e.sh` and the runs of the machine
+  model in `Millipede/Tests/E2EPrograms.lean`, which end with the source's events.
 - `Millipede.Link.Pending.Stack.Statement` says that the machine keeps its stack pointer within
-  the stack bound the build computes. Its evidence is the bound `millipede-e2e` prints for each
-  program, which no test yet compares with a run.
+  the stack bound the build computes. Its evidence is the same runs of the machine model, whose
+  stack pointer reaches exactly the bound and goes no lower.
 
 The claims of the passes that the first of these will be proved from are the following.
 
