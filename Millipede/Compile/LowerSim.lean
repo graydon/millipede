@@ -7,7 +7,7 @@ public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
 public import Millipede.Compile.LowerSimControlProofs
 public import Millipede.Compile.LowerSimReturn
-public import Millipede.Compile.LowerSimMatch
+public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimFn
 
 /-!
@@ -54,8 +54,6 @@ structure Parts : Prop where
   assign : Assign.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
-  /-- `match` on numerals -/
-  switch : Switch.Statement
   /-- loops -/
   loop : Loop.Statement
   /-- a whole function -/
@@ -88,7 +86,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
     ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
   | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
-    parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)
+    switch_sim width (armsSim parts width arms) (expSim parts width dflt)
   | .loop ty lo hi limit body => parts.loop width ty lo hi limit body (expSim parts width body)
   | .brk => brk_sim width
   | .cont => cont_sim width

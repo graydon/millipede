@@ -24,9 +24,10 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. Atoms, binary and unary operations, `break`, `continue`, sequences, conditionals and
-`return` are proved, by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.bin_sim`,
-`Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
+hold. Atoms, binary and unary operations, `match` on numerals, `break`, `continue`, sequences,
+conditionals and `return` are proved, by `Millipede.Lower.Sim.atom_sim`,
+`Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.switch_sim`,
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
@@ -72,10 +73,10 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   induction over `Core.Exp.iterate` against the Flat loop, for which
   `Millipede.Lower.Sim.Ends.loop` runs the Flat side and `Inv.push` and `Inv.pop` enter and leave
   the counter's scope each iteration.
-- `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
-  kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
-  `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
-  encoding.
+- `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
+  Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
+  an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
+  offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
 - `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
   simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
   entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the

@@ -254,4 +254,154 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
     ⟨keeps, part.growsBefore, start.inv.allocated,
       fun t ht => ((start.dest t ht).keep keeps part.growsBefore).2⟩⟩
 
+/-! ## `match` on numerals -/
+
+/-- Every arm of a list that simulates simulates. -/
+theorem ArmsSim.at {width : Width} : ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+    ArmsSim width arms → armAt arms k = some arm → ExpSim width arm
+  | .cons _ _, 0, _, h, at_ => by simp only [armAt, Option.some.injEq] at at_; subst at_; exact h.1
+  | .cons _ rest, k + 1, _, h, at_ => ArmsSim.at (arms := rest) h.2 at_
+  | .nil, _, _, _, at_ => by simp [armAt] at at_
+
+/-- A destination stays one after the tick, which changes only the cost. -/
+theorem Before.destTick {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
+    {e : Exp} {target : Target} {st : Core.State} {fst : Flat.State width.bits}
+    (before : Before run low chk e target st fst) :
+    ∀ t, chk.ty = some t →
+      DestOk run low.scope low.before { fst with cost := fst.cost + 1 } t low.dest target :=
+  fun t ht => ((before.dest t ht).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
+    ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1
+
+/-- How `lower` lowers a `match` on numerals: the scrutinee's operand, the default, and the
+chain of tests that ends in the default. -/
+theorem lowered_switch {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
+    {low : Lowered}
+    (h : lowerExp low.scope (.switch scrut cases arms dflt) low.dest low.before =
+      .ok (low.code, low.after)) :
+    ∃ c op m₁ dfltCode m₂ chain, atomOperand low.scope scrut low.before = .ok ((c, op), m₁) ∧
+      lowerExp low.scope dflt low.dest m₁ = .ok (dfltCode, m₂) ∧
+      lowerCases low.scope cases arms dfltCode op low.dest m₂ = .ok (chain, low.after) ∧
+      low.code = .seq (.tick 1) (.seq c chain) := by
+  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
+  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, m₃, h₃, eq, rfl⟩ := h
+  exact ⟨c, op, m₁, dfltCode, m₂, chain, h₁, h₂, h₃, eq.symm⟩
+
+/-- How the checker sees a `match` on numerals: a scalar scrutinee, cases that fit its type,
+and arms and a default whose types join into the `match`'s. -/
+theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
+    {dflt : Exp} {ty : Option Ty}
+    (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :
+    ∃ s armsTy dfltTy, Check.atomTy ctx scrut = .ok (.scalar s) ∧
+      (∀ c ∈ cases, c < s.size ctx.width) ∧
+      Check.casesTy ctx cases.length arms = .ok armsTy ∧ Check.typeOf ctx dflt = .ok dfltTy ∧
+      Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
+  simp only [Check.typeOf, except_bind_ok] at h
+  obtain ⟨t, typed, rest⟩ := h
+  cases t with
+  | scalar s =>
+    simp only at rest
+    split at rest
+    · next hall =>
+      simp only [except_bind_ok] at rest
+      obtain ⟨armsTy, harms, dfltTy, hdflt, joined⟩ := rest
+      refine ⟨s, armsTy, dfltTy, typed, fun c mem => ?_, harms, hdflt, joined⟩
+      simp only [List.all_eq_true, decide_eq_true_eq] at hall
+      exact hall c mem
+    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+  | _ => simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+
+/-- How the borrow checker sees a `match` on numerals: its arms and its default each with the
+`match`'s loans and live levels. -/
+theorem borrowed_switch {chk : Checked} {scrut : Atom} {cases : List Nat} {arms : ExpList}
+    {dflt : Exp}
+    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter
+      (.switch scrut cases arms dflt) = .ok result) :
+    (∃ r, Borrow.borrowCases chk.ctx chk.loans chk.liveAfter arms = .ok r) ∧
+      ∃ r, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter dflt = .ok r := by
+  obtain ⟨result, h⟩ := h
+  simp only [Borrow.borrowExp, except_bind_ok] at h
+  obtain ⟨-, -, r₁, first, r₂, second, -⟩ := h
+  exact ⟨⟨r₁, first⟩, ⟨r₂, second⟩⟩
+
+/-- An atom whose value is any scalar has that value. -/
+theorem Atom.evalNat_eval {width : Width} {cells : List Val} {a : Atom} {n : Nat}
+    (h : a.evalNat width cells = some n) : ∃ s, a.eval width cells = some (.scalar s n) := by
+  unfold Atom.evalNat at h
+  split at h
+  · next s m heq => simp only [Option.some.injEq] at h; subst h; exact ⟨s, heq⟩
+  · cases h
+
+/-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
+theorem Scalar.size_le_64 {width : Width} (bits : width.bits = 64) (s : Scalar) :
+    s.size width ≤ 2 ^ 64 := by
+  cases s <;> simp [Scalar.size, bits]
+
+/-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
+leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,
+and `branch_ends` gives that branch's finish as the `match`'s. -/
+theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : ExpList}
+    {dflt : Exp} (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
+    ExpSim width (.switch scrut cases arms dflt) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨c, op, m₁, dfltCode, m₂, chain, h₁, h₂, h₃, lowCode⟩ := lowered_switch before.lowered
+  obtain ⟨s, armsTy, dfltTy, scrutTy, fits, armsTyped, dfltTyped, joined⟩ :=
+    typed_switch before.typed
+  obtain ⟨borrowArms, borrowDflt⟩ := borrowed_switch before.borrowed
+  have both := join_some joined
+  have bits := before.inv.runOk.bits
+  have coreWidth := before.inv.runOk.coreWidth
+  have g₁ := grows_atomOperand _ _ _ _ _ h₁
+  have g₂ := lowerExp_grows _ _ _ _ _ _ h₂
+  have g₃ := lowerCases_grows _ _ _ _ _ _ _ _ _ h₃
+  have soundAll := before.sound
+  rw [Borrow.NoAlias.visits.eq_def] at soundAll
+  simp only [Exp.eval, coreWidth] at eval soundAll
+  cases hn : scrut.evalNat width st.cells with
+  | none => simp [hn] at eval
+  | some n =>
+  simp only [hn] at eval soundAll
+  obtain ⟨s', vScrut⟩ := Atom.evalNat_eval hn
+  have inv₀ := before.inv.tick 1
+  obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
+  have nSmall := Nat.lt_of_lt_of_le (inv₀.atom_lt vScrut) (Scalar.size_le_64 bits s')
+  have ctxWidth : chk.ctx.width = width := before.agrees.width.trans before.inv.scopeWidth
+  have start : ∀ fst', OnlyFresh low.before { fst with cost := fst.cost + 1 } fst' →
+      BranchStart run low chk target st.tick { fst with cost := fst.cost + 1 } fst' :=
+    fun fst' fresh => ⟨inv₀, before.agrees, before.destTick, before.fits, fresh⟩
+  have callSub : ∀ x ∈ callSites dflt, x ∈ callSites (.switch scrut cases arms dflt) :=
+    fun x h => by simp [callSites, h]
+  obtain ⟨o, ends, finish⟩ := cases_ends (ctx := run.flat)
+    (G := Finish run low.scope low.before chk.ty low.dest target { fst with cost := fst.cost + 1 }
+      out) cases arms m₂ low.after chain fst₁ h₃
+    { bits, word
+      below := fun j hj => Nat.lt_of_lt_of_le (atomOperand_below inv₀ (hj ▸ h₁)) g₂.slots
+      small := nSmall
+      casesSmall := fun c' mem => Nat.lt_of_lt_of_le (fits c' mem)
+        (by rw [ctxWidth]; exact Scalar.size_le_64 bits s) }
+    (fun none fst' fresh => by
+      simp only [none] at eval soundAll
+      exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₁, m₂, dfltCode⟩)
+        simDflt ⟨h₂, g₁, g₃, dfltTyped, both.2, borrowDflt,
+          ⟨callSub, fun x h => by simp [externSites, h], fun x h => by simp [syscallSites, h]⟩⟩
+        (start fst' (fresh₁.trans (fresh.mono (g₁.trans g₂).slots))) before.callees
+        (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
+    (fun k arm m₀ m₀' armCode first at_ lowArm g g' fst' fresh => by
+      simp only [first] at eval soundAll
+      rw [evalArm_at at_] at eval
+      rw [visitArm_at at_] at soundAll
+      obtain ⟨tk, armTyped, same⟩ := casesTy_at armsTyped at_
+      obtain ⟨sc, se, ss⟩ := armSites_at at_
+      exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₀, m₀', armCode⟩)
+        (simArms.at at_) ⟨lowArm, g₁.trans (g₂.trans g), g', armTyped,
+          fun t ht => both.1 t (same t ht), borrowCases_at borrowArms.choose_spec at_,
+          ⟨fun x h => by simp [callSites, sc x h], fun x h => by simp [externSites, se x h],
+            fun x h => by simp [syscallSites, ss x h]⟩⟩
+        (start fst' (fresh₁.trans (fresh.mono (g₁.trans g₂).slots)))
+        before.callees (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
+  obtain ⟨fueled, fuel, ran⟩ := Ends.seq_normal (Reaches.tick (ctx := run.flat) fst 1)
+    (Ends.seq_normal ⟨fuel₁, exec₁⟩ ends)
+  refine ⟨fuel, ?_⟩
+  rw [lowCode, ran]
+  exact finish.restart rfl rfl
+
 end Millipede.Lower.Sim
