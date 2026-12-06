@@ -408,15 +408,15 @@ def resultWrites (call : CallSite) (result : Core.Val) : List SpanWrite :=
 end CallSite
 
 /-- A Core result can be written as a call's outcome: the final values encode at the sizes of the
-spans of their parameters, a result of class `none` is `()`, and any other result encodes, at the
-hidden buffer's size when it goes through one. This is proof-only evidence. -/
+spans of their parameters, a result of class `none` encodes to no bytes, and any other result
+encodes, at the hidden buffer's size when it goes through one. This is proof-only evidence. -/
 structure Representable (call : CallSite) (r : Core.CallResult) : Prop where
   /-- the finals encode at the sizes of their spans -/
   finals : ∃ writes, finalWrites .w64 call.sig.params call.view.spans r.finals = some writes ∧
     ∀ write ∈ writes, write.bytes.length = write.span.len
   /-- the result takes the form its class asks -/
   result : match call.conv.result with
-    | .none => r.result = .unit
+    | .none => call.sig.result.encode .w64 r.result = some []
     | .words _ _ => (call.sig.result.encode .w64 r.result).isSome = true
     | .hidden size => ∃ bytes, call.sig.result.encode .w64 r.result = some bytes ∧ bytes.length = size
 

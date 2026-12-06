@@ -28,8 +28,8 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
 - `Millipede.Link.Pending.Typed.Statement`: the source meaning of each exported function gives
   only results a call can write as its outcome, as `Millipede.Link.MeaningRepresentable` says:
   final values whose encodings are as long as the spans of their parameters, a result that
-  encodes, at the hidden buffer's size when it goes through one, and `()` for a result that takes
-  no word. Blocked by a proof that evaluation keeps the types the checks give a body, so that a
+  encodes, at the hidden buffer's size when it goes through one, and to no bytes when it takes no
+  word. Blocked by a proof that evaluation keeps the types the checks give a body, so that a
   checked function given values of its parameter types gives back values of its result type and
   slices of their lengths.
 - `Millipede.Link.Pending.Built.Statement`: for every run the headline is about on x86-64 Linux,
