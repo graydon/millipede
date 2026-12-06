@@ -43,6 +43,31 @@ for file in $files; do
   fi
 done
 
+# a second, independent search for the same: comments removed in one left-to-right pass, then
+# `import` followed by `all` anywhere, which also finds an `import all` behind a comment on its line
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  if perl -0777 -ne 's{(--[^\n]*)|(/-.*?-/)}{ }gs; exit 1 if /\bimport\s+all\b/s' "$file"; then :; else
+    echo "modularity: an import of private bodies (import all, behind a comment) in $file"
+    status=1
+  fi
+done
+
+# meta code outside the elaborator, which could write its registries or build terms the proof
+# checks do not see
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  printf '%s\n' "$file" | grep -qE "$meta_exempt" && continue
+  for pattern in "${meta_patterns[@]}"; do
+    hits=$(grep -nE "$pattern" "$file" 2>/dev/null || true)
+    if [ -n "$hits" ]; then
+      echo "modularity: meta code outside Millipede/Meta/ ('$pattern') in $file:"
+      echo "$hits"
+      status=1
+    fi
+  done
+done
+
 if [ "$status" = 0 ]; then
   echo "modularity: ok"
 else

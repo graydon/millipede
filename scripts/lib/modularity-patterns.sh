@@ -27,3 +27,17 @@ patterns=(
   # a registry record that carries a Core body into importers
   'core : Fn[[:space:]]*$'
 )
+
+# Meta code, which can write the elaborator's registries or build terms the proof checks do not
+# see, is refused in every Lean file outside Millipede/Meta/, the elaborator itself. The scanners
+# apply these patterns only to Lean files whose path does not match `meta_exempt`.
+meta_exempt='^Millipede/Meta/'
+meta_patterns=(
+  'Expr\.proj|mkProj'
+  'term_elab|elab_rules|^[[:space:]]*(public[[:space:]]+)?(meta[[:space:]]+)?elab\b'
+  'run_cmd|run_elab|run_meta'
+  '^[[:space:]]*(builtin_)?initialize\b'
+  'modifyEnv|addEntry|PersistentEnvExtension'
+  'unitExt|contractExt|declExt|localExt'
+  'implemented_by|@\[extern'
+)

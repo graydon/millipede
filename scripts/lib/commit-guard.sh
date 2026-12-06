@@ -28,6 +28,10 @@ printf '%s' "$command" | grep -qiE -- '\.git/(config|hooks|info)|\.git/?$|\.git[
   && refuse "the repository's own configuration and hooks are not to be touched."
 printf '%s' "$command" | grep -qiE -- '\.git/|\.git["'"'"';&|)]|packed-refs|refs/heads' \
   && refuse "the repository's own git directory, references and hooks are not to be touched."
+# pushing, which can send to a remote commits that no branch update here was checked for (the
+# owner pushes; agents never do)
+printf '%s' "$command" | grep -qiE -- '\bgit +push\b|\bgit +send-pack\b|\bgit +bundle\b' \
+  && refuse "agents do not push or bundle; the owner publishes."
 # commit objects made without hooks, and git run against another directory or work tree
 printf '%s' "$command" | grep -qiE -- '\bgit +stash +create\b|--git-dir|--work-tree|\bGIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY)\b' \
   && refuse "git must run on the repository itself, with its hooks."

@@ -23,6 +23,30 @@ for pattern in "${patterns[@]}"; do
   found=$(printf '%s\n' "$added" | grep -E -- "$pattern" || true)
   [ -n "$found" ] && hits="$hits\npattern '$pattern':\n$found"
 done
+# each Lean file the change adds or modifies, read whole at the new revision: an import of private
+# bodies however it is spelled, and meta code in the lines it adds outside Millipede/Meta/
+if [ $# -eq 2 ]; then
+  changed=$(git diff --name-only --diff-filter=AM "$1" "$2" -- '*.lean')
+else
+  changed=$(git diff --cached --name-only --diff-filter=AM -- '*.lean')
+fi
+for file in $changed; do
+  if [ $# -eq 2 ]; then content=$(git show "$2:$file"); else content=$(git show ":$file"); fi
+  if ! printf '%s' "$content" | perl -0777 -ne 'exit 1 if /(^|\n)[ \t]*(public[ \t\n]+)?(meta[ \t\n]+)?import(\s|\/-.*?-\/|--[^\n]*\n)+all\b/s' \
+     || ! printf '%s' "$content" | perl -0777 -ne 's{(--[^\n]*)|(/-.*?-/)}{ }gs; exit 1 if /\bimport\s+all\b/s'; then
+    hits="$hits\nan import of private bodies (import all) in $file"
+  fi
+  printf '%s\n' "$file" | grep -qE "$meta_exempt" && continue
+  if [ $# -eq 2 ]; then
+    file_added=$(git diff --unified=0 "$1" "$2" -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
+  else
+    file_added=$(git diff --cached --unified=0 -- "$file" | grep -E '^\+[^+]' | sed 's/^+//' || true)
+  fi
+  for pattern in "${meta_patterns[@]}"; do
+    found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
+    [ -n "$found" ] && hits="$hits\nmeta code outside Millipede/Meta/ ('$pattern') in $file:\n$found"
+  done
+done
 if [ -n "$hits" ]; then
   printf 'BLOCKED: this change adds a whole-program operation. Millipede compiles strictly one module at a time; a caller sees a callee only through its declaration.%b\n' "$hits" >&2
   exit 2
