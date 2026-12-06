@@ -5,8 +5,7 @@ public import Millipede.Compile.LowerSimControl
 /-!
 # Proofs of the simulation of control
 
-`brk_statement` and `cont_statement` prove `Brk.Statement` and `Cont.Statement`: `break` and
-`continue` change nothing but the step count and the cost, which `Inv` does not mention, so
+`brk_sim` and `cont_sim` prove that `break` and `continue` simulate: they change nothing but the step count and the cost, which `Inv` does not mention, so
 `Inv.tick` carries the relation across them.
 -/
 
@@ -43,8 +42,8 @@ theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt}
   · simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map] at h
 
 /-- `break` simulates: its code charges one unit and branches by `br 2`. -/
-theorem brk_statement : Brk.Statement := by
-  intro width run low chk target st fst out before eval
+theorem brk_sim (width : Width) : ExpSim width .brk := by
+  intro run low chk target st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp] at lowered
   obtain ⟨code, -⟩ := lowered_jump lowered
@@ -55,8 +54,8 @@ theorem brk_statement : Brk.Statement := by
   exact ⟨.inl ⟨rfl, rfl⟩, before.inv.tick 1⟩
 
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
-theorem cont_statement : Cont.Statement := by
-  intro width run low chk target st fst out before eval
+theorem cont_sim (width : Width) : ExpSim width .cont := by
+  intro run low chk target st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp] at lowered
   obtain ⟨code, -⟩ := lowered_jump lowered

@@ -9,8 +9,8 @@ A call of a Millipede function, a C function or a system call. The lowered code 
 argument words of `Convention.ofSig`, the callee's Flat meaning realises its Core meaning by
 `Callees`, and the statement says that the call leaves the Core result at the destination and
 the final values of the exclusive reference and slice arguments in the places they name. A proof
-shows that the words represent the passed values, which needs `Apart` for the spans to be apart,
-and that what the callee leaves outside its spans and the callee's free stack is unchanged, which
+shows that the words represent the passed values, where the call's point of the run being sound
+in the sense of `Borrow.NoAlias.Statement` makes the spans apart, and that what the callee leaves outside its spans and the callee's free stack is unchanged, which
 keeps `Inv`. A system call rests on `SyscallAgrees` instead.
 -/
 

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerCorrect
+public import Millipede.Compile.BorrowSound
 
 /-!
 # The simulation relation of lower
@@ -21,9 +22,9 @@ reference.
 
 Besides the cells, `Inv` keeps what a call must leave of the caller's memory: the regions are the
 caller's and the data block's, and outside the free stack and the exclusive spans the caller
-passed, every byte is as it was at entry. `Apart` is the part of the invariant that the borrow
-checker provides: two variables used later never hold an exclusive reference and another
-reference to overlapping bytes.
+passed, every byte is as it was at entry. What the borrow checker provides is not part of `Inv`:
+`ExpSim` assumes that every point of the term's run is sound in the sense of
+`Borrow.NoAlias.Statement`, which gives the disjointness of a call's arguments.
 
 The per-construct statements that `ExpSim` is proved from are in the files
 `Compile/LowerSim*.lean`, and `Compile/LowerSim.lean` composes them into `Lower.Statement`.
@@ -265,36 +266,6 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   /-- the hidden pointer's slot holds the hidden buffer's address -/
   hidden : fst.frame.slots scope.hiddenSlot = BitVec.ofNat width.bits run.hidden
 
-/-- The spans a value of a type passes, as a reference or a slice, or as the pair of references
-of a double borrow. -/
-def refSpans (width : Width) (addrOf : Path → Option Nat) (ty : Ty) (v : Val) : List Span :=
-  match ty, v with
-  | .ref exclusive target, .ref path =>
-    match addrOf path with
-    | some addr => [⟨addr, target.size width, exclusive⟩]
-    | none => []
-  | .slice exclusive elem, .slice array start len =>
-    match addrOf array with
-    | some addr => [⟨addr + start * elem.size width, len * elem.size width, exclusive⟩]
-    | none => []
-  | .struct (.cons a (.cons b .nil)) _, .agg [va, vb] =>
-    refSpans width addrOf a va ++ refSpans width addrOf b vb
-  | _, _ => []
-termination_by sizeOf ty
-decreasing_by all_goals simp_wf <;> omega
-
-/-- What the borrow checker provides: two distinct variables among the levels `live` never hold
-an exclusive reference and another reference to overlapping bytes. This is proof-only
-evidence. -/
-def Apart {width : Width} (run : Run width) (scope : Scope) (live : List Nat)
-    (st : Core.State) : Prop :=
-  ∀ l₁ l₂, l₁ ∈ live → l₂ ∈ live → l₁ ≠ l₂ →
-    ∀ c₁ c₂ v₁ v₂, cellAt (cellsOf run scope) l₁ = some c₁ → cellAt (cellsOf run scope) l₂ = some c₂ →
-      st.cellAt l₁ = some v₁ → st.cellAt l₂ = some v₂ →
-      ∀ s₁ ∈ refSpans width (addrIn run scope) c₁.ty v₁,
-        ∀ s₂ ∈ refSpans width (addrIn run scope) c₂.ty v₂,
-          s₁.exclusive || s₂.exclusive → s₁.disjoint s₂
-
 /-! ## Destinations -/
 
 /-- What a destination stands for: storage of no cell, or the home of a Core place, which an
@@ -455,8 +426,10 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   callees : Callees run e
   /-- the states are related -/
   inv : Inv run low.scope low.before st fst
-  /-- the variables used during and after the term hold no aliased exclusive references -/
-  apart : Apart run low.scope (chk.liveAfter ++ Borrow.usedLevels chk.ctx e) st
+  /-- the borrow checker's guarantee holds at every point of the term's run: each call is
+  passed exclusive references that overlap no other argument, and references point at older
+  cells -/
+  sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width
   /-- the destination may receive the term's value -/
   dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest target
 

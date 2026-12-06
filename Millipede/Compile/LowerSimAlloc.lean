@@ -79,8 +79,7 @@ theorem grows_withinScope {α : Type} {m : M α} (hm : Grows m) : Grows (withinS
   split at h
   · cases h
   · next x mid heq =>
-    simp only [StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl⟩ := h
+    cases h
     have g := hm _ _ _ heq
     exact ⟨g.1, Nat.le_refl _, g.3⟩
 

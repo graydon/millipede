@@ -31,12 +31,6 @@ def Ite.Statement : Prop :=
 def Loop.Statement : Prop :=
   ∀ width ty lo hi limit body, ExpSim width body → ExpSim width (.loop ty lo hi limit body)
 
-/-- `break` branches out of the innermost loop. -/
-def Brk.Statement : Prop := ∀ width, ExpSim width .brk
-
-/-- `continue` branches to the next iteration of the innermost loop. -/
-def Cont.Statement : Prop := ∀ width, ExpSim width .cont
-
 /-- `return` returns words that represent the atom's value. -/
 def Ret.Statement : Prop := ∀ width a, ExpSim width (.ret a)
 

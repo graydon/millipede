@@ -4,7 +4,7 @@ public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimValue
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
-public import Millipede.Compile.LowerSimControl
+public import Millipede.Compile.LowerSimControlProofs
 public import Millipede.Compile.LowerSimMatch
 public import Millipede.Compile.LowerSimFn
 
@@ -12,10 +12,11 @@ public import Millipede.Compile.LowerSimFn
 # lower's correctness from its parts
 
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
-constructs and of a whole function, which `Parts` collects. Every term simulates, `expSim`, by
-structural induction on the term, each case being the statement of its construct applied to the
-simulation of its parts, and `Fn.Statement` turns the simulation of a function's body into the
-function's realising its Core meaning.
+constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
+Every term simulates, `expSim`, by structural induction on the term, each case being the
+statement of its construct, or a proved theorem such as `brk_sim`, applied to the simulation of
+its parts. `Fn.Statement` turns the simulation of a function's body into the function's realising
+its Core meaning.
 -/
 
 @[expose] public section
@@ -65,14 +66,12 @@ structure Parts : Prop where
   switch : Switch.Statement
   /-- loops -/
   loop : Loop.Statement
-  /-- `break` -/
-  brk : Brk.Statement
-  /-- `continue` -/
-  cont : Cont.Statement
   /-- `return` -/
   ret : Ret.Statement
   /-- a whole function -/
   fn : Fn.Statement
+  /-- the borrow checker is sound -/
+  noAlias : Borrow.NoAlias.Statement
 
 mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
@@ -102,8 +101,8 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .switch scrut cases arms dflt =>
     parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)
   | .loop ty lo hi limit body => parts.loop width ty lo hi limit body (expSim parts width body)
-  | .brk => parts.brk width
-  | .cont => parts.cont width
+  | .brk => brk_sim width
+  | .cont => cont_sim width
   | .ret a => parts.ret width a
 /-- Every arm of a list simulates, given the statements of the constructs. -/
 theorem armsSim (parts : Parts) (width : Width) : (arms : ExpList) → ArmsSim width arms
@@ -116,6 +115,7 @@ function: the body of every function simulates by `expSim`, and `Fn.Statement` m
 function realise its Core meaning. -/
 theorem statement_of_parts (parts : Parts) : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-    parts.fn width core flat f flatFn dataAddr free (expSim parts width f.body) lowered premises
+    parts.fn parts.noAlias width core flat f flatFn dataAddr free (expSim parts width f.body)
+      lowered premises
 
 end Millipede.Lower.Sim
