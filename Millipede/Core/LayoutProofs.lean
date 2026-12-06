@@ -85,21 +85,31 @@ theorem window_append (pre rest : List UInt8) (start count : Nat) :
 theorem window_self (bytes rest : List UInt8) : window (bytes ++ rest) 0 bytes.length = bytes := by
   simp [window]
 
+/-- Where the bytes of an enum value put its parts, read from those bytes followed by any bytes
+`extra`. This is proof-only evidence. -/
+structure EnumBytesRead (width : Width) (payloads : List Shape) (tag : Nat) (payload : List UInt8) :
+    Prop where
+  /-- the bytes take the enum's size -/
+  size : (enumBytes width payloads tag payload).length = (enumShape width payloads).size
+  /-- the first word of the bytes is the tag -/
+  tagFirst : ∀ extra,
+    bytesToNat ((enumBytes width payloads tag payload ++ extra).take width.bytes) = tag
+  /-- the payload starts at the payload's offset -/
+  payloadAt : ∀ extra, ∃ rest,
+    (enumBytes width payloads tag payload ++ extra).drop (payloadOffset width payloads) =
+      payload ++ rest
+
 /-- The bytes of an enum value take the enum's size, start with the tag and hold the payload at
 the payload's offset, when the tag fits in a word and the payload in the largest payload. -/
 theorem enumBytes_spec (width : Width) (payloads : List Shape) {tag : Nat} {payload : List UInt8}
-    (htag : tag < 2 ^ width.bits) (hpayload : payload.length ≤ maxSize payloads)
-    (extra : List UInt8) :
-    (enumBytes width payloads tag payload).length = (enumShape width payloads).size ∧
-    bytesToNat ((enumBytes width payloads tag payload ++ extra).take width.bytes) = tag ∧
-    ∃ rest, (enumBytes width payloads tag payload ++ extra).drop (payloadOffset width payloads) =
-      payload ++ rest := by
+    (htag : tag < 2 ^ width.bits) (hpayload : payload.length ≤ maxSize payloads) :
+    EnumBytesRead width payloads tag payload := by
   -- The bytes are the tag word, padding up to the payload's offset, the payload and padding up to
   -- the enum's size, and both paddings are non-negative because rounding up never lowers.
   have hoffset := roundUp_ge width.bytes _ (maxAlign_pos payloads)
   have hsize := roundUp_ge (payloadOffset width payloads + maxSize payloads)
     (max width.bytes (maxAlign payloads)) (by have := Width.bytes_pos width; omega)
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, fun extra => ?_, fun extra => ?_⟩
   · simp [enumBytes, enumShape, payloadOffset] at *; omega
   · simp only [enumBytes, List.append_assoc]
     exact bytesToNat_natBytes_append (by rw [Width.pow_bytes]; exact htag) _
@@ -158,18 +168,21 @@ theorem slotCell_roundTrip (width : Width) (elem : Shape) (codec : ElemCodec ele
   unfold slotCellBytes at h
   split at h
   · simp only [Option.some.injEq] at h; subst h
-    obtain ⟨hlen, htag, -⟩ := enumBytes_spec width (slotPayloads elem) (tag := 0)
-      (payload := []) (by omega) (by simp) []
+    have read := enumBytes_spec width (slotPayloads elem) (tag := 0) (payload := []) (by omega)
+      (by simp)
+    have htag := read.tagFirst []
     simp only [List.append_nil] at htag
-    simp [hlen, slotCellOfBytes, htag]
+    simp [read.size, slotCellOfBytes, htag]
   · rename_i v
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨payload, hpayload, rfl⟩ := h
     obtain ⟨plen, pdec⟩ := codec.roundTrip v payload hpayload
-    obtain ⟨hlen, htag, rest, hdrop⟩ := enumBytes_spec width (slotPayloads elem) (tag := 1)
-      (payload := payload) (by omega) (by simp [slotPayloads, maxSize, plen]) []
+    have read := enumBytes_spec width (slotPayloads elem) (tag := 1) (payload := payload)
+      (by omega) (by simp [slotPayloads, maxSize, plen])
+    have htag := read.tagFirst []
+    obtain ⟨rest, hdrop⟩ := read.payloadAt []
     simp only [List.append_nil] at htag hdrop
-    simp [hlen, slotCellOfBytes, htag, hdrop, pdec]
+    simp [read.size, slotCellOfBytes, htag, hdrop, pdec]
   · simp at h
 
 end Layout
@@ -226,9 +239,10 @@ theorem Ty.encode_roundTrip (width : Width) : (ty : Ty) → (v : Val) → (bytes
     obtain ⟨htag, enc, henc, rfl⟩ := h
     -- The tag word reads back as the tag, and the payload is read from its offset.
     obtain ⟨hlen, hdec⟩ := TyList.encodeAt_roundTrip width payloads tag payload enc henc
-    refine ⟨(Layout.enumBytes_spec width _ htag hlen []).1, fun extra => ?_⟩
-    obtain ⟨-, htag', rest, hdrop⟩ := Layout.enumBytes_spec width _ htag hlen extra
-    simp [Ty.decode, htag', hdrop, hdec]
+    have read := Layout.enumBytes_spec width _ htag hlen
+    refine ⟨read.size, fun extra => ?_⟩
+    obtain ⟨rest, hdrop⟩ := read.payloadAt extra
+    simp [Ty.decode, read.tagFirst extra, hdrop, hdec]
   | .ref _ _, _, _, h => by simp [Ty.encode] at h
   | .slice _ _, _, _, h => by simp [Ty.encode] at h
   | .slots elem len, v, bytes, h => by

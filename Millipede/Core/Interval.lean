@@ -555,14 +555,42 @@ theorem Place.checkRead_sound {width : Width} (vars : Described width) {p : Plac
       · cases h
     · cases h
 
+/-- A value with an abstract value that describes it. This is a mix: `abstract` and `val` are
+data, `holds` is proof. -/
+structure DescribedVal (width : Width) where
+  /-- what the analysis knows of the value -/
+  abstract : AVal
+  /-- the value itself -/
+  val : Val
+  /-- the abstract value describes the value -/
+  holds : abstract.Holds width val
+
+/-- A write of `v` to the place `p` from the state of `vars` that is defined and keeps every
+variable described: the path the place resolves to, the state after the write, and the facts.
+This is a mix: `path` and `after` are data, the other fields are proof. -/
+structure Place.Written {width : Width} (vars : Described width) (p : Place) (v : Val) where
+  /-- the path the place resolves to -/
+  path : Path
+  /-- the state after the write -/
+  after : State
+  /-- the place resolves to `path` -/
+  resolves : p.resolve width vars.state = some path
+  /-- writing `v` at `path` gives `after` -/
+  writes : vars.state.set path v = some after
+  /-- every variable of `after` is described by its abstract value -/
+  sound : AEnv.Sound width vars.env after.cells
+  /-- the write leaves the world as it was -/
+  world : after.world = vars.state.world
+
 /-- A write that the analysis accepts resolves to a path that can be written, and the state after
 the write keeps every variable described by its abstract value. -/
-theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Place} {rhs : AVal}
-    {v : Val} (h : p.checkWrite vars.env rhs = true) (hv : rhs.Holds width v) :
-    ∃ path st', p.resolve width vars.state = some path ∧ vars.state.set path v = some st' ∧
-      AEnv.Sound width vars.env st'.cells ∧ st'.world = vars.state.world := by
-  -- the proof works on the parts of `vars`
+theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Place}
+    (value : DescribedVal width) (h : p.checkWrite vars.env value.abstract = true) :
+    Nonempty (Place.Written vars p value.val) := by
+  -- the proof works on the parts of `vars` and `value`
   obtain ⟨env, st, hs⟩ := vars
+  obtain ⟨rhs, v, hv⟩ := value
+  dsimp only at h ⊢
   match p, h with
   | .var idx, h =>
     simp only [Place.checkWrite] at h
@@ -570,8 +598,8 @@ theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Pla
     · rename_i a ha
       obtain ⟨cell, hcell, _⟩ := hs.get ha
       have hi : idx < st.cells.length := (List.getElem?_eq_some_iff.mp hcell).1
-      refine ⟨_, { st with cells := st.cells.set idx v }, Place.resolve_var hi,
-        by simp [State.set_var hi, hcell, Val.set], ?_, rfl⟩
+      refine ⟨⟨_, { st with cells := st.cells.set idx v }, Place.resolve_var hi,
+        by simp [State.set_var hi, hcell, Val.set], ?_, rfl⟩⟩
       exact hs.set ha (AVal.holds_of_le h hv)
     · cases h
   | .index (.var idx) a, h =>
@@ -585,9 +613,9 @@ theorem Place.checkWrite_sound {width : Width} (vars : Described width) {p : Pla
       obtain ⟨⟨r, i, lower, hhi, fits⟩, hr, hi'⟩ := Atom.checkRange_sound ⟨env, st, hs⟩ hrange
       subst hr
       have hk : i < elems.length := by dsimp only at hhi; omega
-      refine ⟨⟨st.cells.length - 1 - idx, [i]⟩,
+      refine ⟨⟨⟨st.cells.length - 1 - idx, [i]⟩,
         { st with cells := st.cells.set idx (.agg (elems.set i v)) }, ?_,
-        by simp [State.set_var hi, hcell, Val.set, hk], ?_, rfl⟩
+        by simp [State.set_var hi, hcell, Val.set, hk], ?_, rfl⟩⟩
       · simp only [Place.resolve, ite_eq_left hi, hi']
         simp [State.get_var hi, hcell, Val.get, hk]
       · refine hs.set hidx ⟨_, rfl, by simp [hlen'], fun x hx => ?_⟩
@@ -648,22 +676,45 @@ theorem AVal.holds_ofMk {width : Width} (ty : Ty) {avs : List AVal} {vs : List V
     · exact hnone
   · exact hnone
 
-/-- A run of `iterate` whose every iteration, from a counter between `start` and `stop`, keeps a
-property of the state, is not stuck, keeps the property, and finishes neither with `break` nor
-with `continue`. -/
-theorem Exp.iterate_ok {body : Nat → State → Option Outcome} {P : State → Prop}
-    {start stop : Nat}
-    (hbody : ∀ (i : Nat) (st : State), start ≤ i → i < stop → P st →
-      ∃ out, body i st = some out ∧ P out.state) :
-    ∀ (count counter : Nat) (st : State), start ≤ counter → counter + count ≤ stop → P st →
-      ∃ out, Exp.iterate body count counter st = some out ∧ P out.state ∧
-        out.signal ≠ .brk ∧ out.signal ≠ .cont := by
+/-- A loop body with a property of the state that every iteration keeps without getting stuck, for
+every counter from `start` up to below `stop`. This is a mix: `body`, `start`, `stop` and the
+property `holds` are data, `kept` is proof. -/
+structure Exp.LoopInvariant where
+  /-- one iteration of the loop, from its counter and state -/
+  body : Nat → State → Option Outcome
+  /-- the first counter -/
+  start : Nat
+  /-- the counter the loop stops at -/
+  stop : Nat
+  /-- the property of the state -/
+  holds : State → Prop
+  /-- an iteration from a state with the property finishes in a state with it -/
+  kept : ∀ (i : Nat) (st : State), start ≤ i → i < stop → holds st →
+    ∃ out, body i st = some out ∧ holds out.state
+
+/-- How a run of `iterate` under the invariant `inv` ends: in a state with the property, and
+neither with `break` nor with `continue`. This is proof-only evidence. -/
+structure Exp.IterateExit (inv : Exp.LoopInvariant) (out : Outcome) : Prop where
+  /-- the final state has the property -/
+  holds : inv.holds out.state
+  /-- the run does not end with `break` -/
+  notBreak : out.signal ≠ .brk
+  /-- the run does not end with `continue` -/
+  notContinue : out.signal ≠ .cont
+
+/-- A run of `iterate` over a loop body that keeps the invariant `inv`, with counters between the
+invariant's `start` and `stop`, is not stuck, keeps the invariant, and finishes neither with
+`break` nor with `continue`. -/
+theorem Exp.iterate_ok (inv : Exp.LoopInvariant) :
+    ∀ (count counter : Nat) (st : State), inv.start ≤ counter → counter + count ≤ inv.stop →
+      inv.holds st → ∃ out, Exp.iterate inv.body count counter st = some out ∧
+        Exp.IterateExit inv out := by
   intro count
   induction count with
   | zero => intro counter st _ _ hp; exact ⟨_, rfl, hp, nofun, nofun⟩
   | succ count ih =>
     intro counter st h1 h2 hp
-    obtain ⟨out, hout, hp'⟩ := hbody counter st h1 (by omega) hp
+    obtain ⟨out, hout, hp'⟩ := inv.kept counter st h1 (by omega) hp
     obtain ⟨signal, st'⟩ := out
     simp only [Exp.iterate, hout]
     cases signal with
@@ -689,15 +740,9 @@ structure Exp.CheckedRun (width : Width) (env : AEnv) (inLoop : Bool) (av : AVal
 
 /-- A normal finish with a described value in a sound state is a checked run. -/
 theorem Exp.CheckedRun.ofValue {width : Width} (vars : Described width) {inLoop : Bool} {av : AVal}
-    {v : Val} (hv : av.Holds width v) : Exp.CheckedRun width vars.env inLoop av (.value v vars.state) :=
+    {v : Val} (hv : av.Holds width v) :
+    Exp.CheckedRun width vars.env inLoop av (.value v vars.state) :=
   ⟨vars.sound, fun _ h => by cases h; exact hv, fun _ => ⟨nofun, nofun⟩⟩
-
-/-- A finish other than a normal one, in a sound state, with no escape outside a loop, is a
-checked run of any term. -/
-theorem Exp.CheckedRun.ofSignal {width : Width} {env : AEnv} {inLoop : Bool} {av av' : AVal}
-    {out : Outcome} (run : Exp.CheckedRun width env inLoop av' out)
-    (hnormal : ∀ v, out.signal ≠ .normal v) : Exp.CheckedRun width env inLoop av out :=
-  ⟨run.sound, fun v h => absurd h (hnormal v), run.noEscape⟩
 
 /-- The analysis is sound: a term that the analysis accepts, run in a state whose variables its
 abstract values describe, is not stuck, and its run is a checked run. The proof follows
@@ -734,7 +779,8 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
         have hv : ∃ v, op.apply ctx.width ty a b = some v := by
           cases op <;> simp [CheckedOp.apply, harith]
         obtain ⟨v, hv⟩ := hv
-        exact ⟨.value v st.tick, by simp [Exp.eval, ha, hb, hv], .ofValue ⟨env, st.tick, hs⟩ trivial⟩
+        exact ⟨.value v st.tick, by simp [Exp.eval, ha, hb, hv],
+          .ofValue ⟨env, st.tick, hs⟩ trivial⟩
       · cases h
     · cases h
   | un op ty arg =>
@@ -757,7 +803,8 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
     simp only [Exp.check, Option.map_eq_some_iff] at h
     obtain ⟨_, hp, rfl⟩ := h
     obtain ⟨v, hv, -⟩ := Atom.check_sound ⟨env, st, hs⟩ hp
-    exact ⟨.value (.enum tag v) st.tick, by simp [Exp.eval, hv], .ofValue ⟨env, st.tick, hs⟩ trivial⟩
+    exact ⟨.value (.enum tag v) st.tick, by simp [Exp.eval, hv],
+      .ofValue ⟨env, st.tick, hs⟩ trivial⟩
   | ret a =>
     simp only [Exp.check, Option.map_eq_some_iff] at h
     obtain ⟨_, hp, rfl⟩ := h
@@ -787,7 +834,8 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
         obtain ⟨out2, h2, run2⟩ :=
           Exp.check_sound ctx ⟨_, st1.push v, by exact ⟨hb', run1.sound⟩⟩ inLoop body h
         exact ⟨out2.pop, by simp [Exp.eval, h1, h2], run2.sound.tail, run2.value, run2.noEscape⟩
-      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.ofSignal nofun⟩
+      -- a `break`, `continue` or `return` ends the term with the facts of the first run
+      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
     · cases h
   | assign p rhs =>
     simp only [Exp.check] at h
@@ -799,10 +847,13 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
         obtain ⟨⟨signal, st1⟩, h1, run1⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop rhs hr
         cases signal
         case normal v =>
-          obtain ⟨path, st2, hp, hset, hs2, -⟩ :=
-            Place.checkWrite_sound ⟨env, st1, run1.sound⟩ hw (run1.value v rfl)
-          exact ⟨.value .unit st2, by simp [Exp.eval, h1, hp, hset], .ofValue ⟨env, st2, hs2⟩ trivial⟩
-        all_goals exact ⟨_, by simp [Exp.eval, h1], run1.ofSignal nofun⟩
+          obtain ⟨written⟩ :=
+            Place.checkWrite_sound ⟨env, st1, run1.sound⟩ ⟨r, v, run1.value v rfl⟩ hw
+          exact ⟨.value .unit written.after,
+            by simp [Exp.eval, h1, written.resolves, written.writes],
+            .ofValue ⟨env, written.after, written.sound⟩ trivial⟩
+        -- a `break`, `continue` or `return` ends the term with the facts of the first run
+        all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
       · cases h
     · cases h
   | seq first second =>
@@ -814,7 +865,8 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
       case normal v =>
         obtain ⟨out2, h2, run2⟩ := Exp.check_sound ctx ⟨env, st1, run1.sound⟩ inLoop second h
         exact ⟨out2, by simp [Exp.eval, h1, h2], run2⟩
-      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.ofSignal nofun⟩
+      -- a `break`, `continue` or `return` ends the term with the facts of the first run
+      all_goals exact ⟨_, by simp [Exp.eval, h1], run1.sound, nofun, run1.noEscape⟩
     · cases h
   | ite cond thenBranch elseBranch =>
     simp only [Exp.check] at h
@@ -849,12 +901,15 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
               some out ∧ AEnv.Sound ctx.width env out.state.cells := by
           intro i s h1 h2 hs'
           obtain ⟨out, hout, run⟩ := Exp.check_sound ctx
-            ⟨_, s.push (.scalar ty i), by exact ⟨⟨_, rfl, by omega, by omega, by omega⟩, hs'⟩⟩ true body hbody
+            ⟨_, s.push (.scalar ty i), by exact ⟨⟨_, rfl, by omega, by omega, by omega⟩, hs'⟩⟩
+            true body hbody
           exact ⟨out.pop, by simp [hout], run.sound.tail⟩
-        obtain ⟨out, hout, hsound, hbrk, hcont⟩ :=
-          Exp.iterate_ok (P := fun s => AEnv.Sound ctx.width env s.cells) hstep (hv - lv) lv
-            st.tick (Nat.le_refl _) (by omega) hs
-        refine ⟨out, ?_, hsound, fun _ _ => trivial, fun _ => ⟨hbrk, hcont⟩⟩
+        -- the invariant of the loop is that every variable stays described
+        obtain ⟨out, hout, exit⟩ :=
+          Exp.iterate_ok ⟨fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop,
+              lv, lv + (hv - lv), fun s => AEnv.Sound ctx.width env s.cells, hstep⟩ (hv - lv) lv
+            st.tick (Nat.le_refl _) (Nat.le_refl _) hs
+        refine ⟨out, ?_, exit.holds, fun _ _ => trivial, fun _ => ⟨exit.notBreak, exit.notContinue⟩⟩
         simp only [Exp.eval, hlv, hhv]
         rw [ite_eq_left (by omega)]
         exact hout
