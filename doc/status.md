@@ -52,7 +52,7 @@ the call environment in which the functions of a program are to be composed.
 
 The step bound is a generous bound against denial of service rather than a count. Each
 function's declared cost is `Core.Fn.costBound` under `X64.costModel`, chosen by the widest type
-its module names, with each callee's declared cost in place of its name, rounded up to a power
+the function itself names, with each callee's declared cost in place of its name, rounded up to a power
 of two. The compile of a module refuses it when the selected code of some function is longer
 than the model allows for one pass over its body. The link adds the reactor's own instructions
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
