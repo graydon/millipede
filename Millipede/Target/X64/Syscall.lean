@@ -47,6 +47,10 @@ structure SyscallEffect where
   world : World
   /-- the exit status, when the call ends the process -/
   exitStatus : Option Nat
+  /-- the argument words after the number -/
+  args : List Nat
+  /-- the buffers the call read and wrote -/
+  buffers : SyscallBuffers
 
 /-- Make the Linux system call whose number and argument registers `reg` gives, or `none` when
 the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
@@ -59,6 +63,7 @@ def linuxSyscall (spec : SyscallSpec) (oracle : Oracle) (world : World) (mem : M
   let result ← outcome.results.head?
   let exitStatus : Option Nat :=
     if linuxSyscallExits number.toNat then some ((args.headD 0).toNat % 256) else none
-  return { result, mem := outcome.mem, world := outcome.world, exitStatus }
+  return { result, mem := outcome.mem, world := outcome.world, exitStatus,
+           args := args.map (·.toNat), buffers := spec.buffers number.toNat (args.map (·.toNat)) }
 
 end Millipede.X64

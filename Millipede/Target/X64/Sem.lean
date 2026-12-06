@@ -59,18 +59,23 @@ structure MachState where
   world : World
   /-- the exit status, once an `exit` system call has ended the process -/
   exitStatus : Option Nat := none
+  /-- the addresses whose bytes are undefined, because an undefined register was pushed there -/
+  undef : Nat → Bool := fun _ => false
 
 /-- The entry of a C function as the loader marks it: its address, symbol, number of argument
-words and the buffers a call with given arguments reads and writes. This is data. -/
+words, number of result words and the buffers a call with given arguments reads and writes. This
+is data. -/
 structure CEntry where
   /-- the address of the function's entry -/
   addr : Nat
   /-- the function's symbol -/
   symbol : String
-  /-- the number of argument words, at most six -/
+  /-- the number of argument words; the first six are in registers and the rest on the stack -/
   arity : Nat
   /-- the buffers a call with these argument words reads and writes, from its contract -/
   buffers : List Nat → SyscallBuffers
+  /-- the number of result words, one in `rax` or two in `rax` and `rdx` -/
+  resultWords : Nat := 1
 
 /-- What the machine runs against: the executable regions, the entries of C functions, the
 system-call model and the oracle. This is data, fixed for a whole run. -/
@@ -93,6 +98,19 @@ namespace MachState
 def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
   { state with regs := fun other => if other = reg then some value else state.regs other }
 
+/-- The state with register `reg` set to `value`, which may be undefined. -/
+def setRegOpt (state : MachState) (reg : Reg) (value : Option (BitVec 64)) : MachState :=
+  { state with regs := fun other => if other = reg then value else state.regs other }
+
+/-- Whether any of the `count` bytes from `addr` is undefined. -/
+def anyUndef (state : MachState) (addr count : Nat) : Bool :=
+  (List.range count).any fun i => state.undef (addr + i)
+
+/-- The state with the bytes of `[addr, addr + count)` defined, or undefined when `undefined`
+holds. -/
+def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachState :=
+  { state with undef := fun a => if addr ≤ a ∧ a < addr + count then undefined else state.undef a }
+
 /-- The state with every register of `regs` undefined. -/
 def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
   { state with regs := fun other => if regs.contains other then none else state.regs other }
@@ -102,33 +120,54 @@ def addr (state : MachState) (mem : Mem) : Option Nat := do
   let base ← state.regs mem.base
   return (base + BitVec.ofInt 64 mem.disp).toNat
 
-/-- The zero-extended value of `count` bytes at `[base + disp]`. -/
+/-- The zero-extended value of `count` bytes at `addr`: `none` when they are not readable,
+`some none` when one of them is undefined. -/
+def loadAt (state : MachState) (count addr : Nat) : Option (Option (BitVec 64)) := do
+  let value ← loadWord 64 state.mem count addr
+  return if state.anyUndef addr count then none else some value
+
+/-- The zero-extended value of `count` bytes at `[base + disp]`, or `none` when they are not
+readable or one of them is undefined. -/
 def load (state : MachState) (count : Nat) (mem : Mem) : Option (BitVec 64) := do
-  loadWord 64 state.mem count (← state.addr mem)
+  (← state.loadAt count (← state.addr mem))
+
+/-- The state after storing the low `count` bytes of `value` at `addr`, which may be undefined;
+storing an undefined value leaves the bytes as they are and marks them undefined. -/
+def storeAt (state : MachState) (count addr : Nat) (value : Option (BitVec 64)) :
+    Option MachState :=
+  match value with
+  | some word => do
+    let mem' ← storeWord state.mem count addr word
+    return { state.markBytes addr count false with mem := mem' }
+  | none => if state.mem.writable addr count then some (state.markBytes addr count true) else none
 
 /-- The state after storing the low `count` bytes of `value` at `[base + disp]`. -/
 def store (state : MachState) (count : Nat) (mem : Mem) (value : BitVec 64) :
     Option MachState := do
-  let mem' ← storeWord state.mem count (← state.addr mem) value
-  return { state with mem := mem' }
+  state.storeAt count (← state.addr mem) (some value)
+
+/-- The state after pushing a word, which may be undefined. -/
+def pushOpt (state : MachState) (value : Option (BitVec 64)) : Option MachState := do
+  let rsp ← state.regs .rsp
+  let stored ← (state.setReg .rsp (rsp - 8)).storeAt 8 (rsp - 8).toNat value
+  return stored
 
 /-- The state after pushing a word. -/
-def push (state : MachState) (value : BitVec 64) : Option MachState := do
-  let rsp ← state.regs .rsp
-  let stored ← storeWord state.mem 8 (rsp - 8).toNat value
-  return { state.setReg .rsp (rsp - 8) with mem := stored }
+def push (state : MachState) (value : BitVec 64) : Option MachState :=
+  state.pushOpt (some value)
 
-/-- The word on top of the stack and the state after popping it. -/
+/-- The word on top of the stack, which may be undefined, and the state after popping it. This is
+data. -/
 structure Popped where
-  /-- the word popped -/
-  value : BitVec 64
+  /-- the word popped, or `none` when it is undefined -/
+  value : Option (BitVec 64)
   /-- the state after the pop, with `rsp` advanced -/
   state : MachState
 
 /-- Pop a word. -/
 def pop (state : MachState) : Option Popped := do
   let rsp ← state.regs .rsp
-  let value ← loadWord 64 state.mem 8 rsp.toNat
+  let value ← state.loadAt 8 rsp.toNat
   return { value, state := state.setReg .rsp (rsp + 8) }
 
 end MachState
@@ -251,13 +290,13 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .testRR a b => do
     let value := (← state.regs a) &&& (← state.regs b)
     return { state with flags := resultFlags value false false, rip := next }
-  | .push src => do return { (← state.push (← state.regs src)) with rip := next }
+  | .push src => do return { (← state.pushOpt (state.regs src)) with rip := next }
   | .pop dst => do
     let popped ← state.pop
-    return { (popped.state.setReg dst popped.value) with rip := next }
+    return { (popped.state.setRegOpt dst popped.value) with rip := next }
   | .ret => do
     let popped ← state.pop
-    return { popped.state with rip := popped.value }
+    return { popped.state with rip := ← popped.value }
   | .syscall => none
   | .label _ => none
   | .jmp _ => none
@@ -265,38 +304,60 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .call _ => none
   | .leaSym _ _ _ => none
 
+/-- Whether every byte of the input buffers of a call is defined. -/
+def _root_.Millipede.SyscallBuffers.definedIn (buffers : SyscallBuffers) (args : List Nat) (state : MachState) :
+    Bool :=
+  buffers.inputs.all fun buf => !state.anyUndef (buf.addr args) buf.len
+
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with
-the argument words from the argument registers, then a return to `next` with the result in
-`rax`, the other caller-saved registers and the flags undefined, and the return address written
-below `rsp` as the call writes it. As for a system call, the event records the argument words
+the argument words from the argument registers and then from the stack above `rsp`, then a
+return to `next` with the result in `rax`, the other caller-saved registers and the flags
+undefined, and the return address written below `rsp` as the call writes it. A function with two
+result words returns them in `rax` and `rdx`, and the oracle's result is then the number
+`rax + 2^64 * rdx`. As for a system call, the event records the argument words
 without the addresses of the buffers. The call is stuck unless `rsp` is 16-byte aligned, as the
 convention requires. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ← state.regs .rsp
-  let args ← (syscallArgRegs.take entry.arity).mapM state.regs
-  let argNats : List Nat := args.map (·.toNat)
+  let regArgs ← (syscallArgRegs.take entry.arity).mapM state.regs
+  -- the seventh argument word and those after it are on the stack, from `rsp` up
+  let stackArgs ← (List.range (entry.arity - syscallArgRegs.length)).mapM fun i => do
+    (← state.loadAt 8 (rsp + BitVec.ofNat 64 (8 * i)).toNat)
+  let argNats : List Nat := (regArgs ++ stackArgs).map (·.toNat)
   let buffers : SyscallBuffers := entry.buffers argNats
   let pushed ← state.push next
-  if rsp.toNat % 16 != 0 || !buffers.accessible argNats state.mem then none
+  if rsp.toNat % 16 != 0 || !buffers.accessible argNats state.mem ||
+      !buffers.definedIn argNats state then none
   else
     let bytesIn : List UInt8 :=
       buffers.inputs.flatMap fun buf => state.mem.readBytes (buf.addr argNats) buf.len
     let outcome : ExternOutcome := World.callExtern env.oracle state.world
       { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0 argNats, bytesIn }
-    let mem' : Memory := match buffers.output with
-      | none => pushed.mem
-      | some buf => pushed.mem.writeBytes (buf.addr argNats) (outcome.answer.bytesOut.take buf.len)
-    let returned : MachState := (pushed.forgetRegs callerSavedRegs).setReg .rsp rsp
-    return { (returned.setReg .rax (BitVec.ofNat 64 outcome.answer.result)) with
-      mem := mem', world := outcome.world, flags := Flags.undefined, rip := next }
+    let written : MachState := match buffers.output with
+      | none => pushed
+      | some buf =>
+        { pushed.markBytes (buf.addr argNats) buf.len false with
+          mem := pushed.mem.writeBytes (buf.addr argNats) (outcome.answer.bytesOut.take buf.len) }
+    let returned : MachState := (written.forgetRegs callerSavedRegs).setReg .rsp rsp
+    let result : Nat := outcome.answer.result
+    let withResult : MachState :=
+      if entry.resultWords = 2 then
+        (returned.setReg .rax (BitVec.ofNat 64 result)).setReg .rdx
+          (BitVec.ofNat 64 (result / 2 ^ 64))
+      else returned.setReg .rax (BitVec.ofNat 64 result)
+    return { withResult with world := outcome.world, flags := Flags.undefined, rip := next }
 
 /-- The state after a machine instruction at `state.rip`, given the address of the next
 instruction. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain .syscall => do
     let effect ← linuxSyscall env.syscalls env.oracle state.world state.mem state.regs
-    let returned := ((state.setReg .rax effect.result).setReg .rcx next).forgetRegs [.r11]
+    if !effect.buffers.definedIn effect.args state then none
+    let written : MachState := match effect.buffers.output with
+      | none => state
+      | some buf => state.markBytes (buf.addr effect.args) buf.len false
+    let returned := ((written.setReg .rax effect.result).setReg .rcx next).forgetRegs [.r11]
     return { returned with
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, rip := next }
   | .plain instr => execPlain state next instr
