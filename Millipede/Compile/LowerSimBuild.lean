@@ -344,13 +344,11 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
   have memV : V.mem = b.fst.mem := found.fresh.mem
   have room := fun pos => DestOk.room ok.ready (ty := b.ty) pos
   -- the atom's bytes, if it has any in memory, lie apart from the value's
-  have apart : ∀ (j : Nat) (c' : Cell) (x : Nat), (cellsOf b.run b.scope)[j]? = some c' →
-      c'.place = .mem x →
-      c'.ty = pty → 0 < pty.size width →
-      x + pty.size width ≤ b.base ∨ b.base + b.ty.size width ≤ x :=
-    fun j c' x cell place cty pos => by
-      have := StoreReady.apart ok.ready (by omega) cell place (cty ▸ smaller) (cty ▸ pos)
-      rwa [cty] at this
+  have apart : ∀ t o', src = .mem t o' → 0 < pty.size width →
+      (V.frame.slots t).toNat + o' + pty.size width ≤ b.base ∨
+        b.base + b.ty.size width ≤ (V.frame.slots t).toNat + o' := fun t o' hs pos => by
+    obtain ⟨j, c', base, cell, rfl, place, at_⟩ := found.memCell t o' hs
+    rw [at_ pos]; exact StoreReady.apart ok.ready (by omega) cell place smaller pos
   have holds : SrcAt (homeIn b.run b.scope) { V with mem := fst.mem } pty v src := by
     cases src with
     | mem t o' =>
@@ -358,10 +356,8 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
       refine ⟨bytes, enc, fits, by rw [state.mem, readable_writeBytes, ← memV]; exact readable, ?_⟩
       rcases Nat.eq_zero_or_pos bytes.length with zero | pos
       · rw [List.eq_nil_of_length_eq_zero zero]; simp [Memory.readBytes]
-      obtain ⟨j, c', base, cell, cty, place, at_⟩ := found.memCell t o' rfl
       have blen := Ty.encodeIn_length width _ pty v bytes enc
-      have := apart j c' base cell place cty (by omega)
-      rw [at_ (by omega)] at read ⊢
+      have := apart t o' rfl (by omega)
       show (fst.mem).readBytes _ _ = _
       rw [state.mem, readBytes_writeBytes_apart _ _ (by rw [blen, len]; exact this), ← memV, read]
     | _ => exact found.holds
@@ -382,13 +378,11 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
       pairApart := fun _ _ _ h => by cases h
       memApart := fun t o' b' p' hs hd => by
         cases hd
-        obtain ⟨j, c', base, cell, cty, place, at_⟩ := found.memCell t o' hs
         rcases Nat.eq_zero_or_pos (pty.size width) with zero | pos
         · omega
-        have := apart j c' base cell place cty pos
+        have := apart t o' hs pos
         simp only [Building.base] at this
-        show (V.frame.slots t).toNat + o' + _ ≤ (V.frame.slots b.addr).toNat + _ ∨ _
-        rw [at_ pos, slotsV _ aBelow]; omega } copyOk
+        dsimp only; rw [slotsV _ aBelow]; omega } copyOk
   have blen := Ty.encodeIn_length width _ pty v bytes enc
   refine ⟨fst', bytes, reach.seq reach', enc,
     by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega,
