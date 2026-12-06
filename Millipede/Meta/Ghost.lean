@@ -104,7 +104,8 @@ structure GhostDecls where
 
 /-- The declarations that `deriving Data` makes for the ghost data of the structure `decl`, when it
 has some: its checked constructor `decl.mk?`, which takes the data fields and tests each
-proposition with `Op.ghost` in the order of the fields, and the `grind` tag of each ghost field that
+proposition with `Op.ghost` in the order of the fields and is reducible, so that `vcgen` and the
+proof of `f.denote_eq` read it as `Op.ghost`, and the `grind` tag of each ghost field that
 mentions a data field, so that `grind` adds a value's invariant to a goal that mentions the value's
 fields. -/
 def ghostDecls? (decl : Name) : MetaM (Option GhostDecls) := do
@@ -123,7 +124,7 @@ def ghostDecls? (decl : Name) : MetaM (Option GhostDecls) := do
   let body ← (kinds.toArray.zip proofs).foldrM (init := built) fun (k, h) acc =>
     if k.ghost then `(Millipede.Op.ghost _ fun $h:ident => $acc) else pure acc
   let name := mkIdent (`_root_ ++ decl ++ `mk?)
-  let checkedMk ← `(open scoped Classical in @[expose, reducible, spec] public noncomputable def
+  let checkedMk ← `(open scoped Classical in @[expose, reducible] public noncomputable def
     $name:ident $binders* : Option $(mkCIdent decl) := $body)
   let isData (g : Name) : Bool := kinds.any fun d => d.name == g && !d.ghost
   let tags ← kinds.filter (fun k => k.ghost && k.mentions.any isData) |>.toArray.mapM fun k =>
