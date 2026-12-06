@@ -92,14 +92,20 @@ theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactV
     rw [← hu, List.drop_left] at hd; subst hd
     exact .below _ _ h.root hu.symm (by simp [Span.hasElem, hrun]; omega)
 
+/-- Where a new reference lies, with the references of the root variable's cell above its
+steps, so that more steps go past them. This is proof-only evidence. -/
+def MadeAbove (g : Ghost) (st : State) (n : NewRef) : Prop :=
+  Made g st n ∧ ∀ cell x, st.cellAt (g.base + n.root) = some cell → x ∈ held cell →
+    x.sel.length < n.steps.length
+
 /-- One more step below where a new reference lies lies there too, when the references of the
 root variable's cell lie above the steps. -/
-theorem Made.snoc {g : Ghost} {st : State} {n : NewRef} (hm : Made g st n)
-    (hlen : ∀ cell x, st.cellAt (g.base + n.root) = some cell → x ∈ held cell →
-      x.sel.length < n.steps.length) {s : Step} {j : Nat} (hs : stepMay s j = true)
-    (run : Option (Nat × Nat)) :
-    Made g st ⟨n.root, n.steps ++ [s], ⟨⟨n.span.path.root, n.span.path.sel ++ [j]⟩, run⟩,
+theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAbove g st n)
+    {s : Step} {j : Nat} (hs : stepMay s j = true) (run : Option (Nat × Nat)) :
+    MadeAbove g st ⟨n.root, n.steps ++ [s], ⟨⟨n.span.path.root, n.span.path.sel ++ [j]⟩, run⟩,
       n.exclusive⟩ := by
+  obtain ⟨hm, hlen⟩ := h
+  refine ⟨?_, fun c x hc hx => by simpa using Nat.lt_succ_of_lt (hlen c x hc hx)⟩
   cases hm with
   | own hroot hexact hcell => exact .own hroot (hexact.snoc hs) hcell
   | via cell x hc hx hexact _ hex =>
@@ -177,9 +183,7 @@ theorem Slot.made {g : Ghost} {st : State} {rp : Nat × List Step} {cell : Val} 
     (h : Slot g st rp cell x) {s : Step} {path : Path} (hte : TailExact x path [s])
     (hpath : path.root = x.span.path.root ∧ x.span.path.sel <+: path.sel) {ex : Bool}
     (hex : ex = true → g.exclusiveAt rp.1 x = true) (run : Option (Nat × Nat)) :
-    Made g st ⟨rp.1, rp.2 ++ [s], ⟨path, run⟩, ex⟩ ∧
-      ∀ c y, st.cellAt (g.base + rp.1) = some c → y ∈ held c →
-        y.sel.length < (rp.2 ++ [s]).length := by
+    MadeAbove g st ⟨rp.1, rp.2 ++ [s], ⟨path, run⟩, ex⟩ := by
   have hexact : ExactVia x (rp.2 ++ [s]) path :=
     ⟨hpath.1, hpath.2, ⟨_, h.steps ▸ afterSlot_map _ _, hte⟩⟩
   refine ⟨.via cell x h.cellAt h.mem hexact (within_of_exactVia hexact (by simp [h.steps]) run) hex,
@@ -201,9 +205,7 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     (hinv : g.Inv live st) (run : Option (Nat × Nat)) :
     ∀ {p : Place} {R : Path}, PlaceOk g st width p R →
       (ex = true → Check.placeWritable g.ctx p = .ok true) →
-      Made g st ⟨(rootPath g.ctx p).1, (rootPath g.ctx p).2, ⟨R, run⟩, ex⟩ ∧
-        ∀ cell x, st.cellAt (g.base + (rootPath g.ctx p).1) = some cell → x ∈ held cell →
-          x.sel.length < (rootPath g.ctx p).2.length
+      MadeAbove g st ⟨(rootPath g.ctx p).1, (rootPath g.ctx p).2, ⟨R, run⟩, ex⟩
   | .var idx, R, ⟨⟨t, ht, hfree⟩, hres⟩, _ => by
     -- a variable of a type without references holds none
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht; obtain ⟨cell, hcell, hshape⟩ := hinv.varCell hvar
@@ -219,9 +221,8 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
       refine (place_ref_cases hinv htb).1.struct.resolve_left fun ⟨a, b, hpair, _, _⟩ => ?_
       obtain ⟨rfl, rfl⟩ := refPair_eq hpair
       rcases pair_get hk with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> simp [Lower.Ty.holdsRef] at hfree
-    obtain ⟨hm, hlen⟩ := resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ hw
-    exact ⟨hm.snoc hlen (s := .field k) (by simp [stepMay]) run,
-      fun c x hc hx => by simpa [rootPath] using Nat.lt_succ_of_lt (hlen c x hc hx)⟩
+    exact (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ hw).snoc (s := .field k)
+      (by simp [stepMay]) run
   | .index base a, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
     simp only [Place.resolve] at hres; split at hres <;> try contradiction
     rename_i bp i hbp hi
@@ -232,10 +233,8 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     · -- an element of an array without references
       have hbfree := (place_ref_cases hinv htb).1.arr; split at hres <;> try contradiction
       · split at hres <;> cases hres
-        obtain ⟨hm, hlen⟩ := resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ fun he => by
-          simpa [Check.placeWritable, htb, bind, Except.bind] using hw he
-        exact ⟨hm.snoc hlen (hmay 0).2 run,
-          fun c x hc hx => by simpa [rootPath] using Nat.lt_succ_of_lt (hlen c x hc hx)⟩
+        exact (resolve_made hinv run ⟨⟨_, htb, hbfree⟩, hbp⟩ fun he => by
+          simpa [Check.placeWritable, htb, bind, Except.bind] using hw he).snoc (hmay 0).2 run
       · have := refFree_of_shapeOk hbfree ((resolve_placeAt hinv htb hbp).shape _ ‹_›)
         simp [refFree, pointsBelow] at this
     · -- an element of a slice, which a slot holds
@@ -377,13 +376,17 @@ theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
 
 /-! ## Pushing new references -/
 
+/-- Each reference a value pushed as a new variable holds is a new reference that `NewRefOk`
+holds of, rooted at a variable in scope and exclusive as its slot. -/
+def NewRefs (g : Ghost) (st : State) (p : Pushed) : Prop :=
+  ∀ x ∈ held p.v, ∃ n, NewRefOk g st n p.targets ∧ x.span = n.span ∧
+    n.root < g.ctx.vars.length ∧ (g.pushed p).exclusiveAt g.ctx.vars.length x = n.exclusive
+
 /-- What pushing a value whose references are new references needs. This is proof-only
 evidence. -/
 structure NewValue (g : Ghost) (st : State) (p : Pushed) : Prop where
-  /-- each reference the value holds is a new reference that `NewRefOk` holds of, rooted at a
-  variable in scope and exclusive as its slot -/
-  news : ∀ x ∈ held p.v, ∃ n, NewRefOk g st n p.targets ∧ x.span = n.span ∧
-    n.root < g.ctx.vars.length ∧ (g.pushed p).exclusiveAt g.ctx.vars.length x = n.exclusive
+  /-- the value's references are new references -/
+  news : NewRefs g st p
   /-- the value's references are apart -/
   apart : heldApart (held p.v) = true
   /-- the value has the shape of its type -/
@@ -415,28 +418,13 @@ theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue g st p
   · obtain ⟨n, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).1
   · obtain ⟨n, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).2
 
-/-- A new reference or slice value of a reference or slice type, exclusive as the new reference
-is. This is proof-only evidence. -/
-structure RefValue (g : Ghost) (n : NewRef) (p : Pushed) : Prop where
-  /-- the value is the new reference -/
-  held : held p.v = [⟨[], n.span⟩]
-  /-- the value has the shape of its type -/
-  shape : shapeOk p.ty p.v = true
-  /-- the type is a reference or slice type, exclusive as the new reference is -/
-  ty : p.ty.isByRef = true ∧ p.ty.isExclusive = n.exclusive
-  /-- the place's root variable is in scope -/
-  root : n.root < g.ctx.vars.length
-  /-- the places the value points at are rooted at variables in scope -/
-  scope : ∀ t ∈ p.targets, t.root ≤ g.ctx.vars.length
-
-/-- Pushing a new reference or slice that `NewRefOk` holds of keeps the invariant. -/
-theorem NewRefOk.push {g : Ghost} {st : State} {n : NewRef} {p : Pushed} {L : List Nat}
-    (h : NewRefOk g st n p.targets) (hinv : g.Inv (g.liveAfter ++ L) st) (hv : RefValue g n p) :
-    (g.pushed p).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push p.v) := by
-  refine NewValue.push ⟨fun x hx => ?_, by simp [hv.held, heldApart], hv.shape, hv.scope⟩ hinv
-  rw [hv.held, List.mem_singleton] at hx; subst hx; refine ⟨n, h, rfl, hv.root, ?_⟩
-  unfold Ghost.exclusiveAt; rw [Ghost.varTy_pushed_top, ← hv.ty.2]
-  cases hp : p.ty <;> simp_all [Ty.isExclusive, slotExclusive]
+/-- A new reference or slice value that `NewRefOk` holds of, of a type exclusive as it is,
+holds only new references. -/
+theorem NewRefOk.single {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
+    (h : NewRefOk g st n p.targets) (hr : n.root < g.ctx.vars.length)
+    (hv : held p.v = [⟨[], n.span⟩] ∧ slotExclusive p.ty [] = n.exclusive) : NewRefs g st p := by
+  intro x hx; rw [hv.1, List.mem_singleton] at hx; subst hx
+  exact ⟨n, h, rfl, hr, by simp [Ghost.exclusiveAt, Ghost.varTy_pushed_top, hv.2]⟩
 
 /-! ## The borrows -/
 
@@ -533,9 +521,9 @@ theorem borrow_keeps (ctx : Ctx) (ex : Bool) (p : Place) : Keeps ctx (.borrow ex
   have hN := BorrowFacts.newRefOk ⟨fun x hx => by simpa [usedLevels] using hx,
     accessPlace_access hacc⟩ (fun _ h => h) hgood.inv
     (resolve_made (width := ctx.width) hgood.inv none ⟨⟨tp, hpt, hfree⟩, hres⟩ hw).1
-  exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (hN.push (p := ⟨_, .local, _, .ref R⟩)
-    hgood.inv ⟨by simp [held], by simp [shapeOk, hfree], ⟨rfl, rfl⟩, rootPath_lt hpt,
-      borrowTargets_scope hgood.inv hpt⟩) rfl⟩
+  exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (NewValue.push (p := ⟨_, .local, _,
+    .ref R⟩) ⟨hN.single (rootPath_lt hpt) ⟨rfl, rfl⟩, by simp [held, heldApart],
+      by simp [shapeOk, hfree], borrowTargets_scope hgood.inv hpt⟩ hgood.inv) rfl⟩
 
 /-- A slice keeps the invariant: a slice of an array is a new reference to the array's place,
 and a slice of a slice lies inside the slice it is taken from. -/
@@ -565,10 +553,10 @@ theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
     · split at hout <;> cases hout
       have hN := hfacts.newRefOk (fun _ h => h) hgood.inv
         (resolve_made (width := ctx.width) hgood.inv (some (l, h - l)) ⟨⟨_, hpt, hfree⟩, hres⟩ hw).1
-      exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (hN.push
-        (p := ⟨_, .local, _, .slice path l (h - l)⟩) hgood.inv ⟨by simp [held],
-          by simpa [shapeOk, Lower.Ty.holdsRef] using hfree, ⟨rfl, rfl⟩, rootPath_lt hpt,
-          borrowTargets_scope hgood.inv hpt⟩) rfl⟩
+      exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (NewValue.push
+        (p := ⟨_, .local, _, .slice path l (h - l)⟩) ⟨hN.single (rootPath_lt hpt) ⟨rfl, rfl⟩,
+          by simp [held, heldApart], by simpa [shapeOk, Lower.Ty.holdsRef] using hfree,
+          borrowTargets_scope hgood.inv hpt⟩ hgood.inv) rfl⟩
     · have := refFree_of_shapeOk hfree (hshape hres _ ‹_›); simp [refFree, pointsBelow] at this
   · -- a slice of a slice lies inside it
     rename_i ex' elem
@@ -584,17 +572,11 @@ theorem slice_keeps (ctx : Ctx) (ex : Bool) (p : Place) (lo hi : Atom) :
           (fun _ => touches_within (.whole rfl rfl (.inr ⟨start, len, _, _, rfl, rfl, by omega,
             by omega⟩)))
           fun hexx => by simp [hex, slotExclusive, hex' hexx])
-      exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (hN.push
-        (p := ⟨_, .local, _, .slice array (start + l) (h - l)⟩) hgood.inv ⟨by simp [held],
-          by simp [shapeOk, (place_ref_cases hgood.inv hpt).1.slice], ⟨rfl, rfl⟩, rootPath_lt hpt,
-          borrowTargets_scope hgood.inv hpt⟩) rfl⟩
+      exact post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (NewValue.push
+        (p := ⟨_, .local, _, .slice array (start + l) (h - l)⟩) ⟨hN.single (rootPath_lt hpt)
+          ⟨rfl, rfl⟩, by simp [held, heldApart], by simp [shapeOk, (place_ref_cases hgood.inv
+          hpt).1.slice], borrowTargets_scope hgood.inv hpt⟩ hgood.inv) rfl⟩
   · exact absurd ht' throw_ne_ok
-
-/-- Two disjoint paths, as references, do not touch. -/
-theorem touches_of_disjoint {p q : Path} (h : p.disjoint q = true) :
-    (⟨p, none⟩ : Span).touches ⟨q, none⟩ = false := by
-  simp only [Path.disjoint, Span.touches] at h ⊢
-  grind
 
 /-- A double borrow keeps the invariant: each of its two references is a new reference, and the
 two do not touch. -/
@@ -625,7 +607,7 @@ theorem borrow2_keeps (ctx : Ctx) (p q : Place) : Keeps ctx (.borrow2 p q) := by
       fun _ => expectWritable_ok hwq).1
   refine post_normal.mpr ⟨_, _, by rw [ht, htp], hb, .ofCells (NewValue.push
     (p := ⟨_, .local, _, .agg [.ref pp, .ref qq]⟩) ⟨fun x hx => ?_,
-      by simp [held, heldElems, heldApart, touches_of_disjoint hdis],
+      by simp only [Path.disjoint] at hdis; simp [held, heldElems, heldApart, Span.touches]; grind,
       by simp [shapeOk, refPair, hrefs.1, hrefs.2], fun x hx => ?_⟩ hgood.inv) rfl⟩
   · simp only [held, heldElems] at hx; simp at hx; rcases hx with rfl | rfl
     · exact ⟨_, hN1, rfl, rootPath_lt hpt, by
@@ -683,8 +665,8 @@ theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
     have hN := BorrowFacts.newRefOk (L := usedLevels g.ctx (.read (.field (.var idx) k)))
       ⟨fun x hx => by simpa [usedLevels] using hx, hacc⟩ (fun _ h => h) hgood.inv
       (hs.copy (X := ⟨target, none⟩) rfl (fun _ h => h) (by simp [hex, slotExclusive]))
-    exact post_normal.mpr ⟨_, _, htyR, hb, .ofCells (hN.push (p := ⟨_, .local, _, .ref target⟩)
-      hgood.inv ⟨by simp [held], by simp [shapeOk, hyFree], ⟨rfl, rfl⟩, rootPath_lt hpt,
-        borrowTargets_scope hgood.inv hpt⟩) rfl⟩
+    exact post_normal.mpr ⟨_, _, htyR, hb, .ofCells (NewValue.push (p := ⟨_, .local, _,
+      .ref target⟩) ⟨hN.single (rootPath_lt hpt) ⟨rfl, rfl⟩, by simp [held, heldApart],
+        by simp [shapeOk, hyFree], borrowTargets_scope hgood.inv hpt⟩ hgood.inv) rfl⟩
 
 end Millipede.Borrow.NoAlias
