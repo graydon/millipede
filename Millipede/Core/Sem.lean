@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Core.Value
+public import Millipede.Core.Layout
 public import Millipede.Core.World
 
 /-!
@@ -27,12 +27,23 @@ its result and the final values of its exclusive reference and slice parameters,
 writes back to the places the caller's references name. `Fn.meaning` gives a whole function this
 form, so an exclusive reference parameter becomes an extra result.
 
-An extern call, to a C function or a system call, passes its scalar arguments as words. A byte
-slice passes its length as a word, and a shared byte slice also passes its bytes as the bytes
-the call reads. The pointers of slices are not part of the event, because a source program has
-no addresses. The answer's bytes are written in order over the exclusive byte slices, each
-taking at most its length, and the answer's word becomes the result, taken modulo the size of
-the result type.
+An extern call, to a C function or a system call, is one event, whose words and bytes the
+parameter types fix. A parameter passed by value gives one word, the little-endian number of its
+bytes, which for a scalar is its number. A slice gives its length as a word, and a reference gives
+no word, because a source program has no addresses and an event never holds one. The bytes the
+call reads are, in parameter order, the encoding of each reference's target and of each slice's
+elements, since a C function may read what an exclusive reference holds too, but a system call
+reads only its shared slices.
+
+The answer's bytes are laid in parameter order over the encodings of the targets of the exclusive
+references and the elements of the exclusive slices, each taking at most its size, and what each
+then holds must be the encoding of a value, which becomes the parameter's final value. A result of
+at most two words is the value encoded by the low bytes of the answer's word, so a result of two
+words `lo` and `hi` is the word `lo + 2^bits * hi`, where `bits` is the width of a word. A wider
+result, which the compiled code receives through a hidden pointer, is the value encoded by the
+answer's bytes that follow those of the exclusive parameters. A call whose answer breaks these
+rules is stuck, because the trusted contract of a C function says that it writes only encodings
+of values. A system call takes only scalars and byte slices and returns a scalar or `Unit`.
 -/
 
 @[expose] public section
@@ -318,72 +329,121 @@ def State.writeBack (st : State) : List Ty → List Val → List Val → Option 
     else st.writeBack tys vs finals
   | [], _ :: _, _ | _ :: _, [], _ => none
 
-/-- The words and bytes of an extern call's arguments, given the parameter types and the passed
-values. This is data. -/
-structure ExternArgs where
-  /-- the argument words -/
+/-- How one parameter of an extern call crosses the call, given the value passed for it. This is
+data. -/
+structure ExternParam where
+  /-- the words the event records for the parameter: a value's number, or a slice's length -/
   words : List Nat
-  /-- the bytes of the shared byte slices, in order -/
-  bytesIn : List UInt8
+  /-- the type of the memory the parameter passes, a reference's target or the array of a slice's
+  elements, when it passes memory -/
+  passes : Option Ty
+  /-- the encoding of the value in that memory -/
+  bytes : List UInt8
+  /-- whether the callee may write that memory -/
+  exclusive : Bool
   deriving Repr
 
-/-- The bytes of an array of bytes. -/
-def Val.bytes? : Val → Option (List UInt8)
-  | .agg elems =>
-    elems.mapM fun elem =>
-      match elem with
-      | .scalar .u8 n => some (UInt8.ofNat n)
-      | _ => none
-  | _ => none
+/-- How a parameter of type `ty` crosses an extern call when `v` is passed for it, or `none` when
+the value has no encoding or a value passed by value is wider than a word. A value passed by
+value is the little-endian number of its bytes, which for a scalar is its number. -/
+def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
+  match ty with
+  | .unit => if v = .unit then some ⟨[], none, [], false⟩ else none
+  | .ref exclusive target =>
+    (target.encode width v).map fun bytes => ⟨[], some target, bytes, exclusive⟩
+  | .slice exclusive elem =>
+    match v with
+    | .agg elems =>
+      let array : Ty := .arr elem elems.length
+      (array.encode width v).map fun bytes => ⟨[elems.length], some array, bytes, exclusive⟩
+    | _ => none
+  | other =>
+    match other.encode width v with
+    | some bytes =>
+      if bytes.length ≤ width.bytes then some ⟨[Layout.bytesToNat bytes], none, [], false⟩
+      else none
+    | none => none
 
-/-- The words and bytes of an extern call's arguments. A scalar is a word, a byte slice gives
-its length as a word, and a shared byte slice also gives its bytes. Any other parameter makes
-the call stuck. -/
-def externArgs : List Ty → List Val → Option ExternArgs
-  | [], [] => some ⟨[], []⟩
+/-- How each parameter crosses an extern call, given the parameter types and the passed
+values. -/
+def externParams (width : Width) : List Ty → List Val → Option (List ExternParam)
+  | [], [] => some []
   | ty :: tys, v :: vs =>
-    match ty, v, externArgs tys vs with
-    | .scalar _, .scalar _ n, some later => some { later with words := n :: later.words }
-    | .slice exclusive (.scalar .u8), .agg elems, some later =>
-      if exclusive then some { later with words := elems.length :: later.words }
-      else
-        match Val.bytes? (.agg elems) with
-        | some bytes => some ⟨elems.length :: later.words, bytes ++ later.bytesIn⟩
-        | none => none
-    | _, _, _ => none
+    match externParam width ty v, externParams width tys vs with
+    | some here, some later => some (here :: later)
+    | _, _ => none
   | [], _ :: _ | _ :: _, [] => none
 
-/-- The final values of an extern call's exclusive byte slices: the bytes the call wrote are
-laid over the slices in order, each taking at most its length. -/
-def externFinals : List Ty → List Val → List UInt8 → List Val
-  | [], _, _ => []
-  | ty :: tys, v :: vs, out =>
-    match ty.isExclusive, v with
-    | true, .agg elems =>
-      let written := (out.take elems.length).map fun b => Val.u8 b.toNat
-      .agg (written ++ elems.drop written.length) :: externFinals tys vs (out.drop elems.length)
-    | _, _ => externFinals tys vs out
-  | _ :: _, [], _ => []
+/-- The value of a type whose encoding is exactly `bytes`, or `none` when there is none. -/
+def Ty.ofBytes? (width : Width) (ty : Ty) (bytes : List UInt8) : Option Val :=
+  match ty.decode width bytes with
+  | some v => if ty.encode width v = some bytes then some v else none
+  | none => none
 
-/-- The value of an extern call's result word for a result type: a scalar taken modulo the size
-of its type, or unit. -/
-def externResult (width : Width) (ty : Ty) (word : Nat) : Option Val :=
-  match ty with
-  | .unit => some .unit
-  | .scalar s => some (.scalar s (word % s.size width))
-  | _ => none
+/-- The final values of an extern call's exclusive parameters, and the bytes of the answer that
+are left after them. This is data. -/
+structure ExternFinals where
+  /-- the final values, in parameter order -/
+  finals : List Val
+  /-- the answer's bytes after those laid over the exclusive parameters -/
+  rest : List UInt8
 
-/-- An extern call made against the oracle, given the passed values. -/
+/-- Lay the answer's bytes over the memory of the exclusive parameters in order, each taking at
+most its size and keeping its old bytes after those, and read each final value back, or give
+`none` when the bytes over one parameter are not the encoding of a value. -/
+def externFinals (width : Width) : List ExternParam → List UInt8 → Option ExternFinals
+  | [], out => some ⟨[], out⟩
+  | param :: params, out =>
+    match param.passes, param.exclusive with
+    | some ty, true =>
+      let written := out.take param.bytes.length
+      match ty.ofBytes? width (written ++ param.bytes.drop written.length),
+          externFinals width params (out.drop param.bytes.length) with
+      | some final, some later => some { later with finals := final :: later.finals }
+      | _, _ => none
+    | _, _ => externFinals width params out
+
+/-- The result of an extern call of result type `ty`, given the answer and the answer's bytes
+left after the exclusive parameters. A result of at most two words is encoded by the low bytes
+of the answer's word, and a wider one by the bytes left. -/
+def externResult (width : Width) (ty : Ty) (answer : ExternAnswer) (rest : List UInt8) :
+    Option Val :=
+  let size := ty.size width
+  if size ≤ 2 * width.bytes then ty.ofBytes? width (Memory.natBytes answer.result size)
+  else ty.ofBytes? width (rest.take size)
+
+/-- Whether a system call may have a signature: its parameters are scalars and byte slices, and
+its result is a scalar or `Unit`. -/
+def Sig.syscallForm (sig : Sig) : Bool :=
+  sig.params.all (fun ty => match ty with
+    | .scalar _ | .slice _ (.scalar .u8) => true
+    | _ => false) &&
+  match sig.result with
+  | .unit | .scalar _ => true
+  | _ => false
+
+/-- An extern call made against the oracle, given the passed values. A C function reads the
+memory of every reference and slice, and a system call only that of the shared ones. -/
 def Ctx.callExtern (ctx : Ctx) (name : ExternName) (sig : Sig) (passed : List Val)
     (world : World) : Option CallResult :=
-  match externArgs sig.params passed with
-  | some args =>
-    let out := World.callExtern ctx.oracle world ⟨name, args.words, args.bytesIn⟩
-    match externResult ctx.width sig.result out.answer.result with
-    | some result =>
-      some { result, finals := externFinals sig.params passed out.answer.bytesOut, world := out.world }
+  let readsExclusive : Bool := match name with
+    | .cfn _ => true
+    | .syscall _ => false
+  if readsExclusive || sig.syscallForm then
+    match externParams ctx.width sig.params passed with
+    | some params =>
+      let bytesIn : List UInt8 := params.flatMap fun param =>
+        if param.exclusive && !readsExclusive then [] else param.bytes
+      let call : ExternCall := { name, args := params.flatMap (·.words), bytesIn }
+      let out := World.callExtern ctx.oracle world call
+      match externFinals ctx.width params out.answer.bytesOut with
+      | some written =>
+        match externResult ctx.width sig.result out.answer written.rest with
+        | some result => some { result, finals := written.finals, world := out.world }
+        | none => none
+      | none => none
     | none => none
-  | none => none
+  else none
 
 /-- A call of a callee with the passed values: a Millipede function by its meaning in the
 environment, and an extern against the oracle. -/
