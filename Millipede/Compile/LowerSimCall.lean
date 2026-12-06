@@ -268,4 +268,72 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
     exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp, by simp [HiddenWords],
       by simp [HiddenAfter]⟩
 
+/-! ## The call itself -/
+
+/-- A byte of a cell lies outside the free stack of a callee: the variables' bytes are in the data
+block and the targets' outside the free stack. -/
+theorem Inv.cell_notFree {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    (fits : alloc.dataMax ≤ run.dataBytes) {c : Cell} (hc : c ∈ cellsOf run scope) {s : Span}
+    (hs : c.span width = some s) {a : Nat} (ha : s.contains a = true) : calleeFree run a = false := by
+  simp only [cellsOf, List.mem_append, List.mem_map] at hc
+  rcases hc with ⟨v, hv, rfl⟩ | target
+  · obtain ⟨off, home, rfl⟩ := varCell_span hs
+    have := inv.allocated.data v hv off home
+    have := inv.allocated.top
+    simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
+    simp [calleeFree]; omega
+  · simp [calleeFree, inv.runOk.targets c target s hs a ha]
+
+/-- A callee's final values are read from the spans of the arguments alone, whatever spans follow
+them. -/
+theorem finalsRepresent_append {width : Width} {homeOf : Path → Option PathHome} {M : Memory}
+    (extra : List Span) : ∀ (tys : List Ty) (vals finals : List Val),
+      ArgsOk width homeOf tys vals →
+      finalsRepresent width M tys (argSpans width homeOf tys vals ++ extra) finals =
+        finalsRepresent width M tys (argSpans width homeOf tys vals) finals
+  | [], _, finals, _ => by cases finals <;> simp [finalsRepresent]
+  | ty :: tys, v :: vs, finals, ⟨_, ws, i, classes, holds⟩ => by
+    simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq] at classes
+    obtain ⟨c, classOk, cs, csOk, rfl⟩ := classes
+    obtain ⟨here, rest⟩ := holds
+    have restOk : ArgsOk width homeOf tys vs := ⟨_, _, _, csOk, rest⟩
+    have ih := finalsRepresent_append (width := width) (homeOf := homeOf) (M := M) extra tys vs
+    cases ty with
+    | ref ex t =>
+      simp only [ParamClass.ofTy] at classOk
+      split at classOk <;> cases classOk
+      cases v <;> simp only [ArgHolds] at here
+      rename_i path
+      obtain ⟨home, hh, hty, w, -⟩ := here
+      have span : argSpan width homeOf (.ref ex t) (.ref path) =
+          some ⟨home.addr % 2 ^ width.bits, t.size width, ex⟩ := by
+        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, runIn, hty]
+        cases ex <;> simp_all
+      simp only [argSpans, span, Option.toList_some, List.cons_append,
+        finalsRepresent]
+      cases ex <;> cases finals <;> simp [ih _ restOk]
+    | slice ex elem =>
+      simp only [ParamClass.ofTy] at classOk
+      split at classOk <;> cases classOk
+      cases v <;> simp only [ArgHolds] at here
+      rename_i array start len
+      obtain ⟨home, count, hh, hty, fit, w, -, -⟩ := here
+      have span : argSpan width homeOf (.slice ex elem) (.slice array start len) =
+          some ⟨(home.addr + start * elem.size width) % 2 ^ width.bits, len * elem.size width,
+            ex⟩ := by
+        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, runIn, hty,
+          fit]
+        cases ex <;> simp_all
+      simp only [argSpans, span, Option.toList_some, List.cons_append,
+        finalsRepresent]
+      cases ex
+      · simp [ih _ restOk]
+      · rcases finals with _ | ⟨_ | _ | _ | _ | _ | _, finals⟩ <;> simp [ih _ restOk]
+    | _ =>
+      simp only [argSpans, argSpan, Ty.isByRef, Bool.false_eq_true, ↓reduceIte, Option.toList_none,
+        List.nil_append, finalsRepresent]
+      exact ih _ restOk
+  | _ :: _, [], _, ⟨_, _, _, _, holds⟩ => by simp [ArgsHold] at holds
+
 end Millipede.Lower.Sim
