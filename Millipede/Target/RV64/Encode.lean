@@ -21,7 +21,7 @@ immediate or offset that its field cannot hold.
 
 namespace Millipede.RV64
 
-open Millipede.Backend (immField simmField wordBytes)
+open Millipede.Backend (immField simmField scaledField wordBytes)
 
 /-- A machine instruction: a plain instruction, or a jump or branch whose target is given as a
 byte offset from the address of the instruction. A `plain` instruction is never a label, a jump,
@@ -163,11 +163,6 @@ def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
   pattern ||| place rd 7 ||| place (imm.extractLsb' 11 8) 12 ||| place (imm.extractLsb' 10 1) 20 |||
     place (imm.extractLsb' 0 10) 21 ||| place (imm.extractLsb' 19 1) 31
 
-/-- The field of an even offset, in halfwords, as a signed field of `bits + 1` bits, when it is in
-reach. -/
-def evenField (bits : Nat) (offset : Int) : Option (BitVec (bits + 1)) :=
-  if offset % 2 = 0 then simmField bits (offset / 2) else none
-
 /-! ## Words -/
 
 /-- The word of a plain instruction, or `none` for a label, jump, branch or call, or an operand
@@ -193,9 +188,9 @@ def encodeInstr : Instr → Option (BitVec 32)
 holds its offset in halfwords from the instruction. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
-  | .jalRel rd offset => (evenField 19 offset).map (packJ Form.jal.pattern rd.bits)
+  | .jalRel rd offset => (scaledField 2 19 offset).map (packJ Form.jal.pattern rd.bits)
   | .branchRel cond lhs rhs offset =>
-    (evenField 11 offset).map (packB (Form.branch cond).pattern lhs.bits rhs.bits)
+    (scaledField 2 11 offset).map (packB (Form.branch cond).pattern lhs.bits rhs.bits)
 
 /-- The length of every instruction, in bytes. -/
 def instrLength : Nat := 4

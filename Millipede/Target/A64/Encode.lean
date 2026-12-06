@@ -21,7 +21,7 @@ has exactly one word.
 
 namespace Millipede.A64
 
-open Millipede.Backend (immField wordBytes)
+open Millipede.Backend (immField scaledField wordBytes)
 
 /-- A machine instruction: a plain instruction, or a branch or call whose target is given as a
 byte offset from the address of the instruction. A `plain` instruction is never a label, a
@@ -184,13 +184,6 @@ def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
 def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
   pattern ||| cond.setWidth 32 ||| imm.setWidth 32 <<< 5
 
-/-- The word offset of a branch `offset` bytes away, as a signed field of `bits` bits, when the
-offset is a multiple of four in reach. -/
-def branchField (bits : Nat) (offset : Int) : Option (BitVec bits) :=
-  if offset % 4 = 0 ∧ -(2 ^ (bits + 1) : Int) ≤ offset ∧ offset < 2 ^ (bits + 1) then
-    some (BitVec.ofInt bits (offset / 4))
-  else none
-
 /-- The scaled offset field of a load or store of `width` bytes, when the offset is a multiple of
 the width in reach. -/
 def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
@@ -230,10 +223,10 @@ def encodeInstr : Instr → Option (BitVec 32)
 offset in words from the instruction. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
-  | .bRel offset => (branchField 26 offset).map (packB26 Form.b.pattern)
+  | .bRel offset => (scaledField 4 25 offset).map (packB26 Form.b.pattern)
   | .bcondRel cond offset =>
-    (branchField 19 offset).map (packBcond Form.bcond.pattern (BitVec.ofNat 4 cond.code))
-  | .blRel offset => (branchField 26 offset).map (packB26 Form.bl.pattern)
+    (scaledField 4 18 offset).map (packBcond Form.bcond.pattern (BitVec.ofNat 4 cond.code))
+  | .blRel offset => (scaledField 4 25 offset).map (packB26 Form.bl.pattern)
 
 /-- The length of every instruction, in bytes. -/
 def instrLength : Nat := 4

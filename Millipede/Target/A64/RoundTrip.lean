@@ -21,7 +21,7 @@ say that a packed word matches its form and that its fields read back.
 
 namespace Millipede.A64
 
-open Millipede.Backend (immField_toNat readWord_wordBytes)
+open Millipede.Backend (immField_toNat scaledField_toInt readWord_wordBytes)
 
 /-! ## Finding the form -/
 
@@ -136,20 +136,6 @@ theorem offsetField_toNat {width : Flat.Width} {offset : Nat} {field : BitVec 12
   · rw [immField_toNat h]; exact Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero ‹_›)
   · cases h
 
-/-- The word offset of a branch reads back as its byte offset. -/
-theorem branchField_toInt {bits : Nat} {offset : Int} {field : BitVec bits}
-    (h : branchField bits offset = some field) : 4 * field.toInt = offset := by
-  simp only [branchField] at h
-  split at h
-  · obtain ⟨multiple, low, high⟩ := ‹_ ∧ _›
-    cases h
-    have pow : (2 : Int) ^ (bits + 1) = 2 * 2 ^ bits := by rw [Int.pow_succ]; omega
-    have powNat : ((2 ^ bits : Nat) : Int) = (2 : Int) ^ bits := by simp
-    rw [BitVec.toInt_ofInt,
-      Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
-    omega
-  · cases h
-
 /-! ## The round trip -/
 
 /-- Decoding the word of an encoded plain instruction gives it back. Each case finds the form
@@ -233,16 +219,16 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
   case bRel offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, ri⟩ := packB26_reads Form.b.pattern i (Form.free rfl)
-    simp [decodeWord_of_matches .b rfl holds, Form.read, ri, branchField_toInt hi]
+    simp [decodeWord_of_matches .b rfl holds, Form.read, ri, scaledField_toInt hi]
   case blRel offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, ri⟩ := packB26_reads Form.bl.pattern i (Form.free rfl)
-    simp [decodeWord_of_matches .bl rfl holds, Form.read, ri, branchField_toInt hi]
+    simp [decodeWord_of_matches .bl rfl holds, Form.read, ri, scaledField_toInt hi]
   case bcondRel cond offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rc, ri⟩ := packBcond_reads Form.bcond.pattern (BitVec.ofNat 4 cond.code) i
       (Form.free rfl)
-    simp [decodeWord_of_matches .bcond rfl holds, Form.read, rc, ri, branchField_toInt hi]
+    simp [decodeWord_of_matches .bcond rfl holds, Form.read, rc, ri, scaledField_toInt hi]
     cases cond <;> rfl
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the

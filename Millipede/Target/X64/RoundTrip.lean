@@ -24,9 +24,6 @@ theorem Reg.lo_lt (reg : Reg) : reg.lo < 8 := by cases reg <;> decide
 @[simp] theorem Reg.ofNum_hi_lo (reg : Reg) : Reg.ofNum (8 * reg.hi + reg.lo) = reg := by
   cases reg <;> rfl
 
-@[simp] theorem Reg.ofNum_num (reg : Reg) : Reg.ofNum reg.num = reg := by
-  cases reg <;> rfl
-
 theorem Reg.num_eq (reg : Reg) : reg.num = 8 * reg.hi + reg.lo := by
   cases reg <;> rfl
 
@@ -279,29 +276,19 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     (enc : encodeInstr instr = some bytes) :
     decodeParsed (bytes ++ rest) = some { value := .plain instr, rest } := by
   cases instr
-  case movRR dst src =>
-    cases enc
-    simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex]
-  case load64 dst src | load32 dst src | load16 dst src | load8 dst src | lea dst src =>
+  case load64 dst src | load32 dst src | load16 dst src | load8 dst src | lea dst src
+      | store64 dst src | store32 dst src | store16 dst src | store8 dst src =>
     obtain ⟨tail, htail, rfl⟩ := memForm_some enc
     simp [decodeParsed_prefix, decodeOpcode, readModRM_mem (enc := htail), decodeMemForm,
       Prefix.rex, memBytes_not_rip (enc := htail)]
-  case store64 dst src | store32 dst src | store16 dst src | store8 dst src =>
-    obtain ⟨tail, htail, rfl⟩ := memForm_some enc
-    simp [decodeParsed_prefix, decodeOpcode, readModRM_mem (enc := htail), decodeMemForm,
-      Prefix.rex]
     -- `store8` of `spl` to `dil` forces a REX prefix, which the decoder asks for
     try (intro hneeds hnot; simp [hneeds] at hnot)
-  case aluRR op dst src =>
-    cases enc
-    cases op <;>
-      simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
-        AluOp.opcodeRM, AluOp.ofOpcodeRM]
-  case imulRR dst src | testRR dst src | notR dst | shiftCL op dst =>
+  case movRR dst src | aluRR op dst src | imulRR dst src | testRR dst src | notR dst
+      | shiftCL op dst =>
     cases enc
     try cases op
     all_goals simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
-      Prefix.rex, ShiftOp.ext, ShiftOp.ofExt]
+      Prefix.rex, AluOp.opcodeRM, AluOp.ofOpcodeRM, ShiftOp.ext, ShiftOp.ofExt]
   case push src | pop src =>
     cases enc
     have := opcodeReg_fields 0x50 src (by decide) (by decide)

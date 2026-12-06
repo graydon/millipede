@@ -22,7 +22,7 @@ gathered whole.
 
 namespace Millipede.RV64
 
-open Millipede.Backend (immField_toNat simmField_toInt readWord_wordBytes simmField)
+open Millipede.Backend (immField_toNat simmField_toInt scaledField_toInt readWord_wordBytes simmField)
 
 /-! ## Finding the form -/
 
@@ -100,14 +100,6 @@ theorem packJ_reads (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20)
 /-- A register reads back from its field. -/
 theorem Reg.ofBits_bits (reg : Reg) : Reg.ofBits reg.bits = reg := by cases reg <;> rfl
 
-/-- The halfword offset of a jump or branch reads back as its byte offset. -/
-theorem evenField_toInt {bits : Nat} {offset : Int} {field : BitVec (bits + 1)}
-    (h : evenField bits offset = some field) : 2 * field.toInt = offset := by
-  simp only [evenField] at h
-  split at h
-  · rw [simmField_toInt h]; omega
-  · cases h
-
 /-! ## The round trip -/
 
 /-- Decoding the word of an encoded plain instruction gives it back. Each case finds the form
@@ -163,13 +155,13 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rrd, ri⟩ := packJ_reads Form.jal.pattern rd.bits i (Form.free rfl)
     simp [decodeWord_of_matches .jal rfl holds, Form.read, rrd, ri, Reg.ofBits_bits,
-      evenField_toInt hi]
+      scaledField_toInt hi]
   case branchRel cond lhs rhs offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rs1, rs2, ri⟩ := packB_reads (Form.branch cond).pattern lhs.bits rhs.bits i
       (Form.free rfl)
     simp [decodeWord_of_matches (.branch cond) rfl holds, Form.read, readBranch, rs1, rs2, ri,
-      Reg.ofBits_bits, evenField_toInt hi]
+      Reg.ofBits_bits, scaledField_toInt hi]
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
 instruction back. -/
