@@ -56,8 +56,6 @@ structure Parts : Prop where
   letIn : LetIn.Statement
   /-- assignments -/
   assign : Assign.Statement
-  /-- conditionals -/
-  ite : Ite.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
   /-- `match` on numerals -/
@@ -92,9 +90,8 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
   | .seq first second =>
     seq_sim width (expSim parts width first) (expSim parts width second)
-  | .ite cond thenBranch elseBranch =>
-    parts.ite width cond thenBranch elseBranch (expSim parts width thenBranch)
-      (expSim parts width elseBranch)
+  | .ite _ thenBranch elseBranch =>
+    ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
   | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
     parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)

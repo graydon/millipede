@@ -11,7 +11,8 @@ the step count and the cost, which `Inv` does not mention, so `Inv.tick` carries
 across them. `seq_sim` proves that a sequence simulates when its terms do: the first term runs
 with no destination, so `Finish.stop` gives the sequence's finish when it does not finish
 normally, and otherwise `DestOk.keep` and `Finish.after` carry the destination and the second
-term's finish back across it.
+term's finish back across it. `ite_sim` proves the same of a conditional, whose condition's
+code `atomOperand_word` runs.
 -/
 
 @[expose] public section
@@ -182,5 +183,144 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     obtain ⟨finish, stops⟩ := finishFirst.stop (by simp)
     exact ⟨fuelFirst + 2, by
       rw [code, exec_tick, exec_seq_stop rfl stops]; exact finish.restart rfl rfl⟩
+
+/-! ## Conditionals -/
+
+/-- How `lower` lowers a conditional: the condition's operand, then each branch into the
+destination, the else branch lowered after the then branch. -/
+theorem lowered_ite {cond : Atom} {thenBranch elseBranch : Exp} {low : Lowered}
+    (h : lowerExp low.scope (.ite cond thenBranch elseBranch) low.dest low.before =
+      .ok (low.code, low.after)) :
+    ∃ condCode op afterCond thenCode afterThen elseCode,
+      atomOperand low.scope cond low.before = .ok ((condCode, op), afterCond) ∧
+      lowerExp low.scope thenBranch low.dest afterCond = .ok (thenCode, afterThen) ∧
+      lowerExp low.scope elseBranch low.dest afterThen = .ok (elseCode, low.after) ∧
+      low.code = .seq (.tick 1) (.seq condCode (.ite op thenCode elseCode)) := by
+  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
+  obtain ⟨⟨condCode, op⟩, afterCond, h1, thenCode, afterThen, h2, elseCode, afterElse, h3,
+    code, rfl⟩ := h
+  exact ⟨condCode, op, afterCond, thenCode, afterThen, elseCode, h1, h2, h3, code.symm⟩
+
+/-- The type of a conditional is each branch's type whenever that is some type. -/
+theorem typed_ite {ctx : Check.Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
+    {ty : Option Ty} (h : Check.typeOf ctx (.ite cond thenBranch elseBranch) = .ok ty) :
+    ∃ tyThen tyElse, Check.typeOf ctx thenBranch = .ok tyThen ∧
+      Check.typeOf ctx elseBranch = .ok tyElse ∧
+      (∀ t, tyThen = some t → ty = some t) ∧ ∀ t, tyElse = some t → ty = some t := by
+  simp only [Check.typeOf, except_bind_ok] at h
+  obtain ⟨-, -, tyThen, typedThen, tyElse, typedElse, join⟩ := h
+  refine ⟨tyThen, tyElse, typedThen, typedElse, fun t ht => ?_, fun t ht => ?_⟩ <;>
+    subst ht <;> unfold Check.join at join <;> split at join <;>
+    simp_all <;> split at join <;> simp_all
+
+/-- How the borrow checker sees a conditional: each branch with the conditional's loans and
+live levels. -/
+theorem borrowed_ite {chk : Checked} {cond : Atom} {thenBranch elseBranch : Exp}
+    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter
+      (.ite cond thenBranch elseBranch) = .ok result) :
+    (∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter thenBranch = .ok result) ∧
+      ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter elseBranch = .ok result := by
+  obtain ⟨result, h⟩ := h
+  simp only [Borrow.borrowExp, except_bind_ok] at h
+  obtain ⟨-, -, r₁, first, r₂, second, -⟩ := h
+  exact ⟨⟨r₁, first⟩, ⟨r₂, second⟩⟩
+
+/-- A conditional simulates when its branches do. The condition's code changes only temporaries
+and leaves the condition's word in its operand, so the Flat `ite` runs the branch Core runs,
+from a state related to the Core state after the tick, and the branch's finish is the
+conditional's. -/
+theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
+    (simThen : ExpSim width thenBranch) (simElse : ExpSim width elseBranch) :
+    ExpSim width (.ite cond thenBranch elseBranch) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨condCode, op, afterCond, thenCode, afterThen, elseCode, condOk, thenOk, elseOk, code⟩ :=
+    lowered_ite before.lowered
+  obtain ⟨tyThen, tyElse, typedThen, typedElse, sameThen, sameElse⟩ := typed_ite before.typed
+  obtain ⟨borrowThen, borrowElse⟩ := borrowed_ite before.borrowed
+  have growsCond := grows_atomOperand low.scope cond low.before _ _ condOk
+  have growsThen := lowerExp_grows thenBranch low.scope low.dest afterCond _ _ thenOk
+  have growsElse := lowerExp_grows elseBranch low.scope low.dest afterThen _ _ elseOk
+  have coreWidth := before.inv.runOk.coreWidth
+  have visitsIte := Borrow.NoAlias.visits.eq_def run.core (.ite cond thenBranch elseBranch) st
+  -- the condition is a Bool, whose word the condition's code leaves in its operand
+  simp only [Exp.eval] at eval
+  cases condValue : cond.evalScalar run.core.width st.cells .bool with
+  | none => simp [condValue] at eval
+  | some n =>
+  have condEval : cond.eval width st.cells = some (.scalar .bool n) := by
+    rw [← coreWidth]; unfold Atom.evalScalar at condValue; split at condValue <;> simp_all
+  obtain ⟨fuelCond, fstCond, execCond, fresh, opWord⟩ :=
+    atomOperand_word (before.inv.tick 1) condOk condEval
+  have keepsCond : Keeps run low.scope low.before none .none fst fstCond :=
+    fresh.keeps.restart rfl rfl
+  have invCond := (fresh.inv (before.inv.tick 1)).realloc (before.inv.allocated.grow growsCond)
+  -- the branch Core runs simulates from the state after the condition's code
+  have branch : ∀ (e : Exp) (ty : Option Ty) (mid after : Alloc) (branchCode : Flat.Stmt),
+      ExpSim width e → Alloc.Grows low.before mid → Alloc.Grows after low.after →
+      lowerExp low.scope e low.dest mid = .ok (branchCode, after) →
+      Check.typeOf chk.ctx e = .ok ty → (∀ t, ty = some t → chk.ty = some t) →
+      (∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter e = .ok result) →
+      (∀ x ∈ callSites e, x ∈ callSites (.ite cond thenBranch elseBranch)) →
+      (∀ x ∈ externSites e, x ∈ externSites (.ite cond thenBranch elseBranch)) →
+      (∀ x ∈ syscallSites e, x ∈ syscallSites (.ite cond thenBranch elseBranch)) →
+      (Check.assignsOutside 0 (.ite cond thenBranch elseBranch) = false →
+        Check.assignsOutside 0 e = false) →
+      (∀ visit ∈ Borrow.NoAlias.visits run.core e st.tick, visit.sound width) →
+      e.eval run.core st.tick = some out →
+      ∃ fuel, Finish run low.scope mid chk.ty low.dest target fstCond out
+        (Flat.exec run.flat fuel branchCode fstCond) := by
+    intro e ty mid after branchCode sim growsMid growsAfter lowered typed same borrowed fns
+      externs syscalls assigns sound evalBranch
+    have dest := fun t ht => (before.dest t (same t ht)).keep keepsCond growsMid
+    obtain ⟨fuel, finish⟩ := sim run ⟨low.scope, low.dest, mid, after, branchCode⟩
+      ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ target st.tick fstCond out
+      { lowered
+        fits := Nat.le_trans growsAfter.size before.fits
+        typed
+        borrowed
+        agrees := before.agrees
+        callees := before.callees.mono fns externs syscalls
+        inv := invCond.realloc (before.inv.allocated.grow growsMid)
+        sound
+        dest := fun t ht => (dest t ht).1
+        placeKept := fun path h => assigns (before.placeKept path h) }
+      evalBranch
+    exact ⟨fuel, finish.retype same⟩
+  -- the Flat `ite` runs the branch Core runs, and the branch's finish is the conditional's
+  have bits := before.inv.runOk.bits
+  have soundIte := before.sound
+  rw [visitsIte] at soundIte
+  simp only [coreWidth] at eval soundIte condValue
+  rw [condValue] at eval
+  have one : BitVec.ofNat width.bits 1 ≠ 0 := by
+    intro h
+    have := congrArg BitVec.toNat h
+    simp only [BitVec.toNat_ofNat, bits] at this
+    simp at this
+  have destKept := fun t ht => ((before.dest t ht).keep keepsCond growsCond).2
+  match n, eval with
+  | 1, eval =>
+    obtain ⟨fuel, finish⟩ := branch thenBranch tyThen afterCond afterThen thenCode simThen
+      growsCond growsElse thenOk typedThen sameThen borrowThen
+      (fun x h => by simp [callSites, h]) (fun x h => by simp [externSites, h])
+      (fun x h => by simp [syscallSites, h])
+      (fun h => by simp only [Check.assignsOutside, Bool.or_eq_false_iff] at h; exact h.1)
+      (fun visit mem => soundIte visit (by simp [condValue, mem])) eval
+    refine ⟨max fuelCond (fuel + 1) + 2, ?_⟩
+    rw [code, exec_tick, exec_seq_normal execCond (by
+      simp only [Flat.exec, opWord, one, ite_false]) finish.fueled]
+    exact finish.after keepsCond growsCond before.inv.allocated destKept
+  | 0, eval =>
+    obtain ⟨fuel, finish⟩ := branch elseBranch tyElse afterThen low.after elseCode simElse
+      (growsCond.trans growsThen) (Alloc.Grows.refl _) elseOk typedElse sameElse borrowElse
+      (fun x h => by simp [callSites, h]) (fun x h => by simp [externSites, h])
+      (fun x h => by simp [syscallSites, h])
+      (fun h => by simp only [Check.assignsOutside, Bool.or_eq_false_iff] at h; exact h.2)
+      (fun visit mem => soundIte visit (by simp [condValue, mem])) eval
+    refine ⟨max fuelCond (fuel + 1) + 2, ?_⟩
+    rw [code, exec_tick, exec_seq_normal execCond (by
+      simp only [Flat.exec, opWord, BitVec.ofNat_eq_ofNat, ite_true]) finish.fueled]
+    exact finish.after keepsCond (growsCond.trans growsThen) before.inv.allocated destKept
+  | k + 2, eval => simp at eval
 
 end Millipede.Lower.Sim

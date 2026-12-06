@@ -38,6 +38,23 @@ theorem M.pure_ok {α : Type} {x r : α} {a a' : Alloc} :
     (pure x : M α) a = .ok (r, a') ↔ x = r ∧ a = a' := by
   simp [pure, StateT.pure, Except.pure]
 
+/-- A fresh slot is the first free slot, and the next one becomes the first free. -/
+theorem freshSlot_ok {a a' : Alloc} {n : Nat} :
+    freshSlot a = .ok (n, a') ↔ n = a.nextSlot ∧ a' = { a with nextSlot := a.nextSlot + 1 } := by
+  simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
+    Except.pure, Except.ok.injEq, Prod.mk.injEq]
+  exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
+
+/-- A memory access of a number of bytes has that many bytes, and allocates nothing. -/
+theorem accessOf_ok {a a' : Alloc} {count : Nat} {w : Flat.Width}
+    (h : accessOf count a = .ok (w, a')) : w.bytes = count ∧ a' = a := by
+  unfold accessOf at h
+  split at h
+  all_goals first
+    | (obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h; exact ⟨rfl, rfl⟩)
+    | simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+        Except.map] at h
+
 end Millipede.Lower
 
 namespace Millipede.Lower.Sim
@@ -259,6 +276,38 @@ theorem Finish.stop {width : Width} {run : Run width} {scope : Scope} {alloc : A
   | .branch depth fst, ⟨keeps, sig, inv⟩ => exact ⟨⟨keeps.weaken, sig, inv⟩, nofun⟩
   | .ret vals fst, h => exact ⟨h, nofun⟩
 
+/-- What a term of a type leaves alone it leaves alone as a term of a type that is the same
+whenever the first is some type, such as the type of a conditional around it. -/
+theorem Keeps.retype {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {ty ty' : Option Ty} {dest : Dest} {fst₀ fst : Flat.State width.bits}
+    (h : Keeps run scope alloc ty dest fst₀ fst) (same : ∀ t, ty = some t → ty' = some t) :
+    Keeps run scope alloc ty' dest fst₀ fst where
+  slots := h.slots
+  bytes a lo hi cells notDest := h.bytes a lo hi cells fun t cell ht =>
+    notDest t cell (same t ht)
+
+/-- A term of a type finishes as a term of a type that is the same whenever the first is some
+type, such as the type of a conditional around it. -/
+theorem Finish.retype {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {ty ty' : Option Ty} {dest : Dest} {target : Target} {fst₀ : Flat.State width.bits}
+    {out : Core.Outcome} {o : Flat.Outcome width.bits}
+    (h : Finish run scope alloc ty dest target fst₀ out o)
+    (same : ∀ t, ty = some t → ty' = some t) :
+    Finish run scope alloc ty' dest target fst₀ out o := by
+  match o, h with
+  | .normal fst, ⟨keeps, rest⟩ =>
+    refine ⟨keeps.retype same, ?_⟩
+    revert rest
+    split
+    · cases ty with
+      | none => simp
+      | some t =>
+        rw [same t rfl]
+        exact id
+    · exact id
+  | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.retype same, rest⟩
+  | .ret vals fst, h => exact h
+
 /-! ## Destinations -/
 
 /-- Nowhere is a destination for every value. -/
@@ -300,6 +349,198 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
       dsimp only at this ⊢
       rw [kept addr (by simp [destReads])]; exact this
     | _ => exact this
+
+/-! ## Temporaries -/
+
+/-- The state `fst'` differs from `fst` only in slots from `alloc.nextSlot` on, which hold the
+temporaries of code lowered from `alloc`. This is proof-only evidence. -/
+structure OnlyFresh {width : Nat} (alloc : Alloc) (fst fst' : Flat.State width) : Prop where
+  /-- the slots allocated before keep their words -/
+  slots : ∀ n, n < alloc.nextSlot → fst'.frame.slots n = fst.frame.slots n
+  /-- the data block's address is kept -/
+  dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr
+  /-- memory is kept -/
+  mem : fst'.mem = fst.mem
+  /-- the events are kept -/
+  world : fst'.world = fst.world
+  /-- the cost is kept -/
+  cost : fst'.cost = fst.cost
+
+theorem OnlyFresh.refl {width : Nat} (alloc : Alloc) (fst : Flat.State width) :
+    OnlyFresh alloc fst fst :=
+  ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Writing a slot at or above the first free slot changes only temporaries. -/
+theorem OnlyFresh.set {width : Nat} {alloc : Alloc} {fst : Flat.State width} {n : Nat}
+    (above : alloc.nextSlot ≤ n) (value : Word width) :
+    OnlyFresh alloc fst { fst with frame := fst.frame.set n value } :=
+  ⟨fun m lt => by simp only [Flat.Frame.set]; rw [ite_eq_right_iff]; omega, rfl, rfl, rfl, rfl⟩
+
+theorem OnlyFresh.trans {width : Nat} {alloc : Alloc} {fst₀ fst₁ fst₂ : Flat.State width}
+    (first : OnlyFresh alloc fst₀ fst₁) (second : OnlyFresh alloc fst₁ fst₂) :
+    OnlyFresh alloc fst₀ fst₂ :=
+  ⟨fun n lt => (second.slots n lt).trans (first.slots n lt), second.dataAddr.trans first.dataAddr,
+    second.mem.trans first.mem, second.world.trans first.world, second.cost.trans first.cost⟩
+
+/-- Code that changes only temporaries keeps `Inv`, whose cells lie below the first free slot. -/
+theorem OnlyFresh.inv {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst fst' : Flat.State width.bits} (h : OnlyFresh alloc fst fst')
+    (inv : Inv run scope alloc st fst) : Inv run scope alloc st fst' :=
+  inv.frame (fun n mem => h.slots n (by
+      rcases mem with mem | mem
+      · exact (inv.allocated.slots n mem).1
+      · exact inv.allocated.hidden n mem))
+    h.mem h.world h.dataAddr
+
+/-- Code that changes only temporaries keeps what every term keeps. -/
+theorem OnlyFresh.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {ty : Option Ty} {fst fst' : Flat.State width.bits} (h : OnlyFresh alloc fst fst') :
+    Keeps run scope alloc ty .none fst fst' where
+  slots n lt _ _ := h.slots n lt
+  bytes _ _ _ _ _ := by rw [h.mem]
+
+/-! ## Atoms -/
+
+/-- The number a run of bytes holds little-endian is the number of the list of bytes read. -/
+theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) :
+    mem.readNat addr count = Layout.bytesToNat (mem.readBytes addr count) := by
+  induction count generalizing addr with
+  | zero => rfl
+  | succ count ih =>
+    have shift : mem.readBytes addr (count + 1) = mem.bytes addr :: mem.readBytes (addr + 1) count := by
+      simp only [Memory.readBytes, List.range_succ_eq_map, List.map_cons, List.map_map,
+        Nat.add_zero]
+      congr 1
+      apply List.map_congr_left
+      intro i _
+      simp only [Function.comp, Nat.succ_eq_add_one]
+      congr 1
+      omega
+    have succ : mem.readNat addr (count + 1) =
+        mem.readNat (addr + 1) count * 256 + (mem.bytes addr).toNat := by
+      simp only [Memory.readNat, List.range_succ_eq_map, List.foldr_cons, List.foldr_map,
+        Nat.add_zero]
+      congr 2
+      simp only [Nat.succ_eq_add_one, Nat.add_comm _ 1, Nat.add_assoc, Nat.add_left_comm addr 1]
+    rw [shift, Layout.bytesToNat, succ, ih]
+    omega
+
+/-- The operand `atomOperand` gives a scalar atom holds the atom's number after the operand's
+code runs, and the code changes only temporaries. A literal is an immediate, a variable in a slot
+is its slot, and a variable in the data block is loaded from its bytes, which hold its number's
+little-endian bytes. -/
+theorem atomOperand_word {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {a : Atom} {code : Flat.Stmt} {op : Flat.Operand} {after : Alloc}
+    (lowered : atomOperand scope a alloc = .ok ((code, op), after)) {s : Scalar} {n : Nat}
+    (value : a.eval width st.cells = some (.scalar s n)) :
+    ∃ fuel fst', Flat.exec run.flat fuel code fst = .normal fst' ∧ OnlyFresh alloc fst fst' ∧
+      op.eval fst'.frame = BitVec.ofNat width.bits n := by
+  simp only [atomOperand, M.bind_ok] at lowered
+  obtain ⟨⟨srcCode, src, ty⟩, mid, srcOk, rest⟩ := lowered
+  cases a with
+  | unit => simp [Atom.eval] at value
+  | lit ty' v =>
+    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk
+    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+    simp only [M.pure_ok, Prod.mk.injEq] at rest
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+    simp only [Atom.eval] at value
+    split at value
+    · simp only [Option.some.injEq, Val.scalar.injEq] at value
+      obtain ⟨rfl, rfl⟩ := value
+      exact ⟨1, fst, rfl, OnlyFresh.refl _ _, rfl⟩
+    · simp at value
+  | var idx =>
+    simp only [Atom.eval] at value
+    cases hv : scope.vars[idx]? with
+    | none =>
+      simp [atomSrc, varSrc, hv, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+        Functor.map, Except.map] at srcOk
+    | some v =>
+    -- the variable's cell holds its number
+    have cell : (cellsOf run scope)[idx]? = some (varCell run.dataAddr v) := by
+      simp only [cellsOf]
+      rw [List.getElem?_append_left (by simp [(List.getElem?_eq_some_iff.1 hv).1]),
+        List.getElem?_map, hv]
+      rfl
+    have holds := inv.cells.2 idx _ _ cell value
+    simp only [atomSrc, varSrc, hv] at srcOk
+    cases home : v.home with
+    | none =>
+      simp only [home, M.pure_ok, Prod.mk.injEq] at srcOk
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+      simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+        Except.map] at rest
+    | slot m =>
+      cases hty : v.ty
+      case slice e el =>
+        -- a slice is a pair of slots, which is not a word
+        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at srcOk
+        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+        simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+          Except.map] at rest
+      -- otherwise the variable's slot holds the word of its number
+      all_goals
+        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at srcOk
+        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+        simp only [M.pure_ok, Prod.mk.injEq] at rest
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+        simp only [varCell, home, hty, Holds] at holds
+        obtain ⟨-, w, hw, slotEq⟩ := holds
+        simp only [wordOf, Option.some.injEq, reduceCtorEq] at hw
+      subst hw
+      exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by simp [Flat.Operand.eval, slotEq]⟩
+    | frame off =>
+      -- the variable's bytes are loaded through its address in a fresh slot
+      simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at srcOk
+      obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
+      simp only [copy, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at rest
+      obtain ⟨t', a₂, ⟨rfl, rfl⟩, load, a₃, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
+      obtain ⟨bytes, a₄, bytesOk, w, a₅, accessOk, rfl, rfl⟩ := loadOk
+      obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
+      rw [inv.scopeWidth] at bytesOk
+      have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), true⟩ := by
+        unfold varCell; rw [home]
+      have spans := inv.spans _ (List.mem_of_getElem? cell) ⟨run.dataAddr + off, v.ty.size width, true⟩
+        (by rw [vc]; rfl)
+      rw [vc] at holds
+      obtain ⟨enc, encOk, readOk⟩ := holds
+      -- the variable is a scalar of the atom's type, whose bytes are its number's
+      cases hty : v.ty with
+      | scalar s' =>
+        rw [hty] at encOk bytesOk spans
+        simp only [wordBytes, M.pure_ok] at bytesOk
+        obtain ⟨rfl, rfl⟩ := bytesOk
+        simp only [Ty.encodeIn, Ty.encode] at encOk
+        split at encOk
+        · next same =>
+          obtain ⟨rfl, small⟩ := same
+          simp only [Option.some.injEq] at encOk
+          subst encOk
+          have size : Ty.size width (.scalar s') = s'.bytes width := rfl
+          rw [size] at spans
+          simp only at spans
+          have pos : 0 < s'.bytes width := by
+            cases s' <;> simp [Scalar.bytes, Width.bytes_pos]
+          have addrLt : run.dataAddr + off < 2 ^ width.bits := by omega
+          have readNat : fst.mem.readNat (run.dataAddr + off) (s'.bytes width) = n := by
+            rw [readNat_eq_bytesToNat, ← Memory.natBytes_length n (s'.bytes width), readOk,
+              Layout.bytesToNat_natBytes,
+              Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Layout.scalar_size_le width s'))]
+          refine ⟨2, _, ?_, (OnlyFresh.set (n := alloc.nextSlot) (Nat.le_refl _)
+            (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).trans
+            (OnlyFresh.set (alloc := alloc) (n := alloc.nextSlot + 1) (by omega)
+              (BitVec.ofNat width.bits n)), ?_⟩
+          · simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
+              inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
+              BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
+          · simp [Flat.Operand.eval, Flat.Frame.set]
+        · simp at encOk
+      | ref _ _ => simp [hty, Ty.encodeIn] at encOk
+      | _ =>
+        simp [hty, wordBytes, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
+          Functor.map, Except.map] at bytesOk
 
 /-! ## Callees -/
 

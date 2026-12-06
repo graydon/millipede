@@ -49,12 +49,13 @@ states of `kindOf` and `bump` is the first step for each.
   assignment simulate when their parts do. Blocked by lemmas that `homeFor` gives fresh storage,
   so `Inv` extends to the pushed scope and drops back after it, and that an assigned place's
   location is the home of its path.
-- `Millipede.Lower.Sim.Ite.Statement`, `Millipede.Lower.Sim.Loop.Statement`,
-  `Millipede.Lower.Sim.Ret.Statement`: conditionals, loops and `return`. Blocked by a lemma that
-  `atomOperand`'s code leaves a scalar atom's word in its operand, and for the loop by an
-  induction over `Core.Exp.iterate` against the Flat loop, and for `return` by a lemma that
-  `emitReturn`'s words satisfy `Lower.resultRepresents`. Sequences are proved by
-  `Millipede.Lower.Sim.seq_sim` from the lemmas of `Compile/LowerSimFresh.lean`.
+- `Millipede.Lower.Sim.Loop.Statement`, `Millipede.Lower.Sim.Ret.Statement`: loops and
+  `return`. Blocked for the loop by an induction over `Core.Exp.iterate` against the Flat loop,
+  and for `return` by a lemma that `emitReturn`'s words satisfy `Lower.resultRepresents`.
+  Sequences and conditionals are proved by `Millipede.Lower.Sim.seq_sim` and
+  `Millipede.Lower.Sim.ite_sim` from the lemmas of `Compile/LowerSimFresh.lean`, among them
+  `Millipede.Lower.Sim.atomOperand_word`, which says that `atomOperand`'s code leaves a scalar
+  atom's word in its operand.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
