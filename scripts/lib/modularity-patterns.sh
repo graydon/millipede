@@ -148,6 +148,35 @@ io_exempt='^(Millipede/Object/Emit\.lean|Millipede/Object/Main\.lean|Millipede/T
 io_patterns=(
   '\bIO\.(Process|FS|Prim)\b|\b(FS|Process)\.[A-Za-z]|^[[:space:]]*open\b.*\b(IO|FS|Process)\b'
 )
+# In the library, Millipede/ and Millipede.lean, any mention of input and output at all (`IO.println`,
+# `IO.mkRef`, `EIO`, `BaseIO`, …) is refused outside the files of `io_exempt` and the two files of
+# the elaborator in `io_library_exempt`, whose tactic prints a trace and whose registry creates its
+# environment extensions in `IO`; the scripts' Lean files, which print what they read, are held
+# only to `io_patterns`.
+io_library='^Millipede(/.*)?\.lean$'
+io_library_exempt='^Millipede/Meta/(Denote|Registry)\.lean$'
+io_library_patterns=(
+  '\b(IO|EIO|BaseIO)\b'
+)
+
+# Syntax extensions, which can run elaborator code when they are expanded or rewrite the
+# declarations `mp` generates before they are elaborated, are refused in every Lean file outside
+# Millipede/Meta/, whatever they extend and wherever they stand on their line (after `open X in`,
+# after a doc comment, in a later alternative of a `macro_rules`): every command that declares
+# syntax, a macro, notation, an elaborator or a parser, every syntax quotation, and the names that
+# build syntax by hand. The tactics the proofs share are macros of Millipede/Meta/ProofTactics.lean.
+# These are perl patterns, which scripts/lib/lean-code.pl applies to each line of the file's code
+# with its comments removed (a keyword that ends an identifier's dotted name, as in
+# `Stored.prefix`, is a name and not a command); it also refuses a string it cannot read, and, with
+# `--header`, a file of `module_header` whose first line of code is not `module`.
+syntax_pcre=(
+  '(?:(?<![\p{L}\p{N}_'"'"'!?.])|(?<=\.\.))(?:syntax|macro|macro_rules|notation\d*|infixl|infixr|infix|prefix|postfix|declare_syntax_cat|syntax_abbrev|binder_predicate|elab|elab_rules|declare_simp_like_tactic|declare_config_elab|register_simp_attr|register_label_attr|register_option|register_builtin_option|register_tactic_tag|register_parser_alias|unif_hint|tactic_extension|dsimproc|simproc|cbv_simproc|grind_propagator|initialize|builtin_initialize)(?![\p{L}\p{N}_'"'"'!?])'
+  '`\('
+  '(?<![\p{L}\p{N}_'"'"'!?])(?:mkAtom|mkIdent|mkCIdent|mkNode|byElab|ParserDescr|TrailingParserDescr|MacroM|TSyntax|SourceInfo|Macro\.[\p{L}_]+|Syntax\.(?:node|atom|ident|missing|mkApp))(?![\p{L}\p{N}_'"'"'!?])'
+)
+# Every Lean file of the library starts with the `module` header (its first line of code), so that
+# it is a module of the module system, which sees no other module's private part.
+module_header='^Millipede(/.*)?\.lean$'
 
 # A lakefile that builds or loads code from outside Millipede/: a dependency, another source
 # directory, more modules by glob, extra arguments to `lean`, a plugin or a shared library to load.
@@ -155,6 +184,10 @@ io_patterns=(
 # and executables are checked separately.
 lakefile_patterns=(
   '\brequire\b|\bsrcDir\b|\bglobs\b|[Aa]rgs\b|load-dynlib|plugin|dynlib|extern_lib|input_file|input_dir|extraDepTargets|\bneeds\b|buildDir|packagesDir'
+  # a library or an executable given as an inline table or a dotted key, which the check of roots,
+  # reading only `[[lean_lib]]` and `[[lean_exe]]` tables, would not read (the pre-commit check
+  # reads the lines a change adds as git prints them, after a `+`)
+  '^\+?[[:space:]]*["'"'"']?lean_(lib|exe)["'"'"']?[[:space:]]*[=.]'
 )
 
 # Loading modules at run time, which reads what an `import` would not show when combined with the

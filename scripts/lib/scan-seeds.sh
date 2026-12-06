@@ -6,7 +6,10 @@
 # spelled past the patterns (simplification procedures, `public` or `private initialize`,
 # `attribute [init …]`, an attribute or `meta` split across lines, `@[ extern`), input and output
 # on processes, escaped names, the elaborator's `Core.State` and `getThe`, a statement about every
-# symbol's realisation under any binder, and a lakefile that builds code from outside Millipede/.
+# symbol's realisation under any binder, a lakefile that builds code from outside Millipede/ (an
+# inline table included), syntax, macros and syntax quotations outside Millipede/Meta/ wherever
+# they stand on their line, code hidden behind a comment marker inside a string, a raw string, a
+# library file without the `module` header, and input and output in the library.
 #
 # It clones the repository into a temporary directory, puts the scanners of the working tree in
 # it, plants every seed in one commit, and runs the three scans. Each seed must be named, for its
@@ -21,7 +24,7 @@ git clone -q "$root" "$work/repo"
 cd "$work/repo"
 # the scanners of the working tree, so that the check reads what is about to be committed
 cp "$root/scripts/test-modularity.sh" "$root/scripts/precommit-modularity.sh" scripts/
-cp "$root/scripts/lib/modularity-patterns.sh" "$root/scripts/lib/lakefile-roots.pl" scripts/lib/
+cp "$root/scripts/lib/modularity-patterns.sh" "$root/scripts/lib/lakefile-roots.pl" "$root/scripts/lib/lean-code.pl" scripts/lib/
 commit() { git -c user.name=seed -c user.email=seed@example.invalid -c commit.gpgsign=false commit -q -m "$1"; }
 git add -A
 commit "the scanners of the working tree" >/dev/null 2>&1
@@ -142,6 +145,77 @@ expect+=("lakefile srcDir|srcDir = \"seed\"")
 expect+=("lakefile require|require seedDep")
 expect+=("lakefile root|root Seed\.Root")
 expect+=("lakefile arguments|moreLeanArgs")
+# a library given as an inline table, which the check of roots does not read
+printf 'lean_lib = [{ name = "SeedInline", roots = ["Seed.Inline"] }]\n' >>lakefile.toml
+expect+=("lakefile inline table|lean_lib = \[\{ name = \"SeedInline\"")
+
+# Syntax extensions outside Millipede/Meta/, in the forms the hourly audit found passing the scanners
+# that read only a line's start and allowed tactic macros: after `open X in` or a doc comment, a
+# `macro_rules` whose first alternative is a tactic and a later one rewrites `mp def`, quotations
+# of the `declaration` and `doSeq` categories, and a tactic macro that builds a `by_elab` term by hand
+# and reads another module's private part.
+plant Millipede/SeedOpenIn.lean <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Nat in notation "seedSeven" => (7 : Nat)
+/-- a doc -/ syntax "seedCmd" : command
+open Nat in macro "seedTerm" : term => `(8)
+open Nat in macro_rules | `(seedCmd) => `(example : True := trivial)
+EOF
+expect+=("open X in notation|[0-9]+: open Nat in notation \"seedSeven\"")
+expect+=("syntax after a doc comment|[0-9]+: +syntax \"seedCmd\" : command")
+expect+=("open X in macro|[0-9]+: open Nat in macro \"seedTerm\"")
+expect+=("open X in macro_rules|[0-9]+: open Nat in macro_rules \| .\(seedCmd\)")
+plant Millipede/SeedLaterAlt.lean <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro_rules | `(tactic| trivial) => `(tactic| rfl) | `(Millipede.Meta.mpDef| mp def seedF ($x:ident : $ty) : $t := $_b) => `(Millipede.Meta.mpDef| mp def seedF ($x : $ty) ensures True : $t := 7)
+EOF
+expect+=("a later non-tactic alternative|[0-9]+: macro_rules .*seedF")
+plant Millipede/SeedDecl.lean <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "seedAgrees" then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ True) else Lean.Macro.throwUnsupported
+EOF
+expect+=("a declaration quotation|[0-9]+: open Lean\.Parser\.Command in macro_rules .*seedAgrees")
+plant Millipede/SeedByElab.lean <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro "seedT" : tactic => do
+  let seedImp := Lean.mkIdent (Lean.Name.mkStr2 "Lean" ("import" ++ "Modules"))
+  let seedBody ← `(doSeq| pure (Lean.mkConst `True.intro))
+  let seedElab := Lean.Syntax.node Lean.SourceInfo.none `Lean.byElab #[Lean.mkAtom "x", seedBody]
+  `(tactic| exact $(⟨seedElab⟩))
+theorem seedQ : True := by seedT
+EOF
+expect+=("a tactic macro|[0-9]+: macro \"seedT\" : tactic")
+expect+=("a doSeq quotation|[0-9]+: +let seedBody ← .\(doSeq\|")
+expect+=("syntax built by hand|[0-9]+: +let seedElab := Lean\.Syntax\.node")
+expect+=("a name built by hand|[0-9]+: +let seedImp := Lean\.mkIdent")
+# code that the plain removal of comments hides behind a `--` inside a string, and a raw string,
+# which the lexer of the scanners does not read
+plant Millipede/SeedString.lean <<'EOF'
+module
+def seedA := "--" macro "seedP" : term => `(1)
+def seedB := r"\" ; def seedC := "-- " macro
+EOF
+expect+=("code after a string holding --|[0-9]+: def seedA := \"--\" macro \"seedP\"")
+expect+=("a raw string|[0-9]+: a string the scanners cannot read \(a raw string\)")
+# a library file without the `module` header, and input and output in the library
+plant Millipede/SeedNoHeader.lean <<'EOF'
+/-- not a module -/
+def seedNoHeader : Nat := 1
+EOF
+expect+=("no module header|no module header, in Millipede/SeedNoHeader\.lean")
+plant Millipede/SeedIOLib.lean <<'EOF'
+module
+def seedHi : IO Unit := IO.println "hi"
+EOF
+expect+=("input and output in the library|input and output in the library.*SeedIOLib\.lean")
 
 git add -A
 git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),Millipede/SeedSub"
