@@ -370,6 +370,90 @@ theorem load_apart {regs : List Reg} {words : List Nat} {state next : MachState}
 
 end Writes
 
+/-! ## Runs that keep `rsp` -/
+
+/-- Whether an instruction leaves `rsp` alone: it writes no register but one other than `rsp`,
+and neither pushes nor pops. -/
+def Instr.keepsRsp : Instr → Bool
+  | .movRR dst _ | .movRI dst _ | .load64 dst _ | .load32 dst _ | .load16 dst _ | .load8 dst _
+  | .lea dst _ | .aluRR _ dst _ | .aluRI _ dst _ | .imulRR dst _ | .shiftCL _ dst | .shiftI _ dst _
+  | .notR dst | .setcc _ dst => dst != .rsp
+  | .push _ | .pop _ | .ret => false
+  | _ => true
+
+/-- An instruction that keeps `rsp` leaves it as it was. -/
+theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
+    (keeps : instr.keepsRsp = true) (ran : execPlain state rip instr = some next) :
+    next.regs .rsp = state.regs .rsp := by
+  have setReg : ∀ (st : MachState) (d : Reg) (v : BitVec 64), d ≠ .rsp →
+      (st.setReg d v).regs .rsp = st.regs .rsp := fun st d v ne => by
+    simp [MachState.setReg, Ne.symm ne]
+  have store : ∀ (st st' : MachState) (count : Nat) (m : Mem) (v : BitVec 64),
+      st.store count m v = some st' → st'.regs .rsp = st.regs .rsp := fun st st' count m v h => by
+    simp only [MachState.store, Option.bind_eq_bind] at h
+    cases ha : st.addr m <;> simp only [ha, Option.bind_none, Option.bind_some, reduceCtorEq] at h
+    obtain ⟨_, rfl⟩ := MachState.storeAt_some_iff.mp h; rfl
+  cases instr <;> simp only [Instr.keepsRsp, bne_iff_ne, ne_eq, Bool.false_eq_true] at keeps <;>
+    simp only [execPlain, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
+      Option.some.injEq, reduceCtorEq] at ran
+  all_goals first
+    | (obtain ⟨_, _, rfl⟩ := ran; simp [setReg _ _ _ keeps]; done)
+    | (obtain ⟨_, _, _, _, rfl⟩ := ran; simp [setReg _ _ _ keeps]; done)
+    | (subst ran; simp [setReg _ _ _ keeps]; done)
+    | (obtain ⟨_, _, rfl⟩ := ran; split <;> simp [setReg _ _ _ keeps]; done)
+    | (obtain ⟨_, _, _, _, rfl⟩ := ran; split <;> simp [setReg _ _ _ keeps]; done)
+    | (obtain ⟨_, _, _, hst, h⟩ := ran; subst h; have := store _ _ _ _ _ hst; exact this)
+    | (obtain ⟨_, _, _, _, rfl⟩ := ran; rfl)
+    | (split <;> simp [setReg _ _ _ keeps])
+    | (split at ran <;> simp only [Option.bind_eq_some_iff] at ran <;>
+        obtain ⟨_, _, _, _, ran⟩ := ran <;> split at ran <;> cases ran <;>
+        simp [MachState.setReg])
+
+/-- A run of straight-line instructions that keep `rsp` leaves it as it was. -/
+theorem execStraight_rsp :
+    ∀ {piece : List Instr} {state next : MachState}, (∀ instr ∈ piece, instr.keepsRsp = true) →
+      execStraight piece state = some next → next.regs .rsp = state.regs .rsp
+  | [], _, _, _, ran => by simp [execStraight] at ran; rw [ran]
+  | instr :: rest, state, next, keeps, ran => by
+    simp only [execStraight] at ran
+    cases hexec : execPlain state state.rip instr with
+    | none => simp [hexec] at ran
+    | some mid =>
+      rw [hexec, Option.bind_some] at ran
+      rw [execStraight_rsp (fun i hi => keeps i (by simp [hi])) ran,
+        execPlain_rsp (keeps instr (by simp)) hexec]
+
+/-- **A straight-line piece that keeps `rsp` runs in `stepCode`** from its first index to the
+index after it, with `rsp` in bounds before every step when it is at the start. -/
+theorem codeSteps_keepsRsp (code : List Instr) {low high : Nat} {piece : List Instr} {start : Nat}
+    {state final : MachState} (straight : ∀ instr ∈ piece, instr.isStraight = true)
+    (keeps : ∀ instr ∈ piece, instr.keepsRsp = true)
+    (at_ : ∀ i (h : i < piece.length), code[start + i]? = some piece[i])
+    (bound : ∃ r, state.regs .rsp = some r ∧ low ≤ r.toNat ∧ r.toNat ≤ high)
+    (ran : execStraight piece state = some final) :
+    CodeStepsIn code low high start state (start + piece.length) final :=
+  codeSteps_straight code low high piece start state final straight at_
+    (fun k st _ ranK => by
+      rw [execStraight_rsp (fun i hi => keeps i (List.mem_of_mem_take hi)) ranK]; exact bound)
+    ran
+
+/-- Two runs of `stepCode` one after the other make one. -/
+theorem CodeStepsIn.trans {code : List Instr} {low high : Nat} {pc mid pc' : Nat}
+    {state middle state' : MachState} (first : CodeStepsIn code low high pc state mid middle)
+    (second : CodeStepsIn code low high mid middle pc' state') :
+    CodeStepsIn code low high pc state pc' state' := by
+  induction first with
+  | refl => exact second
+  | step pc state next _ _ bound stepped _ ih => exact .step _ _ _ _ _ bound stepped (ih second)
+
+/-- Straight-line code that writes no word leaves memory as it was. -/
+theorem Writes.mem_eq {regs : List Reg} {state next : MachState} (writes : Writes regs [] state next) :
+    next.mem = state.mem := by
+  have bytes : next.mem.bytes = state.mem.bytes := funext fun a => writes.bytes a (by simp)
+  cases hn : next.mem; cases hs : state.mem
+  rw [hn, hs] at bytes; have := writes.regions; rw [hn, hs] at this
+  simp_all
+
 end X64
 
 end Millipede
