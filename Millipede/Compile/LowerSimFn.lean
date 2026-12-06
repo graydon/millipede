@@ -392,7 +392,7 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
         exact ⟨[], enc, by simp, by simp [Memory.readable], by simp [Memory.readBytes]⟩
       obtain ⟨fits, writable⟩ := DestOk.room ready pos
       rw [effectiveAddr_of_fits pos fits] at read
-      exact ⟨bytes, enc, fun _ => len ▸ fits, len ▸ readable_of_writable writable, read⟩
+      exact ⟨bytes, enc, fun _ => len ▸ fits, len ▸ Memory.readable_of_writable writable, read⟩
   · -- the temporary lies in the data block, in the free stack, and the hidden buffer outside it
     obtain ⟨rfl, rfl⟩ : dest = .mem t 0 ∧ o = 0 := by
       rcases srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨t', d, h⟩ <;> rw [h] at hs <;>
