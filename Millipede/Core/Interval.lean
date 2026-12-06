@@ -284,41 +284,29 @@ theorem AEnv.Sound.set {width : Width} :
 /-- What an abstract value describes, a larger one describes too. -/
 theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a.le b = true)
     (h : a.Holds width v) : b.Holds width v := by
-  cases a <;> cases b <;> simp [AVal.le, AVal.Holds] at hle h ⊢
-  · obtain ⟨n, rfl, h1, h2, h3⟩ := h
-    obtain ⟨⟨rfl, h4⟩, h5⟩ := hle
-    exact ⟨n, rfl, by omega, by omega, h3⟩
-  · obtain ⟨rfl, rfl⟩ := hle
-    exact h
+  cases a <;> cases b <;> simp [AVal.le, AVal.Holds] at hle h ⊢ <;> grind
 
-/-- The join of two abstract values describes what the first describes. -/
-theorem AVal.holds_join_left {width : Width} {a b : AVal} {v : Val} (h : a.Holds width v) :
-    (a.join b).Holds width v := by
-  cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds]
-  · obtain ⟨n, rfl, h1, h2, h3⟩ := h
-    exact ⟨n, rfl, by omega, by omega, h3⟩
+/-- The join of two abstract values describes what either of them describes. -/
+theorem AVal.holds_join {width : Width} {a b : AVal} {v : Val}
+    (h : a.Holds width v ∨ b.Holds width v) : (a.join b).Holds width v := by
+  cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds] <;> grind
 
-/-- The join of two abstract values describes what the second describes. -/
-theorem AVal.holds_join_right {width : Width} {a b : AVal} {v : Val} (h : b.Holds width v) :
-    (a.join b).Holds width v := by
-  cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds]
-  · obtain ⟨n, rfl, h1, h2, h3⟩ := h
-    exact ⟨n, rfl, by omega, by omega, h3⟩
+/-- A number below the size of its type is described by the whole range of the type. -/
+theorem AVal.holds_whole {width : Width} {ty : Scalar} {n : Nat} (h : n < ty.size width) :
+    (AVal.range ty 0 ty.maxAll).Holds width (.scalar ty n) :=
+  ⟨n, rfl, Nat.zero_le _, Scalar.lt_size_le_maxAll width ty n h, h⟩
 
 /-- Widening an abstract value keeps every value it describes. -/
 theorem AVal.holds_widen {width : Width} {a : AVal} {v : Val} (h : a.Holds width v) :
     a.widen.Holds width v := by
-  cases a <;> simp [AVal.widen, AVal.Holds] at h ⊢
-  · obtain ⟨n, rfl, _, _, h3⟩ := h
-    exact ⟨n, rfl, Scalar.lt_size_le_maxAll width _ n h3, h3⟩
-  · exact h
+  cases a <;> try exact h
+  obtain ⟨n, rfl, -, -, h3⟩ := h; exact AVal.holds_whole h3
 
 /-- An element of a scalar type is described by the abstract value of its type's elements. -/
 theorem AVal.holds_ofElem {width : Width} {elem : Option Scalar} {v : Val}
     (h : AVal.ElemHolds width elem v) : (AVal.ofElem elem).Holds width v := by
-  cases elem <;> simp [AVal.ofElem, AVal.Holds, AVal.ElemHolds] at h ⊢
-  obtain ⟨n, rfl, h1⟩ := h
-  exact ⟨n, rfl, Scalar.lt_size_le_maxAll width _ n h1, h1⟩
+  cases elem <;> try trivial
+  obtain ⟨n, rfl, h⟩ := h; exact AVal.holds_whole h
 
 /-- The variables of a run as the analysis sees them: what it knows of each variable, the state
 of the run, and the fact that the abstract values describe the state's cells. This is a mix:
@@ -352,12 +340,9 @@ theorem Atom.check_sound {width : Width} (vars : Described width) {a : Atom} {av
   cases a with
   | var idx => exact vars.sound.get h
   | lit ty value =>
-    simp only [Atom.check] at h
-    split at h
-    · cases h
-      have := Scalar.minSize_le width ty
-      exact ⟨_, by simp [Atom.eval]; omega, value, rfl, by omega, by omega, by omega⟩
-    · cases h
+    have := Scalar.minSize_le width ty
+    simp only [Atom.check] at h; split at h <;> cases h
+    exact ⟨_, by simp [Atom.eval]; omega, value, rfl, by omega, by omega, by omega⟩
   | unit => cases h; exact ⟨.unit, rfl, trivial⟩
 
 /-- An atom that the analysis gives a range is a scalar of its type whose number lies in the
@@ -367,31 +352,10 @@ theorem Atom.checkRange_sound {width : Width} (vars : Described width) {a : Atom
     ∃ arg : Ranged width ty, arg.range = range ∧
       a.evalScalar width vars.state.cells ty = some arg.num := by
   unfold Atom.checkRange at h
-  split at h
-  · rename_i ty' lo' hi' hc
-    split at h
-    · cases h; subst ty'
-      obtain ⟨v, hv, n, rfl, h1, h2, h3⟩ := Atom.check_sound vars hc
-      exact ⟨⟨(lo', hi'), n, h1, h2, h3⟩, rfl, by simp [Atom.evalScalar, hv]⟩
-    · cases h
-  · cases h
-
-/-- A number below the size of its type is described by the whole range of the type. -/
-theorem AVal.holds_whole {width : Width} {ty : Scalar} {n : Nat} (h : n < ty.size width) :
-    (AVal.range ty 0 ty.maxAll).Holds width (.scalar ty n) :=
-  ⟨n, rfl, Nat.zero_le _, Scalar.lt_size_le_maxAll width ty n h, h⟩
-
-/-- Every scalar type has a value. -/
-theorem Scalar.size_pos (width : Width) (ty : Scalar) : 0 < ty.size width := by
-  cases ty <;> simp [Scalar.size] <;> exact Nat.two_pow_pos _
-
-/-- The size of a type with bitwise operations is a power of two. -/
-theorem Scalar.size_eq_pow {width : Width} {ty : Scalar} (h : ty.hasBits = true) :
-    ∃ k, ty.size width = 2 ^ k := by
-  cases ty <;> simp [Scalar.hasBits] at h <;> simp [Scalar.size]
-  · exact ⟨64, rfl⟩
-  · exact ⟨8, rfl⟩
-  · exact ⟨1, rfl⟩
+  split at h <;> (try split at h) <;> cases h
+  rename_i lo hi hc _; subst ty
+  obtain ⟨v, hv, n, rfl, h1, h2, h3⟩ := Atom.check_sound vars hc
+  exact ⟨⟨(lo, hi), n, h1, h2, h3⟩, rfl, by simp [Atom.evalScalar, hv]⟩
 
 /-- A binary operation that the analysis accepts on two ranges is defined on every two numbers
 in them, and its abstract value describes the result. -/
@@ -403,60 +367,26 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
   obtain ⟨⟨b1, b2⟩, b, hb1, hb2, hb⟩ := rhs
   dsimp only at h ha1 ha2 hb1 hb2 ⊢
   have hmin := Scalar.minSize_le width ty
-  have hpos := Scalar.size_pos width ty
+  have hpos : 0 < ty.size width := by cases ty <;> simp [Scalar.size] <;> exact Nat.two_pow_pos _
+  have := Nat.mul_le_mul ha2 hb2; have := Nat.mul_le_mul ha1 hb1
+  have := Nat.div_le_self a b; have := Nat.mod_le a b; have := Nat.shiftRight_le a b
   cases op <;> simp only [BinOp.check] at h <;> (try split at h) <;> (try cases h) <;>
     simp only [BinOp.apply, Scalar.result]
   all_goals first
     | refine ⟨_, rfl, ?_⟩
     | (rename_i hc; refine ⟨_, ite_eq_left ?_, ?_⟩)
-  -- add, sub, mul: the test of the operation holds, and the result lies in the range
-  · simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hc.1, by omega⟩
-  · exact ⟨_, rfl, by omega, by omega, by omega⟩
-  · simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hc.1, by omega⟩
-  · exact ⟨_, rfl, by omega, by omega, by omega⟩
-  · simp only [Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨hc.1, by have := Nat.mul_le_mul ha2 hb2; omega⟩
-  · have := Nat.mul_le_mul ha2 hb2
-    have := Nat.mul_le_mul ha1 hb1
-    exact ⟨_, rfl, by omega, by omega, by omega⟩
-  -- div, mod: the divisor is not zero, and the result is at most the dividend
-  · simp only [Bool.and_eq_true, bne_iff_ne]; exact ⟨hc.1, by omega⟩
-  · have := Nat.div_le_self a b
-    exact ⟨_, rfl, Nat.zero_le _, by omega, by omega⟩
-  · simp only [Bool.and_eq_true, bne_iff_ne]; exact ⟨hc.1, by omega⟩
-  · have := Nat.mod_le a b
-    exact ⟨_, rfl, Nat.zero_le _, by omega, by omega⟩
-  -- the wrapping operations: the result is reduced modulo the size
   all_goals first
-    | exact hc
-    | exact hc.1
-    | (simp only [Bool.and_eq_true, decide_eq_true_eq]; exact hc)
-    | exact AVal.holds_whole (Nat.mod_lt _ hpos)
-    | skip
-  -- the bitwise operations: the size is a power of two, which the result stays below
-  · obtain ⟨k, hk⟩ := Scalar.size_eq_pow (width := width) hc
-    exact AVal.holds_whole (by rw [hk] at hb ⊢; exact Nat.and_lt_two_pow a hb)
-  · obtain ⟨k, hk⟩ := Scalar.size_eq_pow (width := width) hc
-    exact AVal.holds_whole (by rw [hk] at ha hb ⊢; exact Nat.or_lt_two_pow ha hb)
-  · obtain ⟨k, hk⟩ := Scalar.size_eq_pow (width := width) hc
-    exact AVal.holds_whole (by rw [hk] at ha hb ⊢; exact Nat.xor_lt_two_pow ha hb)
-  -- the shifts: the shift is below the width, and a right shift does not grow
-  · simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hc.1, by omega⟩
-  · simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hc.1, by omega⟩
-  · exact AVal.holds_whole (Nat.lt_of_le_of_lt (Nat.shiftRight_le a b) ha)
-  -- the comparisons: the result is 0 or 1
-  all_goals
-    unfold Val.bool
-    split <;> exact ⟨_, rfl, by omega, by omega, by simp [Scalar.size]⟩
-
-/-- No scalar type is larger than a `UInt64`. -/
-theorem Scalar.size_le_u64 (width : Width) (ty : Scalar) : ty.size width ≤ 2 ^ 64 := by
-  cases ty <;> simp [Scalar.size]
-  rcases width.valid with h | h <;> simp [h]
-
-/-- `Word.max` is at least `2^32 - 1` on every target. -/
-theorem Width.le_max (width : Width) : 2 ^ 32 - 1 ≤ width.max := by
-  rcases width.valid with h | h <;> simp [Width.max, h]
+    | exact hc | (simp [hc.1]; omega) | (simp [AVal.Holds]; omega)
+    | (unfold Val.bool; split <;> simp [AVal.Holds, Scalar.size])
+    | refine AVal.holds_whole ?_
+  -- the results of the wrapping and bitwise operations are below the size, a power of two
+  all_goals first
+    | exact Nat.mod_lt _ hpos | omega
+    | (obtain ⟨k, hk⟩ : ∃ k, ty.size width = 2 ^ k := by
+         cases ty <;> simp [Scalar.hasBits] at hc <;>
+           first | exact ⟨64, rfl⟩ | exact ⟨8, rfl⟩ | exact ⟨1, rfl⟩
+       rw [hk] at ha hb ⊢
+       solve_by_elim [Nat.and_lt_two_pow, Nat.or_lt_two_pow, Nat.xor_lt_two_pow])
 
 /-- A unary operation that the analysis accepts on a range is defined on every number in it, and
 its abstract value describes the result. -/
@@ -466,21 +396,17 @@ theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {
   -- the proof works on the number and the bounds of its range
   obtain ⟨⟨a1, a2⟩, a, ha1, ha2, ha⟩ := arg
   dsimp only at h ha1 ha2 ⊢
-  have := Scalar.size_le_u64 width ty
-  have := Width.le_max width
+  have : 2 ^ 32 - 1 ≤ width.max := by rcases width.valid with h | h <;> simp [Width.max, h]
   cases op <;> simp only [UnOp.check] at h <;> (try split at h) <;> (try cases h) <;>
     simp only [UnOp.apply]
+  -- `not` stays in the whole range of its type
   · rename_i hc
-    cases ty <;> simp [Scalar.hasWrap] at hc <;> simp only
-    all_goals exact ⟨_, rfl, AVal.holds_whole (by simp [Scalar.size] at ha ⊢; omega)⟩
-  · exact ⟨_, rfl, ⟨_, rfl, ha1, ha2, by simp [Scalar.size]; omega⟩⟩
-  · rename_i hc
-    exact ⟨_, ite_eq_left (by omega), ⟨_, rfl, ha1, ha2, by simp [Scalar.size]; omega⟩⟩
-  · exact ⟨_, rfl, AVal.holds_whole (by simp [Scalar.size]; omega)⟩
-  · rename_i hc
-    refine ⟨_, ite_eq_left (by omega), ⟨_, rfl, ha1, ha2, ?_⟩⟩
-    simp only [Scalar.size]
-    rcases width.valid with hw | hw <;> simp [hw] <;> omega
+    cases ty <;> simp [Scalar.hasWrap] at hc <;>
+      exact ⟨_, rfl, AVal.holds_whole (by simp [Scalar.size] at ha ⊢; omega)⟩
+  -- the conversions keep the number, which fits the new type
+  all_goals first | refine ⟨_, rfl, ?_⟩ | refine ⟨_, ite_eq_left (by omega), ?_⟩
+  all_goals rcases width.valid with hw | hw <;> cases ty <;>
+    simp_all [AVal.Holds, Scalar.size, Width.max] <;> omega
 
 /-- A value described by the abstract value of an array's elements is such an element. -/
 theorem AVal.elemHolds_of_ofElem {width : Width} {elem : Option Scalar} {v : Val}
@@ -878,10 +804,10 @@ theorem Exp.check_sound (ctx : Ctx) (vars : Described ctx.width) (inLoop : Bool)
       rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
       · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop elseBranch he
         exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
-          fun v hv => AVal.holds_join_right (run.value v hv), run.noEscape⟩
+          fun v hv => AVal.holds_join (.inr (run.value v hv)), run.noEscape⟩
       · obtain ⟨out, h2, run⟩ := Exp.check_sound ctx ⟨env, st.tick, hs⟩ inLoop thenBranch ht
         exact ⟨out, by simp [Exp.eval, hn, h2], run.sound,
-          fun v hv => AVal.holds_join_left (run.value v hv), run.noEscape⟩
+          fun v hv => AVal.holds_join (.inl (run.value v hv)), run.noEscape⟩
     · cases h
   | loop ty lo hi limit body =>
     simp only [Exp.check] at h
