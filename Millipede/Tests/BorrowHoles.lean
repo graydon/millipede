@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Compile.Borrow
-meta import Millipede.Compile.Borrow
+public import Millipede.Compile.BorrowSound
+meta import Millipede.Compile.BorrowSound
 
 /-!
 # Tests of how references flow through the checks
@@ -12,6 +12,10 @@ reference could outlive the variable it points at, or when an assignment's place
 while its right side runs. Most refused functions are accepted by a checker that misses that one
 flow, and the accepted functions are the legitimate forms closest to them.
 
+The last tests evaluate `Borrow.NoAlias.Statement` on the examples. A run of each refused
+function that makes two exclusive references to one place, or a dangling reference, has a visit
+that breaks the statement, and every visit of a run of each accepted function keeps it.
+
 The suite catches seeded bugs, each of which makes one `#guard` fail:
 - returning `[]` from `Borrow.readTargets` accepts `fromPair` and `pairCopy`;
 - dropping `heldBy loans root` from `Borrow.borrowTargets` accepts `reborrow` and `sliceOfSlice`;
@@ -19,7 +23,9 @@ The suite catches seeded bugs, each of which makes one `#guard` fail:
 - making `Borrow.escape` keep every place accepts `dangle` and `dangleArm`;
 - dropping `Borrow.indexKept` from the `.assign` arm accepts `lateCall` and `lateBorrow`;
 - dropping the test of `Lower.Ty.holdsRef` from the `.assign` arm of `Check.typeOf` accepts
-  `repoint`.
+  `repoint`;
+- making `Borrow.NoAlias.Visit.sound` skip `apart` keeps the statement on every refused function
+  but `dangleArm`, and skipping `pointsDown` keeps it on `dangle` and `dangleArm`.
 -/
 
 namespace Millipede.Tests.BorrowHoles
@@ -313,5 +319,50 @@ def assignOfCall : Fn := fnOf "assignOfCall" <| twoLocals <|
   .read (.var 1)
 
 #guard accepts assignOfCall callable
+
+/-! ## The statement on the examples -/
+
+/-- `writeTwo (a b : &mut UInt64) : UInt64`, which writes 1 through `a` and 2 through `b` and
+returns the value behind `a`. -/
+def writeTwo : Fn where
+  name := "writeTwo"
+  sig := twoSig
+  body :=
+    .seq (.assign (.deref (.var 1)) (.atom (.lit .u64 1))) <|
+    .seq (.assign (.deref (.var 0)) (.atom (.lit .u64 2))) <|
+    .read (.deref (.var 1))
+
+/-- `bump (p : &mut UInt64) : Unit`, which adds one through `p`. -/
+def bump : Fn where
+  name := "bump"
+  sig := bumpSig
+  body :=
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    .assign (.deref (.var 1)) (.bin .add .u64 (.var 0) (.lit .u64 1))
+
+/-- The context in which `writeTwo` and `bump` mean their bodies. -/
+def runCtx : Ctx :=
+  let base : Ctx := { width := .w64, env := fun _ _ _ => none, oracle := fun _ _ => ⟨0, []⟩ }
+  { base with
+    env := fun sym =>
+      if sym = "writeTwo" then writeTwo.meaning base
+      else if sym = "bump" then bump.meaning base
+      else fun _ _ => none }
+
+/-- Whether every visit of a run of a function keeps the borrow checker's guarantee. -/
+def keeps (f : Fn) (args : List Val := []) : Bool :=
+  (Borrow.NoAlias.fnVisits runCtx f args []).all (·.sound .w64)
+
+/-- Whether a run of a function finishes. -/
+def finishes (f : Fn) (args : List Val := []) : Bool := (f.meaning runCtx args []).isSome
+
+-- the refused functions break the statement: the calls are passed two references to one place,
+-- and the reference of `dangle` and `dangleArm` points at a cell no older than its own
+#guard [fromPair, pairCopy, repoint, reborrow, sliceOfSlice, fromIf, fromMatch,
+  nestedLetTwice, dangleArm].all (!keeps ·)
+#guard !keeps dangle [.u64 7]
+-- the accepted functions keep it, on runs that finish
+#guard [pairApart, reborrowThenOriginal, nestedLet, callBesideIndex, assignOfCall].all
+  fun f => keeps f && finishes f
 
 end Millipede.Tests.BorrowHoles
