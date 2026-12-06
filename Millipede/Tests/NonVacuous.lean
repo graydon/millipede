@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Link.CoreChain
+public import Millipede.Link.Canonical
 public import Millipede.Tests.E2EPrograms
 meta import Millipede.Link.CoreChain
+meta import Millipede.Link.Canonical
 meta import Millipede.Tests.E2EPrograms
 
 /-!
@@ -332,6 +334,86 @@ theorem countdownStep_syscalls : ∀ number sig, (number, sig) ∈ Lower.syscall
   simp [countdownStep, Lower.syscallSites] at member
   obtain ⟨rfl, rfl⟩ := member
   exact syscallAgrees_exit
+
+/-! ## A call of a function of the program -/
+
+/-- The functions of `bumper`. -/
+def bumperFns : List Core.Fn := [bump, bumperInit, bumperStep]
+
+/-- The canonical call environment of `bumper`'s functions. -/
+def bumperCalls : CallEnv 64 :=
+  canonicalCalls .w64 (Link.fnEnv .w64 zeroOracle bumperFns)
+    fun sym => (bumperFns.find? (·.name = sym)).map (·.sig)
+
+/-- The data of a real call of `bumper_bump` from `bumper_step`: where the caller's code sits,
+with each symbol's stack its compiled need, the machine, the state at the callee's entry, its
+`rsp`, return address and argument, and the state the machine returns in. This is data. -/
+structure CallExample where
+  /-- where the caller's code sits -/
+  placement : X64.Placement
+  /-- the machine -/
+  env : X64.MachEnv
+  /-- the state at the callee's entry -/
+  entry : X64.MachState
+  /-- `rsp` at the callee's entry -/
+  rsp : BitVec 64
+  /-- the return address -/
+  retAddr : BitVec 64
+  /-- the argument, the root's address -/
+  root : BitVec 64
+  /-- the state at the return address -/
+  final : X64.MachState
+
+/-- The example of a call, computed the way the build computes the program. -/
+def callExample : Option CallExample := do
+  let module ← bumper.modules.head?
+  let compiled ← (Driver.compileModuleParts X64.linuxToolchain [] module).toOption
+  let stubSpec : ReactorStub := { init := bumper.init, step := bumper.step, rootBytes := 8 }
+  let stub ← (X64.reactorObject stubSpec).toOption
+  let objects : List Obj.Object := [compiled.object, stub]
+  let built ← (Link.build X64.linuxToolchain bumper).toOption
+  if built.objects ≠ objects then none
+  let fnPieces ← compiled.allocated.fns.mapM fun fn => do
+    pieceOf objects fn.name (← (X64.select fn).toOption)
+  let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
+  let needs := Link.stackNeeds X64.linuxToolchain.frameBytes compiled.allocated.fns
+  let placement : X64.Placement :=
+    { codeBase := ← linkedAddr objects bumperStep.name, symbolAddr := linkedAddr objects,
+      symbolStack := fun sym => (((needs.find? (·.1 = sym)).map (·.2)).join).getD 0,
+      code := fnPieces ++ [stubPiece] }
+  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let env : X64.MachEnv := X64.machEnv zeroOracle loaded
+  let entry ← runToCall env (← linkedAddr objects bump.name) 0 (X64.startState loaded)
+  let rsp ← entry.regs .rsp
+  let retAddr ← entry.load 8 (X64.rspMem 0)
+  let root ← entry.regs .rdi
+  let final ← runUntil env retAddr.toNat 10000 (← X64.step env entry)
+  return { placement, env, entry, rsp, retAddr, root, final }
+
+/-- Whether the facts `X64.CalleesRealise` asks of the canonical environment hold at a real call
+with a nonempty outcome: the canonical environment gives an outcome, in which the root holds 41,
+that outcome extends the world and keeps the regions, the callee may use at least the word of
+its return address, and the machine returns from the callee as `X64.ExitOk` says of that
+outcome, with Lin seeing only the root. -/
+def calleeFactsHold : Bool :=
+  match callExample with
+  | none => false
+  | some ex =>
+    let linMem : Memory := runView ex.entry.mem ex.root.toNat 8
+    match bumperCalls bump.name ex.entry.world [ex.root] linMem with
+    | none => false
+    | some outcome =>
+      outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
+        ex.entry.world.isPrefixOf outcome.world && outcome.mem.regions == linMem.regions &&
+        decide (8 ≤ ex.placement.symbolStack bump.name) &&
+        ex.final.rip == ex.retAddr && ex.final.exitStatus.isNone &&
+        ex.final.regs .rsp == some (ex.rsp + 8) &&
+        (X64.Reg.rbp :: X64.calleeSaved).all (fun r => ex.final.regs r == ex.entry.regs r) &&
+        ex.final.world == outcome.world &&
+        ex.final.mem.readBytes ex.root.toNat 8 == outcome.mem.readBytes ex.root.toNat 8 &&
+        ex.final.mem.regions == ex.entry.mem.regions
+
+#guard calleeFactsHold
 
 /-! ## The headline's assumptions -/
 

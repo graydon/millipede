@@ -89,6 +89,43 @@ def hello : Link.Program where
   init := "hello_init"
   step := "hello_step"
 
+/-- `bump`: `*p := *p + 1`. -/
+def bump : Core.Fn where
+  name := "bumper_bump"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body :=
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    -- the old value is 0, the reference 1
+    .assign (.deref (.var 1)) (.bin .add .u64 (.var 0) (.lit .u64 1))
+
+/-- `init` of `bumper`: `*root := 40`. -/
+def bumperInit : Core.Fn where
+  name := "bumper_init"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body := .assign (.deref (.var 0)) (.atom (.lit .u64 40))
+
+/-- `step` of `bumper`: `bump(root); if *root < 42 then () else exit(*root)`. -/
+def bumperStep : Core.Fn where
+  name := "bumper_step"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body :=
+    .seq (.letIn .unit (.call (.fn "bumper_bump") ⟨[.ref true .u64], .unit⟩ [.var 0]) (.atom .unit)) <|
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    -- the value is 0, the reference 1
+    .letIn .bool (.bin .lt .u64 (.var 0) (.lit .u64 42)) <|
+    -- the test is 0, the value 1
+    .ite (.var 0) (.atom .unit)
+      (.letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.var 1]) (.atom .unit))
+
+/-- The program `bumper`, whose `step` calls another function of its module, and which exits
+with status 42 after two steps. -/
+def bumper : Link.Program where
+  name := "bumper"
+  modules := [{ name := "bumper", fns := [bump, bumperInit, bumperStep], imports := [] }]
+  root := .u64
+  init := "bumper_init"
+  step := "bumper_step"
+
 /-- What the host must see of a program's run: its exit status and its output. This is data. -/
 structure Expected where
   /-- the exit status -/
@@ -98,7 +135,7 @@ structure Expected where
 
 /-- The programs of the test, each with what the host must see. -/
 def programs : List (Link.Program × Expected) :=
-  [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩)]
+  [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩), (bumper, ⟨42, ""⟩)]
 
 /-- An oracle that answers every extern call with zero. -/
 def zeroOracle : Oracle := fun _ _ => ⟨0, []⟩
@@ -150,6 +187,7 @@ def stagesAccept (program : Link.Program) : Bool :=
 
 #guard stagesAccept countdown
 #guard stagesAccept hello
+#guard stagesAccept bumper
 
 /-- How the loader starts the test programs on the machine model: no load bias, and 64 KiB of
 stack below `0x7fff0000`, over a background of zero bytes. -/
@@ -215,5 +253,6 @@ def machineAgrees (program : Link.Program) : Bool :=
 
 #guard machineAgrees countdown
 #guard machineAgrees hello
+#guard machineAgrees bumper
 
 end Millipede.Tests.E2E
