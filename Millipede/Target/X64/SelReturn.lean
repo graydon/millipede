@@ -6,7 +6,7 @@ public import Millipede.Target.X64.SelPattern
 /-!
 # The return pattern
 
-`selectReturn` proves `SelectReturn.Statement`: from a state that agrees with Lin at a `ret`, the
+`selectReturn` proves that from a state that agrees with Lin at a `ret`, the
 machine moves the result words to `rax` and `rdx` with `parallelMove_runs`, releases the body of
 the frame, pops the saved registers and `rbp` with `pops_run`, and returns to the return address
 that the prologue left on the stack. The bytes the pops read are those the prologue pushed, which
@@ -193,7 +193,7 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
   have usesOk : ∀ l ∈ uses, locOk fn l = true := fun l hl => live_locOk selOk (reads l hl)
   have resultReg : ∀ r ∈ resultRegs, r = .rax ∨ r = .rdx := by simp [resultRegs]
   have apart : SpotsApart .r11 frameAt.rsp spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, known, List.mem_append, List.mem_cons, List.mem_map, List.not_mem_nil,
         or_false] at hr
@@ -227,24 +227,30 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
       subst hs
       exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨.loc l, hv, by simp [Backend.operandLocs]⟩)
     | imm _ => cases hs
-  obtain ⟨mach1, run, dsts, -, writes⟩ := parallelMove_runs apart (by simp [spots]) moves code hcode
-    (resultMoves_distinct _ (by simpa using few))
-    (fun m hm e => by
-      obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-      cases e; simp [resultRegs] at hr)
-    (fun m hm => by
-      obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-      rcases resultReg r hr with rfl | rfl <;> simp [spots])
-    known (fun s hs => by simp [spots, hs])
-    (fun m hm s hs => by
-      obtain ⟨r, hr, src, hsrc, rfl⟩ := mem_resultMoves hm
-      obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hsrc
-      exact srcIn v hv s hs)
-    mach store (fun m hm word e => by obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm; cases e)
-    (fun s hs => by
-      obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
-      simp [store, agrees.live l (reads l hl)])
-    agrees.rsp agrees.defined
+  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
+  obtain ⟨mach1, run, ⟨dsts, -, writes⟩⟩ := parallelMove_runs place moves
+    { tempIn := by simp [place, spots]
+      distinct := resultMoves_distinct _ (by simpa using few)
+      noTemp := fun m hm e => by
+        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
+        cases e; simp [resultRegs] at hr
+      srcsKnown := fun m hm s hs => by
+        obtain ⟨r, hr, src, hsrc, rfl⟩ := mem_resultMoves hm
+        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hsrc
+        exact srcIn v hv s hs }
+    (state := mach) (store := store)
+    { apart := apart
+      knownIn := fun s hs => by simp [place, spots, hs]
+      dstsIn := fun m hm => by
+        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
+        rcases resultReg r hr with rfl | rfl <;> simp [place, spots]
+      writable := fun m hm word e => by obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm; cases e
+      holds := fun s hs => by
+        obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
+        simp [store, agrees.live l (reads l hl)]
+      held := agrees.rsp
+      defined := agrees.defined }
+    hcode
   refine ⟨mach1, run, fun i h h' => ?_, writes.mono (fun r hr => ?_) (fun w hw => ?_),
     fun k st _ ran => ?_⟩
   · have hm : moves[i]'(by simp [moves]; omega) ∈ moves := List.getElem_mem _
@@ -254,8 +260,8 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
     simpa [MachState.spotValue] using this
   · simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hr
     rcases hr with rfl | rfl | ⟨_, ⟨m, hm, rfl⟩, hr⟩
-    · simp
-    · simp
+    · simp [place]
+    · simp [place]
     · obtain ⟨r', hr', _, _, rfl⟩ := mem_resultMoves hm
       simp only [Spot.regs, List.mem_singleton] at hr
       subst hr
@@ -476,11 +482,28 @@ theorem leaveFrame_writable {mem : Memory} {addr bytes a : Nat}
   obtain ⟨r, hr, c⟩ := h i hi
   exact ⟨r, List.mem_of_mem_erase hr, c⟩
 
-/-- **A return gives back what Lin returns.** From a state that agrees with Lin at a `ret`, at
-the address of its pattern, the result moves put the result words in `rax` and `rdx`, the
-epilogue releases the frame and pops the saved registers and `rbp`, and the `ret` returns to the
-return address the prologue found, as `ExitOk` says, keeping `rsp` within the call's stack. -/
-theorem selectReturn : SelectReturn.Statement := by
+/-- **A return gives back what Lin returns.** From a machine state that agrees with a Lin state
+at a `ret`, at the address of its pattern, the machine runs the epilogue and returns as
+`ExitOk` says, with the outcome Lin's return leaves. -/
+theorem selectReturn :
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
+    (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (entry : MachState)
+    (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (callerHidden : Nat → Bool)
+    (junk : Nat → Loc Reg → Word 64) (lin : Lin.State (Loc Reg) 64) (mach : MachState)
+    (out : Lin.Returned 64),
+    SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ →
+    EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden
+    CodeIn env mach.mem placement.code →
+    Agrees (SelCtx.ofFn fn) frameAt lin mach →
+    mach.rip = patternAddr placement asm fn lin.pc →
+    (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map
+        (Lin.Config.leave (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset)
+          (Frame.ofFn fn).dataBytes) =
+      some (.returned out) →
+    ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
+      RspWithin env mach steps frameAt.low frameAt.top ∧
+      ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final := by
   intro fn instrs asm env placement calls entry rsp retAddr args callerHidden junk lin mach out
     placed ok frameAt hcode agrees hrip hstep
   obtain ⟨hsel, hasm, ⟨bytes, hpatch, hpiece⟩, -⟩ := placed

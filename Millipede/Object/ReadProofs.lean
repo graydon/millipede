@@ -48,9 +48,10 @@ theorem fromUTF8_toUTF8 (name : String) :
 
 /-- A name stored with its ending zero at an offset of a table reads back, when it holds no zero
 byte. -/
-theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String} {rest : List UInt8}
-    (found : table.drop offset = cString name ++ rest) (noZero : 0 ∉ name.toUTF8.toList) :
+theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String}
+    (found : ∃ rest, table.drop offset = cString name ++ rest) (noZero : 0 ∉ name.toUTF8.toList) :
     readName table offset = .ok name := by
+  obtain ⟨rest, found⟩ := found
   have before : (cString name ++ rest).takeWhile (· ≠ 0) = name.toUTF8.toList := by
     rw [cString, List.append_assoc, List.takeWhile_append_of_pos]
     · simp
@@ -491,8 +492,8 @@ theorem symbolTable_length (obj : Object) :
 
 /-- Each name of a string table starts inside it. -/
 theorem _root_.Millipede.Elf.StringTable.offset_lt {table : StringTable} {names : List String}
-    (holds : table.Holds names) {k : Nat} (inRange : k < names.length) :
-    table.offset k < table.bytes.length := by
+    (holds : table.Holds names) : ∀ k < names.length, table.offset k < table.bytes.length := by
+  intro k inRange
   obtain ⟨rest, found⟩ := holds.2 k inRange
   have := congrArg List.length found
   simp [cString] at this; omega
@@ -540,7 +541,7 @@ theorem fileHeaders_fit {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (k := obj.sections.length + (withRelocs obj).length + 3) (by omega)
   rw [fileSections_getD_tail] at namesInFile
   simp [tailSections] at namesInFile
-  have nameIn := StringTable.offset_lt (sectionNames_holds obj) (k := k)
+  have nameIn := StringTable.offset_lt (sectionNames_holds obj) k
     (by rw [List.length_map, ← placeSections_entries fileHeaderSize (fileSections obj)]
         simpa [placedFile] using inRange)
   have entry := (fileHeaders_getD inRange).2
@@ -663,7 +664,7 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
       simp [List.getD_eq_getElem?_getD, inside], sec]
     simp only [objectSection]; split <;> rfl
   rw [nameIs, name] at named
-  simp only [readName_of_drop named noZero]
+  simp only [readName_of_drop ⟨tail, named⟩ noZero]
   -- the kind, alignment and bytes come from the section
   have fields : ((fileHeaders obj).getD k default).type = (objectSection obj.sections[k]).type ∧
       ((fileHeaders obj).getD k default).flags = sectionFlags obj.sections[k].kind ∧
@@ -710,19 +711,44 @@ theorem readSymbol_drop (file names : List UInt8) (loaded : List Nat) (offset : 
     readSymbol file names loaded offset = readSymbol (file.drop offset) names loaded 0 := by
   simp [readSymbol, readLe_eq, List.drop_drop]
 
-/-- The entry the writer gives a symbol reads back as the symbol with its ELF binding, when its
-name is at `nameOffset` of the names' table and its numbers fit. -/
-theorem readSymbol_bytes {obj : Object} {nameOffset : Nat} {sym : Symbol}
-    {names rest : List UInt8} (nameFits : nameOffset < 2 ^ 32)
-    (named : ∃ tail, names.drop nameOffset = cString sym.name ++ tail)
-    (fits : (∀ place, sym.def? = some place →
-      place.1 < obj.sections.length ∧ place.2 < 2 ^ 64) ∧ sym.size < 2 ^ 64 ∧
-      0 ∉ sym.name.toUTF8.toList)
-    (count : obj.sections.length < 2 ^ 15) :
-    readSymbol (symbolBytes obj nameOffset sym ++ rest) names
-        ((List.range obj.sections.length).map (· + 1)) 0 =
-      .ok (some { sym with global := elfGlobal sym }) := by
-  obtain ⟨tail, named⟩ := named
+/-- One symbol's entry as the writer writes it: the object, the symbol, the names' table and the
+offset of the symbol's name in it. This is data. -/
+structure SymbolEntry where
+  /-- the object the symbol belongs to -/
+  obj : Object
+  /-- the symbol -/
+  sym : Symbol
+  /-- the bytes of the names' table -/
+  names : List UInt8
+  /-- the offset of the symbol's name in the table -/
+  nameOffset : Nat
+
+/-- The numbers of a symbol's entry fit their fields and its name is where the entry says. This
+is proof-only evidence. -/
+structure SymbolEntry.Fits (entry : SymbolEntry) : Prop where
+  /-- the name's offset fits in 32 bits -/
+  nameFits : entry.nameOffset < 2 ^ 32
+  /-- the name, with its ending zero, is at its offset of the table -/
+  named : ∃ tail, entry.names.drop entry.nameOffset = cString entry.sym.name ++ tail
+  /-- the symbol's section exists, its offset and size fit in 64 bits and its name has no zero
+  byte, as `WellFormed.symbols` says -/
+  symbolFits : (∀ place, entry.sym.def? = some place →
+      place.1 < entry.obj.sections.length ∧ place.2 < 2 ^ 64) ∧ entry.sym.size < 2 ^ 64 ∧
+      0 ∉ entry.sym.name.toUTF8.toList
+  /-- the object has fewer than `2^15` sections -/
+  count : entry.obj.sections.length < 2 ^ 15
+
+/-- The entry the writer gives a symbol reads back as the symbol with its ELF binding, whatever
+bytes follow it, when its name is at its offset of the names' table and its numbers fit. -/
+theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
+    ∀ rest, readSymbol (symbolBytes entry.obj entry.nameOffset entry.sym ++ rest) entry.names
+        ((List.range entry.obj.sections.length).map (· + 1)) 0 =
+      .ok (some { entry.sym with global := elfGlobal entry.sym }) := by
+  intro rest
+  -- the proof works on the fields themselves
+  obtain ⟨obj, sym, names, nameOffset⟩ := entry
+  obtain ⟨nameFits, named, fits, count⟩ := entryFits
+  simp only at nameFits named fits count ⊢
   obtain ⟨placed, size, noZero⟩ := fits
   have info : symbolInfo obj sym < 2 ^ 8 := by
     simp only [symbolInfo]; split <;> (try split) <;> (try split) <;> simp
@@ -770,15 +796,27 @@ theorem relocBytes_length (obj : Object) (reloc : Reloc) :
     (relocBytes obj reloc).length = entrySize := by
   simp [relocBytes, leInt64, Linker.length_le, entrySize]
 
+/-- A relocation's entry, read for section `sectionIdx`, fits: its numbers fit their fields and
+the section is the relocation's own. This is proof-only evidence. -/
+structure RelocEntryFits (obj : Object) (reloc : Reloc) (sectionIdx : Nat) : Prop where
+  /-- the relocation's section and symbol exist, and its offset and addend fit in 64 bits, as
+  `WellFormed.relocs` says -/
+  relocFits : reloc.sectionIdx < obj.sections.length ∧ reloc.symbol < obj.symbols.length ∧
+      reloc.offset < 2 ^ 64 ∧ -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63
+  /-- the object has fewer than `2^32` symbols -/
+  symbols : obj.symbols.length < 2 ^ 32
+  /-- the entry is read for the relocation's own section -/
+  same : reloc.sectionIdx = sectionIdx
+
 /-- The entry the writer gives a relocation of a well-formed object reads back as the relocation
-with its symbol renumbered in the order of the symbol table. -/
-theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat} (rest : List UInt8)
-    (fits : reloc.sectionIdx < obj.sections.length ∧ reloc.symbol < obj.symbols.length ∧
-      reloc.offset < 2 ^ 64 ∧ -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63)
-    (symbols : obj.symbols.length < 2 ^ 32) (same : reloc.sectionIdx = sectionIdx) :
-    readReloc (relocBytes obj reloc ++ rest) ((List.range obj.symbols.length).map (· + 1))
-        sectionIdx 0 =
+with its symbol renumbered in the order of the symbol table, whatever bytes follow it. -/
+theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
+    (entryFits : RelocEntryFits obj reloc sectionIdx) :
+    ∀ rest, readReloc (relocBytes obj reloc ++ rest)
+        ((List.range obj.symbols.length).map (· + 1)) sectionIdx 0 =
       .ok { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol } := by
+  intro rest
+  obtain ⟨fits, symbols, same⟩ := entryFits
   subst same
   obtain ⟨-, named, offset, low, high⟩ := fits
   have position : (symbolOrder obj).idxOf reloc.symbol < obj.symbols.length := by
@@ -970,7 +1008,7 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (by simpa using ordered)
   have nameFits : (symbolNames obj).offset j < 2 ^ 32 := by
     have inTable := StringTable.offset_lt (StringTable.build_holds
-      ((orderedSymbols obj).map Symbol.name)) (k := j) (by simpa using ordered)
+      ((orderedSymbols obj).map Symbol.name)) j (by simpa using ordered)
     have inFile := fileSections_body_le (obj := obj)
       (k := obj.sections.length + (withRelocs obj).length + 2) (by omega)
     rw [fileSections_getD_tail] at inFile
@@ -978,8 +1016,22 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     have := wellFormed.file
     simp only [symbolNames] at inFile ⊢
     omega
-  rw [readSymbol_bytes nameFits ⟨tail, by simpa [symbolNames] using named⟩
-    (wellFormed.symbols _ member) (by omega)]
+  -- the symbol's entry, whose name is the `j`-th of the names' table
+  let entry : SymbolEntry :=
+    { obj := obj
+      sym := (orderedSymbols obj)[j]
+      names := (symbolNames obj).bytes
+      nameOffset := (symbolNames obj).offset j }
+  -- `omega` and `simpa` do not see through `entry`, so each fact is stated in plain terms
+  have entryFits : entry.Fits :=
+    { nameFits := nameFits
+      named := ⟨tail, show (symbolNames obj).bytes.drop ((symbolNames obj).offset j) =
+        cString (orderedSymbols obj)[j].name ++ tail by simpa [symbolNames] using named⟩
+      symbolFits := wellFormed.symbols _ member
+      count := show obj.sections.length < 2 ^ 15 by omega }
+  have readBack := readSymbol_bytes entry entryFits
+  simp only [entry] at readBack
+  rw [readBack]
   simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
 
 /-- The relocations of an object that patch section `sectionIdx`, as the reader gives them back,
@@ -1038,8 +1090,8 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
       ((withRelocs obj).getD j default).1) (by simpa using inside)
     have sameSection := (List.mem_filter.mp chosen).2
     simp only [decide_eq_true_eq] at sameSection
-    rw [readReloc_bytes _ (wellFormed.relocs _ (List.mem_filter.mp chosen).1)
-      (symbols_lt wellFormed) sameSection]
+    rw [readReloc_bytes ⟨wellFormed.relocs _ (List.mem_filter.mp chosen).1,
+      symbols_lt wellFormed, sameSection⟩]
     simp only [List.getD_eq_getElem?_getD] at inside
     simp [List.getD_eq_getElem?_getD, inside]
 

@@ -7,7 +7,7 @@ public import Millipede.Target.X64.SelPattern
 # Loads and stores in the machine model
 
 Lemmas about the machine's memory, about what straight-line code writes, and about the
-liveness and labels of a selected function, which the proofs of the pieces of `Select.Statement`
+liveness and labels of a selected function, which the proofs of the pieces of `select_correct`
 share.
 
 A store writes the little-endian bytes of a word and leaves every other byte, the regions and
@@ -348,6 +348,11 @@ theorem setReg (state : MachState) (r : Reg) (value : BitVec 64) :
   world := rfl
   exitStatus := rfl
 
+/-- Setting a register and `rip` writes the register. -/
+theorem setRegRip (state : MachState) (r : Reg) (value rip : BitVec 64) :
+    Writes [r] [] state { state.setReg r value with rip } :=
+  ((Writes.setReg state r value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
+
 /-- A store of a word writes its eight bytes. -/
 theorem stored (state : MachState) (addr : Nat) (value : BitVec 64) :
     Writes [] [addr] state (state.stored 8 addr value) where
@@ -374,6 +379,11 @@ theorem load_apart {regs : List Reg} {words : List Nat} {state next : MachState}
   rw [MachState.loadAt_congr writes.regions
     (fun i lt => writes.bytes _ (fun w hw => by have := apart w hw; omega))
     (fun i _ => by rw [writes.defined defined, defined])]
+
+/-- Storing a word and setting `rip` writes the word. -/
+theorem storedRip (state : MachState) (addr : Nat) (value rip : BitVec 64) :
+    Writes [] [addr] state { state.stored 8 addr value with rip } :=
+  ((Writes.stored state addr value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
 
 end Writes
 

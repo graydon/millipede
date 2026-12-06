@@ -7,15 +7,17 @@ public import Millipede.Compile.LinSem
 /-!
 # The correctness of selection
 
-`Select.Statement` says what selection must achieve: the assembled code of a selected Lin function,
-placed in memory and run by the machine model from an entry under the C convention, returns to
-its caller as the Lin function returns, for every placement of the stack. To return as Lin does is
+`SelectCorrect` says what selection achieves, and `select_correct` in `SelCompose.lean` proves
+it: the assembled code of a selected Lin function, placed in memory and run by the machine model
+from an entry under the C convention, returns to its caller as the Lin function returns, for every
+placement of the stack. To return as Lin does is
 to put the result words in `rax` and `rdx`, keep `rsp`, `rbp` and the callee-saved registers, make
 the same extern calls, and change memory as Lin changes it, except for the stack below the return
 address, which the call may use. A function realises a meaning when it does this from every entry
 for which the meaning gives an outcome, and `Realises` says so. The statement assumes that each
 symbol the function's own `call` instructions name, and no other, is placed at an address whose
-code realises the meaning Lin's call environment gives it.
+code realises the meaning Lin's call environment gives it, or at the entry of a C function whose
+call, made by the machine in one step, means what `cCallMeaning` gives.
 
 Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside a set of hidden
 addresses, which hold the private parts of the frames, and every address Lin may access the machine
@@ -24,11 +26,9 @@ return address, the saved registers, the spill and save slots and the outgoing a
 run adds a fresh writable region for the data block at entry and removes it at return, and its
 bytes there are the machine's at entry, which `withMachineBlock` puts in Lin's memory.
 
-The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
-run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
-exhaustively over small domains and the lemmas of `SelLemmas.lean` begin to prove, and on
-`Millipede.X64.assembledRuns`, which proves that the machine running the assembled bytes runs the
-instruction list as `runCode` does.
+The proof rests on `Millipede.X64.assembledRuns`, which proves that the machine running the
+assembled bytes runs the instruction list as `stepCode` does, and on the trusted model of the
+machine, whose call of a C function and whose system calls are each one step.
 -/
 
 @[expose] public section
@@ -226,7 +226,7 @@ def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
       (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final) ∧
       RspWithin env entry steps (rsp.toNat + 8 - need) (rsp.toNat + 8)
 
-/-! ## The statement -/
+/-! ## Lin's meaning -/
 
 /-- The address of the data block of a selected function whose entry `rsp` is `rsp`. -/
 def dataAddrAt (frame : Frame) (rsp : BitVec 64) : Nat :=
@@ -265,17 +265,70 @@ theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : St
     sym ∈ callSyms code :=
   List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
 
+/-! ## Calls of C -/
+
+/-- The C entry the machine finds at the target of a call of `addr`, if any. A call of such an
+address is one step of the machine, `callC`, rather than a run of code. -/
+def cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
+  env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat)
+
+/-- The memory after the answer's bytes `out` are written over the buffers `bufs` in order, each
+taking at most its length, as `MachState.writeBuffers` writes the machine's memory. -/
+def _root_.Millipede.Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
+  | [], _ => mem
+  | buf :: bufs, out =>
+    (mem.writeBytes (buf.addr args) (out.take buf.len)).writeBuffers args bufs (out.drop buf.len)
+
+/-- The result words a call of the C function `entry` leaves in `rax` and `rdx`, as `callC`
+sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
+result of two words, its high word. -/
+def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVec 64) :=
+  if entry.hiddenResult then [BitVec.ofNat 64 (argWords.headD 0)].take entry.resultWords
+  else if entry.resultWords = 2 then [BitVec.ofNat 64 result, BitVec.ofNat 64 (result / 2 ^ 64)]
+  else [BitVec.ofNat 64 result].take entry.resultWords
+
+/-- What a call of the C function `entry` with the argument words `args` does to the memory
+`mem` and the world, as the machine's `callC` does it, read on Lin's memory: the call reads its
+input buffers, the oracle answers one extern call, the answer's bytes fill the buffers the call
+writes, and the result words are what `callC` leaves in `rax` and `rdx`. A result word holds the
+oracle's whole result; Core compares it with a narrower result on its value bytes only. The call
+is stuck when the number of words is not the entry's or a buffer is not accessible. -/
+def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
+    (mem : Memory) : Option (CallOutcome 64) :=
+  let argWords : List Nat := args.map (·.toNat)
+  let buffers : SyscallBuffers := entry.buffers argWords
+  if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
+    let bytesIn : List UInt8 :=
+      buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argWords) buf.len
+    let outcome : ExternOutcome := World.callExtern oracle world
+      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
+          (maskWords entry.argBytes argWords), bytesIn }
+    some { results := cResults entry argWords outcome.answer.result,
+           mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
+           world := outcome.world }
+  else none
+
+/-! ## The statement -/
+
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls: each is
 placed at an address whose code realises the meaning the environment gives it, within the stack
-the placement allows it, and a call of each only appends events to the world and keeps the
-accessible regions. Nothing is asked of any other symbol. This is proof-only evidence. -/
+the placement allows it, or at the entry of a C function whose call means what the environment
+gives, and a call of each only appends events to the world and keeps the accessible regions.
+Nothing is asked of any other symbol. This is proof-only evidence. -/
 structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64)
     (syms : List String) : Prop where
-  /-- the code at each called symbol's address realises the symbol's meaning -/
+  /-- the code at each called symbol's address that is not a C entry realises the symbol's
+  meaning -/
   realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr →
+    cEntryAt env addr = none →
     Realises env placement.code addr (placement.symbolStack sym)
       fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
+  /-- a called symbol at a C entry means what a call of that C function does -/
+  realiseC : ∀ sym ∈ syms, ∀ addr entry, placement.symbolAddr sym = some addr →
+    cEntryAt env addr = some entry → ∀ world args mem outcome,
+    calls sym world args mem = some outcome →
+      cCallMeaning env.oracle entry world args mem = some outcome
   /-- a call's world extends the world it starts from -/
   appends : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
     world <+: outcome.world
@@ -286,11 +339,11 @@ structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEn
   stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → 8 ≤ placement.symbolStack sym
 
-/-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
+/-- What selection achieves: when `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin
 meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
-realise theirs. -/
-def Select.Statement : Prop :=
+realise theirs. `select_correct` proves it. -/
+def SelectCorrect : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
     select fn = .ok instrs → assemble instrs = .ok asm →

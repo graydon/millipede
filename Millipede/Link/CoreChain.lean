@@ -10,7 +10,7 @@ public import Millipede.Compile.LowerCorrect
 Core meaning, in the sense of `RealisesCore`: from every entry under the C convention whose
 memory represents the Core arguments, the machine returns, or ends the process on the way, with
 an outcome that represents the Core result. It joins `Lower.Statement` with `flat_realises`, so
-it rests on `Lower.Statement` and `X64.Select.Statement`, and it assumes, as those do, that the
+it rests on `Lower.Statement` and `X64.SelectCorrect`, and it assumes, as those do, that the
 function's callees realise their meanings.
 
 The two statements meet at the memory a call sees. Lower's view is the caller's memory, in which
@@ -150,13 +150,14 @@ def flatCtx (env : X64.MachEnv) (calls : CallEnv 64) : Flat.Ctx 64 :=
   { env := calls, oracle := env.oracle, syscalls := env.syscalls }
 
 /-- The code at `addr` realises the Core meaning `core` of a function with signature `sig`, using
-`need` bytes of stack: from every entry under the C convention with the code pieces `code` in
-place and no byte undefined, whose memory, as Lin views it with
-the call's stack hidden, represents the Core arguments, and for which the Core call gives back a
-result, the machine returns with an outcome that represents the result, or ends the process on
-the way, and its stack pointer stays within the call's stack. This is a `Prop`. -/
+`need` bytes of stack and, when `cost` is a number, at most that many instructions: from every
+entry under the C convention with the code pieces `code` in place and no byte undefined, whose
+memory, as Lin views it with the call's stack hidden, represents the Core arguments, and for which
+the Core call gives back a result, the machine returns with an outcome that represents the result,
+or ends the process on the way, and its stack pointer stays within the call's stack. This is a
+`Prop`. -/
 def RealisesCore (env : X64.MachEnv) (code : List X64.CodePiece) (addr need : Nat)
-    (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
+    (cost : Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : X64.MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
@@ -172,7 +173,8 @@ def RealisesCore (env : X64.MachEnv) (code : List X64.CodePiece) (addr need : Na
         (callView .w64 sig conv vals (args.map BitVec.toNat) linMem).spans result outcome ∧
       X64.stepN env steps entry = some final ∧
       (X64.ExitOk entry rsp retAddr need hidden outcome final ∨ X64.ExitedEarly outcome final) ∧
-      X64.RspWithin env entry steps (rsp.toNat + 8 - need) (rsp.toNat + 8)
+      X64.RspWithin env entry steps (rsp.toNat + 8 - need) (rsp.toNat + 8) ∧
+      ∀ bound, cost = some bound → steps ≤ bound
 
 /-- How one Core function was compiled and placed, and what `Lower.Statement` assumes of it at
 every entry: lowered to `flatFn`, compiled from there as `FlatCompiled` says, and, for every
@@ -218,13 +220,13 @@ symbols it calls realise theirs. `Lower.Statement`, applied to the caller's memo
 block's bytes taken from the machine, gives a Flat run that represents the Core result, and
 `flat_realises` gives a machine run that ends as that Flat run does. The two memories differ only
 in the data block, which lies in the call's stack, where the caller's memory has no region. -/
-theorem core_realises (lower : Lower.Statement) (select : X64.Select.Statement)
+theorem core_realises (lower : Lower.Statement) (select : X64.SelectCorrect)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc X64.Reg)}
     {env : X64.MachEnv} {placement : X64.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
-    RealisesCore env placement.code placement.codeBase (X64.stackNeed placement allocated) f.sig
-      (f.meaning core) := by
+    RealisesCore env placement.code placement.codeBase (X64.stackNeed placement allocated) none
+      f.sig (f.meaning core) := by
   intro entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents coreReturns
   -- the frame, the data block and the memory Flat runs on
@@ -277,6 +279,6 @@ theorem core_realises (lower : Lower.Statement) (select : X64.Select.Statement)
       view defined ⟨fuel, ⟨out, cost⟩, ran, rfl⟩
   rw [sameView] at outRepresents
   exact ⟨out, steps, final, Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents,
-    stepped, exit, within⟩
+    stepped, exit, within, fun _ none => by cases none⟩
 
 end Millipede.Link

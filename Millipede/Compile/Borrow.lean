@@ -26,7 +26,9 @@ exclusive reference also borrows the place it is read from, so the two are never
 and one call may not be passed the same exclusive reference twice. A borrow is live while its
 reference variable is used later in the function. While an exclusive borrow is live, no other
 access may reach a place that overlaps the borrowed one or read a variable that indexes it, and
-while a shared borrow is live, no write may. Two places overlap when one path is a prefix of
+while a shared borrow is live, no write may. Passing an exclusive reference or slice to a call,
+or copying a value that holds one, counts as a write of the place it is read from, because the
+callee or the copy may write where it points. Two places overlap when one path is a prefix of
 the other up to indices, which may be equal, so two fields of a structure never overlap and two
 elements of an array always may. A double borrow carries the obligation that its two places
 differ, so it is not refused here.
@@ -275,6 +277,14 @@ def accessAtom (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) : Atom �
   | .var idx => access ctx loans live false (.var idx)
   | _ => .ok ()
 
+/-- Refuse passing an atom for a parameter of type `ty` when it conflicts with a live loan.
+Passing an exclusive reference or slice is an exclusive use of the variable, as a write is,
+because the callee may write where it points. -/
+def accessArg (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (ty : Ty) :
+    Atom → Except String Unit
+  | .var idx => access ctx loans live ty.isExclusive (.var idx)
+  | _ => .ok ()
+
 /-- The atoms that index a place, outermost first. -/
 def indexAtoms : Place → List Atom
   | .var _ => []
@@ -359,6 +369,14 @@ def readTargets (ctx : Check.Ctx) (loans : List Loan) (p : Place) : Except Strin
   let own : List Target := if holdsExclusive ty then [⟨root, path, true⟩] else []
   return own ++ heldBy loans root
 
+/-- Check a read of a place against the live loans and give the places its value points at.
+Reading a value that holds an exclusive reference is an exclusive use of the place, as a write
+is, because the copy may then write where the place points. -/
+def readChecked (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (p : Place) :
+    Except String (List Target) := do
+  accessPlace ctx loans live (holdsExclusive (← placeTy ctx p)) p
+  readTargets ctx loans p
+
 /-- The places a term's value points at once the variable at level `lvl`, of type `ty`, which
 the term binds, goes out of scope. A place inside a variable that holds a reference can be
 borrowed only through that reference, so the value points where the variable points, which are
@@ -376,16 +394,18 @@ def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
   | some v => some v.ty
   | none => none
 
+/-- The index of an atom's variable, if it is one. -/
+def atomVar : Atom → Option Nat
+  | .var idx => some idx
+  | _ => none
+
 /-- Refuse a call that passes one variable twice when it is an exclusive reference or slice,
 because the callee would see two exclusive references to one place. -/
 def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit := do
-  let vars := args.filterMap fun | .var idx => some idx | _ => none
+  let vars := args.filterMap atomVar
   for idx in vars do
-    match varTy ctx idx with
-    | some (.ref true _) | some (.slice true _) =>
-      if vars.count idx > 1 then
-        throw s!"the exclusive reference {idx} is passed twice to one call"
-    | _ => pure ()
+    if ((varTy ctx idx).map Ty.isExclusive).getD false && vars.count idx > 1 then
+      throw s!"the exclusive reference {idx} is passed twice to one call"
 
 mutual
 /-- The roots of the places that a term borrows exclusively, directly or through a reference
@@ -433,10 +453,9 @@ the variables used after the term, and give the places that the term's value poi
 are none unless the value holds a reference. -/
 def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp →
     Except String (List Target)
-  | .atom a => do
-    accessAtom ctx loans (liveAfter ++ atomLevels ctx [a]) a
+  | .atom a =>
     match a with
-    | .var idx => readTargets ctx loans (.var idx)
+    | .var idx => readChecked ctx loans (liveAfter ++ atomLevels ctx [a]) (.var idx)
     | _ => return []
   | .un _ _ a | .ctor _ _ a | .ret a => do
     accessAtom ctx loans (liveAfter ++ atomLevels ctx [a]) a
@@ -449,14 +468,12 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
     let live := liveAfter ++ atomLevels ctx args
     for a in args do accessAtom ctx loans live a
     return []
-  | .call _ _ args => do
+  | .call _ sig args => do
     distinctExclusive ctx args
     let live := liveAfter ++ atomLevels ctx args
-    for a in args do accessAtom ctx loans live a
+    for (a, ty) in args.zip sig.params do accessArg ctx loans live ty a
     return []
-  | e@(.read p) => do
-    accessPlace ctx loans (liveAfter ++ usedLevels ctx e) false p
-    readTargets ctx loans p
+  | e@(.read p) => readChecked ctx loans (liveAfter ++ usedLevels ctx e) p
   | e@(.len p) => do
     accessPlace ctx loans (liveAfter ++ usedLevels ctx e) false p
     return []
@@ -491,7 +508,9 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
     return (← borrowExp ctx loans liveAfter a) ++ (← borrowExp ctx loans liveAfter b)
   | .matchEnum p arms => do
     accessPlace ctx loans (liveAfter ++ usedArms ctx arms) false p
-    borrowArms ctx loans liveAfter arms
+    match ← placeTy ctx p with
+    | .enum payloads _ => borrowArms ctx loans liveAfter payloads arms
+    | _ => throw "a `match` on a value that is not an enum"
   | .switch a _ arms dflt => do
     accessAtom ctx loans (liveAfter ++ usedArms ctx arms ++ usedLevels ctx dflt) a
     return (← borrowCases ctx loans liveAfter arms) ++ (← borrowExp ctx loans liveAfter dflt)
@@ -505,13 +524,14 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
   | .brk | .cont => .ok []
 /-- Check the arms of an enum `match`, each with its payload bound, and give the places their
 values point at. -/
-def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : ExpList →
+def borrowArms (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : TyList → ExpList →
     Except String (List Target)
-  | .nil => .ok []
-  | .cons arm rest => do
-    let here ← borrowExp (ctx.push .unit .payload) loans liveAfter arm
-    let here ← escape ctx.vars.length .unit "a `match` arm" here
-    return here ++ (← borrowArms ctx loans liveAfter rest)
+  | _, .nil => .ok []
+  | .cons ty tys, .cons arm rest => do
+    let here ← borrowExp (ctx.push ty .payload) loans liveAfter arm
+    let here ← escape ctx.vars.length ty "a `match` arm" here
+    return here ++ (← borrowArms ctx loans liveAfter tys rest)
+  | .nil, .cons .. => .error "a `match` whose arms are not one per constructor"
 /-- Check the arms of a `match` on numerals and give the places their values point at. -/
 def borrowCases (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : ExpList →
     Except String (List Target)

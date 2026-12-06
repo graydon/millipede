@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Compile.BorrowSound
-meta import Millipede.Compile.BorrowSound
+public import Millipede.Compile.BorrowSoundInv
+meta import Millipede.Compile.BorrowSoundInv
 
 /-!
 # Tests of how references flow through the checks
@@ -24,6 +24,9 @@ The suite catches seeded bugs, each of which makes one `#guard` fail:
 - dropping `Borrow.indexKept` from the `.assign` arm accepts `lateCall` and `lateBorrow`;
 - dropping the test of `Lower.Ty.holdsRef` from the `.assign` arm of `Check.typeOf` accepts
   `repoint`;
+- making `Borrow.accessArg` ignore the parameter's type accepts `sharedReborrow`;
+- making `Borrow.readChecked` read with a shared access accepts `copyBehindShared`;
+- pushing `.unit` for the payload in `Borrow.borrowArms` refuses `payloadField`;
 - making `Borrow.NoAlias.Visit.sound` skip `apart` keeps the statement on every refused function
   but `dangleArm`, and skipping `pointsDown` keeps it on `dangle` and `dangleArm`.
 -/
@@ -57,9 +60,12 @@ def bumpSig : Sig := ⟨[.ref true .u64], .unit⟩
 /-- The signature of `twoSlices (a b : &mut [UInt64]) : Unit`. -/
 def slicesSig : Sig := ⟨[.slice true .u64, .slice true .u64], .unit⟩
 
+/-- The signature of `mix (a : &UInt64) (b : &mut UInt64) : UInt64`. -/
+def mixSig : Sig := ⟨[.ref false .u64, .ref true .u64], .u64⟩
+
 /-- The functions the tests call. -/
 def callable : List (String × Sig) :=
-  [("writeTwo", twoSig), ("bump", bumpSig), ("twoSlices", slicesSig)]
+  [("writeTwo", twoSig), ("bump", bumpSig), ("twoSlices", slicesSig), ("mix", mixSig)]
 
 /-- A call of `writeTwo` on two variables, whose result is returned. -/
 def callTwo (a b : Nat) : Exp := .call (.fn "writeTwo") twoSig [.var a, .var b]
@@ -151,6 +157,34 @@ def sliceOfSlice : Fn := fnOf "sliceOfSlice" <|
 
 #guard refuses sliceOfSlice "borrowed exclusively" callable
 
+/-- A shared reborrow `&*r` passed to one call with `r` itself, which is exclusive. -/
+def sharedReborrow : Fn := fnOf "sharedReborrow" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref false .u64) (.borrow false (.deref (.var 0))) <|
+  .call (.fn "mix") mixSig [.var 0, .var 1]
+
+#guard refuses sharedReborrow "borrowed" callable
+
+/-- An exclusive reference copied while a shared reborrow of it is live, the copy and the
+reborrow passed to one call. -/
+def copyBehindShared : Fn := fnOf "copyBehindShared" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref false .u64) (.borrow false (.deref (.var 0))) <|
+  .letIn (.ref true .u64) (.atom (.var 1)) <|
+  .call (.fn "mix") mixSig [.var 1, .var 0]
+
+#guard refuses copyBehindShared "borrowed" callable
+
+/-- A shared reborrow used, then the exclusive original passed alone, which is legitimate. -/
+def sharedThenOriginal : Fn := fnOf "sharedThenOriginal" <| twoLocals <|
+  .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+  .letIn (.ref false .u64) (.borrow false (.deref (.var 0))) <|
+  .letIn .u64 (.read (.deref (.var 0))) <|
+  .seq (.call (.fn "bump") bumpSig [.var 2]) <|
+  .read (.var 0)
+
+#guard accepts sharedThenOriginal callable
+
 /-- A reference bound to an `if` whose branches borrow `x`, passed to one call with another
 borrow of `x`. -/
 def fromIf : Fn := fnOf "fromIf" <| twoLocals <|
@@ -173,6 +207,18 @@ def fromMatch : Fn := fnOf "fromMatch" <| twoLocals <|
   callTwo 1 0
 
 #guard refuses fromMatch "borrowed exclusively" callable
+
+/-- An enum whose one constructor carries a pair of words. -/
+def wordPair : Ty := .enum (.cons (.pair .u64 .u64) .nil) false
+
+/-- A `match` whose arm reads a field of its payload, which the arm sees with the payload's
+type. -/
+def payloadField : Fn := fnOf "payloadField" <|
+  .letIn (.pair .u64 .u64) (.mk (.pair .u64 .u64) [.lit .u64 1, .lit .u64 2]) <|
+  .letIn wordPair (.ctor wordPair 0 (.var 0)) <|
+  .matchEnum (.var 0) (.ofList [.read (.field (.var 0) 1)])
+
+#guard accepts payloadField
 
 /-- A reference bound to a `let` whose value borrows `x` through an index computed in it, which
 is how the elaborator writes `let r := &mut a[i + 1]`, passed to a call before `a` is read. -/
@@ -340,13 +386,20 @@ def bump : Fn where
     .letIn .u64 (.read (.deref (.var 0))) <|
     .assign (.deref (.var 1)) (.bin .add .u64 (.var 0) (.lit .u64 1))
 
-/-- The context in which `writeTwo` and `bump` mean their bodies. -/
+/-- `mix (a : &UInt64) (b : &mut UInt64) : UInt64`, which writes through `b` what `a` holds. -/
+def mix : Fn where
+  name := "mix"
+  sig := mixSig
+  body := .letIn .u64 (.read (.deref (.var 1))) (.assign (.deref (.var 1)) (.atom (.var 0)))
+
+/-- The context in which `writeTwo`, `bump` and `mix` mean their bodies. -/
 def runCtx : Ctx :=
   let base : Ctx := { width := .w64, env := fun _ _ _ => none, oracle := fun _ _ => ⟨0, []⟩ }
   { base with
     env := fun sym =>
       if sym = "writeTwo" then writeTwo.meaning base
       else if sym = "bump" then bump.meaning base
+      else if sym = "mix" then mix.meaning base
       else fun _ _ => none }
 
 /-- Whether every visit of a run of a function keeps the borrow checker's guarantee. -/
@@ -359,10 +412,45 @@ def finishes (f : Fn) (args : List Val := []) : Bool := (f.meaning runCtx args [
 -- the refused functions break the statement: the calls are passed two references to one place,
 -- and the reference of `dangle` and `dangleArm` points at a cell no older than its own
 #guard [fromPair, pairCopy, repoint, reborrow, sliceOfSlice, fromIf, fromMatch,
-  nestedLetTwice, dangleArm].all (!keeps ·)
+  nestedLetTwice, dangleArm, sharedReborrow, copyBehindShared].all (!keeps ·)
 #guard !keeps dangle [.u64 7]
 -- the accepted functions keep it, on runs that finish
-#guard [pairApart, reborrowThenOriginal, nestedLet, callBesideIndex, assignOfCall].all
+#guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
+  assignOfCall, payloadField].all
   fun f => keeps f && finishes f
+
+/-! ## The invariant on the examples -/
+
+/-- Whether every visit of a run of a function is good, so that the invariant holds with the
+checker's state at it and the checks accept its term in that state, and its outcome keeps the
+invariant. `forget` changes the checker's state first, to show that the invariant depends on
+it. -/
+def allGood (f : Fn) (args : List Val := [])
+    (forget : Borrow.NoAlias.Ghost → Borrow.NoAlias.Ghost := id) : Bool :=
+  (Borrow.NoAlias.fnCVisits runCtx callable f args []).all fun cv =>
+    let cv' := { cv with ghost := forget cv.ghost }
+    cv'.good && cv'.postOk runCtx
+
+/-- Two parameters reborrowed and passed to one call, which is legitimate. -/
+def reborrowParams : Fn where
+  name := "reborrowParams"
+  sig := twoSig
+  body :=
+    .letIn (.ref true .u64) (.borrow true (.deref (.var 1))) <|
+    .letIn (.ref true .u64) (.borrow true (.deref (.var 1))) <|
+    callTwo 1 0
+
+#guard accepts reborrowParams callable
+
+-- every visit of the accepted functions is good and its outcome keeps the invariant, with or
+-- without parameters, which is what `Borrow.NoAlias.Preserved.Statement` and the statements per
+-- constructor of `Millipede.Compile.BorrowSoundSteps` say of these runs
+#guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
+  assignOfCall, payloadField].all (allGood ·)
+#guard allGood reborrowParams [.u64 1, .u64 2] && allGood writeTwo [.u64 1, .u64 2] &&
+  allGood bump [.u64 1] && allGood mix [.u64 1, .u64 2]
+-- without the loans the invariant fails where a variable holds a reference into another's cell
+#guard !allGood pairApart (forget := fun g => { g with loans := [] })
+#guard !allGood reborrowThenOriginal (forget := fun g => { g with loans := [] })
 
 end Millipede.Tests.BorrowHoles

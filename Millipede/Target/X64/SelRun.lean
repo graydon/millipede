@@ -6,16 +6,14 @@ public import Millipede.Target.X64.Patterns
 /-!
 # Running a pattern
 
-`runCode` runs a list of machine instructions as the machine model runs them, without encoding
-them, so a pattern of the selector can be checked and proved on its own. Plain instructions take
-the effect `execPlain` gives them, a label does nothing, and a jump goes to the label's index in
-the list. The run ends when it falls off the end of the list, and a call, a system call or a
-return is outside it. The theorem that running the assembled bytes of a function on the machine
-does what `runCode` does on its instructions belongs to the assembler and is stated in
-`Millipede.X64.SelectCorrect`.
+`stepCode` runs one machine instruction of a list as the machine model runs it, without encoding
+it, so a pattern of the selector can be proved on its own. A plain instruction takes the effect
+`execPlain` gives it, a label does nothing, and a jump goes to the label's index in the list; a
+call, a system call or a return is outside it. `Millipede.X64.assembledRuns` proves that running
+the assembled bytes of a function on the machine steps as `stepCode` does on its instructions.
 
-The rest of the file reads the value of a spot in a machine state, which the tests and the
-lemmas of the patterns use.
+The rest of the file reads the value of a spot in a machine state, which the proofs of the
+patterns use.
 -/
 
 @[expose] public section
@@ -49,19 +47,6 @@ def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeSte
       else some { pc := pc + 1, state }
   | some .ret => none
   | some instr => (execPlain state state.rip instr).map fun next => { pc := pc + 1, state := next }
-
-/-- Run `code` from index `pc` for at most `fuel` instructions: the state when the run falls off
-the end of the list, or `none` when it is stuck or runs out of fuel. -/
-def runCode (code : List Instr) : Nat → Nat → MachState → Option MachState
-  | 0, _, _ => none
-  | fuel + 1, pc, state =>
-    if pc = code.length then some state
-    else (stepCode code pc state).bind fun next => runCode code fuel next.pc next.state
-
-/-- Run a whole list of instructions from its start, with fuel for each instruction once and
-one more, which is enough for code whose jumps all go forward. -/
-def runAll (code : List Instr) (state : MachState) : Option MachState :=
-  runCode code (code.length + 1) 0 state
 
 /-- The word at a spot, or `none` when its register is undefined or its memory unreadable. -/
 def MachState.spotValue (state : MachState) : Spot → Option (BitVec 64)

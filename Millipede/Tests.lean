@@ -21,3 +21,5 @@ public import Millipede.Tests.LowerSimCounter
 public import Millipede.Tests.NonVacuous
 public import Millipede.Tests.BorrowHoles
 public import Millipede.Tests.Meta
+public import Millipede.Tests.BorrowHolesRandom
+public import Millipede.Tests.LowerSimCheck

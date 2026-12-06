@@ -18,20 +18,24 @@ The statements below are about `Millipede.Lower.Sim.ExpSim`, which says that a t
 code simulates it: from Core and Flat states related by `Millipede.Lower.Sim.Inv`, when the Core
 term finishes, the Flat code finishes the same way with the states related after it and with
 what the term's code must leave alone kept, `Millipede.Lower.Sim.Keeps`. `Inv` gives
-every cell of the store a home, a slot, two slots or bytes, holding its value, and keeps the
-caller's memory outside the free stack and the exclusive spans. `ExpSim` assumes that the term's
-run is sound in the sense of `Borrow.NoAlias.Statement`. `break` and `continue` are proved, by
-`Millipede.Lower.Sim.brk_sim` and `Millipede.Lower.Sim.cont_sim`, and
-`Millipede.Lower.lowerExp_grows` proves that lowering a term never takes back a slot or bytes in
-use before it, which every compound statement needs. None of the statements is checked on an
-example yet, because `Inv` quantifies over all of memory; evaluating it on the entry and exit
-states of `kindOf` and `bump` is the first step for each.
+every cell of the store a home, a slot, two slots or bytes, holding its value with each reference
+typed by the cell it points into, keeps the cells' spans readable and below `2 ^ bits`, every
+reference pointing at an older cell, and the caller's memory outside the free stack and the
+exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
+`Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
+premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
+hold. `break`, `continue`, sequences and conditionals are proved, by
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim` and
+`Millipede.Lower.Sim.ite_sim`, from the lemmas of `Compile/LowerSimFresh.lean`, which carry
+`Inv`, the destination and what a part keeps across the parts of a term, and of
+`Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
+`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope.
 
 - `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
   `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
-  operation on scalars leaves its value at the destination. Blocked by lemmas that `copy` moves a
-  value between slots and memory and that `atomOperand` gives a scalar's word; the binary
-  operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
+  operation on scalars leaves its value at the destination. Blocked by a lemma that `copy` moves
+  a value between slots and memory; `Millipede.Lower.Sim.atomOperand_word` gives a scalar's
+  word, and the binary operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
 - `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
   or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
   writes zeros and `copy` writes a part's encoding at its offset, and that the result is
@@ -45,16 +49,26 @@ states of `kindOf` and `bump` is the first step for each.
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's
   `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
-- `Millipede.Lower.Sim.LetIn.Statement`, `Millipede.Lower.Sim.Assign.Statement`: a `let` and an
-  assignment simulate when their parts do. Blocked by lemmas that `homeFor` gives fresh storage,
-  so `Inv` extends to the pushed scope and drops back after it, and that an assigned place's
-  location is the home of its path.
-- `Millipede.Lower.Sim.Seq.Statement`, `Millipede.Lower.Sim.Ite.Statement`,
-  `Millipede.Lower.Sim.Loop.Statement`, `Millipede.Lower.Sim.Ret.Statement`: sequences,
-  conditionals, loops and `return`. Blocked by lemmas that `Inv` and the checks carry from a
-  compound term to its parts, and for the loop by an induction over `Core.Exp.iterate` against
-  the Flat loop, and for `return` by a lemma that `emitReturn`'s words satisfy
-  `Lower.resultRepresents`.
+- `Millipede.Lower.Sim.LetIn.Statement`: a `let` simulates when its parts do. `Inv.push` and
+  `Inv.pop` carry `Inv` into and out of the body, but the value the body leaves at the
+  destination must hold no reference to the dropped variable, which is what the borrow checker's
+  escape check ensures; no statement yet says so of a run, so this waits for one beside
+  `Borrow.NoAlias.Statement`. Also blocked by a lemma that `homeFor` and `homeDest` give a
+  `Millipede.Lower.Sim.FreshHome` and a destination that holds the bound value as the
+  variable's cell.
+- `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
+  Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
+  one that the path Core resolves after the right side is the one resolved before it, which the
+  type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
+- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. Blocked by an
+  induction over `Core.Exp.iterate` against the Flat loop, and by the counter in a slot: the
+  counter's slot is its cell's home, and `Keeps` keeps only the slots of no cell or of a
+  reference across the body, so the counter is not known to survive it. Marking the cells of
+  counters, parameters and payloads, which the checks never let a term write, as not writable
+  and keeping their slots in `Keeps` would close this.
+- `Millipede.Lower.Sim.Ret.Statement`: `return` returns words that represent the atom's value.
+  Blocked by lemmas that `bytesToWord` reads a little-endian number and `copyBytes` copies bytes,
+  from which `emitReturn`'s words satisfy `Lower.resultRepresents` for each result class.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
@@ -79,6 +93,48 @@ states of `kindOf` and `bump` is the first step for each.
   reference, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
-  functions, each of which breaks it, and of accepted ones, which keep it. The proof is blocked
-  by an invariant that relates the borrow checker's loans and live variables at each term to the
-  paths that the references in the store hold, preserved by every arm of `Core.Exp.eval`.
+  functions, each of which breaks it, and of accepted ones, which keep it.
+  `Millipede.Borrow.NoAlias.statement_of_preserved` proves it from the statement below, by
+  `Millipede.Borrow.NoAlias.good_sound`, which proves that a visit at which the invariant holds
+  and whose call the checks accept passes no two conflicting arguments.
+- `Millipede.Borrow.NoAlias.Preserved.Statement`: every visit of a run of a function that passes
+  the checks is good, `Millipede.Borrow.NoAlias.CVisit.good`: the invariant
+  `Millipede.Borrow.NoAlias.Ghost.inv` holds with the checker's loans and live variables that
+  `Millipede.Borrow.NoAlias.cvisits` gives the visit, and the checks accept its term.
+  `Millipede/Tests/BorrowHoles.lean` evaluates it at every visit of the accepted examples, with
+  and without parameters, and shows that it fails without the loans.
+  `Millipede.Borrow.NoAlias.preserved_of_parts` proves it, and
+  `Millipede.Borrow.NoAlias.statement_of_parts` the guarantee, from the statements below, one
+  per constructor of `Core.Exp`, each saying that the constructor keeps the invariant,
+  `Millipede.Borrow.NoAlias.Keeps`, when its parts do: every visit of a run from a good visit
+  is good, and the outcome keeps `Millipede.Borrow.NoAlias.Ghost.post`, which pushes a value as
+  a new live variable whose loans are the places `Borrow.borrowExp` says it points at.
+  `break`, `continue` and `return` are proved, by `Millipede.Borrow.NoAlias.exit_keeps`, and
+  the operations on scalars, lengths and constructions by `Millipede.Borrow.NoAlias.keeps_bin`
+  and its neighbours down to `Millipede.Borrow.NoAlias.keeps_ctor`, from
+  `Millipede.Borrow.NoAlias.Ghost.inv_push_refFree`, which proves that pushing a value without
+  references keeps the invariant. `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee,
+  the invariant and `Ghost.post` at every visit of runs of random accepted functions.
+  `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of the
+  accepted examples, which is what the statements below say of them together. Every statement
+  below needs a lemma that the type check gives each value the shape of its type, so that a
+  value of a type without references holds none and a reference variable holds one reference.
+- `Millipede.Borrow.NoAlias.Entry.Statement`: the visit of a checked function's body at its
+  entry is good. Blocked by lemmas that `Core.entryCells` lays each reference parameter over its
+  own target cell and that an encoded argument holds no reference.
+- `Millipede.Borrow.NoAlias.Atom.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`: a copy
+  of a variable or a place holds the references of the place, which the loans of its root
+  cover. Blocked by a lemma that `Place.resolve` finds a path that the place's steps match.
+- `Millipede.Borrow.NoAlias.Borrows.Statement`: a borrow, a double borrow and a slice give a
+  reference covered by `Borrow.borrowTargets`. Blocked by the lemma for `Place.resolve` and by
+  a lemma that `Borrow.overlap` holds of two places whose paths overlap.
+- `Millipede.Borrow.NoAlias.Call.Statement`: a call writes back values without references.
+  Blocked by a lemma that `State.writeBack` writes only places that the exclusive arguments'
+  references name, which hold no reference.
+- `Millipede.Borrow.NoAlias.LetIn.Statement`, `Millipede.Borrow.NoAlias.Assign.Statement`,
+  `Millipede.Borrow.NoAlias.Seq.Statement`, `Millipede.Borrow.NoAlias.Ite.Statement`,
+  `Millipede.Borrow.NoAlias.MatchEnum.Statement`, `Millipede.Borrow.NoAlias.Switch.Statement`,
+  `Millipede.Borrow.NoAlias.Loop.Statement`: the compound terms keep the invariant when their
+  parts do. Blocked by lemmas that the invariant survives popping a cell whose variable the
+  value does not borrow, which `Borrow.escape` checks, and adding live variables used later;
+  for the loop by an induction over `visitIterate`.

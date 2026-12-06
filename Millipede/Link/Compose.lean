@@ -7,23 +7,23 @@ public import Millipede.Target.X64.SelectCorrect
 /-!
 # Composing the headline theorem
 
-`Compose.headline` proves the headline theorem of a target from two claims about it. The first
-is that the passes together give a simulation of the source reactor by the machine, which
-starts matched, answers each reactor step within the step bound, and keeps the stack pointer
-within the stack bound at every matched state and along every answer. The second is that the
-machine is deterministic, which `X64.machineSemantics_deterministic` proves for x86-64, so
-`Compose.x64_headline` needs only the first.
+`Compose.headline` proves the headline theorem of a target from two facts about it. The first,
+`ReactorSim`, is that the machine simulates the source reactor: the simulation starts matched,
+answers each reactor step within the step bound, and keeps the stack pointer within the stack
+bound at every matched state and along every answer. The second is that the machine is
+deterministic, which `X64.machineSemantics_deterministic` proves for x86-64.
 
 The four properties then follow from the theorems of `Millipede.Link.Simulation`: safety from
 `ForwardSim.safe`, the trace prefixes from `ForwardSim.prefixTraces_iff`, the step bound from
 `ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
 
-The first claim is open, as `Pending.ReactorSim.Statement`. It will be proved from the claims of
-the passes and of the linker and loader, composed function by function and module by module.
+For x86-64 Linux, `Millipede.Link.reactorSim` proves `ReactorSim` from what the build and the
+loader place, `Pending.ReactorCode.Statement`, and `Millipede.Link.Compose.x64_headline` joins
+the two.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
-`Linearize.correct`, `Backend.runFn_sound` and `X64.Select.Statement`.
+`Linearize.correct`, `Backend.runFn_sound` and `X64.SelectCorrect`.
 -/
 
 @[expose] public section
@@ -39,12 +39,11 @@ def StackWithin (target : Target) (oracle : Oracle) (loaded : Loader.Loaded) (st
   stackTop - bound ≤ target.machine.stackPointer oracle loaded state ∧
     target.machine.stackPointer oracle loaded state ≤ stackTop
 
-/-- The claim that the passes together simulate the source reactor by the machine: for every
-run the headline is about, a simulation of the reactor by the machine matches the reactor's start
-with the machine's, answers each reactor step within the step bound when there is one, and keeps
-the stack pointer within the stack bound when there is one, at every matched state and along
-every answer. -/
-def Pending.ReactorSim.Statement (target : Target) : Prop :=
+/-- The machine of a target simulates the source reactor: for every run the headline is about, a
+simulation of the reactor by the machine matches the reactor's start with the machine's, answers
+each reactor step within the step bound when there is one, and keeps the stack pointer within the
+stack bound when there is one, at every matched state and along every answer. -/
+def ReactorSim (target : Target) : Prop :=
   ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry)
     (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
     (loaded : Loader.Loaded) (sourceStart : Reactor.State),
@@ -62,7 +61,7 @@ def Pending.ReactorSim.Statement (target : Target) : Prop :=
 and the determinism of its machine. Safety, the trace prefixes and the step bound follow from the
 simulation by `ForwardSim.safe`, `ForwardSim.prefixTraces_iff` and `ForwardSim.BoundedBy.costRun`,
 and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
-theorem Compose.headline (target : Target) (reactorSim : Pending.ReactorSim.Statement target)
+theorem Compose.headline (target : Target) (reactorSim : ReactorSim target)
     (deterministic : ∀ (oracle : Oracle) (loaded : Loader.Loaded),
       (target.machine.semantics oracle loaded).Deterministic) :
     Headline.Statement target := by
@@ -81,12 +80,6 @@ theorem Compose.headline (target : Target) (reactorSim : Pending.ReactorSim.Stat
     obtain ⟨_, instructions, state, run, -, fewer⟩ :=
       ForwardSim.BoundedBy.costRun (bounded bound hasBound) matched costRun
     exact ⟨instructions, state, run, fewer⟩
-
-/-- The headline theorem of x86-64 Linux follows from the simulation of the reactor by the
-machine, because the machine is deterministic. -/
-theorem Compose.x64_headline (reactorSim : Pending.ReactorSim.Statement X64.linux) :
-    Headline.Statement X64.linux :=
-  Compose.headline X64.linux reactorSim X64.machineSemantics_deterministic
 
 /-! ## The passes of one function from Flat to the machine -/
 
@@ -133,8 +126,8 @@ theorem realises_mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
-meaning, by `Select.Statement`. -/
-theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
+meaning, by `SelectCorrect`. -/
+theorem flat_realises (select : X64.SelectCorrect) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : X64.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : X64.CalleesRealise env placement calls (X64.callSyms allocated.code)) :
@@ -147,9 +140,9 @@ theorem flat_realises (select : X64.Select.Statement) {flatFn : Flat.Fn}
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
   rintro rsp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
-  exact Backend.runFn_sound (by decide) compiled.backend
-    { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
-      dstClobbers := fun _ clobbers => clobbers }
-    (Linearize.correct 64 _ flatFn fuel _ world args _ out ran)
+  exact Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
+    ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
+             srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
+    ⟨args, _, world⟩ out (Linearize.correct 64 ⟨_, _, ⟨args, _, world⟩⟩ flatFn fuel out ran)
 
 end Millipede.Link

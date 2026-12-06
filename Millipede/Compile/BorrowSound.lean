@@ -39,9 +39,9 @@ structure Visit where
 
 /-- The visits of `count` iterations of a loop body from counter value `counter`, given the
 visits and the outcome of one iteration as functions of the counter's value and the state, as
-`Core.Exp.iterate` runs them. -/
-def visitIterate (visitBody : Nat → State → List Visit) (body : Nat → State → Option Outcome) :
-    Nat → Nat → State → List Visit
+`Core.Exp.iterate` runs them. A visit may be any record of a point of the run. -/
+def visitIterate {α : Type} (visitBody : Nat → State → List α)
+    (body : Nat → State → Option Outcome) : Nat → Nat → State → List α
   | 0, _, _ => []
   | count + 1, counter, st =>
     visitBody counter st ++

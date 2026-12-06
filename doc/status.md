@@ -1,7 +1,7 @@
 # Status
 
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
-`Millipede.Link.Compose.x64_headline` proves it from the open claims below. The compiler builds
+`Millipede.Link.Compose.x64_headline` proves it from the open claim below. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
@@ -21,32 +21,39 @@ call at a signature other than its declaration's is refused.
 ## Open assumptions of the headline
 
 `Compose.x64_headline` rests on one claim of the composition, which `doc/claims/link.md` lists.
-It is to be proved from the claims of the passes beneath it.
 
-- `Millipede.Link.Pending.ReactorSim.Statement` says that the machine simulates the source
-  reactor, answers each reactor step within the step bound and keeps its stack pointer within
-  the stack bound. Its evidence is `scripts/test-e2e.sh` and the runs of the machine model in
-  `Millipede/Tests/E2EPrograms.lean`, which end with the source's events within both bounds.
+- `Millipede.Link.Pending.ReactorCode.Statement` says that the build and the loader place the
+  reactor's code at the entry, patched to reach `init` and `step`, and place the code of `init`
+  and `step`, which realises their Core meanings within the stack and step bounds. Its evidence
+  is `scripts/test-e2e.sh`, the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`,
+  and `Millipede/Tests/NonVacuous.lean`, which checks every premise but the two realisations on
+  `countdown`, `bumper` and `multi`.
 
-The claims of the passes it will be proved from are the following.
+`Millipede.Link.reactorSim` proves from it that the machine simulates the source reactor. The
+reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
+prologue of `X64.reactorInstrs` from the state Linux starts the program in,
+`Millipede.Link.call_enters` runs a call into the callee's entry, and
+`Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
+source reactor cuts a call's events.
+
+The claims of the passes the realisations of `init` and `step` are to be proved from are the
+following.
 
 - `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
   Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
-- `Millipede.X64.Select.Statement` says that the selected and assembled code of a Lin function
-  realises the function's Lin meaning on the machine. Its evidence is
-  `Millipede/Tests/SelectExample.lean` and `scripts/test-select.sh`.
-- `Millipede.Loader.load_executableBytes.Statement` says that loading the executable the writer
-  gives for an image maps the image's segments. Its evidence is `Millipede/Tests/Object.lean`.
+- `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
 
-The passes between `lower` and selection carry no open claim. `Millipede.Link.flat_realises`
-joins `Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and
-`Millipede.X64.Select.Statement`, so the machine code of a compiled Flat function realises the
-function's Flat meaning when its callees realise theirs. `Millipede.Link.realise_modules` composes
-such theorems over the functions of a program in link order, and the proof of
-`Millipede.Link.Pending.ReactorSim.Statement` will apply it. `Millipede.Link.core_realises` joins
-`Millipede.Lower.Statement` with `flat_realises`, so the machine code of a compiled Core function
-realises its Core meaning when its callees realise theirs, and `Millipede.Link.canonicalCalls` is
-the call environment in which the functions of a program are to be composed.
+The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
+that the selected and assembled code of a Lin function realises the function's Lin meaning on the
+machine, C and system calls included. `Millipede.Link.flat_realises` joins
+`Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and `Millipede.X64.SelectCorrect`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
+with it, so the machine code of a compiled Core function realises its Core meaning when its
+callees realise theirs in the call environment, `Millipede.Link.canonicalCalls` being the one in
+which the functions of a program are to be composed with `Millipede.Link.realise_modules`. That
+composition fails as the claims stand: `Lower.Statement` fixes only the value bytes of a result
+narrower than its words, while `X64.SelectCorrect` asks a callee's code for the exact words of
+the environment. No claim of the passes bounds the instructions of a call, so the step bound
+needs a claim of its own.
 
 ## Gaps
 
@@ -58,8 +65,10 @@ than the model allows for one pass over its body. The link adds the reactor's ow
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A function that
 calls C, directly or through a callee, has a declaration marked unbounded, and a program whose
-`init` or `step` is unbounded has no stack or step bound. The x86-64 target starts its machine with no entries of C
-functions, so a program that calls C is stuck at the call.
+`init` or `step` is unbounded has no stack or step bound. The x86-64 target starts its machine
+with no entries of C functions, so a program that calls C is stuck at the call. The link refuses
+a root whose starting value is not written as zero bytes or which cannot pass by reference, and
+an image whose numbers do not fit an ELF executable's fields.
 
 `Core.Exp.loop` takes its static bound `limit` as a number, so it cannot express a loop bounded
 by the runtime length of a slice, which DESIGN.md allows. Cost bounds linear in the size of an

@@ -25,16 +25,20 @@ structure Alloc.Grows (before after : Alloc) : Prop where
   top : before.dataTop ≤ after.dataTop
   /-- the size of the data block only grows -/
   size : before.dataMax ≤ after.dataMax
+  /-- the top of the data block stays within its size -/
+  fit : before.dataTop ≤ before.dataMax → after.dataTop ≤ after.dataMax
 
 /-- A lowering step grows the allocation state whenever it succeeds. -/
 def Grows {α : Type} (m : M α) : Prop :=
   ∀ before result after, m before = .ok (result, after) → Alloc.Grows before after
 
-theorem Alloc.Grows.refl (a : Alloc) : Alloc.Grows a a := ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_refl _⟩
+theorem Alloc.Grows.refl (a : Alloc) : Alloc.Grows a a :=
+  ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, id⟩
 
 theorem Alloc.Grows.trans {a b c : Alloc} (h : Alloc.Grows a b) (h' : Alloc.Grows b c) :
     Alloc.Grows a c :=
-  ⟨Nat.le_trans h.slots h'.slots, Nat.le_trans h.top h'.top, Nat.le_trans h.size h'.size⟩
+  ⟨Nat.le_trans h.slots h'.slots, Nat.le_trans h.top h'.top, Nat.le_trans h.size h'.size,
+    fun fit => h'.fit (h.fit fit)⟩
 
 theorem grows_pure {α : Type} (x : α) : Grows (pure x : M α) := by
   intro before result after h
@@ -58,14 +62,14 @@ theorem grows_freshSlot : Grows freshSlot := by
   simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨-, rfl⟩ := h
-  exact ⟨Nat.le_succ _, Nat.le_refl _, Nat.le_refl _⟩
+  exact ⟨Nat.le_succ _, Nat.le_refl _, Nat.le_refl _, id⟩
 
 theorem grows_allocData (width : Core.Width) (ty : Core.Ty) : Grows (allocData width ty) := by
   intro before result after h
   simp only [allocData, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨-, rfl⟩ := h
-  refine ⟨Nat.le_refl _, ?_, Nat.le_max_left _ _⟩
+  refine ⟨Nat.le_refl _, ?_, Nat.le_max_left _ _, fun _ => Nat.le_max_right _ _⟩
   have := Core.Layout.roundUp_ge before.dataTop (max 1 (Core.Ty.align width ty)) (by omega)
   show before.dataTop ≤ _ + _
   omega
@@ -81,7 +85,7 @@ theorem grows_withinScope {α : Type} {m : M α} (hm : Grows m) : Grows (withinS
   · next x mid heq =>
     cases h
     have g := hm _ _ _ heq
-    exact ⟨g.1, Nat.le_refl _, g.3⟩
+    exact ⟨g.1, Nat.le_refl _, g.3, fun fit => Nat.le_trans fit g.3⟩
 
 theorem grows_mapM {α β : Type} {f : α → M β} (hf : ∀ x, Grows (f x)) :
     (xs : List α) → Grows (xs.mapM f)

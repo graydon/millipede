@@ -6,9 +6,10 @@ meta import Millipede.Target.X64.SelectCorrect
 meta import Millipede.Tests.SelectSamples
 
 /-!
-# `Select.Statement` on real examples
+# `SelectCorrect` on real examples
 
-The premises and the conclusion of `Millipede.X64.Select.Statement`, evaluated on two sample
+The premises and the conclusion of `Millipede.X64.SelectCorrect`, which `select_correct` proves,
+evaluated on two sample
 functions: `mp_rotate`, which calls the C function `c_triple` with its arguments in a cycle, and
 `mp_memops`, which writes its data block and the memory its pointer argument points at. Each is
 selected, assembled and patched, placed in the memory of a machine whose `c_triple` is a C entry
@@ -16,8 +17,8 @@ answered by the oracle, and run from an entry under the C convention until it re
 compare the machine's return with Lin's run of the same function under `linMeaning`, field by
 field of `ExitOk`, and check `RspWithin` along the machine's run. Every premise is evaluated:
 `CodeIn` for the function's code, each field of `EntryOk` and of `MemView`, and the Lin run of
-`linMeaning`. The premise `CalleesRealise` rests on the machine model's trusted C entries, and
-the run checks it on the one call made, whose event and result agree with Lin's. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
+`linMeaning`. The premise `CalleesRealise` asks of `c_triple`, a symbol at a C entry, that Lin's
+call environment means what `cCallMeaning` gives, which the checks evaluate on sample calls. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
 `mp_rotate` without the cycle-breaking move, makes a check fail.
 -/
 
@@ -39,10 +40,10 @@ def oracle : Oracle := fun _ call => { result := call.args.foldl (· + ·) 1000,
 def cTriple : CEntry :=
   { addr := 0x5000, symbol := "c_triple", arity := 3, buffers := fun _ => { inputs := [], output := none } }
 
-/-- Lin's call environment, matching the C entry: `c_triple` is one event answered by the
-oracle. -/
+/-- Lin's call environment, matching the C entry: `c_triple` with three argument words is one
+event answered by the oracle. -/
 def calls : CallEnv 64 := fun sym world args mem =>
-  if sym == "c_triple" then
+  if sym == "c_triple" && args.length == 3 then
     let outcome := World.callExtern oracle world
       { name := .cfn sym, args := args.map (·.toNat), bytesIn := [] }
     some { results := [BitVec.ofNat 64 outcome.answer.result], mem, world := outcome.world }
@@ -167,6 +168,28 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
   let world := (World.callExtern oracle [] { name := .cfn "c_sum8", args := [7], bytesIn := [] }).world
   ((calls "c_triple" world [1, 2, 3] (linMem [])).map fun out =>
     world.isPrefixOf out.world && out.mem.regions == (linMem []).regions) == some true
+
+/-- Whether two outcomes of a call agree on the result words, the events, the regions and the
+bytes below `0x9000`. -/
+def outcomeAgrees (one two : CallOutcome 64) : Bool :=
+  one.results == two.results && one.world == two.world && one.mem.regions == two.mem.regions &&
+    (List.range 0x9000).all fun a => one.mem.bytes a == two.mem.bytes a
+
+/-- `CalleesRealise.realiseC` at one call: when Lin's call environment gives an outcome, the call
+of the C entry at the symbol's address gives the same one. -/
+def realiseCHolds (calls : CallEnv 64) (entry : CEntry) (sym : String) (world : World)
+    (args : List (BitVec 64)) (mem : Memory) : Bool :=
+  match calls sym world args mem with
+  | some out => match cCallMeaning oracle entry world args mem with
+    | some out' => outcomeAgrees out out'
+    | none => false
+  | none => true
+
+-- `calls` means at `c_triple` what a call of its C entry means, as `CalleesRealise.realiseC`
+-- asks, and gives nothing for a call with the wrong number of words.
+#guard realiseCHolds calls cTriple "c_triple" [] [1, 2, 3] (linMem [])
+#guard realiseCHolds calls cTriple "c_triple" [] [1, 2] (linMem [])
+#guard (cEntryAt (env []) 0x5000).map (·.symbol) == some "c_triple"
 
 -- `mp_rotate(1, 2, 3)` returns `c_triple(3, 1, 2)`, which the oracle answers as 1006.
 #guard exampleHolds rotate [1, 2, 3]
