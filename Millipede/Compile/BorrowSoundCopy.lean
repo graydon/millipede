@@ -49,8 +49,7 @@ theorem held_of_mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} {v : Va
   obtain ⟨h', _, hx⟩ := List.mem_flatMap.mp hx
   split at hx <;> simp_all
 
-/-- Two references of one value that overlap are one reference, because the references a value
-holds are apart. -/
+/-- Two overlapping references of one value are one, because a value's references are apart. -/
 theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : Held}, x ∈ l → y ∈ l →
     x.span.touches y.span = true → x = y
   | [], _, _, _, hx, _, _ => by simp at hx
@@ -86,8 +85,7 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
     (h : CopyOk g st lvl ty targets) {v : Val} (hcell : st.cellAt (g.base + lvl) = some v) :
     (g.value ty targets).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push v) := by
   show (g.pushed ⟨ty, .local, targets, v⟩).Inv _ _
-  have hinv := h.inv
-  have hlen := hinv.len
+  have hinv := h.inv; have hlen := hinv.len
   have hlvl : lvl < g.ctx.vars.length := Ghost.varTy_lt h.varTy
   have hvmem : v ∈ st.cells := by
     unfold State.cellAt at hcell; split at hcell <;> grind [List.mem_of_getElem?]
@@ -157,8 +155,7 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
 
 /-! ## Atoms -/
 
-/-- A copy of a variable keeps the invariant: a copy of a variable without references holds
-none, and a copy of one with references meets `CopyOk`. -/
+/-- A copy of a variable keeps the invariant: it holds no reference, or it meets `CopyOk`. -/
 theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   intro g st _ hgood
   refine ⟨by simp [cvisits, hgood], fun out hout => ?_⟩

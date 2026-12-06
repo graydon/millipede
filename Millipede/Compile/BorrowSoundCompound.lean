@@ -77,8 +77,7 @@ theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extra : Lis
 
 /-! ## What the checker computes depends only on the number of variables -/
 
-/-- What the checker computes about the levels of variables depends only on how many are in
-scope. -/
+/-- The levels the checker computes depend only on how many variables are in scope. -/
 theorem level_congr {c c' : Check.Ctx} (h : c.vars.length = c'.vars.length) (idx : Nat) :
     level c idx = level c' idx := by
   simp [level, h]
@@ -182,10 +181,8 @@ theorem typeOf_seq {c : Check.Ctx} {a b : Exp} {t : Option Ty}
 the second live after it, and its value is popped before the second runs. -/
 theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b) :
     Keeps ctx (.seq a b) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
+  obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨⟨ta, hta⟩, hseqT⟩ := typeOf_seq ht
   have hseqB : borrowExp g.borrowCtx g.loans g.liveAfter (.seq a b) =
       borrowExp g.borrowCtx g.loans g.liveAfter b := by
@@ -202,12 +199,10 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
         ∀ out, b.eval ctx st' = some out → g.post (.seq a b) out = true := by
     intro v st' hev
     obtain ⟨ty, tgs, htyA, _, hinv⟩ := post_normal.mp (hpostA _ hev)
-    have hpop : ga.Inv (ga.liveAfter ++ [g.ctx.vars.length]) st' :=
-      Ghost.inv_pop (g := ga) (extra := tgs.map (⟨g.ctx.vars.length, ·⟩)) (by simp [ga])
-        (fun l hl => (hgood.inv.scope l hl).1) hinv
     have := hkb g st' (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls)
-      (good_iff.mpr ⟨(hpop.mono fun _ => List.mem_append_left _).ofWithLive,
-        ⟨t, hseqT ty htyA ▸ ht⟩, ⟨targets, hseqB ▸ hb⟩⟩)
+      (good_iff.mpr ⟨((Ghost.inv_pop (g := ga) (extra := tgs.map (⟨g.ctx.vars.length, ·⟩))
+        (by simp [ga]) (fun l hl => (hgood.inv.scope l hl).1) hinv).mono fun _ =>
+          List.mem_append_left _).ofWithLive, ⟨t, hseqT ty htyA ▸ ht⟩, ⟨targets, hseqB ▸ hb⟩⟩)
     exact ⟨this.1, fun out hout => post_congr out (hseqT ty htyA) hseqB ▸ this.2 out hout⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons, List.mem_append] at hcv
@@ -365,8 +360,7 @@ theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State}
   cases sig with
   | normal v =>
     obtain ⟨ty, targets, hty, hbr, hinv⟩ := post_normal.mp h
-    cases hty.symm.trans htB
-    cases hbr.symm.trans hxB
+    cases hty.symm.trans htB; cases hbr.symm.trans hxB
     refine post_normal.mpr ⟨ty, t', hsame ty rfl, ht', ?_⟩
     have hold := hgood.inv.scope
     have hroots := borrowExp_le e (fun l hl => (hold l hl).2) ht'
@@ -393,15 +387,12 @@ theorem expectAtom_bind {c : Check.Ctx} {a : Atom} {ty : Ty} {what : String} {α
 
 /-! ## `if` -/
 
-/-- An `if` keeps the invariant when its branches do, because each branch is a `Branch` of
-it. -/
+/-- An `if` keeps the invariant when its branches, each a `Branch` of it, do. -/
 theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b) :
     Keeps ctx (.ite cond a b) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
   -- the checks of an `if` are those of its branches, joined
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht)
   obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'
   have hj := join_ok hj
@@ -500,16 +491,13 @@ theorem borrowCases_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
 
 /-! ## `match` on numerals -/
 
-/-- A `match` on numerals keeps the invariant when its arms and its default do, because each of
-them is a `Branch` of it. -/
+/-- A `match` on numerals keeps the invariant when its arms and default, its `Branch`es, do. -/
 theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpList) (dflt : Exp)
     (harms : KeepsArms ctx arms) (hkd : Keeps ctx dflt) :
     Keeps ctx (.switch scrut cases arms dflt) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
   -- the checks of a `match` are those of its arms and its default, joined
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨s, hs, ht'⟩ := bind_eq_ok ht
   split at ht'
   case h_2 => exact absurd ht' throw_ne_ok
@@ -565,12 +553,10 @@ theorem Ghost.Inv.pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {live : List
 the counter, which holds no reference, and pops it and the body's value afterwards. -/
 theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
     (hkb : Keeps ctx body) : Keeps ctx (.loop ty lo hi limit body) := by
-  intro g st hcalls hgood
-  have hgood := good_iff.mp hgood
+  intro g st hcalls hgood; have hgood := good_iff.mp hgood
   have hcb : CallsRefFree ctx body := callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls
   -- the checks of a loop check its body, with the counter pushed, and give `()` and no places
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
+  obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   have ht' := expectAtom_bind (expectAtom_bind ht)
   split at ht'
   case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
