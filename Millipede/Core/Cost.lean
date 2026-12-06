@@ -149,9 +149,10 @@ def Fn.stackBound (frameBytes : Nat) (f : Fn) : StackBound :=
 
 /-! ## The steps of a run stay within the bound -/
 
-/-- Writing a path keeps the step count. -/
-theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
-    st'.steps = st.steps := by
+/-- Every state that writing a path gives keeps the step count. -/
+theorem State.set_steps {st : State} {path : Path} {v : Val} :
+    ∀ st' ∈ st.set path v, st'.steps = st.steps := by
+  intro st' (h : st.set path v = some st')
   unfold State.set at h
   split at h
   · split at h
@@ -183,11 +184,12 @@ theorem Exp.stepBound_unfold (width : Width) (e : Exp) :
     e.stepBound width = e.localBound .unit width := rfl
 
 mutual
-/-- The steps of a run of a term stay within its step bound. The proof follows `Exp.eval` arm by
-arm: a node adds one step, a choice adds the steps of the branch taken, which are within the
-larger bound, and a loop adds the steps of at most `limit` iterations. -/
-theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
-    (h : e.eval ctx st = some out) : out.state.steps ≤ st.steps + e.stepBound ctx.width := by
+/-- Every outcome of a run of a term from `st` stays within the term's step bound. The proof
+follows `Exp.eval` arm by arm: a node adds one step, a choice adds the steps of the branch taken,
+which are within the larger bound, and a loop adds the steps of at most `limit` iterations. -/
+theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
+    ∀ out ∈ e.eval ctx st, out.state.steps ≤ st.steps + e.stepBound ctx.width := by
+  intro out (h : e.eval ctx st = some out)
   cases e with
   | letIn ty bound body =>
     simp only [Exp.eval] at h
@@ -209,7 +211,7 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
     · split at h
       · obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
         have h1 := Exp.eval_steps_le ctx rhs _ _ (by assumption)
-        simp [State.set_steps hset, Outcome.value, State.tick,
+        simp [State.set_steps _ hset, Outcome.value, State.tick,
           Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
           at h1 ⊢
         omega
@@ -289,10 +291,11 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) (out : Outcome)
         Exp.localBound, CostModel.unit, Exp.stepBound_unfold]
     all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
     all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
-/-- The steps of a run of an arm stay within the largest bound of the arms. -/
-theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State)
-    (out : Outcome) (h : arms.evalArm ctx k st = some out) :
-    out.state.steps ≤ st.steps + arms.localBound .unit ctx.width := by
+/-- Every outcome of a run of arm `k` from `st` stays within the largest bound of the arms. -/
+theorem ExpList.evalArm_steps_le (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State) :
+    ∀ out ∈ arms.evalArm ctx k st,
+      out.state.steps ≤ st.steps + arms.localBound .unit ctx.width := by
+  intro out (h : arms.evalArm ctx k st = some out)
   cases arms with
   | nil => cases h
   | cons arm rest =>
