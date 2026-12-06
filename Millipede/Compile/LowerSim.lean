@@ -216,21 +216,13 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64),
         readBytes_length, written, beq_self_eq_true, Bool.and_self]
 
-/-- How `lower` lowers `return`: the code that finds the atom, then `emitReturn`. -/
-theorem lowered_ret {a : Atom} {low : Lowered}
-    (h : lowerExp low.scope (.ret a) low.dest low.before = .ok (low.code, low.after)) :
-    ∃ code src ty mid ret, atomSrc low.scope a low.before = .ok ((code, src, ty), mid) ∧
-      emitReturn low.scope src mid = .ok (ret, low.after) ∧
-      low.code = .seq (.tick 1) (.seq code ret) := by
-  simp only [lowerExp, M.bind_ok, M.pure_ok] at h
-  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, eq, rfl⟩ := h
-  exact ⟨code, src, ty, mid, ret, srcOk, retOk, eq.symm⟩
-
 /-- `return` simulates: its code finds the atom and returns words that represent its value, with
 `Inv` kept, so it finishes as Core's `return` does. -/
 theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk target st fst out before eval
-  obtain ⟨code, src, ty, mid, ret, srcOk, retOk, lowCode⟩ := lowered_ret before.lowered
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
+  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := lowered
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
   obtain ⟨v, value, rfl⟩ := eval
   rw [before.inv.runOk.coreWidth] at value
@@ -243,7 +235,7 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   obtain ⟨vals, fst₂, ends, returns, inv₂⟩ := emitReturn_ends
     ⟨inv, found, before.agrees.resultClass, (grows_atomSrc _ _ _ _ _ srcOk).slots⟩ retOk
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
-  exact ⟨fuel, by rw [lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
+  exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
 
 /-! ## The open constructs and the composition -/
 
