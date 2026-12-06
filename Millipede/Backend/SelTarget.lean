@@ -578,7 +578,7 @@ are dead after the instruction and not callee-saved, besides those it gives back
 def RegOk (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state next : t.State) (r : t.Reg) :
     Prop :=
   r ∈ t.spotRegs dst ∨ r ∈ t.kit.conv.scratch ∨ (r ∈ t.kit.conv.reserved ∧ r ≠ t.sp) ∨
-    (ctx.live.liveAfterAt pc (t.kit.regNum r) = false ∧ r ∉ t.kit.conv.calleeSaved) ∨
+    (ctx.live.liveAfterAt pc (ctx.regNum r) = false ∧ r ∉ t.kit.conv.calleeSaved) ∨
     t.regs next r = t.regs state r
 
 /-- The frame words a pattern that writes `dst` may change: its destination's and the save slots. -/
