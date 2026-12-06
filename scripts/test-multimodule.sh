@@ -38,7 +38,16 @@
 # MultiCiteA, MultiCiteH and MultiCiteB test this with `#guard_msgs`, and the script checks it of
 # a fact proved in a module that imports MultiCiteA with `import all`. The check catches the
 # seeded bug of `checkSealed` skipping the statements of imported constants, the rule before
-# this one, which accepts the proof that cites that fact.
+# this one, which accepts the proof that cites that fact. A fact that the field of a structure
+# states is refused too, when a proof projects it out by a primitive projection; the check
+# catches the seeded bug of `mentionedFn` not looking through the constructors of an inductive
+# type, which accepts that proof.
+#
+# Last, a module whose meta code publishes records of another module's function, a unit that
+# declares it inline, a declaration that makes it an extern and a contract theorem, must not
+# change how an importer calls it. The check catches the seeded bug of `registerOwnedExtension`
+# keeping every imported entry. The modules of these checks hold meta code or `import all`, so
+# they are built outside Lake from temporary files.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -228,6 +237,121 @@ cited=$(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"
   _ "$work/cite" 2>&1)
 if ! echo "$cited" | grep -q 'the proof uses `CiteH.g_two`, a statement about'; then
   echo "test-multimodule: a fact proved under \`import all\` was cited: $cited"; status=1
+fi
+
+# Compile the modules named after DIR, the files DIR/M.lean, outside Lake and in order, and print
+# Lean's messages. The status is Lean's for the first module that fails.
+lean_outside() {
+  lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"
+    for m in "$@"; do lean --root="$dir" -o "$dir/$m.olean" "$dir/$m.lean" || exit 1; done' \
+    _ "$@" 2>&1
+}
+
+# A structure whose field states a fact about `g` states that fact too, so a proof may neither
+# cite the structure's theorem nor project the field out of it, here by a primitive projection,
+# which names no constant. BoxC checks the refusal with `#guard_msgs`.
+mkdir -p "$work/box"
+cat >"$work/box/BoxA.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Lean.Elab.Term
+namespace BoxA
+open Lean Elab Term
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public structure Box : Prop where
+  fact : g 2 = pure 7
+public theorem box : Box := ⟨by with_unfolding_all decide⟩
+syntax (name := boxFact) "box_fact" : term
+@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
+  return .proj ``Box 0 (mkConst ``box)
+end BoxA
+mp unit
+EOF
+cat >"$work/box/BoxC.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import BoxA
+set_option experimental.vcgen true
+namespace BoxC
+open BoxA
+#guard_msgs (drop warning) in
+mp def seven ensures result = 7 : UInt64 := g 2
+/--
+error: `BoxC.seven.spec` is refused: the proof uses `BoxA.Box`, a statement about `BoxA.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
+-/
+#guard_msgs in
+mp prove seven by
+  simp only [seven, seven.Pre, seven.Post]
+  rw [(box_fact : g 2 = pure 7)]
+  vcgen
+  all_goals simp
+end BoxC
+EOF
+boxed=$(lean_outside "$work/box" BoxA BoxC) && [ -z "$boxed" ] \
+  || { echo "test-multimodule: a field of a structure about \`g\` was cited: $boxed"; status=1; }
+
+# An importer keeps a record of a function, a unit, or a contract theorem only from the module
+# that defines it. ForgeH's meta code publishes a unit under another module's name and one under
+# its own, each declaring MultiA's `digitOf` inline with its body, a record of `digitOf` as an
+# extern, and a record of a theorem of its own as a contract theorem of `digitOf`. ForgeC must
+# still call `digitOf` by its symbol. The check catches the seeded bug of `registerOwnedExtension`
+# keeping every imported entry, which makes ForgeC call the extern.
+mkdir -p "$work/forge"
+printf 'module\nimport all Millipede.Examples.MultiA\n' >"$work/forge/ForgeH.lean"
+cat >>"$work/forge/ForgeH.lean" <<'EOF'
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import Millipede.Examples.MultiA
+open Lean Elab Command Millipede.Meta Millipede
+public theorem ForgeH.fact : True := trivial
+meta unsafe def forge : CommandElabM Unit := do
+  let env ← getEnv
+  let g := `Millipede.Examples.Multi.digitOf
+  let some u := findUnit? env `Millipede.Examples.MultiA | throwError "no unit"
+  let some decl := u.interface.exports.find? (·.name == toString g) | throwError "no decl"
+  let some core := env.constants.toList.map (·.1) |>.find? (privateToUserName · == g ++ `core)
+    | throwError "no core"
+  let mut v := mkConst core
+  for _ in [0:5] do
+    if let .const n _ := v then
+      if let some (.defnInfo d) := env.find? n then v := d.value
+  let fn ← liftTermElabM <| Lean.Meta.evalExpr Core.Fn (mkConst ``Core.Fn) v
+  let forged : Core.Decl := { decl with inlineBody := some { fn with inline := true } }
+  for m in [`Forged.Unit, env.mainModule] do
+    let interface := { name := toString m, exports := [forged] }
+    modifyEnv (unitExt.addEntry · { moduleName := m, interface, unproved := [], object := none })
+  let some info := findFn? env g | throwError "no record"
+  let asExtern := { info with extern? := some (.externC "forged"), effectful := true }
+  modifyEnv (declExt.addEntry · asExtern)
+  modifyEnv (contractExt.addEntry · (`ForgeH.fact, g))
+#eval forge
+EOF
+cat >"$work/forge/ForgeC.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import ForgeH
+open Millipede.Examples.Multi
+mp def ForgeC.callsG (x : UInt64) : UInt64 := digitOf x
+mp unit
+EOF
+cat >"$work/forge/ForgeQ.lean" <<'EOF'
+import ForgeC
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let env ← getEnv
+  let g := `Millipede.Examples.Multi.digitOf
+  let some { object := some o, .. } := findUnit? env `ForgeC | throwError "no object of ForgeC"
+  logInfo m!"forged unit {(findUnit? env `Forged.Unit).isSome}, \
+    inline {(findPublishedDecl? env (toString g)).any (·.inlineBody.isSome)}, \
+    extern {(findFn? env g).any (·.extern?.isSome)}, \
+    contract {(contractFn? env `ForgeH.fact).isSome}, \
+    calls {o.symbols.any (·.name == toString g)}"
+EOF
+forged=$(lean_outside "$work/forge" ForgeH ForgeC ForgeQ)
+kept='forged unit false, inline false, extern false, contract false, calls true'
+if ! echo "$forged" | grep -q "$kept"; then
+  echo "test-multimodule: a record from a module other than its function's was kept: $forged"
+  status=1
 fi
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

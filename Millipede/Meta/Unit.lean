@@ -58,27 +58,29 @@ structure PublishedUnit where
 /-- The extension of published units, by module. An importing module sees the interface of each
 unit, and only a file that only links sees the object too, so an edit of a body that keeps
 the declarations leaves the public part of the module, and so every ordinary importer, as it
-was. -/
+was. An importer keeps a unit only from the module that compiled it. -/
 initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap PublishedUnit) ←
-  registerSimplePersistentEnvExtension {
+  registerOwnedExtension {
     addEntryFn := fun m unit => m.insert unit.moduleName unit
-    addImportedFn := fun mods =>
-      mods.foldl (fun m es => es.foldl (fun m unit => m.insert unit.moduleName unit) m) {}
+    addImportedFn := fun _ => {}
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
         entries.toArray.map fun unit => { unit with object := none }
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
-  }
+  } fun _ m unit => unit.moduleName == m
 
 /-- The published unit of the module `moduleName`, if one is visible. -/
 def findUnit? (env : Environment) (moduleName : Name) : Option PublishedUnit :=
   (unitExt.getState env).find? moduleName
 
-/-- The declaration of the function with symbol `sym` among the interfaces of the units visible
-from the current module. -/
-def findPublishedDecl? (env : Environment) (sym : String) : Option Decl :=
-  (unitExt.getState env).foldl (init := none) fun found _ unit =>
-    found <|> Decl.find? unit.interface.exports sym
+/-- The declaration of the imported function with symbol `sym`, from the interface of the unit of
+the module that defines the function, whatever another unit declares under that symbol. -/
+def findPublishedDecl? (env : Environment) (sym : String) : Option Decl := do
+  let (_, info) ← (declExt.getState env).toList.find? fun (_, info) =>
+    info.extern?.isNone && info.sym == sym
+  let idx ← env.getModuleIdxFor? (info.name ++ `sig)
+  let unit ← findUnit? env env.header.moduleNames[idx.toNat]!
+  Decl.find? unit.interface.exports sym
 
 /-- The declarations of the functions that a module imports, from the interfaces of the units of
 the modules that define them. -/
