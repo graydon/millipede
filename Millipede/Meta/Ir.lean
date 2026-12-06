@@ -1,0 +1,354 @@
+module
+
+public import Lean
+public import Millipede.Core.Syntax
+public meta import Millipede.Core.Syntax
+
+/-!
+# The elaborator's typed body and its Core term
+
+`mp def` reads a body in two steps. It first checks the body's syntax and builds a typed body, a
+tree of `Ex` expressions and `St` statements in which every variable is named by a unique id and
+every operation knows its scalar type. From the typed body it then builds both the Core term and
+the normal form, so the two are made from one source and neither is extracted from the other.
+
+This file defines the typed body and `coreOfBody`, which builds the Core term in administrative
+normal form. Every operand that is not a variable or a literal is bound to a fresh variable by
+a `let`, whose scope is the operation alone, so the binders that the translation adds never
+cover a statement that follows. Variables are first numbered by de Bruijn levels, the depth at
+which they are bound, and a last pass turns each level into an index.
+-/
+
+@[expose] public meta section
+
+namespace Millipede.Meta
+
+open Lean
+open Millipede.Core
+
+deriving instance ToExpr for Core.Scalar
+deriving instance ToExpr for Core.Atom
+deriving instance ToExpr for Core.BinOp
+deriving instance ToExpr for Core.CheckedOp
+deriving instance ToExpr for Core.UnOp
+deriving instance ToExpr for Core.Callee
+deriving instance ToExpr for Core.Ty, Core.TyList
+deriving instance ToExpr for Core.Sig
+deriving instance ToExpr for Core.Place, Core.Exp, Core.ExpList
+deriving instance Repr for Core.Place, Core.Exp, Core.ExpList
+deriving instance ToExpr for Core.Fn
+deriving instance Repr for Core.Fn
+
+instance : Inhabited Exp := ⟨.atom .unit⟩
+instance : Inhabited Fn := ⟨{ name := "", sig := default, body := default }⟩
+
+/-- A Millipede type as the elaborator sees it: its Core shape together with the names of the
+Lean declarations behind it, which the normal form needs. -/
+inductive MTy where
+  /-- `Unit` -/
+  | unit
+  /-- a scalar -/
+  | scalar (s : Scalar)
+  /-- `Arr elem len` -/
+  | arr (elem : MTy) (len : Nat)
+  /-- a structure declared with `deriving Data`, with its fields in order -/
+  | struct (decl : Name) (fields : List (Name × MTy))
+  /-- an enum declared with `deriving Data`, with each constructor's optional field -/
+  | enum (decl : Name) (ctors : List (Name × Option MTy))
+  /-- `Result err ok` -/
+  | result (err ok : MTy)
+  /-- `a × b` -/
+  | pair (a b : MTy)
+  /-- `&t` or `&mut t` -/
+  | ref (exclusive : Bool) (target : MTy)
+  deriving BEq, Inhabited, Repr
+
+namespace MTy
+
+/-- `UInt64` -/
+abbrev u64 : MTy := .scalar .u64
+/-- `UInt8` -/
+abbrev u8 : MTy := .scalar .u8
+/-- `Bool` -/
+abbrev bool : MTy := .scalar .bool
+/-- `usize` -/
+abbrev usize : MTy := .scalar .usize
+
+/-- The Core type of a Millipede type. -/
+partial def core : MTy → Ty
+  | .unit => .unit
+  | .scalar s => .scalar s
+  | .arr elem len => .arr elem.core len
+  | .struct _ fields => .struct (TyList.ofList (fields.map (·.2.core))) false
+  | .enum _ ctors => .enum (TyList.ofList (ctors.map fun c => (c.2.map core).getD .unit)) false
+  | .result err ok => Ty.result err.core ok.core
+  | .pair a b => Ty.pair a.core b.core
+  | .ref exclusive target => .ref exclusive target.core
+
+/-- The Lean type that stands for a Millipede type in the normal form. A reference stands for
+the type of its target. -/
+partial def lean : MTy → MetaM Term
+  | .unit => `(Unit)
+  | .scalar .u64 => `(UInt64)
+  | .scalar .u8 => `(UInt8)
+  | .scalar .bool => `(Bool)
+  | .scalar .usize => pure (mkCIdent `Millipede.usize)
+  | .arr elem len => do `($(mkCIdent `Millipede.Arr) $(← elem.lean) $(quote len))
+  | .struct decl _ => pure (mkCIdent decl)
+  | .enum decl _ => pure (mkCIdent decl)
+  | .result err ok => do `($(mkCIdent `Millipede.Result) $(← err.lean) $(← ok.lean))
+  | .pair a b => do `($(← a.lean) × $(← b.lean))
+  | .ref _ target => target.lean
+
+/-- How a Millipede type is written in a message. -/
+partial def display : MTy → String
+  | .unit => "Unit"
+  | .scalar .u64 => "UInt64"
+  | .scalar .u8 => "UInt8"
+  | .scalar .bool => "Bool"
+  | .scalar .usize => "usize"
+  | .arr elem len => s!"Arr {elem.display} {len}"
+  | .struct decl _ => toString decl
+  | .enum decl _ => toString decl
+  | .result err ok => s!"Result {err.display} {ok.display}"
+  | .pair a b => s!"{a.display} × {b.display}"
+  | .ref true target => s!"&mut {target.display}"
+  | .ref false target => s!"&{target.display}"
+
+end MTy
+
+mutual
+/-- A typed expression of a body. Variables are named by unique ids, which `coreOfBody` turns into
+de Bruijn indices. -/
+inductive Ex where
+  /-- the variable with unique id `id` -/
+  | var (id : Nat) (name : Name) (ty : MTy)
+  /-- a numeral of a scalar type -/
+  | lit (s : Scalar) (value : Nat)
+  /-- `()` -/
+  | unit
+  /-- a binary operation on operands of scalar type `s` -/
+  | bin (op : BinOp) (s : Scalar) (lhs rhs : Ex)
+  /-- a checked operation `+?`, `-?` or `*?`, whose value is a `Result Unit s` -/
+  | checked (op : CheckedOp) (s : Scalar) (lhs rhs : Ex)
+  /-- a unary operation on an operand of scalar type `s` with a result of scalar type `res` -/
+  | un (op : UnOp) (s res : Scalar) (arg : Ex)
+  /-- `a && b`, which evaluates `b` only when `a` is true -/
+  | and (lhs rhs : Ex)
+  /-- `a || b`, which evaluates `b` only when `a` is false -/
+  | or (lhs rhs : Ex)
+  /-- `min e n` of a scalar `e` and a numeral, the bound of a loop known only at run time -/
+  | minLit (arg : Ex) (s : Scalar) (n : Nat)
+  /-- read a place -/
+  | read (p : Pl)
+  /-- a structure, a pair or an array built from its fields or elements -/
+  | mk (ty : MTy) (args : List Ex)
+  /-- the call of an earlier `mp def`; `fn` is its normal form, `sym` its symbol -/
+  | call (fn : Name) (sym : String) (sig : Sig) (args : List Ex) (res : MTy)
+  /-- an `if` expression with a value -/
+  | ite (cond : Ex) (thenBranch elseBranch : Ex) (ty : MTy)
+
+/-- A typed place: a variable, a field of a place or an element of an array place. -/
+inductive Pl where
+  /-- a variable -/
+  | var (id : Nat) (name : Name) (ty : MTy)
+  /-- field `k`, named `fname`, of a structure place -/
+  | field (base : Pl) (k : Nat) (fname : Name) (ty : MTy)
+  /-- element `index` of an array place -/
+  | index (base : Pl) (index : Ex) (ty : MTy)
+end
+
+/-- A typed statement of a body. A `letDecl` binds its variable for the statements that follow it
+in the same block, and the value of a block is the value of its last statement. -/
+inductive St where
+  /-- `let x := rhs` or `let mut x := rhs` -/
+  | letDecl (id : Nat) (name : Name) (ty : MTy) (mutable : Bool) (rhs : Ex)
+  /-- assignment of a place -/
+  | assign (p : Pl) (rhs : Ex)
+  /-- an `if` statement -/
+  | ite (cond : Ex) (thenBlock elseBlock : List St)
+  /-- `for x in lo...<hi do body` over a counter of type `s`; `limit` bounds `hi` and so the
+  number of iterations -/
+  | loop (id : Nat) (name : Name) (s : Scalar) (lo hi : Ex) (limit : Nat) (body : List St)
+  /-- `break` -/
+  | brk
+  /-- `continue` -/
+  | cont
+  /-- `return e` -/
+  | ret (e : Ex)
+  /-- an expression, whose value is the block's value when it comes last -/
+  | expr (e : Ex)
+  deriving Inhabited
+
+
+mutual
+/-- The type of a typed expression. -/
+partial def Ex.ty : Ex → MTy
+  | .var _ _ ty => ty
+  | .lit s _ => .scalar s
+  | .unit => .unit
+  | .bin op s _ _ =>
+    match op with
+    | .eq | .ne | .lt | .le => .bool
+    | _ => .scalar s
+  | .checked _ s _ _ => .result .unit (.scalar s)
+  | .un _ _ res _ => .scalar res
+  | .and .. | .or .. => .bool
+  | .minLit _ s _ => .scalar s
+  | .read p => p.ty
+  | .mk ty _ => ty
+  | .call _ _ _ _ res => res
+  | .ite _ _ _ ty => ty
+
+/-- The type of a typed place. -/
+partial def Pl.ty : Pl → MTy
+  | .var _ _ ty => ty
+  | .field _ _ _ ty => ty
+  | .index _ _ ty => ty
+end
+
+/-! ## Building the Core term -/
+
+/-- The state of the Core translation at one point of a body: the depth of the Core context and
+the level of each variable in scope, by unique id. -/
+structure GenEnv where
+  /-- the number of variables bound around this point, temporaries included -/
+  depth : Nat
+  /-- the de Bruijn level of each variable of the body in scope, by unique id -/
+  levels : Std.HashMap Nat Nat
+
+namespace GenEnv
+
+/-- The environment inside one more binder, which binds a temporary. -/
+def push (g : GenEnv) : GenEnv := { g with depth := g.depth + 1 }
+
+/-- The environment inside one more binder, which binds the variable with unique id `id`. -/
+def bind (g : GenEnv) (id : Nat) : GenEnv :=
+  { depth := g.depth + 1, levels := g.levels.insert id g.depth }
+
+/-- The level of the variable with unique id `id`. -/
+def level (g : GenEnv) (id : Nat) : Nat := g.levels.getD id 0
+
+end GenEnv
+
+/-- The `Bool` literal for `b`. -/
+def boolAtom (b : Bool) : Atom := .lit .bool (if b then 1 else 0)
+
+mutual
+/-- Build the Core term of an expression whose operands are bound by `let`s around it. Variables
+are numbered by level. -/
+partial def genExp (g : GenEnv) : Ex → Exp
+  | .var id _ _ => .atom (.var (g.level id))
+  | .lit s n => .atom (.lit s n)
+  | .unit => .atom .unit
+  | .bin op s a b => genAtom g a fun g a => genAtom g b fun _ b => .bin op s a b
+  | .checked op s a b => genAtom g a fun g a => genAtom g b fun _ b => .checked op s a b
+  | .un op s _ a => genAtom g a fun _ a => .un op s a
+  | .and a b => genAtom g a fun g a => .ite a (genExp g b) (.atom (boolAtom false))
+  | .or a b => genAtom g a fun g a => .ite a (.atom (boolAtom true)) (genExp g b)
+  | .minLit a s n =>
+    genAtom g a fun g a =>
+      .letIn .bool (.bin .lt s a (.lit s n)) (.ite (.var g.depth) (.atom a) (.atom (.lit s n)))
+  | .read p => genPlace g p fun _ p => .read p
+  | .mk ty args => genAtoms g args fun _ args => .mk ty.core args
+  | .call _ sym sig args _ => genAtoms g args fun _ args => .call (.fn sym) sig args
+  | .ite c a b _ => genAtom g c fun g c => .ite c (genExp g a) (genExp g b)
+
+/-- Bind an expression to an atom: a variable or literal is its own atom, and anything else is
+bound by a `let` around the term that `k` builds. -/
+partial def genAtom (g : GenEnv) (e : Ex) (k : GenEnv → Atom → Exp) : Exp :=
+  match e with
+  | .var id _ _ => k g (.var (g.level id))
+  | .lit s n => k g (.lit s n)
+  | .unit => k g .unit
+  | _ => .letIn e.ty.core (genExp g e) (k g.push (.var g.depth))
+
+/-- Bind a list of expressions to atoms, left to right. -/
+partial def genAtoms (g : GenEnv) : List Ex → (GenEnv → List Atom → Exp) → Exp
+  | [], k => k g []
+  | e :: es, k => genAtom g e fun g a => genAtoms g es fun g as => k g (a :: as)
+
+/-- Build the Core place of a typed place, binding its indices to atoms. -/
+partial def genPlace (g : GenEnv) (p : Pl) (k : GenEnv → Place → Exp) : Exp :=
+  match p with
+  | .var id _ _ => k g (.var (g.level id))
+  | .field base n _ _ => genPlace g base fun g base => k g (.field base n)
+  | .index base i _ => genPlace g base fun g base => genAtom g i fun g i => k g (.index base i)
+end
+
+mutual
+/-- Build the Core term of a block, whose value is the value of its last statement. -/
+partial def genBlock (g : GenEnv) : List St → Exp
+  | [] => .atom .unit
+  | .letDecl id _ ty _ rhs :: rest => .letIn ty.core (genExp g rhs) (genBlock (g.bind id) rest)
+  | [s] => genStmt g s
+  | s :: rest => .seq (genStmt g s) (genBlock g rest)
+
+/-- Build the Core term of one statement other than a `let`. -/
+partial def genStmt (g : GenEnv) : St → Exp
+  | .letDecl .. => .atom .unit
+  | .assign p rhs => genPlace g p fun g p => .assign p (genExp g rhs)
+  | .ite c thenBlock elseBlock =>
+    genAtom g c fun g c => .ite c (genBlock g thenBlock) (genBlock g elseBlock)
+  | .loop id _ s lo hi limit body =>
+    genAtom g lo fun g lo => genAtom g hi fun g hi => .loop s lo hi limit (genBlock (g.bind id) body)
+  | .brk => .brk
+  | .cont => .cont
+  | .ret e => genAtom g e fun _ a => .ret a
+  | .expr e => genExp g e
+end
+
+/-- Turn a level into an index at depth `depth`. -/
+def levelToIndex (depth level : Nat) : Nat := depth - 1 - level
+
+/-- Turn the levels of an atom into indices. -/
+def atomIdx (depth : Nat) : Atom → Atom
+  | .var level => .var (levelToIndex depth level)
+  | a => a
+
+mutual
+/-- Turn the levels of a place into indices. -/
+partial def placeIdx (d : Nat) : Place → Place
+  | .var level => .var (levelToIndex d level)
+  | .field base k => .field (placeIdx d base) k
+  | .index base i => .index (placeIdx d base) (atomIdx d i)
+  | .deref base => .deref (placeIdx d base)
+
+/-- Turn the levels of a term into indices, counting the binders passed on the way down. -/
+partial def expIdx (d : Nat) : Exp → Exp
+  | .atom a => .atom (atomIdx d a)
+  | .bin op s a b => .bin op s (atomIdx d a) (atomIdx d b)
+  | .checked op s a b => .checked op s (atomIdx d a) (atomIdx d b)
+  | .un op s a => .un op s (atomIdx d a)
+  | .read p => .read (placeIdx d p)
+  | .borrow x p => .borrow x (placeIdx d p)
+  | .borrow2 p q => .borrow2 (placeIdx d p) (placeIdx d q)
+  | .slice x p lo hi => .slice x (placeIdx d p) (atomIdx d lo) (atomIdx d hi)
+  | .len p => .len (placeIdx d p)
+  | .mk ty args => .mk ty (args.map (atomIdx d))
+  | .ctor ty tag a => .ctor ty tag (atomIdx d a)
+  | .call c sig args => .call c sig (args.map (atomIdx d))
+  | .letIn ty bound body => .letIn ty (expIdx d bound) (expIdx (d + 1) body)
+  | .assign p rhs => .assign (placeIdx d p) (expIdx d rhs)
+  | .seq a b => .seq (expIdx d a) (expIdx d b)
+  | .ite c a b => .ite (atomIdx d c) (expIdx d a) (expIdx d b)
+  | .matchEnum p arms => .matchEnum (placeIdx d p) (expsIdx (d + 1) arms)
+  | .switch a cases arms dflt => .switch (atomIdx d a) cases (expsIdx d arms) (expIdx d dflt)
+  | .loop s lo hi limit body => .loop s (atomIdx d lo) (atomIdx d hi) limit (expIdx (d + 1) body)
+  | .brk => .brk
+  | .cont => .cont
+  | .ret a => .ret (atomIdx d a)
+
+/-- Turn the levels of a list of terms into indices at one depth. -/
+partial def expsIdx (d : Nat) : ExpList → ExpList
+  | .nil => .nil
+  | .cons e es => .cons (expIdx d e) (expsIdx d es)
+end
+
+/-- The Core term of a body whose parameters have the unique ids `params`, first parameter
+first, so that the last parameter is index 0. -/
+def coreOfBody (params : List Nat) (body : List St) : Exp :=
+  let g : GenEnv := params.foldl GenEnv.bind { depth := 0, levels := {} }
+  expIdx params.length (genBlock g body)
+
+end Millipede.Meta

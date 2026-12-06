@@ -1,0 +1,232 @@
+module
+
+public import Std.Tactic.Do
+public import Std.WP
+
+/-!
+# The vocabulary of normal forms
+
+The normal form of an `mp def` is an ordinary Lean function in the `Option` monad, where `none`
+means that an obligation failed. This file holds the Lean types and operations that normal forms
+are written with: the size type `usize`, the array type `Arr`, `Result`, the checked versions of
+the partial operations, which return `none` when their obligation does not hold, and the range
+that a Millipede loop runs over. It also declares the surface syntax that Millipede adds to Lean's
+terms, such as `+%` and `&mut`.
+
+Each checked operation is tagged `@[spec]`, so `vcgen` unfolds it to a test whose failing branch
+turns the operation's obligation into a goal.
+-/
+
+@[expose] public section
+
+namespace Millipede
+
+/-- A size, length, index or offset. Its values are natural numbers, and the obligations of size
+arithmetic keep them at most `sizeMax`. -/
+abbrev usize := Nat
+
+/-- The largest size that every target holds in a word, `2^32 - 1`. An obligation on a size
+holds for every target when it holds for this bound. -/
+def sizeMax : Nat := 2 ^ 32 - 1
+
+/-- `Arr α n`, the array of `n` elements of type `α`. -/
+abbrev Arr (α : Type) (n : Nat) := Vector α n
+
+/-- `Result ε α`, either `ok a` or `err e`. It is linear in Millipede, so a value of it must be
+used exactly once. -/
+inductive Result (ε α : Type) where
+  /-- a result -/
+  | ok (a : α)
+  /-- an error -/
+  | err (e : ε)
+  deriving DecidableEq, Repr, Inhabited
+
+export Result (ok err)
+
+/-- A scalar type of Millipede, with its values read as natural numbers below `bound`. -/
+class Scalar (α : Type) where
+  /-- the natural number a value stands for -/
+  toNat : α → Nat
+  /-- one more than the largest value of the type -/
+  bound : Nat
+
+instance : Scalar UInt64 := ⟨UInt64.toNat, 2 ^ 64⟩
+instance : Scalar UInt8 := ⟨UInt8.toNat, 2 ^ 8⟩
+instance : Scalar usize := ⟨id, sizeMax + 1⟩
+
+/-! Each checked operation is tagged `@[spec]`, so `vcgen` unfolds it to a test whose failing
+branch makes the operation's obligation a goal. -/
+
+namespace Op
+
+/-- `a + b`, defined when the sum is below the type's bound. -/
+@[spec] def add {α : Type} [Scalar α] [Add α] (a b : α) : Option α :=
+  if Scalar.toNat a + Scalar.toNat b < Scalar.bound α then pure (a + b) else throw ()
+
+/-- `a - b`, defined when `b ≤ a`. -/
+@[spec] def sub {α : Type} [Scalar α] [Sub α] (a b : α) : Option α :=
+  if Scalar.toNat b ≤ Scalar.toNat a then pure (a - b) else throw ()
+
+/-- `a * b`, defined when the product is below the type's bound. -/
+@[spec] def mul {α : Type} [Scalar α] [Mul α] (a b : α) : Option α :=
+  if Scalar.toNat a * Scalar.toNat b < Scalar.bound α then pure (a * b) else throw ()
+
+/-- `a / b`, defined when `b` is not zero. -/
+@[spec] def div {α : Type} [Scalar α] [Div α] (a b : α) : Option α :=
+  if Scalar.toNat b ≠ 0 then pure (a / b) else throw ()
+
+/-- `a % b`, defined when `b` is not zero. -/
+@[spec] def mod {α : Type} [Scalar α] [Mod α] (a b : α) : Option α :=
+  if Scalar.toNat b ≠ 0 then pure (a % b) else throw ()
+
+/-- `a <<< b` on words and bytes, defined when the shift is below the width. -/
+@[spec] def shl {α : Type} [Scalar α] [HShiftLeft α α α] (width : Nat) (a b : α) : Option α :=
+  if Scalar.toNat b < width then pure (a <<< b) else throw ()
+
+/-- `a >>> b` on words and bytes, defined when the shift is below the width. -/
+@[spec] def shr {α : Type} [Scalar α] [HShiftRight α α α] (width : Nat) (a b : α) : Option α :=
+  if Scalar.toNat b < width then pure (a >>> b) else throw ()
+
+/-- `a +? b`, which tests at run time whether the sum fits. -/
+def addChecked {α : Type} [Scalar α] [Add α] (a b : α) : Result Unit α :=
+  if Scalar.toNat a + Scalar.toNat b < Scalar.bound α then .ok (a + b) else .err ()
+
+/-- `a -? b`, which tests at run time whether `b ≤ a`. -/
+def subChecked {α : Type} [Scalar α] [Sub α] (a b : α) : Result Unit α :=
+  if Scalar.toNat b ≤ Scalar.toNat a then .ok (a - b) else .err ()
+
+/-- `a *? b`, which tests at run time whether the product fits. -/
+def mulChecked {α : Type} [Scalar α] [Mul α] (a b : α) : Result Unit α :=
+  if Scalar.toNat a * Scalar.toNat b < Scalar.bound α then .ok (a * b) else .err ()
+
+/-- `x.toUsize` of a word, defined when the word is at most `sizeMax`. -/
+@[spec] def wordToUsize (x : UInt64) : Option usize :=
+  if x.toNat ≤ sizeMax then pure x.toNat else throw ()
+
+/-- `x.toUInt8` of a word, defined when the word is below 256. -/
+@[spec] def wordToU8 (x : UInt64) : Option UInt8 :=
+  if x.toNat < 256 then pure x.toUInt8 else throw ()
+
+/-- `x.toUInt8` of a size, defined when the size is below 256. -/
+@[spec] def usizeToU8 (x : usize) : Option UInt8 :=
+  if x < 256 then pure x.toUInt8 else throw ()
+
+/-- `x.toUInt64` of a size, which never fails because a size is at most `sizeMax`. -/
+def usizeToU64 (x : usize) : UInt64 := x.toUInt64
+
+/-- `a[i]`, defined when `i` is in range. -/
+@[spec] def idx {α : Type} {n : Nat} (a : Arr α n) (i : usize) : Option α :=
+  if h : i < n then pure a[i] else throw ()
+
+/-- The array `a` with element `i` replaced by `v`, defined when `i` is in range. -/
+@[spec] def set {α : Type} {n : Nat} (a : Arr α n) (i : usize) (v : α) : Option (Arr α n) :=
+  if h : i < n then pure (a.set i v) else throw ()
+
+end Op
+
+/-- The counter values of a loop `for i in lo...<hi`, from `lo` up to but not including `hi`.
+The list is built by structural recursion on its length, so the kernel evaluates a loop over
+it. -/
+structure Range (α : Type) where
+  /-- the first value of the counter -/
+  lo : α
+  /-- the bound, which the counter stays below -/
+  hi : α
+
+/-- A type whose values a loop counter takes, with the successor that a loop steps by. -/
+class Counter (α : Type) extends Scalar α where
+  /-- the value that stands for the natural number `n` -/
+  ofNat : Nat → α
+  /-- a number below some value of the type stands for itself -/
+  toNat_ofNat : ∀ (n : Nat) (x : α), n < toNat x → toNat (ofNat n) = n
+
+instance : Counter UInt64 where
+  ofNat := UInt64.ofNat
+  toNat_ofNat _ x h := UInt64.toNat_ofNat_of_lt' (Nat.lt_trans h x.toNat_lt)
+
+instance : Counter UInt8 where
+  ofNat := UInt8.ofNat
+  toNat_ofNat _ x h := UInt8.toNat_ofNat_of_lt' (Nat.lt_trans h x.toNat_lt)
+
+instance : Counter usize where
+  ofNat := id
+  toNat_ofNat _ _ _ := rfl
+
+@[simp, grind =] theorem Scalar.toNat_u64 (x : UInt64) : Scalar.toNat x = x.toNat := (rfl)
+@[simp, grind =] theorem Scalar.toNat_u8 (x : UInt8) : Scalar.toNat x = x.toNat := (rfl)
+@[simp, grind =] theorem Scalar.toNat_usize (x : usize) : Scalar.toNat x = x := (rfl)
+@[simp, grind =] theorem Scalar.bound_u64 : Scalar.bound UInt64 = 2 ^ 64 := (rfl)
+@[simp, grind =] theorem Scalar.bound_u8 : Scalar.bound UInt8 = 2 ^ 8 := (rfl)
+@[simp, grind =] theorem Scalar.bound_usize : Scalar.bound usize = sizeMax + 1 := (rfl)
+
+/-- The counter values of a range, in order. -/
+def Range.toList {α : Type} [Counter α] (r : Range α) : List α :=
+  (List.range' (Scalar.toNat r.lo) (Scalar.toNat r.hi - Scalar.toNat r.lo)).map Counter.ofNat
+
+instance {α : Type} {m : Type → Type} [Monad m] [Counter α] : ForIn m (Range α) α where
+  forIn r init f := forIn r.toList init f
+
+/-- A counter value of a range lies between its bounds. -/
+theorem Range.mem_toList {α : Type} [Counter α] {r : Range α} {cur : α} (h : cur ∈ r.toList) :
+    Scalar.toNat r.lo ≤ Scalar.toNat cur ∧ Scalar.toNat cur < Scalar.toNat r.hi := by
+  -- a value of the list is `ofNat k` for a `k` between the bounds, which stands for itself
+  simp only [Range.toList, List.mem_map, List.mem_range'_1] at h
+  obtain ⟨k, ⟨hlo, hhi⟩, rfl⟩ := h
+  rw [Counter.toNat_ofNat k r.hi (by omega)]
+  omega
+
+/-- The value at which a loop over a range is split lies between the range's bounds. This is the
+fact about the counter that the obligations of a loop's body use. -/
+@[grind →] theorem Range.bounds_of_split {α : Type} [Counter α] {r : Range α} {pref suff : List α} {cur : α}
+    (h : r.toList = pref ++ cur :: suff) :
+    Scalar.toNat r.lo ≤ Scalar.toNat cur ∧ Scalar.toNat cur < Scalar.toNat r.hi :=
+  Range.mem_toList (by simp [h])
+
+/-- A loop over a range is a loop over its list of counter values, so `vcgen` proves it with an
+invariant over the values done and the values left. -/
+@[spec] theorem Range.forIn_eq {α β : Type} {m : Type → Type} [Monad m] [Counter α] (r : Range α)
+    (init : β) (f : α → β → m (ForInStep β)) : forIn r init f = forIn r.toList init f := (rfl)
+
+open Std.WP in
+/-- A total-correctness triple about an `Option` program gives a result that meets the
+postcondition: when the precondition holds, the program returns `some r` and `r` meets the
+postcondition. The exception postcondition `⊥` rules out `none`. -/
+theorem Triple.option_some {α : Type} {x : Option α} {pre : Prop} {post : α → Prop}
+    (h : Std.WP.Triple x pre post Lean.Order.bot) (hpre : pre) : ∃ r, x = some r ∧ post r := by
+  -- `wp` of an `Option` program is a `match` on it, and `⊥` is false at the `none` arm
+  have hwp := h.le_wp hpre
+  cases x with
+  | none => exact (Lean.Order.bot_le (fun _ : Unit => False) () hwp).elim
+  | some a => exact ⟨a, rfl, hwp⟩
+
+end Millipede
+
+namespace Millipede.Syntax
+
+/-- `a +% b`, addition that wraps. -/
+syntax:65 term:65 " +% " term:66 : term
+/-- `a -% b`, subtraction that wraps. -/
+syntax:65 term:65 " -% " term:66 : term
+/-- `a *% b`, multiplication that wraps. -/
+syntax:70 term:70 " *% " term:71 : term
+/-- `a +? b`, addition that tests whether the sum fits and returns a `Result`. -/
+syntax:65 term:65 " +? " term:66 : term
+/-- `a -? b`, subtraction that tests whether the result is not negative. -/
+syntax:65 term:65 " -? " term:66 : term
+/-- `a *? b`, multiplication that tests whether the product fits. -/
+syntax:70 term:70 " *? " term:71 : term
+/-- `&mut p`, an exclusive reference to a place, and `&mut T`, the type of one. -/
+syntax:max "&mut " term:max : term
+/-- `&p`, a shared reference to a place, and `&T`, the type of one. -/
+syntax:max "&" term:max : term
+/-- `&[T; n]`, the type of a shared slice of an array of `n` elements. -/
+syntax:max "&" "[" term "; " term "]" : term
+/-- `&mut [T; n]`, the type of an exclusive slice of an array of `n` elements. -/
+syntax:max "&mut " "[" term "; " term "]" : term
+
+macro_rules
+  | `($a +% $b) => `($a + $b)
+  | `($a -% $b) => `($a - $b)
+  | `($a *% $b) => `($a * $b)
+
+end Millipede.Syntax

@@ -1,0 +1,594 @@
+module
+
+public import Millipede.Meta.Registry
+public import Millipede.Meta.Ops
+public meta import Lean
+public meta import Millipede.Meta.Registry
+public meta import Millipede.Meta.Ops
+
+/-!
+# Checking a body
+
+`checkBody` reads the body of an `mp def`, written in the spelling of Lean's `do` notation, and
+builds its typed body. It gives every variable a unique id, infers the scalar type of every
+operation, and refuses each form that is not part of Millipede with a message at its position.
+
+A numeral takes the type that its context expects. A binary operation types its operand that is
+not a numeral first and gives its type to the other one, and a numeral with no expected type is a
+`UInt64`, or a `usize` in the bounds of a loop.
+-/
+
+@[expose] public meta section
+
+namespace Millipede.Meta
+
+open Lean Elab Term Meta
+open Millipede.Core
+
+/-- A variable in scope while a body is checked. -/
+structure VarInfo where
+  /-- the variable's unique id -/
+  id : Nat
+  /-- the name it is written with -/
+  name : Name
+  /-- its type -/
+  ty : MTy
+  /-- whether it was bound by `let mut` or is a mutable reference, so that it may be assigned -/
+  mutable : Bool
+
+/-- What a statement is checked against: the variables in scope, innermost first, the function's
+result type, and whether the statement is inside a loop. -/
+structure CheckCtx where
+  /-- the variables in scope, innermost first -/
+  vars : List VarInfo
+  /-- the result type of the function, which `return` checks against -/
+  result : MTy
+  /-- whether a `break` or `continue` here has a loop to act on -/
+  inLoop : Bool
+
+/-- The checker's monad: a counter for unique ids over Lean's term elaborator, which resolves
+constants and evaluates sizes known before the program runs. -/
+abbrev CheckM := StateRefT Nat TermElabM
+
+/-- A fresh unique id. -/
+def freshId : CheckM Nat := modifyGet fun n => (n, n + 1)
+
+/-- The variable named `name` in scope, if there is one. -/
+def CheckCtx.find? (ctx : CheckCtx) (name : Name) : Option VarInfo :=
+  ctx.vars.find? (·.name == name)
+
+/-- `ctx` with one more variable in scope. -/
+def CheckCtx.push (ctx : CheckCtx) (v : VarInfo) : CheckCtx := { ctx with vars := v :: ctx.vars }
+
+/-- One more than the largest value of a scalar type, which a numeral of the type stays below. -/
+def scalarBound : Core.Scalar → Nat
+  | .u64 => 2 ^ 64
+  | .u8 => 2 ^ 8
+  | .bool => 2
+  | .usize => 2 ^ 32
+
+/-- The width in bits of a word or byte, which a shift stays below. -/
+def scalarWidth : Core.Scalar → Nat
+  | .u8 => 8
+  | _ => 64
+
+/-! ## Types -/
+
+/-- Evaluate a `Nat` term known before the program runs, such as a numeral or a `Nat` constant,
+to its value. -/
+def evalStaticNat (stx : Term) : CheckM Nat := do
+  let e ← elabTermEnsuringType stx (some (mkConst ``Nat))
+  synthesizeSyntheticMVarsNoPostponing
+  let e ← instantiateMVars e
+  let e ← withTransparency .all <| reduce e
+  match e.nat? <|> e.rawNatLit? with
+  | some n => pure n
+  | none => throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
+
+/-- Whether the identifier `stx` names the Lean constant `c`. -/
+def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
+  if !stx.isIdent then return false
+  try
+    let n ← realizeGlobalConstNoOverload stx
+    return n == c
+  catch _ => return false
+
+/-- Read a type written in a signature or a `let`. -/
+partial def checkType (stx : Term) : CheckM MTy := do
+  match stx with
+  | `(($t)) => checkType t
+  | `(&mut $t) => return .ref true (← checkType t)
+  | `(&$t) => return .ref false (← checkType t)
+  | `($a × $b) => return .pair (← checkType a) (← checkType b)
+  | `(Unit) => return .unit
+  | `($f $a $b) =>
+    if ← isConst f ``Millipede.Arr then
+      return .arr (← checkType a) (← evalStaticNat b)
+    if ← isConst f ``Millipede.Result then
+      return .result (← checkType a) (← checkType b)
+    throwErrorAt stx "this type is not a Millipede type"
+  | _ =>
+    if ← isConst stx ``UInt64 then return .u64
+    if ← isConst stx ``UInt8 then return .u8
+    if ← isConst stx ``Bool then return .bool
+    if ← isConst stx ``Millipede.usize then return .usize
+    if ← isConst stx ``Unit then return .unit
+    throwErrorAt stx "this type is not a Millipede type"
+
+/-! ## Expressions -/
+
+/-- Whether an expression is a numeral, a character literal, or one in parentheses, whose type
+comes from its context. -/
+partial def isNumeral (stx : Term) : Bool :=
+  match stx with
+  | `(($t)) => isNumeral t
+  | _ => stx.raw.isNatLit?.isSome || stx.raw.isCharLit?.isSome
+
+/-- The scalar of a type, or an error at `stx` naming what was expected. -/
+def expectScalar (stx : Syntax) (ty : MTy) (what : String) : CheckM Core.Scalar :=
+  match ty with
+  | .scalar s => pure s
+  | _ => throwErrorAt stx "{what} must be a scalar, but it has type {ty.display}"
+
+/-- Check that an expression has the type expected of it. -/
+def expectTy (stx : Syntax) (expected : MTy) (e : Ex) : CheckM Ex := do
+  if e.ty == expected then return e
+  throwErrorAt stx "this expression has type {e.ty.display}, but {expected.display} is expected"
+
+/-- The value of a Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` that takes no
+parameters, as a literal of its scalar type. -/
+def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) := do
+  let some n ← (try pure (some (← realizeGlobalConstNoOverload stx)) catch _ => pure none)
+    | return none
+  let info ← getConstInfo n
+  let ty := info.type
+  let ofTy (s : Core.Scalar) (conv : Name) : CheckM (Option Ex) := do
+    let v ← evalStaticNat (← `($(mkCIdent conv) $(mkCIdent n)))
+    return some (.lit s v)
+  if ty.isConstOf ``UInt64 then return ← ofTy .u64 ``UInt64.toNat
+  if ty.isConstOf ``UInt8 then return ← ofTy .u8 ``UInt8.toNat
+  if ty.isConstOf ``Bool then
+    let v ← evalStaticNat (← `(Bool.toNat $(mkCIdent n)))
+    return some (.lit .bool v)
+  if ty.isConstOf ``Nat then
+    let s := match expected with
+      | some (.scalar s) => s
+      | _ => .usize
+    let v ← evalStaticNat (← `($(mkCIdent n)))
+    return some (.lit s v)
+  return none
+
+/-- A numeral of scalar type `s`, checked to be below the type's bound. -/
+def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
+  if s == .bool then throwErrorAt stx "a numeral is not a Bool"
+  if v < scalarBound s then return .lit s v
+  throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
+
+mutual
+
+/-- Check an expression against an optional expected type. -/
+partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
+  if let some v := stx.raw.isNatLit? then
+    let s ← match expected with
+      | some ty => expectScalar stx ty "a numeral"
+      | none => pure .u64
+    return ← scalarLit stx s v
+  if let some c := stx.raw.isCharLit? then
+    let s ← match expected with
+      | some ty => expectScalar stx ty "a character"
+      | none => pure .u64
+    return ← scalarLit stx s c.toNat
+  let e ← checkExprCore ctx stx expected
+  match expected with
+  | some ty => expectTy stx ty e
+  | none => pure e
+
+/-- Check an expression that is not a numeral. -/
+partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
+  match stx with
+  | `(($t)) => checkExpr ctx t expected
+  | `(($t : $ty)) => checkExpr ctx t (some (← checkType ty))
+  | `(()) => return .unit
+  | `(true) => return .lit .bool 1
+  | `(false) => return .lit .bool 0
+  | `($a + $b) => arith ctx .add a b expected
+  | `($a - $b) => arith ctx .sub a b expected
+  | `($a * $b) => arith ctx .mul a b expected
+  | `($a / $b) => arith ctx .div a b expected
+  | `($a % $b) => arith ctx .mod a b expected
+  | `($a +% $b) => arith ctx .addW a b expected
+  | `($a -% $b) => arith ctx .subW a b expected
+  | `($a *% $b) => arith ctx .mulW a b expected
+  | `($a &&& $b) => arith ctx .band a b expected
+  | `($a ||| $b) => arith ctx .bor a b expected
+  | `($a ^^^ $b) => arith ctx .bxor a b expected
+  | `($a <<< $b) => arith ctx .shl a b expected
+  | `($a >>> $b) => arith ctx .shr a b expected
+  | `($a +? $b) => checkedArith ctx .add a b expected
+  | `($a -? $b) => checkedArith ctx .sub a b expected
+  | `($a *? $b) => checkedArith ctx .mul a b expected
+  | `($a == $b) => compare ctx .eq a b false
+  | `($a != $b) => compare ctx .ne a b false
+  | `($a ≠ $b) => compare ctx .ne a b false
+  | `($a < $b) => compare ctx .lt a b false
+  | `($a ≤ $b) => compare ctx .le a b false
+  | `($a <= $b) => compare ctx .le a b false
+  | `($a > $b) => compare ctx .lt a b true
+  | `($a ≥ $b) => compare ctx .le a b true
+  | `($a >= $b) => compare ctx .le a b true
+  | `($a && $b) =>
+    return .and (← checkExpr ctx a (some .bool)) (← checkExpr ctx b (some .bool))
+  | `($a || $b) =>
+    return .or (← checkExpr ctx a (some .bool)) (← checkExpr ctx b (some .bool))
+  | `(!$a) =>
+    return .un .not .bool .bool (← checkExpr ctx a (some .bool))
+  | `(~~~$a) =>
+    let a ← checkExpr ctx a expected
+    let s ← expectScalar stx a.ty "the operand of ~~~"
+    if s == .bool || s == .usize then throwErrorAt stx "~~~ applies to words and bytes"
+    return .un .not s s a
+  | `(if $c then $a else $b) =>
+    let c ← checkExpr ctx c (some .bool)
+    let a ← checkExpr ctx a expected
+    let b ← checkExpr ctx b (some a.ty)
+    return .ite c a b a.ty
+  | `(#v[$xs,*]) =>
+    let elemTy? := match expected with
+      | some (.arr elem _) => some elem
+      | _ => none
+    let xs := xs.getElems
+    if xs.isEmpty then throwErrorAt stx "an array literal needs at least one element"
+    let first ← checkExpr ctx xs[0]! elemTy?
+    let rest ← xs[1:].toArray.mapM fun x => checkExpr ctx x (some first.ty)
+    return .mk (.arr first.ty xs.size) (first :: rest.toList)
+  | `($a[$i]) => return .read (← checkPlace ctx stx)
+  | `($e.$f:ident) => checkMember ctx stx e f.getId
+  | `(← $_) => throwErrorAt stx "`←` is not part of Millipede; a call is written without it"
+  | `($f:ident $args*) => checkApp ctx stx f args expected
+  | `($id:ident) => checkIdent ctx id expected
+  | _ => throwErrorAt stx "this expression is not part of Millipede"
+
+/-- Check a binary arithmetic operation. Both operands have the operation's type. -/
+partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option MTy) :
+    CheckM Ex := do
+  let (a', b') ← operands ctx a b expected
+  let s ← expectScalar a a'.ty "an operand of arithmetic"
+  if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
+  if s == .usize && (op == .addW || op == .subW || op == .mulW) then
+    throwErrorAt a "a size has no wrapping arithmetic, because its result would depend on the \
+      width of a word"
+  if s == .usize && (op == .band || op == .bor || op == .bxor || op == .shl || op == .shr) then
+    throwErrorAt a "a size has no bitwise operations"
+  if s == .u8 && (op == .shl || op == .shr) then
+    throwErrorAt a "a byte is not shifted; widen it with `toUInt64` first"
+  return .bin op s a' b'
+
+/-- Check a checked arithmetic operation `+?`, `-?` or `*?`, whose value is a `Result`. -/
+partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
+    (expected : Option MTy) : CheckM Ex := do
+  let operandTy := match expected with
+    | some (.result _ okTy) => some okTy
+    | _ => none
+  let (a', b') ← operands ctx a b operandTy
+  let s ← expectScalar a a'.ty "an operand of checked arithmetic"
+  if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
+  return .checked op s a' b'
+
+/-- Check a comparison, whose operands have one scalar type. With `swap` the operands are
+exchanged, so that `a > b` is `b < a`. -/
+partial def compare (ctx : CheckCtx) (op : BinOp) (a b : Term) (swap : Bool) : CheckM Ex := do
+  let (a', b') ← operands ctx a b none
+  let s ← expectScalar a a'.ty "an operand of a comparison"
+  if s == .bool && (op == .lt || op == .le) then throwErrorAt a "Bool values are not ordered"
+  return if swap then .bin op s b' a' else .bin op s a' b'
+
+/-- Check the two operands of a binary operation, which have one type. The operand that is not a
+numeral is checked first, and its type is expected of the other. -/
+partial def operands (ctx : CheckCtx) (a b : Term) (expected : Option MTy) : CheckM (Ex × Ex) := do
+  if isNumeral a && !isNumeral b then
+    let b' ← checkExpr ctx b expected
+    let a' ← checkExpr ctx a (some b'.ty)
+    return (a', b')
+  let a' ← checkExpr ctx a expected
+  let b' ← checkExpr ctx b (some a'.ty)
+  return (a', b')
+
+/-- Check a name: a variable, a field path `p.f.g` or conversion `x.toUsize` on a variable, or a
+Lean constant that takes no parameters. -/
+partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : CheckM Ex := do
+  let name := id.getId
+  if let some v := ctx.find? name then
+    return .var v.id v.name v.ty
+  -- a variable followed by fields or conversions
+  let comps := name.components
+  for k in [1:comps.length] do
+    let base := (comps.take (comps.length - k)).foldl Name.append .anonymous
+    if let some v := ctx.find? base then
+      let mut e : Ex := .var v.id v.name v.ty
+      for c in comps.drop (comps.length - k) do
+        e ← applyMember id e c
+      return e
+  if let some e ← constLiteral? id expected then
+    return e
+  throwErrorAt id "unknown variable `{name}`"
+
+/-- Check `e.f` for an expression `e`. -/
+partial def checkMember (ctx : CheckCtx) (stx : Term) (e : Term) (f : Name) : CheckM Ex := do
+  let e ← checkExpr ctx e none
+  applyMember stx e f
+
+/-- Apply a field or conversion `f` to a checked expression. -/
+partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
+  let ty := match e.ty with
+    | .ref _ t => t
+    | t => t
+  match f, ty with
+  | `toUsize, .scalar .u64 => return .un .toUsize .u64 .usize e
+  | `toUsize, .scalar .u8 => return .un .toUsize .u8 .usize e
+  | `toUInt64, .scalar .usize => return .un .toU64 .usize .u64 e
+  | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
+  | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
+  | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
+  | _, .struct _ fields =>
+    match fields.findIdx? (·.1 == f) with
+    | some k =>
+      let p ← exToPlace stx e
+      return .read (.field p k f fields[k]!.2)
+    | none => throwErrorAt stx "the type {ty.display} has no field `{f}`"
+  | _, _ => throwErrorAt stx "`{f}` does not apply to a value of type {ty.display}"
+
+/-- The place that an expression reads, for a field or element access on it. -/
+partial def exToPlace (stx : Syntax) : Ex → CheckM Pl
+  | .var id name ty => pure (.var id name ty)
+  | .read p => pure p
+  | _ => throwErrorAt stx "a field or element is taken only of a variable or of a part of one"
+
+/-- Check a place: a variable, a field of a place or an element of an array place. -/
+partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
+  match stx with
+  | `(($t)) => checkPlace ctx t
+  | `($a[$i]) =>
+    let base ← checkPlace ctx a
+    match base.ty with
+    | .arr elem _ =>
+      let i ← checkExpr ctx i (some .usize)
+      return .index base i elem
+    | ty => throwErrorAt a "only an array is indexed, but this has type {ty.display}"
+  | `($e.$f:ident) =>
+    let e ← checkExpr ctx (← `($e.$f)) none
+    exToPlace stx e
+  | `($id:ident) =>
+    let e ← checkIdent ctx id none
+    exToPlace stx e
+  | _ => throwErrorAt stx "this is not a place, which is a variable or a part of one"
+
+/-- Check an application: a call of an earlier `mp def`, or `min e n`. -/
+partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Term)
+    (expected : Option MTy) : CheckM Ex := do
+  if f.getId == `min && args.size == 2 then
+    let a ← checkExpr ctx args[0]! expected
+    let s ← expectScalar args[0]! a.ty "the operand of min"
+    let n ← evalStaticNat args[1]!
+    return .minLit a s n
+  let some fnName ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none)
+    | throwErrorAt f "unknown function `{f.getId}`"
+  let some info := findFn? (← getEnv) fnName
+    | throwErrorAt f "`{fnName}` is not a Millipede function; only functions defined with \
+        `mp def` before this one are called"
+  if args.size != info.params.length then
+    throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
+  let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+  return .call info.name info.sym info.sig args info.result
+
+end
+
+/-! ## Statements -/
+
+/-- The statements of a `do` sequence. -/
+def doElems (seq : Syntax) : Array Syntax :=
+  if seq.isOfKind ``Lean.Parser.Term.doSeqBracketed then
+    seq[1].getArgs.map (·[0])
+  else
+    seq[0].getArgs.map (·[0])
+
+/-- Whether a statement leaves its block, so that statements after it never run. -/
+def St.leaves : St → Bool
+  | .brk | .cont | .ret _ => true
+  | _ => false
+
+/-- The message for a form of `do` notation that Millipede refuses, by syntax kind. -/
+def refusedForm? (k : SyntaxNodeKind) : Option String :=
+  if k == ``Lean.Parser.Term.doWhile || k == ``Lean.Parser.Term.doRepeat ||
+      k == ``Lean.Parser.Term.doRepeatUntil then
+    some "a `while` or `repeat` loop is not part of Millipede, because every loop has a bound \
+      known before the program runs; write `for i in lo...<hi`"
+  else if k == ``Lean.Parser.Term.doTry then
+    some "`try` is not part of Millipede, which has no exceptions; a function that can fail \
+      returns a `Result`"
+  else if k == ``Lean.Parser.Term.doLetArrow || k == ``Lean.Parser.Term.doReassignArrow then
+    some "`←` is not part of Millipede; a call is written without it"
+  else if k == ``Lean.Parser.Term.doUnless then
+    some "`unless` is not part of Millipede; write `if !c then`"
+  else if k == ``Lean.Parser.Term.doLetElse then
+    some "`let ... | ...` is not part of Millipede; take a value apart with `match`"
+  else
+    none
+
+/-- Bind a new variable in `ctx`. -/
+def bindVar (ctx : CheckCtx) (name : Name) (ty : MTy) (mutable : Bool) :
+    CheckM (VarInfo × CheckCtx) := do
+  let v : VarInfo := { id := ← freshId, name, ty, mutable }
+  return (v, ctx.push v)
+
+/-- The root variable of a place. -/
+def Pl.root : Pl → Name × Nat
+  | .var id name _ => (name, id)
+  | .field base .. => base.root
+  | .index base .. => base.root
+
+mutual
+
+/-- Check a block whose value has type `valueTy`. -/
+partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
+    CheckM (List St) := do
+  match elems with
+  | [] => return []
+  | stx :: rest =>
+    let last := rest.isEmpty
+    let (st, ctx') ← checkStmt ctx stx (if last then some valueTy else none)
+    if st.leaves && !rest.isEmpty then
+      throwErrorAt rest.head! "this statement follows a `break`, `continue` or `return` in its \
+        block and can never run"
+    if last then
+      match st with
+      | .letDecl .. | .assign .. | .loop .. =>
+        if valueTy != .unit then
+          throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      | _ => pure ()
+    return st :: (← checkBlock ctx' rest valueTy)
+
+/-- Check one statement. `value?` is the type of the block's value when the statement is the
+last of its block. Returns the statement and the context for the statements after it. -/
+partial def checkStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) :
+    CheckM (St × CheckCtx) := do
+  if let some msg := refusedForm? stx.getKind then
+    throwErrorAt stx msg
+  match stx with
+  | `(doElem| let $x:ident : $t := $e) => letStmt ctx x.getId (some t) e false
+  | `(doElem| let $x:ident := $e) => letStmt ctx x.getId none e false
+  | `(doElem| let mut $x:ident : $t := $e) => letStmt ctx x.getId (some t) e true
+  | `(doElem| let mut $x:ident := $e) => letStmt ctx x.getId none e true
+  | `(doElem| let _ := $e) =>
+    let e ← checkExpr ctx e none
+    let id ← freshId
+    return (.letDecl id `_unused e.ty false e, ctx)
+  | `(doElem| $x:ident := $e) => assignStmt ctx x e
+  | `(doElem| $p:term := $e) => assignStmt ctx p e
+  | `(doElem| break) =>
+    unless ctx.inLoop do throwErrorAt stx "`break` is only used inside a loop"
+    return (.brk, ctx)
+  | `(doElem| continue) =>
+    unless ctx.inLoop do throwErrorAt stx "`continue` is only used inside a loop"
+    return (.cont, ctx)
+  | `(doElem| return $e:term) => return (.ret (← checkExpr ctx e (some ctx.result)), ctx)
+  | `(doElem| return) =>
+    unless ctx.result == .unit do
+      throwErrorAt stx "`return` needs a value of type {ctx.result.display}"
+    return (.ret .unit, ctx)
+  | `(doElem| do $_) =>
+    throwErrorAt stx "a nested `do` block is not part of Millipede"
+  | `(doElem| $e:term) =>
+    let e ← checkExpr ctx e value?
+    if value?.isNone && e.ty != .unit then
+      throwErrorAt stx "the value of this statement is not used; bind it with `let _ :=`"
+    return (.expr e, ctx)
+  | _ =>
+    if stx.isOfKind ``Lean.Parser.Term.doIf then return (← ifStmt ctx stx value?, ctx)
+    if stx.isOfKind ``Lean.Parser.Term.doFor then return (← forStmt ctx stx, ctx)
+    throwErrorAt stx "this statement is not part of Millipede"
+
+/-- Check `let x := e` or `let mut x := e`. -/
+partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (mutable : Bool) :
+    CheckM (St × CheckCtx) := do
+  let ty? ← t?.mapM checkType
+  let e ← checkExpr ctx e ty?
+  let (v, ctx') ← bindVar ctx x e.ty mutable
+  return (.letDecl v.id x e.ty mutable e, ctx')
+
+/-- Check an assignment to a place. -/
+partial def assignStmt (ctx : CheckCtx) (p : Term) (e : Term) : CheckM (St × CheckCtx) := do
+  let place ← checkPlace ctx p
+  let (name, id) := place.root
+  let some v := ctx.vars.find? (·.id == id)
+    | throwErrorAt p "unknown variable `{name}`"
+  unless v.mutable do
+    throwErrorAt p "`{name}` is not mutable; declare it with `let mut`"
+  let e ← checkExpr ctx e (some place.ty)
+  return (.assign place e, ctx)
+
+/-- Check an `if` statement with its `else if` arms. -/
+partial def ifStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) : CheckM St := do
+  let valueTy := value?.getD .unit
+  let cond (c : Syntax) : CheckM Ex := do
+    if c.isOfKind ``Lean.Parser.Term.doIfLet then
+      throwErrorAt c "`if let` is not part of Millipede; take a value apart with `match`"
+    unless c[0].isNone do throwErrorAt c "`if h : c` is not part of Millipede"
+    checkExpr ctx ⟨c[1]⟩ (some .bool)
+  let c ← cond stx[1]
+  let thenBlock ← checkBlock ctx (doElems stx[3]).toList valueTy
+  let elseBlock ← match stx[5].getOptional? with
+    | some e => checkBlock ctx (doElems e[1]).toList valueTy
+    | none =>
+      if valueTy != .unit then
+        throwErrorAt stx "this `if` needs an `else`, because the block's value has type \
+          {valueTy.display}"
+      pure []
+  let elseIfs := stx[4].getArgs
+  let elseBlock ← elseIfs.foldrM (init := elseBlock) fun arm acc => do
+    let c ← cond arm[1]
+    let b ← checkBlock ctx (doElems arm[3]).toList valueTy
+    return [.ite c b acc]
+  return .ite c thenBlock elseBlock
+
+/-- Check a loop `for i in lo...<hi do body` or `for i in lo...=hi do body`. -/
+partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
+  let decls := stx[1].getSepArgs
+  unless decls.size == 1 do
+    throwErrorAt stx "a loop runs over one range"
+  let decl := decls[0]!
+  unless decl[0].isNone do
+    throwErrorAt decl "`for h : x in` is not part of Millipede"
+  unless stx[2].isNone && stx[3].isNone do
+    throwErrorAt stx "a Millipede loop takes no `invariant` or `decreasing` clause"
+  let x ← match decl[1] with
+    | `($x:ident) => pure x.getId
+    | `(_) => pure `_counter
+    | other => throwErrorAt other "the counter of a loop is a name"
+  let range : Term := ⟨decl[3]⟩
+  let (lo, hi, inclusive) ← match range with
+    | `($lo...<$hi) => pure (lo, hi, false)
+    | `($lo...=$hi) => pure (lo, hi, true)
+    | _ => throwErrorAt range "a loop runs only over a range `lo...<hi` or `lo...=hi`"
+  -- the counter's type: the lower bound's, or the run-time part of the upper bound's
+  let (loE, s) ← do
+    if isNumeral lo then
+      let s ← match hi with
+        | `(min $e $_) => do
+          let e' ← checkExpr ctx e none
+          expectScalar e e'.ty "the bound of a loop"
+        | _ => pure .usize
+      pure (← checkExpr ctx lo (some (.scalar s)), s)
+    else
+      let loE ← checkExpr ctx lo none
+      pure (loE, ← expectScalar lo loE.ty "the counter of a loop")
+  if s == .bool then throwErrorAt lo "the counter of a loop is a size, a word or a byte"
+  let (hiE, limit) ← match hi with
+    | `(min $e $n) =>
+      let e ← checkExpr ctx e (some (.scalar s))
+      let n ← evalStaticNat n
+      pure (Ex.minLit e s n, n)
+    | _ =>
+      let n ← try evalStaticNat hi catch _ =>
+        throwErrorAt hi "the upper bound of a loop must be known before the program runs; \
+          a bound known only at run time is written `min e N`"
+      pure (← scalarLit hi s n, n)
+  let (hiE, limit) :=
+    if inclusive then (Ex.bin .add s hiE (.lit s 1), limit + 1) else (hiE, limit)
+  let (v, bodyCtx) ← bindVar { ctx with inLoop := true } x (.scalar s) false
+  let body ← checkBlock bodyCtx (doElems stx[5]).toList .unit
+  for st in body do
+    if let .assign p _ := st then
+      if p.root.2 == v.id then throwErrorAt stx "the counter of a loop is not assigned"
+  return .loop v.id x s loE hiE limit body
+
+/-- Whether a block contains a `return`. -/
+partial def hasReturn (b : List St) : Bool :=
+  b.any fun
+    | .ret _ => true
+    | .ite _ t e => hasReturn t || hasReturn e
+    | .loop _ _ _ _ _ _ body => hasReturn body
+    | _ => false
+
+end
+
+end Millipede.Meta
