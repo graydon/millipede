@@ -5,18 +5,10 @@ public import Millipede.Target.X64.SelCall
 /-!
 # A call reaches its callee and comes back
 
-`call_runs` runs the `call` instruction of a selected function and the callee it reaches, from a
-state ready for a call under the C convention, to the return that `ExitOk` describes, or to an
-`exit` on the way. The callee is reached only through what `CalleesRealise` says of it. When the
-symbol's address is the entry of a C function, the machine makes the whole call in one step,
-`callC`, and `callC_exits` shows that this step returns as `ExitOk` says with the outcome
-`cCallMeaning` gives on Lin's memory. Otherwise the callee's code realises its meaning, and its
-`Realises` gives the return.
-
-`callC_exits` rests on three facts about `Memory.writeBuffers`: it keeps the regions, it keeps
-every byte outside the buffers, and two memories that agree on a byte still agree there after the
-same answer is written. Lin's view of the machine's memory then carries over the call, because
-every buffer Lin may write is visible to Lin.
+`call_runs` runs the `call` of a selected function and its callee, from a state ready for a call
+under the C convention, to the return `ExitOk` describes or to an `exit` on the way, reaching the
+callee only through `CalleesRealise`. At the entry of a C function the machine makes the whole
+call in one step, and `callC_exits` shows that it returns with the outcome `cCallMeaning` gives.
 -/
 
 @[expose] public section
@@ -166,19 +158,13 @@ theorem callC_exits (env : MachEnv) (call : CallFrom) (ready : CallReady call) (
     simp only [Option.some.injEq] at meaning
     subst meaning
     obtain ⟨regs, stack⟩ := callC_args call ready entry.arity count
-    have below := ready.below
-    have room := ready.room
+    have := ready.below; have := ready.room
     have hsub := toNat_sub_eight (rsp := call.rsp) (by omega)
-    have pushWritable : call.state.mem.writable (call.rsp - 8).toNat 8 = true := by
-      rw [hsub]; exact Memory.writable_sub ready.writable (by omega) (by omega)
-    have hpush := push_eq call.next ready.held pushWritable
-    have machAccess := ready.view.accessible access
+    have hpush := push_eq call.next ready.held (by
+      rw [hsub]; exact Memory.writable_sub ready.writable (by omega) (by omega))
     simp only [callC, ready.held, regs, stack, hpush, Option.bind_eq_bind, Option.bind_some,
       List.take_append_drop]
     -- the machine's checks pass, and it reads the bytes Lin reads
-    have aligned : (call.rsp.toNat % 16 != 0) = false := by simp [ready.aligned]
-    have defIn : ∀ words : List Nat, (entry.buffers words).definedIn words call.state = true := by
-      intro words; simp [SyscallBuffers.definedIn, MachState.anyUndef, ready.defined]
     have bytesIn : (entry.buffers (call.args.map (·.toNat))).inputs.flatMap (fun buf =>
           call.state.mem.readBytes (buf.addr (call.args.map (·.toNat))) buf.len) =
         (entry.buffers (call.args.map (·.toNat))).inputs.flatMap (fun buf =>
@@ -186,11 +172,12 @@ theorem callC_exits (env : MachEnv) (call : CallFrom) (ready : CallReady call) (
       refine congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)
       simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
       exact ready.view.readBytes (access.1 buf hbuf)
-    simp only [aligned, machAccess, defIn, bytesIn, Bool.not_true, Bool.or_false, Bool.false_eq_true,
-      ite_false]
-    -- name the words, the buffers, the extern call's outcome and the state after the push
-    have hentry : call.entry = { (call.state.setReg .rsp (call.rsp - 8)).stored 8 (call.rsp - 8).toNat
-        call.next with rip := BitVec.ofNat 64 call.addr } := rfl
+    have defIn : ∀ words : List Nat, (entry.buffers words).definedIn words call.state = true := by
+      intro words; simp [SyscallBuffers.definedIn, MachState.anyUndef, ready.defined]
+    simp only [show (call.rsp.toNat % 16 != 0) = false by simp [ready.aligned],
+      ready.view.accessible access, bytesIn, defIn, Bool.not_true, Bool.or_false,
+      Bool.false_eq_true, ite_false]
+    -- name the words, the buffers and the extern call's outcome
     generalize call.args.map (·.toNat) = words at *
     generalize entry.buffers words = buffers at *
     generalize (World.callExtern env.oracle call.state.world
@@ -203,23 +190,11 @@ theorem callC_exits (env : MachEnv) (call : CallFrom) (ready : CallReady call) (
       extern.answer.bytesOut
     rw [written]
     refine ⟨_, rfl, ?_⟩
-    -- what the push left
-    generalize hpushed : (call.state.setReg .rsp (call.rsp - 8)).stored 8 (call.rsp - 8).toNat
-      call.next = pushed at *
-    have pushedRegs : ∀ r, r ≠ .rsp → pushed.regs r = call.state.regs r := by
-      intro r ne; rw [← hpushed]; simp [MachState.setReg, ne]
-    have pushedBytes : ∀ a, a < call.rsp.toNat - 8 ∨ call.rsp.toNat ≤ a →
-        pushed.mem.bytes a = call.state.mem.bytes a := by
-      intro a apart; rw [← hpushed]
-      exact Memory.writeNat_bytes_apart _ _ (by rw [hsub]; omega)
-    have pushedRegions : pushed.mem.regions = call.state.mem.regions := by
-      rw [← hpushed]; simp; rfl
-    have pushedExit : pushed.exitStatus = call.state.exitStatus := by rw [← hpushed]; rfl
-    have pushedDefined : ∀ a, pushed.undef a = false := by
-      rw [← hpushed]; exact MachState.stored_undef_false 8 _ _ ready.defined
+    obtain ⟨-, entryExit, entryRegions, entryDefined, entryRegs, -, entryBytes⟩ :=
+      calleeEntry_facts call.state call.rsp call.next call.addr
     -- the state after the call with its result registers still to set
-    let base : MachState := ({ pushed with
-      mem := pushed.mem.writeBuffers words buffers.writes extern.answer.bytesOut, undef }.forgetRegs
+    let base : MachState := ({ call.entry with
+      mem := call.entry.mem.writeBuffers words buffers.writes extern.answer.bytesOut, undef }.forgetRegs
         callerSavedRegs).setReg .rsp call.rsp
     have key : ∀ result : MachState, result.mem = base.mem → result.exitStatus = base.exitStatus →
         result.undef = base.undef → (∀ r, r ≠ .rax → r ≠ .rdx → result.regs r = base.regs r) →
@@ -232,60 +207,54 @@ theorem callC_exits (env : MachEnv) (call : CallFrom) (ready : CallReady call) (
             world := extern.world }
           { result with world := extern.world, flags := Flags.undefined, rip := call.next } := by
       intro result mem exit undefs regs results
-      have regions : result.mem.regions = call.state.mem.regions := by
-        rw [mem]; simp [base, MachState.setReg, MachState.forgetRegs, pushedRegions]
+      have regions : result.mem.regions = call.entry.mem.regions := by
+        rw [mem]; simp [base, MachState.setReg, MachState.forgetRegs]
       have linRegions : (call.linMem.writeBuffers words buffers.writes
           extern.answer.bytesOut).regions = call.linMem.regions := by simp
       refine
         { rip := rfl
-          running := by rw [show result.exitStatus = pushed.exitStatus from exit, pushedExit,
-            ready.running]
+          running := exit.trans (entryExit.trans ready.running)
           rspPopped := by
-            rw [show result.regs .rsp = base.regs .rsp from regs _ (by decide) (by decide)]
+            rw [regs _ (by decide) (by decide)]
             simp [base, MachState.setReg, BitVec.sub_add_cancel]
           saved := fun r hr => ?_
           results := results
           world := rfl
           mem := fun a outside => ?_
-          regions := by rw [hentry]; exact regions.trans pushedRegions.symm
-          defined := fun a => by
-            rw [show result.undef = base.undef from undefs]
-            exact writtenDefined pushedDefined a
+          regions := regions
+          defined := fun a => by rw [undefs]; exact writtenDefined (entryDefined ready.defined) a
           readable := fun a h => ?_
           writable := fun a h => ?_ }
       · -- `rbp` and the callee-saved registers are neither caller-saved nor results
-        have notCaller : r ∉ callerSavedRegs ∧ r ≠ .rsp ∧ r ≠ .rax ∧ r ≠ .rdx := by
-          simp [calleeSaved] at hr
-          rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-        rw [hentry]
-        simp only [regs r notCaller.2.2.1 notCaller.2.2.2, base, MachState.setReg,
-          MachState.forgetRegs, notCaller.2.1, ite_false]
-        simp [notCaller.1, pushedRegs r notCaller.2.1]
+        have notCaller := (by decide : ∀ r ∈ Reg.rbp :: calleeSaved,
+          r ∉ callerSavedRegs ∧ r ≠ .rsp ∧ r ≠ .rax ∧ r ≠ .rdx) r hr
+        simp [regs r notCaller.2.2.1 notCaller.2.2.2, base, MachState.setReg, MachState.forgetRegs,
+          notCaller.1, notCaller.2.1]
       · -- a byte outside the callee's stack is the outcome's, or as at entry when hidden
         rw [hsub, show call.rsp.toNat - 8 + 8 - call.need = call.rsp.toNat - call.need by omega]
           at outside
         simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le,
           Nat.not_lt] at outside
-        have apart : a < call.rsp.toNat - 8 ∨ call.rsp.toNat ≤ a := by omega
-        rw [show result.mem.bytes a = (pushed.mem.writeBuffers words buffers.writes
-          extern.answer.bytesOut).bytes a by rw [mem]; rfl, hentry]
+        rw [show result.mem.bytes a = (call.entry.mem.writeBuffers words buffers.writes
+          extern.answer.bytesOut).bytes a by rw [mem]; rfl]
         cases hidden : call.hidden a
         · simp only [Bool.false_eq_true, ite_false]
           apply Memory.writeBuffers_congr
-          rw [pushedBytes a apart]
+          rw [CallFrom.entry, entryBytes a (by rw [hsub]; omega)]
           exact ready.view.agree a hidden
-        · simp only [ite_true]
-          exact Memory.writeBuffers_outside words a _ _ _ fun buf hbuf inside => by
+        · exact Memory.writeBuffers_outside words a _ _ _ fun buf hbuf inside => by
             rw [ready.view.buffer_visible access hbuf inside] at hidden; cases hidden
       · rw [Memory.readable, linRegions] at h
         obtain ⟨readable, visible⟩ := ready.view.readable a h
-        exact ⟨by simpa [Memory.readable, regions] using readable, visible⟩
+        exact ⟨by simpa [Memory.readable, regions, CallFrom.entry, entryRegions] using readable,
+          visible⟩
       · rw [Memory.writable, linRegions] at h
-        simpa [Memory.writable, regions] using ready.view.writable a h
+        simpa [Memory.writable, regions, CallFrom.entry, entryRegions] using ready.view.writable a h
     -- the result registers in each of the three cases
     by_cases hidden : entry.hiddenResult = true <;> by_cases two : entry.resultWords = 2 <;>
       simp only [hidden, two, ite_true, ite_false, Bool.false_eq_true] <;>
-      refine key _ rfl rfl rfl (fun r ne ne' => by simp [base, MachState.setReg, ne, ne']) ?_ <;>
+      refine key _ rfl rfl rfl (fun r ne ne' => by
+        simp [base, MachState.setReg, ne, ne', CallFrom.entry, calleeEntry]; rfl) ?_ <;>
       intro i h h' <;> simp only [cResults, hidden, two, ite_true, ite_false,
         Bool.false_eq_true, List.length_take, List.length_cons, List.length_nil] at h ⊢ <;>
       rcases i with _ | _ | i <;>
@@ -331,22 +300,15 @@ theorem call_runs (image : SelImage) (placed : SelPlaced image) (call : CallFrom
         ExitedEarly outcome final) := by
   obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
   obtain ⟨index, hget, hrip, hnext⟩ := site.instr
-  have below := ready.below
-  have room := ready.room
+  have := ready.below; have := ready.room
   have hsub := toNat_sub_eight (rsp := call.rsp) (by omega)
   have hcode := site.codeIn _ hpiece
   have stepped := call_step placed.assembled hpatch ⟨hcode.1, hcode.2, hcode.3, hcode.4⟩ hget
     site.addr ready.running hrip
   -- the `call` reaches the symbol's address
-  have htarget : BitVec.ofNat 64 (image.placement.codeBase + image.asm.offsets.getD index 0) +
-      BitVec.ofInt 64 ((call.addr : Int) - (image.placement.codeBase +
-        image.asm.offsets.getD index 0)) = BitVec.ofNat 64 call.addr := by
-    have := callRel_target image.placement.codeBase (image.asm.offsets.getD index 0) call.addr
-    push_cast at this; exact this
-  have hrip' : call.state.rip = BitVec.ofNat 64 (image.placement.codeBase +
-      image.asm.offsets.getD index 0) := hrip
-  have hnext' : BitVec.ofNat 64 (image.placement.codeBase + image.asm.offsets.getD (index + 1) 0) =
-      call.next := hnext.symm
+  have htarget := callRel_target image.placement.codeBase (image.asm.offsets.getD index 0) call.addr
+  push_cast at htarget
+  simp only [codeAddr] at hrip hnext
   have start : RspIn (call.rsp.toNat - call.need) call.rsp.toNat call.state :=
     ⟨call.rsp, ready.held, by omega, by omega⟩
   cases hc : cEntryAt image.env call.addr with
@@ -358,19 +320,18 @@ theorem call_runs (image : SelImage) (placed : SelPlaced image) (call : CallFrom
     have hstep : step image.env call.state = some final := by
       rw [stepped]
       simp only [cEntryAt] at hc
-      simp only [exec, hrip', htarget, hc, hnext', ran]
+      simp only [exec, hrip, htarget, hc, ← hnext, ran]
     have hone : stepN image.env 1 call.state = some final := by simp [stepN, hstep]
     refine ⟨0, final, hone, RspWithin.upToOne start hone (Nat.le_refl 1)
       ⟨call.rsp, by rw [exit.rspPopped, BitVec.sub_add_cancel], by omega, by omega⟩, .inl exit⟩
   | none =>
     -- the callee's code: the `call` enters it, and it realises its meaning from there
-    have hwr : call.state.mem.writable (call.rsp - 8).toNat 8 = true := by
-      rw [hsub]; exact Memory.writable_sub ready.writable (by omega) (by omega)
-    have hpush := push_eq call.next ready.held hwr
+    have hpush := push_eq call.next ready.held (by
+      rw [hsub]; exact Memory.writable_sub ready.writable (by omega) (by omega))
     have hstep : step image.env call.state = some call.entry := by
       rw [stepped]
       simp only [cEntryAt] at hc
-      simp only [exec, hrip', htarget, hc, hnext', hpush, Option.bind_eq_bind, Option.bind_some]
+      simp only [exec, hrip, htarget, hc, ← hnext, hpush, Option.bind_eq_bind, Option.bind_some]
       rfl
     obtain ⟨hworld, -, hregions, hdef, -, hrspE, hbytes⟩ :=
       calleeEntry_facts call.state call.rsp call.next call.addr
@@ -380,10 +341,9 @@ theorem call_runs (image : SelImage) (placed : SelPlaced image) (call : CallFrom
       refine (ready.view.of_hidden_change hregions fun a ha => hbytes a ?_).hide
         fun a ha readable => ?_
       · rw [hsub]
-        by_cases hin : call.rsp.toNat - 8 ≤ a ∧ a < call.rsp.toNat
-        · have := ready.hiddenStack a (by simp [inRange]; omega)
-          rw [ha] at this; cases this
-        · omega
+        refine Classical.byContradiction fun hin => ?_
+        have := ready.hiddenStack a (by simp [inRange]; omega)
+        simp_all
       · have := (ready.view.readable a readable).2
         rw [ready.hiddenStack a ha] at this; cases this
     have realises := placed.callees.realise call.sym site.called call.addr site.addr hc
