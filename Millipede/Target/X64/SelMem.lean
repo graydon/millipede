@@ -125,16 +125,11 @@ theorem readable_of_writable {mem : Memory} {addr count : Nat}
 
 end Memory
 
-/-- A load reads the number its bytes hold. -/
-theorem loadWord_eq {mem : Memory} {count addr : Nat} (readable : mem.readable addr count = true) :
-    loadWord 64 mem count addr = some (BitVec.ofNat 64 (mem.readNat addr count)) := by
-  simp [loadWord, readable]
-
-/-- A store writes the word's bytes. -/
-theorem storeWord_eq {mem : Memory} {count addr : Nat} (value : BitVec 64)
-    (writable : mem.writable addr count = true) :
-    storeWord mem count addr value = some (mem.writeNat addr count value.toNat) := by
-  simp [storeWord, writable]
+/-- A store succeeds exactly at writable bytes, and writes the word's bytes. -/
+theorem storeWord_some {mem mem' : Memory} {count addr : Nat} {value : BitVec 64} :
+    storeWord mem count addr value = some mem' ↔
+      mem.writable addr count = true ∧ mem' = mem.writeNat addr count value.toNat := by
+  unfold storeWord; split <;> simp_all; exact eq_comm
 
 /-- A word truncated to eight bytes is the word. -/
 @[simp] theorem BitVec.ofNat_toNat_mod_eight (value : BitVec 64) :
@@ -180,18 +175,15 @@ theorem stored_undef_false {state : MachState} (count addr : Nat) (value : BitVe
 theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr count = true) :
     state.storeAt count addr (some value) = some (state.stored count addr value) := by
-  simp [storeAt, storeWord_eq value writable, stored]
+  simp [storeAt, storeWord, writable, stored]
 
 /-- A store of a defined word succeeds only at writable bytes, and gives `stored`. -/
 theorem storeAt_some_iff {state next : MachState} {count addr : Nat} {value : BitVec 64} :
     state.storeAt count addr (some value) = some next ↔
       state.mem.writable addr count = true ∧ next = state.stored count addr value := by
-  constructor
-  · intro h
-    cases w : state.mem.writable addr count
-    · simp [storeAt, storeWord, w] at h
-    · rw [storeAt_some value w] at h; exact ⟨rfl, (Option.some.inj h).symm⟩
-  · rintro ⟨w, rfl⟩; exact storeAt_some value w
+  cases w : state.mem.writable addr count
+  · simp [storeAt, storeWord, w]
+  · rw [storeAt_some value w]; simp [eq_comm]
 
 /-- A load of readable, defined bytes reads the number they hold. -/
 theorem loadAt_eq {state : MachState} {count addr : Nat}
@@ -199,9 +191,8 @@ theorem loadAt_eq {state : MachState} {count addr : Nat}
     (defined : ∀ i, i < count → state.undef (addr + i) = false) :
     state.loadAt count addr = some (some (BitVec.ofNat 64 (state.mem.readNat addr count))) := by
   have none : state.anyUndef addr count = false := by
-    simp only [anyUndef, List.any_eq_false, List.mem_range]
-    intro i lt; simp [defined i lt]
-  simp [loadAt, loadWord_eq readable, none]
+    simp only [anyUndef, List.any_eq_false, List.mem_range]; simp_all
+  simp [loadAt, loadWord, readable, none]
 
 /-- A load depends only on the regions and on the bytes it reads and their marks. -/
 theorem loadAt_congr {state state' : MachState} {count addr : Nat}
@@ -212,10 +203,9 @@ theorem loadAt_congr {state state' : MachState} {count addr : Nat}
   have readable : state'.mem.readable addr count = state.mem.readable addr count := by
     simp [Memory.readable, regions]
   have undef : state'.anyUndef addr count = state.anyUndef addr count := by
-    simp only [anyUndef]
-    apply Bool.eq_iff_iff.mpr
-    simp only [List.any_eq_true, List.mem_range]
-    constructor <;> rintro ⟨i, lt, h⟩ <;> exact ⟨i, lt, by first | rwa [marks i lt] at h | rwa [← marks i lt] at h⟩
+    refine Bool.eq_iff_iff.mpr ?_
+    simp only [anyUndef, List.any_eq_true, List.mem_range]
+    exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt]
   simp [loadAt, loadWord, readable, Memory.readNat_congr bytes, undef]
 
 /-- **A load of the bytes just stored reads the stored word, truncated.** -/
@@ -291,27 +281,19 @@ theorem refl (state : MachState) : Writes [] [] state state :=
 
 theorem trans {regs regs' : List Reg} {words words' : List Nat} {first second third : MachState}
     (one : Writes regs words first second) (two : Writes regs' words' second third) :
-    Writes (regs ++ regs') (words ++ words') first third where
-  regs r h := by
-    simp only [List.mem_append, not_or] at h; rw [two.regs r h.2, one.regs r h.1]
-  defRegs r h := two.defRegs r (one.defRegs r h)
-  bytes a h := by
-    rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))]
-  regions := two.regions.trans one.regions
-  defined h := two.defined (one.defined h)
-  world := two.world.trans one.world
-  exitStatus := two.exitStatus.trans one.exitStatus
+    Writes (regs ++ regs') (words ++ words') first third :=
+  ⟨fun r h => by simp only [List.mem_append, not_or] at h; rw [two.regs r h.2, one.regs r h.1],
+    fun r h => two.defRegs r (one.defRegs r h), fun a h => by
+      rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))],
+    two.regions.trans one.regions, fun h => two.defined (one.defined h), two.world.trans one.world,
+    two.exitStatus.trans one.exitStatus⟩
 
 theorem mono {regs regs' : List Reg} {words words' : List Nat} {state next : MachState}
     (writes : Writes regs words state next) (subRegs : ∀ r ∈ regs, r ∈ regs')
-    (subWords : ∀ w ∈ words, w ∈ words') : Writes regs' words' state next where
-  regs r h := writes.regs r (fun m => h (subRegs r m))
-  defRegs := writes.defRegs
-  bytes a h := writes.bytes a (fun w hw => h w (subWords w hw))
-  regions := writes.regions
-  defined := writes.defined
-  world := writes.world
-  exitStatus := writes.exitStatus
+    (subWords : ∀ w ∈ words, w ∈ words') : Writes regs' words' state next :=
+  { writes with
+    regs := fun r h => writes.regs r (fun m => h (subRegs r m))
+    bytes := fun a h => writes.bytes a (fun w hw => h w (subWords w hw)) }
 
 /-- Setting `rip` and the flags changes nothing `Writes` tracks. -/
 theorem ripFlags (state : MachState) (rip : BitVec 64) (flags : Flags) :
@@ -324,14 +306,10 @@ theorem rip (state : MachState) (rip : BitVec 64) : Writes [] [] state { state w
 
 /-- Setting a register to a value writes that register. -/
 theorem setReg (state : MachState) (r : Reg) (value : BitVec 64) :
-    Writes [r] [] state (state.setReg r value) where
-  regs other h := by simp at h; simp [MachState.setReg, h]
-  defRegs other h := by by_cases e : other = r <;> simp [MachState.setReg, e, h]
-  bytes _ _ := rfl
-  regions := rfl
-  defined h := h
-  world := rfl
-  exitStatus := rfl
+    Writes [r] [] state (state.setReg r value) :=
+  ⟨fun other h => by simp at h; simp [MachState.setReg, h],
+    fun other h => by by_cases e : other = r <;> simp [MachState.setReg, e, h],
+    fun _ _ => rfl, rfl, fun h => h, rfl, rfl⟩
 
 /-- Setting a register and `rip` writes the register. -/
 theorem setRegRip (state : MachState) (r : Reg) (value rip : BitVec 64) :
@@ -340,14 +318,10 @@ theorem setRegRip (state : MachState) (r : Reg) (value rip : BitVec 64) :
 
 /-- A store of a word writes its eight bytes. -/
 theorem stored (state : MachState) (addr : Nat) (value : BitVec 64) :
-    Writes [] [addr] state (state.stored 8 addr value) where
-  regs _ _ := rfl
-  defRegs _ h := h
-  bytes a h := Memory.writeNat_bytes_apart _ _ (by have := h addr (by simp); omega)
-  regions := rfl
-  defined h := MachState.stored_undef_false 8 addr value h
-  world := rfl
-  exitStatus := rfl
+    Writes [] [addr] state (state.stored 8 addr value) :=
+  ⟨fun _ _ => rfl, fun _ h => h,
+    fun a h => Memory.writeNat_bytes_apart _ _ (by have := h addr (by simp); omega), rfl,
+    MachState.stored_undef_false 8 addr value, rfl, rfl⟩
 
 /-- A word addressed from `rsp`, apart from every word written, loads as it did, when `rsp` is
 not written and every byte is defined. -/
@@ -417,13 +391,10 @@ theorem execStraight_rsp :
       execStraight piece state = some next → next.regs .rsp = state.regs .rsp
   | [], _, _, _, ran => by simp [execStraight] at ran; rw [ran]
   | instr :: rest, state, next, keeps, ran => by
-    simp only [execStraight] at ran
-    cases hexec : execPlain state state.rip instr with
-    | none => simp [hexec] at ran
-    | some mid =>
-      rw [hexec, Option.bind_some] at ran
-      rw [execStraight_rsp (fun i hi => keeps i (by simp [hi])) ran,
-        execPlain_rsp (keeps instr (by simp)) hexec]
+    simp only [execStraight, Option.bind_eq_some_iff] at ran
+    obtain ⟨mid, hexec, ran⟩ := ran
+    rw [execStraight_rsp (fun i hi => keeps i (by simp [hi])) ran,
+      execPlain_rsp (keeps instr (by simp)) hexec]
 
 /-- **A straight-line piece that keeps `rsp` runs in `stepCode`** from its first index to the
 index after it, with `rsp` in bounds before every step when it is at the start. -/
@@ -453,8 +424,7 @@ theorem Writes.mem_eq {regs : List Reg} {state next : MachState} (writes : Write
     next.mem = state.mem := by
   have bytes : next.mem.bytes = state.mem.bytes := funext fun a => writes.bytes a (by simp)
   cases hn : next.mem; cases hs : state.mem
-  rw [hn, hs] at bytes; have := writes.regions; rw [hn, hs] at this
-  simp_all
+  have := writes.regions; simp_all
 
 end X64
 
@@ -534,10 +504,7 @@ theorem Agrees.of_writes {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Stat
       stackWritable := ⟨agrees.stackWritable.1, by rw [writable]; exact agrees.stackWritable.2⟩
       defined := writes.defined agrees.defined
       regions := writes.regions.trans agrees.regions
-      savedDefined := fun r hr => by
-        by_cases w : r ∈ regs
-        · exact writes.defRegs r (agrees.savedDefined r hr)
-        · rw [writes.regs r w]; exact agrees.savedDefined r hr
+      savedDefined := fun r hr => writes.defRegs r (agrees.savedDefined r hr)
       unsavedKept := fun r callee notSaved => by
         rw [writes.regs r (fun w => notSaved (saved r w callee))]
         exact agrees.unsavedKept r callee notSaved
@@ -614,52 +581,39 @@ theorem Agrees.of_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.St
     mach.mem.writable addr count = true ∧
       Agrees ctx frameAt lin' { mach.stored count addr value with rip } := by
   -- Lin writes only bytes it sees, so the machine may write them and no hidden byte changes
-  simp only [storeWord] at store
-  split at store
-  · rename_i linWritable
-    simp only [Option.some.injEq] at store
-    subst store
-    have visible := fun a => agrees.mem.writable_visible linWritable (a := a)
-    have machWritable : mach.mem.writable addr count = true :=
-      Memory.writable_of_each fun i lt => agrees.mem.writable _
-        (Memory.writable_of_writable linWritable lt)
-    refine ⟨machWritable, ?_⟩
-    have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
-        (mach.mem.writeNat addr count value.toNat).bytes a = mach.mem.bytes a := fun a h =>
-      Memory.writeNat_bytes_apart _ _ (by
-        by_cases low : addr ≤ a
-        · by_cases high : a < addr + count
-          · have := visible a low high; simp_all
-          · omega
-        · omega)
-    have below := agrees.stackWritable.1
-    exact
-      { agrees with
-        live := live
-        mem :=
-          { agree := fun a notHidden => by
-              rw [mem]; simp only [MachState.stored_mem, Memory.writeNat_bytes]
-              split
-              · rfl
-              · exact agrees.mem.agree a notHidden
-            readable := fun a h => by
-              rw [mem] at h; simpa using agrees.mem.readable a (by simpa using h)
-            writable := fun a h => by
-              rw [mem] at h; simpa using agrees.mem.writable a (by simpa using h) }
-        callerKept := fun a caller outside => by
-          simp only [MachState.stored_mem]
-          rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
-          exact agrees.callerKept a caller outside
-        savedKept := fun a inSaved => by
-          simp only [MachState.stored_mem]
-          rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
-          exact agrees.savedKept a inSaved
-        world := agrees.world.trans world.symm
-        stackWritable := ⟨below, by simpa using agrees.stackWritable.2⟩
-        defined := MachState.stored_undef_false count addr value agrees.defined
-        leaveView := fun a h => agrees.leaveView a (by
-          rw [mem] at h; simpa [leaveFrame, Memory.readable] using h) }
-  · simp at store
+  obtain ⟨linWritable, rfl⟩ := storeWord_some.mp store
+  have visible := fun a => agrees.mem.writable_visible linWritable (a := a)
+  refine ⟨Memory.writable_of_each fun i lt => agrees.mem.writable _
+    (Memory.writable_of_writable linWritable lt), ?_⟩
+  have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
+      (mach.mem.writeNat addr count value.toNat).bytes a = mach.mem.bytes a := fun a h =>
+    Memory.writeNat_bytes_apart _ _ (Classical.byContradiction fun _ => by
+      simp_all [visible a (by omega) (by omega)])
+  have below := agrees.stackWritable.1
+  exact
+    { agrees with
+      live := live
+      mem :=
+        { agree := fun a notHidden => by
+            rw [mem]; simp only [MachState.stored_mem, Memory.writeNat_bytes]
+            split
+            · rfl
+            · exact agrees.mem.agree a notHidden
+          readable := fun a h => by
+            rw [mem] at h; simpa using agrees.mem.readable a (by simpa using h)
+          writable := fun a h => by
+            rw [mem] at h; simpa using agrees.mem.writable a (by simpa using h) }
+      callerKept := fun a caller outside => by
+        rw [MachState.stored_mem, hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
+        exact agrees.callerKept a caller outside
+      savedKept := fun a inSaved => by
+        rw [MachState.stored_mem, hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
+        exact agrees.savedKept a inSaved
+      world := agrees.world.trans world.symm
+      stackWritable := ⟨below, by simpa using agrees.stackWritable.2⟩
+      defined := MachState.stored_undef_false count addr value agrees.defined
+      leaveView := fun a h => agrees.leaveView a (by
+        rw [mem] at h; simpa [leaveFrame, Memory.readable] using h) }
 
 /-- A word addressed from `rsp` that is private to the frame loads as before after a store that
 Lin makes. -/
@@ -670,30 +624,25 @@ theorem Agrees.load_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State
     (priv : frameAt.Private ctx.frame (frameAt.rsp.toNat + offset)) :
     (mach.stored count addr value).load 8 { base := .rsp, disp := (offset : Int) } =
       mach.load 8 { base := .rsp, disp := (offset : Int) } := by
-  simp only [storeWord] at store
-  split at store
-  · rename_i linWritable
-    have fits : frameAt.rsp.toNat + offset < 2 ^ 64 := by
-      have := agrees.noWrap; have := agrees.frameTop
-      have := (Frame.dataOffset_le_stackBytes ctx.frame); unfold FrameAt.Private at priv; omega
-    have held : (mach.stored count addr value).regs .rsp = some frameAt.rsp := agrees.rsp
-    simp only [MachState.load, MachState.addr_rsp held offset fits,
-      MachState.addr_rsp agrees.rsp offset fits, Option.bind_eq_bind, Option.bind_some]
-    -- a byte both written and in the word would be visible and hidden at once
-    have apart : ∀ i, i < 8 → frameAt.rsp.toNat + offset + i < addr ∨
-        addr + count ≤ frameAt.rsp.toNat + offset + i := fun i lt => by
-      apply Classical.byContradiction
-      intro overlap
-      have hidden := (FrameAt.private_byte priv (a := frameAt.rsp.toNat + offset + i) (by omega)
+  have linWritable := (storeWord_some.mp store).1
+  have fits : frameAt.rsp.toNat + offset < 2 ^ 64 := by
+    have := agrees.noWrap; have := agrees.frameTop
+    have := (Frame.dataOffset_le_stackBytes ctx.frame); unfold FrameAt.Private at priv; omega
+  have held : (mach.stored count addr value).regs .rsp = some frameAt.rsp := agrees.rsp
+  simp only [MachState.load, MachState.addr_rsp held offset fits,
+    MachState.addr_rsp agrees.rsp offset fits, Option.bind_eq_bind, Option.bind_some]
+  -- a byte both written and in the word would be visible and hidden at once
+  have apart : ∀ i, i < 8 → frameAt.rsp.toNat + offset + i < addr ∨
+      addr + count ≤ frameAt.rsp.toNat + offset + i := fun i lt =>
+    Classical.byContradiction fun _ => by
+      have := (FrameAt.private_byte priv (a := frameAt.rsp.toNat + offset + i) (by omega)
         (by omega) agrees.frameTop agrees.stackWritable.1).2.1
-      have := agrees.mem.writable_visible linWritable (a := frameAt.rsp.toNat + offset + i)
-        (by omega) (by omega)
-      simp_all
-    rw [MachState.loadAt_congr (state := mach) (state' := mach.stored count addr value) rfl
-      (fun i lt => Memory.writeNat_bytes_apart _ _ (apart i lt))
-      (fun i lt => by
-        rw [MachState.stored_undef]; simp only [ite_eq_right_iff]; have := apart i lt; omega)]
-  · simp at store
+      simp_all [agrees.mem.writable_visible linWritable (a := frameAt.rsp.toNat + offset + i)
+        (by omega) (by omega)]
+  rw [MachState.loadAt_congr (state := mach) (state' := mach.stored count addr value) rfl
+    (fun i lt => Memory.writeNat_bytes_apart _ _ (apart i lt))
+    (fun i lt => by
+      rw [MachState.stored_undef]; simp only [ite_eq_right_iff]; have := apart i lt; omega)]
 
 end Millipede.X64
 
@@ -792,13 +741,12 @@ open Millipede.Lin (Loc)
 
 /-! ## Liveness of a selected function -/
 
-theorem operandLocs_operandIndex (op : Lin.Operand (Loc Reg)) :
-    Backend.operandLocs (operandIndex op) = (Backend.operandLocs op).map locIndex := by
-  cases op <;> rfl
-
 /-- The numbered instruction reads the numbers of the locations the instruction reads. -/
 theorem usesOf_instrIndex (instr : Lin.Instr (Loc Reg)) :
     Backend.usesOf (instrIndex instr) = (Backend.usesOf instr).map locIndex := by
+  have operandLocs_operandIndex (op : Lin.Operand (Loc Reg)) :
+      Backend.operandLocs (operandIndex op) = (Backend.operandLocs op).map locIndex := by
+    cases op <;> rfl
   cases instr <;> simp [instrIndex, Backend.usesOf, operandLocs_operandIndex, List.flatMap_map,
     List.map_flatMap]
 
@@ -807,16 +755,12 @@ theorem defsOf_instrIndex (instr : Lin.Instr (Loc Reg)) :
     Backend.defsOf (instrIndex instr) = (Backend.defsOf instr).map locIndex := by
   cases instr <;> simp [instrIndex, Backend.defsOf]
 
-theorem Reg.num_lt (r : Reg) : r.num < 16 := by cases r <;> decide
-
-theorem Reg.num_inj {r r' : Reg} (h : r.num = r'.num) : r = r' := by
-  cases r <;> cases r' <;> simp_all [Reg.num]
-
 /-- Distinct locations have distinct numbers. -/
 theorem locIndex_inj {loc loc' : Loc Reg} (h : locIndex loc = locIndex loc') : loc = loc' := by
+  have numLt (r : Reg) : r.num < 16 := by cases r <;> decide
   cases loc <;> cases loc' <;> simp only [locIndex] at h
-  · rw [Reg.num_inj h]
-  all_goals first | (congr 1; omega) | (have := Reg.num_lt ‹Reg›; omega)
+  · congr 1; cases ‹Reg› <;> cases ‹Reg› <;> simp_all [Reg.num]
+  all_goals first | (congr 1; omega) | (have := numLt ‹Reg›; omega)
 
 /-- A location is among the numbered ones exactly when its number is. -/
 theorem contains_map_locIndex {locs : List (Loc Reg)} {loc : Loc Reg} :

@@ -208,7 +208,6 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases hget : instrs[pc]? with
   | none => simp [stepCode, hget] at hstep
   | some instr =>
-  have hpc : pc < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   by_cases hplain : instr.isPlainStep = true
   · -- a plain instruction: one step, which falls through
     have plain : instr.PlainFacts := instr.isPlainStep_facts hplain
