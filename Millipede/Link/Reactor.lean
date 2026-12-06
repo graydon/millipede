@@ -7,7 +7,7 @@ public import Millipede.Object.LoaderProofs
 /-!
 # The reactor simulated by the machine
 
-`reactorSim` proves `Pending.ReactorSim.Statement` for x86-64 Linux from `ReactorCode.Statement`,
+`reactorSim` proves `ReactorSim` for x86-64 Linux from `Pending.ReactorCode.Statement`,
 which says what the build and the loader place: the reactor's code at the entry, patched to reach
 `init` and `step`, and the code of `init` and `step`, which realises their Core meanings within
 their declared stack and cost. The simulation matches the reactor before `init` with the state
@@ -680,5 +680,96 @@ theorem answers (code : ReactorCode run) (assumptions : run.Assumptions X64.linu
       omega
 
 end ReactorCode
+
+namespace ReactorCode
+
+variable {run : HeadlineRun}
+
+/-- The simulation of the source reactor by the machine, with one index: a matched pair answers
+each step with at least one step of the machine. -/
+def sim (code : ReactorCode run) (assumptions : run.Assumptions X64.linux) :
+    Sim.ForwardSim (sourceReactor X64.linux run.meaning run.entry run.oracle)
+      (X64.linux.machine.semantics run.oracle run.loaded) where
+  Index := Unit
+  order _ _ := False
+  wf := ⟨fun index => ⟨index, fun _ smaller => smaller.elim⟩⟩
+  Match _ := code.Match
+  halted := by
+    intro _ source state matched halted
+    obtain ⟨world, rfl⟩ := halted
+    exact matched.1
+  step := by
+    intro _ source next state events matched stepped
+    obtain ⟨steps, state', positive, run, matched', -, -⟩ := code.answers assumptions matched stepped
+    exact ⟨(), steps, state', run, matched', Or.inl positive⟩
+
+/-- A matched machine state has `rsp` between the lowest the program reaches and the top of the
+stack. -/
+theorem match_rspIn (code : ReactorCode run) (assumptions : run.Assumptions X64.linux)
+    {source : Reactor.State} {state : MachState} (matched : code.Match source state) :
+    RspIn code.lowest run.config.stackTop state := by
+  have placed := code.placed assumptions
+  have below : run.config.stackTop < 2 ^ 63 := placed.below
+  have rootBelow : code.layout.rootAddr ≤ run.config.stackTop := by
+    simp only [ReactorLayout.rootAddr]; exact Nat.sub_le _ _
+  have lowestBelow : code.lowest ≤ code.layout.rootAddr := by simp only [lowest]; omega
+  cases source with
+  | beforeInit root world =>
+    obtain ⟨rfl, -, -⟩ := matched
+    obtain ⟨-, rsp, -⟩ := code.start_facts assumptions
+    refine ⟨_, rsp, ?_, ?_⟩ <;> simp only [BitVec.toNat_ofNat] <;>
+      rw [Nat.mod_eq_of_lt (by show run.config.stackTop < 2 ^ 64; omega)] <;> omega
+  | running root world =>
+    refine ⟨_, matched.1.rsp, ?_, ?_⟩ <;> simp only [BitVec.toNat_ofNat] <;>
+      rw [Nat.mod_eq_of_lt (by show code.layout.rootAddr < 2 ^ 64; omega)] <;> omega
+  | ended world => exact matched.2.2
+
+/-- `rsp` within the bounds of the program lies within the stack bound. -/
+theorem stackWithin_of_rspIn (code : ReactorCode run) {bound : Nat}
+    (hasBound : run.built.stackBound = some bound) {state : MachState}
+    (inBounds : RspIn code.lowest run.config.stackTop state) :
+    StackWithin X64.linux run.oracle run.loaded run.config.stackTop bound state := by
+  obtain ⟨rsp, held, above, below⟩ := inBounds
+  have lowest := code.lowest_le hasBound
+  simp only [StackWithin, X64.linux, X64.machineModel, held, Option.map_some, Option.getD_some]
+  omega
+
+end ReactorCode
+
+/-- **The machine simulates the source reactor**, for x86-64 Linux, when the build and the loader
+place every program's reactor and the code of its `init` and `step` as `ReactorCode` says. The
+simulation starts matched, answers each step of the reactor within the step bound and keeps the
+stack pointer within the stack bound at matched states and along every answer. -/
+theorem reactorSim (placed : Pending.ReactorCode.Statement) :
+    ReactorSim X64.linux := by
+  intro meaning units entry built oracle config loaded sourceStart assumptions
+  let run : HeadlineRun := ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart⟩
+  obtain ⟨code⟩ := placed run assumptions
+  refine ⟨code.sim assumptions, (), ?_, fun bound hasBound => ?_, fun bound hasBound => ⟨?_, ?_⟩⟩
+  · -- the reactor's first state matches the machine's
+    obtain ⟨root, found, zero, -⟩ := linkUnits_root assumptions.links
+    have starts := assumptions.starts
+    simp only [Reactor.start, found, Option.map_some, Option.some.injEq] at starts
+    subst starts
+    exact ⟨rfl, rfl, zero⟩
+  · intro _ source next state events matched stepped
+    obtain ⟨steps, state', positive, run, matched', fewer, -⟩ :=
+      code.answers assumptions matched stepped
+    exact ⟨(), steps, state', run, matched', Or.inl positive, fewer bound hasBound⟩
+  · intro _ source state matched
+    exact code.stackWithin_of_rspIn hasBound (code.match_rspIn assumptions matched)
+  · intro _ source next state events matched stepped
+    obtain ⟨steps, state', positive, ran, matched', -, within⟩ :=
+      code.answers assumptions matched stepped
+    refine ⟨(), steps, state', ran, matched', Or.inl positive, fun k trace reached le run => ?_⟩
+    obtain ⟨rsp, held, above, below⟩ := within k reached le (stepN_of_starN run)
+    exact code.stackWithin_of_rspIn hasBound ⟨rsp, held, above, below⟩
+
+/-- The headline theorem of x86-64 Linux follows from the claim that the build and the loader
+place the reactor and the code of `init` and `step` as `ReactorCode` says, because the machine
+then simulates the source reactor and is deterministic. -/
+theorem Compose.x64_headline (placed : Pending.ReactorCode.Statement) :
+    Headline.Statement X64.linux :=
+  Compose.headline X64.linux (reactorSim placed) X64.machineSemantics_deterministic
 
 end Millipede.Link

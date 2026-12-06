@@ -8,3 +8,5 @@ public import Millipede.Link.Modules
 public import Millipede.Link.CoreChain
 public import Millipede.Link.Canonical
 public import Millipede.Link.Machine
+public import Millipede.Link.Stub
+public import Millipede.Link.Reactor
