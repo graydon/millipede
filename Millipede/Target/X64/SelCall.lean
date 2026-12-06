@@ -468,4 +468,221 @@ theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut}
   exact RspWithin.append (RspWithin.upToOne ⟨rsp, held, by omega, by omega⟩ hone (Nat.le_refl 1)
     ⟨rsp - 8, hrspE, by rw [hsub]; omega, by rw [hsub]; omega⟩) hone hwithin
 
+/-! ## Lin's call -/
+
+/-- What Lin's step at a call does: the call environment gives an outcome, the destinations take
+its result words over the locations a call keeps or the junk words of the call, and the memory
+and the events are the outcome's. -/
+theorem lin_step_call {setting : Lin.Setting (Loc Reg) 64} {code : List (Lin.Instr (Loc Reg))}
+    {lin lin' : Lin.State (Loc Reg) 64} {sym : String} {args : List (Lin.Operand (Loc Reg))}
+    {dsts : List (Loc Reg)} (hget : code[lin.pc]? = some (.call sym args dsts))
+    (h : Lin.step setting code lin = some (.running lin')) :
+    ∃ outcome vals, setting.calls sym lin.world (Lin.Operand.evalList lin.vals args) lin.mem =
+        some outcome ∧
+      Lin.setVals (fun l => if setting.clobbered l then setting.junk (lin.calls + 1) l
+        else lin.vals l) dsts outcome.results = some vals ∧
+      lin' = { lin with pc := lin.pc + 1, vals, mem := outcome.mem, world := outcome.world,
+                        calls := lin.calls + 1 } := by
+  simp only [Lin.step, hget] at h
+  split at h
+  · cases h
+  · rename_i outcome hcall
+    simp only [Option.map_eq_some_iff, Lin.Config.running.injEq] at h
+    obtain ⟨vals, hvals, rfl⟩ := h
+    exact ⟨outcome, vals, hcall, hvals, rfl⟩
+
+/-- Setting distinct locations sets each to its word and keeps every other location. -/
+theorem setVals_spec {vals vals' : Loc Reg → Word 64} :
+    ∀ {dsts : List (Loc Reg)} {words : List (Word 64)}, Lin.setVals vals dsts words = some vals' →
+      dsts.length = words.length ∧ (∀ l, l ∉ dsts → vals' l = vals l) ∧
+      (dsts.Nodup → ∀ j (h : j < dsts.length) (h' : j < words.length), vals' dsts[j] = words[j]) := by
+  intro dsts
+  induction dsts generalizing vals with
+  | nil =>
+    intro words h
+    cases words with
+    | nil => simp only [Lin.setVals, Option.some.injEq] at h; subst h; simp
+    | cons _ _ => simp [Lin.setVals] at h
+  | cons dst rest ih =>
+    intro words h
+    cases words with
+    | nil => simp [Lin.setVals] at h
+    | cons word others =>
+      simp only [Lin.setVals] at h
+      obtain ⟨hlen, hkeep, hset⟩ := ih h
+      refine ⟨by simp [hlen], fun l hl => ?_, fun nodup j hj hj' => ?_⟩
+      · rw [hkeep l (fun m => hl (List.mem_cons_of_mem _ m))]
+        simp [Lin.setVal, (List.ne_of_not_mem_cons hl)]
+      · rcases j with _ | j
+        · simp only [List.getElem_cons_zero]
+          rw [hkeep dst (List.nodup_cons.mp nodup).1]
+          simp [Lin.setVal]
+        · simpa using hset (List.nodup_cons.mp nodup).2 j (by simpa using hj) (by simpa using hj')
+
+/-- A location a call keeps is not destroyed by the call: a stack slot, or a register that is not
+caller-saved. -/
+theorem callClobbers_false {loc : Loc Reg}
+    (h : ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved) :
+    Backend.x64Regs.callClobbers loc = false := by
+  cases loc with
+  | reg r => simpa [Backend.RegConv.callClobbers] using h r rfl
+  | stack _ => rfl
+
+/-- A register selection accepts that a call does not destroy is callee-saved. -/
+theorem calleeSaved_of_kept {r : Reg} (notReserved : reservedRegs.contains r = false)
+    (notCaller : r ∉ Backend.x64Regs.callerSaved) : r ∈ calleeSaved := by
+  cases r <;> simp_all [reservedRegs, calleeSaved, Backend.x64Regs]
+
+/-- **What is live after a call.** A location live after a call is one of its destinations, or it
+was live before the call and is not a caller-saved register. -/
+theorem live_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs)
+    {pc : Nat} {sym : String} {args : List (Lin.Operand (Loc Reg))} {dsts : List (Loc Reg)}
+    (hget : fn.code[pc]? = some (.call sym args dsts)) {loc : Loc Reg}
+    (live : ((SelCtx.ofFn fn).live.liveBefore (pc + 1)).contains (locIndex loc) = true) :
+    loc ∈ dsts ∨ (((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true ∧
+      ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved) := by
+  have at_ := liveAt ok hget
+  have succ : pc + 1 ∈ Backend.successors (SelCtx.ofFn fn).live.code pc
+      (instrIndex (.call sym args dsts)) := by
+    simp [instrIndex, Backend.successors]
+  rcases at_.after (pc + 1) succ loc live with hdef | hbefore
+  · left; simpa [Backend.defsOf] using hdef
+  · by_cases hd : loc ∈ dsts
+    · exact .inl hd
+    · refine .inr ⟨hbefore, fun r hr hcaller => ?_⟩
+      subst hr
+      have code : (SelCtx.ofFn fn).live.code[pc]? = some (instrIndex (.call sym args dsts)) := by
+        simp [SelCtx.ofFn, liveInfo, hget]
+      have none := LiveInfo.faultAt_of_check ok.live code
+      have noKill : ((SelCtx.ofFn fn).live.liveAfter pc
+          (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
+            (Backend.x64Regs.callerSaved.map Reg.num).contains l &&
+              !(dsts.map locIndex).contains l) = false := by
+        revert none
+        simp only [LiveInfo.faultAt, instrIndex]
+        intro h
+        cases hc : ((SelCtx.ofFn fn).live.liveAfter pc
+            (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
+              (Backend.x64Regs.callerSaved.map Reg.num).contains l &&
+                !(dsts.map locIndex).contains l)
+        · rfl
+        · simp only [hc] at h
+          split at h
+          · cases h
+          · split at h <;> cases h
+      simp only [List.any_eq_false, Bool.and_eq_true, Bool.not_eq_true', not_and,
+        List.contains_iff_mem] at noKill
+      have liveAfter : locIndex (.reg r) ∈ (SelCtx.ofFn fn).live.liveAfter pc
+          (.call sym (args.map operandIndex) (dsts.map locIndex)) :=
+        List.mem_flatMap.mpr ⟨pc + 1, by simp [Backend.successors], List.contains_iff_mem.mp live⟩
+      have := noKill _ liveAfter (by simpa [locIndex] using List.mem_map_of_mem hcaller)
+      simp only [Bool.not_eq_false] at this
+      exact hd (contains_map_locIndex.mp this)
+
+/-! ## The frame across a call -/
+
+/-- **A byte outside the callee's stack after a call.** After the callee returns as `ExitOk` says
+and straight-line code writes some words, a byte outside the callee's stack and those words is
+the byte before the call when it is hidden from Lin, and the outcome's byte otherwise. -/
+theorem bytes_over_call {before final after : MachState} {rsp next : BitVec 64}
+    {addr need : Nat} {hidden : Nat → Bool} {outcome : CallOutcome 64} {regs : List Reg}
+    {words : List Nat}
+    (exit : ExitOk (calleeEntry before rsp next addr) (rsp - 8) next need hidden outcome final)
+    (post : Writes regs words final after) (need8 : 8 ≤ need) (room : need ≤ rsp.toNat)
+    {a : Nat} (outside : a < rsp.toNat - need ∨ rsp.toNat ≤ a)
+    (notPost : ∀ w ∈ words, a < w ∨ w + 8 ≤ a) :
+    after.mem.bytes a = if hidden a then before.mem.bytes a else outcome.mem.bytes a := by
+  have hsub := toNat_sub_eight (rsp := rsp) (by omega)
+  rw [post.bytes a (fun w hw => by have := notPost w hw; omega),
+    exit.mem a (by simp [inRange]; omega)]
+  split
+  · exact (calleeEntry_facts before rsp next addr).2.2.2.2.2.2 a (by rw [hsub]; omega)
+  · rfl
+
+/-- The word at `[rsp + offset]` of a state is read at `rsp + offset`. -/
+theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+    {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
+    state.load 8 { base := .rsp, disp := (offset : Int) } =
+      (state.loadAt 8 (rsp.toNat + offset)).bind id := by
+  simp only [MachState.load, MachState.addr_rsp held offset fits, Option.bind_eq_bind,
+    Option.bind_some]
+  rfl
+
+/-- The callee's stack lies in the call's stack below the frame, where Lin sees nothing. -/
+theorem hidden_of_calleeStack {frameAt : FrameAt} {frame : Frame} {need a : Nat}
+    (needLow : frameAt.low + need ≤ frameAt.rsp.toNat)
+    (frameTop : frameAt.rsp.toNat + frame.stackBytes = frameAt.top)
+    (inside : frameAt.rsp.toNat - need ≤ a ∧ a < frameAt.rsp.toNat) :
+    frameAt.hidden frame a = true := by
+  have := frame.dataOffset_le_stackBytes
+  have range : inRange frameAt.low (frameAt.top - frameAt.low) a = true := by
+    simp [inRange]; omega
+  simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
+
+/-- **A location the call keeps holds its word across the call.** A register that is not
+caller-saved is callee-saved, which the callee gives back, and no code around the call writes it;
+a spill slot is hidden from Lin and outside the callee's stack, which the callee keeps, and apart
+from the words the code around the call writes. -/
+theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {before mid final after : MachState} {next : BitVec 64}
+    {addr need : Nat} {outcome : CallOutcome 64} {preRegs postRegs : List Reg}
+    {preWords postWords : List Nat}
+    (agrees : Agrees (SelCtx.ofFn fn) frameAt lin before)
+    (pre : Writes preRegs preWords before mid)
+    (preSaved : ∀ r ∈ preRegs, r ∈ Backend.x64Regs.callerSaved)
+    (preOut : ∀ w ∈ preWords, w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn fn).outArgWords)
+    (exit : ExitOk (calleeEntry mid frameAt.rsp next addr) (frameAt.rsp - 8) next need
+      (frameAt.hidden (Frame.ofFn fn)) outcome final)
+    (need8 : 8 ≤ need) (needLow : frameAt.low + need ≤ frameAt.rsp.toNat)
+    (post : Writes postRegs postWords final after) (rspNotPost : Reg.rsp ∉ postRegs)
+    {loc : Loc Reg} (ok : locOk fn loc = true)
+    (notCaller : ∀ r, loc = .reg r → r ∉ Backend.x64Regs.callerSaved)
+    (notPostReg : ∀ r, loc = .reg r → r ∉ postRegs)
+    (notPostWord : ∀ n, loc = .stack n → ∀ w ∈ postWords,
+      frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n + 8 ≤ w ∨
+        w + 8 ≤ frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n) :
+    after.spotValue ((SelCtx.ofFn fn).spot loc) = before.spotValue ((SelCtx.ofFn fn).spot loc) := by
+  have hrsp := agrees.rsp
+  have low := agrees.stackWritable.1
+  have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
+  have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
+    have := preSaved _ h; simp [Backend.x64Regs] at this
+  have midRsp : mid.regs .rsp = some frameAt.rsp := (pre.regs _ rspNotPre).trans hrsp
+  obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
+  cases loc with
+  | reg r =>
+    have notReserved : reservedRegs.contains r = false := by simpa [locOk] using ok
+    have callee := calleeSaved_of_kept notReserved (notCaller r rfl)
+    have rNotRsp : r ≠ .rsp := by rintro rfl; simp [reservedRegs] at notReserved
+    show after.regs r = before.regs r
+    rw [post.regs r (notPostReg r rfl), exit.saved r (List.mem_cons_of_mem _ callee),
+      entryRegs r rNotRsp, pre.regs r (fun h => notCaller r rfl (preSaved r h))]
+  | stack n =>
+    have slot : n < fn.stackSlots := by simpa [locOk] using ok
+    have below := (Frame.ofFn fn).spill_below_data n (by simpa [Frame.ofFn] using slot)
+    have := (Frame.ofFn fn).dataOffset_le_stackBytes
+    have noWrap := agrees.noWrap
+    have afterRsp : after.regs .rsp = some frameAt.rsp := by
+      rw [post.regs _ rspNotPost, exit.rspPopped, BitVec.sub_add_cancel]
+    show after.load 8 _ = before.load 8 _
+    simp only [SelCtx.ofFn, Frame.spillMem]
+    rw [load_at_rsp afterRsp (by omega), load_at_rsp hrsp (by omega)]
+    congr 1
+    apply MachState.loadAt_congr
+    · rw [post.regions, exit.regions, entryRegions, pre.regions]
+    · intro i hi
+      have hidden := (FrameAt.private_byte (frame := Frame.ofFn fn)
+        (w := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n) ⟨by omega, by omega⟩
+        (a := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n + i) (by omega) (by omega)
+        frameTop low).2.1
+      rw [bytes_over_call exit post need8 (by omega) (by omega) (fun w hw => by
+        have := notPostWord n rfl w hw; omega), hidden]
+      simp only [↓reduceIte]
+      exact pre.bytes _ (fun w hw => by
+        have := preOut w hw
+        simp only [Frame.spillOffset] at *
+        omega)
+    · intro i _
+      rw [post.defined (exit.defined) _, agrees.defined]
+
 end Millipede.X64
