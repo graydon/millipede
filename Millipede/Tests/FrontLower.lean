@@ -322,4 +322,22 @@ def memBytes : Memory := mem0.writeBytes 12288 [1, 2, 3, 4, 5]
 #guard ((runFlat [readInto] [12288, 4] memBytes).map fun r => r.outcome.world) ==
   (coreResult [readInto] [.agg [.u8 1, .u8 2, .u8 3, .u8 4]]).map (·.world)
 
+/-- `step` of the program `hello`: `write(1, &(*root)[0...<3])`, then `exit(0)`, with the root
+behind a reference. -/
+def helloStep : Core.Fn where
+  name := "hello_step"
+  sig := ⟨[.ref true (.arr .u8 3)], .unit⟩
+  body :=
+    .letIn (.slice false .u8) (.slice false (.deref (.var 0)) (.lit .usize 0) (.lit .usize 3)) <|
+    .letIn .u64 (.call (.syscall 1) ⟨[.u64, .slice false .u8], .u64⟩ [.lit .u64 1, .var 0]) <|
+    .letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.lit .u64 0]) (.atom .unit)
+
+-- both runs record a write of the root's three bytes and then an exit
+#guard ((runFlat [helloStep] [12288] (mem0.writeBytes 12288 [104, 105, 10])).map
+    fun r => r.outcome.world) ==
+  (coreResult [helloStep] [.agg [.u8 104, .u8 105, .u8 10]]).map (·.world)
+#guard ((runFlat [helloStep] [12288] (mem0.writeBytes 12288 [104, 105, 10])).map
+    fun r => r.outcome.world.map (·.call)) ==
+  some [⟨.syscall 1, [1, 3], [104, 105, 10]⟩, ⟨.syscall 60, [0], []⟩]
+
 end Millipede.Tests.FrontLower

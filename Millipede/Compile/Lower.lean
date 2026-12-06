@@ -405,22 +405,15 @@ def homeFor (width : Width) (ty : Ty) (borrowed : Bool) : M Home := do
     return .slot n
   | _ => return .frame (← allocData width ty)
 
-/-- The destination of a home, with the code that computes its address. -/
-def homeDest (home : Home) : M (Flat.Stmt × Dest) := do
+/-- The destination of a home of a variable of type `ty`, with the code that computes its
+address. -/
+def homeDest (ty : Ty) (home : Home) : M (Flat.Stmt × Dest) := do
   match home with
   | .none => return (.skip, .none)
-  | .slot n => return (.skip, .slot n)
+  | .slot n => match ty with
+    | .slice _ _ => return (.skip, .pair n)
+    | _ => return (.skip, .slot n)
   | .frame off =>
-    let t ← freshSlot
-    return (.frameAddr t off, .mem t 0)
-
-/-- The source of a home, with the code that computes its address. -/
-def homeSrc (ty : Ty) (home : Home) : M (Flat.Stmt × Src) := do
-  match home, ty with
-  | .none, _ => return (.skip, .none)
-  | .slot n, .slice _ _ => return (.skip, .pair n)
-  | .slot n, _ => return (.skip, .word (.slot n))
-  | .frame off, _ =>
     let t ← freshSlot
     return (.frameAddr t off, .mem t 0)
 
@@ -548,6 +541,13 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
       | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
       | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
       | _ => refuse "a system call returns at most one word"
+  -- an extern's scalar result is taken modulo the size of its type, as Core takes it
+  let maskCode : Flat.Stmt := match callee, sig.result, dsts with
+    | .fn _, _, _ => .skip
+    | _, .scalar s, [r] =>
+      if s.bytes scope.width < scope.width.bytes then .bin r .band (.slot r) (.imm (s.size scope.width - 1))
+      else .skip
+    | _, _, _ => .skip
   let resultCode ← match conv.result, dsts with
     | .words 1 _, [r] =>
       if Ty.isWord sig.result then copy scope.width sig.result (.word (.slot r)) dest'
@@ -560,7 +560,7 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
         pure (.seq (← wordToBytes 8 (.slot r1) a o) (← wordToBytes (bytes - 8) (.slot r2) a (o + 8)))
       | _ => pure .skip
     | _, _ => pure .skip
-  return seqs [argCode, hiddenCode, callStmt, resultCode]
+  return seqs [argCode, hiddenCode, callStmt, maskCode, resultCode]
 
 /-- Code that tests whether a word equals a number, into a fresh slot. -/
 def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do
@@ -712,7 +712,7 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
   | .letIn ty bound body, dest => do
     withinScope do
       let home ← homeFor scope.width ty (borrowsAt 0 body)
-      let (hc, hd) ← homeDest home
+      let (hc, hd) ← homeDest ty home
       let b ← lowerExp scope bound hd
       let rest ← lowerExp (scope.push ⟨ty, home⟩) body dest
       return seqs [.tick 1, hc, b, rest]
@@ -782,7 +782,7 @@ def lowerArms (scope : Scope) (payloads : TyList) : ExpList → Nat → Flat.Ope
       | none => refuse s!"a match arm for constructor {k}, which does not exist"
     let armCode ← withinScope do
       let home ← homeFor scope.width pty (borrowsAt 0 arm)
-      let (hc, hd) ← homeDest home
+      let (hc, hd) ← homeDest pty home
       let bind ← copy scope.width pty payload hd
       let body ← lowerExp (scope.push ⟨pty, home⟩) arm dest
       return seqs [hc, bind, body]
@@ -855,9 +855,14 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
     let scope : Scope := { width, vars := params.vars.reverse, inLoop := false,
                            resultTy := f.sig.result, result := conv.result, hiddenSlot := 0 }
     let (dc, dest, src) ← tempFor width f.sig.result
+    -- the result's slots are written first, so no path reads a slot before writing it
+    let init : Flat.Stmt := match dest with
+      | .slot n => .mov n (.imm 0)
+      | .pair n => .seq (.mov n (.imm 0)) (.mov (n + 1) (.imm 0))
+      | _ => .skip
     let body ← lowerExp scope f.body dest
     let ret ← emitReturn scope src
-    return seqs [params.entry, dc, body, ret]
+    return seqs [params.entry, dc, init, body, ret]
   match run.run { nextSlot := conv.argWords } with
   | .error e => throw s!"function {f.name}: {e}"
   | .ok (body, alloc) =>
