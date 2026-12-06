@@ -146,7 +146,8 @@ theorem drop_flatten_records {α : Type} {size : Nat} (enc : α → List UInt8)
     | zero => simp
     | succ i =>
       rw [List.map_cons, List.flatten_cons, List.append_assoc,
-        show (i + 1) * size = (enc item).length + i * size by rw [sized, Nat.succ_mul, Nat.add_comm],
+        show (i + 1) * size = (enc item).length + i * size by
+          rw [sized, Nat.succ_mul, Nat.add_comm],
         List.drop_length_add_append, ih (by simpa using hi)]
       simp
 
@@ -341,7 +342,8 @@ theorem readProgramHeader_placed {image : Image} (fits : image.Fits) {placed : P
 stack's. Each header is found in the table with `drop_flatten_records`. -/
 theorem programHeaders_executableBytes {image : Image} (fits : image.Fits) :
     (List.range (image.segments.length + 1)).map
-        (fun i => readProgramHeader (executableBytes image) (fileHeaderSize + i * programHeaderSize)) =
+        (fun i =>
+          readProgramHeader (executableBytes image) (fileHeaderSize + i * programHeaderSize)) =
       (placedSegments image).map PlacedSegment.header ++ [stackHeader] := by
   have count : (placedSegments image).length = image.segments.length :=
     placeSegments_length _ _
@@ -374,7 +376,8 @@ theorem ite_eq_ok {ε α : Type} {c : Prop} [Decidable c] {a b : Except ε α} {
   split <;> simp_all
 
 /-- A throw never succeeds. -/
-theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} : (throw e : Except ε α) = .ok y ↔ False := by
+theorem throw_eq_ok {ε α : Type} {e : ε} {y : α} :
+    (throw e : Except ε α) = .ok y ↔ False := by
   simp [throw, throwThe, MonadExceptOf.throw]
 
 /-- When the loader succeeds on a file, the state it gives maps each loadable program header the
@@ -396,7 +399,8 @@ theorem load_ok {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
                            regions := (segments ++ [stack]).map Mapping.region },
                entry := bias + readLe file 24 8, stackPointer := config.stackTop } := by
   unfold load at loads
-  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or] at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+    false_or] at loads
   obtain ⟨-, -, -, -, -, _, -, -, -, -, -, final⟩ := loads
   simp only [pure, Except.pure, Except.ok.injEq] at final
   exact final.symm
@@ -455,7 +459,8 @@ theorem load_executableBytes {config : LoadConfig} {image : Image} {loaded : Loa
       FileHeader.read_fileType _ _ (by simp only [executableHeader]; split <;> decide)]
     rfl
   have phoff : readLe (executableBytes image) 32 8 = fileHeaderSize := by
-    rw [executableBytes_header, FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])]; rfl
+    rw [executableBytes_header,
+      FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])]; rfl
   have phnum : readLe (executableBytes image) 56 2 = image.segments.length + 1 := by
     rw [executableBytes_header, FileHeader.read_phnum _ _ fits.count]; rfl
   have entry : readLe (executableBytes image) 24 8 = image.entry := by
