@@ -29,7 +29,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 corpus=scripts/examples
 clean=$work/clean
-lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded >"$work/build.log" 2>&1 \
+# every module whose compiled code is checked below is built here, those of `multi` included
+lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeMulti >"$work/build.log" 2>&1 \
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
