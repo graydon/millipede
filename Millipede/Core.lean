@@ -10,3 +10,4 @@ public import Millipede.Core.Sem
 public import Millipede.Core.Contract
 public import Millipede.Core.Cost
 public import Millipede.Core.Interval
+public import Millipede.Core.Decl
