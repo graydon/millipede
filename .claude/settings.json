@@ -10,6 +10,11 @@
             "statusMessage": "Checking that the commit keeps its hooks"
           },
           {
+            "type": "command",
+            "command": "input=$(cat); printf %s \"$input\" | jq -r '.tool_input.command' | grep -qE -- 'git +(-[Cc]|--git-dir|--work-tree)[ =][^;&|]* commit|(env|command|exec|xargs|sh -c|bash -c)[^;&|]*git[^;&|]* commit|\\\\git +commit|/git +commit' && { echo 'BLOCKED: commit with a plain `git commit` (optionally after `cd` or `git add ... &&`) so the commit auditor sees it.' >&2; exit 2; } || exit 0",
+            "statusMessage": "Checking the commit's form"
+          },
+          {
             "type": "agent",
             "if": "Bash(git commit *)",
             "model": "claude-opus-5-5",
