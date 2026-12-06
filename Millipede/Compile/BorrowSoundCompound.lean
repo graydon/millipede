@@ -286,9 +286,7 @@ theorem borrowExp_le : ∀ (e : Exp) {c : Check.Ctx} {loans : List Loan} {live :
   | .seq _ b, _, _, _, _, hl, h => borrowExp_le b hl (bind_eq_ok h).choose_spec.2
   | .matchEnum _ arms, _, _, _, _, hl, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok (bind_unit_ok h)
-    split at h
-    · exact borrowArms_le arms hl h
-    · cases h
+    split at h <;> first | exact borrowArms_le arms hl h | cases h
   | .ite _ a b, _, _, _, _, hl, h => by
     obtain ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
     obtain ⟨tb, hb, h⟩ := bind_eq_ok h
@@ -551,8 +549,7 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
   · simp only [Exp.eval] at hout
     split at hout <;> (try split at hout) <;>
       try simp only [evalArm_eq, Option.bind_eq_some_iff] at hout
-    · obtain ⟨arm, hat, hout⟩ := hout
-      exact (karm _ _ hat).2 out hout
+    · exact (karm _ _ hout.choose_spec.1).2 out hout.choose_spec.2
     · exact kd.2 out hout
     · simp at hout
 
@@ -654,9 +651,8 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
       intro i s hs
       refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
       · simp only [visitIterate, List.mem_append] at hcv
-        rcases hcv with hcv | hcv
-        · exact ((hkb bodyGhost _ hcb (hstart s i hs)).1) cv hcv
-        · split at hcv <;> first | exact (ih _ _ (hnext s i _ hs ‹_›)).1 cv hcv | simp at hcv
+        rcases hcv with hcv | hcv; exact ((hkb bodyGhost _ hcb (hstart s i hs)).1) cv hcv
+        split at hcv <;> first | exact (ih _ _ (hnext s i _ hs ‹_›)).1 cv hcv | simp at hcv
       · simp only [Exp.iterate] at hout
         split at hout <;> (try cases hout) <;>
           first

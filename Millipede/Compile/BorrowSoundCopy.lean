@@ -59,11 +59,11 @@ theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : He
   | z :: rest, h, x, y, hx, hy, hov => by
     simp only [heldApart, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_eq_eq_not,
       Bool.not_true] at h
-    rcases List.mem_cons.mp hx with hxz | hxr <;> rcases List.mem_cons.mp hy with hyz | hyr
-    · rw [hxz, hyz]
-    · rw [hxz, h.1 y hyr] at hov; cases hov
-    · rw [hyz, Span.touches_comm, h.1 x hxr] at hov; cases hov
-    · exact heldApart_eq h.2 hxr hyr hov
+    rcases List.mem_cons.mp hx with rfl | hx' <;> rcases List.mem_cons.mp hy with rfl | hy'
+    · rfl
+    · simp [h.1 y hy'] at hov
+    · rw [Span.touches_comm, h.1 x hx'] at hov; cases hov
+    · exact heldApart_eq h.2 hx' hy' hov
 
 /-- What pushing a copy of the variable at level `lvl`, which holds references, needs. This is
 proof-only evidence. -/
