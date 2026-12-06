@@ -24,12 +24,14 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. `break`, `continue`, sequences and conditionals are proved, by
-`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim` and
-`Millipede.Lower.Sim.ite_sim`, from the lemmas of `Compile/LowerSimFresh.lean`, which carry
-`Inv`, the destination and what a part keeps across the parts of a term, and of
-`Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
-`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope.
+hold. `break`, `continue`, sequences, conditionals and `return` are proved, by
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
+`Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`, from the lemmas of
+`Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
+parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
+`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
+`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
+`Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
 
 - `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
   `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
@@ -66,9 +68,6 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   reference across the body, so the counter is not known to survive it. Marking the cells of
   counters, parameters and payloads, which the checks never let a term write, as not writable
   and keeping their slots in `Keeps` would close this.
-- `Millipede.Lower.Sim.Ret.Statement`: `return` returns words that represent the atom's value.
-  Blocked by lemmas that `bytesToWord` reads a little-endian number and `copyBytes` copies bytes,
-  from which `emitReturn`'s words satisfy `Lower.resultRepresents` for each result class.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its

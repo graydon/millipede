@@ -5,6 +5,7 @@ public import Millipede.Compile.LowerSimValue
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
 public import Millipede.Compile.LowerSimControlProofs
+public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimMatch
 public import Millipede.Compile.LowerSimFn
 
@@ -14,9 +15,9 @@ public import Millipede.Compile.LowerSimFn
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `brk_sim` or `seq_sim`, applied to the
-simulation of its parts. `Fn.Statement` turns the simulation of a function's body into the
-function's realising its Core meaning.
+statement of its construct, or a proved theorem such as `brk_sim`, `seq_sim` or `ret_sim`,
+applied to the simulation of its parts. `Fn.Statement` turns the simulation of a function's body
+into the function's realising its Core meaning.
 -/
 
 @[expose] public section
@@ -62,8 +63,6 @@ structure Parts : Prop where
   switch : Switch.Statement
   /-- loops -/
   loop : Loop.Statement
-  /-- `return` -/
-  ret : Ret.Statement
   /-- a whole function -/
   fn : Fn.Statement
   /-- the borrow checker is sound -/
@@ -98,7 +97,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .loop ty lo hi limit body => parts.loop width ty lo hi limit body (expSim parts width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
-  | .ret a => parts.ret width a
+  | .ret a => ret_sim width a
 /-- Every arm of a list simulates, given the statements of the constructs. -/
 theorem armsSim (parts : Parts) (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .nil => trivial

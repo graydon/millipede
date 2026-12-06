@@ -220,12 +220,13 @@ def SliceHolds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.S
     fst.frame.slots n = BitVec.ofNat width.bits (home.addr + start * elem.size width) ∧
     fst.frame.slots (n + 1) = BitVec.ofNat width.bits len
 
-/-- Whether the Flat state `fst` holds the value `v` of a cell: a word in its slot, a slice's
-address and length in its two slots, or the value's bytes in memory. -/
+/-- Whether the Flat state `fst` holds the value `v` of a cell: `()` in a cell of type `Unit`,
+which lives nowhere, a word in its slot, a slice's address and length in its two slots, or the
+value's bytes in memory. -/
 def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State width.bits)
     (cell : Cell) (v : Val) : Prop :=
   match cell.place with
-  | .none => v = .unit
+  | .none => cell.ty = .unit ∧ v = .unit
   | .slot n =>
     cell.ty.admits width v = true ∧
       ∃ w, wordOf homeOf cell.ty v = some w ∧ fst.frame.slots n = BitVec.ofNat width.bits w
@@ -577,6 +578,8 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   inLoop : ctx.inLoop = scope.inLoop
   /-- the result type is the scope's -/
   result : ctx.result = scope.resultTy
+  /-- the scope's result class is the result type's -/
+  resultClass : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result
 
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/
