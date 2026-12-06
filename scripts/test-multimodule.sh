@@ -619,7 +619,9 @@ fi
 for reserved in "public theorem g.Agrees.eq_def : True := trivial" \
     "public theorem g.coreSpec.eq_def : True := trivial" \
     "private theorem g.Contract.eq_1 : True := trivial" \
-    "public theorem g.DenoteEq.eq_unfold : True := trivial"; do
+    "public theorem g.DenoteEq.eq_unfold : True := trivial" \
+    "public theorem g.Agrees.eq_unfold : True := trivial" \
+    "public theorem g.coreSpec.eq_1 : True := trivial"; do
   cat >"$work/agrees/EqTaken.lean" <<EOF
 module
 public import Millipede.Meta
