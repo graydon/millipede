@@ -50,9 +50,11 @@ code that reads, copies and zeroes bytes does, the last two with one loop over w
 `Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
 place, measuring its length and borrowing it are proved by `Millipede.Lower.Sim.read_sim`,
 `Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim` and
-`Millipede.Lower.Sim.borrow2_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
-of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
-of the home that `homeIn` gives the path `Place.resolve` finds, and from
+`Millipede.Lower.Sim.borrow2_sim`, and a `match` on an enum by `Millipede.Lower.Sim.matchEnum_sim`,
+which binds the payload as a `let` binds its value and follows the tests by
+`Millipede.Lower.Sim.arms_ends`. They rest on `Millipede.Lower.Sim.resolvePlace_found` of
+`Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
+the home that `homeIn` gives the path `Place.resolve` finds, and on
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
 share none.
 
@@ -74,10 +76,6 @@ share none.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
-  an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
-  offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
