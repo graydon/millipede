@@ -243,14 +243,10 @@ theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first 
   induction first generalizing config with
   | zero => simp [runSteps]
   | succ first ih =>
+    rw [Nat.add_right_comm]
     cases config with
-    | returned outcome =>
-      rw [Nat.add_right_comm]
-      cases second <;> simp [runSteps]
-    | running state =>
-      rw [Nat.add_right_comm]
-      simp only [runSteps]
-      cases step setting code state <;> simp [ih]
+    | returned outcome => cases second <;> simp [runSteps]
+    | running state => simp only [runSteps]; cases step setting code state <;> simp [ih]
 
 /-- A returned configuration stays returned for any number of steps. -/
 @[simp] theorem runSteps_returned (setting : Setting L width) (code : List (Instr L))

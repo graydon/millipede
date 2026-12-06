@@ -31,9 +31,6 @@ place of its name, and the stack from the function's frame and the largest decla
 callees. So an edit of one function's body changes the declaration of no other function, unless
 the function is marked `inline`. A function calls only functions before it in its module or
 imports, so every callee's declaration is known when the function's is computed.
-
-`compileFlat` runs the stages from `linearize` on, which lets a test compile a Flat module written
-by hand.
 -/
 
 @[expose] public section
@@ -59,10 +56,6 @@ that publish them. -/
 def corePasses (imports : List Core.Decl) (module : Core.Module) : Except String Core.Module :=
   .ok (Inline.module imports module)
 
-/-- `lower`, from Core to Flat for words of the given width. -/
-def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat.Module :=
-  Lower.lower width module
-
 /-- Compile a Flat module: `linearize`, then the target's branch pass and register allocation,
 then its selection and encoding. Gives the allocated module and the object. -/
 def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
@@ -71,10 +64,6 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
   let allocated ← stage "allocate" (toolchain.allocate linModule)
   let object ← stage "emit" (toolchain.emit allocated)
   return (allocated, object)
-
-/-- Compile a Flat module to a relocatable object. -/
-def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object :=
-  (compileFlatParts toolchain flatModule).map (·.2)
 
 /-! ## Calls and declarations -/
 
@@ -484,7 +473,7 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   stage "check after the core passes" (recheckModule toolchain.width
     { imports := imports ++ instances, module := rewritten, earlier := [],
       instances := ownInstances imports module } rewritten)
-  let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
+  let flatModule ← stage "lower" (Lower.lower toolchain.width rewritten)
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
 
