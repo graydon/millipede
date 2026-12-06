@@ -421,13 +421,15 @@ def finishes (f : Fn) (args : List Val := []) : Bool := (f.meaning runCtx args [
 
 /-! ## The invariant on the examples -/
 
-/-- Whether every visit of a run of a function is good: the invariant holds with the checker's
-state at it, and the checks accept its term in that state. `forget` changes the checker's state
-first, to show that the invariant depends on it. -/
+/-- Whether every visit of a run of a function is good, so that the invariant holds with the
+checker's state at it and the checks accept its term in that state, and its outcome keeps the
+invariant. `forget` changes the checker's state first, to show that the invariant depends on
+it. -/
 def allGood (f : Fn) (args : List Val := [])
     (forget : Borrow.NoAlias.Ghost → Borrow.NoAlias.Ghost := id) : Bool :=
   (Borrow.NoAlias.fnCVisits runCtx callable f args []).all fun cv =>
-    { cv with ghost := forget cv.ghost }.good
+    let cv' := { cv with ghost := forget cv.ghost }
+    cv'.good && cv'.postOk runCtx
 
 /-- Two parameters reborrowed and passed to one call, which is legitimate. -/
 def reborrowParams : Fn where
@@ -440,7 +442,9 @@ def reborrowParams : Fn where
 
 #guard accepts reborrowParams callable
 
--- every visit of the accepted functions is good, with or without parameters
+-- every visit of the accepted functions is good and its outcome keeps the invariant, with or
+-- without parameters, which is what `Borrow.NoAlias.Preserved.Statement` and the statements per
+-- constructor of `Millipede.Compile.BorrowSoundSteps` say of these runs
 #guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
   assignOfCall, payloadField].all (allGood ·)
 #guard allGood reborrowParams [.u64 1, .u64 2] && allGood writeTwo [.u64 1, .u64 2] &&

@@ -308,7 +308,7 @@ theorem Ghost.inv_parts {g : Ghost} {live : List Nat} {st : State} (h : g.inv li
     st.cells.length = g.base + g.ctx.vars.length ∧ pointsDown st = true ∧
       ∀ a ∈ g.heldAt st, ∀ b ∈ g.heldAt st, g.pairOk live a b = true := by
   simp only [Ghost.inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.2⟩
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.2⟩
 
 theorem atomTy_var {ctx : Check.Ctx} {idx : Nat} {t : Ty}
     (h : Check.atomTy ctx (.var idx) = .ok t) : ∃ v, ctx.vars[idx]? = some v ∧ v.ty = t := by
@@ -484,7 +484,7 @@ theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
         { inv := by simpa [usedLevels] using hinv
           typed := typeOf_call_ok htyped
           distinct := (borrowExp_call_ok hborrow).1
-          access := (borrowExp_call_ok hborrow).2 }
+          access := fun p hp => (borrowExp_call_ok hborrow).2 p hp }
       rw [argSpans_eq width _ _ _ _ hvals, apart_iff, List.pairwise_filterMap,
         List.pairwise_iff_forall_sublist]
       intro p q hsub b hb b' hb'

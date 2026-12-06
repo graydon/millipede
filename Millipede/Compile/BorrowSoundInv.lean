@@ -20,8 +20,9 @@ run as `visits` does and gives each visit the checker's state at it, computed as
 The invariant `Ghost.inv` says the following of a state, given the variables that are live,
 which are those used at the term or after it.
 
-- The store has a cell for each variable above the targets, the targets hold no reference, and
-  every reference points at an older cell, which holds no reference.
+- The store has a cell for each variable above the targets, the targets and the variables of
+  types without references hold no reference, and every reference points at an older cell,
+  which holds no reference.
 - Every reference that a variable holds into the cell of another variable is covered by a loan
   that the checker records for the holder, whose path from that variable matches the
   reference's path and which is exclusive when the reference is.
@@ -118,6 +119,11 @@ structure Ghost where
 
 namespace Ghost
 
+/-- The context the borrow checker sees at the term: the variables in scope, without the
+callable functions and the loop flag, which only the type check reads, as `Borrow.fn` starts
+it. -/
+def borrowCtx (g : Ghost) : Check.Ctx := { g.ctx with inLoop := false, callable := [] }
+
 /-- The type of the variable at level `h`. -/
 def varTy (g : Ghost) (h : Nat) : Option Ty :=
   if h < g.ctx.vars.length then (g.ctx.vars[g.ctx.vars.length - 1 - h]?).map (·.ty) else none
@@ -171,6 +177,10 @@ def inv (g : Ghost) (live : List Nat) (st : State) : Bool :=
     (List.range g.base).all (fun lvl => (st.cellAt lvl).all refFree) &&
     st.cells.all (fun v =>
       heldApart (held v) && (held v).all fun x => (st.cellAt x.span.path.root).all refFree) &&
+    (List.range g.ctx.vars.length).all (fun h =>
+      match g.varTy h, st.cellAt (g.base + h) with
+      | some ty, some v => Lower.Ty.holdsRef ty || refFree v
+      | _, _ => true) &&
     (g.heldAt st).all (fun a => g.covered a.1 a.2) &&
     let all := g.heldAt st
     all.all fun a => all.all fun b => g.pairOk live a b
@@ -201,7 +211,7 @@ def cvisits (ctx : Ctx) (g : Ghost) : Exp → State → List CVisit
   | e@(.letIn ty bound body), st =>
     let inner := g.ctx.push ty .local
     let boundLive := g.liveAfter ++ usedLevels inner body
-    let targets := (borrowExp g.ctx g.loans boundLive bound).toOption.getD []
+    let targets := (borrowExp g.borrowCtx g.loans boundLive bound).toOption.getD []
     let bodyGhost : Ghost :=
       { g with ctx := inner, loans := targets.map (⟨inner.vars.length - 1, ·⟩) ++ g.loans }
     ⟨⟨e, st⟩, g⟩ :: cvisits ctx { g with liveAfter := boundLive } bound st.tick ++
@@ -271,7 +281,7 @@ def CVisit.good (cv : CVisit) : Bool :=
   let g := cv.ghost
   g.inv (g.liveAfter ++ usedLevels g.ctx cv.visit.exp) cv.visit.state &&
     (Check.typeOf g.ctx cv.visit.exp).toOption.isSome &&
-    (borrowExp g.ctx g.loans g.liveAfter cv.visit.exp).toOption.isSome
+    (borrowExp g.borrowCtx g.loans g.liveAfter cv.visit.exp).toOption.isSome
 
 /-- The checker's state at the body of a function, as `Check.fn` and `Borrow.fn` start it, with
 `base` target cells below the parameters. -/
@@ -290,6 +300,29 @@ def fnCVisits (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : Lis
     cvisits ctx (Ghost.entry ctx.width callable f entry.targets.length) f.body
       { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 }
   | none => []
+
+/-- Whether an outcome of a term keeps the invariant, given the checker's state at the term.
+After a term that finishes normally, the invariant holds with its value pushed as a new
+variable of the term's type, live, whose loans are the places that `Borrow.borrowExp` says the
+value points at, as a `let` would bind it. After a term that leaves by `break`, `continue` or
+`return`, it holds with the variables used after the term. -/
+def Ghost.post (g : Ghost) (e : Exp) (out : Outcome) : Bool :=
+  match out.signal with
+  | .normal v =>
+    match Check.typeOf g.ctx e, borrowExp g.borrowCtx g.loans g.liveAfter e with
+    | .ok (some ty), .ok targets =>
+      let n := g.ctx.vars.length
+      let valueGhost : Ghost :=
+        { g with ctx := g.ctx.push ty .local, loans := targets.map (⟨n, ·⟩) ++ g.loans }
+      valueGhost.inv (g.liveAfter ++ [n]) (out.state.push v)
+    | _, _ => false
+  | _ => g.inv g.liveAfter out.state
+
+/-- Whether the outcome of a visit's term, if it has one, keeps the invariant. -/
+def CVisit.postOk (ctx : Ctx) (cv : CVisit) : Bool :=
+  match cv.visit.exp.eval ctx cv.visit.state with
+  | some out => cv.ghost.post cv.visit.exp out
+  | none => true
 
 /-- Every visit of a run of a function that passes the checks keeps the invariant with the
 checker's state at it, and the checks accept its term in that state. -/
