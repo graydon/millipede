@@ -146,6 +146,12 @@ do what a C compiler would do, and preserve modularity.
   right depends only on the callee. A C compiler would pass the pointer through, which needs the
   borrow checker's guarantee about every caller. A function with a slice parameter or a
   reference to a linear value is not inlined, because Core cannot copy its target.
+- The inliner's statement assumes that a function's arguments hold no reference, and that the
+  functions it calls give back none when passed none. Core's evaluator follows a slice held in a
+  variable of an array type when the body indexes it, so a value of a type without references
+  that held one would make a substitute, which runs the callee's body higher in the store, read
+  another cell than the call does. The link derives the first from the arguments' encodings, as a
+  C compiler relies on the types of the values it is passed.
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
   as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
 - A function's data block is a memory region that exists from entry to return, as CompCert does.

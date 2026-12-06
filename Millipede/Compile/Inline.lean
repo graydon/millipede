@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Core.Decl
-public import Millipede.Compile.Borrow
+public import Millipede.Compile.BorrowSound
 
 /-!
 # The inliner
@@ -27,7 +27,7 @@ The inliner substitutes once, so a call inside a substituted body stays a call.
 `Inline.Statement` says that the pass keeps the meaning of every function, and
 `Millipede.Compile.InlineProofs` proves it from two claims about single functions: that a
 substitute runs as the call it replaces, and that a checked function passes a reference
-wherever a callee takes one.
+wherever a callee takes one and values without references.
 -/
 
 @[expose] public section
@@ -196,6 +196,13 @@ def callees (inlinable : List Fn) (f : Fn) : List Fn :=
 def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=
   Check.fn width callable f = .ok () ∧ Borrow.fn width f = .ok ()
 
+open Borrow.NoAlias (refFree) in
+/-- A meaning gives back a result and final values without references whenever it is passed
+values without references. This is a `Prop`. -/
+def RefFree (meaning : FnMeaning) : Prop :=
+  ∀ passed world r, (∀ v ∈ passed, refFree v = true) → meaning passed world = some r →
+    refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
+
 /-- What inlining into one function assumes. This is proof-only evidence. -/
 structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn)
     (f : Fn) : Prop where
@@ -205,20 +212,24 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : Li
   inlinableChecked : ∀ g ∈ callees inlinable f, checked ctx.width callable g
   /-- the function inlined into passes the checks -/
   fnChecked : checked ctx.width callable f
+  /-- the functions the body calls, and those that the `inline` functions it calls call, give
+  back no reference when passed none -/
+  calleesRefFree : ∀ sym ∈ f.body.callees ++ (callees inlinable f).flatMap (·.body.callees),
+    RefFree (ctx.env sym)
 
 /-- Inlining keeps the meaning of a function: when the function and the `inline` functions it
-calls pass the checks and the environment gives each of those the meaning of its body, a call of
-the function that gives back a result gives back the same result, final values and world after
-inlining. The cost counted in steps may differ, which is why only these are compared. The checks
-of the callee matter because a body that kept a reference to a variable after the variable's
-scope ended could read a reference where a number is expected, and that reference would name
-another cell once the body runs higher in the store. The checks of the caller matter because a
-substitute reads through each reference argument, so the caller must pass a reference where the
-callee takes one. -/
+calls pass the checks, the environment gives each of those the meaning of its body, and the
+arguments and the callees' results hold no reference, a call of the function that gives back a
+result gives back the same result, final values and world after inlining. The cost counted in
+steps may differ, which is why only these are compared. A substitute runs the callee's body
+higher in the store, and the checks make sure that the body follows only references it made or
+was passed, which move with it. A value of a type without references that held one anyway, as
+an argument or a callee's result, would not move, and the body could follow it by indexing an
+array, so the arguments and the callees' results must hold none. -/
 def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn)
     (args : List Val) (world : World) (r : CallResult),
-    Premises ctx callable inlinable f →
+    Premises ctx callable inlinable f → (∀ v ∈ args, Borrow.NoAlias.refFree v = true) →
     f.meaning ctx args world = some r →
     (({ f with body := inlineExp inlinable f.body } : Fn).meaning ctx args world).map
       (fun r' => (r'.result, r'.finals, r'.world)) = some (r.result, r.finals, r.world)

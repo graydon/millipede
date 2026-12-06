@@ -221,4 +221,70 @@ def aliasResult (f : Fn) (inlined : Bool) : Option Val :=
   (Borrow.fn .w64 fromPair).toOption.isNone
 #guard (Check.fn .w64 [(writeTwo.name, writeTwo.sig)] repoint).toOption.isNone
 
+/-- `Arr UInt64 1`, an array that fits a word and so may be passed by value. -/
+def arr1 : Ty := .arr .u64 1
+
+/-- `pick (a x : Arr UInt64 1) : UInt64 := x[0]`, marked inline. -/
+def pick : Fn where
+  name := "pick"
+  sig := ⟨[arr1, arr1], .u64⟩
+  inline := true
+  body := .read (.index (.var 0) (.lit .usize 0))
+
+/-- `pickLast (y z x : Arr UInt64 1) : UInt64 := pick z x`. -/
+def pickLast : Fn where
+  name := "pickLast"
+  sig := ⟨[arr1, arr1, arr1], .u64⟩
+  body := .call (.fn "pick") pick.sig [.var 1, .var 0]
+
+/-- The context in which `pick` means its body. -/
+def pickCtx : Ctx :=
+  { aliasCtx with env := fun sym => if sym = "pick" then pick.meaning aliasCtx else fun _ _ => none }
+
+/-- The result of `pickLast` before or after inlining `pick`, when its last argument is a slice
+of the cell at level 0 rather than an array. -/
+def pickResult (inlined : Bool) : Option Val :=
+  let body := if inlined then Inline.inlineExp [pick] pickLast.body else pickLast.body
+  (({ pickLast with body } : Fn).meaning pickCtx
+    [.agg [.u64 5], .agg [.u64 7], .slice ⟨0, []⟩ 0 1] []).map (·.result)
+
+-- an argument of an array type that holds a slice makes `pick` index the cell at level 0, which
+-- is its own copy of `z` in its call and `pickLast`'s `y` in the substitute, so inlining changes
+-- the result although the checks accept both functions; `Inline.Statement` therefore asks the
+-- arguments to hold no reference
+#guard pickResult false == some (.u64 7) && pickResult true == some (.u64 5)
+#guard (Check.fn .w64 [(pick.name, pick.sig)] pickLast).toOption.isSome &&
+  (Borrow.fn .w64 pickLast).toOption.isSome && (Check.fn .w64 [] pick).toOption.isSome &&
+  (Borrow.fn .w64 pick).toOption.isSome
+
+/-- `sink (p : &mut UInt64) : Unit`, which ignores its reference. -/
+def sink : Fn where
+  name := "sink"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body := .atom .unit
+
+/-- A function that copies its array argument `y` into `z`, borrows two locals as a pair, writes
+`z[0]`, and passes the pair's first reference to `sink`. -/
+def clobber : Fn where
+  name := "clobber"
+  sig := ⟨[arr1], .unit⟩
+  body :=
+    .letIn arr1 (.read (.var 0)) <|
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn (.pair (.ref true .u64) (.ref true .u64)) (.borrow2 (.var 1) (.var 0)) <|
+    .seq (.assign (.index (.var 3) (.lit .usize 0)) (.atom (.lit .u64 5))) <|
+    .letIn (.ref true .u64) (.read (.field (.var 0) 0)) <|
+    .call (.fn "sink") sink.sig [.var 0]
+
+-- when `y` is a slice of the pair's cell, the write to `z[0]` replaces the pair's first reference
+-- by 5, which `clobber` then passes to `sink` for its reference parameter, so
+-- `Inline.RefArgs.Statement` asks the arguments to hold no reference
+#guard (Check.fn .w64 [(sink.name, sink.sig)] clobber).toOption.isSome &&
+  (Borrow.fn .w64 clobber).toOption.isSome
+#guard (Borrow.NoAlias.fnVisits aliasCtx clobber [.slice ⟨4, []⟩ 0 1] []).filterMap
+    (fun visit => match visit.exp with
+      | .call _ _ args => args.mapM (Atom.eval .w64 visit.state.cells)
+      | _ => none) == [[.u64 5]]
+
 end Millipede.Tests.FrontInline
