@@ -478,114 +478,6 @@ theorem natBytes_of_word {w : Nat} {bytes : List UInt8}
     rw [Layout.bytesToNat_natBytes, Memory.natBytes_length, Nat.pow_mul]
   rw [mod, h, natBytes_bytesToNat]
 
-/-- What a parameter passed in one word and kept in the data block needs: the relation before
-its code, with the parameter's slot below the first free slot, and the slot holding a word whose
-low bytes encode its value, of a type of at most a word that holds no reference. This is
-proof-only evidence. -/
-structure FrameParam {width : Width} (e : Entry width) (scope : Scope) (slot : Nat) (a : Alloc)
-    (st : State) (fst : Flat.State width.bits) (ty : Ty) (v : Val) : Prop where
-  /-- the states are related, with the slots from the parameter's on not yet in use -/
-  inv : Inv e.run scope { a with nextSlot := slot } st fst
-  /-- the parameter's slot was allocated before -/
-  slotBelow : slot < a.nextSlot
-  /-- the type takes at most a word -/
-  small : ty.size width ≤ 8
-  /-- the type holds no reference -/
-  noRef : Ty.holdsRef ty = false
-  /-- the slot holds a word whose low bytes encode the value -/
-  word : ∃ w bytes, fst.frame.slots slot = BitVec.ofNat width.bits w ∧ w < 2 ^ width.bits ∧
-    ty.encode width v = some bytes ∧ w % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes
-
-/-- The code of a parameter kept in the data block puts its bytes' address in a fresh slot and
-writes the word's bytes there, which then hold the value, keeping `Inv` and the slots before. -/
-theorem FrameParam.reach {width : Width} {e : Entry width} {scope : Scope} {slot : Nat}
-    {a a₁ a₂ : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val}
-    {off : Nat} {store : Flat.Stmt} (ready : FrameParam e scope slot a st fst ty v)
-    (alloc : allocData width ty a = .ok (off, a₁))
-    (write : wordToBytes (ty.size width) (.slot slot) a₁.nextSlot 0
-      { a₁ with nextSlot := a₁.nextSlot + 1 } = .ok (store, a₂))
-    (fits : a₂.dataMax ≤ e.flatFn.dataBytes) :
-    ∃ fst', Reaches e.flat (seqs [.frameAddr a₁.nextSlot off, store]) fst fst' ∧
-      Inv e.run scope { a with nextSlot := slot } st fst' ∧
-      Holds width (homeIn e.run scope) fst' ⟨ty, .mem (e.dataAddr + off), false⟩ v ∧
-      (∀ n, n < a.nextSlot → fst'.frame.slots n = fst.frame.slots n) ∧
-      FreshHome e.run { a with nextSlot := slot } { a₂ with nextSlot := slot + 1 }
-        ⟨ty, .frame off, false⟩ := by
-  obtain ⟨inv, slotBelow, small, noRef, w, bytes, word, wSmall, enc, rep⟩ := ready
-  have bits := inv.runOk.bits
-  obtain ⟨lo, top, sameSlot⟩ := allocData_ok alloc
-  have g₁ := grows_allocData width ty a _ _ alloc
-  have g₂ := (show Grows (wordToBytes (ty.size width) (.slot slot) a₁.nextSlot 0) by grows) _ _ _
-    write
-  have len := (Layout.roundTrip width _ _ _ enc).1
-  have pow : 2 ^ width.bits = 2 ^ 64 := by rw [bits]
-  have blockEnd : e.dataAddr + e.flatFn.dataBytes ≤ 2 ^ 64 := pow ▸ inv.runOk.blockEnd
-  have dataTop := g₁.fit inv.allocated.top
-  have room : off + ty.size width ≤ e.flatFn.dataBytes := by
-    have := g₂.size; simp only at this; omega
-  -- the address of the bytes goes to a fresh slot, and the word's bytes are written there
-  let addrWord : Word width.bits := BitVec.ofNat width.bits (fst.frame.dataAddr + off)
-  let fst₁ : Flat.State width.bits := { fst with frame := fst.frame.set a₁.nextSlot addrWord }
-  have addr : (fst₁.frame.slots a₁.nextSlot).toNat + 0 =
-      (e.dataAddr + off) % 2 ^ 64 := by
-    simp [fst₁, addrWord, inv.dataAddr, Entry.run, pow]
-  have wordAt : (Flat.Operand.slot slot).eval fst₁.frame = BitVec.ofNat width.bits w := by
-    simp [fst₁, Nat.ne_of_lt (sameSlot ▸ slotBelow), word]
-  obtain ⟨fst', reach, fresh⟩ := wordToBytes_reaches (ctx := e.flat) write
-    { bits, dstBelow := by simp, wordBelow := fun n h => by cases h; simp; omega, small
-      fits := by
-        rw [addr]
-        rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-        · rw [zero]; exact Nat.le_of_lt (Nat.mod_lt _ (by decide))
-        · rw [Nat.mod_eq_of_lt (by omega)]; omega
-      writable := by
-        rw [addr]
-        rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-        · simp [zero, Memory.writable]
-        · rw [Nat.mod_eq_of_lt (by omega)]
-          exact (frame_access inv.regions (by simp [Entry.run]) (by simp [Entry.run]; omega)).2 }
-  rw [wordAt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, addr] at fresh
-  -- the new bytes share none with a cell, as a new variable's would not
-  have home : FreshHome e.run { a with nextSlot := slot } { a₂ with nextSlot := slot + 1 }
-      ⟨ty, .frame off, false⟩ :=
-    { grows := ⟨by simp, Nat.le_trans g₁.top g₂.top, Nat.le_trans g₁.size g₂.size,
-        fun h => g₂.fit (g₁.fit h), Nat.le_trans g₁.align g₂.align⟩
-      fits := fits
-      slots := by simp [varCell, Cell.slots]
-      bytes := fun o h => by
-        cases h
-        refine ⟨lo, show off + ty.size width ≤ a₂.dataTop from ?_⟩
-        rw [← top]; simpa using g₂.top }
-  have span := home.span inv (s := ⟨e.dataAddr + off, ty.size width, false⟩)
-    (by simp [varCell, Cell.span, Entry.run])
-  have inv₁ : Inv e.run scope { a with nextSlot := slot } st fst₁ :=
-    (OnlyFresh.set (by simp; omega) _).inv inv
-  have inv₂ := inv₁.writeApart (addr := (e.dataAddr + off) % 2 ^ 64)
-    (data := Memory.natBytes w (ty.size width))
-    (fun c hc s hs => by
-      rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-      · simp [Span.disjoint, zero]
-      · rw [Nat.mod_eq_of_lt (by omega), Span.disjoint_comm]
-        simpa [Span.disjoint] using span.1 c hc s hs)
-    (fun x lo' hi' => by
-      have pos : 0 < ty.size width := by simp at hi'; omega
-      rw [Nat.mod_eq_of_lt (by omega)] at lo' hi'
-      exact .inl (span.2.2.2.2.2 x (by simp [Span.contains] at hi' ⊢; omega)))
-  refine ⟨fst', (Reaches.frameAddr fst _ off).seqs_cons reach,
-    (fresh.mono (by simp; omega)).inv inv₂, ?_, fun n lt => ?_, home⟩
-  · -- the bytes written are the value's encoding
-    unfold Holds
-    refine ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, ?_⟩
-    rw [fresh.mem]
-    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-    · obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (len.trans zero)
-      simp [Memory.readBytes]
-    · rw [Nat.mod_eq_of_lt (by omega), ← len,
-        natBytes_of_word rep]
-      exact readBytes_writeBytes_self _ _ _
-  · rw [fresh.slots n (by simp; omega)]
-    simp [fst₁, Nat.ne_of_lt (sameSlot ▸ lt)]
-
 /-- Where the code of the parameters stands before the parameters `tys` of classes `classes`, with
 values `vals` and words `words`, the first word in slot `slot`, and their targets' cells at the
 levels from `next`: the parameters before are bound, `Inv` holds with the slots from `slot` not
@@ -680,37 +572,119 @@ theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc
   ⟨⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩, fits, slots,
     fun off h => absurd h (notFrame off)⟩
 
-/-- A parameter passed in one word and kept in the data block is bound by its code, which
-`FrameParam.reach` follows, leaving `ParamsAt` for the parameters after it. -/
+/-- A parameter passed in one word and kept in the data block, of a type of at most a word that
+holds no reference, is bound by its code, which puts the address of its bytes in a fresh slot and
+writes there the word's low bytes, which encode its value. This leaves `ParamsAt` for the
+parameters after it. -/
 theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty} {b : Nat}
     {classes : List ParamClass} {v : Val} {vals : List Val} {words : List Nat}
-    {slot next count off : Nat} {a a₁ a₃ a' : Alloc} {scope : Scope} {st : State}
+    {slot next count off : Nat} {a a₁ a₂ a' : Alloc} {scope : Scope} {st : State}
     {fst : Flat.State width.bits} {store : Flat.Stmt} {rest : Params}
     (at_ : ParamsAt e (ty :: tys) (.word b :: classes) (v :: vals) words slot next a scope st fst)
-    (ready : FrameParam e scope slot a st fst ty v) (sized : b = ty.size width)
-    (byRef : ty.isByRef = false) (wcLe : 1 ≤ words.length)
-    (alloc : allocData width ty a = .ok (off, a₁))
+    (sized : b = ty.size width) (small : ty.size width ≤ 8) (noRef : Ty.holdsRef ty = false)
+    (byRef : ty.isByRef = false) (alloc : allocData width ty a = .ok (off, a₁))
     (write : wordToBytes b (.slot slot) a₁.nextSlot 0 { a₁ with nextSlot := a₁.nextSlot + 1 } =
-      .ok (store, a₃))
-    (restOk : lowerParams width e.fn.body tys classes (slot + 1) count a₃ = .ok (rest, a'))
+      .ok (store, a₂))
+    (restOk : lowerParams width e.fn.body tys classes (slot + 1) count a₂ = .ok (rest, a'))
     (fits : a'.dataMax ≤ e.flatFn.dataBytes) :
     ∃ fst₁, Reaches e.flat (seqs [.frameAddr a₁.nextSlot off, store]) fst fst₁ ∧
-      ParamsAt e tys classes vals (words.drop 1) (slot + 1) (next + ([] : List Cell).length) a₃
+      ParamsAt e tys classes vals (words.drop 1) (slot + 1) (next + ([] : List Cell).length) a₂
         (scope.push ⟨ty, .frame off, false⟩) (st.push v) fst₁ := by
   subst sized
-  have g := grows_lowerParams width e.fn.body tys classes _ _ _ _ _ restOk
-  have refFree : Borrow.NoAlias.refFree v = true :=
-    let ⟨_, _, _, _, enc, _⟩ := ready.word; Borrow.NoAlias.encode_refFree width _ _ _ enc
-  obtain ⟨fst₁, reach, inv, holds, slots, home⟩ := ready.reach alloc write
-    (Nat.le_trans g.size fits)
+  -- the parameter's slot holds a word whose low bytes encode the value
+  have here := (Bool.and_eq_true _ _ ▸ at_.represents).1
+  have wcLe : 1 ≤ words.length := by
+    have := paramView_length here; simp [ParamClass.wordCount] at this; omega
+  obtain ⟨w, ws, rfl⟩ := List.exists_cons_of_length_pos wcLe
+  obtain ⟨bytes, enc, rep⟩ : ∃ bytes, ty.encode width v = some bytes ∧
+      w % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes := by
+    simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
+    split at here
+    · rename_i bytes enc
+      exact ⟨bytes, enc, by simpa [← (Layout.roundTrip width _ _ _ enc).1] using here⟩
+    · cases here
+  have word : fst.frame.slots slot = BitVec.ofNat width.bits w := at_.held 0 (by simp)
+  have wSmall := at_.small w (by simp)
+  have inv := at_.inv
+  have slotBelow : slot < a.nextSlot := by have := at_.below; simp at this; omega
+  have bits := inv.runOk.bits
+  obtain ⟨lo, top, sameSlot⟩ := allocData_ok alloc
   have g₁ := grows_allocData width ty a _ _ alloc
-  have g₃ := (show Grows (wordToBytes (ty.size width) (.slot slot) a₁.nextSlot 0) by grows) _ _ _
+  have g₂ := (show Grows (wordToBytes (ty.size width) (.slot slot) a₁.nextSlot 0) by grows) _ _ _
     write
-  exact ⟨fst₁, reach, at_.next (cls := .word (ty.size width))
-    ⟨inv, home, by simpa [varCell] using holds,
-      Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _ refFree,
-      fun n _ lt => slots n lt⟩
-    wcLe (by have := g₁.slots; have := g₃.slots; simp at this; omega) (targetCells_plain byRef)⟩
+  have fits₂ := Nat.le_trans (grows_lowerParams width e.fn.body tys classes _ _ _ _ _ restOk).size
+    fits
+  have len := (Layout.roundTrip width _ _ _ enc).1
+  have pow : 2 ^ width.bits = 2 ^ 64 := by rw [bits]
+  have blockEnd : e.dataAddr + e.flatFn.dataBytes ≤ 2 ^ 64 := pow ▸ inv.runOk.blockEnd
+  have dataTop := g₁.fit inv.allocated.top
+  have room : off + ty.size width ≤ e.flatFn.dataBytes := by
+    have := g₂.size; simp only at this; omega
+  -- the address of the bytes goes to a fresh slot, and the word's bytes are written there
+  let addrWord : Word width.bits := BitVec.ofNat width.bits (fst.frame.dataAddr + off)
+  let fst₁ : Flat.State width.bits := { fst with frame := fst.frame.set a₁.nextSlot addrWord }
+  have addr : (fst₁.frame.slots a₁.nextSlot).toNat + 0 =
+      (e.dataAddr + off) % 2 ^ 64 := by
+    simp [fst₁, addrWord, inv.dataAddr, Entry.run, pow]
+  have wordAt : (Flat.Operand.slot slot).eval fst₁.frame = BitVec.ofNat width.bits w := by
+    simp [fst₁, Nat.ne_of_lt (sameSlot ▸ slotBelow), word]
+  obtain ⟨fst', reach, fresh⟩ := wordToBytes_reaches (ctx := e.flat) write
+    { bits, dstBelow := by simp, wordBelow := fun n h => by cases h; simp; omega, small
+      fits := by
+        rw [addr]
+        rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+        · rw [zero]; exact Nat.le_of_lt (Nat.mod_lt _ (by decide))
+        · rw [Nat.mod_eq_of_lt (by omega)]; omega
+      writable := by
+        rw [addr]
+        rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+        · simp [zero, Memory.writable]
+        · rw [Nat.mod_eq_of_lt (by omega)]
+          exact (frame_access inv.regions (by simp [Entry.run]) (by simp [Entry.run]; omega)).2 }
+  rw [wordAt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, addr] at fresh
+  -- the new bytes share none with a cell, as a new variable's would not
+  have home : FreshHome e.run { a with nextSlot := slot } { a₂ with nextSlot := slot + 1 }
+      ⟨ty, .frame off, false⟩ :=
+    { grows := ⟨by simp, Nat.le_trans g₁.top g₂.top, Nat.le_trans g₁.size g₂.size,
+        fun h => g₂.fit (g₁.fit h), Nat.le_trans g₁.align g₂.align⟩
+      fits := fits₂
+      slots := by simp [varCell, Cell.slots]
+      bytes := fun o h => by
+        cases h
+        refine ⟨lo, show off + ty.size width ≤ a₂.dataTop from ?_⟩
+        rw [← top]; simpa using g₂.top }
+  have span := home.span inv (s := ⟨e.dataAddr + off, ty.size width, false⟩)
+    (by simp [varCell, Cell.span, Entry.run])
+  have inv₁ : Inv e.run scope { a with nextSlot := slot } st fst₁ :=
+    (OnlyFresh.set (by simp; omega) _).inv inv
+  have inv₂ := inv₁.writeApart (addr := (e.dataAddr + off) % 2 ^ 64)
+    (data := Memory.natBytes w (ty.size width))
+    (fun c hc s hs => by
+      rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+      · simp [Span.disjoint, zero]
+      · rw [Nat.mod_eq_of_lt (by omega), Span.disjoint_comm]
+        simpa [Span.disjoint] using span.1 c hc s hs)
+    (fun x lo' hi' => by
+      have pos : 0 < ty.size width := by simp at hi'; omega
+      rw [Nat.mod_eq_of_lt (by omega)] at lo' hi'
+      exact .inl (span.2.2.2.2.2 x (by simp [Span.contains] at hi' ⊢; omega)))
+  refine ⟨fst', (Reaches.frameAddr fst _ off).seqs_cons reach,
+    at_.next (cls := .word (ty.size width)) ⟨(fresh.mono (by simp; omega)).inv inv₂, home, ?_,
+      Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _
+        (Borrow.NoAlias.encode_refFree width _ _ _ enc), fun n _ lt => ?_⟩
+    (by simp [ParamClass.wordCount]) (by have := g₂.slots; simp at this; omega)
+    (targetCells_plain byRef)⟩
+  · -- the bytes written are the value's encoding
+    simp only [varCell, Holds]
+    refine ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, ?_⟩
+    rw [fresh.mem]
+    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+    · obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (len.trans zero)
+      simp [Memory.readBytes]
+    · rw [Nat.mod_eq_of_lt (by omega), ← len, natBytes_of_word rep]
+      exact readBytes_writeBytes_self _ _ _
+  · rw [fresh.slots n (by simp; omega)]
+    simp [fst₁, Nat.ne_of_lt (sameSlot ▸ lt)]
 
 /-- The code of one parameter binds it, leaving `ParamsAt` for the parameters after it, whose
 code is lowered from there. -/
@@ -748,8 +722,6 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     Nat.le_trans (grows_lowerParams width e.fn.body _ _ _ _ _ _ _ lowered).size fits
   have inv := at_.inv
   have bits := inv.runOk.bits
-  have slotBelow : 0 < c.wordCount → slot < a.nextSlot := fun pos => by
-    have := at_.below; omega
   cases ty with
   | unit =>
     simp only [ParamClass.ofTy, Except.ok.injEq] at hc
@@ -789,11 +761,8 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
       simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
       obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, _, _, ⟨rfl, rfl⟩, rest, _,
         restOk, rfl, rfl⟩ := lowered
-      obtain ⟨fst₁, reach, nextAt⟩ := at_.frame
-        ⟨inv, slotBelow Nat.one_pos, by simpa [Ty.size, Ty.shape] using sBytes, rfl,
-          w, Memory.natBytes n (s.bytes width), slotWord, wSmall, by simp [Ty.encode, nLt],
-          by simpa [Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt nSmall, Nat.pow_mul] using rep⟩
-        (by simp [Ty.size, Ty.shape]) rfl wcLe alloc write restOk fits
+      obtain ⟨fst₁, reach, nextAt⟩ := at_.frame (by simp [Ty.size, Ty.shape])
+        (by simpa [Ty.size, Ty.shape] using sBytes) rfl rfl alloc write restOk fits
       exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
         nextAt⟩
     · -- an unborrowed scalar stays in its slot, cut to its bytes when it is narrower than a word
@@ -894,21 +863,11 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     simp only [Except.ok.injEq] at hc
     subst hc
     obtain ⟨later, laterOk, rfl⟩ := entryCells_plain rfl entry
-    obtain ⟨w, ws, rfl⟩ := List.exists_cons_of_length_pos (Nat.lt_of_lt_of_le Nat.one_pos wcLe)
-    obtain ⟨bytes, enc, rep⟩ : ∃ bytes, Ty.encode width _ v = some bytes ∧
-        w % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes := by
-      simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
-      split at here
-      · rename_i bytes enc
-        exact ⟨bytes, enc, by simpa [← (Layout.roundTrip width _ _ _ enc).1] using here⟩
-      · cases here
     simp only [lowerParams, M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
     obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, _, _, ⟨rfl, rfl⟩, rest, _,
       restOk, rfl, rfl⟩ := lowered
-    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame
-      ⟨inv, slotBelow Nat.one_pos, by simp [Width.bytes, bits] at fitsWord; omega, by simpa using noRef,
-        w, bytes, at_.held 0 (by simp), at_.small w (by simp), enc, rep⟩
-      rfl rfl wcLe alloc write restOk fits
+    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame rfl (by simp [Width.bytes, bits] at fitsWord; omega)
+      (by simpa using noRef) rfl alloc write restOk fits
     exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
       nextAt⟩
 
