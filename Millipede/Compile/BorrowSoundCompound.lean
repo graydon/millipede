@@ -12,8 +12,7 @@ by induction over its iterations.
 
 `Good` restates a good visit. `Ghost.inv_pop` proves that the invariant after a value is pushed
 as a new variable gives the invariant before the push, which a sequence needs after its first
-part and a loop after each iteration, and `Ghost.Inv.loans` that more loans in scope keep it. A
-`Branch` of a term is a part that the checks see as the term: its type is the term's and the
+part and a loop after each iteration. A `Branch` of a term is a part that the checks see as the term: its type is the term's and the
 places its value points at are among the term's, so by `Branch.keeps` a branch that keeps the
 invariant keeps it for the term too. The places of a branch that does not run are rooted at
 variables in scope by `borrowExp_le`, so they are loans in scope.
@@ -25,7 +24,7 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
-/-! ## More loans, and popping a variable -/
+/-! ## Popping a variable -/
 
 /-- A reference covered in one state of the checker is covered in another that has the same
 loans of its holder and the same exclusiveness for it. -/
@@ -163,7 +162,8 @@ theorem post_exit {g : Ghost} {e : Exp} {sig : Signal} {st : State}
 /-- Two terms that the checks see alike have alike outcomes. -/
 theorem post_congr {g : Ghost} {e e' : Exp} (out : Outcome)
     (ht : Check.typeOf g.ctx e' = Check.typeOf g.ctx e)
-    (hb : borrowExp g.borrowCtx g.loans g.liveAfter e' = borrowExp g.borrowCtx g.loans g.liveAfter e) :
+    (hb : borrowExp g.borrowCtx g.loans g.liveAfter e' =
+      borrowExp g.borrowCtx g.loans g.liveAfter e) :
     g.post e' out = g.post e out := by
   simp only [Ghost.post, ht, hb]
 
@@ -215,7 +215,8 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
   let ga : Ghost := { g with liveAfter := g.liveAfter ++ usedLevels g.ctx b }
   obtain ⟨hvisA, hpostA⟩ := hka ga st.tick (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls)
     (good_iff.mpr ⟨(hgood.inv.tick.mono (by simp [ga, usedLevels]; grind)).withLive _, ⟨ta, hta⟩,
-      by simpa [ga, borrowExp, ← Ghost.usedLevels_borrowCtx, Ghost.borrowCtx] using (bind_eq_ok hb).imp fun _ h => h.1⟩)
+      by simpa [ga, borrowExp, ← Ghost.usedLevels_borrowCtx, Ghost.borrowCtx] using
+        (bind_eq_ok hb).imp fun _ h => h.1⟩)
   -- after the first part finishes normally, the second runs from a good visit
   have hsecond : ∀ v st', a.eval ctx st.tick = some ⟨.normal v, st'⟩ →
       (∀ cv ∈ cvisits ctx g b st', cv.good = true) ∧
@@ -244,7 +245,7 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
       cases hout
       have := hpostA _ hev
       rw [post_exit (fun v h => hne v (by subst h; rfl))] at this ⊢
-      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono (fun x hx => by simp [ga, hx])).ofWithLive
+      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun _ => List.mem_append_left _).ofWithLive
     · simp at hout
 
 /-! ## The places a value points at are rooted at variables in scope -/
@@ -390,15 +391,13 @@ end
 is the term's, and the places its value points at are among the term's. This is proof-only
 evidence. -/
 structure Branch (g : Ghost) (e branch : Exp) : Prop where
-  /-- the types accept the branch -/
-  typed : ∃ t, Check.typeOf g.ctx branch = .ok t
-  /-- a type the branch gives is the term's -/
-  sameTy : ∀ ty, Check.typeOf g.ctx branch = .ok (some ty) → Check.typeOf g.ctx e = .ok (some ty)
-  /-- the borrow checker accepts the branch -/
-  borrowed : ∃ t, borrowExp g.borrowCtx g.loans g.liveAfter branch = .ok t
-  /-- the places the branch's value points at are among the term's -/
-  targets : ∃ t', borrowExp g.borrowCtx g.loans g.liveAfter e = .ok t' ∧
-    ∀ t, borrowExp g.borrowCtx g.loans g.liveAfter branch = .ok t → ∀ x ∈ t, x ∈ t'
+  /-- the types accept the branch, and a type it gives is the term's -/
+  typed : ∃ t, Check.typeOf g.ctx branch = .ok t ∧
+    ∀ ty, t = some ty → Check.typeOf g.ctx e = .ok (some ty)
+  /-- the borrow checker accepts the branch and the term, and the places the branch's value
+  points at are among the term's -/
+  borrowed : ∃ t t', borrowExp g.borrowCtx g.loans g.liveAfter branch = .ok t ∧
+    borrowExp g.borrowCtx g.loans g.liveAfter e = .ok t' ∧ ∀ x ∈ t, x ∈ t'
   /-- the branch uses only variables that the term uses -/
   used : ∀ x ∈ usedLevels g.ctx branch, x ∈ usedLevels g.ctx e
 
@@ -410,8 +409,11 @@ theorem Branch.post {g : Ghost} {e branch : Exp} (hb : Branch g e branch) {out :
   cases sig with
   | normal v =>
     obtain ⟨ty, targets, hty, hbr, hinv⟩ := post_normal.mp h
-    obtain ⟨t', ht', hsub⟩ := hb.targets
-    refine post_normal.mpr ⟨ty, t', hb.sameTy ty hty, ht', ?_⟩
+    obtain ⟨_, htB, hsame⟩ := hb.typed
+    obtain ⟨_, t', hxB, ht', hsub⟩ := hb.borrowed
+    cases hty.symm.trans htB
+    cases hbr.symm.trans hxB
+    refine post_normal.mpr ⟨ty, t', hsame ty rfl, ht', ?_⟩
     have hold : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length + 1 ∧ l.target.root ≤ l.holder := by
       intro l hl
       simpa [Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] using
@@ -419,7 +421,7 @@ theorem Branch.post {g : Ghost} {e branch : Exp} (hb : Branch g e branch) {out :
     have hroots := borrowExp_le e (fun l hl => (hold l hl).2) ht'
     have hloans : ∀ l ∈ (g.value ty targets).loans, l ∈ (g.value ty t').loans := by
       simp only [Ghost.value, Ghost.pushed, List.mem_append, List.mem_map]
-      exact fun l => Or.imp_left fun ⟨x, hx, hl⟩ => ⟨x, hsub targets hbr x hx, hl⟩
+      exact fun l => Or.imp_left fun ⟨x, hx, hl⟩ => ⟨x, hsub x hx, hl⟩
     refine ⟨hinv.len, hinv.down, hinv.targets, hinv.cells, hinv.shapes, fun l hl => ?_,
       fun a ha => Ghost.covered_restrict (hinv.covered a ha) rfl (fun l hl _ => hloans l hl) rfl,
       fun a ha b hb => Ghost.pairOk_transfer (hinv.pairs a ha b hb) hloans rfl rfl (⟨·, ·⟩)⟩
@@ -437,68 +439,23 @@ theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State}
     (hgood : Good g e st) :
     (∀ cv ∈ cvisits ctx g branch st.tick, cv.good = true) ∧
       ∀ out, branch.eval ctx st.tick = some out → g.post e out = true := by
+  obtain ⟨t, ht, _⟩ := hb.typed
+  obtain ⟨tB, _, htB, _⟩ := hb.borrowed
   obtain ⟨hvis, hpost⟩ := hk g st.tick hcalls (good_iff.mpr ⟨hgood.inv.tick.mono fun x hx => by
-    simp only [List.mem_append] at hx ⊢; exact hx.imp_right (hb.used x), hb.typed, hb.borrowed⟩)
+    simp only [List.mem_append] at hx ⊢; exact hx.imp_right (hb.used x), ⟨t, ht⟩, ⟨tB, htB⟩⟩)
   exact ⟨hvis, fun out hout => hb.post (hpost out hout)⟩
 
 theorem join_ok {a b r : Option Ty} {what : String} (h : Check.join a b what = .ok r) :
     (∀ ty, a = some ty → r = some ty) ∧ (∀ ty, b = some ty → r = some ty) := by
   unfold Check.join at h
-  split at h
-  · cases h; simp
-  · cases h; simp
-  · split at h
-    · cases h
-      rename_i s t _ heq
-      have := eq_of_beq heq
-      subst this
-      simp
-    · cases h
+  split at h <;> (try split at h) <;> cases h <;> try simp
+  obtain rfl := eq_of_beq ‹_›; simp
 
 theorem expectAtom_bind {c : Check.Ctx} {a : Atom} {ty : Ty} {what : String} {α : Type}
     {k : Unit → Except String α} {r : α} (h : (Check.expectAtom c a ty what >>= k) = .ok r) :
-    k () = .ok r := by
-  obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
-  exact h
+    k () = .ok r := bind_unit_ok h
 
 /-! ## `if` -/
-
-theorem typeOf_ite {c : Check.Ctx} {cond : Atom} {a b : Exp} {t : Option Ty}
-    (h : Check.typeOf c (.ite cond a b) = .ok t) :
-    ∃ ta tb, Check.typeOf c a = .ok ta ∧ Check.typeOf c b = .ok tb ∧
-      Check.join ta tb "the branches of an `if`" = .ok t := by
-  simp only [Check.typeOf] at h
-  have h := expectAtom_bind h
-  obtain ⟨ta, hta, h⟩ := bind_eq_ok h
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  exact ⟨ta, tb, hta, htb, h⟩
-
-theorem borrowExp_ite {c : Check.Ctx} {loans : List Loan} {live : List Nat} {cond : Atom}
-    {a b : Exp} {t : List Target} (h : borrowExp c loans live (.ite cond a b) = .ok t) :
-    ∃ ta tb, borrowExp c loans live a = .ok ta ∧ borrowExp c loans live b = .ok tb ∧
-      t = ta ++ tb := by
-  simp only [borrowExp] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨ta, hta, h⟩ := bind_eq_ok h
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  exact ⟨ta, tb, hta, htb, (pure_eq_ok h)⟩
-
-theorem ite_branches {g : Ghost} {cond : Atom} {a b : Exp} {st : State}
-    (hgood : Good g (.ite cond a b) st) :
-    Branch g (.ite cond a b) a ∧ Branch g (.ite cond a b) b := by
-  obtain ⟨t, ht⟩ := hgood.typed
-  obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain ⟨ta, tb, hta, htb, hj⟩ := typeOf_ite ht
-  obtain ⟨xa, xb, hxa, hxb, rfl⟩ := borrowExp_ite hb
-  have hj' := join_ok hj
-  refine ⟨⟨⟨ta, hta⟩, fun ty h => ?_, ⟨xa, hxa⟩, ⟨_, hb, fun t' h' x hx => ?_⟩, fun x hx => ?_⟩,
-    ⟨⟨tb, htb⟩, fun ty h => ?_, ⟨xb, hxb⟩, ⟨_, hb, fun t' h' x hx => ?_⟩, fun x hx => ?_⟩⟩
-  · rw [ht, hj'.1 ty (by rw [hta] at h; cases h; rfl)]
-  · rw [hxa] at h'; cases h'; exact List.mem_append_left _ hx
-  · simp [usedLevels, hx]
-  · rw [ht, hj'.2 ty (by rw [htb] at h; cases h; rfl)]
-  · rw [hxb] at h'; cases h'; exact List.mem_append_right _ hx
-  · simp [usedLevels, hx]
 
 /-- An `if` keeps the invariant when its branches do, because each branch is a `Branch` of
 it. -/
@@ -506,24 +463,32 @@ theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx a) (hkb
     Keeps ctx (.ite cond a b) := by
   intro g st hcalls hgood
   have hgood := good_iff.mp hgood
-  obtain ⟨hba, hbb⟩ := ite_branches hgood
-  have ka := hba.keeps hka (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgood
-  have kb := hbb.keeps hkb (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgood
-  refine ⟨?_, ?_⟩
-  · intro cv hcv
-    simp only [cvisits, List.mem_cons] at hcv
+  -- the checks of an `if` are those of its branches, joined
+  obtain ⟨t, ht⟩ := hgood.typed
+  obtain ⟨targets, hb⟩ := hgood.borrowed
+  have ht' := ht
+  simp only [Check.typeOf] at ht'
+  obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht')
+  obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'
+  have hj := join_ok hj
+  have hb' := hb
+  simp only [borrowExp] at hb'
+  obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb')
+  obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok hb'
+  cases pure_eq_ok hb'
+  have ka := Branch.keeps (e := .ite cond a b) ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩,
+    ⟨xa, _, hxa, hb, fun _ => List.mem_append_left _⟩, fun x hx => by simp [usedLevels, hx]⟩ hka
+    (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
+  have kb := Branch.keeps (e := .ite cond a b) ⟨⟨tb, htb, fun ty h => by rw [ht, hj.2 ty h]⟩,
+    ⟨xb, _, hxb, hb, fun _ => List.mem_append_right _⟩, fun x hx => by simp [usedLevels, hx]⟩ hkb
+    (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
+  refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
+  · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
-    · split at hcv
-      · exact ka.1 cv hcv
-      · exact kb.1 cv hcv
-      · simp at hcv
-  · intro out hout
-    simp only [Exp.eval] at hout
-    split at hout
-    · exact ka.2 out hout
-    · exact kb.2 out hout
-    · simp at hout
+    · split at hcv <;> first | exact ka.1 cv hcv | exact kb.1 cv hcv | simp at hcv
+  · simp only [Exp.eval] at hout
+    split at hout <;> first | exact ka.2 out hout | exact kb.2 out hout | simp at hout
 
 /-! ## Arms -/
 
@@ -558,35 +523,40 @@ theorem keepsArms_at {ctx : Ctx} :
   | .cons _ _, 0, _, hk, h => by simp [armAt] at h; subst h; exact hk.1
   | .cons _ _, _ + 1, _, hk, h => keepsArms_at hk.2 h
 
-theorem callees_at :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm →
-      ∀ s ∈ arm.callees, s ∈ arms.callees
+/-- What a function of the arms gives for one arm, when it gives the arms' values one after the
+other, is among what it gives for the arms. -/
+theorem mem_of_armAt {α : Type} {f : Exp → List α} {fs : ExpList → List α}
+    (hcons : ∀ arm rest, fs (.cons arm rest) = f arm ++ fs rest) :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm → ∀ x ∈ f arm, x ∈ fs arms
   | .nil, _, _, h => by simp [armAt] at h
-  | .cons _ _, 0, _, h => by
-    simp [armAt] at h; subst h; intro s hs; simp [ExpList.callees, hs]
-  | .cons _ rest, k + 1, _, h => by
-    intro s hs; simp only [ExpList.callees, List.mem_append]
-    exact .inr (callees_at (arms := rest) (k := k) h s hs)
+  | .cons _ _, 0, _, h => fun x hx => by
+    simp only [armAt, Option.some.injEq] at h; subst h; simp [hcons, hx]
+  | .cons _ rest, k + 1, _, h => fun x hx => by simp [hcons, mem_of_armAt hcons (k := k) h x hx]
+
+theorem callees_at {arms : ExpList} {k : Nat} {arm : Exp} (h : armAt arms k = some arm) :
+    ∀ s ∈ arm.callees, s ∈ arms.callees :=
+  mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) h
+
+theorem usedArms_at {c : Check.Ctx} {arms : ExpList} {k : Nat} {arm : Exp}
+    (h : armAt arms k = some arm) :
+    ∀ x ∈ usedLevels (c.push .unit .payload) arm, x ∈ usedArms c arms :=
+  mem_of_armAt (fs := usedArms c) (fun _ _ => rfl) h
 
 theorem casesTy_at {c : Check.Ctx} :
     ∀ {n : Nat} {arms : ExpList} {k : Nat} {arm : Exp} {r : Option Ty},
       Check.casesTy c n arms = .ok r → armAt arms k = some arm →
-      (∃ t, Check.typeOf c arm = .ok t) ∧
-        ∀ ty, Check.typeOf c arm = .ok (some ty) → r = some ty
+      ∃ t, Check.typeOf c arm = .ok t ∧ ∀ ty, t = some ty → r = some ty
   | _, .nil, _, _, _, _, h => by simp [armAt] at h
   | 0, .cons _ _, _, _, _, h, _ => by simp [Check.casesTy] at h
   | n + 1, .cons arm rest, k, a, r, h, hat => by
     simp only [Check.casesTy] at h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-    have hj := join_ok h
     cases k with
-    | zero =>
-      simp [armAt] at hat; subst hat
-      exact ⟨⟨t1, ht1⟩, fun ty hty => hj.1 ty (by rw [ht1] at hty; cases hty; rfl)⟩
+    | zero => simp only [armAt, Option.some.injEq] at hat; subst hat; exact ⟨t1, ht1, (join_ok h).1⟩
     | succ k =>
-      obtain ⟨h1, h2⟩ := casesTy_at ht2 hat
-      exact ⟨h1, fun ty hty => hj.2 ty (h2 ty hty)⟩
+      obtain ⟨t, ht, hsame⟩ := casesTy_at ht2 hat
+      exact ⟨t, ht, fun ty hty => (join_ok h).2 ty (hsame ty hty)⟩
 
 theorem borrowCases_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
     ∀ {arms : ExpList} {k : Nat} {arm : Exp} {ts : List Target},
@@ -597,38 +567,18 @@ theorem borrowCases_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
     simp only [borrowCases] at h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-    have h := pure_eq_ok h
-    subst h
+    cases pure_eq_ok h
     cases k with
     | zero =>
-      simp [armAt] at hat; subst hat
-      exact ⟨t1, ht1, fun x hx => List.mem_append_left _ hx⟩
+      simp only [armAt, Option.some.injEq] at hat; subst hat
+      exact ⟨t1, ht1, fun x => List.mem_append_left _⟩
     | succ k =>
       obtain ⟨t, ht, hsub⟩ := borrowCases_at ht2 hat
       exact ⟨t, ht, fun x hx => List.mem_append_right _ (hsub x hx)⟩
 
-theorem usedArms_at {c : Check.Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm →
-      ∀ x ∈ usedLevels (c.push .unit .payload) arm, x ∈ usedArms c arms
-  | .nil, _, _, h => by simp [armAt] at h
-  | .cons _ _, 0, _, h => by
-    simp [armAt] at h; subst h; intro x hx; simp [usedArms, hx]
-  | .cons _ rest, k + 1, _, h => by
-    intro x hx; simp only [usedArms, List.mem_append]
-    exact .inr (usedArms_at (arms := rest) (k := k) h x hx)
-
-theorem usedCases_at {c : Check.Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = some arm →
-      ∀ x ∈ usedLevels c arm, x ∈ usedCases c arms
-  | .nil, _, _, h => by simp [armAt] at h
-  | .cons _ _, 0, _, h => by
-    simp [armAt] at h; subst h; intro x hx; simp [usedCases, hx]
-  | .cons _ rest, k + 1, _, h => by
-    intro x hx; simp only [usedCases, List.mem_append]
-    exact .inr (usedCases_at (arms := rest) (k := k) h x hx)
-
 /-! ## `match` on numerals -/
 
+/-- Each arm and the default of a `match` on numerals are `Branch`es of it. -/
 theorem switch_branch {g : Ghost} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     {st : State} (hgood : Good g (.switch scrut cases arms dflt) st) :
     (∀ k arm, armAt arms k = some arm → Branch g (.switch scrut cases arms dflt) arm) ∧
@@ -640,30 +590,22 @@ theorem switch_branch {g : Ghost} {scrut : Atom} {cases : List Nat} {arms : ExpL
   obtain ⟨s, hs, ht'⟩ := bind_eq_ok ht'
   split at ht'
   · split at ht'
-    case isFalse =>
-      obtain ⟨_, h, _⟩ := bind_eq_ok ht'
-      exact absurd h throw_ne_ok
+    case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
     obtain ⟨armsT, harms, ht'⟩ := bind_eq_ok ht'
     obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'
-    have hj' := join_ok hj
+    have hj := join_ok hj
     have hb' := hb
     simp only [borrowExp] at hb'
-    obtain ⟨_, _, hb'⟩ := bind_eq_ok hb'
-    obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok hb'
+    obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb')
     obtain ⟨xd, hxd, hb'⟩ := bind_eq_ok hb'
-    have hb' := pure_eq_ok hb'
-    subst hb'
-    refine ⟨fun k arm hat => ?_, ⟨dT, hd⟩, fun ty h => ?_, ⟨xd, hxd⟩,
-      ⟨_, hb, fun t' h' x hx => ?_⟩, fun x hx => ?_⟩
-    · obtain ⟨hty, hsame⟩ := casesTy_at harms hat
-      obtain ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
-      refine ⟨hty, fun ty h => ?_, ⟨xk, hxk⟩, ⟨_, hb, fun t' h' x hx => ?_⟩, fun x hx => ?_⟩
-      · rw [ht, hj'.1 ty (hsame ty h)]
-      · rw [hxk] at h'; cases h'; exact List.mem_append_left _ (hsub x hx)
-      · simp [usedLevels, usedCases_at hat x hx]
-    · rw [ht, hj'.2 ty (by rw [hd] at h; cases h; rfl)]
-    · rw [hxd] at h'; cases h'; exact List.mem_append_right _ hx
-    · simp [usedLevels, hx]
+    cases pure_eq_ok hb'
+    refine ⟨fun k arm hat => ?_, ⟨dT, hd, fun ty h => by rw [ht, hj.2 ty h]⟩,
+      ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by simp [usedLevels, hx]⟩
+    obtain ⟨tk, htk, hsame⟩ := casesTy_at harms hat
+    obtain ⟨xk, hxk, hsub⟩ := borrowCases_at hxa hat
+    exact ⟨⟨tk, htk, fun ty h => by rw [ht, hj.1 ty (hsame ty h)]⟩,
+      ⟨xk, _, hxk, hb, fun x hx => List.mem_append_left _ (hsub x hx)⟩, fun x hx => by
+        simp [usedLevels, mem_of_armAt (fs := usedCases g.ctx) (fun _ _ => rfl) hat x hx]⟩
   · exact absurd ht' throw_ne_ok
 
 /-- A `match` on numerals keeps the invariant when its arms and its default do, because each of
@@ -674,67 +616,25 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
   intro g st hcalls hgood
   have hgood := good_iff.mp hgood
   obtain ⟨hbArm, hbDflt⟩ := switch_branch hgood
-  have kd := hbDflt.keeps hkd
-    (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, hs]) hcalls) hgood
-  have karm : ∀ k arm, armAt arms k = some arm →
-      (∀ cv ∈ cvisits ctx g arm st.tick, cv.good = true) ∧
-        ∀ out, arm.eval ctx st.tick = some out → g.post (.switch scrut cases arms dflt) out = true :=
-    fun k arm hat => (hbArm k arm hat).keeps (keepsArms_at harms hat)
-      (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls) hgood
-  refine ⟨?_, ?_⟩
-  · intro cv hcv
-    simp only [cvisits, List.mem_cons] at hcv
+  have kd := hbDflt.keeps hkd (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
+  have karm := fun k arm (hat : armAt arms k = some arm) => (hbArm k arm hat).keeps
+    (keepsArms_at harms hat)
+    (callsRefFree_of_sub (fun s hs => by simp [Exp.callees, callees_at hat s hs]) hcalls) hgood
+  refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
+  · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
-    · split at hcv
-      · split at hcv
-        · rw [cvisitArm_eq] at hcv
-          split at hcv
-          · exact (karm _ _ (by assumption)).1 cv hcv
-          · simp at hcv
-        · exact kd.1 cv hcv
-      · simp at hcv
-  · intro out hout
-    simp only [Exp.eval] at hout
-    split at hout
-    · split at hout
-      · simp only [evalArm_eq, Option.bind_eq_some_iff] at hout
-        obtain ⟨arm, hat, hout⟩ := hout
-        exact (karm _ _ hat).2 out hout
-      · exact kd.2 out hout
+    split at hcv <;> (try split at hcv) <;> (try rw [cvisitArm_eq] at hcv; split at hcv)
+    all_goals first | exact (karm _ _ ‹_›).1 cv hcv | exact kd.1 cv hcv | simp at hcv
+  · simp only [Exp.eval] at hout
+    split at hout <;> (try split at hout) <;>
+      try simp only [evalArm_eq, Option.bind_eq_some_iff] at hout
+    · obtain ⟨arm, hat, hout⟩ := hout
+      exact (karm _ _ hat).2 out hout
+    · exact kd.2 out hout
     · simp at hout
 
 /-! ## Loops -/
-
-theorem typeOf_loop {c : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    {t : Option Ty} (h : Check.typeOf c (.loop ty lo hi limit body) = .ok t) :
-    t = some .unit ∧
-      ∃ tb, Check.typeOf { c.push (.scalar ty) .counter with inLoop := true } body = .ok tb := by
-  simp only [Check.typeOf] at h
-  have h := expectAtom_bind h
-  have h := expectAtom_bind h
-  split at h
-  · obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-    refine ⟨?_, tb, htb⟩
-    split at h
-    · split at h
-      · obtain ⟨_, h, _⟩ := bind_eq_ok h
-        exact absurd h throw_ne_ok
-      · exact (pure_eq_ok h)
-    · exact (pure_eq_ok h)
-  · obtain ⟨_, h, _⟩ := bind_eq_ok h
-    exact absurd h throw_ne_ok
-
-theorem borrowExp_loop {c : Check.Ctx} {loans : List Loan} {live : List Nat} {ty : Scalar}
-    {lo hi : Atom} {limit : Nat} {body : Exp} {t : List Target}
-    (h : borrowExp c loans live (.loop ty lo hi limit body) = .ok t) :
-    t = [] ∧ ∃ tb, borrowExp (c.push (.scalar ty) .counter) loans
-      (live ++ usedLevels c (.loop ty lo hi limit body)) body = .ok tb := by
-  simp only [borrowExp] at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  exact ⟨pure_eq_ok h, tb, htb⟩
 
 theorem State.eq_push_pop {st : State} {v : Val} {rest : List Val} (h : st.cells = v :: rest) :
     st = st.pop.push v := by
@@ -750,8 +650,7 @@ theorem Ghost.Inv.pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {live : List
   cases hc : st.cells with
   | nil => simp [hc, Ghost.pushVar, Check.Ctx.push] at hlen
   | cons v rest =>
-    have heq := State.eq_push_pop hc
-    rw [heq] at h
+    rw [State.eq_push_pop hc] at h
     exact Ghost.inv_pop (extra := []) (by simp) hscope (g := g) (ty := ty) (binder := binder)
       (Ghost.Inv.congr h rfl (by simp [Ghost.pushVar]) rfl)
 
@@ -762,12 +661,23 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
     (hkb : Keeps ctx body) : Keeps ctx (.loop ty lo hi limit body) := by
   intro g st hcalls hgood
   have hgood := good_iff.mp hgood
-  have hcb : CallsRefFree ctx body :=
-    callsRefFree_of_sub (fun s hs => by simpa [Exp.callees] using hs) hcalls
+  have hcb : CallsRefFree ctx body := callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls
+  -- the checks of a loop check its body, with the counter pushed, and give `()` and no places
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
-  obtain ⟨rfl, tb, htb⟩ := typeOf_loop ht
-  obtain ⟨rfl, xb, hxb⟩ := borrowExp_loop hb
+  have ht' := ht
+  simp only [Check.typeOf] at ht'
+  have ht' := expectAtom_bind (expectAtom_bind ht')
+  split at ht'
+  case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
+  obtain ⟨tb, htb, ht'⟩ := bind_eq_ok ht'
+  obtain rfl : t = some .unit := by
+    split at ht' <;> (try split at ht') <;> first | exact pure_eq_ok ht' |
+      exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
+  have hb' := hb
+  simp only [borrowExp] at hb'
+  obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok hb'))
+  cases pure_eq_ok hb'
   let e : Exp := .loop ty lo hi limit body
   let live : List Nat := g.liveAfter ++ usedLevels g.ctx e
   let bodyGhost : Ghost :=
@@ -778,73 +688,42 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
       CVisit.good ⟨⟨body, s.push (.scalar ty i)⟩, bodyGhost⟩ = true := by
     intro s i hs
     have hp := hs.pushRefFree (v := .scalar ty i) rfl (ty := .scalar ty) rfl .counter
-      (bodyGhost.liveAfter ++ usedLevels bodyGhost.ctx body) (by
-        intro x hx hlt
-        simp only [List.mem_append] at hx
-        rcases hx with hx | hx
-        · exact hx
-        · simp only [live, e, usedLevels, List.mem_append]
-          right; right
-          rwa [usedLevels_congr body (c := bodyGhost.ctx)
-            (c' := g.ctx.push (.scalar ty) .counter) rfl] at hx)
+      (bodyGhost.liveAfter ++ usedLevels bodyGhost.ctx body) (fun x hx _ => by
+        rw [usedLevels_congr body (c := bodyGhost.ctx) (c' := g.ctx.push (.scalar ty) .counter)
+          rfl] at hx
+        simp only [live, e, bodyGhost, usedLevels, List.mem_append] at hx ⊢
+        rcases hx with hx | hx <;> simp [hx])
     refine good_iff.mpr ⟨Ghost.Inv.congr hp rfl rfl rfl, ⟨tb, htb⟩, ⟨xb, ?_⟩⟩
     show borrowExp (g.borrowCtx.push (.scalar ty) .counter) g.loans live body = _
     simp only [live, ← Ghost.usedLevels_borrowCtx]
     exact hxb
-  -- an outcome of the loop that finishes normally pushes `()`
+  -- a loop that finishes normally pushes `()`
   have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := by
     intro s hs
     refine post_normal.mpr ⟨.unit, [], ht, hb, ?_⟩
     have := hs.pushRefFree (v := .unit) rfl (ty := .unit) rfl .local
-      (g.liveAfter ++ [g.ctx.vars.length]) (by
-        intro x hx hlt
-        simp only [List.mem_append, List.mem_singleton] at hx
-        rcases hx with hx | hx
-        · exact List.mem_append_left _ hx
-        · omega)
+      (g.liveAfter ++ [g.ctx.vars.length]) (fun x hx hlt => by simp at hx; grind)
     exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
-  -- after an iteration that goes on, the invariant holds again
-  have hnext : ∀ s i out, g.Inv live s →
-      body.eval ctx (s.push (.scalar ty i)) = some out →
-      ((∀ v, out.signal ≠ .ret v) → g.Inv live out.pop.state) ∧
-      (∀ v, out.signal = .ret v → g.inv g.liveAfter out.pop.state = true) := by
-    intro s i out hs hev
-    have hp := (hkb bodyGhost _ hcb (hstart s i hs)).2 out hev
-    obtain ⟨sig, st'⟩ := out
-    have hbody : (∀ v, sig ≠ .ret v) → bodyGhost.Inv bodyGhost.liveAfter st' := by
-      intro hsig
-      cases sig with
-      | normal v =>
-        obtain ⟨tyv, tgs, _, _, hinv⟩ := post_normal.mp hp
-        have := Ghost.inv_pop (g := bodyGhost) (extra := tgs.map (⟨_, ·⟩)) (by simp)
-          (fun l hl => Nat.lt_succ_of_lt (hs.scope l hl).1) (ty := tyv) (binder := .local) hinv
-        exact this.mono (fun x hx => List.mem_append_left _ hx)
-      | ret v => exact absurd rfl (hsig v)
-      | brk | cont =>
-        rw [post_exit (by simp)] at hp
-        exact Ghost.inv_iff.mp hp
-    refine ⟨fun hsig => ?_, fun v hsig => ?_⟩
-    · have hb := hbody hsig
-      have hb' : (g.pushVar (.scalar ty) .counter).Inv live st' := Ghost.Inv.congr hb rfl rfl rfl
-      exact hb'.pop (fun l hl => (hs.scope l hl).1)
-    · simp only at hsig
-      subst hsig
-      rw [post_exit (by simp)] at hp
-      have hb : (g.pushVar (.scalar ty) .counter).Inv bodyGhost.liveAfter st' :=
-        Ghost.Inv.congr (Ghost.inv_iff.mp hp) rfl rfl rfl
-      have := hb.pop (fun l hl => (hs.scope l hl).1)
-      exact Ghost.inv_iff.mpr (this.mono (fun x hx => List.mem_append_left _ hx))
-  -- an iteration that maps to an outcome
-  have hstep : ∀ s i st' sig, g.Inv live s → (∀ v, sig ≠ .ret v) →
+  -- after an iteration the invariant holds again, with its value and the counter popped
+  have hnext : ∀ s i sig st', g.Inv live s →
       (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some ⟨sig, st'⟩ →
       g.Inv live st' := by
-    intro s i st' sig hs hsig hev
+    intro s i sig st' hs hev
     simp only [Option.map_eq_some_iff] at hev
-    obtain ⟨o, hev, hpop⟩ := hev
-    have h1 := (hnext s i o hs hev).1 (by
-      intro v hv; apply hsig v; rw [← hv]; simp [Outcome.pop] at hpop; rw [← hpop.1])
-    rw [hpop] at h1
-    exact h1
+    obtain ⟨⟨sig', st''⟩, hev, hpop⟩ := hev
+    simp only [Outcome.pop, Outcome.mk.injEq] at hpop
+    rw [← hpop.2]
+    have hp := (hkb bodyGhost _ hcb (hstart s i hs)).2 _ hev
+    have hbody : bodyGhost.Inv live st'' := by
+      cases sig' with
+      | normal v =>
+        obtain ⟨tyv, tgs, _, _, hinv⟩ := post_normal.mp hp
+        exact (Ghost.inv_pop (g := bodyGhost) (extra := tgs.map (⟨_, ·⟩)) (by simp)
+          (fun l hl => Nat.lt_succ_of_lt (hs.scope l hl).1) (ty := tyv) (binder := .local)
+          hinv).mono (fun x hx => List.mem_append_left _ hx)
+      | _ => rw [post_exit (by simp)] at hp; exact Ghost.inv_iff.mp hp
+    exact (Ghost.Inv.congr hbody rfl rfl rfl : (g.pushVar (.scalar ty) .counter).Inv live st'').pop
+      (fun l hl => (hs.scope l hl).1)
   -- the iterations, by induction
   have hiter : ∀ count i s, g.Inv live s →
       (∀ cv ∈ visitIterate (fun i s => cvisits ctx bodyGhost body (s.push (.scalar ty i)))
@@ -857,8 +736,7 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
     | zero =>
       intro i s hs
       refine ⟨by simp [visitIterate], fun out hout => ?_⟩
-      simp only [Exp.iterate, Option.some.injEq] at hout
-      subst hout
+      cases hout
       exact hdone s hs
     | succ count ih =>
       intro i s hs
@@ -866,48 +744,22 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
       · simp only [visitIterate, List.mem_append] at hcv
         rcases hcv with hcv | hcv
         · exact ((hkb bodyGhost _ hcb (hstart s i hs)).1) cv hcv
-        · split at hcv
-          · rename_i v st' hev
-            exact (ih (i + 1) st' (hstep s i st' _ hs (by simp) hev)).1 cv hcv
-          · rename_i st' hev
-            exact (ih (i + 1) st' (hstep s i st' _ hs (by simp) hev)).1 cv hcv
-          · simp at hcv
+        · split at hcv <;> first | exact (ih _ _ (hnext s i _ _ hs ‹_›)).1 cv hcv | simp at hcv
       · simp only [Exp.iterate] at hout
-        split at hout
-        · rename_i v st' hev
-          exact (ih (i + 1) st' (hstep s i st' _ hs (by simp) hev)).2 out hout
-        · rename_i st' hev
-          exact (ih (i + 1) st' (hstep s i st' _ hs (by simp) hev)).2 out hout
-        · rename_i st' hev
-          simp only [Option.some.injEq] at hout
-          subst hout
-          exact hdone st' (hstep s i st' _ hs (by simp) hev)
-        · rename_i v st' hev
-          simp only [Option.map_eq_some_iff] at hev
-          obtain ⟨o, hev, hpop⟩ := hev
-          have := (hnext s i o hs hev).2 v (by simp [Outcome.pop] at hpop; rw [← hpop.1])
-          rw [hpop] at this
-          simp only [Option.some.injEq] at hout
-          subst hout
-          rw [post_exit (by simp)]
-          exact this
-        · simp at hout
-  refine ⟨?_, ?_⟩
-  · intro cv hcv
-    simp only [cvisits, List.mem_cons] at hcv
+        split at hout <;> (try cases hout) <;>
+          first
+          | exact (ih _ _ (hnext s i _ _ hs ‹_›)).2 out hout
+          | exact hdone _ (hnext s i _ _ hs ‹_›)
+          | rw [post_exit (by simp)]
+            exact Ghost.inv_iff.mpr ((hnext s i _ _ hs ‹_›).mono fun _ => List.mem_append_left _)
+  refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
+  · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
-    · split at hcv
-      · split at hcv
-        · exact (hiter _ _ _ hgood.inv.tick).1 cv hcv
-        · simp at hcv
-      · simp at hcv
-  · intro out hout
-    simp only [Exp.eval] at hout
-    split at hout
-    · split at hout
-      · exact (hiter _ _ _ hgood.inv.tick).2 out hout
-      · simp at hout
-    · simp at hout
+    split at hcv <;> (try split at hcv) <;>
+      first | exact (hiter _ _ _ hgood.inv.tick).1 cv hcv | simp at hcv
+  · simp only [Exp.eval] at hout
+    split at hout <;> (try split at hout) <;>
+      first | exact (hiter _ _ _ hgood.inv.tick).2 out hout | simp at hout
 
 end Millipede.Borrow.NoAlias
