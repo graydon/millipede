@@ -141,7 +141,7 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
               | some value => state.setReg dst value
               | none => state) with flags := (op.eval lhs rhs).flags, rip } := by
   cases operand <;> simp only [AluSrc.value, Option.some.injEq] at hr <;> (try subst hr) <;>
-    simp only [aluInstr, execPlain, hl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
+    simp only [aluInstr, execPlain, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
 
 /-- The spill slot of a location that selection accepts is a writable word of the frame. -/
@@ -1391,41 +1391,29 @@ theorem run_saves (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) 
   | r :: rest, state, inSave, distinct, inFrame, defined => by
     obtain ⟨priv, -, mem⟩ := save_private frameAt slots (inSave r (by simp))
     obtain ⟨value, held⟩ := Option.isSome_iff_exists.mp (defined r (by simp))
-    have fits : (SelCtx.ofFn fn).frame.saveOffset (saveOrder.idxOf r) + 8 ≤
-        (SelCtx.ofFn fn).frame.stackBytes := by
-      have := (Frame.dataOffset_le_stackBytes (SelCtx.ofFn fn).frame)
-      unfold FrameAt.Private saveAddr at priv; omega
-    obtain ⟨addr, writable⟩ := inFrame.word fits
-    let first : MachState := { state.stored 8 (saveAddr fn frameAt r) value with rip := state.rip }
-    have writes1 : Writes [] [saveAddr fn frameAt r] state first :=
-      ((Writes.stored _ _ _).trans (Writes.rip _ _)).mono (by simp) (by simp)
+    have := (Frame.dataOffset_le_stackBytes (SelCtx.ofFn fn).frame)
+    unfold FrameAt.Private saveAddr at priv
+    obtain ⟨addr, writable⟩ := inFrame.word (offset := (SelCtx.ofFn fn).frame.saveOffset
+      (saveOrder.idxOf r)) (by omega)
+    obtain ⟨first, ran1, value1, writes1, -⟩ := run_store64 (m := (SelCtx.ofFn fn).saveMem r)
+      (by rw [mem]; exact addr) writable held
     obtain ⟨next, run, writes, loads⟩ := run_saves slots rest first
       (fun r' h => inSave r' (by simp [h])) (List.nodup_cons.mp distinct).2
       (inFrame.writes writes1 (by simp)) (fun r' h => by
         rw [writes1.regs r' (by simp)]; exact defined r' (by simp [h]))
-    refine ⟨next, ?_, (writes1.trans writes).mono (by simp) (by simp), fun r' h => ?_⟩
-    · simp only [List.map_cons, execStraight]
-      rw [show execPlain state state.rip (.store64 ((SelCtx.ofFn fn).saveMem r) r) = some first by
-        simp [execPlain, held, MachState.store, mem, addr, MachState.storeAt_some value writable,
-          first, saveAddr], Option.bind_some]
-      exact run
-    · rcases List.mem_cons.mp h with rfl | h
-      · -- the later stores miss this slot
-        obtain ⟨-, -, mem'⟩ := save_private frameAt slots (inSave r' (by simp))
-        rw [mem', writes.load_apart (by simp) (inFrame.writes writes1 (by simp)).defined
-          (inFrame.writes writes1 (by simp)).rsp (by have := inFrame.noWrap; omega) (fun w hw => by
-            simp only [List.mem_map] at hw
-            obtain ⟨r'', h'', rfl⟩ := hw
-            have ne : r' ≠ r'' := fun e => (List.nodup_cons.mp distinct).1 (e ▸ h'')
-            have := saveAddr_apart (fn := fn) frameAt (inSave r' (by simp)) (inSave r'' (by simp [h'']))
-              ne
-            unfold saveAddr at this ⊢; omega)]
-        simp only [MachState.load, Option.bind_eq_bind]
-        rw [show first.addr _ = some (saveAddr fn frameAt r') from addr, Option.bind_some,
-          show first.loadAt = (state.stored 8 (saveAddr fn frameAt r') value).loadAt from rfl,
-          MachState.loadAt_stored_same8 state value (by unfold saveAddr; exact writable)]
-        simp [held]
-      · rw [loads r' h, writes1.regs r' (by simp)]
+    refine ⟨next, by rw [List.map_cons, ← List.singleton_append, execStraight_append, ran1,
+      Option.bind_some, run], (writes1.trans writes).mono (by simp) (by simp [saveAddr]),
+      fun r' h => ?_⟩
+    rcases List.mem_cons.mp h with rfl | h
+    · -- the later stores miss this slot
+      rw [mem, writes.load_apart (by simp) (inFrame.writes writes1 (by simp)).defined
+        (inFrame.writes writes1 (by simp)).rsp (by have := inFrame.noWrap; omega) (fun w hw => by
+          obtain ⟨r'', h'', rfl⟩ := List.mem_map.mp hw
+          have := saveAddr_apart (fn := fn) frameAt (inSave r' (by simp)) (inSave r'' (by simp [h'']))
+            fun e => (List.nodup_cons.mp distinct).1 (e ▸ h'')
+          unfold saveAddr at this ⊢; omega), ← mem]
+      exact value1.trans held.symm
+    · rw [loads r' h, writes1.regs r' (by simp)]
 
 /-- **Loading kept registers back from their save slots** gives each its slot's word and writes
 nothing but those registers. -/
