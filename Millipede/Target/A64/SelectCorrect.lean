@@ -29,7 +29,7 @@ def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
 
 /-- AArch64 under AAPCS64, as the statement and the proof of selection see it. A call leaves its
 return address in `x30`, and a call of C is stuck. -/
-def target : Backend.SelTarget where
+abbrev target : Backend.SelTarget where
   Reg := Reg
   Instr := Instr
   State := MachState
