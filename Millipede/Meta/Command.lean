@@ -13,7 +13,7 @@ normal form, and generates the following declarations, in which a word or byte o
 as the natural number it stands for:
 
 - `f`, the normal form, a Lean function into `Option T` that is `none` when an obligation fails;
-- `f.core`, the Core term, a `Core.Fn`;
+- `f.core`, the Core term, a `Core.Fn`, private to the module;
 - `f.Pre` and `f.Post`, the precondition and postcondition;
 - `f.SafeGoal`, the statement that `f` meets every obligation when `f.Pre` holds, and
   `f.Contract`, the statement that its result meets `f.Post`;
@@ -25,10 +25,16 @@ which `mp prove f by tac` proves.
 
 A module that imports `f`'s module sees `f`'s declaration and contract and nothing of its body.
 The values of `f.sig`, `f.Pre`, `f.Post`, `f.cost`, `f.coreSpec` and `f.Agrees` are public,
-because they state what a caller may rely on. The normal form `f`, the Core term `f.core` and the
-statements about them are public by name and type only, and every theorem is public by its
-statement only, so a caller's proof cites `f.spec` and never unfolds `f`. A function marked
-`inline` publishes its body in its module's interface, which the compile of a caller reads.
+because they state what a caller may rely on. The normal form `f` and the statements about it are
+public by name and type only, and every theorem is public by its statement only, so a caller's
+proof cites `f.spec` and never unfolds `f`. The normal form is noncomputable, so no module runs
+it, and the Core term is private, so no importer names it. A function marked `inline` publishes
+its body in its module's interface, which the compile of a caller reads.
+
+The public part of the module holds no body, so an edit of a body that keeps the declaration
+leaves it byte for byte as it was and Lake rebuilds no importer. For that, `mp def` adds the
+equation lemmas of each definition whose body is private itself, as private theorems, because
+Lean exports the equation lemmas it makes on demand with the body in their statements.
 -/
 
 @[expose] public meta section
@@ -56,6 +62,39 @@ syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)*
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
+
+/-- The name of the Core term `f.core` of the function `f`, which is private to its module, so
+that no importer can name it or evaluate it. -/
+def coreName (env : Environment) (name : Name) : Name := mkPrivateName env (name ++ `core)
+
+/-- The Core term `f.core` of the function `f` as an identifier. -/
+def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
+
+/-- Add the equation lemmas `name.eq_1` and `name.eq_def` of the definition `name`, whose body is
+private, as private theorems which say that `name` applied to its parameters equals its body.
+`simp`, `rw`, `unfold` and `vcgen` find them under these names and use them. Without them, Lean
+would make the same lemmas when a proof first unfolds `name`, and it exports a lemma made that
+way into the public part of the module with the body in its statement, so an edit of the body
+would rebuild every importer. -/
+def addEqnLemmas (name : Name) : MetaM Unit := withoutExporting do
+  let some (.defnInfo info) := (← getEnv).find? name
+    | throwError "`{name}` is not a definition"
+  let type ← lambdaTelescope info.value fun xs body => do
+    mkForallFVars xs (← mkEq (mkAppN (mkConst name) xs) body)
+  let value ← lambdaTelescope info.value fun xs _ => do
+    mkLambdaFVars xs (← mkEqRefl (mkAppN (mkConst name) xs))
+  for suffix in ["eq_1", "eq_def"] do
+    let thm := mkEqLikeNameFor (← getEnv) name suffix
+    addDecl <| .thmDecl { name := thm, levelParams := [], type, value }
+    inferDefEqAttr thm
+
+/-- Run `x`, which generates the declarations of the function `name`, in a quotation context
+named after `name` and `part` only. The hygienic names in what `x` generates are then the same
+whatever the text of the command, so an edit of a body leaves the public statements as they
+were. -/
+def withNamedQuotContext (name : Name) (part : String) (x : CommandElabM Unit) :
+    CommandElabM Unit :=
+  withInitQuotContext (some (hash (name.str part))) x
 
 /-- The number of loops in a block, in the order `vcgen` meets them. -/
 partial def loopCount (b : List St) : Nat :=
@@ -174,6 +213,7 @@ def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) : TermEl
     addAndCompile <| .defnDecl {
       name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
   enableRealizationsForConst name
+  unless expose do addEqnLemmas name
 
 /-- An identifier for the declaration with the full name `name`, which a generated command
 defines at that name whatever namespace is open. -/
@@ -298,9 +338,10 @@ the normal form. It succeeds on functions without loops. -/
 def denoteTactic (info : FnDecl) (callees : List Name) : CommandElabM (TSyntax `tactic) := do
   let simpLemmas (names : Array Name) : CommandElabM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
     names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let env ← getEnv
   let unfold ← simpLemmas (#[info.name ++ `DenoteEq, info.name ++ `Agrees] ++
     (callees.map (· ++ `Agrees)).toArray)
-  let lemmas ← simpLemmas (#[info.name, info.name ++ `core] ++ evalSimpLemmas.toArray)
+  let lemmas ← simpLemmas (#[info.name, coreName env info.name] ++ evalSimpLemmas.toArray)
   let hyps := (List.range callees.length).toArray.map fun k => mkIdent (Name.appendIndexAfter `hcallee k)
   let xs := info.paramIdents
   -- a parameter of an enum type is split into its constructors
@@ -348,7 +389,7 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
   if !(← hasTheorem safeName) then
-    let core := mkCIdent (info.name ++ `core)
+    let core := coreIdent (← getEnv) info.name
     let checked ← `((by decide : Millipede.Core.Fn.check $core = true))
     let safeGoal := mkCIdent (info.name ++ `SafeGoal)
     let exactCheck ← `(tactic| exact Millipede.Core.Fn.safe_of_check rfl $checked)
@@ -453,14 +494,16 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
   go.run' 0
 
 /-- Define the normal form `f`: the parameters, a mutable copy of each `&mut` parameter, and the
-body in `do` notation. -/
+body in `do` notation. It is noncomputable, so that an importer cannot run it either. -/
 def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
   let finals := info.finals.toArray.map fun (x, _) => mkIdent x
   let (binders, result, seq) ← liftTermElabM do
     let copies ← finals.mapM fun x => `(doElem| let mut $x:ident := $x:ident)
     let elems ← nfBlock { finals, tail := true } body
     return (← paramBinders info.params, ← info.nfResult, ← mkDoSeq (copies ++ elems))
-  elabCommand (← `(@[no_expose] public def $(rootIdent info.name):ident $binders* : Option $result := do $seq))
+  elabCommand (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
+    Option $result := do $seq))
+  liftTermElabM (addEqnLemmas info.name)
 
 /-- Define `f.coreSpec`, `f.specs`, `f.SafeGoal` and `f.Contract`, the statements of the
 function's obligations and contract in the shapes of `Core.Fn.Safe` and `Core.Fn.Satisfies`.
@@ -472,7 +515,7 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let xs := info.paramIdents
   let pre := mkCIdent (name ++ `Pre)
   let post := mkCIdent (name ++ `Post)
-  let core := mkCIdent (name ++ `core)
+  let core := coreIdent (← getEnv) name
   let valTerms ← xs.mapM fun x => `(Millipede.Data.toVal $x:ident)
   let args := mkIdent `__mp_args
   let world := mkIdent `__mp_world
@@ -506,6 +549,8 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
     ∀ width, Millipede.Core.Fn.Safe $core width $specs $coreSpec))
   elabCommand (← `(@[no_expose] public def $(rootIdent (name ++ `Contract)) : Prop :=
     ∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpec))
+  liftTermElabM do
+    for part in [`specs, `SafeGoal, `Contract] do addEqnLemmas (name ++ part)
 
 /-- Define `f.Agrees`, the agreement of a Core meaning with the normal form, and `f.DenoteEq`,
 the statement that the meaning of `f.core` agrees with `f` when the callees' meanings agree with
@@ -528,11 +573,12 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
     let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
     `($(mkCIdent (c ++ `Agrees)) (env $(quote sym)))
   let concl ← `($(mkCIdent (name ++ `Agrees))
-      (Millipede.Core.Fn.meaning ⟨width, env, oracle⟩ $(mkCIdent (name ++ `core))))
+      (Millipede.Core.Fn.meaning ⟨width, env, oracle⟩ $(coreIdent (← getEnv) name)))
   let stmt ← hyps.foldrM (fun h acc => `($h → $acc)) concl
   elabCommand (← `(@[no_expose] public def $(rootIdent (name ++ `DenoteEq)) : Prop :=
       ∀ (width : Millipede.Core.Width) (env : Millipede.Core.Env) (oracle : Millipede.Oracle),
         $stmt))
+  liftTermElabM (addEqnLemmas (name ++ `DenoteEq))
 
 /-- The declared cost bound inferred from an inferred number of instructions: the next power of
 two from 64, so that most edits of a body leave the declaration as it was. -/
@@ -543,8 +589,9 @@ def roundCost (n : Nat) : Nat := Id.run do
 
 /-- Infer the bound on the instructions of one call of a function from its Core term, with the
 callees' declared bounds for their calls, and check a written bound against it. Defines
-`f.cost`, the declared bound, and proves `f.cost_le`, which says that the inferred bound is at
-most the declared one. -/
+`f.cost`, the declared bound, and `f.CostLe`, the statement that the inferred bound is at most the
+declared one, and proves it as `f.cost_le`. The statement names the callees, so `f.CostLe` is
+public by name only. -/
 def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn := do
   let env ← getEnv
   let calleeCost (sym : String) : Nat := ((findSym? env sym).map (·.costBound)).getD 0
@@ -570,10 +617,13 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   let calleeCosts ← terms.mapM fun (sym, _) =>
     `(($(quote sym), $(quote (calleeCost sym))))
   let lookup ← `(fun sym => (([$calleeCosts,*] : List (String × Nat)).lookup sym).getD 0)
-  let _ ← tryProve (info.name ++ `cost_le)
-    (← `((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
-      $(mkCIdent (info.name ++ `core))).eval $lookup ≤ $(mkCIdent costName)))
-    (← `(tactic| decide))
+  let costLe := info.name ++ `CostLe
+  elabCommand (← `(@[no_expose] public def $(rootIdent costLe) : Prop :=
+    (Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
+      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName)))
+  liftTermElabM (addEqnLemmas costLe)
+  let _ ← tryProve (info.name ++ `cost_le) (mkCIdent costLe)
+    (← `(tactic| (unfold $(mkCIdent costLe):ident; decide)))
   return { info with costBound := declared }
 
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => do
@@ -592,7 +642,7 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
   liftTermElabM do
-    addMpDef (name ++ `core) (mkConst ``Core.Fn) (toExpr info.body)
+    addMpDef (coreName (← getEnv) name) (mkConst ``Core.Fn) (toExpr info.body)
     addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
     let pre ← elabContract info.params requires?
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
@@ -601,8 +651,8 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let cost? : Option Term := stx[7].getOptional?.map fun c => ⟨c[1]⟩
   let info ← declareCost info cost?
-  defineCoreStatements info
-  unless info.effectful do defineDenoteStatement info
+  withNamedQuotContext name "statements" (defineCoreStatements info)
+  unless info.effectful do withNamedQuotContext name "denote" (defineDenoteStatement info)
   modifyEnv fun env => addLocalFn env info
   -- try to prove the specification of the normal form, then the Core statements
   let specMsg ← if info.effectful then pure none else
