@@ -271,6 +271,9 @@ structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEn
   /-- a call keeps the accessible regions of the memory it starts from -/
   keepsRegions : ∀ sym world args mem outcome, calls sym world args mem = some outcome →
     outcome.mem.regions = mem.regions
+  /-- a symbol that a call can reach may use at least the word of its return address -/
+  stackRoom : ∀ sym addr world args mem outcome, placement.symbolAddr sym = some addr →
+    calls sym world args mem = some outcome → 8 ≤ placement.symbolStack sym
 
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin

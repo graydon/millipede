@@ -221,7 +221,7 @@ def SelectCall.Statement : Prop :=
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
-    stackNeed placement fn ≤ frameAt.top - frameAt.low →
+    stackNeed placement fn ≤ frameAt.top - frameAt.low → 8 ≤ frameAt.low →
     Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
     ∃ (steps : Nat) (mach' : MachState), stepN env steps mach = some mach' ∧
       RspWithin env mach steps frameAt.low frameAt.top ∧
