@@ -218,6 +218,16 @@ def wrapByte : Core.Fn where
 #guard agreeScalar [wrapByte] [.u8 200, .u8 100]
 #guard flatWords [wrapByte] [200, 100] == some [44]
 
+/-- `widen (a : UInt8) (b : Bool) : UInt64`, which is `a` when `b` holds and 0 otherwise. -/
+def widen : Core.Fn where
+  name := "widen"
+  sig := ⟨[.u8, .bool], .u64⟩
+  body := .ite (.var 0) (.un .toU64 .u8 (.var 1)) (.atom (.lit .u64 0))
+
+-- a C caller may leave garbage above a narrow argument's bytes, which the callee clears
+#guard flatWords [widen] [0xAB + 0x5A5A00, 1 + 0x3300] == some [0xAB]
+#guard flatWords [widen] [0xAB + 0x5A5A00, 0 + 0x3300] == some [0]
+
 /-! ## Calls and references -/
 
 #guard agreeScalar [bump, twice] [.u64 40]

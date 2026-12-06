@@ -541,13 +541,14 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
       | [] => do pure (Flat.Stmt.syscall (.imm number :: words) (← freshSlot))
       | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
       | _ => refuse "a system call returns at most one word"
-  -- an extern's scalar result is taken modulo the size of its type, as Core takes it
-  let maskCode : Flat.Stmt := match callee, sig.result, dsts with
-    | .fn _, _, _ => .skip
-    | _, .scalar s, [r] =>
-      if s.bytes scope.width < scope.width.bytes then .bin r .band (.slot r) (.imm (s.size scope.width - 1))
+  -- a scalar result narrower than a word is taken modulo the size of its type, as Core takes
+  -- an extern's result, and because a C callee leaves the bytes above it unspecified
+  let maskCode : Flat.Stmt := match sig.result, dsts with
+    | .scalar s, [r] =>
+      if s.bytes scope.width < scope.width.bytes then
+        .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes scope.width) - 1))
       else .skip
-    | _, _, _ => .skip
+    | _, _ => .skip
   let resultCode ← match conv.result, dsts with
     | .words 1 _, [r] =>
       if Ty.isWord sig.result then copy scope.width sig.result (.word (.slot r)) dest'
@@ -833,6 +834,9 @@ def lowerParams (width : Width) (body : Exp) :
           let off ← allocData width ty
           let t ← freshSlot
           pure (⟨ty, .frame off⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+        else if bytes < width.bytes then
+          -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared
+          pure (⟨ty, .slot slot⟩, .bin slot .band (.slot slot) (.imm (2 ^ (8 * bytes) - 1)))
         else pure (⟨ty, .slot slot⟩, .skip)
       | .word bytes, _ => do
         let off ← allocData width ty
