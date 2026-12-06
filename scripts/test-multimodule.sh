@@ -354,4 +354,69 @@ if ! echo "$forged" | grep -q "$kept"; then
   status=1
 fi
 
+# A definition's visible value is judged as its type is: ValA exposes a definition whose type names
+# no function but whose value holds a fact about `g` and its proof, and ValB's proof that cites it
+# must be refused. The check catches the seeded bug of judging imported definitions by type alone.
+mkdir -p "$work/val"
+cat >"$work/val/ValA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace ValA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def gFact : {p : Prop // p} := ⟨g 2 = pure 7, by with_unfolding_all decide⟩
+end ValA
+mp unit
+EOF
+cat >"$work/val/ValB.lean" <<'EOF'
+module
+public import ValA
+set_option experimental.vcgen true
+namespace ValB
+open ValA
+mp def seven ensures result = 7 : UInt64 := g 2
+mp prove seven by
+  have h : g 2 = pure 7 := gFact.2
+  simp only [seven, seven.Pre, seven.Post]; rw [h]; vcgen; all_goals simp
+end ValB
+EOF
+valued=$(lean_outside "$work/val" ValA ValB)
+if ! echo "$valued" | grep -q "whose value is a statement about"; then
+  echo "test-multimodule: a definition whose value holds a fact about \`g\` was cited: $valued"
+  status=1
+fi
+
+# A callee's cost comes from its own declaration, never from an extern that declares the same
+# symbol: ExtB declares such an extern before calling `g`, and its caller's cost must equal the cost
+# ExtB0 declares without it. The check catches the seeded bug of looking a callee up by symbol
+# among all records, externs included.
+mkdir -p "$work/ext"
+cat >"$work/ext/ExtA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace ExtA
+mp def g (x : UInt64) : UInt64 := do
+  let mut s : UInt64 := x
+  for i in 0...<64 do
+    s := s +% 1
+  s
+end ExtA
+mp unit
+EOF
+for variant in ExtB ExtB0; do
+  {
+    printf 'module\npublic import ExtA\nnamespace %s\n' "$variant"
+    # many externs, so that a lookup among all records by symbol meets one before `g`'s own
+    if [ "$variant" = ExtB ]; then
+      for n in $(seq 0 19); do printf 'mp extern c "ExtA.g" fake%s (x : UInt64) : UInt64\n' "$n"; done
+    fi
+    printf 'mp def f (x : UInt64) : UInt64 := ExtA.g x\n#eval f.cost\nend %s\n' "$variant"
+  } >"$work/ext/$variant.lean"
+done
+cost_with=$(lean_outside "$work/ext" ExtA ExtB | grep -E '^[0-9]+$' | tail -1)
+cost_without=$(lean_outside "$work/ext" ExtA ExtB0 | grep -E '^[0-9]+$' | tail -1)
+if [ -z "$cost_without" ] || [ "$cost_with" != "$cost_without" ]; then
+  echo "test-multimodule: an extern of the same symbol changed a caller's cost ($cost_with, not $cost_without)"
+  status=1
+fi
+
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

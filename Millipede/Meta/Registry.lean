@@ -138,9 +138,13 @@ def contractFn? (env : Environment) (thm : Name) : Option Name :=
 def findFn? (env : Environment) (name : Name) : Option FnDecl :=
   (declExt.getState env).find? name
 
-/-- The declaration record of the Millipede function with symbol `sym`, if there is one. -/
+/-- The declaration record of the Millipede function with symbol `sym`, if there is one. An
+extern is never taken for it, even one that declares the same symbol, and the record must be the
+function's own: its symbol is its name, which the import of records checks against the module
+that defines the function. -/
 def findSym? (env : Environment) (sym : String) : Option FnDecl :=
-  ((declExt.getState env).toList.find? (·.2.sym == sym)).map (·.2)
+  ((declExt.getState env).toList.find? fun (name, info) =>
+    info.extern?.isNone && info.sym == sym && toString name == sym).map (·.2)
 
 /-- What Core calls for a function: an extern's C function or system call, or the function's
 symbol. -/

@@ -26,9 +26,9 @@ done
 # each Lean file the change adds or modifies, read whole at the new revision: an import of private
 # bodies however it is spelled, and meta code in the lines it adds outside Millipede/Meta/
 if [ $# -eq 2 ]; then
-  changed=$(git diff --name-only --diff-filter=AM "$1" "$2" -- '*.lean')
+  changed=$(git diff --name-only --diff-filter=AMR "$1" "$2" -- '*.lean')
 else
-  changed=$(git diff --cached --name-only --diff-filter=AM -- '*.lean')
+  changed=$(git diff --cached --name-only --diff-filter=AMR -- '*.lean')
 fi
 for file in $changed; do
   if [ $# -eq 2 ]; then content=$(git show "$2:$file"); else content=$(git show ":$file"); fi

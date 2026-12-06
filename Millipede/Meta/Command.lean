@@ -530,7 +530,19 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
       unless ← holdsByDefinition sealedEnv info.type do
         return some m!"the proof uses `{privateToUserName c}`, a statement about `{fn}` that is \
           not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
-    if sealedNames.contains c || (env.getModuleIdxFor? c).isSome then continue
+    if sealedNames.contains c then continue
+    if (env.getModuleIdxFor? c).isSome then
+      -- an imported definition is judged by its visible value too, which may carry a claim about
+      -- a function and its proof even when its type names none
+      if let some v := info.value? (allowOpaque := true) then
+        let (fn?, known') := (mentionedFn env fns v).run known
+        known := known'
+        if let some fn := fn? then
+          return some m!"the proof uses `{privateToUserName c}`, whose value is a statement about \
+            `{fn}` that is not one of its contract theorems as `mp def` and `mp prove` made them, \
+            {refusal}"
+        todo := todo ++ (usedConstants v).toList
+      continue
     let some v := info.value? (allowOpaque := true) | continue
     let levels := info.levelParams.map fun _ => Level.zero
     let t := info.type.instantiateLevelParams info.levelParams levels

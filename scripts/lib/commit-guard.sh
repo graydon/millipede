@@ -44,6 +44,19 @@ if [ "$cwd" = "/workspaces/millipede" ]; then
   printf '%s' "$command" | grep -qiE -- '\bgit +bisect\b|\bgit +(checkout|switch)\b[^;&|]*(--detach|[[:space:]][0-9a-f]{7,40}\b|HEAD[~^])' \
     && refuse "the primary checkout stays on a branch; examine old commits with git show or in a worktree."
 fi
+# the same anywhere in the primary checkout, its subdirectories included, and for every way of
+# putting an older tree there: a remote's branch, an ancestor (~, ^, @{}), restoring files from
+# another revision, a hard reset, or forcing a branch; agents' own worktrees are exempt
+case "$cwd" in
+  /workspaces/millipede/.claude/worktrees/*) ;;
+  /workspaces/millipede|/workspaces/millipede/*)
+    printf '%s' "$command" | grep -qiE -- '\bgit +bisect\b|\bgit +(checkout|switch|restore)\b[^;&|]*(entrepot/|origin/|[~^]|@\{|--source=|--detach)|\bgit +checkout +[^[:space:];&|]+ +-- |\bgit +(reset +--hard|checkout +-B|switch +-C|branch +-[fFM])\b' \
+      && refuse "the primary checkout keeps the current tree; examine old commits with git show or in a worktree."
+    ;;
+esac
+# commands that move into the primary checkout from elsewhere and then do the same
+printf '%s' "$command" | grep -qiE -- 'cd +/workspaces/millipede([[:space:];&|]|/?$)[^|]*\bgit +(bisect|reset +--hard|checkout +-B|switch +-C|branch +-[fFM]|restore)\b' \
+  && refuse "the primary checkout keeps the current tree; examine old commits with git show or in a worktree."
 # commit objects made without hooks, and git run against another directory or work tree
 printf '%s' "$command" | grep -qiE -- '\bgit +stash +create\b|--git-dir|--work-tree|\bGIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY)\b' \
   && refuse "git must run on the repository itself, with its hooks."
