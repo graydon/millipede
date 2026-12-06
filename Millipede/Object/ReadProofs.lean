@@ -784,6 +784,92 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} (rest : List UInt8)
   · rw [show relocType obj reloc = 1 by simp [relocType, kind, rX86_64_64]]
     cases reloc; simp_all; rfl
 
+/-! ## The symbol table and relocation sections are found -/
+
+/-- A list is its elements at the indices below its length. -/
+theorem map_range_getD {α : Type} [Inhabited α] (items : List α) :
+    (List.range items.length).map (fun k => items.getD k default) = items := by
+  apply List.ext_getElem (by simp)
+  intro k _ _; simp_all [List.getD_eq_getElem?_getD]
+
+/-- Each section header holds its section's type, link, information and size. -/
+theorem fileHeaders_entry {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+    ((fileHeaders obj).getD k default).type = ((fileSections obj).getD k default).type ∧
+    ((fileHeaders obj).getD k default).link = ((fileSections obj).getD k default).link ∧
+    ((fileHeaders obj).getD k default).info = ((fileSections obj).getD k default).info ∧
+    ((fileHeaders obj).getD k default).size = ((fileSections obj).getD k default).size := by
+  have ⟨header, entry⟩ := fileHeaders_getD inRange
+  rw [header]; simp only [PlacedSection.header, entry]; simp
+
+/-- The symbol table is the first section of its type, after the relocation sections. -/
+theorem find_symtab (obj : Object) :
+    (default :: fileHeaders obj).find? (fun header => header.type = shtSymtab) =
+      some ((fileHeaders obj).getD (obj.sections.length + (withRelocs obj).length + 1) default) := by
+  have total := placedFile_length obj
+  have length : (fileHeaders obj).length = (placedFile obj).length := by simp [fileHeaders]
+  rw [List.find?_cons]
+  conv => lhs; rw [← map_range_getD (fileHeaders obj)]
+  rw [length, List.find?_map, find?_range (j := obj.sections.length + (withRelocs obj).length + 1) (by omega)]
+  · have null : decide ((default : SectionHeader).type = shtSymtab) = false := by decide
+    simp only [null, Option.map_some]
+  · simp only [Function.comp, (fileHeaders_entry (by omega : obj.sections.length +
+      (withRelocs obj).length + 1 < (placedFile obj).length)).1, fileSections_getD_tail]
+    simp [tailSections]
+  · intro k before
+    simp only [Function.comp, (fileHeaders_entry (by omega : k < (placedFile obj).length)).1,
+      fileSections_getD]
+    split
+    · simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtSymtab]
+    · split
+      · simp [relaEntry, shtRela, shtSymtab]
+      · rw [show k - obj.sections.length - (withRelocs obj).length = 0 by omega]
+        simp [tailSections, shtProgbits, shtSymtab]
+
+/-- The relocation sections are those of their type whose section is loaded. -/
+theorem filter_rela (obj : Object) :
+    (default :: fileHeaders obj).filter (fun header => decide (header.type = shtRela) &&
+        ((List.range obj.sections.length).map (· + 1)).contains header.info) =
+      (List.range (withRelocs obj).length).map fun j =>
+        (fileHeaders obj).getD (obj.sections.length + j) default := by
+  have total := placedFile_length obj
+  have length : (fileHeaders obj).length = (placedFile obj).length := by simp [fileHeaders]
+  rw [List.filter_cons]
+  conv => lhs; rw [← map_range_getD (fileHeaders obj)]
+  rw [length, List.filter_map, filter_range_interval (m := obj.sections.length)
+    (r := (withRelocs obj).length) (by omega)]
+  · have null : decide ((default : SectionHeader).type = shtRela) = false := by decide
+    simp [null, Function.comp_def]
+  · intro k inRange
+    simp only [Function.comp, (fileHeaders_entry inRange).1, (fileHeaders_entry inRange).2.2.1,
+      fileSections_getD]
+    split
+    · simp only [objectSection]; split <;> simp [shtNobits, shtProgbits, shtRela] <;> omega
+    · split
+      · have := (withRelocs_mem (obj := obj) (entry := (withRelocs obj).getD
+          (k - obj.sections.length) default) (by
+            rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+            exact List.getElem_mem _)).1
+        simp only [List.getD_eq_getElem?_getD] at this
+        simp [relaEntry, this]; omega
+      · obtain ⟨t, rfl⟩ : ∃ t, k = obj.sections.length + (withRelocs obj).length + t :=
+          ⟨k - obj.sections.length - (withRelocs obj).length, by omega⟩
+        rw [show obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
+          (withRelocs obj).length = t by omega]
+        rcases t with _ | _ | _ | _ | t
+        all_goals simp [tailSections, shtProgbits, shtSymtab, shtStrtab, shtRela]; try omega
+
+/-- The bytes of an object's file from a section's offset start with the section's contents. -/
+theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+    ∃ rest, (relocatableBytes obj).drop ((fileHeaders obj).getD k default).offset =
+      ((fileSections obj).getD k default).body ++ rest := by
+  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
+  have ⟨header, entry⟩ := fileHeaders_getD inRange
+  have placed : (placedFile obj).getD k default = (placedFile obj)[k] := by
+    simp [List.getD_eq_getElem?_getD, inRange]
+  rw [placed] at header entry
+  refine ⟨tail, ?_⟩
+  rw [header, PlacedSection.header, ← entry, split, ← length, List.append_assoc, List.drop_left]
+
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj
@@ -821,6 +907,14 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     rw [total, List.getD_cons_succ, this]; rfl
   simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers, names,
     loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
+  -- the object's own sections read back
+  rw [mapM_ok_of_mem (g := fun i => { obj.sections.getD (i - 1) default with
+      align := max (obj.sections.getD (i - 1) default).align 1 }) (by
+    simp only [List.mem_map, List.mem_range]
+    rintro _ ⟨k, own, rfl⟩
+    simp only [Nat.add_sub_cancel, List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem own, Option.getD_some]
+    exact section_read wellFormed own)]
   sorry
 
 end Millipede.Reader
