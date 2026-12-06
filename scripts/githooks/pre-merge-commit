@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Git runs this before it records a merge commit, against the merged index. It refuses a merge
+# that adds a whole-program operation, as pre-commit does for an ordinary commit.
+exec bash "$(git rev-parse --show-toplevel)/scripts/precommit-modularity.sh"

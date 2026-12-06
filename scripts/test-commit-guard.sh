@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The commit guard (scripts/lib/commit-guard.sh) refuses every command that would make a commit
+# without the modularity checks and lets plain commits through. Each case is a command and the
+# exit code the guard must give it. The seeded check: `--seed` expects a bypass to pass, so the
+# test must then fail.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+guard="$root/scripts/lib/commit-guard.sh"
+failures=0
+check() {
+  local want=$1 command=$2
+  printf '{"tool_input":{"command":%s}}' "$(jq -Rn --arg c "$command" '$c')" \
+    | bash "$guard" >/dev/null 2>&1
+  local got=$?
+  if [ "$got" != "$want" ]; then
+    echo "commit-guard: '$command' gave $got, wanted $want"
+    failures=$((failures + 1))
+  fi
+}
+blocked=2
+allowed=0
+[ "${1:-}" = "--seed" ] && blocked=0
+check $blocked 'git commit -nm x'
+check $blocked 'git commit --no-verif -m x'
+check $blocked 'git commit --no-verify -m x'
+check $blocked 'git commit -m x -n'
+check $blocked 'git commit -m "fix; parser" -n'
+check $blocked 'git commit -m "a & b | c" -an'
+check $blocked 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.HooksPath GIT_CONFIG_VALUE_0=/x git commit -m x'
+check $blocked 'git config core.hookspath /tmp'
+check $blocked 'git cherry-pick abc'
+check $blocked 'git rebase main'
+check $blocked 'git pull'
+check $blocked 'git -C /x commit -m y'
+check $blocked 'env FOO=1 git commit -m y'
+check $blocked 'git -c alias.ci=commit ci -m y'
+check $allowed 'git add a && git commit --no-gpg-sign -m x -- a'
+check $allowed 'cd /workspaces/millipede && git commit -m "fix the parser" -- a'
+check $allowed 'git merge --no-ff --no-gpg-sign -m x branch'
+check $allowed 'git log --oneline | head'
+if [ "$failures" = 0 ]; then echo "commit-guard: ok"; else echo "commit-guard: red"; exit 1; fi

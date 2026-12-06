@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Called by Claude Code's PreToolUse hook on every Bash command, with the tool call as JSON on
+# standard input. It refuses a command that would make a commit without the modularity checks:
+# one that skips git's hooks, changes the hooks path, makes a commit with a command other than
+# `git commit` or `git merge`, or spells a commit so that the commit auditor does not see it.
+# Exit code 2 blocks the command and shows the reason.
+set -u
+command=$(jq -r '.tool_input.command')
+
+refuse() {
+  echo "BLOCKED: $1 Every commit must run the whole-program checks: use a plain \`git commit\` (or \`git merge\`), without skipping hooks." >&2
+  exit 2
+}
+
+# skipping hooks: --no-verify and its abbreviations, and -n alone or among combined short flags
+printf '%s' "$command" | grep -qiE -- '--no-v(e(r(i(fy?)?)?)?)?\b' && refuse "skipping git hooks."
+printf '%s' "$command" | grep -qiE -- '\bcommit\b.* -[a-z]*n[a-z]*( |$)' && refuse "skipping git hooks."
+# changing the hooks path or git config through the environment, in any letter case
+printf '%s' "$command" | grep -qiE -- 'hooks *path|GIT_CONFIG_(COUNT|PARAMETERS|KEY_|GLOBAL|SYSTEM)|GIT_DIR=|GIT_WORK_TREE=' \
+  && refuse "changing the git hooks or git's configuration."
+# commits made by commands that skip pre-commit, or that the auditor does not match
+printf '%s' "$command" | grep -qiE -- '\bgit +(cherry-pick|rebase|am|pull|revert|commit-tree|replace|filter-branch|update-ref)\b' \
+  && refuse "this git command makes commits that skip the checks."
+printf '%s' "$command" | grep -qiE -- 'alias\.[^ =]*=' && refuse "git aliases hide the command."
+# commit spellings the auditor does not see
+printf '%s' "$command" | grep -qiE -- 'git +(-[Cc]|--git-dir|--work-tree|--exec-path)[ =][^;&|]* (commit|merge)|(env|command|exec|xargs|sh -c|bash -c|eval)[^;&|]*git[^;&|]* (commit|merge)|\\git +(commit|merge)|/git +(commit|merge)' \
+  && refuse "commit with a plain \`git commit\` so the commit auditor sees it."
+exit 0

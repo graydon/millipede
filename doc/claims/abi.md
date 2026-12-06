@@ -5,8 +5,8 @@ so its open claims are the failures of that run. It checks the System V x86-64 c
 which a result wider than two words is written through a hidden result pointer that the caller
 passes as the first argument and the callee returns in `rax`.
 
-`scripts/test-abi.sh` compiles the cases of `Millipede/Tests/AbiCases.lean` with
-`Driver.compileModule`, links them with `scripts/abi/harness.c`, and runs the result on the host
+`scripts/test-abi.sh` compiles each case of `Millipede/Tests/AbiCases.lean` on its own with
+`Driver.compileUnit`, against the declarations of the C functions it imports, links them with `scripts/abi/harness.c`, and runs the result on the host
 and under `qemu-x86_64`. C calls Millipede functions whose arguments are up to eight words, bytes,
 `Bool`s, sizes, references and slices, or a two-byte structure passed by value. Their results are
 zero to two words or go through the hidden result pointer. Millipede functions call C through
