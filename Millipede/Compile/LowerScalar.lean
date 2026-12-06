@@ -88,47 +88,34 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
   have hs := scalar_size_le ty
   have ha' : a < 2 ^ 64 := by omega
   have hb' : b < 2 ^ 64 := by omega
-  have hb0 : b ≠ 0 → ¬BitVec.ofNat 64 b = 0 := fun hne hz => hne <| by
-    have := congrArg BitVec.toNat hz
-    simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb'] using this
-  -- each case: the obligation that makes  defined, then the matching word lemma
+  have hb0 : b ≠ 0 → ¬BitVec.ofNat 64 b = 0 :=
+    fun hne hz => hne ((ofNat_eq_iff b 0 hb' (by decide)).1 hz)
+  -- each case: the obligation that makes the operation defined, then its word lemma
   cases op <;> simp only [BinOp.apply, Scalar.result] at h <;> (try split at h) <;>
     (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
     simp only [binWord, binOpOf, Flat.BinOp.eval, valNumber]
-  case add.isTrue => exact BitVec.ofNat_add_ofNat a b
+  case add.isTrue | mul.isTrue | band.isTrue | bor.isTrue | bxor.isTrue =>
+    first
+      | exact BitVec.ofNat_add_ofNat a b | exact BitVec.ofNat_mul_ofNat a b
+      | exact BitVec.ofNat_and.symm | exact BitVec.ofNat_or.symm | exact BitVec.ofNat_xor.symm
   case sub.isTrue hc =>
     rw [ofNat_sub a b ha' hb', ← ofNat_mod, ← ofNat_mod (a - b)]
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
     congr 1; omega
-  case mul.isTrue => exact BitVec.ofNat_mul_ofNat a b
-  case div.isTrue hc =>
+  case div.isTrue hc | mod.isTrue hc =>
     simp only [Bool.and_eq_true, bne_iff_ne] at hc
-    simp only [hb0 hc.2, ↓reduceIte, ofNat_div a b ha' hb']
-  case mod.isTrue hc =>
-    simp only [Bool.and_eq_true, bne_iff_ne] at hc
-    simp only [hb0 hc.2, ↓reduceIte, ofNat_umod a b ha' hb']
-  case addW.isTrue hc =>
+    simp only [hb0 hc.2, ↓reduceIte, ofNat_div a b ha' hb', ofNat_umod a b ha' hb']
+  case addW.isTrue hc | subW.isTrue hc | mulW.isTrue hc =>
     cases ty <;> simp only [Scalar.hasWrap, reduceCtorEq] at hc <;>
       simp only [Scalar.bytes, Scalar.size, Nat.mul_one, ↓reduceIte, Nat.lt_irrefl,
-        show (1 : Nat) < 8 from by decide]
-    · rw [BitVec.ofNat_add_ofNat, ofNat_mod]
-    · rw [BitVec.ofNat_add_ofNat, mask_ofNat _ 8 (by omega)]
-  case subW.isTrue hc =>
-    cases ty <;> simp only [Scalar.hasWrap, reduceCtorEq] at hc <;>
-      simp only [Scalar.bytes, Scalar.size, Nat.mul_one, ↓reduceIte, Nat.lt_irrefl,
-        show (1 : Nat) < 8 from by decide] at ha hb ⊢
-    · rw [ofNat_sub a b ha' hb', ofNat_mod]
-    · rw [ofNat_sub a b ha' hb', mask_ofNat _ 8 (by omega)]
-      congr 1; omega
-  case mulW.isTrue hc =>
-    cases ty <;> simp only [Scalar.hasWrap, reduceCtorEq] at hc <;>
-      simp only [Scalar.bytes, Scalar.size, Nat.mul_one, ↓reduceIte, Nat.lt_irrefl,
-        show (1 : Nat) < 8 from by decide]
-    · rw [BitVec.ofNat_mul_ofNat, ofNat_mod]
-    · rw [BitVec.ofNat_mul_ofNat, mask_ofNat _ 8 (by omega)]
-  case band.isTrue => exact BitVec.ofNat_and.symm
-  case bor.isTrue => exact BitVec.ofNat_or.symm
-  case bxor.isTrue => exact BitVec.ofNat_xor.symm
+        show (1 : Nat) < 8 from by decide] at ha hb ⊢ <;>
+      first
+        | (rw [BitVec.ofNat_add_ofNat, ofNat_mod]; done)
+        | (rw [BitVec.ofNat_mul_ofNat, ofNat_mod]; done)
+        | (rw [ofNat_sub a b ha' hb', ofNat_mod]; done)
+        | (rw [BitVec.ofNat_add_ofNat, mask_ofNat _ 8 (by omega)]; done)
+        | (rw [BitVec.ofNat_mul_ofNat, mask_ofNat _ 8 (by omega)]; done)
+        | (rw [ofNat_sub a b ha' hb', mask_ofNat _ 8 (by omega)]; congr 1; omega)
   case shl.isTrue hc =>
     cases ty <;> simp only [Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
       Bool.true_and] at hc
@@ -148,15 +135,11 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
       have hb64 : b < 64 := by have := of_decide_eq_true hc; omega
       simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt hb64,
         ofNat_shiftRight a b ha']
-  case eq | ne =>
-    by_cases hab : a = b
-    · simp [hab]
-    · have hne : ¬BitVec.ofNat 64 a = BitVec.ofNat 64 b :=
-        fun e => hab ((ofNat_eq_iff a b ha' hb').mp e)
-      simp [hab, hne]
+  case eq | ne => by_cases hab : a = b <;> simp [hab, ofNat_eq_iff a b ha' hb']
   case lt | le =>
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
     by_cases hab : a < b <;> by_cases hab' : a ≤ b <;> simp [hab, hab'] <;> omega
+
 /-- Running `binCode` sets its destination slot to `binWord` of the operands' words. -/
 theorem exec_binCode (ctx : Flat.Ctx 64) (fuel : Nat) (op : Core.BinOp) (ty : Scalar)
     (t : Nat) (a b : Flat.Operand) (st : Flat.State 64) :
