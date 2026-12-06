@@ -717,6 +717,12 @@ if grep -qE '(fill|total|genInit)\.spec` is not proved' "$work/build.log"; then
   echo "test-multimodule: a specification of the generic program is not proved:"
   grep -E '\.spec` is not proved' "$work/build.log" | head -3; status=1
 fi
+# The Core theorems of `fill` and `total` are proved once for every instance, and `genInit`'s
+# `denote_eq` by citing `fill`'s at its instance; a `denote_eq` that is not proved fails the build.
+if grep -qE '(fill|total)\.(safe|contract)` is not proved|are not stated' "$work/build.log"; then
+  echo "test-multimodule: a Core theorem of the generic program is not proved:"
+  grep -E '(safe|contract)` is not proved|are not stated' "$work/build.log" | head -3; status=1
+fi
 ran=$(gen_link "$work/gen")
 if [ "$ran" != "31 31" ]; then
   echo "test-multimodule: the program of generic instances exited with $ran, not 31 31"; status=1

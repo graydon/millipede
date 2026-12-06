@@ -182,7 +182,9 @@ do what a C compiler would do, and preserve modularity.
   which DECISIONS 16 allows only for `inline`.
 - A module's unit lists the instances its functions call. `Driver.withInstances` collects the
   lists of a program's units, removes duplicates, and compiles each instance once from the body
-  its owner unit holds, against the declarations of the owner and the units before it. The
+  its owner unit holds, against the owner's declarations and those its module was compiled
+  against, which the unit records, as the owner's own compile is. So an instance compiles alike
+  whatever other modules the program links and in whatever order. The
   instance's unit goes right after its owner, so it precedes every caller in link order, as the
   linker requires. Its symbol is the generic function's followed by `$` and a key for each
   argument, so duplicates coincide.
@@ -191,7 +193,10 @@ do what a C compiler would do, and preserve modularity.
   `n*T.words`. They are computed from the body by the symbolic form of the cost bound, with a
   node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
   compile of each instance checks its own cost and stack against the declaration at its
-  arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
+  arguments, and the generic declaration's signature against the body's, and refuses it
+  otherwise, so the bounds and the signature a caller relies on are checked facts, which
+  `Driver.compileInstance_ok` reads back. Checking each instance is cheaper to prove than a
+  theorem that the symbolic bound bounds every instance, and costs one comparison per instance.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
   marked `inline` and calls no other generic function.
@@ -204,7 +209,9 @@ do what a C compiler would do, and preserve modularity.
   of a generic one, with the placeholders replaced by Lean variables.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
   calls, named after the callee's section variables, under the instance's symbol, so a call of an
-  instance is proved exactly as a call of any other function.
+  instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
+  checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
+  are proved.
 
 ## Targets
 

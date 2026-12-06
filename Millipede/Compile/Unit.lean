@@ -13,8 +13,8 @@ it imports, and the linker reads the objects of the units of a program and the d
 program's entry functions. No stage reads the Core terms of a module other than the one it
 compiles, apart from the bodies that `inline` functions publish in their declarations. A unit
 also lists the instances of generic functions that its module calls, and holds the bodies of its
-module's own generic functions, from which the driver compiles each instance once for a
-program.
+module's own generic functions and the declarations the module was compiled against, from which
+the driver compiles each instance once for a program.
 -/
 
 @[expose] public section
@@ -33,6 +33,9 @@ structure CompiledUnit where
   /-- the generic functions of the module, from which the driver compiles their instances; like
   the object, they are not part of the interface -/
   generics : List Core.Fn := []
+  /-- the declarations the module was compiled against, which the compile of each instance of
+  its generic functions is compiled against too, beside the module's own exports -/
+  imports : List Core.Decl := []
   deriving Inhabited
 
 /-- The declarations of the exports of a list of units, in order. -/

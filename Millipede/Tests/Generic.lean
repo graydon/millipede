@@ -22,7 +22,8 @@ The declaration of a generic function holds its parameters, signature and bounds
 of its module holds its body, which only the compile of its instances reads. The guards check the
 instance symbols, that the program runs on the machine model as the source
 reactor does, and that an instance of an unknown generic function, an instance whose arguments
-do not fit, and an instance whose generic function no unit defines are refused. Seeding a bug in
+do not fit, an instance whose generic function no unit defines, and an instance whose body's
+signature differs from its declaration's are refused. Seeding a bug in
 `Core.Ty.inst`, such as leaving the element type of an array as it was, makes the guard on the
 run fail, and removing the duplicate check makes the guard on the number of instance units
 fail.
@@ -204,6 +205,20 @@ def missingOwner : String :=
 
 -- an instance whose generic function no unit defines is refused at the link
 #guard missingOwner.startsWith "instance: no unit defines the generic function gA_fill"
+
+/-- The message with which the driver refuses the instance of `gA_fill` at `UInt64` and 4 when the
+unit of `gA` holds a body whose signature differs from its declaration's. -/
+def forgedBody : String :=
+  match sourceUnits with
+  | .ok (a :: _) =>
+    let forged := { a with generics := a.generics.map fun fn => { fn with sig := ⟨[], .unit⟩ } }
+    match Driver.compileInstance X64.linuxToolchain a.interface.exports forged fillWords with
+    | .error message => message
+    | .ok _ => ""
+  | _ => "no units"
+
+-- an instance is compiled only from a body with its declaration's signature
+#guard forgedBody.startsWith "instance: the declaration of gA_fill differs"
 
 -- the symbols of instances differ when an argument differs and agree when all agree
 #guard fillWords.symbol ≠ fillBytes.symbol
