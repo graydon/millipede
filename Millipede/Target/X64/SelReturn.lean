@@ -269,4 +269,181 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
       (List.mem_of_mem_take hi)) ran]
     exact agrees.rsp
 
+/-! ## The epilogue -/
+
+/-- The epilogue before its `ret`: release the body, then pop the saved registers and `rbp`. -/
+def epilogueHead (frame : Frame) : List Instr :=
+  (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
+    (frame.savedRegs.reverse ++ [Reg.rbp]).map Instr.pop
+
+theorem epilogue_eq (frame : Frame) : epilogue frame = epilogueHead frame ++ [.ret] := by
+  simp [epilogue, epilogueHead]
+
+theorem savedRegs_nodup (fn : Lin.Fn (Loc Reg)) : (Frame.ofFn fn).savedRegs.Nodup :=
+  List.Nodup.sublist List.filter_sublist (by decide)
+
+/-- What the epilogue before its `ret` leaves: `rsp` at the return address, `rbp` and the saved
+registers holding the words the prologue pushed, and everything else as it was. This is
+proof-only evidence. -/
+structure Restored (frame : Frame) (entry : MachState) (rsp : BitVec 64)
+    (state final : MachState) : Prop where
+  /-- `rsp` points at the return address -/
+  rspAt : final.regs .rsp = some rsp
+  /-- `rbp` holds its word at entry -/
+  rbp : final.regs Reg.rbp = some ((entry.regs Reg.rbp).getD 0)
+  /-- each saved register holds its word at entry -/
+  saved : ∀ r ∈ frame.savedRegs, final.regs r = some ((entry.regs r).getD 0)
+  /-- every other register is kept -/
+  others : ∀ r, r ∉ frame.savedRegs → r ≠ Reg.rbp → r ≠ Reg.rsp → final.regs r = state.regs r
+  /-- the memory is kept -/
+  mem : final.mem = state.mem
+  /-- the marks of undefined bytes are kept -/
+  undef : final.undef = state.undef
+  /-- the events are kept -/
+  world : final.world = state.world
+  /-- the exit status is kept -/
+  exitStatus : final.exitStatus = state.exitStatus
+
+/-- **The epilogue runs up to its `ret`.** From the body's `rsp`, with the saved area holding the
+words the prologue pushed, releasing the body and popping the saved registers and `rbp` restores
+them, with `rsp` within the frame before each instruction. -/
+theorem epilogue_run (fn : Lin.Fn (Loc Reg)) (entry state : MachState) (rsp : BitVec 64)
+    (held : state.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)))
+    (room : (Frame.ofFn fn).stackBytes ≤ rsp.toNat + 8) (noWrap : rsp.toNat + 8 < 2 ^ 64)
+    (writable : state.mem.writable (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+      (Frame.ofFn fn).stackBytes = true)
+    (savedBytes : ∀ a, rsp.toNat + 8 - (Frame.ofFn fn).stackBytes + (Frame.ofFn fn).bodyBytes ≤ a →
+      a < rsp.toNat + 8 → state.mem.bytes a = (pushedMem entry.mem rsp.toNat 0
+        ((Reg.rbp :: (Frame.ofFn fn).savedRegs).map fun r => (entry.regs r).getD 0)).bytes a)
+    (defined : ∀ a, state.undef a = false) :
+    ∃ final, execStraight (epilogueHead (Frame.ofFn fn)) state = some final ∧
+      Restored (Frame.ofFn fn) entry rsp state final ∧
+      BeforeEach (epilogueHead (Frame.ofFn fn)) state
+        (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8)) := by
+  have savedLen := savedRegs_length (Frame.ofFn fn)
+  have bodyLe : (Frame.ofFn fn).bodyBytes + 8 * (Frame.ofFn fn).savedRegs.length + 16 =
+      (Frame.ofFn fn).stackBytes := by
+    unfold Frame.stackBytes Frame.rbpOffset; omega
+  let words : List (BitVec 64) :=
+    (Reg.rbp :: (Frame.ofFn fn).savedRegs).map fun r => (entry.regs r).getD 0
+  let count := (Frame.ofFn fn).savedRegs.length + 1
+  have wordsLen : words.length = count := by simp [words, count]
+  let popped : List Reg := (Frame.ofFn fn).savedRegs.reverse ++ [Reg.rbp]
+  have poppedLen : popped.length = count := by simp [popped, count]
+  have inBounds : ∀ (st : MachState) (n : Nat), st.regs .rsp = some (BitVec.ofNat 64 n) →
+      rsp.toNat + 8 - (Frame.ofFn fn).stackBytes ≤ n → n ≤ rsp.toNat + 8 →
+      RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8) st := fun st n h lo hi =>
+    ⟨_, h, by simp only [BitVec.toNat_ofNat]; omega, by simp only [BitVec.toNat_ofNat]; omega⟩
+  -- release the body
+  obtain ⟨released, runAdd, releasedRsp, releasedRegs, releasedMem, releasedUndef, releasedWorld,
+      releasedExit, beforeAdd⟩ : ∃ released,
+      execStraight (if (Frame.ofFn fn).bodyBytes = 0 then [] else
+        [.aluRI .add .rsp (Frame.ofFn fn).bodyBytes]) state = some released ∧
+      released.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) ∧
+      (∀ r, r ≠ .rsp → released.regs r = state.regs r) ∧ released.mem = state.mem ∧
+      released.undef = state.undef ∧ released.world = state.world ∧
+      released.exitStatus = state.exitStatus ∧
+      BeforeEach (if (Frame.ofFn fn).bodyBytes = 0 then [] else
+        [.aluRI .add .rsp (Frame.ofFn fn).bodyBytes]) state
+        (RspIn (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) (rsp.toNat + 8)) := by
+    by_cases noBody : (Frame.ofFn fn).bodyBytes = 0
+    · refine ⟨state, by simp [noBody, execStraight], by rw [held]; congr 2; omega,
+        fun _ _ => rfl, rfl, rfl, rfl, rfl, fun k st hk => by simp [noBody] at hk⟩
+    · have add : BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes) + BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int) =
+          BitVec.ofNat 64 (rsp.toNat - 8 * count) := by
+        apply BitVec.eq_of_toNat_eq
+        simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt, count]
+        omega
+      let released : MachState :=
+        { state.setReg .rsp (BitVec.ofNat 64 (rsp.toNat - 8 * count)) with
+          flags := (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
+            (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).flags,
+          rip := state.rip }
+      have run : execPlain state state.rip (.aluRI .add .rsp (Frame.ofFn fn).bodyBytes) =
+          some released := by
+        simp only [execPlain, held, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+          released, Option.some.injEq]
+        rw [show (AluOp.eval .add (BitVec.ofNat 64 (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes))
+          (BitVec.ofInt 64 ((Frame.ofFn fn).bodyBytes : Int))).value =
+          some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) by rw [← add]; rfl]
+      refine ⟨released, by simp only [noBody, ite_false, execStraight, run, Option.bind_some], ?_, ?_,
+        rfl, rfl, rfl, rfl, ?_⟩
+      · simp [released, MachState.setReg]
+      · intro r ne; simp [released, MachState.setReg, ne]
+      · simp only [noBody, ite_false]
+        exact .single _ (inBounds _ _ held (by omega) (by omega))
+  -- pop the saved registers and `rbp`
+  have notRsp : ∀ r ∈ popped, r ≠ .rsp := by
+    intro r hr
+    simp only [popped, List.mem_append, List.mem_reverse, List.mem_singleton] at hr
+    rcases hr with hr | rfl
+    · exact (calleeSaved_ne (savedRegs_ok fn r hr)).1
+    · decide
+  have loads : ∀ (k j : Nat), j < k → k ≤ count →
+      released.loadAt 8 (rsp.toNat - 8 * (count - j)) =
+        some (some (words.getD (count - j - 1) 0)) := by
+    intro k j hj hk
+    rw [MachState.loadAt_eq (by
+        rw [releasedMem]
+        exact Memory.readable_of_writable (Memory.writable_sub writable (by omega) (by omega)))
+      (fun i _ => by rw [releasedUndef, defined])]
+    rw [releasedMem, Memory.readNat_congr (mem := pushedMem entry.mem rsp.toNat 0 words)
+      (fun i lt => savedBytes _ (by omega) (by omega))]
+    have := pushedMem_readNat entry.mem rsp.toNat 0 words (count - j - 1) (by omega) (by omega)
+    rw [show rsp.toNat - 8 * (count - j) = rsp.toNat - 8 * (0 + (count - j - 1) + 1) by
+      congr 1; omega, this, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]
+    simp
+  have releasedHeld : released.regs .rsp = some (BitVec.ofNat 64 (rsp.toNat - 8 * count)) :=
+    releasedRsp
+  obtain ⟨final, runPops, done⟩ := pops_run rsp.toNat (by omega) (fun k => words.getD k 0) popped
+    count released releasedHeld (by omega) (by omega) notRsp
+    (fun j hj => loads popped.length j hj (by omega))
+  have nodup : popped.Nodup := by
+    refine List.nodup_append.mpr ⟨List.pairwise_reverse.mpr ((savedRegs_nodup fn).imp
+      fun h e => h e.symm), by simp, fun r hr r' hr' e => ?_⟩
+    simp only [List.mem_reverse] at hr
+    simp only [List.mem_singleton] at hr'
+    subst hr' e
+    exact (calleeSaved_ne (savedRegs_ok fn _ hr)).2 rfl
+  have get := done.popped nodup
+  refine ⟨final, ?_, ⟨?_, ?_, fun r hr => ?_, fun r notSaved ne ne' => ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+  · simp only [epilogueHead, execStraight_append, runAdd, Option.bind_some]; exact runPops
+  · rw [done.rsp, poppedLen, Nat.sub_self, Nat.mul_zero, Nat.sub_zero]; simp
+  · have at_ : popped[count - 1]'(by omega) = Reg.rbp := by
+      simp only [popped]
+      rw [List.getElem_append_right (by simp; omega)]
+      simp [count]
+    have := get (count - 1) (by omega)
+    rw [at_, poppedLen, show count - count + count - (count - 1) - 1 = 0 by omega] at this
+    rw [this]
+    simp [words]
+  · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
+    have at_ : popped[(Frame.ofFn fn).savedRegs.length - 1 - j]'(by omega) =
+        (Frame.ofFn fn).savedRegs[j] := by
+      simp only [popped]
+      rw [List.getElem_append_left (by simp; omega), List.getElem_reverse]
+      congr 1; omega
+    have := get ((Frame.ofFn fn).savedRegs.length - 1 - j) (by omega)
+    rw [at_, poppedLen, show count - count + count -
+      ((Frame.ofFn fn).savedRegs.length - 1 - j) - 1 = j + 1 by omega] at this
+    rw [this]
+    simp [words, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hj]
+  · rw [done.others r (by simp [popped, notSaved, ne]) ne', releasedRegs r ne']
+  · rw [done.mem, releasedMem]
+  · rw [done.undef, releasedUndef]
+  · rw [done.world, releasedWorld]
+  · rw [done.exitStatus, releasedExit]
+  · -- `rsp` before each instruction
+    simp only [epilogueHead]
+    refine beforeAdd.append runAdd fun k st hk ran => ?_
+    rw [← List.map_take] at ran
+    have takeLen : (popped.take k).length = k := by simp at hk; simp; omega
+    obtain ⟨st', ran', done'⟩ := pops_run rsp.toNat (by omega) (fun k => words.getD k 0)
+      (popped.take k) count released releasedHeld (by simp; omega) (by omega)
+      (fun r hr => notRsp r (List.mem_of_mem_take hr))
+      (fun j hj => loads k j (by simp at hj; omega) (by simp at hk; omega))
+    rw [ran', Option.some.injEq] at ran
+    subst ran
+    exact inBounds _ _ done'.rsp (by rw [takeLen]; omega) (by omega)
+
 end Millipede.X64
