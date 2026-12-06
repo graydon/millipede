@@ -385,7 +385,7 @@ theorem CounterHome.grows {width : Width} {ty : Scalar} {borrowed : Bool} {c : L
   unfold CounterHome at h
   split at h
   · obtain ⟨off, a, t, w, alloc, rfl, inBody, -⟩ := h
-    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩
+    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
   · exact h.2.2 ▸ Alloc.Grows.refl _
 
 /-- The three slots after the bounds' code are new, and the counter's home is allocated after
@@ -394,7 +394,7 @@ theorem LoopRun.Ok.grows (ok : r.Ok) :
     Alloc.Grows r.low.before r.code.afterHi ∧ Alloc.Grows r.code.afterHi r.code.inBody ∧
       Alloc.Grows r.code.inBody r.code.afterBody :=
   ⟨(grows_atomOperand _ _ _ _ _ ok.code.lo).trans (grows_atomOperand _ _ _ _ _ ok.code.hi),
-    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id⟩ :
+    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ :
       Alloc.Grows r.code.afterHi r.code.afterSlots).trans ok.code.home.grows,
     lowerExp_grows _ _ _ _ _ _ ok.code.body⟩
 
@@ -783,7 +783,7 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
           obtain ⟨_, h⟩ := before.borrowed
           simp only [Borrow.borrowExp, except_bind_ok] at h
           obtain ⟨-, -, -, -, r, body, -⟩ := h
-          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _).trans body⟩
+          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _ _).trans body⟩
         agrees := before.agrees
         callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
           fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩

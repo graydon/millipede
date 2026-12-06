@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.CoreChain
+public import Millipede.Link.Compiled
 public import Millipede.Link.Canonical
 public import Millipede.Link.Reactor
 public import Millipede.Tests.E2EPrograms
@@ -136,13 +137,15 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
   obtain ⟨⟨⟨⟨⟨noCalls, noExterns⟩, checked⟩, borrowed⟩, divides⟩, sameBytes⟩ := check
   refine ⟨lowered, flatCompiled_of_check env flat, fun rsp aligned room => ?_⟩
   have fits := stackBytes_le_stackNeed placement allocated
-  refine { sameWidth := width, sameOracle := oracle, placed := ⟨?_, ?_⟩, callees := ?_,
-           externs := ?_, syscalls := syscalls, checked := ⟨?_, ?_⟩ }
+  refine { sameWidth := width, sameOracle := oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
+           externs := ?_, syscalls := syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
   · -- the block is aligned to 16 bytes, which its alignment divides
     have sixteen := dataAddrAt_aligned fits room aligned
     exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides)
       (Nat.dvd_of_mod_eq_zero sixteen))
   · exact fun _ above below => dataBlock_in_callStack fits room above (sameBytes ▸ below)
+  · have := dataBlock_below fits room
+    rw [sameBytes]; simp only [Core.Width.w64]; omega
   · intro sym sig member; simp [noCalls] at member
   · intro sym sig member; simp [noExterns] at member
   · split at checked
@@ -151,6 +154,9 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
   · split at borrowed
     · rename_i ok; exact ok
     · cases borrowed
+  · intro sym member
+    rw [← Driver.callSites_callees, noCalls] at member
+    cases member
 
 /-- Linux's model of `exit` agrees with Core's view of a call that passes one word. -/
 theorem syscallAgrees_exit :

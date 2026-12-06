@@ -139,7 +139,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
         fresh := fun a₃ grows fitsAll => by
           have := grows.slots
           simp only at this
-          refine ⟨⟨by omega, grows.top, grows.size, grows.fit⟩, fitsAll, fun n hn => ?_,
+          refine ⟨⟨by omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll, fun n hn => ?_,
             by simp [homeEq]⟩
           simp only [varCell, homeEq, writable] at hn
           split at hn <;> simp_all [Cell.slots, Ty.isWord] <;> omega
@@ -170,7 +170,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
     have home : ∀ a₃, Alloc.Grows { a with nextSlot := a.nextSlot + 1 } a₃ →
         a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll => by
       have := grows.slots; have := grows.top; simp only at this
-      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit⟩, fitsAll,
+      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll,
         by simp [vc, Cell.slots], fun off' h => by simp only [homeEq, Home.frame.injEq] at h; omega⟩
     have span := (home _ (Alloc.Grows.refl _) fits).span inv
       (s := ⟨run.dataAddr + off, nv.ty.size width, true⟩) (by rw [vc]; rfl)
