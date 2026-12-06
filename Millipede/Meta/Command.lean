@@ -48,12 +48,45 @@ partial def loopCount (b : List St) : Nat :=
     | .loop _ _ _ _ _ _ body => 1 + loopCount body
     | _ => 0) 0
 
+mutual
+/-- The functions an expression calls. -/
+partial def Ex.callees : Ex → List Name
+  | .call fn _ _ args _ => fn :: args.flatMap Ex.callees
+  | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.callees ++ b.callees
+  | .un _ _ _ a | .minLit a _ _ => a.callees
+  | .read p => p.callees
+  | .mk _ args => args.flatMap Ex.callees
+  | .ite c a b _ => c.callees ++ a.callees ++ b.callees
+  | _ => []
+
+/-- The functions the indices of a place call. -/
+partial def Pl.callees : Pl → List Name
+  | .var .. => []
+  | .field base .. => base.callees
+  | .index base i _ => base.callees ++ i.callees
+end
+
+/-- The functions a block calls. -/
+partial def blockCallees (b : List St) : List Name :=
+  b.flatMap fun
+    | .letDecl _ _ _ _ e | .expr e | .ret e => e.callees
+    | .assign p e => p.callees ++ e.callees
+    | .ite c t e => c.callees ++ blockCallees t ++ blockCallees e
+    | .loop _ _ _ lo hi _ body => lo.callees ++ hi.callees ++ blockCallees body
+    | _ => []
+
 /-- The tactic that `mp def` tries on a specification: `decide` for a function without
-parameters, else `vcgen` with the invariant `True` for each of the `loops` loops, then `grind`. -/
-def autoTactic (info : FnInfo) (loops : Nat) : TermElabM (TSyntax `tactic) := do
+parameters, else `vcgen` with the invariant `True` for each of the `loops` loops, then `grind`
+with the contracts of the function and of its `callees`. -/
+def autoTactic (info : FnInfo) (loops : Nat) (callees : List Name) :
+    TermElabM (TSyntax `tactic) := do
   let f := mkCIdent info.name
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
+  let contracts := (callees.eraseDups.flatMap fun c => [mkCIdent (c ++ `Pre), mkCIdent (c ++ `Post)]).toArray
+  let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
+      #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
+    `(Lean.Parser.Tactic.grindParam| $i:ident)
   let invs ← (List.replicate loops ()).toArray.mapM fun _ =>
     `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ _ => True)
   let vc ← if loops == 0 then
@@ -62,7 +95,7 @@ def autoTactic (info : FnInfo) (loops : Nat) : TermElabM (TSyntax `tactic) := do
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident] invariants $invs*)
   `(tactic| (intros; first
       | (simp only [$f:ident, $pre:ident, $post:ident]; decide)
-      | ($vc <;> grind [$pre:ident, $post:ident, Millipede.Range.bounds_of_split, Millipede.sizeMax])))
+      | ($vc <;> grind [$lemmas,*])))
 
 /-- The parameters of a function as binders of the normal form. -/
 def paramBinders (params : List (Name × MTy)) : TermElabM (Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) :=
@@ -254,7 +287,7 @@ def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
       ∀ $nfBinders*, $pre $xs* → ∀ r, $f $xs* = some r → $post $xs* r))
   modifyEnv fun env => fnExt.addEntry env info
   -- try to prove the specification
-  if let some msg ← proveSpec info (← liftTermElabM (autoTactic info (loopCount body))) then
+  if let some msg ← proveSpec info (← liftTermElabM (autoTactic info (loopCount body) (blockCallees body))) then
     logInfoAt id m!"{msg}\nProve it with `mp prove {id.getId} by …`."
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => do
