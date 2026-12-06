@@ -11,9 +11,6 @@ The frame of one activation of a function on x86-64 is the generic layout of `Ba
 whose record at the top holds the return address that `call` pushed and the caller's `rbp`. The
 prologue `push rbp; mov rbp, rsp` keeps the frame-pointer chain and then pushes the callee-saved
 registers the function writes, and the body addresses every part of the frame from `rsp`.
-
-This file gives the registers of the System V convention, the memory operands of the frame's
-slots, and `Frame.ofFn`, which computes the frame of a Lin function after register allocation.
 -/
 
 @[expose] public section

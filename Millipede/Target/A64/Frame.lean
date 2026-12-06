@@ -30,61 +30,39 @@ namespace Millipede.A64
 
 open Millipede.Lin (Loc)
 
-/-- The registers that carry the first eight argument words of a call, in order. -/
-def argRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
-
-/-- The registers that carry the result words of a call, in order. -/
-def resultRegs : List Reg := [.x0, .x1]
-
-/-- The registers a function must give back unchanged to its caller, apart from `x29`, `x30` and
-`sp`, which the frame record and the epilogue keep. -/
-def calleeSaved : List Reg := [.x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
-
-/-- The selector's scratch registers, which register allocation never assigns. -/
-def scratchRegs : List Reg := [.x16, .x17]
-
-/-- The registers register allocation may assign, the argument registers first, so a parameter can
-stay where it arrives, and the callee-saved registers last, so a function that makes no call saves
-none of them. -/
-def allocatable : List Reg :=
-  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15,
-   .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
+/-- The registers of AArch64 under AAPCS64, as register allocation and the selector see them. The
+allocatable registers list the argument registers first, so a parameter can stay where it
+arrives, and the callee-saved registers last, so a function that makes no call saves none. -/
+def regConv : Backend.RegConv Reg where
+  allocatable := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
+    .x15, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
+  calleeSaved := [.x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28]
+  callerSaved := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
+    .x15, .x16, .x17, .x18, .x30]
+  args := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
+  results := [.x0, .x1]
+  scratch := [.x16, .x17]
+  reserved := [.sp, .x29, .x30, .x18]
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `x8`, which holds its number. -/
 def saveOrder : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
 
-/-- The registers of AArch64 under AAPCS64, as register allocation sees them. -/
-def regConv : Backend.RegConv Reg where
-  allocatable := allocatable
-  calleeSaved := calleeSaved
-  callerSaved := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
-    .x15, .x16, .x17, .x18, .x30]
-  args := argRegs
-  results := resultRegs
-  scratch := scratchRegs
-  reserved := [.sp, .x29, .x30, .x18]
-
-/-- The layout of one activation's frame on AArch64. The save slot of a register is its position
-in `saveOrder`. -/
+/-- The layout of one activation's frame. The save slot of a register is its position in
+`saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
-/-- What the frame layout needs of AAPCS64. -/
-def frameConv : Backend.FrameConv Reg :=
-  { calleeSaved, argRegCount := argRegs.length, syscallSaves := saveOrder.length }
-
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
+  Backend.Frame.layout
+    { calleeSaved := regConv.calleeSaved, argRegCount := regConv.args.length,
+      syscallSaves := saveOrder.length } fn
 
-/-- No allocatable register is reserved or a scratch register of the selector. -/
-theorem regConv_allocatable_free :
-    ∀ r : Reg, regConv.allocatable.contains r →
-      ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r := by
-  intro r; cases r <;> decide
-
-/-- No register is both caller-saved and callee-saved. -/
-theorem regConv_saved_apart :
-    ∀ r : Reg, ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
-  intro r; cases r <;> decide
+/-- No allocatable register is reserved or a scratch register of the selector, and no register is
+both caller-saved and callee-saved. -/
+theorem regConv_ok (r : Reg) :
+    (regConv.allocatable.contains r → ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r) ∧
+      ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
+  cases r <;> decide
 
 end Millipede.A64

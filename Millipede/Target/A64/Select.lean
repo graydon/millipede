@@ -14,12 +14,10 @@ the construct when the function falls outside the patterns, such as a location t
 allocation may not assign, a call with more than two result words, or a frame whose words lie
 beyond the reach of a load's offset from `sp`.
 
-A Lin location becomes a spot, which is a register or a word of the frame at an offset from
-`sp`. A pattern brings its operands into registers, the scratch registers `x16` and `x17` for
-those that are not in one, computes in the register of its destination or in `x16`, and stores a
-result whose destination is in memory. Calls, system calls, returns and the function's entry
-move several words at once with `Backend.parallelMoveGo`, breaking each cycle of moves with
-`x16`. A constant is built in a register with `movz` and up to three `movk`.
+The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
+others bring their operands into registers, `x16` and `x17` for those that are not in one,
+compute in the destination's register or in `x16`, and store a result whose destination is in
+memory. A constant is built in a register with `movz` and up to three `movk`.
 
 Every word of the frame is a multiple of eight bytes from `sp`, and `sp` is a multiple of 16, so
 every access through `sp` is aligned. The stack pointer moves in steps of at most 4080 bytes, the
@@ -98,12 +96,6 @@ def kit : SelKit Reg Instr where
   popRecord := [.ldr .w8 .x29 .sp 0, .ldr .w8 .x30 .sp 8, .addImm .sp .sp 16, .ret]
   trap number := movImm .x8 number ++ [.svc, .addImm scratch0 .x0 0]
 
-/-- The register a pattern computes a result in. -/
-abbrev resultReg : Spot → Reg := kit.resultReg
-
-/-- Store the result held in `resultReg dst` to the destination. -/
-abbrev finish : Spot → List Instr := kit.finish
-
 /-- What every pattern of one function needs to know. -/
 abbrev SelCtx := Backend.SelCtx Reg
 
@@ -137,16 +129,16 @@ def compare (lhs : Reg) (rhs : Src) : List Instr :=
 takes the immediate form. -/
 def selectRegOp (op : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
-  let target := resultReg dst
+  let target := kit.resultReg dst
   let small : Option Nat := match rhs with
     | .imm value => if wordOf value < 4096 then some (wordOf value) else none
     | _ => none
   match op, small with
-  | .add, some imm => lhsIn.code ++ [.addImm target lhsIn.reg imm] ++ finish dst
-  | .sub, some imm => lhsIn.code ++ [.subImm target lhsIn.reg imm] ++ finish dst
+  | .add, some imm => lhsIn.code ++ [.addImm target lhsIn.reg imm] ++ kit.finish dst
+  | .sub, some imm => lhsIn.code ++ [.subImm target lhsIn.reg imm] ++ kit.finish dst
   | _, _ =>
     let rhsIn := toReg scratch1 rhs
-    lhsIn.code ++ rhsIn.code ++ [.reg op target lhsIn.reg rhsIn.reg] ++ finish dst
+    lhsIn.code ++ rhsIn.code ++ [.reg op target lhsIn.reg rhsIn.reg] ++ kit.finish dst
 
 /-- `dst := lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does. The quotient goes to
 `x30`, which the frame record saves, the remainder is `lhs - quotient * rhs`, and a divisor of 0
@@ -154,12 +146,12 @@ multiplies it by 0. -/
 def selectRem (dst : Spot) (lhs rhs : Src) : List Instr :=
   moveTo (.reg scratch0) lhs ++ moveTo (.reg scratch1) rhs ++
     [.reg .udiv .x30 scratch0 scratch1, .msub scratch0 .x30 scratch1 scratch0,
-     .cmpImm scratch1 0, .cset .x30 .ne, .reg .mul (resultReg dst) scratch0 .x30] ++ finish dst
+     .cmpImm scratch1 0, .cset .x30 .ne, .reg .mul (kit.resultReg dst) scratch0 .x30] ++ kit.finish dst
 
 /-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the result from the flags. -/
 def selectCset (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
-  lhsIn.code ++ compare lhsIn.reg rhs ++ [.cset (resultReg dst) cond] ++ finish dst
+  lhsIn.code ++ compare lhsIn.reg rhs ++ [.cset (kit.resultReg dst) cond] ++ kit.finish dst
 
 /-- The pattern of a binary operation. -/
 def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
@@ -194,15 +186,15 @@ def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Ins
   | .frameAddr dst offset =>
     let dst := ctx.spot dst
     let total : Nat := ctx.frame.dataOffset + offset
-    let target := resultReg dst
+    let target := kit.resultReg dst
     .ok ((if total < 4096 then [.addImm target .sp total]
       else movImm scratch1 total ++ [.addImm target .sp 0, .reg .add target target scratch1]) ++
-      finish dst)
+      kit.finish dst)
   | .load dst width addr offset =>
     let dst := ctx.spot dst
     let addrIn := toReg scratch0 (ctx.src addr)
     let at_ := addressFor width addrIn.reg offset
-    .ok (addrIn.code ++ at_.code ++ [.ldr width (resultReg dst) at_.base at_.offset] ++ finish dst)
+    .ok (addrIn.code ++ at_.code ++ [.ldr width (kit.resultReg dst) at_.base at_.offset] ++ kit.finish dst)
   | .store width addr offset src =>
     let addrIn := toReg scratch0 (ctx.src addr)
     let at_ := addressFor width addrIn.reg offset

@@ -14,10 +14,6 @@ registers of the standard convention, the RISC-V selector and encoder, the gener
 functions in an ELF64 object for `EM_RISCV` with the soft-float LP64 ABI, Millipede's linker and
 the loader model of Linux. `RV64.machineModel` is the trusted model of the machine, and
 `RV64.linux` joins the two.
-
-The front end and every stage down to allocated Lin are the ones every target runs, so a module
-compiles for RISC-V from the same Core module, against the declarations of its imports as
-compiled for RISC-V.
 -/
 
 @[expose] public section
@@ -58,7 +54,7 @@ the root below, sets the root to zero, calls `init` with the root's address, and
 `step` with it forever. The label `0` is the loop. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   zeroedRegs.map (fun r => .imm .addi r .zero 0) ++
-  [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8, .imm .addi .s0 .sp 16] ++
+  kit.pushRecord ++
   moveSp true (roundUp16 stub.rootBytes) ++ zeroRoot stub.rootBytes ++
   [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
 
@@ -76,14 +72,6 @@ def reactorSteps (rootBytes : Nat) : Nat × Nat :=
 def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
   let asm ← assemble (reactorInstrs stub)
   Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
-
-/-- The cost model of RISC-V, a generous bound rather than a count, of the same shape as the other
-targets': each Core node may take `64 + 16 * words` instructions, where `words` is the most words
-of any type the function being compiled names, and each call 128 instructions for its entry,
-exit and the moves of its arguments. The build checks that the code of every function is no
-longer than this allows for one pass over its body. -/
-def costModel (words : Nat) : Core.CostModel :=
-  { node := fun _ _ => 64 + 16 * words, entry := 128 }
 
 /-- The number of machine instructions selection and the assembler give for an allocated
 function. -/
@@ -105,25 +93,17 @@ def linuxToolchain : Toolchain where
   entryStub := reactorObject
   stubStack := reactorStack
   stubSteps := reactorSteps
-  costModel := costModel
+  costModel := Backend.costModel
   codeLength := codeLength
-  exits := fun call => match call.name with
-    | .syscall number => linuxSyscallExits number
-    | .cfn _ => false
+  exits := Backend.linuxExits
   entryCode := "RV64.reactorInstrs, run by no theorem yet (doc/claims/rv64.md)"
 
-/-- What the machine runs a loaded program against: its executable regions, the system calls of
-Linux and the oracle. -/
-def machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
-  { code := loaded.executableRegions, syscalls := SyscallSpec.linux, oracle }
+/-- What the machine runs a loaded program against. -/
+abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
 
-/-- The RISC-V machine as a semantics. A step is one step of `RV64.step`, and its events are the
-ones it appends to the world. The machine has halted when the process has exited. -/
-def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics where
-  State := MachState
-  Step state events next := step (machEnv oracle loaded) state = some next ∧
-    next.world = state.world ++ events
-  Halted state := state.exitStatus.isSome
+/-- The machine as a semantics, whose steps are those of `step`. -/
+def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+  Backend.stepSemantics (step (machEnv oracle loaded)) (·.world) (·.exitStatus.isSome)
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register undefined, and no events. -/

@@ -37,23 +37,16 @@ def regConv : RegConv Reg where
   scratch := scratchRegs
   reserved := [.rsp, .rbp]
 
-/-- The allocatable registers are exactly the ones the frame model of the selector allows. -/
-theorem regConv_allocatable :
-    ∀ r : Reg, regConv.allocatable.contains r = allocatable.contains r := by
-  intro r; cases r <;> decide
-
-/-- No allocatable register is reserved or a scratch register of the selector. -/
-theorem regConv_allocatable_free :
-    ∀ r : Reg, regConv.allocatable.contains r →
-      ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r := by
-  intro r; cases r <;> decide
-
-/-- Every register is caller-saved, callee-saved or reserved, and none is both caller-saved and
-callee-saved. -/
-theorem regConv_saved_partition :
-    ∀ r : Reg, (regConv.callerSaved.contains r || regConv.calleeSaved.contains r ||
-      regConv.reserved.contains r) ∧
+/-- The allocatable registers are the ones the selector's frame model allows, none of them is
+reserved or a scratch register, every register is caller-saved, callee-saved or reserved, and
+none is both caller-saved and callee-saved. -/
+theorem regConv_ok (r : Reg) :
+    regConv.allocatable.contains r = allocatable.contains r ∧
+      (regConv.allocatable.contains r →
+        ¬ regConv.scratch.contains r ∧ ¬ regConv.reserved.contains r) ∧
+      (regConv.callerSaved.contains r || regConv.calleeSaved.contains r ||
+        regConv.reserved.contains r) ∧
       ¬ (regConv.callerSaved.contains r ∧ regConv.calleeSaved.contains r) := by
-  intro r; cases r <;> decide
+  cases r <;> decide
 
 end Millipede.X64

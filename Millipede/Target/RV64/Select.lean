@@ -13,12 +13,10 @@ machine sequence from a fixed set of patterns. It refuses a function with a mess
 the construct when the function falls outside the patterns, such as a location that register
 allocation may not assign or a call with more than two result words.
 
-A Lin location becomes a spot, which is a register or a word of the frame at an offset from
-`sp`. A pattern brings its operands into registers, the scratch registers `t5` and `t6` for those
-that are not in one and `zero` for the constant 0, computes in the register of its destination or
-in `t5`, and stores a result whose destination is in memory. Calls, system calls, returns and the
-function's entry move several words at once with `Backend.parallelMoveGo`, breaking each cycle of
-moves with `t5`.
+The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
+others bring their operands into registers, `t5` and `t6` for those that are not in one and
+`zero` for the constant 0, compute in the destination's register or in `t5`, and store a result
+whose destination is in memory.
 
 Loads, stores and `addi` take a signed 12-bit offset, so a word of the frame at an offset of 2048
 or more is addressed through `t4`, which the pattern sets to `sp` plus the offset just before the
@@ -163,12 +161,6 @@ def kit : SelKit Reg Instr where
   popRecord := [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16, .ret]
   trap number := movImm .a7 number ++ [.ecall, .imm .addi scratch0 .a0 0]
 
-/-- The register a pattern computes a result in. -/
-abbrev resultReg : Spot → Reg := kit.resultReg
-
-/-- Store the result held in `resultReg dst` to the destination. -/
-abbrev finish : Spot → List Instr := kit.finish
-
 /-- What every pattern of one function needs to know. -/
 abbrev SelCtx := Backend.SelCtx Reg
 
@@ -211,12 +203,12 @@ result register, and the result to the destination. An addition or subtraction o
 constant takes `addi`. -/
 def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
-  let target := resultReg dst
+  let target := kit.resultReg dst
   match addImmOf op rhs with
-  | some imm => lhsIn.code ++ [.imm .addi target lhsIn.reg imm] ++ finish dst
+  | some imm => lhsIn.code ++ [.imm .addi target lhsIn.reg imm] ++ kit.finish dst
   | none =>
     let rhsIn := toReg scratch1 rhs
-    lhsIn.code ++ rhsIn.code ++ binOpCode op target lhsIn.reg rhsIn.reg ++ finish dst
+    lhsIn.code ++ rhsIn.code ++ binOpCode op target lhsIn.reg rhsIn.reg ++ kit.finish dst
 
 /-- The branch of a Lin comparison of two registers to a label. -/
 def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
@@ -235,14 +227,14 @@ def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Ins
   | .frameAddr dst offset =>
     let dst := ctx.spot dst
     let total : Nat := ctx.frame.dataOffset + offset
-    let target := resultReg dst
+    let target := kit.resultReg dst
     .ok ((if total < 2048 then [.imm .addi target .sp total]
-      else movImm scratch1 total ++ [.reg .add target .sp scratch1]) ++ finish dst)
+      else movImm scratch1 total ++ [.reg .add target .sp scratch1]) ++ kit.finish dst)
   | .load dst width addr offset =>
     let dst := ctx.spot dst
     let addrIn := toReg scratch0 (ctx.src addr)
     let at_ := addressFor addrIn.reg offset
-    .ok (addrIn.code ++ at_.code ++ [.load width (resultReg dst) at_.base at_.offset] ++ finish dst)
+    .ok (addrIn.code ++ at_.code ++ [.load width (kit.resultReg dst) at_.base at_.offset] ++ kit.finish dst)
   | .store width addr offset src =>
     let srcIn := toReg scratch1 (ctx.src src)
     let addrIn := toReg scratch0 (ctx.src addr)

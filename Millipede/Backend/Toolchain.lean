@@ -7,6 +7,7 @@ public import Millipede.Compile.Syscall
 public import Millipede.Object.Loader
 public import Millipede.Object.Link
 public import Millipede.Link.Simulation
+public import Millipede.Backend.Machine
 
 /-!
 # Targets
@@ -134,5 +135,36 @@ structure Target where
   toolchain : Toolchain
   /-- the trusted machine model -/
   machine : MachineModel
+
+namespace Backend
+
+/-- The cost model of every target, a generous bound rather than a count: each Core node may take
+`64 + 16 * words` instructions, where `words` is the most words of any type the function being
+compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
+entry, exit and the moves of its arguments. The build checks that the code of every function is
+no longer than this allows for one pass over its body. -/
+def costModel (words : Nat) : Core.CostModel :=
+  { node := fun _ _ => 64 + 16 * words, entry := 128 }
+
+/-- Whether an extern call ends the process on Linux. -/
+def linuxExits (call : ExternCall) : Bool :=
+  match call.name with
+  | .syscall number => linuxSyscallExits number
+  | .cfn _ => false
+
+/-- What a fixed-width machine runs a loaded program against on Linux: its executable regions,
+the system calls of Linux and the oracle. -/
+def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
+  { code := loaded.executableRegions, syscalls := SyscallSpec.linux, oracle }
+
+/-- A machine given by its step function as a semantics: a step is one machine step, its events
+are the ones it appends to the world, and the machine has halted when the process has exited. -/
+def stepSemantics {State : Type} (step : State → Option State) (world : State → World)
+    (exited : State → Bool) : Sim.Semantics where
+  State := State
+  Step state events next := step state = some next ∧ world next = world state ++ events
+  Halted state := exited state
+
+end Backend
 
 end Millipede

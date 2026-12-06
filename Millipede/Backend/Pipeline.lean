@@ -69,22 +69,14 @@ theorem runFns_ok {conv : RegConv R} {fns : List (Fn Nat)} {fns' : List (Fn (Loc
       ∀ (i : Nat) (fn : Fn Nat), fns[i]? = some fn → ∃ fn', fns'[i]? = some fn' ∧
         runFn conv fn = .ok fn' := by
   induction fns generalizing fns' with
-  | nil => simp only [runFns, Except.ok.injEq] at ok; subst ok; simp
+  | nil => cases ok; simp
   | cons fn fns ih =>
     simp only [runFns] at ok
-    split at ok
-    · rename_i fn' hfn
-      cases hrest : runFns conv fns with
-      | error _ => simp [hrest, Except.map] at ok
-      | ok rest =>
-        simp only [hrest, Except.map, Except.ok.injEq] at ok
-        subst ok
-        obtain ⟨len, at_⟩ := ih hrest
-        refine ⟨by simp [len], fun i g hg => ?_⟩
-        cases i with
-        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at hg; subst hg; simp [hfn]
-        | succ i => simpa using at_ i g (by simpa using hg)
-    · simp at ok
+    split at ok <;> cases hrest : runFns conv fns <;> simp [hrest, Except.map] at ok
+    obtain ⟨len, at_⟩ := ih hrest
+    subst ok
+    refine ⟨by simp [len], fun i g hg => ?_⟩
+    cases i <;> simp_all
 
 /-- When the backend accepts a module, each function of the result is what `runFn` gives for the
 function at the same index of the module, so `runFn_sound` applies to it. -/
@@ -94,12 +86,9 @@ theorem run_ok {conv : RegConv R} {mod : Module Nat} {mod' : Module (Loc R)}
       ∀ (i : Nat) (fn : Fn Nat), mod.fns[i]? = some fn → ∃ fn', mod'.fns[i]? = some fn' ∧
         runFn conv fn = .ok fn' := by
   simp only [run, bind, Except.bind, pure, Except.pure] at ok
-  split at ok
-  · simp at ok
-  · rename_i fns' hfns
-    simp only [Except.ok.injEq] at ok
-    subst ok
-    exact ⟨rfl, rfl, runFns_ok hfns⟩
+  split at ok <;> simp only [Except.ok.injEq, reduceCtorEq] at ok
+  subst ok
+  exact ⟨rfl, rfl, runFns_ok ‹_›⟩
 
 /-- A function the backend accepted for the registers `conv` describes, and the function it gave.
 This is a mix: `fn` and `result` are data, and `ok` is the backend's success. -/
@@ -125,17 +114,10 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   obtain ⟨fn, fn', ok⟩ := accepted
   dsimp only at runs ⊢
   simp only [runFn, bind, Except.bind, pure, Except.pure] at ok
-  split at ok
-  · simp at ok
-  · rename_i branchOk
-    split at ok
-    · simp at ok
-    · rename_i allocated allocOk
-      split at ok
-      · simp at ok
-      · simp only [Except.ok.injEq] at ok
-        subst ok
-        exact AllocCheck.sound ⟨_, _, _, _, allocOk⟩ settings call out
-          ((BranchCheck.runs_iff pos ⟨_, _, branchOk⟩ settings.src call out).mpr runs)
+  split at ok <;> try split at ok <;> try split at ok
+  all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
+  subst ok
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out
+    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs)
 
 end Millipede.Backend
