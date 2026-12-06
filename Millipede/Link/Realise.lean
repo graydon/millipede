@@ -245,8 +245,9 @@ structure FnBuild (program : ProgramCode) where
   /-- the stack its code needs is its symbol's -/
   stack : X64.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
-  declared : Driver.declare X64.linuxToolchain (Driver.fnCostModel X64.linuxToolchain core) known
-    src core allocated = .ok decl
+  declared : Driver.declare X64.linuxToolchain known
+    { published := src, core, model := Driver.fnCostModel X64.linuxToolchain core, allocated } =
+      .ok decl
   /-- its code is no longer than its cost model allows -/
   codeLength : Driver.checkCodeLength X64.linuxToolchain
     (Driver.fnCostModel X64.linuxToolchain core) core allocated = .ok ()

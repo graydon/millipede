@@ -83,6 +83,14 @@ an image whose numbers do not fit an ELF executable's fields.
 by the runtime length of a slice, which DESIGN.md allows. Cost bounds linear in the size of an
 input are blocked for the same reason.
 
+A generic function is compiled once for each instance a program calls, by
+`Millipede.Driver.withInstances` at the link, from the body the unit of its module holds. The
+units of instances are not covered by `Millipede.Link.Separate`, which compiles every unit with
+`Driver.compileUnit`, and the Core statements of generic functions and their callers are not
+stated, so a program that calls an instance is built only as `unproved`. The evidence is
+`Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the program
+`generic` of `scripts/test-multimodule.sh`.
+
 ## Checks
 
 `scripts/gate.sh` builds the library and its tests, runs every `scripts/test-*.sh`, runs the
