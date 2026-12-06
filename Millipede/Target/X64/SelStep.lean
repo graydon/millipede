@@ -1631,11 +1631,8 @@ theorem step_div {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
       refine agrees_step h.sel h.agrees h.get (by simp [setNext, successors_next _ _
           (.bin dst op lhs rhs) trivial]) rfl rfl ((writesT2.trans writes5).mono
           (regs' := [.rax, .rdx] ++ ([.r10, .r11] ++ locRegs dst)) (fun r hr => by
-            simp only [List.mem_append] at hr
-            rcases hr with (hr | hr) | hr
-            · rcases inRegs r hr with rfl | rfl | rfl <;> simp
-            · rcases (inKept r hr).1 with rfl | rfl <;> simp
-            · simp [hr]) (fun w hw => by simpa using hw))
+            have := inRegs r; have := fun h => (inKept r h).1; simp at hr ⊢; grind)
+          (fun w hw => by simpa using hw))
         (((h.writesDst mem).withRegs [.rax, .rdx] fun r hr => ⟨by
             simp at hr; rcases hr with rfl | rfl <;> decide, by
             simp at hr; rcases hr with rfl | rfl <;> decide, ?_⟩).withWords
@@ -1668,13 +1665,10 @@ theorem step_div {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
     (writes123.trans (Writes.ripFlags m3 m3.rip testFlags)).mono (by simp) (by simp)
   by_cases zero : rhs.eval lin.vals = 0
   · -- the jump over the division leaves the divisor, zero, which is Lin's result
-    have noLabel : ∀ i ∈ pre, (i == Instr.label label) = false := by
-      intro i hi
+    have noLabel : ∀ i ∈ pre, (i == Instr.label label) = false := fun i hi => by
       simp only [pre, List.mem_append, List.mem_map] at hi
-      rcases hi with (hi | ⟨r, -, rfl⟩) | hi
-      · exact beq_false_of_ne fun e => moveTo_noLabel _ _ _ label (e ▸ hi)
-      · rfl
-      · exact beq_false_of_ne fun e => moveTo_noLabel _ _ _ label (e ▸ hi)
+      rcases hi with (hi | ⟨r, -, rfl⟩) | hi <;>
+        first | rfl | exact beq_false_of_ne fun e => moveTo_noLabel _ _ _ label (e ▸ hi)
     have labelAt : labelIndex instrs label = some (patternStart fn lin.pc + (pre.length + 4)) :=
       labelIndex_at h.sel h.get h.selected (by
         rw [shape, List.append_assoc, List.findIdx?_append, List.findIdx?_eq_none_iff.mpr noLabel]
@@ -1801,4 +1795,5 @@ theorem selectStep :
         exact step_jcmp h (by simp_all) (fun _ => rfl)
 
 end Millipede.X64
+
 
