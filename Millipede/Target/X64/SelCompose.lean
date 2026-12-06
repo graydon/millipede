@@ -181,7 +181,7 @@ theorem run_composes (stepPiece : SelectStep.Statement) (callPiece : SelectCall.
     (returnPiece : SelectReturn.Statement)
     {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut} {env : MachEnv}
     {placement : Placement} {calls : CallEnv 64} {bytes : List UInt8}
-    (placed : SelPlaced fn instrs asm env placement calls)
+    (placed : SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩)
     (hpatch : patchedBytes placement asm = some bytes)
     (hpiece : ⟨placement.codeBase, bytes⟩ ∈ placement.code)
     {entry : MachState} {rsp retAddr : BitVec 64} {args : List (BitVec 64)}
@@ -280,7 +280,7 @@ theorem select_of_pieces : SelectStep.Statement → SelectEntry.Statement →
   intro fn instrs asm env placement bytes calls hsel hasm hpatch hpiece hcallees
   intro entry rsp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
   obtain ⟨junk, out, ⟨⟨count, hrun⟩, -⟩, rfl⟩ := hmeaning
-  have placed : SelPlaced fn instrs asm env placement calls :=
+  have placed : SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ :=
     ⟨hsel, hasm, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
   -- the entry is at the function's address, which the pieces read off `rip`
   have hwrapCode := (hcode _ hpiece).noWrap

@@ -297,53 +297,106 @@ theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
 theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNat = rsp.toNat - 8 := by
   rw [BitVec.toNat_sub]; simp; omega
 
-/-- **A call enters its callee under the C convention.** From a state with `rsp` aligned, the
-argument words in the argument registers and in the outgoing words above `rsp`, `rbp` and the
-callee-saved registers defined, and `need` writable bytes below `rsp` that
-hold the return address, the `call` stores the return address and enters the callee at `addr`
-as `EntryOk` asks. -/
-theorem calleeEntry_ok {state : MachState} {rsp next : BitVec 64} {addr need : Nat}
-    {args : List (BitVec 64)} (running : state.exitStatus = none)
-    (aligned : rsp.toNat % 16 = 0) (room : 8 ≤ need) (below : need + 8 ≤ rsp.toNat)
-    (writable : state.mem.writable (rsp.toNat - need) need = true)
-    (regArgs : ∀ i (h : i < argRegs.length) (h' : i < args.length),
-      state.regs argRegs[i] = some args[i])
-    (stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
-      state.loadAt 8 (rsp.toNat + 8 * (i - argRegs.length)) = some (some args[i]))
-    (noWrap : rsp.toNat + 8 * (args.length - argRegs.length) < 2 ^ 64)
-    (savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (state.regs r).isSome) :
-    EntryOk addr args next need (calleeEntry state rsp next addr) (rsp - 8) := by
-  have hsub := toNat_sub_eight (rsp := rsp) (by omega)
-  have hwrap : rsp.toNat < 2 ^ 64 := rsp.isLt
-  have pushWritable : state.mem.writable (rsp.toNat - 8) 8 = true :=
-    Memory.writable_sub writable (by omega) (by omega)
-  have heldE : (calleeEntry state rsp next addr).regs .rsp = some (rsp - 8) := by
-    simp [calleeEntry, MachState.setReg]
+/-- A call as the caller's code makes it at its `call` instruction: the state there, the return
+address, the symbol and the address the call reaches, the stack the callee may use, the argument
+words and what Lin sees of memory. This is data. -/
+structure CallFrom where
+  /-- the machine state at the `call` instruction -/
+  state : MachState
+  /-- `rsp` at the `call` -/
+  rsp : BitVec 64
+  /-- the return address, the address of the instruction after the `call` -/
+  next : BitVec 64
+  /-- the symbol the call names -/
+  sym : String
+  /-- the address the call reaches -/
+  addr : Nat
+  /-- the stack bytes below `rsp` the callee may use, its return address included -/
+  need : Nat
+  /-- the argument words -/
+  args : List (BitVec 64)
+  /-- the memory Lin sees at the call -/
+  linMem : Memory
+  /-- the addresses the caller hides from Lin -/
+  hidden : Nat → Bool
+
+/-- The state the `call` leaves before the callee runs. -/
+def CallFrom.entry (call : CallFrom) : MachState :=
+  calleeEntry call.state call.rsp call.next call.addr
+
+/-- The state at a `call` is ready for a call under the C convention: the process runs, `rsp` is
+aligned with `need` writable bytes below it, the argument words are in the argument registers and
+in the outgoing words above `rsp`, `rbp` and the callee-saved registers hold values, and Lin's
+memory is a view of the machine's that hides the callee's stack. This is proof-only evidence. -/
+structure CallReady (call : CallFrom) : Prop where
+  /-- the process is running -/
+  running : call.state.exitStatus = none
+  /-- `rsp` holds `call.rsp` -/
+  held : call.state.regs .rsp = some call.rsp
+  /-- `rsp` is 16-byte aligned -/
+  aligned : call.rsp.toNat % 16 = 0
+  /-- the callee may use at least the word of its return address -/
+  room : 8 ≤ call.need
+  /-- the callee's stack does not wrap below zero -/
+  below : call.need + 8 ≤ call.rsp.toNat
+  /-- the callee's stack may be written -/
+  writable : call.state.mem.writable (call.rsp.toNat - call.need) call.need = true
+  /-- no byte is undefined -/
+  defined : ∀ a, call.state.undef a = false
+  /-- the first six argument words are in the argument registers -/
+  regArgs : ∀ i (h : i < argRegs.length) (h' : i < call.args.length),
+    call.state.regs argRegs[i] = some call.args[i]
+  /-- the other argument words are in the outgoing words above `rsp`, in order -/
+  stackArgs : ∀ i (h : i < call.args.length), argRegs.length ≤ i →
+    call.state.loadAt 8 (call.rsp.toNat + 8 * (i - argRegs.length)) = some (some call.args[i])
+  /-- the outgoing words do not wrap -/
+  noWrap : call.rsp.toNat + 8 * (call.args.length - argRegs.length) < 2 ^ 64
+  /-- `rbp` and the callee-saved registers hold values -/
+  savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (call.state.regs r).isSome
+  /-- Lin's memory is a view of the machine's -/
+  view : MemView call.linMem call.state.mem call.hidden
+  /-- the callee's stack is hidden from Lin -/
+  hiddenStack : ∀ a, inRange (call.rsp.toNat - call.need) call.need a = true → call.hidden a = true
+
+/-- **A call enters its callee under the C convention.** From a state ready for a call, the
+`call` stores the return address and enters the callee at its address as `EntryOk` asks. -/
+theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
+    EntryOk call.addr call.args call.next call.need call.entry (call.rsp - 8) := by
+  have hsub := toNat_sub_eight (rsp := call.rsp) (by have := ready.below; omega)
+  have hwrap : call.rsp.toNat < 2 ^ 64 := call.rsp.isLt
+  have below := ready.below
+  have room := ready.room
+  have noWrap := ready.noWrap
+  have pushWritable : call.state.mem.writable (call.rsp.toNat - 8) 8 = true :=
+    Memory.writable_sub ready.writable (by omega) (by omega)
+  have heldE : call.entry.regs .rsp = some (call.rsp - 8) := by
+    simp [CallFrom.entry, calleeEntry, MachState.setReg]
   refine
     { rip := rfl
-      running := running
+      running := ready.running
       rspAt := heldE
-      aligned := by rw [hsub]; omega
+      aligned := by rw [hsub]; have := ready.aligned; omega
       retAt := ?_
       regArgs := fun i h h' => by
         have hne : argRegs[i] ≠ .rsp :=
           (by decide : ∀ r ∈ argRegs, r ≠ .rsp) _ (List.getElem_mem h)
-        simp [calleeEntry, MachState.setReg, hne, regArgs i h h']
+        simp [CallFrom.entry, calleeEntry, MachState.setReg, hne, ready.regArgs i h h']
       stackArgs := fun i h h6 => ?_
       savedDefined := fun r hr => by
         have hne : r ≠ .rsp := by
           simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-        simpa [calleeEntry, MachState.setReg, hne] using savedDefined r hr
+        simpa [CallFrom.entry, calleeEntry, MachState.setReg, hne] using ready.savedDefined r hr
       stackRoom := ⟨by omega, by
-        rw [hsub, show rsp.toNat - 8 + 8 - need = rsp.toNat - need by omega]
-        rw [calleeEntry_writable]; exact writable⟩
+        rw [hsub, show call.rsp.toNat - 8 + 8 - call.need = call.rsp.toNat - call.need by omega]
+        rw [CallFrom.entry, calleeEntry_writable]; exact ready.writable⟩
       noWrap := by omega }
-  · rw [load_rspMem heldE 0 (by omega), Nat.add_zero, calleeEntry_loadAt,
+  · rw [load_rspMem heldE 0 (by omega), Nat.add_zero, CallFrom.entry, calleeEntry_loadAt,
       MachState.loadAt_stored_same8 _ _ (by rw [hsub]; exact pushWritable)]
     rfl
-  · rw [load_rspMem heldE _ (by omega), calleeEntry_loadAt, hsub,
-      show rsp.toNat - 8 + 8 * (i - argRegs.length + 1) = rsp.toNat + 8 * (i - argRegs.length) by
-        omega, MachState.loadAt_stored_apart _ _ (by omega), setReg_loadAt, stackArgs i h h6]
+  · rw [load_rspMem heldE _ (by omega), CallFrom.entry, calleeEntry_loadAt, hsub,
+      show call.rsp.toNat - 8 + 8 * (i - argRegs.length + 1) =
+        call.rsp.toNat + 8 * (i - argRegs.length) by omega,
+      MachState.loadAt_stored_apart _ _ (by omega), setReg_loadAt, ready.stackArgs i h h6]
     rfl
 
 /-- The callee's entry has the state's events, exit status and regions, and no byte undefined
@@ -396,87 +449,6 @@ theorem callRel_target (codeBase off addr : Nat) :
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
   omega
-
-/-- **A call of a symbol whose code realises its meaning returns as `ExitOk` says.** From the
-`call` of a placed selected function, with the argument words placed and a view of memory that
-hides the callee's stack, the machine enters the callee and runs it to a return as `ExitOk` says
-of the callee's entry, or to an `exit` on the way, keeping `rsp` within the callee's stack and
-the word of the return address. The symbol's address is not the entry of a C function, which the
-machine would call in one step instead. -/
-theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut} {env : MachEnv}
-    {placement : Placement} {calls : CallEnv 64} (placed : SelPlaced fn instrs asm env placement calls)
-    {state : MachState} {index : Nat} {sym : String} {addr : Nat} {rsp : BitVec 64}
-    {args : List (BitVec 64)} {linMem : Memory} {hidden : Nat → Bool} {outcome : CallOutcome 64}
-    (hget : instrs[index]? = some (.call sym)) (called : sym ∈ callSyms fn.code)
-    (hsym : placement.symbolAddr sym = some addr)
-    (notC : env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
-    (codeIn : CodeIn env state.mem placement.code) (running : state.exitStatus = none)
-    (hrip : state.rip = codeAddr placement asm index) (held : state.regs .rsp = some rsp)
-    (aligned : rsp.toNat % 16 = 0) (below : placement.symbolStack sym + 8 ≤ rsp.toNat)
-    (writable : state.mem.writable (rsp.toNat - placement.symbolStack sym)
-      (placement.symbolStack sym) = true)
-    (defined : ∀ a, state.undef a = false)
-    (regArgs : ∀ i (h : i < argRegs.length) (h' : i < args.length),
-      state.regs argRegs[i] = some args[i])
-    (stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
-      state.loadAt 8 (rsp.toNat + 8 * (i - argRegs.length)) = some (some args[i]))
-    (noWrap : rsp.toNat + 8 * (args.length - argRegs.length) < 2 ^ 64)
-    (savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (state.regs r).isSome)
-    (view : MemView linMem state.mem hidden)
-    (hiddenStack : ∀ a, inRange (rsp.toNat - placement.symbolStack sym) (placement.symbolStack sym)
-      a = true → hidden a = true)
-    (meaning : calls sym state.world args linMem = some outcome) :
-    ∃ steps final, stepN env (1 + steps) state = some final ∧
-      RspWithin env state (1 + steps) (rsp.toNat - placement.symbolStack sym) rsp.toNat ∧
-      (ExitOk (calleeEntry state rsp (codeAddr placement asm (index + 1)) addr) (rsp - 8)
-          (codeAddr placement asm (index + 1)) (placement.symbolStack sym) hidden outcome final ∨
-        ExitedEarly outcome final) := by
-  obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
-  have need8 :=
-    placed.callees.stackRoom sym called addr state.world args linMem outcome hsym meaning
-  have hsub := toNat_sub_eight (rsp := rsp) (by omega)
-  let next := codeAddr placement asm (index + 1)
-  let entry := calleeEntry state rsp next addr
-  have hcode := codeIn _ hpiece
-  -- the `call` enters the callee
-  have hstep : step env state = some entry := by
-    rw [call_step placed.assembled hpatch ⟨hcode.1, hcode.2, hcode.3, hcode.4⟩ hget hsym running
-      hrip]
-    have htarget : BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD index 0) +
-        BitVec.ofInt 64 ((addr : Int) - (placement.codeBase + asm.offsets.getD index 0)) =
-        BitVec.ofNat 64 addr := by
-      have := callRel_target placement.codeBase (asm.offsets.getD index 0) addr
-      push_cast at this; exact this
-    have hwr : state.mem.writable (rsp - 8).toNat 8 = true := by
-      rw [hsub]; exact Memory.writable_sub writable (by omega) (by omega)
-    have hpush := push_eq (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (index + 1) 0))
-      held hwr
-    simp only [exec, hrip, codeAddr, htarget, notC, hpush, Option.bind_eq_bind, Option.bind_some]
-    rfl
-  obtain ⟨hworld, hexit, hregions, hdef, hregs, hrspE, hbytes⟩ := calleeEntry_facts state rsp next addr
-  -- the callee realises its meaning from there
-  have entryOk := calleeEntry_ok (addr := addr) (next := next) running aligned need8 below writable
-    regArgs stackArgs noWrap savedDefined
-  have viewE : MemView linMem entry.mem (fun a => hidden a ||
-      inRange ((rsp - 8).toNat + 8 - placement.symbolStack sym) (placement.symbolStack sym) a) := by
-    rw [hsub, show rsp.toNat - 8 + 8 - placement.symbolStack sym =
-      rsp.toNat - placement.symbolStack sym by omega]
-    refine (view.of_hidden_change hregions fun a ha => hbytes a ?_).hide fun a ha readable => ?_
-    · rw [hsub]
-      by_cases hin : rsp.toNat - 8 ≤ a ∧ a < rsp.toNat
-      · have := hiddenStack a (by simp [inRange]; omega)
-        simp_all
-      · omega
-    · have := (view.readable a readable).2
-      simp_all
-  obtain ⟨steps, final, hrun, hexitOk, hwithin⟩ := placed.callees.realise sym called addr hsym entry
-    (rsp - 8) next args linMem hidden outcome (CodeIn.of_kept codeIn (MemKept.of_step hstep))
-    entryOk viewE (hdef defined) (by rw [hworld]; exact meaning)
-  refine ⟨steps, final, by rw [stepN_add]; simp [stepN, hstep, hrun], ?_, hexitOk⟩
-  have hone : stepN env 1 state = some entry := by simp [stepN, hstep]
-  rw [hsub, show rsp.toNat - 8 + 8 = rsp.toNat by omega] at hwithin
-  exact RspWithin.append (RspWithin.upToOne ⟨rsp, held, by omega, by omega⟩ hone (Nat.le_refl 1)
-    ⟨rsp - 8, hrspE, by rw [hsub]; omega, by rw [hsub]; omega⟩) hone hwithin
 
 /-! ## Lin's call -/
 
@@ -819,7 +791,7 @@ theorem dst_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {sym : String}
     (hget : fn.code[pc]? = some (.call sym args dsts)) {r : Reg} (mem : Loc.reg r ∈ dsts)
     (callee : r ∈ calleeSaved) : r ∈ (Frame.ofFn fn).savedRegs := by
   simp only [Frame.ofFn, savedRegsOf, List.mem_filter, List.contains_iff_mem, List.mem_append,
-    List.mem_flatMap, decide_eq_true_eq]
+    List.mem_flatMap]
   exact ⟨callee, .inr ⟨_, List.mem_of_getElem? hget, by
     simp only [instrWrittenRegs, List.mem_flatMap]; exact ⟨_, mem, by simp [locRegs]⟩⟩⟩
 

@@ -226,7 +226,7 @@ def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
       (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final) ∧
       RspWithin env entry steps (rsp.toNat + 8 - need) (rsp.toNat + 8)
 
-/-! ## The statement -/
+/-! ## Lin's meaning -/
 
 /-- The address of the data block of a selected function whose entry `rsp` is `rsp`. -/
 def dataAddrAt (frame : Frame) (rsp : BitVec 64) : Nat :=
@@ -265,17 +265,70 @@ theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : St
     sym ∈ callSyms code :=
   List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
 
+/-! ## Calls of C -/
+
+/-- The C entry the machine finds at the target of a call of `addr`, if any. A call of such an
+address is one step of the machine, `callC`, rather than a run of code. -/
+def cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
+  env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat)
+
+/-- The memory after the answer's bytes `out` are written over the buffers `bufs` in order, each
+taking at most its length, as `MachState.writeBuffers` writes the machine's memory. -/
+def _root_.Millipede.Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
+  | [], _ => mem
+  | buf :: bufs, out =>
+    (mem.writeBytes (buf.addr args) (out.take buf.len)).writeBuffers args bufs (out.drop buf.len)
+
+/-- The result words a call of the C function `entry` leaves in `rax` and `rdx`, as `callC`
+sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
+result of two words, its high word. -/
+def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVec 64) :=
+  if entry.hiddenResult then [BitVec.ofNat 64 (argWords.headD 0)].take entry.resultWords
+  else if entry.resultWords = 2 then [BitVec.ofNat 64 result, BitVec.ofNat 64 (result / 2 ^ 64)]
+  else [BitVec.ofNat 64 result].take entry.resultWords
+
+/-- What a call of the C function `entry` with the argument words `args` does to the memory
+`mem` and the world, as the machine's `callC` does it, read on Lin's memory: the call reads its
+input buffers, the oracle answers one extern call, the answer's bytes fill the buffers the call
+writes, and the result words are what `callC` leaves in `rax` and `rdx`. A result word holds the
+oracle's whole result; Core compares it with a narrower result on its value bytes only. The call
+is stuck when the number of words is not the entry's or a buffer is not accessible. -/
+def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
+    (mem : Memory) : Option (CallOutcome 64) :=
+  let argWords : List Nat := args.map (·.toNat)
+  let buffers : SyscallBuffers := entry.buffers argWords
+  if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
+    let bytesIn : List UInt8 :=
+      buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argWords) buf.len
+    let outcome : ExternOutcome := World.callExtern oracle world
+      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
+          (maskWords entry.argBytes argWords), bytesIn }
+    some { results := cResults entry argWords outcome.answer.result,
+           mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
+           world := outcome.world }
+  else none
+
+/-! ## The statement -/
+
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls: each is
 placed at an address whose code realises the meaning the environment gives it, within the stack
-the placement allows it, and a call of each only appends events to the world and keeps the
-accessible regions. Nothing is asked of any other symbol. This is proof-only evidence. -/
+the placement allows it, or at the entry of a C function whose call means what the environment
+gives, and a call of each only appends events to the world and keeps the accessible regions.
+Nothing is asked of any other symbol. This is proof-only evidence. -/
 structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64)
     (syms : List String) : Prop where
-  /-- the code at each called symbol's address realises the symbol's meaning -/
+  /-- the code at each called symbol's address that is not a C entry realises the symbol's
+  meaning -/
   realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr →
+    cEntryAt env addr = none →
     Realises env placement.code addr (placement.symbolStack sym)
       fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
+  /-- a called symbol at a C entry means what a call of that C function does -/
+  realiseC : ∀ sym ∈ syms, ∀ addr entry, placement.symbolAddr sym = some addr →
+    cEntryAt env addr = some entry → ∀ world args mem outcome,
+    calls sym world args mem = some outcome →
+      cCallMeaning env.oracle entry world args mem = some outcome
   /-- a call's world extends the world it starts from -/
   appends : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
     world <+: outcome.world

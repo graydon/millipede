@@ -194,20 +194,36 @@ def patternAddr (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc Reg)) (
     BitVec 64 :=
   BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (patternStart fn pc) 0)
 
+/-- A selected Lin function as it is compiled, placed and run: the function, its selected
+instructions and their assembly, the machine it runs on, where its code and its callees are
+placed, and what Lin's calls mean. This is data. -/
+structure SelImage where
+  /-- the Lin function -/
+  fn : Lin.Fn (Loc Reg)
+  /-- its selected instructions -/
+  instrs : List Instr
+  /-- their assembly -/
+  asm : AsmOut
+  /-- the machine -/
+  env : MachEnv
+  /-- where the code and its callees are placed -/
+  placement : Placement
+  /-- the meaning of each symbol Lin calls -/
+  calls : CallEnv 64
+
 /-- How the machine code of a selected function is placed: selected, assembled and patched, its
-bytes one of the pieces of loaded code, with its callees realising the call environment. This is proof-only
-evidence. -/
-structure SelPlaced (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
-    (placement : Placement) (calls : CallEnv 64) : Prop where
+bytes one of the pieces of loaded code, with its callees realising the call environment. This is
+proof-only evidence. -/
+structure SelPlaced (image : SelImage) : Prop where
   /-- selection accepts the function -/
-  selected : select fn = .ok instrs
+  selected : select image.fn = .ok image.instrs
   /-- the assembler accepts the instructions -/
-  assembled : assemble instrs = .ok asm
+  assembled : assemble image.instrs = .ok image.asm
   /-- the patched bytes are a piece of the loaded code -/
-  placed : ∃ bytes, patchedBytes placement asm = some bytes ∧
-    ⟨placement.codeBase, bytes⟩ ∈ placement.code
+  placed : ∃ bytes, patchedBytes image.placement image.asm = some bytes ∧
+    ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
   /-- the symbols the function calls realise the call environment -/
-  callees : CalleesRealise env placement calls (callSyms fn.code)
+  callees : CalleesRealise image.env image.placement image.calls (callSyms image.fn.code)
 
 /-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
 agrees with a Lin state at a call or a system call, at the address of its pattern, the machine
@@ -217,7 +233,7 @@ def SelectCall.Statement : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
     (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (frameAt : FrameAt)
     (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64) (mach : MachState),
-    SelPlaced fn instrs asm env placement calls → CodeIn env mach.mem placement.code →
+    SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ → CodeIn env mach.mem placement.code →
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
@@ -238,7 +254,7 @@ def SelectReturn.Statement : Prop :=
     (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (callerHidden : Nat → Bool)
     (junk : Nat → Loc Reg → Word 64) (lin : Lin.State (Loc Reg) 64) (mach : MachState)
     (out : Lin.Returned 64),
-    SelPlaced fn instrs asm env placement calls →
+    SelPlaced ⟨fn, instrs, asm, env, placement, calls⟩ →
     EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
     let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden
     CodeIn env mach.mem placement.code →
