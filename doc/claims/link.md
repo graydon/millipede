@@ -4,6 +4,10 @@ These claims of `Millipede/Link/` are the premises of `Millipede.Link.Compose.x6
 which proves the headline theorem for x86-64 Linux from them. Each will be proved from the claims
 of the passes, the linker and the loader, composed function by function and module by module.
 
+- `Millipede.Link.Headline.Statement`: for every program a target builds, the machine's run from
+  the loaded executable never gets stuck, has the source reactor's trace prefixes and keeps the
+  stack and step bounds. Blocked by the two claims below, from which
+  `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
 - `Millipede.Link.Pending.ReactorSim.Statement`: for every program a target builds, a simulation
   of the source reactor by the machine matches the reactor's start with the machine's, and
   answers each reactor step within the step bound. Blocked by the proofs of
