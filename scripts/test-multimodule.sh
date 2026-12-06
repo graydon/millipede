@@ -544,10 +544,32 @@ mp def g (x : UInt64) : UInt64 := x +% 5
 end AgPre
 EOF
 pre_agrees=$(lean_outside "$work/agrees" AgPre)
-if ! echo "$pre_agrees" | grep -q "is already declared; that name is reserved"; then
+if ! echo "$pre_agrees" | grep -q "is already declared; the names of"; then
   echo "test-multimodule: a declaration under a function's \`Agrees\` name was taken as mp's: $pre_agrees"
   status=1
 fi
+# The same for every name `mp def` makes, here `SafeGoal`, `specs` and a private `Contract`, each
+# declared before `mp def g` with its refusal swallowed by `#guard_msgs (drop error)`: `g` must not
+# then be a Millipede function, so a later `mp def` calling it is refused.
+for reserved in "public def g.SafeGoal : Prop := True" \
+    "public def g.specs : Millipede.Core.Specs := fun _ => none" \
+    "private def g.Contract : Prop := True"; do
+  cat >"$work/agrees/AgTaken.lean" <<EOF
+module
+public import Millipede.Meta
+namespace AgTaken
+$reserved
+#guard_msgs (drop error) in
+mp def g (x : UInt64) : UInt64 := x +% 5
+mp def h (x : UInt64) : UInt64 := g x
+end AgTaken
+EOF
+  taken=$(lean_outside "$work/agrees" AgTaken)
+  if ! echo "$taken" | grep -q "is not a Millipede function"; then
+    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
+    status=1
+  fi
+done
 same=$(lean_outside "$work/agrees" AgSame)
 cross=$(lean_outside "$work/agrees" AgA AgCross)
 if echo "$same" | grep -q 'callsG.denote_eq'; then

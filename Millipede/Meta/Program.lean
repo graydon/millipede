@@ -44,6 +44,7 @@ syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace 
 def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resultStx : Term) :
     CommandElabM Unit := do
   let name := (← getCurrNamespace) ++ id.getId
+  refuseTakenNames name
   let (params, result) ← liftTermElabM do
     let go : CheckM (List (Name × MTy) × MTy) := do
       let params ← readParams binders

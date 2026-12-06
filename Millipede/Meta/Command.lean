@@ -998,11 +998,30 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
     (← `(tactic| (unfold $(mkCIdent costLe):ident; decide)))
   return { info with costBound := declared }
 
+/-- The names `mp def name` or `mp extern` creates for a function, besides the hidden bodies:
+its normal form, Core term, signature, contract, cost, statements and contract theorems. -/
+def reservedNames (name : Name) : List Name :=
+  [name, name ++ `core, name ++ `sig, name ++ `Pre, name ++ `Post, name ++ `cost,
+    name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
+    name ++ `Agrees, name ++ `DenoteEq, name ++ `denote_eq ++ `Statement, name ++ `spec,
+    name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le]
+
+/-- Refuse to declare the function `name` when any name it would create is already taken, public
+or private, because `mp` would then take that declaration for its own: prove theorems against it
+and record them as the function's contract. -/
+def refuseTakenNames (name : Name) : CommandElabM Unit := do
+  let env ← getEnv
+  for n in reservedNames name do
+    if env.contains n || env.contains (mkPrivateName env n) then
+      throwError "`{n}` is already declared; the names of `{name}`'s normal form, Core term, \
+        signature, contract, statements and theorems are reserved for `mp`"
+
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => do
   requireModule stx "mp def"
   let inline := !stx[2].isNone
   let id : Ident := ⟨stx[3]⟩
   let name := (← getCurrNamespace) ++ id.getId
+  refuseTakenNames name
   let requires? : Option Term := stx[5].getOptional?.map fun r => ⟨r[1]⟩
   let ensures? : Option Term := stx[6].getOptional?.map fun e => ⟨e[1]⟩
   let (info, body) ← liftTermElabM <|
