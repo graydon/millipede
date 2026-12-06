@@ -6,8 +6,9 @@ public import Millipede.Target.A64.Encode
 # The AArch64 decoder
 
 The decoder reads one machine instruction from a word. It finds the form whose pattern the word
-holds in the bits the form fixes, and reads the form's fields. No two forms of the subset can
-match one word, which `Form.all_apart` checks, so the order of `Form.all` does not matter. The
+holds in the bits the form fixes, as the form table `Form.table` lists them, and reads the form's
+fields. No two forms of the subset can match one word, which `Form.all_apart` checks, so the
+order of `Form.all` does not matter. The
 decoder accepts exactly the words the encoder in `Millipede.Target.A64.Encode` gives and refuses
 every other word, so the semantics in `Millipede.Target.A64.Sem` is stuck on an instruction
 outside the subset. `Millipede.Target.A64.RoundTrip` proves that decoding the word of an encoded
@@ -17,6 +18,8 @@ instruction gives the instruction back.
 @[expose] public section
 
 namespace Millipede.A64
+
+open Millipede.Backend (readWord)
 
 /-- The register with a five-bit field where the form reads 31 as `sp`. -/
 def Reg.ofSp (field : BitVec 5) : Reg := Reg.ofNum field.toNat
@@ -110,19 +113,13 @@ where
     pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
       ((imm12Of word).toNat * width.bytes)))
 
-/-- Whether a word holds a form's pattern in the bits the form fixes. -/
-def Form.matches (form : Form) (word : BitVec 32) : Bool :=
-  word &&& form.mask == form.pattern
+/-- The forms of the subset with their patterns and masks. -/
+def Form.table : Backend.FormTable Form :=
+  { forms := Form.all, pattern := Form.pattern, mask := Form.mask }
 
 /-- Decode one word: the instruction of the form it matches, if any. -/
 def decodeWord (word : BitVec 32) : Option MachInstr :=
-  (Form.all.find? (·.matches word)).bind (·.read word)
-
-/-- The word of the first four bytes, little-endian. -/
-def readWord : List UInt8 → Option (BitVec 32)
-  | b0 :: b1 :: b2 :: b3 :: _ =>
-    some (BitVec.ofNat 32 (b0.toNat + 2 ^ 8 * b1.toNat + 2 ^ 16 * b2.toNat + 2 ^ 24 * b3.toNat))
-  | _ => none
+  (Form.table.find? word).bind (·.read word)
 
 /-- Decode the instruction at the front of `bytes`. -/
 def decode (bytes : List UInt8) : Option MachInstr :=

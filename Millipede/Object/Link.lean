@@ -50,6 +50,7 @@ def fieldWidth : RelocKind → Nat
   | .pc32 => 4
   | .abs64 => 8
   | .call26 => 4
+  | .jal => 4
 
 /-- Why a symbol of an object cannot be placed, or nothing when it is an import or lies inside
 the section it names. -/
@@ -253,11 +254,24 @@ def fieldRequest (reloc : Reloc) (target place : Nat) : FieldRequest :=
 /-- The opcode of the AArch64 instruction `bl`, whose low 26 bits a `call26` field fills. -/
 def call26Opcode : Nat := 0x94000000
 
+/-- The opcode of the RISC-V instruction `jal ra`, its low 12 bits, which a `jal` field holds
+under its immediate. -/
+def jalRaOpcode : Nat := 0x0EF
+
+/-- The J-type immediate of the RISC-V `jal` for an even offset held in 21 bits as `imm`, placed
+in the upper 20 bits of the word: bit 20 of the offset at bit 31, bits 10 to 1 at bits 30 to 21,
+bit 11 at bit 20 and bits 19 to 12 at bits 19 to 12. -/
+def jalImmBits (imm : Nat) : Nat :=
+  imm / 2 ^ 20 % 2 * 2 ^ 31 + imm / 2 % 2 ^ 10 * 2 ^ 21 + imm / 2 ^ 11 % 2 * 2 ^ 20 +
+    imm / 2 ^ 12 % 2 ^ 8 * 2 ^ 12
+
 /-- The bytes written into a relocation's field for `request`. A relative field holds
 `target + addend - place` as a signed 32-bit number, and an absolute field holds
 `target + addend`, which a position independent image cannot hold because its load address is
 not known. A `call26` field is the instruction `bl` whose word offset is
-`(target + addend - place) / 4`, which must be exact and fit 26 bits. -/
+`(target + addend - place) / 4`, which must be exact and fit 26 bits. A `jal` field is the
+instruction `jal ra` whose offset is `target + addend - place`, which must be even and fit 21
+bits. -/
 def relocField (request : FieldRequest) (positionIndependent : Bool) :
     Except String (List UInt8) :=
   match request.kind with
@@ -277,6 +291,11 @@ def relocField (request : FieldRequest) (positionIndependent : Bool) :
     let value : Int := request.target + request.addend - request.place
     if value % 4 = 0 ∧ -2 ^ 27 ≤ value ∧ value < 2 ^ 27 then
       pure (le 4 (call26Opcode + (value / 4 % 2 ^ 26).toNat))
+    else throw s!"a call at {request.place} cannot reach {request.target}"
+  | .jal =>
+    let value : Int := request.target + request.addend - request.place
+    if value % 2 = 0 ∧ -2 ^ 20 ≤ value ∧ value < 2 ^ 20 then
+      pure (le 4 (jalRaOpcode + jalImmBits (value % 2 ^ 21).toNat))
     else throw s!"a call at {request.place} cannot reach {request.target}"
 
 /-- Replace the bytes from `offset` by `field`. -/

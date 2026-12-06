@@ -19,7 +19,8 @@ the frame is addressed from the stack pointer at a constant offset.
 
 A target computes a `Frame` from a Lin function after register allocation, and
 `Frame.stackBytes` is the stack one call occupies, the number the stack bound of a program adds
-up along its calls.
+up along its calls. `Frame.layout` computes it for a target whose selector keeps its save slots
+for system calls only, from what the target's `FrameConv` says of its registers.
 -/
 
 @[expose] public section
@@ -129,5 +130,31 @@ there. -/
 def savedRegsOf {R : Type} [BEq R] (calleeSaved : List R) (fn : Lin.Fn (Loc R)) : List R :=
   let written := fn.params.flatMap locRegs ++ fn.code.flatMap instrWrittenRegs
   calleeSaved.filter (written.contains ·)
+
+/-- What the frame layout of a target needs to know of its convention: the callee-saved
+registers, the number of registers that carry argument words, and the save slots a function
+that makes a system call needs. This is data, one value per target. -/
+structure FrameConv (R : Type) where
+  /-- the registers a function saves when it writes them, in the order the prologue saves them -/
+  calleeSaved : List R
+  /-- the number of argument words a call passes in registers -/
+  argRegCount : Nat
+  /-- the save slots of a function that makes a system call -/
+  syscallSaves : Nat
+
+/-- The number of stack argument words of one Lin instruction, nonzero only for a call with more
+argument words than registers. -/
+def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
+  | .call _ args _ => args.length - argRegCount
+  | _ => 0
+
+/-- The frame of a Lin function after register allocation, for a target whose selector needs
+save slots only around a system call. -/
+def Frame.layout {R : Type} [BEq R] (conv : FrameConv R) (fn : Lin.Fn (Loc R)) : Frame R where
+  savedRegs := savedRegsOf conv.calleeSaved fn
+  outArgWords := (fn.code.map (stackArgWords conv.argRegCount)).foldr max 0
+  saveSlots := if fn.code.any (fun | .syscall _ _ => true | _ => false) then conv.syscallSaves else 0
+  spillSlots := fn.stackSlots
+  dataBytes := fn.dataBytes
 
 end Millipede.Backend

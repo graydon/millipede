@@ -14,3 +14,5 @@ public import Millipede.Backend.Emit
 public import Millipede.Backend.Toolchain
 public import Millipede.Backend.ParallelMove
 public import Millipede.Backend.Realise
+public import Millipede.Backend.Encoding
+public import Millipede.Backend.LinuxSyscall

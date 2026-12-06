@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.A64.Instr
+public import Millipede.Backend.Encoding
 
 /-!
 # The AArch64 encoder
@@ -23,6 +24,8 @@ has exactly one word and the decoder recovers it.
 @[expose] public section
 
 namespace Millipede.A64
+
+open Millipede.Backend (immField wordBytes)
 
 /-- A machine instruction: a plain instruction, or a branch or call whose target is given as a
 byte offset from the address of the instruction. A `plain` instruction is never a label, a
@@ -193,10 +196,6 @@ def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
 def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
   pattern ||| cond.setWidth 32 ||| imm.setWidth 32 <<< 5
 
-/-- An unsigned immediate that fits `bits` bits, as a field. -/
-def immField (bits value : Nat) : Option (BitVec bits) :=
-  if value < 2 ^ bits then some (BitVec.ofNat bits value) else none
-
 /-- The word offset of a branch `offset` bytes away, as a signed field of `bits` bits, when the
 offset is a multiple of four in reach. -/
 def branchField (bits : Nat) (offset : Int) : Option (BitVec bits) :=
@@ -250,11 +249,6 @@ def encode : MachInstr → Option (BitVec 32)
 
 /-- The length of every instruction, in bytes. -/
 def instrLength : Nat := 4
-
-/-- The four little-endian bytes of a word. -/
-def wordBytes (word : BitVec 32) : List UInt8 :=
-  [UInt8.ofNat word.toNat, UInt8.ofNat (word.toNat / 2 ^ 8), UInt8.ofNat (word.toNat / 2 ^ 16),
-   UInt8.ofNat (word.toNat / 2 ^ 24)]
 
 /-- The bytes of a machine instruction, or `none` when it has no word. -/
 def encodeBytes (instr : MachInstr) : Option (List UInt8) :=
