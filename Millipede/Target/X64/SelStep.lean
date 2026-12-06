@@ -92,33 +92,6 @@ def SelCtx.locWords (ctx : SelCtx) (rsp : BitVec 64) : Loc Reg → List Nat
 
 /-! ## Running the pieces of a pattern -/
 
-/-- The word a source holds, read in the machine: `srcValue` of a register or a word, and an
-immediate modulo `2^64`. -/
-theorem srcValue_imm (state : MachState) (value : Nat) :
-    state.srcValue (.imm value) = some (BitVec.ofNat 64 value) := rfl
-theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := by
-  apply BitVec.eq_of_toNat_eq; simp [wordOf]
-
-/-- Moving a source into a register leaves its word there and writes nothing else. -/
-theorem run_moveTo_reg (scratch d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
-    (held : state.srcValue src = some value) :
-    ∃ next, execStraight (moveTo scratch (.reg d) src) state = some next ∧
-      next.regs d = some value ∧ Writes [d] [] state next ∧ next.flags = state.flags := by
-  have setReg := fun (v : BitVec 64) => Writes.setRegRip state d v state.rip
-  rcases src with (s | m) | imm
-  · by_cases same : d = s
-    · subst same
-      exact ⟨state, by simp [moveTo, execStraight], held, (Writes.refl _).mono (by simp) (by simp),
-        rfl⟩
-    · exact ⟨_, by simp_all [moveTo, execStraight, execPlain, MachState.srcValue,
-        MachState.spotValue], by simp [MachState.setReg], setReg value, rfl⟩
-  · exact ⟨_, by simp_all [moveTo, execStraight, execPlain, MachState.srcValue,
-      MachState.spotValue], by simp [MachState.setReg], setReg value, rfl⟩
-  · simp only [srcValue_imm, Option.some.injEq] at held; subst held
-    exact ⟨{ state.setReg d (BitVec.ofNat 64 (wordOf imm)) with rip := state.rip },
-      by simp [moveTo, execStraight, execPlain], by simp [MachState.setReg, ofNat_wordOf],
-      setReg _, rfl⟩
-
 /-- Bringing a source into a register leaves its word in the register `toReg` names and writes
 nothing but the scratch register. -/
 theorem run_toReg (scratch : Reg) (src : Src) {state : MachState} {value : BitVec 64}
@@ -171,6 +144,16 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
     simp only [aluInstr, execPlain, hl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
 
+/-- The spill slot of a location that selection accepts is a writable word of the frame. -/
+theorem InFrame.spill {state : MachState} (inFrame : InFrame (SelCtx.ofFn fn) frameAt state)
+    {n : Nat} (ok : locOk fn (.stack n) = true) :
+    state.addr ((SelCtx.ofFn fn).frame.spillMem n) =
+        some (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) ∧
+      state.mem.writable (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) 8 = true := by
+  simp only [locOk, decide_eq_true_eq] at ok
+  have := spill_fits fn ok
+  exact inFrame.word (by omega)
+
 /-- Storing a register to the spot of a location that selection accepts leaves the register's
 word in the spot and writes nothing but the spot. -/
 theorem run_storeLoc {state : MachState}
@@ -187,23 +170,9 @@ theorem run_storeLoc {state : MachState}
       run_moveTo_reg scratch d (.loc (.reg s)) (state := state) held
     exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp), flags⟩
   | stack n =>
-    simp only [locOk, decide_eq_true_eq] at ok
-    have fits := spill_fits fn ok
-    obtain ⟨addr, writable⟩ := inFrame.word (offset := (SelCtx.ofFn fn).frame.spillOffset n)
-      (by omega)
-    refine ⟨{ state.stored 8 (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) value with
-      rip := state.rip }, ?_, ?_,
-      ((Writes.stored state _ value).trans (Writes.rip _ state.rip)).mono (by simp)
-        (by simp [SelCtx.locWords]), rfl⟩
-    · simp [SelCtx.spot, Frame.spillMem, moveTo, execStraight, execPlain, held, MachState.store,
-        addr, MachState.storeAt_some value writable]
-    · have held' : (state.stored 8 (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n)
-          value).regs .rsp = some frameAt.rsp := inFrame.rsp
-      simp only [SelCtx.spot, Frame.spillMem, MachState.spotValue_rip]
-      have addr' := MachState.addr_rsp held' ((SelCtx.ofFn fn).frame.spillOffset n)
-        (by have := inFrame.noWrap; omega)
-      simp only [MachState.spotValue, MachState.load, addr', Option.bind_eq_bind, Option.bind_some,
-        MachState.loadAt_stored_same8 state value writable]
+    obtain ⟨addr, writable⟩ := inFrame.spill ok
+    obtain ⟨next, ran, value', writes, flags⟩ := run_store64 addr writable held
+    exact ⟨next, ran, value', writes.mono (by simp) (by simp [SelCtx.locWords]), flags⟩
 
 /-- Moving a source to the spot of a location, as the pattern of `mov` does, leaves the source's
 word in the spot and writes nothing but the spot and `r11`. -/
@@ -215,38 +184,15 @@ theorem run_moveLoc {state : MachState}
         some next ∧
       next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
       Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next := by
-  -- through `r11`: load the source there, then store it
-  have through : ∀ src' : Src, state.srcValue src' = some value →
-      moveTo .r11 ((SelCtx.ofFn fn).spot dst) src' =
-        moveTo .r11 (.reg .r11) src' ++ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg .r11)) →
-      ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) src') state = some next ∧
-        next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
-        Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next := by
-    intro src' held' split
-    obtain ⟨loaded, runLoad, valueLoad, writesLoad, -⟩ := run_moveTo_reg .r11 .r11 src' held'
-    obtain ⟨stored, runStore, valueStore, writesStore, -⟩ :=
-      run_storeLoc (inFrame.writes writesLoad (by simp)) ok .r11 .r11 valueLoad
-    exact ⟨stored, by rw [split, execStraight_append, runLoad, Option.bind_some, runStore],
-      valueStore, writesLoad.trans writesStore⟩
   cases dst with
   | reg d =>
     obtain ⟨next, ran, value', writes, -⟩ := run_moveTo_reg .r11 d _ held
     exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp)⟩
   | stack n =>
-    rcases src with (s | m) | imm
-    · obtain ⟨next, ran, value', writes, -⟩ :=
-        run_storeLoc inFrame ok .r11 s (by simpa [SelCtx.src, SelCtx.spot, MachState.srcValue,
-          MachState.spotValue] using held)
-      exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp)⟩
-    · by_cases same : n = m
-      · subst same
-        exact ⟨state, by simp [SelCtx.src, SelCtx.spot, moveTo, execStraight], held,
-          (Writes.refl _).mono (by simp) (by simp)⟩
-      · exact through _ held (by
-          have : (SelCtx.ofFn fn).frame.spillMem n ≠ (SelCtx.ofFn fn).frame.spillMem m := by
-            simp [Frame.spillMem, Frame.spillOffset]; omega
-          simp [SelCtx.src, SelCtx.spot, moveTo, this])
-    · exact through _ held (by simp [SelCtx.src, SelCtx.spot, moveTo])
+    obtain ⟨addr, writable⟩ := inFrame.spill ok
+    obtain ⟨next, ran, value', writes, -⟩ :=
+      run_moveTo_mem (scratch := .r11) addr writable (by simp [Frame.spillMem]) held
+    exact ⟨next, ran, value', writes.mono (by simp) (by simp [SelCtx.locWords])⟩
 
 /-- A location the code writes neither as a register nor in a word keeps its spot's word. -/
 theorem spotValue_kept {state next : MachState}

@@ -111,25 +111,6 @@ theorem Writes.spotValue_apart {scratch : Reg} {rspValue : BitVec 64} {dst : Spo
 
 /-! ## One move -/
 
-/-- `store64` of a register holding `value` to a word of the frame stores it there, and a load of
-the word then reads it. -/
-theorem store64_spot {state : MachState} {rspValue : BitVec 64} {m : Mem} {s : Reg}
-    {value : BitVec 64} (held : state.regs .rsp = some rspValue) (base : m.base = .rsp)
-    (writable : state.mem.writable (wordAddr rspValue m) 8 = true)
-    (src : state.regs s = some value) (rip : BitVec 64) :
-    execPlain state rip (.store64 m s) =
-        some { state.stored 8 (wordAddr rspValue m) value with rip } ∧
-      MachState.spotValue { state.stored 8 (wordAddr rspValue m) value with rip } (.mem m) =
-        some value := by
-  refine ⟨?_, ?_⟩
-  · simp [execPlain, src, MachState.store, addr_wordAddr held base,
-      MachState.storeAt_some value writable]
-  · have held' : MachState.regs { state.stored 8 (wordAddr rspValue m) value with rip } .rsp =
-        some rspValue := held
-    simp only [MachState.spotValue, MachState.load, addr_wordAddr held' base,
-      Option.bind_eq_bind, Option.bind_some]
-    exact congrArg (·.bind id) (MachState.loadAt_stored_same8 state value writable) |>.trans rfl
-
 /-- **One move runs as `Move.exec` says.** The code of a move between spots of a set laid out as
 `SpotsApart` says, reading a spot that holds its word, leaves the source's word in the
 destination and writes nothing but the destination and the scratch register. -/
@@ -144,70 +125,20 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
       Writes (scratch :: move.dst.regs) (move.dst.words rspValue) state final := by
   obtain ⟨dst, src⟩ := move
   simp only at dstIn dstWritable srcHolds ⊢
-  have imm : ∀ value, BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := fun value => by
-    apply BitVec.eq_of_toNat_eq; simp [wordOf]
-  -- a move of a spot to itself is no code
-  by_cases same : src = .loc dst
-  · subst same
-    exact ⟨state, by cases dst <;> simp [moveTo, execStraight], (srcHolds _ rfl).2,
-      (Writes.refl state).mono (by simp) (by simp)⟩
+  have srcValue : state.srcValue src = some (src.eval store) := by
+    rcases src with s | value
+    · exact (srcHolds s rfl).2
+    · rfl
   cases dst with
   | reg d =>
-    -- the destination register is set to the source's word
-    refine ⟨{ state.setReg d (src.eval store) with rip := state.rip }, ?_,
-      by simp [MachState.spotValue, MachState.setReg],
-      (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
-    rcases src with (s | m) | value
-    · have srcValue := (srcHolds _ rfl).2
-      have ne : d ≠ s := fun e => same (e ▸ rfl)
-      simp only [MachState.spotValue] at srcValue
-      simp [moveTo, ne, execStraight, execPlain, srcValue, Src.eval]
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      simp [moveTo, execStraight, execPlain, srcValue, Src.eval]
-    · simp [moveTo, execStraight, execPlain, Src.eval, imm]
+    obtain ⟨final, ran, value, writes, -⟩ := run_moveTo_reg scratch d src srcValue
+    exact ⟨final, ran, value, writes.mono (by simp [Spot.regs]) (by simp)⟩
   | mem m =>
     have base := apart.base m dstIn
-    have writable := dstWritable m rfl
-    -- a store of the scratch register after it is loaded with `value`
-    have viaScratch : ∀ value : BitVec 64,
-        let loaded : MachState := { state.setReg scratch value with rip := state.rip }
-        execPlain loaded loaded.rip (.store64 m scratch) =
-            some { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip } ∧
-          MachState.spotValue { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip }
-            (.mem m) = some value ∧
-          Writes (scratch :: Spot.regs (.mem m)) (Spot.words rspValue (.mem m)) state
-            { loaded.stored 8 (wordAddr rspValue m) value with rip := state.rip } := by
-      intro value loaded
-      obtain ⟨ran, value'⟩ := store64_spot (state := loaded) (s := scratch) (value := value)
-        (by simp [loaded, MachState.setReg, apart.scratchNotRsp.symm, held]) base writable
-        (by simp [loaded, MachState.setReg]) state.rip
-      exact ⟨ran, value', ((Writes.setRegRip state scratch value
-        state.rip).trans (Writes.storedRip loaded _ value state.rip)).mono (by simp [Spot.regs])
-          (by simp [Spot.words])⟩
-    rcases src with (s | m') | value
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      obtain ⟨ran, value'⟩ := store64_spot held base writable srcValue state.rip
-      exact ⟨_, by simp [moveTo, execStraight, ran], value',
-        (Writes.storedRip _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
-    · have srcValue := (srcHolds _ rfl).2
-      simp only [MachState.spotValue] at srcValue
-      obtain ⟨ran, value', writes⟩ := viaScratch (store (.mem m'))
-      have ne : m ≠ m' := fun e => same (e ▸ rfl)
-      refine ⟨_, ?_, value', writes⟩
-      simp only [moveTo, ne, ite_false, execStraight]
-      rw [show execPlain state state.rip (.load64 scratch m') =
-        some { state.setReg scratch (store (.mem m')) with rip := state.rip }
-        by simp [execPlain, srcValue], Option.bind_some, ran]
-      rfl
-    · obtain ⟨ran, value', writes⟩ := viaScratch (BitVec.ofNat 64 (wordOf value))
-      refine ⟨_, ?_, by rw [value', imm]; rfl, writes⟩
-      simp only [moveTo, execStraight]
-      rw [show execPlain state state.rip (.movRI scratch (wordOf value)) =
-        some { state.setReg scratch (BitVec.ofNat 64 (wordOf value)) with rip := state.rip }
-        from rfl, Option.bind_some, ran]
-      rfl
+    obtain ⟨final, ran, value, writes, -⟩ := run_moveTo_mem (addr_wordAddr held base)
+      (dstWritable m rfl) (by rw [base]; exact apart.scratchNotRsp.symm) srcValue
+    exact ⟨final, ran, value, writes.mono (by simp) (by simp [Spot.words])⟩
+
 
 /-! ## A sequence of moves -/
 
