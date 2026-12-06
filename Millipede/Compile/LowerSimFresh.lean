@@ -189,10 +189,8 @@ theorem Finish.restart (h : Finish run scope alloc ty dest target fst₀' out o)
   | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
   | .ret vals fst, h => exact h
 
-/-- What a term's code that runs a prefix and then a part, from `fst₀` through `fst₁`, needs of
-the prefix: it writes no destination and keeps what every term keeps, it was lowered from `a` and
-the part from `b`, the cells lie in storage allocated before `a`, and when the term has a type the
-prefix keeps the slot of its destination's address. This is proof-only evidence. -/
+/-- What a term whose code runs a prefix and then a part needs of the prefix. This is proof-only
+evidence. -/
 structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc)
     (ty : Option Ty) (dest : Dest) (fst₀ fst₁ : Flat.State width.bits) : Prop where
   /-- the prefix keeps what every term keeps -/
@@ -345,9 +343,7 @@ theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) : mem.readNat ad
   induction List.range count <;> simp_all [Layout.bytesToNat]; omega
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's number after the operand's
-code runs, and the code changes only temporaries. A literal is an immediate, a variable in a slot
-is its slot, and a variable in the data block is loaded from its bytes, which hold its number's
-little-endian bytes. -/
+code runs, and the code changes only temporaries. -/
 theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : Flat.Stmt}
     {op : Flat.Operand} {after : Alloc}
     (lowered : atomOperand scope a alloc = .ok ((code, op), after)) {s : Scalar} {n : Nat}

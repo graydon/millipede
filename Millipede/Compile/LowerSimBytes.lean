@@ -221,9 +221,7 @@ theorem effectiveAddr_ofNat {w base offset : Nat} (fits : base + offset < 2 ^ w)
 
 /-! ## Reading a number -/
 
-/-- What `bytesToWord` needs of the state it runs from: its address slot and its target slot were
-allocated before it and differ, the run of at most 8 bytes from the address in the slot plus the
-offset is readable, and it ends below `2 ^ 64`. This is proof-only evidence. -/
+/-- What `bytesToWord` needs of the state it runs from. This is proof-only evidence. -/
 structure WordReadOk {w : Nat} (alloc : Alloc) (st : Flat.State w)
     (size src offset dst : Nat) : Prop where
   /-- the words are 64 bits wide -/
@@ -258,11 +256,8 @@ theorem orPiece (mem : Memory) (base o count : Nat) (fits : o + count ≤ 8) : B
     rw [readBytes_add, bytesToNat_append, readBytes_length, pow, Nat.mul_comm]
   rw [ofNat_or_shiftLeft lowLt (by omega), sum]
 
-/-- `bytesToWord` leaves in its target slot the little-endian number of the bytes it reads, and
-changes no other slot allocated before it. The proof runs the pieces in order: after the pieces
-that cover the first `c` bytes, the target holds the number of those bytes, and the next piece's
-bytes, shifted up by `8 * c` bits, are or-ed into it, which adds them because the number so far is
-below `2 ^ (8 * c)`. -/
+/-- `bytesToWord` leaves the little-endian number of the bytes it reads in its target slot and
+changes no other slot allocated before it: each piece's bytes are or-ed in above the rest. -/
 theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {code : Flat.Stmt}
     (lowered : bytesToWord size src offset dst alloc = .ok (code, after))
     {st : Flat.State w} (ok : WordReadOk alloc st size src offset dst) :
@@ -494,10 +489,8 @@ theorem Ends.loop_exit {body : Flat.Stmt} (ends : Ends ctx body st out)
   obtain ⟨fueled, fuel, e⟩ := ends
   refine ⟨?_, fuel + 1, ?_⟩ <;> rcases out with _ | ⟨_ | _, _⟩ <;> simp_all [loopExit, Flat.exec]
 
-/-- A `loop` whose body, from a state where `inv i` holds, either finishes an iteration by `br 0`
-to a state where `inv (i + 1)` holds, which it can do only while `i < count`, or ends some other
-way with an outcome `done` accepts, ends that way. The proof is by induction on the iterations
-left. -/
+/-- A `loop` whose body either runs an iteration by `br 0` from `inv i` to `inv (i + 1)` while
+`i < count`, or ends some other way that `done` accepts, ends that way. -/
 theorem Ends.loop {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
     (done : Flat.Outcome w → Prop) (count : Nat) (step : ∀ i st, i ≤ count → inv i st → (i < count ∧
     ∃ st', Ends ctx body st (.branch 0 st') ∧ inv (i + 1) st') ∨ ∃ out, Ends ctx body st out ∧ (∀
@@ -602,9 +595,8 @@ theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w}
     have : m ≠ n := fun eq => out (eq ▸ mem)
     simp only [Frame.set_slots, this, ite_false]; exact h.2 m out⟩
 
-/-- A run of pieces of a copy: the pieces of `count` bytes from offset `start` of the run, read
-through the address in slot `srcBase` plus `srcOffset` and written through the address in slot
-`dstBase` plus `dstOffset`, by way of slot `temp`. This is data. -/
+/-- The pieces of `count` bytes from offset `start` of a copy, read and written through address
+slots plus offsets by way of slot `temp`. This is data. -/
 structure PiecesRun where
   /-- the slot the bytes pass through -/
   temp : Nat
@@ -751,9 +743,7 @@ def CopyLoop.body (c : CopyLoop) : Flat.Stmt :=
     .bin c.src .add (.slot c.src) (.imm 8), .bin c.dst .add (.slot c.dst) (.imm 8),
     .bin c.counter .add (.slot c.counter) (.imm 1), .br 0]
 
-/-- What the loop needs of the state `st₀` it starts from: its address slots hold the run's
-addresses, its words lie inside the run, and its slots are distinct. This is proof-only
-evidence. -/
+/-- What the loop needs of the state `st₀` it starts from. This is proof-only evidence. -/
 structure CopyLoop.Ready {w : Nat} (copy : ByteCopy) (c : CopyLoop) (st₀ : Flat.State w) :
     Prop where
   /-- the words are 64 bits wide -/
@@ -769,9 +759,8 @@ structure CopyLoop.Ready {w : Nat} (copy : ByteCopy) (c : CopyLoop) (st₀ : Fla
   /-- the loop's slots are distinct -/
   distinct : c.temps.Nodup
 
-/-- The state `st` of the loop started from `st₀`, after `i` iterations: the first `8 * i` bytes
-are copied, the address slots and the counter have advanced `i` times, and no other slot has
-changed. This is proof-only evidence. -/
+/-- The state `st` of the loop started from `st₀` after `i` iterations. This is proof-only
+evidence. -/
 structure CopyLoop.At {w : Nat} (copy : ByteCopy) (c : CopyLoop) (st₀ st : Flat.State w)
     (i : Nat) : Prop where
   /-- the first `8 * i` bytes are copied -/
@@ -789,10 +778,8 @@ structure CopyLoop.At {w : Nat} (copy : ByteCopy) (c : CopyLoop) (st₀ st : Fla
   /-- no other slot has changed -/
   same : SameBut c.temps st₀.frame st.frame
 
-/-- The loop copies its words: from a state where it has made no iteration, it falls through to
-one where it has made them all. The body runs `Ends.loop`'s induction: while words are left, the
-test passes, the piece copies the next word and the addresses and the counter advance, so the body
-branches back by `br 0`, and once the test fails it leaves by `br 1`. -/
+/-- The loop copies its words: while words are left the body copies one and branches back, and
+then it leaves by `br 1`. -/
 theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State w}
     (ready : c.Ready copy st₀) (start : c.At copy st₀ st 0) : ∃ st', Reaches ctx
     (.block (.loop c.body)) st st' ∧ c.At copy st₀ st' c.words := by
@@ -876,9 +863,7 @@ structure CopySlots where
   /-- the offset from it -/
   dstOffset : Nat
 
-/-- What `copyBytes` needs of the state it runs from: its address slots were allocated before
-it and hold the copy's addresses, and the copy is one that can be made from the state's memory.
-This is proof-only evidence. -/
+/-- What `copyBytes` needs of the state it runs from. This is proof-only evidence. -/
 structure CopySlots.Ready {w : Nat} (alloc : Alloc) (st : Flat.State w) (slots : CopySlots)
     (copy : ByteCopy) : Prop where
   /-- the words are 64 bits wide -/
@@ -897,8 +882,7 @@ structure CopySlots.Ready {w : Nat} (alloc : Alloc) (st : Flat.State w) (slots :
   dstAt : (st.frame.slots slots.dst).toNat + slots.dstOffset = copy.dst
 
 /-- `copyBytes` writes the source's bytes over the destination and changes no slot allocated
-before it. A short run is a run of pieces, `PiecesRun.reaches`; a long one copies its 8-byte
-words in `CopyLoop.reaches` and then the bytes left as pieces. -/
+before it, copying a long run's 8-byte words in a loop first. -/
 theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : ByteCopy}
     {code : Flat.Stmt} (lowered : copyBytes copy.size slots.src slots.srcOffset slots.dst
     slots.dstOffset alloc = .ok (code, after)) (ready : slots.Ready alloc st copy) : ∃ st', Reaches
