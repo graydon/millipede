@@ -246,13 +246,16 @@ theorem BranchCheck.sound (pos : 0 < width) {fn fn' : Fn Nat} (ok : checkBranch 
   split at ok
   · rename_i header
     obtain ⟨labels, checked⟩ := checkBranchFrom_none_ok ok
-    simp only [Fn.run, Fn.entry, header.2.1]
-    cases setVals (setting.junk 0) fn.params args with
+    simp only [Fn.run, Fn.entry, header.2.1, header.2.2.2.1]
+    cases enterFrame mem setting.dataAddr fn.dataBytes with
     | none => rfl
-    | some vals =>
-      simp only [Option.map_some, Option.bind_some]
-      exact runSteps_branch_eq pos setting labels checked steps (fun _ _ _ _ hpc => by
-        simp at hpc)
+    | some entryMem =>
+      cases setVals (setting.junk 0) fn.params args with
+      | none => rfl
+      | some vals =>
+        simp only [Option.map_some, Option.bind_some]
+        rw [runSteps_branch_eq pos setting labels checked steps (fun _ _ _ _ hpc => by
+          simp at hpc)]
   · simp at ok
 
 /-- When `checkBranch` accepts, the new function returns exactly when the old one does, with the

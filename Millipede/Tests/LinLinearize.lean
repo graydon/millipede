@@ -9,10 +9,10 @@ meta import Millipede.Compile.LinSem
 # Tests of linearize
 
 Each test runs a hand-written Flat function under the Flat semantics and its linearized code
-under the Lin semantics, and compares the result words, the events, the cost and the bytes of a
-memory window. The functions use every form of Flat control: `ite`, `block`, `loop`, `br` out of
-an `ite`, out of a loop and out of two levels, `ret` from inside a loop, calls and system calls.
-Each `agrees` check evaluates, on one function, the premise and the conclusion of
+under the Lin semantics, and compares the result words, the events, the cost, the bytes where the
+data block was and the regions after the return. The functions use every form of Flat control:
+`ite`, `block`, `loop`, `br` out of an `ite`, out of a loop and out of two levels, `ret` from
+inside a loop, calls and system calls. Each `agrees` check evaluates, on one function, the premise and the conclusion of
 `Linearize.Correctness`, which `Linearize.correct` proves for every function.
 
 The suite catches a seeded bug: changing the `jnz` of `Linearize.stmt` to jump to the end label
@@ -28,9 +28,10 @@ open Millipede.Flat
 /-- The word width of the tests. -/
 abbrev width : Nat := 64
 
-/-- A memory with one writable region of 64 bytes at address 4096, holding 0x41 everywhere. -/
+/-- The caller's memory: one writable region of 64 bytes at address 1024, holding 0x41
+everywhere. The data block of the function under test is placed at 4096, outside it. -/
 def testMem : Memory :=
-  { bytes := fun _ => 0x41, regions := [{ base := 4096, size := 64, writable := true }] }
+  { bytes := fun _ => 0x41, regions := [{ base := 1024, size := 64, writable := true }] }
 
 /-- An oracle whose answer depends on the number of events so far. -/
 def testOracle : Oracle := fun world _ => { result := world.length + 7, bytesOut := [1, 2, 3] }
@@ -57,14 +58,16 @@ structure Summary where
   world : World
   /-- the cost charged by `tick` -/
   cost : Nat
-  /-- the bytes of the test region -/
+  /-- the bytes where the data block was -/
   bytes : List UInt8
+  /-- the regions of memory after the return -/
+  regions : List Region
   deriving DecidableEq, Repr
 
 /-- The summary of a returned run. -/
 def summarize (out : Returned width) : Summary :=
   { results := out.outcome.results.map (·.toNat), world := out.outcome.world, cost := out.cost,
-    bytes := out.outcome.mem.readBytes 4096 64 }
+    bytes := out.outcome.mem.readBytes 4096 64, regions := out.outcome.mem.regions }
 
 /-- The summary of a Flat run of `fn` on `args`, or `none` when it does not return. -/
 def flatRun (fn : Flat.Fn) (args : List Nat) : Option Summary :=
@@ -179,5 +182,13 @@ def fallsOff : Flat.Fn :=
 
 #guard (flatRun fallsOff []).map (·.cost) == some 3
 #guard agrees fallsOff []
+
+-- The return removes the region of the data block that the entry added.
+#guard (flatRun effects [0x636261]).map (·.regions) == some testMem.regions
+
+-- A data block placed over a region of the caller's memory is stuck in both semantics.
+#guard (sumTo.run testCtx 1000 1032 [] [BitVec.ofNat width 3] testMem) matches .stuck
+#guard ((Linearize.fn sumTo).run { testSetting with dataAddr := 1032 } [BitVec.ofNat width 3]
+  testMem [] 10000).isNone
 
 end Millipede.Tests.LinLinearize

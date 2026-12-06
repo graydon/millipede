@@ -22,7 +22,9 @@ calls and system calls mean what they mean in Flat, through `Millipede.Compile.S
 `tick` charges cost as in Flat.
 
 `step` gives the next configuration or `none` when the function is stuck, `runSteps` runs a
-number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`.
+number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`. A run adds the
+fresh writable region of the function's data block to memory at entry and removes it at return,
+as a run of Flat does.
 -/
 
 @[expose] public section
@@ -189,17 +191,31 @@ def runSteps (setting : Setting L width) (code : List (Instr L)) :
     | some config => runSteps setting code steps config
 
 /-- The state at a function's entry: the first instruction, the argument words in the parameter
-locations, the junk words of count 0 everywhere else, and the caller's memory and world. It is `none` when
-the number of arguments is not the number of parameters. -/
+locations, the junk words of count 0 everywhere else, the caller's memory with the fresh region of
+the data block at the setting's `dataAddr`, and the caller's world. It is `none` when the number
+of arguments is not the number of parameters or a region of the caller's memory overlaps the data
+block. -/
 def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) : Option (State L width) :=
-  (setVals (setting.junk 0) fn.params args).map fun vals =>
-    { pc := 0, vals, mem, world, cost := 0, calls := 0 }
+  (enterFrame mem setting.dataAddr fn.dataBytes).bind fun entryMem =>
+    (setVals (setting.junk 0) fn.params args).map fun vals =>
+      { pc := 0, vals, mem := entryMem, world, cost := 0, calls := 0 }
 
-/-- Run a function from its entry for at most `steps` instructions. -/
+/-- What the caller sees of a configuration: a return without the region of the function's data
+block, and a running state as it is. -/
+def Config.leave (dataAddr dataBytes : Nat) : Config L width → Config L width
+  | .running state => .running state
+  | .returned out =>
+    .returned { out with outcome := { out.outcome with
+                                      mem := leaveFrame out.outcome.mem dataAddr dataBytes } }
+
+/-- Run a function from its entry for at most `steps` instructions. A return removes the region
+of the data block that the entry added. -/
 def Fn.run (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) (steps : Nat) : Option (Config L width) :=
-  (fn.entry setting args mem world).bind fun state => runSteps setting fn.code steps (.running state)
+  (fn.entry setting args mem world).bind fun state =>
+    (runSteps setting fn.code steps (.running state)).map
+      (Config.leave setting.dataAddr fn.dataBytes)
 
 /-- A function called with `args` on `mem` and `world` runs from its entry to a `ret` that leaves
 `out`, with as many result words as the function has results. -/

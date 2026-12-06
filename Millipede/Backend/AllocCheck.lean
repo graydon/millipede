@@ -854,16 +854,17 @@ end Step
 arguments, and every slot live at the entry is a parameter. -/
 theorem entry_matches {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
     (checked : AllocChecked clobbers fn alloc) (src : Setting Nat width) (dst : Setting M width)
+    (sameAddr : dst.dataAddr = src.dataAddr)
     {args : List (Word width)} {mem : Memory} {world : World} {state : State Nat width}
     (h : fn.entry src args mem world = some state) :
     ∃ tstate, (alloc.apply fn).entry dst args mem world = some tstate ∧
       Matches alloc state tstate := by
-  simp only [Fn.entry, Option.map_eq_some_iff] at h
-  obtain ⟨vals, hset, rfl⟩ := h
+  simp only [Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+  obtain ⟨entryMem, entered, vals, hset, rfl⟩ := h
   obtain ⟨tvals, htset⟩ := setVals_isSome (dst.junk 0) (fn.params.map alloc.loc) args
     (by simpa using setVals_length hset)
-  refine ⟨{ pc := 0, vals := tvals, mem, world, cost := 0, calls := 0 },
-    by simp [Fn.entry, Allocation.apply, htset], ?_⟩
+  refine ⟨{ pc := 0, vals := tvals, mem := entryMem, world, cost := 0, calls := 0 },
+    by simp [Fn.entry, Allocation.apply, htset, sameAddr, entered], ?_⟩
   exact { pc := by simp, mem := rfl, world := rfl, cost := rfl, calls := rfl,
           vals := fun x hx =>
             setVals_map alloc.loc hset htset checked.paramsDistinct (checked.entryLive x hx) }
@@ -884,11 +885,14 @@ theorem AllocCheck.run_sim {clobbers : M → Bool} {fn : Fn Nat} {alloc : Alloca
   obtain ⟨checked, rfl⟩ := checkAlloc_ok ok
   simp only [Fn.run, Option.bind_eq_some_iff] at h
   obtain ⟨state, hentry, hrun⟩ := h
-  obtain ⟨tstate, htentry, m⟩ := entry_matches checked src dst hentry
+  rw [Option.map_eq_some_iff] at hrun
+  obtain ⟨inner, hrun, rfl⟩ := hrun
+  obtain ⟨tstate, htentry, m⟩ := entry_matches checked src dst agree.dataAddr hentry
   obtain ⟨steps', config', hrun', hm⟩ := runSteps_sim checked agree steps m hrun
-  refine ⟨steps', config', ?_, hm⟩
-  simp only [Fn.run, htentry, Option.bind_some]
-  exact hrun'
+  refine ⟨steps', config'.leave src.dataAddr fn.dataBytes, ?_, ?_⟩
+  · simp only [Fn.run, htentry, Option.bind_some, agree.dataAddr]
+    exact (congrArg (Option.map _) hrun').trans rfl
+  · cases inner <;> cases config' <;> simp_all [ConfigMatches, Config.leave]
 
 /-- When `checkAlloc` accepts the allocation of `fn` and gives `fn'`, whatever `fn` returns
 under the setting `src`, `fn'` returns under the setting `dst`, for every pair of settings that

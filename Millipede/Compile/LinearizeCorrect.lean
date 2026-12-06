@@ -530,12 +530,15 @@ theorem setVals_range' (vals : Nat → Word width) (start : Nat) (args : List (W
 
 /-- The entry state of a linearized function is the Lin state of Flat's entry state. -/
 theorem entry_eq (ctx : Flat.Ctx width) (flatFn : Flat.Fn) (dataAddr : Nat) (world : World)
-    (args : List (Word width)) (mem : Memory) (arity : args.length = flatFn.params) :
+    (args : List (Word width)) (mem entryMem : Memory) (arity : args.length = flatFn.params)
+    (entered : enterFrame mem dataAddr flatFn.dataBytes = some entryMem) :
     (fn flatFn).entry (setting ctx dataAddr) args mem world =
-      some (toLin { frame := Flat.Frame.entry args dataAddr, mem, world, cost := 0 } 0 0) := by
+      some (toLin { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }
+        0 0) := by
   have ranged := setVals_range' (fun _ => 0) 0 args
   simp only [Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero] at ranged
-  simp only [Lin.Fn.entry, fn, setting, List.range_eq_range', ← arity, ranged, Option.map_some,
+  simp only [Lin.Fn.entry, fn, setting, entered, Option.bind_some, List.range_eq_range',
+    ← arity, ranged, Option.map_some,
     toLin, Flat.Frame.entry, Option.some.injEq, Lin.State.mk.injEq, and_true, true_and]
   funext i
   split
@@ -562,13 +565,17 @@ theorem correct : Correctness := by
   · contradiction
   · next arity =>
     have arity : args.length = flatFn.params := by simpa using arity
+    split at ran
+    · contradiction
+    rename_i entryMem entered
     have distinct : (labelsOf (fn flatFn).code).Nodup := by
       simpa [fn, labelOf?] using (stmt_labels flatFn.body [] 0).2.1
     have bodyAt : At (fn flatFn).code 0 (stmt flatFn.body [] 0).code :=
       (At.self (fn flatFn).code).left
     have sim := exec_sim ctx dataAddr (fn flatFn).code distinct fuel flatFn.body [] 0
-      { frame := Flat.Frame.entry args dataAddr, mem, world, cost := 0 } 0 0 bodyAt rfl
-    have entry := entry_eq ctx flatFn dataAddr world args mem arity
+      { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 } 0 0 bodyAt
+      rfl
+    have entry := entry_eq ctx flatFn dataAddr world args mem entryMem arity entered
     split at ran
     · next vals st' outcome =>
       rw [outcome] at sim
@@ -576,7 +583,8 @@ theorem correct : Correctness := by
       · next count =>
         cases ran
         obtain ⟨steps, reach⟩ := sim
-        exact ⟨⟨steps, by simp [Lin.Fn.run, entry, reach]⟩, by simpa [fn] using count⟩
+        exact ⟨⟨steps, by rw [Lin.Fn.run, entry, Option.bind_some, reach]; rfl⟩,
+          by simpa [fn] using count⟩
       · contradiction
     · next st' outcome =>
       rw [outcome] at sim
@@ -589,7 +597,8 @@ theorem correct : Correctness := by
         obtain ⟨steps, reach⟩ := reach.trans (Reaches.single (finish := .returned
           { outcome := { results := [], mem := st'.mem, world := st'.world }, cost := st'.cost })
           (by simp [Lin.step, toLin, atRet, Lin.Operand.evalList]))
-        exact ⟨⟨steps, by simp [Lin.Fn.run, entry, reach]⟩, by simp [fn, noResults]⟩
+        exact ⟨⟨steps, by rw [Lin.Fn.run, entry, Option.bind_some, reach]; rfl⟩,
+          by simp [fn, noResults]⟩
       · contradiction
     all_goals contradiction
 

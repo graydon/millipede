@@ -167,27 +167,34 @@ def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Fram
   { slots := fun k => args.getD k 0, dataAddr }
 
 /-- Whether `dataAddr` is a placement of the data block of `fn` that the stack oracle may give:
-aligned, and with all of its bytes writable. A theorem about a pass holds for every placement
-for which this is true. -/
+aligned, and with no region of the caller's memory overlapping the block. A theorem about a pass
+holds for every placement. -/
 def Fn.placementOk (fn : Fn) (mem : Memory) (dataAddr : Nat) : Bool :=
-  dataAddr % fn.dataAlign == 0 && mem.writable dataAddr fn.dataBytes
+  dataAddr % fn.dataAlign == 0 && (enterFrame mem dataAddr fn.dataBytes).isSome
 
 /-- Run a function on its argument words from `world` and `mem`, with its data block at
-`dataAddr`. A wrong number of argument or result words, a body that falls off its end in a
-function with results, and a branch out of the body are stuck. -/
+`dataAddr`. The block is a fresh writable region added at entry and removed at return, as
+`enterFrame` and `leaveFrame` say, so the run is stuck when a region of `mem` overlaps it. A wrong
+number of argument or result words, a body that falls off its end in a function with results, and
+a branch out of the body are stuck. -/
 def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
   if args.length ≠ fn.params then .stuck else
-  let st : State width := { frame := Frame.entry args dataAddr, mem, world, cost := 0 }
+  match enterFrame mem dataAddr fn.dataBytes with
+  | none => .stuck
+  | some entryMem =>
+  let st : State width := { frame := Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }
   match exec ctx fuel fn.body st with
   | .ret vals st' =>
     if vals.length = fn.results then
-      .returned { outcome := { results := vals, mem := st'.mem, world := st'.world },
+      .returned { outcome := { results := vals, mem := leaveFrame st'.mem dataAddr fn.dataBytes,
+                               world := st'.world },
                   cost := st'.cost }
     else .stuck
   | .normal st' =>
     if fn.results = 0 then
-      .returned { outcome := { results := [], mem := st'.mem, world := st'.world },
+      .returned { outcome := { results := [], mem := leaveFrame st'.mem dataAddr fn.dataBytes,
+                               world := st'.world },
                   cost := st'.cost }
     else .stuck
   | .branch _ _ => .stuck
