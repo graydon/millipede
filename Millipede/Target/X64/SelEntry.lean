@@ -7,13 +7,20 @@ public import Millipede.Backend.LinStep
 /-!
 # Moves on the machine and the prologue
 
-The first part proves that the code `parallelMove` gives runs on the machine as the moves say,
-when the moves name registers and words of the frame addressed from `rsp`. `parallelMove_runs`
-says that every destination ends holding its source's word from before the first move, and that
-every other register but the temporary and the scratch register, and every byte outside the
-destination words, keep their values. It rests on `parallelMoveGo_correct`, on
-`parallelMoveGo_reads`, which says that the ordered moves read only words already known, and on
-`movesCode_runs`, which runs the code of a sequence of moves one move at a time.
+`selectEntry` proves `SelectEntry.Statement`: from an entry under the C convention, the prologue
+of a selected function runs in `stepCode` to the first pattern, with `rsp` within the call's
+stack before each instruction, and leaves a state that agrees with Lin's entry state.
+`head_run` runs `push rbp`, `mov rbp, rsp`, the pushes of the saved registers with `pushes_run`,
+and the reservation of the body. `params_run` runs the parameter moves, and `entry_agrees`
+checks each part of `Agrees` against what the two runs leave.
+
+The parameter moves rest on `parallelMove_runs`, which the call and return patterns use too: the
+code `parallelMove` gives, for moves between registers and words of the frame addressed from
+`rsp`, leaves every destination holding its source's word from before the first move, and writes
+nothing but the destinations, the temporary and the scratch register. It rests on
+`parallelMoveGo_correct`, on `parallelMoveGo_reads`, which says that the ordered moves read only
+words already known, and on `movesCode_runs`, which runs the code of a sequence of moves one move
+at a time with `moveTo_runs`.
 -/
 
 @[expose] public section
