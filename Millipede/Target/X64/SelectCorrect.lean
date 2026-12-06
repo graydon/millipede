@@ -3,6 +3,7 @@ module
 public import Millipede.Target.X64.Emit
 public import Millipede.Target.X64.SelRun
 public import Millipede.Compile.LinSem
+public import Millipede.Backend.Realise
 
 /-!
 # The correctness of selection
@@ -35,6 +36,8 @@ machine, whose call of a C function and whose system calls are each one step.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Machine runs -/
@@ -48,27 +51,6 @@ def stepN (env : MachEnv) : Nat → MachState → Option MachState
 def rspMem (disp : Nat) : Mem := { base := .rsp, disp := disp }
 
 /-! ## Placing code -/
-
-/-- A piece of loaded code: its address and its bytes. This is data. -/
-structure CodePiece where
-  /-- the address of the first byte -/
-  base : Nat
-  /-- the bytes -/
-  bytes : List UInt8
-  deriving DecidableEq, Repr, Inhabited
-
-/-- Where a function's code sits, what its calls reach, and the code of the program as the loader
-placed it. This is data the linker and loader fix. -/
-structure Placement where
-  /-- the address of the function's first byte -/
-  codeBase : Nat
-  /-- the address of each symbol the function may call -/
-  symbolAddr : String → Option Nat
-  /-- the stack bytes a call of each symbol may use below the caller's `rsp`, its return address
-  included -/
-  symbolStack : String → Nat
-  /-- the pieces of code loaded in memory: this function's and its callees' -/
-  code : List CodePiece := []
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
 symbol's address plus the addend, less the address of the field, as a signed 32-bit number. It
@@ -137,21 +119,6 @@ structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (
   stackRoom : need ≤ rsp.toNat ∧ state.mem.writable (rsp.toNat + 8 - need) need = true
   /-- the stack does not reach the end of the address space -/
   noWrap : rsp.toNat + 8 < 2 ^ 64
-
-/-- Lin's view of the machine's memory: outside the `hidden` addresses Lin's bytes are the
-machine's, Lin can access no hidden address, and every address Lin may read or write the machine
-may read or write. This is proof-only evidence. -/
-structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
-  /-- the bytes agree outside the hidden addresses -/
-  agree : ∀ addr, hidden addr = false → machMem.bytes addr = linMem.bytes addr
-  /-- Lin reads only what the machine reads, and nothing hidden -/
-  readable : ∀ addr, linMem.readable addr 1 = true →
-    machMem.readable addr 1 = true ∧ hidden addr = false
-  /-- Lin writes only what the machine writes -/
-  writable : ∀ addr, linMem.writable addr 1 = true → machMem.writable addr 1 = true
-
-/-- Whether an address lies in `[low, low + count)`. -/
-def inRange (low count addr : Nat) : Bool := low ≤ addr && addr < low + count
 
 /-- The machine state a call returns in, from the entry state `entry` with `rsp` at `rsp`: back at
 the return address with `rsp` popped, `rbp` and the callee-saved registers as at entry, the result
@@ -232,14 +199,6 @@ def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
 def dataAddrAt (frame : Frame) (rsp : BitVec 64) : Nat :=
   rsp.toNat + 8 - frame.stackBytes + frame.dataOffset
 
-/-- The caller's memory with the bytes of the data block taken from the machine's memory at
-entry. Those bytes lie in the stack below the caller's `rsp`, which the caller's memory does not
-constrain, and Lin's entry adds the block's region over them, so a read of the block before a
-write gives the word the machine reads. -/
-def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
-  { linMem with bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a
-                                  else linMem.bytes a }
-
 /-- The meaning a Lin function gives a call from `rsp` on the machine memory `machMem`: Lin, with
 calls clobbering the caller-saved registers, runs the function with its data block where the
 selected frame puts it, holding the machine's bytes there. Lin's entry adds the block's region
@@ -254,16 +213,6 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
                   clobbered := X64.regConv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
-
-/-- The symbols the `call` instructions of Lin code name, in order. -/
-def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
-  code.filterMap fun | .call sym _ _ => some sym | _ => none
-
-/-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
-theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
-    {args : List (Lin.Operand L)} {dsts : List L} (found : code[pc]? = some (.call sym args dsts)) :
-    sym ∈ callSyms code :=
-  List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
 
 /-! ## Calls of C -/
 

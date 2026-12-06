@@ -27,6 +27,7 @@ call environment means what `cCallMeaning` gives, which the checks evaluate on s
 namespace Millipede.X64.Tests.SelectExample
 
 open Millipede.Tests.SelectSamples
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-- Where the examples place their code and `c_triple`. -/
 def placement : Placement :=

@@ -24,6 +24,8 @@ world, as `CalleesRealise.appends` says.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-! ## Facts about the pieces' records -/

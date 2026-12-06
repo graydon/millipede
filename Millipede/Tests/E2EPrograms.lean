@@ -35,21 +35,30 @@ namespace Millipede.Tests.E2E
 
 open Millipede.Core
 
-/-- A program of the test: its entry, its units, each compiled by `Driver.compileUnit` against
-the declarations of the units before it, and the source meanings of its functions, extended one
-module at a time in link order. This is data. -/
+/-- A program of the test: its entry, how its units are compiled for a toolchain, each module on its
+own by `Driver.compileUnit` against the declarations of the units before it, and the source
+meanings of its functions, extended one module at a time in link order. This is data. -/
 structure TestProgram where
   /-- the entry -/
   entry : Link.ProgramEntry
-  /-- the units in link order, or the message of the compile that refused -/
-  units : Except String (List CompiledUnit)
+  /-- the units in link order for a toolchain, or the message of the compile that refused -/
+  compile : Toolchain → Except String (List CompiledUnit)
   /-- the source meanings under each oracle -/
   meaning : Oracle → Core.Env
+
+/-- The units of a program for a toolchain. -/
+def TestProgram.unitsFor (program : TestProgram) (toolchain : Toolchain) :
+    Except String (List CompiledUnit) :=
+  program.compile toolchain
+
+/-- The units of a program for x86-64 Linux. -/
+def TestProgram.units (program : TestProgram) : Except String (List CompiledUnit) :=
+  program.compile X64.linuxToolchain
 
 /-- A program of one module that imports nothing. -/
 def TestProgram.single (entry : Link.ProgramEntry) (module : Core.Module) : TestProgram where
   entry := entry
-  units := (Driver.compileUnit X64.linuxToolchain [] module).map ([·])
+  compile toolchain := (Driver.compileUnit toolchain [] module).map ([·])
   meaning oracle := Link.moduleEnv .w64 oracle (fun _ _ _ => none) module
 
 /-- `init` of `countdown`: `*root := 40`. -/
@@ -232,23 +241,16 @@ def multiModule : Core.Module :=
 def counterUnit : Except String CompiledUnit :=
   Driver.compileUnit X64.linuxToolchain [] counterModule
 
-/-- The unit of `twice`, compiled against `counter`'s interface alone. -/
-def twiceUnit : Except String CompiledUnit := do
-  let counter ← counterUnit
-  Driver.compileUnit X64.linuxToolchain counter.interface.exports twiceModule
-
-/-- The unit of `multi`, compiled against the interfaces of `counter` and `twice`. -/
-def multiUnit : Except String CompiledUnit := do
-  let counter ← counterUnit
-  let twice ← twiceUnit
-  Driver.compileUnit X64.linuxToolchain (counter.interface.exports ++ twice.interface.exports)
-    multiModule
-
 /-- The program `multi`, linked from the three units, whose source meanings extend one module at
 a time in link order. -/
 def multi : TestProgram where
   entry := { name := "multi", root := .u64, init := "multi_init", step := "multi_step" }
-  units := do return [← counterUnit, ← twiceUnit, ← multiUnit]
+  compile toolchain := do
+    let counter ← Driver.compileUnit toolchain [] counterModule
+    let twice ← Driver.compileUnit toolchain counter.interface.exports twiceModule
+    let multi ← Driver.compileUnit toolchain
+      (counter.interface.exports ++ twice.interface.exports) multiModule
+    return [counter, twice, multi]
   meaning oracle :=
     let counter := Link.moduleEnv .w64 oracle (fun _ _ _ => none) counterModule
     let twice := Link.moduleEnv .w64 oracle counter twiceModule

@@ -587,7 +587,7 @@ theorem FrameAt.callerHidden_hidden {frameAt : FrameAt} {frame : Frame} {a : Nat
   simp [FrameAt.hidden, outside, caller]
 
 /-- Every byte of a run Lin may write is visible to Lin. -/
-theorem MemView.writable_visible {linMem machMem : Memory} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.writable_visible {linMem machMem : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) {addr count : Nat}
     (writable : linMem.writable addr count = true) {a : Nat} (low : addr ≤ a)
     (high : a < addr + count) : hidden a = false := by
@@ -604,7 +604,7 @@ theorem Memory.readable_byte {mem : Memory} {addr count i : Nat}
 
 /-- **A load Lin makes reads the same word on the machine**, when Lin's memory is a view of the
 machine's and every byte is defined. -/
-theorem MemView.loadAt {linMem : Memory} {mach : MachState} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.loadAt {linMem : Memory} {mach : MachState} {hidden : Nat → Bool}
     (view : MemView linMem mach.mem hidden) (defined : ∀ a, mach.undef a = false)
     {count addr : Nat} {value : BitVec 64} (load : loadWord 64 linMem count addr = some value) :
     mach.loadAt count addr = some (some value) := by

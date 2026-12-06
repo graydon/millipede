@@ -23,3 +23,5 @@ public import Millipede.Tests.BorrowHoles
 public import Millipede.Tests.Meta
 public import Millipede.Tests.BorrowHolesRandom
 public import Millipede.Tests.LowerSimCheck
+public import Millipede.Tests.A64Samples
+public import Millipede.Tests.A64

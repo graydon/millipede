@@ -44,6 +44,26 @@ structure ObjectFormat where
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
 
+/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for it:
+the entry and each segment's address and memory size in 64 bits, the program headers in 16 bits
+and each segment's bytes below `2^47`. -/
+def imageFits (image : Obj.Image) : Bool :=
+  decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
+    image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
+      decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
+
+/-- The object format of Linux on a machine: ELF64 objects and executables for the machine,
+Millipede's linker, which refuses an image whose numbers do not fit an ELF executable, and the
+loader model of Linux. -/
+def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
+  writeObject := Elf.relocatableBytes
+  link objects opts := do
+    let image ← Linker.link objects { opts with machine }
+    if !imageFits image then throw "link: the image does not fit the fields of an executable"
+    return image
+  writeExecutable := Elf.executableBytes
+  load := Loader.load machine
+
 /-- What the reactor's entry code needs to know of a program: the symbols of `init` and `step`,
 and the size of the root in bytes. This is data. -/
 structure ReactorStub where

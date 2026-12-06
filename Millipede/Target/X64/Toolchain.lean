@@ -32,28 +32,6 @@ namespace X64
 
 open Millipede.Backend (roundUp16)
 
-/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for it:
-the entry and each segment's address and memory size in 64 bits, the program headers in 16 bits
-and each segment's bytes below `2^47`. -/
-def imageFits (image : Obj.Image) : Bool :=
-  decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
-    image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
-      decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
-
-/-- Millipede's linker, refusing an image whose numbers do not fit an ELF executable. -/
-def linkElf (objects : List Obj.Object) (opts : Linker.LinkOptions) : Except String Obj.Image := do
-  let image ← Linker.link objects opts
-  if !imageFits image then throw "link: the image does not fit the fields of an executable"
-  return image
-
-/-- The object format of x86-64 Linux: ELF64 objects and executables, Millipede's linker, and
-the loader model of Linux. -/
-def elfFormat : ObjectFormat where
-  writeObject := Elf.relocatableBytes
-  link objects opts := linkElf objects { opts with machine := .x86_64 }
-  writeExecutable := Elf.executableBytes
-  load := Loader.load .x86_64
-
 /-- The bytes the reactor's frame reserves for the root below its saved `rbp`: the root rounded
 up to 16 bytes, and 8 more, so that `rsp` is aligned to 16 bytes at each call. -/
 def rootReserve (rootBytes : Nat) : Nat := roundUp16 rootBytes + 8
@@ -112,7 +90,7 @@ def linuxToolchain : Toolchain where
   allocate := Backend.run regConv
   emit := emitModule
   frameBytes := fun fn => (Frame.ofFn fn).stackBytes
-  objectFormat := elfFormat
+  objectFormat := .elf .x86_64
   entrySymbol := "_start"
   entryStub := reactorObject
   stubStack := reactorStack

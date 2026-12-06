@@ -414,7 +414,7 @@ theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat
   exact Memory.writeNat_bytes_apart _ _ ha
 
 /-- A view of memory with more addresses hidden is still a view. -/
-theorem MemView.hide {linMem machMem : Memory} {hidden more : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.hide {linMem machMem : Memory} {hidden more : Nat → Bool}
     (view : MemView linMem machMem hidden)
     (moreHidden : ∀ a, more a = true → linMem.readable a 1 = true → False) :
     MemView linMem machMem (fun a => hidden a || more a) where
@@ -427,7 +427,7 @@ theorem MemView.hide {linMem machMem : Memory} {hidden more : Nat → Bool}
   writable := view.writable
 
 /-- A view of memory survives a change of hidden bytes that keeps the regions. -/
-theorem MemView.of_hidden_change {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
+theorem _root_.Millipede.Backend.MemView.of_hidden_change {linMem machMem machMem' : Memory} {hidden : Nat → Bool}
     (view : MemView linMem machMem hidden) (regions : machMem'.regions = machMem.regions)
     (bytes : ∀ a, hidden a = false → machMem'.bytes a = machMem.bytes a) :
     MemView linMem machMem' hidden where

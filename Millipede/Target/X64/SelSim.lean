@@ -24,6 +24,8 @@ joins them.
 
 namespace Millipede.X64
 
+open Millipede.Backend
+
 open Millipede.Lin (Loc)
 
 /-- Where the running function's frame is on the machine and what Lin may not see. This is data
