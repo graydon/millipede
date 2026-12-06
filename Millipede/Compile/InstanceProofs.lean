@@ -131,13 +131,14 @@ end InstanceBuild
 
 /-- **A successful compile of an instance gives an `InstanceBuild`**, and the unit declares the
 instance by its declaration alone. The proof unfolds each check of `compileInstance` and keeps the
-branch that does not throw. -/
+branch that does not throw. The unit also lists the C functions the instance calls. -/
 theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
     {owner : CompiledUnit} {request : Core.Instance} {unit : CompiledUnit}
     (compiles : compileInstance toolchain known owner request = .ok unit) :
     ∃ build : InstanceBuild toolchain known owner request,
       unit = { object := build.parts.object,
-               interface := { name := build.promised.name, exports := [build.promised] } } := by
+               interface := { name := build.promised.name, exports := [build.promised] },
+               cImports := cImports build.parts.rewritten } := by
   -- a stage that gives a value gives it without the stage's name
   have stageOk : ∀ {α : Type} {name : String} {result : Except String α} {value : α},
       stage name result = .ok value → result = .ok value := by
@@ -170,6 +171,7 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   split at compiles
   rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i knownOk
+  split at compiles; · cases compiles
   simp only [Except.ok.injEq] at compiles
   subst compiles
   refine ⟨{ generic, held, decl, declared, sameSig, promised,

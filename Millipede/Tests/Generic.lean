@@ -245,6 +245,54 @@ def instanceObjects (units : List CompiledUnit) : Option (List Obj.Object) :=
       (unrelated.interface.exports ++ a.interface.exports) a fillWords).toOption.isNone
   | _ => false
 
+/-- `u (x : UInt64) : UInt64`, which calls the C function `cbar`, so its bounds are unknown. -/
+def cbarCaller : Fn where
+  name := "u"
+  sig := ⟨[.u64], .u64⟩
+  body := .call (.externC "cbar") ⟨[.u64], .u64⟩ [.var 0]
+
+/-- `cx (a : &mut Arr UInt64 n)`, generic over `n`, which calls the C function `cfoo` and `u`, so
+its declaration's bounds are unknown too. -/
+def cCaller : Fn where
+  name := "cx"
+  sig := ⟨[.ref true (.arr .u64 (sizeN 0))], .unit⟩
+  params := [.size "n"]
+  body := .letIn .u64 (.call (.externC "cfoo") ⟨[.u64], .u64⟩ [.lit .u64 1]) <|
+    .letIn .u64 (.call (.fn "u") ⟨[.u64], .u64⟩ [.lit .u64 2]) (.atom .unit)
+
+/-- A Millipede function named `cfoo`, which the C call of `cx` must not reach. -/
+def cfooFn : Fn := { name := "cfoo", sig := ⟨[.u64], .u64⟩, body := .atom (.var 0) }
+
+/-- The instance of `cx` at 4. -/
+def cx4 : Instance := { generic := "cx", args := [.size 4] }
+
+/-- The link of a program whose instance of `cx` calls `cfoo`, which a Millipede unit declares,
+or the empty string when the link succeeds. -/
+def cCallLink : String :=
+  let link : Except String Link.Build := do
+    -- an object that defines `cbar` as C code, declaring nothing
+    let cbar ← Driver.compileUnit X64.linuxToolchain []
+      { name := "Cb", fns := [{ cfooFn with name := "cbar" }], imports := [] }
+    let c : CompiledUnit := { object := cbar.object, interface := { name := "c", exports := [] } }
+    let m ← Driver.compileUnit X64.linuxToolchain [] { name := "M", fns := [cfooFn], imports := [] }
+    let u ← Driver.compileUnit X64.linuxToolchain [] { name := "U", fns := [cbarCaller], imports := [] }
+    let a ← Driver.compileUnit X64.linuxToolchain u.interface.exports
+      { name := "A", fns := [cCaller], imports := [("u", ⟨[.u64], .u64⟩)] }
+    let caller : Fn := { name := "b_f", sig := ⟨[.ref true (.arr .u64 4)], .unit⟩,
+                         body := .call (.fn cx4.symbol) ⟨[.ref true (.arr .u64 4)], .unit⟩ [.var 0] }
+    let b ← Driver.compileUnit X64.linuxToolchain a.interface.exports
+      { name := "B", fns := [caller], imports := [], instances := [cx4] }
+    let units ← Driver.withInstances X64.linuxToolchain [c, m, u, a, b]
+    Link.linkUnits X64.linuxToolchain units
+      { name := "p", root := .arr .u64 4, init := "b_f", step := "b_f" }
+  match link with
+  | .error message => message
+  | .ok _ => ""
+
+-- the unit of an instance lists the C functions its body calls, so a C call that a Millipede
+-- unit's symbol would answer is refused at the link
+#guard cCallLink = "link: cfoo is called as a C function, but a Millipede unit defines it"
+
 -- the symbols of instances differ when an argument differs and agree when all agree
 #guard fillWords.symbol ≠ fillBytes.symbol
 #guard fillWords.symbol = (Instance.mk "gA_fill" [.type .u64, .size 4]).symbol

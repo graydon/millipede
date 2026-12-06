@@ -12,10 +12,8 @@ says, which `X64.Realises` makes precise for x86-64. This file holds the step th
 theorems: when every symbol a part calls is defined by an earlier part or is a C function whose
 realisation is trusted, every part realises its declaration.
 
-`realise_parts` is that theorem, for parts in any order of definition. `realise_modules` applies
-it to modules, each a list of parts that may call parts of earlier modules, so the theorem of a
-module and the linker's theorem have the same shape. Both are generic in what realisation means,
-so they serve every level at which the program is composed.
+`realise_parts` is that theorem, for parts in any order of definition. It is generic in what
+realisation means, so it serves every level at which the program is composed.
 -/
 
 @[expose] public section
@@ -75,15 +73,5 @@ theorem realise_parts {Realises : String → Prop} {trusted : String → Prop}
   intro part member
   obtain ⟨index, found⟩ := List.getElem?_of_mem member
   exact below (index + 1) index part (by omega) found
-
-/-- Every part of every module realises its declaration, when the modules' parts in link order
-are in order. A module's theorem assumes that its imports realise their declarations, and
-linking the modules in order discharges each import by the theorem of an earlier module or by
-trust in a C function. -/
-theorem realise_modules {Realises : String → Prop} {trusted : String → Prop}
-    {modules : List (List PartInfo)} (compose : PartsCompose Realises trusted modules.flatten) :
-    ∀ module ∈ modules, ∀ part ∈ module, Realises part.sym :=
-  fun _ moduleMember _ partMember =>
-    realise_parts compose _ (List.mem_flatten.mpr ⟨_, moduleMember, partMember⟩)
 
 end Millipede.Link

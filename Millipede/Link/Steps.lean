@@ -30,13 +30,6 @@ namespace Millipede.Link
 
 /-! ## Meanings extended by functions -/
 
-/-- Extending meanings by a list of functions and then by another is extending them by both. -/
-theorem extendEnv_append (width : Core.Width) (oracle : Oracle) (before : Core.Env)
-    (first second : List Core.Fn) :
-    extendEnv width oracle before (first ++ second) =
-      extendEnv width oracle (extendEnv width oracle before first) second := by
-  simp [extendEnv, List.foldl_append]
-
 /-- Extending meanings by functions none of which is named `sym` keeps the meaning of `sym`. -/
 theorem extendEnv_not_mem {width : Core.Width} {oracle : Oracle} {sym : String} :
     ∀ {before : Core.Env} {fns : List Core.Fn}, sym ∉ fns.map (·.name) →
@@ -79,8 +72,7 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
       extendEnv width oracle (fun s => if s = fn.name then
         fn.meaning { width, env := earlier, oracle } else earlier s) (fns.drop (index + 1)) := by
     conv => lhs; rw [split]
-    rw [extendEnv_append]
-    rfl
+    simp only [extendEnv, List.foldl_append, List.foldl_cons]; rfl
   have distinct' := distinct
   rw [split, List.map_append, List.nodup_append, List.map_cons, List.nodup_cons] at distinct'
   obtain ⟨-, ⟨notLater, -⟩, disjoint⟩ := distinct'
@@ -113,9 +105,9 @@ def stepNames (steps : List CompileStep) : List String :=
   steps.flatMap fun step => step.module.fns.map (·.name)
 
 /-- The compiles of a program, in link order, as `Separate` makes them: each module compiles
-against declarations of the units before it, the units are the program's, and the source
-meanings extend one module at a time. This is proof-only evidence. -/
-structure Steps (toolchain : Toolchain) (meaning : Oracle → Core.Env) (units : List CompiledUnit)
+against declarations of the units before it, and the units are the program's. This is
+proof-only evidence. -/
+structure Steps (toolchain : Toolchain) (units : List CompiledUnit)
     (steps : List CompileStep) : Prop where
   /-- each module compiles against declarations of the units before it -/
   compile : ∀ (index : Nat) (step : CompileStep), steps[index]? = some step →
@@ -169,7 +161,7 @@ module is an earlier one's, so the earlier functions' meanings stay and `extendE
 the new ones. -/
 theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
     {units : List CompiledUnit} (separate : Separate toolchain meaning units) :
-    ∃ steps, Steps toolchain meaning units steps ∧
+    ∃ steps, Steps toolchain units steps ∧
       ((declaredSymbols units).Nodup → StepsMean toolchain.width meaning steps) := by
   induction separate with
   | empty =>
@@ -189,18 +181,10 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
       · rw [List.getElem?_append_left lt] at found
         rw [List.take_append_of_le_length (Nat.le_of_lt lt)]
         exact compile index s found
-      · rw [List.getElem?_append_right ge] at found
-        have atEnd : index - steps.length = 0 := by
-          cases h : index - steps.length with
-          | zero => rfl
-          | succ _ => simp [h] at found
-        rw [atEnd] at found
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-        subst found
-        have taken : (steps ++ [step]).take index = steps := by
-          rw [show index = steps.length by omega]
-          exact List.take_append_length
-        rw [taken, ← unitsAre]
+      · obtain ⟨atEnd, rfl⟩ : index = steps.length ∧ s = step := by
+          rw [List.getElem?_append_right ge] at found
+          cases h : index - steps.length <;> simp_all <;> omega
+        rw [atEnd, List.take_append_length, ← unitsAre]
         exact after
     · -- the new module's names are distinct and none is an earlier one
       have names := Driver.compileUnit_names after.concrete after.compiled
@@ -274,21 +258,16 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     · rename_i none
       have := List.filterMap_eq_nil_iff.mp
         (List.flatMap_eq_nil_iff.mp none unit member) sym imported
-      by_cases declared : sym ∈ declaredSymbols units
-      · simp [declared] at this
-      · refine ⟨declared, ?_⟩
-        have notContained : (declaredSymbols units).contains sym = false := by simpa using declared
-        simp only [notContained, Bool.false_eq_true, ↓reduceIte] at this
-        simpa using this
+      by_cases declared : sym ∈ declaredSymbols units <;> simp_all
     · cases checked
   · simp [distinct] at checked
 
 /-- **A linked program of Millipede modules calls no C function.** When the units of a program's
 compiles link, each unit lists no C function: a C function must be defined by some unit's object,
 which defines only what the unit declares, and must be declared by no unit. -/
-theorem Steps.noC {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+theorem Steps.noC {toolchain : Toolchain}
     {units : List CompiledUnit} {steps : List CompileStep}
-    (compiles : Steps toolchain meaning units steps) {entry : ProgramEntry} {built : Build}
+    (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
     (links : linkUnits toolchain units entry = .ok built) :
     ∀ step ∈ steps, step.unit.cImports = [] := by
   intro step member

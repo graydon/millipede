@@ -178,8 +178,9 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
-  | some { interface, unproved, object := some object, generics, instances, imports, .. } =>
-    return ({ interface, object, generics, instances, imports }, unproved)
+  | some { interface, unproved, object := some object, generics, instances, cImports, imports,
+      .. } =>
+    return ({ interface, object, generics, instances, cImports, imports }, unproved)
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩

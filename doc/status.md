@@ -45,11 +45,14 @@ Four are claims of the composition, which `doc/claims/link.md` lists with what b
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
   the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
 - `Millipede.Link.Pending.Typed.Statement` says that a function that passes the checks gives
-  results whose encodings fit the spans and words a call passes them in, when its callees do.
+  results whose encodings fit the spans and words a call passes them in, and no reference when
+  passed none, when its callees do. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the roots of the source
+  reactor's runs of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.UnitBuilt.Statement` says that the compile of one module, in a setting
   that places its code and gives its symbols their declarations and meanings, gives its
   functions compiled and placed at their symbols' addresses with the stacks and costs of their
-  declarations.
+  declarations. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the parts that
+  do not depend on placement on every function of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.Built.Statement` says that the link and the loader place each module's
   code at its symbols' addresses, give its symbols the signatures, stacks and costs of their
   declarations, and place the reactor's code at the entry. Its evidence is
@@ -80,7 +83,9 @@ symbol that two units declare and each function calls only functions before it.
 `Millipede.Link.Steps.noC` proves that no unit of a linked program calls C, because `linkUnits`
 refuses a C function that no object defines or that a unit declares, and the object of a
 compiled unit defines only what the unit declares. `Millipede.Link.UnitBuild.fnFacts` gives each
-function the checks `lower` assumes, which the compile runs again after the inliner.
+function the checks `lower` assumes, which the compile runs again after the inliner, and the
+agreement of each of its system calls with the model, which `Millipede.Driver.linuxAgrees_sound`
+proves from the compile's check.
 `Millipede.Link.reactorCode_holds` gives from these the code of `init` and `step` that
 `Millipede.Link.reactorSim` needs to prove that the machine simulates the source reactor. The
 reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
@@ -107,7 +112,8 @@ calls C, directly or through a callee, has a declaration marked unbounded, and a
 `init` or `step` is unbounded has no stack or step bound. The x86-64 machine model has no
 entries of C functions, so the headline theorem covers only programs that call no C: the units
 `Separate` compiles are all Millipede modules, and `Steps.noC` shows that the link leaves them no
-C function to call. The link refuses a symbol two units declare, a C function that no object
+C function to call. It covers programs of concrete modules, which define no generic function and
+call no instance, because `Separate` does not list the units of instances. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
 fields.
