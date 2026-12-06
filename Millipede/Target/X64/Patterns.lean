@@ -462,13 +462,17 @@ def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
   | .reg r => !reservedRegs.contains r
   | .stack n => n < fn.stackSlots
 
+/-- The selection context of a Lin function: its frame, its liveness, and the first label its
+code does not use. -/
+def SelCtx.ofFn (fn : Lin.Fn (Loc Reg)) : SelCtx :=
+  { name := fn.name, frame := Frame.ofFn fn, live := liveInfo fn,
+    freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1 }
+
 /-- Select a Lin function: check its locations and its liveness, lay out its frame, and emit its
 prologue and the pattern of each instruction. -/
 def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := do
   let frame := Frame.ofFn fn
-  let labels := fn.code.flatMap instrLabels
-  let ctx : SelCtx :=
-    { name := fn.name, frame, live := liveInfo fn, freshBase := labels.foldr max 0 + 1 }
+  let ctx := SelCtx.ofFn fn
   if let some loc := (usedLocsOf fn).find? (!locOk fn ·) then
     ctx.refuse s!"the location {repr loc}, which is reserved or outside the spill slots"
   if fn.results > resultRegs.length then

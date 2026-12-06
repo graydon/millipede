@@ -8,3 +8,4 @@ public import Millipede.Target.X64.SelRun
 public import Millipede.Target.X64.SelectCorrect
 public import Millipede.Target.X64.SelLemmas
 public import Millipede.Target.X64.SelMoves
+public import Millipede.Target.X64.SelSim

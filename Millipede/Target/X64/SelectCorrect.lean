@@ -79,6 +79,8 @@ structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (byt
   fetchable : executable env placement.codeBase bytes.length = true
   /-- no address the machine may write holds them -/
   readOnly : ∀ i, i < bytes.length → mem.writable (placement.codeBase + i) 1 = false
+  /-- the bytes end below the end of the address space -/
+  noWrap : placement.codeBase + bytes.length < 2 ^ 64
 
 /-- The stack bytes one call of a selected function may use below its caller's `rsp`: its own
 frame and the most that any call it makes uses below that. -/

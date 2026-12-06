@@ -1,0 +1,229 @@
+module
+
+public import Millipede.Target.X64.AsmRuns
+
+/-!
+# The simulation of Lin by selected code
+
+The pieces `Select.Statement` splits into. While a selected function runs, a machine state
+agrees with a Lin state, `Agrees`, when every location live at Lin's next instruction holds its
+Lin word in its spot, `rsp` is the body's, Lin's memory is a view of the machine's that hides the
+private part of the frame, the events are the same, and the saved registers and return address
+are as the prologue left them.
+
+`SelectStep.Statement` says that the pattern of an instruction that neither calls nor returns
+takes an agreeing state to one that agrees after Lin's step, running the selected instructions
+with `stepCode` from the start of the pattern to the start of the pattern Lin goes to next.
+`SelectEntry.Statement`, `SelectCall.Statement` and `SelectReturn.Statement` say the same of the
+prologue, of calls and system calls, and of returns, on the machine itself, and
+`SelectCompose.Statement` says that these, with `assembledRuns`, give `Select.Statement`. `Millipede.Tests.SelectSim` checks `Agrees` at every instruction of whole
+runs of the samples that make no call.
+-/
+
+@[expose] public section
+
+namespace Millipede.X64
+
+open Millipede.Lin (Loc)
+
+/-- Where the running function's frame is on the machine and what Lin may not see. This is data
+fixed by the function's entry. -/
+structure FrameAt where
+  /-- `rsp` in the body, the lowest address of the frame -/
+  rsp : BitVec 64
+  /-- `rsp` before the caller's `call`, the address above the return address -/
+  top : Nat
+  /-- the addresses the caller hides from Lin -/
+  callerHidden : Nat → Bool
+  /-- the machine's bytes at entry -/
+  entryBytes : Nat → UInt8
+  /-- the bytes of the saved registers, the saved `rbp` and the return address, as the prologue
+  leaves them -/
+  saved : Nat → UInt8
+
+/-- Whether an address is in the data block of the frame. -/
+def FrameAt.inData (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
+  inRange (frameAt.rsp.toNat + frame.dataOffset) frame.dataBytes addr
+
+/-- The addresses Lin may not see while the function runs: those the caller hides, and the stack
+below the caller's `rsp` except the data block. -/
+def FrameAt.hidden (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
+  frameAt.callerHidden addr || (decide (addr < frameAt.top) && !frameAt.inData frame addr)
+
+/-- Whether an address holds a saved register, the saved `rbp` or the return address. -/
+def FrameAt.savedArea (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
+  inRange (frameAt.rsp.toNat + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes) addr
+
+/-- A machine state agrees with a Lin state of the function that `ctx` selects. This is
+proof-only evidence. -/
+structure Agrees (ctx : SelCtx) (frameAt : FrameAt) (lin : Lin.State (Loc Reg) 64)
+    (mach : MachState) : Prop where
+  /-- every location live before Lin's next instruction holds its word in its spot -/
+  live : ∀ loc, (ctx.live.liveBefore lin.pc).contains (locIndex loc) = true →
+    mach.spotValue (ctx.spot loc) = some (lin.vals loc)
+  /-- `rsp` is the body's -/
+  rsp : mach.regs .rsp = some frameAt.rsp
+  /-- Lin's memory is a view of the machine's -/
+  mem : MemView lin.mem mach.mem (frameAt.hidden ctx.frame)
+  /-- the bytes the caller hides above its `rsp` are as at entry -/
+  callerKept : ∀ addr, frameAt.callerHidden addr = true → frameAt.top ≤ addr →
+    mach.mem.bytes addr = frameAt.entryBytes addr
+  /-- the saved registers and the return address are as the prologue left them -/
+  savedKept : ∀ addr, frameAt.savedArea ctx.frame addr = true →
+    mach.mem.bytes addr = frameAt.saved addr
+  /-- the events are the same -/
+  world : mach.world = lin.world
+  /-- the process is running -/
+  running : mach.exitStatus = none
+  /-- the frame sits just below the caller's `rsp` -/
+  frameTop : frameAt.rsp.toNat + ctx.frame.stackBytes = frameAt.top
+  /-- the frame may be written -/
+  frameWritable : mach.mem.writable frameAt.rsp.toNat ctx.frame.stackBytes = true
+  /-- the frame does not wrap around the end of the address space -/
+  noWrap : frameAt.top < 2 ^ 64
+
+/-- Runs of `stepCode` over a list of instructions, from an index and a state to another. -/
+inductive CodeSteps (code : List Instr) : Nat → MachState → Nat → MachState → Prop
+  /-- no step -/
+  | refl (pc : Nat) (state : MachState) : CodeSteps code pc state pc state
+  /-- one step, then more -/
+  | step (pc : Nat) (state : MachState) (next : CodeStep) (pc' : Nat) (state' : MachState) :
+      stepCode code pc state = some next → CodeSteps code next.pc next.state pc' state' →
+      CodeSteps code pc state pc' state'
+
+/-- The index in the selected instructions where the pattern of the Lin instruction at `pc`
+starts: after the prologue and the patterns before it. -/
+def patternStart (fn : Lin.Fn (Loc Reg)) (pc : Nat) : Nat :=
+  let ctx : SelCtx := SelCtx.ofFn fn
+  ((prologue ctx (fn.params.map ctx.spot)).toOption.getD []).length +
+    ((selectCode ctx 0 (fn.code.take pc)).toOption.getD []).length
+
+/-- Whether a Lin instruction neither calls nor returns, so its pattern runs in `stepCode`. -/
+def isStraight : Lin.Instr (Loc Reg) → Bool
+  | .call .. | .syscall .. | .ret _ => false
+  | _ => true
+
+/-- The Lin setting of a selected function whose frame is at `frameAt`: calls destroy the
+caller-saved registers and the data block is where the frame puts it. -/
+def frameSetting (env : MachEnv) (calls : CallEnv 64) (fn : Lin.Fn (Loc Reg))
+    (frameAt : FrameAt) (junk : Nat → Loc Reg → Word 64) : Lin.Setting (Loc Reg) 64 :=
+  { oracle := env.oracle, syscalls := env.syscalls, calls, junk,
+    dataAddr := frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset,
+    clobbered := Backend.x64Regs.callClobbers }
+
+/-- **A pattern that neither calls nor returns simulates Lin's step.** From a machine state that
+agrees with a Lin state at the start of the pattern of Lin's next instruction, `stepCode` runs
+the selected instructions to the start of the pattern of the instruction after Lin's step, in a
+state that agrees with Lin's state there. -/
+def SelectStep.Statement : Prop :=
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (frameAt : FrameAt) (env : MachEnv)
+    (calls : CallEnv 64) (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64)
+    (mach : MachState),
+    select fn = .ok instrs →
+    Agrees (SelCtx.ofFn fn) frameAt lin mach →
+    (fn.code[lin.pc]?).any isStraight = true →
+    Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
+    ∃ mach' : MachState, CodeSteps instrs (patternStart fn lin.pc) mach (patternStart fn lin'.pc)
+      mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach'
+
+/-- The bytes the prologue leaves in the saved area: the return address as at entry, then `rbp`
+and the saved registers as at entry, pushed in order below it. -/
+def savedBytesOf (frame : Frame) (entry : MachState) (rsp : BitVec 64) : Nat → UInt8 :=
+  let words : List (BitVec 64) := (Reg.rbp :: frame.savedRegs).map fun r => (entry.regs r).getD 0
+  (words.zipIdx.foldl (fun mem (word, i) => mem.writeNat (rsp.toNat - 8 * (i + 1)) 8 word.toNat)
+    entry.mem).bytes
+
+/-- The frame that the entry state `entry`, with `rsp` at the return address, places. -/
+def FrameAt.ofEntry (frame : Frame) (entry : MachState) (rsp : BitVec 64)
+    (callerHidden : Nat → Bool) : FrameAt :=
+  { rsp := BitVec.ofNat 64 (rsp.toNat + 8 - frame.stackBytes), top := rsp.toNat + 8,
+    callerHidden, entryBytes := entry.mem.bytes, saved := savedBytesOf frame entry rsp }
+
+/-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
+selected instructions run the prologue to the start of the first pattern, in a state that agrees
+with Lin's entry state on the caller's memory with the machine's bytes in the data block. -/
+def SelectEntry.Statement : Prop :=
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (env : MachEnv) (calls : CallEnv 64)
+    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64)
+    (args : List (BitVec 64)) (linMem : Memory) (callerHidden : Nat → Bool)
+    (lin : Lin.State (Loc Reg) 64),
+    select fn = .ok instrs →
+    EntryOk entry.rip.toNat args retAddr (Frame.ofFn fn).stackBytes entry rsp →
+    MemView linMem entry.mem
+      (fun a => callerHidden a || inRange (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
+        (Frame.ofFn fn).stackBytes a) →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp callerHidden
+    let setting := frameSetting env calls fn frameAt junk
+    fn.entry setting args
+      (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
+        some lin →
+    ∃ mach : MachState, CodeSteps instrs 0 entry (patternStart fn 0) mach ∧
+      Agrees (SelCtx.ofFn fn) frameAt lin mach
+
+/-- The address of the start of the pattern of the Lin instruction at `pc` in placed code. -/
+def patternAddr (placement : Placement) (asm : AsmOut) (fn : Lin.Fn (Loc Reg)) (pc : Nat) :
+    BitVec 64 :=
+  BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (patternStart fn pc) 0)
+
+/-- How the machine code of a selected function is placed: selected, assembled, patched and in
+executable memory, with its callees realising the call environment. This is proof-only
+evidence. -/
+structure SelPlaced (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
+    (placement : Placement) (calls : CallEnv 64) : Prop where
+  /-- selection accepts the function -/
+  selected : select fn = .ok instrs
+  /-- the assembler accepts the instructions -/
+  assembled : assemble instrs = .ok asm
+  /-- the patched bytes are in executable memory -/
+  placed : ∃ bytes, patchedBytes placement asm = some bytes ∧
+    ∀ mem, CodePlaced env mem placement bytes
+  /-- the callees realise the call environment -/
+  callees : CalleesRealise env placement calls
+
+/-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
+agrees with a Lin state at a call or a system call, at the address of its pattern, the machine
+steps to the address of the next pattern in a state that agrees with Lin's state after the call,
+or ends the process at an `exit` whose events begin Lin's. -/
+def SelectCall.Statement : Prop :=
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
+    (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (frameAt : FrameAt)
+    (junk : Nat → Loc Reg → Word 64) (lin lin' : Lin.State (Loc Reg) 64) (mach : MachState),
+    SelPlaced fn instrs asm env placement calls →
+    Agrees (SelCtx.ofFn fn) frameAt lin mach →
+    mach.rip = patternAddr placement asm fn lin.pc →
+    (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
+    frameAt.rsp.toNat ≥ (stackNeed placement fn) - (Frame.ofFn fn).stackBytes →
+    Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
+    ∃ (steps : Nat) (mach' : MachState), stepN env steps mach = some mach' ∧
+      ((mach'.rip = patternAddr placement asm fn lin'.pc ∧
+        Agrees (SelCtx.ofFn fn) frameAt lin' mach') ∨
+       ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } mach')
+
+/-- **A return gives back what Lin returns.** From a machine state that agrees with a Lin state
+at a `ret`, at the address of its pattern, the machine runs the epilogue and returns as
+`ExitOk` says, with the outcome Lin's return leaves. -/
+def SelectReturn.Statement : Prop :=
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut)
+    (env : MachEnv) (placement : Placement) (calls : CallEnv 64) (entry : MachState)
+    (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (callerHidden : Nat → Bool)
+    (junk : Nat → Loc Reg → Word 64) (lin : Lin.State (Loc Reg) 64) (mach : MachState)
+    (out : Lin.Returned 64),
+    SelPlaced fn instrs asm env placement calls →
+    EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp callerHidden
+    Agrees (SelCtx.ofFn fn) frameAt lin mach →
+    mach.rip = patternAddr placement asm fn lin.pc →
+    (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map
+        (Lin.Config.leave frameAt.rsp.toNat (Frame.ofFn fn).dataBytes) =
+      some (.returned out) →
+    ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
+      ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final
+
+/-- **The pieces give selection's correctness.** Simulating Lin's run step by step with the
+pieces above, the bytes the assembler gives for each pattern running as `stepCode` runs it by
+`assembledRuns`, gives `Select.Statement`. -/
+def SelectCompose.Statement : Prop :=
+  SelectStep.Statement → SelectEntry.Statement → SelectCall.Statement →
+    SelectReturn.Statement → Select.Statement
+
+end Millipede.X64
