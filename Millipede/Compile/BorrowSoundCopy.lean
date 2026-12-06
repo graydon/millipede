@@ -5,14 +5,10 @@ public import Millipede.Compile.BorrowSoundCompound
 /-!
 # Copies keep the invariant
 
-A term whose value is a copy of a variable gives a new variable that holds the references of the
-old one. This file proves that pushing such a value keeps the invariant, and that an atom does,
-as `atom_keeps`.
-
-`CopyOk.push` proves, through `Ghost.Inv.push`, that pushing a copy of a variable keeps the
-invariant: the old variable's loans, which `Borrow.heldBy` copies to the new variable, cover the
-references and link the conflicting ones, and the checker's access to the copied variable refuses
-a live loan on it that would conflict with the copy.
+`atom_keeps` proves that an atom keeps the invariant. A copy of a variable holds the old
+variable's references, and `CopyOk.push` proves, through `Ghost.Inv.push`, that pushing it keeps
+the invariant: the loans `Borrow.heldBy` copies cover and link its references, and the checker's
+access to the copied variable refuses a live loan that would conflict with the copy.
 -/
 
 @[expose] public section
@@ -42,9 +38,7 @@ theorem fieldExclusive_holds : ∀ (fields : TyList) (k : Nat) (rest : List Nat)
 end
 
 theorem mem_heldBy {loans : List Loan} {l : Loan} (hl : l ∈ loans) :
-    l.target ∈ heldBy loans l.holder := by
-  simp only [heldBy, List.mem_map, List.mem_filter, beq_iff_eq]
-  exact ⟨l, ⟨hl, rfl⟩, rfl⟩
+    l.target ∈ heldBy loans l.holder := List.mem_map.mpr ⟨l, List.mem_filter.mpr ⟨hl, by simp⟩, rfl⟩
 
 theorem overlap_nil_right : ∀ (p : List Step), overlap p [] = true
   | [] => rfl
@@ -71,10 +65,8 @@ theorem heldApart_eq : ∀ {l : List Held}, heldApart l = true → ∀ {x y : He
     · rw [hyz, Span.touches_comm, h.1 x hxr] at hov; cases hov
     · exact heldApart_eq h.2 hxr hyr hov
 
-/-- A copy of a variable that holds references, pushed as a new variable, keeps the invariant:
-the copy holds the variable's references, which the variable's loans, copied to the new variable,
-cover and link, and the copy borrows the variable itself when its references are exclusive.
-This is proof-only evidence of what such a copy needs. -/
+/-- What pushing a copy of the variable at level `lvl`, which holds references, needs. This is
+proof-only evidence. -/
 structure CopyOk (g : Ghost) (st : State) (lvl : Nat) (ty : Ty) (targets : List Target) : Prop
     where
   /-- the invariant at the copy, with the copied variable live -/
@@ -148,25 +140,23 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
           Bool.eq_false_iff.mpr fun hs => by simp [slotExclusive_holds _ _ hs] at hexc
         simp only [Ghost.pairOk, hexv, hexy]
         simp [Ghost.exclusiveAt, h.varTy, hx']
-      · have hl : (g.pushed ⟨ty, .local, targets, v⟩).linked g.ctx.vars.length h' x x = true := by
-          have hslot : afterSlot x.sel [] = some [] := by cases x.sel <;> rfl
-          simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
-          exact ⟨⟨g.ctx.vars.length, ⟨h', [], true⟩⟩, by simp [Ghost.pushed, h.own hexc], by
-            simp [reachesVia, hslot, List.isPrefixOf_iff_prefix]⟩
-        simp [Ghost.pairOk, hl]
+      · have hslot : afterSlot x.sel [] = some [] := by cases x.sel <;> rfl
+        simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true,
+          Bool.and_eq_true, beq_iff_eq]
+        exact .inl (.inr ⟨⟨g.ctx.vars.length, ⟨h', [], true⟩⟩, by simp [Ghost.pushed, h.own hexc],
+          by simp [reachesVia, hslot, List.isPrefixOf_iff_prefix]⟩)
     · have hold := hinv.pairs _ (mem_heldAt hlvl hcell hx) _ hb
       simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true,
         Bool.and_eq_true, beq_iff_eq, hexv, hexy] at hold ⊢
-      rcases hold with (h0 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hreach⟩, hex1⟩, hex2⟩) | ⟨l, hl, hc⟩
+      rcases hold with (h0 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hreach⟩, hex1⟩, hex2⟩) |
+        ⟨l, hl, ⟨⟨⟨hh, hroot⟩, -⟩, -⟩, hex2⟩
       · -- no conflict before, none now
-        left; left
-        simpa [hm, show g.ctx.vars.length ≠ h' by omega, Ne.symm hsame] using h0
+        exact .inl (.inl (by
+          simpa [hm, show g.ctx.vars.length ≠ h' by omega, Ne.symm hsame] using h0))
       · -- the variable's link to the other holder is copied
         exact .inl (.inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hreach⟩, hex1⟩, hex2⟩)
       · -- a live loan on the copied variable that conflicts with the copy is refused
-        have := h.access l hl (by rw [hc.1.1.1.1]; exact hm) (by rw [hc.1.1.1.1]; exact hsame)
-          hc.1.1.1.2
-        have hex2 := hc.2
+        have := h.access l hl (hh ▸ hm) (hh ▸ hsame) hroot
         simp only [Bool.or_eq_false_iff] at this
         simp [Ghost.exclusiveAt, h.varTy, this.1] at hex2
         simp [slotExclusive_holds _ _ hex2] at this
