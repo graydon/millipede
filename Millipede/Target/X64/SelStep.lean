@@ -167,14 +167,8 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
       some { (match (op.eval lhs rhs).value with
               | some value => state.setReg dst value
               | none => state) with flags := (op.eval lhs rhs).flags, rip } := by
-  cases operand with
-  | reg r =>
-    simp only [AluSrc.value] at hr
-    simp only [aluInstr, execPlain, hl, hr, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
-    rfl
-  | imm i =>
-    simp only [AluSrc.value, Option.some.injEq] at hr; subst hr
-    simp only [aluInstr, execPlain, hl, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  cases operand <;> simp only [AluSrc.value, Option.some.injEq] at hr <;> (try subst hr) <;>
+    simp only [aluInstr, execPlain, hl, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
 
 /-- Storing a register to the spot of a location that selection accepts leaves the register's
@@ -220,37 +214,34 @@ theorem run_moveLoc {state : MachState}
     ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src src)) state =
         some next ∧
       next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
-      Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next ∧
-      next.flags = state.flags := by
+      Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next := by
   -- through `r11`: load the source there, then store it
   have through : ∀ src' : Src, state.srcValue src' = some value →
       moveTo .r11 ((SelCtx.ofFn fn).spot dst) src' =
         moveTo .r11 (.reg .r11) src' ++ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg .r11)) →
       ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) src') state = some next ∧
         next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
-        Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next ∧
-        next.flags = state.flags := by
+        Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next := by
     intro src' held' split
-    obtain ⟨loaded, runLoad, valueLoad, writesLoad, flagsLoad⟩ :=
-      run_moveTo_reg .r11 .r11 src' held'
-    obtain ⟨stored, runStore, valueStore, writesStore, flagsStore⟩ :=
+    obtain ⟨loaded, runLoad, valueLoad, writesLoad, -⟩ := run_moveTo_reg .r11 .r11 src' held'
+    obtain ⟨stored, runStore, valueStore, writesStore, -⟩ :=
       run_storeLoc (inFrame.writes writesLoad (by simp)) ok .r11 .r11 valueLoad
     exact ⟨stored, by rw [split, execStraight_append, runLoad, Option.bind_some, runStore],
-      valueStore, writesLoad.trans writesStore, flagsStore.trans flagsLoad⟩
+      valueStore, writesLoad.trans writesStore⟩
   cases dst with
   | reg d =>
-    obtain ⟨next, ran, value', writes, flags⟩ := run_moveTo_reg .r11 d _ held
-    exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp), flags⟩
+    obtain ⟨next, ran, value', writes, -⟩ := run_moveTo_reg .r11 d _ held
+    exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp)⟩
   | stack n =>
     rcases src with (s | m) | imm
-    · obtain ⟨next, ran, value', writes, flags⟩ :=
+    · obtain ⟨next, ran, value', writes, -⟩ :=
         run_storeLoc inFrame ok .r11 s (by simpa [SelCtx.src, SelCtx.spot, MachState.srcValue,
           MachState.spotValue] using held)
-      exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp), flags⟩
+      exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp)⟩
     · by_cases same : n = m
       · subst same
         exact ⟨state, by simp [SelCtx.src, SelCtx.spot, moveTo, execStraight], held,
-          (Writes.refl _).mono (by simp) (by simp), rfl⟩
+          (Writes.refl _).mono (by simp) (by simp)⟩
       · exact through _ held (by
           have : (SelCtx.ofFn fn).frame.spillMem n ≠ (SelCtx.ofFn fn).frame.spillMem m := by
             simp [Frame.spillMem, Frame.spillOffset]; omega
@@ -567,7 +558,7 @@ theorem step_mov {dst : Loc Reg} {src : Lin.Operand (Loc Reg)}
   have selected := h.selected
   simp only [selectInstr, Except.ok.injEq] at selected; subst selected
   have dstOk := h.defOk (loc := dst) (by simp [Backend.defsOf])
-  obtain ⟨next, ran, holds, writes, -⟩ := run_moveLoc h.agrees.inFrame dstOk src
+  obtain ⟨next, ran, holds, writes⟩ := run_moveLoc h.agrees.inFrame dstOk src
     (h.srcValue src fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs])
   exact step_def h (dst := dst) (by simp [Backend.defsOf]) (successors_next _ _ _ trivial)
     (all_plain_spot _ (by decide) dstOk) ran (writes.mono (fun r hr => by simp at hr ⊢; grind)
@@ -1009,13 +1000,13 @@ theorem run_operands (h : StepAt fn instrs frameAt lin mach instr pat)
       execStraight (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code m1 = some m2 ∧
       m2.regs (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg = some (lhs.eval lin.vals) ∧
       (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand.value m2 = some (rhs.eval lin.vals) ∧
-      Writes [.r11, .r10] [] mach m2 ∧ m2.flags = mach.flags := by
+      Writes [.r11, .r10] [] mach m2 := by
   have lhsOk := h.operandOk lhs lhsUsed
-  obtain ⟨m1, run1, held1, writes1, flags1⟩ :=
+  obtain ⟨m1, run1, held1, writes1, -⟩ :=
     run_toReg .r11 ((SelCtx.ofFn fn).src lhs) (h.srcValue lhs lhsUsed)
-  obtain ⟨m2, run2, held2, writes2, flags2⟩ :=
+  obtain ⟨m2, run2, held2, writes2, -⟩ :=
     run_toAluSrc .r10 _ (h.srcKept rhs rhsUsed writes1 (by simp) (by simp))
-  refine ⟨m1, m2, run1, run2, ?_, held2, writes1.trans writes2, flags2.trans flags1⟩
+  refine ⟨m1, m2, run1, run2, ?_, held2, writes1.trans writes2⟩
   rw [writes2.regs _ (by simpa using (toReg_reg_ok lhsOk).2)]; exact held1
 
 /-- **The pattern of `jcmp` simulates Lin's step.** -/
@@ -1030,7 +1021,7 @@ theorem step_jcmp {cmp : Lin.Cmp} {lhs rhs : Lin.Operand (Loc Reg)} {l : Nat}
   have used : ∀ op : Lin.Operand (Loc Reg), (op = lhs ∨ op = rhs) →
       ∀ loc, op = .loc loc → loc ∈ Backend.usesOf (Lin.Instr.jcmp cmp lhs rhs l) := by
     rintro op (rfl | rfl) loc rfl <;> simp [Backend.usesOf, Backend.operandLocs]
-  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes, -⟩ :=
+  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes⟩ :=
     run_operands h lhs rhs (used lhs (.inl rfl)) (used rhs (.inr rfl))
   let x := lhs.eval lin.vals
   let y := rhs.eval lin.vals
@@ -1209,7 +1200,7 @@ theorem bin_setcc {dst : Loc Reg} {op : BinOp} {lhs rhs : Lin.Operand (Loc Reg)}
       ((SelCtx.ofFn fn).src rhs)) :
     BinRan fn frameAt lin.pc mach pat dst [] (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
   obtain ⟨lhsUsed, rhsUsed, dstOk⟩ := h.binOperands
-  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes, -⟩ :=
+  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes⟩ :=
     run_operands h lhs rhs lhsUsed rhsUsed
   have compare := exec_aluInstr .cmp _ _ m2.rip lhsHeld rhsHeld
   -- `setcc` reads the flags `cmp` left and writes Lin's word to `r11`
@@ -1401,21 +1392,10 @@ theorem PatternWrites.withRegs {pc : Nat} {regs : List Reg} {words : List Nat} {
     (extraOk : ∀ r ∈ extra, r ≠ .rsp ∧ r ∉ calleeSaved ∧ (Loc.reg r ∈ Backend.defsOf instr ∨
       (SelCtx.ofFn fn).live.regLiveAfter pc r = false ∨ mach'.regs r = mach.regs r)) :
     PatternWrites fn frameAt pc instr (extra ++ regs) words mach mach' where
-  noRsp h := by
-    rcases List.mem_append.mp h with h | h
-    · exact (extraOk _ h).1 rfl
-    · exact pw.noRsp h
-  regOk r h := by
-    rcases List.mem_append.mp h with h | h
-    · rcases (extraOk r h).2.2 with e | e | e
-      · exact .inl e
-      · exact .inr (.inr (.inl e))
-      · exact .inr (.inr (.inr e))
-    · exact pw.regOk r h
-  callee r h callee := by
-    rcases List.mem_append.mp h with h | h
-    · exact absurd callee (extraOk r h).2.1
-    · exact pw.callee r h callee
+  noRsp h := (List.mem_append.mp h).elim (fun h => (extraOk _ h).1 rfl) (pw.noRsp ·)
+  regOk r h := (List.mem_append.mp h).elim (fun h => (extraOk r h).2.2.imp_right .inr) (pw.regOk r)
+  callee r h callee :=
+    (List.mem_append.mp h).elim (fun h => absurd callee (extraOk r h).2.1) (pw.callee r · callee)
   wordOk := pw.wordOk
 
 /-- A pattern that writes its destination writes as `PatternWrites` says with more words, each
@@ -1428,10 +1408,8 @@ theorem PatternWrites.withWords {pc : Nat} {regs : List Reg} {words : List Nat} 
   noRsp := pw.noRsp
   regOk := pw.regOk
   callee := pw.callee
-  wordOk w h := by
-    rcases List.mem_append.mp h with h | h
-    · exact ⟨(extraOk w h).1, fun n _ _ => .inr ((extraOk w h).2 n)⟩
-    · exact pw.wordOk w h
+  wordOk w h := (List.mem_append.mp h).elim
+    (fun h => ⟨(extraOk w h).1, fun n _ _ => .inr ((extraOk w h).2 n)⟩) (pw.wordOk w)
 
 /-- **A binary operation that falls through simulates Lin's step** once its pattern computes
 Lin's word into the destination. -/
