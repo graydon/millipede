@@ -189,18 +189,10 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
       · rw [List.getElem?_append_left lt] at found
         rw [List.take_append_of_le_length (Nat.le_of_lt lt)]
         exact compile index s found
-      · rw [List.getElem?_append_right ge] at found
-        have atEnd : index - steps.length = 0 := by
-          cases h : index - steps.length with
-          | zero => rfl
-          | succ _ => simp [h] at found
-        rw [atEnd] at found
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-        subst found
-        have taken : (steps ++ [step]).take index = steps := by
-          rw [show index = steps.length by omega]
-          exact List.take_append_length
-        rw [taken, ← unitsAre]
+      · obtain ⟨atEnd, rfl⟩ : index = steps.length ∧ s = step := by
+          rw [List.getElem?_append_right ge] at found
+          cases h : index - steps.length <;> simp_all <;> omega
+        rw [atEnd, List.take_append_length, ← unitsAre]
         exact after
     · -- the new module's names are distinct and none is an earlier one
       have names := Driver.compileUnit_names after.concrete after.compiled
@@ -274,12 +266,7 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     · rename_i none
       have := List.filterMap_eq_nil_iff.mp
         (List.flatMap_eq_nil_iff.mp none unit member) sym imported
-      by_cases declared : sym ∈ declaredSymbols units
-      · simp [declared] at this
-      · refine ⟨declared, ?_⟩
-        have notContained : (declaredSymbols units).contains sym = false := by simpa using declared
-        simp only [notContained, Bool.false_eq_true, ↓reduceIte] at this
-        simpa using this
+      by_cases declared : sym ∈ declaredSymbols units <;> simp_all
     · cases checked
   · simp [distinct] at checked
 

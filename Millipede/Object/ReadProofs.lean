@@ -392,15 +392,6 @@ theorem placedFile_length (obj : Object) :
     fileSections_eq]
   simp [tailSections]; omega
 
-/-- The `k`-th placed section of an object's file holds the `k`-th section. -/
-theorem placedFile_getElem_entry {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
-    (placedFile obj)[k].entry = (fileSections obj)[k]'(by
-      rw [← placeSections_entries fileHeaderSize (fileSections obj)]; simpa [placedFile]) := by
-  have := placeSections_entries fileHeaderSize (fileSections obj)
-  simp only [placedFile] at inRange ⊢
-  conv => rhs; arg 1; rw [← this]
-  simp
-
 /-- The `k`-th section of an object's file: one of its own sections, a relocation section or
 one of the four that follow them. -/
 theorem fileSections_getD (obj : Object) (k : Nat) :

@@ -100,13 +100,8 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
     rw [agrees]
     simp only [List.filter_nil, List.map_nil]
     have plain : SyscallSpec.linux.buffers number words = { inputs := [], output := none } := by
-      match number, words, length with
-      | 0, [a, b, c], three => simp [← three] at notSmall
-      | 1, [a, b, c], three => simp [← three] at notSmall
-      | n + 2, [a, b, c], _ => rfl
-      | 0, [], _ | 0, [_], _ | 0, [_, _], _ | 0, _ :: _ :: _ :: _ :: _, _ => rfl
-      | 1, [], _ | 1, [_], _ | 1, [_, _], _ | 1, _ :: _ :: _ :: _ :: _, _ => rfl
-      | n + 2, [], _ | n + 2, [_], _ | n + 2, [_, _], _ | n + 2, _ :: _ :: _ :: _ :: _, _ => rfl
+      rcases words with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩ <;>
+        rcases number with _ | _ | n <;> simp_all [SyscallSpec.linux]
     rw [plain]
     simp
 
@@ -242,21 +237,6 @@ theorem importedInstances_concrete {width : Width} {imports : List Decl} {module
   rw [concrete.1]
   rfl
 
-/-- The Core passes of a concrete module see the module as it is. -/
-theorem concreteModule_concrete {imports : List Decl} {module : Module}
-    (concrete : Driver.concrete module = true) : concreteModule imports module = module := by
-  simp only [Driver.concrete, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at concrete
-  simp only [concreteModule, concrete.1, List.filterMap_nil, List.append_nil]
-  rw [List.filter_eq_self.mpr fun fn member => by simp [concrete.2 fn member]]
-  cases module
-  simp_all
-
-/-- The inliner keeps each function's name and signature. -/
-theorem inline_names (imports : List Decl) (module : Module) :
-    (Inline.module imports module).fns.map (fun fn => (fn.name, fn.sig)) =
-      module.fns.map fun fn => (fn.name, fn.sig) := by
-  apply List.ext_getElem <;> simp [Inline.module]
-
 /-- What a compile of a module that gives a unit checked and gives. This is proof-only
 evidence. -/
 structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Module)
@@ -296,12 +276,9 @@ theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledF
     decl.name = fn.core.name ∧ decl.sig = fn.core.sig ∧
       decl.inlineBody = if fn.published.inline then some fn.published else none := by
   unfold declare at declared
-  simp only [bind, Except.bind] at declared
-  split at declared
-  · cases declared
-  · simp only [pure, Except.pure, Except.ok.injEq] at declared
-    subst declared
-    exact ⟨rfl, rfl, rfl⟩
+  simp only [bind, Except.bind, pure, Except.pure] at declared
+  split at declared <;> cases declared
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- The compiled form of a function is of that function, and its Core term is one of the module
 after the Core passes, of the function's name. -/
@@ -310,18 +287,11 @@ theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {p
     fn.published = published ∧ fn.core.name = published.name ∧ fn.core ∈ parts.rewritten.fns := by
   unfold compiledFn at compiled
   simp only [bind, Except.bind] at compiled
-  split at compiled
-  · rename_i core found
-    split at compiled
-    · rename_i allocated _
-      split at compiled
-      · cases compiled
-      · simp only [pure, Except.pure, Except.ok.injEq] at compiled
-        subst compiled
-        have := List.find?_some found
-        exact ⟨rfl, by simpa using this, List.mem_of_find?_eq_some found⟩
-    · simp [throw, throwThe, MonadExceptOf.throw] at compiled
-  · simp [throw, throwThe, MonadExceptOf.throw] at compiled
+  repeat' split at compiled
+  all_goals simp_all [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
+  rename_i found _ _ _ _ _ _
+  subst compiled
+  exact ⟨rfl, by simpa using List.find?_some found, List.mem_of_find?_eq_some found⟩
 
 /-- The declarations `declareFns` gives functions none of which is generic have their names, in
 order, and each body one publishes is one of the functions. -/

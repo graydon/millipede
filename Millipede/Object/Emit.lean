@@ -40,17 +40,4 @@ def writeExecutableFile (path : System.FilePath) (bytes : ByteArray) : IO Unit :
   IO.FS.writeBinFile path bytes
   IO.setAccessRights path executableRights
 
-/-- Link objects into an executable at `path` and write the ledger next to it, with the
-executable's file name and size filled in. -/
-def writeProgram (path : System.FilePath) (objects : List Object) (opts : Linker.LinkOptions)
-    (ledger : Ledger.Ledger) : IO Unit := do
-  match Linker.link objects opts with
-  | .error message => throw (IO.userError s!"{path}: {message}")
-  | .ok image =>
-    let bytes : ByteArray := Elf.writeExecutable image
-    writeExecutableFile path bytes
-    let filled : Ledger.Ledger :=
-      { ledger with executable := path.fileName.getD path.toString, size := bytes.size }
-    IO.FS.writeFile (path.addExtension "ledger") filled.render
-
 end Millipede.Emit
