@@ -573,6 +573,11 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   /-- the scope's result class is the result type's -/
   resultClass : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result
 
+/-- What the borrow checker guarantees at a visit of a run: the visit is `Visit.sound`, and the
+value of a `let` that finishes points below the `let`'s own cell. This is proof-only evidence. -/
+def VisitOk (width : Width) (ctx : Core.Ctx) (visit : Borrow.NoAlias.Visit) : Prop :=
+  visit.sound width = true ∧ visit.letBelow ctx
+
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/
 structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checked) (e : Exp)
@@ -592,9 +597,9 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   /-- the states are related -/
   inv : Inv run low.scope low.before st fst
   /-- the borrow checker's guarantee holds at every point of the term's run: each call is
-  passed exclusive references that overlap no other argument, and references point at older
-  cells -/
-  sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width
+  passed exclusive references that overlap no other argument, references point at older cells,
+  and a `let`'s value points below its cell -/
+  sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, VisitOk width run.core visit
   /-- the destination may receive the term's value -/
   dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest target
 

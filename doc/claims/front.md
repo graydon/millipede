@@ -9,7 +9,7 @@ compiled examples before any proof is attempted.
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
   slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
-  proves it from the statements below and `Millipede.Borrow.NoAlias.Statement`.
+  proves it from the statements below.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
   on which it failed, each now refused by the checks or compiled correctly.
@@ -29,8 +29,8 @@ sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
-`Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim` from the statement
-below.
+`Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim`, whose value holds no reference to its variable by
+`Millipede.Borrow.NoAlias.letNoEscape`, which `Before` carries at every visit of the term's run.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -57,11 +57,6 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's
   `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
-- `Millipede.Lower.Sim.LetEscape.Statement`: the value a `let` finishes with, from a state where
-  `Millipede.Lower.Sim.Before` holds, holds no reference to the variable the `let` binds.
-  `Millipede.Lower.Sim.letIn_sim` proves that a `let` simulates from it. It is what the borrow
-  checker's escape check ensures, and waits for a statement of that check about runs beside
-  `Borrow.NoAlias.Statement`, which would reach `Before` the way its `sound` field does.
 - `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
@@ -71,7 +66,7 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
   offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
 - `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
-  simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
+  simulates. Blocked by the construction of the run's cells at
   entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the
   functions the body calls give back no reference, which `Lower.Premises` gives only through
   their signatures.
@@ -111,7 +106,7 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   when passed none, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. It is proved, by `Millipede.Borrow.NoAlias.statement`, and stays a
-  definition because `Millipede.Lower.Sim.Parts` takes it as a part.
+  definition because `Millipede/Tests/BorrowHoles.lean` evaluates it.
   `Millipede.Borrow.NoAlias.letNoEscape` proves beside it that the value of every `let` points
   below the `let`'s own cell, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
   reference for each reference parameter and values without references. The proof keeps the invariant `Millipede.Borrow.NoAlias.Ghost.inv`

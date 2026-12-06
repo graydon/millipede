@@ -379,7 +379,7 @@ structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.
   iterate : Exp.iterate r.step (r.upper - i) i st = some r.out
   /-- every visit of them is sound -/
   sound : ∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step (r.upper - i) i st,
-    visit.sound width
+    VisitOk width r.run.core visit
 
 /-- How the whole loop finishes when the Flat `loop`'s body ends with `o`. -/
 def LoopRun.done {width : Width} (r : LoopRun width) (o : Flat.Outcome width.bits) : Prop :=
@@ -503,7 +503,7 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
   obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
   have down := ((Bool.and_eq_true _ _).mp (head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
     simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]
-    exact .inl (visits_self _ _ _)))).1
+    exact .inl (visits_self _ _ _))).1).1
   have home := ok.code.home
   unfold CounterHome at home
   split at home
@@ -668,7 +668,7 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
         Inv r.run r.bodyScope r.code.inBody stB fstB →
       Exp.iterate r.step n (i + 1) stB.pop = some r.out →
       (∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step n (i + 1) stB.pop,
-        visit.sound width) →
+        VisitOk width r.run.core visit) →
       ∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧
         r.Head (i + 1) st' fst' := by
     intro fstB fueled ends body iterate' sound'

@@ -6,9 +6,9 @@ public import Millipede.Core.SemSteps
 /-!
 # The simulation of a `let`
 
-`letIn_sim` proves that a `let` simulates when its bound term and its body do, given
-`LetEscape.Statement`, which says that a `let`'s value holds no reference to its variable. The
-bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
+`letIn_sim` proves that a `let` simulates when its bound term and its body do. Its value holds
+no reference to its variable, which `Before.sound` gives at the `let`'s own visit, from the borrow
+checker's escape check by `Borrow.NoAlias.letNoEscape`. The bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
 variable for the body, and `Finish.leaveLet` drops it from the body's finish.
 -/
 
@@ -350,28 +350,17 @@ theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty} {target : Targe
 
 /-! ## The `let` -/
 
-/-- A `let`'s value holds no reference to the variable the `let` binds, so the value outlives the
-variable. The borrow checker's escape check refuses a `let` whose body's value borrows its
-variable, other than through a reference the variable holds, which points at an older cell. -/
-def LetEscape.Statement : Prop :=
-  ∀ (width : Width) (run : Run width) (low : Lowered) (chk : Checked) (ty : Ty) (bound body : Exp)
-    (target : Target) (st : Core.State) (fst : Flat.State width.bits) (v : Val)
-    (st' : Core.State),
-    Before run low chk (.letIn ty bound body) target st fst →
-    (Exp.letIn ty bound body).eval run.core st = some ⟨.normal v, st'⟩ →
-    Borrow.NoAlias.pointsBelow st.cells.length v = true
-
 /-- A slot a destination's address is read from is one of its slots that it does not write. -/
 theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
     n ∈ destSlots dest ∧ n ∉ destWrites dest := by
   cases dest <;> simp_all [destReads, destSlots, destWrites]
 
-/-- A `let` simulates when its bound term and its body do, given that its value holds no
-reference to its variable. The bound term runs into the variable's home, a fresh destination
+/-- A `let` simulates when its bound term and its body do; its value holds no reference to its
+variable by `Visit.letBelow` at its visit. The bound term runs into the variable's home, a fresh destination
 by `letHome`; when it does not finish normally, neither does the `let`. Otherwise the home holds
 the bound value, `Inv.push` binds the variable, the body runs in the scope with it, and
 `Finish.leaveLet` drops the variable from the body's finish. -/
-theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {bound body : Exp}
+theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
     (simBound : ExpSim width bound) (simBody : ExpSim width body) :
     ExpSim width (.letIn ty bound body) := by
   intro run low chk target st fst out before eval
@@ -403,7 +392,7 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
   have soundLet : ∀ visit ∈ (⟨.letIn ty bound body, st⟩ :: (Borrow.NoAlias.visits run.core bound
       st.tick ++ match bound.eval run.core st.tick with
         | some ⟨.normal v, st'⟩ => Borrow.NoAlias.visits run.core body (st'.push v)
-        | _ => [])), visit.sound width :=
+        | _ => [])), VisitOk width run.core visit :=
     fun visit mem => before.sound visit (by rw [Borrow.NoAlias.visits.eq_def]; exact mem)
   -- the bound term runs into the home
   simp only [Exp.eval] at eval
@@ -450,7 +439,7 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
             (destReads_slots hn).2)
           unitImp (fun cell hc => holdsB _ cell htB hc)
       have down := ((Bool.and_eq_true _ _).mp (soundLet ⟨body, stB.push v⟩
-        (List.mem_cons_of_mem _ (List.mem_append_right _ (visits_self _ _ _))))).1
+        (List.mem_cons_of_mem _ (List.mem_append_right _ (visits_self _ _ _)))).1).1
       have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=
         (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
       -- the `let`'s destination is the body's
@@ -486,7 +475,7 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
           Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
         intro v' sig _
         rw [← before.inv.cells.1]
-        refine escape width run low chk ty bound body target st fst v' outBody.state.pop before ?_
+        refine (soundLet _ List.mem_cons_self).2 ty bound body v' outBody.state.pop rfl ?_
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
       have fin := finBody.leaveLet pre (fun t ht => ⟨before.dest t ht, (destBody t ht).2⟩) noEscape
       obtain ⟨fueled, fuel, exec⟩ : Ends run.flat low.code fst

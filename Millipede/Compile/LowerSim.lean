@@ -10,7 +10,7 @@ public import Millipede.Compile.LowerSimSwitch
 # lower's correctness from its parts
 
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
-constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
+constructs and of a whole function, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
 statement of its construct or a proved theorem such as `ret_sim`, `loop_sim` or `letIn_sim`. The
 constructs still open are stated here. `ret_sim` proves that `return` simulates: `atomSrc_found`
@@ -244,10 +244,10 @@ def Assign.Statement : Prop :=
 arguments' places. -/
 def Call.Statement : Prop := ∀ width callee sig args, ExpSim width (.call callee sig args)
 
-/-- A lowered function realises its Core function when its body simulates and the borrow checker
-is sound, under the premises of `Lower.Statement`. -/
+/-- A lowered function realises its Core function when its body simulates, under the premises of
+`Lower.Statement`. -/
 def Fn.Statement : Prop :=
-  Borrow.NoAlias.Statement → ∀ (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
+  ∀ (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
     (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool),
     ExpSim width f.body →
     lowerFn width f = .ok flatFn →
@@ -273,16 +273,12 @@ structure Parts : Prop where
   ctor : Ctor.Statement
   /-- calls -/
   call : Call.Statement
-  /-- a `let`'s value holds no reference to its variable -/
-  letEscape : LetEscape.Statement
   /-- assignments -/
   assign : Assign.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
   /-- a whole function -/
   fn : Fn.Statement
-  /-- the borrow checker is sound -/
-  noAlias : Borrow.NoAlias.Statement
 
 mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
@@ -301,7 +297,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .ctor ty tag payload => parts.ctor width ty tag payload
   | .call callee sig args => parts.call width callee sig args
   | .letIn _ bound body =>
-    letIn_sim width parts.letEscape (expSim parts width bound) (expSim parts width body)
+    letIn_sim width (expSim parts width bound) (expSim parts width body)
   | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
   | .seq first second =>
     seq_sim width (expSim parts width first) (expSim parts width second)
@@ -325,7 +321,7 @@ function: the body of every function simulates by `expSim`, and `Fn.Statement` m
 function realise its Core meaning. -/
 theorem statement_of_parts (parts : Parts) : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-    parts.fn parts.noAlias width core flat f flatFn dataAddr free (expSim parts width f.body)
+    parts.fn width core flat f flatFn dataAddr free (expSim parts width f.body)
       lowered premises
 
 end Millipede.Lower.Sim

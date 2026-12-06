@@ -170,7 +170,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
     {fst₀ fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
     (part : IteBranch low chk whole e branchLow ty)
     (start : BranchStart run low chk target st fst₀ fst') (callees : Callees run whole)
-    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width)
+    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, VisitOk width run.core visit)
     (eval : e.eval run.core st = some out) :
     ∃ o, Ends run.flat branchLow.code fst' o ∧
       Finish run low.scope low.before chk.ty low.dest target fst₀ out o := by
