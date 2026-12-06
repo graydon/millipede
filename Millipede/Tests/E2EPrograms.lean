@@ -15,7 +15,9 @@ compares the machine with a source behaviour that is known.
 the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps. `hello` keeps three bytes in its root, which
 `init` sets to `hi` and a newline, and its first `step` writes them to standard output and
 exits with status 0.
-The guards on `stagesAccept` check that the premises of `Link.flat_realises` about the stages
+The guards on `machineAgrees` build each program, load it with the loader model and run it on
+the machine model, and check that the run ends with the source's events and keeps the stack
+pointer within the build's bound. The guards on `stagesAccept` check that the premises of `Link.flat_realises` about the stages
 hold for every function of both programs, so the theorem is not vacuous on them. Seeding a bug in
 `Reactor.cutAtExit`, such as dropping the exiting event, makes the guard on its
 events fail.
@@ -148,5 +150,52 @@ def stagesAccept (program : Link.Program) : Bool :=
 
 #guard stagesAccept countdown
 #guard stagesAccept hello
+
+/-- How the loader starts the test programs on the machine model: no load bias, and 64 KiB of
+stack below `0x7fff0000`, over a background of zero bytes. -/
+def loadConfig : Loader.LoadConfig :=
+  { loadBias := 0, stackTop := 0x7fff0000, stackSize := 0x10000, background := fun _ => 0 }
+
+/-- What a run of the machine model shows: the events, the exit status, and the least stack
+pointer seen. This is data. -/
+structure MachineRun where
+  /-- the events of the run -/
+  events : List Event
+  /-- the exit status, once the process has ended -/
+  exitStatus : Option Nat
+  /-- the least value `rsp` held -/
+  lowestRsp : Nat
+  deriving DecidableEq, Repr
+
+/-- Run the machine for at most `fuel` steps from `state`, tracking the least stack pointer. -/
+def runMachine (env : X64.MachEnv) : Nat → X64.MachState → Nat → MachineRun
+  | 0, state, lowest => ⟨state.world, state.exitStatus, lowest⟩
+  | fuel + 1, state, lowest =>
+    let rsp : Nat := ((state.regs .rsp).map BitVec.toNat).getD 0
+    let lowest : Nat := min lowest rsp
+    match X64.step env state with
+    | some next => runMachine env fuel next lowest
+    | none => ⟨state.world, state.exitStatus, lowest⟩
+
+/-- Build a program, load it and run it on the machine model with the oracle of the source runs,
+giving the run and the build's stack bound. -/
+def machineRun (program : Link.Program) : Option (MachineRun × Option Nat) := do
+  let built ← (Link.build X64.linuxToolchain program).toOption
+  let loaded ← (Loader.load loadConfig built.executable).toOption
+  let env : X64.MachEnv := X64.machEnv zeroOracle loaded
+  return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop, built.stackBound)
+
+/-- Whether the machine model's run of a program agrees with the source reactor's on the
+example: the same events, the process ended, and the stack pointer stayed within the bound.
+This checks the conclusion of `Link.Headline.Holds` on one complete run. -/
+def machineAgrees (program : Link.Program) : Bool :=
+  match machineRun program, runFromStart program with
+  | some (run, some bound), some (events, true) =>
+    run.events == events && run.exitStatus.isSome &&
+      loadConfig.stackTop - bound ≤ run.lowestRsp
+  | _, _ => false
+
+#guard machineAgrees countdown
+#guard machineAgrees hello
 
 end Millipede.Tests.E2E
