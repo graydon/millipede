@@ -12,6 +12,8 @@ Each test runs a hand-written Flat function under the Flat semantics and its lin
 under the Lin semantics, and compares the result words, the events, the cost and the bytes of a
 memory window. The functions use every form of Flat control: `ite`, `block`, `loop`, `br` out of
 an `ite`, out of a loop and out of two levels, `ret` from inside a loop, calls and system calls.
+Each `agrees` check evaluates, on one function, the premise and the conclusion of
+`Linearize.Correctness`, which `Linearize.correct` proves for every function.
 
 The suite catches a seeded bug: changing the `jnz` of `Linearize.stmt` to jump to the end label
 `next + 1` instead of `next` makes the tests of `classify` and `nested` fail, and dropping the
