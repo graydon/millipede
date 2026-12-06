@@ -504,13 +504,10 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
     (head.inv.allocated.grow growsHi)
   have keepsT := head.keeps.then (OnlyFresh.set fresh (1 : Word width.bits)).keeps
   -- the counter's cell points nowhere, and the references below it still point down
-  have down : Borrow.NoAlias.pointsDown (st.push (.scalar r.ty i)) = true := by
-    obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
-    have sound := head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
-      simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]
-      exact .inl (visits_self _ _ _))
-    simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true] at sound
-    exact sound.1
+  obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
+  have down := ((Bool.and_eq_true _ _).mp (head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
+    simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]
+    exact .inl (visits_self _ _ _)))).1
   have home := ok.code.home
   unfold CounterHome at home
   split at home
