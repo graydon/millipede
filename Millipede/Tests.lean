@@ -17,3 +17,4 @@ public import Millipede.Tests.FrontLowerCorrect
 public import Millipede.Tests.AbiCases
 public import Millipede.Tests.SelectSim
 public import Millipede.Tests.CoreExtern
+public import Millipede.Tests.LowerSimCounter
