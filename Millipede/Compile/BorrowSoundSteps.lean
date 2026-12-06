@@ -46,9 +46,6 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 
 /-! ## `break`, `continue` and `return` -/
 
-theorem Ghost.inv_tick (g : Ghost) (live : List Nat) (st : State) :
-    g.inv live st.tick = g.inv live st := rfl
-
 theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
     {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
   obtain ⟨h1, x1⟩ := a
@@ -69,29 +66,19 @@ theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e
       ∃ v, out.signal = .brk ∨ out.signal = .cont ∨ out.signal = .ret v) :
     Keeps ctx e := by
   intro g st _ hgood
-  refine ⟨by simp [hvisits, hgood], ?_⟩
-  intro out hout
+  refine ⟨by simp [hvisits, hgood], fun out hout => ?_⟩
   obtain ⟨hst, v, hsig⟩ := heval st out hout
-  have hinv : g.inv (g.liveAfter ++ usedLevels g.ctx e) st = true := by
-    simp only [CVisit.good, Bool.and_eq_true] at hgood
-    exact hgood.1.1
-  have := Ghost.inv_mono (live' := g.liveAfter) (fun h hh => List.mem_append_left _ hh) hinv
-  rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, Ghost.inv_tick, this]
+  simp only [CVisit.good, Bool.and_eq_true] at hgood
+  have : g.inv g.liveAfter st.tick = true :=
+    Ghost.inv_mono (fun h hh => List.mem_append_left _ hh) hgood.1.1
+  rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, this]
 
 theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
   refine ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, keeps_of_exit (fun _ _ => by
-    simp [cvisits]) ?_, fun a => keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩
-  · intro st out h
-    simp [Exp.eval] at h
-    subst h
-    exact ⟨rfl, .unit, .inl rfl⟩
-  · intro st out h
-    simp [Exp.eval] at h
-    subst h
-    exact ⟨rfl, .unit, .inr (.inl rfl)⟩
-  · intro st out h
-    simp only [Exp.eval, Option.map_eq_some_iff] at h
-    obtain ⟨v, _, rfl⟩ := h
-    exact ⟨rfl, v, .inr (.inr rfl)⟩
+    simp [cvisits]) ?_, fun a => keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩ <;>
+    intro st out h <;> simp only [Exp.eval, Option.map_eq_some_iff, Option.some.injEq] at h
+  · subst h; simp
+  · subst h; simp
+  · obtain ⟨v, _, rfl⟩ := h; exact ⟨rfl, v, by simp⟩
 
 end Millipede.Borrow.NoAlias

@@ -5,49 +5,29 @@ public import Millipede.Compile.BorrowSound
 /-!
 # The invariant behind the borrow checker's guarantee
 
-The borrow checker reasons about variables and the places they borrow, and a run holds
-references, which are paths into the store. This file states the invariant that ties the two
-together at every point of a run, and proves that the invariant at a point gives the guarantee
-of `Borrow.NoAlias.Statement` there.
+The checker's state at a term is a `Ghost`: the variables in scope, the loans of the variables
+that hold references, the variables used after the term, and the number of cells below the first
+variable, which hold the targets of the reference parameters; the variable at level `h` lives in
+cell `base + h`. `cvisits` follows a run as `visits` does and gives each visit the checker's
+state at it, as `Borrow.borrowExp` computes it.
 
-The checker's state at a term is a `Ghost`: the variables in scope, the loans recorded for the
-variables that hold references, the variables used after the term, and the number of cells
-below the first variable, which hold the targets of the function's reference parameters. The
-cell of the variable at level `h` is the store's cell at level `base + h`. `cvisits` follows a
-run as `visits` does and gives each visit the checker's state at it, computed as
-`Borrow.borrowExp` computes it while it checks the term.
+The invariant `Ghost.inv`, given the live variables (those used at the term or after it), says:
 
-The invariant `Ghost.inv` says the following of a state, given the variables that are live,
-which are those used at the term or after it.
+- the store has a cell for each variable above the targets, the targets hold no reference, and
+  every reference points at an older cell, which holds no reference;
+- each variable's cell has the shape of its type, `shapeOk`;
+- every loan's holder is in scope, and the place it borrows is rooted no younger than it;
+- every reference a variable holds into another's cell is covered by a loan of the holder whose
+  path matches the reference's and which is exclusive when the reference is;
+- when two live variables hold references that touch, `Span.touches`, and either is exclusive,
+  one has a loan on the other that reaches its reference through the other's, `reachesVia`, so
+  the checker refuses passing both to one call;
+- the references that one variable holds do not touch.
 
-- The store has a cell for each variable above the targets, the targets hold no reference, and
-  every reference points at an older cell, which holds no reference.
-- Each variable's cell has the shape of its type, `shapeOk`: a variable of a reference, a slice
-  or a pair of exclusive references to values without references holds a reference, a slice or
-  two references, and a variable of any other type holds none.
-- Every loan's holder is a variable in scope, and the place it borrows is rooted at a variable
-  no younger than the holder.
-- Every reference that a variable holds into the cell of another variable is covered by a loan
-  that the checker records for the holder, whose path from that variable matches the
-  reference's path and which is exclusive when the reference is.
-- When two live variables hold references that touch, `Span.touches`, which references that
-  overlap do, and either is exclusive, one of them has a loan on the other whose steps reach its
-  own reference through the other's, `reachesVia`, and that loan is exclusive unless both
-  references are shared. The checker refuses any use of the borrowed variable that would
-  conflict with that loan, so the two are never passed to one call.
-- The references that one variable holds, which are the two of a double borrow's pair, do not
-  touch.
-
-The invariant holds of the states a run reaches and refuses some that no run reaches, which is
-what lets each term be proved to keep it on its own. `Millipede/Tests/BorrowHoles.lean` shows
-states that a weaker invariant admits and at which a borrow, a read, an enum `match` or a `let`
-would break it.
-
-`good_sound` proves that a visit at which the invariant holds and whose term the checks accept
-keeps the guarantee, and `statement_of_preserved` proves `Borrow.NoAlias.Statement` from
-`Preserved`, which says that every visit of a run of a checked function is good.
-`Millipede/Tests/BorrowHoles.lean` evaluates the invariant at every visit of runs of the
-accepted examples.
+The invariant refuses some states that no run reaches, which lets each term be proved to keep it
+on its own. `Millipede/Tests/BorrowHoles.lean` shows states that a weaker invariant admits and
+evaluates the invariant along runs of the accepted examples. `good_sound` and
+`statement_of_preserved` prove the guarantee from it.
 -/
 
 @[expose] public section
@@ -301,42 +281,32 @@ structure Inv (g : Ghost) (live : List Nat) (st : State) : Prop where
 
 theorem varTy_lt {g : Ghost} {h : Nat} {ty : Ty} (hty : g.varTy h = some ty) :
     h < g.ctx.vars.length := by
-  unfold varTy at hty
-  split at hty
-  · assumption
-  · cases hty
+  unfold varTy at hty; split at hty <;> simp_all
 
-theorem inv_iff {g : Ghost} {live : List Nat} {st : State} : g.inv live st = true ↔ g.Inv live st := by
-  simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range, decide_eq_true_eq]
+theorem inv_iff {g : Ghost} {live : List Nat} {st : State} :
+    g.inv live st = true ↔ g.Inv live st := by
+  simp only [inv, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
+    decide_eq_true_eq]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨hlen, hdown⟩, htargets⟩, hcells⟩, hshapes⟩, hscope⟩, hcover⟩, hpairs⟩
     refine ⟨hlen, hdown, htargets, hcells, fun h ty v hty hv => ?_, hscope, hcover, hpairs⟩
-    have := hshapes h (varTy_lt hty)
-    rw [hty, hv] at this
-    exact this
+    simpa [hty, hv] using hshapes h (varTy_lt hty)
   · intro h
     refine ⟨⟨⟨⟨⟨⟨⟨h.len, h.down⟩, h.targets⟩, h.cells⟩, fun lvl _ => ?_⟩, h.scope⟩, h.covered⟩,
       h.pairs⟩
-    cases hty : g.varTy lvl <;> cases hv : st.cellAt (g.base + lvl) <;> simp only
-    exact h.shapes _ _ _ hty hv
+    split <;> first | rfl | exact h.shapes _ _ _ ‹_› ‹_›
 
 /-- The invariant depends on the checker's state only through its variables, loans and base. -/
 theorem Inv.congr {g g' : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     (hvars : g'.ctx.vars = g.ctx.vars) (hloans : g'.loans = g.loans) (hbase : g'.base = g.base) :
     g'.Inv live st := by
-  obtain ⟨⟨w, vars, r, l, c⟩, loans, la, base⟩ := g
-  obtain ⟨⟨w', vars', r', l', c'⟩, loans', la', base'⟩ := g'
-  simp only at hvars hloans hbase
-  subst hvars hloans hbase
+  rcases g with ⟨⟨⟩⟩; rcases g' with ⟨⟨⟩⟩; simp only at hvars hloans hbase; subst_vars
   exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
 
 /-- The invariant depends on a state only through its cells. -/
 theorem Inv.ofCells {g : Ghost} {live : List Nat} {st st' : State} (h : g.Inv live st)
     (hcells : st'.cells = st.cells) : g.Inv live st' := by
-  obtain ⟨cells, world, steps⟩ := st
-  obtain ⟨cells', world', steps'⟩ := st'
-  simp only at hcells
-  subst hcells
+  cases st; cases st'; simp only at hcells; subst hcells
   exact ⟨h.len, h.down, h.targets, h.cells, h.shapes, h.scope, h.covered, h.pairs⟩
 
 end Ghost
