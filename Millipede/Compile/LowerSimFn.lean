@@ -212,6 +212,61 @@ theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} 
   cls := cls
   below := below
 
+/-- `tempFor` gives a home as a `let`'s variable gets one, with the source of its value. -/
+theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} {dest : Dest}
+    {src : Src} (h : tempFor width ty a = .ok ((dc, dest, src), a')) :
+    ∃ home, HomeShape width ty a home dc dest a' ∧
+      (dest = .none ∧ src = .none ∨ (∃ n, dest = .slot n ∧ src = .word (.slot n)) ∨
+        (∃ n, dest = .pair n ∧ src = .pair n) ∨ ∃ t, dest = .mem t 0 ∧ src = .mem t 0) := by
+  cases ty <;> simp only [tempFor, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at h
+  all_goals first
+    | obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, .none rfl, by simp⟩
+    | obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, .slot rfl, by simp⟩
+    | obtain ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, .pair _ _ rfl, by simp⟩
+    | obtain ⟨_, _, alloc, _, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := h
+      exact ⟨_, .frame _ _ (by simp) (by simp) alloc, by simp⟩
+
+/-- A destination stays one in a state whose slots that hold its address are the same. -/
+theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
+    {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
+    (h : DestOk run scope a fst ty dest .fresh)
+    (kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) :
+    DestOk run scope a fst' ty dest .fresh :=
+  ⟨h.below, h.fits, fun f => by rw [destCell_congr kept]; exact h.fresh f, nofun, nofun,
+    fun a o hd pos => by subst hd; rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos⟩
+
+/-- Arguments that words and memory represent hold no reference, because each has an
+encoding. -/
+theorem argsView_refFree {width : Width} {mem : Memory} :
+    ∀ {classes : List ParamClass} {tys : List Ty} {vals : List Val} {words : List Nat},
+      (argsView width mem classes tys vals words).represents = true →
+      ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
+  | [], [], [], [], _ | [], [], [], _ :: _, _ => by simp
+  | cls :: classes, ty :: tys, v :: vals, words, h => by
+    simp only [argsView, Bool.and_eq_true] at h
+    refine List.forall_mem_cons.mpr ⟨?_, argsView_refFree h.2⟩
+    have here := h.1
+    unfold paramView at here
+    split at here
+    · simp only [beq_iff_eq] at here; subst here; rfl
+    all_goals (repeat' split at here) <;>
+      first
+      | exact Borrow.NoAlias.encode_refFree _ _ _ _ (by assumption)
+      | cases here
+  | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h
+  | _ :: _, _ :: _, [], _, h => by simp [argsView] at h
+
+/-- The arguments of a call that its words and memory represent hold no reference. -/
+theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
+    {words : List Nat} {mem : Memory}
+    (represents : (callView width sig conv vals words mem).represents = true) :
+    ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by
+  simp only [callView, Bool.and_eq_true] at represents
+  exact argsView_refFree represents.1.1.2
+
 /-! ## The function -/
 
 theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
@@ -228,13 +283,106 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   split at lowered; · cases lowered
   rename_i flatBody alloc runOk
   simp only [Except.ok.injEq] at lowered
-  subst lowered
   simp only [StateT.run] at runOk
   obtain ⟨params, a₁, paramsOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨⟨dc, dest, src⟩, a₂, tempOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨bodyCode, a₃, bodyOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨ret, a₄, retOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 runOk
+  have dataBytes : flatFn.dataBytes = Layout.roundUp a₄.dataMax a₄.dataAlign := by rw [← lowered]
+  -- the Core call: the entry cells, the body's run, its result and the final values
+  simp only [Fn.meaning] at called
+  split at called <;> try (cases called; done)
+  rename_i en hen
+  split at called <;> try (cases called; done)
+  rename_i out evalBody
+  split at called <;> try (cases called; done)
+  rename_i result finals sigResult finalsOk
+  simp only [Option.some.injEq] at called
+  subst called
+  -- the call as an `Entry`, and the relation after the parameters' code
+  let e : Entry width := ⟨core, flat, f, flatFn, dataAddr, free, conv, vals, world, words, mem⟩
+  have ok : e.Ok :=
+    { bits, coreWidth := premises.sameWidth, conv := convOk, small, represents := view,
+      free := freeOk, block := premises.placed.2.1, blockEnd := premises.placed.2.2 }
+  -- what each part allocates fits in the data block
+  have g₁ := grows_lowerParams width f.body _ _ _ _ _ _ _ paramsOk
+  have g₂ := (show Grows (tempFor width f.sig.result) by unfold tempFor; grows) _ _ _ tempOk
+  have g₃ := lowerExp_grows _ _ _ _ _ _ bodyOk
+  have g₄ := (show Grows (emitReturn _ src) by unfold emitReturn; grows) _ _ _ retOk
+  have fitsAt : ∀ a, Alloc.Grows a a₄ → a.dataMax ≤ e.run.dataBytes := fun a g => by
+    show _ ≤ flatFn.dataBytes
+    have align := (g₁.trans (g₂.trans (g₃.trans g₄))).align
+    simp only at align
+    rw [dataBytes]
+    exact Nat.le_trans g.size (Layout.roundUp_ge _ _ (by omega))
+  obtain ⟨paramTys, fstP, reachP, invP⟩ := ok.paramsInv hen paramsOk
+    (fitsAt _ (g₂.trans (g₃.trans g₄)))
+  -- the result's temporary, a fresh destination, and the code that clears its slots
+  obtain ⟨home, shape, srcIs⟩ := tempFor_shape tempOk
+  obtain ⟨fstQ, reachQ, freshQ, temp⟩ := letHome invP (nv := ⟨f.sig.result, home, true⟩) rfl shape
+    (fitsAt _ (g₃.trans g₄))
+  obtain ⟨fst₂, reachI, freshI, keptI⟩ : ∃ fst₂, Reaches flat (match dest with
+      | .slot n => .mov n (.imm 0)
+      | .pair n => .seq (.mov n (.imm 0)) (.mov (n + 1) (.imm 0))
+      | _ => .skip) fstQ fst₂ ∧ OnlyFresh a₁ fstQ fst₂ ∧
+      ∀ n ∈ destReads dest, fst₂.frame.slots n = fstQ.frame.slots n := by
+    rcases srcIs with ⟨rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨t, rfl, -⟩
+    · exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, by simp [destReads]⟩
+    · exact ⟨_, Reaches.mov _ _ _, OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _,
+        by simp [destReads]⟩
+    · exact ⟨_, (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
+        (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans
+          (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _),
+        by simp [destReads]⟩
+    · exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, fun _ _ => rfl⟩
+  have inv₂ := ((freshQ.trans freshI).inv invP).realloc (invP.allocated.grow g₂)
+  have destOk := temp.dest.reframe keptI
+  -- the checks of the body
+  let ctx : Check.Ctx :=
+    { width, vars := f.sig.params.reverse.map (⟨·, .param⟩), result := f.sig.result,
+      inLoop := false, callable := callSites f.body }
+  obtain ⟨tyB, typed, tyIs⟩ : ∃ tyB, Check.typeOf ctx f.body = .ok tyB ∧
+      ∀ t, tyB = some t → t = f.sig.result := by
+    have h := premises.checked.1
+    simp only [Check.fn, convOk] at h
+    split at h
+    · cases h
+    · exact ⟨_, ‹_›, by simp⟩
+    · rename_i t ht
+      split at h
+      · exact ⟨_, ht, fun t' h' => by cases h'; simpa using ‹(t == f.sig.result) = true›⟩
+      · cases h
+  obtain ⟨borrowed, borrowOk⟩ : ∃ r, Borrow.borrowExp ctx [] [] f.body = .ok r := by
+    have h := premises.checked.2
+    unfold Borrow.fn at h; dsimp only at h; repeat' split at h
+    all_goals first
+      | exact ⟨_, (Borrow.borrowExp_inLoop ctx false [] [] [] f.body).symm.trans ‹_›⟩
+      | cases h
+      | simp [bind, Except.bind] at h
+  -- the body runs from the relation at its start, as the borrow checker's guarantee says
+  have prem : Borrow.NoAlias.Premises core (callSites f.body) f vals :=
+    ⟨by rw [premises.sameWidth]; exact premises.checked.1,
+      by rw [premises.sameWidth]; exact premises.checked.2, callView_refFree view,
+      premises.calleesRefFree⟩
+  have before : Before e.run ⟨_, dest, a₂, a₃, bodyCode⟩ ⟨ctx, tyB, [], []⟩ f.body .fresh
+      { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } fst₂ :=
+    { lowered := bodyOk
+      fits := fitsAt _ g₄
+      typed
+      borrowed := ⟨_, borrowOk⟩
+      agrees := ⟨rfl, by simp [ctx, List.map_reverse, Function.comp_def, paramTys]; rfl, rfl, rfl,
+        (Entry.ofSig_classes convOk).2⟩
+      callees := ⟨premises.callees, premises.externs, premises.syscalls⟩
+      inv := inv₂
+      sound := fun visit mem => by
+        have fnMem : visit ∈ Borrow.NoAlias.fnVisits core f vals world := by
+          unfold Borrow.NoAlias.fnVisits; rw [hen]; exact mem
+        exact ⟨by simpa [premises.sameWidth] using
+            Borrow.NoAlias.statement core _ f vals world prem visit fnMem,
+          Borrow.NoAlias.letNoEscape core _ f vals world prem visit fnMem⟩
+      dest := fun t ht => by rw [tyIs t ht]; exact destOk }
+  obtain ⟨fuel, finish⟩ := simBody e.run _ _ .fresh _ fst₂ out before evalBody
   sorry
 
 end Millipede.Lower.Sim
