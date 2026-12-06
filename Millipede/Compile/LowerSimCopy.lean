@@ -170,7 +170,8 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
       refine ⟨_, Reaches.load (ctx := ctx) (dst := n) (base := .slot a) (offset := o)
         (effectiveAddr_of_fits pos (fitsSrc pos)) (by rw [wBytes]; exact readable), _,
         OnlyFresh.refl _ _, admits, w, word, ?_⟩
-      simp only [Frame.set_slots, ↓reduceIte, wBytes, readNat_eq_bytesToNat, Flat.Operand.eval, read]
+      simp only [Frame.set_slots, ↓reduceIte, wBytes, readNat_eq_bytesToNat, Flat.Operand.eval,
+        read]
       exact ofNat_bytesToNat_word (small.imp_right fun h => by
         rw [h, show width.bytes = 8 by simp [Width.bytes, bits], bits])
   | pair g =>
@@ -230,7 +231,8 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
         simp only [copyBytes, M.bind_ok, freshSlot_ok, Nat.zero_le, ↓reduceIte, M.pure_ok]
           at lowered
         obtain ⟨t, a₁, -, rfl, rfl⟩ := lowered
-        exact ⟨fst, Reaches.skip fst, [], enc, by simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩
+        exact ⟨fst, Reaches.skip fst, [], enc,
+          by simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩
       · have pos : 0 < ty.size width := Nat.pos_of_ne_zero zero
         obtain ⟨fitsDst, writable⟩ := room pos
         have fitsSrc := fitsSrc pos

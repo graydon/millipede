@@ -93,7 +93,8 @@ theorem encodeFieldsIn_at :
         cases hk
         obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
         exact ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
-          hhere, by simp, by simp; omega, fun e' eb' h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
+          hhere, by simp, by simp; omega,
+          fun e' eb' h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
       | succ k =>
         obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
           encodeFieldsIn_at ts rest _ later hlater k fty off hk (by simpa using hoff)
@@ -132,10 +133,12 @@ theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : 
       Ty.encodeIn width homeOf found.2 part = some partBytes ∧ bytes = pre ++ partBytes ++ post ∧
       addr + pre.length = found.1 ∧
       ∀ v' bytes', Ty.encodeIn width homeOf found.2 v' = some bytes' →
-        ∃ new, v.set sel v' = some new ∧ Ty.encodeIn width homeOf ty new = some (pre ++ bytes' ++ post)
+        ∃ new, v.set sel v' = some new ∧
+          Ty.encodeIn width homeOf ty new = some (pre ++ bytes' ++ post)
   | [], ty, v, bytes, addr, found, enc, h => by
     cases h
-    exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl, fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
+    exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl,
+      fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
   | k :: rest, ty, v, bytes, addr, found, enc, h => by
     -- the first number picks a field or an element, at an offset, from which `rest` goes on
     obtain ⟨elems, fty, off, rfl, ⟨e, eb, pre, post, he, heb, split, plen, replace⟩, hrest⟩ :
