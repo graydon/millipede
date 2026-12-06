@@ -146,6 +146,17 @@ first test fail. -/
 
 #guard check same8 8192 [.u8 255] [0x1ff] mem0
 #guard check pair 8192 [.u64 41] [41] mem0
+/-- The structure without fields, a type of no bytes. -/
+def emptyTy : Ty := .struct .nil false
+
+/-- `empty () : emptyTy`, which returns the empty structure, of result class `none`. Its result
+is not `()`, so a `resultRepresents` that asks a result of no words to be `()` fails this test. -/
+def empty : Fn where
+  name := "empty"
+  sig := ⟨[], emptyTy⟩
+  body := .letIn emptyTy (.mk emptyTy []) (.ret (.var 0))
+
+#guard check empty 8192 [] [] mem0
 #guard resultRepresents .w64 (.words 1 1) .u8 (.u8 255) [] [0xff] mem0
 #guard !resultRepresents .w64 (.words 1 1) .u8 (.u8 255) [] [0x1ff] mem0
 
