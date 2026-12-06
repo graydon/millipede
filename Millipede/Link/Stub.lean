@@ -373,7 +373,7 @@ theorem prologue_runs {layout : ReactorLayout} (placed : layout.Placed) {start :
   obtain ⟨undef6, world6, exit6, rip6⟩ := mem6.2
   replace mem6 := mem6.1
   have rsp6 : s6.regs .rsp = some (BitVec.ofNat 64 layout.stackTop) := by
-    rw [regs6, if_neg (by decide)]; exact rsp
+    rw [regs6]; simp [calleeSaved, rsp]
   -- the push of the zero `rbp`, the link of the frame and the reserve of the root
   have minus8 : BitVec.ofNat 64 layout.stackTop - 8 = BitVec.ofNat 64 (layout.stackTop - 8) :=
     ofNat_sub_ofNat (b := 8) (by omega) (by omega)

@@ -8,7 +8,7 @@ public import Millipede.Object.Emit
 
 `millipede-e2e DIR` links each program of `Tests.E2E.programs` for x86-64 Linux from its units,
 each compiled on its own by `Driver.compileUnit`, with `Link.linkUnits`, and writes, for a program `p`, the executable `DIR/p`, its relocatable objects
-`DIR/p.0.o`, `DIR/p.1.o` and so on in link order, `DIR/p.expect`, which holds the exit status
+`DIR/p.0.o`, `DIR/p.1.o` and so on in link order, its ledger `DIR/p.ledger`, `DIR/p.expect`, which holds the exit status
 the program must end with, and `DIR/p.out`, which holds the output it must write. A program the build refuses is reported with the build's message,
 and the command then exits with status 1. `scripts/test-e2e.sh` runs the command and checks the
 files.
@@ -28,6 +28,13 @@ def buildInto (dir : System.FilePath) (test : Tests.E2E.TestProgram)
     Emit.writeExecutableFile (dir / program.name) (ByteArray.mk built.executable.toArray)
     for (object, index) in built.objects.zip (List.range built.objects.length) do
       Emit.writeObjectFile (dir / s!"{program.name}.{index}.o") object
+    let ledger : Ledger.Ledger :=
+      { program := program.name, executable := program.name, size := built.executable.length,
+        syscalls := [], cFunctions := [], models := Ledger.loaderModel :: Ledger.leanModels,
+        theoremName := none, entryCode := Ledger.x64EntryCode, stackBound := built.stackBound,
+        instructionBound := built.stepBound.map toString,
+        assumptions := ["the stack lies above the first page and below 2^47"] }
+    IO.FS.writeFile (dir / s!"{program.name}.ledger") ledger.render
     IO.FS.writeFile (dir / s!"{program.name}.expect") s!"{expected.status}\n"
     IO.FS.writeFile (dir / s!"{program.name}.out") expected.output
     IO.println s!"millipede-e2e: built {program.name}, stack bound {built.stackBound}"

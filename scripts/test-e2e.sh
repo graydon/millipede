@@ -5,7 +5,8 @@
 # by Millipede's linker with Link.linkUnits. One program, `multi`, has three modules. This script runs each executable and checks its exit status and
 # its output against the ones the program's source behaviour gives, then links the same
 # relocatable objects with `gcc -nostdlib` and checks that executable too. A program the build refuses fails the test
-# with the build's message. Seeding a wrong exit status in the source of `countdown`, such as
+# with the build's message. The ledger written next to each executable must name the entry code.
+# Seeding a wrong exit status in the source of `countdown`, such as
 # comparing with 43, makes the run of both executables fail the check.
 set -u
 cd "$(dirname "$0")/.."
@@ -26,6 +27,10 @@ for expect in "$work"/*.expect; do
     echo "test-e2e: gcc could not link the objects of $name"
     failures=$((failures + 1))
     executables="$name"
+  fi
+  if ! grep -q '^entry code: X64.reactorInstrs, run by ' "$work/$name.ledger"; then
+    echo "test-e2e: the ledger of $name does not name the entry code"
+    failures=$((failures + 1))
   fi
   for executable in $executables; do
     timeout 10 "$work/$executable" >"$work/$executable.stdout"; got=$?

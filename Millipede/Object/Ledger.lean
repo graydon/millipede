@@ -8,8 +8,9 @@ public import Std.Tactic.Do
 The ledger is a text file the compiler writes next to each executable, which says what a reader
 must trust to believe that the executable behaves as its source does. It names the program, the
 system calls and C functions the program calls, each trusted model with the evidence that backs
-it, the theorem that covers the executable's bytes, the stack and instruction bounds, and every
-assumption about the world stronger than what every run of the real system satisfies.
+it, the theorem that covers the executable's bytes, the entry code and the theorems that run it,
+the stack and instruction bounds, and every assumption about the world stronger than what every
+run of the real system satisfies.
 
 The driver fills a `Ledger` from what the build decided and `Ledger.render` gives its text, one
 entry per line, so that two ledgers compare with `diff`. A bound or a theorem the build could not
@@ -56,6 +57,8 @@ structure Ledger where
   /-- the Lean name of the theorem that covers the executable's bytes, or `none` when it is not
   yet proved for this program -/
   theoremName : Option String
+  /-- the code the executable starts in and the theorems that run it on the machine model -/
+  entryCode : String
   /-- the bound on the stack in bytes, absent when a C function declares no stack -/
   stackBound : Option Nat
   /-- the bound on the instructions of one reactor step, as a linear function of named input
@@ -75,6 +78,10 @@ def leanModels : List TrustedModel :=
    { name := "Lean compiler, which runs the Millipede compiler and linker",
      evidence := "the example programs run against references" }]
 
+/-- The entry code of x86-64 Linux and the theorems that run it on the machine model. -/
+def x64EntryCode : String :=
+  "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
+
 /-- One line `key: value`. -/
 def line (key value : String) : String :=
   key ++ ": " ++ value ++ "\n"
@@ -93,6 +100,7 @@ def Ledger.render (ledger : Ledger) : String :=
   line "program" ledger.program ++
   line "executable" (ledger.executable ++ " (" ++ toString ledger.size ++ " bytes)") ++
   line "theorem" (ledger.theoremName.getD "none: no theorem covers these bytes yet") ++
+  line "entry code" ledger.entryCode ++
   line "system calls" (items ledger.syscalls) ++
   line "C functions" (items (ledger.cFunctions.map CFunction.render)) ++
   line "stack bound" ((ledger.stackBound.map fun bytes => toString bytes ++ " bytes").getD
