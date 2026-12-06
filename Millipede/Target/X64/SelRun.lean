@@ -6,14 +6,9 @@ public import Millipede.Target.X64.Patterns
 /-!
 # Running a pattern
 
-`stepCode` runs one machine instruction of a list as the machine model runs it, without encoding
-it, so a pattern of the selector can be proved on its own. A plain instruction takes the effect
-`execPlain` gives it, a label does nothing, and a jump goes to the label's index in the list; a
-call, a system call or a return is outside it. `Millipede.X64.assembledRuns` proves that running
-the assembled bytes of a function on the machine steps as `stepCode` does on its instructions.
-
-The rest of the file reads the value of a spot in a machine state, which the proofs of the
-patterns use.
+`stepCode` runs one instruction of a list as the machine model runs it, without encoding it, so a
+pattern of the selector can be proved on its own; `assembledRuns` proves that the assembled bytes
+step as `stepCode` does.
 -/
 
 @[expose] public section

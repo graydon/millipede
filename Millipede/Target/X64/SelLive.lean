@@ -6,18 +6,11 @@ public import Millipede.Target.X64.RegConv
 /-!
 # Liveness for selection
 
-A pattern that borrows a register, such as `rax` and `rdx` for a division, gives it back only
-when its value is still needed, because the machine model is stuck on reading a register whose
-value is undefined, such as a caller-saved register after a call. Selection therefore computes
-which locations are live after each instruction, with the liveness of `Millipede.Backend`, and
-checks the result instead of trusting it.
-
-`liveInfo` gives the locations live before each instruction, and `LiveInfo.check` refuses a
-function when the result is not closed under the flow of the code, when a location other than a
-parameter is live at entry, or when a register that a call destroys is live after the call
-without being one of its results. On a function that passes the check, every location live at an
-instruction holds a value the function computed, so the selected code never reads an undefined
-register.
+A pattern that borrows a register gives it back only when its value is still needed, because the
+machine model is stuck on reading an undefined register, such as a caller-saved register after a
+call. Selection computes liveness with `Millipede.Backend` and checks the result with
+`LiveInfo.check`, so on a function that passes, every location live at an instruction holds a
+value the function computed.
 -/
 
 @[expose] public section

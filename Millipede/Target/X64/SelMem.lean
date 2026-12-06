@@ -6,24 +6,11 @@ public import Millipede.Target.X64.SelPattern
 /-!
 # Loads and stores in the machine model
 
-Lemmas about the machine's memory, about what straight-line code writes, and about the
-liveness and labels of a selected function, which the proofs of the pieces of `select_correct`
-share.
-
-A store writes the little-endian bytes of a word and leaves every other byte, the regions and
-the registers alone. So a load of the same bytes gives the word back truncated to its width, and
-a load of other bytes gives what it gave before. `Memory.readNat_writeNat` reads back a written
-number, and `Memory.readNat_congr` says that a read depends only on the bytes it reads.
-`MachState.stored` is the state a defined store leaves, and `MachState.storeAt_some` says when a
-store gives it. `MachState.loadAt_stored_same` and `MachState.loadAt_stored_apart` are the two
-load-after-store lemmas, and `MachState.addr_rsp` computes the address of a word of the frame.
-
-`Writes` records what a run of straight-line code may change, and `codeSteps_keepsRsp` runs such
-code in `stepCode` when it keeps `rsp`. `Agrees.of_writes` keeps agreement across code that
-writes only registers and words private to the frame, `Agrees.of_linStore` keeps it across a
-store Lin makes, and `MemView.loadAt` reads on the machine what Lin reads. `live_locOk` and
-`liveAt` give the facts the liveness check establishes, and `labelIndex_lin` and `labelIndex_at`
-say where a label is in the selected code.
+Lemmas about memory, straight-line code, liveness and labels that the pieces of `select_correct`
+share. `MachState.loadAt_stored_same` and `MachState.loadAt_stored_apart` read after a store,
+`Writes` records what straight-line code may change, `Agrees.of_writes` and `Agrees.of_linStore`
+keep agreement across such code and across a store Lin makes, `live_locOk` and `liveAt` give what
+the liveness check establishes, and `labelIndex_lin` finds a label in the selected code.
 -/
 
 @[expose] public section
@@ -50,12 +37,10 @@ theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
     (mem.writeNat addr count value).bytes a =
       if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
       else mem.bytes a := by
-  have length : (natBytes value count).length = count := by simp [natBytes]
-  simp only [writeNat, writeBytes, length]
+  simp only [writeNat, writeBytes, show (natBytes value count).length = count by simp [natBytes]]
   split
-  · rename_i h
-    simp [natBytes, List.getD_eq_getElem?_getD, show a - addr < count by omega]
-  · simp
+  · simp [natBytes, List.getD_eq_getElem?_getD, show a - addr < count by omega]
+  · rfl
 
 /-- A write of a number leaves every byte outside its range as it was. -/
 theorem writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : Nat) {a : Nat}
@@ -534,7 +519,8 @@ theorem Agrees.of_writes {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Stat
   have readable : ∀ addr count, mach'.mem.readable addr count = mach.mem.readable addr count :=
     fun _ _ => by simp [Memory.readable, writes.regions]
   refine
-    { live := live
+    { agrees with
+      live := live
       rsp := (writes.regs .rsp noRsp).trans agrees.rsp
       mem := ?_
       callerKept := fun a caller outside => by
@@ -545,12 +531,9 @@ theorem Agrees.of_writes {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.Stat
         exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans world.symm)
       running := writes.exitStatus.trans agrees.running
-      frameTop := agrees.frameTop
       stackWritable := ⟨agrees.stackWritable.1, by rw [writable]; exact agrees.stackWritable.2⟩
-      noWrap := agrees.noWrap
       defined := writes.defined agrees.defined
       regions := writes.regions.trans agrees.regions
-      aligned := agrees.aligned
       savedDefined := fun r hr => by
         by_cases w : r ∈ regs
         · exact writes.defRegs r (agrees.savedDefined r hr)
@@ -651,8 +634,8 @@ theorem Agrees.of_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.St
         · omega)
     have below := agrees.stackWritable.1
     exact
-      { live := live
-        rsp := agrees.rsp
+      { agrees with
+        live := live
         mem :=
           { agree := fun a notHidden => by
               rw [mem]; simp only [MachState.stored_mem, Memory.writeNat_bytes]
@@ -672,15 +655,8 @@ theorem Agrees.of_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin lin' : Lin.St
           rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
           exact agrees.savedKept a inSaved
         world := agrees.world.trans world.symm
-        running := agrees.running
-        frameTop := agrees.frameTop
         stackWritable := ⟨below, by simpa using agrees.stackWritable.2⟩
-        noWrap := agrees.noWrap
         defined := MachState.stored_undef_false count addr value agrees.defined
-        regions := agrees.regions
-        aligned := agrees.aligned
-        savedDefined := agrees.savedDefined
-        unsavedKept := agrees.unsavedKept
         leaveView := fun a h => agrees.leaveView a (by
           rw [mem] at h; simpa [leaveFrame, Memory.readable] using h) }
   · simp at store
@@ -730,18 +706,9 @@ open Millipede.Lin (Instr)
 theorem mem_insertSorted {x n : Nat} : ∀ {l : List Nat}, x ∈ insertSorted n l ↔ x = n ∨ x ∈ l
   | [] => by simp [insertSorted]
   | m :: rest => by
+    have := mem_insertSorted (x := x) (n := n) (l := rest)
     simp only [insertSorted]
-    split
-    · simp
-    · split
-      · rename_i h; subst h; simp only [List.mem_cons]
-        constructor
-        · intro h; exact .inr h
-        · rintro (h | h) <;> simp [h]
-      · simp only [List.mem_cons, mem_insertSorted (l := rest)]
-        constructor
-        · rintro (h | h | h) <;> simp [h]
-        · rintro (h | h | h) <;> simp [h]
+    split <;> (try split) <;> simp_all <;> grind
 
 theorem mem_unionSorted {x : Nat} : ∀ (extra base : List Nat),
     x ∈ unionSorted extra base ↔ x ∈ extra ∨ x ∈ base
@@ -749,39 +716,29 @@ theorem mem_unionSorted {x : Nat} : ∀ (extra base : List Nat),
   | n :: rest, base => by
     have := mem_unionSorted (x := x) rest (insertSorted n base)
     simp only [unionSorted, List.foldl_cons] at this ⊢
-    rw [this, mem_insertSorted]; simp only [List.mem_cons]
-    constructor
-    · rintro (h | h | h) <;> simp [h]
-    · rintro ((h | h) | h) <;> simp [h]
+    rw [this, mem_insertSorted]; simp only [List.mem_cons]; grind
 
 /-- Every slot an array of live sets holds is read by an instruction of the code. -/
 def LiveUsed (code : List (Instr Nat)) (live : Array (List Nat)) : Prop :=
   ∀ slots ∈ live.toList, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr
-
-theorem mem_getD {live : Array (List Nat)} {q x : Nat} (h : x ∈ live.getD q []) :
-    ∃ slots ∈ live.toList, x ∈ slots := by
-  unfold Array.getD at h
-  split at h
-  · exact ⟨_, Array.getElem_mem_toList .., h⟩
-  · simp at h
 
 theorem mem_liveOutOf {code : List (Instr Nat)} {live : Array (List Nat)} {pc x : Nat}
     {instr : Instr Nat} (h : x ∈ liveOutOf code live pc instr) :
     ∃ slots ∈ live.toList, x ∈ slots := by
   unfold liveOutOf at h
   suffices ∀ (qs : List Nat) (init : List Nat), x ∈ qs.foldl (fun acc q => unionSorted (live.getD q []) acc) init →
-      x ∈ init ∨ ∃ slots ∈ live.toList, x ∈ slots by
-    rcases this _ _ h with h | h
-    · simp at h
-    · exact h
+      x ∈ init ∨ ∃ slots ∈ live.toList, x ∈ slots by simpa using this _ _ h
   intro qs
   induction qs with
-  | nil => intro init h; exact .inl h
+  | nil => exact fun _ h => .inl h
   | cons q rest ih =>
     intro init h
     rcases ih _ h with h | h
     · rcases (mem_unionSorted _ _).mp h with h | h
-      · exact .inr (mem_getD h)
+      · unfold Array.getD at h
+        split at h
+        · exact .inr ⟨_, Array.getElem_mem_toList .., h⟩
+        · simp at h
       · exact .inl h
     · exact .inr h
 
@@ -798,7 +755,7 @@ theorem livenessPass_used (code : List (Instr Nat)) (live : Array (List Nat))
       rw [this.2]; exact List.getElem_mem _) live used
   intro items
   induction items with
-  | nil => intro _ acc h; exact h
+  | nil => exact fun _ _ h => h
   | cons item rest ih =>
     intro inCode acc h
     apply ih (fun i hi => inCode i (by simp [hi]))
@@ -806,12 +763,11 @@ theorem livenessPass_used (code : List (Instr Nat)) (live : Array (List Nat))
     simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds] at hslots
     rcases List.mem_or_eq_of_mem_set hslots with hslots | rfl
     · exact h slots hslots x hx
-    · rcases (mem_unionSorted _ _).mp hx with hx | hx
-      · exact ⟨item.1, inCode item (by simp), hx⟩
-      · rcases (mem_unionSorted _ _).mp hx with hx | hx
-        · obtain ⟨s, hs, hxs⟩ := mem_liveOutOf (List.mem_filter.mp hx).1
-          exact h s hs x hxs
-        · simp at hx
+    simp only [mem_unionSorted, List.not_mem_nil, or_false] at hx
+    rcases hx with hx | hx
+    · exact ⟨item.1, inCode item (by simp), hx⟩
+    · obtain ⟨s, hs, hxs⟩ := mem_liveOutOf (List.mem_filter.mp hx).1
+      exact h s hs x hxs
 
 theorem liveness_used (code : List (Instr Nat)) :
     ∀ slots ∈ liveness code, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr := by
@@ -820,7 +776,7 @@ theorem liveness_used (code : List (Instr Nat)) :
     this _ _ (by intro slots h; simp at h; obtain ⟨_, rfl⟩ := h; simp)
   intro fuel
   induction fuel with
-  | zero => intro live h; exact h
+  | zero => exact fun _ h => h
   | succ fuel ih =>
     intro live h
     simp only [livenessIter]
@@ -860,9 +816,7 @@ theorem Reg.num_inj {r r' : Reg} (h : r.num = r'.num) : r = r' := by
 theorem locIndex_inj {loc loc' : Loc Reg} (h : locIndex loc = locIndex loc') : loc = loc' := by
   cases loc <;> cases loc' <;> simp only [locIndex] at h
   · rw [Reg.num_inj h]
-  · have := Reg.num_lt ‹Reg›; omega
-  · have := Reg.num_lt ‹Reg›; omega
-  · congr 1; omega
+  all_goals first | (congr 1; omega) | (have := Reg.num_lt ‹Reg›; omega)
 
 /-- A location is among the numbered ones exactly when its number is. -/
 theorem contains_map_locIndex {locs : List (Loc Reg)} {loc : Loc Reg} :
@@ -885,12 +839,12 @@ theorem live_locOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk 
     (live : ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true) :
     locOk fn loc = true := by
   simp only [SelCtx.ofFn, liveInfo, LiveInfo.liveBefore, List.contains_iff_mem] at live
-  have : ∃ slots ∈ Backend.liveness (fn.code.map instrIndex), locIndex loc ∈ slots := by
+  obtain ⟨slots, hslots, hx⟩ : ∃ slots ∈ Backend.liveness (fn.code.map instrIndex),
+      locIndex loc ∈ slots := by
     rw [List.getD_eq_getElem?_getD] at live
-    cases h : (Backend.liveness (fn.code.map instrIndex))[pc]? with
-    | none => simp [h] at live
-    | some slots => simp only [h, Option.getD_some] at live; exact ⟨slots, List.mem_of_getElem? h, live⟩
-  obtain ⟨slots, hslots, hx⟩ := this
+    cases h : (Backend.liveness (fn.code.map instrIndex))[pc]? <;> simp only [h] at live
+    · simp at live
+    · exact ⟨_, List.mem_of_getElem? h, live⟩
   obtain ⟨numbered, hnum, huse⟩ := Backend.liveness_used _ slots hslots _ hx
   obtain ⟨instr, hinstr, rfl⟩ := List.mem_map.mp hnum
   rw [usesOf_instrIndex] at huse
@@ -935,18 +889,11 @@ theorem liveAt {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn i
     Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at noRead closed
   refine ⟨fun loc h => noRead _ (by rw [usesOf_instrIndex]; exact List.mem_map_of_mem h),
     fun q hq loc live => ?_⟩
-  by_cases before : ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true
-  · exact .inr before
-  · left
-    apply Classical.byContradiction
-    intro notDef
-    have := closed (locIndex loc) (List.mem_flatMap.mpr ⟨q, hq, List.contains_iff_mem.mp live⟩)
-    rw [defsOf_instrIndex] at this
-    have notIn : ((Backend.defsOf instr).map locIndex).contains (locIndex loc) = false := by
-      cases h : ((Backend.defsOf instr).map locIndex).contains (locIndex loc)
-      · rfl
-      · exact absurd (contains_map_locIndex.mp h) notDef
-    simp_all
+  refine (Classical.em _).elim .inr fun before => .inl (Classical.byContradiction fun notDef => ?_)
+  have := closed (locIndex loc) (List.mem_flatMap.mpr ⟨q, hq, List.contains_iff_mem.mp live⟩)
+  rw [defsOf_instrIndex] at this
+  have := mt contains_map_locIndex.mp notDef
+  simp_all
 
 /-- A register live before a successor of an instruction is live after it. -/
 theorem regLiveAfter_of_succ {fn : Lin.Fn (Loc Reg)} {pc q : Nat} {instr : Lin.Instr (Loc Reg)}
@@ -987,19 +934,9 @@ theorem movesCode_noLabel (scratch : Reg) (moves : List Move) (x : Nat) :
 
 theorem parallelMove_noLabel {temp scratch : Reg} {moves : List Move} {code : List Instr}
     (h : parallelMove temp scratch moves = .ok code) (x : Nat) : Instr.label x ∉ code := by
-  simp only [parallelMove] at h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  cases hgo : parallelMoveGo (.reg temp) (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
-      (moves.filter fun move => !move.src.reads move.dst) with
-  | error _ => simp [hgo, Functor.map, Except.map] at h
-  | ok seq =>
-    simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at h
-    subst h; exact movesCode_noLabel _ _ x
+  simp only [parallelMove, Functor.map, Except.map] at h
+  repeat (split at h <;> try (cases h; done))
+  cases h; exact movesCode_noLabel _ _ x
 
 theorem toReg_noLabel (scratch : Reg) (src : Src) (x : Nat) :
     Instr.label x ∉ (toReg scratch src).code := by
@@ -1007,78 +944,31 @@ theorem toReg_noLabel (scratch : Reg) (src : Src) (x : Nat) :
 
 theorem toAluSrc_noLabel (scratch : Reg) (src : Src) (x : Nat) :
     Instr.label x ∉ (toAluSrc scratch src).code := by
-  rcases src with (_ | _) | value
-  · simp [toAluSrc, toReg]
-  · simp [toAluSrc, toReg, moveTo_noLabel]
-  · simp only [toAluSrc]; split <;> simp
+  rcases src with (_ | _) | value <;> simp [toAluSrc, toReg, moveTo_noLabel]
+  split <;> simp
 
 /-- The only label in the pattern of an instruction at `pc` is the instruction's own, when it is
 a label, or the pattern's fresh label `freshBase + pc`. -/
 theorem selectInstr_label {ctx : SelCtx} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
     {pat : List Instr} (h : selectInstr ctx pc instr = .ok pat) {x : Nat}
     (mem : Instr.label x ∈ pat) : instr = .label x ∨ x = ctx.freshBase + pc := by
-  have noLabel := fun x => moveTo_noLabel .r11 (x := x)
-  cases instr with
-  | mov dst src =>
-    simp only [selectInstr, Except.ok.injEq] at h; subst h; exact absurd mem (noLabel _ _ _)
-  | bin dst op lhs rhs =>
-    simp only [selectInstr, Except.ok.injEq] at h; subst h
-    cases op <;>
-      simp [selectBin, selectAlu, selectMul, selectSetcc, selectShift, selectDiv, finish, aluInstr,
-        moveTo_noLabel, toReg_noLabel, toAluSrc_noLabel] at mem <;>
-      first
-      | (right; omega)
-      | (rcases mem with mem | mem <;> (try split at mem) <;> simp_all [aluInstr])
-      | (split at mem <;> simp_all [moveTo_noLabel])
-      | skip
-  | frameAddr dst offset =>
-    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; simp [moveTo_noLabel] at mem
-  | load dst width addr offset =>
-    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; cases width <;> simp [loadInstr, moveTo_noLabel, toReg_noLabel] at mem
-  | store width addr offset src =>
-    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; cases width <;> simp [storeInstr, toReg_noLabel] at mem
-  | call sym args dsts =>
-    simp only [selectInstr, selectCall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-    -- every check refuses or goes on; the code is moves, the call and moves
-    repeat (split at h <;> try (cases h; done))
-    simp only [Except.ok.injEq] at h; subst h
-    simp [stackArgCode, moveTo_noLabel, parallelMove_noLabel ‹parallelMove _ _ (regArgMoves _) = .ok _›,
-      parallelMove_noLabel ‹parallelMove _ _ (List.map _ _) = .ok _›] at mem
-  | syscall args dst =>
-    simp only [selectInstr, selectSyscall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-    repeat (split at h <;> try (cases h; done))
-    all_goals
-      simp only [Except.ok.injEq] at h; subst h
-      simp [finish, moveTo_noLabel, parallelMove_noLabel ‹parallelMove _ _ _ = .ok _›] at mem
-  | ret vals =>
-    simp only [selectInstr, selectRet, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-    split at h
-    · cases h
-    split at h
-    · cases h
-    rename_i code hcode
-    simp only [Except.ok.injEq] at h; subst h
-    simp [epilogue, parallelMove_noLabel hcode] at mem
-  | label l =>
-    simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem; exact .inl (by rw [mem])
-  | jmp l => simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem
-  | jnz cond l =>
-    simp only [selectInstr] at h
-    split at h <;> simp only [Except.ok.injEq] at h <;> subst h
-    · split at mem <;> simp at mem
-    · simp [toReg_noLabel] at mem
-  | jcmp cmp lhs rhs l =>
-    simp only [selectInstr, Except.ok.injEq] at h; subst h
-    simp [toReg_noLabel, toAluSrc_noLabel] at mem
-    unfold aluInstr at mem; split at mem <;> simp at mem
-  | tick n => simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem
-
+  have alu : ∀ op dst src, aluInstr op dst src ≠ .label x := fun _ _ src => by
+    cases src <;> simp [aluInstr]
+  cases instr <;>
+    simp only [selectInstr, selectCall, selectSyscall, selectRet, SelCtx.disp, bind, Except.bind,
+      pure, Except.pure, SelCtx.refuse] at h <;>
+    (repeat (split at h <;> try (cases h; done))) <;>
+    simp only [Except.ok.injEq] at h <;> subst h <;>
+    (try cases ‹Flat.BinOp›) <;> (try cases ‹Flat.Width›) <;>
+    simp [selectBin, selectAlu, selectMul, selectSetcc, selectShift, selectDiv, finish, loadInstr,
+      storeInstr, stackArgCode, epilogue, moveTo_noLabel, toReg_noLabel, toAluSrc_noLabel,
+      (alu _ _ _).symm] at mem
+  all_goals first
+    | (right; exact mem)
+    | (left; rw [mem])
+    | exact absurd mem (parallelMove_noLabel ‹_› x)
+    | (rcases mem with mem | mem <;> exact absurd mem (parallelMove_noLabel ‹_› x))
+    | (split at mem <;> simp_all [moveTo_noLabel])
 
 theorem prologue_noLabel {ctx : SelCtx} {params : List Spot} {code : List Instr}
     (h : prologue ctx params = .ok code) (x : Nat) : Instr.label x ∉ code := by
@@ -1098,20 +988,13 @@ theorem selectCode_label {ctx : SelCtx} {x : Nat} :
   | [], _, out, h, mem => by simp only [selectCode, Except.ok.injEq] at h; subst h; simp at mem
   | instr :: rest, start, out, h, mem => by
     simp only [selectCode, bind, Except.bind, pure, Except.pure] at h
-    split at h
-    · cases h
-    rename_i pat hpat
-    split at h
-    · cases h
-    rename_i restCode hrest
-    simp only [Except.ok.injEq] at h; subst h
+    repeat (split at h <;> try (cases h; done))
+    rename_i pat hpat _ restCode hrest
+    cases h
     rcases List.mem_append.mp mem with mem | mem
     · exact ⟨0, instr, rfl, by simpa using selectInstr_label hpat mem⟩
     · obtain ⟨i, found, hi, which⟩ := selectCode_label rest (start + 1) restCode hrest mem
-      exact ⟨i + 1, found, by simpa using hi, by
-        rcases which with e | e
-        · exact .inl e
-        · right; rw [e]; omega⟩
+      exact ⟨i + 1, found, by simpa using hi, which.imp id fun e => by omega⟩
 
 /-- The first `label l` of a Lin function is where `findLabel` finds it. -/
 theorem findLabel_spec {l : Nat} :
@@ -1119,26 +1002,18 @@ theorem findLabel_spec {l : Nat} :
       code[q]? = some (.label l) ∧ ∀ p, p < q → code[p]? ≠ some (.label l)
   | [], _, h => by simp [Lin.findLabel] at h
   | instr :: rest, q, h => by
-    cases instr with
-    | label l' =>
-      simp only [Lin.findLabel] at h
-      split at h
-      · rename_i e; subst e; simp only [Option.some.injEq] at h; subst h
-        exact ⟨rfl, fun p lt => by omega⟩
-      · obtain ⟨q', hq', rfl⟩ := Option.map_eq_some_iff.mp h
-        obtain ⟨at_, before⟩ := findLabel_spec hq'
-        refine ⟨by simpa using at_, fun p lt => ?_⟩
-        cases p with
-        | zero => simp; rename_i ne; exact fun e => ne e
-        | succ p => simpa using before p (by omega)
-    | _ =>
-      simp only [Lin.findLabel] at h
-      obtain ⟨q', hq', rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨at_, before⟩ := findLabel_spec hq'
-      refine ⟨by simpa using at_, fun p lt => ?_⟩
-      cases p with
-      | zero => simp
-      | succ p => simpa using before p (by omega)
+    by_cases here : instr = .label l
+    · subst here; simp only [Lin.findLabel, ↓reduceIte, Option.some.injEq] at h; subst h
+      exact ⟨rfl, fun p lt => by omega⟩
+    -- otherwise the label is found in the rest, one index further on
+    have later : (Lin.findLabel rest l).map (· + 1) = some q := by
+      cases instr <;> simp_all [Lin.findLabel]
+    obtain ⟨q', hq', rfl⟩ := Option.map_eq_some_iff.mp later
+    obtain ⟨at_, before⟩ := findLabel_spec hq'
+    refine ⟨by simpa using at_, fun p lt => ?_⟩
+    cases p with
+    | zero => simpa using here
+    | succ p => simpa using before p (by omega)
 
 theorem le_foldr_max {x : Nat} : ∀ {l : List Nat}, x ∈ l → x ≤ l.foldr max 0
   | a :: rest, h => by
@@ -1178,18 +1053,16 @@ theorem labelIndex_at {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (h : select 
   have noLabel : ∀ i ∈ before, (i == Instr.label x) = false := by
     intro i hi
     rw [hbefore] at hi
-    cases e : i == Instr.label x
-    · rfl
-    · have e := beq_iff_eq.mp e; subst e
-      rcases List.mem_append.mp hi with hi | hi
-      · exact absurd hi (prologue_noLabel hpro x)
-      · obtain ⟨j, found, hj, which⟩ := selectCode_label _ 0 upTo hupTo hi
-        have lt : j < pc := by
-          have := (List.getElem?_eq_some_iff.mp hj).1; simp at this; omega
-        rw [List.getElem?_take, ite_eq_left_iff.mpr (fun n => absurd lt n)] at hj
-        rcases which with rfl | e
-        · exact absurd hj (noLin j lt)
-        · exact absurd (by simpa using e) (noFresh j lt)
+    refine beq_false_of_ne fun e => ?_
+    subst e
+    rcases List.mem_append.mp hi with hi | hi
+    · exact prologue_noLabel hpro x hi
+    · obtain ⟨j, found, hj, which⟩ := selectCode_label _ 0 upTo hupTo hi
+      have lt : j < pc := by have := (List.getElem?_eq_some_iff.mp hj).1; simp at this; omega
+      simp only [List.getElem?_take, lt, ↓reduceIte] at hj
+      rcases which with rfl | e
+      · exact noLin j lt hj
+      · exact noFresh j lt (by simpa using e)
   rw [labelIndex, split, List.append_assoc, List.findIdx?_append,
     List.findIdx?_eq_none_iff.mpr noLabel, List.findIdx?_append, first]
   simp [hlen]; omega

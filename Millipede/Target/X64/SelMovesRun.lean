@@ -6,8 +6,8 @@ public import Millipede.Target.X64.Patterns
 /-!
 # Running straight-line code
 
-A pattern is mostly straight-line code, and `codeSteps_straight` runs a straight-line piece of
-the selected instructions as `execStraight` gives it.
+`codeSteps_straight` runs a straight-line piece of the selected instructions as `execStraight`
+gives it.
 -/
 
 @[expose] public section
