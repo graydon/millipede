@@ -731,4 +731,113 @@ theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
       exact ran)
     writes (h.writesDst (by simp [Backend.defsOf])) holds
 
+/-- The register `toReg` brings an operand selection accepts into is its own or the scratch
+register. -/
+theorem toReg_src_reg {fn : Lin.Fn (Loc Reg)} (scratch : Reg) (op : Lin.Operand (Loc Reg))
+    (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
+    (toReg scratch ((SelCtx.ofFn fn).src op)).reg = scratch ∨
+      ∃ r, op = .loc (.reg r) ∧ (toReg scratch ((SelCtx.ofFn fn).src op)).reg = r ∧
+        locOk fn (.reg r) = true := by
+  rcases op with (r | n) | value
+  · exact .inr ⟨r, rfl, rfl, ok _ rfl⟩
+  all_goals exact .inl rfl
+
+/-- A spill slot of the frame is private to it. -/
+theorem spill_private {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt) {n : Nat}
+    (ok : n < fn.stackSlots) :
+    frameAt.Private (SelCtx.ofFn fn).frame (frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) := by
+  have := spill_fits fn ok
+  exact ⟨by omega, by omega⟩
+
+/-- An operand the instruction reads names a location selection accepts, so not a scratch
+register. -/
+theorem StepAt.operandOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) (op : Lin.Operand (Loc Reg))
+    (mem : ∀ loc, op = .loc loc → loc ∈ Backend.usesOf instr) :
+    ∀ loc, op = .loc loc → locOk fn loc = true :=
+  fun loc e => (h.reads (mem loc e)).2
+
+/-- An operand selection accepts is not in the scratch registers. -/
+theorem operand_not_scratch {fn : Lin.Fn (Loc Reg)} {op : Lin.Operand (Loc Reg)}
+    (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
+    ∀ r, op = .loc (.reg r) → r ∉ [Reg.r10, .r11] := by
+  intro r e; have := locOk_reg (ok _ e); simp [this.2.2.1, this.2.2.2]
+
+/-- **The pattern of `store` simulates Lin's step.** -/
+theorem step_store {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {width : Width}
+    {addr : Lin.Operand (Loc Reg)} {offset : Nat} {src : Lin.Operand (Loc Reg)} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.store width addr offset src) pat) {linMem : Memory}
+    (store : storeWord lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset)
+      (src.eval lin.vals) = some linMem) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1, mem := linMem } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, bind, Except.bind, pure, Except.pure] at selected
+  split at selected
+  · cases selected
+  rename_i disp hdisp
+  obtain ⟨rfl, -⟩ := SelCtx.disp_ok hdisp
+  simp only [Except.ok.injEq] at selected; subst selected
+  have addrOk := h.operandOk addr fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs]
+  have srcOk := h.operandOk src fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs]
+  have inFrame := h.agrees.inFrame
+  -- the address into `r11` or its register, the word into `r10` or its register
+  obtain ⟨m1, runAddr, addrHeld, writesAddr, -⟩ := run_toReg .r11 ((SelCtx.ofFn fn).src addr)
+    (h.srcValue addr fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs])
+  have srcHeld : m1.srcValue ((SelCtx.ofFn fn).src src) = some (src.eval lin.vals) := by
+    rw [srcValue_kept inFrame writesAddr (by decide) srcOk
+      (fun r e => by have := operand_not_scratch srcOk r e; simp_all) rfl]
+    exact h.srcValue src fun loc e => by simp [Backend.usesOf, e, Backend.operandLocs]
+  obtain ⟨m2, runSrc, valueHeld, writesSrc, -⟩ := run_toReg .r10 _ srcHeld
+  have addrHeld' : m2.regs (toReg .r11 ((SelCtx.ofFn fn).src addr)).reg =
+      some (addr.eval lin.vals) := by
+    rw [writesSrc.regs _ (by
+      rcases toReg_src_reg (fn := fn) .r11 addr addrOk with e | ⟨r, e, e', _⟩
+      · rw [e]; decide
+      · rw [e']; have := operand_not_scratch addrOk r e; simp_all)]
+    exact addrHeld
+  have writes := writesAddr.trans writesSrc
+  -- the machine agrees with Lin before the store, which then keeps agreement
+  have before : Agrees (SelCtx.ofFn fn) frameAt lin m2 :=
+    h.agrees.of_writes writes (by decide) (by simp [calleeSaved]) (by simp) rfl rfl
+      fun loc live => by
+        rw [← h.agrees.live loc live]
+        exact spotValue_kept inFrame writes (by decide)
+          (live_locOk (select_ok h.sel) live)
+          (fun r e => by
+            have := locOk_reg (e ▸ live_locOk (select_ok h.sel) live); simp [this.2.2.1, this.2.2.2])
+          (fun n _ w hw => by simp at hw)
+  obtain ⟨writable, after⟩ := before.of_linStore (lin' := { lin with pc := lin.pc + 1, mem := linMem })
+    store rfl rfl m2.rip fun loc live => by
+      -- a live location after the store was live before it, and the store misses its spot
+      rcases (liveAt (select_ok h.sel) h.get).after (lin.pc + 1)
+        (by simp [successors_next _ _ (Lin.Instr.store width addr offset src) trivial]) loc live
+        with isDef | live'
+      · simp [Backend.defsOf] at isDef
+      rw [← before.live loc live']
+      cases loc with
+      | reg r => rfl
+      | stack n =>
+        have ok := live_locOk (select_ok h.sel) live'
+        simp only [locOk, decide_eq_true_eq] at ok
+        exact before.load_linStore store (spill_private frameAt ok)
+  refine ⟨_, ?_, after⟩
+  rw [h.next]
+  refine codeSteps_keepsRsp instrs (fun i hi => ?_) (fun i hi => ?_) h.at_
+    ⟨frameAt.rsp, h.agrees.rsp, h.agrees.stackWritable.1, by have := h.agrees.frameTop; omega⟩ ?_
+  rotate_left 2
+  · rw [execStraight_append, execStraight_append, runAddr, Option.bind_some, runSrc,
+      Option.bind_some]
+    simp only [execStraight, exec_storeInstr width _ _ m2.rip valueHeld
+      (addr_effective offset addrHeld') writable, Option.bind_some]
+  all_goals
+    simp only [List.mem_append, List.mem_singleton] at hi
+    rcases hi with (hi | hi) | rfl
+    · have := toReg_plain _ (by decide : Reg.r11 ≠ .rsp) i hi; simp_all [Instr.plain]
+    · have := toReg_plain _ (by decide : Reg.r10 ≠ .rsp) i hi; simp_all [Instr.plain]
+    · cases width <;> simp [storeInstr, Instr.isStraight, Instr.keepsRsp]
+
 end Millipede.X64
