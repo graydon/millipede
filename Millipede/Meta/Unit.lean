@@ -131,13 +131,15 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
   let env ← getEnv
   if (findUnit? env env.mainModule).isSome then
     throwErrorAt stx "this module's unit is already published"
+  refuseTaken [env.mainModule ++ `interface] m!"the names of the module's interface"
   let unit ← compileCurrentUnit stx
-  modifyEnv fun env => unitExt.addEntry env
-    { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
-      object := some unit.object }
+  -- the interface's constant first, so that the unit is published only once it is made
   liftTermElabM do
     addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr unit.interface)
       (expose := true)
+  modifyEnv fun env => unitExt.addEntry env
+    { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
+      object := some unit.object }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
   let path := stx[3].isStrLit?.getD ""
