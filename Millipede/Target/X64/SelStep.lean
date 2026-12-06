@@ -909,6 +909,23 @@ theorem target_successor {fn : Lin.Fn (Loc Reg)} {l q : Nat}
     q ∈ (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
   simp [SelCtx.ofFn, liveInfo, findLabel_instrIndex, found]
 
+/-- **A pattern that is one jump simulates Lin's jump.** -/
+theorem step_jump {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
+    (shape : pat = [.jmp l]) (named : l ∈ instrLabels instr) (noDefs : Backend.defsOf instr = [])
+    (succs : (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList ⊆
+      Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr)) {q : Nat}
+    (found : Lin.findLabel fn.code l = some q) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn q) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := q } mach' := by
+  subst shape
+  refine ⟨mach, .step _ _ _ _ _ h.bound
+    (stepCode_jmp h named found (by simpa using h.at_ 0 (by simp)) mach) (.refl _ _), ?_⟩
+  exact agrees_flow h noDefs (succs (target_successor found)) rfl rfl rfl (Writes.refl mach)
+    (by simp)
+
 /-- **The pattern of a jump simulates Lin's step.** -/
 theorem step_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
     {lin : Lin.State (Loc Reg) 64} {mach : MachState} {l : Nat} {pat : List Instr}
@@ -918,13 +935,9 @@ theorem step_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
         (patternStart fn q) mach' ∧
       Agrees (SelCtx.ofFn fn) frameAt { lin with pc := q } mach' := by
   have selected := h.selected
-  simp only [selectInstr, Except.ok.injEq] at selected; subst selected
-  refine ⟨mach, .step _ _ _ _ _ h.bound
-    (stepCode_jmp h (by simp [instrLabels]) found (by simpa using h.at_ 0 (by simp)) mach)
-    (.refl _ _), ?_⟩
-  exact agrees_flow h rfl (by
-    simp only [Backend.successors, instrIndex]; exact target_successor found) rfl rfl rfl
-    (Writes.refl mach) (by simp)
+  simp only [selectInstr, Except.ok.injEq] at selected
+  exact step_jump h selected.symm (by simp [instrLabels]) rfl
+    (by simp [Backend.successors, instrIndex]) found
 
 /-- **A conditional jump simulates Lin's branch.** When the pattern is straight code that writes
 only scratch registers and leaves the flags so that `jcc c l` takes the branch exactly when Lin
@@ -970,5 +983,70 @@ theorem step_cond {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
     cases taken
     · simp only [Bool.false_eq_true, ite_false] at target; simp [target]
     · simp only [ite_true] at target; exact List.mem_cons_of_mem _ (target_successor target)
+
+/-- `test r, r` sets the zero flag exactly when `r` holds zero. -/
+theorem testRR_ne (value : BitVec 64) :
+    Cond.ne.eval (resultFlags (value &&& value) false false) = some (decide (value ≠ 0)) := by
+  simp only [Cond.eval, resultFlags, BitVec.and_self, Option.pure_def, Option.bind_eq_bind,
+    Option.bind_some, Option.some.injEq]
+  cases h : value == 0#64 <;> simp_all [beq_iff_eq]
+
+/-- **The pattern of `jnz` simulates Lin's step.** -/
+theorem step_jnz {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {cond : Lin.Operand (Loc Reg)} {l : Nat}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach (.jnz cond l) pat) {next : Nat}
+    (taken : cond.eval lin.vals ≠ 0 → Lin.findLabel fn.code l = some next)
+    (fallen : cond.eval lin.vals = 0 → next = lin.pc + 1) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn next) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := next } mach' := by
+  have selected := h.selected
+  have succs : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex (.jnz cond l)) =
+      (lin.pc + 1) :: (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
+    simp [Backend.successors, instrIndex]
+  cases cond with
+  | imm value =>
+    simp only [selectInstr, SelCtx.src, Except.ok.injEq] at selected
+    have word : (BitVec.ofNat 64 value = 0) ↔ wordOf value = 0 := by
+      rw [← ofNat_wordOf]; constructor
+      · intro e; have := congrArg BitVec.toNat e; simpa [wordOf] using this
+      · intro e; rw [e]; rfl
+    split at selected
+    · -- the condition is zero: no code, and Lin falls through
+      rename_i zero
+      subst selected
+      have pcNext := fallen (by simpa [Lin.Operand.eval] using word.mpr zero)
+      refine ⟨mach, by rw [pcNext, h.next]; exact .refl _ _, ?_⟩
+      exact agrees_flow h rfl (by rw [succs, pcNext]; simp) rfl rfl rfl (Writes.refl mach)
+        (by simp)
+    · rename_i nonzero
+      exact step_jump h selected.symm (by simp [instrLabels]) rfl (by rw [succs]; simp)
+        (taken (by simpa [Lin.Operand.eval] using mt word.mp nonzero))
+  | loc loc =>
+    simp only [selectInstr, SelCtx.src, Except.ok.injEq] at selected
+    have value := h.srcValue (.loc loc) fun loc' e => by
+      cases e; simp [Backend.usesOf, Backend.operandLocs]
+    obtain ⟨m1, run, held, writes, -⟩ := run_toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc)) value
+    have test : execStraight [.testRR (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg
+        (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg] m1 =
+        some { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
+          (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip } := by
+      simp [execStraight, execPlain, held]
+    refine step_cond h (lin' := { lin with pc := next }) (by simp [instrLabels]) rfl succs
+      (pre := (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).code ++
+        [.testRR (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg
+          (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg])
+      (mid := { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
+          (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip })
+      (by rw [← selected]; simp)
+      (fun i hi => ?_) (by rw [execStraight_append, run, Option.bind_some, test])
+      (writes.trans (Writes.ripFlags _ _ _)) (by simp) (testRR_ne _) ?_ rfl rfl rfl
+    · simp only [List.mem_append, List.mem_singleton] at hi
+      rcases hi with hi | rfl
+      · exact toReg_plain _ (by decide) i hi
+      · simp [Instr.plain, Instr.isStraight, Instr.keepsRsp]
+    · by_cases zero : (Lin.Operand.loc loc).eval lin.vals = 0
+      · simp [zero, fallen zero]
+      · simp only [zero, ne_eq, not_false_eq_true, decide_true, ite_true]; exact taken zero
 
 end Millipede.X64
