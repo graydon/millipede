@@ -18,6 +18,12 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+@[simp] theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
+    (Flat.Operand.slot k).eval frame = frame.slots k := rfl
+
+@[simp] theorem Operand.eval_imm {w : Nat} (frame : Flat.Frame w) (v : Nat) :
+    (Flat.Operand.imm v).eval frame = BitVec.ofNat w v := rfl
+
 /-! ## Words and their bytes -/
 
 /-- The bytes of a number below a word depend only on the number modulo the word. -/
@@ -81,7 +87,7 @@ def SrcAt {width : Width} (homeOf : Path → Option PathHome) (fst : Flat.State 
       op.eval fst.frame = BitVec.ofNat width.bits w
   | .pair n => Holds width homeOf fst ⟨ty, .pair n, true⟩ v
   | .mem a o => ∃ bytes, Ty.encodeIn width homeOf ty v = some bytes ∧
-      (fst.frame.slots a).toNat + o + bytes.length ≤ 2 ^ width.bits ∧
+      (0 < bytes.length → (fst.frame.slots a).toNat + o + bytes.length ≤ 2 ^ width.bits) ∧
       fst.mem.readable ((fst.frame.slots a).toNat + o) bytes.length = true ∧
       fst.mem.readBytes ((fst.frame.slots a).toNat + o) bytes.length = bytes
 
@@ -117,7 +123,8 @@ structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc m
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
   /-- the destination's bytes are writable and do not wrap -/
-  room : ∀ a o, dest = .mem a o → (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
+  room : ∀ a o, dest = .mem a o → 0 < ty.size width →
+    (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
     fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true
   /-- a slice's slots do not overlap its copy's shifted by one -/
   pairApart : ∀ f g, src = .pair f → dest = .pair g → g ≠ f + 1
@@ -179,7 +186,7 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
       have len := Ty.encodeIn_length width homeOf ty v _ enc
       rw [len] at fitsSrc readable read
       have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
-      have at_ := effectiveAddr_of_fits (word := fst.frame.slots a) pos fitsSrc
+      have at_ := effectiveAddr_of_fits (word := fst.frame.slots a) pos (fitsSrc pos)
       have loaded := Reaches.load (ctx := ctx) (st := fst) (dst := n) (width := access)
         (base := .slot a) (offset := o) at_ (by rw [wBytes]; exact readable)
       refine ⟨_, loaded, _, OnlyFresh.refl _ _, admits, w, word, ?_⟩
@@ -214,7 +221,7 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
       simp [Ty.encodeIn] at enc
   | mem b p =>
     have bBelow : b < mid.nextSlot := destBelow b (by simp [destReads])
-    obtain ⟨fitsDst, writable⟩ := room b p rfl
+    have room := room b p rfl
     cases src with
     | none =>
       obtain ⟨rfl, rfl⟩ := holds
@@ -231,6 +238,7 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
       have enc := encodeIn_word admits word
       have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
       have kSmall : ty.size width ≤ 8 := by rw [← wBytes]; cases access <;> decide
+      obtain ⟨fitsDst, writable⟩ := room pos
       have at_ := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
       have stored := Reaches.store (ctx := ctx) (st := fst) (width := access) (base := .slot b)
         (offset := p) (src := op) at_ (by rw [wBytes]; exact writable)
@@ -264,6 +272,8 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
         refine ⟨fst, Reaches.skip fst, [], enc, ?_⟩
         simpa [writeBytes_nil] using OnlyFresh.refl alloc fst
       · have pos : 0 < ty.size width := Nat.pos_of_ne_zero zero
+        obtain ⟨fitsDst, writable⟩ := room pos
+        have fitsSrc := fitsSrc pos
         have atDst := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
         obtain ⟨fst', reach, fresh⟩ := copyBytes_reaches (ctx := ctx)
           (slots := ⟨a, o, b, p⟩)
@@ -276,5 +286,368 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
         refine ⟨fst', reach, bytes, enc, ?_⟩
         have := fresh.mono grows
         simpa [ByteCopy.after, read, atDst] using this
+
+/-! ## Finding an atom -/
+
+/-- The cell of a variable in scope is at its index among the cells. -/
+theorem cellsOf_var {width : Width} {run : Run width} {scope : Scope} {idx : Nat} {var : Var}
+    (h : scope.vars[idx]? = some var) :
+    (cellsOf run scope)[idx]? = some (varCell run.dataAddr var) := by
+  simp only [cellsOf]
+  rw [List.getElem?_append_left (by simp [(List.getElem?_eq_some_iff.1 h).1]),
+    List.getElem?_map, h]
+  rfl
+
+/-- What the code that finds an atom leaves, from `fst` to `fst'`, when it was lowered from
+`alloc` to `mid`: it runs and changes only temporaries, the source holds the atom's value, its
+slots were allocated before `mid`, a slice's slots are a cell's, and bytes in memory are a cell's
+whole bytes. This is proof-only evidence. -/
+structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
+    (code : Flat.Stmt) (fst fst' : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) :
+    Prop where
+  /-- the code runs -/
+  reach : Reaches run.flat code fst fst'
+  /-- it changes only temporaries -/
+  fresh : OnlyFresh alloc fst fst'
+  /-- the source holds the value -/
+  holds : SrcAt (homeIn run scope) fst' ty v src
+  /-- the source's slots were allocated before `mid` -/
+  below : ∀ n ∈ srcSlots src, n < mid.nextSlot
+  /-- a slice's slots are a cell's -/
+  pairCell : ∀ f, src = .pair f → ∃ c ∈ cellsOf run scope, f ∈ c.slots ∧ f + 1 ∈ c.slots
+  /-- bytes in memory are a cell's whole bytes -/
+  memCell : ∀ t o, src = .mem t o → ∃ (j : Nat) (c : Cell) (base : Nat), (cellsOf run scope)[j]? = some c ∧
+    c.ty = ty ∧ c.place = .mem base ∧ (0 < ty.size width → (fst'.frame.slots t).toNat + o = base)
+
+/-- The code that finds an atom leaves its value where `AtomFound` says: a literal is an
+immediate, a variable in a slot is its slot or two, and a variable in the data block is its cell,
+whose address goes to a fresh slot. -/
+theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+    {code : Flat.Stmt} {src : Src} {ty : Ty}
+    (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {v : Val}
+    (value : a.eval width st.cells = some v) :
+    ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
+  have nothing : ∀ f, Src.none = .pair f → ∃ c ∈ cellsOf run scope, f ∈ c.slots ∧ f + 1 ∈ c.slots :=
+    fun _ h => nomatch h
+  cases a with
+  | unit =>
+    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at lowered
+    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+    simp only [Atom.eval, Option.some.injEq] at value
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, ⟨rfl, value.symm⟩, by simp [srcSlots],
+      nothing, fun _ _ h => nomatch h⟩
+  | lit s n =>
+    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at lowered
+    obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+    simp only [Atom.eval] at value
+    split at value
+    · next fits =>
+      simp only [Option.some.injEq] at value
+      subst value
+      exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
+        ⟨by simp [Ty.admits, fits], n, rfl, rfl⟩, by simp [srcSlots], (fun _ h => nomatch h),
+        fun _ _ h => nomatch h⟩
+    · cases value
+  | var idx =>
+    simp only [Atom.eval] at value
+    cases hv : scope.vars[idx]? with
+    | none => simp [atomSrc, varSrc, hv] at lowered
+    | some var =>
+    have cell := cellsOf_var (run := run) hv
+    have holds := inv.cells.2 idx _ _ cell value
+    have slotBelow : ∀ n ∈ (varCell run.dataAddr var).slots, n < alloc.nextSlot := fun n h =>
+      (inv.allocated.slots n (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? cell, h⟩)).1
+    simp only [atomSrc, varSrc, hv] at lowered
+    cases home : var.home with
+    | none =>
+      simp only [home, M.pure_ok, Prod.mk.injEq] at lowered
+      obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+      simp only [varCell, home, Holds] at holds
+      exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, holds, by simp [srcSlots], nothing,
+        fun _ _ h => nomatch h⟩
+    | slot m =>
+      cases hty : var.ty
+      case slice e el =>
+        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at lowered
+        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+        have vc : varCell run.dataAddr var = ⟨.slice e el, .pair m, var.writable⟩ := by
+          simp [varCell, home, hty]
+        rw [vc] at holds slotBelow cell
+        exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, holds.rewritable,
+          fun n h => slotBelow n (by simpa [Cell.slots, srcSlots] using h),
+          fun f h => by cases h; exact ⟨_, List.mem_of_getElem? cell, by simp [Cell.slots]⟩,
+          fun _ _ h => nomatch h⟩
+      all_goals
+        simp only [home, hty, M.pure_ok, Prod.mk.injEq] at lowered
+        obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+        have vc : varCell run.dataAddr var = ⟨var.ty, .slot m, var.writable⟩ := by
+          simp [varCell, home, hty]
+        rw [vc, hty] at holds
+        rw [vc] at slotBelow
+        obtain ⟨admits, w, word, slotEq⟩ := holds
+        exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, ⟨admits, w, word, slotEq⟩,
+          fun n h => slotBelow n (by simpa [Cell.slots, srcSlots] using h),
+          (fun _ h => nomatch h), fun _ _ h => nomatch h⟩
+    | frame off =>
+      -- the cell's address goes to a fresh slot
+      simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered
+      obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
+      have vc : varCell run.dataAddr var = ⟨var.ty, .mem (run.dataAddr + off), var.writable⟩ := by
+        simp [varCell, home]
+      rw [vc] at holds cell
+      obtain ⟨bytes, enc, read⟩ := holds
+      have len := Ty.encodeIn_length width _ _ v bytes enc
+      have spans := inv.spans _ (List.mem_of_getElem? cell)
+        ⟨run.dataAddr + off, var.ty.size width, var.writable⟩ rfl
+      obtain ⟨fits, readable, -⟩ := spans
+      simp only at fits readable
+      let fst' : Flat.State width.bits := { fst with
+        frame := fst.frame.set alloc.nextSlot (BitVec.ofNat width.bits (fst.frame.dataAddr + off)) }
+      have toNat : 0 < var.ty.size width →
+          (fst'.frame.slots alloc.nextSlot).toNat = run.dataAddr + off := fun pos => by
+        simp only [fst', Frame.set_slots, ↓reduceIte, inv.dataAddr, BitVec.toNat_ofNat]
+        exact Nat.mod_eq_of_lt (by omega)
+      refine ⟨fst', Reaches.frameAddr fst _ off, OnlyFresh.set (Nat.le_refl _) _,
+        ⟨bytes, enc, fun pos => ?_, ?_, ?_⟩, by simp [srcSlots], (fun _ h => nomatch h),
+        fun t o h => ?_⟩
+      · rw [len] at pos ⊢; rw [toNat pos]; omega
+      · by_cases zero : bytes.length = 0
+        · simp [zero, Memory.readable]
+        · rw [len] at zero ⊢; rw [toNat (Nat.pos_of_ne_zero zero)]; exact readable
+      · by_cases zero : bytes.length = 0
+        · rw [List.eq_nil_of_length_eq_zero zero]; simp [Memory.readBytes]
+        · rw [len] at zero; rw [toNat (Nat.pos_of_ne_zero zero), Nat.add_zero]; exact read
+      · cases h
+        exact ⟨idx, _, _, cell, rfl, rfl, fun pos => by rw [toNat pos]; rfl⟩
+
+/-! ## Destinations a copy can write -/
+
+/-- A path's home lies inside its root cell's bytes: the cell is at some index, lives in memory
+from `base`, may be written when the home may, and the home's bytes lie between `base` and the
+cell's end. -/
+theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
+    ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
+      (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
+      base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width := by
+  unfold homeIn pathHome at h
+  split at h
+  · next ty₀ base writable hcell =>
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨found, hsel, rfl⟩ := h
+    obtain ⟨lt, hidx⟩ := cellAt_index hcell
+    have len := inv.cells.1
+    obtain ⟨v₀, hv₀⟩ : ∃ v₀, st.cells[(cellsOf run scope).length - 1 - path.root]? = some v₀ :=
+      ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨bytes, enc, -⟩ := inv.cells.2 _ _ _ hidx hv₀
+    obtain ⟨part, partBytes, pre, post, -, penc, split, paddr, -⟩ :=
+      Ty.encodeIn_set path.sel ty₀ v₀ bytes base found enc hsel
+    have blen := Ty.encodeIn_length width _ ty₀ v₀ bytes enc
+    have plen := Ty.encodeIn_length width _ found.2 part partBytes penc
+    have whole : pre.length + partBytes.length + post.length = bytes.length := by
+      simp [split, Nat.add_assoc]
+    exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega⟩
+  · simp at h
+
+/-- What a copy needs of a destination in memory: its address does not wrap and its bytes may be
+written. -/
+theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
+    (ready : StoreReady run scope alloc st fst ty (.mem a o) target) (pos : 0 < ty.size width) :
+    (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
+      fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
+  obtain ⟨inv, dest, fits⟩ := ready
+  have at_ : effectiveAddr (fst.frame.slots a) o = (fst.frame.slots a).toNat + o :=
+    effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
+  cases target with
+  | fresh =>
+    obtain ⟨lo, hi, -⟩ := (dest.fresh rfl).2 _ rfl _ rfl pos
+    simp only [at_] at lo hi
+    have top := Nat.le_trans inv.allocated.top fits
+    have blockEnd := inv.runOk.blockEnd
+    exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
+  | place path =>
+    have home := (dest.place path rfl).1
+    rw [at_] at home
+    obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within inv home
+    have span := inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, true⟩ rfl
+    obtain ⟨end_, -, writable⟩ := span
+    simp only at end_ hi lo writable
+    generalize (fst.frame.slots a).toNat + o = x at lo hi ⊢
+    have within := writable_within (writable trivial).1 (start := x - base) (len := ty.size width)
+      (by omega)
+    rw [Nat.add_sub_cancel' lo] at within
+    exact ⟨by omega, within⟩
+
+/-- A destination in memory and the whole bytes of a cell of the destination's type share none,
+or are the same bytes. Fresh storage shares no byte with a cell. A place lies in its root cell,
+which may be written and so shares no byte with another cell, and when it is the same cell, the
+place has the cell's type and so is the whole cell. -/
+theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
+    (ready : StoreReady run scope alloc st fst ty (.mem b p) target) {j : Nat} {c : Cell} {x y : Nat}
+    (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x) (cty : c.ty = ty)
+    (at_ : 0 < ty.size width → y = x) :
+    y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
+      (fst.frame.slots b).toNat + p + ty.size width ≤ y ∨ y = (fst.frame.slots b).toNat + p := by
+  obtain ⟨inv, dest, fits⟩ := ready
+  by_cases zero : ty.size width = 0
+  · omega
+  have pos := Nat.pos_of_ne_zero zero
+  have eff : effectiveAddr (fst.frame.slots b) p = (fst.frame.slots b).toNat + p :=
+    effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
+  rw [at_ pos]
+  have cspan : c.span width = some ⟨x, ty.size width, c.writable⟩ := by
+    simp [Cell.span, place, cty]
+  cases target with
+  | fresh =>
+    obtain ⟨-, -, apart⟩ := (dest.fresh rfl).2 _ rfl _ rfl pos
+    have := apart c (List.mem_of_getElem? cell) _ cspan
+    simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
+    omega
+  | place path =>
+    have home := (dest.place path rfl).1
+    rw [eff] at home
+    obtain ⟨i, ty₀, base, root, lo, hi⟩ := homeIn_within inv home
+    simp only at lo hi
+    by_cases same : i = j
+    · subst same
+      rw [cell] at root
+      cases root
+      simp only at cty place
+      cases place
+      subst cty
+      omega
+    · have := inv.apart i j same ⟨base, ty₀.size width, true⟩ ⟨x, ty.size width, c.writable⟩
+        (by simp [root, Cell.span])
+        (by simp [cell, cspan]) (by simp)
+      simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
+      omega
+
+/-- A slice destination's first slot is not the second slot of a slice that a cell holds. -/
+theorem DestOk.pairApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {fst : Flat.State width.bits} {ty : Ty} {g : Nat} {target : Target}
+    (dest : DestOk run scope alloc fst ty (.pair g) target) {f : Nat} {c : Cell}
+    (cell : c ∈ cellsOf run scope) (inC : f + 1 ∈ c.slots) : g ≠ f + 1 := by
+  cases target with
+  | fresh =>
+    intro eq
+    exact (dest.fresh rfl).1 g (by simp [destSlots]) c cell (eq ▸ inC)
+  | place path =>
+    have noRef := dest.noRef path rfl
+    have fits := dest.fits
+    cases ty <;> simp_all [destFits, Ty.holdsRef]
+
+/-- A found atom can be copied to a destination that may receive its value. -/
+theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
+    {code : Flat.Stmt} {st : Core.State} {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val}
+    {src : Src} {dest : Dest} {target : Target}
+    (found : AtomFound run scope alloc mid code fst fst' ty v src)
+    (ready : StoreReady run scope mid st fst' ty dest target) :
+    CopyReady (homeIn run scope) mid mid fst' ty v src dest where
+  bits := ready.inv.runOk.bits
+  grows := Nat.le_refl _
+  holds := found.holds
+  srcBelow := found.below
+  destBelow := ready.dest.reads
+  fits := ready.dest.fits
+  room b p h pos := by subst h; exact DestOk.room ready pos
+  pairApart f g hs hd := by
+    subst hs hd
+    obtain ⟨c, mem, -, inC⟩ := found.pairCell f rfl
+    exact ready.dest.pairApart mem inC
+  memApart t o b p hs hd := by
+    subst hd
+    obtain ⟨j, c, base, cell, cty, place, at_⟩ := found.memCell t o hs
+    exact DestOk.apartCell ready cell place cty at_
+
+/-- What code that stores a value leaves after code that changes only temporaries, it leaves from
+the state before both. -/
+theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc : Alloc}
+    {fst fst₁ fst₂ : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    (fresh : OnlyFresh alloc fst fst₁) (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot)
+    (h : Stored homeOf alloc ty v fst₁ fst₂ dest) : Stored homeOf alloc ty v fst fst₂ dest := by
+  cases dest with
+  | none => exact fresh.trans h
+  | slot n =>
+    obtain ⟨w, after, holds⟩ := h
+    refine ⟨w, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩, holds⟩
+    · rw [after.slots m lt]; simp only [Frame.set_slots]; split
+      · rfl
+      · exact fresh.slots m lt
+    · rw [after.dataAddr]; simp [fresh.dataAddr]
+    · rw [after.mem, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+  | pair n =>
+    obtain ⟨w₁, w₂, after, holds⟩ := h
+    refine ⟨w₁, w₂, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩, holds⟩
+    · rw [after.slots m lt]; simp only [Frame.set_slots]; split
+      · rfl
+      · split
+        · rfl
+        · exact fresh.slots m lt
+    · rw [after.dataAddr]; simp [fresh.dataAddr]
+    · rw [after.mem, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+  | mem a o =>
+    obtain ⟨bytes, enc, after⟩ := h
+    have aSame := fresh.slots a (reads a (by simp [destReads]))
+    refine ⟨bytes, enc, ⟨fun m lt => ?_, ?_, ?_, ?_, ?_⟩⟩
+    · rw [after.slots m lt]; exact fresh.slots m lt
+    · rw [after.dataAddr, fresh.dataAddr]
+    · rw [after.mem]; simp only [aSame, fresh.mem]
+    · rw [after.world, fresh.world]
+    · rw [after.cost, fresh.cost]
+
+/-- `toDest` stores a word that `make` computes: into the destination's slot directly, and
+otherwise into a fresh slot that is then copied to the destination. -/
+theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
+    {target : Target} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
+    (ready : StoreReady run scope mid st fst ty dest target)
+    (admits : ty.admits width v = true) (isWord : wordOf (homeIn run scope) ty v = some word)
+    (makes : ∀ t, Reaches run.flat (make t) fst
+      { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
+    (lowered : toDest width ty dest make mid = .ok (code, after)) :
+    ∃ fst', Reaches run.flat code fst fst' ∧ Stored (homeIn run scope) mid ty v fst fst' dest := by
+  cases dest with
+  | none =>
+    simp only [toDest, M.pure_ok] at lowered
+    obtain ⟨rfl, rfl⟩ := lowered
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
+  | slot n =>
+    simp only [toDest, M.pure_ok] at lowered
+    obtain ⟨rfl, rfl⟩ := lowered
+    exact ⟨_, makes n, _, OnlyFresh.refl _ _, admits, word, isWord, by simp⟩
+  | pair n =>
+    simp only [toDest, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+    obtain ⟨t, a₁, ⟨rfl, rfl⟩, c, a₂, copyOk, rfl, rfl⟩ := lowered
+    simp [copy] at copyOk
+  | mem b p =>
+    simp only [toDest, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+    obtain ⟨t, a₁, ⟨rfl, rfl⟩, c, a₂, copyOk, rfl, rfl⟩ := lowered
+    let fst₁ : Flat.State width.bits :=
+      { fst with frame := fst.frame.set mid.nextSlot (BitVec.ofNat width.bits word) }
+    have fresh : OnlyFresh mid fst fst₁ := OnlyFresh.set (Nat.le_refl _) _
+    have bBelow : b < mid.nextSlot := ready.dest.reads b (by simp [destReads])
+    have bSame : fst₁.frame.slots b = fst.frame.slots b := fresh.slots b bBelow
+    obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := mid)
+      (fst := fst₁) (src := .word (.slot mid.nextSlot))
+      { bits := ready.inv.runOk.bits, grows := by simp
+        holds := ⟨admits, word, isWord, by simp [fst₁, Flat.Operand.eval]⟩
+        srcBelow := by simp [srcSlots]
+        destBelow := fun n h => by
+          simp only [destReads, List.mem_singleton] at h; subst h; simp; omega
+        fits := ready.dest.fits
+        room := fun a o h pos => by
+          cases h; rw [bSame]; exact DestOk.room ready pos
+        pairApart := fun _ _ h => nomatch h
+        memApart := fun _ _ _ _ h => nomatch h } copyOk
+    exact ⟨fst₂, (makes _).seq reach,
+      Stored.prefix fresh (by simp [destReads, bBelow]) stored⟩
 
 end Millipede.Lower.Sim

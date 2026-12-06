@@ -2,12 +2,12 @@ module
 
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimPath
-public import Millipede.Compile.LowerSimValue
+public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
 public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
-public import Millipede.Compile.LowerSimMatch
+public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimFn
 
 /-!
@@ -16,8 +16,9 @@ public import Millipede.Compile.LowerSimFn
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `brk_sim`, `seq_sim`, `ret_sim`, `loop_sim` or
-`letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the simulation of a function's body
+statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim`,
+`loop_sim` or `letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the
+simulation of a function's body
 into the function's realising its Core meaning.
 -/
 
@@ -30,14 +31,6 @@ open Millipede.Core
 /-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
 one for a whole function. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- atoms -/
-  atom : Atom.Statement
-  /-- binary operations -/
-  bin : Bin.Statement
-  /-- checked operations -/
-  checked : Checked.Statement
-  /-- unary operations -/
-  un : Un.Statement
   /-- reading a place -/
   read : Read.Statement
   /-- borrows -/
@@ -60,8 +53,6 @@ structure Parts : Prop where
   assign : Assign.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
-  /-- `match` on numerals -/
-  switch : Switch.Statement
   /-- a whole function -/
   fn : Fn.Statement
   /-- the borrow checker is sound -/
@@ -71,10 +62,10 @@ mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
 induction on the term, applying the statement of each construct to its parts. -/
 theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
-  | .atom a => parts.atom width a
-  | .bin op ty lhs rhs => parts.bin width op ty lhs rhs
-  | .checked op ty lhs rhs => parts.checked width op ty lhs rhs
-  | .un op ty arg => parts.un width op ty arg
+  | .atom a => atom_sim width a
+  | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
+  | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
+  | .un op ty arg => un_sim width op ty arg
   | .read p => parts.read width p
   | .borrow exclusive p => parts.borrow width exclusive p
   | .borrow2 p q => parts.borrow2 width p q
@@ -92,7 +83,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
     ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
   | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
-    parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)
+    switch_sim width (armsSim parts width arms) (expSim parts width dflt)
   | .loop _ _ _ _ body => loop_sim width (expSim parts width body)
   | .brk => brk_sim width
   | .cont => cont_sim width

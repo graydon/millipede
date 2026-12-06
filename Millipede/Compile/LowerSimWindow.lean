@@ -169,6 +169,56 @@ theorem encodeIn_field {fields : TyList} {name : Bool} {elems : List Val} {bytes
     (Ty.encodeIn_length width homeOf fty e eb heb).symm
   simp [Ty.encodeIn, replace e' eb' h', split, same]
 
+/-- A value of a type with bytes has a part at every list of field and element numbers that
+`selAddr` accepts, whose bytes lie between a prefix that ends at the part's address and a suffix,
+and replacing the part with another value of its type replaces just those bytes. The proof follows
+the list with `encodeIn_field` and `encodeIn_elem`, joining the prefixes and suffixes. -/
+theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : List UInt8)
+    (addr : Nat) (found : Nat × Ty),
+    Ty.encodeIn width homeOf ty v = some bytes → selAddr width ty addr sel = some found →
+    ∃ part partBytes pre post, v.get sel = some part ∧
+      Ty.encodeIn width homeOf found.2 part = some partBytes ∧ bytes = pre ++ partBytes ++ post ∧
+      addr + pre.length = found.1 ∧
+      ∀ v' bytes', Ty.encodeIn width homeOf found.2 v' = some bytes' →
+        ∃ new, v.set sel v' = some new ∧ Ty.encodeIn width homeOf ty new = some (pre ++ bytes' ++ post)
+  | [], ty, v, bytes, addr, found, enc, h => by
+    simp only [selAddr, Option.some.injEq] at h
+    subst h
+    exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl, fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
+  | k :: rest, ty, v, bytes, addr, found, enc, h => by
+    cases ty with
+    | struct fields name =>
+      simp only [selAddr] at h
+      split at h
+      · next fty off hget hoff =>
+        cases v with
+        | agg elems =>
+          obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ := encodeIn_field enc hget hoff
+          obtain ⟨part, pb, pre', post', pget, penc, psplit, paddr, preplace⟩ :=
+            Ty.encodeIn_set rest fty e eb (addr + off) found heb h
+          refine ⟨part, pb, pre ++ pre', post' ++ post, by simp [Val.get, he, pget], penc,
+            by simp [split, psplit], by simp [← paddr, plen]; omega, fun v' bytes' h' => ?_⟩
+          obtain ⟨new, nset, nenc⟩ := preplace v' bytes' h'
+          exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
+        | _ => simp [Ty.encodeIn] at enc
+      · simp at h
+    | arr elem len =>
+      simp only [selAddr] at h
+      split at h
+      · next lt =>
+        cases v with
+        | agg elems =>
+          obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ := encodeIn_elem enc lt
+          obtain ⟨part, pb, pre', post', pget, penc, psplit, paddr, preplace⟩ :=
+            Ty.encodeIn_set rest elem e eb (addr + k * elem.size width) found heb h
+          refine ⟨part, pb, pre ++ pre', post' ++ post, by simp [Val.get, he, pget], penc,
+            by simp [split, psplit], by simp [← paddr, plen]; omega, fun v' bytes' h' => ?_⟩
+          obtain ⟨new, nset, nenc⟩ := preplace v' bytes' h'
+          exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
+        | _ => simp [Ty.encodeIn] at enc
+      · simp at h
+    | _ => simp [selAddr] at h
+
 end
 
 end Millipede.Lower.Sim

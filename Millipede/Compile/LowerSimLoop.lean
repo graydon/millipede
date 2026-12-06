@@ -4,6 +4,7 @@ public import Millipede.Compile.LowerSimControlProofs
 public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimLoopCheck
 public import Millipede.Compile.LowerSimStore
+public import Millipede.Compile.LowerSimValueProofs
 
 /-!
 # The simulation of a loop
@@ -222,45 +223,6 @@ theorem borrowed_loop {chk : Checked} {ty : Scalar} {lo hi : Atom} {limit : Nat}
   simp only [Borrow.borrowExp, except_bind_ok] at h
   obtain ⟨-, -, -, -, r, body, -⟩ := h
   exact ⟨r, by rw [Borrow.borrowExp_inLoop]; exact body⟩
-
-/-- A scalar that a cell holds is below `2 ^ 64` on a 64-bit target. -/
-theorem Holds.scalar_lt {width : Width} {homeOf : Path → Option PathHome}
-    {fst : Flat.State width.bits} {cell : Cell} {s : Scalar} {n : Nat} (bits : width.bits = 64)
-    (h : Holds width homeOf fst cell (.scalar s n)) : n < 2 ^ 64 := by
-  have small : ∀ t : Scalar, t.size width ≤ 2 ^ 64 := fun t => by
-    cases t <;> simp [Scalar.size, bits]
-  unfold Holds at h
-  split at h
-  · simp at h
-  · obtain ⟨admits, -⟩ := h
-    cases hty : cell.ty <;> simp [hty, Ty.admits] at admits
-    exact Nat.lt_of_lt_of_le admits.2 (small _)
-  · split at h <;> simp_all
-  · obtain ⟨bytes, enc, -⟩ := h
-    cases hty : cell.ty <;> simp [hty, Ty.encodeIn, Ty.encode] at enc
-    exact Nat.lt_of_lt_of_le enc.1.2 (small _)
-
-/-- The value of a scalar atom is below `2 ^ 64` on a 64-bit target. -/
-theorem atom_scalar_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
-    {s : Scalar} {n : Nat} (h : a.eval width st.cells = some (.scalar s n)) : n < 2 ^ 64 := by
-  have bits := inv.runOk.bits
-  cases a with
-  | unit => simp [Atom.eval] at h
-  | lit t v =>
-    simp only [Atom.eval] at h
-    split at h
-    · simp only [Option.some.injEq, Val.scalar.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
-      have : t.size width ≤ 2 ^ 64 := by cases t <;> simp [Scalar.size, bits]
-      omega
-    · simp at h
-  | var idx =>
-    simp only [Atom.eval] at h
-    have lt := (List.getElem?_eq_some_iff.1 h).1
-    obtain ⟨cell, hc⟩ : ∃ cell, (cellsOf run scope)[idx]? = some cell :=
-      ⟨_, List.getElem?_eq_getElem (by rw [← inv.cells.1]; exact lt)⟩
-    exact (inv.cells.2 idx cell _ hc h).scalar_lt bits
 
 /-! ## The body's scope -/
 
@@ -960,60 +922,6 @@ theorem LoopRun.Head.next {width : Width} {r : LoopRun width} {i : Nat} {st : Co
 
 /-! ## The loop -/
 
-/-- The operand `atomOperand` gives reads a slot below the first free slot after it, when the
-variables' slots are below the first free slot before it. -/
-theorem atomOperand_below {scope : Scope} {a : Atom} {alloc after : Alloc} {code : Flat.Stmt}
-    {op : Flat.Operand} (lowered : atomOperand scope a alloc = .ok ((code, op), after))
-    (vars : ∀ v ∈ scope.vars, ∀ m, v.home = .slot m → m < alloc.nextSlot) :
-    ∀ n, op = .slot n → n < after.nextSlot := by
-  intro n hop
-  simp only [atomOperand, M.bind_ok] at lowered
-  obtain ⟨⟨code₀, src, ty⟩, mid, srcOk, rest⟩ := lowered
-  cases src with
-  | word op' =>
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 rest
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨-, rfl⟩ := eq
-    subst hop
-    cases a with
-    | lit t v => simp [atomSrc, M.pure_ok] at srcOk
-    | unit => simp [atomSrc, M.pure_ok] at srcOk
-    | var idx =>
-      cases hv : scope.vars[idx]? with
-      | none =>
-        simp [atomSrc, varSrc, hv, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-          Functor.map, Except.map] at srcOk
-      | some v =>
-        simp only [atomSrc, varSrc, hv] at srcOk
-        cases hh : v.home with
-        | none => simp [hh, M.pure_ok] at srcOk
-        | frame off =>
-          simp only [hh, M.bind_ok] at srcOk
-          obtain ⟨t, a₁, -, eq⟩ := srcOk
-          simp [M.pure_ok] at eq
-        | slot m =>
-          cases hty : v.ty <;> simp only [hh, hty, M.pure_ok, Prod.mk.injEq, Src.word.injEq,
-            reduceCtorEq, false_and, and_false] at srcOk
-          all_goals
-            obtain ⟨⟨-, same, -⟩, rfl⟩ := srcOk
-            simp only [Flat.Operand.slot.injEq] at same
-            subst same
-            exact vars v (List.mem_of_getElem? hv) _ hh
-  | mem addr off =>
-    simp only [M.bind_ok] at rest
-    obtain ⟨t, a₁, tOk, load, a₂, loadOk, pureOk⟩ := rest
-    obtain ⟨eq, rfl⟩ := M.pure_ok.1 pureOk
-    simp only [Prod.mk.injEq] at eq
-    obtain ⟨-, rfl⟩ := eq
-    simp only [Flat.Operand.slot.injEq] at hop
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk
-    have := (grows_copy _ _ _ _ _ _ _ loadOk).slots
-    simp only at this
-    omega
-  | none | pair _ =>
-    simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
-      Except.map] at rest
-
 /-- An operand reads the same in two frames that agree on the slot it reads. -/
 theorem Operand.eval_congr {w : Nat} {op : Flat.Operand} {frame frame' : Flat.Frame w}
     (same : ∀ n, op = .slot n → frame'.slots n = frame.slots n) : op.eval frame' = op.eval frame := by
@@ -1069,12 +977,8 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     obtain ⟨fuelHi, fst₂, execHi, freshHi, hiWord⟩ := atomOperand_word invLo codeOk.hi hiVal
     have growsLo := grows_atomOperand _ _ _ _ _ codeOk.lo
     have growsHi := grows_atomOperand _ _ _ _ _ codeOk.hi
-    have varsBelow : ∀ v ∈ low.scope.vars, ∀ m, v.home = .slot m → m < low.before.nextSlot :=
-      fun v hv m hm => (before.inv.allocated.slots m (by
-        refine List.mem_flatMap.2 ⟨varCell run.dataAddr v, ?_, ?_⟩
-        · simp only [cellsOf, List.mem_append, List.mem_map]; exact .inl ⟨v, hv, rfl⟩
-        · simp only [varCell, hm]; split <;> simp [Cell.slots])).1
-    have loBelow := atomOperand_below codeOk.lo varsBelow
+    have loBelow : ∀ n, c.loOp = .slot n → n < c.afterLo.nextSlot :=
+      fun n hn => atomOperand_below before.inv (hn ▸ codeOk.lo)
     -- the bound's and the counter's slots get the bounds' numbers
     let fst₃ : Flat.State width.bits :=
       { fst₂ with frame := fst₂.frame.set c.bound (c.hiOp.eval fst₂.frame) }
@@ -1088,8 +992,10 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
       simp only [fst₃, Frame.set_slots, LoopCode.bound, show n ≠ c.afterHi.nextSlot + 1 by omega,
         ite_false]
       exact freshHi.slots n (by omega)
-    have lSmall := atom_scalar_lt before.inv loVal
-    have hSmall := atom_scalar_lt before.inv hiVal
+    have lSmall := Nat.lt_of_lt_of_le (before.inv.atom_lt loVal)
+      (Scalar.size_le_64 before.inv.runOk.bits ty)
+    have hSmall := Nat.lt_of_lt_of_le (before.inv.atom_lt hiVal)
+      (Scalar.size_le_64 before.inv.runOk.bits ty)
     let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, target, fst, out, h⟩
     have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
     have ok : r.Ok :=
