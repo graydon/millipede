@@ -6,21 +6,13 @@ public import Millipede.Backend.AllocCheck
 /-!
 # Register allocation
 
-`allocate` gives every frame slot of a Lin function a location, by greedy colouring of the graph
-of slots that interfere, and proposes the function over locations as an `Allocation`, which
-`checkAlloc` validates. Nothing here is proved, because the checker refuses a wrong proposal.
-
-The allocator computes the live slots with `liveness`. A slot interferes with every other slot
-live after an instruction that writes it, except the source of a move, and the parameters
-interfere with each other because they arrive together. A slot live across a call must not lose
-its word to the call, so it gets a register that calls keep or a stack slot. The slots are
-coloured in order of their numbers, each with the first register of the target's preference
-that no neighbour holds, trying first the argument register a parameter arrives in and the
-location of a slot it is moved from or to. A slot that finds no register goes to the lowest stack
-slot that no neighbour holds, so spilled slots that never interfere share a stack slot.
-
-The new code keeps every instruction renamed, except a definition of a slot that is dead after
-it and a move between two slots at one location, which it drops.
+`allocate` gives every frame slot of a Lin function a location by greedy colouring of the graph
+of slots that interfere, and proposes the result as an `Allocation`, which `checkAlloc`
+validates, so nothing here is proved. A slot interferes with every other slot live after an
+instruction that writes it, except a move's source, and the parameters interfere with each other.
+A slot live across a call gets a register that calls keep or a stack slot. Each slot in turn takes
+the first allowed register, preferring a parameter's argument register and the location of a slot
+it is moved from or to, or else the lowest stack slot no neighbour holds.
 -/
 
 @[expose] public section

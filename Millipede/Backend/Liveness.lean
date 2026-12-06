@@ -6,11 +6,9 @@ public import Millipede.Compile.LinSem
 # Liveness of Lin
 
 A location is live before an instruction when some path from the instruction reads it before
-writing it. Register allocation computes the slots live before every instruction of a function
-with `liveness`, the usual backward iteration to a fixpoint, and the allocation checker takes the
-result as an annotation of the function, which it validates instead of trusting. The validation
-asks only that the annotation be closed under the flow of the code, which `usesOf`, `defsOf` and
-`successors` describe, so `liveness` itself carries no proof.
+writing it. `liveness` computes the live slots by the usual backward iteration to a fixpoint and
+carries no proof, because the allocation checker validates its result against the flow of the
+code that `usesOf`, `defsOf` and `successors` describe.
 -/
 
 @[expose] public section
