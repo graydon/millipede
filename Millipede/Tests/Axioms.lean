@@ -88,3 +88,6 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Link.core_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.core_realises
+
+/-- info: 'Millipede.Sim.ForwardSim.KeepsAlong.holds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Sim.ForwardSim.KeepsAlong.holds
