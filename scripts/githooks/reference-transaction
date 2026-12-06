@@ -9,7 +9,8 @@ set -u
 [ "${1:-}" = "prepared" ] || exit 0
 hooks=$(cd "$(dirname "$0")" && pwd)
 scanner="$hooks/../precommit-modularity.sh"
-if [ ! -f "$scanner" ] || [ ! -f "$hooks/../lib/modularity-patterns.sh" ]; then
+if [ ! -f "$scanner" ] || [ ! -f "$hooks/../lib/modularity-patterns.sh" ] \
+   || [ ! -f "$hooks/../lib/lakefile-roots.pl" ]; then
   echo "BLOCKED: the modularity scanner beside the hooks is missing, so no branch may move." >&2
   exit 1
 fi
