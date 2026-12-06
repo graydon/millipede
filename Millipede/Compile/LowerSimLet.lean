@@ -20,59 +20,6 @@ open Millipede.Core
 
 /-! ## The lowered `let` -/
 
-/-- The pieces of a `let`'s lowered code. This is data. -/
-structure LetCode where
-  /-- the new variable's home -/
-  home : Home
-  /-- the allocation state after the home -/
-  afterHome : Alloc
-  /-- the code that computes the address of the home's destination -/
-  homeCode : Flat.Stmt
-  /-- the home's destination -/
-  homeDest : Dest
-  /-- the allocation state the bound term is lowered from -/
-  inBound : Alloc
-  /-- the bound term's code -/
-  bound : Flat.Stmt
-  /-- the allocation state the body is lowered from -/
-  inBody : Alloc
-  /-- the body's code -/
-  body : Flat.Stmt
-  /-- the allocation state after the body -/
-  afterBody : Alloc
-
-/-- The new variable of a `let` of type `ty`. -/
-def LetCode.var (c : LetCode) (ty : Ty) : Var := ⟨ty, c.home, true⟩
-
-/-- What `lower` did with a `let`: the pieces of its code, each lowered from the allocation state
-the one before left. This is proof-only evidence. -/
-structure LetCode.Ok (ty : Ty) (bound body : Exp) (low : Lowered) (c : LetCode) : Prop where
-  /-- the new variable's home -/
-  home : homeFor low.scope.width ty (borrowsAt 0 body) low.before = .ok (c.home, c.afterHome)
-  /-- the home's destination -/
-  dest : Lower.homeDest ty c.home c.afterHome = .ok ((c.homeCode, c.homeDest), c.inBound)
-  /-- the bound term, into the home -/
-  bound : lowerExp low.scope bound c.homeDest c.inBound = .ok (c.bound, c.inBody)
-  /-- the body, in the scope with the variable -/
-  body : lowerExp (low.scope.push (c.var ty)) body low.dest c.inBody = .ok (c.body, c.afterBody)
-  /-- the allocation state after the `let` gives back the variable's bytes -/
-  after : low.after = { c.afterBody with dataTop := low.before.dataTop }
-  /-- the `let`'s code -/
-  code : low.code = seqs [.tick 1, c.homeCode, c.bound, c.body]
-
-/-- How `lower` lowers a `let`. -/
-theorem lowered_let {ty : Ty} {bound body : Exp} {low : Lowered}
-    (h : lowerExp low.scope (.letIn ty bound body) low.dest low.before = .ok (low.code, low.after)) :
-    ∃ c : LetCode, c.Ok ty bound body low := by
-  simp only [lowerExp] at h
-  obtain ⟨a₁, inner, after⟩ := withinScope_ok h
-  simp only [M.bind_ok] at inner
-  obtain ⟨home, a₂, homeOk, ⟨hc, hd⟩, a₃, destOk, b, a₄, boundOk, rest, a₅, bodyOk, pureOk⟩ := inner
-  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
-  exact ⟨⟨home, a₂, hc, hd, a₃, b, a₄, rest, _⟩,
-    { home := homeOk, dest := destOk, bound := boundOk, body := bodyOk, after := after
-      code := codeEq.symm }⟩
-
 /-- How the type checker sees a `let`: the bound term's type, which is the variable's whenever it
 is some type, and the body's type in the context with the variable, which is the `let`'s. -/
 theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
@@ -449,20 +396,27 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
     (simBound : ExpSim width bound) (simBody : ExpSim width body) :
     ExpSim width (.letIn ty bound body) := by
   intro run low chk target st fst out before eval
-  obtain ⟨c, codeOk⟩ := lowered_let before.lowered
+  have lowered := before.lowered
+  simp only [lowerExp] at lowered
+  obtain ⟨_, inner, after⟩ := withinScope_ok lowered
+  simp only [M.bind_ok] at inner
+  obtain ⟨vhome, aHome, homeOk, ⟨hcode, hdest⟩, aBound, destOk, boundCode, aBody, boundOk,
+    bodyCode, aAfter, bodyOk, pureOk⟩ := inner
+  obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 pureOk
+  let nv : Var := ⟨ty, vhome, true⟩
   obtain ⟨tyBound, typedBound, noneBound, someBound⟩ := typed_let before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
   obtain ⟨targets, borrowBound, _, borrowBody, -⟩ := borrowed
-  have growsHome := (grows_homeFor _ _ _ _ _ _ codeOk.home).trans
-    (grows_homeDest _ _ _ _ _ codeOk.dest)
-  have growsBound := lowerExp_grows _ _ _ _ _ _ codeOk.bound
-  have growsBody := lowerExp_grows _ _ _ _ _ _ codeOk.body
-  have fitsAll : c.afterBody.dataMax ≤ run.dataBytes := by simpa [codeOk.after] using before.fits
+  have growsHome := (grows_homeFor _ _ _ _ _ _ homeOk).trans
+    (grows_homeDest _ _ _ _ _ destOk)
+  have growsBound := lowerExp_grows _ _ _ _ _ _ boundOk
+  have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
+  have fitsAll : aAfter.dataMax ≤ run.dataBytes := by simpa [after] using before.fits
   -- the code of the home's address changes only a temporary
   have invT := before.inv.tick 1
-  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := c.var ty) rfl
-    (homeShape codeOk.home codeOk.dest) (Nat.le_trans (growsBound.trans growsBody).size fitsAll)
+  obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT (nv := nv) rfl
+    (homeShape homeOk destOk) (Nat.le_trans (growsBound.trans growsBody).size fitsAll)
   have keepsH : Keeps run low.scope low.before none .none fst fstH :=
     (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
       Keeps run low.scope low.before none .none fst { fst with cost := fst.cost + 1 }).then
@@ -477,10 +431,10 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
   cases evalBound : bound.eval run.core st.tick with
   | none => simp [evalBound] at eval
   | some outB =>
-  obtain ⟨fuelB, finB⟩ := simBound run ⟨low.scope, c.homeDest, c.inBound, c.inBody, c.bound⟩
+  obtain ⟨fuelB, finB⟩ := simBound run ⟨low.scope, hdest, aBound, aBody, boundCode⟩
     ⟨chk.ctx, tyBound, chk.loans, chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body⟩
     .fresh st.tick fstH outB
-    { lowered := codeOk.bound
+    { lowered := boundOk
       fits := Nat.le_trans growsBody.size fitsAll
       typed := typedBound
       borrowed := ⟨targets, borrowBound⟩
@@ -490,10 +444,10 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
       sound := fun visit mem => soundLet visit (List.mem_cons_of_mem _ (List.mem_append_left _ mem))
       dest := fun t ht => by obtain ⟨rfl, -⟩ := someBound t ht; exact home.dest } evalBound
   rw [evalBound] at eval soundLet
-  generalize execB : Flat.exec run.flat fuelB c.bound fstH = flatB at finB
+  generalize execB : Flat.exec run.flat fuelB boundCode fstH = flatB at finB
   -- what the bound term kept, as a term with no destination
   have keepsBound : ∀ {fstB : Flat.State width.bits},
-      Keeps run low.scope c.inBound tyBound c.homeDest fstH fstB →
+      Keeps run low.scope aBound tyBound hdest fstH fstB →
       Keeps run low.scope low.before none .none fst fstB := fun k =>
     keepsH.then (Keeps.fromFresh k growsHome home.slotsAbove (fun t cell ht hc => by
       obtain ⟨rfl, -⟩ := someBound t ht; exact home.bytesAbove cell hc))
@@ -507,10 +461,10 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
       obtain ⟨tEq, typedBody⟩ := someBound t htB
       have tyEq := tEq.symm
       subst tyEq
-      have pre : LetPrefix run low.scope low.before c.inBody (c.var ty) fst fstB :=
+      have pre : LetPrefix run low.scope low.before aBody (nv) fst fstB :=
         ⟨keepsBound keepsB, before.inv.allocated,
-          home.fresh c.inBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩
-      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (c.var ty)) v :=
+          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩
+      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (nv)) v :=
         home.holds _ fstB v (fun n hn => keepsB.slots n (home.dest.below n (destReads_slots hn).1).1
             (fun cell hc hn' => absurd hn' ((home.dest.fresh rfl).1 n (destReads_slots hn).1 cell hc))
             (destReads_slots hn).2)
@@ -520,11 +474,11 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
           (visits_self _ _ _)))
         simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true] at this
         exact this.1
-      have invBody : Inv run (low.scope.push (c.var ty)) c.inBody (stB.push v) fstB :=
+      have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=
         (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
       -- the `let`'s destination is the body's
       have destBody : ∀ t, chk.ty = some t →
-          DestOk run (low.scope.push (c.var ty)) c.inBody fstB t low.dest target ∧
+          DestOk run (low.scope.push (nv)) aBody fstB t low.dest target ∧
             ∀ n ∈ destReads low.dest, fstB.frame.slots n = fst.frame.slots n := fun t ht =>
         ((before.dest t ht).push (fun n hn => (pre.fresh.slots n hn).1)
           (fun off h => (pre.fresh.bytes off h).1)).keep pre.keeps.push (growsHome.trans growsBound)
@@ -536,15 +490,15 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
       simp only [evalBody, Option.map_some, Option.some.injEq] at eval
       subst eval
       obtain ⟨fuelBody, finBody⟩ := simBody run
-        ⟨low.scope.push (c.var ty), low.dest, c.inBody, c.afterBody, c.body⟩
+        ⟨low.scope.push (nv), low.dest, aBody, aAfter, bodyCode⟩
         ⟨chk.ctx.push ty .local, chk.ty,
           targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans, chk.liveAfter⟩
         target (stB.push v) fstB outBody
-        { lowered := codeOk.body
+        { lowered := bodyOk
           fits := fitsAll
           typed := typedBody
           borrowed := ⟨_, borrowBody⟩
-          agrees := before.agrees.push ty c.home true .local
+          agrees := before.agrees.push ty vhome true .local
           callees := before.callees.mono (by sites_within)
           inv := invBody
           sound := fun visit mem => soundLet visit
@@ -559,8 +513,8 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
       have fin := finBody.leaveLet pre (fun t ht => ⟨before.dest t ht, (destBody t ht).2⟩) noEscape
       obtain ⟨fueled, fuel, exec⟩ : Ends run.flat low.code fst
-          (Flat.exec run.flat fuelBody c.body fstB) := by
-        rw [codeOk.code]
+          (Flat.exec run.flat fuelBody bodyCode fstB) := by
+        rw [← codeEq]
         exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH
           (Ends.seqs_cons (ys := []) ⟨fuelB, execB⟩ ⟨finBody.fueled, fuelBody, rfl⟩))
       exact ⟨fuel, by rw [exec]; exact fin⟩
@@ -572,9 +526,9 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
     simp only [Option.some.injEq] at eval
     subst eval
     obtain ⟨fuel, exec⟩ : ∃ fuel, Flat.exec run.flat fuel low.code fst = flatB := by
-      rw [codeOk.code]
+      rw [← codeEq]
       exact (Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH (Ends.seqs_stop
-        (ys := [c.body]) ⟨finB.fueled, fuelB, execB⟩ fun _ h => by subst h; exact finB.2.elim))).2
+        (ys := [bodyCode]) ⟨finB.fueled, fuelB, execB⟩ fun _ h => by subst h; exact finB.2.elim))).2
     refine ⟨fuel, exec ▸ ?_⟩
     cases flatB with
     | branch depth fstB =>
