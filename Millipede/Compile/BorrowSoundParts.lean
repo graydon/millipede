@@ -7,8 +7,9 @@ public import Millipede.Compile.BorrowSoundPush
 
 `statement_of_parts` proves `Borrow.NoAlias.Statement` from the open statements per constructor
 of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms already proved:
-`break`, `continue` and `return` by `exit_keeps`, and the operations on scalars and lengths by
-`keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`.
+`break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
+`keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, and the constructions by `keeps_mk`
+and `keeps_ctor`.
 -/
 
 @[expose] public section
@@ -21,8 +22,6 @@ open Millipede.Core
 structure Parts : Prop where
   /-- atoms -/
   atom : Atom.Statement
-  /-- constructions of structures, arrays and enums -/
-  build : Build.Statement
   /-- reads -/
   read : Read.Statement
   /-- borrows and slices -/
@@ -51,8 +50,8 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
   | .checked op ty l r => keeps_checked ctx op ty l r
   | .un op ty a => keeps_un ctx op ty a
   | .len p => keeps_len ctx p
-  | .mk ty args => (parts.build ctx).1 ty args
-  | .ctor ty tag a => (parts.build ctx).2 ty tag a
+  | .mk ty args => keeps_mk ctx ty args
+  | .ctor ty tag a => keeps_ctor ctx ty tag a
   | .read p => parts.read ctx p
   | .borrow exclusive p => (parts.borrow ctx).1 exclusive p
   | .borrow2 p q => (parts.borrow ctx).2.1 p q

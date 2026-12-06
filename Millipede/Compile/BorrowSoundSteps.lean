@@ -52,12 +52,6 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 /-- An atom keeps the invariant: a variable's value is copied, with the places it points at. -/
 def Atom.Statement : Prop := ∀ (ctx : Ctx) (a : Atom), Keeps ctx (.atom a)
 
-/-- A structure, array or enum built from atoms keeps the invariant: the state does not change
-and the value holds no reference, because the type check gives each atom a type without
-references. -/
-def Build.Statement : Prop :=
-  ∀ (ctx : Ctx), (∀ ty args, Keeps ctx (.mk ty args)) ∧ (∀ ty tag a, Keeps ctx (.ctor ty tag a))
-
 /-- A read of a place keeps the invariant. -/
 def Read.Statement : Prop := ∀ (ctx : Ctx) (p : Place), Keeps ctx (.read p)
 

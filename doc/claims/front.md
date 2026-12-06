@@ -96,8 +96,8 @@ states of `kindOf` and `bump` is the first step for each.
   is good, and the outcome keeps `Millipede.Borrow.NoAlias.Ghost.post`, which pushes a value as
   a new live variable whose loans are the places `Borrow.borrowExp` says it points at.
   `break`, `continue` and `return` are proved, by `Millipede.Borrow.NoAlias.exit_keeps`, and
-  the operations on scalars and lengths by `Millipede.Borrow.NoAlias.keeps_bin` and its
-  neighbours, from
+  the operations on scalars, lengths and constructions by `Millipede.Borrow.NoAlias.keeps_bin`
+  and its neighbours down to `Millipede.Borrow.NoAlias.keeps_ctor`, from
   `Millipede.Borrow.NoAlias.Ghost.inv_push_refFree`, which proves that pushing a value without
   references keeps the invariant. `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee,
   the invariant and `Ghost.post` at every visit of runs of random accepted functions.
@@ -111,10 +111,6 @@ states of `kindOf` and `bump` is the first step for each.
 - `Millipede.Borrow.NoAlias.Atom.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`: a copy
   of a variable or a place holds the references of the place, which the loans of its root
   cover. Blocked by a lemma that `Place.resolve` finds a path that the place's steps match.
-- `Millipede.Borrow.NoAlias.Build.Statement`: a structure, array or enum built from atoms
-  gives a value without references. Blocked by a lemma that the type check gives each atom of
-  the construction a type without references, whose variable's cell then holds none by the
-  invariant.
 - `Millipede.Borrow.NoAlias.Borrows.Statement`: a borrow, a double borrow and a slice give a
   reference covered by `Borrow.borrowTargets`. Blocked by the lemma for `Place.resolve` and by
   a lemma that `Borrow.overlap` holds of two places whose paths overlap.
