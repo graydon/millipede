@@ -11,10 +11,11 @@ label of the function into an offset, choosing the two-byte form of every jump w
 reach, and it turns each call of a symbol into a `call rel32` whose field the linker patches
 through a relocation.
 
-The layout starts with every jump in its long form and shrinks, round after round, each jump
-whose target is in reach of the short form. Shrinking a jump only brings other targets nearer, so
-a jump that fits stays fitting, and the rounds stop when none changes. Every jump then has the
-form `encode` chooses for its final offset, and `assemble` checks this as it emits the bytes.
+The layout starts with every jump in its short form and grows, round after round, each jump
+whose target is out of reach of the short form. Offsets are measured from the jump's own first
+byte, so growing a jump only moves other targets further away, and a jump that does not fit never
+fits again. The rounds stop when none changes, and every jump then has the form `encode` chooses
+for its final offset, which `assemble` checks as it emits the bytes.
 -/
 
 @[expose] public section
@@ -75,12 +76,12 @@ def AsmItem.size : AsmItem → Nat
   | .jump (some _) _ false => 6
   | .call _ => 5
 
-/-- The item of one instruction, with every jump in its long form. -/
+/-- The item of one instruction, with every jump in its short form. -/
 def AsmItem.ofInstr (instr : Instr) : Except String AsmItem :=
   match instr with
   | .label l => .ok (.label l)
-  | .jmp l => .ok (.jump none l false)
-  | .jcc c l => .ok (.jump (some c) l false)
+  | .jmp l => .ok (.jump none l true)
+  | .jcc c l => .ok (.jump (some c) l true)
   | .call sym => .ok (.call sym)
   | _ =>
     match encodeInstr instr with
@@ -105,26 +106,26 @@ def findLabel (labels : List LabelOffset) (label : Nat) : Except String Nat :=
   | some found => .ok found.offset
   | none => .error s!"x64 assembler: undefined label {label}"
 
-/-- One round of shrinking: every long jump whose target is in reach of the short form becomes
-short. -/
-def shrinkRound (items : List AsmItem) : List AsmItem :=
+/-- One round of growing: every short jump whose target is out of reach of the short form becomes
+long. -/
+def growRound (items : List AsmItem) : List AsmItem :=
   let labels := labelOffsets items
   (items.zip (itemOffsets items 0)).map fun (item, offset) =>
     match item with
-    | .jump cond label false =>
+    | .jump cond label true =>
       match labels.find? (·.label == label) with
       | some target =>
         .jump cond label (shortJumpFits ((target.offset : Int) - offset))
       | none => item
     | _ => item
 
-/-- Shrink jumps until a round changes nothing, for at most `rounds` rounds. Each round that
-changes something shrinks at least one jump, so the number of jumps plus one rounds suffice. -/
-def shrinkJumps : Nat → List AsmItem → List AsmItem
+/-- Grow jumps until a round changes nothing, for at most `rounds` rounds. Each round that
+changes something grows at least one jump, so the number of jumps plus one rounds suffice. -/
+def growJumps : Nat → List AsmItem → List AsmItem
   | 0, items => items
   | rounds + 1, items =>
-    let next := shrinkRound items
-    if next.map AsmItem.size == items.map AsmItem.size then items else shrinkJumps rounds next
+    let next := growRound items
+    if next.map AsmItem.size == items.map AsmItem.size then items else growJumps rounds next
 
 /-- The bytes of one item and the relocations it asks for. This is data. -/
 structure Emitted where
@@ -165,7 +166,7 @@ instruction without an encoding are errors. -/
 def assemble (instrs : List Instr) : Except String AsmOut := do
   let items ← instrs.mapM AsmItem.ofInstr
   let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
-  let items := shrinkJumps (jumpCount + 1) items
+  let items := growJumps (jumpCount + 1) items
   let labels := labelOffsets items
   if !labelsDistinct labels then
     throw "x64 assembler: a label is defined twice"
