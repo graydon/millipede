@@ -1,6 +1,23 @@
 # Open claims of the example programs and the library in Millipede
 
-The programs of `Millipede/Examples/` and the library of `Millipede/Lib/` define no claims of
-their own. Each function's specification `f.spec` is proved, either by `mp def` or by an
-`mp prove` that follows it, and `scripts/test-examples.sh` runs the compiled examples on their
-corpora in `scripts/examples/` and compares each result with the function's normal form.
+The programs of `Millipede/Examples/` and the library of `Millipede/Lib/` prove the
+specification `f.spec` of every function, which states its contract and its safety about the
+normal form. Each open claim below is the statement that `mp def` declares for a function when
+it cannot prove that the meaning of the function's Core term agrees with its normal form, and
+without it the function's `safe` and `contract` theorems about its Core term do not follow.
+`scripts/test-examples.sh` checks the agreement for the five examples on their corpora, by
+running the compiled code and comparing each result with the normal form's.
+
+- `Millipede.Examples.kindOf.denote_eq.Statement`: the Core term of `kindOf` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Examples.capped.denote_eq.Statement`: the Core term of `capped` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Examples.checksum.denote_eq.Statement`: the Core term of `checksum` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Examples.isqrt.denote_eq.Statement`: the Core term of `isqrt` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Examples.countAbove.denote_eq.Statement`: the Core term of `countAbove` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Lib.Bump8.alloc.denote_eq.Statement`: the Core term of `Bump8.alloc` means its normal form. Blocked by the symbolic evaluation of `mp def` through an exclusive reference to a structure.
+- `Millipede.Lib.Bump8.allocFresh.denote_eq.Statement`: the Core term of `Bump8.allocFresh` means its normal form. Blocked by the symbolic evaluation of `mp def` through an exclusive reference to a structure.
+- `Millipede.Lib.Bump8.get.denote_eq.Statement`: the Core term of `Bump8.get` means its normal form. Blocked by the symbolic evaluation of `mp def` through a shared reference to a structure.
+- `Millipede.Lib.Bump8.getChecked.denote_eq.Statement`: the Core term of `Bump8.getChecked` means its normal form. Blocked by the symbolic evaluation of `mp def` through a shared reference to a structure.
+- `Millipede.Lib.Bump8.reset.denote_eq.Statement`: the Core term of `Bump8.reset` means its normal form. Blocked by the symbolic evaluation of `mp def` through an exclusive reference to a structure.
+- `Millipede.Lib.Pool8.alloc.denote_eq.Statement`: the Core term of `Pool8.alloc` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
+- `Millipede.Lib.Pool8.get.denote_eq.Statement`: the Core term of `Pool8.get` means its normal form. Blocked by the symbolic evaluation of `mp def` through a shared reference to a structure.
+- `Millipede.Lib.Pool8.free.denote_eq.Statement`: the Core term of `Pool8.free` means its normal form. Blocked by the symbolic evaluation of `mp def` through an exclusive reference to a structure.
