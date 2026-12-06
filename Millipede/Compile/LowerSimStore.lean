@@ -1,6 +1,9 @@
 module
 
 public import Millipede.Compile.LowerSimReturn
+public import Millipede.Compile.LowerSimPath
+public import Millipede.Compile.LowerSimWindow
+public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.LowerSimScope
 
 /-!
@@ -340,14 +343,6 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-! ## Storing at a place -/
 
-/-- The cell at a level is at the index counted from the innermost. -/
-theorem cellAt_some {cells : List Cell} {level : Nat} {c : Cell} (h : cellAt cells level = some c) :
-    level < cells.length ∧ cells[cells.length - 1 - level]? = some c := by
-  unfold cellAt at h
-  split at h
-  · exact ⟨by assumption, h⟩
-  · cases h
-
 /-- Setting the place at a path of a cell sets the cell at the path's index. -/
 theorem State.set_of_cell {st : Core.State} {path : Path} {old new v : Val}
     (lt : path.root < st.cells.length) (cell : st.cells[st.cells.length - 1 - path.root]? = some old)
@@ -373,7 +368,7 @@ theorem PlaceCell.of_cellAt {width : Width} {run : Run width} {scope : Scope} {a
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {c : Cell} (h : cellAt (cellsOf run scope) path.root = some c) :
     ∃ old, PlaceCell run scope st path (st.cells.length - 1 - path.root) c old := by
-  obtain ⟨lt, cell⟩ := cellAt_some h
+  obtain ⟨lt, cell⟩ := cellAt_index h
   rw [← inv.cells.1] at lt cell
   obtain ⟨old, value⟩ : ∃ old, st.cells[st.cells.length - 1 - path.root]? = some old :=
     ⟨_, List.getElem?_eq_getElem (by omega)⟩
@@ -447,5 +442,124 @@ theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {all
     -- a slice holds a reference, so no place of one is a destination
     have fits := destOk.fits
     cases ty <;> simp_all [destFits, Ty.holdsRef]
+
+/-- Writing bytes over a part of a run of bytes in memory replaces that part of the run. -/
+theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post new : List UInt8}
+    (holds : mem.readBytes base (pre ++ old ++ post).length = pre ++ old ++ post)
+    (same : new.length = old.length) :
+    (mem.writeBytes (base + pre.length) new).readBytes base (pre ++ new ++ post).length =
+      pre ++ new ++ post := by
+  simp only [List.length_append, same] at holds ⊢
+  rw [readBytes_add, readBytes_add] at holds ⊢
+  have l₁ := readBytes_length mem base pre.length
+  have l₂ := readBytes_length mem (base + pre.length) old.length
+  obtain ⟨h₁, h₂⟩ := List.append_inj holds (by simp [l₁, l₂])
+  obtain ⟨hpre, -⟩ := List.append_inj h₁ (by simp [l₁])
+  rw [readBytes_writeBytes_apart _ _ (by omega), hpre, ← same, readBytes_writeBytes_self,
+    readBytes_writeBytes_apart _ _ (by omega), same, h₂]
+
+mutual
+/-- Replacing a part of a value with a value that holds no reference keeps every reference the
+value holds below a level. -/
+theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
+    ∀ {cell : Val} {sel : List Nat} {c : Val}, pointsBelow lvl cell = true →
+      cell.set sel new = some c → pointsBelow lvl c = true
+  | _, [], _, _, h => by
+    simp only [Val.set, Option.some.injEq] at h; subst h
+    exact pointsBelow_mono (Nat.zero_le _) _ hnew
+  | .agg elems, k :: rest, c, hc, h => by
+    simp only [Val.set] at h
+    split at h
+    · next elem helem =>
+      split at h
+      · next elem' hset =>
+        cases h
+        simp only [pointsBelow] at hc ⊢
+        have all := allPointBelow_iff.1 hc
+        refine allPointBelow_iff.2 fun v hv => ?_
+        rcases List.mem_or_eq_of_mem_set hv with hv | rfl
+        · exact all v hv
+        · exact pointsBelow_set hnew (all elem (List.mem_of_getElem? helem)) hset
+      · cases h
+    · cases h
+  | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
+  | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
+end
+
+/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`: the bytes
+written are the part of the root cell's bytes that the place's value has, by `Ty.encodeIn_set`,
+and the cell may be written. -/
+theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
+    {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))
+    (stored : Stored (homeIn run scope) alloc ty v fst₀ fst (.mem a o)) :
+    ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
+  obtain ⟨inv, destOk, -⟩ := ready
+  have noRef := destOk.noRef path rfl
+  obtain ⟨home, -⟩ := destOk.place path rfl
+  obtain ⟨bytes, enc, fresh⟩ := stored
+  -- the place lies in the bytes of its root cell, which may be written
+  unfold homeIn pathHome at home
+  split at home
+  · next ty₀ base writable hcell =>
+    simp only [Option.map_eq_some_iff] at home
+    obtain ⟨found, hsel, hfound⟩ := home
+    simp only [PathHome.mk.injEq] at hfound
+    obtain ⟨faddr, fty, rfl⟩ := hfound
+    obtain ⟨old, pc⟩ := PlaceCell.of_cellAt inv hcell
+    have holdsOld := inv.cells.2 _ _ old pc.cell pc.value
+    obtain ⟨ob, oenc, oread⟩ := holdsOld
+    obtain ⟨part, pb, pre, post, -, penc, split, paddr, replace⟩ :=
+      Ty.encodeIn_set path.sel ty₀ old ob base found oenc hsel
+    rw [fty] at penc replace
+    obtain ⟨new, nset, nenc⟩ := replace v bytes enc
+    have same : bytes.length = pb.length := by
+      rw [Ty.encodeIn_length width _ ty v bytes enc, Ty.encodeIn_length width _ ty part pb penc]
+    have olen := Ty.encodeIn_length width _ ty₀ old ob oenc
+    have down := pointsDown_iff.1 inv.refsDown _ old pc.value
+    have vFree : pointsBelow 0 v = true := by
+      rw [Ty.encodeIn_eq width _ ty noRef] at enc
+      exact Borrow.NoAlias.encode_refFree width ty v bytes enc
+    have at_ : effectiveAddr (fst₀.frame.slots a) o = base + pre.length := by
+      rw [← faddr, ← paddr]
+    refine ⟨_, State.set_of_cell pc.lt (pc.index ▸ pc.value) nset,
+      inv.update ⟨by have := pc.lt; omega, fun m hm _ => ?_, fun x ne => ?_, by rw [fresh.mem]; rfl,
+        fresh.dataAddr, fresh.world, fun c' hc' => ?_, pointsBelow_set vFree down nset⟩⟩
+    · have below : m < alloc.nextSlot := by
+        rcases hm with hm | hm
+        · exact (inv.allocated.slots m hm).1
+        · exact inv.allocated.hidden m hm
+      rw [fresh.slots m below]
+    · -- a byte that changes lies in the place, inside the root cell
+      rw [fresh.mem] at ne
+      have := writeBytes_changed ne
+      refine ⟨_, _, pc.cell, rfl, rfl, ?_⟩
+      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+      have : (pre ++ pb ++ post).length = ty₀.size width := by rw [← split, olen]
+      simp only [List.length_append] at this
+      omega
+    · rw [pc.cell] at hc'; cases hc'
+      refine ⟨pre ++ bytes ++ post, nenc, ?_⟩
+      rw [fresh.mem, at_]
+      exact readBytes_writeBytes_inside (by rw [← split]; exact oread) same
+  · simp at home
+
+/-- Code that stores a value at a destination finishes as a term of the value's type that ends
+normally with it: for fresh storage by `stored_fresh`, and for a place by `stored_place_word` or
+`stored_place_mem`, which set the place in Core. -/
+theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
+    {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest target)
+    (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
+    Finish run scope alloc (some ty) dest target fst₀ ⟨.normal v, st⟩ (.normal fst) := by
+  refine ⟨stored.keeps ready.dest.reads, ⟨ty, rfl, unit⟩, ?_⟩
+  cases target with
+  | fresh =>
+    obtain ⟨-, inv, holds⟩ := stored_fresh ready stored
+    exact ⟨inv, fun t cell ht hc => by cases ht; exact holds cell hc⟩
+  | place path =>
+    cases dest with
+    | mem a o => exact stored_place_mem ready stored
+    | _ => exact stored_place_word ready stored unit (by simp)
 
 end Millipede.Lower.Sim
