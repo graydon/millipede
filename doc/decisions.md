@@ -45,6 +45,15 @@ do what a C compiler would do, and preserve modularity.
 - `mp` commands run only in modules without `import all`. Linking reads objects in a separate
   link-only file.
 
+- The guards defend against drift by cooperative agents, not against a saboteur. A shell with write
+  access can always defeat checks that run from the same working tree, for example by gutting the
+  scanner through a glob spelling the command guard does not recognise. Against that the defence is
+  detection: the hourly audit compares the guard files with hashes pinned outside the repository,
+  and every change to a guard file must come with a reason in this log. Meta code is refused
+  outside `Millipede/Meta/`, because it is the only way an ordinary module could write the
+  elaborator's registries or hide a term from the proof checks.
+- Agents never push or bundle; the owner publishes.
+
 ## Semantics and proofs
 
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
