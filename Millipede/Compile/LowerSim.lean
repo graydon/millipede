@@ -1,14 +1,10 @@
 module
 
-public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimChecked
-public import Millipede.Compile.LowerSimCall
-public import Millipede.Compile.LowerSimBind
 public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
-public import Millipede.Compile.LowerSimFn
 
 /-!
 # lower's correctness from its parts
@@ -19,7 +15,10 @@ Every term simulates, `expSim`, by structural induction on the term, each case b
 statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim`,
 `loop_sim` or `letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the
 simulation of a function's body
-into the function's realising its Core meaning.
+into the function's realising its Core meaning. The constructs still open are stated here: the
+places, read, borrowed, sliced or measured at the location `resolvePlace` finds; assignments,
+which lower the right side into the place's home; calls, whose callees realise their meanings by
+`Callees`; and a whole function, whose `Run` is built at entry.
 -/
 
 @[expose] public section
@@ -27,6 +26,39 @@ into the function's realising its Core meaning.
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
+
+/-- Reading a place copies the value at its path to the destination. -/
+def Read.Statement : Prop := ∀ width p, ExpSim width (.read p)
+
+/-- A borrow of a place puts the address of its path in the destination. -/
+def Borrow.Statement : Prop := ∀ width exclusive p, ExpSim width (.borrow exclusive p)
+
+/-- A double borrow puts the addresses of both paths in the destination. -/
+def Borrow2.Statement : Prop := ∀ width p q, ExpSim width (.borrow2 p q)
+
+/-- A slice puts the address of its first element and its length in the destination. -/
+def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice exclusive p lo hi)
+
+/-- The length of an array or slice place is put in the destination. -/
+def Len.Statement : Prop := ∀ width p, ExpSim width (.len p)
+
+/-- An assignment simulates when its right side does. -/
+def Assign.Statement : Prop :=
+  ∀ width p rhs, ExpSim width rhs → ExpSim width (.assign p rhs)
+
+/-- A call leaves the Core call's result at the destination and its final values in the
+arguments' places. -/
+def Call.Statement : Prop := ∀ width callee sig args, ExpSim width (.call callee sig args)
+
+/-- A lowered function realises its Core function when its body simulates and the borrow checker
+is sound, under the premises of `Lower.Statement`. -/
+def Fn.Statement : Prop :=
+  Borrow.NoAlias.Statement → ∀ (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
+    (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool),
+    ExpSim width f.body →
+    lowerFn width f = .ok flatFn →
+    Premises width core flat f flatFn dataAddr free →
+    Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr)
 
 /-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
 one for a whole function. This is proof-only evidence. -/

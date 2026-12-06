@@ -11,7 +11,7 @@ of a type of no bytes returns no word. A scalar in a slot or a literal is its ow
 already zero above the value's bytes because a cell holds its number. A value of at most two words
 in the data block is read into words by `bytesToWord`, which `bytesToWord_reaches` shows leaves
 the little-endian number of the bytes, so the bits above a narrow value are zero. A wider value is
-copied into the hidden result buffer by `copyBytes`, and `Inv.writeHidden` shows that writing that
+copied into the hidden result buffer by `copyBytes`, and `Inv.writeApart` shows that writing that
 buffer keeps `Inv`, because it lies apart from every cell and inside the spans the caller passed.
 
 `atomSrc_holds` says what the code that finds an atom leaves, `SrcHolds`, and `emitReturn_ends`
@@ -37,20 +37,16 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
   unfold Holds at h ⊢
   split at h
   · exact h
-  · next n place => rw [frame]; exact h
-  · next n place => simpa only [SliceHolds, frame] using h
+  · rwa [frame]
+  · simpa only [SliceHolds, frame] using h
   · next addr place =>
     obtain ⟨bytes, enc, read⟩ := h
-    refine ⟨bytes, enc, ?_⟩
-    have len := Ty.encodeIn_length width homeOf cell.ty v bytes enc
-    have same : fst'.mem.readBytes addr bytes.length = fst.mem.readBytes addr bytes.length := by
-      simp only [Memory.readBytes]
-      apply List.map_congr_left
-      intro i inRange
-      simp only [List.mem_range] at inRange
-      exact mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place])
-        (addr + i) (by simp [Span.contains]; omega)
-    rw [same, read]
+    refine ⟨bytes, enc, Eq.trans ?_ read⟩
+    simp only [Memory.readBytes]
+    refine List.map_congr_left fun i hi => ?_
+    have := Ty.encodeIn_length width homeOf cell.ty v bytes enc
+    exact mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
+      (by simp_all [Span.contains])
 
 /-- A byte that a write changes lies in the bytes written. -/
 theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
@@ -71,13 +67,12 @@ theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc 
     (may : ∀ a, addr ≤ a → a < addr + data.length → run.mayWrite a) :
     Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } := by
   refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
-  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
-    have disjoint := apart cell (List.mem_of_getElem? hc) s hs
-    apply Classical.byContradiction
-    intro ne
+  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha =>
+      Classical.byContradiction fun ne => ?_
     have := writeBytes_changed ne
+    have := apart cell (List.mem_of_getElem? hc) s hs
     simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-      Bool.and_eq_true] at disjoint ha
+      Bool.and_eq_true] at this ha
     omega
   · intro a notFree notSpans
     by_cases same : (fst.mem.writeBytes addr data).bytes a = fst.mem.bytes a
@@ -86,17 +81,6 @@ theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc 
       rcases may a lo hi with free | ⟨span, mem, exclusive, contains⟩
       · rw [free] at notFree; cases notFree
       · exact absurd (notSpans span mem exclusive) (by simp [contains])
-
-/-- Writing the hidden result buffer keeps `Inv`: the buffer shares no byte with a cell and lies
-in the exclusive spans the caller passed. -/
-theorem Inv.writeHidden {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {bytes : Nat} (hidden : scope.result = .hidden bytes) {data : List UInt8}
-    (len : data.length = bytes) :
-    Inv run scope alloc st { fst with mem := fst.mem.writeBytes run.hidden data } := by
-  obtain ⟨-, -, inside, apart⟩ := inv.hiddenBuf bytes hidden
-  subst len
-  exact inv.writeApart (fun c hc s hs => apart c hc s hs) fun a lo hi => .inr (inside a lo hi).2
 
 /-! ## Result classes and words -/
 
@@ -112,26 +96,14 @@ theorem ofTy_ok {width : Width} {ty : Ty} {cls : ResultClass}
          ty.size width ≤ 2 * width.bytes ∨
        cls = .hidden (ty.size width) ∧ 2 * width.bytes < ty.size width) := by
   unfold ResultClass.ofTy at h
-  revert h
-  split
-  · intro h; cases h
-  · next noRef =>
-    intro h
-    refine ⟨by simpa using noRef, ?_⟩
-    revert h
-    split
-    · intro h; cases h; exact .inl ⟨rfl, rfl⟩
-    · intro h
-      by_cases zero : ty.size width = 0
-      · simp only [zero, ↓reduceIte, Except.ok.injEq] at h; subst h; exact .inl ⟨rfl, zero⟩
-      by_cases one : ty.size width ≤ width.bytes
-      · simp only [zero, one, ↓reduceIte, Except.ok.injEq] at h; subst h
-        exact .inr (.inl ⟨rfl, by omega, one⟩)
-      by_cases two : ty.size width ≤ 2 * width.bytes
-      · simp only [zero, one, two, ↓reduceIte, Except.ok.injEq] at h; subst h
-        exact .inr (.inr (.inl ⟨rfl, by omega, two⟩))
-      · simp only [zero, one, two, ↓reduceIte, Except.ok.injEq] at h; subst h
-        exact .inr (.inr (.inr ⟨rfl, by omega⟩))
+  split at h; · cases h
+  next noRef =>
+  refine ⟨by simpa using noRef, ?_⟩
+  split at h
+  · cases h; exact .inl ⟨rfl, rfl⟩
+  · dsimp only at h
+    repeat' split at h
+    all_goals (cases h; simp; omega)
 
 /-- The checker gives the atom of a `return` the function's result type. -/
 theorem typed_ret {ctx : Check.Ctx} {a : Atom} {ty : Option Ty}
@@ -355,6 +327,14 @@ theorem SrcHolds.bytes {width : Width} {run : Run width} {scope : Scope} {fst : 
   have spans := inv.spans _ mem ⟨addr, scope.resultTy.size width, writable⟩ rfl
   exact ⟨by rw [enc, ← len, read], spans.1, spans.2.1⟩
 
+/-- The number of at most eight bytes is below `2 ^ 64`. -/
+theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8) :
+    Layout.bytesToNat (mem.readBytes a n) < 2 ^ 64 := by
+  have := bytesToNat_lt (mem.readBytes a n)
+  have : (256 : Nat) ^ n ≤ 2 ^ 64 := by
+    rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]; exact Nat.pow_le_pow_right (by decide) (by omega)
+  simp only [readBytes_length] at *; omega
+
 /-- `emitReturn` returns words that represent the value, and keeps `Inv`. A value of no bytes
 returns no word; a scalar in an operand is its own word; the bytes of a value of one or two words
 are read into words by `bytesToWord`; and a wider value is copied into the hidden buffer, whose
@@ -428,16 +408,10 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       simp only [Frame.set_slots, ↓reduceIte] at r1Word
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
         ((OnlyFresh.set (alloc := alloc) (by omega) _).trans (fresh.mono (by simp; omega))).inv inv⟩
-      have small := bytesToNat_lt (fst.mem.readBytes addr (min (scope.resultTy.size width) 8))
-      have pow : (256 : Nat) ^ (min (scope.resultTy.size width) 8) ≤ 2 ^ 64 := by
-        rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
-        exact Nat.pow_le_pow_right (by decide) (by omega)
-      simp only [readBytes_length] at small
-      have lt64 : Layout.bytesToNat (fst.mem.readBytes addr (min (scope.resultTy.size width) 8)) <
-          2 ^ 64 := by omega
       simp only [Returns, resultRepresents, one, enc, (resultWords_read _ _ _).1,
         List.map_cons, List.map_nil, Flat.Operand.eval, r1Word, tAddr _ pos fitsAddr, Nat.add_zero,
-        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt lt64, beq_self_eq_true]
+        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)),
+        beq_self_eq_true]
     · -- a value of two words is read into two slots
       simp only [emitReturn, two, M.bind_ok, freshSlot_ok, show (2 : Nat) ≠ 1 by decide,
         ↓reduceIte, M.pure_ok] at lowered
@@ -474,29 +448,20 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
           ((fresh₁.mono (by simp; omega)).trans
             ((OnlyFresh.set (alloc := alloc) (by omega) _).trans
               (fresh₂.mono (by simp; omega))))).inv inv⟩
-      -- both words are the numbers of their bytes, below `2 ^ 64`
-      have lt64 : ∀ a n, n ≤ 8 → Layout.bytesToNat (fst.mem.readBytes a n) < 2 ^ 64 := by
-        intro a n le
-        have small := bytesToNat_lt (fst.mem.readBytes a n)
-        have pow : (256 : Nat) ^ n ≤ 2 ^ 64 := by
-          rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
-          exact Nat.pow_le_pow_right (by decide) (by omega)
-        simp only [readBytes_length] at small
-        omega
       have minSecond : min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 := by
         omega
       simp only [Returns, resultRepresents, two, enc, fresh₁.mem,
         (resultWords_read _ _ _).2, minFirst, minSecond, List.map_cons, List.map_nil,
         Flat.Operand.eval, r1Kept, r1Word, r2Word, tSame, tAddr _ pos fitsAddr, Nat.add_zero,
-        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (lt64 _ _ (Nat.le_refl 8)),
-        Nat.mod_eq_of_lt (lt64 _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)),
+        BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.le_refl 8)),
+        Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (by omega : scope.resultTy.size width - 8 ≤ 8)),
         beq_self_eq_true]
     · -- a wider value is copied into the hidden buffer, whose address is returned
       simp only [emitReturn, hidden, M.bind_ok, M.pure_ok, copy] at lowered
       obtain ⟨c, a₁, copied, rfl, rfl⟩ := lowered
       rw [inv.scopeWidth] at copied
       have pos : 0 < scope.resultTy.size width := by omega
-      obtain ⟨hiddenFits, hiddenWritable, -, apart⟩ := inv.hiddenBuf _ hidden
+      obtain ⟨hiddenFits, hiddenWritable, inside, apart⟩ := inv.hiddenBuf _ hidden
       rw [bits] at hiddenFits
       have hiddenSlot : scope.hiddenSlot ∈ hiddenSlots scope := by simp [hiddenSlots, hidden]
       have hiddenWord := inv.hidden _ hiddenSlot
@@ -515,7 +480,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have hiddenKept := fresh.slots scope.hiddenSlot
         (Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below)
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
-        (fresh.mono below).inv (inv.writeHidden hidden (readBytes_length _ _ _))⟩
+        (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
+          fun a lo hi => .inr (inside a lo (by simpa [readBytes_length] using hi)).2)⟩
       have written := readBytes_writeBytes_self fst.mem run.hidden
         (fst.mem.readBytes addr (scope.resultTy.size width))
       rw [readBytes_length] at written

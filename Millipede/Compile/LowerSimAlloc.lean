@@ -113,105 +113,37 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible intro _)
 helpers of `lower` already shown to grow it. -/
 macro "grows" : tactic => `(tactic| repeat' grows_step)
 
-theorem grows_wordLoop (words : Nat) (addrs : List Nat) (piece : Flat.Stmt) :
-    Grows (wordLoop words addrs piece) := by unfold wordLoop; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_wordLoop ..)
-theorem grows_copyBytes (size src srcOff dst dstOff : Nat) :
-    Grows (copyBytes size src srcOff dst dstOff) := by
-  unfold copyBytes; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_copyBytes ..)
-theorem grows_zeroBytes (size dst offset : Nat) : Grows (zeroBytes size dst offset) := by
-  unfold zeroBytes; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_zeroBytes ..)
-theorem grows_bytesToWord (size src offset dst : Nat) : Grows (bytesToWord size src offset dst) := by
-  unfold bytesToWord; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_bytesToWord ..)
-theorem grows_wordToBytes (size : Nat) (word : Flat.Operand) (dst offset : Nat) :
-    Grows (wordToBytes size word dst offset) := by unfold wordToBytes; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_wordToBytes ..)
-theorem grows_accessOf (n : Nat) : Grows (accessOf n) := by unfold accessOf; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_accessOf ..)
-theorem grows_wordBytes (width : Core.Width) (ty : Core.Ty) : Grows (wordBytes width ty) := by
-  unfold wordBytes; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_wordBytes ..)
+macro_rules | `(tactic| grows_step) => `(tactic| dsimp only [wordLoop, copyBytes, zeroBytes,
+  bytesToWord, wordToBytes, accessOf, wordBytes, varSrc, indexAddr, memDest, tempFor, testEq,
+  argWords, emitReturn, hiddenOf, callStmtOf, resultCodeOf, lowerCall])
 theorem grows_copy (width : Core.Width) (ty : Core.Ty) (src : Src) (dest : Dest) :
-    Grows (copy width ty src dest) := by
-  unfold copy; grows
-
+    Grows (copy width ty src dest) := by unfold copy; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_copy ..)
-theorem grows_varSrc (scope : Scope) (idx : Nat) : Grows (varSrc scope idx) := by
-  unfold varSrc; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_varSrc ..)
 theorem grows_atomSrc (scope : Scope) (a : Core.Atom) : Grows (atomSrc scope a) := by
   unfold atomSrc; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_atomSrc ..)
-theorem grows_indexAddr (base index : Flat.Operand) (elemSize : Nat) :
-    Grows (indexAddr base index elemSize) := by unfold indexAddr; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_indexAddr ..)
 theorem grows_homeFor (width : Core.Width) (ty : Core.Ty) (borrowed : Bool) :
     Grows (homeFor width ty borrowed) := by unfold homeFor; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_homeFor ..)
 theorem grows_homeDest (ty : Core.Ty) (home : Home) : Grows (homeDest ty home) := by
   unfold homeDest; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_homeDest ..)
-theorem grows_memDest (dest : Dest) (what : String) : Grows (memDest dest what) := by
-  unfold memDest; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_memDest ..)
-theorem grows_tempFor (width : Core.Width) (ty : Core.Ty) : Grows (tempFor width ty) := by
-  unfold tempFor; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_tempFor ..)
-theorem grows_testEq (op : Flat.Operand) (n : Nat) : Grows (testEq op n) := by
-  unfold testEq; grows
-
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_testEq ..)
 theorem grows_atomOperand (scope : Scope) (a : Core.Atom) : Grows (atomOperand scope a) := by
   unfold atomOperand; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_atomOperand ..)
 theorem grows_toDest (width : Core.Width) (ty : Core.Ty) (dest : Dest) (make : Nat → Flat.Stmt) :
-    Grows (toDest width ty dest make) := by
-  unfold toDest; grows
+    Grows (toDest width ty dest make) := by unfold toDest; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_toDest ..)
 theorem grows_resolvePlace (scope : Scope) : (p : Core.Place) → Grows (resolvePlace scope p)
   | .var idx => by simp only [resolvePlace]; grows
-  | .field base k => by
-    simp only [resolvePlace]; have := grows_resolvePlace scope base; grows
-  | .index base i => by
-    simp only [resolvePlace]; have := grows_resolvePlace scope base; grows <;>
-      first | exact grows_atomOperand _ _ | exact grows_indexAddr _ _ _
-  | .deref base => by
+  | .field base _ | .index base _ | .deref base => by
     simp only [resolvePlace]; have := grows_resolvePlace scope base; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_resolvePlace ..)
-theorem grows_argWords (scope : Scope) (cls : ParamClass) (a : Core.Atom) :
-    Grows (argWords scope cls a) := by
-  unfold argWords; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_argWords ..)
 theorem grows_argsWords (scope : Scope) :
     (classes : List ParamClass) → (args : List Core.Atom) → Grows (argsWords scope classes args)
-  | [], [] => by simp only [argsWords]; grows
-  | c :: cs, a :: as => by
-    simp only [argsWords]; have := grows_argsWords scope cs as; have := grows_argWords scope c a
-    grows
-  | [], _ :: _ | _ :: _, [] => by simp only [argsWords]; grows
+  | c :: cs, a :: as => by simp only [argsWords]; have := grows_argsWords scope cs as; grows
+  | [], [] | [], _ :: _ | _ :: _, [] => by simp only [argsWords]; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_argsWords ..)
-theorem grows_emitReturn (scope : Scope) (src : Src) : Grows (emitReturn scope src) := by
-  unfold emitReturn; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_emitReturn ..)
-theorem grows_hiddenOf (scope : Scope) (sig : Core.Sig) (result : ResultClass) (dest : Dest) :
-    Grows (hiddenOf scope sig result dest) := by unfold hiddenOf; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_hiddenOf ..)
-theorem grows_callStmtOf (scope : Scope) (callee : Core.Callee) (hiddenWords words : List Flat.Operand)
-    (dsts : List Nat) : Grows (callStmtOf scope callee hiddenWords words dsts) := by
-  unfold callStmtOf; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_callStmtOf ..)
-theorem grows_resultCodeOf (width : Core.Width) (ty : Core.Ty) (result : ResultClass)
-    (dsts : List Nat) (dest : Dest) : Grows (resultCodeOf width ty result dsts dest) := by
-  unfold resultCodeOf; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_resultCodeOf ..)
-theorem grows_lowerCall (scope : Scope) (callee : Core.Callee) (sig : Core.Sig)
-    (args : List Core.Atom) (dest : Dest) : Grows (lowerCall scope callee sig args dest) := by
-  unfold lowerCall; grows
-
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_lowerCall ..)
 mutual
 /-- Lowering a term grows the allocation state. The proof follows `lowerExp`'s recursion and
 takes each case apart with `grows`, with the induction hypotheses for the parts. -/
