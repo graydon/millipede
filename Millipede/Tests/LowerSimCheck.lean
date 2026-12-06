@@ -399,16 +399,6 @@ structure Call where
   /-- the Flat states at the ticks of the body -/
   ticks : List (Flat.State 64)
 
-/-- The cells of the targets of the reference and slice parameters, in parameter order, at the
-spans the call passes. -/
-def targetCells : List Ty → List Val → List Span → List Cell
-  | .ref _ target :: tys, _ :: vals, span :: spans =>
-    ⟨target, .mem span.addr, span.exclusive⟩ :: targetCells tys vals spans
-  | .slice _ elem :: tys, .agg elems :: vals, span :: spans =>
-    ⟨.arr elem elems.length, .mem span.addr, span.exclusive⟩ :: targetCells tys vals spans
-  | _ :: tys, _ :: vals, spans => targetCells tys vals spans
-  | _, _, _ => []
-
 /-- What a call is made with: its contexts, the free stack, the function, the address of its data
 block, the Core arguments, their words and the caller's memory. This is data. -/
 structure CallInput where
