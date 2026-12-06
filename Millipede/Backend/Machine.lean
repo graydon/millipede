@@ -14,8 +14,7 @@ executable.
 
 namespace Millipede.Backend
 
-/-- What the machine runs against: the executable regions, the system-call model and the oracle.
-This is data, fixed for a whole run. -/
+/-- What the machine runs against: executable regions, system calls and oracle. This is data. -/
 structure MachEnv where
   /-- the regions from which instructions may be fetched -/
   code : List Region

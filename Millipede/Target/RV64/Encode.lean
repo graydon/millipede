@@ -19,8 +19,7 @@ namespace Millipede.RV64
 
 open Millipede.Backend (immField simmField scaledField wordBytes)
 
-/-- A machine instruction: a plain instruction, never a label, jump, branch or call, or a jump or
-branch to a byte offset from the instruction. -/
+/-- A machine instruction: plain, never a label, jump, branch or call, or a jump or branch. -/
 inductive MachInstr where
   /-- an instruction other than a label, jump, branch or call -/
   | plain (instr : Instr)
@@ -176,8 +175,7 @@ def encodeInstr : Instr → Option (BitVec 32)
   | .ret => some Form.ret.pattern
   | .ecall => some Form.ecall.pattern
 
-/-- The word of a machine instruction, or `none` when it has none. A jump's or branch's field
-holds its offset in halfwords from the instruction. -/
+/-- The word of a machine instruction, if any; a jump or branch holds its offset in halfwords. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
   | .jalRel rd offset => (scaledField 2 19 offset).map (packJ Form.jal.pattern rd.bits)

@@ -411,8 +411,7 @@ def SelCtx.ofFn (fn : Lin.Fn (Loc Reg)) : SelCtx :=
   { name := fn.name, frame := Frame.ofFn fn, live := liveInfo fn,
     freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1 }
 
-/-- Select a Lin function: check its locations and its liveness, lay out its frame, and emit its
-prologue and the pattern of each instruction. -/
+/-- Select a Lin function: check its locations and liveness, lay out its frame, emit its code. -/
 def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := do
   let frame := Frame.ofFn fn
   let ctx := SelCtx.ofFn fn

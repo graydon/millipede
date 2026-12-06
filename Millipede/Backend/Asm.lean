@@ -61,8 +61,7 @@ def allDistinct {α : Type} [BEq α] : List α → Bool
   | [] => true
   | a :: rest => !rest.contains a && allDistinct rest
 
-/-- What the assembler of a target whose instructions all take the same number of bytes needs.
-This is data, one value per target. -/
+/-- What the assembler of a target whose instructions all take one size needs. This is data. -/
 structure FixedAsm (I M : Type) where
   /-- the target's name, for messages -/
   name : String

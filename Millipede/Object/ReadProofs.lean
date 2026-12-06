@@ -201,8 +201,7 @@ theorem sectionHeaderBytes_length (nameOffset : Nat) (placed : PlacedSection) :
     (sectionHeaderBytes nameOffset placed).length = sectionHeaderSize := by
   simp [sectionHeaderBytes, Linker.length_le, sectionHeaderSize]
 
-/-- The section headers of an object's file read back as the null header followed by the
-header of each placed section, when every header fits. -/
+/-- A file's section headers read back as the null one and each placed section's, if they fit. -/
 theorem sectionHeaders_relocatableBytes {obj : Object}
     (fits : ∀ k (inRange : k < (placedFile obj).length),
       ((placedFile obj)[k].header ((sectionNames obj).offset k)).Fits) :
@@ -599,8 +598,7 @@ theorem readSymbol_drop (file names : List UInt8) (loaded : List Nat) (offset : 
     readSymbol file names loaded offset = readSymbol (file.drop offset) names loaded 0 := by
   simp [readSymbol, readLe_eq, List.drop_drop]
 
-/-- One symbol's entry as the writer writes it: the object, the symbol, the names' table and the
-offset of the symbol's name in it. This is data. -/
+/-- One symbol's entry as the writer writes it, with its name's offset. This is data. -/
 structure SymbolEntry where
   /-- the object the symbol belongs to -/
   obj : Object

@@ -363,8 +363,7 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex,
       readSigned_leSigned, *]
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction and the number of its bytes. -/
+/-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and its length. -/
 theorem decode_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decode (bytes ++ rest) = some { instr, length := bytes.length } := by

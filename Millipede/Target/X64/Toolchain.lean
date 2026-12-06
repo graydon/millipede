@@ -34,8 +34,7 @@ open Millipede.Backend (roundUp16)
 up to 16 bytes, and 8 more, so that `rsp` is aligned to 16 bytes at each call. -/
 def rootReserve (rootBytes : Nat) : Nat := roundUp16 rootBytes + 8
 
-/-- The stores that set the `rootBytes` bytes at `rsp` to zero, with `rax` holding zero: whole
-words while they fit, then single bytes. -/
+/-- Stores of a zero `rax` that clear the `rootBytes` bytes at `rsp`: words, then bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
   (List.range (rootBytes / 8)).map (fun i => .store64 { base := .rsp, disp := 8 * i } .rax) ++
     (List.range (rootBytes % 8)).map fun i =>
@@ -53,8 +52,7 @@ def reactorInstrs (stub : ReactorStub) : List Instr :=
 /-- The bytes of stack the reactor's frame occupies: the saved `rbp` and the reserve. -/
 def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
 
-/-- The instructions the reactor runs before it calls `init`, its call included, and on each
-round of its loop, the call of `step` included. -/
+/-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (12 + rootBytes / 8 + rootBytes % 8, 3)
 

@@ -68,8 +68,7 @@ theorem simmField_toInt {bits : Nat} {value : Int} {field : BitVec (bits + 1)}
     rw [Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
   · cases h
 
-/-- A branch offset that is a multiple of `scale`, counted in units of `scale` as a signed field
-of `bits + 1` bits, when it is in reach. -/
+/-- A branch offset that is a multiple of `scale`, in units of `scale` as `bits + 1` signed bits. -/
 def scaledField (scale : Int) (bits : Nat) (offset : Int) : Option (BitVec (bits + 1)) :=
   if offset % scale = 0 then simmField bits (offset / scale) else none
 
@@ -83,8 +82,7 @@ theorem scaledField_toInt {scale : Int} {bits : Nat} {offset : Int} {field : Bit
 
 /-! ## Form tables -/
 
-/-- The forms of an instruction set of 32-bit words, with each form's pattern and fixed bits.
-This is data, one value per instruction set. -/
+/-- The forms of an instruction set of 32-bit words. This is data, one per instruction set. -/
 structure FormTable (Form : Type) where
   /-- every form -/
   forms : List Form
@@ -141,8 +139,7 @@ theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
       rw [List.find?_cons_of_neg (by simp [notFirst])]
       exact find?_of_holds table holds apart.2 inRest
 
-/-- **The form of a word.** When the forms of a table are pairwise apart, a word that holds the
-pattern of one of them is found as that form. -/
+/-- **The form of a word.** With forms pairwise apart, a word holding a form's pattern finds it. -/
 theorem find?_eq (table : FormTable Form) (apart : table.forms.Pairwise table.Apart)
     {word : BitVec 32} {form : Form} (mem : form ∈ table.forms)
     (holds : word &&& table.mask form = table.pattern form) : table.find? word = some form :=

@@ -37,8 +37,7 @@ structure InReg (R I : Type) where
   /-- the register that holds the source after the code -/
   reg : R
 
-/-- What a selector for a load-store machine with a frame record supplies to the shared patterns.
-This is data, one value per target. -/
+/-- What a load-store target supplies to the shared patterns. This is data, one per target. -/
 structure SelKit (R I : Type) where
   /-- the convention: argument, result, scratch and allocatable registers -/
   conv : RegConv R

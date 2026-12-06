@@ -25,8 +25,7 @@ abbrev AsmReloc := Backend.AsmReloc
 /-- A label and the offset of the instruction that follows it. -/
 abbrev LabelOffset := Backend.LabelOffset
 
-/-- The assembled function: its bytes, the relocations of its calls and the offset of each
-label, as every target's assembler gives it. -/
+/-- The assembled function: its bytes, its calls' relocations and its label offsets. -/
 abbrev AsmOut := Backend.AsmOut
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
@@ -215,8 +214,7 @@ def assemble (instrs : List Instr) : Except String AsmOut :=
     if out.holds instrs then .ok out
     else .error "x64 assembler: the bytes do not hold the instructions"
 
-/-- The bytes of every assembled function hold its instructions. The assembler checks this of its
-result, so the proof reads it off the check. -/
+/-- The bytes of every assembled function hold its instructions, as the assembler checks. -/
 theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
     out.holds instrs = true := by
   unfold assemble at h

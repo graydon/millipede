@@ -151,8 +151,7 @@ def SpWithin (env : MachEnv) (entry : t.State) (steps low high : Nat) : Prop :=
   ∀ k state, k ≤ steps → t.stepN env k entry = some state →
     ∃ sp : BitVec 64, t.regs state t.sp = some sp ∧ low ≤ sp.toNat ∧ sp.toNat ≤ high
 
-/-- The process has ended by a system call during the call, after the events of the outcome up
-to that system call. This is proof-only evidence. -/
+/-- The process ended at a system call within the call. This is proof-only evidence. -/
 structure ExitedEarly (outcome : CallOutcome 64) (final : t.State) : Prop where
   /-- the process has ended -/
   ended : (t.exitStatus final).isSome

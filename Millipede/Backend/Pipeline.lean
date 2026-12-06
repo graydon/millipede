@@ -34,8 +34,7 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The backend's passes over Lin on one function: the branch pass, register allocation for the
-registers `conv` describes, and their checks. -/
+/-- The backend's passes over one Lin function: branches, allocation for `conv`, and checks. -/
 def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
@@ -56,8 +55,7 @@ def run (conv : RegConv R) (mod : Module Nat) : Except String (Module (Loc R)) :
   let fns ← runFns conv mod.fns
   return { name := mod.name, fns, externs := mod.externs }
 
-/-- When the backend accepts a list of functions, it gives one function for each, at the same
-index, which is what `runFn` gives for it. -/
+/-- When the backend accepts a list of functions, it gives at each index what `runFn` gives. -/
 theorem runFns_ok {conv : RegConv R} {fns : List (Fn Nat)} {fns' : List (Fn (Loc R))}
     (ok : runFns conv fns = .ok fns') :
     fns'.length = fns.length ∧

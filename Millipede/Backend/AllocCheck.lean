@@ -56,8 +56,7 @@ omit [DecidableEq M] in
 
 /-! ## Allocations -/
 
-/-- What the allocator proposes for one function. This is data the compiler computes and the
-checker validates; nothing in it is trusted. -/
+/-- What the allocator proposes for one function. This is data the checker validates, untrusted. -/
 structure Allocation (M : Type) where
   /-- the location of each slot, slot `n` at index `n`; a slot past the end is at `default` -/
   locs : List M
@@ -106,8 +105,7 @@ def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : 
       out.all fun x => dsts.contains x || (!(dsts.map loc).contains (loc x) && !clobbers (loc x))
   | _ => true
 
-/-- Whether the allocation may drop `instr`: a definition of a slot that is dead after it, `out`,
-or a move between two slots at one location. -/
+/-- Whether the allocation may drop `instr`: a definition dead in `out`, or a move in place. -/
 def droppable (loc : Nat → M) (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst (.loc src) => loc dst == loc src || !out.contains dst
@@ -406,8 +404,7 @@ theorem setVals_length {L : Type} [DecidableEq L] {vals vals' : L → Word width
     dsts.length = values.length := by
   induction dsts generalizing vals values <;> cases values <;> simp_all [setVals] <;> grind
 
-/-- The kept entries keep exactly the labels of the old code, because a kept entry is the renamed
-instruction and a dropped one is a definition. -/
+/-- The kept entries keep exactly the old code's labels, since a dropped entry is a definition. -/
 theorem AllocChecked.labels {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
     (checked : AllocChecked clobbers fn alloc) :
     alloc.code.map (·.bind labelOf) = fn.code.map labelOf := by
@@ -465,8 +462,7 @@ structure StepsToNext (alloc : Allocation M) (state state' : State Nat width)
   vals : ∀ x ∈ liveAt alloc.live (state.pc + 1), tstate'.vals (alloc.loc x) = state'.vals x
 
 omit [DecidableEq M] in
-/-- When both functions step to their next instructions from matching states, past an entry the
-allocation keeps, the new states match. -/
+/-- When both functions step to their next instructions past a kept entry, the new states match. -/
 theorem matches_next {alloc : Allocation M} {state state' : State Nat width}
     {tstate tstate' : State M width} {j : Instr M} (m : Matches alloc state tstate)
     (he : alloc.code[state.pc]? = some (some j))
@@ -542,8 +538,7 @@ theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     exact dead d _ rfl (by simpa [droppable] using drop)
   | _ => simp [droppable] at drop
 
-/-- A step of the old function over an instruction the allocation keeps corresponds to one step
-of the new function over the renamed instruction. -/
+/-- A step of the old function over a kept instruction is one step of the new function. -/
 theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {state : State Nat width}
     {tstate : State M width} {config : Config Nat width} (m : Matches sim.alloc state tstate)
     (hi : sim.fn.code[state.pc]? = some instr)

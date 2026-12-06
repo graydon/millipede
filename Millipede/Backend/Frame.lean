@@ -32,8 +32,7 @@ structure Frame (R : Type) where
   savedRegs : List R
   /-- the number of outgoing stack argument words of the call with the most of them -/
   outArgWords : Nat
-  /-- the number of save slots, one word each, which the selector's patterns use to keep
-  registers across an instruction that overwrites them -/
+  /-- the number of one-word save slots, which keep registers across an instruction -/
   saveSlots : Nat
   /-- the number of spill slots, one word each -/
   spillSlots : Nat
@@ -64,16 +63,14 @@ def bodyBytes (frame : Frame R) : Nat :=
 /-- The offset from the stack pointer of the saved frame pointer, where the frame pointer points. -/
 def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + 8 * frame.savedRegs.length
 
-/-- The offset from the stack pointer of incoming stack argument word `i`, counted from the first
-word passed on the stack, above the frame record. -/
+/-- The offset from `sp` of incoming stack argument word `i`, above the frame record. -/
 def incomingOffset (frame : Frame R) (i : Nat) : Nat := frame.rbpOffset + 16 + 8 * i
 
 /-- The stack one call of the function occupies: the bytes between the caller's stack pointer at
 the call and the function's stack pointer in its body. -/
 def stackBytes (frame : Frame R) : Nat := frame.rbpOffset + 16
 
-/-- In the body the stack pointer is 16-byte aligned: the frame record, the saved registers and
-the body bytes add up to a multiple of 16. -/
+/-- The frame record, saved registers and body bytes add up to a multiple of 16, so `sp` aligns. -/
 theorem stackBytes_aligned (frame : Frame R) : frame.stackBytes % 16 = 0 := by
   simp only [stackBytes, rbpOffset, bodyBytes, roundUp16]
   omega
@@ -123,8 +120,7 @@ def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
   | .call _ args _ => args.length - argRegCount
   | _ => 0
 
-/-- The frame of a Lin function after register allocation, for a target whose selector needs
-save slots only around a system call. -/
+/-- The frame of an allocated Lin function, for a selector with save slots only for system calls. -/
 def Frame.layout {R : Type} [BEq R] (conv : FrameConv R) (fn : Lin.Fn (Loc R)) : Frame R where
   savedRegs := savedRegsOf conv.calleeSaved fn
   outArgWords := (fn.code.map (stackArgWords conv.argRegCount)).foldr max 0

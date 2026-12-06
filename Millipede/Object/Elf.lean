@@ -180,8 +180,7 @@ def objectSection (sec : Section) : SectionEntry :=
     { name := sec.name, type := shtProgbits, flags := sectionFlags sec.kind, align := sec.align,
       body := sec.bytes, size := sec.bytes.length }
 
-/-- Whether a symbol is global in the ELF file. An import is always global, because a local
-symbol cannot be resolved by another object. -/
+/-- Whether a symbol is global in the ELF file, as an import always is. -/
 def elfGlobal (sym : Symbol) : Bool :=
   sym.global || sym.def?.isNone
 

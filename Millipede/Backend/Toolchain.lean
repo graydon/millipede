@@ -51,8 +51,7 @@ def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   writeExecutable := Elf.executableBytes
   load := Loader.load machine
 
-/-- What the reactor's entry code needs to know of a program: the symbols of `init` and `step`,
-and the size of the root in bytes. This is data. -/
+/-- What the reactor needs of a program: `init`, `step` and the root's size. This is data. -/
 structure ReactorStub where
   /-- the symbol of `init` -/
   init : String
@@ -129,8 +128,7 @@ def linuxExits (call : ExternCall) : Bool :=
   | .syscall number => linuxSyscallExits number
   | .cfn _ => false
 
-/-- What a fixed-width machine runs a loaded program against on Linux: its executable regions,
-the system calls of Linux and the oracle. -/
+/-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
   { code := loaded.executableRegions, syscalls := SyscallSpec.linux, oracle }
 

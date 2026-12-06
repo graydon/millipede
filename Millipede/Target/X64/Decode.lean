@@ -146,8 +146,7 @@ def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
 def plainAt (instr : Instr) (rest : List UInt8) : Option (Parsed MachInstr) :=
   some { value := .plain instr, rest }
 
-/-- The opcode of an instruction with a ModRM byte: one byte, after the escape byte `0x0F` when
-`twoByte` holds. This is data the decoder reads. -/
+/-- An opcode with a ModRM byte, after `0x0F` when `twoByte` holds. This is data. -/
 structure Opcode where
   /-- whether the escape byte `0x0F` came first -/
   twoByte : Bool
@@ -189,8 +188,7 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
   else
     (AluOp.ofOpcodeRM op).bind fun aluOp => plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 
-/-- Decode an instruction of the subset with the memory operand `mem`, from its opcode and its
-parsed ModRM byte with the bytes after it. -/
+/-- Decode an instruction with the memory operand `mem` from its opcode and parsed ModRM byte. -/
 def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem : Mem) :
     Option (Parsed MachInstr) :=
   let op := opcode.byte

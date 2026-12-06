@@ -82,8 +82,7 @@ def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (in
     List Nat :=
   (successors code pc instr).foldl (fun acc q => unionSorted (live.getD q []) acc) []
 
-/-- One backward pass of the liveness iteration, which recomputes the slots live before each
-instruction from the last instruction to the first. -/
+/-- One backward pass of liveness over the code, from the last instruction to the first. -/
 def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (List Nat) :=
   (code.zipIdx.reverse).foldl (fun acc (instr, pc) =>
     let out : List Nat := liveOutOf code acc pc instr
@@ -97,8 +96,7 @@ def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array 
     let next : Array (List Nat) := livenessPass code live
     if next == live then live else livenessIter code fuel next
 
-/-- The slots live before each instruction of `code`, by the iteration to a fixpoint, which every
-pass approaches by only adding slots. -/
+/-- The slots live before each instruction of `code`, iterated to a fixpoint. -/
 def liveness (code : List (Instr Nat)) : List (List Nat) :=
   let slots : Nat := (code.flatMap fun instr => usesOf instr ++ defsOf instr).foldl max 0 + 1
   (livenessIter code (code.length * slots + 2) (Array.replicate code.length [])).toList

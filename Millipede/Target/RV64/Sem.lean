@@ -103,8 +103,7 @@ def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int)
 
 end MachState
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-jumps, branches and calls are never plain. -/
+/-- The state after a plain instruction, never a jump, branch, call or label. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     Instr → Option MachState
   | .reg op dst lhs rhs => do
