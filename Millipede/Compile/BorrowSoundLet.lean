@@ -169,9 +169,8 @@ theorem letIn_run {ctx : Ctx} {g : Ghost} {ty : Ty} {bound body : Exp} {st : Sta
     (∀ cv ∈ cvisits ctx g (.letIn ty bound body) st, cv.good = true) ∧
       (∀ out, (Exp.letIn ty bound body).eval ctx st = some out →
         g.post (.letIn ty bound body) out = true) ∧
-      ∀ v st', bound.eval ctx st.tick = some ⟨.normal v, st'⟩ → ∀ w st'',
-        body.eval ctx (st'.push v) = some ⟨.normal w, st''⟩ →
-          pointsBelow st'.cells.length w = true := by
+      ∀ w st', (Exp.letIn ty bound body).eval ctx st = some ⟨.normal w, st'⟩ →
+        pointsBelow st.cells.length w = true := by
   obtain ⟨t, ht⟩ := hgood.typed
   obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨tb, htb, hbody⟩ := typeOf_letIn ht
@@ -318,8 +317,21 @@ theorem letIn_run {ctx : Ctx} {g : Ghost} {ty : Ty} {bound body : Exp} {st : Sta
         simp only [gb, List.mem_append]; exact .inl hx)).ofWithLive
     · simp at hout
   · -- the body's value points below the variable's cell
-    intro v st' hev w st'' hbev
+    intro w st₀ hout
+    simp only [Exp.eval] at hout
+    split at hout
+    case h_2 sig st' hne _ => cases hout; exact (hne w rfl).elim
+    case h_3 => cases hout
+    rename_i v st' hev
+    simp only [Option.map_eq_some_iff] at hout
+    obtain ⟨⟨sig, st''⟩, hbev, hpop⟩ := hout
+    simp only [Outcome.pop, Outcome.mk.injEq] at hpop
+    obtain ⟨rfl, -⟩ := hpop
     obtain ⟨u, hst, hlen, tyw, _, hinv, hno⟩ := hnoRef v st' hev w st'' hbev
+    have hl1 := (hstart v st' hev).inv.len
+    have hl2 := hgood.inv.len
+    simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at hl1
+    rw [show st.cells.length = st'.cells.length by omega]
     have hd := hinv.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
     have := hd (st''.pop.cells.length + 1) (by simp [State.push])
