@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Object.Link
+public import Millipede.Core.LayoutProofs
 
 /-!
 # Proofs about the linker
@@ -30,35 +31,17 @@ namespace Millipede.Linker
 
 open Millipede.Obj Millipede.Elf
 
-/-- The number held little-endian in a list of bytes. -/
-def leValue : List UInt8 → Nat
-  | [] => 0
-  | byte :: rest => byte.toNat + 256 * leValue rest
+/-- The number held little-endian in a list of bytes, which is Core's `bytesToNat`. -/
+abbrev leValue : List UInt8 → Nat := Core.Layout.bytesToNat
 
 /-- A 32-bit field read as a signed number. -/
 def signed32 (value : Nat) : Int :=
   if value < 2 ^ 31 then value else (value : Int) - 2 ^ 32
 
-theorem natBytes_succ (value count : Nat) :
-    Memory.natBytes value (count + 1) =
-      UInt8.ofNat value :: Memory.natBytes (value / 256) count := by
-  simp only [Memory.natBytes, List.range_succ_eq_map, List.map_cons, List.map_map]
-  congr 1
-  · simp
-  · apply List.map_congr_left
-    intro i _
-    simp [Nat.pow_succ', Nat.div_div_eq_div_mul]
-
 /-- The little-endian bytes of the low `count` bytes of a number read back as the number modulo
 `256 ^ count`. -/
-theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 ^ count := by
-  induction count generalizing value with
-  | zero => simp [le, Memory.natBytes, leValue, Nat.mod_one]
-  | succ count ih =>
-    simp only [le] at ih ⊢
-    have split : value % 256 ^ (count + 1) = value % 256 + 256 * (value / 256 % 256 ^ count) := by
-      rw [Nat.pow_succ', Nat.mod_mul]
-    rw [natBytes_succ, leValue, ih, UInt8.toNat_ofNat', split]
+theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 ^ count :=
+  Core.Layout.bytesToNat_natBytes value count
 
 theorem length_le (count value : Nat) : (le count value).length = count := by
   simp [le, Memory.natBytes]
