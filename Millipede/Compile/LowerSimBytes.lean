@@ -307,9 +307,7 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
     have below := fresh.slots n lt
     simp only [Frame.set_slots, Nat.ne_of_lt lt, ite_false, Flat.Operand.eval, ite_true,
       tNe] at below ⊢
-    split
-    · next h => subst h; rw [target]; exact value
-    · next h => simpa [h] using below
+    split <;> simp_all
   obtain ⟨st', run, done⟩ := Reaches.flatMap (ctx := ctx) _ (pieces size) P step
     (st := { st with frame := st.frame.set dst (BitVec.ofNat 64 0) })
     (by simpa [P, numberOf, covered, Memory.readBytes, Layout.bytesToNat] using OnlyFresh.refl _ _)
@@ -907,8 +905,7 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
     obtain ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, _, _,
       ⟨_, _, ⟨rfl, rfl⟩, _, _, ⟨rfl, rfl⟩, rfl, rfl⟩, rfl, rfl⟩ := lowered
     dsimp only
-    have fits := ok.srcFits
-    have dstFits := ok.dstFits
+    have := ok.srcFits; have := ok.dstFits
     let N := alloc.nextSlot
     let c : CopyLoop := ⟨N, N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset, N + 1 + 1 + 1,
       N + 1 + 1 + 1 + 1, copy.size / 8⟩
@@ -928,12 +925,8 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
       ⟨rfl, ok, Nat.mul_div_le _ _, by rw [s₂]; exact srcAt, by rw [d₂]; exact dstAt, by
         simp [c, CopyLoop.temps]; omega⟩
     have start : c.At copy st₂ st₃ 0 :=
-      { mem := by simp [st₃, st₂, mem, ByteCopy.after_zero]
-        world := rfl, cost := rfl
-        src := by apply BitVec.eq_of_toNat_eq; simp [st₃, c]
-        dst := by apply BitVec.eq_of_toNat_eq; simp [st₃, c]
-        counter := by simp [st₃, c]
-        same := (SameBut.refl _ _).set (by simp [c, CopyLoop.temps]) _ }
+      ⟨by simp [st₃, st₂, mem, ByteCopy.after_zero], rfl, rfl, by simp [st₃, c], by simp [st₃, c],
+        by simp [st₃, c], (SameBut.refl _ _).set (by simp [c, CopyLoop.temps]) _⟩
     obtain ⟨st₄, looped, at_⟩ := CopyLoop.reaches (ctx := ctx) ready start
     have head := Reaches.seqs_append (ys := [_]) moved
       (Reaches.seqs_cons (ss := [.block (.loop c.body)]) (Reaches.mov st₂ _ (.imm 0)) looped)
@@ -958,7 +951,6 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
         by dsimp only; omega, by dsimp only; omega⟩
     refine ⟨_, Reaches.seqs_append head tail, ⟨fun n lt => ?_, ?_, ?_, world₄, cost₄⟩⟩
     · rw [same.2 n (by simp; omega)]; exact kept n lt
-    · rw [same.1, same₄.1]; rfl
-    · dsimp only; rw [Nat.div_add_mod]
+    all_goals simp [same.1, same₄.1, st₂, frame₂, Nat.div_add_mod]
 
 end Millipede.Lower.Sim
