@@ -1049,4 +1049,90 @@ theorem step_jnz {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
       · simp [zero, fallen zero]
       · simp only [zero, ne_eq, not_false_eq_true, decide_true, ite_true]; exact taken zero
 
+/-- Two operands brought into registers for a comparison or an operation: the left into `r11`
+or its register, the right into `r10`, its register or an immediate, both holding Lin's words, and
+nothing written but the scratch registers. -/
+theorem run_operands {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat)
+    (lhs rhs : Lin.Operand (Loc Reg)) (lhsUsed : ∀ loc, lhs = .loc loc → loc ∈ Backend.usesOf instr)
+    (rhsUsed : ∀ loc, rhs = .loc loc → loc ∈ Backend.usesOf instr) :
+    ∃ m1 m2, execStraight (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code mach = some m1 ∧
+      execStraight (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code m1 = some m2 ∧
+      m2.regs (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg = some (lhs.eval lin.vals) ∧
+      (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand.value m2 = some (rhs.eval lin.vals) ∧
+      Writes [.r11, .r10] [] mach m2 ∧ m2.flags = mach.flags := by
+  have lhsOk := h.operandOk lhs lhsUsed
+  have rhsOk := h.operandOk rhs rhsUsed
+  obtain ⟨m1, run1, held1, writes1, flags1⟩ :=
+    run_toReg .r11 ((SelCtx.ofFn fn).src lhs) (h.srcValue lhs lhsUsed)
+  have rhsHeld : m1.srcValue ((SelCtx.ofFn fn).src rhs) = some (rhs.eval lin.vals) := by
+    rw [srcValue_kept h.agrees.inFrame writes1 (by decide) rhsOk
+      (fun r e => by have := operand_not_scratch rhsOk r e; simp_all) rfl]
+    exact h.srcValue rhs rhsUsed
+  obtain ⟨m2, run2, held2, writes2, flags2⟩ := run_toAluSrc .r10 _ rhsHeld
+  refine ⟨m1, m2, run1, run2, ?_, held2, writes1.trans writes2, flags2.trans flags1⟩
+  rw [writes2.regs _ (by
+    rcases toReg_src_reg (fn := fn) .r11 lhs lhsOk with e | ⟨r, e, e', _⟩
+    · rw [e]; decide
+    · rw [e']; have := operand_not_scratch lhsOk r e; simp_all)]
+  exact held1
+
+theorem toAluSrc_plain_r10 (src : Src) : ∀ i ∈ (toAluSrc .r10 src).code, i.plain = true :=
+  toAluSrc_plain src (by decide)
+
+theorem toReg_plain_r11 (src : Src) : ∀ i ∈ (toReg .r11 src).code, i.plain = true :=
+  toReg_plain src (by decide)
+
+/-- The left operand's register is not `rsp`. -/
+theorem toReg_not_rsp {fn : Lin.Fn (Loc Reg)} (op : Lin.Operand (Loc Reg))
+    (ok : ∀ loc, op = .loc loc → locOk fn loc = true) :
+    (toReg .r11 ((SelCtx.ofFn fn).src op)).reg ≠ .rsp := by
+  rcases toReg_src_reg (fn := fn) .r11 op ok with e | ⟨r, e, e', rok⟩
+  · rw [e]; decide
+  · rw [e']; exact (locOk_reg rok).1
+
+/-- **The pattern of `jcmp` simulates Lin's step.** -/
+theorem step_jcmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {cmp : Lin.Cmp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {l : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.jcmp cmp lhs rhs l) pat) {next : Nat}
+    (taken : cmp.eval (lhs.eval lin.vals) (rhs.eval lin.vals) = true →
+      Lin.findLabel fn.code l = some next)
+    (fallen : cmp.eval (lhs.eval lin.vals) (rhs.eval lin.vals) = false → next = lin.pc + 1) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn next) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := next } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, Except.ok.injEq] at selected
+  have used : ∀ op : Lin.Operand (Loc Reg), (op = lhs ∨ op = rhs) →
+      ∀ loc, op = .loc loc → loc ∈ Backend.usesOf (Lin.Instr.jcmp cmp lhs rhs l) := by
+    rintro op (rfl | rfl) loc rfl <;> simp [Backend.usesOf, Backend.operandLocs]
+  obtain ⟨m1, m2, run1, run2, lhsHeld, rhsHeld, writes, -⟩ :=
+    run_operands h lhs rhs (used lhs (.inl rfl)) (used rhs (.inr rfl))
+  let x := lhs.eval lin.vals
+  let y := rhs.eval lin.vals
+  have compare := exec_aluInstr .cmp _ _ m2.rip lhsHeld rhsHeld
+  refine step_cond h (lin' := { lin with pc := next }) (l := l) (c := condOfCmp cmp)
+    (by simp [instrLabels]) rfl (by simp [Backend.successors, instrIndex])
+    (pre := (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code ++
+      (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code ++
+      [aluInstr .cmp (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg
+        (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand])
+    (mid := { m2 with flags := (AluOp.eval .cmp x y).flags, rip := m2.rip })
+    (by rw [← selected]; simp) (fun i hi => ?_)
+    (by rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2,
+      Option.bind_some]; simp only [execStraight, compare, Option.bind_some]; rfl)
+    (writes.trans (Writes.ripFlags _ _ _)) (by simp) (cmp_flags cmp x y) ?_ rfl rfl rfl
+  · simp only [List.mem_append, List.mem_singleton] at hi
+    rcases hi with (hi | hi) | rfl
+    · exact toReg_plain_r11 _ i hi
+    · exact toAluSrc_plain_r10 _ i hi
+    · have := toReg_not_rsp lhs (h.operandOk lhs (used lhs (.inl rfl)))
+      cases (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand <;>
+        simp [aluInstr, Instr.plain, Instr.isStraight, Instr.keepsRsp, this]
+  · cases e : cmp.eval x y
+    · simp [fallen e]
+    · simp only [ite_true]; exact taken e
+
 end Millipede.X64
