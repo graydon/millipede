@@ -3,6 +3,7 @@ module
 public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
 public import Millipede.Meta.Denote
+public import Millipede.Meta.Safe
 public meta import Millipede.Meta.Normal
 public meta import Millipede.Meta.Data
 
@@ -901,6 +902,11 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     let mut tacs := #[← if info.generic.isEmpty then
         `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
       else `(tactic| fail "the interval analysis does not read a generic function")]
+    -- a function with extern calls has no normal form, so its term is evaluated alone
+    if info.effectful && info.generic.isEmpty then
+      let hidden := mkCIdent (hiddenName env (coreName env info.name))
+      tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
+        $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
     if denoteProved && specProved then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     if let (true, some triple) := (denoteProved, triple?) then

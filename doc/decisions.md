@@ -271,7 +271,14 @@ do what a C compiler would do, and preserve modularity.
   the normal form gives a result, which `vcgen` proves with the invariant `True` for each loop. An
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
-  normal form keeps the warning, because its safety rests on the interval analysis alone.
+  normal form keeps the warning when its safety is not proved.
+- A function that calls an extern has no normal form, so `mp def` proves its `safe` with
+  `mp_safe`, which evaluates the Core term for every oracle and every width of a word at once, as
+  the proofs of `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a
+  variable, an extern call of scalars is never stuck whatever the answer, a callee is read
+  through the spec the environment meets, an `if` splits on its condition, and a loop whose body
+  keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
+  meaning of the answers, so these functions get no normal form in a monad of the world.
 
 ## Bounds
 
@@ -348,6 +355,13 @@ do what a C compiler would do, and preserve modularity.
   merged.
 - On a 32-bit target a 64-bit value is passed in two words, as C does, so an extern taking a
   `UInt64` by value is callable at every word width.
+- A scalar takes as many words as its bytes fill, which is one or two because no scalar is wider
+  than eight bytes and no word narrower than four. Core's event records a two-word scalar as its
+  low word and then its high word (`Core.scalarWords`), and the word convention gives it the class
+  `ParamClass.wide`, which `callView` reads the same way, so Core, the convention and the
+  canonical call environment agree at every width. `lower` refuses the class, because it lowers
+  only for 64-bit words, where no scalar is wider than a word; the class makes the convention
+  right before a 32-bit target is built, and leaves every 64-bit object as it was.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the
