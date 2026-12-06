@@ -542,28 +542,14 @@ def loopExit : Flat.Outcome w → Flat.Outcome w
 theorem Ends.block {body : Flat.Stmt} {st : Flat.State w} {out : Flat.Outcome w}
     (h : Ends ctx body st out) : Ends ctx (.block body) st (blockExit out) := by
   obtain ⟨fueled, fuel, e⟩ := h
-  refine ⟨?_, fuel + 1, ?_⟩
-  · cases out with
-    | branch d _ => cases d <;> simp [blockExit]
-    | _ => simp_all [blockExit]
-  · simp only [Flat.exec, e]
-    cases out with
-    | branch d _ => cases d <;> rfl
-    | _ => rfl
+  refine ⟨?_, fuel + 1, ?_⟩ <;> rcases out with _ | ⟨_ | _, _⟩ <;> simp_all [blockExit, Flat.exec]
 
 /-- A loop whose body ends other than by `br 0` ends as `loopExit` says. -/
 theorem Ends.loop_exit {body : Flat.Stmt} {st : Flat.State w} {out : Flat.Outcome w}
     (ends : Ends ctx body st out) (notNext : ∀ st', out ≠ .branch 0 st') :
     Ends ctx (.loop body) st (loopExit out) := by
   obtain ⟨fueled, fuel, e⟩ := ends
-  refine ⟨?_, fuel + 1, ?_⟩
-  · cases out with
-    | branch d _ => cases d <;> simp_all [loopExit]
-    | _ => simp_all [loopExit]
-  · simp only [Flat.exec, e]
-    cases out with
-    | branch d _ => cases d <;> simp_all [loopExit]
-    | _ => rfl
+  refine ⟨?_, fuel + 1, ?_⟩ <;> rcases out with _ | ⟨_ | _, _⟩ <;> simp_all [loopExit, Flat.exec]
 
 /-- A `loop` whose body, from a state where `inv i` holds, either finishes an iteration by `br 0`
 to a state where `inv (i + 1)` holds, which it can do only while `i < count`, or ends some other
@@ -602,18 +588,7 @@ theorem writeBytes_append (mem : Memory) (addr : Nat) (xs ys : List UInt8) :
   cases mem
   simp only [Memory.writeBytes, List.length_append, Memory.mk.injEq, and_true]
   funext a
-  simp only [List.getD_eq_getElem?_getD]
-  by_cases first : addr ≤ a ∧ a < addr + xs.length
-  · have whole : addr ≤ a ∧ a < addr + (xs.length + ys.length) := by omega
-    have notSecond : ¬(addr + xs.length ≤ a ∧ a < addr + xs.length + ys.length) := by omega
-    simp only [whole, notSecond, first, ↓reduceIte,
-      List.getElem?_append_left (show a - addr < xs.length by omega)]
-  · by_cases second : addr + xs.length ≤ a ∧ a < addr + xs.length + ys.length
-    · have whole : addr ≤ a ∧ a < addr + (xs.length + ys.length) := by omega
-      simp only [second, whole, and_self, ↓reduceIte,
-        List.getElem?_append_right (show xs.length ≤ a - addr by omega), Nat.sub_sub]
-    · have notWhole : ¬(addr ≤ a ∧ a < addr + (xs.length + ys.length)) := by omega
-      simp only [second, first, notWhole, ↓reduceIte]
+  grind
 
 theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : List UInt8)
     (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) :
