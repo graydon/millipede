@@ -29,29 +29,28 @@ open Millipede.Core
 def Reaches {w : Nat} (ctx : Flat.Ctx w) (code : Flat.Stmt) (st st' : Flat.State w) : Prop :=
   ∃ fuel, Flat.exec ctx fuel code st = .normal st'
 
-variable {w : Nat} {ctx : Flat.Ctx w}
+variable {w : Nat} {ctx : Flat.Ctx w} {st st' mid : Flat.State w} {out : Flat.Outcome w}
+  {a b s : Flat.Stmt}
 
-theorem Reaches.seq {a b : Flat.Stmt} {st mid st' : Flat.State w} (first : Reaches ctx a st mid)
-    (second : Reaches ctx b mid st') : Reaches ctx (.seq a b) st st' :=
+theorem Reaches.seq (first : Reaches ctx a st mid) (second : Reaches ctx b mid st') : Reaches ctx
+    (.seq a b) st st' :=
   let ⟨_, e₁⟩ := first
   let ⟨_, e₂⟩ := second
   ⟨_, exec_seq_normal e₁ e₂ (by simp)⟩
 
 theorem Reaches.skip (st : Flat.State w) : Reaches ctx .skip st st := ⟨1, rfl⟩
 
-theorem Reaches.skip_inv {st st' : Flat.State w} : Reaches ctx .skip st st' → st' = st
+theorem Reaches.skip_inv : Reaches ctx .skip st st' → st' = st
   | ⟨fuel + 1, h⟩ => by simp_all [Flat.exec, Flat.execSimple]
 
-theorem Reaches.seqs_cons {s : Flat.Stmt} {ss : List Flat.Stmt} {st mid st' : Flat.State w}
-    (first : Reaches ctx s st mid) (rest : Reaches ctx (seqs ss) mid st') :
-    Reaches ctx (seqs (s :: ss)) st st' := by
+theorem Reaches.seqs_cons {ss : List Flat.Stmt} (first : Reaches ctx s st mid)
+    (rest : Reaches ctx (seqs ss) mid st') : Reaches ctx (seqs (s :: ss)) st st' := by
   cases ss with
   | nil => rw [rest.skip_inv]; exact first
   | cons _ _ => exact first.seq rest
 
-theorem Reaches.seqs_append {xs ys : List Flat.Stmt} {st mid st' : Flat.State w}
-    (first : Reaches ctx (seqs xs) st mid) (second : Reaches ctx (seqs ys) mid st') :
-    Reaches ctx (seqs (xs ++ ys)) st st' := by
+theorem Reaches.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs) st mid)
+    (second : Reaches ctx (seqs ys) mid st') : Reaches ctx (seqs (xs ++ ys)) st st' := by
   induction xs generalizing st with
   | nil => rwa [(first : Reaches ctx .skip st mid).skip_inv] at second
   | cons x xs ih =>
@@ -66,11 +65,9 @@ theorem Reaches.seqs_append {xs ys : List Flat.Stmt} {st mid st' : Flat.State w}
 /-- Running the code of each element of a list in turn ends with a property of the whole list
 when the code of each element extends it from the elements before. -/
 theorem Reaches.flatMap {α : Type} (f : α → List Flat.Stmt) (all : List α)
-    (P : List α → Flat.State w → Prop)
-    (step : ∀ done x rest st, done ++ x :: rest = all → P done st →
-      ∃ st', Reaches ctx (seqs (f x)) st st' ∧ P (done ++ [x]) st')
-    {st : Flat.State w} (start : P [] st) :
-    ∃ st', Reaches ctx (seqs (all.flatMap f)) st st' ∧ P all st' := by
+    (P : List α → Flat.State w → Prop) (step : ∀ done x rest st, done ++ x :: rest = all → P done st
+    → ∃ st', Reaches ctx (seqs (f x)) st st' ∧ P (done ++ [x]) st') (start : P [] st) : ∃ st',
+    Reaches ctx (seqs (all.flatMap f)) st st' ∧ P all st' := by
   suffices ∀ rest done st, done ++ rest = all → P done st →
       ∃ st', Reaches ctx (seqs (rest.flatMap f)) st st' ∧ P all st' from this all [] st rfl start
   intro rest
@@ -85,32 +82,31 @@ theorem Reaches.flatMap {α : Type} (f : α → List Flat.Stmt) (all : List α)
 theorem Reaches.tick (st : Flat.State w) (n : Nat) :
     Reaches ctx (.tick n) st { st with cost := st.cost + n } := ⟨1, rfl⟩
 
-theorem Reaches.mov (st : Flat.State w) (dst : Nat) (src : Flat.Operand) :
-    Reaches ctx (.mov dst src) st { st with frame := st.frame.set dst (src.eval st.frame) } :=
+theorem Reaches.mov (st : Flat.State w) (dst : Nat) (src : Flat.Operand) : Reaches ctx
+    (.mov dst src) st { st with frame := st.frame.set dst (src.eval st.frame) } :=
   ⟨1, rfl⟩
 
 theorem Reaches.bin (st : Flat.State w) (dst : Nat) (op : Flat.BinOp) (lhs rhs : Flat.Operand) :
     Reaches ctx (.bin dst op lhs rhs) st
-      { st with frame := st.frame.set dst (op.eval (lhs.eval st.frame) (rhs.eval st.frame)) } :=
+    { st with frame := st.frame.set dst (op.eval (lhs.eval st.frame) (rhs.eval st.frame)) } :=
   ⟨1, rfl⟩
 
-theorem Reaches.frameAddr (st : Flat.State w) (dst offset : Nat) :
-    Reaches ctx (.frameAddr dst offset) st
-      { st with frame := st.frame.set dst (BitVec.ofNat w (st.frame.dataAddr + offset)) } :=
+theorem Reaches.frameAddr (st : Flat.State w) (dst offset : Nat) : Reaches ctx
+    (.frameAddr dst offset) st
+    { st with frame := st.frame.set dst (BitVec.ofNat w (st.frame.dataAddr + offset)) } :=
   ⟨1, rfl⟩
 
-theorem Reaches.load {st : Flat.State w} {dst : Nat} {width : Flat.Width} {base : Flat.Operand}
-    {offset addr : Nat} (at_ : effectiveAddr (base.eval st.frame) offset = addr)
-    (readable : st.mem.readable addr width.bytes = true) :
-    Reaches ctx (.load dst width base offset) st
-      { st with frame := st.frame.set dst (BitVec.ofNat w (st.mem.readNat addr width.bytes)) } :=
+theorem Reaches.load {dst : Nat} {width : Flat.Width} {base : Flat.Operand} {offset addr : Nat}
+    (at_ : effectiveAddr (base.eval st.frame) offset = addr)
+    (readable : st.mem.readable addr width.bytes = true) : Reaches ctx (.load dst width base offset)
+    st { st with frame := st.frame.set dst (BitVec.ofNat w (st.mem.readNat addr width.bytes)) } :=
   ⟨1, by simp [Flat.exec, Flat.execSimple, loadWord, at_, readable]⟩
 
-theorem Reaches.store {st : Flat.State w} {width : Flat.Width} {base : Flat.Operand}
-    {offset addr : Nat} {src : Flat.Operand} (at_ : effectiveAddr (base.eval st.frame) offset = addr)
-    (writable : st.mem.writable addr width.bytes = true) :
-    Reaches ctx (.store width base offset src) st
-      { st with mem := st.mem.writeNat addr width.bytes (src.eval st.frame).toNat } :=
+theorem Reaches.store {width : Flat.Width} {base : Flat.Operand} {offset addr : Nat}
+    {src : Flat.Operand} (at_ : effectiveAddr (base.eval st.frame) offset = addr)
+    (writable : st.mem.writable addr width.bytes = true) : Reaches ctx
+    (.store width base offset src) st
+    { st with mem := st.mem.writeNat addr width.bytes (src.eval st.frame).toNat } :=
   ⟨1, by simp [Flat.exec, Flat.execSimple, storeWord, at_, writable]⟩
 
 /-! ## Pieces of a run of bytes -/
@@ -121,13 +117,13 @@ def Tiles : List (Nat × Flat.Width) → Nat → Nat → Prop
   | [], start, stop => start = stop
   | (o, width) :: ps, start, stop => o = start ∧ Tiles ps (start + width.bytes) stop
 
-theorem Tiles.append : ∀ {xs ys : List (Nat × Flat.Width)} {a b c : Nat},
-    Tiles xs a b → Tiles ys b c → Tiles (xs ++ ys) a c
+theorem Tiles.append : ∀ {xs ys : List (Nat × Flat.Width)} {a b c : Nat}, Tiles xs a b → Tiles ys b
+    c → Tiles (xs ++ ys) a c
   | [], _, _, _, _, h₁, h₂ => by simp only [Tiles] at h₁; subst h₁; exact h₂
   | (o, width) :: xs, _, _, _, _, ⟨ho, h₁⟩, h₂ => ⟨ho, Tiles.append h₁ h₂⟩
 
-theorem Tiles.words : ∀ n : Nat,
-    Tiles ((List.range n).map fun i => (8 * i, Flat.Width.w8)) 0 (8 * n)
+theorem Tiles.words : ∀ n : Nat, Tiles ((List.range n).map fun i => (8 * i, Flat.Width.w8)) 0
+    (8 * n)
   | 0 => rfl
   | n + 1 => by
     rw [List.range_succ, List.map_append]
@@ -158,12 +154,12 @@ theorem Tiles.split : ∀ {done : List (Nat × Flat.Width)} {p : Nat × Flat.Wid
 theorem readBytes_length (mem : Memory) (addr count : Nat) :
     (mem.readBytes addr count).length = count := by simp [Memory.readBytes]
 
-theorem readBytes_add (mem : Memory) (addr m n : Nat) :
-    mem.readBytes addr (m + n) = mem.readBytes addr m ++ mem.readBytes (addr + m) n := by
+theorem readBytes_add (mem : Memory) (addr m n : Nat) : mem.readBytes addr (m + n) = mem.readBytes
+    addr m ++ mem.readBytes (addr + m) n := by
   simp [Memory.readBytes, List.range_add, Nat.add_assoc]
 
-theorem bytesToNat_append (xs ys : List UInt8) :
-    Layout.bytesToNat (xs ++ ys) = Layout.bytesToNat xs + 256 ^ xs.length * Layout.bytesToNat ys := by
+theorem bytesToNat_append (xs ys : List UInt8) : Layout.bytesToNat (xs ++ ys) = Layout.bytesToNat xs
+    + 256 ^ xs.length * Layout.bytesToNat ys := by
   induction xs with
   | nil => simp [Layout.bytesToNat]
   | cons x xs ih => simp only [List.cons_append, Layout.bytesToNat, ih, List.length_cons]; grind
@@ -177,8 +173,9 @@ theorem bytesToNat_lt (xs : List UInt8) : Layout.bytesToNat xs < 256 ^ xs.length
     omega
 
 /-- Or-ing a number shifted above another below `2 ^ shift` adds them. -/
-theorem ofNat_or_shiftLeft {low high shift : Nat} (lowLt : low < 2 ^ shift) (fits : low + high * 2 ^ shift < 2 ^ 64) :
-    BitVec.ofNat 64 low ||| BitVec.ofNat 64 high <<< shift = BitVec.ofNat 64 (low + high * 2 ^ shift) := by
+theorem ofNat_or_shiftLeft {low high shift : Nat} (lowLt : low < 2 ^ shift)
+    (fits : low + high * 2 ^ shift < 2 ^ 64) : BitVec.ofNat 64 low ||| BitVec.ofNat 64 high <<<
+    shift = BitVec.ofNat 64 (low + high * 2 ^ shift) := by
   apply BitVec.eq_of_toNat_eq
   have highFits : high * 2 ^ shift < 2 ^ 64 := by omega
   have highLt : high < 2 ^ 64 :=
@@ -192,8 +189,8 @@ theorem ofNat_or_shiftLeft {low high shift : Nat} (lowLt : low < 2 ^ shift) (fit
 /-- The number of bytes a list of pieces covers. -/
 def covered (ps : List (Nat × Flat.Width)) : Nat := (ps.map (·.2.bytes)).sum
 
-theorem Tiles.stop : ∀ {ps : List (Nat × Flat.Width)} {start stop : Nat}, Tiles ps start stop →
-    stop = start + covered ps
+theorem Tiles.stop : ∀ {ps : List (Nat × Flat.Width)} {start stop : Nat}, Tiles ps start stop → stop
+    = start + covered ps
   | [], _, _, h => by simp only [Tiles] at h; simp [covered, h]
   | (o, width) :: ps, start, stop, ⟨_, h⟩ => by
     rw [Tiles.stop h]; simp [covered]; omega
@@ -205,8 +202,8 @@ theorem covered_pieces (size : Nat) : covered (pieces size) = size := by
 /-- A piece of the pieces of a run of `size` bytes starts where the pieces before it end, and
 ends inside the run. -/
 theorem pieces_at {size : Nat} {done rest : List (Nat × Flat.Width)} {x : Nat × Flat.Width}
-    (split : done ++ x :: rest = pieces size) :
-    x.1 = covered done ∧ x.1 + x.2.bytes ≤ size ∧ covered (done ++ [x]) = x.1 + x.2.bytes := by
+    (split : done ++ x :: rest = pieces size) : x.1 = covered done ∧ x.1 + x.2.bytes ≤ size ∧
+    covered (done ++ [x]) = x.1 + x.2.bytes := by
   have ⟨before, after⟩ := Tiles.split (split ▸ pieces_tiles size)
   have := Tiles.stop before; have := Tiles.stop after
   simp only [covered, List.map_append, List.sum_append, List.map_cons, List.map_nil,
@@ -227,8 +224,8 @@ theorem writable_within {mem : Memory} {addr count : Nat} (h : mem.writable addr
 
 /-- The address `offset` bytes past a word that holds `base` is `base + offset` when that does not
 wrap. -/
-theorem effectiveAddr_ofNat {w base offset : Nat} (fits : base + offset < 2 ^ w)
-    {word : Word w} (h : word.toNat = base) : effectiveAddr word offset = base + offset := by
+theorem effectiveAddr_ofNat {w base offset : Nat} (fits : base + offset < 2 ^ w) {word : Word w}
+    (h : word.toNat = base) : effectiveAddr word offset = base + offset := by
   simp only [effectiveAddr, BitVec.toNat_add, BitVec.toNat_ofNat, h]
   rw [Nat.add_mod_mod, Nat.mod_eq_of_lt fits]
 
@@ -262,10 +259,10 @@ structure WordReadOk {w : Nat} (alloc : Alloc) (st : Flat.State w)
 
 /-- Or-ing the number of the next bytes of a run, shifted above the number of the first `o`
 bytes, gives the number of both, when they fit in a word. -/
-theorem orPiece (mem : Memory) (base o count : Nat) (fits : o + count ≤ 8) :
-    BitVec.ofNat 64 (Layout.bytesToNat (mem.readBytes base o)) |||
-      BitVec.ofNat 64 (Layout.bytesToNat (mem.readBytes (base + o) count)) <<< (8 * o) =
-      BitVec.ofNat 64 (Layout.bytesToNat (mem.readBytes base (o + count))) := by
+theorem orPiece (mem : Memory) (base o count : Nat) (fits : o + count ≤ 8) : BitVec.ofNat 64
+    (Layout.bytesToNat (mem.readBytes base o)) ||| BitVec.ofNat 64
+    (Layout.bytesToNat (mem.readBytes (base + o) count)) <<< (8 * o) = BitVec.ofNat 64
+    (Layout.bytesToNat (mem.readBytes base (o + count))) := by
   have pow : ∀ n, (256 : Nat) ^ n = 2 ^ (8 * n) := fun n => by rw [Nat.pow_mul]
   have lowLt := bytesToNat_lt (mem.readBytes base o)
   have allLt := bytesToNat_lt (mem.readBytes base (o + count))
@@ -344,9 +341,8 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
 /-- Chunks that each take `size` bytes, made by a step that may fail, take `size` bytes per
 element together. -/
 theorem mapM_flatten_length {α : Type} {f : α → Option (List UInt8)} {size : Nat}
-    (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
-    ∀ (xs : List α) (chunks : List (List UInt8)), xs.mapM f = some chunks →
-      chunks.flatten.length = xs.length * size
+    (each : ∀ x chunk, f x = some chunk → chunk.length = size) : ∀ (xs : List α)
+    (chunks : List (List UInt8)), xs.mapM f = some chunks → chunks.flatten.length = xs.length * size
   | [], chunks, h => by simp at h; subst h; simp
   | x :: xs, chunks, h => by
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
@@ -357,8 +353,8 @@ theorem mapM_flatten_length {α : Type} {f : α → Option (List UInt8)} {size :
 
 mutual
 /-- A value's bytes with its references as addresses take its type's size. -/
-theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) :
-    (ty : Ty) → ∀ v bytes, Ty.encodeIn width homeOf ty v = some bytes → bytes.length = ty.size width
+theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) : (ty : Ty) → ∀ v
+    bytes, Ty.encodeIn width homeOf ty v = some bytes → bytes.length = ty.size width
   | .unit, v, bytes, h => by cases v <;> simp [Ty.encodeIn] at h; subst h; rfl
   | .scalar s, v, bytes, h => (Layout.roundTrip width (.scalar s) v bytes h).1
   | .arr elem len, v, bytes, h => by
@@ -400,9 +396,8 @@ theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) :
 /-- A structure's fields from `offset`, with references as addresses, end where the last field
 ends. -/
 theorem TyList.encodeFieldsIn_length (width : Width) (homeOf : Path → Option PathHome) :
-    (fields : TyList) → ∀ vs offset bytes,
-      TyList.encodeFieldsIn width homeOf fields vs offset = some bytes →
-      offset + bytes.length = Layout.fieldsEnd (fields.shapes width) offset
+    (fields : TyList) → ∀ vs offset bytes, TyList.encodeFieldsIn width homeOf fields vs offset =
+    some bytes → offset + bytes.length = Layout.fieldsEnd (fields.shapes width) offset
   | .nil, vs, offset, bytes, h => by
     cases vs <;> simp [TyList.encodeFieldsIn] at h
     subst h; simp [Layout.fieldsEnd, TyList.shapes]
@@ -423,9 +418,8 @@ theorem TyList.encodeFieldsIn_length (width : Width) (homeOf : Path → Option P
 /-- The payload of constructor `tag`, with references as addresses, fits in the largest
 payload. -/
 theorem TyList.encodeAtIn_length (width : Width) (homeOf : Path → Option PathHome) :
-    (payloads : TyList) → ∀ tag v bytes,
-      TyList.encodeAtIn width homeOf payloads tag v = some bytes →
-      bytes.length ≤ Layout.maxSize (payloads.shapes width)
+    (payloads : TyList) → ∀ tag v bytes, TyList.encodeAtIn width homeOf payloads tag v = some bytes
+    → bytes.length ≤ Layout.maxSize (payloads.shapes width)
   | .nil, _, _, _, h => by simp [TyList.encodeAtIn] at h
   | .cons t ts, 0, v, bytes, h => by
     rw [Ty.encodeIn_length width homeOf t v bytes h]
@@ -438,8 +432,8 @@ end
 
 mutual
 /-- A value of a type that holds no reference has the same bytes in memory as its encoding. -/
-theorem Ty.encodeIn_eq (width : Width) (homeOf : Path → Option PathHome) :
-    (ty : Ty) → Ty.holdsRef ty = false → ∀ v, Ty.encodeIn width homeOf ty v = ty.encode width v
+theorem Ty.encodeIn_eq (width : Width) (homeOf : Path → Option PathHome) : (ty : Ty) → Ty.holdsRef
+    ty = false → ∀ v, Ty.encodeIn width homeOf ty v = ty.encode width v
   | .unit, _, v => by cases v <;> rfl
   | .scalar _, _, _ => rfl
   | .arr elem len, h, v => by
@@ -457,7 +451,7 @@ theorem Ty.encodeIn_eq (width : Width) (homeOf : Path → Option PathHome) :
 /-- A structure's fields hold no reference, so their bytes in memory are their encoding. -/
 theorem TyList.encodeFieldsIn_eq (width : Width) (homeOf : Path → Option PathHome) :
     (fields : TyList) → Ty.holdsRef.TyList.holdsRef fields = false → ∀ vs offset,
-      TyList.encodeFieldsIn width homeOf fields vs offset = fields.encodeFields width vs offset
+    TyList.encodeFieldsIn width homeOf fields vs offset = fields.encodeFields width vs offset
   | .nil, _, vs, _ => by cases vs <;> rfl
   | .cons t ts, h, vs, offset => by
     simp only [Ty.holdsRef.TyList.holdsRef, Bool.or_eq_false_iff] at h
@@ -468,9 +462,9 @@ theorem TyList.encodeFieldsIn_eq (width : Width) (homeOf : Path → Option PathH
         TyList.encodeFieldsIn_eq width homeOf ts h.2]
       cases Ty.encode width t v <;> cases TyList.encodeFields width ts rest _ <;> rfl
 /-- An enum's payloads hold no reference, so their bytes in memory are their encoding. -/
-theorem TyList.encodeAtIn_eq (width : Width) (homeOf : Path → Option PathHome) :
-    (payloads : TyList) → Ty.holdsRef.TyList.holdsRef payloads = false → ∀ tag v,
-      TyList.encodeAtIn width homeOf payloads tag v = payloads.encodeAt width tag v
+theorem TyList.encodeAtIn_eq (width : Width) (homeOf : Path → Option PathHome) : (payloads : TyList)
+    → Ty.holdsRef.TyList.holdsRef payloads = false → ∀ tag v, TyList.encodeAtIn width homeOf
+    payloads tag v = payloads.encodeAt width tag v
   | .nil, _, _, _ => rfl
   | .cons t ts, h, tag, v => by
     simp only [Ty.holdsRef.TyList.holdsRef, Bool.or_eq_false_iff] at h
@@ -490,25 +484,23 @@ def Ends {w : Nat} (ctx : Flat.Ctx w) (code : Flat.Stmt) (st : Flat.State w)
 theorem Reaches.ends {code : Flat.Stmt} {st st' : Flat.State w} (h : Reaches ctx code st st') :
     Ends ctx code st (.normal st') := ⟨by simp, h⟩
 
-theorem Ends.seq_normal {a b : Flat.Stmt} {st mid : Flat.State w} {out : Flat.Outcome w}
-    (first : Reaches ctx a st mid) (second : Ends ctx b mid out) : Ends ctx (.seq a b) st out :=
+theorem Ends.seq_normal (first : Reaches ctx a st mid) (second : Ends ctx b mid out) : Ends ctx
+    (.seq a b) st out :=
   let ⟨_, e₁⟩ := first
   let ⟨fueled, _, e₂⟩ := second
   ⟨fueled, _, exec_seq_normal e₁ e₂ fueled⟩
 
-theorem Ends.seq_stop {a b : Flat.Stmt} {st : Flat.State w} {out : Flat.Outcome w}
-    (first : Ends ctx a st out) (stops : ∀ mid, out ≠ .normal mid) : Ends ctx (.seq a b) st out :=
+theorem Ends.seq_stop (first : Ends ctx a st out) (stops : ∀ mid, out ≠ .normal mid) : Ends ctx
+    (.seq a b) st out :=
   let ⟨fueled, _, e⟩ := first
   ⟨fueled, _, exec_seq_stop e stops⟩
 
-theorem Ends.seqs_cons {s y : Flat.Stmt} {ys : List Flat.Stmt} {st mid : Flat.State w}
-    {out : Flat.Outcome w} (first : Reaches ctx s st mid) (rest : Ends ctx (seqs (y :: ys)) mid out) :
-    Ends ctx (seqs (s :: y :: ys)) st out :=
+theorem Ends.seqs_cons {s y : Flat.Stmt} {ys : List Flat.Stmt} (first : Reaches ctx s st mid)
+    (rest : Ends ctx (seqs (y :: ys)) mid out) : Ends ctx (seqs (s :: y :: ys)) st out :=
   Ends.seq_normal first rest
 
-theorem Ends.seqs_stop {s : Flat.Stmt} {ys : List Flat.Stmt} {st : Flat.State w}
-    {out : Flat.Outcome w} (first : Ends ctx s st out) (stops : ∀ mid, out ≠ .normal mid) :
-    Ends ctx (seqs (s :: ys)) st out := by
+theorem Ends.seqs_stop {ys : List Flat.Stmt} (first : Ends ctx s st out)
+    (stops : ∀ mid, out ≠ .normal mid) : Ends ctx (seqs (s :: ys)) st out := by
   cases ys with
   | nil => exact first
   | cons _ _ => exact Ends.seq_stop first stops
@@ -516,15 +508,13 @@ theorem Ends.seqs_stop {s : Flat.Stmt} {ys : List Flat.Stmt} {st : Flat.State w}
 theorem Ends.br (st : Flat.State w) (depth : Nat) : Ends ctx (.br depth) st (.branch depth st) :=
   ⟨by simp, 1, rfl⟩
 
-theorem Ends.ite_false {cond : Flat.Operand} {a b : Flat.Stmt} {st : Flat.State w}
-    {out : Flat.Outcome w} (zero : cond.eval st.frame = 0) (h : Ends ctx b st out) :
-    Ends ctx (.ite cond a b) st out :=
+theorem Ends.ite_false {cond : Flat.Operand} (zero : cond.eval st.frame = 0) (h : Ends ctx b st out)
+    : Ends ctx (.ite cond a b) st out :=
   let ⟨fueled, fuel, e⟩ := h
   ⟨fueled, fuel + 1, by simp only [Flat.exec, zero, ↓reduceIte]; exact e⟩
 
-theorem Reaches.ite_true {cond : Flat.Operand} {a b : Flat.Stmt} {st st' : Flat.State w}
-    (nonzero : cond.eval st.frame ≠ 0) (h : Reaches ctx a st st') :
-    Reaches ctx (.ite cond a b) st st' :=
+theorem Reaches.ite_true {cond : Flat.Operand} (nonzero : cond.eval st.frame ≠ 0)
+    (h : Reaches ctx a st st') : Reaches ctx (.ite cond a b) st st' :=
   let ⟨fuel, e⟩ := h
   ⟨fuel + 1, by simp only [Flat.exec, nonzero, ↓reduceIte]; exact e⟩
 
@@ -539,15 +529,14 @@ def loopExit : Flat.Outcome w → Flat.Outcome w
   | .branch (d + 1) st => .branch d st
   | out => out
 
-theorem Ends.block {body : Flat.Stmt} {st : Flat.State w} {out : Flat.Outcome w}
-    (h : Ends ctx body st out) : Ends ctx (.block body) st (blockExit out) := by
+theorem Ends.block {body : Flat.Stmt} (h : Ends ctx body st out) : Ends ctx (.block body) st
+    (blockExit out) := by
   obtain ⟨fueled, fuel, e⟩ := h
   refine ⟨?_, fuel + 1, ?_⟩ <;> rcases out with _ | ⟨_ | _, _⟩ <;> simp_all [blockExit, Flat.exec]
 
 /-- A loop whose body ends other than by `br 0` ends as `loopExit` says. -/
-theorem Ends.loop_exit {body : Flat.Stmt} {st : Flat.State w} {out : Flat.Outcome w}
-    (ends : Ends ctx body st out) (notNext : ∀ st', out ≠ .branch 0 st') :
-    Ends ctx (.loop body) st (loopExit out) := by
+theorem Ends.loop_exit {body : Flat.Stmt} (ends : Ends ctx body st out)
+    (notNext : ∀ st', out ≠ .branch 0 st') : Ends ctx (.loop body) st (loopExit out) := by
   obtain ⟨fueled, fuel, e⟩ := ends
   refine ⟨?_, fuel + 1, ?_⟩ <;> rcases out with _ | ⟨_ | _, _⟩ <;> simp_all [loopExit, Flat.exec]
 
@@ -556,11 +545,10 @@ to a state where `inv (i + 1)` holds, which it can do only while `i < count`, or
 way with an outcome `done` accepts, ends that way. The proof is by induction on the iterations
 left. -/
 theorem Ends.loop {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
-    (done : Flat.Outcome w → Prop) (count : Nat)
-    (step : ∀ i st, i ≤ count → inv i st →
-      (i < count ∧ ∃ st', Ends ctx body st (.branch 0 st') ∧ inv (i + 1) st') ∨
-      ∃ out, Ends ctx body st out ∧ (∀ st', out ≠ .branch 0 st') ∧ done out) :
-    ∀ i st, i ≤ count → inv i st → ∃ out, Ends ctx (.loop body) st (loopExit out) ∧ done out := by
+    (done : Flat.Outcome w → Prop) (count : Nat) (step : ∀ i st, i ≤ count → inv i st → (i < count ∧
+    ∃ st', Ends ctx body st (.branch 0 st') ∧ inv (i + 1) st') ∨ ∃ out, Ends ctx body st out ∧ (∀
+    st', out ≠ .branch 0 st') ∧ done out) : ∀ i st, i ≤ count → inv i st → ∃ out, Ends ctx
+    (.loop body) st (loopExit out) ∧ done out := by
   intro i
   induction h : count - i generalizing i with
   | zero =>
@@ -591,8 +579,8 @@ theorem writeBytes_append (mem : Memory) (addr : Nat) (xs ys : List UInt8) :
   grind
 
 theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : List UInt8)
-    (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) :
-    (mem.writeBytes at_ data).readBytes addr count = mem.readBytes addr count := by
+    (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) : (mem.writeBytes at_ data).readBytes
+    addr count = mem.readBytes addr count := by
   simp only [Memory.readBytes, Memory.writeBytes]
   apply List.map_congr_left
   intro i mem
@@ -600,8 +588,8 @@ theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data :
   simp only [show ¬(at_ ≤ addr + i ∧ addr + i < at_ + data.length) from by omega, ↓reduceIte]
 
 theorem readNat_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : List UInt8)
-    (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) :
-    (mem.writeBytes at_ data).readNat addr count = mem.readNat addr count := by
+    (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) : (mem.writeBytes at_ data).readNat addr
+    count = mem.readNat addr count := by
   rw [readNat_eq_bytesToNat, readNat_eq_bytesToNat, readBytes_writeBytes_apart _ _ apart]
 
 @[simp] theorem readable_writeBytes (mem : Memory) (at_ : Nat) (data : List UInt8)
@@ -612,8 +600,8 @@ theorem readNat_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : L
     (addr count : Nat) : (mem.writeBytes at_ data).writable addr count = mem.writable addr count :=
   rfl
 
-theorem natBytes_bytesToNat : ∀ bytes : List UInt8,
-    Memory.natBytes (Layout.bytesToNat bytes) bytes.length = bytes
+theorem natBytes_bytesToNat : ∀ bytes : List UInt8, Memory.natBytes (Layout.bytesToNat bytes)
+    bytes.length = bytes
   | [] => rfl
   | b :: bs => by
     rw [List.length_cons, Memory.natBytes_succ, Layout.bytesToNat]
@@ -664,8 +652,9 @@ def SameBut (temps : List Nat) (frame frame' : Flat.Frame w) : Prop :=
 theorem SameBut.refl (temps : List Nat) (frame : Flat.Frame w) : SameBut temps frame frame :=
   ⟨rfl, fun _ _ => rfl⟩
 
-theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w} (h : SameBut temps frame frame')
-    {n : Nat} (mem : n ∈ temps) (v : Word w) : SameBut temps frame (frame'.set n v) :=
+theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w}
+    (h : SameBut temps frame frame') {n : Nat} (mem : n ∈ temps) (v : Word w) : SameBut temps frame
+    (frame'.set n v) :=
   ⟨h.1, fun m out => by
     have : m ≠ n := fun eq => out (eq ▸ mem)
     simp only [Frame.set_slots, this, ite_false]; exact h.2 m out⟩
@@ -867,8 +856,8 @@ one where it has made them all. The body runs `Ends.loop`'s induction: while wor
 test passes, the piece copies the next word and the addresses and the counter advance, so the body
 branches back by `br 0`, and once the test fails it leaves by `br 1`. -/
 theorem CopyLoop.reaches {copy : ByteCopy} {c : CopyLoop} {st₀ st : Flat.State w}
-    (ready : c.Ready copy st₀) (start : c.At copy st₀ st 0) :
-    ∃ st', Reaches ctx (.block (.loop c.body)) st st' ∧ c.At copy st₀ st' c.words := by
+    (ready : c.Ready copy st₀) (start : c.At copy st₀ st 0) : ∃ st', Reaches ctx
+    (.block (.loop c.body)) st st' ∧ c.At copy st₀ st' c.words := by
   obtain ⟨bits, ok, inside, srcAt, dstAt, distinct⟩ := ready
   subst bits
   simp only [CopyLoop.temps, List.nodup_cons, List.mem_cons, List.not_mem_nil, or_false,
@@ -975,12 +964,9 @@ structure CopySlots.Ready {w : Nat} (alloc : Alloc) (st : Flat.State w) (slots :
 before it. A short run is a run of pieces, `PiecesRun.reaches`; a long one copies its 8-byte
 words in `CopyLoop.reaches` and then the bytes left as pieces. -/
 theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : ByteCopy}
-    {code : Flat.Stmt}
-    (lowered : copyBytes copy.size slots.src slots.srcOffset slots.dst slots.dstOffset alloc =
-      .ok (code, after))
-    {st : Flat.State w} (ready : slots.Ready alloc st copy) :
-    ∃ st', Reaches ctx code st st' ∧
-      OnlyFresh alloc { st with mem := copy.after copy.size } st' := by
+    {code : Flat.Stmt} (lowered : copyBytes copy.size slots.src slots.srcOffset slots.dst
+    slots.dstOffset alloc = .ok (code, after)) (ready : slots.Ready alloc st copy) : ∃ st', Reaches
+    ctx code st st' ∧ OnlyFresh alloc { st with mem := copy.after copy.size } st' := by
   obtain ⟨bits, srcBelow, dstBelow, ok, mem, srcAt, dstAt⟩ := ready
   subst bits
   simp only [copyBytes, M.bind_ok, freshSlot_ok] at lowered
