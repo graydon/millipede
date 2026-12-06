@@ -16,19 +16,22 @@ meaning as the original in a context where `bump` means its body. They also lowe
 function and run it under the Flat semantics with no function to call. A function whose body
 returns from inside a loop is not inlined.
 
-The suite catches a seeded bug: binding the arguments without `shiftAtom` in `Inline.bindArgs`
+The suite catches seeded bugs. Binding the parameters without `shiftAtom` in `Inline.bindParams`
 makes the test of `addBoth` fail, because its second argument then names the first parameter's
-binding. Handing `Inline.visible` the module's earlier functions without keeping only those
-marked `inline` makes its test fail, and so does dropping the test of the callee's name from
-`Inline.callees`. The premises of `Inline.Statement` for `addBoth` are checked in a context where
-only `sub2`, the one `inline` function it calls, means its body.
+binding, and leaving out the write-back of `Inline.writeBacks` makes the test of `twice` fail,
+because `bump`'s increments then stay in their copies. Handing `Inline.visible` the module's
+earlier functions without keeping only those marked `inline` makes its test fail, and so does
+dropping the test of the callee's name from `Inline.callees`. The premises of `Inline.Statement`
+for `addBoth` are checked in a context where only `sub2`, the one `inline` function it calls,
+means its body.
 
-The last tests show why `Inline.Statement` needs the checks to refuse a call that is passed two
+The last tests show that the substitute keeps a call's meaning when the call is passed two
 exclusive references to one place. `writeTwo` writes 1 through its first reference and 2 through
 its second and returns the value behind the first, so a call of it with two references to one
-place returns 1, and the inlined body returns 2. `fromPair` makes such a call by reading one
-reference out of a double borrow's pair twice, and `repoint` by assigning a new borrow to a
-reference variable. The borrow checker refuses the first and the type check the second.
+place returns 1, because each parameter has its own copy, and so does the inlined body.
+`fromPair` makes such a call by reading one reference out of a double borrow's pair twice, and
+`repoint` by assigning a new borrow to a reference variable. The checks refuse both, but the
+inliner does not rely on them.
 -/
 
 namespace Millipede.Tests.FrontInline
@@ -117,6 +120,23 @@ def meaningOf (f : Fn) (args : List Val) : Option (Val × List Val × World) :=
   let m : Module := { name := "m", fns := [addBoth, sub2, bump, twice], imports := [] }
   (Inline.module [] m).fns.map (·.body.callees) == [["sub2"], [], [], []]
 
+/-- Whether the substitute for a call of `g` with `args` ends from a state as the call does, with
+the same signal, cells and world, which is what `Inline.Call.Statement` claims. -/
+def substituteRunsAsCall (g : Fn) (args : List Atom) (st : State) : Bool :=
+  match (Exp.call (.fn g.name) g.sig args).eval ctx st,
+      (Inline.substituteFn g args).bind fun e => e.eval ctx st with
+  | some call, some sub =>
+    call.signal == sub.signal && call.state.cells == sub.state.cells &&
+      call.state.world == sub.state.world
+  | _, _ => false
+
+-- the claim on `bump` called with a reference to a cell holding 40, below a cell holding 7, and
+-- on `sub2` called with two words
+#guard substituteRunsAsCall bump [.var 0]
+  { cells := [.ref ⟨1, []⟩, .u64 40, .u64 7], world := [], steps := 0 }
+#guard substituteRunsAsCall sub2 [.var 1, .var 0]
+  { cells := [.u64 3, .u64 10], world := [], steps := 5 }
+
 -- the premises of `Inline.Statement` for `twice` name only `bump`, the inline function it calls
 #guard (Inline.callees [bump, sub2, addBoth, twice] twice).map (·.name) == ["bump"]
 
@@ -194,9 +214,9 @@ def aliasResult (f : Fn) (inlined : Bool) : Option Val :=
   let body := if inlined then Inline.inlineExp [writeTwo] f.body else f.body
   (({ f with body } : Fn).meaning aliasCtx [] []).map (·.result)
 
--- inlining changes the result of both functions from 1 to 2, and the checks refuse both
+-- inlining keeps the result 1 of both functions, which the checks refuse
 #guard [fromPair, repoint].all fun f =>
-  aliasResult f false == some (.u64 1) && aliasResult f true == some (.u64 2)
+  aliasResult f false == some (.u64 1) && aliasResult f true == some (.u64 1)
 #guard (Check.fn .w64 [(writeTwo.name, writeTwo.sig)] fromPair).toOption.isSome &&
   (Borrow.fn .w64 fromPair).toOption.isNone
 #guard (Check.fn .w64 [(writeTwo.name, writeTwo.sig)] repoint).toOption.isNone

@@ -7,17 +7,27 @@ public import Millipede.Compile.Borrow
 # The inliner
 
 The inliner is a Core pass that replaces a call of a function marked `inline` by the function's
-body. The body sees its parameters as its only variables, so the call becomes a `let` of each
-argument in parameter order around the body, and the body needs no renaming. An argument of a
-reference type becomes a `let` of a copy of the reference, so the body writes through it to the
-caller's place directly, where the call wrote the final value back when it returned.
+body, which it takes from the callee's declaration or from an `inline` function earlier in the
+module. The substitute does what the call does, in the caller's store. A call passes a
+reference parameter the value its reference points at, and writes the parameter's final value
+back when the callee returns, so the substitute binds each reference argument and a copy of the
+value it points at, runs the body on parameters that borrow those copies, and then assigns each
+exclusive parameter's copy back through its reference, in parameter order. Every other
+parameter is bound to its argument. The body sees its parameters as its innermost variables and
+the copies just below them, as a callee sees its parameters and their targets, so it needs no
+renaming. Because the substitute copies as the call does, it keeps the call's meaning whether or
+not two arguments name one place.
 
 A body can be substituted only when every `return` in it is in tail position, where its value is
-the value of the body. A tail `return a` becomes the atom `a`, and a function whose body returns
-from elsewhere, such as from inside a loop, is called as before. The inliner substitutes once,
-so a call inside a substituted body stays a call.
+the value of the body, and when no parameter is a slice, whose elements Core cannot copy into a
+variable, or a reference to a linear value. A tail `return a` becomes the atom `a`, and a
+function whose body returns from elsewhere, such as from inside a loop, is called as before.
+The inliner substitutes once, so a call inside a substituted body stays a call.
 
-`Inline.Statement` says that the pass keeps the meaning of every function.
+`Inline.Statement` says that the pass keeps the meaning of every function, and
+`Millipede.Compile.InlineProofs` proves it from two claims about single functions: that a
+substitute runs as the call it replaces, and that a checked function passes a reference
+wherever a callee takes one.
 -/
 
 @[expose] public section
@@ -70,20 +80,77 @@ def armsNoRet : ExpList → Bool
   | .cons arm rest => noRet arm && armsNoRet rest
 end
 
-/-- The body of a call with its arguments bound in parameter order: the `k`th argument, counted
-from 0, is read under the `k` bindings before it. -/
-def bindArgs (body : Exp) : List Ty → List Atom → Nat → Exp
-  | ty :: tys, a :: as, k => .letIn ty (.atom (shiftAtom k a)) (bindArgs body tys as (k + 1))
-  | _, _, _ => body
+/-- The type a reference points at, or the type itself when it is not a reference. -/
+def refTarget : Ty → Ty
+  | .ref _ target => target
+  | ty => ty
 
-/-- The substitute for a call of a function marked `inline` among `inlinable`, if there is one:
-its body with tail `return`s made values and its arguments bound. -/
+/-- Whether the inliner can pass an argument of a parameter type: by value, or by a reference to
+a value that is not linear, which the substitute copies. A slice parameter cannot be passed,
+because Core has no term that copies a slice's elements into a variable. -/
+def passable : Ty → Bool
+  | .slice .. => false
+  | .ref _ target => !target.isLinear
+  | _ => true
+
+/-- The types of the parameters passed by reference with their arguments, in parameter order. -/
+def refArgs : List Ty → List Atom → List (Ty × Atom)
+  | ty :: tys, a :: as => if ty.isByRef then (ty, a) :: refArgs tys as else refArgs tys as
+  | _, _ => []
+
+/-- `rest` under a `let` of each reference argument, the `k`th read under the `k` bindings
+before it, so that the write-back after the body finds the places the call was passed. -/
+def bindRefs (rest : Exp) : List (Ty × Atom) → Nat → Exp
+  | [], _ => rest
+  | (ty, a) :: more, k => .letIn ty (.atom (shiftAtom k a)) (bindRefs rest more (k + 1))
+
+/-- `rest` under a `let` of a copy of the value each of `count` references points at, each read
+through the reference bound `count` bindings before it. -/
+def bindCopies (rest : Exp) (count : Nat) : List (Ty × Atom) → Exp
+  | [] => rest
+  | (ty, _) :: more =>
+    .letIn (refTarget ty) (.read (.deref (.var (count - 1)))) (bindCopies rest count more)
+
+/-- The body under a `let` of each parameter, in order, above the `count` references and their
+`count` copies: parameter `i`, the `j`th passed by reference, borrows its copy, and any other
+parameter is its argument. -/
+def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Nat → Exp
+  | ty :: tys, a :: as, i, j =>
+    if ty.isByRef then
+      .letIn ty (.borrow ty.isExclusive (.var (count + i - j - 1)))
+        (bindParams body count tys as (i + 1) (j + 1))
+    else .letIn ty (.atom (shiftAtom (2 * count + i) a)) (bindParams body count tys as (i + 1) j)
+  | _, _, _, _ => body
+
+/-- The write-back after the body, whose value is bound above the `count` references and their
+copies: the copy of each exclusive reference's value, the `j`th, is assigned through the
+reference in parameter order, and the value is the body's. -/
+def writeBacks (count : Nat) : List (Ty × Atom) → Nat → Exp
+  | [], _ => .atom (.var 0)
+  | (ty, _) :: more, j =>
+    if ty.isExclusive then
+      .seq (.assign (.deref (.var (2 * count - j))) (.read (.var (count - j))))
+        (writeBacks count more (j + 1))
+    else writeBacks count more (j + 1)
+
+/-- The substitute for a call of `g` with arguments `args`: the call's copy-in, the body with its
+tail `return`s made values, and the call's write-back, or `none` when `g` cannot be substituted. -/
+def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
+  guard (args.length == g.sig.params.length && g.sig.params.all passable)
+  let body ← tailValue g.body
+  let refs := refArgs g.sig.params args
+  let count := refs.length
+  let call := bindParams body count g.sig.params args 0 0
+  let inner :=
+    if refs.any (·.1.isExclusive) then .letIn g.sig.result call (writeBacks count refs 0) else call
+  return bindRefs (bindCopies inner count refs) refs 0
+
+/-- The substitute for a call of a function marked `inline` among `inlinable`, if there is one. -/
 def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) :
     Option Exp := do
-  let f ← inlinable.find? fun f => f.inline && f.name == sym
-  guard (f.sig == sig && args.length == sig.params.length)
-  let body ← tailValue f.body
-  return bindArgs body sig.params args 0
+  let g ← inlinable.find? fun g => g.inline && g.name == sym
+  guard (g.sig == sig)
+  substituteFn g args
 
 mutual
 /-- A term with every call of an inlinable function replaced by its substitute. -/
@@ -140,11 +207,14 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : Li
   fnChecked : checked ctx.width callable f
 
 /-- Inlining keeps the meaning of a function: when the function and the `inline` functions it
-calls pass the checks and the environment gives each of those the meaning of its body, a call
-of the function that gives back a result gives back the same result, final values and world
-after inlining. The cost counted in steps may differ, which is why only these are compared. The
-checks matter: without the borrow checker, a callee given one exclusive reference twice would
-see its own writes through the other one only after inlining. -/
+calls pass the checks and the environment gives each of those the meaning of its body, a call of
+the function that gives back a result gives back the same result, final values and world after
+inlining. The cost counted in steps may differ, which is why only these are compared. The checks
+of the callee matter because a body that kept a reference to a variable after the variable's
+scope ended could read a reference where a number is expected, and that reference would name
+another cell once the body runs higher in the store. The checks of the caller matter because a
+substitute reads through each reference argument, so the caller must pass a reference where the
+callee takes one. -/
 def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (inlinable : List Fn) (f : Fn)
     (args : List Val) (world : World) (r : CallResult),

@@ -106,6 +106,13 @@ do what a C compiler would do, and preserve modularity.
 
 ## Semantics and proofs
 
+- The inliner's substitute copies in and out as a call does: it binds each reference argument and
+  a copy of the value it points at, runs the body on parameters that borrow the copies, and
+  assigns each exclusive copy back through its reference in parameter order. So the substitute
+  keeps a call's meaning even when two arguments name one place, and whether a substitute is
+  right depends only on the callee. A C compiler would pass the pointer through, which needs the
+  borrow checker's guarantee about every caller. A function with a slice parameter or a
+  reference to a linear value is not inlined, because Core cannot copy its target.
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
   as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
 - A function's data block is a memory region that exists from entry to return, as CompCert does.
