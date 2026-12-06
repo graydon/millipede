@@ -10,14 +10,22 @@ public import Millipede.Target.X64.SelLemmas
 nor returns runs in `stepCode` from a state that agrees with Lin to the start of the pattern Lin
 goes to next, in a state that agrees with Lin's state after its step.
 
-Each pattern is a few loads of operands into registers, one operation, and a store of the result
-to the destination's spot. The run lemmas `run_moveTo_reg`, `run_toReg`, `run_toAluSrc`,
-`run_storeLoc` and `run_moveLoc` run those pieces and say what they write, as `Writes`. The
-step lemma `agrees_step` turns what a pattern writes into agreement after Lin's step: the
-registers it writes are the destination, the scratch registers and registers dead after the
-instruction, the words it writes are the destination's spill slot and save slots, and the
-destination holds Lin's new word. The per-instruction lemmas `step_mov`, `step_bin`,
-`step_frameAddr`, `step_load`, `step_store` and `step_control` combine them.
+Most patterns load their operands into registers, apply one operation and store the result to
+the destination's spot. The run lemmas `run_moveTo_reg`, `run_toReg`, `run_toAluSrc`,
+`run_storeLoc` and `run_result` run those pieces and say what they write, as `Writes`.
+`agrees_step` turns what a pattern writes into agreement after Lin's step. The registers it may
+write are the destination, the scratch registers, registers dead after the instruction and
+registers it gives back, which `PatternWrites` records. The words it may write are the
+destination's spill slot and the save slots.
+
+`step_def` serves the patterns that run straight through and write one destination, and it is
+used by `step_mov`, `step_frameAddr` and `step_load`. Binary operations compute their result
+with `bin_alu`, `bin_mul`, `bin_setcc`, `bin_shiftI` and `bin_shiftCL`, and `step_binRan` then
+gives agreement. `step_div` covers division, whose pattern keeps `rax` and `rdx` in save slots
+with `run_saves` and `run_restores` and jumps over the division when the divisor is zero.
+`step_store` stores what Lin stores through `Agrees.of_linStore`. `step_label`, `step_tick`,
+`step_jmp`, `step_jnz` and `step_jcmp` follow Lin's control flow, and `step_cond` serves the
+conditional jumps.
 -/
 
 @[expose] public section
