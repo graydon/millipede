@@ -16,9 +16,9 @@ public import Millipede.Compile.LowerSimFn
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim` or
-`loop_sim`, applied to the simulation of its parts. `Fn.Statement` turns the simulation of a
-function's body
+statement of its construct, or a proved theorem such as `atom_sim`, `seq_sim`, `ret_sim`,
+`loop_sim` or `letIn_sim`, applied to the simulation of its parts. `Fn.Statement` turns the
+simulation of a function's body
 into the function's realising its Core meaning.
 -/
 
@@ -47,8 +47,8 @@ structure Parts : Prop where
   ctor : Ctor.Statement
   /-- calls -/
   call : Call.Statement
-  /-- `let` -/
-  letIn : LetIn.Statement
+  /-- a `let`'s value holds no reference to its variable -/
+  letEscape : LetEscape.Statement
   /-- assignments -/
   assign : Assign.Statement
   /-- `match` on an enum -/
@@ -74,8 +74,8 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .mk ty args => parts.build width ty args
   | .ctor ty tag payload => parts.ctor width ty tag payload
   | .call callee sig args => parts.call width callee sig args
-  | .letIn ty bound body =>
-    parts.letIn width ty bound body (expSim parts width bound) (expSim parts width body)
+  | .letIn _ bound body =>
+    letIn_sim width parts.letEscape (expSim parts width bound) (expSim parts width body)
   | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
   | .seq first second =>
     seq_sim width (expSim parts width first) (expSim parts width second)

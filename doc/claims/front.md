@@ -29,7 +29,8 @@ sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
-`Millipede.Lower.Sim.loop_sim`.
+`Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim` from the statement
+below.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -56,13 +57,11 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's
   `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
-- `Millipede.Lower.Sim.LetIn.Statement`: a `let` simulates when its parts do. `Inv.push` and
-  `Inv.pop` carry `Inv` into and out of the body, but the value the body leaves at the
-  destination must hold no reference to the dropped variable, which is what the borrow checker's
-  escape check ensures; no statement yet says so of a run, so this waits for one beside
-  `Borrow.NoAlias.Statement`. Also blocked by a lemma that `homeFor` and `homeDest` give a
-  `Millipede.Lower.Sim.FreshHome` and a destination that holds the bound value as the
-  variable's cell.
+- `Millipede.Lower.Sim.LetEscape.Statement`: the value a `let` finishes with, from a state where
+  `Millipede.Lower.Sim.Before` holds, holds no reference to the variable the `let` binds.
+  `Millipede.Lower.Sim.letIn_sim` proves that a `let` simulates from it. It is what the borrow
+  checker's escape check ensures, and waits for a statement of that check about runs beside
+  `Borrow.NoAlias.Statement`, which would reach `Before` the way its `sound` field does.
 - `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
