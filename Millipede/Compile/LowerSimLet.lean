@@ -7,17 +7,9 @@ public import Millipede.Core.SemSteps
 # The simulation of a `let`
 
 `letIn_sim` proves that a `let` simulates when its bound term and its body do, given
-`LetEscape.Statement`, which says that a `let`'s value holds no reference to the variable the
-`let` binds. `lower` gives the new variable a home with `homeFor`, lowers the bound term into the
-home's destination with `homeDest` and lowers the body in the scope with the variable, into the
-`let`'s destination.
-
-The proof runs the bound term with the home as a fresh destination, which `letHome` shows it is,
-so that the home holds the bound value afterwards, and the home is a `FreshHome`. `Inv.push`
-then binds the variable and the body runs in the scope with it. `Finish.leaveLet` turns the
-body's finish into the `let`'s: `Inv.pop` drops the variable, `Keeps.pop` carries what the body
-kept to the `let`'s scope, and a value the body leaves at a fresh destination is held in the
-`let`'s scope because it holds no reference to the variable, which `LetEscape.Statement` gives.
+`LetEscape.Statement`, which says that a `let`'s value holds no reference to its variable. The
+bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
+variable for the body, and `Finish.leaveLet` drops it from the body's finish.
 -/
 
 @[expose] public section
@@ -88,23 +80,10 @@ theorem typed_let {ctx : Check.Ctx} {ty : Ty} {bound body : Exp} {t : Option Ty}
     ∃ tyBound, Check.typeOf ctx bound = .ok tyBound ∧ (tyBound = none → t = none) ∧
       ∀ tb, tyBound = some tb → tb = ty ∧ Check.typeOf (ctx.push ty .local) body = .ok t := by
   simp only [Check.typeOf] at h
-  cases hloc : Check.localTyOk ty <;>
-    simp only [hloc, Bool.false_eq_true, ite_false, ite_true, pure, Except.pure, bind,
-      Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  · cases h
-  cases hout : Check.assignsOutside 0 bound <;>
-    simp only [hout, Bool.false_eq_true, ite_false, ite_true] at h
-  · cases typed : Check.typeOf ctx bound with
-    | error e => simp [typed] at h
-    | ok tyBound =>
-      refine ⟨tyBound, rfl, fun none => ?_, fun tb some => ?_⟩
-      · subst none; simp_all
-      · subst some
-        simp only [typed] at h
-        split at h
-        · next same => exact ⟨by simpa using same, h⟩
-        · cases h
-  · cases h
+  split at h <;> (try split at h) <;> simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
+  obtain ⟨a, typed, rest⟩ := h
+  refine ⟨a, typed, fun h => by simp_all [pure, Except.pure], fun tb h => ?_⟩
+  subst h; split at rest <;> simp_all [bind, Except.bind]; split at rest <;> simp_all
 
 /-! ## The new variable's home -/
 
@@ -365,31 +344,18 @@ theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc
   noRef := h.noRef
   noWrap := h.noWrap
 
-/-- Setting an element past the head commutes with dropping the head. -/
-theorem list_tail_set {α : Type} (l : List α) (n : Nat) (a : α) :
-    (l.set (n + 1) a).tail = l.tail.set n a := by
-  cases l <;> rfl
-
 /-- Setting a place below the newest cell commutes with dropping the newest cell. -/
 theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
     (lt : path.root < st.cells.length - 1) (h : st.set path v = some st') :
     st.pop.set path v = some st'.pop := by
-  simp only [State.set, State.cellAt] at h ⊢
-  simp only [State.pop, List.length_tail, show path.root < st.cells.length - 1 from lt,
-    show path.root < st.cells.length by omega, ite_true] at h ⊢
-  rw [List.getElem?_tail, show st.cells.length - 1 - 1 - path.root + 1 =
-    st.cells.length - 1 - path.root by omega]
-  split at h
-  · next cell hcell =>
-    split at h
-    · next cell' hset =>
-      simp only [Option.some.injEq] at h
-      subst h
-      simp only [Option.some.injEq, State.mk.injEq, and_true]
-      rw [show st.cells.length - 1 - path.root = (st.cells.length - 1 - 1 - path.root) + 1 by omega,
-        list_tail_set]
-    · simp at h
-  · simp at h
+  obtain ⟨_ | ⟨c, cells⟩, world, steps⟩ := st
+  · simp at lt
+  simp only [List.length_cons, Nat.add_sub_cancel] at lt
+  simp only [State.set, State.cellAt, State.pop, List.length_cons, List.tail_cons, lt,
+    show path.root < cells.length + 1 by omega, ite_true,
+    show cells.length + 1 - 1 - path.root = (cells.length - 1 - path.root) + 1 by omega,
+    List.getElem?_cons_succ] at h ⊢
+  split at h <;> (try split at h) <;> simp_all <;> (subst h; simp)
 
 /-- The checker's context with a `let`'s variable describes the scope with it. -/
 theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
