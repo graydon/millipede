@@ -21,7 +21,7 @@ run() {
   fi
 }
 
-run "build library" lake build
+run "build library" lake build Millipede Millipede.Lib Millipede.Examples
 run "build tests" lake build Millipede.Tests
 for test in scripts/test-*.sh; do
   [ -e "$test" ] || continue
