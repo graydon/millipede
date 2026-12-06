@@ -132,6 +132,31 @@ def twoFields : Fn where
 
 #guard accepts twoFields [("bump", bumpSig)]
 
+/-- One exclusive reference passed twice to one call. -/
+def sameRefTwice : Fn where
+  name := "sameRefTwice"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .u64 (.atom (.var 0)) <|
+    .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+    .seq (.call (.fn "swap") ⟨[.ref true .u64, .ref true .u64], .unit⟩ [.var 0, .var 0]) <|
+    .ret (.var 1)
+
+#guard refuses sameRefTwice "passed twice" [("swap", ⟨[.ref true .u64, .ref true .u64], .unit⟩)]
+
+/-- A copy of an exclusive reference passed to one call together with the original. -/
+def copiedRef : Fn where
+  name := "copiedRef"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .u64 (.atom (.var 0)) <|
+    .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+    .letIn (.ref true .u64) (.atom (.var 0)) <|
+    .seq (.call (.fn "swap") ⟨[.ref true .u64, .ref true .u64], .unit⟩ [.var 1, .var 0]) <|
+    .ret (.var 2)
+
+#guard refuses copiedRef "borrowed exclusively" [("swap", ⟨[.ref true .u64, .ref true .u64], .unit⟩)]
+
 /-! ## Assignment and types -/
 
 /-- An assignment to a parameter. -/

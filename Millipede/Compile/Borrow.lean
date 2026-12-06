@@ -19,8 +19,10 @@ inside it, because the loop would move it again on its next iteration, and both 
 value again, which is how `x := f x` is written.
 
 The borrow checker records, for each variable that holds a reference, the place it borrows,
-written as a root variable and a path of fields, indices and dereferences. A borrow is live while
-its reference variable is used later in the function. While an exclusive borrow is live, no
+written as a root variable and a path of fields, indices and dereferences. A copy of an
+exclusive reference borrows the reference it copies, and one call may not be passed the same
+exclusive reference twice. A borrow is live while its reference variable is used later in the
+function. While an exclusive borrow is live, no
 other access may reach a place that overlaps the borrowed one, and while a shared borrow is
 live, no write may. Two places overlap when one path is a prefix of the other up to indices,
 which may be equal, so two fields of a structure never overlap and two elements of an array
@@ -294,6 +296,12 @@ def usedArms (ctx : Check.Ctx) : ExpList → List Nat
   | .cons arm rest => usedLevels (ctx.push .unit .payload) arm ++ usedArms ctx rest
 end
 
+/-- The type of the variable with index `idx`, if it is in scope. -/
+def varTy (ctx : Check.Ctx) (idx : Nat) : Option Ty :=
+  match ctx.vars[idx]? with
+  | some v => some v.ty
+  | none => none
+
 /-- The loans a `let` of a reference creates for its new variable at level `holder`: a borrow
 or slice of a place lends that place, a double borrow lends both places, and a copy of a
 reference variable shares that variable's loans. -/
@@ -306,8 +314,24 @@ def newLoans (ctx : Check.Ctx) (loans : List Loan) (holder : Nat) : Exp → List
     let (rq, pq) := rootPath ctx q
     [⟨holder, rp, pp, true⟩, ⟨holder, rq, pq, true⟩]
   | .atom (.var idx) | .read (.var idx) =>
-    (loans.filter (·.holder == level ctx idx)).map fun l => { l with holder }
+    let copied := (loans.filter (·.holder == level ctx idx)).map fun l => { l with holder }
+    -- a copy of an exclusive reference borrows the reference itself, so the two are never used
+    -- at once
+    match varTy ctx idx with
+    | some (.ref true _) | some (.slice true _) => ⟨holder, level ctx idx, [], true⟩ :: copied
+    | _ => copied
   | _ => []
+
+/-- Refuse a call that passes one variable twice when it is an exclusive reference or slice,
+because the callee would see two exclusive references to one place. -/
+def distinctExclusive (ctx : Check.Ctx) (args : List Atom) : Except String Unit := do
+  let vars := args.filterMap fun | .var idx => some idx | _ => none
+  for idx in vars do
+    match varTy ctx idx with
+    | some (.ref true _) | some (.slice true _) =>
+      if vars.count idx > 1 then
+        throw s!"the exclusive reference {idx} is passed twice to one call"
+    | _ => pure ()
 
 mutual
 /-- Check the accesses of a term against the live loans, where `liveAfter` holds the levels of
@@ -319,7 +343,11 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
   | .bin _ _ l r | .checked _ _ l r => do
     let live := liveAfter ++ atomLevels ctx [l, r]
     accessAtom ctx loans live l; accessAtom ctx loans live r
-  | .mk _ args | .call _ _ args => do
+  | .mk _ args => do
+    let live := liveAfter ++ atomLevels ctx args
+    for a in args do accessAtom ctx loans live a
+  | .call _ _ args => do
+    distinctExclusive ctx args
     let live := liveAfter ++ atomLevels ctx args
     for a in args do accessAtom ctx loans live a
   | e@(.read p) | e@(.len p) => access ctx loans (liveAfter ++ usedLevels ctx e) false p
