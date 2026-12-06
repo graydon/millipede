@@ -46,4 +46,15 @@ meta_patterns=(
   'modifyEnv|addEntry|PersistentEnvExtension'
   'unitExt|contractExt|declExt|localExt'
   'implemented_by|@\[extern'
+  # syntax extensions, which can rewrite the declarations `mp` generates before they are
+  # elaborated; outside Millipede/Meta/ only one-line tactic syntax and tactic macros are allowed
+  '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*(notation[0-9]*|infixl|infixr|infix|prefix|postfix)[[:space:]]*(:|"|\(|$)'
+  '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*(declare_syntax_cat|syntax_abbrev|binder_predicate|syntax[[:space:]]+[a-zA-Z_]+[[:space:]]*:=)\b'
+  '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*syntax\b(.*[^c[:space:]]|.*[^i]c|.*[^t]ic|.*[^c]tic|.*[^a]ctic|.*[^t]actic|.*[^:[:space:]][[:space:]]*tactic)?[[:space:]]*$'
+  '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*macro_rules[[:space:]]*($|\(|\|[[:space:]]*($|[^[:space:]`]|`[^(]|`\(($|[^t]|t[^a]|ta[^c]|tac[^t]|tact[^i]|tacti[^c]|tactic[^|])))'
+  '^[[:space:]]*\|[[:space:]]*`\(($|[^t]|t[^a]|ta[^c]|tac[^t]|tact[^i]|tacti[^c]|tactic[^|])'
+  '^[[:space:]]*((@\[[^]]*\]|local|scoped|public|private|meta)[[:space:]]+)*macro[[:space:]]+($|[^"[:space:]]|"[^"]*"[[:space:]]*($|[^:[:space:]]|:[[:space:]]*($|[^t[:space:]]|t[^a]|ta[^c]|tac[^t]|tact[^i]|tacti[^c]|tactic[^[:space:]=])))'
+  '`\((command|term|doElem|attr|attrKind|ident|num|str|stx|prec|prio|declId|declModifiers|Lean\.[A-Za-z.]+)\|'
+  '`\([[:space:]]*(@\[|public|private|def|theorem|abbrev|instance|noncomputable|protected|structure|inductive|namespace|section|attribute|set_option|#|mp[[:space:]])'
+  '@\[[^]]*\b(macro|term_parser|command_parser|builtin_[a-z_]+|delab|app_unexpander|command_elab|term_elab)\b'
 )
