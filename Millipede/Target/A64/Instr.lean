@@ -7,15 +7,11 @@ public import Millipede.Compile.FlatSyntax
 # AArch64 instructions
 
 The subset of AArch64 instructions that the selector emits, with symbolic branch targets and call
-symbols. Every instruction works on 64-bit registers except the loads and stores of fewer bytes.
-The encoder in `Millipede.Target.A64.Encode` gives the word of each instruction, and the semantics
-in `Millipede.Target.A64.Sem` gives its effect.
+symbols, on 64-bit registers except the loads and stores of fewer bytes.
 
-Register number 31 names the stack pointer in some operand positions and the zero register
-`xzr` in others. `Reg` holds the 31 general-purpose registers and `sp`, and an instruction whose
-operand position reads 31 as `xzr` takes no `sp` there: the encoder refuses one, so every word it
-gives has one meaning. Where an instruction needs `xzr`, such as `cmp`, which writes the flags and
-discards its result into `xzr`, the instruction is its own form with the 31 fixed.
+Register number 31 names `sp` in some operand positions and the zero register `xzr` in others.
+`Reg` holds the 31 general-purpose registers and `sp`, the encoder refuses `sp` where 31 reads as
+`xzr`, and an instruction that needs `xzr`, such as `cmp`, is its own form with the 31 fixed.
 -/
 
 @[expose] public section
@@ -61,8 +57,7 @@ def Cond.ofCode : Nat → Option Cond
   | 0 => some .eq | 1 => some .ne | 2 => some .hs | 3 => some .lo | 8 => some .hi
   | 9 => some .ls | _ => none
 
-/-- The condition that holds exactly when this one does not, whose code differs in its low
-bit. -/
+/-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
 def Cond.invert : Cond → Cond
   | .eq => .ne | .ne => .eq | .hs => .lo | .lo => .hs | .hi => .ls | .ls => .hi
 

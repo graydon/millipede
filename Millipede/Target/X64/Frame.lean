@@ -7,10 +7,9 @@ public import Millipede.Backend.Frame
 /-!
 # The x86-64 frame model
 
-The frame of one activation of a function on x86-64 is the generic layout of `Backend.Frame`,
-whose record at the top holds the return address that `call` pushed and the caller's `rbp`. The
-prologue `push rbp; mov rbp, rsp` keeps the frame-pointer chain and then pushes the callee-saved
-registers the function writes, and the body addresses every part of the frame from `rsp`.
+The frame on x86-64 is the generic layout of `Backend.Frame`, whose record holds the return
+address `call` pushed and the caller's `rbp`. The prologue `push rbp; mov rbp, rsp` then pushes
+the callee-saved registers the function writes.
 -/
 
 @[expose] public section
@@ -26,21 +25,17 @@ def argRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 /-- The registers that carry the result words of a call, in order. -/
 def resultRegs : List Reg := [.rax, .rdx]
 
-/-- The registers that carry the arguments of a Linux system call: the number in `rax`, then six
-argument words. -/
+/-- The registers of a Linux system call's number, `rax`, then of its six argument words. -/
 def syscallRegs : List Reg := [.rax, .rdi, .rsi, .rdx, .r10, .r8, .r9]
 
 /-- The registers a function must give back unchanged to its caller, apart from `rbp` and `rsp`,
 which the prologue and epilogue keep. -/
 def calleeSaved : List Reg := [.rbx, .r12, .r13, .r14, .r15]
 
-/-- The selector's own scratch registers, which register allocation never assigns. `r11` holds
-an operand that is not in a register, and `r10` holds a second such operand or the word that
-breaks a cycle of moves. -/
+/-- The selector's own scratch registers, which register allocation never assigns. -/
 def scratchRegs : List Reg := [.r10, .r11]
 
-/-- The registers register allocation may assign: every register except `rsp`, `rbp` and the
-scratch registers. -/
+/-- The registers allocation may assign: all but `rsp`, `rbp` and the scratch registers. -/
 def allocatable : List Reg :=
   [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r12, .r13, .r14, .r15]
 
@@ -64,8 +59,7 @@ def saveMem (frame : Frame) (i : Nat) : Mem := { base := .rsp, disp := frame.sav
 def incomingMem (frame : Frame) (i : Nat) : Mem :=
   { base := .rsp, disp := frame.incomingOffset i }
 
-/-- The memory operand of outgoing stack argument word `i`, which the callee reads as its
-incoming word `i`. -/
+/-- The memory operand of outgoing stack argument word `i`, the callee's incoming word `i`. -/
 def outgoingMem (i : Nat) : Mem := { base := .rsp, disp := 8 * i }
 
 end Frame
@@ -98,8 +92,7 @@ def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
   | .bin _ .udiv _ _ | .bin _ .urem _ _ | .syscall _ _ => true
   | _ => false
 
-/-- The number of stack argument words of one Lin instruction, nonzero only for a call with more
-than six argument words. -/
+/-- The stack argument words of one Lin instruction, nonzero only for a call of over six words. -/
 def instrStackArgWords : Lin.Instr (Loc Reg) → Nat
   | .call _ args _ => args.length - argRegs.length
   | _ => 0

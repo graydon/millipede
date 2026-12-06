@@ -7,9 +7,8 @@ public import Millipede.Object.Ledger
 /-!
 # Writing objects and executables
 
-The functions here read and write what the compiler and the linker give: a module's object as
-an ELF relocatable file, and a program's executable. `mp emit` and the `millipede-link` command
-call them.
+Reading and writing a module's ELF relocatable file and a program's executable, for `mp emit` and
+`millipede-link`.
 -/
 
 @[expose] public section

@@ -7,21 +7,13 @@ public import Millipede.Backend.SelectKit
 /-!
 # Instruction selection for AArch64
 
-`select` translates one Lin function after register allocation into AArch64 instructions. It lays
-out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign, a call with more than two result words, or a frame whose words lie
-beyond the reach of a load's offset from `sp`.
-
-The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
-others bring their operands into registers, `x16` and `x17` for those that are not in one,
-compute in the destination's register or in `x16`, and store a result whose destination is in
-memory. A constant is built in a register with `movz` and up to three `movk`.
-
-Every word of the frame is a multiple of eight bytes from `sp`, and `sp` is a multiple of 16, so
-every access through `sp` is aligned. The stack pointer moves in steps of at most 4080 bytes, the
-largest multiple of 16 that `add` and `sub` take as an immediate.
+`select` translates one allocated Lin function into AArch64 instructions, a fixed pattern per Lin
+instruction, and refuses with a message a function outside the patterns, such as one whose frame
+words lie beyond a load's offset from `sp`. The prologue, calls, system calls and returns are the
+shared patterns of `Backend.SelKit`. The others bring operands into registers, `x16` and `x17`
+for those not in one, compute in the destination's register or `x16`, and store a result bound
+for memory. A constant takes `movz` and up to three `movk`, and `sp` moves in steps of at most
+4080 bytes, the largest multiple of 16 that `add` and `sub` take.
 -/
 
 @[expose] public section
@@ -38,19 +30,16 @@ abbrev Spot := Backend.Spot Reg
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
 abbrev Src := Backend.Src Spot
 
-/-- The first scratch register, which holds an operand or result that is not in a register and
-breaks a cycle of moves. -/
+/-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
 def scratch0 : Reg := .x16
 
-/-- The second scratch register, which holds a second operand and carries a move between two
-words of the frame. -/
+/-- The second scratch register: a second operand, or a move between two frame words. -/
 def scratch1 : Reg := .x17
 
 /-- The 16 bits of a word at shift `shift`. -/
 def chunk (value shift : Nat) : Nat := value / 2 ^ (16 * shift) % 2 ^ 16
 
-/-- Build a constant in a register: `movz` with its low 16 bits, then `movk` for each other
-16 bits that are not zero. -/
+/-- Build a constant: `movz` with its low 16 bits, then `movk` for each nonzero 16 bits. -/
 def movImm (dst : Reg) (value : Nat) : List Instr :=
   let word := wordOf value
   .movz dst (chunk word 0) 0 ::
@@ -73,15 +62,13 @@ def moveTo (dst : Spot) (src : Src) : List Instr :=
     if offset = from_ then [] else [.ldr .w8 scratch1 .sp from_, .str .w8 scratch1 .sp offset]
   | .slot offset, .imm value => movImm scratch1 value ++ [.str .w8 scratch1 .sp offset]
 
-/-- Bring a source into a register: a register source stays where it is, and any other source is
-loaded into `scratch`. -/
+/-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
 def toReg (scratch : Reg) : Src → InReg Reg Instr
   | .loc (.reg r) => { code := [], reg := r }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The pieces AArch64 gives the shared patterns: `x16` breaks cycles of moves, a save slot is a
-word at an offset from `sp`, the frame record is pushed and popped through `sp`, and a system
-call puts its generic number in `x8` and traps with `svc`. -/
+/-- The pieces AArch64 gives the shared patterns: save slots at offsets from `sp`, and a system
+call that puts its generic number in `x8` and traps with `svc`. -/
 def kit : SelKit Reg Instr where
   conv := regConv
   scratch0 := scratch0
@@ -117,16 +104,14 @@ def condOfBinOp : BinOp → Option Cond
 def condOfCmp : Lin.Cmp → Cond
   | .eq => .eq | .ne => .ne | .ult => .lo | .ule => .ls | .ugt => .hi | .uge => .hs
 
-/-- Compare a register with a source, with the immediate form when the source is a small
-constant. -/
+/-- Compare a register with a source, in the immediate form for a small constant. -/
 def compare (lhs : Reg) (rhs : Src) : List Instr :=
   match rhs with
   | .imm value => if wordOf value < 4096 then [.cmpImm lhs (wordOf value)]
     else movImm scratch1 value ++ [.cmp lhs scratch1]
   | _ => let rhsIn := toReg scratch1 rhs; rhsIn.code ++ [.cmp lhs rhsIn.reg]
 
-/-- `dst := lhs op rhs` for a register operation. An addition or subtraction of a small constant
-takes the immediate form. -/
+/-- `dst := lhs op rhs`, with the immediate form for adding or subtracting a small constant. -/
 def selectRegOp (op : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
   let target := kit.resultReg dst
@@ -160,9 +145,8 @@ def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   | none, some cond => selectCset cond dst lhs rhs
   | none, none => selectRem dst lhs rhs
 
-/-- An address `base + offset` for an access of `width` bytes: the base register and an offset
-the load or store can encode, with the code that computes the base when the offset cannot be
-encoded. This is data. -/
+/-- An address `base + offset` as a base register and an offset a load or store can encode, with
+the code that computes the base. This is data. -/
 structure Addressed where
   /-- the code that computes the base -/
   code : List Instr

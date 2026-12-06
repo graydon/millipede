@@ -5,10 +5,9 @@ public import Millipede.Compile.LinSem
 /-!
 # Liveness of Lin
 
-A location is live before an instruction when some path from the instruction reads it before
-writing it. `liveness` computes the live slots by the usual backward iteration to a fixpoint and
-carries no proof, because the allocation checker validates its result against the flow of the
-code that `usesOf`, `defsOf` and `successors` describe.
+A location is live before an instruction when some path from it reads the location before
+writing it. `liveness` iterates backward to a fixpoint and carries no proof, because the
+allocation checker validates its result.
 -/
 
 @[expose] public section
@@ -78,14 +77,12 @@ def insertSorted (n : Nat) : List Nat → List Nat
 def unionSorted (extra base : List Nat) : List Nat :=
   extra.foldl (fun acc n => insertSorted n acc) base
 
-/-- The slots live after the instruction at `pc`: the union of the live slots before its
-successors. -/
+/-- The slots live after the instruction at `pc`: those live before its successors. -/
 def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (instr : Instr Nat) :
     List Nat :=
   (successors code pc instr).foldl (fun acc q => unionSorted (live.getD q []) acc) []
 
-/-- One backward pass of the liveness iteration, which recomputes the slots live before each
-instruction from the last instruction to the first. -/
+/-- One backward pass of liveness over the code, from the last instruction to the first. -/
 def livenessPass (code : List (Instr Nat)) (live : Array (List Nat)) : Array (List Nat) :=
   (code.zipIdx.reverse).foldl (fun acc (instr, pc) =>
     let out : List Nat := liveOutOf code acc pc instr
@@ -99,9 +96,7 @@ def livenessIter (code : List (Instr Nat)) : Nat → Array (List Nat) → Array 
     let next : Array (List Nat) := livenessPass code live
     if next == live then live else livenessIter code fuel next
 
-/-- The slots live before each instruction of `code`, indexed by the instruction's position. The
-iteration stops at a fixpoint, which it reaches within one pass per pair of an instruction and a
-slot, because every pass only adds slots. -/
+/-- The slots live before each instruction of `code`, iterated to a fixpoint. -/
 def liveness (code : List (Instr Nat)) : List (List Nat) :=
   let slots : Nat := (code.flatMap fun instr => usesOf instr ++ defsOf instr).foldl max 0 + 1
   (livenessIter code (code.length * slots + 2) (Array.replicate code.length [])).toList

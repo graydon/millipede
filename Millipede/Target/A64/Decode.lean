@@ -5,10 +5,8 @@ public import Millipede.Target.A64.Encode
 /-!
 # The AArch64 decoder
 
-The decoder reads one machine instruction from a word. It finds the form of `Form.table` whose
-pattern the word holds in the bits the form fixes, and reads the form's fields. A word that no
-form matches, or whose field holds a value the subset does not have, decodes to nothing, so the
-semantics in `Millipede.Target.A64.Sem` is stuck on it.
+The decoder finds the form of `Form.table` whose pattern a word holds and reads its fields. A word
+that no form matches, or whose field holds a value the subset lacks, decodes to nothing.
 -/
 
 @[expose] public section
@@ -54,8 +52,7 @@ def imm19Of (word : BitVec 32) : BitVec 19 := word.extractLsb' 5 19
 def csetCond (field : BitVec 4) : Option Cond :=
   (Cond.ofCode field.toNat).map Cond.invert
 
-/-- The instruction a word of a form holds, read from its fields, or `none` when a field holds
-a value the subset does not have. -/
+/-- The instruction a word of a form holds, or `none` for a field value the subset lacks. -/
 def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   match form with
   | .reg op => do

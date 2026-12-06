@@ -6,15 +6,11 @@ public import Millipede.Object.Loader
 # ELF reader
 
 The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64,
-so that Millipede's linker can take objects from disk. It reads the loaded sections, which have
-the `SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations
-of the loaded sections, and it ignores every other section. It refuses a symbol of a kind the
-linker does not know, such as a common or absolute symbol, and a relocation of a type the writer
-does not emit for the file's machine, and it drops the symbols of source files and of sections
-that are not loaded.
-
-The writer puts the local symbols first, makes every import global and groups the relocations by
-section, so reading what it writes gives the object in that form, `normalize`, as
+so that Millipede's linker can take objects from disk. It reads the sections with the `SHF_ALLOC`
+flag, the symbol table and their relocations, and ignores every other section. It refuses a
+symbol of a kind the linker does not know and a relocation type the writer does not emit, and
+drops the symbols of source files and of sections that are not loaded. Reading what the writer
+writes gives the object in the writer's form, `normalize`, as
 `readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
@@ -73,15 +69,13 @@ def sectionKind (header : SectionHeader) : SectionKind :=
   else if header.flags % 2 = 1 then .data
   else .rodata
 
-/-- The index in the object of the section with ELF index `elfIndex`, given the ELF indices of
-the loaded sections. -/
+/-- The object's index of the section with ELF index `elfIndex`, among the loaded sections. -/
 def objectIndex (loaded : List Nat) (elfIndex : Nat) : Except String Nat :=
   if loaded.contains elfIndex then pure (loaded.idxOf elfIndex)
   else throw s!"section {elfIndex} is referred to but is not a loaded section"
 
-/-- The symbol whose 24 bytes start at `offset`, given the string table of its names, or
-nothing for a symbol the linker has no use for: a source file's name, or a section symbol of a
-section that is not loaded. -/
+/-- The symbol whose 24 bytes start at `offset`, or nothing for a source file's name or a section
+symbol of a section that is not loaded. -/
 def readSymbol (file : List UInt8) (names : List UInt8) (loaded : List Nat) (offset : Nat) :
     Except String (Option Symbol) := do
   let name : String ← readName names (readLe file offset 4)
@@ -159,9 +153,8 @@ def readRelocatable (file : List UInt8) : Except String Object := do
       readReloc machine file kept sectionIdx (rela.offset + i * entrySize)
   pure { sections := sections, symbols := read.map Prod.snd, relocs := relocs.flatten, machine }
 
-/-- The object as the writer stores it: local symbols first, every import global, the
-relocations grouped by section in section order and renumbered with the symbols, and every
-alignment at least one. -/
+/-- The object as the writer stores it: local symbols first, imports global, relocations grouped
+by section and renumbered with the symbols, and every alignment at least one. -/
 def normalize (obj : Object) : Object :=
   let order : List Nat := symbolOrder obj
   { sections := obj.sections.map fun sec => { sec with align := max sec.align 1 },
@@ -173,13 +166,10 @@ def normalize (obj : Object) : Object :=
         { reloc with symbol := order.idxOf reloc.symbol },
     machine := obj.machine }
 
-/-- An object the writer stores faithfully, so that reading its file gives it back. Every index
-names something in the object, no name holds a zero byte, a zero-initialised section holds only
-zeros, every number fits in its field, and the file is shorter than `2^32` bytes, which keeps every
-offset into the file and into its string tables within its field. This is proof-only evidence. -/
+/-- An object the writer stores faithfully, so that reading its file gives it back. The file
+shorter than `2^32` bytes keeps every offset within its field. This is proof-only evidence. -/
 structure WellFormed (obj : Object) : Prop where
-  /-- each symbol's section exists, its offset and size fit in 64 bits and its name has no zero
-  byte -/
+  /-- each symbol's section exists, its numbers fit in 64 bits and its name has no zero byte -/
   symbols : ∀ sym ∈ obj.symbols, (∀ place, sym.def? = some place →
       place.1 < obj.sections.length ∧ place.2 < 2 ^ 64) ∧ sym.size < 2 ^ 64 ∧
       0 ∉ sym.name.toUTF8.toList

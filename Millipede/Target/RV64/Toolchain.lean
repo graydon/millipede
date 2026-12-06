@@ -9,11 +9,8 @@ public import Millipede.Backend.Toolchain
 /-!
 # The RISC-V 64 Linux target
 
-`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux: the backend's generic passes over the
-registers of the standard convention, the RISC-V selector and encoder, the generic placement of
-functions in an ELF64 object for `EM_RISCV` with the soft-float LP64 ABI, Millipede's linker and
-the loader model of Linux. `RV64.machineModel` is the trusted model of the machine, and
-`RV64.linux` joins the two.
+`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux, `RV64.machineModel` the trusted model
+of the machine, and `RV64.linux` joins the two.
 -/
 
 @[expose] public section
@@ -32,15 +29,12 @@ def textLayout : Backend.TextLayout := { machine := .riscv64, fnAlign := 16, pad
 def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
   Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
 
-/-- The registers the reactor sets to zero before anything reads them: every register but `zero`
-and `sp`, so that no value of the program is ever undefined, and `s0`, the null link of the
-frame-pointer chain. -/
+/-- The registers the reactor zeroes, all but `zero` and `sp`, so no value is ever undefined. -/
 def zeroedRegs : List Reg :=
   [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
    .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
 
-/-- The stores of `zero` that set the `rootBytes` bytes at `sp` to zero: whole words while they
-fit, then single bytes. -/
+/-- The stores of `zero` that clear the `rootBytes` bytes at `sp`: words, then single bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
   let byteAt (width : Flat.Width) (offset : Nat) : List Instr :=
     let at_ := addressFor .sp offset
@@ -48,10 +42,8 @@ def zeroRoot (rootBytes : Nat) : List Instr :=
   (List.range (rootBytes / 8)).flatMap (fun i => byteAt .w8 (8 * i)) ++
     (List.range (rootBytes % 8)).flatMap fun i => byteAt .w1 (8 * (rootBytes / 8) + i)
 
-/-- The instructions of the reactor, `_start`. Linux starts it with `sp` a multiple of 16. It sets
-every register to zero, pushes a frame record with a null link and points `s0` above it, reserves
-the root below, sets the root to zero, calls `init` with the root's address, and then calls
-`step` with it forever. The label `0` is the loop. -/
+/-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
+null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
   zeroedRegs.map (fun r => .imm .addi r .zero 0) ++
   kit.pushRecord ++
@@ -61,9 +53,7 @@ def reactorInstrs (stub : ReactorStub) : List Instr :=
 /-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
 def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
 
-/-- The instructions the reactor runs before it calls `init`, its call included, and on each
-round of its loop, the call of `step` included. Every instruction before the loop is one machine
-instruction. -/
+/-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   let instrs := reactorInstrs { init := "", step := "", rootBytes }
   ((instrs.takeWhile (· != .label 0)).length, 3)
@@ -73,8 +63,7 @@ def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
   let asm ← assemble (reactorInstrs stub)
   Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
 
-/-- The number of machine instructions selection and the assembler give for an allocated
-function. -/
+/-- The number of machine instructions selection and assembly give an allocated function. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let asm ← assemble (← select fn)
   return asm.bytes.length / instrLength

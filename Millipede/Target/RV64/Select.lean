@@ -7,25 +7,15 @@ public import Millipede.Backend.SelectKit
 /-!
 # Instruction selection for RISC-V 64
 
-`select` translates one Lin function after register allocation into RISC-V instructions. It lays
-out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign or a call with more than two result words.
+`select` translates one allocated Lin function into RISC-V instructions, a fixed pattern per Lin
+instruction, and refuses with a message a function outside the patterns. The prologue, calls,
+system calls and returns are the shared patterns of `Backend.SelKit`. The others bring operands
+into registers, `t5` and `t6` for those not in one and `zero` for 0, compute in the destination's
+register or `t5`, and store a result bound for memory.
 
-The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
-others bring their operands into registers, `t5` and `t6` for those that are not in one and
-`zero` for the constant 0, compute in the destination's register or in `t5`, and store a result
-whose destination is in memory.
-
-Loads, stores and `addi` take a signed 12-bit offset, so a word of the frame at an offset of 2048
-or more is addressed through `t4`, which the pattern sets to `sp` plus the offset just before the
-access, and `sp` moves by such an amount through `t4` too. A constant is built in a register with
-one `addi` when it fits 12 bits, `lui` and `addi` when it fits 32, and otherwise eleven bits at a
-time with `slli` and `addi`.
-
-Lin divides by zero to 0, where `divu` gives all ones and `remu` the dividend, so the patterns of
-division and remainder multiply the machine's result by whether the divisor is nonzero.
+A frame word at an offset of 2048 or more is addressed through `t4`, set to `sp` plus the offset.
+Lin divides by zero to 0, where `divu` gives all ones and `remu` the dividend, so those patterns
+multiply the machine's result by whether the divisor is nonzero.
 -/
 
 @[expose] public section
@@ -42,12 +32,10 @@ abbrev Spot := Backend.Spot Reg
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
 abbrev Src := Backend.Src Spot
 
-/-- The first scratch register, which holds an operand or result that is not in a register and
-breaks a cycle of moves. -/
+/-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
 def scratch0 : Reg := .t5
 
-/-- The second scratch register, which holds a second operand and carries a move between two
-words of the frame. -/
+/-- The second scratch register: a second operand, or a move between two frame words. -/
 def scratch1 : Reg := .t6
 
 /-- The scratch register that holds the address of a word beyond the reach of a 12-bit offset. -/
@@ -58,8 +46,7 @@ def addrScratch : Reg := .t4
 /-- A 64-bit word read as a signed number. -/
 def signedOf (word : Nat) : Int := if word < 2 ^ 63 then word else (word : Int) - 2 ^ 64
 
-/-- The low 12 bits of a number as the signed immediate `addi` adds, so that the rest is a
-multiple of 4096. -/
+/-- The low 12 bits of a number as the signed `addi` immediate, leaving a multiple of 4096. -/
 def low12 (value : Int) : Int := (value + 2048) % 4096 - 2048
 
 /-- The digits of a word in base `2^11`, the most significant first, without leading zeros. -/
@@ -83,8 +70,7 @@ def movImm (dst : Reg) (value : Nat) : List Instr :=
       .imm .addi dst .zero (first : Int) :: rest.flatMap fun (digit : Nat) =>
         .slli dst dst 11 :: (if digit = 0 then [] else [.imm .addi dst dst (digit : Int)])
 
-/-- An address `base + offset` as a base register and a 12-bit offset, with the code that computes
-the base. This is data. -/
+/-- `base + offset` as a base register and a 12-bit offset, with code for the base. This is data. -/
 structure Addressed where
   /-- the code that computes the base -/
   code : List Instr
@@ -93,8 +79,7 @@ structure Addressed where
   /-- the offset from the base -/
   offset : Int
 
-/-- Address `base + offset`, computing `base + offset` into `t4` when the offset does not fit a
-signed 12-bit immediate. -/
+/-- Address `base + offset`, computing it into `t4` when the offset does not fit 12 signed bits. -/
 def addressFor (base : Reg) (offset : Nat) : Addressed :=
   if offset < 2048 then { code := [], base, offset }
   else { code := movImm addrScratch offset ++ [.reg .add addrScratch base addrScratch],
@@ -110,8 +95,7 @@ def storeSlot (src : Reg) (offset : Nat) : List Instr :=
   let at_ := addressFor .sp offset
   at_.code ++ [.store .w8 src at_.base at_.offset]
 
-/-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot take the
-amount. -/
+/-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot. -/
 def moveSp (down : Bool) (bytes : Nat) : List Instr :=
   if bytes = 0 then []
   else if bytes < 2048 then [.imm .addi .sp .sp (if down then -(bytes : Int) else bytes)]
@@ -142,10 +126,8 @@ def toReg (scratch : Reg) : Src → InReg Reg Instr
     else { code := moveTo (.reg scratch) src, reg := scratch }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The pieces RISC-V gives the shared patterns: `t5` breaks cycles of moves, a save slot is a
-word at an offset from `sp`, through `t4` when the offset is out of reach, the frame record is
-pushed and popped through `sp` with `s0` above it, and a system call puts its generic number in
-`a7` and traps with `ecall`. -/
+/-- The pieces RISC-V gives the shared patterns: save slots at offsets from `sp`, through `t4`
+when out of reach, and a system call that puts its generic number in `a7` and traps with `ecall`. -/
 def kit : SelKit Reg Instr where
   conv := regConv
   scratch0 := scratch0
@@ -198,9 +180,8 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
     | .ule => [.reg .sltu target rhs lhs, .imm .xori target target 1]
     | _ => [.reg .sltu target lhs rhs]
 
-/-- The pattern of a binary operation: the operands into registers, the operation into the
-result register, and the result to the destination. An addition or subtraction of a small
-constant takes `addi`. -/
+/-- The pattern of a binary operation: the operands into registers, the operation, and the result
+to the destination. An addition or subtraction of a small constant takes `addi`. -/
 def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
   let target := kit.resultReg dst

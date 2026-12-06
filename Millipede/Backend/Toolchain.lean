@@ -13,27 +13,16 @@ public import Millipede.Backend.Machine
 # Targets
 
 A target is what the compiler and the correctness theorem know of one instruction set and
-operating system. It has two parts. The toolchain is the data the compiler runs: the width of a
-word, the system-call model, the backend stages after `linearize`, the frame model and the
-object format with its linker and loader. The machine model is the trusted semantics of the
-instruction set, which the headline theorem runs from the state the loader gives.
-`Driver.compileUnit` and `Link.linkUnits` take only the toolchain, and the headline theorem takes
-the whole target.
-
-Every stage before the backend is shared by all targets, and the backend's own generic layer, the
-register allocator, the frame layout, the assembled function and the object it is placed in, is
-written once in `Millipede/Backend/`. A target supplies the rest: its registers and their
-convention, its selector and encoder, and its models. `Millipede.Target.Target` lists the
-toolchains built.
+operating system: the toolchain, the data the compiler runs, and the machine model, the trusted
+semantics that the headline theorem runs from the state the loader gives. `Driver.compileUnit`
+and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists the toolchains built.
 -/
 
 @[expose] public section
 
 namespace Millipede
 
-/-- The object format of a target: how a relocatable object is written, how objects are linked
-into an image, how an image is written as an executable, and how the operating system loads an
-executable. This is data. -/
+/-- A target's object format: its object and executable writers, linker and loader. This is data. -/
 structure ObjectFormat where
   /-- the bytes of a relocatable object file -/
   writeObject : Obj.Object → List UInt8
@@ -45,17 +34,14 @@ structure ObjectFormat where
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
 
-/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for it:
-the entry and each segment's address and memory size in 64 bits, the program headers in 16 bits
-and each segment's bytes below `2^47`. -/
+/-- Whether the numbers of an image fit the fields of the ELF executable written for it. -/
 def imageFits (image : Obj.Image) : Bool :=
   decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
     image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
       decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
 
-/-- The object format of Linux on a machine: ELF64 objects and executables for the machine,
-Millipede's linker, which refuses an image whose numbers do not fit an ELF executable, and the
-loader model of Linux. -/
+/-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
+image that does not fit an ELF executable, and the loader model of Linux. -/
 def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   writeObject := Elf.relocatableBytes
   link objects opts := do
@@ -65,8 +51,7 @@ def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
   writeExecutable := Elf.executableBytes
   load := Loader.load machine
 
-/-- What the reactor's entry code needs to know of a program: the symbols of `init` and `step`,
-and the size of the root in bytes. This is data. -/
+/-- What the reactor needs of a program: `init`, `step` and the root's size. This is data. -/
 structure ReactorStub where
   /-- the symbol of `init` -/
   init : String
@@ -101,8 +86,7 @@ structure Toolchain where
   entryStub : ReactorStub → Except String Obj.Object
   /-- the bytes of stack the reactor's own frame occupies, for a root of the given size -/
   stubStack : Nat → Nat
-  /-- the instructions the reactor runs before its call of `init`, and around each call of
-  `step`, for a root of the given size -/
+  /-- the instructions the reactor runs up to calling `init`, and around each call of `step` -/
   stubSteps : Nat → Nat × Nat
   /-- the cost model: the machine instructions one Core node may take, given the most words of
   any type the function being compiled names, and the instructions of a call's entry and exit -/
@@ -111,16 +95,12 @@ structure Toolchain where
   codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
   /-- whether an extern call ends the process -/
   exits : ExternCall → Bool
-  /-- the reactor's entry code and the theorems that run it on the machine model, as the ledger
-  names them -/
+  /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
   entryCode : String
 
-/-- The trusted model of a machine: its semantics for each oracle and loaded program, the state
-it starts in, and the stack pointer of a state. Each step of the semantics is one instruction, so
-a count of steps is a count of instructions. This is data. -/
+/-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
-  /-- the machine's semantics, for the oracle that answers its extern calls and the program the
-  loader has loaded -/
+  /-- the machine's semantics for an oracle and a loaded program -/
   semantics : Oracle → Loader.Loaded → Sim.Semantics
   /-- the state the machine starts in -/
   start : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State
@@ -128,8 +108,7 @@ structure MachineModel where
   stackPointer : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State →
     Nat
 
-/-- A target: the toolchain the compiler runs and the machine model the theorem runs. This is
-data. -/
+/-- A target: the compiler's toolchain and the theorem's machine model. This is data. -/
 structure Target where
   /-- the compiler's part -/
   toolchain : Toolchain
@@ -138,11 +117,8 @@ structure Target where
 
 namespace Backend
 
-/-- The cost model of every target, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type the function being
-compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
-entry, exit and the moves of its arguments. The build checks that the code of every function is
-no longer than this allows for one pass over its body. -/
+/-- The cost model of every target, a generous bound: each Core node may take `64 + 16 * words`
+instructions, `words` the most words of any type the function names, and each call 128 more. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
 
@@ -152,8 +128,7 @@ def linuxExits (call : ExternCall) : Bool :=
   | .syscall number => linuxSyscallExits number
   | .cfn _ => false
 
-/-- What a fixed-width machine runs a loaded program against on Linux: its executable regions,
-the system calls of Linux and the oracle. -/
+/-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
   { code := loaded.executableRegions, syscalls := SyscallSpec.linux, oracle }
 

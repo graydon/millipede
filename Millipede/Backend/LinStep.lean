@@ -5,10 +5,8 @@ public import Millipede.Backend.Liveness
 /-!
 # One step of Lin, instruction by instruction
 
-This file states what `Millipede.Lin.step` does for each kind of instruction, as one rewriting
-lemma per instruction, and how `findLabel` depends only on the labels a code defines. The
-simulations that prove the backend's checkers rewrite with these lemmas instead of unfolding
-`step`.
+One rewriting lemma per instruction for `Millipede.Lin.step`, and how `findLabel` depends only on
+the labels a code defines, so the checkers' simulations need not unfold `step`.
 -/
 
 @[expose] public section
@@ -30,8 +28,7 @@ theorem findLabel_cons {L : Type} (instr : Instr L) (code : List (Instr L)) (l :
       if labelOf instr = some l then some 0 else (findLabel code l).map (· + 1) := by
   cases instr <;> simp [findLabel, labelOf]
 
-/-- Two codes that define the same labels at the same indices find every label at the same
-index. -/
+/-- Two codes that define the same labels at the same indices find every label at the same index. -/
 theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Instr M)}
     (agree : code.map labelOf = code'.map labelOf) (l : Nat) :
     findLabel code l = findLabel code' l := by
@@ -74,8 +71,7 @@ theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : 
   induction dsts generalizing vals values <;> cases values <;> simp_all [setVals] <;>
     grind [setVal]
 
-/-- Setting the images of distinct destinations under a renaming sets each image to the word the
-destination itself gets. -/
+/-- Setting distinct destinations' images under a renaming gives each its destination's word. -/
 theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
     {vals' : L → Word width} {mvals mvals' : M → Word width} {dsts : List L}
     {values : List (Word width)} (h : setVals vals dsts values = some vals')
@@ -142,8 +138,7 @@ theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
         fun mem => .running { state with pc := state.pc + 1, mem } := by
   simp [step, h]
 
-/-- A `call` runs the callee, destroys the clobbered locations and sets its destinations to the
-results. -/
+/-- A `call` runs the callee, destroys the clobbered locations and sets the results. -/
 theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
     (h : code[state.pc]? = some (.call sym args dsts)) :
     step setting code state =

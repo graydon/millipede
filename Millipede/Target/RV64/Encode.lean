@@ -7,14 +7,10 @@ public import Millipede.Backend.Encoding
 # The RISC-V 64 encoder
 
 Every instruction of the subset is one 32-bit word, little-endian in memory. The encoder gives the
-word of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry
-a byte offset from the instruction's own address in place of a label or a symbol.
-
-Each instruction has one form: a fixed pattern of bits and a shape, one of the base formats R, I,
-S, B, U and J of RISC-V or the I format of a shift by six bits. The word of an instruction is the
-pattern with the fields placed in it, the S, B and J formats scattering their immediates as the
-specification lays them out. `encode` refuses a label, a symbolic branch or call, and an
-immediate or offset that its field cannot hold.
+word of one machine instruction, `MachInstr`, whose branches and calls carry a byte offset in
+place of a label or symbol: the pattern of its form with the fields placed as its shape says, one
+of the formats R, I, S, B, U and J or the I format of a six-bit shift. `encode` refuses a label,
+a symbolic branch or call, and a number its field cannot hold.
 -/
 
 @[expose] public section
@@ -23,9 +19,7 @@ namespace Millipede.RV64
 
 open Millipede.Backend (immField simmField scaledField wordBytes)
 
-/-- A machine instruction: a plain instruction, or a jump or branch whose target is given as a
-byte offset from the address of the instruction. A `plain` instruction is never a label, a jump,
-a branch or a call. -/
+/-- A machine instruction: plain, never a label, jump, branch or call, or a jump or branch. -/
 inductive MachInstr where
   /-- an instruction other than a label, jump, branch or call -/
   | plain (instr : Instr)
@@ -37,8 +31,7 @@ inductive MachInstr where
 
 /-! ## Shapes and forms -/
 
-/-- Where a form's fields lie in its word. Register fields are five bits: `rd` at bit 7, `rs1` at
-bit 15 and `rs2` at bit 20. -/
+/-- Where a form's fields lie: five-bit `rd` at bit 7, `rs1` at bit 15 and `rs2` at bit 20. -/
 inductive Shape where
   /-- R: `rd`, `rs1` and `rs2` -/
   | r
@@ -72,8 +65,7 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, with its operation, width or condition where
-several share a shape. -/
+/-- A form: one instruction, with its operation, width or condition where several share a shape. -/
 inductive Form where
   | reg (op : RegOp)
   | imm (op : ImmOp)
@@ -165,8 +157,7 @@ def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
 
 /-! ## Words -/
 
-/-- The word of a plain instruction, or `none` for a label, jump, branch or call, or an operand
-out of range. -/
+/-- The word of a plain instruction, or `none` for a jump, call, label or operand out of range. -/
 def encodeInstr : Instr → Option (BitVec 32)
   | .reg op dst lhs rhs => some (packR (Form.reg op).pattern dst.bits lhs.bits rhs.bits)
   | .imm op dst src imm => do pure (packI (Form.imm op).pattern dst.bits src.bits (← simmField 11 imm))
@@ -184,8 +175,7 @@ def encodeInstr : Instr → Option (BitVec 32)
   | .ret => some Form.ret.pattern
   | .ecall => some Form.ecall.pattern
 
-/-- The word of a machine instruction, or `none` when it has none. A jump's or branch's field
-holds its offset in halfwords from the instruction. -/
+/-- The word of a machine instruction, if any; a jump or branch holds its offset in halfwords. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
   | .jalRel rd offset => (scaledField 2 19 offset).map (packJ Form.jal.pattern rd.bits)

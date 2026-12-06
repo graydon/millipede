@@ -5,10 +5,8 @@ public import Millipede.Object.Obj
 /-!
 # Assembled functions
 
-What a target's assembler gives for one function, whatever the instruction set: the function's
-bytes, the relocations its calls and address computations ask for, and the offset of each label
-and instruction. `Millipede.Backend.Emit` places the assembled functions of a module in one
-object, and each target's proofs read the offsets to find an instruction's bytes.
+What a target's assembler gives for one function: its bytes, the relocations its calls and
+address computations ask for, and the offset of each label and instruction.
 -/
 
 @[expose] public section
@@ -36,8 +34,7 @@ structure LabelOffset where
   offset : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- The assembled function: its bytes, the relocations of its calls and the offset of each
-label. This is data. -/
+/-- An assembled function: its bytes, its calls' relocations and its label offsets. This is data. -/
 structure AsmOut where
   /-- the function's bytes -/
   bytes : List UInt8
@@ -64,10 +61,7 @@ def allDistinct {α : Type} [BEq α] : List α → Bool
   | [] => true
   | a :: rest => !rest.contains a && allDistinct rest
 
-/-- What the assembler of a target whose instructions all take the same number of bytes needs:
-the bytes each instruction of a function takes, which label one defines, the machine
-instructions one stands for at an offset, the encoder, and the relocation one asks for. This is
-data, one value per target. -/
+/-- What the assembler of a target whose instructions all take one size needs. This is data. -/
 structure FixedAsm (I M : Type) where
   /-- the target's name, for messages -/
   name : String
@@ -75,8 +69,7 @@ structure FixedAsm (I M : Type) where
   size : I → Nat
   /-- the label an instruction defines, if it is one -/
   label? : I → Option Nat
-  /-- the machine instructions an instruction stands for at an offset, as its bytes read before
-  the linker patches them -/
+  /-- the machine instructions an instruction stands for at an offset, before the linker patches -/
   machInstrsAt : List LabelOffset → I → Nat → Except String (List M)
   /-- the bytes of a machine instruction, if it has an encoding -/
   encode : M → Option (List UInt8)
@@ -87,8 +80,7 @@ namespace FixedAsm
 
 variable {I M : Type} (asm : FixedAsm I M)
 
-/-- The offset of each instruction from the function's first byte, then the length of the
-bytes. -/
+/-- The offset of each instruction from the function's first byte, then the length of the bytes. -/
 def offsets : List I → Nat → List Nat
   | [], start => [start]
   | instr :: rest, start => start :: offsets rest (start + asm.size instr)

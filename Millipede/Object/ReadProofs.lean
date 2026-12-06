@@ -9,14 +9,10 @@ public import Millipede.Object.LoaderProofs
 The headline is `readRelocatable_relocatableBytes`: reading the ELF relocatable file the writer
 gives for a well-formed object gives the object in the form the writer stores it, `normalize`.
 
-The proof follows the reader through the file. The file header's fields read back with the lemmas
-on `FileHeader.bytes`, and `sectionHeaders_relocatableBytes` reads back the section header table,
-whose fields fit by `fileHeaders_fit`. `placedBodies_split` finds each section's contents at the
-offset its header names, and `StringTable.build_holds` finds each name in its string table, which
-`readName_of_drop` reads back. The sections that are loaded are the object's own, by
-`loaded_relocatableBytes`, and each reads back by `section_read`. `find_symtab` and `filter_rela`
-find the symbol table and the relocation sections, and `symbols_read` and `relocs_read` read
-their entries back with `readSymbol_bytes` and `readReloc_bytes`.
+The proof follows the reader through the file. `sectionHeaders_relocatableBytes` reads back the
+section header table, whose fields fit by `fileHeaders_fit`; the loaded sections are the object's
+own, by `loaded_relocatableBytes`, and each reads back by `section_read`; `symbols_read` and
+`relocs_read` read the entries of the tables that `find_symtab` and `filter_rela` find.
 -/
 
 @[expose] public section
@@ -46,8 +42,7 @@ theorem fromUTF8_toUTF8 (name : String) :
   simp [String.fromUTF8?, byteArray_toList]
   exact ⟨name.isValidUTF8, rfl⟩
 
-/-- A name stored with its ending zero at an offset of a table reads back, when it holds no zero
-byte. -/
+/-- A name stored with its ending zero in a table reads back, when it holds no zero byte. -/
 theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String}
     (found : ∃ rest, table.drop offset = cString name ++ rest) (noZero : 0 ∉ name.toUTF8.toList) :
     readName table offset = .ok name := by
@@ -168,16 +163,14 @@ theorem relocatableBytes_drop_headers (obj : Object) :
 -- The proofs index the sections of a file with `getD`, which needs a default section.
 deriving instance Inhabited for SectionEntry, PlacedSection
 
-/-- The section header the writer gives a placed section whose name is at `nameOffset`, as the
-reader reads it. -/
+/-- The section header of a placed section named at `nameOffset`, as the reader reads it. -/
 def _root_.Millipede.Elf.PlacedSection.header (nameOffset : Nat) (placed : PlacedSection) :
     SectionHeader :=
   { name := nameOffset, type := placed.entry.type, flags := placed.entry.flags,
     offset := placed.offset, size := placed.entry.size, link := placed.entry.link,
     info := placed.entry.info, align := max placed.entry.align 1 }
 
-/-- Every field of a section header fits in the writer's field for it. This is proof-only
-evidence. -/
+/-- Every field of a section header fits in its field. This is proof-only evidence. -/
 def SectionHeader.Fits (header : SectionHeader) : Prop :=
   header.name < 2 ^ 32 ∧ header.type < 2 ^ 32 ∧ header.flags < 2 ^ 64 ∧
     header.offset < 2 ^ 64 ∧ header.size < 2 ^ 64 ∧ header.link < 2 ^ 32 ∧
@@ -208,8 +201,7 @@ theorem sectionHeaderBytes_length (nameOffset : Nat) (placed : PlacedSection) :
     (sectionHeaderBytes nameOffset placed).length = sectionHeaderSize := by
   simp [sectionHeaderBytes, Linker.length_le, sectionHeaderSize]
 
-/-- The section headers of an object's file read back as the null header followed by the
-header of each placed section, when every header fits. -/
+/-- A file's section headers read back as the null one and each placed section's, if they fit. -/
 theorem sectionHeaders_relocatableBytes {obj : Object}
     (fits : ∀ k (inRange : k < (placedFile obj).length),
       ((placedFile obj)[k].header ((sectionNames obj).offset k)).Fits) :
@@ -256,8 +248,7 @@ theorem filter_range_interval {p : Nat → Bool} {m r n : Nat} (within : m + r �
     | (rw [exactly _ (by omega)]; simp; omega)
     | (obtain ⟨j, below, rfl⟩ := mem; rw [exactly _ (by omega)]; simp; try omega)
 
-/-- The first index below `n` that satisfies a predicate is `j` when `j` satisfies it and no
-smaller index does. -/
+/-- The first index below `n` satisfying `p` is `j` when `j` does and no smaller index does. -/
 theorem find?_range {p : Nat → Bool} {j n : Nat} (inRange : j < n) (found : p j)
     (first : ∀ k < j, p k = false) : (List.range n).find? p = some j := by
   rw [show n = j + (1 + (n - j - 1)) by omega, List.range_add, List.range_add]
@@ -275,8 +266,7 @@ theorem mapM_ok_of_mem {α β ε : Type} {f : α → Except ε β} {g : α → �
       ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
       bind, Except.bind]
 
-/-- Filtering and mapping a list without error keeps the image of each element, when each
-succeeds and is kept. -/
+/-- Filtering and mapping without error gives each image, when each succeeds and is kept. -/
 theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)} {g : α → β}
     {items : List α} (each : ∀ item ∈ items, f item = .ok (some (g item))) :
     items.filterMapM f = .ok (items.map g) := by
@@ -309,8 +299,7 @@ theorem placedFile_length (obj : Object) :
     fileSections]
   simp [tailSections]; omega
 
-/-- The `k`-th section of an object's file: one of its own sections, a relocation section or
-one of the four that follow them. -/
+/-- The `k`-th section of an object's file: its own, a relocation section, or one of four more. -/
 theorem fileSections_getD (obj : Object) (k : Nat) :
     (fileSections obj).getD k default =
       if k < obj.sections.length then objectSection (obj.sections.getD k default)
@@ -328,8 +317,7 @@ theorem fileSections_getD (obj : Object) (k : Nat) :
         omega)]
     · rw [List.getElem?_append_right (by simp; omega)]; simp [Nat.sub_sub]
 
-/-- The sections of an object's file after its relocation sections are the four the writer
-always adds. -/
+/-- The sections of a file after its relocation sections are the four the writer adds. -/
 theorem fileSections_getD_tail (obj : Object) (t : Nat) :
     (fileSections obj).getD (obj.sections.length + (withRelocs obj).length + t) default =
       (tailSections obj).getD t default := by
@@ -442,8 +430,7 @@ theorem tail_body_le (obj : Object) {t : Nat} (small : t < 4) :
     (by rw [placedFile_length]; omega)
   rw [fileSections_getD_tail] at this; omega
 
-/-- The symbols of a well-formed object number fewer than `2^32`, because the symbol table lies
-in the file. -/
+/-- A well-formed object has fewer than `2^32` symbols, as its symbol table lies in the file. -/
 theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     obj.symbols.length < 2 ^ 32 := by
   have := tail_body_le obj (t := 1) (by decide)
@@ -503,8 +490,7 @@ theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).le
   simp only [fileHeader_eq inRange]
   rw [← placedFile_entry inRange, split, ← length, List.append_assoc, List.drop_left]
 
-/-- The contents the reader takes for a section of an object's file are the section's, when its
-size is its contents' length. -/
+/-- The reader takes a file section's contents, when its size is its contents' length. -/
 theorem contents_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length)
     (sized : ((fileSections obj).getD k default).size =
       ((fileSections obj).getD k default).body.length) :
@@ -556,8 +542,7 @@ theorem loaded_relocatableBytes (obj : Object) :
 theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
   unfold objectSection; split <;> rfl
 
-/-- Each of an object's own sections reads back with its name, kind, alignment at least one and
-bytes. -/
+/-- Each section of an object reads back with its name, kind, bytes and alignment at least 1. -/
 theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) :
     let header : SectionHeader := (fileHeaders obj).getD k default
@@ -613,8 +598,7 @@ theorem readSymbol_drop (file names : List UInt8) (loaded : List Nat) (offset : 
     readSymbol file names loaded offset = readSymbol (file.drop offset) names loaded 0 := by
   simp [readSymbol, readLe_eq, List.drop_drop]
 
-/-- One symbol's entry as the writer writes it: the object, the symbol, the names' table and the
-offset of the symbol's name in it. This is data. -/
+/-- One symbol's entry as the writer writes it, with its name's offset. This is data. -/
 structure SymbolEntry where
   /-- the object the symbol belongs to -/
   obj : Object
@@ -625,8 +609,7 @@ structure SymbolEntry where
   /-- the offset of the symbol's name in the table -/
   nameOffset : Nat
 
-/-- The numbers of a symbol's entry fit their fields and its name is where the entry says. This
-is proof-only evidence. -/
+/-- A symbol's entry fits its fields and its name is where it says. This is proof-only evidence. -/
 structure SymbolEntry.Fits (entry : SymbolEntry) : Prop where
   /-- the name's offset fits in 32 bits -/
   nameFits : entry.nameOffset < 2 ^ 32
@@ -698,8 +681,7 @@ structure RelocEntryFits (obj : Object) (reloc : Reloc) (sectionIdx : Nat) : Pro
   /-- the relocation is of a kind the object's machine has -/
   kind : obj.machine.hasReloc reloc.kind
 
-/-- The relocation type the writer gives a relocation of a kind the machine has reads back as the
-kind, and fits in 32 bits. -/
+/-- The relocation type of a kind the machine has reads back as the kind and fits in 32 bits. -/
 theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
     (has : obj.machine.hasReloc reloc.kind) :
     relocKindOf obj.machine (relocType obj reloc) = some reloc.kind ∧
@@ -812,8 +794,7 @@ theorem filter_rela (obj : Object) :
         rcases t with _ | _ | _ | _ | t
         all_goals simp [tailSections, shtProgbits, shtSymtab, shtStrtab, shtRela]; try omega
 
-/-- The symbol table reads back as each symbol in its order, numbered from one, with its ELF
-binding. -/
+/-- The symbol table reads back as each symbol in order, from one, with its ELF binding. -/
 theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     let symtab : SectionHeader :=
       (fileHeaders obj).getD (obj.sections.length + (withRelocs obj).length + 1) default
@@ -990,9 +971,7 @@ theorem relocsOf_withRelocs (obj : Object) :
   rw [regroup, indices, ← List.flatMap_def, dropped]
 
 /-- Reading the ELF relocatable file the writer gives for a well-formed object gives the object
-in the form the writer stores it: its local symbols first, every import global, its relocations
-grouped by section and every alignment at least one. The proof rewrites each step of the reader
-with what it reads from the file, in the order the reader takes them. -/
+in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj

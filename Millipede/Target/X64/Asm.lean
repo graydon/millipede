@@ -6,16 +6,13 @@ public import Millipede.Backend.Asm
 /-!
 # The x86-64 assembler
 
-The assembler gives the bytes of one function from its instructions. It resolves each jump to a
-label of the function into an offset, choosing the two-byte form of every jump whose target is in
-reach. It turns each call of a symbol into a `call rel32`, and each `leaSym` into a
-`lea dst, [rip + disp32]`, whose field the linker patches through a relocation.
+The assembler gives the bytes of one function. It resolves each jump to a label into an offset,
+with the two-byte form when the target is in reach, and turns each call and `leaSym` into a
+`call rel32` or `lea dst, [rip + disp32]` whose field the linker patches.
 
-The layout starts with every jump in its short form and grows, round after round, each jump
-whose target is out of reach of the short form. Offsets are measured from the jump's own first
-byte, so growing a jump only moves other targets further away, and a jump that does not fit never
-fits again. The rounds stop when none changes, and every jump then has the form `encode` chooses
-for its final offset, which `assemble` checks as it emits the bytes.
+The layout starts with every jump short and grows, round after round, each jump whose target is
+out of reach. Growing a jump only moves other targets further away, so the rounds stop when none
+changes, and every jump then has the form `encode` chooses, which `assemble` checks.
 -/
 
 @[expose] public section
@@ -28,8 +25,7 @@ abbrev AsmReloc := Backend.AsmReloc
 /-- A label and the offset of the instruction that follows it. -/
 abbrev LabelOffset := Backend.LabelOffset
 
-/-- The assembled function: its bytes, the relocations of its calls and the offset of each
-label, as every target's assembler gives it. -/
+/-- The assembled function: its bytes, its calls' relocations and its label offsets. -/
 abbrev AsmOut := Backend.AsmOut
 
 /-- One instruction of a function as the layout sees it: fixed bytes, a label, a jump to a label
@@ -81,8 +77,7 @@ def labelOffsets (items : List AsmItem) : List LabelOffset :=
     | .label label => some { label, offset }
     | _ => none
 
-/-- One round of growing: every short jump whose target is out of reach of the short form becomes
-long. -/
+/-- One round of growing: every short jump whose target is out of reach becomes long. -/
 def growRound (items : List AsmItem) : List AsmItem :=
   let labels := labelOffsets items
   (items.zip (itemOffsets items 0)).map fun (item, offset) =>
@@ -109,8 +104,7 @@ structure Emitted where
   /-- its relocations -/
   relocs : List AsmReloc := []
 
-/-- The bytes and relocations of one item at `offset`, checking that a jump has the form the
-layout gave it. -/
+/-- The bytes and relocations of one item at `offset`, checking a jump's form against the layout. -/
 def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
     Except String Emitted :=
   match item with
@@ -199,9 +193,8 @@ def AsmOut.expectedRelocs (out : AsmOut) (instrs : List Instr) : List AsmReloc :
   instrs.zipIdx.filterMap fun (instr, index) => relocAt instr (out.offsets.getD index 0)
 
 /-- Whether the bytes of an assembled function hold its instructions: there is an offset for each
-instruction and one for the end of the bytes, each instruction is laid out right between its
-offset and the next, the relocations are those the instructions ask for, and no label is listed
-twice. -/
+instruction and one for the end of the bytes, each instruction is laid out right between its offset
+and the next, the relocations are those the instructions ask for, and no label is listed twice. -/
 def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
   out.offsets.length == instrs.length + 1 &&
     out.offsets.getD instrs.length 0 == out.bytes.length &&
@@ -212,10 +205,8 @@ def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
     decide (out.labels.map (·.label)).Nodup
 
 /-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
-relocation for each call and `leaSym`. A label defined twice, a jump to an undefined label and
-an instruction without an encoding are errors. The result is checked with `AsmOut.holds`, and a
-result that fails the check is an error, so every function assembled holds its instructions, as
-`assemble_holds` says. -/
+relocation for each call and `leaSym`. The result is checked with `AsmOut.holds`, so every
+function assembled holds its instructions, as `assemble_holds` says. -/
 def assemble (instrs : List Instr) : Except String AsmOut :=
   match assembleUnchecked instrs with
   | .error message => .error message
@@ -223,8 +214,7 @@ def assemble (instrs : List Instr) : Except String AsmOut :=
     if out.holds instrs then .ok out
     else .error "x64 assembler: the bytes do not hold the instructions"
 
-/-- The bytes of every assembled function hold its instructions. The assembler checks this of its
-result, so the proof reads it off the check. -/
+/-- The bytes of every assembled function hold its instructions, as the assembler checks. -/
 theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
     out.holds instrs = true := by
   unfold assemble at h

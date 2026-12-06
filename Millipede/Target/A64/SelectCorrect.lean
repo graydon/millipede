@@ -37,10 +37,8 @@ def claimTarget : Backend.ClaimTarget where
   select := select
   assemble := assemble
 
-/-- **What AArch64 selection is to achieve**, an open claim: when `select` accepts a Lin function
-and the assembler assembles its instructions, the bytes patched for a placement and placed in
-executable memory realise the function's Lin meaning, provided the symbols its `bl` instructions
-name realise theirs. -/
+/-- **What AArch64 selection is to achieve**, an open claim: the patched bytes of a selected and
+assembled Lin function realise its Lin meaning, provided the symbols it calls realise theirs. -/
 def SelectCorrect.Statement : Prop := claimTarget.SelectCorrect
 
 end Millipede.A64

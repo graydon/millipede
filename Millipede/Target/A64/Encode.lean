@@ -7,14 +7,10 @@ public import Millipede.Backend.Encoding
 # The AArch64 encoder
 
 Every AArch64 instruction is one 32-bit word, little-endian in memory. The encoder gives the word
-of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry a
-byte offset from the instruction's own address in place of a label or a symbol.
-
-Each instruction of the subset has one form: a fixed pattern of bits and a shape, which says
-where the form's fields lie. The word of an instruction is the pattern with the fields placed in
-it. `encode` refuses a label, a symbolic branch or call, `sp` where the form reads register 31
-as `xzr`, and an immediate or offset that its field cannot hold, so every instruction it accepts
-has exactly one word.
+of one machine instruction, `MachInstr`, whose branches and calls carry a byte offset in place of
+a label or symbol: the pattern of the instruction's form with its fields placed in it, as the
+form's shape says. `encode` refuses a label, a symbolic branch or call, `sp` where 31 reads as
+`xzr`, and a number its field cannot hold.
 -/
 
 @[expose] public section
@@ -23,9 +19,7 @@ namespace Millipede.A64
 
 open Millipede.Backend (immField scaledField wordBytes)
 
-/-- A machine instruction: a plain instruction, or a branch or call whose target is given as a
-byte offset from the address of the instruction. A `plain` instruction is never a label, a
-branch or a call. -/
+/-- A machine instruction: plain, never a label, branch or call, or a branch or call by offset. -/
 inductive MachInstr where
   /-- an instruction other than a label, branch or call -/
   | plain (instr : Instr)
@@ -83,8 +77,7 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, with its operation or width where several share a
-shape. -/
+/-- A form: one instruction, with its operation or width where several share a shape. -/
 inductive Form where
   | reg (op : RegOp)
   | mvn | msub | addImm | subImm | cmp | cmpImm | movz | movk | cset
@@ -184,8 +177,7 @@ def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
 def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
   pattern ||| cond.setWidth 32 ||| imm.setWidth 32 <<< 5
 
-/-- The scaled offset field of a load or store of `width` bytes, when the offset is a multiple of
-the width in reach. -/
+/-- The scaled offset field of a `width`-byte access, for an offset such a multiple in reach. -/
 def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
   if offset % width.bytes = 0 then immField 12 (offset / width.bytes) else none
 
@@ -219,8 +211,7 @@ def encodeInstr : Instr → Option (BitVec 32)
   | .ret => some Form.ret.pattern
   | .svc => some Form.svc.pattern
 
-/-- The word of a machine instruction, or `none` when it has none. A branch's field holds its
-offset in words from the instruction. -/
+/-- The word of a machine instruction, if any; a branch's field holds its offset in words. -/
 def encode : MachInstr → Option (BitVec 32)
   | .plain instr => encodeInstr instr
   | .bRel offset => (scaledField 4 25 offset).map (packB26 Form.b.pattern)

@@ -14,9 +14,7 @@ The loader model reads the same segments back from the file's program headers.
 
 namespace Millipede.Obj
 
-/-- A segment of an image: bytes placed at an address, with the permissions of its kind. Its
-memory size may exceed its file bytes, and the rest of it is zero, which is how `bss` is
-loaded. This is data. -/
+/-- A segment of an image: bytes at an address, with its kind's permissions. This is data. -/
 structure Segment where
   /-- the kind whose permissions the segment is mapped with -/
   kind : SectionKind

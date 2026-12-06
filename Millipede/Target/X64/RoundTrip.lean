@@ -42,8 +42,7 @@ theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
     rw [UInt8.toNat_ofNat', show 256 ^ (count + 1) = 256 * 256 ^ count by
       rw [Nat.pow_succ, Nat.mul_comm], Nat.mod_mul]
 
-/-- Reading back the two's complement bytes of an integer that fits one or four bytes gives
-it. -/
+/-- Reading back the two's complement bytes of an integer that fits one or four bytes gives it. -/
 theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     (hc : count = 1 ∨ count = 4) (fits : fitsSigned (8 * count) value) :
     readSigned count (leSigned count value ++ rest) = some { value, rest } := by
@@ -52,8 +51,7 @@ theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
       Parsed.mk.injEq, and_true] <;> split <;> omega
 
-/-- The fields of a ModRM byte read back, when the mode fits two bits and the reg and rm fields
-three each. -/
+/-- A ModRM byte's fields read back, when the mode fits two bits and reg and rm three each. -/
 theorem modrm_fields {mode reg rm : Nat} (modeLt : mode < 4) (regLt : reg < 8) (rmLt : rm < 8) :
     (modrm mode reg rm).toNat / 64 = mode ∧ (modrm mode reg rm).toNat / 8 % 8 = reg ∧
       (modrm mode reg rm).toNat % 8 = rm := by
@@ -165,8 +163,7 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   notRex : op.toNat / 16 ≠ 4
   /-- the opcode byte is not the operand-size prefix -/
   not66 : op.toNat ≠ 0x66
-  /-- the first byte is not the `0x31` of `div`, because a REX.W prefix comes first or the opcode
-  is another -/
+  /-- the first byte is not the `0x31` of `div`: REX.W comes first or the opcode differs -/
   notDiv : op.toNat ≠ 0x31 ∨ pre.w = 1
 
 /-- `Prefix.DecodesAt` as its facts, so that `simp` proves it as a side condition. -/
@@ -176,8 +173,7 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩, fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
     h.2.2.2.2.2⟩⟩
 
-/-- The prefixes of an instruction read back, when the reading stops at the opcode's first
-byte. -/
+/-- The prefixes of an instruction read back, when the reading stops at the opcode's first byte. -/
 theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (stops : pre.DecodesAt op) :
     readPrefixes (pre.bytes ++ op :: tail) =
@@ -335,8 +331,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
       -- the byte registers `spl` to `dil` force a REX prefix, which the decoder asks for
       intro hneeds hnot <;> simp [hneeds] at hnot
 
-/-- An instruction without prefixes decodes as its opcode, when it does not start with the `0x31`
-of `div`. -/
+/-- An instruction without prefixes decodes as its opcode, unless it starts with `div`'s `0x31`. -/
 theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8)
     (decodes : Prefix.DecodesAt {} op) :
     decodeParsed (op :: tail) =
@@ -344,8 +339,7 @@ theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8)
         (op :: tail) :=
   decodeParsed_prefix {} op tail decodes
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction and the bytes after it. -/
+/-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and the bytes after. -/
 theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decodeParsed (bytes ++ rest) = some { value := instr, rest } := by
@@ -369,8 +363,7 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex,
       readSigned_leSigned, *]
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction and the number of its bytes. -/
+/-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and its length. -/
 theorem decode_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decode (bytes ++ rest) = some { instr, length := bytes.length } := by

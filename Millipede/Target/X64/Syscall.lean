@@ -6,16 +6,11 @@ public import Millipede.Compile.Syscall
 /-!
 # Linux system calls on x86-64
 
-The model of the Linux system calls that the machine semantics in `Millipede.Target.X64.Sem`
-makes at a `syscall` instruction. The number is in `rax` and the arguments are in `rdi`, `rsi`,
-`rdx`, `r10`, `r8` and `r9`, as many as the call takes. The call reads and writes memory as the
-shared `SyscallSpec` says, the oracle answers it, and its result goes to `rax`. The kernel
-returns with `rcx` holding the address of the next instruction and `r11` holding the flags, and
-the model leaves `r11` undefined, because it does not model every flag.
-
-Only `read`, `write`, `exit` and `exit_group` are modelled, and any other number is stuck. `exit`
-and `exit_group` record their event and end the run with the low byte of their argument as the
-status.
+The model of the Linux system calls that the machine makes at a `syscall` instruction. The number
+is in `rax` and the arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`. The call reads and
+writes memory as the shared `SyscallSpec` says, and its result goes to `rax`. The kernel returns
+with `rcx` holding the next instruction's address and `r11` the flags, which the model leaves
+undefined. Only `read`, `write`, `exit` and `exit_group` are modelled.
 -/
 
 @[expose] public section

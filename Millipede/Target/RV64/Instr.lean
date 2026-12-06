@@ -7,15 +7,9 @@ public import Millipede.Compile.FlatSyntax
 # RISC-V 64 instructions
 
 The subset of RV64IM instructions that the selector emits, with symbolic branch targets and call
-symbols. Every instruction works on 64-bit registers except the loads and stores of fewer bytes,
-and none is compressed, so every instruction is one 32-bit word. The encoder in
-`Millipede.Target.RV64.Encode` gives the word of each instruction, and the semantics in
-`Millipede.Target.RV64.Sem` gives its effect.
-
-Register `zero` reads as 0 and ignores writes, and every one of the 32 register numbers names a
-register, so a register field has one meaning in every operand position. An immediate is a
-signed number, as the instruction sign-extends it, and the encoder refuses one its field cannot
-hold.
+symbols, on 64-bit registers except the loads and stores of fewer bytes, none compressed. Register
+`zero` reads as 0 and ignores writes, and an immediate is a signed number, as the instruction
+sign-extends it.
 -/
 
 @[expose] public section
@@ -87,8 +81,7 @@ inductive Instr where
   | imm (op : ImmOp) (dst src : Reg) (imm : Int)
   /-- `slli dst, src, shamt` with `shamt` below 64 -/
   | slli (dst src : Reg) (shamt : Nat)
-  /-- `lui dst, imm`: `dst := imm * 4096`, sign-extended from 32 bits, with `imm` a signed
-  20-bit number -/
+  /-- `lui dst, imm`: `dst := imm * 4096`, sign-extended from 32 bits, `imm` signed 20-bit -/
   | lui (dst : Reg) (imm : Int)
   /-- the zero-extending load of `width` bytes at `base + offset`: `lbu`, `lhu`, `lwu` or `ld` -/
   | load (width : Flat.Width) (dst base : Reg) (offset : Int)

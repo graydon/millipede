@@ -5,21 +5,17 @@ public import Millipede.Target.X64.Instr
 /-!
 # The x86-64 encoder
 
-The encoder gives the bytes of one machine instruction, choosing the shortest form of each
-immediate, displacement and jump offset. A machine instruction, `MachInstr`, is an `Instr` whose
-jumps and calls carry an offset from the instruction's own address in place of a label or a
-symbol, so its bytes are fixed. `encode` refuses a label, a symbolic jump or call, and an
-immediate, displacement or offset that no form of the instruction can hold, so every instruction
-it accepts has exactly one encoding.
+The encoder gives the bytes of one machine instruction, `MachInstr`, choosing the shortest form of
+each immediate, displacement and jump offset. `encode` refuses a label, a symbolic jump or call,
+and a number that no form can hold, so every instruction it accepts has exactly one encoding.
 -/
 
 @[expose] public section
 
 namespace Millipede.X64
 
-/-- A machine instruction: a plain instruction, or a jump, call or address computation whose target
-is given as an offset from the address of the instruction's first byte. A `plain` instruction is
-never a label, jump, call or `leaSym`. -/
+/-- A machine instruction: a plain instruction, never a label, jump, call or `leaSym`, or a jump,
+call or address computation to an offset from the instruction's first byte. -/
 inductive MachInstr where
   /-- an instruction other than a label, jump or call -/
   | plain (instr : Instr)
@@ -82,10 +78,9 @@ def modrm (mode reg rm : Nat) : UInt8 := UInt8.ofNat (64 * mode + 8 * reg + rm)
 /-- The SIB byte that a base of `rsp` or `r12` needs, which names the base with no index. -/
 def sibBytes (base : Reg) : List UInt8 := if base.lo = 4 then [0x24] else []
 
-/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in
-the reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a
-base of `rbp` or `r13` always takes a displacement, because the shorter forms mean something
-else. -/
+/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in the
+reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a base of
+`rbp` or `r13` always takes a displacement, because the shorter forms mean something else. -/
 def memBytes (reg : Nat) (mem : Mem) : Option (List UInt8) :=
   if mem.disp = 0 && mem.base.lo != 5 then
     some (modrm 0 reg mem.base.lo :: sibBytes mem.base)
@@ -147,8 +142,7 @@ def encodeAluImm (op : AluOp) (dst : Reg) (imm : Int) : Option (List UInt8) :=
       some (regForm { w := 1 } [0x81] op.ext dst ++ leSigned 4 imm)
   else none
 
-/-- The bytes of a plain instruction, or `none` for a label, a symbolic jump or call, or an
-operand out of range. -/
+/-- A plain instruction's bytes, or `none` for a label, symbolic jump or call, or bad operand. -/
 def encodeInstr : Instr → Option (List UInt8)
   | .movRR dst src => some (regForm { w := 1, r := src.hi } [0x89] src.lo dst)
   | .movRI dst imm => encodeMovImm dst imm

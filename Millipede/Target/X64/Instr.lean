@@ -6,9 +6,7 @@ public import Std.Tactic.Do
 # x86-64 instructions
 
 The subset of x86-64 instructions that the selector emits, with symbolic jump targets and call
-symbols. The encoder in `Millipede.Target.X64.Encode` gives their bytes, choosing the shortest
-form of each immediate and displacement, and the semantics in `Millipede.Target.X64.Sem` gives
-their effect. Every instruction operates on 64-bit operands unless its name says otherwise.
+symbols. Every instruction operates on 64-bit operands unless its name says otherwise.
 -/
 
 @[expose] public section

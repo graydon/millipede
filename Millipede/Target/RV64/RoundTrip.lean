@@ -7,15 +7,10 @@ meta import Std.Tactic.BVDecide.Reflect
 /-!
 # The decoder inverts the encoder
 
-`decode_encode` says that decoding the word of an encoded machine instruction gives the
-instruction back, and `decode_encodeBytes` says the same of its four bytes followed by any
-others, so the bytes the encoder writes run in `Millipede.Target.RV64.Sem` as the instruction it
-was given.
-
-`decodeWord_of_matches` finds the form of a word, because no two forms match one word, which
-`Form.all_apart` checks by `decide`. The lemmas on each shape's packing, proved by `bv_decide`,
-say that a packed word matches its form and that its fields read back, the scattered immediates
-gathered whole.
+`decode_encode` says that decoding the word of an encoded machine instruction gives it back, and
+`decode_encodeBytes` says the same of its four bytes followed by any others.
+`decodeWord_of_matches` finds the form of a word, because no two forms match one word
+(`Form.all_apart`), and each shape's lemmas, by `bv_decide`, read the fields back.
 -/
 
 @[expose] public section
@@ -34,8 +29,7 @@ theorem Form.free {form : Form} {shape : Shape} (hs : form.shape = shape) :
     form.pattern &&& shape.fields = 0 := by
   subst hs; cases form <;> (try rename_i x; cases x) <;> decide
 
-/-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads
-it. -/
+/-- A word that holds a form's pattern in the bits its shape fixes decodes as that form reads it. -/
 theorem decodeWord_of_matches {word : BitVec 32} (form : Form) {shape : Shape}
     (hs : form.shape = shape) (holds : word &&& shape.mask = form.pattern) :
     decodeWord word = some (form.read word) := by
@@ -145,8 +139,7 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
   case ret => subst h; exact decodeWord_of_matches .ret rfl (by decide)
   case ecall => subst h; exact decodeWord_of_matches .ecall rfl (by decide)
 
-/-- **The decoder inverts the encoder.** Decoding the word of an encoded machine instruction
-gives the instruction back. -/
+/-- **The decoder inverts the encoder.** Decoding an encoded instruction's word gives it back. -/
 theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
     decodeWord word = some instr := by
   cases instr <;> simp only [encode, Option.map_eq_some_iff] at h
@@ -163,8 +156,7 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     simp [decodeWord_of_matches (.branch cond) rfl holds, Form.read, rs1, rs2, ri,
       Reg.ofBits_bits, scaledField_toInt hi]
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction back. -/
+/-- Decoding the bytes of an encoded instruction, followed by any bytes, gives it back. -/
 theorem decode_encodeBytes {instr : MachInstr} {bytes : List UInt8}
     (h : encodeBytes instr = some bytes) (rest : List UInt8) :
     decode (bytes ++ rest) = some instr := by

@@ -26,8 +26,7 @@ follows from the function's Core signature by `CEntry.ofSig`.
 
 namespace Millipede.X64
 
-/-- The four flags the subset reads and writes. A flag is `none` when its value is undefined.
-This is data. -/
+/-- The four flags the subset uses, each `none` when undefined. This is data. -/
 structure Flags where
   /-- the zero flag -/
   zf : Option Bool
@@ -81,9 +80,8 @@ structure CEntry where
   function returns in `rax` -/
   hiddenResult : Bool := false
 
-/-- The entry at `addr` of the C function `symbol` with Core signature `sig`, whose buffers,
-argument words and result follow from the signature by the C convention, or the refusal of a
-signature that cannot cross a call. -/
+/-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
+convention, or the refusal of a signature that cannot cross a call. -/
 def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
   let conv ← Lower.Convention.ofSig .w64 sig
   return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
@@ -125,8 +123,7 @@ def setRegOpt (state : MachState) (reg : Reg) (value : Option (BitVec 64)) : Mac
 def anyUndef (state : MachState) (addr count : Nat) : Bool :=
   (List.range count).any fun i => state.undef (addr + i)
 
-/-- The state with the bytes of `[addr, addr + count)` defined, or undefined when `undefined`
-holds. -/
+/-- The state with `[addr, addr + count)` defined, or undefined when `undefined` holds. -/
 def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachState :=
   { state with undef := fun a => if addr ≤ a ∧ a < addr + count then undefined else state.undef a }
 
@@ -175,8 +172,7 @@ def pushOpt (state : MachState) (value : Option (BitVec 64)) : Option MachState 
 def push (state : MachState) (value : BitVec 64) : Option MachState :=
   state.pushOpt (some value)
 
-/-- The word on top of the stack, which may be undefined, and the state after popping it. This is
-data. -/
+/-- The word on top of the stack, maybe undefined, and the state after popping it. This is data. -/
 structure Popped where
   /-- the word popped, or `none` when it is undefined -/
   value : Option (BitVec 64)
@@ -195,8 +191,7 @@ end MachState
 def resultFlags (result : BitVec 64) (cf overflow : Bool) : Flags :=
   { zf := some (result == 0), cf := some cf, sf := some result.msb, of := some overflow }
 
-/-- The result of a two-operand operation, `none` for `cmp`, which writes no register, and the
-flags it sets. This is data. -/
+/-- A two-operand operation's result, `none` for `cmp`, and the flags it sets. This is data. -/
 structure AluResult where
   /-- the value written to the destination, if any -/
   value : Option (BitVec 64)
@@ -254,8 +249,7 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   | .be => return (← flags.cf) || (← flags.zf)
   | .a => return !(← flags.cf) && !(← flags.zf)
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-jumps and calls are never plain. -/
+/-- The state after a plain instruction, never a label, jump or call, given the next address. -/
 def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .movRR dst src => do return { (state.setReg dst (← state.regs src)) with rip := next }
   | .movRI dst imm => return { (state.setReg dst (BitVec.ofNat 64 imm)) with rip := next }
@@ -338,14 +332,13 @@ def MachState.writeBuffers (state : MachState) (args : List Nat) : List Buffer �
       mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) }
     written.writeBuffers args bufs (out.drop buf.len)
 
-/-- The state after a call of the C function `entry`: one extern call against the oracle, with
-the argument words from the argument registers and then from the stack above `rsp`, then a
-return to `next` with the result in `rax`, the other caller-saved registers and the flags
-undefined, and the return address written below `rsp`. The answer's bytes fill the buffers the
-call writes, in order. Two result words return in `rax` and `rdx` as the number
-`rax + 2^64 * rdx`, and a hidden result pointer returns in `rax`. The event records the argument
-words as a system call's does, cut to `entry.argBytes`. The call is stuck unless `rsp` is 16-byte
-aligned. -/
+/-- The state after a call of the C function `entry`: one extern call against the oracle, with the
+argument words from the argument registers and then from the stack above `rsp`, then a return to
+`next` with the result in `rax`, the other caller-saved registers and the flags undefined, and the
+return address written below `rsp`. The answer's bytes fill the buffers the call writes, in order.
+Two result words return in `rax` and `rdx` as the number `rax + 2^64 * rdx`, and a hidden result
+pointer returns in `rax`. The event records the argument words as a system call's does, cut to
+`entry.argBytes`. The call is stuck unless `rsp` is 16-byte aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let rsp ← state.regs .rsp
@@ -375,8 +368,7 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
       else returned.setReg .rax (BitVec.ofNat 64 result)
     return { withResult with world := outcome.world, flags := Flags.undefined, rip := next }
 
-/-- The state after a machine instruction at `state.rip`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.rip`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain .syscall => do
     let effect ← linuxSyscall env.syscalls env.oracle state.world state.mem state.regs
@@ -415,8 +407,7 @@ def step (env : MachEnv) (state : MachState) : Option MachState := do
   let decoded ← fetch env state
   exec env state (state.rip + BitVec.ofNat 64 decoded.length) decoded.instr
 
-/-- How a run of the machine ends: the process exits, a step is stuck, or the steps allowed run
-out. Each carries the last state. -/
+/-- How a run ends: an exit, a stuck step, or no steps left, each with the last state. -/
 inductive RunEnd where
   | exited (state : MachState)
   | stuck (state : MachState)

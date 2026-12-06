@@ -5,11 +5,9 @@ public import Std.Tactic.Do
 /-!
 # Fixed-width instruction encodings
 
-The pieces of an encoder and decoder that instruction sets of 32-bit little-endian words share.
-An instruction set lists its forms in a `FormTable`, each form a pattern of fixed bits under a
-mask, with its fields in the bits the mask leaves out. `FormTable.find?_eq` says that when no two
-forms of the table can match one word, which `decide` checks on the patterns, the form found for
-a word that holds a form's pattern is that form.
+The pieces of an encoder and decoder that instruction sets of 32-bit words share. A `FormTable`
+lists the forms, each a pattern of fixed bits under a mask. `FormTable.find?_eq` says that when no
+two forms match one word, which `decide` checks, the form found for a word is the one it holds.
 -/
 
 @[expose] public section
@@ -70,8 +68,7 @@ theorem simmField_toInt {bits : Nat} {value : Int} {field : BitVec (bits + 1)}
     rw [Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
   · cases h
 
-/-- A branch offset that is a multiple of `scale`, counted in units of `scale` as a signed field
-of `bits + 1` bits, when it is in reach. -/
+/-- A branch offset that is a multiple of `scale`, in units of `scale` as `bits + 1` signed bits. -/
 def scaledField (scale : Int) (bits : Nat) (offset : Int) : Option (BitVec (bits + 1)) :=
   if offset % scale = 0 then simmField bits (offset / scale) else none
 
@@ -85,9 +82,7 @@ theorem scaledField_toInt {scale : Int} {bits : Nat} {offset : Int} {field : Bit
 
 /-! ## Form tables -/
 
-/-- The forms of an instruction set of 32-bit words: each form's pattern, the bits it fixes, and
-the list of every form in the order a decoder tries them. This is data, one value per
-instruction set. -/
+/-- The forms of an instruction set of 32-bit words. This is data, one per instruction set. -/
 structure FormTable (Form : Type) where
   /-- every form -/
   forms : List Form
@@ -123,8 +118,7 @@ theorem bits_apart (word mask other : BitVec 32) :
   simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
   cases word.getLsbD i <;> cases mask.getLsbD i <;> cases other.getLsbD i <;> simp
 
-/-- In a list of forms that are pairwise apart, a form whose pattern a word holds is the first one
-that matches. -/
+/-- Among forms pairwise apart, a form whose pattern a word holds is the first that matches. -/
 theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
     (holds : word &&& table.mask form = table.pattern form) :
     ∀ {forms : List Form}, forms.Pairwise table.Apart → form ∈ forms →
@@ -145,8 +139,7 @@ theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
       rw [List.find?_cons_of_neg (by simp [notFirst])]
       exact find?_of_holds table holds apart.2 inRest
 
-/-- **The form of a word.** When the forms of a table are pairwise apart, a word that holds the
-pattern of one of them is found as that form. -/
+/-- **The form of a word.** With forms pairwise apart, a word holding a form's pattern finds it. -/
 theorem find?_eq (table : FormTable Form) (apart : table.forms.Pairwise table.Apart)
     {word : BitVec 32} {form : Form} (mem : form ∈ table.forms)
     (holds : word &&& table.mask form = table.pattern form) : table.find? word = some form :=

@@ -10,12 +10,9 @@ public import Millipede.Backend.LinuxSyscall
 # The patterns a selector for a load-store machine shares
 
 The parts of selection that AArch64 and RISC-V write alike, over what a target supplies as a
-`SelKit`: its convention, its moves between spots, the code that saves and restores a register in
-a frame slot, and the code of its frame record, call and system call. A Lin location becomes a
-spot, a register or a word of the frame at an offset from the stack pointer. Calls, system calls,
-returns and the function's entry move several words at once with `parallelMoveGo`, breaking each
-cycle of moves with the first scratch register. The target writes the patterns of the other
-instructions itself.
+`SelKit`. A Lin location becomes a spot, a register or a frame word at an offset from the stack
+pointer. Calls, system calls, returns and the entry move words with `parallelMoveGo`, breaking
+cycles with the first scratch register. The target writes the other patterns itself.
 -/
 
 @[expose] public section
@@ -24,8 +21,7 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
-/-- Where a word lives while the selected code runs: a register, or the word of the frame at an
-offset from the stack pointer. -/
+/-- Where a word lives while the selected code runs: a register, or a frame word at an offset. -/
 inductive Spot (R : Type) where
   | reg (r : R)
   | slot (offset : Nat)
@@ -34,16 +30,14 @@ inductive Spot (R : Type) where
 /-- An immediate as a 64-bit word. -/
 def wordOf (value : Nat) : Nat := value % 2 ^ 64
 
-/-- A source brought into a register: the code that loads it and the register that then holds
-it. This is data. -/
+/-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg (R I : Type) where
   /-- the code that loads the source -/
   code : List I
   /-- the register that holds the source after the code -/
   reg : R
 
-/-- What a selector for a load-store machine with a frame record supplies to the shared patterns.
-This is data, one value per target. -/
+/-- What a load-store target supplies to the shared patterns. This is data, one per target. -/
 structure SelKit (R I : Type) where
   /-- the convention: argument, result, scratch and allocatable registers -/
   conv : RegConv R
@@ -62,12 +56,10 @@ structure SelKit (R I : Type) where
   moveSp : Bool → Nat → List I
   /-- the call of a symbol -/
   call : String → I
-  /-- the code that pushes the frame record and sets the frame pointer, and the code that pops
-  it and returns -/
+  /-- code to push the frame record and set the frame pointer, and to pop it and return -/
   pushRecord : List I
   popRecord : List I
-  /-- the code that puts a system call's native number in place, traps, and moves the result to
-  `scratch0` -/
+  /-- code to set a system call's native number, trap, and move the result to `scratch0` -/
   trap : Nat → List I
 
 /-- What every pattern of one function needs to know. This is data computed once per function. -/
@@ -101,8 +93,7 @@ namespace SelKit
 
 variable {R I : Type} [DecidableEq R] (kit : SelKit R I)
 
-/-- The register a pattern computes a result in: the destination's register, or `scratch0` when
-the destination is in memory. -/
+/-- The register a pattern computes in: the destination's, or `scratch0` for one in memory. -/
 def resultReg : Spot R → R
   | .reg r => r
   | .slot _ => kit.scratch0
@@ -144,11 +135,9 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
     kit.moveTo (.slot (8 * i)) src
   return stackArgCode ++ argCode ++ [kit.call sym] ++ resultCode
 
-/-- The pattern of a system call, whose number must be a constant that the machine model supports
-with as many arguments as the call passes. The registers of `saveOrder` other than the
-destination are kept in their save slots, the arguments move to their registers as one parallel
-move, and after the trap the result goes to the destination while the saved registers come
-back. -/
+/-- The pattern of a system call, whose number must be a constant the model supports. The registers
+of `saveOrder` other than the destination go to their save slots, the arguments move as one parallel
+move, and after the trap the result goes to the destination and the saved registers come back. -/
 def selectSyscall (ctx : SelCtx R) (args : List (Src (Spot R))) (dst : Spot R) :
     Except String (List I) := do
   let number ← match args.head? with
@@ -166,14 +155,12 @@ def selectSyscall (ctx : SelCtx R) (args : List (Src (Spot R))) (dst : Spot R) :
   return kept.flatMap (fun r => kit.storeSlot r (saveSlot r)) ++ argCode ++ kit.trap number ++
     kept.flatMap (fun r => kit.loadSlot r (saveSlot r)) ++ kit.moveTo dst (.loc (.reg kit.scratch0))
 
-/-- The epilogue: restore the saved registers, release the frame, pop the frame record and
-return. -/
+/-- The epilogue: restore the saved registers, release the frame, pop its record and return. -/
 def epilogue (frame : Frame R) : List I :=
   frame.savedRegs.zipIdx.flatMap (fun (r, i) => kit.loadSlot r (frame.bodyBytes + 8 * i)) ++
     kit.moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++ kit.popRecord
 
-/-- The pattern of a return: the result words to the result registers as one parallel move, then
-the epilogue. -/
+/-- A return: the results to the result registers as one parallel move, then the epilogue. -/
 def selectRet (ctx : SelCtx R) (vals : List (Src (Spot R))) : Except String (List I) := do
   if vals.length > kit.conv.results.length then ctx.refuse s!"a return of {vals.length} words"
   let code ← kit.parallelMove ((kit.conv.results.zip vals).map fun (r, src) => { dst := .reg r, src })
@@ -198,8 +185,7 @@ def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) 
     frame.savedRegs.zipIdx.flatMap (fun (r, i) => kit.storeSlot r (frame.bodyBytes + 8 * i)) ++
     paramCode
 
-/-- Whether a location is one selection accepts: a register that allocation may assign, or a
-spill slot of the frame. -/
+/-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
 def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
   | .reg r => kit.conv.allocatable.contains r
   | .stack n => n < fn.stackSlots

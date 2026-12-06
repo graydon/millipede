@@ -7,18 +7,12 @@ public import Millipede.Backend.Machine
 /-!
 # The AArch64 machine
 
-The model of the AArch64 machine that runs compiled code. One step fetches the four bytes at the
-program counter from executable memory, decodes one instruction of the subset and executes it.
-A step is stuck, `none`, when the bytes are not executable or not an instruction of the subset,
-when the program counter is not a multiple of four, when an access leaves the accessible memory,
-when an access through `sp` finds it not a multiple of 16, which faults on Linux, and when an
-instruction reads a register or flag whose value is undefined. Code proved not to get stuck
-therefore never depends on such a value.
-
-The model has no entries of C functions, so a call of C is a branch to an address with no code
-and is stuck. A system call is the shared Linux model `Backend.SyscallAbi.perform` with the
-registers `syscallAbi` names: the number is in `x8`, the arguments are in `x0` to `x5`, the result
-goes to `x0`, and the numbers are those of the kernel's generic table.
+The model of the AArch64 machine. One step fetches the four bytes at the program counter from
+executable memory, decodes one instruction and executes it. A step is stuck when the bytes are
+not executable or not an instruction of the subset, when an access leaves the accessible memory
+or goes through an `sp` that is not a multiple of 16, and when an instruction reads an undefined
+register or flag. A call of C is stuck. A system call is `Backend.SyscallAbi.perform` with the
+number in `x8`, the arguments in `x0` to `x5` and the result in `x0`.
 -/
 
 @[expose] public section
@@ -28,8 +22,7 @@ namespace Millipede.A64
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5]
 
-/-- How AArch64 Linux takes a system call: the number in `x8`, numbered by the generic table, and
-the arguments from `x0`. -/
+/-- How AArch64 Linux takes a system call: the generic number in `x8`, arguments from `x0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .x8, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
@@ -126,8 +119,7 @@ end MachState
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
 def wideMask (shift : Nat) : BitVec 64 := BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-branches and calls are never plain. -/
+/-- The state after a plain instruction, never a label, branch or call, given the next address. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     Instr → Option MachState
   | .reg op dst lhs rhs => do
@@ -164,8 +156,7 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | .label _ | .b _ | .bcond _ _ | .bl _ => none
 
-/-- The state after a machine instruction at `state.pc`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
   | .bRel offset => return { state with pc := state.pc + BitVec.ofInt 64 offset }
@@ -175,8 +166,7 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
   | .blRel offset =>
     return { state.setReg .x30 next with pc := state.pc + BitVec.ofInt 64 offset }
 
-/-- The instruction at the program counter, when it is aligned, its bytes are executable and they
-decode. -/
+/-- The instruction at the program counter, when it is aligned, executable and decodes. -/
 def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
   (env.fetchBytes state.mem state.pc).bind decode
 

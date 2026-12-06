@@ -7,18 +7,12 @@ public import Millipede.Backend.Machine
 /-!
 # The RISC-V 64 machine
 
-The model of the RV64IM machine that runs compiled code. One step fetches the four bytes at the
-program counter from executable memory, decodes one instruction of the subset and executes it.
-A step is stuck, `none`, when the bytes are not executable or not an instruction of the subset,
-when the program counter is not a multiple of four, when an access leaves the accessible memory,
-and when an instruction reads a register whose value is undefined. Code proved not to get stuck
-therefore never depends on such a value. Register `zero` always reads as 0 and a write to it is
-dropped.
-
-The model has no entries of C functions, so a call of C is a jump to an address with no code and
-is stuck. A system call is the shared Linux model `Backend.SyscallAbi.perform` with the registers
-`syscallAbi` names: the number is in `a7`, the arguments are in `a0` to `a5`, the result goes to
-`a0`, and the numbers are those of the kernel's generic table, as on AArch64.
+The model of the RV64IM machine. One step fetches the four bytes at the program counter from
+executable memory, decodes one instruction and executes it. A step is stuck when the bytes are
+not executable or not an instruction of the subset, when an access leaves the accessible memory,
+and when an instruction reads an undefined register. `zero` reads as 0 and ignores writes. A call
+of C is stuck. A system call is `Backend.SyscallAbi.perform` with the number in `a7`, the
+arguments in `a0` to `a5` and the result in `a0`.
 -/
 
 @[expose] public section
@@ -60,8 +54,7 @@ def Cond.eval (cond : Cond) (lhs rhs : BitVec 64) : Bool :=
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.a0, .a1, .a2, .a3, .a4, .a5]
 
-/-- How RISC-V Linux takes a system call: the number in `a7`, numbered by the generic table, and
-the arguments from `a0`. -/
+/-- How RISC-V Linux takes a system call: the generic number in `a7`, arguments from `a0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .a7, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
@@ -110,8 +103,7 @@ def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int)
 
 end MachState
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-jumps, branches and calls are never plain. -/
+/-- The state after a plain instruction, never a jump, branch, call or label. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     Instr → Option MachState
   | .reg op dst lhs rhs => do
@@ -133,8 +125,7 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | .label _ | .j _ | .branch _ _ _ _ | .call _ => none
 
-/-- The state after a machine instruction at `state.pc`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
   | .jalRel rd offset =>
@@ -143,8 +134,7 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     let holds := cond.eval (← state.get lhs) (← state.get rhs)
     return { state with pc := if holds then state.pc + BitVec.ofInt 64 offset else next }
 
-/-- The instruction at the program counter, when it is aligned, its bytes are executable and they
-decode. -/
+/-- The instruction at the program counter, when it is aligned, executable and decodes. -/
 def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
   (env.fetchBytes state.mem state.pc).bind decode
 
