@@ -228,11 +228,6 @@ result, so the proof reads it off the check. -/
 theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
     out.holds instrs = true := by
   unfold assemble at h
-  split at h
-  · cases h
-  · split at h
-    · cases h
-      assumption
-    · cases h
+  split at h <;> (try split at h) <;> simp_all
 
 end Millipede.X64

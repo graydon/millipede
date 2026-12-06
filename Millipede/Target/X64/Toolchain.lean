@@ -62,14 +62,6 @@ round of its loop, the call of `step` included. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (12 + rootBytes / 8 + rootBytes % 8, 3)
 
-/-- The cost model of x86-64, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type the function being
-compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
-entry, exit and the moves of its arguments. The build checks that the code of every function is
-no longer than this allows for one pass over its body. -/
-def costModel (words : Nat) : Core.CostModel :=
-  { node := fun _ _ => 64 + 16 * words, entry := 128 }
-
 /-- The number of instructions selection gives for an allocated function, labels left out. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
@@ -95,7 +87,7 @@ def linuxToolchain : Toolchain where
   entryStub := reactorObject
   stubStack := reactorStack
   stubSteps := reactorSteps
-  costModel := costModel
+  costModel := Backend.costModel
   codeLength := codeLength
   exits := fun call => match call.name with
     | .syscall number => linuxSyscallExits number

@@ -105,11 +105,6 @@ theorem data_below_saved (frame : Frame R) :
   simp only [bodyBytes, roundUp16]
   omega
 
-/-- The data block is 16-byte aligned when the stack pointer is. -/
-theorem dataOffset_aligned (frame : Frame R) : frame.dataOffset % 16 = 0 := by
-  simp only [dataOffset, roundUp16]
-  omega
-
 end Frame
 
 /-- The registers a location names, none for a stack slot. -/
