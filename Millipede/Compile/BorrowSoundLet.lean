@@ -111,23 +111,6 @@ theorem borrowExp_letIn {c : Check.Ctx} {loans : List Loan} {live : List Nat} {t
   rw [hn] at hV h
   exact ⟨tB, tV, hB, hV, h⟩
 
-/-- The checker's state at a `let`'s body, as `cvisits` gives it. -/
-theorem cvisits_letIn (ctx : Ctx) (g : Ghost) (ty : Ty) (bound body : Exp) (st : State)
-    {tB : List Target}
-    (hB : borrowExp g.borrowCtx g.loans (g.liveAfter ++ usedLevels (g.ctx.push ty .local) body)
-      bound = .ok tB) :
-    cvisits ctx g (.letIn ty bound body) st =
-      ⟨⟨.letIn ty bound body, st⟩, g⟩ ::
-        cvisits ctx { g with liveAfter := g.liveAfter ++ usedLevels (g.ctx.push ty .local) body }
-          bound st.tick ++
-        match bound.eval ctx st.tick with
-        | some ⟨.normal v, st'⟩ =>
-          cvisits ctx (g.pushed ⟨ty, .local, tB, v⟩) body (st'.push v)
-        | _ => [] := by
-  rw [cvisits]
-  simp only [hB, Except.toOption, Option.getD_some]
-  rfl
-
 /-- A `let` keeps the invariant when its bound term and its body do: the bound term runs with
 the body's variables live after it, its value is pushed as the new variable with the places it
 points at as loans, and the body's value is pushed in place of the variable when the body
@@ -168,8 +151,8 @@ theorem letIn_keeps (ctx : Ctx) (ty : Ty) (bound body : Exp) (hkb : Keeps ctx bo
     simp only [gb, List.mem_append, List.mem_singleton] at hx ⊢
     exact .inl hx
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
-  · rw [cvisits_letIn ctx g ty bound body st hB] at hcv
-    simp only [List.mem_cons, List.mem_append] at hcv
+  · rw [cvisits] at hcv
+    simp only [hB, Except.toOption, Option.getD_some, List.mem_cons, List.mem_append] at hcv
     rcases hcv with (rfl | hcv) | hcv
     · exact good_iff.mpr hgood
     · exact hvisB cv hcv
@@ -305,16 +288,12 @@ theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : Keep
       refine ⟨hgood.inv.tick.pushRefFree hpay
         (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using hfree) hpty) .payload _ ?_,
         htyA, ⟨tk, hbk⟩⟩
-      intro x hx hlt
-      simp only [List.mem_append] at hx ⊢
-      rcases hx with hx | hx
-      · exact .inl hx
-      · right
-        simp only [usedLevels, List.mem_append]
-        right
-        refine usedArms_at hat x ?_
-        rw [usedLevels_congr arm (c' := g.ctx.push pty .payload) (by simp [Check.Ctx.push])]
-        exact hx
+      intro x hx _
+      simp only [Ghost.pushVar, List.mem_append] at hx
+      rw [usedLevels_congr arm (c := g.ctx.push pty .payload) (c' := g.ctx.push .unit .payload)
+        rfl] at hx
+      simp only [usedLevels, List.mem_append]
+      exact hx.imp_right fun hx => .inr (usedArms_at hat x hx)
     obtain ⟨hvis, hpost⟩ := keepsArms_at hka hat _ _ (callsRefFree_of_sub
       (fun s hs => by simp only [Exp.callees]; exact callees_at hat s hs) hcalls)
       (good_iff.mpr hgoodA)
@@ -325,30 +304,17 @@ theorem matchEnum_keeps (ctx : Ctx) (scrut : Place) (arms : ExpList) (hka : Keep
     exact ⟨_, _, hesc, hsub⟩
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · rw [cvisits] at hcv
-    simp only [hpt, List.mem_cons] at hcv
+    simp only [hpt, List.mem_cons, cvisitArm_eq] at hcv
     rcases hcv with rfl | hcv
     · exact good_iff.mpr hgood
-    · split at hcv
-      · rename_i path hres
-        split at hcv
-        · rename_i tag payload hget
-          rw [cvisitArm_eq] at hcv
-          split at hcv
-          · rename_i arm hat
-            exact (harm path tag payload hres hget arm hat).1 cv hcv
-          · simp at hcv
-        · simp at hcv
-      · simp at hcv
-  · simp only [Exp.eval] at hout
-    split at hout
-    · rename_i path hres
-      split at hout
-      · rename_i tag payload hget
-        rw [evalArm_eq] at hout
-        simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hout
-        obtain ⟨o, ⟨arm, hat, hev⟩, rfl⟩ := hout
-        exact (harm path tag payload hres hget arm hat).2 o hev
-      · simp at hout
-    · simp at hout
+    repeat' split at hcv
+    all_goals first | exact (harm _ _ _ ‹_› ‹_› _ ‹_›).1 cv hcv | simp at hcv
+  · simp only [Exp.eval, evalArm_eq] at hout
+    repeat' split at hout
+    all_goals first | simp at hout; done | skip
+    simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at hout
+    obtain ⟨o, ⟨arm, hat, hev⟩, rfl⟩ := hout
+    exact (harm _ _ _ ‹_› ‹_› arm hat).2 o hev
+
 
 end Millipede.Borrow.NoAlias
