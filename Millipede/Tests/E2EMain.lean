@@ -6,8 +6,8 @@ public import Millipede.Object.Emit
 /-!
 # The `millipede-e2e` command
 
-`millipede-e2e DIR` builds each program of `Tests.E2E.programs` for x86-64 Linux with
-`Link.build` and writes, for a program `p`, the executable `DIR/p`, its relocatable objects
+`millipede-e2e DIR` links each program of `Tests.E2E.programs` for x86-64 Linux from its units,
+each compiled on its own by `Driver.compileUnit`, with `Link.linkUnits`, and writes, for a program `p`, the executable `DIR/p`, its relocatable objects
 `DIR/p.0.o`, `DIR/p.1.o` and so on in link order, `DIR/p.expect`, which holds the exit status
 the program must end with, and `DIR/p.out`, which holds the output it must write. A program the build refuses is reported with the build's message,
 and the command then exits with status 1. `scripts/test-e2e.sh` runs the command and checks the
@@ -16,10 +16,11 @@ files.
 
 open Millipede
 
-/-- Build one program into `dir`, or report why the build refuses it. -/
-def buildInto (dir : System.FilePath) (program : Link.Program) (expected : Tests.E2E.Expected) :
-    IO Bool := do
-  match Link.build X64.linuxToolchain program with
+/-- Link one program into `dir`, or report why a compile or the link refuses it. -/
+def buildInto (dir : System.FilePath) (test : Tests.E2E.TestProgram)
+    (expected : Tests.E2E.Expected) : IO Bool := do
+  let program := test.entry
+  match test.units.bind fun units => Link.linkUnits X64.linuxToolchain units program with
   | .error message =>
     IO.eprintln s!"millipede-e2e: {program.name}: {message}"
     pure false

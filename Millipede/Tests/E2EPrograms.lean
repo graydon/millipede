@@ -7,20 +7,24 @@ meta import Millipede.Link.Program
 # Programs of the end-to-end test
 
 The programs that `scripts/test-e2e.sh` builds, runs on the host and checks, written as Core
-modules by hand. Each program's source reactor is run here under `Reactor.transition` with an
-oracle, and the guards check the events it emits and that it ends, so the test on the host
-compares the machine with a source behaviour that is known.
+modules by hand. Each module is compiled on its own by `Driver.compileUnit` against the
+declarations of the modules before it, and the units are linked by `Link.linkUnits`. Each
+program's source reactor is run here under `Reactor.transition` with an oracle, over meanings
+extended one module at a time, and the guards check the events it emits and that it ends, so the
+test on the host compares the machine with a source behaviour that is known.
 
 `countdown` keeps a word in its root. `init` sets it to 40, and each `step` adds one and, once
-the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps. `hello` keeps three bytes in its root, which
-`init` sets to `hi` and a newline, and its first `step` writes them to standard output and
-exits with status 0.
-The guards on `machineAgrees` build each program, load it with the loader model and run it on
-the machine model, and check that the run ends with the source's events and keeps the stack
-pointer within the build's bound. The guards on `stagesAccept` check that the premises of `Link.flat_realises` about the stages
-hold for every function of both programs, so the theorem is not vacuous on them. Seeding a bug in
-`Reactor.cutAtExit`, such as dropping the exiting event, makes the guard on its
-events fail.
+the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps.
+`hello` keeps three bytes in its root, which `init` sets to `hi` and a newline, and its first
+`step` writes them to standard output and exits with status 0. `bumper` calls a function of its
+own module, and `multi` is linked from three modules.
+
+The guards on `machineAgrees` link each program, load it with the loader model and run it on the
+machine model, and check that the run ends with the source's events and keeps the stack pointer
+within the link's bound. The guards on `stagesAccept` check that the premises of
+`Link.flat_realises` about the stages hold for every function of every module, so the theorem is
+not vacuous on them. Seeding a bug in `Reactor.cutAtExit`, such as dropping the exiting event,
+makes the guard on its events fail.
 -/
 
 @[expose] public section
@@ -28,6 +32,23 @@ events fail.
 namespace Millipede.Tests.E2E
 
 open Millipede.Core
+
+/-- A program of the test: its entry, its units, each compiled by `Driver.compileUnit` against
+the declarations of the units before it, and the source meanings of its functions, extended one
+module at a time in link order. This is data. -/
+structure TestProgram where
+  /-- the entry -/
+  entry : Link.ProgramEntry
+  /-- the units in link order, or the message of the compile that refused -/
+  units : Except String (List CompiledUnit)
+  /-- the source meanings under each oracle -/
+  meaning : Oracle → Core.Env
+
+/-- A program of one module that imports nothing. -/
+def TestProgram.single (entry : Link.ProgramEntry) (module : Core.Module) : TestProgram where
+  entry := entry
+  units := (Driver.compileUnit X64.linuxToolchain [] module).map ([·])
+  meaning oracle := Link.moduleEnv .w64 oracle (fun _ _ _ => none) module
 
 /-- `init` of `countdown`: `*root := 40`. -/
 def countdownInit : Core.Fn where
@@ -51,13 +72,14 @@ def countdownStep : Core.Fn where
     .ite (.var 0) (.atom .unit)
       (.letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.var 1]) (.atom .unit))
 
+/-- The one module of `countdown`. -/
+def countdownModule : Core.Module :=
+  { name := "countdown", fns := [countdownInit, countdownStep], imports := [] }
+
 /-- The program `countdown`, which exits with status 42 after two steps. -/
-def countdown : Link.Program where
-  name := "countdown"
-  modules := [{ name := "countdown", fns := [countdownInit, countdownStep], imports := [] }]
-  root := .u64
-  init := "countdown_init"
-  step := "countdown_step"
+def countdown : TestProgram :=
+  .single { name := "countdown", root := .u64, init := "countdown_init", step := "countdown_step" }
+    countdownModule
 
 /-- The place `(*root)[index]` of a byte array behind the reference in variable 0. -/
 def rootByte (index : Nat) : Place := .index (.deref (.var 0)) (.lit .usize index)
@@ -81,13 +103,13 @@ def helloStep : Core.Fn where
     .letIn .u64 (.call (.syscall 1) ⟨[.u64, .slice false .u8], .u64⟩ [.lit .u64 1, .var 0]) <|
     .letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.lit .u64 0]) (.atom .unit)
 
+/-- The one module of `hello`. -/
+def helloModule : Core.Module := { name := "hello", fns := [helloInit, helloStep], imports := [] }
+
 /-- The program `hello`, which writes `hi` and a newline and exits with status 0. -/
-def hello : Link.Program where
-  name := "hello"
-  modules := [{ name := "hello", fns := [helloInit, helloStep], imports := [] }]
-  root := .arr .u8 3
-  init := "hello_init"
-  step := "hello_step"
+def hello : TestProgram :=
+  .single { name := "hello", root := .arr .u8 3, init := "hello_init", step := "hello_step" }
+    helloModule
 
 /-- `bump`: `*p := *p + 1`. -/
 def bump : Core.Fn where
@@ -117,14 +139,196 @@ def bumperStep : Core.Fn where
     .ite (.var 0) (.atom .unit)
       (.letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.var 1]) (.atom .unit))
 
+/-- The one module of `bumper`. -/
+def bumperModule : Core.Module :=
+  { name := "bumper", fns := [bump, bumperInit, bumperStep], imports := [] }
+
 /-- The program `bumper`, whose `step` calls another function of its module, and which exits
 with status 42 after two steps. -/
-def bumper : Link.Program where
-  name := "bumper"
-  modules := [{ name := "bumper", fns := [bump, bumperInit, bumperStep], imports := [] }]
-  root := .u64
-  init := "bumper_init"
-  step := "bumper_step"
+def bumper : TestProgram :=
+  .single { name := "bumper", root := .u64, init := "bumper_init", step := "bumper_step" }
+    bumperModule
+
+/-! ## A program of three modules
+
+`multi` is linked from three modules, each compiled on its own against the declarations of the
+modules before it. `counter` defines `counter_bump` and the `inline` function `counter_done`.
+`twice` calls both through `counter`'s declarations: `twice_step` bumps the root twice and
+tells whether it has reached 42, with `counter_done` substituted from the body its declaration
+publishes. `multi` defines `init`, which sets the root to 37 and bumps it, and `step`, which
+calls `twice_step` and exits with the root's value once it is done, so the program exits with
+status 42 after two steps. -/
+
+/-- The signature of `counter_bump`. -/
+def bumpSig : Sig := ⟨[.ref true .u64], .unit⟩
+
+/-- The signature of `counter_done`. -/
+def doneSig : Sig := ⟨[.u64], .bool⟩
+
+/-- `counter_bump`: `*p := *p + 1`. -/
+def counterBump : Core.Fn where
+  name := "counter_bump"
+  sig := bumpSig
+  body :=
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    -- the old value is 0, the reference 1
+    .assign (.deref (.var 1)) (.bin .add .u64 (.var 0) (.lit .u64 1))
+
+/-- `counter_done`, marked `inline`: `41 < v`. -/
+def counterDone : Core.Fn where
+  name := "counter_done"
+  sig := doneSig
+  body := .bin .lt .u64 (.lit .u64 41) (.var 0)
+  inline := true
+
+/-- The module `counter`. -/
+def counterModule : Core.Module :=
+  { name := "counter", fns := [counterBump, counterDone], imports := [] }
+
+/-- `twice_step`: `counter_bump(p); counter_bump(p); counter_done(*p)`. -/
+def twiceStep : Core.Fn where
+  name := "twice_step"
+  sig := ⟨[.ref true .u64], .bool⟩
+  body :=
+    .seq (.letIn .unit (.call (.fn "counter_bump") bumpSig [.var 0]) (.atom .unit)) <|
+    .seq (.letIn .unit (.call (.fn "counter_bump") bumpSig [.var 0]) (.atom .unit)) <|
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    -- the value is 0, the reference 1
+    .call (.fn "counter_done") doneSig [.var 0]
+
+/-- The module `twice`, which imports `counter_bump` and `counter_done`. -/
+def twiceModule : Core.Module :=
+  { name := "twice", fns := [twiceStep],
+    imports := [("counter_bump", bumpSig), ("counter_done", doneSig)] }
+
+/-- `init` of `multi`: `*root := 37; counter_bump(root)`. -/
+def multiInit : Core.Fn where
+  name := "multi_init"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body :=
+    .seq (.assign (.deref (.var 0)) (.atom (.lit .u64 37)))
+      (.letIn .unit (.call (.fn "counter_bump") bumpSig [.var 0]) (.atom .unit))
+
+/-- `step` of `multi`: `if twice_step(root) then exit(*root) else ()`. -/
+def multiStep : Core.Fn where
+  name := "multi_step"
+  sig := ⟨[.ref true .u64], .unit⟩
+  body :=
+    .letIn .bool (.call (.fn "twice_step") twiceStep.sig [.var 0]) <|
+    -- the test is 0, the reference 1
+    .ite (.var 0)
+      (.letIn .u64 (.read (.deref (.var 1))) <|
+        .letIn .u64 (.call (.syscall 60) ⟨[.u64], .u64⟩ [.var 0]) (.atom .unit))
+      (.atom .unit)
+
+/-- The module `multi`, which imports `counter_bump` and `twice_step`. -/
+def multiModule : Core.Module :=
+  { name := "multi", fns := [multiInit, multiStep],
+    imports := [("counter_bump", bumpSig), ("twice_step", twiceStep.sig)] }
+
+/-- The unit of `counter`, which imports nothing. -/
+def counterUnit : Except String CompiledUnit :=
+  Driver.compileUnit X64.linuxToolchain [] counterModule
+
+/-- The unit of `twice`, compiled against `counter`'s interface alone. -/
+def twiceUnit : Except String CompiledUnit := do
+  let counter ← counterUnit
+  Driver.compileUnit X64.linuxToolchain counter.interface.exports twiceModule
+
+/-- The unit of `multi`, compiled against the interfaces of `counter` and `twice`. -/
+def multiUnit : Except String CompiledUnit := do
+  let counter ← counterUnit
+  let twice ← twiceUnit
+  Driver.compileUnit X64.linuxToolchain (counter.interface.exports ++ twice.interface.exports)
+    multiModule
+
+/-- The program `multi`, linked from the three units, whose source meanings extend one module at
+a time in link order. -/
+def multi : TestProgram where
+  entry := { name := "multi", root := .u64, init := "multi_init", step := "multi_step" }
+  units := do return [← counterUnit, ← twiceUnit, ← multiUnit]
+  meaning oracle :=
+    let counter := Link.moduleEnv .w64 oracle (fun _ _ _ => none) counterModule
+    let twice := Link.moduleEnv .w64 oracle counter twiceModule
+    Link.moduleEnv .w64 oracle twice multiModule
+
+/-! ### Separate compilation
+
+`counter'` is `counter` with `counter_bump` written another way, which keeps every declaration of
+the module as it was. Compiling `twice` against the interface of either gives the same bytes,
+because the compile of `twice` reads `counter` only through its declarations. Seeding a read of
+an imported body that its declaration does not publish, such as handing the inliner each
+`counter`'s own `counter_bump` as if it were marked `inline`, makes `separateCompileHolds` false.
+It also checks that the objects of the two `counter`s differ, so the comparison is not
+vacuous. -/
+
+/-- `counter_bump` written another way: `*p := 1 + *p`. -/
+def counterBump' : Core.Fn where
+  name := "counter_bump"
+  sig := bumpSig
+  body :=
+    .letIn .u64 (.read (.deref (.var 0))) <|
+    -- the old value is 0, the reference 1
+    .assign (.deref (.var 1)) (.bin .add .u64 (.lit .u64 1) (.var 0))
+
+/-- The module `counter` with `counter_bump` written another way. -/
+def counterModule' : Core.Module :=
+  { name := "counter", fns := [counterBump', counterDone], imports := [] }
+
+/-- What a caller can see of a declaration, compared field by field. The published bodies are
+compared by whether there is one, because both `counter`s publish the same `counter_done`. -/
+def declView (decl : Core.Decl) : String × Sig × Core.LinExpr × Nat × Bool × Bool :=
+  (decl.name, decl.sig, decl.cost, decl.stack, decl.bounded, decl.inlineBody.isSome)
+
+/-- Whether the two `counter`s have the same declarations, different objects, and give `twice`
+the same object. -/
+def separateCompileHolds : Bool :=
+  match Driver.compileUnit X64.linuxToolchain [] counterModule,
+      Driver.compileUnit X64.linuxToolchain [] counterModule' with
+  | .ok counter, .ok counter' =>
+    counter.interface.exports.map declView == counter'.interface.exports.map declView &&
+      counter.object != counter'.object &&
+      match Driver.compileUnit X64.linuxToolchain counter.interface.exports twiceModule,
+          Driver.compileUnit X64.linuxToolchain counter'.interface.exports twiceModule with
+      | .ok twice, .ok twice' => twice.object == twice'.object
+      | _, _ => false
+  | _, _ => false
+
+#guard separateCompileHolds
+
+/-- `twice` with its calls of `counter_bump` made at a signature that differs from the
+declaration's, `(u64) → Unit`. -/
+def twiceMismatched : Core.Module :=
+  { twiceModule with
+    fns := [{ twiceStep with
+      body := .letIn .unit (.call (.fn "counter_bump") ⟨[.u64], .unit⟩ [.lit .u64 0])
+        (.call (.fn "counter_done") doneSig [.lit .u64 0]) }],
+    imports := [("counter_done", doneSig)] }
+
+/-- `twice` calling `counter_reset`, which no declaration declares. -/
+def twiceUndeclared : Core.Module :=
+  { twiceModule with
+    fns := [{ twiceStep with
+      body := .letIn .unit (.call (.fn "counter_reset") bumpSig [.var 0])
+        (.call (.fn "counter_done") doneSig [.lit .u64 0]) }] }
+
+/-- The message with which the compile of a module against `counter`'s interface refuses it, or
+the empty string when it does not. -/
+def refusal (module : Core.Module) : String :=
+  match counterUnit with
+  | .error _ => ""
+  | .ok counter =>
+    match Driver.compileUnit X64.linuxToolchain counter.interface.exports module with
+    | .error message => message
+    | .ok _ => ""
+
+-- a call at a signature other than the declaration's is refused, naming caller and callee
+#guard (refusal twiceMismatched).startsWith "imports: twice_step calls counter_bump at a signature"
+-- a call of a symbol with no declaration is refused, naming caller and callee
+#guard (refusal twiceUndeclared).startsWith "imports: twice_step calls counter_reset"
+-- an import whose signature differs from its declaration's is refused
+#guard (refusal { twiceModule with imports := [("counter_bump", doneSig)] }).startsWith
+  "imports: the module imports counter_bump"
 
 /-- What the host must see of a program's run: its exit status and its output. This is data. -/
 structure Expected where
@@ -134,8 +338,8 @@ structure Expected where
   output : String
 
 /-- The programs of the test, each with what the host must see. -/
-def programs : List (Link.Program × Expected) :=
-  [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩), (bumper, ⟨42, ""⟩)]
+def programs : List (TestProgram × Expected) :=
+  [(countdown, ⟨42, ""⟩), (hello, ⟨0, "hi\n"⟩), (bumper, ⟨42, ""⟩), (multi, ⟨42, ""⟩)]
 
 /-- An oracle that answers every extern call with zero. -/
 def zeroOracle : Oracle := fun _ _ => ⟨0, []⟩
@@ -146,19 +350,19 @@ def linuxExits (call : ExternCall) : Bool :=
 
 /-- Run the source reactor of a program for at most `fuel` calls, collecting its events, and
 report whether it ended. -/
-def runReactor (program : Link.Program) : Nat → Link.Reactor.State → List Event × Bool
+def runReactor (program : TestProgram) : Nat → Link.Reactor.State → List Event × Bool
   | 0, _ => ([], false)
   | _, .ended _ => ([], true)
   | fuel + 1, state =>
-    match Link.Reactor.transition .w64 zeroOracle linuxExits program state with
+    match Link.Reactor.transition linuxExits (program.meaning zeroOracle) program.entry state with
     | none => ([], false)
     | some transition =>
       let rest := runReactor program fuel transition.next
       (transition.events ++ rest.1, rest.2)
 
 /-- The source reactor of a program from its start. -/
-def runFromStart (program : Link.Program) : Option (List Event × Bool) :=
-  (Link.Reactor.start .w64 program).map (runReactor program 10)
+def runFromStart (program : TestProgram) : Option (List Event × Bool) :=
+  (Link.Reactor.start .w64 program.entry).map (runReactor program 10)
 
 #guard runFromStart countdown =
   some ([{ call := { name := .syscall 60, args := [42], bytesIn := [] },
@@ -170,11 +374,10 @@ def runFromStart (program : Link.Program) : Option (List Event × Bool) :=
          { call := { name := .syscall 60, args := [0], bytesIn := [] },
            answer := { result := 0, bytesOut := [] } }], true)
 
-/-- Whether every function of a program's modules passes the stages that `Link.flat_realises`
-assumes of it: lowered, its linearized form accepted by the backend's passes, and the result
-accepted by selection and the assembler. -/
-def stagesAccept (program : Link.Program) : Bool :=
-  program.modules.all fun module =>
+/-- Whether every function of a module passes the stages that `Link.flat_realises` assumes of it:
+lowered, its linearized form accepted by the backend's passes, and the result accepted by
+selection and the assembler. -/
+def stagesAccept (module : Core.Module) : Bool :=
     match Lower.lower .w64 module with
     | .error _ => false
     | .ok flat => flat.fns.all fun flatFn =>
@@ -185,9 +388,12 @@ def stagesAccept (program : Link.Program) : Bool :=
         | .error _ => false
         | .ok instrs => (X64.assemble instrs).toOption.isSome
 
-#guard stagesAccept countdown
-#guard stagesAccept hello
-#guard stagesAccept bumper
+#guard stagesAccept countdownModule
+#guard stagesAccept helloModule
+#guard stagesAccept bumperModule
+#guard stagesAccept counterModule
+#guard stagesAccept twiceModule
+#guard stagesAccept multiModule
 
 /-- How the loader starts the test programs on the machine model: no load bias, and 64 KiB of
 stack below `0x7fff0000`, over a background of zero bytes. -/
@@ -220,19 +426,20 @@ def runMachine (env : X64.MachEnv) : Nat → X64.MachState → Nat → Nat → M
 
 /-- Build a program, load it and run it on the machine model with the oracle of the source runs,
 giving the run and the build's stack bound. -/
-def machineRun (program : Link.Program) : Option (MachineRun × Link.Build) := do
-  let built ← (Link.build X64.linuxToolchain program).toOption
+def machineRun (program : TestProgram) : Option (MachineRun × Link.Build) := do
+  let units ← program.units.toOption
+  let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
   let loaded ← (Loader.load loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop 0, built)
 
 /-- The number of calls of `init` and `step` the source reactor of a program makes before it
 ends, within `fuel` calls. -/
-def reactorCalls (program : Link.Program) : Nat → Link.Reactor.State → Nat
+def reactorCalls (program : TestProgram) : Nat → Link.Reactor.State → Nat
   | 0, _ => 0
   | _, .ended _ => 0
   | fuel + 1, state =>
-    match Link.Reactor.transition .w64 zeroOracle linuxExits program state with
+    match Link.Reactor.transition linuxExits (program.meaning zeroOracle) program.entry state with
     | none => 0
     | some transition => 1 + reactorCalls program fuel transition.next
 
@@ -240,8 +447,8 @@ def reactorCalls (program : Link.Program) : Nat → Link.Reactor.State → Nat
 example: the same events, the process ended, the stack pointer stayed within the stack bound,
 and the instructions stayed within the step bound for each call of `init` or `step`. This checks
 the conclusion of `Link.Headline.Holds` on one complete run. -/
-def machineAgrees (program : Link.Program) : Bool :=
-  match machineRun program, runFromStart program, Link.Reactor.start .w64 program with
+def machineAgrees (program : TestProgram) : Bool :=
+  match machineRun program, runFromStart program, Link.Reactor.start .w64 program.entry with
   | some (run, built), some (events, true), some start =>
     match built.stackBound, built.stepBound with
     | some stack, some step =>
@@ -254,5 +461,10 @@ def machineAgrees (program : Link.Program) : Bool :=
 #guard machineAgrees countdown
 #guard machineAgrees hello
 #guard machineAgrees bumper
+#guard machineAgrees multi
+
+#guard runFromStart multi =
+  some ([{ call := { name := .syscall 60, args := [42], bytesIn := [] },
+           answer := { result := 0, bytesOut := [] } }], true)
 
 end Millipede.Tests.E2E
