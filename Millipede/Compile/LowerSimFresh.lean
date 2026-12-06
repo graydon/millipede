@@ -319,6 +319,13 @@ theorem OnlyFresh.trans {width : Nat} {fst₀ fst₁ fst₂ : Flat.State width}
   ⟨fun n lt => (second.slots n lt).trans (first.slots n lt), second.dataAddr.trans first.dataAddr,
     second.mem.trans first.mem, second.world.trans first.world, second.cost.trans first.cost⟩
 
+/-- An operand whose slot was allocated before keeps its word through code that changes only
+temporaries. -/
+theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyFresh alloc fst fst')
+    {op : Flat.Operand} (below : ∀ k, op = .slot k → k < alloc.nextSlot) :
+    op.eval fst'.frame = op.eval fst.frame := by
+  cases op <;> simp_all [Flat.Operand.eval, h.slots]
+
 /-- Code that changes only temporaries keeps `Inv`, whose cells lie below the first free slot. -/
 theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) : Inv run
     scope alloc st fst' :=
