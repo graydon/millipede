@@ -1,0 +1,258 @@
+module
+
+public import Millipede.Meta
+open Millipede
+
+/-!
+# Tests of type indices, declared linearity, units, parents and constructors of several fields
+
+A door's state is a type index, so closing an open door and finishing a closed one prove as any
+function does, and passing an open door where a closed one is expected is refused. A door is
+linear, so using one twice, dropping one, or reading its field and then using it whole is
+refused. `replace` takes a linear token out of a structure and puts another in its place.
+Quantities in nanoseconds and microseconds, and in kibibytes and kilobytes, convert by exact
+factors and are refused when mixed, multiplied together or converted across dimensions. A field
+of a parent is read through `extends`, and an enum constructor of two fields is built and taken
+apart.
+
+The suite has caught a seeded bug: when `Moved.drop` in `Compile/Borrow.lean` rebuilt the state
+without the place a `replace` had read, every `replace` of a linear part was refused by the Core
+check. Each refusal below is a seeded breach of a rule; deleting its check from
+`Meta/Linear.lean` or `Meta/Quantity.lean` makes its `#guard_msgs` fail.
+-/
+
+set_option experimental.vcgen true
+
+@[expose] public section
+
+namespace MetaIndices
+
+/-- The meaning of a Core function on arguments in an environment without callees. -/
+def runCoreFn (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
+  Core.Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ f args []
+
+/-! ## Typestate -/
+
+inductive DoorState where
+  | opened
+  | closed
+
+structure Door (state : DoorState) where
+  handle : UInt64
+  deriving Linear, Data
+
+mp def openDoor (h : UInt64) : Door .opened := ⟨h⟩
+
+mp def closeDoor (d : Door .opened) : Door .closed := do
+  let ⟨h⟩ := d
+  ⟨h⟩
+
+mp def finish (d : Door .closed) : UInt64 := do
+  let ⟨h⟩ := d
+  h
+
+mp def cycle (h : UInt64) : UInt64 := finish (closeDoor (openDoor h))
+
+#check (cycle.denote_eq : cycle.DenoteEq)
+#check (cycle.safe : cycle.SafeGoal)
+#check (closeDoor.safe : closeDoor.SafeGoal)
+example : cycle 5 = some 5 := by with_unfolding_all decide
+-- every index has the Core type of the structure of one word, declared linear
+#check (Door.layout_ty : ∀ state, Data.ty (Door state) = .struct (.cons (.scalar .u64) .nil) true)
+
+/--
+error: this expression has type Door DoorState.opened, but Door DoorState.closed is expected
+-/
+#guard_msgs in
+mp def wrongState (h : UInt64) : UInt64 := finish (openDoor h)
+
+/-- error: `d` is used after it was moved -/
+#guard_msgs in
+mp def twice (d : Door .closed) : UInt64 := finish d +% finish d
+
+/-- error: the linear value of `d`, of type Door DoorState.closed, is never used -/
+#guard_msgs in
+mp def dropped (d : Door .closed) : UInt64 := 0
+
+/-- error: `d` is used after it was taken apart -/
+#guard_msgs in
+mp def peekThenUse (d : Door .closed) : UInt64 := do
+  let h := d.handle
+  h +% finish d
+
+/-- error: `d` is moved on one branch and not on the other, but a linear value is used the same on every path -/
+#guard_msgs in
+mp def oneBranch (c : Bool) (d : Door .closed) : UInt64 := do
+  let mut n : UInt64 := 0
+  if c then n := finish d
+  n
+
+/-- error: `Linear` is derived before `Data`, as in `deriving Linear, Data`, so that the Core type of `MetaIndices.Late` is linear -/
+#guard_msgs in
+structure Late where
+  x : UInt64
+  deriving Data, Linear
+
+/-! ## A file handle
+
+`closeFile` calls the world, so it has no normal form, and its safety rests on the interval
+analysis; the type of its argument still says the file is open. -/
+
+inductive FileState where
+  | opened
+  | closed
+
+structure File (state : FileState) where
+  fd : UInt64
+  deriving Linear, Data
+
+mp extern c "close" closeRaw (fd : UInt64) : UInt64
+
+#guard_msgs (drop warning) in
+mp def closeFile (f : File .opened) : UInt64 := do
+  let ⟨fd⟩ := f
+  closeRaw fd
+
+/-- error: this expression has type File FileState.closed, but File FileState.opened is expected -/
+#guard_msgs in
+mp def closeTwice (f : File .closed) : UInt64 := closeFile f
+
+/-! ## Taking a linear value out of a part -/
+
+structure Token where
+  serial : UInt64
+  deriving Linear, Data
+
+structure Holder where
+  tok : Token
+  count : UInt64
+  deriving Data
+
+mp def spend (t : Token) : UInt64 := do
+  let ⟨serial⟩ := t
+  serial
+
+mp def swapToken (h : &mut Holder) : UInt64 := do
+  let old := replace h.tok ⟨h.count⟩
+  spend old
+
+#check (swapToken.denote_eq : swapToken.DenoteEq)
+#check (swapToken.safe : swapToken.SafeGoal)
+
+/-- error: a linear value of type MetaIndices.Token is taken out of a part of `h` or a reference only by `let x := replace p e`, which puts `e` in its place -/
+#guard_msgs in
+mp def stealToken (h : &mut Holder) : UInt64 := spend h.tok
+
+/-- error: assigning a part of `h` drops its linear value; take the value out with `let x := replace p e` -/
+#guard_msgs in
+mp def overwrite (h : &mut Holder) : Unit := do
+  h.tok := ⟨1⟩
+
+/-! ## Units of measure -/
+
+inductive Dim where
+  | time
+  | bytes
+
+abbrev ns : Measure Dim := ⟨.time, 1⟩
+abbrev us : Measure Dim := ⟨.time, 1000⟩
+abbrev ms : Measure Dim := ⟨.time, 1000000⟩
+abbrev B : Measure Dim := ⟨.bytes, 1⟩
+abbrev KiB : Measure Dim := ⟨.bytes, 1024⟩
+abbrev kB : Measure Dim := ⟨.bytes, 1000⟩
+
+mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
+
+mp def nsToMs (t : Q ns) : Q ms := Q.conv t
+
+mp def deadline (now : Q ns) (timeout : Q us) requires timeout.val.toNat ≤ 18446744073709551 :
+    Q ns := now +% usToNs timeout
+
+mp def expired (now : Q ns) (due : Q ns) : Bool := due ≤ now
+
+mp def ticks (span : Q us) (step : Q us) requires step.val ≠ 0 : UInt64 := span / step
+
+mp def triple (t : Q ns) : Q ns := 3 *% t
+
+mp def kibToBytes (n : Q KiB) requires n.val.toNat < 2 ^ 50 : Q B := Q.conv n
+
+mp def addSizes (a : Q kB) (b : Q kB) requires a.val.toNat + b.val.toNat < 2 ^ 64 : Q kB :=
+  a + b
+
+#check (deadline.safe : deadline.SafeGoal)
+#check (kibToBytes.safe : kibToBytes.SafeGoal)
+#check (addSizes.safe : addSizes.SafeGoal)
+#check (ticks.denote_eq : ticks.DenoteEq)
+example : (usToNs ⟨3⟩).map (·.val) = some 3000 := by with_unfolding_all decide
+example : (nsToMs ⟨2999999⟩).map (·.val) = some 2 := by with_unfolding_all decide
+example : (deadline ⟨5⟩ ⟨2⟩).map (·.val) = some 2005 := by with_unfolding_all decide
+-- a quantity is the structure of its word in Core, whatever its unit
+example : runCoreFn usToNs.core [.agg [.u64 4]] = some ⟨.agg [.u64 4000], [], []⟩ := by
+  with_unfolding_all decide
+
+/-- error: this combines a quantity in Q ns and one in Q us, whose units differ; convert one with `Q.conv` -/
+#guard_msgs in
+mp def mixTimes (a : Q ns) (b : Q us) : Q ns := a +% b
+
+/-- error: this compares a quantity in Q KiB and one in Q kB, whose units differ; convert one with `Q.conv` -/
+#guard_msgs in
+mp def mixSizes (a : Q KiB) (b : Q kB) : Bool := a < b
+
+/-- error: this expression has type Q ms, but Q ns is expected -/
+#guard_msgs in
+mp def passWrong (t : Q ms) : Bool := expired t t
+
+/-- error: the product of two quantities has no unit, because Millipede has no algebra of dimensions; multiply a quantity by a plain number -/
+#guard_msgs in
+mp def square (t : Q ns) : Q ns := t *% t
+
+/-- error: Q ms and Q KiB measure different dimensions, so no factor converts one into the other -/
+#guard_msgs in
+mp def timeToBytes (t : Q ms) : Q KiB := Q.conv t
+
+/-- error: no whole factor converts Q KiB into Q kB -/
+#guard_msgs in
+mp def inexact (n : Q KiB) : Q kB := Q.conv n
+
+/-! ## Parents and constructors of several fields -/
+
+structure Point where
+  x : UInt64
+  y : UInt64
+  deriving Data
+
+structure Pixel extends Point where
+  color : UInt8
+  deriving Data
+
+mp def pixelSum (p : &Pixel) : UInt64 := p.x +% p.y +% p.color.toUInt64
+
+mp def nudge (p : &mut Pixel) : Unit := do
+  p.x := p.x +% 1
+
+inductive Shape where
+  | dot
+  | rect (w h : UInt64)
+  deriving Data
+
+mp def area (s : &Shape) : UInt64 := do
+  match s with
+  | .dot => return 0
+  | .rect w h => return w *% h
+
+mp def square2 (n : UInt64) : Shape := .rect n n
+
+#check (pixelSum.denote_eq : pixelSum.DenoteEq)
+#check (nudge.denote_eq : nudge.DenoteEq)
+#check (area.denote_eq : area.DenoteEq)
+example : pixelSum ⟨⟨1, 2⟩, 3⟩ = some 6 := by with_unfolding_all decide
+example : area (.rect 3 4) = some 12 := by with_unfolding_all decide
+
+/-- error: `MetaIndices.Shape.rect` has 2 fields, but the pattern names 1 -/
+#guard_msgs in
+mp def badPattern (s : &Shape) : UInt64 := do
+  match s with
+  | .dot => return 0
+  | .rect w => return w
+
+end MetaIndices

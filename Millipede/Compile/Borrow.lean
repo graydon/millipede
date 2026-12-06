@@ -46,32 +46,63 @@ def level (ctx : Check.Ctx) (idx : Nat) : Nat := ctx.vars.length - 1 - idx
 
 /-! ## Linearity -/
 
+/-- The type of the variable at a level, if it is in scope. -/
+def typeAt (ctx : Check.Ctx) (lvl : Nat) : Option Ty :=
+  (ctx.vars[ctx.vars.length - 1 - lvl]?).map (·.ty)
+
 /-- Whether the variable at a level has a linear type. -/
 def linearAt (ctx : Check.Ctx) (lvl : Nat) : Bool :=
-  match ctx.vars[ctx.vars.length - 1 - lvl]? with
-  | some v => v.ty.isLinear
-  | none => false
+  ((typeAt ctx lvl).map Ty.isLinear).getD false
 
-/-- The moved variables, by level, on the path so far. -/
-abbrev Moved := List Nat
+/-- The variables used up on the path so far, by level, which is data: those moved, those taken
+apart by reading their fields, and the linear fields read out of those, by level and position. -/
+structure Moved where
+  /-- the variables moved or taken apart -/
+  vars : List Nat := []
+  /-- the variables taken apart -/
+  opened : List Nat := []
+  /-- the linear fields read out of variables taken apart -/
+  taken : List (Nat × Nat) := []
+  /-- the place a `replace` read, which the assignment that follows it may write -/
+  hole : Option Place := none
+
+/-- `m` without the variable at level `lvl`, whose scope has ended or which holds a value again. -/
+def Moved.drop (m : Moved) (lvl : Nat) : Moved :=
+  { m with vars := m.vars.filter (· != lvl), opened := m.opened.filter (· != lvl),
+           taken := m.taken.filter (·.1 != lvl) }
+
+/-- Whether the variable at level `lvl` holds no linear value left to use: it is not linear, or it
+was moved, or it was taken apart and each of its linear fields read. -/
+def Moved.used (ctx : Check.Ctx) (m : Moved) (lvl : Nat) : Bool :=
+  !linearAt ctx lvl || m.vars.contains lvl && (!m.opened.contains lvl ||
+    match typeAt ctx lvl with
+    | some (.struct fields _) =>
+      fields.toList.zipIdx.all fun (t, k) => !t.isLinear || m.taken.contains (lvl, k)
+    | _ => true)
 
 /-- Refuse a use of a moved variable. -/
 def notMoved (ctx : Check.Ctx) (moved : Moved) (idx : Nat) : Except String Unit :=
-  if moved.contains (level ctx idx) then .error s!"variable {idx} is used after it was moved"
+  if moved.vars.contains (level ctx idx) then .error s!"variable {idx} is used after it was moved"
   else .ok ()
 
+/-- Refuse moving the variable at level `lvl`, with index `idx`, inside a loop that it is bound
+outside of. `loopBase` is the level of the innermost loop's counter. -/
+def notOuter (loopBase : Option Nat) (lvl idx : Nat) : Except String Unit :=
+  match loopBase with
+  | some base =>
+    if lvl < base then .error s!"variable {idx} is linear, bound outside a loop and moved inside it"
+    else .ok ()
+  | none => .ok ()
+
 /-- Move the variable with index `idx` when its type is linear, and refuse a use of a moved
-variable. `loopBase` is the level of the innermost loop's counter, below which no linear
-variable may be moved. -/
+variable. -/
 def moveVar (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx : Nat) :
     Except String Moved := do
   notMoved ctx moved idx
   let lvl := level ctx idx
   if linearAt ctx lvl then
-    if let some base := loopBase then
-      if lvl < base then
-        throw s!"variable {idx} is linear, bound outside a loop and moved inside it"
-    return lvl :: moved
+    notOuter loopBase lvl idx
+    return { moved with vars := lvl :: moved.vars }
   else return moved
 
 /-- Move the variable of an atom. -/
@@ -86,11 +117,29 @@ def moveAtoms (ctx : Check.Ctx) (loopBase : Option Nat) :
   | moved, [] => .ok moved
   | moved, a :: as => do moveAtoms ctx loopBase (← moveAtom ctx loopBase moved a) as
 
-/-- Read a place: a linear value is moved, which only a whole variable may be, and any other
-read needs its root not to have been moved. -/
+/-- Read field `k`, of type `ty`, of the variable with index `idx`, which takes the variable
+apart: the variable is used up, and a linear field may be read once. -/
+def takeField (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (idx k : Nat) (ty : Ty) :
+    Except String Moved := do
+  let lvl := level ctx idx
+  unless moved.opened.contains lvl do notMoved ctx moved idx
+  if ty.isLinear && moved.taken.contains (lvl, k) then
+    throw s!"field {k} of variable {idx} is read twice"
+  notOuter loopBase lvl idx
+  return { moved with vars := lvl :: moved.vars, opened := lvl :: moved.opened,
+                      taken := if ty.isLinear then (lvl, k) :: moved.taken else moved.taken }
+
+/-- Read a place: a linear value is moved, which only a whole variable may be, a field of a
+variable of a linear structure declared linear, or a linear field, takes the variable apart, and
+any other read needs its root not to have been moved. -/
 def readPlace (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (p : Place) :
     Except String Moved := do
   let ty ← placeTy ctx p
+  if let .field (.var idx) k := p then
+    if let some (.struct fields linear) := typeAt ctx (level ctx idx) then
+      if (Ty.struct fields linear).isLinear &&
+          (linear || ty.isLinear || moved.opened.contains (level ctx idx)) then
+        return ← takeField ctx loopBase moved idx k ty
   if ty.isLinear then
     match p with
     | .var idx => moveVar ctx loopBase moved idx
@@ -99,11 +148,11 @@ def readPlace (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) (p : Pla
     notMoved ctx moved (placeRoot p)
     return moved
 
-/-- Refuse when a linear variable at one of the levels from `lowest` up has not been moved. -/
+/-- Refuse when a linear variable at one of the levels from `lowest` up has not been used. -/
 def allMovedFrom (ctx : Check.Ctx) (lowest : Nat) (moved : Moved) (what : String) :
     Except String Unit := do
   for lvl in List.range ctx.vars.length do
-    if lowest ≤ lvl && linearAt ctx lvl && !moved.contains lvl then
+    if lowest ≤ lvl && !moved.used ctx lvl then
       throw s!"the linear variable {ctx.vars.length - 1 - lvl} is not used before {what}"
 
 /-- The moved variables after both branches, which must agree when both finish normally. -/
@@ -111,19 +160,42 @@ def joinMoved (a b : Option Moved) : Except String (Option Moved) :=
   match a, b with
   | none, m | m, none => .ok m
   | some x, some y =>
-    if x.all y.contains && y.all x.contains then .ok (some x)
+    if x.vars.all y.vars.contains && y.vars.all x.vars.contains &&
+        x.opened.all y.opened.contains && y.opened.all x.opened.contains &&
+        x.taken.all y.taken.contains && y.taken.all x.taken.contains then .ok (some x)
     else .error "a linear variable is moved on one branch and not on the other"
 
-/-- End the scope of the innermost variable: it must have been moved if it is linear, and its
+/-- End the scope of the innermost variable: it must have been used if it is linear, and its
 level is forgotten. -/
 def endScope (ctx : Check.Ctx) (moved : Option Moved) : Except String (Option Moved) :=
   match moved with
   | none => .ok none
   | some m =>
     let lvl := ctx.vars.length - 1
-    if linearAt ctx lvl && !m.contains lvl then
-      .error "a linear variable is not used before the end of its scope"
-    else .ok (some (m.filter (· != lvl)))
+    if !m.used ctx lvl then .error "a linear variable is not used before the end of its scope"
+    else .ok (some (m.drop lvl))
+
+/-- A place under one more binder. -/
+def liftPlace : Place → Place
+  | .var idx => .var (idx + 1)
+  | .field base k => .field (liftPlace base) k
+  | .index base a => .index (liftPlace base) (match a with | .var i => .var (i + 1) | a => a)
+  | .deref base => .deref (liftPlace base)
+
+/-- Whether two places are the same path from the same variable. -/
+def samePlace : Place → Place → Bool
+  | .var i, .var j => i == j
+  | .field b k, .field c l => k == l && samePlace b c
+  | .index b a, .index c x => decide (a = x) && samePlace b c
+  | .deref b, .deref c => samePlace b c
+  | _, _ => false
+
+/-- The place that `let x := replace p e` reads and writes, if `bound` and `body` are the value
+and the body of such a `let`: `p` is read, then written under the new binder. -/
+def replacedPlace? (bound body : Exp) : Option Place :=
+  match bound, body with
+  | .read p, .seq (.assign q _) _ => if samePlace q (liftPlace p) then some p else none
+  | _, _ => none
 
 mutual
 /-- The moved variables after a term finishes normally, or `none` when it never does. -/
@@ -142,7 +214,14 @@ def linExp (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) : Exp →
   | .ctor _ _ payload => return some (← moveAtom ctx loopBase moved payload)
   | .call _ _ args => return some (← moveAtoms ctx loopBase moved args)
   | .letIn ty bound body => do
-    match ← linExp ctx loopBase moved bound with
+    -- `let x := replace p e` reads a place and writes it in one statement, so the place keeps a
+    -- value even when it is a linear part of a variable or a reference
+    let start ← match replacedPlace? bound body with
+      | some p => do
+        notMoved ctx moved (placeRoot p)
+        pure (some { moved with hole := some (liftPlace p) })
+      | none => linExp ctx loopBase moved bound
+    match start with
     | none => return none
     | some m =>
       let inner := ctx.push ty .local
@@ -151,12 +230,14 @@ def linExp (ctx : Check.Ctx) (loopBase : Option Nat) (moved : Moved) : Exp →
     match ← linExp ctx loopBase moved rhs with
     | none => return none
     | some m =>
-      if (← placeTy ctx p).isLinear then
+      let hole := m.hole
+      let m := { m with hole := none }
+      if (← placeTy ctx p).isLinear && !hole.any (samePlace p) then
         match p with
         | .var idx =>
           let lvl := level ctx idx
-          unless m.contains lvl do throw s!"an assignment to variable {idx} drops a linear value"
-          return some (m.filter (· != lvl))
+          unless m.used ctx lvl do throw s!"an assignment to variable {idx} drops a linear value"
+          return some (m.drop lvl)
         | _ => throw "an assignment to a part of a variable drops a linear value"
       else
         notMoved ctx m (placeRoot p)
@@ -548,7 +629,7 @@ def fn (width : Width) (f : Fn) : Except String Unit := do
   let vars : List Check.Var := f.sig.params.reverse.map fun t => ⟨t, Binder.param⟩
   let ctx : Check.Ctx := { width, vars, result := f.sig.result, inLoop := false, callable := [] }
   let fail (msg : String) : Except String Unit := .error s!"function {f.name}: {msg}"
-  match linExp ctx none [] f.body with
+  match linExp ctx none {} f.body with
   | .error e => fail e
   | .ok none => pure ()
   | .ok (some moved) =>
