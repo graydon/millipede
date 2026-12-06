@@ -51,7 +51,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := by
   subst eval
   refine ⟨2, ?_⟩
   rw [code]
-  exact ⟨.inl ⟨rfl, rfl⟩, before.inv.tick 1⟩
+  exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩, .inl ⟨rfl, rfl⟩, before.inv.tick 1⟩
 
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
 theorem cont_sim (width : Width) : ExpSim width .cont := by
@@ -63,6 +63,6 @@ theorem cont_sim (width : Width) : ExpSim width .cont := by
   subst eval
   refine ⟨2, ?_⟩
   rw [code]
-  exact ⟨.inr ⟨rfl, rfl⟩, before.inv.tick 1⟩
+  exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩, .inr ⟨rfl, rfl⟩, before.inv.tick 1⟩
 
 end Millipede.Lower.Sim

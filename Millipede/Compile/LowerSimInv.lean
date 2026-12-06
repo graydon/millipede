@@ -322,14 +322,39 @@ def Returns {width : Width} (run : Run width) (scope : Scope) (v : Val)
   resultRepresents width scope.result scope.resultTy v [run.hidden] (vals.map (·.toNat)) mem =
     true
 
+/-- The slots a destination is written through. -/
+def destWrites : Dest → List Nat
+  | .slot n => [n]
+  | .pair n => [n, n + 1]
+  | _ => []
+
+/-- What the code of a term of type `ty` leaves alone, from `fst₀` before it to `fst` after it:
+every slot allocated before it that is neither a cell's nor the destination's, and every byte of
+the data block below its top that lies in no cell and not at the destination. The term's own
+temporaries lie above both, so a term after it finds what it left there. This is proof-only
+evidence. -/
+structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
+    (dest : Dest) (fst₀ fst : Flat.State width.bits) : Prop where
+  /-- the slots of no cell and not of the destination keep their words -/
+  slots : ∀ n, n < alloc.nextSlot → (∀ c ∈ cellsOf run scope, n ∉ c.slots) →
+    n ∉ destWrites dest → fst.frame.slots n = fst₀.frame.slots n
+  /-- the bytes of the data block of no cell and not of the destination keep their values -/
+  bytes : ∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
+    (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
+    (∀ t cell, ty = some t → destCell fst₀ t dest = some cell →
+      ∀ s, cell.span width = some s → s.contains a = false) →
+    fst.mem.bytes a = fst₀.mem.bytes a
+
 /-- How the Flat code of a term of type `ty`, whose value goes to `dest` standing for `target`,
-finishes when the Core term finishes with `out`: normally with the value in place, by `br 2` for
-`break` and `br 0` for `continue`, or by returning words that represent the returned value, with
-`Inv` after it in every case. A destination that is a place is written as Core would write the
-place. -/
+run from `fst₀`, finishes when the Core term finishes with `out`: normally with the value in
+place, by `br 2` for `break` and `br 0` for `continue`, or by returning words that represent the
+returned value, with `Inv` after it in every case. A destination that is a place is written as
+Core would write the place. When the code does not return, it keeps what `Keeps` says. -/
 def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
-    (dest : Dest) (target : Target) (out : Core.Outcome) : Flat.Outcome width.bits → Prop
+    (dest : Dest) (target : Target) (fst₀ : Flat.State width.bits) (out : Core.Outcome) :
+    Flat.Outcome width.bits → Prop
   | .normal fst =>
+    Keeps run scope alloc ty dest fst₀ fst ∧
     match out.signal with
     | .normal v =>
       match target with
@@ -341,7 +366,8 @@ def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty
         ∃ st', out.state.set path v = some st' ∧ Inv run scope alloc st' fst
     | _ => False
   | .branch depth fst =>
-    (out.signal = .brk ∧ depth = 2 ∨ out.signal = .cont ∧ depth = 0) ∧
+    Keeps run scope alloc ty dest fst₀ fst ∧
+      (out.signal = .brk ∧ depth = 2 ∨ out.signal = .cont ∧ depth = 0) ∧
       Inv run scope alloc out.state fst
   | .ret vals fst =>
     ∃ v, out.signal = .ret v ∧ Returns run scope v vals fst.mem ∧
@@ -440,7 +466,7 @@ def ExpSim (width : Width) (e : Exp) : Prop :=
     (fst : Flat.State width.bits) (out : Core.Outcome),
     Before run low chk e target st fst →
     e.eval run.core st = some out →
-    ∃ fuel, Finish run low.scope low.before chk.ty low.dest target out
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst out
       (Flat.exec run.flat fuel low.code fst)
 
 /-- Every arm of a list simulates. -/

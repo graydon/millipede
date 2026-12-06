@@ -8,12 +8,62 @@ compiled examples before any proof is attempted.
   the free stack and every environment whose callees, C functions and system calls realise their
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
-  slices, and changes no other byte outside the free stack. The binary operations are proved by
-  `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`. The rest of the proof is
-  blocked by the simulation lemmas of places, memory copies, control and calls against their Flat
-  code, which need a relation between the Core store and the frame's slots and data block.
+  slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
+  proves it from the statements below and `Millipede.Borrow.NoAlias.Statement`.
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
-  `kindOf`, `bump` and `twice`.
+  `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
+  on which it failed, each now refused by the checks or compiled correctly.
+
+The statements below are about `Millipede.Lower.Sim.ExpSim`, which says that a term's lowered
+code simulates it: from Core and Flat states related by `Millipede.Lower.Sim.Inv`, when the Core
+term finishes, the Flat code finishes the same way with the states related after it and with
+what the term's code must leave alone kept, `Millipede.Lower.Sim.Keeps`. `Inv` gives
+every cell of the store a home, a slot, two slots or bytes, holding its value, and keeps the
+caller's memory outside the free stack and the exclusive spans. `ExpSim` assumes that the term's
+run is sound in the sense of `Borrow.NoAlias.Statement`. `break` and `continue` are proved, by
+`Millipede.Lower.Sim.brk_sim` and `Millipede.Lower.Sim.cont_sim`, and
+`Millipede.Lower.lowerExp_grows` proves that lowering a term never takes back a slot or bytes in
+use before it, which every compound statement needs. None of the statements is checked on an
+example yet, because `Inv` quantifies over all of memory; evaluating it on the entry and exit
+states of `kindOf` and `bump` is the first step for each.
+
+- `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
+  `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
+  operation on scalars leaves its value at the destination. Blocked by lemmas that `copy` moves a
+  value between slots and memory and that `atomOperand` gives a scalar's word; the binary
+  operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
+- `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
+  or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
+  writes zeros and `copy` writes a part's encoding at its offset, and that the result is
+  `Ty.encode`'s bytes.
+- `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
+  `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
+  `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
+  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.addrIn` gives the path
+  `Place.resolve` finds.
+- `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
+  final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
+  `callView` accepts, with the spans apart by the call's sound point, and that a callee's
+  `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
+- `Millipede.Lower.Sim.LetIn.Statement`, `Millipede.Lower.Sim.Assign.Statement`: a `let` and an
+  assignment simulate when their parts do. Blocked by lemmas that `homeFor` gives fresh storage,
+  so `Inv` extends to the pushed scope and drops back after it, and that an assigned place's
+  location is the home of its path.
+- `Millipede.Lower.Sim.Seq.Statement`, `Millipede.Lower.Sim.Ite.Statement`,
+  `Millipede.Lower.Sim.Loop.Statement`, `Millipede.Lower.Sim.Ret.Statement`: sequences,
+  conditionals, loops and `return`. Blocked by lemmas that `Inv` and the checks carry from a
+  compound term to its parts, and for the loop by an induction over `Core.Exp.iterate` against
+  the Flat loop, and for `return` by a lemma that `emitReturn`'s words satisfy
+  `Lower.resultRepresents`.
+- `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
+  kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
+  `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
+  encoding.
+- `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
+  simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
+  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premises, which ask
+  that every callee of the Core environment give back no reference while `Lower.Premises` speaks
+  only of the callees the function calls.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the environment gives each inlinable function the meaning
   of its own body. It needs the checks to refuse a call that is passed two exclusive references
