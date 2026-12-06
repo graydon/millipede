@@ -5,11 +5,10 @@ public import Millipede.Compile.LowerSimBytes
 /-!
 # The bytes of a part of a value
 
-A value in memory is its encoding, `Ty.encodeIn`, and a field of a structure or an element of an
-array is a run of those bytes at the part's offset. This file proves it, and that replacing the
-part's value replaces just those bytes: `encodeIn_field` for a field and `encodeIn_elem` for an
-element. Each gives the bytes as a prefix, the part's bytes and a suffix, so the two compose
-along a path without arithmetic on offsets.
+A field of a structure or an element of an array is a run of the value's bytes, `Ty.encodeIn`, at
+the part's offset, and replacing the part replaces just those bytes. `encodeIn_field` and
+`encodeIn_elem` give the bytes as a prefix, the part's bytes and a suffix, and `Ty.encodeIn_set`
+composes them along a path.
 -/
 
 @[expose] public section
@@ -18,8 +17,8 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- The chunks of a list of elements of one size, flattened, hold element `i`'s chunk after `i`
-chunks, and replacing the element replaces just its chunk. -/
+/-- The flattened chunks of elements of one size hold element `i`'s chunk after `i` chunks, and
+replacing the element replaces just its chunk. -/
 theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}
     (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
     ∀ (xs : List α) (chunks : List (List UInt8)), xs.mapM f = some chunks →
@@ -33,26 +32,20 @@ theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat
     obtain ⟨c, hc, rest, hrest, rfl⟩ := h
     cases i with
     | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
-      subst hx
-      refine ⟨c, [], rest.flatten, hc, by simp, by simp, fun x' chunk' h' => ?_⟩
-      simp [List.mapM_cons, hrest, h']
+      cases hx
+      exact ⟨c, [], rest.flatten, hc, by simp, by simp, fun x' chunk' h' => by
+        simp [List.mapM_cons, hrest, h']⟩
     | succ i =>
-      simp only [List.getElem?_cons_succ] at hx
-      obtain ⟨chunk, pre, post, hx', split, len, replace⟩ := mapM_flatten_at each ys rest hrest i x hx
-      refine ⟨chunk, c ++ pre, post, hx', by simp [split], ?_, fun x' chunk' h' => ?_⟩
-      · simp [len, each y c hc, Nat.succ_mul, Nat.add_comm]
-      · have := replace x' chunk' h'
-        simp only [Option.map_eq_some_iff] at this
-        obtain ⟨chunks', h'', flat⟩ := this
-        simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
+      obtain ⟨chunk, pre, post, hx', split, len, replace⟩ :=
+        mapM_flatten_at each ys rest hrest i x (by simpa using hx)
+      refine ⟨chunk, c ++ pre, post, hx', by simp [split], by
+        simp [len, each y c hc, Nat.succ_mul, Nat.add_comm], fun x' chunk' h' => ?_⟩
+      obtain ⟨chunks', h'', flat⟩ := Option.map_eq_some_iff.1 (replace x' chunk' h')
+      simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
 
 section
 
--- the width of a word
-variable {width : Width}
--- where the paths references name live
-variable {homeOf : Path → Option PathHome}
+variable {width : Width} {homeOf : Path → Option PathHome}
 
 /-- An element of an array lies at its index times the element's size in the array's bytes, and
 replacing it replaces just its bytes. -/
@@ -67,17 +60,15 @@ theorem encodeIn_elem {elem : Ty} {len : Nat} {elems : List Val} {bytes : List U
   simp only [Ty.encodeIn] at enc
   split at enc
   · next same =>
-    simp only [Option.map_eq_some_iff] at enc
-    obtain ⟨chunks, hchunks, rfl⟩ := enc
-    obtain ⟨e, he⟩ : ∃ e, elems[i]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨chunks, hchunks, rfl⟩ := Option.map_eq_some_iff.1 enc
+    have he := List.getElem?_eq_getElem (l := elems) (i := i) (by omega)
     obtain ⟨chunk, pre, post, hx, split, plen, replace⟩ :=
-      mapM_flatten_at (Ty.encodeIn_length width homeOf elem) elems chunks hchunks i e he
-    refine ⟨e, chunk, pre, post, he, hx, split, plen, fun e' eb' h' => ?_⟩
-    simp only [Ty.encodeIn, List.length_set, same, ↓reduceIte]
-    exact replace e' eb' h'
+      mapM_flatten_at (Ty.encodeIn_length width homeOf elem) elems chunks hchunks i _ he
+    exact ⟨_, chunk, pre, post, he, hx, split, plen, fun e' eb' h' => by
+      simpa [Ty.encodeIn, same] using replace e' eb' h'⟩
   · cases enc
 
-/-- A field of a structure's fields from `offset` lies at its offset, and replacing it replaces just
+/-- A field of fields laid out from `offset` lies at its offset, and replacing it replaces just
 its bytes. -/
 theorem encodeFieldsIn_at :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (bytes : List UInt8),
@@ -95,32 +86,22 @@ theorem encodeFieldsIn_at :
     simp only [TyList.encodeFieldsIn] at h
     split at h
     · next here later hhere hlater =>
-      simp only [Option.some.injEq] at h
-      subst h
+      cases h
       have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
       have hlen := Ty.encodeIn_length width homeOf t v here hhere
+      simp only [TyList.shapes, Layout.fieldOffsets] at hoff
       cases k with
       | zero =>
-        simp only [TyList.get?, Option.some.injEq] at hk
-        subst hk
-        simp only [TyList.shapes, Layout.fieldOffsets, List.getElem?_cons_zero,
-          Option.some.injEq] at hoff
-        refine ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
-          hhere, by simp, ?_,
-          fun e' eb' h' => ?_⟩
-        · have at_ : Layout.roundUp offset (t.align width) = off := hoff
-          simp only [Layout.zeros_length]; omega
-        · simp [TyList.encodeFieldsIn, h', hlater]
+        cases hk
+        obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
+        exact ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
+          hhere, by simp, by simp; omega, fun e' eb' h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
       | succ k =>
-        simp only [TyList.get?] at hk
-        simp only [TyList.shapes, Layout.fieldOffsets, List.getElem?_cons_succ] at hoff
         obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
-          encodeFieldsIn_at ts rest _ later hlater k fty off hk hoff
-        refine ⟨e, eb, Layout.zeros (Layout.roundUp offset (t.align width) - offset) ++ here ++ pre, post, by simpa using he, heb,
-          by simp [split], ?_, fun e' eb' h' => ?_⟩
-        · simp only [List.length_append, Layout.zeros_length, hlen]
-          omega
-        · simp [TyList.encodeFieldsIn, hhere, replace e' eb' h']
+          encodeFieldsIn_at ts rest _ later hlater k fty off hk (by simpa using hoff)
+        exact ⟨e, eb, Layout.zeros (Layout.roundUp offset (t.align width) - offset) ++ here ++ pre,
+          post, by simpa using he, heb, by simp [split], by simp [hlen]; omega,
+          fun e' eb' h' => by simp [TyList.encodeFieldsIn, hhere, replace e' eb' h']⟩
     · cases h
 
 /-- A field of a structure lies at its offset in the structure's bytes, and replacing it replaces
@@ -138,17 +119,15 @@ theorem encodeIn_field {fields : TyList} {name : Bool} {elems : List Val} {bytes
   obtain ⟨inner, hinner, rfl⟩ := enc
   obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
     encodeFieldsIn_at fields elems 0 inner hinner k fty off hk hoff
-  refine ⟨e, eb, pre,
-    post ++ Layout.zeros ((Layout.structShape (fields.shapes width)).size - inner.length), he, heb, by simp [split], by simpa using plen,
-    fun e' eb' h' => ?_⟩
+  refine ⟨e, eb, pre, post ++ Layout.zeros ((Layout.structShape (fields.shapes width)).size -
+    inner.length), he, heb, by simp [split], by simpa using plen, fun e' eb' h' => ?_⟩
   have same := (Ty.encodeIn_length width homeOf fty e' eb' h').trans
     (Ty.encodeIn_length width homeOf fty e eb heb).symm
   simp [Ty.encodeIn, replace e' eb' h', split, same]
 
-/-- A value of a type with bytes has a part at every list of field and element numbers that
-`selAddr` accepts, whose bytes lie between a prefix that ends at the part's address and a suffix,
-and replacing the part with another value of its type replaces just those bytes. The proof follows
-the list with `encodeIn_field` and `encodeIn_elem`, joining the prefixes and suffixes. -/
+/-- A value has a part at every list of field and element numbers that `selAddr` accepts, whose
+bytes lie between a prefix that ends at the part's address and a suffix, and replacing the part
+replaces just those bytes. -/
 theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : List UInt8)
     (addr : Nat) (found : Nat × Ty),
     Ty.encodeIn width homeOf ty v = some bytes → selAddr width ty addr sel = some found →
@@ -158,42 +137,27 @@ theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : 
       ∀ v' bytes', Ty.encodeIn width homeOf found.2 v' = some bytes' →
         ∃ new, v.set sel v' = some new ∧ Ty.encodeIn width homeOf ty new = some (pre ++ bytes' ++ post)
   | [], ty, v, bytes, addr, found, enc, h => by
-    simp only [selAddr, Option.some.injEq] at h
-    subst h
+    cases h
     exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl, fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
   | k :: rest, ty, v, bytes, addr, found, enc, h => by
-    cases ty with
-    | struct fields name =>
-      simp only [selAddr] at h
-      split at h
-      · next fty off hget hoff =>
-        cases v with
-        | agg elems =>
-          obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ := encodeIn_field enc hget hoff
-          obtain ⟨part, pb, pre', post', pget, penc, psplit, paddr, preplace⟩ :=
-            Ty.encodeIn_set rest fty e eb (addr + off) found heb h
-          refine ⟨part, pb, pre ++ pre', post' ++ post, by simp [Val.get, he, pget], penc,
-            by simp [split, psplit], by simp [← paddr, plen]; omega, fun v' bytes' h' => ?_⟩
-          obtain ⟨new, nset, nenc⟩ := preplace v' bytes' h'
-          exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
-        | _ => simp [Ty.encodeIn] at enc
-      · simp at h
-    | arr elem len =>
-      simp only [selAddr] at h
-      split at h
-      · next lt =>
-        cases v with
-        | agg elems =>
-          obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ := encodeIn_elem enc lt
-          obtain ⟨part, pb, pre', post', pget, penc, psplit, paddr, preplace⟩ :=
-            Ty.encodeIn_set rest elem e eb (addr + k * elem.size width) found heb h
-          refine ⟨part, pb, pre ++ pre', post' ++ post, by simp [Val.get, he, pget], penc,
-            by simp [split, psplit], by simp [← paddr, plen]; omega, fun v' bytes' h' => ?_⟩
-          obtain ⟨new, nset, nenc⟩ := preplace v' bytes' h'
-          exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
-        | _ => simp [Ty.encodeIn] at enc
-      · simp at h
-    | _ => simp [selAddr] at h
+    -- the first number picks a field or an element, at an offset, from which `rest` goes on
+    obtain ⟨elems, fty, off, rfl, ⟨e, eb, pre, post, he, heb, split, plen, replace⟩, hrest⟩ :
+        ∃ elems fty off, v = .agg elems ∧ (∃ e eb pre post, elems[k]? = some e ∧
+          Ty.encodeIn width homeOf fty e = some eb ∧ bytes = pre ++ eb ++ post ∧
+          pre.length = off ∧ ∀ e' eb', Ty.encodeIn width homeOf fty e' = some eb' →
+            Ty.encodeIn width homeOf ty (.agg (elems.set k e')) = some (pre ++ eb' ++ post)) ∧
+          selAddr width fty (addr + off) rest = some found := by
+      cases ty <;> simp only [selAddr] at h <;> try cases h
+      all_goals split at h <;> try cases h
+      all_goals cases v <;> try (simp [Ty.encodeIn] at enc; done)
+      · exact ⟨_, _, _, rfl, encodeIn_elem enc ‹_›, h⟩
+      · exact ⟨_, _, _, rfl, encodeIn_field enc ‹_› ‹_›, h⟩
+    obtain ⟨part, pb, pre', post', pget, penc, psplit, paddr, preplace⟩ :=
+      Ty.encodeIn_set rest fty e eb (addr + off) found heb hrest
+    refine ⟨part, pb, pre ++ pre', post' ++ post, by simp [Val.get, he, pget], penc,
+      by simp [split, psplit], by simp [← paddr, plen]; omega, fun v' bytes' h' => ?_⟩
+    obtain ⟨new, nset, nenc⟩ := preplace v' bytes' h'
+    exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
 
 end
 
