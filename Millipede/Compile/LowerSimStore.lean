@@ -24,7 +24,7 @@ open Millipede.Borrow.NoAlias
 /-! ## Changing one cell -/
 
 /-- What a change from `fst₀` to `fst` that writes `v` to cell `i` keeps. Proof-only evidence. -/
-structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Core.State)
+structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : State)
     (fst₀ fst : Flat.State width.bits) (i : Nat) (v : Val) : Prop where
   /-- the cell is in the store -/
   index : i < st.cells.length
@@ -58,7 +58,7 @@ theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodu
 
 /-- Changing one cell as `CellWrite` says keeps `Inv` of the state with that cell's new value. -/
 theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {i : Nat} {v : Val}
+    {st : State} {fst₀ fst : Flat.State width.bits} {i : Nat} {v : Val}
     (inv : Inv run scope alloc st fst₀) (write : CellWrite run scope st fst₀ fst i v) :
     Inv run scope alloc { st with cells := st.cells.set i v } fst := by
   have len := inv.cells.1
@@ -125,7 +125,7 @@ def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : Core.State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
+    (st : State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
     Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst₀
@@ -168,7 +168,7 @@ theorem DestOk.reads {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     (ready : StoreReady run scope alloc st fst₀ ty dest .fresh)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) :
     Keeps run scope alloc (some ty) dest fst₀ fst ∧ Inv run scope alloc st fst ∧
@@ -214,7 +214,7 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-- The cell at a place's root level has a value, and setting the place sets that cell. -/
 theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {c : Cell} (h : cellAt (cellsOf run scope) path.root = some c) (v : Val) :
     ∃ old, path.root < st.cells.length ∧
       (cellsOf run scope)[st.cells.length - 1 - path.root]? = some c ∧
@@ -230,7 +230,7 @@ theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc 
 
 /-- Storing a value at a slot or `Unit` variable sets it in Core and keeps `Inv`. -/
 theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty dest (.place path))
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
     (unit : ty = .unit → v = .unit) (notMem : ∀ a o, dest ≠ .mem a o) :
@@ -312,7 +312,7 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
 
 /-- Storing a value at a place in memory sets the place in Core and keeps `Inv`. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst (.mem a o)) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
@@ -354,7 +354,7 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
     {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest target)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
     Finish run scope alloc (some ty) dest target fst₀ ⟨.normal v, st⟩ (.normal fst) := by

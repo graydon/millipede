@@ -151,7 +151,7 @@ the Core state after the term's tick and the Flat state `fst₀` after its tick,
 and a later Flat state `fst'` that differs from it only in temporaries. This is proof-only
 evidence. -/
 structure BranchStart {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
-    (target : Target) (st : Core.State) (fst₀ fst' : Flat.State width.bits) : Prop where
+    (target : Target) (st : State) (fst₀ fst' : Flat.State width.bits) : Prop where
   /-- the states are related -/
   inv : Inv run low.scope low.before st fst₀
   /-- the checker's context describes the scope -/
@@ -166,7 +166,7 @@ structure BranchStart {width : Width} (run : Run width) (low : Lowered) (chk : C
 /-- A branch of a term that its code runs after code that changes only temporaries ends as the
 term finishes, by `Finish.after`. -/
 theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {whole e : Exp} {branchLow : Lowered} {ty : Option Ty} {target : Target} {st : Core.State}
+    {whole e : Exp} {branchLow : Lowered} {ty : Option Ty} {target : Target} {st : State}
     {fst₀ fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
     (part : IteBranch low chk whole e branchLow ty)
     (start : BranchStart run low chk target st fst₀ fst') (callees : Callees run whole)
@@ -188,7 +188,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
 
 /-- A destination stays one after the tick, which changes only the cost. -/
 theorem Before.destTick {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {e : Exp} {target : Target} {st : Core.State} {fst : Flat.State width.bits}
+    {e : Exp} {target : Target} {st : State} {fst : Flat.State width.bits}
     (before : Before run low chk e target st fst) :
     ∀ t, chk.ty = some t →
       DestOk run low.scope low.before { fst with cost := fst.cost + 1 } t low.dest target :=
