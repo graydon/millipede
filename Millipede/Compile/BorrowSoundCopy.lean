@@ -148,8 +148,7 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
       · -- the variable's link to the other holder is copied
         exact .inl (.inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hreach⟩, hex1⟩, hex2⟩)
       · -- a live loan on the copied variable that conflicts with the copy is refused
-        have := h.access l hl (hh ▸ hm) (hh ▸ hsame) hroot
-        simp only [Bool.or_eq_false_iff] at this
+        have := h.access l hl (hh ▸ hm) (hh ▸ hsame) hroot; simp only [Bool.or_eq_false_iff] at this
         simp [Ghost.exclusiveAt, h.varTy, this.1] at hex2
         simp [slotExclusive_holds _ _ hex2] at this
 
@@ -161,19 +160,16 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   refine ⟨by simp [cvisits, hgood], fun out hout => ?_⟩
   have hgood := good_iff.mp hgood
   -- the variable is in scope, its read is accepted, and the copy points where it does
-  obtain ⟨t, hty⟩ := hgood.typed
-  obtain ⟨_, hvty, ht⟩ := bind_eq_ok hty
+  obtain ⟨t, hty⟩ := hgood.typed; obtain ⟨_, hvty, ht⟩ := bind_eq_ok hty
   obtain ⟨var, hvar, rfl⟩ := atomTy_var hvty
   cases pure_eq_ok ht
   obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨_, hpty, hrest⟩ := bind_eq_ok hb
-  obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hrest
-  obtain ⟨⟨⟩, hacc, -⟩ := bind_eq_ok hacc
+  obtain ⟨⟨⟩, hacc, hb'⟩ := bind_eq_ok hrest; obtain ⟨⟨⟩, hacc, -⟩ := bind_eq_ok hacc
   simp only [readTargets, Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var, hvar,
     Ghost.borrowCtx, rootPath, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hpty hb'
   subst hpty
-  simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hout
-  obtain ⟨v, hv, rfl⟩ := hout
+  simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at hout; obtain ⟨v, hv, rfl⟩ := hout
   have hinv := hgood.inv.tick
   simp only [usedLevels, atomLevels, List.filterMap_cons, List.filterMap_nil] at hinv
   have hlen := hinv.len

@@ -275,8 +275,7 @@ theorem borrowExp_le : ∀ (e : Exp) {c : Check.Ctx} {loans : List Loan} {live :
     {t : List Target}, (∀ l ∈ loans, l.target.root ≤ l.holder) →
     borrowExp c loans live e = .ok t → ∀ x ∈ t, x.root ≤ c.vars.length - 1
   | .letIn ty bound body, c, loans, live, t, hl, h => by
-    obtain ⟨tb, hb, h⟩ := bind_eq_ok h
-    obtain ⟨tv, hv, h⟩ := bind_eq_ok h
+    obtain ⟨tb, hb, h⟩ := bind_eq_ok h; obtain ⟨tv, hv, h⟩ := bind_eq_ok h
     have hbl := borrowExp_le bound hl hb
     simpa [Check.Ctx.push] using escape_le h <| by
       simpa [Check.Ctx.push] using borrowExp_le body (c := c.push ty .local) (fun l hl' => by
@@ -313,10 +312,8 @@ theorem borrowArms_le : ∀ (arms : ExpList) {c : Check.Ctx} {loans : List Loan}
   | .nil, c, loans, live, tys, t, hl, h => by simp [borrowArms] at h; subst h; simp
   | .cons arm rest, c, loans, live, .nil, t, hl, h => by simp [borrowArms] at h
   | .cons arm rest, c, loans, live, .cons ty tys, t, hl, h => by
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok h
-    obtain ⟨te, he, h⟩ := bind_eq_ok h
-    obtain ⟨tr, hr, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
+    obtain ⟨ta, ha, h⟩ := bind_eq_ok h; obtain ⟨te, he, h⟩ := bind_eq_ok h
+    obtain ⟨tr, hr, h⟩ := bind_eq_ok h; cases pure_eq_ok h
     refine List.forall_mem_append.mpr ⟨escape_le he ?_, borrowArms_le rest hl hr⟩
     simpa [Check.Ctx.push] using borrowExp_le arm (c := c.push ty .payload) hl ha
 theorem borrowCases_le : ∀ (arms : ExpList) {c : Check.Ctx} {loans : List Loan}
@@ -351,8 +348,7 @@ theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State}
     (hgood : Good g e st) :
     (∀ cv ∈ cvisits ctx g branch st.tick, cv.good = true) ∧
       ∀ out, branch.eval ctx st.tick = some out → g.post e out = true := by
-  obtain ⟨tB, htB, hsame⟩ := hb.typed
-  obtain ⟨xB, t', hxB, ht', hsub⟩ := hb.borrowed
+  obtain ⟨tB, htB, hsame⟩ := hb.typed; obtain ⟨xB, t', hxB, ht', hsub⟩ := hb.borrowed
   obtain ⟨hvis, hpost⟩ := hk g st.tick hcalls (good_iff.mpr ⟨hgood.inv.tick.mono fun x hx => by
     simp only [List.mem_append] at hx ⊢; exact hx.imp_right (hb.used x), ⟨tB, htB⟩, ⟨xB, hxB⟩⟩)
   refine ⟨hvis, fun ⟨sig, st'⟩ hout => ?_⟩
@@ -394,8 +390,7 @@ theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx a) (hkb
   -- the checks of an `if` are those of its branches, joined
   obtain ⟨t, ht⟩ := hgood.typed; obtain ⟨targets, hb⟩ := hgood.borrowed
   obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht)
-  obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'
-  have hj := join_ok hj
+  obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'; have hj := join_ok hj
   obtain ⟨xa, xb, hxa, hxb, rfl⟩ := bind_append_ok hb
   have ka := Branch.keeps (e := .ite cond a b) ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩,
     ⟨xa, _, hxa, hb, fun _ => List.mem_append_left _⟩, fun x hx => by simp [usedLevels, hx]⟩ hka
@@ -468,8 +463,7 @@ theorem casesTy_at {c : Check.Ctx} :
   | _, .nil, _, _, _, _, h => by simp [armAt] at h
   | 0, .cons _ _, _, _, _, h, _ => by simp [Check.casesTy] at h
   | n + 1, .cons arm rest, k, a, r, h, hat => by
-    obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-    obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
+    obtain ⟨t1, ht1, h⟩ := bind_eq_ok h; obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
     cases k with
     | zero => cases hat; exact ⟨t1, ht1, (join_ok h).1⟩
     | succ k => exact (casesTy_at ht2 hat).imp fun _ ⟨ht, hs⟩ => ⟨ht, fun ty hty =>
@@ -481,8 +475,7 @@ theorem borrowCases_at {c : Check.Ctx} {loans : List Loan} {live : List Nat} :
       ∃ t, borrowExp c loans live arm = .ok t ∧ ∀ x ∈ t, x ∈ ts
   | .nil, _, _, _, _, h => by simp [armAt] at h
   | .cons arm rest, k, a, ts, h, hat => by
-    obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
-    obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
+    obtain ⟨t1, ht1, h⟩ := bind_eq_ok h; obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
     cases pure_eq_ok h
     cases k with
     | zero => cases hat; exact ⟨t1, ht1, fun x => List.mem_append_left _⟩
@@ -504,8 +497,7 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
   split at ht'
   case isFalse => exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
   obtain ⟨armsT, harmsT, ht'⟩ := bind_eq_ok ht'
-  obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'
-  have hj := join_ok hj
+  obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'; have hj := join_ok hj
   obtain ⟨xa, xd, hxa, hxd, rfl⟩ := bind_append_ok hb
   have kd := Branch.keeps (e := .switch scrut cases arms dflt) ⟨⟨dT, hd, fun ty h => by
       rw [ht, hj.2 ty h]⟩, ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by
@@ -564,8 +556,7 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
   obtain rfl : t = some .unit := by
     split at ht' <;> (try split at ht') <;> first | exact pure_eq_ok ht' |
       exact absurd (bind_eq_ok ht').choose_spec.1 throw_ne_ok
-  obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok hb))
-  cases pure_eq_ok hb'
+  obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok (bind_unit_ok (bind_unit_ok hb)); cases pure_eq_ok hb'
   let e : Exp := .loop ty lo hi limit body
   let live : List Nat := g.liveAfter ++ usedLevels g.ctx e
   let bodyGhost : Ghost :=
@@ -583,8 +574,7 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
         rcases hx with hx | hx <;> simp [hx])
     refine good_iff.mpr ⟨Ghost.Inv.congr hp rfl rfl rfl, ⟨tb, htb⟩, ⟨xb, ?_⟩⟩
     show borrowExp (g.borrowCtx.push (.scalar ty) .counter) g.loans live body = _
-    simp only [live, ← Ghost.usedLevels_borrowCtx]
-    exact hxb
+    simp only [live, ← Ghost.usedLevels_borrowCtx]; exact hxb
   -- a loop that finishes normally pushes `()`
   have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := fun s hs =>
     post_normal.mpr ⟨.unit, [], ht, hb, Ghost.Inv.congr (hs.pushRefFree (v := .unit) rfl
