@@ -1,12 +1,13 @@
 module
 
 public import Millipede.Compile.Abi
+public import Millipede.Core.Decl
 meta import Millipede.Compile.Abi
 
 /-!
 # Cases of the calling-convention conformance test
 
-The Core modules that `scripts/test-abi.sh` compiles with `Driver.compileModule` and links with
+The Core modules that `scripts/test-abi.sh` compiles with `Driver.compileUnit` and links with
 gcc-compiled C from `scripts/abi/harness.c`. Each case is one module, so a module the compiler
 refuses costs only its own case, and the script reports the refusal with the compiler's message.
 
@@ -83,6 +84,13 @@ def params (tys : List Scalar) : List (Scalar × Nat) :=
 /-- A module of one function. -/
 def single (fn : Fn) (imports : List (String × Sig) := []) : Module :=
   { name := fn.name, fns := [fn], imports }
+
+/-- The declarations a case is compiled against: one for each `cimp_*` function it imports,
+which the harness defines in C. Millipede does not know their cost and stack, so each declares
+zero and is marked unbounded. -/
+def cDecls (module : Module) : List Decl :=
+  module.imports.map fun (name, sig) =>
+    { name, sig, cost := { const := 0, terms := [] }, stack := 0, bounded := false }
 
 /-! ## C calls Millipede -/
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The calling-convention conformance test. scripts/abi/Gen.lean compiles each case of
-# Millipede/Tests/AbiCases.lean with Driver.compileModule to an object, gcc links the objects with
+# Millipede/Tests/AbiCases.lean with Driver.compileUnit to an object, gcc links the objects with
 # the C harness scripts/abi/harness.c, and the harness runs on the host and under qemu-x86_64. C
 # calls each Millipede function and checks its results, the memory it writes, the hidden result
 # pointer and the callee-saved registers. Each Millipede function that calls C has its arguments and

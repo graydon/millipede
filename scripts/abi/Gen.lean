@@ -3,7 +3,8 @@ import Millipede.Object.Emit
 import Millipede.Tests.AbiCases
 
 /-!
-Compile each case of `Millipede.Tests.AbiCases` with the driver for x86-64 Linux. A case `c`
+Compile each case of `Millipede.Tests.AbiCases` with the driver for x86-64 Linux, one module at a
+time against the declarations of the C functions it imports. A case `c`
 the compiler accepts is written as the ELF relocatable file `DIR/c.o` and its name is listed in
 `DIR/compiled`. A case the compiler refuses is listed in `DIR/refused` with the compiler's
 message, one case per line, the name and the message separated by a tab.
@@ -17,9 +18,9 @@ def main (args : List String) : IO UInt32 := do
   let mut compiled := ""
   let mut refused := ""
   for module in Tests.Abi.cases do
-    match Driver.compileModule X64.linuxToolchain [] module with
-    | .ok object =>
-      Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") object
+    match Driver.compileUnit X64.linuxToolchain (Tests.Abi.cDecls module) module with
+    | .ok unit =>
+      Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") unit.object
       compiled := compiled ++ module.name ++ "\n"
     | .error message =>
       refused := refused ++ module.name ++ "\t" ++ message.replace "\n" " " ++ "\n"
