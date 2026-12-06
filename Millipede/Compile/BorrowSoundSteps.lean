@@ -14,9 +14,10 @@ A term keeps the invariant, `Keeps`, when every run of it from a good visit has 
 and ends in an outcome that keeps the invariant in the sense of `Ghost.post`: the value it
 finishes with, pushed as a new variable whose loans are the places the checker says it points
 at, or the state it leaves with. One statement per constructor says that the constructor keeps
-the invariant when its parts do. `keeps_of_parts` composes them by induction over the term, and
-`preserved_of_parts` proves `Preserved.Statement` from them and from `Entry.Statement`, which
-says that the visit of a checked function's body at its entry is good.
+the invariant when its parts do, and `Entry.Statement` says that the visit of a checked
+function's body at its entry is good. `exit_keeps` proves the arms of `break`, `continue` and
+`return`, and `Millipede.Compile.BorrowSoundParts` composes the statements by induction over the
+term.
 
 `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of runs
 of the accepted examples, which is what all the statements together say of those runs.
@@ -51,13 +52,11 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
 /-- An atom keeps the invariant: a variable's value is copied, with the places it points at. -/
 def Atom.Statement : Prop := ∀ (ctx : Ctx) (a : Atom), Keeps ctx (.atom a)
 
-/-- An operation on scalars, a length, and a structure, array or enum built from atoms keep the
-invariant: the state does not change and the value holds no reference. -/
-def Scalar.Statement : Prop :=
-  ∀ (ctx : Ctx), (∀ op ty l r, Keeps ctx (.bin op ty l r)) ∧
-    (∀ op ty l r, Keeps ctx (.checked op ty l r)) ∧ (∀ op ty a, Keeps ctx (.un op ty a)) ∧
-    (∀ p, Keeps ctx (.len p)) ∧ (∀ ty args, Keeps ctx (.mk ty args)) ∧
-    (∀ ty tag a, Keeps ctx (.ctor ty tag a))
+/-- A structure, array or enum built from atoms keeps the invariant: the state does not change
+and the value holds no reference, because the type check gives each atom a type without
+references. -/
+def Build.Statement : Prop :=
+  ∀ (ctx : Ctx), (∀ ty args, Keeps ctx (.mk ty args)) ∧ (∀ ty tag a, Keeps ctx (.ctor ty tag a))
 
 /-- A read of a place keeps the invariant. -/
 def Read.Statement : Prop := ∀ (ctx : Ctx) (p : Place), Keeps ctx (.read p)
@@ -166,81 +165,5 @@ theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, K
     simp only [Exp.eval, Option.map_eq_some_iff] at h
     obtain ⟨v, _, rfl⟩ := h
     exact ⟨rfl, v, .inr (.inr rfl)⟩
-
-/-- The statements that compose into `Preserved.Statement`. This is proof-only evidence. -/
-structure Parts : Prop where
-  /-- atoms -/
-  atom : Atom.Statement
-  /-- operations on scalars, lengths and constructions -/
-  scalar : Scalar.Statement
-  /-- reads -/
-  read : Read.Statement
-  /-- borrows and slices -/
-  borrow : Borrows.Statement
-  /-- calls -/
-  call : Call.Statement
-  /-- `let` -/
-  letIn : LetIn.Statement
-  /-- assignments -/
-  assign : Assign.Statement
-  /-- sequences -/
-  seq : Seq.Statement
-  /-- `if` -/
-  ite : Ite.Statement
-  /-- enum `match` -/
-  matchEnum : MatchEnum.Statement
-  /-- `match` on numerals -/
-  switch : Switch.Statement
-  /-- loops -/
-  loop : Loop.Statement
-
-mutual
-theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
-  | .atom a => parts.atom ctx a
-  | .bin op ty l r => (parts.scalar ctx).1 op ty l r
-  | .checked op ty l r => (parts.scalar ctx).2.1 op ty l r
-  | .un op ty a => (parts.scalar ctx).2.2.1 op ty a
-  | .len _ => (parts.scalar ctx).2.2.2.1 _
-  | .mk ty args => (parts.scalar ctx).2.2.2.2.1 ty args
-  | .ctor ty tag a => (parts.scalar ctx).2.2.2.2.2 ty tag a
-  | .read p => parts.read ctx p
-  | .borrow exclusive p => (parts.borrow ctx).1 exclusive p
-  | .borrow2 p q => (parts.borrow ctx).2.1 p q
-  | .slice exclusive p lo hi => (parts.borrow ctx).2.2 exclusive p lo hi
-  | .call callee sig args => parts.call ctx callee sig args
-  | .brk => (exit_keeps ctx).1
-  | .cont => (exit_keeps ctx).2.1
-  | .ret a => (exit_keeps ctx).2.2 a
-  | .letIn ty bound body =>
-    parts.letIn ctx ty bound body (keeps_of_parts parts ctx bound) (keeps_of_parts parts ctx body)
-  | .assign p rhs => parts.assign ctx p rhs (keeps_of_parts parts ctx rhs)
-  | .seq first second =>
-    parts.seq ctx first second (keeps_of_parts parts ctx first) (keeps_of_parts parts ctx second)
-  | .ite cond a b => parts.ite ctx cond a b (keeps_of_parts parts ctx a) (keeps_of_parts parts ctx b)
-  | .matchEnum scrut arms => parts.matchEnum ctx scrut arms (keepsArms_of_parts parts ctx arms)
-  | .switch scrut cases arms dflt =>
-    parts.switch ctx scrut cases arms dflt (keepsArms_of_parts parts ctx arms)
-      (keeps_of_parts parts ctx dflt)
-  | .loop ty lo hi limit body => parts.loop ctx ty lo hi limit body (keeps_of_parts parts ctx body)
-theorem keepsArms_of_parts (parts : Parts) (ctx : Ctx) : ∀ arms, KeepsArms ctx arms
-  | .nil => trivial
-  | .cons arm rest => ⟨keeps_of_parts parts ctx arm, keepsArms_of_parts parts ctx rest⟩
-end
-
-/-- Every visit of a run of a checked function is good, given the statements per constructor
-and at entry. -/
-theorem preserved_of_parts (parts : Parts) (entry : Entry.Statement) : Preserved.Statement := by
-  intro ctx callable f args world hprem cv hcv
-  unfold fnCVisits at hcv
-  cases hentry : entryCells f.sig.params args 0 with
-  | none => simp [hentry] at hcv
-  | some cells =>
-    simp only [hentry] at hcv
-    exact (keeps_of_parts parts ctx f.body _ _ hprem.calleesRefFree
-      (entry ctx callable f args world cells hprem hentry)).1 cv hcv
-
-/-- The borrow checker is sound, given the statements per constructor and at entry. -/
-theorem statement_of_parts (parts : Parts) (entry : Entry.Statement) : Statement :=
-  statement_of_preserved (preserved_of_parts parts entry)
 
 end Millipede.Borrow.NoAlias
