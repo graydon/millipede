@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.LowerSimValueProofs
-public import Millipede.Compile.LowerSimMatch
 public import Millipede.Compile.LowerSimControlProofs
 
 /-!

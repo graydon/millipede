@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.LowerSimCopy
-public import Millipede.Compile.LowerSimValue
 public import Millipede.Compile.LowerScalar
 
 /-!
@@ -66,26 +65,6 @@ theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {all
 
 /-! ## Atoms -/
 
-/-- The type `atomSrc` gives an atom is the type the checker gives it. -/
-theorem atomSrc_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) {a : Atom}
-    {t : Ty} (typed : Check.atomTy ctx a = .ok t) {alloc mid : Alloc} {code : Flat.Stmt}
-    {src : Src} {ty : Ty} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) :
-    ty = t := by
-  cases a with
-  | unit | lit =>
-    simp only [atomSrc, Check.atomTy, M.pure_ok, Prod.mk.injEq] at lowered typed
-    (try split at typed) <;> simp_all
-  | var idx =>
-    have same := congrArg (·[idx]?) agrees.vars
-    simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
-    simp only [atomSrc, varSrc] at lowered
-    cases hc : ctx.vars[idx]? <;> cases hv : scope.vars[idx]? <;>
-      simp only [hc, hv, List.getElem?_map, Option.map_some, Option.map_none, reduceCtorEq,
-        Option.some.injEq, Except.ok.injEq] at typed same lowered
-    rename_i v
-    cases hh : v.home <;> cases hty : v.ty <;>
-      simp only [hh, hty, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered <;> grind
-
 /-- A value of `Unit` that a source holds is `()`. -/
 theorem SrcAt.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
     {v : Val} {src : Src} (h : SrcAt homeOf fst .unit v src) : v = .unit := by
@@ -104,7 +83,7 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   have typed := before.typed
   simp only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] at typed
   obtain ⟨t, typed, chkTy⟩ := typed
-  obtain rfl := atomSrc_ty before.agrees typed srcOk
+  obtain rfl := atomSrc_typed before.agrees typed srcOk
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
   obtain ⟨v, value, rfl⟩ := eval
   rw [before.inv.runOk.coreWidth] at value

@@ -62,11 +62,6 @@ theorem encodeIn_word_inv {width : Width} {homeOf : Path → Option PathHome} {t
     obtain ⟨addr, ref, rfl⟩ := enc
     exact ⟨rfl, addr, ref, rfl, .inr rfl⟩
 
-/-- A refusal never succeeds. -/
-@[simp] theorem refuse_ok {α : Type} {msg : String} {a a' : Alloc} {r : α} :
-    (refuse msg : M α) a = .ok (r, a') ↔ False := by
-  simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map]
-
 /-- The number of bytes `wordBytes` gives a word-held type is its size. -/
 theorem wordBytes_ok {width : Width} {ty : Ty} {k : Nat} {a a' : Alloc}
     (h : wordBytes width ty a = .ok (k, a')) : k = ty.size width ∧ a' = a := by

@@ -215,9 +215,8 @@ theorem Keeps.pop {width : Width} {run : Run width} {scope : Scope} {a b : Alloc
       rw [cellsOf_push] at hc
       rcases List.mem_cons.1 hc with rfl | hc
       · -- the variable's bytes lie above the outer top
-        cases hh : nv.home <;> cases hty : nv.ty <;>
-          simp [varCell, Cell.span, hh, hty] at ht <;> subst ht <;> have := bytes _ hh <;>
-          simp [Span.contains] <;> omega
+        obtain ⟨off, hh, rfl⟩ := varCell_span ht
+        have := bytes _ hh; simp [Span.contains]; omega
       · exact cells c hc t ht) ‹_›
 
 /-- What two pieces of code that write no destination leave alone, one after the other, both

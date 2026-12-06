@@ -268,15 +268,10 @@ theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc
     obtain ⟨lo, hi, apart⟩ := freeBytes cell hc s hs pos
     refine ⟨lo, hi, fun t ht => ?_, apart⟩
     -- the variable's bytes lie above the top the destination's bytes end below
-    cases hh : nv.home with
-    | none => simp [varCell, Cell.span, hh] at ht
-    | slot n => cases hty : nv.ty <;> simp [varCell, Cell.span, hh, hty] at ht
-    | frame off =>
-      simp only [varCell, Cell.span, hh, Option.some.injEq] at ht
-      subst ht
-      have := bytes off hh
-      simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
-      omega
+    obtain ⟨off, hh, rfl⟩ := varCell_span ht
+    have := bytes off hh
+    simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
+    omega
   place path isPlace := by
     subst isPlace
     have lt := h.root

@@ -262,6 +262,16 @@ def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice 
 /-- The length of an array or slice place is put in the destination. -/
 def Len.Statement : Prop := ∀ width p, ExpSim width (.len p)
 
+/-- A structure or array built from atoms is encoded at the destination. -/
+def Mk.Statement : Prop := ∀ width ty args, ExpSim width (.mk ty args)
+
+/-- An enum value built from a constructor and a payload atom is encoded at the destination. -/
+def Ctor.Statement : Prop := ∀ width ty tag payload, ExpSim width (.ctor ty tag payload)
+
+/-- A `match` on an enum simulates when its arms do. -/
+def MatchEnum.Statement : Prop :=
+  ∀ width scrut arms, ArmsSim width arms → ExpSim width (.matchEnum scrut arms)
+
 /-- An assignment simulates when its right side does. -/
 def Assign.Statement : Prop :=
   ∀ width p rhs, ExpSim width rhs → ExpSim width (.assign p rhs)

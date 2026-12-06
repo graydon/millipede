@@ -141,25 +141,19 @@ theorem atomSrc_typed {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope c
     {src : Src} {ty : Ty} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) :
     ty = t := by
   cases a with
+  | unit | lit =>
+    simp only [atomSrc, Check.atomTy, M.pure_ok, Prod.mk.injEq] at lowered typed
+    (try split at typed) <;> simp_all
   | var idx =>
     have same := congrArg (·[idx]?) agrees.vars
-    cases hv : scope.vars[idx]? with
-    | none => simp [atomSrc, varSrc, hv, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift,
-        Functor.map, Except.map] at lowered
-    | some var =>
-    have vty : t = var.ty := by
-      cases hc : ctx.vars[idx]? <;>
-        simp_all [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure]
-    simp only [atomSrc, varSrc, hv] at lowered
-    rcases var with ⟨vt, home, w⟩
-    cases home
-    · simp_all [M.pure_ok]
-    · cases vt <;> simp_all [M.pure_ok]
-    · simp only [M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered; grind
-  | _ =>
-    simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at lowered
-    simp only [Check.atomTy] at typed
-    (try split at typed) <;> simp_all
+    simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
+    simp only [atomSrc, varSrc] at lowered
+    cases hc : ctx.vars[idx]? <;> cases hv : scope.vars[idx]? <;>
+      simp only [hc, hv, List.getElem?_map, Option.map_some, Option.map_none, reduceCtorEq,
+        Option.some.injEq, Except.ok.injEq] at typed same lowered
+    rename_i v
+    cases hh : v.home <;> cases hty : v.ty <;>
+      simp only [hh, hty, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered <;> grind
 
 /-! ## Returning -/
 
