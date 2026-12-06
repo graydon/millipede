@@ -187,24 +187,20 @@ theorem var_keeps (ctx : Ctx) (idx : Nat) : Keeps ctx (.atom (.var idx)) := by
   have hcell : st.tick.cellAt (g.base + level g.ctx idx) = some v := by
     rw [cellAt_var hlen hidx]; exact hv
   refine post_normal.mpr ⟨var.ty, targets, hty, hb, ?_⟩
-  cases hr : Lower.Ty.holdsRef var.ty
+  cases hr : Lower.Ty.holdsRef var.ty <;> simp only [hr, Bool.not_false, Bool.not_true,
+    Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hb' <;> subst hb'
   · -- a variable of a type without references holds none
     have hfree := refFree_of_shapeOk hr (hinv.shapes _ _ v (Ghost.varTy_level hvar) hcell)
-    simp only [hr, Bool.not_false, ↓reduceIte, Except.ok.injEq] at hb'
-    subst hb'
     have := hinv.pushRefFree hfree hr .local (g.liveAfter ++ [g.ctx.vars.length])
       fun h hh hlt => by simp at hh ⊢; exact hh.imp_right (by omega)
     exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
-  · simp only [hr, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hb'
-    subst hb'
-    refine CopyOk.push (lvl := level g.ctx idx)
-      ⟨hinv, Ghost.varTy_level hvar, fun l hl hh => ?_, fun hexc => ?_, fun t ht => ?_,
-        fun l hl hlive hne hroot => access_var_ok hacc l hl (by simp [hlive]) hne hroot⟩ hcell
-    · exact List.mem_append_right _ (hh ▸ mem_heldBy hl)
-    · simp [hexc, level]
-    · rcases List.mem_append.mp ht with ht | ht
-      · split at ht <;> simp_all [level]; omega
-      · exact Nat.le_trans (heldBy_le (fun l hl => (hinv.scope l hl).2) ht) (Nat.le_of_lt hlvl)
+  · refine CopyOk.push (lvl := level g.ctx idx) ⟨hinv, Ghost.varTy_level hvar,
+      fun l hl hh => List.mem_append_right _ (hh ▸ mem_heldBy hl),
+      fun hexc => by simp [hexc, level], fun t ht => ?_,
+      fun l hl hlive hne hroot => access_var_ok hacc l hl (by simp [hlive]) hne hroot⟩ hcell
+    rcases List.mem_append.mp ht with ht | ht
+    · split at ht <;> simp_all [level]; omega
+    · exact Nat.le_trans (heldBy_le (fun l hl => (hinv.scope l hl).2) ht) (Nat.le_of_lt hlvl)
 
 /-- An atom keeps the invariant: a literal and `()` hold no reference, and a variable is
 copied. -/
