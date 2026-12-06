@@ -201,4 +201,149 @@ theorem run_storeLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachSt
       simp only [MachState.spotValue, MachState.load, addr', Option.bind_eq_bind, Option.bind_some,
         MachState.loadAt_stored_same8 state value writable]
 
+/-- Moving a source to the spot of a location, as the pattern of `mov` does, leaves the source's
+word in the spot and writes nothing but the spot and `r11`. -/
+theorem run_moveLoc {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachState}
+    (inFrame : InFrame (SelCtx.ofFn fn) frameAt state) {dst : Loc Reg} (ok : locOk fn dst = true)
+    (src : Lin.Operand (Loc Reg)) {value : BitVec 64}
+    (held : state.srcValue ((SelCtx.ofFn fn).src src) = some value) :
+    ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) ((SelCtx.ofFn fn).src src)) state =
+        some next ∧
+      next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
+      Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next ∧
+      next.flags = state.flags := by
+  -- through `r11`: load the source there, then store it
+  have through : ∀ src' : Src, state.srcValue src' = some value →
+      moveTo .r11 ((SelCtx.ofFn fn).spot dst) src' =
+        moveTo .r11 (.reg .r11) src' ++ moveTo .r11 ((SelCtx.ofFn fn).spot dst) (.loc (.reg .r11)) →
+      ∃ next, execStraight (moveTo .r11 ((SelCtx.ofFn fn).spot dst) src') state = some next ∧
+        next.spotValue ((SelCtx.ofFn fn).spot dst) = some value ∧
+        Writes (.r11 :: locRegs dst) ((SelCtx.ofFn fn).locWords frameAt.rsp dst) state next ∧
+        next.flags = state.flags := by
+    intro src' held' split
+    obtain ⟨loaded, runLoad, valueLoad, writesLoad, flagsLoad⟩ :=
+      run_moveTo_reg .r11 .r11 src' held'
+    obtain ⟨stored, runStore, valueStore, writesStore, flagsStore⟩ :=
+      run_storeLoc (inFrame.writes writesLoad (by simp)) ok .r11 .r11 valueLoad
+    exact ⟨stored, by rw [split, execStraight_append, runLoad, Option.bind_some, runStore],
+      valueStore, writesLoad.trans writesStore, flagsStore.trans flagsLoad⟩
+  cases dst with
+  | reg d =>
+    obtain ⟨next, ran, value', writes, flags⟩ := run_moveTo_reg .r11 d _ held
+    exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp), flags⟩
+  | stack n =>
+    rcases src with (s | m) | imm
+    · obtain ⟨next, ran, value', writes, flags⟩ :=
+        run_storeLoc inFrame ok .r11 s (by simpa [SelCtx.src, SelCtx.spot, MachState.srcValue,
+          MachState.spotValue] using held)
+      exact ⟨next, ran, value', writes.mono (by simp [locRegs]) (by simp), flags⟩
+    · by_cases same : n = m
+      · subst same
+        exact ⟨state, by simp [SelCtx.src, SelCtx.spot, moveTo, execStraight], held,
+          (Writes.refl _).mono (by simp) (by simp), rfl⟩
+      · exact through _ held (by
+          have : (SelCtx.ofFn fn).frame.spillMem n ≠ (SelCtx.ofFn fn).frame.spillMem m := by
+            simp [Frame.spillMem, Frame.spillOffset]; omega
+          simp [SelCtx.src, SelCtx.spot, moveTo, this])
+    · exact through _ held (by simp [SelCtx.src, SelCtx.spot, moveTo])
+
+/-- A location the code writes neither as a register nor in a word keeps its spot's word. -/
+theorem spotValue_kept {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state next : MachState}
+    {regs : List Reg} {words : List Nat} (inFrame : InFrame (SelCtx.ofFn fn) frameAt state)
+    (writes : Writes regs words state next) (noRsp : Reg.rsp ∉ regs) {loc : Loc Reg}
+    (ok : locOk fn loc = true) (notReg : ∀ r, loc = .reg r → r ∉ regs)
+    (apart : ∀ n, loc = .stack n → ∀ w ∈ words,
+      frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n + 8 ≤ w ∨
+        w + 8 ≤ frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) :
+    next.spotValue ((SelCtx.ofFn fn).spot loc) = state.spotValue ((SelCtx.ofFn fn).spot loc) := by
+  cases loc with
+  | reg r => exact writes.regs r (notReg r rfl)
+  | stack n =>
+    simp only [locOk, decide_eq_true_eq] at ok
+    have := spill_fits fn ok
+    exact writes.load_apart noRsp inFrame.defined inFrame.rsp
+      (by have := inFrame.noWrap; omega) (apart n rfl)
+
+/-! ## Agreement after a pattern -/
+
+/-- The registers and words that the pattern of an instruction writes, as the step lemma needs
+them: no register is `rsp`, each register is the instruction's destination, a scratch or
+reserved register, a register dead after the instruction or one the pattern gives back, a
+callee-saved one is the destination, and each word is private to the frame and apart from every
+spill slot but the destination's. This is proof-only evidence. -/
+structure PatternWrites (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (pc : Nat)
+    (instr : Lin.Instr (Loc Reg)) (regs : List Reg) (words : List Nat) (mach mach' : MachState) :
+    Prop where
+  /-- `rsp` is not written -/
+  noRsp : Reg.rsp ∉ regs
+  /-- each register written is the destination, reserved, dead after, or given back -/
+  regOk : ∀ r ∈ regs, Loc.reg r ∈ Backend.defsOf instr ∨ r ∈ reservedRegs ∨
+    (SelCtx.ofFn fn).live.regLiveAfter pc r = false ∨ mach'.regs r = mach.regs r
+  /-- a callee-saved register written is the destination -/
+  callee : ∀ r ∈ regs, r ∈ calleeSaved → Loc.reg r ∈ Backend.defsOf instr
+  /-- each word written is private to the frame and apart from other spill slots -/
+  wordOk : ∀ w ∈ words, frameAt.Private (SelCtx.ofFn fn).frame w ∧
+    ∀ n, n < fn.stackSlots → Loc.stack n ∉ Backend.defsOf instr →
+      frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n + 8 ≤ w ∨
+        w + 8 ≤ frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n
+
+/-- The registers an instruction writes are among those the function writes. -/
+theorem defsOf_written (instr : Lin.Instr (Loc Reg)) {r : Reg}
+    (h : Loc.reg r ∈ Backend.defsOf instr) : r ∈ instrWrittenRegs instr := by
+  cases instr with
+  | call _ _ dsts =>
+    simp only [Backend.defsOf] at h; exact List.mem_flatMap.mpr ⟨_, h, by simp [locRegs]⟩
+  | mov dst _ | bin dst _ _ _ | frameAddr dst _ | load dst _ _ _ | syscall _ dst =>
+    simp only [Backend.defsOf, List.mem_singleton] at h; subst h; simp [instrWrittenRegs, locRegs]
+  | _ => simp [Backend.defsOf] at h
+
+/-- A callee-saved register an instruction writes is saved by the prologue. -/
+theorem defsOf_saved {fn : Lin.Fn (Loc Reg)} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
+    (at_ : fn.code[pc]? = some instr) {r : Reg} (h : Loc.reg r ∈ Backend.defsOf instr)
+    (callee : r ∈ calleeSaved) : r ∈ (SelCtx.ofFn fn).frame.savedRegs := by
+  show r ∈ savedRegsOf fn
+  simp only [savedRegsOf, List.mem_filter, List.contains_iff_mem, List.mem_append, List.mem_flatMap]
+  exact ⟨callee, .inr ⟨instr, List.mem_of_getElem? at_, defsOf_written instr h⟩⟩
+
+/-- **A pattern that writes as `PatternWrites` says keeps agreement across Lin's step.** When the
+new Lin state has the same memory and events, its next instruction is a successor of the
+instruction, the instruction's destinations hold their new words and every other location keeps
+its word, the state after the pattern agrees with it. -/
+theorem agrees_step {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin lin' : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
+    {regs : List Reg} {words : List Nat} (sel : select fn = .ok instrs)
+    (agrees : Agrees (SelCtx.ofFn fn) frameAt lin mach) (at_ : fn.code[lin.pc]? = some instr)
+    (succ : lin'.pc ∈ Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr))
+    (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world)
+    (writes : Writes regs words mach mach')
+    (pw : PatternWrites fn frameAt lin.pc instr regs words mach mach')
+    (defs : ∀ loc ∈ Backend.defsOf instr,
+      mach'.spotValue ((SelCtx.ofFn fn).spot loc) = some (lin'.vals loc))
+    (vals : ∀ loc, loc ∉ Backend.defsOf instr → lin'.vals loc = lin.vals loc) :
+    Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
+  have ok := select_ok sel
+  refine agrees.of_writes writes pw.noRsp
+    (fun r hr callee => defsOf_saved at_ (pw.callee r hr callee) callee)
+    (fun w hw => (pw.wordOk w hw).1) mem world (fun loc live => ?_)
+  -- a live location is the destination, or was live before and is untouched
+  rcases (liveAt ok at_).after lin'.pc succ loc live with isDef | before
+  · exact defs loc isDef
+  by_cases isDef : loc ∈ Backend.defsOf instr
+  · exact defs loc isDef
+  rw [vals loc isDef, ← agrees.live loc before]
+  have locOk' := live_locOk ok before
+  cases loc with
+  | reg r =>
+    by_cases written : r ∈ regs
+    · rcases pw.regOk r written with h | h | h | h
+      · exact absurd h isDef
+      · simp [locOk, h] at locOk'
+      · simp [regLiveAfter_of_succ at_ succ live] at h
+      · exact h
+    · exact writes.regs r written
+  | stack n =>
+    simp only [locOk, decide_eq_true_eq] at locOk'
+    exact spotValue_kept agrees.inFrame writes pw.noRsp (by simpa [locOk] using locOk')
+      (by simp) (fun n' e w hw => by cases e; exact (pw.wordOk w hw).2 n locOk' isDef)
+
 end Millipede.X64
