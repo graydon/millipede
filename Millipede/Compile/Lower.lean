@@ -762,11 +762,14 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
       let b ← lowerExp scope bound hd
       let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
       return seqs [.tick 1, hc, b, rest]
-  | .assign p rhs, dest => do
+  | .assign p rhs, _ => do
+    -- the right side runs into a temporary of the place's type, and the place is resolved after
+    -- it, as Core resolves it, so the right side cannot move the place it writes
+    let ty := (← resolvePlace scope p).ty
+    let (tc, td, ts) ← tempFor scope.width ty
+    let c ← lowerExp scope rhs td
     let r ← resolvePlace scope p
-    let c ← lowerExp scope rhs r.loc.dest
-    let _ := dest
-    return seqs [.tick 1, r.code, c]
+    return seqs [.tick 1, tc, c, r.code, ← copy scope.width r.ty ts r.loc.dest]
   | .seq first second, dest => do
     let a ← lowerExp scope first .none
     let b ← lowerExp scope second dest

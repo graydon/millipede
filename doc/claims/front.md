@@ -56,7 +56,9 @@ which binds the payload as a `let` binds its value and follows the tests by
 `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
 the home that `homeIn` gives the path `Place.resolve` finds, and on
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
-share none.
+share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its right side
+runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
+copied to the place's home.
 
 - `Millipede.Lower.Sim.Slice.Statement`: a slice of a place. It follows from
   `Millipede.Lower.Sim.resolvePlace_found` as `Millipede.Lower.Sim.read_sim` does, and waits for
@@ -74,10 +76,6 @@ share none.
   bytes. A system call writes one result word even when its result is `()`, into a slot that is
   not among the call's result slots, so its outcome is not a `Represents` one, whose words a
   result of no bytes leaves empty, and `call_step` must take that word count as a parameter.
-- `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
-  one that the path Core resolves after the right side is the one resolved before it, which the
-  type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of

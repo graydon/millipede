@@ -9,6 +9,7 @@ public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimFn
 public import Millipede.Compile.LowerSimMatch
+public import Millipede.Compile.LowerSimAssign
 
 /-!
 # lower's correctness from its parts
@@ -55,10 +56,6 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
 /-- A slice puts the address of its first element and its length in the destination. -/
 def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice exclusive p lo hi)
 
-/-- An assignment simulates when its right side does. -/
-def Assign.Statement : Prop :=
-  ∀ width p rhs, ExpSim width rhs → ExpSim width (.assign p rhs)
-
 /-- A system call leaves the Core call's result at the destination and its final values in the
 arguments' places; `call_sim` proves this for calls of Millipede functions and C functions. -/
 def Call.Syscall.Statement : Prop :=
@@ -71,8 +68,6 @@ structure Parts : Prop where
   slice : Slice.Statement
   /-- system calls -/
   syscall : Call.Syscall.Statement
-  /-- assignments -/
-  assign : Assign.Statement
 
 mutual
 /-- Every term simulates, given the statements of the constructs. The proof is by structural
@@ -94,7 +89,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .call (.syscall number) sig args => parts.syscall width number sig args
   | .letIn _ bound body =>
     letIn_sim width (expSim parts width bound) (expSim parts width body)
-  | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
+  | .assign p rhs => assign_sim width p rhs (expSim parts width rhs)
   | .seq first second =>
     seq_sim width (expSim parts width first) (expSim parts width second)
   | .ite _ thenBranch elseBranch =>

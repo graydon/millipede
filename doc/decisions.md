@@ -285,6 +285,12 @@ do what a C compiler would do, and preserve modularity.
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning, because its safety rests on the interval analysis alone.
 
+- `lower` runs an assignment's right side into a temporary of the place's type, then resolves
+  the place and copies the temporary to it, as a C compiler evaluates `a[i] = f()` into a
+  temporary first. Core resolves the place after the right side, so the Flat code resolves it at
+  the same point and `Lower.Sim.assign_sim` needs no proof that the right side leaves the
+  place's index variables and references alone. The cost is one more copy of the value.
+
 ## Bounds
 
 - Cost and stack bounds are loose linear bounds in symbolic inputs and part of the declaration, as
