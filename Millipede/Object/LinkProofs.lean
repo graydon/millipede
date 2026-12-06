@@ -12,7 +12,8 @@ absolute field reads back the target's address plus the addend. `patchAll_getEle
 after the fixes of a section are applied, which write pairwise disjoint ranges, every byte of a
 fix's range holds the fix's byte, and `patchAll_outside` that every other byte is the section's
 own. `linkedSection_field` joins them: in the bytes of a linked section, the field of each
-relocation holds what its kind asks for.
+relocation holds what its kind asks for. `runSegment_field` carries this to the segment that
+holds the section, using `runBytes_slice`, which finds each section's bytes in its segment.
 -/
 
 @[expose] public section
@@ -318,5 +319,183 @@ theorem linkedSection_field {opts : LinkOptions} {objects : List Object}
           omega
       rw [slice]
       exact relocField_holds written
+
+/-! ## Segments -/
+
+/-- Sections with their bytes in increasing order of address from `pos`, each starting at or
+after the end of the one before. This is proof-only evidence. -/
+def Ascending : Nat → List (Placed × List UInt8) → Prop
+  | _, [] => True
+  | pos, entry :: rest => pos ≤ entry.1.addr ∧ Ascending (entry.1.addr + entry.2.length) rest
+
+/-- Every section of a run in increasing order from `pos` starts at or after `pos`. -/
+theorem ascending_le {pos : Nat} {entries : List (Placed × List UInt8)}
+    (ascending : Ascending pos entries) {entry : Placed × List UInt8} (mem : entry ∈ entries) :
+    pos ≤ entry.1.addr := by
+  induction entries generalizing pos with
+  | nil => cases mem
+  | cons first rest ih =>
+    simp only [Ascending] at ascending
+    cases List.mem_cons.mp mem with
+    | inl isFirst => exact isFirst ▸ ascending.1
+    | inr inRest => have := ih ascending.2 inRest; omega
+
+/-- In the bytes of a run of sections in increasing order, each section's bytes start at its
+address less the run's start. -/
+theorem runBytes_slice {pos : Nat} {entries : List (Placed × List UInt8)}
+    (ascending : Ascending pos entries) {entry : Placed × List UInt8} (mem : entry ∈ entries) :
+    ((runBytes pos entries).drop (entry.1.addr - pos)).take entry.2.length = entry.2 := by
+  induction entries generalizing pos with
+  | nil => cases mem
+  | cons first rest ih =>
+    simp only [Ascending] at ascending
+    simp only [runBytes]
+    have padding : (zeros (first.1.addr - pos)).length = first.1.addr - pos := by simp [zeros]
+    cases List.mem_cons.mp mem with
+    | inl isFirst =>
+      subst isFirst
+      rw [List.append_assoc, List.drop_left' padding, List.take_left]
+    | inr inRest =>
+      -- a later section starts after the end of the first
+      have later : first.1.addr + first.2.length ≤ entry.1.addr :=
+        ascending_le ascending.2 inRest
+      have split : entry.1.addr - pos = (zeros (first.1.addr - pos) ++ first.2).length +
+          (entry.1.addr - (first.1.addr + first.2.length)) := by
+        simp [zeros]
+        omega
+      rw [split, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append,
+        Nat.add_sub_cancel_left]
+      exact ih ascending.2 inRest
+
+theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
+  unfold alignUp
+  split
+  · exact Nat.le_refl pos
+  · have divided := Nat.div_add_mod (pos + align - 1) align
+    have below := Nat.mod_lt (pos + align - 1) (show align > 0 by omega)
+    rw [Nat.mul_comm] at divided
+    omega
+
+/-- Sections placed by `placeRun`, each with bytes as long as the section, are in increasing
+order of address. -/
+theorem placeRun_ascending {pos : Nat} {refs : List SectionRef}
+    {entries : List (Placed × List UInt8)} (placedFirst : entries.map Prod.fst = placeRun pos refs)
+    (lengths : ∀ entry ∈ entries, entry.2.length = entry.1.ref.sec.bytes.length) :
+    Ascending pos entries := by
+  induction refs generalizing pos entries with
+  | nil =>
+    cases entries with
+    | nil => trivial
+    | cons _ _ => simp [placeRun] at placedFirst
+  | cons ref rest ih =>
+    cases entries with
+    | nil => simp [placeRun] at placedFirst
+    | cons first others =>
+      simp only [placeRun, List.map_cons, List.cons.injEq] at placedFirst
+      refine ⟨?_, ?_⟩
+      · rw [placedFirst.1]
+        exact le_alignUp pos ref.sec.align
+      · rw [lengths first (by simp), placedFirst.1]
+        exact ih placedFirst.2 (fun entry mem => lengths entry (by simp [mem]))
+
+/-- Mapping a list without error by a function that pairs each element with its image under `g`
+gives the elements in order, each with its image. -/
+theorem mapM_pair_ok {α β ε : Type} {g : α → Except ε β} {f : α → Except ε (α × β)}
+    (pairs : ∀ item result, f item = .ok result → result.1 = item ∧ g item = .ok result.2) :
+    ∀ {items : List α} {results : List (α × β)}, items.mapM f = .ok results →
+      results.map Prod.fst = items ∧ ∀ entry ∈ results, g entry.1 = .ok entry.2
+  | [], results, mapped => by
+    simp [pure, Except.pure] at mapped; subst mapped; simp
+  | first :: rest, results, mapped => by
+    simp only [List.mapM_cons] at mapped
+    cases firstResult : f first with
+    | error message => simp [firstResult, bind, Except.bind] at mapped
+    | ok value =>
+      cases restResult : rest.mapM f with
+      | error message => simp [firstResult, restResult, bind, Except.bind] at mapped
+      | ok values =>
+        simp [firstResult, restResult, bind, Except.bind, pure, Except.pure] at mapped
+        subst mapped
+        have ⟨restFirst, restOk⟩ := mapM_pair_ok pairs restResult
+        have ⟨isFirst, firstOk⟩ := pairs first value firstResult
+        refine ⟨by simp [restFirst, isFirst], ?_⟩
+        intro entry mem
+        cases List.mem_cons.mp mem with
+        | inl isValue => subst isValue; exact isFirst ▸ firstOk
+        | inr inRest => exact restOk entry inRest
+
+/-- A run of sections as `layoutRuns` gives it: placed by `placeRun` from the run's start, every
+relocation of each section lying inside the section. This is proof-only evidence. -/
+structure RunPlaced (objects : List Object) (run : KindRun) : Prop where
+  /-- the run's sections are placed one after another from its start -/
+  placed : ∃ refs, run.placed = placeRun run.start refs
+  /-- every relocation of each section lies inside the section -/
+  fits : ∀ placed ∈ run.placed, SectionFits (objects.getD placed.ref.object default) placed
+
+/-- In the segment the linker gives for a run of sections with bytes in the file, the field of
+each relocation of each section holds what the relocation's kind asks for, at the field's
+address less the segment's address. The proof finds the section's bytes in the segment with
+`runBytes_slice` and the field in them with `linkedSection_field`. -/
+theorem runSegment_field {opts : LinkOptions} {objects : List Object}
+    {resolution : Resolution} {run : KindRun} {segment : Segment}
+    (segmentOk : runSegment opts objects resolution run = .ok (some segment))
+    (inFile : run.kind ≠ .bss) (runPlaced : RunPlaced objects run) {placed : Placed}
+    (placedMem : placed ∈ run.placed) {reloc : Reloc}
+    (relocMem : reloc ∈ (objects.getD placed.ref.object default).relocs)
+    (inSection : reloc.sectionIdx = placed.ref.index) :
+    segment.vaddr ≤ placed.addr ∧
+    FieldHolds reloc.kind ((resolution.addrs.getD placed.ref.object []).getD reloc.symbol 0)
+      (placed.addr + reloc.offset) reloc.addend
+      ((segment.bytes.drop (placed.addr + reloc.offset - segment.vaddr)).take
+        (fieldWidth reloc.kind)) := by
+  have notEmpty : run.placed.isEmpty = false := by
+    cases emptiness : run.placed with
+    | nil => rw [emptiness] at placedMem; cases placedMem
+    | cons _ _ => rfl
+  simp only [runSegment, notEmpty, inFile, Bool.false_eq_true, ite_false, bind, Except.bind]
+    at segmentOk
+  split at segmentOk
+  · cases segmentOk
+  · rename_i contents contentsOk
+    simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq] at segmentOk
+    subst segmentOk
+    have ⟨inOrder, eachOk⟩ := mapM_pair_ok (g := linkedSection opts objects resolution)
+      (by
+        intro item result itemOk
+        cases linked : linkedSection opts objects resolution item with
+        | error message => simp [linked] at itemOk
+        | ok bytes =>
+          simp only [linked, pure, Except.pure, Except.ok.injEq] at itemOk
+          subst itemOk
+          exact ⟨rfl, rfl⟩) contentsOk
+    -- the placed section has its bytes among the contents
+    obtain ⟨entry, entryMem, isPlaced⟩ : ∃ entry ∈ contents, entry.1 = placed := by
+      rw [← inOrder] at placedMem
+      simpa using placedMem
+    subst isPlaced
+    have lengths : ∀ other ∈ contents, other.2.length = other.1.ref.sec.bytes.length :=
+      fun other mem => linkedSection_length (eachOk other mem)
+        (runPlaced.fits other.1 (inOrder ▸ List.mem_map_of_mem mem))
+    obtain ⟨refs, placedRefs⟩ := runPlaced.placed
+    have ascending : Ascending run.start contents :=
+      placeRun_ascending (inOrder.trans placedRefs) lengths
+    have atStart : run.start ≤ entry.1.addr := ascending_le ascending entryMem
+    refine ⟨atStart, ?_⟩
+    have slice := runBytes_slice ascending entryMem
+    have field := linkedSection_field (eachOk entry entryMem)
+      (runPlaced.fits entry.1 (inOrder ▸ List.mem_map_of_mem entryMem)) relocMem inSection
+    have fits := runPlaced.fits entry.1 (inOrder ▸ List.mem_map_of_mem entryMem) reloc relocMem
+      inSection
+    rw [← lengths entry entryMem] at fits
+    -- the field lies inside the section's bytes, which the segment holds at their offset
+    have within :
+        ((runBytes run.start contents).drop (entry.1.addr + reloc.offset - run.start)).take
+          (fieldWidth reloc.kind) = (entry.2.drop reloc.offset).take (fieldWidth reloc.kind) := by
+      rw [← slice, show entry.1.addr + reloc.offset - run.start =
+        (entry.1.addr - run.start) + reloc.offset by omega, ← List.drop_drop, List.drop_take,
+        List.take_take]
+      congr 1
+      omega
+    simpa [within] using field
 
 end Millipede.Linker
