@@ -2,9 +2,10 @@ module
 
 public import Millipede.Core.Sem
 public import Millipede.Core.Cost
+public import Millipede.Core.LayoutProofs
 
 /-!
-# Two facts about Core evaluation
+# Facts about Core evaluation
 
 `Exp.eval_extends` says that a term evaluates the same way in an environment that gives every call
 of the functions the term calls at least the results another gives, so evaluation only needs the
@@ -14,6 +15,11 @@ meanings of a term's own callees. `Fn.meaning_extends` lifts it to a function's 
 `Exp.eval_world` says that evaluation only appends events to the world, when the callees do, and
 `Fn.meaning_world` lifts it to a function's meaning. A call of an extern appends one event, by
 `World.callExtern`.
+
+The proofs that a function with extern calls is safe evaluate its term step by step.
+`externParam_scalar` and `externResult_scalar` say what an extern call that passes and returns
+scalars records and gives back at every width, and `Exp.iterate_keeps_cells` says that a loop is
+not stuck when no iteration of its body is.
 -/
 
 @[expose] public section
@@ -312,5 +318,88 @@ theorem Fn.meaning_world {ctx : Ctx} {f : Fn} {args : List Val} {world : World} 
   split at called <;> try contradiction
   rename_i ran
   split at called <;> cases called; exact (Exp.eval_world ctx f.body _ _ appends ran :)
+
+/-! ## Extern calls of scalars -/
+
+/-- The bytes of a number depend only on the number modulo the bytes' range. -/
+theorem _root_.Millipede.Memory.natBytes_mod (value count : Nat) :
+    Memory.natBytes (value % 256 ^ count) count = Memory.natBytes value count := by
+  induction count generalizing value with
+  | zero => rfl
+  | succ count ih =>
+    rw [Memory.natBytes_succ, Memory.natBytes_succ, Nat.pow_succ', Nat.mod_mul_right_div_self,
+      ih]
+    congr 1
+    apply UInt8.toNat_inj.mp
+    simp [Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right 256 (256 ^ count))]
+
+/-- A scalar passed by value to an extern crosses in the words `scalarWords` gives and passes no
+memory, when it fits its type. -/
+theorem externParam_scalar (width : Width) (s : Scalar) (n : Nat) :
+    externParam width (.scalar s) (.scalar s n) =
+      if n < s.size width then
+        some ⟨scalarWords width (Memory.natBytes n (s.bytes width)), none, [], false⟩
+      else none := by
+  by_cases fits : n < s.size width <;> simp [externParam, Ty.encode, fits]
+
+/-- An extern's result of a scalar type other than `Bool` is the answer's word modulo the type's
+size, whatever the answer. -/
+theorem externResult_scalar {width : Width} {s : Scalar} (notBool : s ≠ .bool)
+    (answer : ExternAnswer) (rest : List UInt8) :
+    externResult width (.scalar s) answer rest =
+      some (.scalar s (answer.result % s.size width)) := by
+  have range : s.size width = 256 ^ s.bytes width := by
+    cases s <;> simp_all [Scalar.size, Scalar.bytes, Width.pow_bytes]
+  have small : s.bytes width ≤ 2 * width.bytes := by
+    rcases width with ⟨bits, rfl | rfl⟩ <;> cases s <;> simp [Scalar.bytes, Width.bytes]
+  have lt : answer.result % 256 ^ s.bytes width < 256 ^ s.bytes width :=
+    Nat.mod_lt _ (Nat.pow_pos (by decide))
+  simp only [externResult, Ty.size, Ty.shape, small, ↓reduceIte, Ty.ofBytes?, Ty.decode,
+    List.take_of_length_le (Nat.le_of_eq (Memory.natBytes_length _ _)),
+    Layout.bytesToNat_natBytes, range, lt, Ty.encode, and_self, Memory.natBytes_mod]
+
+/-- A value admitted by a scalar type is a scalar of that type below its size. -/
+theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
+    (Ty.scalar s).admits width v = true ↔ ∃ n, v = .scalar s n ∧ n < s.size width := by
+  cases v <;> simp [Ty.admits]
+  grind
+
+/-- The only value admitted by `Unit` is `()`. -/
+theorem Ty.admits_unit_iff {width : Width} {v : Val} : Ty.unit.admits width v = true ↔ v = .unit := by
+  cases v <;> simp [Ty.admits]
+
+/-- A conditional evaluates its condition's number and runs the branch it selects. Unlike the
+equation of `Exp.eval`, the form is an `if` on the number, which `simp` splits on the condition
+that gave the number. -/
+theorem Exp.eval_ite (ctx : Ctx) (cond : Atom) (thenBranch elseBranch : Exp) (st : State) :
+    Exp.eval ctx (.ite cond thenBranch elseBranch) st =
+      (cond.evalScalar ctx.width st.cells .bool).bind fun n =>
+        if n = 1 then thenBranch.eval ctx st.tick
+        else if n = 0 then elseBranch.eval ctx st.tick else none := by
+  rw [Exp.eval]
+  rcases cond.evalScalar ctx.width st.cells .bool with _ | _ | _ | n <;> simp
+
+/-- A loop whose body, at every counter value the loop reaches and from every state with the cells
+the loop starts with, finishes normally and keeps those cells, finishes normally and keeps them,
+whatever the body does to the world. -/
+theorem Exp.iterate_keeps_cells {body : Nat → State → Option Outcome} {count counter : Nat}
+    {st : State}
+    (step : ∀ k s, counter ≤ k → k < counter + count → s.cells = st.cells →
+      ∃ v s', body k s = some ⟨.normal v, s'⟩ ∧ s'.cells = st.cells) :
+    ∃ s', Exp.iterate body count counter st = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells := by
+  -- induction on the count, from any state with the loop's cells
+  suffices h : ∀ count counter (s : State), s.cells = st.cells →
+      (∀ k s', counter ≤ k → k < counter + count → s'.cells = st.cells →
+        ∃ v s'', body k s' = some ⟨.normal v, s''⟩ ∧ s''.cells = st.cells) →
+      ∃ s', Exp.iterate body count counter s = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells from
+    h count counter st rfl step
+  intro count
+  induction count with
+  | zero => intro _ s same _; exact ⟨s, rfl, same⟩
+  | succ count ih =>
+    intro counter s same steps
+    obtain ⟨v, s', ran, kept⟩ := steps counter s (by omega) (by omega) same
+    obtain ⟨s'', rest, kept'⟩ := ih (counter + 1) s' kept fun k s₁ lo hi => steps k s₁ (by omega) (by omega)
+    exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
 
 end Millipede.Core
