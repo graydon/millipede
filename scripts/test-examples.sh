@@ -7,9 +7,15 @@
 # convention, runs every corpus through the executable and compares its output with those
 # results.
 #
-# The test then shows that it catches a seeded bug: `millipede-examples --seed` compiles `kindOf`
-# from a copy whose table holds 92 where it should hold 91, and the comparison must fail on the
-# corpus of `kindOf`, which passes without the seed. The script fails if the seeded bug goes unnoticed.
+# The program Millipede/Examples/Upper.lean, a reactor, is linked with the C functions of
+# scripts/examples/sys.c and run on each input of scripts/examples/upper, and its output and exit
+# status are compared with those of the source reactor's run under an oracle that answers its
+# reads with the same input.
+#
+# The test then shows that it catches seeded bugs: `millipede-examples --seed` compiles `kindOf`
+# from a copy whose table holds 92 where it should hold 91, and `upper` with a copy of `upperOf`
+# that leaves `z` in lower case, and the comparison must fail on the corpus of `kindOf` and on
+# the input `mixed` of `upper`. The script fails if a seeded bug goes unnoticed.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -18,7 +24,7 @@ corpus=scripts/examples
 lake build millipede-examples >/dev/null 2>&1 \
   || { lake build millipede-examples 2>&1 | grep -E 'error' | head; exit 1; }
 
-# Build the examples into DIR, with the seeded bug when the second argument is --seed, and print
+# Build the examples into DIR, with the seeded bugs when the second argument is --seed, and print
 # the name of each function whose compiled results differ from its normal form's.
 run_examples() {
   local dir=$1 seed=${2:-}
@@ -34,16 +40,35 @@ run_examples() {
   done
 }
 
-failed=$(run_examples "$work/clean")
+# Link the program `upper` built into DIR with the C functions of scripts/examples/sys.c, run it
+# on each input of scripts/examples/upper and print the name of each input on which its output
+# or exit status differs from the source semantics'.
+run_upper() {
+  local dir=$1
+  gcc -O1 -ffreestanding -fno-stack-protector -c -o "$dir/sys.o" "$corpus/sys.c" \
+    && gcc -nostdlib -static -o "$dir/upper.run" "$dir/upper.0.o" "$dir/upper.1.o" "$dir/sys.o" \
+    || { echo "upper-link"; return; }
+  for input in "$corpus"/upper/*.txt; do
+    name=$(basename "$input" .txt)
+    timeout 10 "$dir/upper.run" < "$input" > "$dir/upper/$name.got"
+    echo $? > "$dir/upper/$name.gotstatus"
+    if ! cmp -s "$dir/upper/$name.out" "$dir/upper/$name.got" \
+        || ! cmp -s "$dir/upper/$name.status" "$dir/upper/$name.gotstatus"; then
+      echo "upper/$name"
+    fi
+  done
+}
+
+failed=$(run_examples "$work/clean"; run_upper "$work/clean")
 status=0
 for name in $failed; do
   echo "test-examples: $name differs from its normal form"
   diff "$work/clean/$name.expect" "$work/clean/$name.got" | head -5
   status=1
 done
-seeded=$(run_examples "$work/seeded" --seed)
-if ! echo "$seeded" | grep -qx kindOf || echo "$failed" | grep -qx kindOf; then
-  echo "test-examples: the seeded bug in kindOf was not caught (failures: ${seeded:-none})"
+seeded=$(run_examples "$work/seeded" --seed; run_upper "$work/seeded")
+if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed; then
+  echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1
 fi
 if [ "$status" = 0 ]; then echo "test-examples: green"; else echo "test-examples: red"; exit 1; fi

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.Basic
+public import Millipede.Examples.Upper
 public import Millipede.Lib
 public import Millipede.Compile.Driver
 public import Millipede.Object.Emit
@@ -18,14 +19,19 @@ function's normal form on each, and writes the results to `OUT/f.expect`, one pe
 results of the compiled code are compared with the meaning that the function's proofs are about.
 `scripts/test-examples.sh` runs the command, links the object with a C harness and compares.
 
-With `--seed` the object holds a seeded bug: `kindOf` is compiled from `kindOfSeeded`, whose table
-holds 92 where `kindOf`'s holds 91, while the expected results still come from `kindOf`, so the
-test must fail on the corpus line `91`.
+With `--seed` the objects hold seeded bugs: `kindOf` is compiled from `kindOfSeeded`, whose table
+holds 92 where `kindOf`'s holds 91, and `upperOf` from `upperOfSeeded`, which leaves `z` in lower
+case, while the expected results still come from the functions themselves, so the test must
+fail on the corpus line `91` and on an input of `upper` that holds a `z`.
 -/
 
 set_option experimental.vcgen true
 
 namespace Millipede.Examples
+
+-- `upperOf` with a wrong upper bound, so that `z` stays lower case, which the test must catch
+mp def upperOfSeeded (c : UInt64) : UInt64 :=
+  if 97 ≤ c && c ≤ 121 then c - 32 else c
 
 -- `kindOf` with a wrong entry in its table, which the test must catch
 mp def kindOfSeeded (c : UInt64) ensures result ≤ 3 : UInt64 := do
@@ -124,6 +130,73 @@ def expectedOutput (ex : Example) (corpus : String) : String :=
     (ex.run args).elim "none\n" fun r => s!"{r}\n"
   String.join results
 
+/-- The oracle of a run of `upper` on `input`: `mp_readbyte` answers the next byte of the input,
+or 256 once every byte is read, and every other extern answers zero. -/
+def inputOracle (input : List UInt8) : Oracle := fun world call =>
+  if call.name = .cfn "mp_readbyte" then
+    let read : Nat := (world.filter (·.call.name = .cfn "mp_readbyte")).length
+    { result := (input[read]?.map (·.toNat)).getD 256, bytesOut := [] }
+  else { result := 0, bytesOut := [] }
+
+/-- Whether an extern call ends the process. -/
+def exits (call : ExternCall) : Bool := call.name = .syscall 60
+
+/-- The events of a source reactor's run for at most `fuel` calls of `init` and `step`, and
+whether the run ended. -/
+def runReactor (oracle : Oracle) (prog : Link.Program) :
+    Nat → Link.Reactor.State → List Event × Bool
+  | 0, _ => ([], false)
+  | _, .ended _ => ([], true)
+  | fuel + 1, state =>
+    match Link.Reactor.transition .w64 oracle exits prog state with
+    | none => ([], false)
+    | some transition =>
+      let rest := runReactor oracle prog fuel transition.next
+      (transition.events ++ rest.1, rest.2)
+
+/-- What the source semantics of `upper` gives on `input`: the bytes it writes to standard output
+and its exit status, or `none` when the run does not end. -/
+def upperExpected (input : List UInt8) : Option (List UInt8 × Nat) := do
+  let state ← Link.Reactor.start .w64 upper
+  let (events, ended) := runReactor (inputOracle input) upper (input.length + 3) state
+  unless ended do none
+  let out := events.filterMap fun e =>
+    if e.call.name = .cfn "mp_writebyte" then e.call.args[1]?.map (·.toUInt8) else none
+  let status ← (events.find? (exits ·.call)).bind (·.call.args[0]?)
+  return (out, status)
+
+/-- Write the objects of the program `upper`, its module's and the entry stub's, to `out`, and for
+each input `NAME.txt` of `corpus/upper` the expected output `NAME.out` and exit status
+`NAME.status`. With `seed` the object compiles `upperOf` from `upperOfSeeded`. -/
+def writeUpper (out corpus : System.FilePath) (seed : Bool) : IO Bool := do
+  let ⟨_, modules, root, initSym, stepSym⟩ := upper
+  let some upperModule := modules.head? | return false
+  let upperModule := if seed then
+      { upperModule with fns := upperModule.fns.map fun fn =>
+          if fn.name == upperOf.core.name then { upperOfSeeded.core with name := fn.name } else fn }
+    else upperModule
+  match Driver.compileModule X64.linuxToolchain [] upperModule,
+      X64.linuxToolchain.entryStub ⟨initSym, stepSym, root.size .w64⟩ with
+  | .ok obj, .ok stub =>
+    Emit.writeObjectFile (out / "upper.0.o") obj
+    Emit.writeObjectFile (out / "upper.1.o") stub
+  | .error message, _ | _, .error message =>
+    IO.eprintln s!"millipede-examples: upper is refused: {message}"
+    return false
+  IO.FS.createDirAll (out / "upper")
+  for entry in ← (corpus / "upper").readDir do
+    let some stem := entry.path.fileStem | continue
+    unless entry.path.extension == some "txt" do continue
+    let input := (← IO.FS.readBinFile entry.path).toList
+    match upperExpected input with
+    | none =>
+      IO.eprintln s!"millipede-examples: the source run of upper on {stem} does not end"
+      return false
+    | some (bytes, status) =>
+      IO.FS.writeBinFile (out / "upper" / s!"{stem}.out") (ByteArray.mk bytes.toArray)
+      IO.FS.writeFile (out / "upper" / s!"{stem}.status") s!"{status}\n"
+  return true
+
 end Millipede.Examples
 
 open Millipede in
@@ -146,6 +219,8 @@ public def main (argv : List String) : IO UInt32 := do
       IO.eprintln s!"millipede-examples: the module {name} is refused: {message}"
       return 1
     | .ok obj => Emit.writeObjectFile (System.FilePath.mk out / s!"{name}.o") obj
+  unless ← Examples.writeUpper (System.FilePath.mk out) (System.FilePath.mk corpus) seed do
+    return 1
   for ex in Examples.examples do
     let calls ← IO.FS.readFile (System.FilePath.mk corpus / s!"{ex.name}.in")
     IO.FS.writeFile (System.FilePath.mk out / s!"{ex.name}.expect") (Examples.expectedOutput ex calls)
