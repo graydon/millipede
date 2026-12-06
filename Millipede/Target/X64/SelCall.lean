@@ -407,7 +407,8 @@ theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut}
     {placement : Placement} {calls : CallEnv 64} (placed : SelPlaced fn instrs asm env placement calls)
     {state : MachState} {index : Nat} {sym : String} {addr : Nat} {rsp : BitVec 64}
     {args : List (BitVec 64)} {linMem : Memory} {hidden : Nat → Bool} {outcome : CallOutcome 64}
-    (hget : instrs[index]? = some (.call sym)) (hsym : placement.symbolAddr sym = some addr)
+    (hget : instrs[index]? = some (.call sym)) (called : sym ∈ callSyms fn.code)
+    (hsym : placement.symbolAddr sym = some addr)
     (notC : env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none)
     (codeIn : CodeIn env state.mem placement.code) (running : state.exitStatus = none)
     (hrip : state.rip = codeAddr placement asm index) (held : state.regs .rsp = some rsp)
@@ -431,7 +432,8 @@ theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut}
           (codeAddr placement asm (index + 1)) (placement.symbolStack sym) hidden outcome final ∨
         ExitedEarly outcome final) := by
   obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
-  have need8 := placed.callees.stackRoom sym addr state.world args linMem outcome hsym meaning
+  have need8 :=
+    placed.callees.stackRoom sym called addr state.world args linMem outcome hsym meaning
   have hsub := toNat_sub_eight (rsp := rsp) (by omega)
   let next := codeAddr placement asm (index + 1)
   let entry := calleeEntry state rsp next addr
@@ -467,7 +469,7 @@ theorem callee_runs {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut}
       · omega
     · have := (view.readable a readable).2
       simp_all
-  obtain ⟨steps, final, hrun, hexitOk, hwithin⟩ := placed.callees.realise sym addr hsym entry
+  obtain ⟨steps, final, hrun, hexitOk, hwithin⟩ := placed.callees.realise sym called addr hsym entry
     (rsp - 8) next args linMem hidden outcome (CodeIn.of_kept codeIn (MemKept.of_step hstep))
     entryOk viewE (hdef defined) (by rw [hworld]; exact meaning)
   refine ⟨steps, final, by rw [stepN_add]; simp [stepN, hstep, hrun], ?_, hexitOk⟩

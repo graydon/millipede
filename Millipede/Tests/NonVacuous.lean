@@ -3,6 +3,7 @@ module
 public import Millipede.Link.CoreChain
 public import Millipede.Link.Canonical
 public import Millipede.Tests.E2EPrograms
+public import Millipede.Core.LayoutProofs
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
 meta import Millipede.Tests.E2EPrograms
@@ -20,6 +21,10 @@ proved once for all data, says that the check implies the premise as the theorem
 every quantifier as written. The guards then evaluate the checks on the example. A premise that
 cannot hold, such as code placed in every memory, cannot be implied by a check on one memory, so
 its theorem stops compiling.
+
+The headline theorem's assumptions are shown to hold for `bumper`, its source obligations by
+proofs of each function against the specs of its callees, and the rest by guards on `countdown`,
+`bumper` and `multi`.
 -/
 
 @[expose] public section
@@ -350,6 +355,8 @@ def bumperCalls : CallEnv 64 :=
 with each symbol's stack its compiled need, the machine, the state at the callee's entry, its
 `rsp`, return address and argument, and the state the machine returns in. This is data. -/
 structure CallExample where
+  /-- the symbols the caller's compiled `call` instructions name -/
+  callerCalls : List String
   /-- where the caller's code sits -/
   placement : X64.Placement
   /-- the machine -/
@@ -380,6 +387,7 @@ def callExample : Option CallExample := do
   let fnPieces ← compiled.allocated.fns.mapM fun fn => do
     pieceOf objects fn.name (← (X64.select fn).toOption)
   let stubPiece ← pieceOf objects "_start" (X64.reactorInstrs stubSpec)
+  let caller ← compiled.allocated.fns.find? (·.name = bumperStep.name)
   let placement : X64.Placement :=
     { codeBase := ← linkedAddr objects bumperStep.name, symbolAddr := linkedAddr objects,
       symbolStack := fun sym =>
@@ -392,13 +400,15 @@ def callExample : Option CallExample := do
   let retAddr ← entry.load 8 (X64.rspMem 0)
   let root ← entry.regs .rdi
   let final ← runUntil env retAddr.toNat 10000 (← X64.step env entry)
-  return { placement, env, entry, rsp, retAddr, root, final }
+  return { callerCalls := X64.callSyms caller.code, placement, env, entry, rsp, retAddr, root,
+           final }
 
 /-- Whether the facts `X64.CalleesRealise` asks of the canonical environment hold at a real call
-with a nonempty outcome: the canonical environment gives an outcome, in which the root holds 41,
-that outcome extends the world and keeps the regions, the callee may use at least the word of
-its return address, and the machine returns from the callee as `X64.ExitOk` says of that
-outcome, with Lin seeing only the root. -/
+with a nonempty outcome: the callee is among the symbols the caller's code calls, which are the
+only ones `CalleesRealise` speaks of, the canonical environment gives an outcome, in which the
+root holds 41, that outcome extends the world and keeps the regions, the callee may use at least
+the word of its return address, and the machine returns from the callee as `X64.ExitOk` says of
+that outcome, with Lin seeing only the root. -/
 def calleeFactsHold : Bool :=
   match callExample with
   | none => false
@@ -407,7 +417,8 @@ def calleeFactsHold : Bool :=
     match bumperCalls bump.name ex.entry.world [ex.root] linMem with
     | none => false
     | some outcome =>
-      outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
+      ex.callerCalls.contains bump.name &&
+        outcome.mem.readBytes ex.root.toNat 8 == natToBytes 41 8 &&
         ex.entry.world.isPrefixOf outcome.world && outcome.mem.regions == linMem.regions &&
         decide (8 ≤ ex.placement.symbolStack bump.name) &&
         ex.final.rip == ex.retAddr && ex.final.exitStatus.isNone &&
@@ -419,113 +430,258 @@ def calleeFactsHold : Bool :=
 
 #guard calleeFactsHold
 
-/-! ## The headline's assumptions -/
+/-! ## The headline's assumptions
 
-/-- The event of `countdown`'s `exit(42)`, answered by the zero oracle. -/
-def exitEvent : Event :=
-  { call := { name := .syscall 60, args := [42], bytesIn := [] },
-    answer := { result := 0, bytesOut := [] } }
+The headline theorem assumes of the source only what the proofs of each function give against
+the specs of the functions it calls, as `Link.SourceObligations` says. They are proved here for
+`bumper`, whose `step` calls a function of its own module and sees it only through its spec, so
+`Link.SourceObligations.safe` gives that its source reactor never gets stuck under every oracle.
+The other assumptions are computed for `countdown`, `bumper` and `multi`. Changing
+`bumpContract` to promise that `bumper_bump` adds two makes `bump_realizes` and
+`bumperStep_realizes` fail. -/
 
-/-- The source reactor of `countdown`. -/
-abbrev countdownSource : Sim.Semantics :=
-  Reactor.semantics X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
+section SourceObligations
 
-/-- The states the source reactor of `countdown` reaches under the zero oracle. -/
-def countdownStates : List countdownSource.State :=
-  [.beforeInit (.u64 0) [], .running (.u64 40) [], .running (.u64 41) [], .ended [exitEvent]]
+open Core
 
-/-- A state of `countdownStates` is one of its four. -/
-theorem mem_countdownStates {state : countdownSource.State} (member : state ∈ countdownStates) :
-    state = .beforeInit (.u64 0) [] ∨ state = .running (.u64 40) [] ∨
-      state = .running (.u64 41) [] ∨ state = .ended [exitEvent] := by
-  unfold countdownStates at member
-  rcases List.mem_cons.mp member with first | member
-  · exact Or.inl first
-  rcases List.mem_cons.mp member with second | member
-  · exact Or.inr (Or.inl second)
-  rcases List.mem_cons.mp member with third | member
-  · exact Or.inr (Or.inr (Or.inl third))
-  rcases List.mem_cons.mp member with fourth | member
-  · exact Or.inr (Or.inr (Or.inr fourth))
-  cases member
+/-- Unfold Core's evaluation of a call of a function, with the facts and definitions `extra`. -/
+syntax "core_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
 
-/-- Every step from a state of `countdownStates` reaches one of them. Each transition is computed
-by the kernel. -/
-theorem countdownStates_closed {state next : countdownSource.State} {events : List Event}
-    (member : state ∈ countdownStates) (step : countdownSource.Step state events next) :
-    next ∈ countdownStates := by
-  change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry state =
-    some { events, next } at step
-  rcases mem_countdownStates member with rfl | rfl | rfl | rfl
-  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
-        (.beforeInit (.u64 0) []) = some { events := [], next := .running (.u64 40) [] } by decide]
-      at step
-    cases step; unfold countdownStates; simp
-  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
-        (.running (.u64 40) []) = some { events := [], next := .running (.u64 41) [] } by decide]
-      at step
-    cases step; unfold countdownStates; simp
-  · rw [show Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry
-        (.running (.u64 41) []) = some { events := [exitEvent], next := .ended [exitEvent] } by
-        decide] at step
-    cases step; unfold countdownStates; simp
-  · simp [Reactor.transition] at step
+macro_rules
+  | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
+      Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
+      State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
+      finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
+      Ty.isExclusive, Ctx.call, State.passArgs, State.passArg, State.writeBack, State.writeArg,
+      Scalar.hasArith, Ctx.callExtern, Sig.syscallForm, externFinals, World.callExtern])
 
-/-- The source reactor of `countdown` never gets stuck under the zero oracle: it reaches only the
-states of `countdownStates`, each of which steps or has ended. This is the assumption of the
-headline theorem that the guard below cannot evaluate. -/
-theorem countdown_safe : countdownSource.Safe (.beforeInit (.u64 0) []) := by
-  intro steps trace last run
-  -- every state the run reaches is one of the four
-  have invariant : Semantics.Invariant countdownSource (.beforeInit (.u64 0) [])
-      (fun state => state ∈ countdownStates) :=
-    ⟨List.Mem.head _, fun member step => countdownStates_closed member step⟩
-  have reached : last ∈ countdownStates :=
-    invariant.holds_of_starN invariant.atStart run
-  rcases mem_countdownStates reached with rfl | rfl | rfl | rfl
-  · refine Or.inr ⟨[], .running (.u64 40) [], ?_⟩
-    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
-    decide
-  · refine Or.inr ⟨[], .running (.u64 41) [], ?_⟩
-    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
-    decide
-  · refine Or.inr ⟨[exitEvent], .ended [exitEvent], ?_⟩
-    change Reactor.transition X64.linuxToolchain.exits (countdown.meaning zeroOracle) countdown.entry _ = _
-    decide
-  · exact Or.inl ⟨[exitEvent], rfl⟩
+/-- The bytes of a number are the bytes of its remainder modulo the bytes' range. -/
+theorem natBytes_mod (value count : Nat) :
+    Memory.natBytes (value % 256 ^ count) count = Memory.natBytes value count := by
+  induction count generalizing value with
+  | zero => rfl
+  | succ count ih =>
+    rw [Memory.natBytes_succ, Memory.natBytes_succ, Nat.pow_succ', Nat.mod_mul_right_div_self,
+      ih]
+    congr 1
+    apply UInt8.toNat_inj.mp
+    simp [Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right 256 (256 ^ count))]
 
-/-- Whether the assumptions of the headline theorem other than the source's safety hold for
-`countdown` under the test's load: its one module compiles and its unit links, its reactor starts
-where `countdown_safe` starts, the loader loads it, and the stack fits. -/
-def headlineAssumptionsHold : Bool :=
-  match countdown.units.bind fun units => Link.linkUnits X64.linuxToolchain units countdown.entry with
+/-- An extern call whose result is a `u64` gives back the answer's word, whatever it is. -/
+theorem externResult_u64 (answer : ExternAnswer) (rest : List UInt8) :
+    externResult .w64 (.scalar .u64) answer rest =
+      some (.scalar .u64 (answer.result % 2 ^ 64)) := by
+  have fits : answer.result % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
+  have size : (Ty.scalar .u64).size .w64 = 8 := rfl
+  have scalarBytes : Scalar.u64.bytes .w64 = 8 := rfl
+  have scalarSize : Scalar.u64.size .w64 = 2 ^ 64 := rfl
+  simp only [externResult, size, Ty.ofBytes?, Ty.decode, Ty.encode, scalarBytes, scalarSize,
+    List.take_of_length_le (Nat.le_of_eq (Memory.natBytes_length _ _)),
+    Layout.bytesToNat_natBytes, show (256 : Nat) ^ 8 = 2 ^ 64 from rfl, fits]
+  have eight : 8 ≤ 2 * Width.w64.bytes := by decide
+  have modEq : Memory.natBytes (answer.result % 18446744073709551616) 8 =
+      Memory.natBytes answer.result 8 := natBytes_mod answer.result 8
+  simp only [eight, modEq, ite_true, Nat.mod_lt _ (by decide : 0 < 18446744073709551616),
+    and_self]
+
+/-- The arguments of a call of a function of the reactor's signature: one `u64`. -/
+theorem args_of_admits {args : List Val}
+    (admits : Sig.admitsArgs ⟨[.ref true .u64], .unit⟩ .w64 args = true) :
+    ∃ n, args = [.scalar .u64 n] := by
+  match args, admits with
+  | [.scalar .u64 n], _ => exact ⟨n, rfl⟩
+  | [], admits | _ :: _ :: _, admits => simp [Sig.admitsArgs, admitsArgList] at admits
+  | [v], admits =>
+    cases v <;> simp [Sig.admitsArgs, admitsArgList, Ty.admitsPassed, Ty.admits] at admits
+    rename_i s n
+    cases s <;> simp at admits
+    exact ⟨n, rfl⟩
+
+/-- A `u64` below `2 ^ 64` is what a call of a function of the reactor's signature passes. -/
+theorem admits_u64 {n : Nat} (lt : n < 2 ^ 64) :
+    Sig.admitsArgs ⟨[.ref true .u64], .unit⟩ .w64 [.scalar .u64 n] = true := by
+  simp [Sig.admitsArgs, admitsArgList, Ty.admitsPassed, Ty.admits, Scalar.size]
+  exact decide_eq_true lt
+
+/-- The `exit` call `bumper_step` makes with the value `v`. -/
+def exitCall (v : Nat) : ExternCall := { name := .syscall 60, args := [v], bytesIn := [] }
+
+/-- The contract of `bumper_init`: it sets the root to 40. -/
+def initContract : Contract :=
+  ⟨fun _ _ => True, fun _ _ _ r => r.finals = [.scalar .u64 40]⟩
+
+/-- The contract of `bumper_bump`: on a root below 42 it adds one and makes no extern call. -/
+def bumpContract : Contract :=
+  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42,
+   fun _ args world r => ∀ n, args = [.scalar .u64 n] →
+     r = { result := .unit, finals := [.scalar .u64 (n + 1)], world }⟩
+
+/-- The contract of `bumper_step`: on a root below 42 it adds one, and when the sum reaches 42 it
+calls `exit`. -/
+def stepContract : Contract :=
+  ⟨fun _ args => ∃ n, args = [.scalar .u64 n] ∧ n < 42,
+   fun _ args world r => ∀ n, args = [.scalar .u64 n] →
+     r.finals = [.scalar .u64 (n + 1)] ∧
+       (n + 1 < 42 ∨ ∃ answer, r.world = world ++ [{ call := exitCall (n + 1), answer }])⟩
+
+/-- The contracts of `bumper`'s functions. -/
+def bumperContracts (sym : String) : Contract :=
+  if sym = bumperStep.name then stepContract
+  else if sym = bumperInit.name then initContract
+  else if sym = bump.name then bumpContract
+  else Contract.trivial
+
+/-- The specs and contracts of `bumper`, and its invariant: the root stays below 42. -/
+def bumperSpecs : ProgramSpecs where
+  contracts := bumperContracts
+  specs := extendSpecs bumperContracts (fun _ => none) bumperModule.fns
+  invariant root := ∃ n, root = .scalar .u64 n ∧ n < 42
+
+theorem bump_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : World) (lt : n < 42) :
+    bump.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 n] world =
+      some { result := .unit, finals := [.scalar .u64 (n + 1)], world := world } := by
+  have small : n + 1 < 18446744073709551616 := by omega
+  core_eval [small, bump, Width.w64]
+
+/-- A run of `bumper_step` on a root below 41, where `bumper_bump` adds one. -/
+theorem bumperStep_meaning (env : Env) (oracle : Oracle) (n : Nat) (world : World)
+    (lt : n < 41)
+    (called : env "bumper_bump" [.scalar .u64 n] world =
+      some { result := .unit, finals := [.scalar .u64 (n + 1)], world }) :
+    bumperStep.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 n] world =
+      some { result := .unit, finals := [.scalar .u64 (n + 1)], world := world } := by
+  have below : n + 1 < 42 := by omega
+  core_eval [called, below, bumperStep, Width.w64]
+
+/-- A run of `bumper_step` on the root 41, which calls `exit`. -/
+theorem bumperStep_meaning_exit (env : Env) (oracle : Oracle) (world : World)
+    (called : env "bumper_bump" [.scalar .u64 41] world =
+      some { result := .unit, finals := [.scalar .u64 42], world }) :
+    bumperStep.meaning ⟨.w64, env, oracle⟩ [.scalar .u64 41] world =
+      some
+        { result := .unit, finals := [.scalar .u64 42],
+          world := world ++ [{ call := exitCall 42, answer := oracle world (exitCall 42) }] } := by
+  have params : externParams .w64 [.u64] [.scalar .u64 42] = some [⟨[42], none, [], false⟩] := rfl
+  core_eval [called, params, bumperStep, externResult_u64, exitCall]
+
+theorem bump_realizes :
+    bump.Realizes .w64 (calleeSpecs bump (importSpecs bumperContracts []))
+      (fnSpec bumperContracts bump) := by
+  intro env oracle _ args world _ requires
+  obtain ⟨n, rfl, lt⟩ := requires
+  refine ⟨_, bump_meaning env oracle n world lt, ?_, fun m same => ?_⟩
+  · simp [fnSpec, bump, Sig.admitsResult, Ty.admits, admitsFinalList, Ty.isExclusive,
+      Ty.admitsPassed, Scalar.size]
+    exact decide_eq_true (by omega)
+  · simp only [List.cons.injEq, Val.scalar.injEq, true_and, and_true] at same
+    subst same
+    rfl
+
+theorem bumperInit_realizes :
+    bumperInit.Realizes .w64
+      (calleeSpecs bumperInit (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump]))
+      (fnSpec bumperContracts bumperInit) := by
+  intro env oracle _ args world admits _
+  obtain ⟨n, rfl⟩ := args_of_admits admits
+  exact ⟨_, rfl, rfl, rfl⟩
+
+/-- `bumper_step` realises its spec, seeing `bumper_bump` only through its spec. -/
+theorem bumperStep_realizes :
+    bumperStep.Realizes .w64
+      (calleeSpecs bumperStep
+        (extendSpecs bumperContracts (importSpecs bumperContracts []) [bump, bumperInit]))
+      (fnSpec bumperContracts bumperStep) := by
+  intro env oracle meets args world _ requires
+  obtain ⟨n, rfl, lt⟩ := requires
+  -- `bumper_bump` adds one, as its spec says
+  obtain ⟨r, called, -, ensures⟩ := meets "bumper_bump" (fnSpec bumperContracts bump) rfl
+    [.scalar .u64 n] world (admits_u64 (by omega)) ⟨n, rfl, lt⟩
+  rw [ensures n rfl] at called
+  by_cases below : n < 41
+  · refine ⟨_, bumperStep_meaning env oracle n world below called, ?_, fun m same => ?_⟩
+    · simp [fnSpec, bumperStep, Sig.admitsResult, Ty.admits, admitsFinalList, Ty.isExclusive,
+        Ty.admitsPassed, Scalar.size]
+      exact decide_eq_true (by omega)
+    · simp only [List.cons.injEq, Val.scalar.injEq, true_and, and_true] at same
+      subst same
+      exact ⟨rfl, Or.inl (by omega)⟩
+  · obtain rfl : n = 41 := by omega
+    refine ⟨_, bumperStep_meaning_exit env oracle world called, rfl, fun m same => ?_⟩
+    simp only [List.cons.injEq, Val.scalar.injEq, true_and, and_true] at same
+    subst same
+    exact ⟨rfl, Or.inr ⟨_, rfl⟩⟩
+
+/-- The source obligations of `bumper` hold: each of its functions realises its spec against the
+specs of the functions before it, and `init` and `step` keep the root below 42. -/
+theorem bumper_obligations :
+    SourceObligations X64.linuxToolchain bumper.meaning bumper.entry bumperSpecs where
+  functions := .add bumperModule .empty (by intro sym spec found; cases found)
+    ⟨bump_realizes, bumperInit_realizes, bumperStep_realizes, trivial⟩
+  initSpec := rfl
+  stepSpec := rfl
+  initRequires root starts := by
+    have zero : bumper.entry.rootStart .w64 = some (Val.scalar .u64 0) := rfl
+    rw [show X64.linuxToolchain.width = .w64 from rfl, zero] at starts
+    cases starts
+    exact ⟨rfl, trivial⟩
+  initEstablishes root root' world r _ ensures finals _ := by
+    have := ensures.symm.trans finals
+    simp only [List.cons.injEq, and_true] at this
+    exact ⟨40, this.symm, by decide⟩
+  stepRequires _ known := let ⟨n, same, lt⟩ := known; ⟨n, by rw [same], lt⟩
+  stepPreserves root root' world r known ensures finals continues := by
+    obtain ⟨n, rfl, lt⟩ := known
+    obtain ⟨finals', grows⟩ := ensures n rfl
+    have := finals'.symm.trans finals
+    simp only [List.cons.injEq, and_true] at this
+    subst this
+    rcases grows with below | ⟨answer, extended⟩
+    · exact ⟨n + 1, rfl, below⟩
+    · simp [Reactor.Continues, extended, Reactor.cutAtExit, X64.linuxToolchain, exitCall,
+        X64.linuxSyscallExits] at continues
+
+/-- The source reactor of `bumper` never gets stuck, under every oracle. -/
+theorem bumper_safe (oracle : Oracle) :
+    (Reactor.semantics X64.linuxToolchain.exits (bumper.meaning oracle) bumper.entry).Safe
+      (.beforeInit (.scalar .u64 0) []) :=
+  bumper_obligations.safe oracle rfl
+
+end SourceObligations
+
+/-- Whether the assumptions of the headline theorem other than the source obligations hold for a
+program under the test's load: its modules compile and its units link, its reactor starts with
+the root zero, the loader loads it, and the stack fits. -/
+def headlineAssumptionsHold (program : TestProgram) : Bool :=
+  match program.units.bind fun units => Link.linkUnits X64.linuxToolchain units program.entry with
   | .error _ => false
   | .ok built =>
-    Reactor.start .w64 countdown.entry == some (.beforeInit (.u64 0) []) &&
+    Reactor.start .w64 program.entry == some (.beforeInit (.u64 0) []) &&
       (Loader.load loadConfig built.executable).toOption.isSome &&
       match built.stackBound with
       | some bound => decide (bound ≤ loadConfig.stackSize)
       | none => true
 
-#guard headlineAssumptionsHold
+#guard headlineAssumptionsHold countdown
+#guard headlineAssumptionsHold bumper
+#guard headlineAssumptionsHold multi
 
-/-- The premise of the headline theorem that `countdown`'s module is compiled one at a time holds
-of the unit its compile gives, with the meanings the source reactor of `countdown` runs. -/
-theorem countdown_separate {unit : CompiledUnit} (compiled : countdown.units = .ok [unit]) :
-    Separate X64.linuxToolchain countdown.meaning [unit] := by
-  have compiledUnit : Driver.compileUnit X64.linuxToolchain [] countdownModule = .ok unit := by
+/-- The premise of the headline theorem that `bumper`'s module is compiled one at a time holds
+of the unit its compile gives, with the meanings the source reactor of `bumper` runs. -/
+theorem bumper_separate {unit : CompiledUnit} (compiled : bumper.units = .ok [unit]) :
+    Separate X64.linuxToolchain bumper.meaning [unit] := by
+  have compiledUnit : Driver.compileUnit X64.linuxToolchain [] bumperModule = .ok unit := by
     revert compiled
-    simp only [countdown, TestProgram.single]
-    cases Driver.compileUnit X64.linuxToolchain [] countdownModule <;>
+    simp only [bumper, TestProgram.single]
+    cases Driver.compileUnit X64.linuxToolchain [] bumperModule <;>
       simp [Except.map]
-  exact .add [] countdownModule unit .empty (by simp) compiledUnit
+  exact .add [] bumperModule unit .empty (by simp) compiledUnit
 
-/-- `countdown`'s one module compiles, so `countdown_separate` applies. -/
-def countdownCompiles : Bool :=
-  match countdown.units with
+/-- `bumper`'s one module compiles, so `bumper_separate` applies. -/
+def bumperCompiles : Bool :=
+  match bumper.units with
   | .ok [_] => true
   | _ => false
 
-#guard countdownCompiles
+#guard bumperCompiles
 
 end Millipede.Tests.NonVacuous

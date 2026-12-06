@@ -8,8 +8,12 @@ the second.
   a time with `Millipede.Driver.compileUnit`, as `Millipede.Link.Separate` says, and whose units
   it links with `Millipede.Link.linkUnits`, the machine's run from
   the loaded executable never gets stuck, has the source reactor's trace prefixes and keeps the
-  stack and step bounds. Blocked by the claim below, from which
-  `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
+  stack and step bounds. It assumes of the source only `Millipede.Link.SourceObligations`: each
+  function of each module realises its spec against the specs of its imports and of the functions
+  before it in its module, and `init` and `step` keep an invariant of the root.
+  `Millipede.Link.SourceObligations.safe` proves from these, by the fold over modules of
+  `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claim below,
+  from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
 - `Millipede.Link.Pending.ReactorSim.Statement`: for every program compiled and linked as above, a
   simulation
   of the source reactor by the machine matches the reactor's start with the machine's, answers
@@ -26,4 +30,5 @@ the second.
   `Millipede.X64.assembledRuns`. The fourth shows that the machine ends the process at the first
   event that ends it. `Millipede/Tests/E2EPrograms.lean` checks the conclusion on four
   programs, one of them linked from three separately compiled modules, and `Millipede/Tests/NonVacuous.lean` checks that the premises of the composed
-  theorems hold together on them, at a call of a function of the program included.
+  theorems hold together on them, at a call of a function of the program included, and proves the
+  source obligations of `bumper`.

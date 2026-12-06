@@ -61,9 +61,9 @@ states of `kindOf` and `bump` is the first step for each.
   encoding.
 - `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
   simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
-  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premises, which ask
-  that every callee of the Core environment give back no reference while `Lower.Premises` speaks
-  only of the callees the function calls.
+  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the
+  functions the body calls give back no reference, which `Lower.Premises` gives only through
+  their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the environment gives each inlinable function the meaning
   of its own body. It needs the checks to refuse a call that is passed two exclusive references
@@ -73,10 +73,10 @@ states of `kindOf` and `bump` is the first step for each.
   and on a call with two arguments, and shows on `fromPair` and `repoint` that inlining changes a
   call passed two references to one place and that the checks refuse both functions.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
-  arguments of its parameters' types and with callees that give back no reference, every call is
-  passed exclusive references and slices that overlap no other argument passed by reference, and
-  every reference in the store points at a cell older than its own, so at a live variable.
-  `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused functions, each of which
-  breaks it, and of accepted ones, which keep it. The proof is blocked by an invariant that
-  relates the borrow checker's loans and live variables at each term to the paths that the
-  references in the store hold, preserved by every arm of `Core.Exp.eval`.
+  arguments of its parameters' types and when the functions its body calls give back no
+  reference, every call is passed exclusive references and slices that overlap no other argument
+  passed by reference, and every reference in the store points at a cell older than its own, so
+  at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
+  functions, each of which breaks it, and of accepted ones, which keep it. The proof is blocked
+  by an invariant that relates the borrow checker's loans and live variables at each term to the
+  paths that the references in the store hold, preserved by every arm of `Core.Exp.eval`.

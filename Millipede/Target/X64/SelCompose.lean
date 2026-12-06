@@ -101,16 +101,17 @@ def configWorld {L : Type} {width : Nat} : Lin.Config L width → World
   | .running state => state.world
   | .returned out => out.outcome.world
 
-/-- One step of Lin only adds events, when every call does. -/
+/-- One step of Lin only adds events, when every call of a symbol the code calls does. -/
 theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
-    (appends : ∀ sym world args mem outcome, setting.calls sym world args mem = some outcome →
-      world <+: outcome.world)
-    {code : List (Lin.Instr L)} {state : Lin.State L width} {config : Lin.Config L width}
+    {code : List (Lin.Instr L)}
+    (appends : ∀ sym ∈ callSyms code, ∀ world args mem outcome,
+      setting.calls sym world args mem = some outcome → world <+: outcome.world)
+    {state : Lin.State L width} {config : Lin.Config L width}
     (hstep : Lin.step setting code state = some config) : state.world <+: configWorld config := by
   unfold Lin.step at hstep
   split at hstep
   · cases hstep
-  · rename_i instr _
+  · rename_i instr found
     cases instr <;> simp only [Lin.State.next, Lin.State.jump] at hstep
     -- a call or a system call appends, and the other instructions keep the world
     case call sym args dsts =>
@@ -118,7 +119,7 @@ theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setti
       · cases hstep
       · rename_i outcome houtcome
         obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep
-        exact appends _ _ _ _ _ houtcome
+        exact appends _ (mem_callSyms found) _ _ _ _ houtcome
     case syscall args dst =>
       split at hstep
       · cases hstep
@@ -133,11 +134,11 @@ theorem step_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setti
             | (cases hstep; exact List.prefix_refl _)
             | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; exact List.prefix_refl _))
 
-/-- A run of Lin only adds events, when every call does. -/
+/-- A run of Lin only adds events, when every call of a symbol the code calls does. -/
 theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Setting L width}
-    (appends : ∀ sym world args mem outcome, setting.calls sym world args mem = some outcome →
-      world <+: outcome.world)
-    {code : List (Lin.Instr L)} :
+    {code : List (Lin.Instr L)}
+    (appends : ∀ sym ∈ callSyms code, ∀ world args mem outcome,
+      setting.calls sym world args mem = some outcome → world <+: outcome.world) :
     ∀ (steps : Nat) (config last : Lin.Config L width),
       Lin.runSteps setting code steps config = some last → configWorld config <+: configWorld last
   | 0, config, last, hrun => by
