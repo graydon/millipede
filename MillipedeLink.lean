@@ -46,6 +46,7 @@ public import Millipede.Link.BuildISim.MemberRunHooks
 public import Millipede.Link.BuildISim.MemberRunEnds
 public import Millipede.Link.BuildISim.MemberExit
 public import Millipede.Link.BuildISim.MemberEntry
+public import Millipede.Link.BuildISim.MemberCode
 public import Millipede.Link.BuildISim.FlatLin
 public import Millipede.Link.BuildISim.OpenEnds
 public import Millipede.Link.BuildISim.RootRun

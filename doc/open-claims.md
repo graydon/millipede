@@ -122,17 +122,10 @@ are not affected.
 - `MemberFlat.Statement` — Millipede/Link/BuildISim/Member.lean — that the member's function in
   `Part.viewTab` is a compiled Flat statement followed by `ret`, calls its imports as the Flat
   callees name them, and that the open Flat run of that statement realizes the member
-  (`MemberRunsAt`). `memberFlat_of_pieces` proves it from the two pieces below. The view is
+  (`MemberRunsAt`). `memberFlat_of_run` (Link/BuildISim/MemberCode.lean) proves it from
+  `MemberRun.Statement` below, with the code part proved as `memberCode_at`. The view is
   `Part.viewTab`, not the view before the passes, because `Lin.Compiled` needs every hoisted callee,
   imports included, to agree with the view, and the view's import stubs have no code.
-- `MemberCode.Statement` — Millipede/Link/BuildISim/Member.lean — that function `j` of
-  `Part.viewTab` is `memberStmt` (the code `Mod.addFn` compiles) followed by `ret`, for the own
-  functions the front compiled (optimised or source), and that its calls of imports call
-  `Part.calleeImps`. Blocked on two facts about the table: that `Mod.tableL` of a member part is
-  the imports' callees followed by the one member's function (unfolding `addMembers` over
-  `memberPart`'s `FMem.all`, `addFnT` with distinct import names), and that every callee the
-  member's `lowerMA` code hoists is an import's callee (body `.skip`, data 0), so hoisting adds no
-  function; no lemma gives the second, which is an induction over `lowerMA`.
 - `MemberRun.Statement` — Millipede/Link/BuildISim/Member.lean — that the open Flat run of
   `memberStmt` under `Part.calleeImps` realizes the member within the source body's steps.
   `memberRun_of_pieces` (Link/BuildISim/MemberRun.lean) proves it from `MemberFrame.Statement`,

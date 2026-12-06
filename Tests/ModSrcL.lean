@@ -232,6 +232,14 @@ def storesParam : Flat.Tab.Stmt → Bool
 #guard_msgs in
 #eval (Mod.build {} (srcAMix (withConv ifMix { ifMix.decl.conv with kinds := [.ref true] }) rfl)).map (·.map (·.name))
 
+-- An import name may not hold `#`, which the table's naming appends to a name two functions share,
+-- so that a call of a callee reaches only the function of the callee's own name.
+/-- info: Except.error "module Millipede.Tests.Sep.B.blend: a function or import name contains `#`, which names the table's functions" -/
+#guard_msgs in
+#eval (Mod.build {} { srcB with
+  imports := [{ ifAddN3 with decl := { ifAddN3.decl with name := ifAddN3.decl.name ++ "#1" } }, ifMix, ifTwist] }).map
+  (·.map (·.name))
+
 -- C compiled against an interface of `blend` that takes its word by reference does not link with
 -- B, whose `blend` takes the word in a register: the link compares the two conventions.
 #guard (Mod.build {} srcCRef).toBool

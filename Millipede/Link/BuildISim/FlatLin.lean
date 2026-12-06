@@ -44,8 +44,8 @@ Theorem map:
   of the Flat run (`ImpCallsFrom`), so it meets `CallsMeet` when the Flat run's calls of imports meet
   their preconditions. From `rel_entry`, `orel_run`, `MatchK.unjmp` and `run_strip` in
   `P.withSpin`.
-- `entryCode_linearizeTab`: `EntryCode` holds of a function of the table of a linearized
-  program.
+- `entryCode_of`: `EntryCode` holds of a linearized function whose body hoists a statement against
+  functions that agree with the program.
 -/
 
 namespace Millipede.Lin
@@ -771,26 +771,12 @@ theorem call_callsMeet (hM : ImpsMatch P imps I) {g : Nat} {fn : Fn} {body : Stm
 
 end OpenCall
 
-/-- Function `g` of a table program `tp`, whose body is the hoisted form of a Flat statement `s`
-against a prefix `fs` of the table that hoisting leaves unchanged, meets `EntryCode` in the
-linearized program. -/
-theorem entryCode_linearizeTab {tp : Flat.Tab.Prog} {M g : Nat} {e : Flat.Tab.Fn} {s : Stmt}
-    {fs : List Flat.Tab.Fn} (he : tp.funs[g]? = some e) (hfs : fs <+: tp.funs)
-    (hs : (hoistS s fs).2 = fs) (hb : e.body = (hoistS s fs).1) :
-    EntryCode (linearizeTab tp M) g (linFn e) s := by
-  have hg : (linearizeTab tp M).funs[g]? = some (linFn e) := by
-    have hl : g < tp.funs.length := (List.getElem?_eq_some_iff.1 he).1
-    simp only [linearizeTab]
-    rw [List.getElem?_append_left (by simpa using hl), List.getElem?_map, he]; rfl
-  -- the table agrees with its linearization
-  have hag : Agrees tp.funs (linearizeTab tp M) := by
-    intro i e' hi
-    have hl : i < tp.funs.length := (List.getElem?_eq_some_iff.1 hi).1
-    refine ⟨linFn e', ?_, rfl, rfl, rfl, Or.inl rfl, rfl⟩
-    simp only [linearizeTab]
-    rw [List.getElem?_append_left (by simpa using hl), List.getElem?_map, hi]; rfl
-  refine ⟨hg, ⟨fs, by rw [hs]; exact hag.mono hfs, linFn e, hg, [.ret], by
-    simp [linFn, hb]⟩, linFn e, hg, [], ?_⟩
+/-- Function `g` of `P` is the linearization of `e`, whose body is `s` hoisted against functions
+`fs` that agree with `P` and that hoisting `s` does not extend, so `P` runs `s` at `g`'s entry. -/
+theorem entryCode_of {P : Prog} {g : Nat} {e : Flat.Tab.Fn} {s : Flat.Stmt} {fs : List Flat.Tab.Fn}
+    (hg : P.funs[g]? = some (linFn e)) (hag : Agrees fs P) (hs : (hoistS s fs).2 = fs)
+    (hb : e.body = (hoistS s fs).1) : EntryCode P g (linFn e) s := by
+  refine ⟨hg, ⟨fs, by rw [hs]; exact hag, linFn e, hg, [.ret], by simp [linFn, hb]⟩, linFn e, hg, [], ?_⟩
   simp only [linFn, List.append_nil, hb]
   rw [← len_hoistS s fs, ← linT_length _ 0]; exact List.drop_left' rfl
 

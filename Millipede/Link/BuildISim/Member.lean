@@ -28,9 +28,9 @@ the guard implies the plain guard, and every placement's run ends alike.
 `MemberPre.Statement` follows from `MemberFlat.Statement`, the open Flat run of the function's body.
 That run is read in the view `Part.viewTab`, whose import functions are the linearized callees of
 the calls by signature, because a compiled call needs its callee to agree with the view and the
-stubs of the view before the passes have no code. `MemberFlat.Statement` splits into the code that
-`Mod.addFn` compiles for the member (`MemberCode.Statement`) and the open Flat run of that code
-(`MemberRun.Statement`), both open.
+stubs of the view before the passes have no code. `MemberFlat.Statement` follows from the open Flat
+run of the code that `Mod.addFn` compiles for the member (`MemberRun.Statement`, open), because that
+code is the member's statement followed by `ret` (Link/BuildISim/MemberCode.lean).
 
 ## Theorem map
 
@@ -39,8 +39,6 @@ stubs of the view before the passes have no code. `MemberFlat.Statement` splits 
   imports, from `Part.impsBefore_moved` and `impsReadSig_of` over `ImpsAt.shapes`.
 - `Part.viewTab_sameOwn`, `Part.viewTab_data`: the view of the body's simulation agrees with the
   view before the passes past the imports, and its import functions have no data.
-- `memberFlat_of_pieces`: `MemberFlat.Statement` from `MemberCode.Statement` and
-  `MemberRun.Statement`.
 - `memberPre_of_flat`: `MemberPre.Statement` from `MemberFlat.Statement`, the open Flat run of the
   function's body, lifted to the open Lin call by `OpenEndsAt.oreturns` in `Part.viewTab` and
   carried to the view before the passes by `SameOwn`.
@@ -221,8 +219,7 @@ obligations, the function of an export's name in the view of the body's simulati
 (`Part.viewTab`) is a compiled Flat statement `body` followed by `ret` (`Lin.EntryCode`), its calls
 of imports call the imports `Part.impsPre` that the Flat callees `fimps` name (`Lin.ImpsMatch`),
 and the open Flat run of `body` realizes the member's meaning within the steps of the member's body
-(`MemberRunsAt`). It follows from `MemberCode.Statement` and `MemberRun.Statement`
-(`memberFlat_of_pieces`). -/
+(`MemberRunsAt`). It follows from `MemberRun.Statement` (`memberFlat_of_run`). -/
 def MemberFlat.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
@@ -237,21 +234,6 @@ def MemberFlat.Statement (o : Compile.Options) : Prop :=
           (fun oracle env w => (B.body.exec oracle ((m.own.sem oracle (calleeSems oracle)).pull B.fnRen)
             Millipede.X64.costModel (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps)
           fimps lfn.ret body
-
-/-- Piece P2c-code: in a member part that the build accepts, the function of an export's name in
-the view of the body's simulation is the statement `memberStmt` that `Mod.addFn` compiled for the
-member followed by `ret`, from the module's own functions that the front compiled, the optimised
-ones or the source's, and its calls of imports call the imports `Part.impsPre` of their callees'
-names (`Part.calleeImps`). It is open. -/
-def MemberCode.Statement (o : Compile.Options) : Prop :=
-  ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
-    (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
-    m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P → ImpsAt m P calleeSems imps →
-    ∀ e ∈ m.exports, ∀ j fn, P.passes.p[j]? = some fn → P.name j = e.conv.decl.name →
-      ∃ own', (own' = (m.optimize (Mod.libOpt o)).own ∨ own' = m.own) ∧ ∃ B', own'.body e.mem = some B' ∧
-        ∃ lfn : Lin.Fn, lfn.ret = (memberKey { m with own := own' } e.mem e.conv.decl.name B').ret ∧
-          Lin.EntryCode (P.viewTab m) (P.base + j) lfn (memberStmt { m with own := own' } e.mem e.conv.decl.name B') ∧
-          Lin.ImpsMatch (P.viewTab m) (P.calleeImps m imps) (P.impsPre imps)
 
 /-- Piece P2c-run: in a member part that the build accepts, when every member meets its
 obligations, the open Flat run of the statement `memberStmt` that `Mod.addFn` compiles for an
@@ -271,16 +253,6 @@ def MemberRun.Statement (o : Compile.Options) : Prop :=
             Millipede.X64.costModel (m.costs.pull B.fnRen) (Hb.of !e.conv.outs.isEmpty) env w).steps)
           (P.calleeImps m imps) (memberKey { m with own := own' } e.mem e.conv.decl.name B').ret
           (memberStmt { m with own := own' } e.mem e.conv.decl.name B')
-
-/-- `MemberFlat.Statement` follows from the compiled code of the member (`MemberCode.Statement`)
-and the open Flat run of that code (`MemberRun.Statement`). -/
-theorem memberFlat_of_pieces {o : Compile.Options} (hcode : MemberCode.Statement o)
-    (hrun : MemberRun.Statement o) : MemberFlat.Statement o := by
-  intro m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn
-  obtain ⟨own', hown, B', hB', lfn, hret, E, hM⟩ := hcode m out P calleeSems imps hpart hc hroot hB hI e he j fn hj hn
-  refine ⟨_, lfn, _, E, hM, ?_⟩
-  rw [hret]
-  exact hrun m out P calleeSems imps hpart hc hroot hB hI hsafe e he B hBd j fn hj hn own' hown B' hB'
 
 /-- `MemberPre.Statement` follows from `MemberFlat.Statement`: the open Flat run of the function's
 body lifts to the open Lin call of the function in the view of the body's simulation

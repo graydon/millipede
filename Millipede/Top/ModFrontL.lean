@@ -513,6 +513,8 @@ def frontOf (m : ModSrcI) : Except String Src := do
   let names := m.ownNames ++ m.imports.map (·.decl.name)
   unless names.Nodup do
     throw s!"module {m.name}: two of its functions or imports have the same name"
+  unless names.all (fun n => '#' ∉ n.toList) do
+    throw s!"module {m.name}: a function or import name contains `#`, which names the table's functions"
   if let some e := m.members.find? (!memberOk m ·) then
     throw s!"module {m.name}: the interface of {e.conv.decl.name} names another member or has another convention than its types give"
   let tab ← tableL m
@@ -639,6 +641,8 @@ structure FrontShape (m : ModSrcI) (s : Src) (tab : TableL) : Prop where
   rootNoExports : m.root.isSome = true → m.exports = []
   /-- the module's own functions and imports have distinct names -/
   nodup : (m.ownNames ++ m.imports.map (·.decl.name)).Nodup
+  /-- no own function or import name holds `#`, which the table's own names of functions use -/
+  noHash : ∀ n ∈ m.ownNames ++ m.imports.map (·.decl.name), '#' ∉ n.toList
   /-- every own function's interface names its member at its type convention -/
   membersOk : ∀ e ∈ m.members, memberOk m e = true
   /-- the table begins with the imports' callees -/
@@ -670,6 +674,11 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
     · exact hn
     · simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h; cases h
   simp only [hr, hn, ite_true, ite_false, Bool.false_eq_true] at h
+  have hh : ((m.ownNames ++ m.imports.map (·.decl.name)).all fun n => '#' ∉ n.toList) = true := by
+    cases hh : ((m.ownNames ++ m.imports.map (·.decl.name)).all fun n => '#' ∉ n.toList)
+    · simp only [hh, ite_true, ite_false, Bool.false_eq_true] at h; cases h
+    · rfl
+  simp only [hh, ite_true, ite_false, Bool.false_eq_true] at h
   have he : ∀ e ∈ m.members, memberOk m e = true := fun e he' => by
     cases hx : memberOk m e with
     | true => rfl
@@ -701,7 +710,7 @@ theorem frontOf_shape {m : ModSrcI} {s : Src} (h : frontOf m = .ok s) : ∃ tab,
       simp only [hw'] at h
       cases h
       simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at hi
-      refine ⟨tab, ht, fun h' => ?_, hn, he, hi.1, hi.2, rfl, hfs.symm, rfl, rfl, hw⟩
+      refine ⟨tab, ht, fun h' => ?_, hn, fun n hn' => by simpa using List.all_eq_true.1 hh n hn', he, hi.1, hi.2, rfl, hfs.symm, rfl, rfl, hw⟩
       cases hx : m.exports with
       | nil => rfl
       | cons e es => simp [hx, h'] at hr
