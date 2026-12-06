@@ -56,7 +56,8 @@ structure Span where
 def Span.contains (span : Span) (a : Nat) : Bool := span.addr ≤ a && a < span.addr + span.len
 
 /-- Whether two spans share no address. -/
-def Span.disjoint (s t : Span) : Bool := s.addr + s.len ≤ t.addr || t.addr + t.len ≤ s.addr
+def Span.disjoint (s t : Span) : Bool :=
+  s.len == 0 || t.len == 0 || s.addr + s.len ≤ t.addr || t.addr + t.len ≤ s.addr
 
 /-- Whether memory holds `bytes` at `addr` and they may be accessed as a span says. -/
 def holdsBytes (mem : Memory) (addr : Nat) (bytes : List UInt8) (exclusive : Bool) : Bool :=
@@ -159,11 +160,11 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
 /-- Whether the result words `results` and memory `mem` represent the Core result `v` of type
 `ty` under the result class `cls`, where `words` are the call's argument words. Word `k` carries
 the bytes of the encoding from `8 * k`, and only those bytes count, because a C callee leaves the
-bytes above a narrow result unspecified. -/
+bytes above a narrow result unspecified. A result of class `none` takes no word and is `()`. -/
 def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
-  | .none => results.isEmpty
+  | .none => results.isEmpty && v == .unit
   | .words count _ =>
     match ty.encode width v with
     | some bytes =>

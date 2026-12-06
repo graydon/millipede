@@ -712,7 +712,9 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
     match r.ty, r.loc with
     | .slice _ _, .pair f =>
       return seqs [.tick 1, ← copy scope.width .usize (.word (.slot (f + 1))) dest]
-    | .arr _ n, _ => return seqs [.tick 1, ← copy scope.width .usize (.word (.imm n)) dest]
+    | .arr _ n, _ =>
+      if 2 ^ scope.width.bits ≤ n then refuse s!"the length {n} of an array does not fit a usize"
+      return seqs [.tick 1, ← copy scope.width .usize (.word (.imm n)) dest]
     | _, _ => refuse "the length of a value that is not an array or a slice"
   | .mk ty args, dest => do
     match dest with

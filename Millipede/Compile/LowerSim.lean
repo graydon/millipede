@@ -14,9 +14,9 @@ public import Millipede.Compile.LowerSimFn
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `brk_sim`, applied to the simulation of
-its parts. `Fn.Statement` turns the simulation of a function's body into the function's realising
-its Core meaning.
+statement of its construct, or a proved theorem such as `brk_sim` or `seq_sim`, applied to the
+simulation of its parts. `Fn.Statement` turns the simulation of a function's body into the
+function's realising its Core meaning.
 -/
 
 @[expose] public section
@@ -56,10 +56,6 @@ structure Parts : Prop where
   letIn : LetIn.Statement
   /-- assignments -/
   assign : Assign.Statement
-  /-- sequences -/
-  seq : Seq.Statement
-  /-- conditionals -/
-  ite : Ite.Statement
   /-- `match` on an enum -/
   matchEnum : MatchEnum.Statement
   /-- `match` on numerals -/
@@ -93,10 +89,9 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
     parts.letIn width ty bound body (expSim parts width bound) (expSim parts width body)
   | .assign p rhs => parts.assign width p rhs (expSim parts width rhs)
   | .seq first second =>
-    parts.seq width first second (expSim parts width first) (expSim parts width second)
-  | .ite cond thenBranch elseBranch =>
-    parts.ite width cond thenBranch elseBranch (expSim parts width thenBranch)
-      (expSim parts width elseBranch)
+    seq_sim width (expSim parts width first) (expSim parts width second)
+  | .ite _ thenBranch elseBranch =>
+    ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
   | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
     parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)

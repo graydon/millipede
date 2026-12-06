@@ -18,20 +18,24 @@ The statements below are about `Millipede.Lower.Sim.ExpSim`, which says that a t
 code simulates it: from Core and Flat states related by `Millipede.Lower.Sim.Inv`, when the Core
 term finishes, the Flat code finishes the same way with the states related after it and with
 what the term's code must leave alone kept, `Millipede.Lower.Sim.Keeps`. `Inv` gives
-every cell of the store a home, a slot, two slots or bytes, holding its value, and keeps the
-caller's memory outside the free stack and the exclusive spans. `ExpSim` assumes that the term's
-run is sound in the sense of `Borrow.NoAlias.Statement`. `break` and `continue` are proved, by
-`Millipede.Lower.Sim.brk_sim` and `Millipede.Lower.Sim.cont_sim`, and
-`Millipede.Lower.lowerExp_grows` proves that lowering a term never takes back a slot or bytes in
-use before it, which every compound statement needs. None of the statements is checked on an
-example yet, because `Inv` quantifies over all of memory; evaluating it on the entry and exit
-states of `kindOf` and `bump` is the first step for each.
+every cell of the store a home, a slot, two slots or bytes, holding its value with each reference
+typed by the cell it points into, keeps the cells' spans readable and below `2 ^ bits`, every
+reference pointing at an older cell, and the caller's memory outside the free stack and the
+exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
+`Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
+premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
+hold. `break`, `continue`, sequences and conditionals are proved, by
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim` and
+`Millipede.Lower.Sim.ite_sim`, from the lemmas of `Compile/LowerSimFresh.lean`, which carry
+`Inv`, the destination and what a part keeps across the parts of a term, and of
+`Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
+`Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope.
 
 - `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
   `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
-  operation on scalars leaves its value at the destination. Blocked by lemmas that `copy` moves a
-  value between slots and memory and that `atomOperand` gives a scalar's word; the binary
-  operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
+  operation on scalars leaves its value at the destination. Blocked by a lemma that `copy` moves
+  a value between slots and memory; `Millipede.Lower.Sim.atomOperand_word` gives a scalar's
+  word, and the binary operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
 - `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
   or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
   writes zeros and `copy` writes a part's encoding at its offset, and that the result is
@@ -45,16 +49,26 @@ states of `kindOf` and `bump` is the first step for each.
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's
   `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
-- `Millipede.Lower.Sim.LetIn.Statement`, `Millipede.Lower.Sim.Assign.Statement`: a `let` and an
-  assignment simulate when their parts do. Blocked by lemmas that `homeFor` gives fresh storage,
-  so `Inv` extends to the pushed scope and drops back after it, and that an assigned place's
-  location is the home of its path.
-- `Millipede.Lower.Sim.Seq.Statement`, `Millipede.Lower.Sim.Ite.Statement`,
-  `Millipede.Lower.Sim.Loop.Statement`, `Millipede.Lower.Sim.Ret.Statement`: sequences,
-  conditionals, loops and `return`. Blocked by lemmas that `Inv` and the checks carry from a
-  compound term to its parts, and for the loop by an induction over `Core.Exp.iterate` against
-  the Flat loop, and for `return` by a lemma that `emitReturn`'s words satisfy
-  `Lower.resultRepresents`.
+- `Millipede.Lower.Sim.LetIn.Statement`: a `let` simulates when its parts do. `Inv.push` and
+  `Inv.pop` carry `Inv` into and out of the body, but the value the body leaves at the
+  destination must hold no reference to the dropped variable, which is what the borrow checker's
+  escape check ensures; no statement yet says so of a run, so this waits for one beside
+  `Borrow.NoAlias.Statement`. Also blocked by a lemma that `homeFor` and `homeDest` give a
+  `Millipede.Lower.Sim.FreshHome` and a destination that holds the bound value as the
+  variable's cell.
+- `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
+  Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
+  one that the path Core resolves after the right side is the one resolved before it, which the
+  type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
+- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. Blocked by an
+  induction over `Core.Exp.iterate` against the Flat loop, and by the counter in a slot: the
+  counter's slot is its cell's home, and `Keeps` keeps only the slots of no cell or of a
+  reference across the body, so the counter is not known to survive it. Marking the cells of
+  counters, parameters and payloads, which the checks never let a term write, as not writable
+  and keeping their slots in `Keeps` would close this.
+- `Millipede.Lower.Sim.Ret.Statement`: `return` returns words that represent the atom's value.
+  Blocked by lemmas that `bytesToWord` reads a little-endian number and `copyBytes` copies bytes,
+  from which `emitReturn`'s words satisfy `Lower.resultRepresents` for each result class.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
