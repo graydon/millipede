@@ -40,15 +40,13 @@ end
 theorem mem_heldBy {loans : List Loan} {l : Loan} (hl : l ∈ loans) :
     l.target ∈ heldBy loans l.holder := List.mem_map.mpr ⟨l, List.mem_filter.mpr ⟨hl, by simp⟩, rfl⟩
 
-theorem overlap_nil_right : ∀ (p : List Step), overlap p [] = true
-  | [] => rfl
-  | _ :: _ => by simp [overlap]
+theorem overlap_nil_right (p : List Step) : overlap p [] = true := by
+  cases p <;> simp [overlap]
 
 /-- A reference held by a variable is one its cell holds. -/
 theorem held_of_mem_heldAt {g : Ghost} {st : State} {h : Nat} {x : Held} {v : Val}
     (hx : (h, x) ∈ g.heldAt st) (hv : st.cellAt (g.base + h) = some v) : x ∈ held v := by
-  simp only [Ghost.heldAt, List.mem_flatMap, List.mem_range] at hx
-  obtain ⟨h', _, hx⟩ := hx
+  obtain ⟨h', _, hx⟩ := List.mem_flatMap.mp hx
   split at hx <;> simp_all
 
 /-- Two references of one value that overlap are one reference, because the references a value

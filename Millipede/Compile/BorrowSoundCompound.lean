@@ -32,9 +32,8 @@ theorem Ghost.covered_restrict {g g' : Ghost} {h : Nat} {x : Held}
     hex, hbase] at hc ⊢
   grind
 
-/-- The invariant after a variable is pushed, with loans added for it, gives the invariant
-before the push when the old loans' holders are old variables: the popped cell is the youngest,
-so no other cell points at it, and the loans added are held by the popped variable. -/
+/-- The invariant after a variable is pushed, with loans added for it, gives the invariant before
+the push when the old loans' holders are old variables: no other cell points at the youngest. -/
 theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extra : List Loan}
     {live : List Nat} {st : State} {v : Val}
     (hextra : ∀ l ∈ extra, l.holder = g.ctx.vars.length)
@@ -179,9 +178,8 @@ theorem typeOf_seq {c : Check.Ctx} {a b : Exp} {t : Option Ty}
   split at h <;> simp_all
   rintro ta rfl hlin; simp [hlin, throw, throwThe, MonadExceptOf.throw] at h
 
-/-- A sequence keeps the invariant when its two parts do. The first part runs with the
-variables of the second live after it, and its value, pushed by `Ghost.post`, is popped before
-the second part runs. -/
+/-- A sequence keeps the invariant when its two parts do: the first runs with the variables of
+the second live after it, and its value is popped before the second runs. -/
 theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b) :
     Keeps ctx (.seq a b) := by
   intro g st hcalls hgood
@@ -338,8 +336,7 @@ end
 
 /-! ## Branches -/
 
-/-- What a branch of a term shares with the term: the checks accept the branch, a type it gives
-is the term's, and the places its value points at are among the term's. This is proof-only
+/-- What a branch of a term shares with the term, as the checks see them. This is proof-only
 evidence. -/
 structure Branch (g : Ghost) (e branch : Exp) : Prop where
   /-- the types accept the branch, and a type it gives is the term's -/
@@ -352,9 +349,8 @@ structure Branch (g : Ghost) (e branch : Exp) : Prop where
   /-- the branch uses only variables that the term uses -/
   used : ∀ x ∈ usedLevels g.ctx branch, x ∈ usedLevels g.ctx e
 
-/-- A branch that keeps the invariant, run from the state of a good visit of the term, has good
-visits and an outcome that keeps the invariant after the term: the term's places are more loans
-of the value, rooted at variables in scope by `borrowExp_le`. -/
+/-- A branch that keeps the invariant, run from a good visit of the term, has good visits and an
+outcome that keeps it after the term, whose places are rooted in scope by `borrowExp_le`. -/
 theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State}
     (hb : Branch g e branch) (hk : Keeps ctx branch) (hcalls : CallsRefFree ctx branch)
     (hgood : Good g e st) :
@@ -565,9 +561,8 @@ theorem Ghost.Inv.pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {live : List
   · exact Ghost.inv_pop (extra := []) (st := ⟨cells, world, steps⟩) (v := v) (by simp) hscope
       (Ghost.Inv.congr h rfl (by simp [Ghost.pushVar]) rfl)
 
-/-- A loop keeps the invariant when its body does. Each iteration starts from the invariant
-with the variables the loop uses live, pushes the counter, which holds no reference, and pops it
-and the body's value afterwards, by induction over the iterations. -/
+/-- A loop keeps the invariant when its body does, by induction over the iterations: each pushes
+the counter, which holds no reference, and pops it and the body's value afterwards. -/
 theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
     (hkb : Keeps ctx body) : Keeps ctx (.loop ty lo hi limit body) := by
   intro g st hcalls hgood
