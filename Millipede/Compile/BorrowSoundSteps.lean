@@ -6,20 +6,12 @@ public import Millipede.Core.Cost
 /-!
 # The invariant, term by term
 
-`Borrow.NoAlias.Preserved.Statement` says that every visit of a run of a checked function is
-good. This file splits it by the constructor of the term, so that each piece is one arm of
-`Core.Exp.eval` and can be proved on its own.
-
 A term keeps the invariant, `Keeps`, when every run of it from a good visit has only good visits
-and ends in an outcome that keeps the invariant in the sense of `Ghost.post`: the value it
-finishes with, pushed as a new variable whose loans are the places the checker says it points
-at, or the state it leaves with. One statement per constructor says that the constructor keeps
-the invariant when its parts do. `exit_keeps` proves the arms of `break`, `continue` and
-`return`, and `Millipede.Compile.BorrowSoundParts` composes the statements by induction over the
-term.
-
-`Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of runs
-of the accepted examples, which is what all the statements together say of those runs.
+and ends in an outcome that keeps the invariant in the sense of `Ghost.post`. Each constructor
+is proved on its own (`exit_keeps` for `break`, `continue` and `return`), and
+`Millipede.Compile.BorrowSoundParts` composes them by induction over the term into
+`Borrow.NoAlias.Preserved`. `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` along runs
+of the accepted examples.
 -/
 
 @[expose] public section
@@ -28,14 +20,12 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
-/-- Every function a term calls gives back a result and final values that hold no
-reference. -/
+/-- Every function a term calls gives back a result and final values that hold no reference. -/
 def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
-  ∀ sym ∈ e.callees, ∀ passed world r, ctx.env sym passed world = some r →
-    refFree r.result ∧ ∀ v ∈ r.finals, refFree v
+  ∀ sym ∈ e.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
+    ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
-/-- A term keeps the invariant: from a good visit of it, every visit of its run is good, and its
-outcome keeps the invariant. -/
+/-- A term keeps the invariant: from a good visit, its run's visits and its outcome are good. -/
 def Keeps (ctx : Ctx) (e : Exp) : Prop :=
   ∀ (g : Ghost) (st : State), CallsRefFree ctx e → CVisit.good ⟨⟨e, st⟩, g⟩ = true →
     (∀ cv ∈ cvisits ctx g e st, cv.good = true) ∧
@@ -46,39 +36,12 @@ def KeepsArms (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => Keeps ctx arm ∧ KeepsArms ctx rest
 
-/-! ## One statement per constructor -/
-
-/-- A read of a place keeps the invariant. -/
-def Read.Statement : Prop := ∀ (ctx : Ctx) (p : Place), Keeps ctx (.read p)
-
-/-- A borrow, a double borrow and a slice keep the invariant: the new reference is covered by
-the places the checker records, and the access check refuses every conflicting live
-reference. -/
-def Borrows.Statement : Prop :=
-  ∀ (ctx : Ctx), (∀ exclusive p, Keeps ctx (.borrow exclusive p)) ∧
-    (∀ p q, Keeps ctx (.borrow2 p q)) ∧ (∀ exclusive p lo hi, Keeps ctx (.slice exclusive p lo hi))
-
-/-- A `let` keeps the invariant when its value and its body do. -/
-def LetIn.Statement : Prop :=
-  ∀ (ctx : Ctx) (ty : Ty) (bound body : Exp), Keeps ctx bound → Keeps ctx body →
-    Keeps ctx (.letIn ty bound body)
-
-/-- An enum `match` keeps the invariant when its arms do. -/
-def MatchEnum.Statement : Prop :=
-  ∀ (ctx : Ctx) (scrut : Place) (arms : ExpList), KeepsArms ctx arms →
-    Keeps ctx (.matchEnum scrut arms)
-
 /-! ## `break`, `continue` and `return` -/
-
-theorem Ghost.inv_tick (g : Ghost) (live : List Nat) (st : State) :
-    g.inv live st.tick = g.inv live st := rfl
 
 theorem Ghost.pairOk_mono {g : Ghost} {live live' : List Nat} (hsub : ∀ h ∈ live', h ∈ live)
     {a b : Nat × Held} (h : g.pairOk live a b = true) : g.pairOk live' a b = true := by
-  obtain ⟨h1, x1⟩ := a
-  obtain ⟨h2, x2⟩ := b
   simp only [Ghost.pairOk] at h ⊢
-  by_cases hc1 : h1 ∈ live' <;> by_cases hc2 : h2 ∈ live' <;> simp_all
+  grind
 
 /-- The invariant with fewer live variables follows from the invariant with more. -/
 theorem Ghost.inv_mono {g : Ghost} {live live' : List Nat} {st : State}
@@ -93,29 +56,17 @@ theorem keeps_of_exit {ctx : Ctx} {e : Exp} (hvisits : ∀ g st, cvisits ctx g e
       ∃ v, out.signal = .brk ∨ out.signal = .cont ∨ out.signal = .ret v) :
     Keeps ctx e := by
   intro g st _ hgood
-  refine ⟨by simp [hvisits, hgood], ?_⟩
-  intro out hout
+  refine ⟨by simp [hvisits, hgood], fun out hout => ?_⟩
   obtain ⟨hst, v, hsig⟩ := heval st out hout
-  have hinv : g.inv (g.liveAfter ++ usedLevels g.ctx e) st = true := by
-    simp only [CVisit.good, Bool.and_eq_true] at hgood
-    exact hgood.1.1
-  have := Ghost.inv_mono (live' := g.liveAfter) (fun h hh => List.mem_append_left _ hh) hinv
-  rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, Ghost.inv_tick, this]
+  simp only [CVisit.good, Bool.and_eq_true] at hgood
+  have : g.inv g.liveAfter st.tick = true :=
+    Ghost.inv_mono (fun h hh => List.mem_append_left _ hh) hgood.1.1
+  rcases hsig with hsig | hsig | hsig <;> simp [Ghost.post, hsig, hst, this]
 
 theorem exit_keeps (ctx : Ctx) : Keeps ctx .brk ∧ Keeps ctx .cont ∧ ∀ a, Keeps ctx (.ret a) := by
   refine ⟨keeps_of_exit (fun _ _ => by simp [cvisits]) ?_, keeps_of_exit (fun _ _ => by
-    simp [cvisits]) ?_, fun a => keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩
-  · intro st out h
-    simp [Exp.eval] at h
-    subst h
-    exact ⟨rfl, .unit, .inl rfl⟩
-  · intro st out h
-    simp [Exp.eval] at h
-    subst h
-    exact ⟨rfl, .unit, .inr (.inl rfl)⟩
-  · intro st out h
-    simp only [Exp.eval, Option.map_eq_some_iff] at h
-    obtain ⟨v, _, rfl⟩ := h
-    exact ⟨rfl, v, .inr (.inr rfl)⟩
+    simp [cvisits]) ?_, fun a => keeps_of_exit (fun _ _ => by simp [cvisits]) ?_⟩ <;>
+    intro st out h <;> simp only [Exp.eval, Option.map_eq_some_iff, Option.some.injEq] at h
+  all_goals first | (subst h; simp) | (obtain ⟨v, _, rfl⟩ := h; exact ⟨rfl, v, by simp⟩)
 
 end Millipede.Borrow.NoAlias

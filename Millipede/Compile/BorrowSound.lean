@@ -6,20 +6,15 @@ public import Millipede.Core.Cost
 /-!
 # What the borrow checker guarantees
 
-The borrow checker's guarantee is a property of every run of a function that passes the checks,
-stated as `Millipede.Borrow.NoAlias.Statement`. Each call the run makes is passed exclusive
-references and slices that overlap no other argument passed by reference, and every reference
-held in the store points at a cell older than its own. The second half means that a reference
-always names a live variable, because a cell is freed only after every younger cell is.
+`Millipede.Borrow.NoAlias.Statement` is the borrow checker's guarantee for every run of a
+function that passes the checks: each call is passed exclusive references and slices that
+overlap no other argument passed by reference, and every reference in the store points at an
+older cell, so at a live variable, because a cell is freed only after every younger one is.
 
 Core's evaluator gives only a run's outcome, so `visits` lists the points of a run, each a term
-and the state it is evaluated in, in the order the evaluator reaches them. It follows
-`Core.Exp.eval` arm by arm and calls it for the outcome of each part that a later part depends
-on, so a run's visits are exactly the terms the evaluator evaluates. A run that gets stuck stops
-listing visits at the stuck term.
-
-The inliner and the lowering proof take the statement as their source of disjointness and
-liveness. It is not proved yet.
+and the state it is evaluated in, in the order that `Core.Exp.eval` reaches them; a run that gets
+stuck stops at the stuck term. The inliner and the lowering proof take the statement as their
+source of disjointness and liveness, and `Millipede.Compile.BorrowSoundParts` proves it.
 -/
 
 @[expose] public section
@@ -38,8 +33,7 @@ structure Visit where
   state : State
 
 /-- The visits of `count` iterations of a loop body from counter value `counter`, given the
-visits and the outcome of one iteration as functions of the counter's value and the state, as
-`Core.Exp.iterate` runs them. A visit may be any record of a point of the run. -/
+visits and the outcome of one iteration, as `Core.Exp.iterate` runs them. -/
 def visitIterate {α : Type} (visitBody : Nat → State → List α)
     (body : Nat → State → Option Outcome) : Nat → Nat → State → List α
   | 0, _, _ => []
@@ -108,8 +102,7 @@ def visitArm (ctx : Ctx) : ExpList → Nat → State → List Visit
     | k + 1 => visitArm ctx rest k st
 end
 
-/-- The visits of a run of a function's body on cells that hold the arguments, from the state
-that `Core.Fn.meaning` starts it in. -/
+/-- The visits of a run of a function's body, from the state `Core.Fn.meaning` starts it in. -/
 def fnVisits (ctx : Ctx) (f : Fn) (args : List Val) (world : World) : List Visit :=
   match entryCells f.sig.params args 0 with
   | some entry =>
@@ -133,8 +126,7 @@ def Span.ofVal : Val → Option Span
   | .slice array start len => some ⟨array, some (start, len)⟩
   | _ => none
 
-/-- Whether a span has an element at selector `index` below its path; a reference has every
-element of the place it names. -/
+/-- Whether a span has an element at selector `index` below its path; a reference has all. -/
 def Span.hasElem (s : Span) (index : Nat) : Bool :=
   match s.run with
   | none => true
@@ -164,8 +156,7 @@ def Span.overlaps (a b : Span) : Bool :=
     ((a.path.sel.isPrefixOf b.path.sel && a.meetBelow b) ||
       (b.path.sel.isPrefixOf a.path.sel && b.meetBelow a))
 
-/-- The spans of a call's arguments passed by reference, each with whether its parameter is
-exclusive. -/
+/-- The spans of a call's arguments passed by reference, each with whether it is exclusive. -/
 def argSpans : List Ty → List Val → List (Span × Bool)
   | ty :: tys, v :: vs =>
     let rest := argSpans tys vs
@@ -201,8 +192,7 @@ end
 /-- Whether a value holds no reference and no slice. -/
 abbrev refFree (v : Val) : Bool := pointsBelow 0 v
 
-/-- Whether every reference and slice in a state's cells names a cell older than the one that
-holds it. -/
+/-- Whether every reference and slice in a state's cells names a cell older than its own. -/
 def pointsDown (st : State) : Bool :=
   (List.range st.cells.length).all fun lvl =>
     match st.cellAt lvl with
@@ -212,8 +202,7 @@ def pointsDown (st : State) : Bool :=
 /-! ## The statement -/
 
 /-- Whether a visit keeps the borrow checker's guarantee: its state's references point at older
-cells, and when it is a call, the call's exclusive arguments passed by reference overlap no other
-argument passed by reference. -/
+cells, and a call's exclusive arguments passed by reference overlap no other such argument. -/
 def Visit.sound (width : Width) (visit : Visit) : Bool :=
   pointsDown visit.state &&
     match visit.exp with
@@ -230,19 +219,22 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   checked : Check.fn ctx.width callable f = .ok ()
   /-- the function's linearity and borrows pass the checks -/
   borrowed : Borrow.fn ctx.width f = .ok ()
-  /-- each argument is encoded by its parameter's type, as an extern call would pass it, so it
-  is a value of that type and holds no reference -/
-  typed : (externParams ctx.width f.sig.params args).isSome
-  /-- every function the body calls gives back a result and final values that hold no
-  reference -/
-  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, ctx.env sym passed world = some r →
-    refFree r.result ∧ ∀ v ∈ r.finals, refFree v
+  /-- the arguments hold no reference -/
+  args : ∀ v ∈ args, refFree v = true
+  /-- every callee gives back values without references when passed values without them -/
+  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
+    ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
-/-- The borrow checker is sound: in a run of a function that passes the checks, every call is
-passed exclusive references and slices that overlap no other argument passed by reference, and
-every reference in the store points at a cell older than its own, so at a live variable. -/
+/-- The borrow checker is sound: every visit of a run of a checked function is `Visit.sound`. -/
 def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.sound ctx.width
+
+/-- Whether a visit of a `let` that finishes normally gives a value that points below the
+`let`'s own cell, so that it holds no reference to the variable the `let` drops. -/
+def Visit.letBelow (ctx : Ctx) (visit : Visit) : Prop :=
+  ∀ ty bound body w st', visit.exp = .letIn ty bound body →
+    visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
+      pointsBelow visit.state.cells.length w = true
 
 end Millipede.Borrow.NoAlias

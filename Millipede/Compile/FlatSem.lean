@@ -6,33 +6,27 @@ public import Millipede.Compile.Syscall
 /-!
 # The semantics of Flat
 
-The meaning of a Flat function, given as a definitional interpreter `exec` that runs a statement
-from a state with a budget of fuel. A word is a `BitVec` of the target's width, which is a
-parameter of the semantics, so one semantics serves every target. Memory is the
-byte memory `Millipede.Memory`, and the world records the extern calls made so far.
+The meaning of a Flat function is a definitional interpreter, `exec`, that runs a statement from
+a state with a budget of fuel. A word is a `BitVec` of the target's width, which is a parameter,
+so one semantics serves every target.
 
 A run takes its frame's data block at an address given from outside, which models the stack
-oracle: a theorem about a pass holds for every such address whose bytes are writable, so the
-compiled code may be placed wherever the machine's stack puts it. A call names its callee by
-symbol, and an environment gives each symbol a meaning on argument words and memory, so a
-function is run and proved without the bodies of the functions it calls. A system call is one
-event in the world, and the target's `SyscallSpec` says which bytes it reads and writes. The
-meaning of words, accesses, calls and system calls is shared with Lin through
-`Millipede.Compile.Syscall`.
+oracle, so a theorem about a pass holds wherever the machine's stack puts the frame. A call names
+its callee by symbol and an environment gives the symbol its meaning, so a function is run and
+proved without the bodies of the functions it calls. Words, accesses, calls and system calls mean
+what `Millipede.Compile.Syscall` says, as they do in Lin.
 
-The interpreter is a function, so every run is deterministic, and `exec_fuel_mono` shows that
-more fuel never changes an outcome that did not run out of fuel. Together these make the
-semantics convenient for forward simulation: a proof exhibits one fuel for which the target
-reaches the outcome of the source.
+The interpreter is a function, so every run is deterministic, and `exec_fuel_mono` shows that more
+fuel never changes an outcome that did not run out of fuel. A forward simulation therefore exhibits
+one fuel for which the target reaches the outcome of the source.
 -/
 
 @[expose] public section
 
 namespace Millipede.Flat
 
-/-- What is fixed for a whole run of one function: the meanings of the symbols it calls, which
-also answer their extern calls, the oracle that answers its own system calls, and the target's
-model of system calls. This is data. -/
+/-- What is fixed for a whole run of one function, which is data: the meanings of the symbols it
+calls, the oracle that answers its system calls, and the target's model of system calls. -/
 structure Ctx (width : Nat) where
   /-- the meaning of each callable symbol -/
   env : CallEnv width
@@ -71,9 +65,8 @@ structure State (width : Nat) where
   /-- the cost units charged so far -/
   cost : Nat
 
-/-- How running a statement ends. `normal` falls through, `branch` leaves by `br depth` to an
-enclosing `block` or `loop`, `ret` leaves the function, `stuck` is an access the semantics does
-not define, and `outOfFuel` means the fuel ran out first. -/
+/-- How running a statement ends: it falls through, branches by `br depth`, returns, is stuck on
+an access the semantics does not define, or runs out of fuel first. -/
 inductive Outcome (width : Nat) where
   | normal (st : State width)
   | branch (depth : Nat) (st : State width)
@@ -124,10 +117,9 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
   | .tick n => .normal { st with cost := st.cost + n }
   | _ => .stuck
 
-/-- Run a statement with `fuel`. Each nested statement and each iteration of a loop uses one unit
-of fuel. A `block` turns `br 0` from its body into falling through, a `loop` runs its body again
-on `br 0` and is left when the body falls through, and both pass `br (d + 1)` outwards as
-`br d`. -/
+/-- Run a statement with `fuel`, one unit for each nested statement and each iteration of a loop.
+A `block` turns `br 0` from its body into falling through, a `loop` runs its body again on `br 0`
+and is left when the body falls through, and both pass `br (d + 1)` outwards as `br d`. -/
 def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outcome width
   | 0, _, _ => .outOfFuel
   | fuel + 1, .seq first second, st =>
@@ -149,8 +141,7 @@ def exec {width : Nat} (ctx : Ctx width) : Nat → Stmt → State width → Outc
     | other => other
   | _ + 1, s, st => execSimple ctx st s
 
-/-- What a whole run of a function leaves behind: what its caller sees, which is its result
-words, memory and world, and the cost it charged by `tick`. This is data. -/
+/-- What a whole run of a function leaves behind, which is data: what its caller sees, and cost. -/
 structure Returned (width : Nat) where
   /-- what the caller sees -/
   outcome : CallOutcome width
@@ -168,17 +159,9 @@ other slot zero, and the data block at `dataAddr`. -/
 def Frame.entry {width : Nat} (args : List (Word width)) (dataAddr : Nat) : Frame width :=
   { slots := fun k => args.getD k 0, dataAddr }
 
-/-- Whether `dataAddr` is a placement of the data block of `fn` that the stack oracle may give:
-aligned, and with no region of the caller's memory overlapping the block. A theorem about a pass
-holds for every placement. -/
-def Fn.placementOk (fn : Fn) (mem : Memory) (dataAddr : Nat) : Bool :=
-  dataAddr % fn.dataAlign == 0 && (enterFrame mem dataAddr fn.dataBytes).isSome
-
-/-- Run a function on its argument words from `world` and `mem`, with its data block at
-`dataAddr`. The block is a fresh writable region added at entry and removed at return, as
-`enterFrame` and `leaveFrame` say, so the run is stuck when a region of `mem` overlaps it. A wrong
-number of argument or result words, a body that falls off its end in a function with results, and
-a branch out of the body are stuck. -/
+/-- Run a function on its argument words from `world` and `mem`, with its data block a fresh
+region at `dataAddr` from entry to return. The run is stuck when a region of `mem` overlaps the
+block, on a wrong number of words, a branch out of the body, or a missing result at its end. -/
 def Fn.run {width : Nat} (ctx : Ctx width) (fn : Fn) (fuel dataAddr : Nat) (world : World)
     (args : List (Word width)) (mem : Memory) : RunResult width :=
   if args.length ≠ fn.params then .stuck else
@@ -211,33 +194,12 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
   | zero => simp [exec] at h
   | succ n ih =>
     cases s with
-    | seq a b =>
+    | ite c t e => simp only [exec] at h ⊢; split <;> simp_all
+    | seq first body | block body | loop body =>
       simp only [exec] at h ⊢
-      have ha : exec ctx n a st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih a st ha]
-      split
-      · next st' heq => exact ih b st' (by rw [heq] at h; exact h)
-      · rfl
-    | ite c t e =>
-      simp only [exec] at h ⊢
-      split
-      · next hc => simp only [hc, ite_true] at h; exact ih e st h
-      · next hc => simp only [hc, ite_false] at h; exact ih t st h
-    | block body =>
-      simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
-    | loop body =>
-      simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
-      split
-      · next st' heq => exact ih (.loop body) st' (by rw [heq] at h; exact h)
-      · rfl
-      · rfl
+      rw [ih _ st fun hc => by simp [hc] at h]
+      all_goals split <;>
+        first | rfl | (refine ih body _ ?_; simp_all) | (refine ih (.loop body) _ ?_; simp_all)
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/
@@ -246,7 +208,6 @@ theorem exec_fuel_mono {width : Nat} (ctx : Ctx width) (fuel extra : Nat) (s : S
     exec ctx (fuel + extra) s st = exec ctx fuel s st := by
   induction extra with
   | zero => rfl
-  | succ k ih =>
-    rw [← Nat.add_assoc, exec_fuel_succ ctx (fuel + k) s st (by rw [ih]; exact h), ih]
+  | succ k ih => rw [← Nat.add_assoc, exec_fuel_succ ctx (fuel + k) s st (by rw [ih]; exact h), ih]
 
 end Millipede.Flat

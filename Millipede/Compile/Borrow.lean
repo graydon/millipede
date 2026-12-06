@@ -5,40 +5,32 @@ public import Millipede.Compile.Check
 /-!
 # Linearity and borrowing
 
-Two checks run over every function after its types are checked. The linearity check makes sure
-that each value of a linear type is used exactly once on every path, and the borrow checker makes
-sure that a reference never sees a place change behind it. Each refuses a function with a
-message that names the variable or the construct at fault.
+Two checks run over every function after its types are checked, and each refuses a function
+with a message that names the variable or the construct at fault.
 
-The linearity check follows the variables a path moves. Reading a linear variable, passing it,
-returning it or matching on it moves it, and any later use of it is refused. When a linear
-variable's scope ends, at the end of its `let` or arm or at a `return`, `break` or `continue`
-that leaves it, it must have been moved. A linear variable bound outside a loop cannot be moved
-inside it, because the loop would move it again on its next iteration, and both branches of an
-`if` or `match` must move the same variables. Assigning to a moved linear variable gives it a
-value again, which is how `x := f x` is written.
+The linearity check makes sure that each value of a linear type is used exactly once on every
+path. Reading, passing, returning or matching on a linear variable moves it, and any later use is
+refused. When a linear variable's scope ends, at the end of its `let` or arm or at a `return`,
+`break` or `continue` that leaves it, it must have been moved. A loop may not move a linear
+variable bound outside it, both branches of an `if` or `match` must move the same variables, and
+assigning to a moved linear variable gives it a value again, as in `x := f x`.
 
-The borrow checker records, for each variable that holds a reference, the places it borrows,
-each written as a root variable and a path of fields, indices and dereferences. A reference
-made from another one, by a copy, by reading it out of a double borrow's pair, by a borrow
-through it or by a slice of a slice, borrows every place the other one borrows. A copy of an
-exclusive reference also borrows the place it is read from, so the two are never used at once,
-and one call may not be passed the same exclusive reference twice. A borrow is live while its
-reference variable is used later in the function. While an exclusive borrow is live, no other
-access may reach a place that overlaps the borrowed one or read a variable that indexes it, and
-while a shared borrow is live, no write may. Passing an exclusive reference or slice to a call,
-or copying a value that holds one, counts as a write of the place it is read from, because the
-callee or the copy may write where it points. Two places overlap when one path is a prefix of
-the other up to indices, which may be equal, so two fields of a structure never overlap and two
-elements of an array always may. A double borrow carries the obligation that its two places
-differ, so it is not refused here.
+The borrow checker makes sure that a reference never sees a place change behind it. It records,
+for each variable that holds a reference, the places it borrows, each a root variable and a path
+of fields, indices and dereferences. A reference made from another one, by a copy, a read out of
+a double borrow's pair, a borrow through it or a slice of a slice, borrows every place the other
+one borrows. A borrow is live while its reference variable is used later in the function. While
+an exclusive borrow is live, no other access may reach a place that overlaps the borrowed one or
+read a variable that indexes it, and while a shared borrow is live, no write may; passing or
+copying an exclusive reference counts as a write, and one call may not be passed one exclusive
+reference twice. Two places overlap when one path is a prefix of the other up to indices, which
+may be equal, so two fields never overlap and two elements may. A double borrow carries the
+obligation that its two places differ, so it is not refused here.
 
-The value of a `let` or a `match` arm may be a reference, as in `let r := if c then &x else &y`,
-and the checker follows the places such a value borrows through every branch. It refuses a value
-that borrows a variable its own `let` or arm binds, because the reference would outlive that
-variable. It also refuses an assignment whose right side may change, through an exclusive
-reference, a variable that indexes the assigned place, because Core finds the place after the
-right side runs and the compiled code finds it before.
+The value of a `let` or a `match` arm may be a reference, as in `let r := if c then &x else &y`.
+The checker follows the places it borrows through every branch and refuses one that borrows a
+variable its own `let` or arm binds (`escape`), and an assignment whose right side may change a
+variable that indexes the assigned place (`indexKept`).
 -/
 
 @[expose] public section

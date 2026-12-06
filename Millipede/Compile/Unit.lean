@@ -30,11 +30,9 @@ structure CompiledUnit where
   interface : Core.Interface
   /-- the C functions the module calls, which the linker must find in C objects -/
   cImports : List String := []
-  /-- the instances of generic functions that the module's functions call, which the driver
-  compiles once each for a program -/
+  /-- the instances of generic functions that the module calls, compiled once per program -/
   instances : List Core.Instance := []
-  /-- the generic functions of the module, from which the driver compiles their instances; like
-  the object, they are not part of the interface -/
+  /-- the generic functions of the module, from which their instances are compiled -/
   generics : List Core.Fn := []
   /-- the declarations the module was compiled against, which the compile of each instance of
   its generic functions is compiled against too, beside the module's own exports -/

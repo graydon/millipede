@@ -8,23 +8,17 @@ public import Millipede.Compile.FlatSem
 
 A Lin function runs one instruction at a time over a state that holds the index of the next
 instruction, the word at every location, the byte memory and the world. The semantics is generic
-in the type `L` of locations, so it serves Lin over frame slots `Nat` before register allocation
-and Lin over `Loc R` after it, and in the width of a word.
+in the type `L` of locations, so it serves Lin over frame slots before register allocation and
+over `Loc R` after it, and in the width of a word.
 
-A jump goes to the index of its label in the function's code. A call names a symbol, and its
-meaning comes from the call environment of the setting, so a call to a function of the same
-module is run exactly as a call to an import. After a call every location the setting marks as
-clobbered holds a junk word, which models the caller-saved registers of a machine, and before
-allocation no location is clobbered. The junk words differ from call to call, because the state
-counts the calls and system calls made so far and the setting gives junk words for each count. A
-system call is made as `SyscallSpec.perform` says and destroys no location. Words, accesses,
-calls and system calls mean what they mean in Flat, through `Millipede.Compile.Syscall`, and a
-`tick` charges cost as in Flat.
+A jump goes to the index of its label. A call names a symbol whose meaning the setting gives, so
+a call within the module runs exactly as a call to an import. After a call every location the
+setting marks as clobbered holds a junk word, which models the caller-saved registers, and the
+junk differs from call to call because the state counts the calls made so far. Words, accesses,
+calls and system calls mean what they mean in Flat, through `Millipede.Compile.Syscall`.
 
 `step` gives the next configuration or `none` when the function is stuck, `runSteps` runs a
-number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`. A run adds the
-fresh writable region of the function's data block to memory at entry and removes it at return,
-as a run of Flat does.
+number of steps, and `Fn.Runs` says that a function runs from its entry to a `ret`.
 -/
 
 @[expose] public section
@@ -33,9 +27,8 @@ namespace Millipede.Lin
 
 open Millipede.Flat (Width BinOp)
 
-/-- What a run of Lin code is judged against: the oracle, the system calls, the meaning of every
-called symbol, the address of the frame's data block, and what a call does to the locations. This
-is data, fixed for a whole run. -/
+/-- What a run of Lin code is judged against, which is data fixed for a whole run: the oracle,
+the system calls, the called symbols, the data block's address, and what a call destroys. -/
 structure Setting (L : Type) (width : Nat) where
   /-- the oracle that answers system calls -/
   oracle : Oracle
@@ -131,9 +124,8 @@ def State.jump (code : List (Instr L)) (state : State L width) (l : Nat) :
     Option (Config L width) :=
   (findLabel code l).map fun pc => .running { state with pc }
 
-/-- Run one instruction: the configuration after it, or `none` when the function is stuck. It is
-stuck when the index is past the code, a jump's label is missing, an access is outside memory, a
-call is stuck or gives the wrong number of results, or a system call is stuck. -/
+/-- Run one instruction: the configuration after it, or `none` when the function is stuck past
+the code, on a missing label, an access outside memory, or a stuck or ill-fitting call. -/
 def step (setting : Setting L width) (code : List (Instr L)) (state : State L width) :
     Option (Config L width) :=
   match code[state.pc]? with
@@ -190,11 +182,9 @@ def runSteps (setting : Setting L width) (code : List (Instr L)) :
     | none => none
     | some config => runSteps setting code steps config
 
-/-- The state at a function's entry: the first instruction, the argument words in the parameter
-locations, the junk words of count 0 everywhere else, the caller's memory with the fresh region of
-the data block at the setting's `dataAddr`, and the caller's world. It is `none` when the number
-of arguments is not the number of parameters or a region of the caller's memory overlaps the data
-block. -/
+/-- The state at a function's entry: the argument words in the parameter locations, junk words of
+count 0 elsewhere, and the caller's memory with the fresh region of the data block added. It is
+`none` when the arguments do not fit the parameters or a region of the memory overlaps the block. -/
 def Fn.entry (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (mem : Memory)
     (world : World) : Option (State L width) :=
   (enterFrame mem setting.dataAddr fn.dataBytes).bind fun entryMem =>
@@ -225,8 +215,7 @@ def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (
     out.outcome.results.length = fn.results
 
 /-- What a caller gives one call of a Lin function: the argument words, its memory and its world.
-This is data. The theorems that compare two functions run on the same call take it whole, and
-read `Fn.run` and `Fn.Runs` at its fields. -/
+This is data, which the theorems that compare two functions run on the same call take whole. -/
 structure CallInputs (width : Nat) where
   /-- the argument words -/
   args : List (Word width)
@@ -243,14 +232,10 @@ theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first 
   induction first generalizing config with
   | zero => simp [runSteps]
   | succ first ih =>
+    rw [Nat.add_right_comm]
     cases config with
-    | returned outcome =>
-      rw [Nat.add_right_comm]
-      cases second <;> simp [runSteps]
-    | running state =>
-      rw [Nat.add_right_comm]
-      simp only [runSteps]
-      cases step setting code state <;> simp [ih]
+    | returned outcome => cases second <;> simp [runSteps]
+    | running state => simp only [runSteps]; cases step setting code state <;> simp [ih]
 
 /-- A returned configuration stays returned for any number of steps. -/
 @[simp] theorem runSteps_returned (setting : Setting L width) (code : List (Instr L))

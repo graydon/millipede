@@ -109,52 +109,18 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   what the borrow checker's `escape` ensures. `Millipede/Tests/FrontInline.lean` shows on
   `clobber` that the statement fails for an argument that holds a slice.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
-  arguments of its parameters' types and when the functions its body calls give back no
-  reference, every call is passed exclusive references and slices that overlap no other argument
+  arguments without references and when the functions its body calls give back no reference
+  when passed none, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
-  at a live variable. `Millipede/Tests/BorrowHoles.lean` evaluates it on runs of refused
-  functions, each of which breaks it, and of accepted ones, which keep it.
-  `Millipede.Borrow.NoAlias.statement_of_preserved` proves it from the statement below, by
-  `Millipede.Borrow.NoAlias.good_sound`, which proves that a visit at which the invariant holds
-  and whose call the checks accept passes no two conflicting arguments.
-- `Millipede.Borrow.NoAlias.Preserved.Statement`: every visit of a run of a function that passes
-  the checks is good, `Millipede.Borrow.NoAlias.CVisit.good`: the invariant
-  `Millipede.Borrow.NoAlias.Ghost.inv` holds with the checker's loans and live variables that
-  `Millipede.Borrow.NoAlias.cvisits` gives the visit, and the checks accept its term.
-  `Millipede/Tests/BorrowHoles.lean` evaluates it at every visit of the accepted examples, with
-  and without parameters, and shows that it fails without the loans.
-  `Millipede.Borrow.NoAlias.preserved_of_parts` proves it, and
-  `Millipede.Borrow.NoAlias.statement_of_parts` the guarantee, from the statements below, one
-  per constructor of `Core.Exp`, each saying that the constructor keeps the invariant,
-  `Millipede.Borrow.NoAlias.Keeps`, when its parts do: every visit of a run from a good visit
-  is good, and the outcome keeps `Millipede.Borrow.NoAlias.Ghost.post`, which pushes a value as
-  a new live variable whose loans are the places `Borrow.borrowExp` says it points at.
-  The visit at entry is good by `Millipede.Borrow.NoAlias.entry_good`, and `break`, `continue`
-  and `return`, the operations on scalars and lengths, constructions, atoms, calls,
-  assignments, sequences, `if`, `match` on numerals and loops keep the invariant, by
-  `Millipede.Borrow.NoAlias.exit_keeps`, `Millipede.Borrow.NoAlias.keeps_bin` and its neighbours
-  down to `Millipede.Borrow.NoAlias.keeps_ctor`, `Millipede.Borrow.NoAlias.atom_keeps`,
-  `Millipede.Borrow.NoAlias.call_keeps`, `Millipede.Borrow.NoAlias.assign_keeps`,
-  `Millipede.Borrow.NoAlias.seq_keeps`, `Millipede.Borrow.NoAlias.ite_keeps`,
-  `Millipede.Borrow.NoAlias.switch_keeps` and `Millipede.Borrow.NoAlias.loop_keeps`.
-  `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee, the invariant and `Ghost.post`
-  at every visit of runs of random accepted functions, and `Millipede/Tests/BorrowHoles.lean`
-  evaluates `Ghost.post` on the outcome of every visit of the accepted examples.
-- `Millipede.Borrow.NoAlias.Borrows.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`,
-  `Millipede.Borrow.NoAlias.MatchEnum.Statement`, `Millipede.Borrow.NoAlias.LetIn.Statement`: a
-  borrow, a double borrow and a slice, a read of a place, an enum `match` and a `let` keep the
-  invariant when their parts do. All four are false of the invariant as it stands, because
-  `Keeps` asks a term to keep it from every state the invariant admits, and the invariant admits
-  states that no run reaches. `Millipede/Tests/BorrowHoles.lean` builds a good visit of each
-  whose outcome or next visit breaks the invariant. Blocked by a stronger invariant with three
-  more facts. The first is that each variable's cell has the shape of its type, where only
-  references, slices and pairs of exclusive references hold references and their targets hold
-  none, which refutes the read, `match` and `let` examples. The second is that every loan's
-  holder and root are variables in scope, which the `let` needs when it drops its variable from
-  below the body's value. The third is that a loan covers a reference only when the loan's
-  steps, followed through the store's references, reach the reference's place, and that a loan
-  linking two conflicting references reaches the borrowed one through the other, which refutes
-  the borrow example. With them the read needs a lemma that `Place.resolve` either follows the
-  place's steps inside its root's cell or lands in a cell without references, and the borrow a
-  lemma that two walks of steps from one variable whose places overlap have steps that
-  `Borrow.overlap` says overlap.
+  at a live variable. It is proved, by `Millipede.Borrow.NoAlias.statement`, and stays a
+  definition because `Millipede.Lower.Sim.Parts` takes it as a part.
+  `Millipede.Borrow.NoAlias.letNoEscape` proves beside it that the value of every `let` points
+  below the `let`'s own cell, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
+  reference for each reference parameter and values without references. The proof keeps the invariant `Millipede.Borrow.NoAlias.Ghost.inv`
+  at every visit of the run, `Millipede.Borrow.NoAlias.preserved`, one term at a time by
+  `Millipede.Borrow.NoAlias.keeps_all`. `Millipede/Tests/BorrowHoles.lean` evaluates the
+  statement on runs of refused functions, each of which breaks it, and of accepted ones, which
+  keep it, evaluates the invariant at every visit of the accepted examples, and shows states that
+  a weaker invariant admits and at which a borrow, a read, a `let` or an enum `match` would
+  break it. `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee, the invariant and
+  `Ghost.post` at every visit of runs of random accepted functions.

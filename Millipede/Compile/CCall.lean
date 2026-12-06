@@ -6,18 +6,14 @@ public import Millipede.Compile.Syscall
 /-!
 # The buffers of a call of C
 
-What a call of a C function reads and writes in memory and records in its event, computed from
-the function's Core signature and its word convention alone, so that a machine model of the call
-and Core's meaning of it agree by construction. The rule is Core's, which
-`Millipede.Core.Ctx.callExtern` gives in Core's terms.
+What a call of a C function reads and writes and records in its event, computed from its Core
+signature and word convention alone, so that a machine model of the call and Core's meaning of it,
+`Millipede.Core.Ctx.callExtern`, agree by construction.
 
-The address word of each reference and slice names a buffer that the call reads. A reference's
-buffer holds its target, and a slice's holds its elements, whose number is the slice's length
-word. The call also writes the buffer of each exclusive reference and slice, in parameter order,
-and last the buffer of a result that goes through a hidden pointer. The event records every
-argument word except these addresses and the hidden pointer, and of a word that holds a value
-narrower than a word it records only the value's bytes, because a C callee ignores the bytes above
-them.
+Each reference and slice argument names a buffer that the call reads, its target or its elements,
+and the call also writes the buffers of the exclusive ones, in parameter order, and last a hidden
+result buffer. The event records every argument word except these addresses, and of a word that
+holds a narrower value only the value's bytes, because a C callee ignores the bytes above them.
 -/
 
 @[expose] public section
