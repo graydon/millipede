@@ -13,12 +13,12 @@ A program is a reactor: it holds one value, the root, which `init` sets up once,
 starts as the value whose bytes are all zero. The program ends when it makes an extern call that
 ends the process, such as Linux's `exit`.
 
-This file gives the three things the headline theorem is about. `Reactor.semantics` is the
+This file gives the two things the headline theorem compares. `Reactor.semantics` is the
 source's behaviour, a semantics whose every step is one call of `init` or `step`, built from the
-meanings Core gives the program's functions. `startModule` is the code that runs the reactor on
-the machine, a Flat function `millipede_main` that zeroes the root in its frame, calls `init`,
-and calls `step` forever. `build` compiles the program's modules and the start module, links
-them with the target's entry stub, and writes the executable.
+meanings Core gives the program's functions. `build` compiles the program's modules, links them
+with the target's reactor, which keeps the root in its frame, sets it to zero, calls `init` and
+then calls `step` forever, and writes the executable. The reactor of x86-64 is
+`X64.reactorInstrs`, assembled by Millipede's own assembler.
 -/
 
 @[expose] public section
@@ -117,39 +117,6 @@ def start (width : Core.Width) (program : Program) : Option State :=
 
 end Reactor
 
-/-- The symbol of the function that runs the reactor. -/
-def mainSymbol : String := "millipede_main"
-
-/-- The stores that write zero over `bytes` bytes from the frame's data block, whose address is
-in slot 0: whole words while they fit, then single bytes. -/
-def zeroStores (bytes : Nat) : Flat.Stmt :=
-  let words : Nat := bytes / 8
-  let wordStores : List Flat.Stmt :=
-    (List.range words).map fun i => .store .w8 (.slot 0) (8 * i) (.imm 0)
-  let byteStores : List Flat.Stmt :=
-    (List.range (bytes % 8)).map fun i => .store .w1 (.slot 0) (8 * words + i) (.imm 0)
-  (wordStores ++ byteStores).foldr .seq .skip
-
-/-- The Flat function that runs the reactor: it zeroes the root in its data block, calls `init`
-with the root's address, and then calls `step` with it forever. -/
-def mainFn (width : Core.Width) (program : Program) : Flat.Fn where
-  name := mainSymbol
-  params := 0
-  results := 0
-  slots := 1
-  dataBytes := program.root.size width
-  dataAlign := max 8 (program.root.align width)
-  body :=
-    .seq (.frameAddr 0 0) <| .seq (zeroStores (program.root.size width)) <|
-    .seq (.call program.init [.slot 0] []) <|
-    .loop (.seq (.call program.step [.slot 0] []) (.br 0))
-
-/-- The module that runs the reactor. -/
-def startModule (width : Core.Width) (program : Program) : Flat.Module where
-  name := program.name ++ ".start"
-  fns := [mainFn width program]
-  externs := [program.init, program.step]
-
 /-- The symbols a Lin function calls. -/
 def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
   fn.code.filterMap fun
@@ -205,14 +172,15 @@ def build (toolchain : Toolchain) (program : Program) : Except String Build := d
     let imported : List Core.Fn :=
       ((program.modules.take i).flatMap Core.Module.fns).filter (·.inline)
     Driver.compileModuleParts toolchain imported module
-  let start ← Driver.compileFlatParts toolchain (startModule toolchain.width program)
-  let stub ← toolchain.entryStub mainSymbol
-  let objects : List Obj.Object := modules.map (·.object) ++ [start.object, stub]
+  let rootBytes : Nat := program.root.size toolchain.width
+  let stub ← toolchain.entryStub { init := program.init, step := program.step, rootBytes }
+  let objects : List Obj.Object := modules.map (·.object) ++ [stub]
   let image ← toolchain.objectFormat.link objects { entry := toolchain.entrySymbol }
-  let allocatedFns := (modules ++ [start]).flatMap (·.allocated.fns)
-  let needs := stackNeeds toolchain.frameBytes allocatedFns
+  let needs := stackNeeds toolchain.frameBytes (modules.flatMap (·.allocated.fns))
+  let need (sym : String) : Option Nat := ((needs.find? (·.1 = sym)).map (·.2)).join
   return { objects, image, executable := toolchain.objectFormat.writeExecutable image,
-           stackBound := ((needs.find? (·.1 = mainSymbol)).map (·.2)).join,
+           stackBound := (maxKnown [need program.init, need program.step]).map
+             (toolchain.stubStack rootBytes + ·),
            stepBound := none }
 
 end Millipede.Link

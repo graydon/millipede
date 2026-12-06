@@ -43,6 +43,16 @@ structure ObjectFormat where
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
 
+/-- What the reactor's entry code needs to know of a program: the symbols of `init` and `step`,
+and the size of the root in bytes. This is data. -/
+structure ReactorStub where
+  /-- the symbol of `init` -/
+  init : String
+  /-- the symbol of `step` -/
+  step : String
+  /-- the size of the root in bytes -/
+  rootBytes : Nat
+
 /-- The data the compiler runs for one target. This is data, one value per target. -/
 structure Toolchain where
   /-- the target's name, such as `x86_64-linux` -/
@@ -64,9 +74,11 @@ structure Toolchain where
   objectFormat : ObjectFormat
   /-- the symbol where execution starts -/
   entrySymbol : String
-  /-- the object that defines `entrySymbol`: code that calls the given symbol, the reactor's
-  main function, with the stack aligned as the C convention wants at a call -/
-  entryStub : String → Except String Obj.Object
+  /-- the object that defines `entrySymbol`, the reactor: code that keeps the root in its frame,
+  sets it to zero, calls `init` on it and then calls `step` on it forever -/
+  entryStub : ReactorStub → Except String Obj.Object
+  /-- the bytes of stack the reactor's own frame occupies, for a root of the given size -/
+  stubStack : Nat → Nat
   /-- whether an extern call ends the process -/
   exits : ExternCall → Bool
 
@@ -101,13 +113,37 @@ def elfFormat : ObjectFormat where
   writeExecutable := Elf.executableBytes
   load := Loader.load
 
-/-- The entry stub of x86-64 Linux, `_start`. Linux starts it with `rsp` aligned to 16 bytes,
-so its `call` gives the called function the alignment of an ordinary call. The called function
-never returns, and if it did the stub would end the process with `exit(0)`. -/
-def startStub (main : String) : Except String Obj.Object := do
-  let asm ← assemble [.call main, .movRI .rax 60, .movRI .rdi 0, .syscall]
+/-- The bytes the reactor's frame reserves for the root below its saved `rbp`: the root rounded
+up to 16 bytes, and 8 more, so that `rsp` is aligned to 16 bytes at each call. -/
+def rootReserve (rootBytes : Nat) : Nat := roundUp16 rootBytes + 8
+
+/-- The stores that set the `rootBytes` bytes at `rsp` to zero, with `rax` holding zero: whole
+words while they fit, then single bytes. -/
+def zeroRoot (rootBytes : Nat) : List Instr :=
+  (List.range (rootBytes / 8)).map (fun i => .store64 { base := .rsp, disp := 8 * i } .rax) ++
+    (List.range (rootBytes % 8)).map fun i =>
+      .store8 { base := .rsp, disp := 8 * (rootBytes / 8) + i } .rax
+
+/-- The instructions of the reactor, `_start`. Linux starts it with `rsp` aligned to 16 bytes and
+every other register undefined. It gives `rbp`, `rbx` and `r12` to `r15` the value zero, which
+the callees' convention needs defined, pushes the zero `rbp` as the null link of the frame-pointer
+chain and points `rbp` at it, reserves the root below, sets the root to zero, calls `init` with
+the root's address, and then calls `step` with it forever. The label `0` is the loop. -/
+def reactorInstrs (stub : ReactorStub) : List Instr :=
+  [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
+   .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve stub.rootBytes), .movRI .rax 0] ++
+  zeroRoot stub.rootBytes ++
+  [.movRR .rdi .rsp, .call stub.init, .label 0, .movRR .rdi .rsp, .call stub.step, .jmp 0]
+
+/-- The bytes of stack the reactor's frame occupies: the saved `rbp` and the reserve. -/
+def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
+
+/-- The object of the reactor, which defines `_start` and imports `init` and `step`. -/
+def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
+  if 2 ^ 31 ≤ rootReserve stub.rootBytes then throw "the root is too large for the reactor's frame"
+  let asm ← assemble (reactorInstrs stub)
   let placed : List PlacedFn := placeFns 0 [("_start", asm)]
-  let symbols : List Obj.Symbol := moduleSymbols placed [main]
+  let symbols : List Obj.Symbol := moduleSymbols placed [stub.init, stub.step]
   let relocs ← placed.flatMapM (fnRelocs symbols)
   return { sections := [{ name := ".text", kind := .text, align := fnAlign, bytes := textBytes placed }]
            symbols, relocs }
@@ -123,7 +159,8 @@ def linuxToolchain : Toolchain where
   frameBytes := fun fn => (Frame.ofFn fn).stackBytes
   objectFormat := elfFormat
   entrySymbol := "_start"
-  entryStub := startStub
+  entryStub := reactorObject
+  stubStack := reactorStack
   exits := fun call => match call.name with
     | .syscall number => linuxSyscallExits number
     | .cfn _ => false
