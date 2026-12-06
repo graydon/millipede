@@ -95,14 +95,16 @@ def Cell.isRef (cell : Cell) : Bool :=
   | _ => false
 
 /-- The address of the part of a value of type `ty` at address `addr` that a list of field and
-element numbers selects, and the part's type. -/
+element numbers selects, and the part's type, or `none` when a field does not exist or an index
+is out of range, so that a value of the type has a part at every list it accepts. -/
 def selAddr (width : Width) : Ty → Nat → List Nat → Option (Nat × Ty)
   | ty, addr, [] => some (addr, ty)
   | .struct fields _, addr, k :: rest =>
     match fields.get? k, (fields.fieldOffsets width)[k]? with
     | some fty, some off => selAddr width fty (addr + off) rest
     | _, _ => none
-  | .arr elem _, addr, i :: rest => selAddr width elem (addr + i * elem.size width) rest
+  | .arr elem len, addr, i :: rest =>
+    if i < len then selAddr width elem (addr + i * elem.size width) rest else none
   | _, _, _ :: _ => none
 
 /-- The cell at a level of the store, counted from the oldest, given the cells innermost
@@ -429,19 +431,20 @@ def destFits (ty : Ty) : Dest → Bool
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
 slot, its kind fits the type, and it is either storage that no cell occupies, inside the data
-block below its top, or the home of the place `target` names, which has the type `ty` and may be written. A
-place in memory is reached through a slot that no cell occupies or that holds a reference, which
-no code writes. This is proof-only evidence. -/
+block below its top, or the home of the place `target` names, which has the type `ty`, holds no
+reference and may be written. A place in memory is reached through a slot that no cell occupies or
+that holds a reference, which no code writes. This is proof-only evidence. -/
 structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) : Prop where
   /-- the destination's slots were allocated before the term -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
-  /-- fresh storage shares no slot or byte with a cell, and its bytes are in the data block -/
+  /-- fresh storage shares no slot or byte with a cell, and its bytes, if it has any, are in the
+  data block -/
   fresh : target = .fresh →
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
-    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s →
+    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s → 0 < s.len →
       run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- a place's home is the destination, of type `ty` and writable -/
@@ -453,7 +456,13 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
     | .mem a o =>
       homeIn run scope path = some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
-    | .none => True
+    | .none =>
+      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
+        c.ty = ty
+  /-- a place's type holds no reference, because the checks refuse an assignment of one -/
+  noRef : ∀ path, target = .place path → Lower.Ty.holdsRef ty = false
+  /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
+  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-! ## Finishing a term -/
 

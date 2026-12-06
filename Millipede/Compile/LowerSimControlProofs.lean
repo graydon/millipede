@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimControl
+public import Millipede.Compile.LowerSimInv
 public import Millipede.Compile.LowerSimFresh
 public import Millipede.Compile.LowerSimScope
 

@@ -52,36 +52,51 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
         (addr + i) (by simp [Span.contains]; omega)
     rw [same, read]
 
+/-- A byte that a write changes lies in the bytes written. -/
+theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}
+    (ne : (mem.writeBytes addr data).bytes a ≠ mem.bytes a) : addr ≤ a ∧ a < addr + data.length := by
+  simp only [Memory.writeBytes] at ne
+  split at ne
+  · assumption
+  · exact absurd rfl ne
+
+/-! ## Writing storage no cell occupies -/
+
+/-- Writing bytes that share none with a cell and that the run may change keeps `Inv`. -/
+theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {addr : Nat} {data : List UInt8}
+    (apart : ∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s →
+      s.disjoint ⟨addr, data.length, true⟩ = true)
+    (may : ∀ a, addr ≤ a → a < addr + data.length → run.mayWrite a) :
+    Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } := by
+  refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
+  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
+    have disjoint := apart cell (List.mem_of_getElem? hc) s hs
+    apply Classical.byContradiction
+    intro ne
+    have := writeBytes_changed ne
+    simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+      Bool.and_eq_true] at disjoint ha
+    omega
+  · intro a notFree notSpans
+    by_cases same : (fst.mem.writeBytes addr data).bytes a = fst.mem.bytes a
+    · rw [same]; exact inv.untouched a notFree notSpans
+    · obtain ⟨lo, hi⟩ := writeBytes_changed same
+      rcases may a lo hi with free | ⟨span, mem, exclusive, contains⟩
+      · rw [free] at notFree; cases notFree
+      · exact absurd (notSpans span mem exclusive) (by simp [contains])
+
 /-- Writing the hidden result buffer keeps `Inv`: the buffer shares no byte with a cell and lies
-in the exclusive spans the caller passed, and writing bytes keeps the regions. -/
+in the exclusive spans the caller passed. -/
 theorem Inv.writeHidden {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
     {bytes : Nat} (hidden : scope.result = .hidden bytes) {data : List UInt8}
     (len : data.length = bytes) :
     Inv run scope alloc st { fst with mem := fst.mem.writeBytes run.hidden data } := by
   obtain ⟨-, -, inside, apart⟩ := inv.hiddenBuf bytes hidden
-  -- a byte the write changes lies in the buffer
-  have changed : ∀ a, fst.mem.bytes a ≠ (fst.mem.writeBytes run.hidden data).bytes a →
-      run.hidden ≤ a ∧ a < run.hidden + bytes := by
-    intro a ne
-    simp only [Memory.writeBytes] at ne
-    split at ne
-    · omega
-    · exact absurd rfl ne
-  refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
-  · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
-    have disjoint := apart cell (List.mem_of_getElem? hc) s hs
-    apply Classical.byContradiction
-    intro ne
-    have := changed a (Ne.symm ne)
-    simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-      Bool.and_eq_true] at disjoint ha
-    omega
-  · intro a notFree notSpans
-    by_cases same : fst.mem.bytes a = (fst.mem.writeBytes run.hidden data).bytes a
-    · rw [← same]; exact inv.untouched a notFree notSpans
-    · obtain ⟨span, mem, exclusive, contains⟩ := (inside a (changed a same).1 (changed a same).2).2
-      exact absurd (notSpans span mem exclusive) (by simp [contains])
+  subst len
+  exact inv.writeApart (fun c hc s hs => apart c hc s hs) fun a lo hi => .inr (inside a lo hi).2
 
 /-! ## Result classes and words -/
 

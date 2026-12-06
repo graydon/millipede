@@ -24,29 +24,34 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. `break`, `continue`, sequences, conditionals and `return` are proved, by
-`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
-`Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`, from the lemmas of
+hold. Atoms, binary, unary and checked operations, `match` on numerals, `break`, `continue`,
+sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.atom_sim`,
+`Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
+`Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
+`Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
+`Millipede.Lower.Sim.loop_sim`.
+A term that computes a value ends with code that stores it at the destination, and
+`Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
+the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
+for the code of `copy`. These rest on the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
 `Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
 `Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
 
-- `Millipede.Lower.Sim.Atom.Statement`, `Millipede.Lower.Sim.Bin.Statement`,
-  `Millipede.Lower.Sim.Checked.Statement`, `Millipede.Lower.Sim.Un.Statement`: an atom or an
-  operation on scalars leaves its value at the destination. Blocked by a lemma that `copy` moves
-  a value between slots and memory; `Millipede.Lower.Sim.atomOperand_word` gives a scalar's
-  word, and the binary operations then follow from `Millipede.Lower.binWord_correct` and `Millipede.Lower.exec_binCode`.
 - `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
-  or enum built from atoms is encoded at the destination. Blocked by lemmas that `zeroBytes`
-  writes zeros and `copy` writes a part's encoding at its offset, and that the result is
-  `Ty.encode`'s bytes.
+  or enum built from atoms is encoded at the destination. Blocked by a lemma that `zeroBytes`
+  writes zeros for any size, including its loop over words, and by one that the parts' copies,
+  each at its offset by `Millipede.Lower.Sim.copy_stored` and
+  `Millipede.Lower.Sim.writeBytes_inside`, leave `Ty.encode`'s bytes.
 - `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
   `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
   `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
-  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.addrIn` gives the path
-  `Place.resolve` finds.
+  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.homeIn` gives the path
+  `Place.resolve` finds, and for a read into a place by one that two places of one type in one
+  cell are the same or share no byte, which `Millipede.Lower.Sim.DestOk.apartCell` shows only for
+  a whole cell.
 - `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
   `callView` accepts, with the spans apart by the call's sound point, and that a callee's
@@ -62,16 +67,10 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. A counter,
-  parameter or payload variable is not writable, `Lower.Var.writable`, and `Keeps` keeps the
-  slots of cells that are not writable, so the counter's slot survives the body. Blocked by the
-  induction over `Core.Exp.iterate` against the Flat loop, for which
-  `Millipede.Lower.Sim.Ends.loop` runs the Flat side and `Inv.push` and `Inv.pop` enter and leave
-  the counter's scope each iteration.
-- `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
-  kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
-  `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
-  encoding.
+- `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
+  Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
+  an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
+  offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
 - `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
   simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
   entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the

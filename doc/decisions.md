@@ -182,6 +182,18 @@ do what a C compiler would do, and preserve modularity.
 - The borrow checker refuses: assignment of a reference; a reference that outlives its variable;
   an assignment nested in a value; reading a reference twice out of a pair. These close the holes
   that broke the inliner's and lowering's statements.
+- A destination that stands for a place, which only an assignment gives, has a type that holds no
+  reference, and when it is nowhere it is a whole variable of `Unit`. Without the first, a term
+  could write a reference into an older cell and break the rule that references point down, and
+  without the second, a term could change a place in Core that its code never writes.
+- The lowering proof finds the home of a path only when each index of the path is below its
+  array's length, so a cell that holds its value has a part at every path that has a home. Without
+  the check, a destination could stand for an element past the end of an array, which Core cannot
+  write, and a term with such a destination could not finish as its statement says.
+- A fresh destination's bytes need lie in the data block and apart from the cells only when there
+  are some. A value of a type of no bytes may get the address just past the data block, which
+  wraps to 0 when the block ends at the top of the address space, and an empty span holds no
+  byte that another cell could share.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
