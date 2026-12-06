@@ -33,6 +33,18 @@ do what a C compiler would do, and preserve modularity.
   therefore rebuilds importers. This is accepted: it is a change of what the module promises, not
   a leak of its body.
 
+- A proof that `mp def` or `mp prove` accepts may cite another Millipede function only through
+  that function's contract theorems as `mp` recorded them (name and statement checked), or through
+  a statement that holds by definition with every other body sealed. This holds whether the cited
+  constant is local or imported and whatever its name, so facts derived from a body never reach
+  another function's proof. Once a function's own proofs are done, its body is sealed from later
+  proofs of its module, as from importers (DECISIONS 17).
+- Each function's cost model comes from the types that function names, its inline callees
+  included, so an edit of one body never changes another function's declaration. The inliner is
+  handed only bodies marked `inline`.
+- `mp` commands run only in modules without `import all`. Linking reads objects in a separate
+  link-only file.
+
 ## Semantics and proofs
 
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
