@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The test of the example programs. `millipede-examples` compiles the module
-# Millipede/Examples/Basic.lean with Millipede's driver to an ELF object, and writes for each
-# example function the results its normal form gives on the calls of its corpus
-# scripts/examples/NAME.in. This script links the object with the C harness
-# scripts/examples/harness.c, which calls each function through the C calling convention, runs
-# every corpus through the executable and compares its output with those results.
+# Millipede/Examples/Basic.lean and the arenas of Millipede/Lib with Millipede's driver to ELF
+# objects, and writes for each example function and each arena the results its normal form
+# gives on the lines of its corpus scripts/examples/NAME.in. This script links the objects with
+# the C harness scripts/examples/harness.c, which calls each function through the C calling
+# convention, runs every corpus through the executable and compares its output with those
+# results.
 #
 # The test then shows that it catches a seeded bug: `millipede-examples --seed` compiles `kindOf`
 # from a copy whose table holds 92 where it should hold 91, and the comparison must fail on the
@@ -23,7 +24,7 @@ run_examples() {
   local dir=$1 seed=${2:-}
   mkdir -p "$dir"
   .lake/build/bin/millipede-examples "$dir" "$corpus" $seed || { echo "build"; return; }
-  gcc -O1 -o "$dir/harness" "$corpus/harness.c" "$dir/basic.o" || { echo "link"; return; }
+  gcc -O1 -o "$dir/harness" "$corpus/harness.c" "$dir/basic.o" "$dir/bump.o" "$dir/pool.o" || { echo "link"; return; }
   for input in "$corpus"/*.in; do
     name=$(basename "$input" .in)
     if ! timeout 10 "$dir/harness" "$name" < "$input" > "$dir/$name.got" 2>&1 \

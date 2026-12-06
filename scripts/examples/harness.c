@@ -16,6 +16,44 @@ extern uint64_t isqrt(uint64_t x) __asm__("Millipede.Examples.isqrt");
 extern uint64_t count_above(const uint8_t *buf, uint8_t t)
     __asm__("Millipede.Examples.countAbove");
 
+/* The arenas of Millipede/Lib, laid out as Millipede lays out their structures, and the
+   `Result` an operation returns, a tag word that is 0 for `ok` and 1 for `err` and a payload. */
+struct bump8 { uint64_t cells[8]; uint64_t used; };
+struct pool8 { uint64_t cells[8]; uint8_t full[8]; };
+struct result { uint64_t tag; uint64_t value; };
+
+extern struct result bump_alloc(struct bump8 *b, uint64_t v) __asm__("Millipede.Lib.Bump8.alloc");
+extern struct result bump_get_checked(const struct bump8 *b, uint64_t i)
+    __asm__("Millipede.Lib.Bump8.getChecked");
+extern void bump_reset(struct bump8 *b) __asm__("Millipede.Lib.Bump8.reset");
+extern struct result pool_alloc(struct pool8 *p, uint64_t v) __asm__("Millipede.Lib.Pool8.alloc");
+extern uint64_t pool_get(const struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.get");
+extern uint64_t pool_free(struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.free");
+
+/* Print a result as the test expects: the value of `ok`, or E for `err`. */
+static void print_result(const char *sep, struct result r) {
+  if (r.tag == 0) printf("%s%" PRIu64, sep, r.value);
+  else printf("%sE", sep);
+}
+
+/* Run a line of arena operations, pairs of an operation and its argument, from an empty arena:
+   1 allocates, 2 reads, and 3 resets a bump arena or frees a key of a pool. */
+static void run_arena(int pool, const uint64_t *nums, int count) {
+  struct bump8 b = {{0}, 0};
+  struct pool8 p = {{0}, {0}};
+  for (int i = 0; i + 1 < count; i += 2) {
+    const char *sep = i == 0 ? "" : " ";
+    uint64_t op = nums[i], arg = nums[i + 1];
+    if (!pool && op == 1) print_result(sep, bump_alloc(&b, arg));
+    else if (!pool && op == 2) print_result(sep, bump_get_checked(&b, arg));
+    else if (!pool && op == 3) { bump_reset(&b); printf("%sR", sep); }
+    else if (pool && op == 1) print_result(sep, pool_alloc(&p, arg));
+    else if (pool && op == 2) printf("%s%" PRIu64, sep, pool_get(&p, arg));
+    else if (pool && op == 3) printf("%s%" PRIu64, sep, pool_free(&p, arg));
+  }
+  printf("\n");
+}
+
 int main(int argc, char **argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: harness NAME < calls\n");
@@ -24,12 +62,16 @@ int main(int argc, char **argv) {
   const char *name = argv[1];
   char line[4096];
   while (fgets(line, sizeof line, stdin)) {
-    uint64_t nums[65] = {0};
+    uint64_t nums[128] = {0};
     int count = 0, used;
-    for (char *p = line; count < 65 && sscanf(p, "%" SCNu64 "%n", &nums[count], &used) == 1;
+    for (char *p = line; count < 128 && sscanf(p, "%" SCNu64 "%n", &nums[count], &used) == 1;
          p += used)
       count++;
     if (count == 0) continue;
+    if (!strcmp(name, "bump") || !strcmp(name, "pool")) {
+      run_arena(!strcmp(name, "pool"), nums, count);
+      continue;
+    }
     uint64_t words[16];
     uint8_t bytes[64];
     for (int i = 0; i < 16; i++) words[i] = nums[i];

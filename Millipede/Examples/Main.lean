@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.Basic
+public import Millipede.Lib
 public import Millipede.Compile.Driver
 public import Millipede.Object.Emit
 public import Millipede.Target.Target
@@ -8,8 +9,9 @@ public import Millipede.Target.Target
 /-!
 # The `millipede-examples` command
 
-`millipede-examples OUT CORPUS [--seed]` compiles the module `Millipede.Examples.Basic` for x86-64
-Linux with the driver and writes its object to `OUT/basic.o`. For each example function `f` it
+`millipede-examples OUT CORPUS [--seed]` compiles the module `Millipede.Examples.Basic` and the
+arena modules of `Millipede.Lib` for x86-64 Linux with the driver and writes their objects to
+`OUT/basic.o`, `OUT/bump.o` and `OUT/pool.o`. For each example function `f` it
 then reads the calls in `CORPUS/f.in`, one call per line as decimal numbers, in which an array
 parameter takes the rest of the line as its first elements and zeros after them. It runs the
 function's normal form on each, and writes the results to `OUT/f.expect`, one per line, so the
@@ -53,18 +55,58 @@ and its normal form over arguments read as natural numbers. This is data. -/
 structure Example where
   /-- the function's name in the harness and the corpus -/
   name : String
-  /-- the normal form applied to the arguments of one call, or `none` when they do not fit -/
-  run : List Nat → Option Nat
+  /-- the normal form applied to the numbers of one corpus line, giving the line the harness must
+  print, or `none` when an operation fails -/
+  run : List Nat → Option String
 
-/-- The example functions of `Basic` that the test calls. -/
+/-- How the harness prints a `Result` of an arena: the value of `ok`, or `E` for `err`. -/
+def showResult {α : Type} [ToString α] : Result Unit α → String
+  | ok a => toString a
+  | err _ => "E"
+
+/-- Run a line of bump-arena operations from an empty `Bump8`. The line is a list of pairs: `1 v`
+allocates `v`, `2 i` reads index `i` with `getChecked`, and `3 0` resets the arena. The output
+is what each operation returns, separated by spaces, with `R` for a reset. -/
+def runBump : List Nat → Lib.Bump8 → List String → Option String
+  | 1 :: v :: rest, b, out => do
+    let (r, b') ← Lib.Bump8.alloc b v.toUInt64
+    runBump rest b' (out ++ [showResult r])
+  | 2 :: i :: rest, b, out => do
+    let r ← Lib.Bump8.getChecked b i
+    runBump rest b (out ++ [showResult r])
+  | 3 :: _ :: rest, b, out => do
+    let ((), b') ← Lib.Bump8.reset b
+    runBump rest b' (out ++ ["R"])
+  | [], _, out => some (" ".intercalate out)
+  | _, _, _ => none
+
+/-- Run a line of pool-arena operations from an empty `Pool8`: `1 v` allocates `v`, `2 k` reads
+key `k` and `3 k` frees it, where the corpus uses only keys that the pool holds. -/
+def runPool : List Nat → Lib.Pool8 → List String → Option String
+  | 1 :: v :: rest, p, out => do
+    let (r, p') ← Lib.Pool8.alloc p v.toUInt64
+    runPool rest p' (out ++ [showResult r])
+  | 2 :: k :: rest, p, out => do
+    let w ← Lib.Pool8.get p k
+    runPool rest p (out ++ [toString w])
+  | 3 :: k :: rest, p, out => do
+    let (w, p') ← Lib.Pool8.free p k
+    runPool rest p' (out ++ [toString w])
+  | [], _, out => some (" ".intercalate out)
+  | _, _, _ => none
+
+/-- The example functions of `Basic` and the arenas of `Lib` that the test calls. -/
 def examples : List Example := [
-  { name := "kindOf", run := fun | [c] => (kindOf c.toUInt64).map (·.toNat) | _ => none },
-  { name := "capped", run := fun | [n] => (capped n.toUInt64).map (·.toNat) | _ => none },
-  { name := "checksum", run := fun words => (checksum (wordsOf 16 words)).map (·.toNat) },
-  { name := "isqrt", run := fun | [x] => (isqrt x.toUInt64).map (·.toNat) | _ => none },
+  { name := "kindOf", run := fun | [c] => (kindOf c.toUInt64).map toString | _ => none },
+  { name := "capped", run := fun | [n] => (capped n.toUInt64).map toString | _ => none },
+  { name := "checksum", run := fun words => (checksum (wordsOf 16 words)).map toString },
+  { name := "isqrt", run := fun | [x] => (isqrt x.toUInt64).map toString | _ => none },
   { name := "countAbove",
-    run := fun | t :: bytes => (countAbove (bytesOf 64 bytes) t.toUInt8).map (·.toNat)
-               | [] => none }]
+    run := fun | t :: bytes => (countAbove (bytesOf 64 bytes) t.toUInt8).map toString
+               | [] => none },
+  { name := "bump", run := fun ops => runBump ops ⟨wordsOf 8 [], 0⟩ [] },
+  { name := "pool",
+    run := fun ops => runPool ops ⟨wordsOf 8 [], Vector.replicate 8 false⟩ [] }]
 
 /-- The module that the test compiles: `basic`, or with `seed` the same module with `kindOf`
 compiled from `kindOfSeeded` under `kindOf`'s symbol. -/
@@ -98,6 +140,12 @@ public def main (argv : List String) : IO UInt32 := do
     IO.eprintln s!"millipede-examples: the module is refused: {message}"
     return 1
   | .ok obj => Emit.writeObjectFile (System.FilePath.mk out / "basic.o") obj
+  for (name, m) in [("bump", Lib.bump), ("pool", Lib.pool)] do
+    match Driver.compileModule X64.linuxToolchain [] m with
+    | .error message =>
+      IO.eprintln s!"millipede-examples: the module {name} is refused: {message}"
+      return 1
+    | .ok obj => Emit.writeObjectFile (System.FilePath.mk out / s!"{name}.o") obj
   for ex in Examples.examples do
     let calls ← IO.FS.readFile (System.FilePath.mk corpus / s!"{ex.name}.in")
     IO.FS.writeFile (System.FilePath.mk out / s!"{ex.name}.expect") (Examples.expectedOutput ex calls)
