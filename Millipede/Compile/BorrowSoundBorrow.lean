@@ -49,25 +49,18 @@ inductive Made (g : Ghost) (st : State) (n : NewRef) : Prop
       (hwithin : ∀ a : Span, a.touches n.span = true → a.touches x.span = true)
       (hex : n.exclusive = true → g.exclusiveAt n.root x = true)
 
-theorem afterSlot_append :
-    ∀ {sel : List Nat} {steps : List Step} {a : Step} {t more : List Step},
-      afterSlot sel steps = some (a :: t) → afterSlot sel (steps ++ more) = some (a :: t ++ more)
-  | [], _, _, _, _, h => by simp_all [afterSlot]
-  | _ :: _, [], _, _, _, h => by simp [afterSlot] at h
-  | k :: sel, .field j :: steps, a, t, more, h => by
+/-- Steps longer than a slot's selectors that select the slot go on after it, and go on by more
+when more steps follow. -/
+theorem afterSlot_long : ∀ {sel : List Nat} {steps t : List Step}, afterSlot sel steps = some t →
+    sel.length < steps.length → t ≠ [] ∧ ∀ more, afterSlot sel (steps ++ more) = some (t ++ more)
+  | [], _, _, h, hl => by
+    simp only [afterSlot, Option.some.injEq] at h; subst h
+    exact ⟨List.ne_nil_of_length_pos hl, fun _ => rfl⟩
+  | _ :: _, [], _, _, hl => by simp at hl
+  | k :: sel, .field j :: steps, t, h, hl => by
     simp only [afterSlot, List.cons_append] at h ⊢; split at h <;> try contradiction
-    simp only [‹(k == j) = true›, ↓reduceIte]; exact afterSlot_append h
-  | _ :: _, .index _ :: _, _, _, _, h | _ :: _, .deref :: _, _, _, _, h => by simp [afterSlot] at h
-
-/-- Steps that stop at or above a slot are no more than the slot's selectors. -/
-theorem afterSlot_len : ∀ {sel : List Nat} {steps : List Step}, afterSlot sel steps = some [] →
-    steps.length ≤ sel.length
-  | [], _, h => by simp_all [afterSlot]
-  | _ :: _, [], _ => by simp
-  | k :: sel, .field j :: steps, h => by
-    simp only [afterSlot] at h; split at h <;> try contradiction
-    simpa using afterSlot_len h
-  | _ :: _, .index _ :: _, h | _ :: _, .deref :: _, h => by simp [afterSlot] at h
+    simp only [‹(k == j) = true›, ↓reduceIte]; exact afterSlot_long h (by simpa using hl)
+  | _ :: _, .index _ :: _, _, h, _ | _ :: _, .deref :: _, _, h, _ => by simp [afterSlot] at h
 
 /-- The steps that select a slot field by field, and then go on, go on after the slot. -/
 theorem afterSlot_map (t : List Step) :
@@ -83,7 +76,7 @@ theorem within_of_exactVia {x : Held} {steps : List Step} {p : Path} (h : ExactV
   refine fun a => touches_within ?_
   obtain ⟨t, ht, hte⟩ := h.tail; obtain ⟨u, hu⟩ := h.below
   cases hte with
-  | copy => exact absurd (afterSlot_len ht) (by omega)
+  | copy => exact absurd rfl (afterSlot_long ht hnc).1
   | deref hrun _ =>
     rcases u with _ | ⟨j, u⟩
     · exact .whole h.root (by simpa using hu.symm) (.inl hrun)
@@ -116,11 +109,11 @@ theorem MadeAbove.snoc {g : Ghost} {st : State} {n : NewRef} (h : MadeAbove g st
       have hdrop := List.drop_append_of_le_length (l₂ := [j]) hexact.below.length_le
       refine ⟨hexact.root, hexact.below.trans (List.prefix_append _ _), ?_⟩
       cases hte with
-      | copy => exact absurd (afterSlot_len ht) (by omega)
-      | deref hrun hexact => exact ⟨_, afterSlot_append ht, .deref hrun (hdrop ▸ hexact.snoc hs)⟩
-      | index hrun hlt hd hmay hexact =>
-        exact ⟨_, afterSlot_append ht, .index hrun hlt (by rw [hdrop, hd]; rfl) hmay
-          (hexact.snoc hs)⟩
+      | copy => exact absurd rfl (afterSlot_long ht hnc).1
+      | deref hrun hexact =>
+        exact ⟨_, (afterSlot_long ht hnc).2 _, .deref hrun (hdrop ▸ hexact.snoc hs)⟩
+      | index hrun hlt hd hmay hexact => exact ⟨_, (afterSlot_long ht hnc).2 _,
+        .index hrun hlt (by rw [hdrop, hd]; rfl) hmay (hexact.snoc hs)⟩
     exact .via cell x hc hx hsnoc (within_of_exactVia hsnoc (by simp; omega) run) hex
 
 /-- A place the checks accept, of a type without references, and the path it resolves to. This
@@ -211,9 +204,8 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht; obtain ⟨cell, hcell, hshape⟩ := hinv.varCell hvar
     rw [hinv.resolve_var (List.getElem?_eq_some_iff.mp hvar).1 hres]
     have hfc := refFree_of_shapeOk hfree hshape
-    refine ⟨.own rfl ⟨rfl, rfl⟩ (by simp [rootPath, hcell, hfc]), fun c x hc hx => ?_⟩
-    simp only [rootPath, hcell, Option.some.injEq] at hc; subst hc
-    simp [held_of_refFree _ hfc] at hx
+    exact ⟨.own rfl ⟨rfl, rfl⟩ (by simp [rootPath, hcell, hfc]),
+      fun c x hc hx => by simp_all [rootPath, held_of_refFree]⟩
   | .field base k, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
     -- a field of a structure without references
     obtain ⟨fs, l, htb, hk⟩ := placeTy_field ht; obtain ⟨bp, hbp, rfl⟩ := resolve_field hres
@@ -245,9 +237,9 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
         obtain ⟨cell, sel, hs, hex⟩ := ref_slot hinv htb hbp ⟨_, hsl, rfl⟩
         exact hs.made (path := ⟨array.root, array.sel ++ [start + i]⟩)
           (.index (sel := []) rfl ‹_› (by simp) (hmay start).1 ⟨rfl, rfl⟩)
-          ⟨rfl, List.prefix_append _ _⟩ (fun he => by
-            simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
-              Except.pure] using hw he) run
+          ⟨rfl, List.prefix_append _ _⟩
+          (fun he => by simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind,
+            pure, Except.pure] using hw he) run
   | .deref base, R, ⟨⟨t, ht, hfree⟩, hres⟩, hw => by
     -- a dereference lands through a reference that a slot holds
     obtain ⟨exb, htb⟩ := placeTy_deref ht; simp only [Place.resolve] at hres
@@ -255,9 +247,8 @@ theorem resolve_made {g : Ghost} {live : List Nat} {st : State} {width : Width} 
     rename_i bp hbp; split at hres <;> cases hres
     obtain ⟨cell, sel, hs, hex⟩ := ref_slot hinv htb hbp ⟨_, ‹_›, rfl⟩
     exact hs.made (.deref rfl ⟨by simp [stepsMatch], by simp⟩) ⟨rfl, List.prefix_refl _⟩
-      (fun he => by
-        simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
-          Except.pure] using hw he) run
+      (fun he => by simpa [hex, slotExclusive, Check.placeWritable, htb, bind, Except.bind, pure,
+        Except.pure] using hw he) run
 
 /-! ## A new reference is covered and linked -/
 
@@ -325,7 +316,8 @@ theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
   case neg =>
     simp only [Ghost.pairOk, hex, hexy, hs]; cases ht : n.span.touches y.span <;> simp_all
   obtain ⟨htouch, hexc⟩ := hconf; obtain ⟨hroot, hcomp⟩ := touches_comparable htouch
-  simp only [Ghost.pairOk, Bool.or_eq_true]
+  simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
+    beq_iff_eq]
   cases h.made with
   | own hroot' hexact hcell =>
     -- the other reference points into the root's cell, so a loan of its holder covers it
@@ -347,29 +339,23 @@ theorem NewRefOk.pushed {g : Ghost} {st : State} {n : NewRef} {p : Pushed}
       subst hsame
       have hxy := heldApart_eq (h.inv.cells cell (State.mem_of_cellAt hc)).1
         (held_of_mem_heldAt hb hc) hx hyx
-      subst hxy; refine .inl (.inr ?_)
-      simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
-      refine ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
-        ⟨⟨⟨⟨rfl, rfl⟩, by rw [hs]; exact reachesVia_of_exactVia hexact⟩, ?_⟩, ?_⟩⟩
-      · rw [hex]; cases n.exclusive <;> simp
-      · rw [hexy]; cases hne : n.exclusive <;> simp_all
+      subst hxy
+      refine .inl (.inr ⟨⟨_, ⟨n.root, n.steps, n.exclusive⟩⟩, by simp [Ghost.pushed, h.own],
+        ⟨⟨⟨⟨rfl, rfl⟩, by rw [hs]; exact reachesVia_of_exactVia hexact⟩, ?_⟩, ?_⟩⟩)
+      all_goals cases hne : n.exclusive <;> simp_all
     · have hpair := h.inv.pairs _ (mem_heldAt (h.inv.lt_of_cellAt hc) hc hx) _ hb
-      simp only [Ghost.pairOk, Bool.or_eq_true] at hpair; rcases hpair with (h0 | hl) | hl
+      simp only [Ghost.pairOk, Ghost.linked, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
+        beq_iff_eq] at hpair
+      rcases hpair with (h0 | hl) | hl
       · -- the root's reference conflicts with the other one
-        exfalso
-        have hexc' : (g.exclusiveAt n.root x || g.exclusiveAt h' y) = true := by
-          cases hne : n.exclusive <;> simp_all
-        simp [hsame, Ne.symm hsame, hm, Span.touches_comm x.span, hyx, hexc'] at h0
+        exfalso; cases hne : n.exclusive <;> simp_all [Ne.symm hsame, Span.touches_comm x.span]
       · -- the root's link to the other holder is inherited
-        refine .inl (.inr ?_)
-        simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl ⊢
-        obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
+        refine .inl (.inr ?_); obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
         refine ⟨⟨_, l.target⟩, by simp [Ghost.pushed, h.inherits l hl hh], ⟨⟨⟨⟨rfl, hr⟩,
           hs ▸ reachesVia_extend hreach hexact.root hexact.below⟩, ?_⟩, hexy ▸ he2⟩⟩
         rw [hex]; cases hne : n.exclusive <;> simp_all
       · -- a link of the other holder to the root is refused by the checker's access
-        exfalso; simp only [Ghost.linked, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hl
-        obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
+        exfalso; obtain ⟨l, hl, ⟨⟨⟨⟨hh, hr⟩, hreach⟩, he1⟩, he2⟩⟩ := hl
         obtain ⟨h1, h2⟩ := h.access l hl (hh ▸ hm) (hh ▸ hsame) hr
           (overlap_via hreach hexact hcomp.symm)
         simp_all
@@ -413,8 +399,7 @@ theorem NewValue.push {g : Ghost} {st : State} {p : Pushed} (h : NewValue g st p
       down := pointsBelow_of_held fun x hx => (lies x hx).1, scope := h.scope,
       pointsAt := (fun x hx => (lies x hx).2), covered := (fun x hx => ?_),
       pairs := (fun x hx => ?_) }
-  · simp only [List.mem_append, List.mem_singleton] at hx
-    exact List.mem_append_left _ (hx.resolve_right (by omega))
+  · simp at hx; exact List.mem_append_left _ (hx.resolve_right (by omega))
   · obtain ⟨n, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).1
   · obtain ⟨n, hn, hs, _, he⟩ := h.news x hx; exact (hn.pushed hs he).2
 
@@ -636,8 +621,7 @@ theorem read_keeps (ctx : Ctx) (p : Place) : Keeps ctx (.read p) := by
     refine post_normal.mpr ⟨ty, [], htyR, hb, Ghost.Inv.congr (hgood.inv.tick.pushRefFree
       (refFree_of_shapeOk hr (hplace.shape v hget)) hr .local _ fun x hx hlt => ?_) rfl
       (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl⟩
-    simp only [List.mem_append, List.mem_singleton] at hx
-    exact List.mem_append_left _ (hx.resolve_right (by omega))
+    simp at hx; exact List.mem_append_left _ (hx.resolve_right (by omega))
   rcases (place_ref_cases hgood.inv hpt).2 hr with ⟨idx, rfl⟩ | ⟨idx, k, var, a, b, rfl, -, -, hk⟩
   · -- a read of a variable is a copy of it
     obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp hpt

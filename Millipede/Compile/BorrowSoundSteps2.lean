@@ -211,11 +211,7 @@ theorem reachesVia_of_exactVia {x : Held} {steps : List Step} {path : Path}
   obtain ⟨t, ht, hte⟩ := h.tail
   simp only [reachesVia, h.root, beq_self_eq_true, Bool.true_and, Bool.and_eq_true,
     List.isPrefixOf_iff_prefix, ht]
-  refine ⟨h.below, ?_⟩
-  cases hte with
-  | copy => simp
-  | deref hrun hexact => simp [hrun, hexact.1]
-  | index hrun _ hdrop hmay hexact => simp [hrun, hdrop, hmay, hexact.1]
+  refine ⟨h.below, ?_⟩; cases hte <;> simp_all [Exact]
 
 /-- A loan that reaches a path through a reference reaches every path below it. -/
 theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesVia y L p = true)
@@ -224,11 +220,8 @@ theorem reachesVia_extend {y : Held} {L : List Step} {p p' : Path} (h : reachesV
   simp only [reachesVia, Bool.and_eq_true, beq_iff_eq, List.isPrefixOf_iff_prefix] at h ⊢
   obtain ⟨⟨hr, hpre⟩, hm⟩ := h
   refine ⟨⟨hroot.trans hr, ht ▸ hpre.trans (List.prefix_append _ _)⟩, ?_⟩
-  rw [← ht, List.drop_append_of_le_length hpre.length_le]; split at hm
-  · simp_all
-  · simp_all [stepsMatch_append]
-  · simp_all [stepsMatch_append]
-  · cases hm
+  rw [← ht, List.drop_append_of_le_length hpre.length_le]
+  split at hm <;> simp_all [stepsMatch_append]
 
 /-- Two lists of steps that both select one slot overlap when their steps after the slot do. -/
 theorem overlap_afterSlot :
@@ -256,7 +249,8 @@ theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reachesVia x
     (hp : ExactVia x S p) (hc : Comparable y.sel p.sel) : overlap L S = true := by
   obtain ⟨tS, hS, hte⟩ := hp.tail
   simp only [reachesVia, Bool.and_eq_true, beq_iff_eq, List.isPrefixOf_iff_prefix] at hy
-  obtain ⟨⟨_, hpre⟩, hm⟩ := hy; have hcd := hc.drop hpre hp.below; split at hm
+  obtain ⟨⟨_, hpre⟩, hm⟩ := hy; have hcd := hc.drop hpre hp.below
+  split at hm <;> try contradiction
   · rename_i heq; exact overlap_afterSlot heq hS (by simp [overlap])
   · rename_i rest heq hrun; refine overlap_afterSlot heq hS ?_
     cases hte with
@@ -274,6 +268,5 @@ theorem overlap_via {x : Held} {L S : List Step} {y p : Path} (hy : reachesVia x
       rw [overlap_cons, overlap_exact hm.2 hexact hcd', Bool.and_true]
       rcases a with _ | ⟨_, ia⟩ | _ <;> rcases b with _ | ⟨_, ib⟩ | _ <;>
         simp_all [indexMay, stepMeet]
-  · cases hm
 
 end Millipede.Borrow.NoAlias
