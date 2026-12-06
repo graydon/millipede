@@ -184,7 +184,8 @@ theorem syscall_exec (env : MachEnv) (state : MachState) {number : Nat} {rest : 
     fun buffers args => by simp [SyscallBuffers.definedIn, MachState.anyUndef, ready.defined]
   simp only [defIn, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
     exists_eq_left']
-  refine ⟨by simp, fun r rax rcx r11 => ?_, by simp [MachState.forgetRegs, MachState.setReg, results],
+  refine ⟨by simp, fun r rax rcx r11 => ?_,
+    by simp [MachState.forgetRegs, MachState.setReg, results],
     sv.view, sv.hiddenKept, sv.regions, fun a => ?_, sv.world,
     by simp [sv.world, world, name, numberNat], by cases linuxSyscallExits number <;> simp⟩
   · split <;> simp [MachState.forgetRegs, MachState.setReg, MachState.markBytes, rax, rcx, r11]
@@ -515,7 +516,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   -- the state after the moves agrees with Lin on everything but the locations
   have agreesM2 : Agrees ctx frameAt { lin with pc := pastCode image.fn } m2 :=
     agrees.of_writes writesAB
-      (fun hr => by rcases abRegs _ hr with e | e | e <;> first | exact (saveOrder_reg e).1 rfl | cases e)
+      (fun hr => by
+        rcases abRegs _ hr with e | e | e <;> first | exact (saveOrder_reg e).1 rfl | cases e)
       (fun r hr callee => by
         rcases abRegs r hr with rfl | rfl | e
         · simp [calleeSaved] at callee
@@ -523,12 +525,11 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
         · exact absurd callee (saveOrder_reg e).2.2.2)
       (fun w hw => by
         rw [movesDsts] at hw
-        simp only [List.mem_append, List.mem_flatMap] at hw
-        rcases hw with hw | ⟨s, hs, hw⟩
+        rcases List.mem_append.mp hw with hw | hw
         · obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hw
           exact (save_private frameAt slots (inKept r hr).1).1
-        · obtain ⟨r, -, rfl⟩ := List.mem_map.mp hs
-          simp [Spot.words] at hw)
+        · simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words, List.not_mem_nil,
+            and_false, exists_false] at hw)
       rfl rfl (fun loc h => by simp [liveBefore_pastCode] at h)
   -- the saves and the moves in `stepCode`, then on the machine
   let start : Nat := patternStart image.fn lin.pc
@@ -577,7 +578,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have ready : SyscallReady atSys number restWords lin.mem (frameAt.hidden ctx.frame) :=
     { arity := by simpa [restWords, Lin.Operand.evalList] using arity
       rax := by
-        simpa [srcs, SelCtx.src, Src.eval, syscallRegs] using m2Regs 0 (by simp [srcsLen]) (by decide)
+        simpa [srcs, SelCtx.src, Src.eval, syscallRegs] using
+          m2Regs 0 (by simp [srcsLen]) (by decide)
       args := fun i h h' => by
         simp only [restWords, Lin.Operand.evalList, List.length_map] at h
         have := m2Regs (i + 1) (by simp [srcsLen]; omega) (by simp [regsEq]; omega)
@@ -619,8 +621,8 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   have m2Bytes : ∀ a, m2.mem.bytes a = m1.mem.bytes a := fun a =>
     doneB.writes.bytes a fun w hw => by
       rw [movesDsts] at hw
-      simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words] at hw
-      obtain ⟨_, _, hw⟩ := hw; simp at hw
+      simp only [regDsts, List.flatMap_map, List.mem_flatMap, Spot.words, List.not_mem_nil,
+        and_false, exists_false] at hw
   have t1Rsp : t1.regs .rsp = some frameAt.rsp := (writesMov.regs .rsp (by decide)).trans sysRsp
   have loadsT1 : ∀ r ∈ kept, t1.load 8 (ctx.saveMem r) = some (lin.vals (.reg r)) := by
     intro r hr
