@@ -442,12 +442,13 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
     obtain ⟨v₀, hv₀⟩ : ∃ v₀, st.cells[(cellsOf run scope).length - 1 - path.root]? = some v₀ :=
       ⟨_, List.getElem?_eq_getElem (by omega)⟩
     obtain ⟨bytes, enc, -⟩ := inv.cells.2 _ _ _ hidx hv₀
-    obtain ⟨le, part, partBytes, -, penc, within⟩ :=
-      Ty.encodeIn_sel path.sel ty₀ v₀ bytes base found enc hsel
+    obtain ⟨part, partBytes, pre, post, -, penc, split, paddr, -⟩ :=
+      Ty.encodeIn_set path.sel ty₀ v₀ bytes base found enc hsel
     have blen := Ty.encodeIn_length width _ ty₀ v₀ bytes enc
     have plen := Ty.encodeIn_length width _ found.2 part partBytes penc
-    have := within.1
-    exact ⟨_, ty₀, base, hidx, le, by simp only; omega⟩
+    have whole : pre.length + partBytes.length + post.length = bytes.length := by
+      simp [split, Nat.add_assoc]
+    exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega⟩
   · simp at h
 
 /-- What a copy needs of a destination in memory: its address does not wrap and its bytes may be
