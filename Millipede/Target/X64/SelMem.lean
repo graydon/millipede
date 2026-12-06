@@ -263,6 +263,16 @@ theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp =
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 
+/-- Setting `rip` changes no spot. -/
+@[simp] theorem spotValue_rip (state : MachState) (rip : BitVec 64) (spot : Spot) :
+    MachState.spotValue { state with rip } spot = state.spotValue spot := by
+  cases spot <;> rfl
+
+/-- Setting `rip` and the flags changes no spot. -/
+@[simp] theorem spotValue_ripFlags (state : MachState) (rip : BitVec 64) (flags : Flags)
+    (spot : Spot) : MachState.spotValue { state with rip, flags } spot = state.spotValue spot := by
+  cases spot <;> rfl
+
 end MachState
 
 /-! ## What straight-line code changes -/
