@@ -20,41 +20,59 @@ call at a signature other than its declaration's is refused.
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. Two are
+`Compose.x64_headline` rests on the six claims `Millipede.Link.PassClaims` bundles. Two are
 claims of the passes.
 
 - `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
   Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
 
-Three are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
+Four are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
 
 - `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
   the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
-- `Millipede.Link.Pending.Typed.Statement` says that the source meaning of each exported
-  function gives results whose encodings fit the spans and words a call passes them in.
-- `Millipede.Link.Pending.Built.Statement` says that the build and the loader give, for each
-  module in link order, its functions compiled and placed at their symbols' addresses with the
-  stacks and costs of their declarations, and the reactor's code at the entry. Its evidence is
+- `Millipede.Link.Pending.Typed.Statement` says that a function that passes the checks gives
+  results whose encodings fit the spans and words a call passes them in, when its callees do.
+- `Millipede.Link.Pending.UnitBuilt.Statement` says that the compile of one module, in a setting
+  that places its code and gives its symbols their declarations and meanings, gives its
+  functions compiled and placed at their symbols' addresses with the stacks and costs of their
+  declarations.
+- `Millipede.Link.Pending.Built.Statement` says that the link and the loader place each module's
+  code at its symbols' addresses, give its symbols the signatures, stacks and costs of their
+  declarations, and place the reactor's code at the entry. Its evidence is
   `scripts/test-e2e.sh` and `Millipede/Tests/NonVacuous.lean`, which checks the reactor's data
   on `countdown`, `bumper` and `multi` and the premises of `Millipede.Link.core_realises` at a
   call of `countdown_step`.
 
 The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
-module: the code of each of its functions realises its symbol's meaning in the canonical call
-environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost, when the symbols
-the module imports realise theirs. Its step for one function joins `Millipede.Inline.Statement`,
+module: each of its functions realises its symbol's declaration, as
+`Millipede.Link.ProgramCode.Realises` says, when the declarations the module is compiled against
+realise theirs. A symbol realises its declaration when its code realises its meaning in the
+canonical call environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost,
+and its Core meaning gives representable results and only appends events. The step for one
+function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols the function calls and
+nothing else of the program, and joins `Millipede.Inline.Statement`,
 `Millipede.Link.core_realises`, which rests on `Millipede.Lower.Statement` and
-`Millipede.X64.select_correct`, and the cost claim. `Millipede.Link.canonical_realises` and
-`Millipede.Link.realisesCore_canonical` show that the canonical environment realises the Core
-meanings a caller assumes and is realised by the code of each callee, because every outcome
-that represents a Core result agrees with the canonical one where a caller can see, by
-`Millipede.Link.represents_agree`. `Millipede.Link.realise_units` composes the theorems of the
-modules in link order, and `Millipede.Link.reactorCode_holds` gives from it the code of `init`
-and `step` that `Millipede.Link.reactorSim` needs to prove that the machine simulates the source
-reactor. The reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs`
-runs the prologue of `X64.reactorInstrs` from the state Linux starts the program in,
+`Millipede.X64.select_correct`, the typing claim and the cost claim.
+`Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
+canonical environment realises the Core meanings a caller assumes and is realised by the code of
+each callee, because every outcome that represents a Core result agrees with the canonical one
+where a caller can see, by `Millipede.Link.represents_agree`.
+
+`Millipede.Link.realise_steps` composes the theorems of the modules in link order, each module's
+conclusions discharging the premises of the modules that import it. What a module's theorem
+assumes of its own symbols the link gives. `Millipede.Link.Separate.steps` proves that each
+function's symbol means the function in the program's meanings, because `linkUnits` refuses a
+symbol that two units declare and each function calls only functions before it.
+`Millipede.Link.Steps.noC` proves that no unit of a linked program calls C, because `linkUnits`
+refuses a C function that no object defines or that a unit declares, and the object of a
+compiled unit defines only what the unit declares. `Millipede.Link.UnitBuild.fnFacts` gives each
+function the checks `lower` assumes, which the compile runs again after the inliner.
+`Millipede.Link.reactorCode_holds` gives from these the code of `init` and `step` that
+`Millipede.Link.reactorSim` needs to prove that the machine simulates the source reactor. The
+reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
+prologue of `X64.reactorInstrs` from the state Linux starts the program in,
 `Millipede.Link.call_enters` runs a call into the callee's entry, and
 `Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
 source reactor cuts a call's events.
@@ -74,10 +92,13 @@ than the model allows for one pass over its body. The link adds the reactor's ow
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A function that
 calls C, directly or through a callee, has a declaration marked unbounded, and a program whose
-`init` or `step` is unbounded has no stack or step bound. The x86-64 target starts its machine
-with no entries of C functions, so a program that calls C is stuck at the call. The link refuses
-a root whose starting value is not written as zero bytes or which cannot pass by reference, and
-an image whose numbers do not fit an ELF executable's fields.
+`init` or `step` is unbounded has no stack or step bound. The x86-64 machine model has no
+entries of C functions, so the headline theorem covers only programs that call no C: the units
+`Separate` compiles are all Millipede modules, and `Steps.noC` shows that the link leaves them no
+C function to call. The link refuses a symbol two units declare, a C function that no object
+defines or that a unit declares, a root whose starting value is not written as zero bytes or
+which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
+fields.
 
 `Core.Exp.loop` takes its static bound `limit` as a number, so it cannot express a loop bounded
 by the runtime length of a slice, which DESIGN.md allows. Cost bounds linear in the size of an

@@ -8,6 +8,7 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
+public import Millipede.Compile.LowerCorrect
 public import Millipede.Target.Target
 
 /-!
@@ -76,51 +77,81 @@ def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except Stri
 
 /-! ## Calls and declarations -/
 
-mutual
-/-- The calls of Millipede functions a term makes, with the signatures they are made at. -/
-def expCalls : Core.Exp → List (String × Core.Sig)
-  | .call (.fn sym) sig _ => [(sym, sig)]
-  | .letIn _ bound body => expCalls bound ++ expCalls body
-  | .assign _ rhs => expCalls rhs
-  | .seq first second => expCalls first ++ expCalls second
-  | .ite _ thenBranch elseBranch => expCalls thenBranch ++ expCalls elseBranch
-  | .matchEnum _ arms => armCalls arms
-  | .switch _ _ arms dflt => armCalls arms ++ expCalls dflt
-  | .loop _ _ _ _ body => expCalls body
-  | _ => []
-/-- The calls of Millipede functions the arms of a `match` make. -/
-def armCalls : Core.ExpList → List (String × Core.Sig)
-  | .nil => []
-  | .cons arm rest => expCalls arm ++ armCalls rest
-end
-
-/-- Check the module's imports and its calls of symbols it does not define against the
-declarations it is compiled with: each import and each such call must have a declaration of the
-same signature. A call of a function of the module must come after the function. -/
-def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit := do
-  for (sym, sig) in module.imports do
+/-- Check the module's imports against the declarations it is compiled with: each import must
+have a declaration of the same signature. -/
+def checkImportSigs (imports : List Core.Decl) : List (String × Core.Sig) → Except String Unit
+  | [] => .ok ()
+  | (sym, sig) :: rest =>
     match Core.Decl.find? imports sym with
-    | none => throw s!"the module imports {sym}, which no declaration it is compiled with declares"
+    | none => .error s!"the module imports {sym}, which no declaration it is compiled with declares"
     | some decl =>
       if decl.sig ≠ sig then
-        throw s!"the module imports {sym} at a signature that differs from its declaration's"
-  let mut defined : List (String × Core.Sig) := []
-  for fn in module.fns do
-    for (sym, sig) in expCalls fn.body do
-      match defined.lookup sym with
+        .error s!"the module imports {sym} at a signature that differs from its declaration's"
+      else checkImportSigs imports rest
+
+/-- What the calls of one function are checked against: the declarations the module is compiled
+with and the functions of the module before it. This is data. -/
+structure CallScope where
+  /-- the declarations the module is compiled with -/
+  imports : List Core.Decl
+  /-- the functions of the module before the function -/
+  earlier : List Core.Fn
+
+/-- Whether a symbol is a function of the module before the function or has a declaration. -/
+def CallScope.defines (scope : CallScope) (sym : String) : Bool :=
+  scope.earlier.any (·.name == sym) || scope.imports.any (·.name == sym)
+
+/-- Check the signatures a function's calls are made at: a call of a function of the module
+before it is made at that function's own signature, and a call of another symbol at its
+declaration's. -/
+def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
+    List (String × Core.Sig) → Except String Unit
+  | [] => .ok ()
+  | (sym, sig) :: rest =>
+    let checked : Except String Unit :=
+      match (scope.earlier.map fun f => (f.name, f.sig)).lookup sym with
       | some own =>
         if own ≠ sig then
-          throw s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
+          .error s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
+        else .ok ()
       | none =>
-        match Core.Decl.find? imports sym with
+        match Core.Decl.find? scope.imports sym with
         | none =>
-          throw s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
+          .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
             it is compiled with defines"
         | some decl =>
           if decl.sig ≠ sig then
-            throw s!"{fn.name} calls {sym} at a signature that differs from the declaration of \
-              {sym}"
-    defined := defined ++ [(fn.name, fn.sig)]
+            .error s!"{fn.name} calls {sym} at a signature that differs from the declaration \
+              of {sym}"
+          else .ok ()
+    match checked with
+    | .error message => .error message
+    | .ok () => checkCallSigs scope fn rest
+
+/-- Check the calls of one function: each symbol it calls is a function of the module before it
+or has a declaration, and each call is made at the callee's signature. -/
+def checkFnCalls (scope : CallScope) (fn : Core.Fn) : Except String Unit :=
+  match fn.body.callees.filter (!scope.defines ·) with
+  | sym :: _ =>
+    .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration it is \
+      compiled with defines"
+  | [] => checkCallSigs scope fn (Lower.callSites fn.body)
+
+/-- Check the calls of each function of a list, each against the functions before it. -/
+def checkFnsCalls (scope : CallScope) : List Core.Fn → Except String Unit
+  | [] => .ok ()
+  | fn :: rest =>
+    match checkFnCalls scope fn with
+    | .error message => .error message
+    | .ok () => checkFnsCalls { scope with earlier := scope.earlier ++ [fn] } rest
+
+/-- Check the module's imports and its calls against the declarations it is compiled with: each
+import and each call of a symbol the module does not define must have a declaration of the same
+signature, and a call of a function of the module must come after the function. -/
+def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
+  match checkImportSigs imports module.imports with
+  | .error message => .error message
+  | .ok () => checkFnsCalls { imports, earlier := [] } module.fns
 
 /-- The symbols a Lin function calls. -/
 def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
@@ -194,46 +225,117 @@ of a function does not depend on the other functions of its module. -/
 def fnCostModel (toolchain : Toolchain) (fn : Core.Fn) : Core.CostModel :=
   toolchain.costModel (maxWords toolchain.width fn)
 
+/-- One function as the declaration of its exports is computed from it: as its module defines it,
+after the Core passes, and its allocated code. This is data. -/
+structure FnCode (toolchain : Toolchain) where
+  /-- the function as its module defines it, whose body an `inline` declaration publishes -/
+  published : Core.Fn
+  /-- the function after the Core passes -/
+  core : Core.Fn
+  /-- its code after register allocation -/
+  allocated : Lin.Fn (Lin.Loc toolchain.Reg)
+
 /-- Check that the selected code of a function is no longer than its cost model allows for one
 pass over its body: its node count times the cost of a node, and the call's entry and exit. A
 longer function would show that the model undercounts. -/
-def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Core.Fn)
-    (allocated : Lin.Fn (Lin.Loc toolchain.Reg)) : Except String Unit := do
-  let length ← toolchain.codeLength allocated
-  let allowed : Nat := model.node toolchain.width core.body * expNodes core.body + model.entry
+def checkCodeLength (toolchain : Toolchain) (fn : FnCode toolchain) : Except String Unit := do
+  let model : Core.CostModel := fnCostModel toolchain fn.core
+  let length ← toolchain.codeLength fn.allocated
+  let allowed : Nat := model.node toolchain.width fn.core.body * expNodes fn.core.body + model.entry
   if allowed < length then
     throw s!"the cost model allows {allowed} instructions for one pass over \
-      {core.name}, whose code has {length}"
+      {fn.core.name}, whose code has {length}"
+
+/-- The bound on a function's calls of its callees, each callee's declared cost times the number
+of its calls added to `cost`, and whether every callee's cost and stack bound a call. A callee
+without a declaration is refused. This is data. -/
+structure CalleeCost where
+  /-- the cost of the calls so far -/
+  cost : Core.LinExpr
+  /-- whether every callee so far is bounded -/
+  bounded : Bool
+
+/-- Add the cost of the calls `terms` counts, each symbol's declared cost times its count, to
+`acc`, or refuse a symbol that `known` does not declare. `caller` names the function in the
+message. -/
+def calleeCost (known : List Core.Decl) (caller : String) (acc : CalleeCost) :
+    List (String × Nat) → Except String CalleeCost
+  | [] => .ok acc
+  | (sym, count) :: rest =>
+    match Core.Decl.find? known sym with
+    | none => .error s!"{caller} calls {sym}, which has no declaration"
+    | some callee =>
+      calleeCost known caller
+        { cost := addLin acc.cost (scaleLin count callee.cost),
+          bounded := acc.bounded && callee.bounded } rest
+
+/-- The largest declared stack of the symbols a function's code calls, and whether each has a
+declaration that bounds its calls. A symbol without a declaration is a C function, whose stack
+Millipede does not know. This is data. -/
+structure CalleeStack where
+  /-- the largest declared stack so far -/
+  stack : Nat
+  /-- whether every callee so far is bounded -/
+  bounded : Bool
+
+/-- Fold the declared stacks of the symbols `syms` into `acc`. -/
+def calleeStack (known : List Core.Decl) (acc : CalleeStack) : List String → CalleeStack
+  | [] => acc
+  | sym :: rest =>
+    match Core.Decl.find? known sym with
+    | none => calleeStack known { acc with bounded := false } rest
+    | some callee =>
+      calleeStack known
+        { stack := max acc.stack callee.stack, bounded := acc.bounded && callee.bounded } rest
 
 /-- The declaration of one compiled function, from its Core term after the Core passes, its
-allocated code, and the declarations of the functions before it, which hold every function it
-may call. Its cost is `Core.Fn.costBound` with each callee's declared cost in place of the
-callee's name, rounded up; its stack is its frame and the largest declared stack of a function
-its code calls. A call of a symbol with no declaration is a call of C, whose cost and stack
-Millipede does not know, and makes the declaration unbounded. `published` is the function as its
-module defines it, whose body an `inline` declaration publishes. -/
-def declare (toolchain : Toolchain) (model : Core.CostModel) (known : List Core.Decl)
-    (published core : Core.Fn) (allocated : Lin.Fn (Lin.Loc toolchain.Reg)) :
+allocated code, and the declarations `known` of the functions before it, which hold every
+function it may call. Its cost is `Core.Fn.costBound` with each callee's declared cost in place of
+the callee's name, rounded up; its stack is its frame and the largest declared stack of a
+function its code calls. A call of a symbol with no declaration is a call of C, whose cost and
+stack Millipede does not know, and makes the declaration unbounded. -/
+def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : FnCode toolchain) :
     Except String Core.Decl := do
-  let bound : Core.LinExpr := core.costBound model toolchain.width
-  let mut cost : Core.LinExpr := { const := bound.const, terms := [] }
-  let mut bounded : Bool := true
-  for (sym, count) in bound.terms do
-    match Core.Decl.find? known sym with
-    | none => throw s!"{core.name} calls {sym}, which has no declaration"
-    | some callee =>
-      cost := addLin cost (scaleLin count callee.cost)
-      bounded := bounded && callee.bounded
-  let mut calleeStack : Nat := 0
-  for sym in calledSymbols allocated do
-    match Core.Decl.find? known sym with
-    | none => bounded := false
-    | some callee =>
-      calleeStack := max calleeStack callee.stack
-      bounded := bounded && callee.bounded
-  return { name := core.name, sig := core.sig, cost := roundLin cost,
-           stack := toolchain.frameBytes allocated + calleeStack, bounded,
-           inlineBody := if published.inline then some published else none }
+  let bound : Core.LinExpr :=
+    fn.core.costBound (fnCostModel toolchain fn.core) toolchain.width
+  let start : CalleeCost := { cost := { const := bound.const, terms := [] }, bounded := true }
+  let costs ← calleeCost known fn.core.name start bound.terms
+  let stacks : CalleeStack :=
+    calleeStack known { stack := 0, bounded := costs.bounded } (calledSymbols fn.allocated)
+  return { name := fn.core.name, sig := fn.core.sig, cost := roundLin costs.cost,
+           stack := toolchain.frameBytes fn.allocated + stacks.stack, bounded := stacks.bounded,
+           inlineBody := if fn.published.inline then some fn.published else none }
+
+/-! ## The checks after the Core passes -/
+
+/-- Check one function after the Core passes, as `lower` needs it: the rules of types with the
+signatures its own calls are made at, and the borrow checker. The Core passes rewrite bodies, so
+the checks of the module as written do not cover the bodies `lower` sees. -/
+def recheckFn (width : Core.Width) (fn : Core.Fn) : Except String Unit :=
+  match Check.fn width (Lower.callSites fn.body) fn, Borrow.fn width fn with
+  | .ok (), .ok () => .ok ()
+  | .error message, _ => .error message
+  | .ok (), .error message => .error message
+
+/-- Check each function of a list after the Core passes. -/
+def recheckFns (width : Core.Width) : List Core.Fn → Except String Unit
+  | [] => .ok ()
+  | fn :: rest =>
+    match recheckFn width fn with
+    | .error message => .error message
+    | .ok () => recheckFns width rest
+
+/-- Check a module after the Core passes: each call is made at its callee's signature, of a
+function before it or a declaration the module is compiled with, and each function passes the
+checks `lower` relies on. The inliner brings the calls of the bodies it substitutes into the
+functions it substitutes them in, so their calls are checked again. -/
+def recheckModule (width : Core.Width) (imports : List Core.Decl) (rewritten : Core.Module) :
+    Except String Unit :=
+  match checkFnsCalls { imports, earlier := [] } rewritten.fns with
+  | .error message => .error message
+  | .ok () => recheckFns width rewritten.fns
+
+/-! ## One module -/
 
 /-- What compiling one module gives: the module after the Core passes, after register allocation,
 and the relocatable object. This is data. -/
@@ -246,33 +348,54 @@ structure UnitParts (toolchain : Toolchain) where
   object : Obj.Object
 
 /-- Compile one module against the declarations of the functions it imports, up to its object,
-or refuse it with a message naming the stage that refused. -/
+or refuse it with a message naming the stage that refused. The module is checked as written and
+again after the Core passes, and each body an imported declaration publishes is checked before
+the inliner substitutes it. -/
 def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String (UnitParts toolchain) := do
   stage "imports" (checkImports imports module)
+  stage "imports" (recheckFns toolchain.width (imports.filterMap (·.inlineBody)))
   let checked ← stage "check" (checkModule toolchain.width module)
   let rewritten ← stage "core passes" (corePasses imports checked)
+  stage "check after the core passes" (recheckModule toolchain.width imports rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
 
+/-- Declare each function of a module, given as it is written and after the Core passes, in
+order, each against the declarations `own` of the functions before it, then `imports`. -/
+def declareFns (toolchain : Toolchain) (parts : UnitParts toolchain) (imports : List Core.Decl)
+    (own : List Core.Decl) : List (Core.Fn × Core.Fn) → Except String (List Core.Decl)
+  | [] => .ok []
+  | (published, core) :: rest => do
+    let some allocated := parts.allocated.fns.find? (·.name = core.name)
+      | throw s!"declare: {core.name} has no compiled code"
+    let fn : FnCode toolchain := { published, core, allocated }
+    stage "cost" (checkCodeLength toolchain fn)
+    let decl ← stage "declare" (declare toolchain (own ++ imports) fn)
+    let later ← declareFns toolchain parts imports (own ++ [decl]) rest
+    return decl :: later
+
+/-- The C functions the functions of a module call. -/
+def cImports (module : Core.Module) : List String :=
+  module.fns.flatMap fun fn => (Lower.externSites fn.body).map (·.1)
+
+/-- Check that an object defines, as global symbols, only the functions its module declares, so
+the linker can tell Millipede's code from C's by the declarations alone. -/
+def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except String Unit :=
+  match object.definedGlobals.filter fun sym => !exports.any (·.name == sym) with
+  | [] => .ok ()
+  | sym :: _ => .error s!"emit: the object defines {sym}, which the module does not declare"
+
 /-- Compile one module against the declarations of the functions it imports, or refuse it with a
 message naming the stage that refused. The unit's interface declares every function of the
-module, in order. -/
+module, in order, and the unit lists the C functions the module calls. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
-  let mut exports : List Core.Decl := []
-  for (published, core) in module.fns.zip parts.rewritten.fns do
-    match parts.allocated.fns.find? (·.name = core.name) with
-    | none => throw s!"declare: {core.name} has no compiled code"
-    | some code =>
-      let model : Core.CostModel := fnCostModel toolchain core
-      stage "cost" (checkCodeLength toolchain model core code)
-      let decl ← stage "declare" (declare toolchain model (exports.reverse ++ imports)
-        published core code)
-      exports := decl :: exports
-  return { object := parts.object,
-           interface := { name := module.name, exports := exports.reverse } }
+  let exports ← declareFns toolchain parts imports [] (module.fns.zip parts.rewritten.fns)
+  checkDefines parts.object exports
+  return { object := parts.object, interface := { name := module.name, exports },
+           cImports := cImports parts.rewritten }
 
 end Millipede.Driver

@@ -27,6 +27,9 @@ patterns=(
   'Link\.build\b'
   # a registry record that carries a Core body into importers
   'core : Fn[[:space:]]*$'
+  # a premise of a module's theorem about every symbol of the program or every unit of a run
+  'ProgramCode\.Ok\b|program\.Ok\b'
+  '∀ decl ∈ CompiledUnit\.exports run\.units'
 )
 
 # Meta code, which can write the elaborator's registries or build terms the proof checks do not

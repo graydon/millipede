@@ -161,14 +161,43 @@ def checkRoot (width : Core.Width) (entry : ProgramEntry) : Except String Unit :
   if (Lower.Convention.ofSig width entry.reactorSig).toOption ≠ some reactorConvention then
     throw "link: the root cannot be passed by reference"
 
+/-- The symbols the units declare, in order. -/
+def declaredSymbols (units : List CompiledUnit) : List String :=
+  (CompiledUnit.exports units).map (·.name)
+
+/-- Why the C functions the units call cannot be linked: each must be defined by some object and
+declared by no unit, because a symbol a unit declares is Millipede code, which a call of C would
+reach with the wrong meaning. -/
+def cImportProblems (units : List CompiledUnit) : List String :=
+  units.flatMap fun unit => unit.cImports.filterMap fun sym =>
+    if (declaredSymbols units).contains sym then
+      some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
+    else if !(units.any fun other => other.object.definedGlobals.contains sym) then
+      some s!"link: no object defines the C function {sym}"
+    else none
+
+/-- Check that no symbol is declared by two units, as `ld` refuses a symbol defined twice, and
+that each C function a unit calls is defined by an object and declared by no unit. -/
+def checkSymbols (units : List CompiledUnit) : Except String Unit :=
+  let names : List String := declaredSymbols units
+  if names.Nodup then
+    match cImportProblems units with
+    | [] => .ok ()
+    | problem :: _ => .error problem
+  else
+    let twice : List String := names.filter fun name => names.count name > 1
+    .error s!"link: {twice.headD ""} is defined by more than one unit"
+
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
-the units' objects and interfaces and nothing else: `init` and `step` must be declared by some
-unit with the reactor's signature, the root must have a starting value written as zero bytes and
-be passed by reference, and the program's bounds come from the declarations of `init` and `step`
-and the reactor's own. -/
+the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
+each C function a unit calls must be defined by an object and declared by no unit, `init` and
+`step` must be declared by some unit with the reactor's signature, the root must have a starting
+value written as zero bytes and be passed by reference, and the program's bounds come from the
+declarations of `init` and `step` and the reactor's own. -/
 def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry) :
     Except String Build := do
   checkRoot toolchain.width entry
+  checkSymbols units
   let decls : List Core.Decl := CompiledUnit.exports units
   let declOf (sym : String) : Except String Core.Decl :=
     match Core.Decl.find? decls sym with
