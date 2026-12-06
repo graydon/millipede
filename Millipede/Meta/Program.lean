@@ -56,6 +56,8 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
   let sym := match callee with
     | .externC s => s
     | _ => toString name
+  -- `f.sig` marks this module as the extern's, so that an importer keeps its record
+  liftTermElabM (addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr sig) (expose := true))
   modifyEnv fun env => declExt.addEntry env
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
       effectful := true }
@@ -79,14 +81,14 @@ structure DeclaredProgram where
   units : List Name
 
 /-- The programs declared in this module and its imports, by name. A program is its entry and
-the names of its units, so publishing it publishes no body. -/
+the names of its units, so publishing it publishes no body. An importer keeps a program only from
+the module that declares it. -/
 initialize programExt : SimplePersistentEnvExtension (Name × DeclaredProgram)
     (NameMap DeclaredProgram) ←
-  registerSimplePersistentEnvExtension {
+  registerOwnedExtension {
     addEntryFn := fun m (n, p) => m.insert n p
-    addImportedFn := fun mods =>
-      mods.foldl (fun m es => es.foldl (fun m (n, p) => m.insert n p) m) {}
-  }
+    addImportedFn := fun _ => {}
+  } fun env m (n, _) => definedIn env m n
 
 /-- The list of modules whose units a program links. -/
 syntax mpUnits := &" units " "[" ident,* "]"

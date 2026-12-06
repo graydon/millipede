@@ -15,6 +15,10 @@ the function and never reaches an importer.
 A module therefore sees the functions of the modules it imports only through their declaration
 records and the statements of their contracts, and `moduleFns` lists the current module's own
 functions alone.
+
+The meta code of any module can add a record of any kind, so a record of a function counts only
+when it comes from the module that defines the function, the one that defines the constant
+`f.sig`, which `mp def` and `mp extern` make. An importer drops every other record.
 -/
 
 @[expose] public meta section
@@ -65,14 +69,42 @@ structure LocalFn extends FnDecl where
   openClaims : List Name := []
   deriving Inhabited
 
-/-- The extension of declaration records, of this module's functions and of every imported
-module's. -/
-initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
-  registerSimplePersistentEnvExtension {
-    addEntryFn := fun m info => m.insert info.name info
-    addImportedFn := fun mods =>
-      mods.foldl (fun m es => es.foldl (fun m info => m.insert info.name info) m) {}
+/-- Whether the constant `n` is defined by the imported module `m`. -/
+def definedIn (env : Environment) (m n : Name) : Bool :=
+  match env.getModuleIdxFor? n, env.getModuleIdx? m with
+  | some i, some j => i.toNat == j.toNat
+  | _, _ => false
+
+/-- Register an extension as `registerSimplePersistentEnvExtension` does, whose state keeps an
+imported entry only when `owns env m entry` holds of the module `m` that the entry comes from.
+`descr.addImportedFn` gives the initial state only. -/
+def registerOwnedExtension {α σ : Type} [Inhabited σ]
+    (descr : SimplePersistentEnvExtensionDescr α σ) (owns : Environment → Name → α → Bool) :
+    IO (SimplePersistentEnvExtension α σ) :=
+  registerPersistentEnvExtension {
+    name := descr.name
+    mkInitial := pure ([], descr.addImportedFn #[])
+    addImportedFn := fun mods => do
+      let env := (← read).env
+      let names := env.header.moduleNames
+      let owned := mods.zipIdx.foldl (init := descr.addImportedFn #[]) fun s (es, i) =>
+        es.foldl (init := s) fun s e => if owns env names[i]! e then descr.addEntryFn s e else s
+      pure ([], owned)
+    addEntryFn := fun (entries, s) e => (e :: entries, descr.addEntryFn s e)
+    exportEntriesFnEx := fun env s => match descr.exportEntriesFnEx? with
+      | some fn => fn env s.2 s.1.reverse
+      | none => .uniform s.1.reverse.toArray
+    asyncMode := descr.asyncMode
   }
+
+/-- The extension of declaration records, of this module's functions and of every imported
+module's. A record of a function other than an extern is under the function's own symbol. -/
+initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
+  registerOwnedExtension {
+    addEntryFn := fun m info => m.insert info.name info
+    addImportedFn := fun _ => {}
+  } fun env m info =>
+    definedIn env m (info.name ++ `sig) && (info.extern?.isSome || info.sym == toString info.name)
 
 /-- The extension of local records, of the current module's functions only. It exports nothing,
 so no importer sees a body through it. -/
@@ -89,11 +121,10 @@ published, so an importer knows which theorems about a function are its contract
 any other way is not recorded, whatever its name, and no proof of a Millipede function may use
 it. -/
 initialize contractExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
-  registerSimplePersistentEnvExtension {
+  registerOwnedExtension {
     addEntryFn := fun m (thm, fn) => m.insert thm fn
-    addImportedFn := fun mods =>
-      mods.foldl (fun m es => es.foldl (fun m (thm, fn) => m.insert thm fn) m) {}
-  }
+    addImportedFn := fun _ => {}
+  } fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig)
 
 /-- Record the theorem `thm` as a contract theorem of the function `fn`. -/
 def recordContract (env : Environment) (thm fn : Name) : Environment :=

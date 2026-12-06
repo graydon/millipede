@@ -117,8 +117,8 @@ def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
     throwErrorAt ref "`{cmd}` is refused in a file that is not a module, which sees the bodies \
       of the functions it imports; {link}"
   if let some i := header.imports.find? (·.importAll) then
-    throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with \
-      `import all`, which sees the bodies of its functions; {link}"
+    throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with the `all` \
+      modifier, which sees the bodies of its functions; {link}"
 
 /-- Run `x` with the bodies of the function `info` visible, for the proofs of its own theorems:
 the constants that hold them are semireducible within a scope that ends with `x`. -/
@@ -433,11 +433,23 @@ def isLeanConst (env : Environment) (c : Name) : Bool :=
   | some idx => [`Init, `Std, `Lean].contains (env.header.moduleNames[idx.toNat]!).getRoot
   | none => false
 
+/-- `e` with each projection out of a structure `S` applied to the structure as a constant, so
+that `getUsedConstants` names `S`, which a projection names by its index alone. -/
+partial def projsAsConsts (e : Expr) : Expr :=
+  e.replace fun
+    | .proj s _ b => some (.app (mkConst s) (projsAsConsts b))
+    | _ => none
+
+/-- The constants that `e` uses, with the structure of each projection. -/
+def usedConstants (e : Expr) : Array Name := (projsAsConsts e).getUsedConstants
+
 /-- The function among `fns` that `e` mentions, looking through the types and the visible values
-of the definitions it uses. The state holds what is known of each definition looked through. -/
+of the definitions it uses and through the constructors of the inductive types and structures it
+uses, whose fields may state a fact about a function. The state holds what is known of each
+constant looked through. -/
 partial def mentionedFn (env : Environment) (fns : NameMap Name) (e : Expr) :
     StateM (NameMap (Option Name)) (Option Name) := do
-  for c in e.getUsedConstants do
+  for c in usedConstants e do
     if let some fn := fns.find? c then return some fn
     if isLeanConst env c then continue
     let known ← match (← get).find? c with
@@ -447,6 +459,10 @@ partial def mentionedFn (env : Environment) (fns : NameMap Name) (e : Expr) :
         let found ← match env.find? c with
           | some (.defnInfo d) => do
             pure ((← mentionedFn env fns d.type) <|> (← mentionedFn env fns d.value))
+          | some (.inductInfo i) => do
+            pure ((← mentionedFn env fns i.type) <|>
+              (← i.ctors.findSomeM? fun k => mentionedFn env fns (mkConst k)))
+          | some (.ctorInfo k) => mentionedFn env fns k.type
           | _ => pure none
         modify (·.insert c found)
         pure found
@@ -467,10 +483,11 @@ never unfolds. The proof is checked again in the kernel, and so is each constant
 that it uses, through the constants that they use in turn.
 
 Every constant used, of this module or imported, whose statement mentions another Millipede
-function is refused unless it is one of that function's contract theorems as `mp def` or
-`mp prove` made them, or a statement that holds by definition with the bodies sealed. A theorem
-proved any other way may rest on the function's body, which its own module and a module that
-imports it with `import all` see. Return why the proof is refused, if it is. -/
+function, directly, through a definition, or through the fields of an inductive type or structure
+that it uses or projects from, is refused unless it is one of that function's contract theorems
+as `mp def` or `mp prove` made them, or a statement that holds by definition with the bodies
+sealed. A theorem proved any other way may rest on the function's body, which its own module
+and a module that imports it with `import all` see. Return why the proof is refused, if it is. -/
 def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageData) := do
   let env := (← getEnv).setExporting false
   let others := (moduleFns env).filter (·.name != owner) |>.map (·.toFnDecl)
@@ -491,7 +508,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   let refusal := "which a proof sees only through its declaration and contract"
   unless checks type value do
     return some m!"the proof unfolds the body of another function of this module, {refusal}"
-  let mut todo := (type.getUsedConstants ++ value.getUsedConstants).toList
+  let mut todo := (usedConstants type ++ usedConstants value).toList
   let mut seen : NameSet := {}
   let mut known : NameMap (Option Name) := {}
   while !todo.isEmpty do
@@ -504,7 +521,9 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
         this module, {refusal}"
     if ← isMpContract c then continue
     let some info := env.find? c | continue
-    let (fn?, known') := (mentionedFn env fns info.type).run known
+    -- an inductive type or structure states what its constructors' fields state
+    let stmt := if info matches .inductInfo _ then Lean.mkConst c else info.type
+    let (fn?, known') := (mentionedFn env fns stmt).run known
     known := known'
     if let some fn := fn? then
       unless ← holdsByDefinition sealedEnv info.type do
@@ -518,7 +537,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     unless checks t v do
       return some m!"the proof uses `{privateToUserName c}`, which unfolds the body of another \
         function of this module, {refusal}"
-    todo := todo ++ (t.getUsedConstants ++ v.getUsedConstants).toList
+    todo := todo ++ (usedConstants t ++ usedConstants v).toList
   return none
 
 /-- Run a tactic on a statement and add the theorem `name` of the function `f` when it proves it,
