@@ -322,7 +322,7 @@ def usedLevels (ctx : Check.Ctx) : Exp → List Nat
   | .seq a b => usedLevels ctx a ++ usedLevels ctx b
   | .ite c a b => atomLevels ctx [c] ++ usedLevels ctx a ++ usedLevels ctx b
   | .matchEnum p arms => placeLevels ctx p ++ usedArms ctx arms
-  | .switch a _ arms dflt => atomLevels ctx [a] ++ usedArms ctx arms ++ usedLevels ctx dflt
+  | .switch a _ arms dflt => atomLevels ctx [a] ++ usedCases ctx arms ++ usedLevels ctx dflt
   | .loop ty lo hi _ body =>
     atomLevels ctx [lo, hi] ++ usedLevels (ctx.push (.scalar ty) .counter) body
   | .brk | .cont => []
@@ -331,6 +331,10 @@ which is harmless because no loan names it. -/
 def usedArms (ctx : Check.Ctx) : ExpList → List Nat
   | .nil => []
   | .cons arm rest => usedLevels (ctx.push .unit .payload) arm ++ usedArms ctx rest
+/-- The levels of the variables the arms of a `match` on numerals name, which bind nothing. -/
+def usedCases (ctx : Check.Ctx) : ExpList → List Nat
+  | .nil => []
+  | .cons arm rest => usedLevels ctx arm ++ usedCases ctx rest
 end
 
 /-- Whether a type holds an exclusive reference or slice. -/
@@ -423,7 +427,7 @@ def exclusiveRoots (ctx : Check.Ctx) (loans : List Loan) : Exp → List Nat
   | .assign _ rhs => exclusiveRoots ctx loans rhs
   | .seq a b | .ite _ a b => exclusiveRoots ctx loans a ++ exclusiveRoots ctx loans b
   | .matchEnum _ arms => exclusiveRootsArms ctx loans arms
-  | .switch _ _ arms dflt => exclusiveRootsArms ctx loans arms ++ exclusiveRoots ctx loans dflt
+  | .switch _ _ arms dflt => exclusiveRootsCases ctx loans arms ++ exclusiveRoots ctx loans dflt
   | .loop ty _ _ _ body => exclusiveRoots (ctx.push (.scalar ty) .counter) loans body
   | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .len _ | .mk .. | .ctor .. | .call ..
   | .brk | .cont | .ret _ => []
@@ -432,6 +436,10 @@ def exclusiveRootsArms (ctx : Check.Ctx) (loans : List Loan) : ExpList → List 
   | .nil => []
   | .cons arm rest =>
     exclusiveRoots (ctx.push .unit .payload) loans arm ++ exclusiveRootsArms ctx loans rest
+/-- The roots of the places that the arms of a `match` on numerals borrow exclusively. -/
+def exclusiveRootsCases (ctx : Check.Ctx) (loans : List Loan) : ExpList → List Nat
+  | .nil => []
+  | .cons arm rest => exclusiveRoots ctx loans arm ++ exclusiveRootsCases ctx loans rest
 end
 
 /-- Refuse an assignment whose right side may change a variable that indexes the assigned
@@ -486,6 +494,9 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
     accessAtom ctx loans live lo; accessAtom ctx loans live hi
     return borrowTargets ctx loans exclusive p
   | e@(.borrow2 p q) => do
+    -- as for a single borrow, no reference may point at a value that holds a reference
+    if Lower.Ty.holdsRef (← placeTy ctx p) || Lower.Ty.holdsRef (← placeTy ctx q) then
+      throw "a double borrow of a value that holds a reference"
     let live := liveAfter ++ usedLevels ctx e
     accessPlace ctx loans live true p; accessPlace ctx loans live true q
     return borrowTargets ctx loans true p ++ borrowTargets ctx loans true q
@@ -512,7 +523,7 @@ def borrowExp (ctx : Check.Ctx) (loans : List Loan) (liveAfter : List Nat) : Exp
     | .enum payloads _ => borrowArms ctx loans liveAfter payloads arms
     | _ => throw "a `match` on a value that is not an enum"
   | .switch a _ arms dflt => do
-    accessAtom ctx loans (liveAfter ++ usedArms ctx arms ++ usedLevels ctx dflt) a
+    accessAtom ctx loans (liveAfter ++ usedCases ctx arms ++ usedLevels ctx dflt) a
     return (← borrowCases ctx loans liveAfter arms) ++ (← borrowExp ctx loans liveAfter dflt)
   | e@(.loop ty lo hi _ body) => do
     let used := usedLevels ctx e
