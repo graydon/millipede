@@ -5,19 +5,17 @@ public import Millipede.Object.Loader
 /-!
 # ELF reader
 
-The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64, so that
-Millipede's linker
-can take objects from disk. It reads the sections that are loaded, which are those with the
-`SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations of
-the loaded sections, and it ignores every other section. A symbol of a kind the linker does not
-know, such as a common or absolute symbol, and a relocation of a type other than those the
-writer emits for the file's machine are refused. The symbols of source files and of sections that are not loaded are
-dropped.
+The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64,
+so that Millipede's linker can take objects from disk. It reads the loaded sections, which have
+the `SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations
+of the loaded sections, and it ignores every other section. It refuses a symbol of a kind the
+linker does not know, such as a common or absolute symbol, and a relocation of a type the writer
+does not emit for the file's machine, and it drops the symbols of source files and of sections
+that are not loaded.
 
 The writer puts the local symbols first, makes every import global and groups the relocations by
-section, so reading what it writes gives the object in that form, `normalize`.
-`Millipede.Object.ReadProofs` proves so for every well-formed object, as
-`readRelocatable_relocatableBytes`.
+section, so reading what it writes gives the object in that form, `normalize`, as
+`readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
 @[expose] public section
@@ -127,13 +125,12 @@ def readReloc (machine : Machine) (file : List UInt8) (kept : List Nat) (section
          kind := kind,
          addend := if addend < 2 ^ 63 then addend else (addend : Int) - 2 ^ 64 }
 
-/-- The object of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64, or a message saying why it is
-refused. -/
+/-- The object of an ELF64 relocatable file, or a message saying why it is refused. -/
 def readRelocatable (file : List UInt8) : Except String Object := do
   if file.take 8 ≠ ident.take 8 then throw "not an ELF64 little-endian file"
   if readLe file 16 2 ≠ 1 then throw "not a relocatable file"
   let some machine := Machine.ofNumber (readLe file 18 2)
-    | throw "not an x86-64 or AArch64 file"
+    | throw "not an x86-64, AArch64 or RISC-V 64 file"
   let shoff : Nat := readLe file 40 8
   let shnum : Nat := readLe file 60 2
   let headers : List SectionHeader :=

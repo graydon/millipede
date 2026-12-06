@@ -652,40 +652,24 @@ theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
   obtain ⟨nameFits, named, fits, count⟩ := entryFits
   simp only at nameFits named fits count ⊢
   obtain ⟨placed, size, noZero⟩ := fits
-  have info : symbolInfo obj sym < 2 ^ 8 := by
-    simp only [symbolInfo]; split <;> (try split) <;> (try split) <;> simp
-  -- every field reads back
   have nameFits' : nameOffset < 4294967296 := nameFits
-  have info' : symbolInfo obj sym < 256 := info
   have size' : sym.size < 18446744073709551616 := size
-  have name : readLe (symbolBytes obj nameOffset sym ++ rest) 0 4 = nameOffset := by
-    simp [readLe_eq, symbolBytes, take_le_append, Linker.leValue_le, nameFits']
-  have infoField : readLe (symbolBytes obj nameOffset sym ++ rest) 4 1 = symbolInfo obj sym := by
-    simp [readLe_eq, symbolBytes, drop_le_append, info', le_one, Core.Layout.bytesToNat]
-  have sizeField : readLe (symbolBytes obj nameOffset sym ++ rest) 16 8 = sym.size := by
-    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, size',
-      le_one]
   rw [readSymbol]
-  simp only [name, readName_of_drop named noZero, infoField, sizeField, Nat.zero_add]
   cases defined : sym.def? with
   | none =>
-    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = 0 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        le_one]
-    simp [shndx, symbolInfo, elfGlobal, defined, pure, Except.pure, bind, Except.bind]
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+      Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
+      Nat.mod_eq_of_lt size', readName_of_drop named noZero, pure, Except.pure, bind, Except.bind]
   | some place =>
     obtain ⟨inObject, offset⟩ := placed place defined
     have offset' : place.2 < 18446744073709551616 := offset
     have index' : place.1 + 1 < 65536 := by omega
-    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = place.1 + 1 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        index', le_one]
-    have value : readLe (symbolBytes obj nameOffset sym ++ rest) 8 8 = place.2 := by
-      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
-        offset', le_one]
     have notCommon : ¬ place.1 + 1 ≥ 0xff00 := by omega
-    simp [shndx, value, symbolInfo, elfGlobal, defined, notCommon,
-      objectIndex_succ inObject, pure, Except.pure, bind, Except.bind]
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+      Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
+      Nat.mod_eq_of_lt size', readName_of_drop named noZero, Nat.mod_eq_of_lt offset',
+      Nat.mod_eq_of_lt index', notCommon, objectIndex_succ inObject, pure, Except.pure, bind,
+      Except.bind]
     cases isTextSection obj place.1 <;> cases sym.global <;> simp
 
 /-- A relocation reads the same from the bytes after its offset. -/
@@ -744,15 +728,6 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
   have info' : elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc <
       18446744073709551616 := by simp only [elfSymbolIndex]; omega
   have addend' : reloc.addend % 18446744073709551616 < 18446744073709551616 := by omega
-  have offsetField : readLe (relocBytes obj reloc ++ rest) 0 8 = reloc.offset := by
-    simp [readLe_eq, relocBytes, take_le_append, Linker.leValue_le, offset']
-  have infoField : readLe (relocBytes obj reloc ++ rest) 8 8 =
-      elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc := by
-    simp [readLe_eq, relocBytes, drop_le_append, take_le_append, Linker.leValue_le, info']
-  have addendField : readLe (relocBytes obj reloc ++ rest) 16 8 =
-      (reloc.addend % 2 ^ 64).toNat := by
-    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
-      addend']
   have symbolField : (elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc) / 2 ^ 32 =
       (symbolOrder obj).idxOf reloc.symbol + 1 := by
     simp only [elfSymbolIndex]; omega
@@ -764,7 +739,13 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
   have kept : ((List.range obj.symbols.length).map (· + 1)).contains
       ((symbolOrder obj).idxOf reloc.symbol + 1) = true := by simp; omega
   -- the relocation type names the kind back
-  simp only [readReloc, Nat.zero_add, offsetField, infoField, addendField, symbolField, typeField,
+  have fields : readLe (relocBytes obj reloc ++ rest) 0 8 = reloc.offset ∧
+      readLe (relocBytes obj reloc ++ rest) 8 8 =
+        elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc ∧
+      readLe (relocBytes obj reloc ++ rest) 16 8 = (reloc.addend % 2 ^ 64).toNat := by
+    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
+      offset', info', addend']
+  simp only [readReloc, Nat.zero_add, fields, symbolField, typeField,
     (relocKindOf_relocType hasKind).1, kept, idxOf_succ_range position, addendBack,
     Bool.not_true, Bool.false_eq_true, ite_false]
   rfl
@@ -1000,11 +981,7 @@ theorem relocsOf_withRelocs (obj : Object) :
     | cons idx rest ih =>
       by_cases some : obj.relocs.any fun reloc => reloc.sectionIdx = idx
       · simp [some, ih]
-      · simp only [Bool.not_eq_true] at some
-        have none : relocsOf obj idx = [] := by
-          simp only [List.any_eq_false, decide_eq_true_eq] at some
-          simpa [relocsOf] using some
-        simp [some, ih, none]
+      · simp_all [relocsOf, List.filter_eq_nil_iff]
   have regroup : (List.range (withRelocs obj).length).map (fun j =>
       relocsOf obj ((withRelocs obj).getD j default).1) =
         ((withRelocs obj).map Prod.fst).map (relocsOf obj) := by
@@ -1047,10 +1024,7 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   have names : contents (relocatableBytes obj)
       ((default :: fileHeaders obj).getD (placedFile obj).length default) =
         (sectionNames obj).bytes := by
-    have := contents_fileHeaders (obj := obj) (k := obj.sections.length +
-      (withRelocs obj).length + 3) (by omega) (by rw [fileSections_getD_tail]; rfl)
-    rw [fileSections_getD_tail] at this
-    rw [total, List.getD_cons_succ, this]; rfl
+    rw [total, List.getD_cons_succ, contents_tail obj (t := 3) (by decide)]; rfl
   simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers, names,
     loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
   -- the object's own sections read back

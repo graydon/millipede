@@ -6,12 +6,10 @@ public import Millipede.Core.Memory
 /-!
 # ELF writer
 
-The writer gives the bytes of an ELF64 file for Linux on the object's machine, x86-64, AArch64 or RISC-V 64,
-either a relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked
-`Obj.Image`. The model of each
-file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and `writeRelocatable`
-and `writeExecutable` give the same bytes as a `ByteArray`, which `writeRelocatable_data` and
-`writeExecutable_data` state.
+The writer gives the bytes of an ELF64 file for Linux on the object's machine, either a
+relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked `Obj.Image`.
+The model of each file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and
+`writeRelocatable` and `writeExecutable` give the same bytes as a `ByteArray`.
 
 A relocatable object holds its sections in order, then one `.rela` section for each section with
 relocations, an empty `.note.GNU-stack` that asks for a stack that is not executable, the symbol
