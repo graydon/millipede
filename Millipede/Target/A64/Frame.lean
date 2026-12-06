@@ -39,8 +39,7 @@ def regConv : Backend.RegConv Reg where
 of a system call and `x8`, which holds its number. -/
 def saveOrder : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
 
-/-- The layout of one activation's frame. The save slot of a register is its position in
-`saveOrder`. -/
+/-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
 /-- The frame of a Lin function after register allocation. -/

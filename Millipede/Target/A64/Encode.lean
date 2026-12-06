@@ -78,8 +78,7 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, with its operation or width where several share a
-shape. -/
+/-- A form: one instruction, with its operation or width where several share a shape. -/
 inductive Form where
   | reg (op : RegOp)
   | mvn | msub | addImm | subImm | cmp | cmpImm | movz | movk | cset

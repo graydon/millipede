@@ -158,8 +158,7 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | .label _ | .b _ | .bcond _ _ | .bl _ => none
 
-/-- The state after a machine instruction at `state.pc`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
   | .bRel offset => return { state with pc := state.pc + BitVec.ofInt 64 offset }
@@ -169,8 +168,7 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
   | .blRel offset =>
     return { state.setReg .x30 next with pc := state.pc + BitVec.ofInt 64 offset }
 
-/-- The instruction at the program counter, when it is aligned, its bytes are executable and they
-decode. -/
+/-- The instruction at the program counter, when it is aligned, executable and decodes. -/
 def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=
   (env.fetchBytes state.mem state.pc).bind decode
 

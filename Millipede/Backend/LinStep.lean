@@ -139,8 +139,7 @@ theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
         fun mem => .running { state with pc := state.pc + 1, mem } := by
   simp [step, h]
 
-/-- A `call` runs the callee, destroys the clobbered locations and sets its destinations to the
-results. -/
+/-- A `call` runs the callee, destroys the clobbered locations and sets the results. -/
 theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
     (h : code[state.pc]? = some (.call sym args dsts)) :
     step setting code state =

@@ -25,8 +25,7 @@ def argRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 /-- The registers that carry the result words of a call, in order. -/
 def resultRegs : List Reg := [.rax, .rdx]
 
-/-- The registers that carry the arguments of a Linux system call: the number in `rax`, then six
-argument words. -/
+/-- The registers of a Linux system call's number, `rax`, then of its six argument words. -/
 def syscallRegs : List Reg := [.rax, .rdi, .rsi, .rdx, .r10, .r8, .r9]
 
 /-- The registers a function must give back unchanged to its caller, apart from `rbp` and `rsp`,
@@ -36,8 +35,7 @@ def calleeSaved : List Reg := [.rbx, .r12, .r13, .r14, .r15]
 /-- The selector's own scratch registers, which register allocation never assigns. -/
 def scratchRegs : List Reg := [.r10, .r11]
 
-/-- The registers register allocation may assign: every register except `rsp`, `rbp` and the
-scratch registers. -/
+/-- The registers allocation may assign: all but `rsp`, `rbp` and the scratch registers. -/
 def allocatable : List Reg :=
   [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r12, .r13, .r14, .r15]
 
@@ -61,8 +59,7 @@ def saveMem (frame : Frame) (i : Nat) : Mem := { base := .rsp, disp := frame.sav
 def incomingMem (frame : Frame) (i : Nat) : Mem :=
   { base := .rsp, disp := frame.incomingOffset i }
 
-/-- The memory operand of outgoing stack argument word `i`, which the callee reads as its
-incoming word `i`. -/
+/-- The memory operand of outgoing stack argument word `i`, the callee's incoming word `i`. -/
 def outgoingMem (i : Nat) : Mem := { base := .rsp, disp := 8 * i }
 
 end Frame

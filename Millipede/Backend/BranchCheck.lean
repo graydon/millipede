@@ -215,8 +215,7 @@ structure BranchAccepted where
   ok : checkBranch fn result = .ok ()
 
 /-- When `checkBranch` accepts the output `fn'` of the branch pass on `fn`, for every setting,
-call and number of steps `fn'` reaches the configuration `fn` reaches. The proof is
-`runSteps_branch_eq` from the entry. -/
+call and number of steps `fn'` reaches the configuration `fn` reaches. -/
 theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)
     (call : CallInputs width) :
     ∀ steps : Nat, pass.result.run setting call.args call.mem call.world steps =

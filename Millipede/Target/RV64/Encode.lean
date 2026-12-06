@@ -67,8 +67,7 @@ def Shape.fields : Shape → BitVec 32
 /-- The bits a form fixes, every bit outside its fields. -/
 def Shape.mask (shape : Shape) : BitVec 32 := ~~~shape.fields
 
-/-- A form of the subset: one instruction, with its operation, width or condition where
-several share a shape. -/
+/-- A form: one instruction, with its operation, width or condition where several share a shape. -/
 inductive Form where
   | reg (op : RegOp)
   | imm (op : ImmOp)
@@ -160,8 +159,7 @@ def packJ (pattern : BitVec 32) (rd : BitVec 5) (imm : BitVec 20) : BitVec 32 :=
 
 /-! ## Words -/
 
-/-- The word of a plain instruction, or `none` for a label, jump, branch or call, or an operand
-out of range. -/
+/-- The word of a plain instruction, or `none` for a jump, call, label or operand out of range. -/
 def encodeInstr : Instr → Option (BitVec 32)
   | .reg op dst lhs rhs => some (packR (Form.reg op).pattern dst.bits lhs.bits rhs.bits)
   | .imm op dst src imm => do pure (packI (Form.imm op).pattern dst.bits src.bits (← simmField 11 imm))

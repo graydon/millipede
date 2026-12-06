@@ -69,8 +69,7 @@ def sectionKind (header : SectionHeader) : SectionKind :=
   else if header.flags % 2 = 1 then .data
   else .rodata
 
-/-- The index in the object of the section with ELF index `elfIndex`, given the ELF indices of
-the loaded sections. -/
+/-- The object's index of the section with ELF index `elfIndex`, among the loaded sections. -/
 def objectIndex (loaded : List Nat) (elfIndex : Nat) : Except String Nat :=
   if loaded.contains elfIndex then pure (loaded.idxOf elfIndex)
   else throw s!"section {elfIndex} is referred to but is not a loaded section"
@@ -154,9 +153,8 @@ def readRelocatable (file : List UInt8) : Except String Object := do
       readReloc machine file kept sectionIdx (rela.offset + i * entrySize)
   pure { sections := sections, symbols := read.map Prod.snd, relocs := relocs.flatten, machine }
 
-/-- The object as the writer stores it: local symbols first, every import global, the
-relocations grouped by section in section order and renumbered with the symbols, and every
-alignment at least one. -/
+/-- The object as the writer stores it: local symbols first, imports global, relocations grouped
+by section and renumbered with the symbols, and every alignment at least one. -/
 def normalize (obj : Object) : Object :=
   let order : List Nat := symbolOrder obj
   { sections := obj.sections.map fun sec => { sec with align := max sec.align 1 },
@@ -171,8 +169,7 @@ def normalize (obj : Object) : Object :=
 /-- An object the writer stores faithfully, so that reading its file gives it back. The file
 shorter than `2^32` bytes keeps every offset within its field. This is proof-only evidence. -/
 structure WellFormed (obj : Object) : Prop where
-  /-- each symbol's section exists, its offset and size fit in 64 bits and its name has no zero
-  byte -/
+  /-- each symbol's section exists, its numbers fit in 64 bits and its name has no zero byte -/
   symbols : ∀ sym ∈ obj.symbols, (∀ place, sym.def? = some place →
       place.1 < obj.sections.length ∧ place.2 < 2 ^ 64) ∧ sym.size < 2 ^ 64 ∧
       0 ∉ sym.name.toUTF8.toList

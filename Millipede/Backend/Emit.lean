@@ -47,8 +47,7 @@ def textBytes (padByte : UInt8) (placed : List PlacedFn) : List UInt8 :=
   placed.foldl (fun bytes fn =>
     bytes ++ List.replicate (fn.offset - bytes.length) padByte ++ fn.asm.bytes) []
 
-/-- The symbols of a module: a global symbol for each function, then an undefined one for each
-extern. -/
+/-- The symbols of a module: a global one per function, then an undefined one per extern. -/
 def moduleSymbols (placed : List PlacedFn) (externs : List String) : List Obj.Symbol :=
   placed.map (fun fn =>
       { name := fn.name, def? := some (0, fn.offset), global := true, size := fn.asm.bytes.length })
@@ -66,8 +65,7 @@ def fnRelocs (symbols : List Obj.Symbol) (fn : PlacedFn) : Except String (List O
       .error s!"select: function {fn.name} calls {reloc.symbol}, which is neither defined nor \
         declared extern"
 
-/-- The object of assembled functions placed in one `.text` section, with an undefined symbol for
-each extern. -/
+/-- The object of assembled functions in one `.text` section, with a symbol for each extern. -/
 def placeObject (layout : TextLayout) (assembled : List (String × AsmOut))
     (externs : List String) : Except String Obj.Object := do
   let placed := placeFns layout.fnAlign 0 assembled

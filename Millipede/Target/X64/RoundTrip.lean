@@ -51,8 +51,7 @@ theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
     simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
       Parsed.mk.injEq, and_true] <;> split <;> omega
 
-/-- The fields of a ModRM byte read back, when the mode fits two bits and the reg and rm fields
-three each. -/
+/-- A ModRM byte's fields read back, when the mode fits two bits and reg and rm three each. -/
 theorem modrm_fields {mode reg rm : Nat} (modeLt : mode < 4) (regLt : reg < 8) (rmLt : rm < 8) :
     (modrm mode reg rm).toNat / 64 = mode ∧ (modrm mode reg rm).toNat / 8 % 8 = reg ∧
       (modrm mode reg rm).toNat % 8 = rm := by
@@ -164,8 +163,7 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   notRex : op.toNat / 16 ≠ 4
   /-- the opcode byte is not the operand-size prefix -/
   not66 : op.toNat ≠ 0x66
-  /-- the first byte is not the `0x31` of `div`, because a REX.W prefix comes first or the opcode
-  is another -/
+  /-- the first byte is not the `0x31` of `div`: REX.W comes first or the opcode differs -/
   notDiv : op.toNat ≠ 0x31 ∨ pre.w = 1
 
 /-- `Prefix.DecodesAt` as its facts, so that `simp` proves it as a side condition. -/
@@ -333,8 +331,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
       -- the byte registers `spl` to `dil` force a REX prefix, which the decoder asks for
       intro hneeds hnot <;> simp [hneeds] at hnot
 
-/-- An instruction without prefixes decodes as its opcode, when it does not start with the `0x31`
-of `div`. -/
+/-- An instruction without prefixes decodes as its opcode, unless it starts with `div`'s `0x31`. -/
 theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8)
     (decodes : Prefix.DecodesAt {} op) :
     decodeParsed (op :: tail) =

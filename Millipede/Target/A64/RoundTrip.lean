@@ -226,8 +226,7 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     simp [decodeWord_of_matches .bcond rfl holds, Form.read, rc, ri, scaledField_toInt hi]
     cases cond <;> rfl
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction back. -/
+/-- Decoding the bytes of an encoded instruction, followed by any bytes, gives it back. -/
 theorem decode_encodeBytes {instr : MachInstr} {bytes : List UInt8}
     (h : encodeBytes instr = some bytes) (rest : List UInt8) :
     decode (bytes ++ rest) = some instr := by

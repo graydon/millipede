@@ -31,8 +31,7 @@ inductive Spot (R : Type) where
 /-- An immediate as a 64-bit word. -/
 def wordOf (value : Nat) : Nat := value % 2 ^ 64
 
-/-- A source brought into a register: the code that loads it and the register that then holds
-it. This is data. -/
+/-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg (R I : Type) where
   /-- the code that loads the source -/
   code : List I
@@ -59,12 +58,10 @@ structure SelKit (R I : Type) where
   moveSp : Bool → Nat → List I
   /-- the call of a symbol -/
   call : String → I
-  /-- the code that pushes the frame record and sets the frame pointer, and the code that pops
-  it and returns -/
+  /-- code to push the frame record and set the frame pointer, and to pop it and return -/
   pushRecord : List I
   popRecord : List I
-  /-- the code that puts a system call's native number in place, traps, and moves the result to
-  `scratch0` -/
+  /-- code to set a system call's native number, trap, and move the result to `scratch0` -/
   trap : Nat → List I
 
 /-- What every pattern of one function needs to know. This is data computed once per function. -/
@@ -161,14 +158,12 @@ def selectSyscall (ctx : SelCtx R) (args : List (Src (Spot R))) (dst : Spot R) :
   return kept.flatMap (fun r => kit.storeSlot r (saveSlot r)) ++ argCode ++ kit.trap number ++
     kept.flatMap (fun r => kit.loadSlot r (saveSlot r)) ++ kit.moveTo dst (.loc (.reg kit.scratch0))
 
-/-- The epilogue: restore the saved registers, release the frame, pop the frame record and
-return. -/
+/-- The epilogue: restore the saved registers, release the frame, pop its record and return. -/
 def epilogue (frame : Frame R) : List I :=
   frame.savedRegs.zipIdx.flatMap (fun (r, i) => kit.loadSlot r (frame.bodyBytes + 8 * i)) ++
     kit.moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++ kit.popRecord
 
-/-- The pattern of a return: the result words to the result registers as one parallel move, then
-the epilogue. -/
+/-- A return: the results to the result registers as one parallel move, then the epilogue. -/
 def selectRet (ctx : SelCtx R) (vals : List (Src (Spot R))) : Except String (List I) := do
   if vals.length > kit.conv.results.length then ctx.refuse s!"a return of {vals.length} words"
   let code ← kit.parallelMove ((kit.conv.results.zip vals).map fun (r, src) => { dst := .reg r, src })

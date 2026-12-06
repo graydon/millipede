@@ -26,8 +26,7 @@ follows from the function's Core signature by `CEntry.ofSig`.
 
 namespace Millipede.X64
 
-/-- The four flags the subset reads and writes. A flag is `none` when its value is undefined.
-This is data. -/
+/-- The four flags the subset uses, each `none` when undefined. This is data. -/
 structure Flags where
   /-- the zero flag -/
   zf : Option Bool
@@ -81,9 +80,8 @@ structure CEntry where
   function returns in `rax` -/
   hiddenResult : Bool := false
 
-/-- The entry at `addr` of the C function `symbol` with Core signature `sig`, whose buffers,
-argument words and result follow from the signature by the C convention, or the refusal of a
-signature that cannot cross a call. -/
+/-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
+convention, or the refusal of a signature that cannot cross a call. -/
 def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
   let conv ← Lower.Convention.ofSig .w64 sig
   return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
@@ -125,8 +123,7 @@ def setRegOpt (state : MachState) (reg : Reg) (value : Option (BitVec 64)) : Mac
 def anyUndef (state : MachState) (addr count : Nat) : Bool :=
   (List.range count).any fun i => state.undef (addr + i)
 
-/-- The state with the bytes of `[addr, addr + count)` defined, or undefined when `undefined`
-holds. -/
+/-- The state with `[addr, addr + count)` defined, or undefined when `undefined` holds. -/
 def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachState :=
   { state with undef := fun a => if addr ≤ a ∧ a < addr + count then undefined else state.undef a }
 
@@ -175,8 +172,7 @@ def pushOpt (state : MachState) (value : Option (BitVec 64)) : Option MachState 
 def push (state : MachState) (value : BitVec 64) : Option MachState :=
   state.pushOpt (some value)
 
-/-- The word on top of the stack, which may be undefined, and the state after popping it. This is
-data. -/
+/-- The word on top of the stack, maybe undefined, and the state after popping it. This is data. -/
 structure Popped where
   /-- the word popped, or `none` when it is undefined -/
   value : Option (BitVec 64)
@@ -374,8 +370,7 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
       else returned.setReg .rax (BitVec.ofNat 64 result)
     return { withResult with world := outcome.world, flags := Flags.undefined, rip := next }
 
-/-- The state after a machine instruction at `state.rip`, given the address of the next
-instruction. -/
+/-- The state after the instruction at `state.rip`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain .syscall => do
     let effect ← linuxSyscall env.syscalls env.oracle state.world state.mem state.regs

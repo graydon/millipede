@@ -34,8 +34,7 @@ structure LabelOffset where
   offset : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- The assembled function: its bytes, the relocations of its calls and the offset of each
-label. This is data. -/
+/-- An assembled function: its bytes, its calls' relocations and its label offsets. This is data. -/
 structure AsmOut where
   /-- the function's bytes -/
   bytes : List UInt8

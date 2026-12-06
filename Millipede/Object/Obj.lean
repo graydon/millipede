@@ -65,8 +65,7 @@ structure Section where
   bytes : List UInt8
   deriving DecidableEq, Repr, Inhabited
 
-/-- A symbol: its name, and either the section and offset it is defined at or nothing when it
-is undefined here. -/
+/-- A symbol: its name, and the section and offset it is defined at, if it is defined here. -/
 structure Symbol where
   /-- the symbol's name -/
   name : String

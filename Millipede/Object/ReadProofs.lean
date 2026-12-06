@@ -42,8 +42,7 @@ theorem fromUTF8_toUTF8 (name : String) :
   simp [String.fromUTF8?, byteArray_toList]
   exact ⟨name.isValidUTF8, rfl⟩
 
-/-- A name stored with its ending zero at an offset of a table reads back, when it holds no zero
-byte. -/
+/-- A name stored with its ending zero in a table reads back, when it holds no zero byte. -/
 theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String}
     (found : ∃ rest, table.drop offset = cString name ++ rest) (noZero : 0 ∉ name.toUTF8.toList) :
     readName table offset = .ok name := by
@@ -164,16 +163,14 @@ theorem relocatableBytes_drop_headers (obj : Object) :
 -- The proofs index the sections of a file with `getD`, which needs a default section.
 deriving instance Inhabited for SectionEntry, PlacedSection
 
-/-- The section header the writer gives a placed section whose name is at `nameOffset`, as the
-reader reads it. -/
+/-- The section header of a placed section named at `nameOffset`, as the reader reads it. -/
 def _root_.Millipede.Elf.PlacedSection.header (nameOffset : Nat) (placed : PlacedSection) :
     SectionHeader :=
   { name := nameOffset, type := placed.entry.type, flags := placed.entry.flags,
     offset := placed.offset, size := placed.entry.size, link := placed.entry.link,
     info := placed.entry.info, align := max placed.entry.align 1 }
 
-/-- Every field of a section header fits in the writer's field for it. This is proof-only
-evidence. -/
+/-- Every field of a section header fits in its field. This is proof-only evidence. -/
 def SectionHeader.Fits (header : SectionHeader) : Prop :=
   header.name < 2 ^ 32 ∧ header.type < 2 ^ 32 ∧ header.flags < 2 ^ 64 ∧
     header.offset < 2 ^ 64 ∧ header.size < 2 ^ 64 ∧ header.link < 2 ^ 32 ∧
@@ -252,8 +249,7 @@ theorem filter_range_interval {p : Nat → Bool} {m r n : Nat} (within : m + r �
     | (rw [exactly _ (by omega)]; simp; omega)
     | (obtain ⟨j, below, rfl⟩ := mem; rw [exactly _ (by omega)]; simp; try omega)
 
-/-- The first index below `n` that satisfies a predicate is `j` when `j` satisfies it and no
-smaller index does. -/
+/-- The first index below `n` satisfying `p` is `j` when `j` does and no smaller index does. -/
 theorem find?_range {p : Nat → Bool} {j n : Nat} (inRange : j < n) (found : p j)
     (first : ∀ k < j, p k = false) : (List.range n).find? p = some j := by
   rw [show n = j + (1 + (n - j - 1)) by omega, List.range_add, List.range_add]
@@ -271,8 +267,7 @@ theorem mapM_ok_of_mem {α β ε : Type} {f : α → Except ε β} {g : α → �
       ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
       bind, Except.bind]
 
-/-- Filtering and mapping a list without error keeps the image of each element, when each
-succeeds and is kept. -/
+/-- Filtering and mapping without error gives each image, when each succeeds and is kept. -/
 theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)} {g : α → β}
     {items : List α} (each : ∀ item ∈ items, f item = .ok (some (g item))) :
     items.filterMapM f = .ok (items.map g) := by
@@ -324,8 +319,7 @@ theorem fileSections_getD (obj : Object) (k : Nat) :
         omega)]
     · rw [List.getElem?_append_right (by simp; omega)]; simp [Nat.sub_sub]
 
-/-- The sections of an object's file after its relocation sections are the four the writer
-always adds. -/
+/-- The sections of a file after its relocation sections are the four the writer adds. -/
 theorem fileSections_getD_tail (obj : Object) (t : Nat) :
     (fileSections obj).getD (obj.sections.length + (withRelocs obj).length + t) default =
       (tailSections obj).getD t default := by
@@ -438,8 +432,7 @@ theorem tail_body_le (obj : Object) {t : Nat} (small : t < 4) :
     (by rw [placedFile_length]; omega)
   rw [fileSections_getD_tail] at this; omega
 
-/-- The symbols of a well-formed object number fewer than `2^32`, because the symbol table lies
-in the file. -/
+/-- A well-formed object has fewer than `2^32` symbols, as its symbol table lies in the file. -/
 theorem symbols_lt {obj : Object} (wellFormed : WellFormed obj) :
     obj.symbols.length < 2 ^ 32 := by
   have := tail_body_le obj (t := 1) (by decide)
@@ -552,8 +545,7 @@ theorem loaded_relocatableBytes (obj : Object) :
 theorem objectSection_name (sec : Section) : (objectSection sec).name = sec.name := by
   unfold objectSection; split <;> rfl
 
-/-- Each of an object's own sections reads back with its name, kind, alignment at least one and
-bytes. -/
+/-- Each section of an object reads back with its name, kind, bytes and alignment at least 1. -/
 theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
     (own : k < obj.sections.length) :
     let header : SectionHeader := (fileHeaders obj).getD k default
@@ -808,8 +800,7 @@ theorem filter_rela (obj : Object) :
         rcases t with _ | _ | _ | _ | t
         all_goals simp [tailSections, shtProgbits, shtSymtab, shtStrtab, shtRela]; try omega
 
-/-- The symbol table reads back as each symbol in its order, numbered from one, with its ELF
-binding. -/
+/-- The symbol table reads back as each symbol in order, from one, with its ELF binding. -/
 theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     let symtab : SectionHeader :=
       (fileHeaders obj).getD (obj.sections.length + (withRelocs obj).length + 1) default

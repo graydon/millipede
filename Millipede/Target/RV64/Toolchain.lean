@@ -29,8 +29,7 @@ def textLayout : Backend.TextLayout := { machine := .riscv64, fnAlign := 16, pad
 def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
   Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
 
-/-- The registers the reactor sets to zero, every one but `zero` and `sp`, so that no value is
-ever undefined. -/
+/-- The registers the reactor zeroes, all but `zero` and `sp`, so no value is ever undefined. -/
 def zeroedRegs : List Reg :=
   [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
    .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
@@ -65,8 +64,7 @@ def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
   let asm ← assemble (reactorInstrs stub)
   Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
 
-/-- The number of machine instructions selection and the assembler give for an allocated
-function. -/
+/-- The number of machine instructions selection and assembly give an allocated function. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let asm ← assemble (← select fn)
   return asm.bytes.length / instrLength

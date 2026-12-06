@@ -97,9 +97,8 @@ def stackNeed (placement : Placement) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
 /-- The registers a call keeps: the callee-saved registers and the frame pointer. -/
 def keptRegs : List t.Reg := t.fp :: t.regConv.calleeSaved
 
-/-- A machine state at the entry of the code at `addr`, called with `args` and returning to
-`retAddr`, with `need` bytes of writable stack below the stack pointer `sp`. This is proof-only
-evidence. -/
+/-- A machine state at the entry of the code at `addr`, called with `args` to return to `retAddr`,
+with `need` bytes of writable stack below `sp`. This is proof-only evidence. -/
 structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)
     (state : t.State) (sp : BitVec 64) : Prop where
   /-- the next instruction is the first of the code -/
@@ -123,9 +122,8 @@ structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (
   /-- the `need` bytes below the stack pointer may be written, without wrapping below zero -/
   stackRoom : need ≤ sp.toNat ∧ (t.mem state).writable (sp.toNat - need) need = true
 
-/-- The machine state a call from `entry` with the stack pointer at `sp` returns in, as `outcome`
-says, except for hidden addresses and the `need` bytes of stack below `sp`. This is proof-only
-evidence. -/
+/-- The machine state a call from `entry` at `sp` returns in, as `outcome` says, but for hidden
+addresses and the `need` bytes below `sp`. This is proof-only evidence. -/
 structure ExitOk (entry : t.State) (sp retAddr : BitVec 64) (need : Nat) (hidden : Nat → Bool)
     (outcome : CallOutcome 64) (final : t.State) : Prop where
   /-- the next instruction is at the return address -/

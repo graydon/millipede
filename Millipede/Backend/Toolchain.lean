@@ -22,8 +22,7 @@ and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists th
 
 namespace Millipede
 
-/-- The object format of a target: its object and executable writers, its linker and its loader.
-This is data. -/
+/-- A target's object format: its object and executable writers, linker and loader. This is data. -/
 structure ObjectFormat where
   /-- the bytes of a relocatable object file -/
   writeObject : Obj.Object → List UInt8
@@ -35,8 +34,7 @@ structure ObjectFormat where
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
 
-/-- Whether the numbers of an image fit the fields of the ELF executable the writer gives for
-it. -/
+/-- Whether the numbers of an image fit the fields of the ELF executable written for it. -/
 def imageFits (image : Obj.Image) : Bool :=
   decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
     image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
@@ -99,14 +97,12 @@ structure Toolchain where
   codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
   /-- whether an extern call ends the process -/
   exits : ExternCall → Bool
-  /-- the reactor's entry code and the theorems that run it on the machine model, as the ledger
-  names them -/
+  /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
   entryCode : String
 
 /-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
-  /-- the machine's semantics, for the oracle that answers its extern calls and the program the
-  loader has loaded -/
+  /-- the machine's semantics for an oracle and a loaded program -/
   semantics : Oracle → Loader.Loaded → Sim.Semantics
   /-- the state the machine starts in -/
   start : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State
@@ -114,8 +110,7 @@ structure MachineModel where
   stackPointer : (oracle : Oracle) → (loaded : Loader.Loaded) → (semantics oracle loaded).State →
     Nat
 
-/-- A target: the toolchain the compiler runs and the machine model the theorem runs. This is
-data. -/
+/-- A target: the compiler's toolchain and the theorem's machine model. This is data. -/
 structure Target where
   /-- the compiler's part -/
   toolchain : Toolchain
@@ -124,10 +119,8 @@ structure Target where
 
 namespace Backend
 
-/-- The cost model of every target, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type the function names,
-and each call 128 for its entry, exit and argument moves. The build checks every function's code
-against it. -/
+/-- The cost model of every target, a generous bound: each Core node may take `64 + 16 * words`
+instructions, `words` the most words of any type the function names, and each call 128 more. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
 

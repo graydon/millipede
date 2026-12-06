@@ -103,8 +103,7 @@ def rRiscv_64 : Nat := 2
 @[inherit_doc rRiscv_64] def rRiscv_32_PCREL : Nat := 57
 @[inherit_doc rRiscv_64] def rRiscv_JAL : Nat := 17
 
-/-- The section flags of a section kind: `SHF_ALLOC` with `SHF_EXECINSTR` for code and
-`SHF_WRITE` for data. -/
+/-- Section flags: `SHF_ALLOC`, with `SHF_EXECINSTR` for code and `SHF_WRITE` for data. -/
 def sectionFlags : SectionKind → Nat
   | .text => 6
   | .rodata => 2
@@ -186,8 +185,7 @@ symbol cannot be resolved by another object. -/
 def elfGlobal (sym : Symbol) : Bool :=
   sym.global || sym.def?.isNone
 
-/-- The indices of an object's symbols in the order the ELF symbol table holds them, locals
-first. -/
+/-- The indices of an object's symbols in ELF symbol table order, locals first. -/
 def symbolOrder (obj : Object) : List Nat :=
   let indexed : List (Nat × Symbol) := (List.range obj.symbols.length).zip obj.symbols
   (indexed.filter (fun entry => !elfGlobal entry.2)).map Prod.fst ++
@@ -405,13 +403,11 @@ def loadHeaderBytes (placed : PlacedSegment) : List UInt8 :=
   le 4 ptLoad ++ le 4 (segmentFlags segment.kind) ++ le 8 placed.offset ++ le 8 segment.vaddr ++
     le 8 segment.vaddr ++ le 8 segment.bytes.length ++ le 8 segment.memSize ++ le 8 pageSize
 
-/-- The 56 bytes of the program header that makes the stack readable and writable but not
-executable. -/
+/-- The program header that makes the stack readable and writable but not executable. -/
 def stackHeaderBytes : List UInt8 :=
   le 4 ptGnuStack ++ le 4 6 ++ zeros 40 ++ le 8 16
 
-/-- The bytes of the ELF executable of an image. This is the model that `writeExecutable` is
-proved equal to. -/
+/-- The bytes of the ELF executable of an image, the model of `writeExecutable`. -/
 def executableBytes (image : Image) : List UInt8 :=
   let phnum : Nat := image.segments.length + 1
   let headersEnd : Nat := fileHeaderSize + phnum * programHeaderSize

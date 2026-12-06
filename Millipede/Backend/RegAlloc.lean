@@ -20,8 +20,7 @@ open Millipede.Lin
 
 variable {R : Type} [DecidableEq R]
 
-/-- The interference graph of a function and the slots live across a call. This is data the
-allocator computes. -/
+/-- The interference graph and the slots live across a call. This is data. -/
 structure Interference where
   /-- the number of slots, one more than the largest slot the function names -/
   slots : Nat

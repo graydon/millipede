@@ -23,8 +23,7 @@ namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
 
-/-- The registers of RISC-V under its standard convention, the allocatable ones in order of
-preference. -/
+/-- The registers of RISC-V's standard convention, the allocatable ones in order of preference. -/
 def regConv : Backend.RegConv Reg where
   allocatable := [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t0, .t1, .t2, .t3,
     .s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11]
@@ -39,8 +38,7 @@ def regConv : Backend.RegConv Reg where
 of a system call and `a7`, which holds its number. -/
 def saveOrder : List Reg := [.a0, .a1, .a2, .a3, .a4, .a5, .a7]
 
-/-- The layout of one activation's frame. The save slot of a register is its position in
-`saveOrder`. -/
+/-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
 /-- The frame of a Lin function after register allocation. -/

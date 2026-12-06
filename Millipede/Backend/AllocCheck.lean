@@ -130,8 +130,7 @@ structure CheckCtx (M : Type) where
 abbrev CheckCtx.liveAfter (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) : List Nat :=
   Backend.liveAfter ctx.code ctx.live pc instr
 
-/-- Check the entry of the allocation for the instruction `instr` at `pc`, given the slots live
-after it, `out`. -/
+/-- Check the allocation's entry for `instr` at `pc`, given the slots live after it, `out`. -/
 def checkEntry (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (out : List Nat) :
     Option (Instr M) → Except String Unit
   | some instr' =>
@@ -163,8 +162,7 @@ def checkCode (ctx : CheckCtx M) :
     checkCode ctx (pc + 1) rest entries
   | _, _, _ => .error "the allocation does not give one entry per instruction"
 
-/-- The checker's view of the allocation `alloc` of `fn`, where a call destroys the locations
-`clobbers` marks. -/
+/-- The checker's view of the allocation `alloc` of `fn`, where calls destroy `clobbers`. -/
 abbrev Allocation.checkCtx (alloc : Allocation M) (clobbers : M → Bool) (fn : Fn Nat) :
     CheckCtx M :=
   { loc := alloc.loc, clobbers, code := fn.code, live := alloc.live }
@@ -206,8 +204,7 @@ theorem checkAt_ok {ctx : CheckCtx M} {pc : Nat} {instr : Instr Nat} {entry : Op
   cases entry <;> simp only [checkEntry] at ok ⊢ <;> split at ok <;> (try split at ok) <;> simp_all
 
 omit [Inhabited M] in
-/-- The success of `checkCode` gives one entry per instruction and the facts of `CheckedAt` at
-every index. -/
+/-- A passing `checkCode` gives one entry per instruction and `CheckedAt` at every index. -/
 theorem checkCode_ok {ctx : CheckCtx M} {pc : Nat} {instrs : List (Instr Nat)}
     {entries : List (Option (Instr M))} (ok : checkCode ctx pc instrs entries = .ok ()) :
     entries.length = instrs.length ∧
@@ -253,8 +250,7 @@ theorem checkAlloc_ok {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation 
 
 /-! ## Positions in the new code -/
 
-/-- The index in `entries.filterMap id` of the entry at `pc`: the number of kept entries before
-it. -/
+/-- The index in `entries.filterMap id` of the entry at `pc`: the kept entries before it. -/
 def keptBefore {α : Type} (entries : List (Option α)) (pc : Nat) : Nat :=
   ((entries.take pc).filterMap id).length
 
@@ -344,8 +340,7 @@ structure Matches (alloc : Allocation M) (state : State Nat width) (state' : Sta
   /-- every live slot's location holds the slot's word -/
   vals : ∀ x ∈ liveAt alloc.live state.pc, state'.vals (alloc.loc x) = state.vals x
 
-/-- Configurations of the old and the new function correspond: running states that match, or the
-same outcome. -/
+/-- Configurations of the old and new function correspond: matching states, or one outcome. -/
 def ConfigMatches (alloc : Allocation M) : Config Nat width → Config M width → Prop
   | .running state, .running state' => Matches alloc state state'
   | .returned out, .returned out' => out' = out
@@ -359,8 +354,7 @@ theorem eval_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M →
   cases op <;> simp_all [operandLocs, renameOperand, Operand.eval]
 
 omit [DecidableEq M] [Inhabited M] in
-/-- A list of operands whose slots have their words at their locations evaluates alike after
-renaming. -/
+/-- Operands whose slots have their words at their locations evaluate alike after renaming. -/
 theorem evalList_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {ops : List (Operand Nat)} (agree : ∀ x ∈ ops.flatMap operandLocs, vals' (loc x) = vals x) :
     Operand.evalList vals' (ops.map (renameOperand loc)) = Operand.evalList vals ops := by
@@ -495,8 +489,7 @@ theorem keptOk_def {loc : Nat → M} {clobbers : M → Bool} {instr : Instr Nat}
     (hy : y ∈ out) (hyd : y ≠ d) : loc y ≠ loc d ∨ instr = .mov d (.loc y) := by
   cases instr <;> simp_all [keptOk, defsOf] <;> grind
 
-/-- A step of the old function over an instruction the allocation drops corresponds to no step
-of the new function. -/
+/-- A step of the old function over a dropped instruction is no step of the new function. -/
 theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : State Nat width}
     {tstate : State M width} {config : Config Nat width} (m : Matches sim.alloc state tstate)
     (hi : sim.fn.code[state.pc]? = some instr) (he : sim.alloc.code[state.pc]? = some none)
@@ -835,8 +828,7 @@ theorem AllocCheck.run_sim (accepted : AllocAccepted M)
   · cases inner <;> cases config' <;> simp_all [ConfigMatches, Config.leave]
 
 /-- When `checkAlloc` accepts an allocation of `fn` and gives `fn'`, whatever `fn` returns under
-`src`, `fn'` returns under `dst`, for settings that agree. It is `AllocCheck.run_sim` at a
-returned configuration. -/
+`src`, `fn'` returns under `dst`, for settings that agree, by `AllocCheck.run_sim`. -/
 theorem AllocCheck.sound (accepted : AllocAccepted M)
     (settings : AgreeingSettings accepted.clobbers width) (call : CallInputs width) :
     ∀ out : Returned width, accepted.fn.Runs settings.src call.args call.mem call.world out →

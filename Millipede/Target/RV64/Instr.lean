@@ -81,8 +81,7 @@ inductive Instr where
   | imm (op : ImmOp) (dst src : Reg) (imm : Int)
   /-- `slli dst, src, shamt` with `shamt` below 64 -/
   | slli (dst src : Reg) (shamt : Nat)
-  /-- `lui dst, imm`: `dst := imm * 4096`, sign-extended from 32 bits, with `imm` a signed
-  20-bit number -/
+  /-- `lui dst, imm`: `dst := imm * 4096`, sign-extended from 32 bits, `imm` signed 20-bit -/
   | lui (dst : Reg) (imm : Int)
   /-- the zero-extending load of `width` bytes at `base + offset`: `lbu`, `lhu`, `lwu` or `ld` -/
   | load (width : Flat.Width) (dst base : Reg) (offset : Int)

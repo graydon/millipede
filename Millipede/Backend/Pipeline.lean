@@ -43,8 +43,7 @@ def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   checkAssignable conv allocated
   return allocated
 
-/-- The backend's passes over Lin on a list of functions, refusing with the name of the first
-function refused. -/
+/-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
 def runFns (conv : RegConv R) : List (Fn Nat) → Except String (List (Fn (Loc R)))
   | [] => .ok []
   | fn :: fns =>

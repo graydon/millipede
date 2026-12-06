@@ -34,8 +34,7 @@ abbrev Src := Backend.Src Spot
 breaks a cycle of moves. -/
 def scratch0 : Reg := .x16
 
-/-- The second scratch register, which holds a second operand and carries a move between two
-words of the frame. -/
+/-- The second scratch register: a second operand, or a move between two frame words. -/
 def scratch1 : Reg := .x17
 
 /-- The 16 bits of a word at shift `shift`. -/
@@ -108,8 +107,7 @@ def condOfBinOp : BinOp → Option Cond
 def condOfCmp : Lin.Cmp → Cond
   | .eq => .eq | .ne => .ne | .ult => .lo | .ule => .ls | .ugt => .hi | .uge => .hs
 
-/-- Compare a register with a source, with the immediate form when the source is a small
-constant. -/
+/-- Compare a register with a source, in the immediate form for a small constant. -/
 def compare (lhs : Reg) (rhs : Src) : List Instr :=
   match rhs with
   | .imm value => if wordOf value < 4096 then [.cmpImm lhs (wordOf value)]
@@ -151,9 +149,8 @@ def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   | none, some cond => selectCset cond dst lhs rhs
   | none, none => selectRem dst lhs rhs
 
-/-- An address `base + offset` for an access of `width` bytes: the base register and an offset
-the load or store can encode, with the code that computes the base when the offset cannot be
-encoded. This is data. -/
+/-- An address `base + offset` as a base register and an offset a load or store can encode, with
+the code that computes the base. This is data. -/
 structure Addressed where
   /-- the code that computes the base -/
   code : List Instr

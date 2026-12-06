@@ -35,9 +35,8 @@ def genericCanonical : Nat → Option Nat
   | 94 => some 231
   | _ => none
 
-/-- How a target's kernel takes a system call: the register that holds its number, the registers
-that hold its arguments in order, and the x86-64 number of each of its own numbers. This is data,
-one value per target. -/
+/-- How a target's kernel takes a system call: its number and argument registers and the x86-64
+number of each of its numbers. This is data, one value per target. -/
 structure SyscallAbi (R : Type) where
   /-- the register that holds the number -/
   numberReg : R

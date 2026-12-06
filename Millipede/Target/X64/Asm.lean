@@ -78,8 +78,7 @@ def labelOffsets (items : List AsmItem) : List LabelOffset :=
     | .label label => some { label, offset }
     | _ => none
 
-/-- One round of growing: every short jump whose target is out of reach of the short form becomes
-long. -/
+/-- One round of growing: every short jump whose target is out of reach becomes long. -/
 def growRound (items : List AsmItem) : List AsmItem :=
   let labels := labelOffsets items
   (items.zip (itemOffsets items 0)).map fun (item, offset) =>
@@ -106,8 +105,7 @@ structure Emitted where
   /-- its relocations -/
   relocs : List AsmReloc := []
 
-/-- The bytes and relocations of one item at `offset`, checking that a jump has the form the
-layout gave it. -/
+/-- The bytes and relocations of one item at `offset`, checking a jump's form against the layout. -/
 def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
     Except String Emitted :=
   match item with

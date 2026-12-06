@@ -36,8 +36,7 @@ abbrev Src := Backend.Src Spot
 breaks a cycle of moves. -/
 def scratch0 : Reg := .t5
 
-/-- The second scratch register, which holds a second operand and carries a move between two
-words of the frame. -/
+/-- The second scratch register: a second operand, or a move between two frame words. -/
 def scratch1 : Reg := .t6
 
 /-- The scratch register that holds the address of a word beyond the reach of a 12-bit offset. -/
@@ -48,8 +47,7 @@ def addrScratch : Reg := .t4
 /-- A 64-bit word read as a signed number. -/
 def signedOf (word : Nat) : Int := if word < 2 ^ 63 then word else (word : Int) - 2 ^ 64
 
-/-- The low 12 bits of a number as the signed immediate `addi` adds, so that the rest is a
-multiple of 4096. -/
+/-- The low 12 bits of a number as the signed `addi` immediate, leaving a multiple of 4096. -/
 def low12 (value : Int) : Int := (value + 2048) % 4096 - 2048
 
 /-- The digits of a word in base `2^11`, the most significant first, without leading zeros. -/
@@ -100,8 +98,7 @@ def storeSlot (src : Reg) (offset : Nat) : List Instr :=
   let at_ := addressFor .sp offset
   at_.code ++ [.store .w8 src at_.base at_.offset]
 
-/-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot take the
-amount. -/
+/-- Move `sp` by `bytes`, down when `down` holds, through `t4` when `addi` cannot. -/
 def moveSp (down : Bool) (bytes : Nat) : List Instr :=
   if bytes = 0 then []
   else if bytes < 2048 then [.imm .addi .sp .sp (if down then -(bytes : Int) else bytes)]
@@ -186,9 +183,8 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
     | .ule => [.reg .sltu target rhs lhs, .imm .xori target target 1]
     | _ => [.reg .sltu target lhs rhs]
 
-/-- The pattern of a binary operation: the operands into registers, the operation into the
-result register, and the result to the destination. An addition or subtraction of a small
-constant takes `addi`. -/
+/-- The pattern of a binary operation: the operands into registers, the operation, and the result
+to the destination. An addition or subtraction of a small constant takes `addi`. -/
 def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
   let target := kit.resultReg dst

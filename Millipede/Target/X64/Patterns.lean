@@ -43,8 +43,7 @@ abbrev Move := Backend.Move Spot
 /-- An immediate as a 64-bit word. -/
 def wordOf (value : Nat) : Nat := value % 2 ^ 64
 
-/-- The 32-bit immediate that an ALU instruction sign-extends to the word `value`, when there is
-one. -/
+/-- The 32-bit immediate an ALU instruction sign-extends to the word `value`, if any. -/
 def imm32Of (value : Nat) : Option Int :=
   let word := wordOf value
   if word < 2 ^ 31 then some word
@@ -62,8 +61,7 @@ def moveTo (scratch : Reg) (dst : Spot) (src : Src) : List Instr :=
   | .mem m, .loc (.mem m') => if m = m' then [] else [.load64 scratch m', .store64 m scratch]
   | .mem m, .imm value => [.movRI scratch (wordOf value), .store64 m scratch]
 
-/-- A source brought into a register: the code that loads it and the register that then holds
-it. This is data. -/
+/-- A source brought into a register: the code that loads it and the register. This is data. -/
 structure InReg where
   /-- the code that loads the source -/
   code : List Instr
@@ -141,11 +139,9 @@ structure SelCtx where
   name : String
   /-- the frame -/
   frame : Frame
-  /-- the function's liveness, checked, which says which borrowed registers a pattern must give
-  back -/
+  /-- the function's checked liveness, which says what borrowed registers to give back -/
   live : LiveInfo
-  /-- the first label number that the Lin code does not use, from which patterns take their own
-  labels -/
+  /-- the first label the Lin code does not use, from which patterns take their own -/
   freshBase : Nat
 
 /-- The spot of a Lin location: its register, or its spill slot in the frame. -/
@@ -330,8 +326,7 @@ def epilogue (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     frame.savedRegs.reverse.map .pop ++ [.pop .rbp, .ret]
 
-/-- The pattern of a return: the result words to `rax` and `rdx` as one parallel move, then the
-epilogue. -/
+/-- A return: the result words to `rax` and `rdx` as one parallel move, then the epilogue. -/
 def selectRet (ctx : SelCtx) (vals : List Src) : Except String (List Instr) := do
   if vals.length > resultRegs.length then
     ctx.refuse s!"a return of {vals.length} words"
@@ -415,8 +410,7 @@ def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
   | .reg r => !reservedRegs.contains r
   | .stack n => n < fn.stackSlots
 
-/-- The selection context of a Lin function: its frame, its liveness, and the first label its
-code does not use. -/
+/-- The selection context of a Lin function: its frame, liveness and first unused label. -/
 def SelCtx.ofFn (fn : Lin.Fn (Loc Reg)) : SelCtx :=
   { name := fn.name, frame := Frame.ofFn fn, live := liveInfo fn,
     freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1 }

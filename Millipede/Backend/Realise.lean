@@ -32,8 +32,7 @@ structure Placement where
   codeBase : Nat
   /-- the address of each symbol the function may call -/
   symbolAddr : String → Option Nat
-  /-- the stack bytes a call of each symbol may use below the caller's stack pointer, its return
-  address included -/
+  /-- the stack a call of each symbol may use below the caller's, its return address included -/
   symbolStack : String → Nat
   /-- the pieces of code loaded in memory: this function's and its callees' -/
   code : List CodePiece := []

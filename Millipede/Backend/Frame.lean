@@ -45,16 +45,14 @@ namespace Frame
 
 variable {R : Type}
 
-/-- The offset from the stack pointer of the selector's save slot `i`, above the outgoing
-arguments. -/
+/-- The offset from the stack pointer of save slot `i`, above the outgoing arguments. -/
 def saveOffset (frame : Frame R) (i : Nat) : Nat := 8 * frame.outArgWords + 8 * i
 
 /-- The offset from the stack pointer of spill slot `n`, above the save slots. -/
 def spillOffset (frame : Frame R) (n : Nat) : Nat :=
   8 * frame.outArgWords + 8 * frame.saveSlots + 8 * n
 
-/-- The offset from the stack pointer of the data block, above the spill slots and aligned to 16
-bytes. -/
+/-- The offset from the stack pointer of the data block, above the spill slots, 16-aligned. -/
 def dataOffset (frame : Frame R) : Nat :=
   roundUp16 (8 * frame.outArgWords + 8 * frame.saveSlots + 8 * frame.spillSlots)
 
@@ -82,8 +80,7 @@ theorem stackBytes_aligned (frame : Frame R) : frame.stackBytes % 16 = 0 := by
   simp only [stackBytes, rbpOffset, bodyBytes, roundUp16]
   omega
 
-/-- The data block lies above the spill slots and the save slots, so no spill or save store
-touches it. -/
+/-- The data block lies above the spill and save slots, so no spill or save touches it. -/
 theorem spill_below_data (frame : Frame R) (n : Nat) (h : n < frame.spillSlots) :
     frame.spillOffset n + 8 ≤ frame.dataOffset := by
   simp only [spillOffset, dataOffset, roundUp16]
@@ -115,8 +112,7 @@ def savedRegsOf {R : Type} [BEq R] (calleeSaved : List R) (fn : Lin.Fn (Loc R)) 
   let written := fn.params.flatMap locRegs ++ fn.code.flatMap instrWrittenRegs
   calleeSaved.filter (written.contains ·)
 
-/-- What the frame layout of a target needs to know of its convention. This is data, one value
-per target. -/
+/-- What the frame layout needs to know of a convention. This is data, one value per target. -/
 structure FrameConv (R : Type) where
   /-- the registers a function saves when it writes them, in the order the prologue saves them -/
   calleeSaved : List R

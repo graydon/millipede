@@ -16,8 +16,7 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
-/-- What register allocation needs to know about a target's registers. This is data, one value
-per target. -/
+/-- What register allocation needs to know of a target's registers. This is data. -/
 structure RegConv (R : Type) where
   /-- the registers the allocator may assign, the most preferred first -/
   allocatable : List R

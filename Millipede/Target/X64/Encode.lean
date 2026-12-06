@@ -142,8 +142,7 @@ def encodeAluImm (op : AluOp) (dst : Reg) (imm : Int) : Option (List UInt8) :=
       some (regForm { w := 1 } [0x81] op.ext dst ++ leSigned 4 imm)
   else none
 
-/-- The bytes of a plain instruction, or `none` for a label, a symbolic jump or call, or an
-operand out of range. -/
+/-- A plain instruction's bytes, or `none` for a label, symbolic jump or call, or bad operand. -/
 def encodeInstr : Instr → Option (List UInt8)
   | .movRR dst src => some (regForm { w := 1, r := src.hi } [0x89] src.lo dst)
   | .movRI dst imm => encodeMovImm dst imm

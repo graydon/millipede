@@ -24,8 +24,7 @@ structure TrustedModel where
   evidence : String
   deriving DecidableEq, Repr
 
-/-- A C function the program calls, with the cost and stack it declares, both trusted. This is
-data. -/
+/-- A C function the program calls, with its declared, trusted cost and stack. This is data. -/
 structure CFunction where
   /-- the C symbol -/
   symbol : String

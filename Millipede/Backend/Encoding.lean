@@ -120,8 +120,7 @@ theorem bits_apart (word mask other : BitVec 32) :
   simp only [BitVec.getLsbD_and, BitVec.getLsbD_xor]
   cases word.getLsbD i <;> cases mask.getLsbD i <;> cases other.getLsbD i <;> simp
 
-/-- In a list of forms that are pairwise apart, a form whose pattern a word holds is the first one
-that matches. -/
+/-- Among forms pairwise apart, a form whose pattern a word holds is the first that matches. -/
 theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
     (holds : word &&& table.mask form = table.pattern form) :
     ∀ {forms : List Form}, forms.Pairwise table.Apart → form ∈ forms →

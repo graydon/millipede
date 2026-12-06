@@ -77,8 +77,7 @@ def insertSorted (n : Nat) : List Nat → List Nat
 def unionSorted (extra base : List Nat) : List Nat :=
   extra.foldl (fun acc n => insertSorted n acc) base
 
-/-- The slots live after the instruction at `pc`: the union of the live slots before its
-successors. -/
+/-- The slots live after the instruction at `pc`: those live before its successors. -/
 def liveOutOf (code : List (Instr Nat)) (live : Array (List Nat)) (pc : Nat) (instr : Instr Nat) :
     List Nat :=
   (successors code pc instr).foldl (fun acc q => unionSorted (live.getD q []) acc) []
