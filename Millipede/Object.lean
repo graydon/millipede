@@ -14,3 +14,6 @@ public import Millipede.Object.Emit
 public import Millipede.Object.LinkProofs
 public import Millipede.Object.ElfLoadProofs
 public import Millipede.Object.ElfReadProofs
+public import Millipede.Object.MachO
+public import Millipede.Object.MachORead
+public import Millipede.Object.MachOLoad

@@ -32,3 +32,4 @@ public import Millipede.Tests.MetaGeneric
 public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
+public import Millipede.Tests.MachO
