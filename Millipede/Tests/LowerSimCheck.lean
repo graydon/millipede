@@ -183,7 +183,8 @@ def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (de
     (fst₀ fst : Flat.State 64) : Bool :=
   let cells := cellsOf run scope
   (List.range alloc.nextSlot).all (fun n =>
-    cells.any (fun c => c.slots.contains n && !c.isRef) || (destWrites dest).contains n ||
+    cells.any (fun c => c.slots.contains n && !c.isRef && c.writable) ||
+      (destWrites dest).contains n ||
       fst.frame.slots n == fst₀.frame.slots n) &&
   (window.filter fun a => run.dataAddr ≤ a && a < run.dataAddr + alloc.dataTop).all fun a =>
     cells.any (fun c => match c.span .w64 with
@@ -290,7 +291,7 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
       let inBound := walk ctx bound scope boundChk hd .fresh a₁ st.tick
       match runM (lowerExp scope bound hd) a₁, bound.eval ctx st.tick with
       | some (_, a₂), some ⟨.normal v, st'⟩ =>
-        here :: inBound ++ walk ctx body (scope.push ⟨ty, home⟩) bodyChk dest target a₂
+        here :: inBound ++ walk ctx body (scope.push ⟨ty, home, true⟩) bodyChk dest target a₂
           (st'.push v)
       | _, _ => here :: inBound
     | none => [here]
@@ -343,7 +344,7 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
     match runM preamble a, lo.evalScalar ctx.width st.cells ty,
         hi.evalScalar ctx.width st.cells ty with
     | some (home, a₁), some l, some h =>
-      let inner : Scope := { scope.push ⟨.scalar ty, home⟩ with inLoop := true }
+      let inner : Scope := { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true }
       here :: walkIterate (fun i s =>
           (walk ctx body inner bodyChk .none .fresh a₁ (s.push (.scalar ty i)),
             (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop))

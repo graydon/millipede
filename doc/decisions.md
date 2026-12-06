@@ -100,6 +100,9 @@ do what a C compiler would do, and preserve modularity.
   Millipede's own on top of C's, so its result words are compared with Core exactly and the
   canonical call environment gives the same words. A C function's result word is compared on its
   value bytes only, and lowered code reads no more of any result than those bytes.
+- A loop's counter, a parameter and the payload a `match` binds are variables that no term
+  writes, as the checks ensure, so `lower` marks them not writable and the simulation's record of
+  what a term leaves alone keeps their slots, which is how a loop's counter survives its body.
 - `Lower.Realises` speaks only of argument words below `2 ^ bits`, because a Flat callee sees its
   words as machine words, and two calls whose words differ by `2 ^ bits` reach it as one call
   that could not write both targets.

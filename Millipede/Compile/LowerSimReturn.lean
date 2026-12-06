@@ -165,10 +165,10 @@ def SrcHolds {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   | .none => scope.resultTy = .unit ∧ v = .unit
   | .word op => ∃ s n, scope.resultTy = .scalar s ∧ v = .scalar s n ∧ n < s.size width ∧
       op.eval fst.frame = BitVec.ofNat width.bits n
-  | .mem a o => o = 0 ∧ a < alloc.nextSlot ∧ a ∉ hiddenSlots scope ∧ ∃ addr,
+  | .mem a o => o = 0 ∧ a < alloc.nextSlot ∧ a ∉ hiddenSlots scope ∧ ∃ addr writable,
       fst.frame.slots a = BitVec.ofNat width.bits addr ∧
-      (⟨scope.resultTy, .mem addr, true⟩ : Cell) ∈ cellsOf run scope ∧
-      Holds width (homeIn run scope) fst ⟨scope.resultTy, .mem addr, true⟩ v
+      (⟨scope.resultTy, .mem addr, writable⟩ : Cell) ∈ cellsOf run scope ∧
+      Holds width (homeIn run scope) fst ⟨scope.resultTy, .mem addr, writable⟩ v
   | .pair _ => False
 
 /-- What the atom of a `return` comes with: the states are related, the checker gave the atom
@@ -277,11 +277,12 @@ theorem atomSrc_holds {width : Width} {run : Run width} {scope : Scope} {alloc :
       -- the cell's address goes to a fresh slot
       simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at lowered
       obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := lowered
-      have vc : varCell run.dataAddr var = ⟨scope.resultTy, .mem (run.dataAddr + off), true⟩ := by
+      have vc : varCell run.dataAddr var =
+          ⟨scope.resultTy, .mem (run.dataAddr + off), var.writable⟩ := by
         unfold varCell; rw [home, varTy]
       rw [vc] at holds cell
       refine ⟨_, Reaches.frameAddr fst alloc.nextSlot off, OnlyFresh.set (Nat.le_refl _) _, rfl,
-        by simp, fun mem => ?_, run.dataAddr + off, by simp [inv.dataAddr],
+        by simp, fun mem => ?_, run.dataAddr + off, var.writable, by simp [inv.dataAddr],
         List.mem_of_getElem? cell, holds.congr (by simp [Cell.slots]) rfl⟩
       exact Nat.lt_irrefl _ (inv.allocated.hidden _ mem)
 
@@ -327,16 +328,16 @@ structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc m
 which takes the type's size and lies below `2 ^ bits` and is readable. -/
 theorem SrcHolds.bytes {width : Width} {run : Run width} {scope : Scope} {fst : Flat.State width.bits}
     {st : Core.State} {alloc : Alloc} (inv : Inv run scope alloc st fst) {addr : Nat} {v : Val}
-    (noRef : Ty.holdsRef scope.resultTy = false)
-    (mem : (⟨scope.resultTy, .mem addr, true⟩ : Cell) ∈ cellsOf run scope)
-    (holds : Holds width (homeIn run scope) fst ⟨scope.resultTy, .mem addr, true⟩ v) :
+    {writable : Bool} (noRef : Ty.holdsRef scope.resultTy = false)
+    (mem : (⟨scope.resultTy, .mem addr, writable⟩ : Cell) ∈ cellsOf run scope)
+    (holds : Holds width (homeIn run scope) fst ⟨scope.resultTy, .mem addr, writable⟩ v) :
     scope.resultTy.encode width v = some (fst.mem.readBytes addr (scope.resultTy.size width)) ∧
       addr + scope.resultTy.size width ≤ 2 ^ width.bits ∧
       fst.mem.readable addr (scope.resultTy.size width) = true := by
   obtain ⟨bytes, enc, read⟩ := holds
   have len := Ty.encodeIn_length width _ _ v bytes enc
   rw [Ty.encodeIn_eq width _ _ noRef] at enc
-  have spans := inv.spans _ mem ⟨addr, scope.resultTy.size width, true⟩ rfl
+  have spans := inv.spans _ mem ⟨addr, scope.resultTy.size width, writable⟩ rfl
   exact ⟨by rw [enc, ← len, read], spans.1, spans.2.1⟩
 
 /-- `emitReturn` returns words that represent the value, and keeps `Inv`. A value of no bytes
@@ -387,7 +388,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLt,
       resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
   | mem t o =>
-    obtain ⟨rfl, tBelow, tVisible, addr, tWord, cellMem, cellHolds⟩ := holds
+    obtain ⟨rfl, tBelow, tVisible, addr, writable, tWord, cellMem, cellHolds⟩ := holds
     obtain ⟨enc, fitsAddr, readable⟩ := SrcHolds.bytes inv noRef cellMem cellHolds
     rw [bits] at fitsAddr
     have tAddr : ∀ size, 0 < size → addr + size ≤ 2 ^ 64 → (fst.frame.slots t).toNat = addr :=
@@ -486,7 +487,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have hiddenWord := inv.hidden _ hiddenSlot
       have hiddenAt : (fst.frame.slots scope.hiddenSlot).toNat = run.hidden := by
         rw [hiddenWord, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega)]
-      have disjoint := apart _ cellMem ⟨addr, scope.resultTy.size width, true⟩ rfl
+      have disjoint := apart _ cellMem ⟨addr, scope.resultTy.size width, writable⟩ rfl
       simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at disjoint
       obtain ⟨fst₂, reach, fresh⟩ := copyBytes_reaches (ctx := run.flat)
         (slots := ⟨t, 0, scope.hiddenSlot, 0⟩)
