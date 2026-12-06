@@ -148,10 +148,14 @@ structure Build where
   `step` bound their cost by a number -/
   stepBound : Option Nat
 
+/-- The convention a call of `init` or `step` has: the root passed by reference, no result. -/
+def reactorConvention : Lower.Convention := { params := [.ref], result := .none }
+
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects and interfaces and nothing else: `init` and `step` must be declared by some
-unit with the reactor's signature, the root must have a starting value, and the program's bounds
-come from the declarations of `init` and `step` and the reactor's own. -/
+unit with the reactor's signature, the root must have a starting value written as zero bytes and
+be passed by reference, and the program's bounds come from the declarations of `init` and `step`
+and the reactor's own. -/
 def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry) :
     Except String Build := do
   let decls : List Core.Decl := CompiledUnit.exports units
@@ -163,9 +167,13 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
       else .error s!"link: {sym} does not have the signature (&mut root) → Unit"
   let init ← declOf entry.init
   let step ← declOf entry.step
-  if (entry.rootStart toolchain.width).isNone then
-    throw "link: the root's type has no value whose bytes are all zero"
   let rootBytes : Nat := entry.root.size toolchain.width
+  let some root := entry.rootStart toolchain.width
+    | throw "link: the root's type has no value whose bytes are all zero"
+  if entry.root.encode toolchain.width root ≠ some (List.replicate rootBytes 0) then
+    throw "link: the root's starting value is not written as zero bytes"
+  if (Lower.Convention.ofSig toolchain.width entry.reactorSig).toOption ≠ some reactorConvention then
+    throw "link: the root cannot be passed by reference"
   let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
   let objects : List Obj.Object := units.map (·.object) ++ [stub]
   let image ← toolchain.objectFormat.link objects { entry := toolchain.entrySymbol }
