@@ -14,3 +14,4 @@ public import Millipede.Tests.FrontInline
 public import Millipede.Tests.SelectExample
 public import Millipede.Tests.Backend
 public import Millipede.Tests.FrontLowerCorrect
+public import Millipede.Tests.AbiCases
