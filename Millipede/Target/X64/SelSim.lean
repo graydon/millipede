@@ -33,6 +33,8 @@ structure FrameAt where
   rsp : BitVec 64
   /-- `rsp` before the caller's `call`, the address above the return address -/
   top : Nat
+  /-- the lowest address of the stack the call may use, for its frame and its callees' -/
+  low : Nat
   /-- the addresses the caller hides from Lin -/
   callerHidden : Nat → Bool
   /-- the machine's bytes at entry -/
@@ -46,9 +48,10 @@ def FrameAt.inData (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
   inRange (frameAt.rsp.toNat + frame.dataOffset) frame.dataBytes addr
 
 /-- The addresses Lin may not see while the function runs: those the caller hides, and the stack
-below the caller's `rsp` except the data block. -/
+the call may use except the data block. -/
 def FrameAt.hidden (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
-  frameAt.callerHidden addr || (decide (addr < frameAt.top) && !frameAt.inData frame addr)
+  frameAt.callerHidden addr ||
+    (inRange frameAt.low (frameAt.top - frameAt.low) addr && !frameAt.inData frame addr)
 
 /-- Whether an address holds a saved register, the saved `rbp` or the return address. -/
 def FrameAt.savedArea (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
@@ -77,8 +80,9 @@ structure Agrees (ctx : SelCtx) (frameAt : FrameAt) (lin : Lin.State (Loc Reg) 6
   running : mach.exitStatus = none
   /-- the frame sits just below the caller's `rsp` -/
   frameTop : frameAt.rsp.toNat + ctx.frame.stackBytes = frameAt.top
-  /-- the frame may be written -/
-  frameWritable : mach.mem.writable frameAt.rsp.toNat ctx.frame.stackBytes = true
+  /-- the stack the call may use lies below the frame and may be written -/
+  stackWritable : frameAt.low ≤ frameAt.rsp.toNat ∧
+    mach.mem.writable frameAt.low (frameAt.top - frameAt.low) = true
   /-- the frame does not wrap around the end of the address space -/
   noWrap : frameAt.top < 2 ^ 64
 
@@ -133,10 +137,12 @@ def savedBytesOf (frame : Frame) (entry : MachState) (rsp : BitVec 64) : Nat →
   (words.zipIdx.foldl (fun mem (word, i) => mem.writeNat (rsp.toNat - 8 * (i + 1)) 8 word.toNat)
     entry.mem).bytes
 
-/-- The frame that the entry state `entry`, with `rsp` at the return address, places. -/
-def FrameAt.ofEntry (frame : Frame) (entry : MachState) (rsp : BitVec 64)
+/-- The frame that the entry state `entry`, with `rsp` at the return address and `need` bytes of
+stack to use, places. -/
+def FrameAt.ofEntry (frame : Frame) (entry : MachState) (rsp : BitVec 64) (need : Nat)
     (callerHidden : Nat → Bool) : FrameAt :=
   { rsp := BitVec.ofNat 64 (rsp.toNat + 8 - frame.stackBytes), top := rsp.toNat + 8,
+    low := rsp.toNat + 8 - need,
     callerHidden, entryBytes := entry.mem.bytes, saved := savedBytesOf frame entry rsp }
 
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
@@ -144,15 +150,13 @@ selected instructions run the prologue to the start of the first pattern, in a s
 with Lin's entry state on the caller's memory with the machine's bytes in the data block. -/
 def SelectEntry.Statement : Prop :=
   ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (env : MachEnv) (calls : CallEnv 64)
-    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64)
+    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat)
     (args : List (BitVec 64)) (linMem : Memory) (callerHidden : Nat → Bool)
     (lin : Lin.State (Loc Reg) 64),
-    select fn = .ok instrs →
-    EntryOk entry.rip.toNat args retAddr (Frame.ofFn fn).stackBytes entry rsp →
-    MemView linMem entry.mem
-      (fun a => callerHidden a || inRange (rsp.toNat + 8 - (Frame.ofFn fn).stackBytes)
-        (Frame.ofFn fn).stackBytes a) →
-    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp callerHidden
+    select fn = .ok instrs → (Frame.ofFn fn).stackBytes ≤ need →
+    EntryOk entry.rip.toNat args retAddr need entry rsp →
+    MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a) →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden
     let setting := frameSetting env calls fn frameAt junk
     fn.entry setting args
       (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
@@ -192,7 +196,7 @@ def SelectCall.Statement : Prop :=
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) = true →
-    frameAt.rsp.toNat ≥ (stackNeed placement fn) - (Frame.ofFn fn).stackBytes →
+    stackNeed placement fn ≤ frameAt.top - frameAt.low →
     Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
     ∃ (steps : Nat) (mach' : MachState), stepN env steps mach = some mach' ∧
       ((mach'.rip = patternAddr placement asm fn lin'.pc ∧
@@ -210,7 +214,7 @@ def SelectReturn.Statement : Prop :=
     (out : Lin.Returned 64),
     SelPlaced fn instrs asm env placement calls →
     EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp →
-    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp callerHidden
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map
