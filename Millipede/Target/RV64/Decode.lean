@@ -41,37 +41,20 @@ def bImmOf (word : BitVec 32) : BitVec 12 :=
 def jImmOf (word : BitVec 32) : BitVec 20 :=
   word.extractLsb' 31 1 ++ word.extractLsb' 12 8 ++ word.extractLsb' 20 1 ++ word.extractLsb' 21 10
 
-/-- A register operation from the three register fields of a word. -/
-def readReg (op : RegOp) (word : BitVec 32) : MachInstr :=
-  .plain (.reg op (Reg.ofBits (rdOf word)) (Reg.ofBits (rs1Of word)) (Reg.ofBits (rs2Of word)))
-
-/-- An immediate operation from the fields of a word. -/
-def readImm (op : ImmOp) (word : BitVec 32) : MachInstr :=
-  .plain (.imm op (Reg.ofBits (rdOf word)) (Reg.ofBits (rs1Of word)) (iImmOf word).toInt)
-
-/-- A load of a width from the fields of a word. -/
-def readLoad (width : Flat.Width) (word : BitVec 32) : MachInstr :=
-  .plain (.load width (Reg.ofBits (rdOf word)) (Reg.ofBits (rs1Of word)) (iImmOf word).toInt)
-
-/-- A store of a width from the fields of a word. -/
-def readStore (width : Flat.Width) (word : BitVec 32) : MachInstr :=
-  .plain (.store width (Reg.ofBits (rs2Of word)) (Reg.ofBits (rs1Of word)) (sImmOf word).toInt)
-
-/-- A branch on a condition from the fields of a word. -/
-def readBranch (cond : Cond) (word : BitVec 32) : MachInstr :=
-  .branchRel cond (Reg.ofBits (rs1Of word)) (Reg.ofBits (rs2Of word)) (2 * (bImmOf word).toInt)
-
 /-- The instruction a word of a form holds, read from its fields. -/
 def Form.read (form : Form) (word : BitVec 32) : MachInstr :=
+  let rd := Reg.ofBits (rdOf word)
+  let rs1 := Reg.ofBits (rs1Of word)
+  let rs2 := Reg.ofBits (rs2Of word)
   match form with
-  | .reg op => readReg op word
-  | .imm op => readImm op word
-  | .slli => .plain (.slli (Reg.ofBits (rdOf word)) (Reg.ofBits (rs1Of word)) (shamtOf word).toNat)
-  | .lui => .plain (.lui (Reg.ofBits (rdOf word)) (uImmOf word).toInt)
-  | .load width => readLoad width word
-  | .store width => readStore width word
-  | .branch cond => readBranch cond word
-  | .jal => .jalRel (Reg.ofBits (rdOf word)) (2 * (jImmOf word).toInt)
+  | .reg op => .plain (.reg op rd rs1 rs2)
+  | .imm op => .plain (.imm op rd rs1 (iImmOf word).toInt)
+  | .slli => .plain (.slli rd rs1 (shamtOf word).toNat)
+  | .lui => .plain (.lui rd (uImmOf word).toInt)
+  | .load width => .plain (.load width rd rs1 (iImmOf word).toInt)
+  | .store width => .plain (.store width rs2 rs1 (sImmOf word).toInt)
+  | .branch cond => .branchRel cond rs1 rs2 (2 * (bImmOf word).toInt)
+  | .jal => .jalRel rd (2 * (jImmOf word).toInt)
   | .ret => .plain .ret
   | .ecall => .plain .ecall
 

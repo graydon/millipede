@@ -112,13 +112,13 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
     subst h
     obtain ⟨holds, rd, rs1, rs2⟩ := packR_reads (Form.reg op).pattern dst.bits lhs.bits rhs.bits
       (Form.free rfl)
-    simp [decodeWord_of_matches (.reg op) rfl holds, Form.read, readReg, rd, rs1, rs2,
+    simp [decodeWord_of_matches (.reg op) rfl holds, Form.read, rd, rs1, rs2,
       Reg.ofBits_bits]
   case imm op dst src imm =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.imm op).pattern dst.bits src.bits i
       (Form.free rfl)
-    simp [decodeWord_of_matches (.imm op) rfl holds, Form.read, readImm, rd, rs1, ri,
+    simp [decodeWord_of_matches (.imm op) rfl holds, Form.read, rd, rs1, ri,
       Reg.ofBits_bits, simmField_toInt hi]
   case slli dst src shamt =>
     obtain ⟨i, hi, rfl⟩ := h
@@ -134,13 +134,13 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.load width).pattern dst.bits base.bits i
       (Form.free rfl)
-    simp [decodeWord_of_matches (.load width) rfl holds, Form.read, readLoad, rd, rs1, ri,
+    simp [decodeWord_of_matches (.load width) rfl holds, Form.read, rd, rs1, ri,
       Reg.ofBits_bits, simmField_toInt hi]
   case store width src base offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rs1, rs2, ri⟩ := packS_reads (Form.store width).pattern base.bits src.bits i
       (Form.free rfl)
-    simp [decodeWord_of_matches (.store width) rfl holds, Form.read, readStore, rs1, rs2, ri,
+    simp [decodeWord_of_matches (.store width) rfl holds, Form.read, rs1, rs2, ri,
       Reg.ofBits_bits, simmField_toInt hi]
   case ret => subst h; exact decodeWord_of_matches .ret rfl (by decide)
   case ecall => subst h; exact decodeWord_of_matches .ecall rfl (by decide)
@@ -160,7 +160,7 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rs1, rs2, ri⟩ := packB_reads (Form.branch cond).pattern lhs.bits rhs.bits i
       (Form.free rfl)
-    simp [decodeWord_of_matches (.branch cond) rfl holds, Form.read, readBranch, rs1, rs2, ri,
+    simp [decodeWord_of_matches (.branch cond) rfl holds, Form.read, rs1, rs2, ri,
       Reg.ofBits_bits, scaledField_toInt hi]
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the

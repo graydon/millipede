@@ -147,7 +147,7 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
   case reg op dst lhs rhs =>
     obtain ⟨d, hd, n, hn, m, hm, rfl⟩ := h
     obtain ⟨holds, rd, rn, rm⟩ := packR3_reads (Form.reg op).pattern d n m (Form.free rfl)
-    simp [decodeWord_of_matches (.reg op) rfl holds, Form.read, readReg, rd, rn, rm, Reg.ofGp_gp hd,
+    simp [decodeWord_of_matches (.reg op) rfl holds, Form.read, rd, rn, rm, Reg.ofGp_gp hd,
       Reg.ofGp_gp hn, Reg.ofGp_gp hm]
   case mvn dst src =>
     obtain ⟨d, hd, m, hm, rfl⟩ := h

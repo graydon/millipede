@@ -54,15 +54,13 @@ def imm19Of (word : BitVec 32) : BitVec 19 := word.extractLsb' 5 19
 def csetCond (field : BitVec 4) : Option Cond :=
   (Cond.ofCode field.toNat).map Cond.invert
 
-/-- A plain register operation from the three register fields of a word. -/
-def readReg (op : RegOp) (word : BitVec 32) : Option MachInstr := do
-  pure (.plain (.reg op (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word)) (← Reg.ofGp (rmOf word))))
-
 /-- The instruction a word of a form holds, read from its fields, or `none` when a field holds
 a value the subset does not have. -/
 def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   match form with
-  | .reg op => readReg op word
+  | .reg op => do
+    pure (.plain (.reg op (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word))
+      (← Reg.ofGp (rmOf word))))
   | .mvn => do pure (.plain (.mvn (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rmOf word))))
   | .msub => do
     pure (.plain (.msub (← Reg.ofGp (rdOf word)) (← Reg.ofGp (rnOf word))
@@ -85,7 +83,8 @@ def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
     pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
       ((imm12Of word).toNat * width.bytes)))
   | .b => some (.bRel (4 * (imm26Of word).toInt))
-  | .bcond => do pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of word).toInt))
+  | .bcond => do pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of
+    word).toInt))
   | .bl => some (.blRel (4 * (imm26Of word).toInt))
   | .ret => some (.plain .ret)
   | .svc => some (.plain .svc)
