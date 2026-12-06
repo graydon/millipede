@@ -49,83 +49,6 @@ theorem overlay_overlay {L b c : List UInt8} {off gap : Nat} (fits : off + gap +
   all_goals first | rfl | omega | (symm; apply zero <;> omega) | (apply zero <;> omega) |
     (congr 1; omega)
 
-section
-
-variable {width : Width} {homeOf : Path → Option PathHome}
-
-/-- The fields of a structure, each written at its offset over zero bytes, leave the bytes that
-`TyList.encodeFieldsIn` gives them. -/
-theorem writeParts_fields : ∀ (fields : TyList) (vs : List Val) (offset : Nat)
-    (bytes L : List UInt8), TyList.encodeFieldsIn width homeOf fields vs offset = some bytes →
-    offset + bytes.length ≤ L.length →
-    (∀ i (h : i < L.length), offset ≤ i → i < offset + bytes.length → L[i] = 0) →
-    writeParts width homeOf ((fields.toList.zip
-      (Layout.fieldOffsets (fields.shapes width) offset)).zip vs) L = some (overlay L offset bytes)
-  | .nil, vs, offset, bytes, L, enc, _, _ => by
-    cases vs <;> simp_all [TyList.encodeFieldsIn, writeParts, overlay]
-  | .cons t ts, [], _, _, _, enc, _, _ => by simp [TyList.encodeFieldsIn] at enc
-  | .cons t ts, v :: rest, offset, bytes, L, enc, fits, zero => by
-    simp only [TyList.encodeFieldsIn] at enc
-    split at enc
-    · next here later hhere hlater =>
-      cases enc
-      have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
-      have hlen := Ty.encodeIn_length width homeOf t v here hhere
-      generalize hs : Layout.roundUp offset (t.align width) = start at *
-      obtain ⟨gap, rfl⟩ : ∃ gap, start = offset + gap := ⟨start - offset, by omega⟩
-      simp only [List.length_append, Layout.zeros, List.length_replicate] at fits zero hlen
-      have ih := writeParts_fields ts rest _ later (overlay L (offset + gap) here) hlater
-        (by simp [overlay]; omega) (fun i h lo hi => by
-          simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
-            List.length_append, List.length_take, List.length_drop] at h ⊢
-          repeat' split
-          all_goals first | omega | (apply zero <;> omega))
-      simp only [TyList.toList, TyList.shapes, Layout.fieldOffsets, List.zip_cons_cons,
-        writeParts, hhere, Option.bind_some, Ty.align, Ty.size] at ih ⊢
-      rw [show Layout.roundUp offset (t.shape width).align = offset + gap from hs]
-      rw [show (t.shape width).size = here.length from hlen.symm] at ih ⊢
-      rw [ih, Nat.add_sub_cancel_left,
-        overlay_overlay (by omega) (fun i h lo hi => zero i h lo (by omega))]
-    · cases enc
-
-/-- The elements of an array, each written at its offset over zero bytes, leave the bytes of
-their encodings in order. -/
-theorem writeParts_elems {elem : Ty} : ∀ (vs : List Val) (off : Nat)
-    (chunks : List (List UInt8)) (L : List UInt8),
-    vs.mapM (Ty.encodeIn width homeOf elem) = some chunks →
-    off + chunks.flatten.length ≤ L.length →
-    (∀ i (h : i < L.length), off ≤ i → i < off + chunks.flatten.length → L[i] = 0) →
-    writeParts width homeOf (((List.range vs.length).map fun i =>
-      (elem, off + i * elem.size width)).zip vs) L = some (overlay L off chunks.flatten)
-  | [], off, chunks, L, enc, _, _ => by
-    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at enc
-    subst enc; simp [writeParts, overlay]
-  | v :: rest, off, chunks, L, enc, fits, zero => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at enc
-    obtain ⟨c, hc, cs, hcs, rfl⟩ := enc
-    have hlen := Ty.encodeIn_length width homeOf elem v c hc
-    simp only [List.flatten_cons, List.length_append] at fits zero ⊢
-    have ih := writeParts_elems rest (off + elem.size width) cs (overlay L off c) hcs
-      (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega) (fun i h lo hi => by
-        simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
-          List.length_append, List.length_take, List.length_drop] at h ⊢
-        repeat' split
-        all_goals first | omega | (apply zero <;> omega))
-    have shift : (fun i => (elem, off + elem.size width + i * elem.size width)) =
-        (fun i => (elem, off + (i + 1) * elem.size width)) := by
-      funext i; simp [Nat.succ_mul]; omega
-    rw [shift] at ih
-    have zero' := overlay_overlay (L := L) (b := c) (c := cs.flatten) (off := off) (gap := 0)
-      (by omega) (fun i h lo hi => zero i h lo (by omega))
-    simp only [Nat.add_zero, Layout.zeros, List.replicate_zero, List.nil_append] at zero'
-    simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, List.map_map,
-      List.zip_cons_cons, writeParts, Nat.zero_mul, Nat.add_zero, hc, Option.bind_some]
-    rw [← zero', hlen]
-    simpa [Function.comp_def] using ih
-
-end
-
 /-! ## Layout facts -/
 
 /-- A type of a list of types is smaller than the list, as a term. -/
@@ -146,6 +69,13 @@ theorem fieldsEnd_ge (width : Width) : ∀ (fields : TyList) (offset : Nat),
     have := fieldsEnd_ge width ts (Layout.roundUp offset (t.shape width).align +
       (t.shape width).size)
     simp only [TyList.shapes, Layout.fieldsEnd]; omega
+
+/-- A structure has an offset for each field. -/
+theorem fieldOffsets_length (width : Width) : ∀ (fields : TyList) (offset : Nat),
+    (Layout.fieldOffsets (fields.shapes width) offset).length = fields.toList.length
+  | .nil, _ => rfl
+  | .cons _ ts, _ => by
+    simp [TyList.shapes, Layout.fieldOffsets, TyList.toList, fieldOffsets_length width ts]
 
 /-- Each field of a structure ends before the fields' end. -/
 theorem fields_inside (width : Width) : ∀ (fields : TyList) (offset : Nat),
@@ -169,6 +99,86 @@ theorem maxSize_ge (width : Width) : ∀ (ts : TyList) (k : Nat) (t : Ty), ts.ge
     exact Nat.le_max_left _ _
   | .cons _ ts, k + 1, t, h => by
     have := maxSize_ge width ts k t h; simp only [TyList.shapes, Layout.maxSize]; omega
+
+section
+
+variable {width : Width} {homeOf : Path → Option PathHome}
+
+/-- The fields of a structure, each written at its offset over zero bytes, leave the bytes that
+`TyList.encodeFieldsIn` gives them. -/
+theorem writeParts_fields : ∀ (fields : TyList) (vs : List Val) (offset : Nat)
+    (L L' : List UInt8), vs.length = fields.toList.length →
+    Layout.fieldsEnd (fields.shapes width) offset ≤ L.length →
+    (∀ i (h : i < L.length), offset ≤ i → i < Layout.fieldsEnd (fields.shapes width) offset →
+      L[i] = 0) →
+    writeParts width homeOf ((fields.toList.zip
+      (Layout.fieldOffsets (fields.shapes width) offset)).zip vs) L = some L' →
+    ∃ bytes, TyList.encodeFieldsIn width homeOf fields vs offset = some bytes ∧
+      L' = overlay L offset bytes
+  | .nil, vs, offset, L, L', len, _, _, write => by
+    cases vs <;> simp_all [TyList.toList, TyList.encodeFieldsIn, writeParts, overlay]
+  | .cons t ts, [], _, _, _, len, _, _, _ => by simp [TyList.toList] at len
+  | .cons t ts, v :: rest, offset, L, L', len, fits, zero, write => by
+    simp only [TyList.toList, TyList.shapes, Layout.fieldOffsets, List.zip_cons_cons, writeParts,
+      Option.bind_eq_some_iff] at write
+    obtain ⟨here, hhere, write⟩ := write
+    have hstart := Layout.roundUp_ge offset (t.shape width).align (Ty.align_pos width t)
+    have hlen : here.length = (t.shape width).size := Ty.encodeIn_length width homeOf t v here hhere
+    generalize hs : Layout.roundUp offset (t.shape width).align = start at *
+    obtain ⟨gap, rfl⟩ : ∃ gap, start = offset + gap := ⟨start - offset, by omega⟩
+    simp only [TyList.shapes, Layout.fieldsEnd, hs] at fits zero
+    have past := fieldsEnd_ge width ts (offset + gap + (t.shape width).size)
+    obtain ⟨later, hlater, rfl⟩ := writeParts_fields ts rest _ _ L'
+      (by simpa [TyList.toList] using len)
+      (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega)
+      (fun i h lo hi => by
+        simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
+          List.length_append, List.length_take, List.length_drop] at h ⊢
+        repeat' split
+        all_goals first | omega | (apply zero <;> omega)) write
+    have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
+    refine ⟨Layout.zeros gap ++ here ++ later, ?_, ?_⟩
+    · simp only [TyList.encodeFieldsIn, hhere, hlater, hs, Ty.align, Ty.size, Nat.add_sub_cancel_left]
+    · rw [← hlen, overlay_overlay (by omega) (fun i h lo hi => zero i h lo (by omega))]
+
+/-- The elements of an array, each written at its offset over zero bytes, leave the bytes of
+their encodings in order. -/
+theorem writeParts_elems {elem : Ty} : ∀ (vs : List Val) (off : Nat) (L L' : List UInt8),
+    off + vs.length * elem.size width ≤ L.length →
+    (∀ i (h : i < L.length), off ≤ i → i < off + vs.length * elem.size width → L[i] = 0) →
+    writeParts width homeOf (((List.range vs.length).map fun i =>
+      (elem, off + i * elem.size width)).zip vs) L = some L' →
+    ∃ chunks, vs.mapM (Ty.encodeIn width homeOf elem) = some chunks ∧
+      L' = overlay L off chunks.flatten
+  | [], off, L, L', _, _, write => by
+    simp_all [writeParts, overlay]
+  | v :: rest, off, L, L', fits, zero, write => by
+    simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, List.map_map,
+      List.zip_cons_cons, writeParts, Nat.zero_mul, Nat.add_zero, Option.bind_eq_some_iff]
+      at write
+    obtain ⟨c, hc, write⟩ := write
+    have hlen := Ty.encodeIn_length width homeOf elem v c hc
+    simp only [List.length_cons, Nat.succ_mul] at fits zero
+    have shift : ((fun i => (elem, off + i * elem.size width)) ∘ Nat.succ) =
+        (fun i => (elem, off + elem.size width + i * elem.size width)) := by
+      funext i; simp [Nat.succ_mul]; omega
+    rw [shift] at write
+    obtain ⟨cs, hcs, rfl⟩ := writeParts_elems rest (off + elem.size width) _ L'
+      (by simp only [overlay, List.length_append, List.length_take, List.length_drop]; omega)
+      (fun i h lo hi => by
+        simp only [overlay, List.getElem_append, List.getElem_take, List.getElem_drop,
+          List.length_append, List.length_take, List.length_drop] at h ⊢
+        repeat' split
+        all_goals first | omega | (apply zero <;> omega)) write
+    have flen := mapM_flatten_length (Ty.encodeIn_length width homeOf elem) rest cs hcs
+    have zero' := overlay_overlay (L := L) (b := c) (c := cs.flatten) (off := off) (gap := 0)
+      (by omega) (fun i h lo hi => zero i h lo (by omega))
+    simp only [Nat.add_zero, Layout.zeros, List.replicate_zero, List.nil_append] at zero'
+    refine ⟨c :: cs, by simp [List.mapM_cons, hc, hcs], ?_⟩
+    rw [← hlen, zero']
+    rfl
+
+end
 
 /-! ## Code that keeps memory -/
 
@@ -404,3 +414,211 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
     show (b.fst.frame.slots b.addr).toNat + (b.offset + poff) = b.base + poff by
       simp [Building.base]; omega, writeBytes_inside _ _ _ _ _ (by omega)]
   rfl
+
+/-- The code of the parts of a value, one after another, writes each part's encoding over the
+bytes so far. -/
+theorem parts_written {width : Width} {b : Building width} (ok : b.Ok) :
+    ∀ (items : List ((Ty × Nat) × Atom)) (vs : List Val) {L : List UInt8}
+      {fst : Flat.State width.bits} {mid after : Alloc} {codes : List Flat.Stmt},
+      (∀ p ∈ items, PartOk b.ctx width b.ty p) →
+      (items.map (·.2)).mapM (Atom.eval width b.st.cells) = some vs → b.At L fst →
+      Alloc.Grows b.alloc mid →
+      items.mapM (partWrite b.scope b.addr b.offset) mid = .ok (codes, after) →
+      ∃ fst' L', Reaches b.run.flat (seqs codes) fst fst' ∧
+        writeParts width (homeOf := homeIn b.run b.scope) ((items.map (·.1)).zip vs) L =
+          some L' ∧ b.At L' fst'
+  | [], vs, L, fst, _, _, _, _, values, now, _, lowered => by
+    simp only [List.map_nil, List.mapM_nil, Option.pure_def, Option.some.injEq] at values
+    simp only [List.mapM_nil, M.pure_ok] at lowered
+    obtain ⟨rfl, -⟩ := lowered
+    exact ⟨fst, L, Reaches.skip fst, by simp [writeParts], now⟩
+  | p :: items, vs, L, fst, mid, after, codes, oks, values, now, grows, lowered => by
+    simp only [List.mapM_cons, M.bind_ok, M.pure_ok] at lowered
+    obtain ⟨c, m₁, pOk, cs, m₂, restOk, rfl, rfl⟩ := lowered
+    simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at values
+    obtain ⟨v, hv, vs', hvs, rfl⟩ := values
+    obtain ⟨fst₁, bytes, reach, enc, now₁⟩ :=
+      part_written ok (oks p (by simp)) hv now grows pOk
+    obtain ⟨fst', L', reach', write, now'⟩ := parts_written ok items vs'
+      (fun q hq => oks q (by simp [hq])) hvs now₁
+      (grows.trans (grows_partWrite _ _ _ _ _ _ _ pOk)) restOk
+    exact ⟨fst', L', Reaches.seqs_cons reach reach', by simp [writeParts, enc, write], now'⟩
+
+/-! ## Structures and arrays -/
+
+theorem mapM_length {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], ys, h => by simp at h; simp [← h]
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨_, -, _, hs, rfl⟩ := h
+    simp [mapM_length hs]
+
+theorem mem_zip_map {α β γ : Type} {f : α → β} :
+    ∀ {xs : List α} {ys : List γ} {p : α × γ}, p ∈ xs.zip ys → (f p.1, p.2) ∈ (xs.map f).zip ys
+  | [], _, _, h => by simp at h
+  | _ :: _, [], _, h => by simp at h
+  | x :: xs, y :: ys, p, h => by
+    simp only [List.zip_cons_cons, List.mem_cons, List.map_cons] at h ⊢
+    rcases h with rfl | h
+    · exact .inl rfl
+    · exact .inr (mem_zip_map h)
+
+/-- A construction the types accept builds a structure or an array without references from atoms
+of its parts' types. -/
+theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
+    (h : Check.typeOf ctx (.mk ty args) = .ok t) :
+    t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ tys, Check.checkArgs ctx tys args = .ok () ∧
+      ((∃ fields name, ty = .struct fields name ∧ tys = fields.toList) ∨
+        ∃ elem n, ty = .arr elem n ∧ tys = List.replicate n elem) := by
+  simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
+  all_goals simp_all [Lower.Ty.holdsRef]
+  exact ⟨_, ‹_›, _, _, ⟨rfl, rfl⟩, rfl⟩
+
+/-- Code that starts with a tick and then reaches a state that stores a value finishes as the
+term does. -/
+theorem finish_stored {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
+    {st : Core.State} {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
+    {target : Target} {v : Val} {rest : Flat.Stmt}
+    (start : TermStart run scope alloc after st.tick { fst with cost := fst.cost + 1 } ty dest
+      target) (grows : Alloc.Grows alloc after) (unit : ty = .unit → v = .unit)
+    (reach : Reaches run.flat rest { fst with cost := fst.cost + 1 } fst')
+    (stored : Stored (homeIn run scope) alloc ty v { fst with cost := fst.cost + 1 } fst' dest) :
+    ∃ fuel, Finish run scope alloc (some ty) dest target fst ⟨.normal v, st.tick⟩
+      (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) :=
+  finish_after_tick reach (stored_finish ⟨start.inv, start.dest,
+    Nat.le_trans grows.size start.fits⟩ stored unit)
+
+/-- A structure or an array built from atoms is encoded at the destination: its code writes
+zeros over the value's bytes, then each part's encoding at its offset. -/
+theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk ty args) := by
+  intro run low chk target st fst out before eval
+  obtain ⟨chkTy, noRef, tys, checked, shape⟩ := typed_mk before.typed
+  obtain ⟨tysLen, tysOk⟩ := Borrow.NoAlias.checkArgs_ok checked
+  simp only [Exp.eval, Option.map_eq_some_iff] at eval
+  obtain ⟨vs, values, rfl⟩ := eval
+  rw [before.inv.runOk.coreWidth] at values
+  have start := before.start chkTy
+  have growsAll := lowerExp_grows _ _ _ _ _ _ before.lowered
+  have scopeWidth := before.inv.scopeWidth
+  have notUnit : ty = .unit → Val.agg vs = .unit := by
+    rcases shape with ⟨_, _, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp
+  have lowered := before.lowered
+  simp only [lowerExp] at lowered
+  rw [chkTy]
+  cases hd : low.dest with
+  | none =>
+    simp only [hd, M.pure_ok] at lowered
+    obtain ⟨code, -⟩ := lowered
+    rw [hd] at start
+    obtain ⟨fuel, ran⟩ := Reaches.tick (ctx := run.flat) fst 1
+    exact ⟨fuel, by
+      rw [← code, ran]
+      exact (stored_finish ⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩
+        (OnlyFresh.refl _ _) notUnit).restart rfl rfl⟩
+  | slot n | pair n => simp [hd, memDest, refuse, throw, throwThe, MonadExceptOf.throw,
+      StateT.lift, M.bind_ok, Functor.map, Except.map] at lowered
+  | mem a o =>
+  rw [hd] at start
+  have vsLen := mapM_length values
+  -- the parts, the code and the bytes the parts make, for a structure or an array
+  obtain ⟨parts, zero, writes, a₃, a₄, len, oks, zeroOk, writesOk, code, encodes⟩ :
+      ∃ (parts : List (Ty × Nat)) (zero : Flat.Stmt) (writes : List Flat.Stmt) (a₃ a₄ : Alloc),
+        parts.length = args.length ∧
+        (∀ p ∈ parts.zip args, PartOk chk.ctx width ty p) ∧
+        zeroBytes (ty.size width) a o low.before = .ok (zero, a₃) ∧
+        (parts.zip args).mapM (partWrite low.scope a o) a₃ = .ok (writes, a₄) ∧
+        low.code = seqs ([.tick 1, zero] ++ writes) ∧
+        ∀ L', writeParts width (homeIn run low.scope) (parts.zip vs)
+          (Layout.zeros (ty.size width)) = some L' →
+          Ty.encodeIn width (homeIn run low.scope) ty (.agg vs) = some L' := by
+    rcases shape with ⟨fields, name, rfl, rfl⟩ | ⟨elem, n, rfl, rfl⟩
+    · simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
+      obtain ⟨_, _, ⟨rfl, rfl⟩, parts, _, ⟨rfl, rfl⟩, rest⟩ := lowered
+      split at rest
+      · simp [M.bind_ok, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+          Except.map] at rest
+      simp only [M.bind_ok, M.pure_ok] at rest
+      obtain ⟨zero, a₃, zeroOk, writes, a₄, writesOk, code, -⟩ := rest
+      rw [scopeWidth] at zeroOk
+      have offsLen := fieldOffsets_length width fields 0
+      have sizeEnd : Layout.fieldsEnd (fields.shapes width) 0 ≤ (Ty.struct fields name).size width :=
+        Layout.roundUp_ge _ _ (Layout.maxAlign_pos _)
+      refine ⟨_, zero, writes, a₃, a₄, by omega, fun p hp => ?_, zeroOk, writesOk, code.symm,
+        fun L' write => ?_⟩
+      · have hp₁ := (List.of_mem_zip hp).1
+        simp only [TyList.fieldOffsets, scopeWidth] at hp₁
+        have hmem := (List.of_mem_zip hp₁).1
+        have typed := mem_zip_map (f := Prod.fst) hp
+        simp only [TyList.fieldOffsets, scopeWidth] at typed
+        rw [List.map_fst_zip (by omega)] at typed
+        have := TyList.sizeOf_mem hmem
+        exact ⟨tysOk _ typed,
+          Borrow.NoAlias.holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using noRef) _ hmem,
+          Nat.lt_of_lt_of_le this (by simp; omega),
+          Nat.le_trans (fields_inside width fields 0 _ hp₁) sizeEnd⟩
+      · simp only [TyList.fieldOffsets, scopeWidth] at write
+        obtain ⟨bytes, enc, rfl⟩ := writeParts_fields fields vs 0 _ L' (by omega)
+          (by simpa [Layout.zeros] using sizeEnd) (fun i h _ _ => by simp [Layout.zeros]) write
+        simp [Ty.encodeIn, enc, overlay, Layout.zeros, List.drop_replicate, Ty.size, Ty.shape]
+    · simp only [hd, memDest, M.pure_ok, M.bind_ok] at lowered
+      obtain ⟨_, _, ⟨rfl, rfl⟩, parts, _, ⟨rfl, rfl⟩, rest⟩ := lowered
+      split at rest
+      · simp [M.bind_ok, refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map,
+          Except.map] at rest
+      simp only [M.bind_ok, M.pure_ok] at rest
+      obtain ⟨zero, a₃, zeroOk, writes, a₄, writesOk, code, -⟩ := rest
+      rw [scopeWidth] at zeroOk
+      simp only [List.length_map, List.length_range, ne_eq, Decidable.not_not] at *
+      refine ⟨_, zero, writes, a₃, a₄, by simpa using tysLen, fun p hp => ?_, zeroOk, writesOk,
+        code.symm, fun L' write => ?_⟩
+      · obtain ⟨⟨pt, poff⟩, arg⟩ := p
+        have typed := mem_zip_map (f := Prod.fst) hp
+        obtain ⟨i, lt, hi⟩ := List.mem_map.1 (List.of_mem_zip hp).1
+        simp only [Prod.mk.injEq] at hi
+        obtain ⟨rfl, rfl⟩ := hi
+        simp only [List.map_map, Function.comp_def, List.map_const', List.length_range] at typed
+        refine ⟨tysOk _ typed, by simpa [Lower.Ty.holdsRef] using noRef, by simp; omega, ?_⟩
+        simp only [scopeWidth, Ty.size, Ty.shape]
+        have := Nat.mul_le_mul_right (elem.shape width).size (show i + 1 ≤ n by have := List.mem_range.1 lt; omega)
+        simpa [Nat.add_mul] using this
+      · simp only [scopeWidth] at write
+        have nLen : vs.length = n := by simp at tysLen; omega
+        have fitsZ : 0 + vs.length * elem.size width ≤
+            (Layout.zeros (Ty.size width (elem.arr n))).length := by
+          simp only [Layout.zeros, List.length_replicate, Ty.size, Ty.shape, nLen]
+          omega
+        obtain ⟨chunks, hch, rfl⟩ := writeParts_elems (elem := elem) vs 0 _ L' fitsZ
+          (fun i h _ _ => by simp [Layout.zeros]) (by simpa [nLen] using write)
+        have flen := mapM_flatten_length (Ty.encodeIn_length width _ elem) vs chunks hch
+        simp [Ty.encodeIn, nLen, hch, overlay, Layout.zeros, List.drop_replicate, flen, Ty.size,
+          Ty.shape]
+  -- zeros over the value's bytes, then its parts
+  have ok : Building.Ok (width := width) ⟨run, low.scope, low.before, st.tick,
+      { fst with cost := fst.cost + 1 }, ty, a, o, target, chk.ctx⟩ :=
+    ⟨⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩, before.agrees⟩
+  have bits := start.inv.runOk.bits
+  have room := fun pos => DestOk.room ok.ready (ty := ty) pos
+  obtain ⟨fst₂, reach₂, fresh₂⟩ := zeroBytes_reaches (ctx := run.flat) zeroOk
+    { bits, below := ok.ready.dest.reads a (by simp [destReads])
+      fits := fun pos => by rw [← bits]; exact (room pos).1
+      writable := by
+        rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+        · simp [zero, Memory.writable]
+        · exact (room pos).2 }
+  obtain ⟨fst', L', reach', write, now'⟩ := parts_written ok (parts.zip args) vs oks
+    (by rw [List.map_snd_zip (by omega)]; exact values) ⟨by simp [Layout.zeros], fresh₂⟩
+    ((show Grows (zeroBytes (ty.size width) a o) by grows) _ _ _ zeroOk) writesOk
+  rw [List.map_fst_zip (by omega)] at write
+  have stored : Stored (homeIn run low.scope) low.before ty (.agg vs)
+      { fst with cost := fst.cost + 1 } fst' (.mem a o) := by
+    refine ⟨L', encodes L' write, ?_⟩
+    rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+    · obtain rfl : L' = [] := List.eq_nil_of_length_eq_zero (now'.1.trans zero)
+      simpa [writeBytes_nil] using now'.2
+    · rw [effectiveAddr_ofNat (ok.ready.dest.noWrap a o rfl pos) rfl]; exact now'.2
+  rw [code]
+  exact finish_stored start growsAll notUnit (Reaches.seqs_cons reach₂ reach') stored
