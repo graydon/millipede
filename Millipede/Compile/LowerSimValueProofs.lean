@@ -369,31 +369,25 @@ theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
     have h := before.typed
     simp only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] at h
     obtain ⟨-, -, t, typed, eq⟩ := h
-    rw [← eq]
-    cases op <;> cases ty <;> simp only [Check.unTy] at typed <;>
-      first | (cases typed; rfl) | cases typed
-  have coreWidth := before.inv.runOk.coreWidth
-  simp only [Exp.eval, coreWidth] at eval
+    cases op <;> cases ty <;> simp only [Check.unTy] at typed <;> simp_all [unResult]
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   cases hx : arg.evalScalar width st.cells ty with
   | none => simp [hx] at eval
   | some x =>
-  simp only [hx, Option.map_eq_some_iff] at eval
-  obtain ⟨v, applied, rfl⟩ := eval
+  obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
   have start := before.start chkTy
   have vx := Atom.evalScalar_eval hx
-  have ltx := start.inv.atom_lt vx
   obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word start.inv h₁ vx
-  have g₁ := grows_atomOperand _ _ _ _ _ h₁
-  have g₂ := grows_toDest _ _ _ _ _ _ _ h₂
-  obtain ⟨ready, pre⟩ := start.prefixed fresh g₁ g₂
-  obtain ⟨vEq, vLt, makes⟩ := un_reaches (ctx := run.flat) before.inv.runOk.bits aw ltx applied
-  generalize valNumber v = n at vEq vLt makes
-  subst vEq
+  obtain ⟨ready, pre⟩ := start.prefixed fresh (grows_atomOperand _ _ _ _ _ h₁)
+    (grows_toDest _ _ _ _ _ _ _ h₂)
+  obtain ⟨vEq, vLt, makes⟩ :=
+    un_reaches (ctx := run.flat) before.inv.runOk.bits aw (start.inv.atom_lt vx) applied
+  generalize valNumber v = n at vEq vLt makes; subst vEq
   rw [before.inv.scopeWidth] at h₂
   obtain ⟨fst₂, reach₂, stored⟩ := toDest_stored ready (word := n) (v := .scalar (unResult op ty) n)
     (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₂
-  have finish := (stored_finish ready stored (by simp)).after pre
   rw [← lowCode, chkTy]
-  exact finish_after_tick (Reaches.seq (ctx := run.flat) ⟨fuel, exec₁⟩ reach₂) finish
+  exact finish_after_tick (Reaches.seq (ctx := run.flat) ⟨fuel, exec₁⟩ reach₂)
+    ((stored_finish ready stored (by simp)).after pre)
 
 end Millipede.Lower.Sim
