@@ -17,3 +17,4 @@ public import Millipede.Target.X64.SelCall
 public import Millipede.Target.X64.SelRunsIn
 public import Millipede.Target.X64.SelCompose
 public import Millipede.Target.X64.SelReturn
+public import Millipede.Target.X64.SelStep
