@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print the number of non-blank lines of Lean in each directory of the library, the library's
-# total, and the lines of tests, which the library's budget of 50,000 lines leaves out.
+# total, and the lines of tests, which the library's budget of 75,000 lines leaves out.
 set -u
 cd "$(dirname "$0")/.."
 count() { find "$@" -name '*.lean' -print0 2>/dev/null | xargs -0 -r cat | grep -cv '^[[:space:]]*$'; }

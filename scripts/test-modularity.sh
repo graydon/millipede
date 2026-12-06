@@ -68,6 +68,36 @@ for file in $files; do
   done
 done
 
+# a tracked path that the scans above would not read: git quotes a path with other than plain
+# characters, and the shell splits one with whitespace, so such a file would be skipped
+odd=$(git ls-files -z | tr '\0' '\n' | grep -vE '^[A-Za-z0-9_./+-]+$' || true)
+if [ -n "$odd" ]; then
+  echo "modularity: tracked paths with characters the scans cannot read (use plain names):"
+  printf '%s\n' "$odd"
+  status=1
+fi
+# a tracked symbolic link, whose target the scans would read only where it happens to exist
+links=$(git ls-files -s | awk '$1 == "120000" { print $4 }')
+if [ -n "$links" ]; then
+  echo "modularity: tracked symbolic links (the scans cannot vouch for their targets):"
+  printf '%s\n' "$links"
+  status=1
+fi
+
+# loading modules at run time outside the elaborator and the audit's reader of claims
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  printf '%s\n' "$file" | grep -qE "$import_exempt" && continue
+  for pattern in "${import_patterns[@]}"; do
+    hits=$(grep -nE "$pattern" "$file" 2>/dev/null || true)
+    if [ -n "$hits" ]; then
+      echo "modularity: modules loaded at run time ('$pattern') in $file:"
+      echo "$hits"
+      status=1
+    fi
+  done
+done
+
 if [ "$status" = 0 ]; then
   echo "modularity: ok"
 else

@@ -73,6 +73,7 @@ def linuxToolchain : Toolchain where
   name := "aarch64-linux"
   width := Core.Width.w64
   syscalls := SyscallSpec.linux
+  syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
   allocate := Backend.run regConv
   emit := emitModule
