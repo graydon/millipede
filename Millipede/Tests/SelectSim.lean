@@ -12,10 +12,12 @@ Each sample function of `Millipede.Tests.SelectSamples` is placed and run on the
 Lin runs the same function in lockstep under `frameSetting`. At Lin's entry and after each of
 Lin's steps the machine runs to the address of the pattern of Lin's next instruction, and the
 check evaluates `Agrees` there on every location the function names and every address below
-`0x9000`. This checks the conclusions of `SelectEntry.Statement`, `SelectStep.Statement` and
-`SelectCall.Statement` on every instruction of the runs, and that the machine reaches the return
-address after Lin's `ret`, which `SelectReturn.Statement` concludes. Dropping the store of a
-register to a spill slot in `moveTo` makes the check fail on four of the samples.
+`0x9000`. This checks the conclusions of `selectEntry`, `selectStep` and `select_call` on every
+instruction of the runs, and that the machine reaches the return address after Lin's `ret`, which
+`selectReturn` concludes. At each call of a C function it also checks the premise
+`CalleesRealise.realiseC`, that Lin's call environment means what `cCallMeaning` gives. Dropping the store of a
+register to a spill slot in `moveTo` makes the check fail on four of the samples, and recording
+one argument word fewer in the event of `simCalls` makes it fail on `call8`.
 -/
 
 @[expose] public section
@@ -35,9 +37,10 @@ def simPlacement : Placement :=
     symbolAddr := fun sym =>
       if sym == "c_triple" then some 0x5000 else if sym == "c_sum8" then some 0x5100 else none }
 
-/-- Lin's call environment for both C functions: one event answered by the oracle. -/
+/-- Lin's call environment for both C functions: one event answered by the oracle, when the call
+passes as many words as the function takes. -/
 def simCalls : CallEnv 64 := fun sym world args mem =>
-  if sym == "c_triple" || sym == "c_sum8" then
+  if (sym == "c_triple" && args.length == 3) || (sym == "c_sum8" && args.length == 8) then
     let outcome := World.callExtern oracle world
       { name := .cfn sym, args := args.map (·.toNat), bytesIn := [] }
     some { results := [BitVec.ofNat 64 outcome.answer.result], mem, world := outcome.world }
@@ -92,13 +95,26 @@ def runTo (env : MachEnv) (target : BitVec 64) : Nat → MachState → Option Ma
   | fuel + 1, state =>
     if state.rip = target then some state else (step env state).bind (runTo env target fuel)
 
+/-- `CalleesRealise.realiseC` at Lin's next instruction: a call of a symbol at a C entry means
+in `simCalls` what a call of the entry means. -/
+def realiseCAt (fn : Lin.Fn (Lin.Loc Reg)) (env : MachEnv) (lin : Lin.State (Lin.Loc Reg) 64) :
+    Bool :=
+  match fn.code[lin.pc]? with
+  | some (.call sym args _) =>
+    match (simPlacement.symbolAddr sym).bind (cEntryAt env) with
+    | some entry =>
+      realiseCHolds simCalls entry sym lin.world (Lin.Operand.evalList lin.vals args) lin.mem
+    | none => true
+  | _ => true
+
 /-- Step Lin and the machine in lockstep for at most `fuel` Lin steps, checking `Agrees` after
-each, until Lin returns and the machine reaches the return address. -/
+each and `CalleesRealise.realiseC` at each call, until Lin returns and the machine reaches the
+return address. -/
 def lockstep (fn : Lin.Fn (Lin.Loc Reg)) (asm : AsmOut) (env : MachEnv) (frameAt : FrameAt)
     (setting : Lin.Setting (Lin.Loc Reg) 64) : Nat → Lin.State (Lin.Loc Reg) 64 → MachState → Bool
   | 0, _, _ => false
   | fuel + 1, lin, mach =>
-    agreesB fn frameAt lin mach &&
+    agreesB fn frameAt lin mach && realiseCAt fn env lin &&
       match Lin.step setting fn.code lin with
       | some (.running lin') =>
         match runTo env (patternAddr simPlacement asm fn lin'.pc) 400 mach with

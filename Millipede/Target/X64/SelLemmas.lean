@@ -5,12 +5,11 @@ public import Millipede.Target.X64.SelRun
 /-!
 # Lemmas of the patterns of selection
 
-Facts about single patterns of the selector, the pieces of a proof of `Select.Statement`. The
+Facts about single patterns of the selector, the pieces of the proof of `select_correct`. The
 arithmetic lemmas say that the machine operation a pattern uses computes Lin's operation:
 `aluOpOf_value` for the ALU operations, `shiftOp_shl` and `shiftOp_shr` for shifts by a register
 count, `cmp_flags` for the conditional jumps and `condOfBinOp_eval` for comparisons as words, and
-`imm32Of_ofInt` and `disp_ofInt` for immediates and displacements. `runAll_movRR` and
-`selectAlu_regs` run whole patterns in the machine model.
+`imm32Of_ofInt` and `disp_ofInt` for immediates and displacements.
 -/
 
 @[expose] public section
@@ -82,44 +81,5 @@ theorem condOfBinOp_eval (op : BinOp) (cond : Cond) (lhs rhs : BitVec 64)
   · have key := cmp_flags .ne lhs rhs; simp only [condOfCmp] at key; simp [key, BinOp.eval, Lin.Cmp.eval]
   · have key := cmp_flags .ult lhs rhs; simp only [condOfCmp] at key; simp [key, BinOp.eval, Lin.Cmp.eval]
   · have key := cmp_flags .ule lhs rhs; simp only [condOfCmp] at key; simp [key, BinOp.eval, Lin.Cmp.eval]
-
-/-- A move between registers leaves the source's word in the destination and changes nothing
-else. -/
-theorem runAll_movRR (scratch dst src : Reg) (state : MachState) (value : BitVec 64)
-    (hv : state.regs src = some value) :
-    ∃ final, runAll (moveTo scratch (.reg dst) (.loc (.reg src))) state = some final ∧
-      final.regs dst = some value ∧ (∀ r, r ≠ dst → final.regs r = state.regs r) ∧
-      final.mem = state.mem ∧ final.flags = state.flags := by
-  by_cases h : dst = src
-  · subst h; exact ⟨state, by simp [moveTo, runAll, runCode], hv, by simp, rfl, rfl⟩
-  · refine ⟨state.setReg dst value, ?_, by simp [MachState.setReg], ?_, rfl, rfl⟩
-    · simp [moveTo, h, runAll, runCode, stepCode, execPlain, hv, MachState.setReg]
-    · intro r hr; simp [MachState.setReg, hr]
-
-/-- The ALU pattern over registers, with the destination not the right operand, leaves Lin's
-result in the destination and changes no other register and no memory. The pattern moves the
-left operand into the destination unless it is there, then applies the operation in place. -/
-theorem selectAlu_regs (op : BinOp) (aluOp : AluOp) (hop : aluOpOf op = some aluOp)
-    (dst lhs rhs : Reg) (hdr : dst ≠ rhs) (state : MachState) (x y : BitVec 64)
-    (hx : state.regs lhs = some x) (hy : state.regs rhs = some y) :
-    ∃ final, runAll (selectAlu aluOp (.reg dst) (.loc (.reg lhs)) (.loc (.reg rhs))) state =
-        some final ∧
-      final.regs dst = some (op.eval x y) ∧ (∀ r, r ≠ dst → final.regs r = state.regs r) ∧
-      final.mem = state.mem := by
-  have value := aluOpOf_value op aluOp x y hop
-  have hrd : rhs ≠ dst := fun e => hdr e.symm
-  by_cases hda : dst = lhs
-  · subst hda
-    refine ⟨{ state.setReg dst (op.eval x y) with flags := (aluOp.eval x y).flags }, ?_, ?_, ?_, rfl⟩
-    · simp [selectAlu, Src.reads, hrd, moveTo, toAluSrc, toReg, aluInstr, runAll, runCode, stepCode,
-        execPlain, hx, hy, value, MachState.setReg]
-    · simp [MachState.setReg]
-    · intro r hr; simp [MachState.setReg, hr]
-  · refine ⟨{ (state.setReg dst x).setReg dst (op.eval x y) with
-        flags := (aluOp.eval x y).flags }, ?_, ?_, ?_, rfl⟩
-    · simp [selectAlu, Src.reads, hrd, moveTo, hda, toAluSrc, toReg, aluInstr, runAll, runCode,
-        stepCode, execPlain, hx, hy, value, MachState.setReg]
-    · simp [MachState.setReg]
-    · intro r hr; simp [MachState.setReg, hr]
 
 end Millipede.X64

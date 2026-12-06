@@ -7,7 +7,7 @@ public import Millipede.Backend.LinStep
 /-!
 # Moves on the machine and the prologue
 
-`selectEntry` proves `SelectEntry.Statement`: from an entry under the C convention, the prologue
+`selectEntry` proves that from an entry under the C convention, the prologue
 of a selected function runs in `stepCode` to the first pattern, with `rsp` within the call's
 stack before each instruction, and leaves a state that agrees with Lin's entry state.
 `head_run` runs `push rbp`, `mov rbp, rsp`, the pushes of the saved registers with `pushes_run`,
@@ -120,14 +120,6 @@ theorem Writes.spotValue_apart {scratch : Reg} {rspValue : BitVec 64} {dsts spot
 
 /-! ## One move -/
 
-theorem writes_setReg (state : MachState) (r : Reg) (value rip : BitVec 64) :
-    Writes [r] [] state { state.setReg r value with rip } :=
-  ((Writes.setReg state r value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
-theorem writes_stored (state : MachState) (addr : Nat) (value rip : BitVec 64) :
-    Writes [] [addr] state { state.stored 8 addr value with rip } :=
-  ((Writes.stored state addr value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
 /-- `store64` of a register holding `value` to a word of the frame stores it there, and a load of
 the word then reads it. -/
 theorem store64_spot {state : MachState} {rspValue : BitVec 64} {m : Mem} {s : Reg}
@@ -170,7 +162,7 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
     cases src with
     | imm value =>
       refine ⟨{ state.setReg d (BitVec.ofNat 64 (wordOf value)) with rip := state.rip }, ?_, ?_,
-        (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+        (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
       · simp [moveTo, execStraight, execPlain]
       · have : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := by
           apply BitVec.eq_of_toNat_eq; simp [wordOf]
@@ -184,13 +176,13 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
           exact ⟨state, by simp [moveTo, execStraight], srcValue,
             (Writes.refl state).mono (by simp) (by simp)⟩
         · refine ⟨{ state.setReg d (store (.reg s)) with rip := state.rip }, ?_, ?_,
-            (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+            (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
           · simp only [MachState.spotValue] at srcValue
             simp [moveTo, same, execStraight, execPlain, srcValue]
           · simp [MachState.spotValue, MachState.setReg, Src.eval]
       | mem m =>
         refine ⟨{ state.setReg d (store (.mem m)) with rip := state.rip }, ?_, ?_,
-          (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+          (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
         · simp only [MachState.spotValue] at srcValue
           simp [moveTo, execStraight, execPlain, srcValue]
         · simp [MachState.spotValue, MachState.setReg, Src.eval]
@@ -209,8 +201,8 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
       intro value loaded
       obtain ⟨ran, value'⟩ := store64_spot (state := loaded) (scratchHeld value state.rip) base
         writable (s := scratch) (value := value) (by simp [loaded, MachState.setReg]) state.rip
-      exact ⟨ran, value', ((writes_setReg state scratch value state.rip).trans
-        (writes_stored loaded _ value state.rip)).mono (by simp [Spot.regs])
+      exact ⟨ran, value', ((Writes.setRegRip state scratch value state.rip).trans
+        (Writes.storedRip loaded _ value state.rip)).mono (by simp [Spot.regs])
           (by simp [Spot.words])⟩
     cases src with
     | imm value =>
@@ -230,7 +222,7 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
         simp only [MachState.spotValue] at srcValue
         obtain ⟨ran, value'⟩ := store64_spot held base writable srcValue state.rip
         exact ⟨_, by simp [moveTo, execStraight, ran], value',
-          (writes_stored _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
+          (Writes.storedRip _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
       | mem m' =>
         by_cases same : m = m'
         · subst same
@@ -252,58 +244,100 @@ def SpotsKnown (known : List Spot) : List Move → Prop
   | [] => True
   | move :: rest => (∀ s, move.src = .loc s → s ∈ known) ∧ SpotsKnown (move.dst :: known) rest
 
-/-- **A sequence of moves runs as `execMoves` says.** The code of moves between spots of a set
-laid out as `SpotsApart` says, each reading a spot that holds its word or that an earlier move
-wrote, leaves every such spot holding the word `execMoves` gives, and writes nothing but the
-destinations and the scratch register. -/
-theorem movesCode_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
-    (apart : SpotsApart scratch rspValue spots) :
-    ∀ (seq : List Move) (known : List Spot) (state : MachState) (store : Spot → BitVec 64),
-      (∀ m ∈ seq, m.dst ∈ spots) → (∀ s ∈ known, s ∈ spots) →
-      (∀ m ∈ seq, ∀ word, m.dst = .mem word →
-        state.mem.writable (wordAddr rspValue word) 8 = true) →
-      SpotsKnown known seq → SpotsHold state store known →
-      state.regs .rsp = some rspValue → (∀ a, state.undef a = false) →
-      ∃ final, execStraight (movesCode scratch seq) state = some final ∧
-        SpotsHold final (execMoves store seq) (known ++ seq.map (·.dst)) ∧
-        Writes (scratch :: (seq.map (·.dst)).flatMap Spot.regs)
-          ((seq.map (·.dst)).flatMap (Spot.words rspValue)) state final := by
+/-- Where a set of moves happens: the temporary that breaks a cycle of moves, the scratch register
+a move through memory uses, `rsp`, the spots the moves may name and the spots whose words are
+known before the moves. This is data. -/
+structure MoveSpots where
+  /-- the register that breaks a cycle of moves -/
+  temp : Reg
+  /-- the register a move from memory to memory or of an immediate to memory goes through -/
+  scratch : Reg
+  /-- the value of `rsp`, from which the words of the frame are addressed -/
+  rsp : BitVec 64
+  /-- the spots the moves may name -/
+  spots : List Spot
+  /-- the spots whose words are known before the moves -/
+  known : List Spot
+
+/-- The state moves between spots of `place` start from: the spots are laid out as `SpotsApart`
+says and contain the known ones and the destinations, every destination in memory may be written,
+every known spot holds its word in `store`, `rsp` holds `place.rsp` and every byte is defined.
+This is proof-only evidence. -/
+structure MovesStart (place : MoveSpots) (moves : List Move) (state : MachState)
+    (store : Spot → BitVec 64) : Prop where
+  /-- the spots are registers other than `rsp` and the scratch register, and words that do not
+  overlap -/
+  apart : SpotsApart place.scratch place.rsp place.spots
+  /-- the known spots are among them -/
+  knownIn : ∀ s ∈ place.known, s ∈ place.spots
+  /-- so are the destinations -/
+  dstsIn : ∀ m ∈ moves, m.dst ∈ place.spots
+  /-- every destination in memory may be written -/
+  writable : ∀ m ∈ moves, ∀ word, m.dst = .mem word →
+    state.mem.writable (wordAddr place.rsp word) 8 = true
+  /-- every known spot holds its word -/
+  holds : SpotsHold state store place.known
+  /-- `rsp` holds `place.rsp` -/
+  held : state.regs .rsp = some place.rsp
+  /-- every byte is defined -/
+  defined : ∀ a, state.undef a = false
+
+/-- **A sequence of moves runs as `execMoves` says.** The code of moves between spots laid out as
+`SpotsApart` says, each reading a spot that holds its word or that an earlier move wrote, leaves
+every such spot holding the word `execMoves` gives, and writes nothing but the destinations and
+the scratch register. -/
+theorem movesCode_runs (place : MoveSpots) :
+    ∀ (seq : List Move) (state : MachState) (store : Spot → BitVec 64),
+      MovesStart place seq state store → SpotsKnown place.known seq →
+      ∃ final, execStraight (movesCode place.scratch seq) state = some final ∧
+        SpotsHold final (execMoves store seq) (place.known ++ seq.map (·.dst)) ∧
+        Writes (place.scratch :: (seq.map (·.dst)).flatMap Spot.regs)
+          ((seq.map (·.dst)).flatMap (Spot.words place.rsp)) state final := by
   intro seq
-  induction seq with
+  induction seq generalizing place with
   | nil =>
-    intro known state store _ _ _ _ holds _ _
-    exact ⟨state, rfl, by simpa [execMoves] using holds, (Writes.refl state).mono (by simp) (by simp)⟩
+    intro state store start _
+    exact ⟨state, rfl, by simpa [execMoves] using start.holds,
+      (Writes.refl state).mono (by simp) (by simp)⟩
   | cons move rest ih =>
-    intro known state store dstsIn knownIn writable known' holds held defined
+    intro state store start known'
     obtain ⟨srcKnown, restKnown⟩ := known'
     -- the first move
     obtain ⟨first, runFirst, valueFirst, writesFirst⟩ :=
-      moveTo_runs apart move (dstsIn move (by simp)) state store (writable move (by simp))
-        (fun s hs => ⟨knownIn s (srcKnown s hs), holds s (srcKnown s hs)⟩) held
-    have firstIn : ∀ d ∈ [move.dst], d ∈ spots := by simpa using dstsIn move (by simp)
-    have holdsFirst : SpotsHold first (move.exec store) (move.dst :: known) := by
+      moveTo_runs start.apart move (start.dstsIn move (by simp)) state store
+        (start.writable move (by simp))
+        (fun s hs => ⟨start.knownIn s (srcKnown s hs), start.holds s (srcKnown s hs)⟩)
+        start.held
+    have firstIn : ∀ d ∈ [move.dst], d ∈ place.spots := by
+      simpa using start.dstsIn move (by simp)
+    have holdsFirst : SpotsHold first (move.exec store) (move.dst :: place.known) := by
       intro s hs
       by_cases same : s = move.dst
       · subst same; simpa [Move.exec] using valueFirst
-      · have hs' : s ∈ known := by simpa [same] using hs
-        rw [Writes.spotValue_apart (dsts := [move.dst]) (by simpa using writesFirst) apart firstIn
-          held defined s (knownIn s hs') (by simpa using same), holds s hs']
+      · have hs' : s ∈ place.known := by simpa [same] using hs
+        rw [Writes.spotValue_apart (dsts := [move.dst]) (by simpa using writesFirst) start.apart
+          firstIn start.held start.defined s (start.knownIn s hs') (by simpa using same),
+          start.holds s hs']
         simp [Move.exec, same]
-    have notRsp := apart.rsp_not_written firstIn
+    have notRsp := start.apart.rsp_not_written firstIn
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at notRsp
-    -- the rest
+    -- the rest, with the first destination known
     obtain ⟨final, runRest, holdsRest, writesRest⟩ :=
-      ih (move.dst :: known) first (move.exec store) (fun m hm => dstsIn m (by simp [hm]))
-        (fun s hs => by
-          simp only [List.mem_cons] at hs
-          rcases hs with rfl | hs
-          · exact dstsIn move (by simp)
-          · exact knownIn s hs)
-        (fun m hm word hw => by
-          rw [writable_of_regions writesFirst.regions]
-          exact writable m (by simp [hm]) word hw)
-        restKnown holdsFirst ((writesFirst.regs .rsp notRsp).trans held)
-        (writesFirst.defined defined)
+      ih { place with known := move.dst :: place.known } first (move.exec store)
+        { apart := start.apart
+          knownIn := fun s hs => by
+            simp only [List.mem_cons] at hs
+            rcases hs with rfl | hs
+            · exact start.dstsIn move (by simp)
+            · exact start.knownIn s hs
+          dstsIn := fun m hm => start.dstsIn m (by simp [hm])
+          writable := fun m hm word hw => by
+            rw [writable_of_regions writesFirst.regions]
+            exact start.writable m (by simp [hm]) word hw
+          holds := holdsFirst
+          held := (writesFirst.regs .rsp notRsp).trans start.held
+          defined := writesFirst.defined start.defined }
+        restKnown
     refine ⟨final, ?_, ?_, ?_⟩
     · simp only [movesCode, List.flatMap_cons, execStraight_append] at runRest ⊢
       rw [runFirst]; exact runRest
@@ -438,71 +472,85 @@ theorem parallelMove_seq {temp scratch : Reg} {moves : List Move} {code : List I
     simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at ran
     exact ⟨seq, rfl, ran.symm⟩
 
-/-- **The parallel move runs on the machine.** When `parallelMove` gives code for moves with
-distinct destinations, none of them the temporary, between spots of a set laid out as
-`SpotsApart` says, reading spots that hold their words, the code leaves every destination
-holding its source's word from before, every other known spot but the temporary holding its
-word, and writes nothing but the destinations, the temporary and the scratch register. -/
-theorem parallelMove_runs {temp scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
-    (apart : SpotsApart scratch rspValue spots) (tempIn : Spot.reg temp ∈ spots)
-    (moves : List Move) (code : List Instr) (ran : parallelMove temp scratch moves = .ok code)
-    (distinct : (moves.map (·.dst)).Nodup) (noTemp : ∀ m ∈ moves, m.dst ≠ .reg temp)
-    (dstsIn : ∀ m ∈ moves, m.dst ∈ spots) (known : List Spot) (knownIn : ∀ s ∈ known, s ∈ spots)
-    (srcsKnown : ∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ known)
-    (state : MachState) (store : Spot → BitVec 64)
-    (writable : ∀ m ∈ moves, ∀ word, m.dst = .mem word →
-      state.mem.writable (wordAddr rspValue word) 8 = true)
-    (holds : SpotsHold state store known) (held : state.regs .rsp = some rspValue)
-    (defined : ∀ a, state.undef a = false) :
-    ∃ final, execStraight code state = some final ∧
-      (∀ m ∈ moves, final.spotValue m.dst = some (m.src.eval store)) ∧
-      (∀ s ∈ known, s ∉ moves.map (·.dst) → s ≠ .reg temp →
-        final.spotValue s = some (store s)) ∧
-      Writes (scratch :: temp :: (moves.map (·.dst)).flatMap Spot.regs)
-        ((moves.map (·.dst)).flatMap (Spot.words rspValue)) state final := by
-  -- the guards of `parallelMove` pass, and the code is that of the ordered moves
+/-- A set of moves that `parallelMove` makes at once: the temporary is one of the spots, the
+destinations are distinct and none is the temporary, and every source is known. This is
+proof-only evidence. -/
+structure ParallelOk (place : MoveSpots) (moves : List Move) : Prop where
+  /-- the temporary is one of the spots -/
+  tempIn : Spot.reg place.temp ∈ place.spots
+  /-- the destinations are distinct -/
+  distinct : (moves.map (·.dst)).Nodup
+  /-- no destination is the temporary -/
+  noTemp : ∀ m ∈ moves, m.dst ≠ .reg place.temp
+  /-- every source is known -/
+  srcsKnown : ∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ place.known
+
+/-- What a parallel move leaves: every destination holds its source's word from before, every
+other known spot but the temporary holds its word, and only the destinations, the temporary and
+the scratch register are written. This is proof-only evidence. -/
+structure ParallelDone (place : MoveSpots) (moves : List Move) (store : Spot → BitVec 64)
+    (state final : MachState) : Prop where
+  /-- every destination holds its source's word -/
+  dsts : ∀ m ∈ moves, final.spotValue m.dst = some (m.src.eval store)
+  /-- every other known spot but the temporary holds its word -/
+  others : ∀ s ∈ place.known, s ∉ moves.map (·.dst) → s ≠ .reg place.temp →
+    final.spotValue s = some (store s)
+  /-- only the destinations, the temporary and the scratch register are written -/
+  writes : Writes (place.scratch :: place.temp :: (moves.map (·.dst)).flatMap Spot.regs)
+    ((moves.map (·.dst)).flatMap (Spot.words place.rsp)) state final
+
+/-- **The ordered moves of a parallel move run on the machine.** The sequence `parallelMoveGo`
+orders from the moves a parallel move keeps leaves the state `ParallelDone` describes, through
+the scratch register of the spots. -/
+theorem parallelMoveGo_runs (place : MoveSpots) (moves : List Move) (ok : ParallelOk place moves)
+    {seq : List Move}
+    (hgo : parallelMoveGo place.temp
+      (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
+      (moves.filter fun move => !move.src.reads move.dst) = .ok seq)
+    {state : MachState} {store : Spot → BitVec 64} (start : MovesStart place moves state store) :
+    ∃ final, execStraight (movesCode place.scratch seq) state = some final ∧
+      ParallelDone place moves store state final := by
   let kept := moves.filter fun move => !move.src.reads move.dst
   have keptIn : ∀ m ∈ kept, m ∈ moves := fun m hm => (List.mem_filter.mp hm).1
-  obtain ⟨seq, hgo, rfl⟩ := parallelMove_seq ran
-  have keptDistinct : (kept.map (·.dst)).Nodup := distinct.sublist (List.filter_sublist.map _)
-  have done := parallelMoveGo_correct temp _ kept seq store keptDistinct
-    (fun m hm => noTemp m (keptIn m hm)) hgo
-  obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ := parallelMoveGo_reads temp _ kept seq known hgo
-    (fun m hm => srcsKnown m (keptIn m hm))
-  have seqDst : ∀ m ∈ seq, (∃ m' ∈ moves, m'.dst = m.dst) ∨ m.dst = .reg temp := by
+  have keptDistinct : (kept.map (·.dst)).Nodup := ok.distinct.sublist (List.filter_sublist.map _)
+  have done := parallelMoveGo_correct place.temp _ kept seq store keptDistinct
+    (fun m hm => ok.noTemp m (keptIn m hm)) hgo
+  obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ := parallelMoveGo_reads place.temp _ kept seq place.known
+    hgo (fun m hm => ok.srcsKnown m (keptIn m hm))
+  have seqDst : ∀ m ∈ seq, (∃ m' ∈ moves, m'.dst = m.dst) ∨ m.dst = .reg place.temp := by
     intro m hm
     rcases dstsSeq m hm with h | h
     · simp only [List.mem_map] at h
       obtain ⟨m', hm', e⟩ := h
       exact .inl ⟨m', keptIn m' hm', e⟩
     · exact .inr h
-  obtain ⟨final, run, holdsFinal, writes⟩ := movesCode_runs apart seq known state store
-    (fun m hm => by
-      rcases seqDst m hm with ⟨m', hm', e⟩ | e
-      · exact e ▸ dstsIn m' hm'
-      · exact e ▸ tempIn)
-    knownIn
-    (fun m hm word hw => by
-      rcases seqDst m hm with ⟨m', hm', e⟩ | e
-      · exact writable m' hm' word (e.trans hw)
-      · rw [hw] at e; cases e)
-    knownSeq holds held defined
+  obtain ⟨final, run, holdsFinal, writes⟩ := movesCode_runs place seq state store
+    { start with
+      dstsIn := fun m hm => by
+        rcases seqDst m hm with ⟨m', hm', e⟩ | e
+        · exact e ▸ start.dstsIn m' hm'
+        · exact e ▸ ok.tempIn
+      writable := fun m hm word hw => by
+        rcases seqDst m hm with ⟨m', hm', e⟩ | e
+        · exact start.writable m' hm' word (e.trans hw)
+        · rw [hw] at e; cases e }
+    knownSeq
   -- a known spot that no kept move writes keeps its word
-  have keepsOthers : ∀ s ∈ known, s ∉ kept.map (·.dst) → s ≠ .reg temp →
+  have keepsOthers : ∀ s ∈ place.known, s ∉ kept.map (·.dst) → s ≠ .reg place.temp →
       final.spotValue s = some (store s) := by
     intro s hs notDst notTemp
     rw [holdsFinal s (by simp [hs]), done.others s notDst notTemp]
-  refine ⟨final, run, fun m hm => ?_, fun s hs notDst notTemp =>
-    keepsOthers s hs (fun h => notDst ((List.filter_sublist.map _).subset h)) notTemp, ?_⟩
+  refine ⟨final, run, ⟨fun m hm => ?_, fun s hs notDst notTemp =>
+    keepsOthers s hs (fun h => notDst ((List.filter_sublist.map _).subset h)) notTemp, ?_⟩⟩
   · by_cases selfMove : m.src.reads m.dst = true
     · -- a move of a spot to itself was dropped, and no other move writes the spot
       have srcIs := (Src.reads_iff _ _).mp selfMove
-      rw [srcIs, keepsOthers m.dst (srcsKnown m hm _ srcIs) ?_ (noTemp m hm)]
+      rw [srcIs, keepsOthers m.dst (ok.srcsKnown m hm _ srcIs) ?_ (ok.noTemp m hm)]
       · rfl
       · intro h
         simp only [List.mem_map] at h
         obtain ⟨m', hm', e⟩ := h
-        have := nodup_map_inj distinct (keptIn m' hm') hm e
+        have := nodup_map_inj ok.distinct (keptIn m' hm') hm e
         subst this
         simp [kept, selfMove] at hm'
     · have hk : m ∈ kept := List.mem_filter.mpr ⟨hm, by simpa using selfMove⟩
@@ -519,6 +567,18 @@ theorem parallelMove_runs {temp scratch : Reg} {rspValue : BitVec 64} {spots : L
       rcases seqDst m hm with ⟨m', hm', e⟩ | e
       · exact ⟨_, ⟨m', hm', e⟩, hw⟩
       · rw [e] at hw; simp [Spot.words] at hw
+
+/-- **The parallel move runs on the machine.** When `parallelMove` gives code for a set of moves
+it can make at once, between spots laid out as `SpotsApart` says, the code leaves every
+destination holding its source's word from before, every other known spot but the temporary
+holding its word, and writes nothing but the destinations, the temporary and the scratch
+register. -/
+theorem parallelMove_runs (place : MoveSpots) (moves : List Move) (ok : ParallelOk place moves)
+    {state : MachState} {store : Spot → BitVec 64} (start : MovesStart place moves state store)
+    {code : List Instr} (ran : parallelMove place.temp place.scratch moves = .ok code) :
+    ∃ final, execStraight code state = some final ∧ ParallelDone place moves store state final := by
+  obtain ⟨seq, hgo, rfl⟩ := parallelMove_seq ran
+  exact parallelMoveGo_runs place moves ok hgo start
 
 /-! ## Pushes -/
 
@@ -936,13 +996,14 @@ theorem wordAddr_nat (rspValue : BitVec 64) (d : Nat) :
     apply BitVec.eq_of_toNat_eq; simp
   simp [wordAddr, this, BitVec.toNat_add]
 
-/-- Registers other than `rsp` and `r11`, and words of the frame, are spots laid out as
+/-- Registers other than `rsp` and the scratch register, and words of the frame, are spots laid out as
 `SpotsApart` says. Two words at different displacements below `2^31` do not overlap even when
 one of them wraps around the end of the address space. -/
-theorem SpotsApart.frame (rspValue : BitVec 64) (spots : List Spot)
-    (regs : ∀ r, Spot.reg r ∈ spots → r ≠ .rsp ∧ r ≠ .r11)
-    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) : SpotsApart .r11 rspValue spots where
-  scratchNotRsp := by decide
+theorem SpotsApart.frame {scratch : Reg} (rspValue : BitVec 64) (spots : List Spot)
+    (regs : ∀ r, Spot.reg r ∈ spots → r ≠ .rsp ∧ r ≠ scratch)
+    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) (scratchOk : scratch ≠ .rsp := by decide) :
+    SpotsApart scratch rspValue spots where
+  scratchNotRsp := scratchOk
   regs := regs
   base m h := (mems m h).1
   apart m m' h h' ne := by
@@ -1125,7 +1186,7 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
     intro s hs; simpa [known, params] using hs
   -- the spots are laid out as the frame lays them out
   have apart : SpotsApart .r11 body spots := by
-    apply SpotsApart.frame
+    refine SpotsApart.frame _ _ ?_ ?_
     · intro r hr
       simp only [spots, List.mem_append, List.mem_singleton] at hr
       rcases hr with (hr | hr) | hr
@@ -1174,43 +1235,49 @@ theorem params_run (fn : Lin.Fn (Loc Reg)) (paramCode : List Instr)
     exact ⟨i, hi', paramMoves_getElem _ _ i hi (by simpa [params] using hi')⟩
   have dstParam : ∀ m ∈ paramMoves (Frame.ofFn fn) params, m.dst ∈ params := by
     intro m hm; rw [← paramMoves_dsts (Frame.ofFn fn) params]; exact List.mem_map_of_mem hm
-  obtain ⟨mach, run, dsts, -, writes⟩ := parallelMove_runs apart (by simp [spots])
-    (paramMoves (Frame.ofFn fn) params) paramCode ran
-    (by rw [paramMoves_dsts]; exact allDistinct_nodup distinct)
-    (fun m hm e => by
-      obtain ⟨loc, hloc, e'⟩ := paramSpot _ (dstParam m hm)
-      exact ((spot_ok fn loc (locs loc hloc) stackFits).1 _ (e'.trans e)).2.2 rfl)
-    (fun m hm => by simp [spots, dstParam m hm])
-    known (fun s hs => by simp [spots, hs])
-    (fun m hm s hs => by
-      obtain ⟨i, hi, rfl⟩ := moveAt m hm
-      cases hs
-      exact List.mem_map_of_mem (List.mem_range.mpr (by simpa [params] using hi)))
-    head store
-    (fun m hm word hw => by
-      obtain ⟨loc, hloc, e⟩ := paramSpot _ (dstParam m hm)
-      cases loc with
-      | reg r => simp [SelCtx.spot] at e; rw [← e] at hw; cases hw
-      | stack n =>
-        simp only [ctx, SelCtx.spot] at e
-        rw [← e] at hw
-        cases hw
-        have slot : n < (Frame.ofFn fn).spillSlots := by
-          simpa [locOk, Frame.ofFn] using locs _ hloc
-        have below := (Frame.ofFn fn).spill_below_data n slot
-        have dataBelow := (Frame.ofFn fn).data_below_saved
-        have bodyBelow : (Frame.ofFn fn).bodyBytes ≤ (Frame.ofFn fn).stackBytes := by
-          simp only [Frame.stackBytes, Frame.rbpOffset]; omega
-        rw [writable_of_regions (mem := entry.mem) (by rw [done.mem]; simp)]
-        simp only [Frame.spillMem]
-        rw [wordAddr_nat]
-        simp only [body, BitVec.toNat_ofNat]
-        simp only [show (SelCtx.ofFn fn).frame = Frame.ofFn fn from rfl]
-        rw [Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes < 2 ^ 64 by omega),
-          Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes +
-            (Frame.ofFn fn).spillOffset n < 2 ^ 64 by omega)]
-        exact Memory.writable_sub room.2 (by omega) (by omega))
-    holds held done.defined
+  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := body, spots, known }
+  obtain ⟨mach, run, ⟨dsts, -, writes⟩⟩ := parallelMove_runs place
+    (paramMoves (Frame.ofFn fn) params)
+    { tempIn := by simp [place, spots]
+      distinct := by rw [paramMoves_dsts]; exact allDistinct_nodup distinct
+      noTemp := fun m hm e => by
+        obtain ⟨loc, hloc, e'⟩ := paramSpot _ (dstParam m hm)
+        exact ((spot_ok fn loc (locs loc hloc) stackFits).1 _ (e'.trans e)).2.2 rfl
+      srcsKnown := fun m hm s hs => by
+        obtain ⟨i, hi, rfl⟩ := moveAt m hm
+        cases hs
+        exact List.mem_map_of_mem (List.mem_range.mpr (by simpa [params] using hi)) }
+    (state := head) (store := store)
+    { apart := apart
+      knownIn := fun s hs => by simp [place, spots, hs]
+      dstsIn := fun m hm => by simp [place, spots, dstParam m hm]
+      holds := holds
+      held := held
+      defined := done.defined
+      writable := fun m hm word hw => by
+        obtain ⟨loc, hloc, e⟩ := paramSpot _ (dstParam m hm)
+        cases loc with
+        | reg r => simp [SelCtx.spot] at e; rw [← e] at hw; cases hw
+        | stack n =>
+          simp only [ctx, SelCtx.spot] at e
+          rw [← e] at hw
+          cases hw
+          have slot : n < (Frame.ofFn fn).spillSlots := by
+            simpa [locOk, Frame.ofFn] using locs _ hloc
+          have below := (Frame.ofFn fn).spill_below_data n slot
+          have dataBelow := (Frame.ofFn fn).data_below_saved
+          have bodyBelow : (Frame.ofFn fn).bodyBytes ≤ (Frame.ofFn fn).stackBytes := by
+            simp only [Frame.stackBytes, Frame.rbpOffset]; omega
+          rw [writable_of_regions (mem := entry.mem) (by rw [done.mem]; simp)]
+          simp only [Frame.spillMem]
+          rw [wordAddr_nat]
+          simp only [place, body, BitVec.toNat_ofNat]
+          simp only [show (SelCtx.ofFn fn).frame = Frame.ofFn fn from rfl]
+          rw [Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes < 2 ^ 64 by omega),
+            Nat.mod_eq_of_lt (show rsp.toNat + 8 - (Frame.ofFn fn).stackBytes +
+              (Frame.ofFn fn).spillOffset n < 2 ^ 64 by omega)]
+          exact Memory.writable_sub room.2 (by omega) (by omega) }
+    ran
   refine ⟨mach, run, fun i h h' => ?_,
     writes.mono (fun r hr => by simpa [paramMoves_dsts, params, ctx] using hr)
       (fun w hw => by simpa [paramMoves_dsts, params, ctx] using hw),
@@ -1510,12 +1577,24 @@ theorem RspIn.widen {low high low' : Nat} {state : MachState} (h : RspIn low hig
   obtain ⟨r, hr, lo, hi⟩ := h; exact ⟨r, hr, by omega, hi⟩
 
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
-selected instructions run the prologue to the start of the first pattern, with `rsp` between the
-body's and the return address's before each instruction, in a state that agrees with Lin's entry
-state. The head of the prologue pushes `rbp` and the saved registers, which `EntryOk` says hold
-values, the parameter moves place the argument words, and `entry_agrees` checks each part of
-`Agrees`. -/
-theorem selectEntry : SelectEntry.Statement := by
+selected instructions run the prologue to the start of the first pattern, in a state that agrees
+with Lin's entry state on the caller's memory with the machine's bytes in the data block. -/
+theorem selectEntry :
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (env : MachEnv) (calls : CallEnv 64)
+    (junk : Nat → Loc Reg → Word 64) (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat)
+    (args : List (BitVec 64)) (linMem : Memory) (callerHidden : Nat → Bool)
+    (lin : Lin.State (Loc Reg) 64),
+    select fn = .ok instrs → (Frame.ofFn fn).stackBytes ≤ need →
+    EntryOk entry.rip.toNat args retAddr need entry rsp →
+    MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a) →
+    (∀ addr, entry.undef addr = false) →
+    let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden
+    let setting := frameSetting env calls fn frameAt junk
+    fn.entry setting args
+      (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
+        some lin →
+    ∃ mach : MachState, CodeStepsIn instrs frameAt.low frameAt.top 0 entry (patternStart fn 0) mach ∧
+      Agrees (SelCtx.ofFn fn) frameAt lin mach := by
   intro fn instrs env calls junk entry rsp retAddr need args linMem callerHidden lin hsel hneed ok
     view defined frameAt setting hlin
   have selOk := select_ok hsel

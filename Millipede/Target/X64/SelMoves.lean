@@ -179,32 +179,4 @@ theorem parallelMoveGo_correct (temp : Reg) :
             rw [done.others spot (dstsSame ▸ notDst) notTemp]
             simp [Move.exec, copy, notTemp]
 
-/-- What `parallelMove` returns is the code of a sequence of moves that achieves at once every
-move whose source is not its own destination. -/
-theorem parallelMove_correct (temp scratch : Reg) (moves : List Move) (code : List Instr)
-    (store : Spot → BitVec 64) (ran : parallelMove temp scratch moves = .ok code) :
-    ∃ seq : List Move, code = movesCode scratch seq ∧
-      MovesDone temp store (moves.filter fun move => !move.src.reads move.dst)
-        (execMoves store seq) := by
-  simp only [parallelMove] at ran
-  split at ran
-  · simp at ran
-  · rename_i distinct
-    split at ran
-    · simp at ran
-    · rename_i noScratch
-      split at ran
-      · simp at ran
-      · cases hgo : parallelMoveGo temp _ (moves.filter fun move => !move.src.reads move.dst) with
-        | error _ => rw [hgo] at ran; simp [Functor.map, Except.map] at ran
-        | ok seq =>
-          rw [hgo] at ran
-          simp only [Functor.map, Except.map, Except.ok.injEq] at ran
-          refine ⟨seq, ran.symm, parallelMoveGo_correct temp _ _ seq store ?_ ?_ hgo⟩
-          · exact allDistinct_nodup (by simpa using distinct)
-          · intro move hm same
-            simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true] at noScratch
-            have := noScratch move hm
-            simp [same, Spot.isReg] at this
-
 end Millipede.X64

@@ -1,15 +1,16 @@
 module
 
-public import Millipede.Target.X64.SelRunsIn
+public import Millipede.Target.X64.SelSyscall
+public import Millipede.Target.X64.SelReturn
 
 /-!
-# The pieces of selection compose
+# Selection is correct
 
-`select_of_pieces` proves that `SelectEntry.Statement`, `SelectStep.Statement`,
-`SelectCall.Statement` and `SelectReturn.Statement` give `Select.Statement`. The proof follows Lin's run from its entry to its `ret`. The prologue
-runs by `SelectEntry`, and then `run_composes` takes one Lin instruction at a time: a straight
-instruction's pattern runs on the machine by `SelectStep` and `CodeStepsIn.machine`, a call or a
-system call by `SelectCall`, and the `ret` by `SelectReturn`. Along the way the machine state
+`select_correct` proves `SelectCorrect`, which says that a selected function realises its Lin
+meaning. The proof follows Lin's run from its entry to its `ret`. The prologue runs by
+`selectEntry`, and then `run_composes` takes one Lin instruction at a time: a straight
+instruction's pattern runs on the machine by `selectStep` and `CodeStepsIn.machine`, a call or a
+system call by `select_call`, and the `ret` by `selectReturn`. Along the way the machine state
 agrees with Lin's, sits at the address of the next pattern, keeps its code placed and keeps `rsp`
 in the call's stack.
 
@@ -61,25 +62,6 @@ theorem assemble_offset_zero {instrs : List Instr} {asm : AsmOut}
     · cases h
       exact assembleUnchecked_offset_zero instrs asm hout
     · cases h
-
-/-- Agreement does not depend on `rip`. -/
-theorem Agrees.withRip {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (hagree : Agrees ctx frameAt lin mach) (rip : BitVec 64) :
-    Agrees ctx frameAt lin { mach with rip } := by
-  cases hagree
-  constructor <;> assumption
-
-/-- In an agreeing state `rsp` is the body's, which lies in the call's stack. -/
-theorem Agrees.rspIn {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
-    {mach : MachState} (hagree : Agrees ctx frameAt lin mach) :
-    RspIn frameAt.low frameAt.top mach :=
-  ⟨frameAt.rsp, hagree.rsp, hagree.stackWritable.1, by have := hagree.frameTop; omega⟩
-
-/-- An early exit stays one against an outcome whose events extend the outcome's. -/
-theorem ExitedEarly.extend {outcome outcome' : CallOutcome 64} {final : MachState}
-    (hexit : ExitedEarly outcome final) (hworld : outcome.world <+: outcome'.world) :
-    ExitedEarly outcome' final :=
-  ⟨hexit.ended, hexit.eventsPrefix.trans hworld, hexit.lastExits⟩
 
 /-! ## Lin's events only grow -/
 
@@ -169,40 +151,58 @@ theorem step_running_kind {setting : Lin.Setting (Loc Reg) 64} {code : List (Lin
 
 /-! ## The run -/
 
+/-- One run of a placed selected function from an entry under the C convention: the entry state,
+`rsp` and the return address there, the argument words, the addresses the caller hides, and the
+junk words of Lin's setting. This is data. -/
+structure EntryRun where
+  /-- the machine state at the entry -/
+  entry : MachState
+  /-- `rsp` at the entry, at the return address -/
+  rsp : BitVec 64
+  /-- the return address -/
+  retAddr : BitVec 64
+  /-- the argument words -/
+  args : List (BitVec 64)
+  /-- the addresses the caller hides from Lin -/
+  callerHidden : Nat → Bool
+  /-- the words Lin's setting gives the locations a call destroys -/
+  junk : Nat → Loc Reg → Word 64
+
+/-- The frame the entry of a run places. -/
+def EntryRun.frameAt (image : SelImage) (run : EntryRun) : FrameAt :=
+  FrameAt.ofEntry (Frame.ofFn image.fn) run.entry run.rsp (stackNeed image.placement image.fn)
+    run.callerHidden
+
 /-- **Lin's run from an agreeing state is the machine's.** From a machine state that agrees with
 a running Lin state, at the address of its next pattern and with the code placed, a run of Lin
 that returns `last` is answered by a run of the machine that returns as `ExitOk` says with what
 the caller sees of `last`, or ends the process on the way, and keeps `rsp` in the call's stack.
 
-The proof is an induction over the number of Lin's steps. Each step is answered by the piece for
-its kind of instruction, and the state it reaches agrees again and sits at the next pattern, with
-the code still placed because no machine step writes a byte that may not be written. -/
-theorem run_composes (stepPiece : SelectStep.Statement) (callPiece : SelectCall.Statement)
-    (returnPiece : SelectReturn.Statement)
-    {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {asm : AsmOut} {env : MachEnv}
-    {placement : Placement} {calls : CallEnv 64} {bytes : List UInt8}
-    (placed : SelPlaced fn instrs asm env placement calls)
-    (hpatch : patchedBytes placement asm = some bytes)
-    (hpiece : ⟨placement.codeBase, bytes⟩ ∈ placement.code)
-    {entry : MachState} {rsp retAddr : BitVec 64} {args : List (BitVec 64)}
-    {callerHidden : Nat → Bool} {junk : Nat → Loc Reg → Word 64}
-    (hentry : EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp)
-    {frameAt : FrameAt}
-    (hframe : FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) callerHidden =
-      frameAt)
+The proof is an induction over the number of Lin's steps. Each step is answered by `selectStep`,
+`select_call` or `selectReturn` for its kind of instruction, and the state it reaches agrees again
+and sits at the next pattern, with the code still placed because no machine step writes a byte
+that may not be written. -/
+theorem run_composes (image : SelImage) (placed : SelPlaced image) (run : EntryRun)
+    (hentry : EntryOk run.entry.rip.toNat run.args run.retAddr
+      (stackNeed image.placement image.fn) run.entry run.rsp)
     {last out : Lin.Returned 64}
-    (hleave : Lin.Config.leave (L := Loc Reg) (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset)
-      (Frame.ofFn fn).dataBytes (.returned last) = .returned out) :
+    (hleave : Lin.Config.leave (L := Loc Reg)
+      ((run.frameAt image).rsp.toNat + (Frame.ofFn image.fn).dataOffset)
+      (Frame.ofFn image.fn).dataBytes (.returned last) = .returned out) :
     ∀ (count : Nat) (lin : Lin.State (Loc Reg) 64) (mach : MachState),
-      CodeIn env mach.mem placement.code → Agrees (SelCtx.ofFn fn) frameAt lin mach →
-      mach.rip = patternAddr placement asm fn lin.pc →
-      Lin.runSteps (frameSetting env calls fn frameAt junk) fn.code count (.running lin) =
-        some (.returned last) →
-      ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
-        (ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final ∨
-          ExitedEarly out.outcome final) ∧
-        RspWithin env mach steps frameAt.low frameAt.top := by
-  subst hframe
+      CodeIn image.env mach.mem image.placement.code →
+      Agrees (SelCtx.ofFn image.fn) (run.frameAt image) lin mach →
+      mach.rip = patternAddr image.placement image.asm image.fn lin.pc →
+      Lin.runSteps (frameSetting image.env image.calls image.fn (run.frameAt image) run.junk)
+        image.fn.code count (.running lin) = some (.returned last) →
+      ∃ (steps : Nat) (final : MachState), stepN image.env steps mach = some final ∧
+        (ExitOk run.entry run.rsp run.retAddr (stackNeed image.placement image.fn) run.callerHidden
+          out.outcome final ∨ ExitedEarly out.outcome final) ∧
+        RspWithin image.env mach steps (run.frameAt image).low (run.frameAt image).top := by
+  obtain ⟨fn, instrs, asm, env, placement, calls⟩ := image
+  obtain ⟨entry, rsp, retAddr, args, callerHidden, junk⟩ := run
+  obtain ⟨bytes, hpatch, hpiece⟩ := placed.placed
+  dsimp only [EntryRun.frameAt] at hleave hentry hpatch hpiece ⊢
   intro count
   induction count with
   | zero =>
@@ -219,14 +219,14 @@ theorem run_composes (stepPiece : SelectStep.Statement) (callPiece : SelectCall.
       -- the `ret`: the epilogue returns to the caller
       simp only [Lin.runSteps_returned, Option.some.injEq, Lin.Config.returned.injEq] at hrun
       subst hrun
-      obtain ⟨steps, final, hsteps, hwithin, hexit⟩ := returnPiece fn instrs asm env placement
+      obtain ⟨steps, final, hsteps, hwithin, hexit⟩ := selectReturn fn instrs asm env placement
         calls entry rsp retAddr args callerHidden junk lin mach out placed hentry hcode hagree hrip
         (by rw [hstep, Option.map_some, hleave])
       exact ⟨steps, final, hsteps, .inl hexit, hwithin⟩
     | running lin' =>
     rcases step_running_kind hstep with hstraight | hcall
     · -- a straight instruction: its pattern runs in `stepCode`, and so on the machine
-      obtain ⟨mach', hcodeSteps, hagree'⟩ := stepPiece fn instrs _ env calls junk lin lin' mach
+      obtain ⟨mach', hcodeSteps, hagree'⟩ := selectStep fn instrs _ env calls junk lin lin' mach
         placed.selected hagree hstraight hstep
       obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine placed.assembled hpatch hpiece
         hcodeSteps hcode hagree.running hagree'.rspIn
@@ -241,9 +241,10 @@ theorem run_composes (stepPiece : SelectStep.Statement) (callPiece : SelectCall.
         RspWithin.append hwithinFirst hfirst hwithinRest⟩
     · -- a call or a system call: the machine runs the callee, or ends the process on the way
       have hroom := hentry.stackRoom.1
-      obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ := callPiece fn instrs asm env
-        placement calls _ junk lin lin' mach placed hcode hagree hrip hcall
-        (by simp only [FrameAt.ofEntry]; omega) (by simp only [FrameAt.ofEntry]; omega) hstep
+      obtain ⟨first, mach', hfirst, hwithinFirst, hcase⟩ := select_call
+        ⟨fn, instrs, asm, env, placement, calls⟩ _ lin lin' mach
+        ⟨placed, hcode, hagree, hrip, by simp only [FrameAt.ofEntry]; omega,
+          by simp only [FrameAt.ofEntry]; omega, ⟨junk, hstep⟩⟩ hcall
       rcases hcase with ⟨hrip', hagree'⟩ | hexit
       · obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := ih lin' mach'
           (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) hagree' hrip' hrun
@@ -257,31 +258,31 @@ theorem run_composes (stepPiece : SelectStep.Statement) (callPiece : SelectCall.
 
 /-- The Lin setting of the frame a selected function's entry places is the setting of its meaning:
 the data block is where `dataAddrAt` puts it. -/
-theorem frameSetting_ofEntry (env : MachEnv) (calls : CallEnv 64) (fn : Lin.Fn (Loc Reg))
-    (entry : MachState) (rsp : BitVec 64) (need : Nat) (callerHidden : Nat → Bool)
-    (junk : Nat → Loc Reg → Word 64) (hwrap : rsp.toNat + 8 < 2 ^ 64) :
-    frameSetting env calls fn (FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden) junk =
-      { oracle := env.oracle, syscalls := env.syscalls, calls,
-        dataAddr := dataAddrAt (Frame.ofFn fn) rsp, junk,
+theorem frameSetting_ofEntry (image : SelImage) (run : EntryRun)
+    (hwrap : run.rsp.toNat + 8 < 2 ^ 64) :
+    frameSetting image.env image.calls image.fn (run.frameAt image) run.junk =
+      { oracle := image.env.oracle, syscalls := image.env.syscalls, calls := image.calls,
+        dataAddr := dataAddrAt (Frame.ofFn image.fn) run.rsp, junk := run.junk,
         clobbered := Backend.x64Regs.callClobbers } := by
-  simp only [frameSetting, FrameAt.ofEntry, dataAddrAt, BitVec.toNat_ofNat]
+  simp only [frameSetting, EntryRun.frameAt, FrameAt.ofEntry, dataAddrAt, BitVec.toNat_ofNat]
   rw [Nat.mod_eq_of_lt (by omega)]
 
-/-- **The pieces give selection's correctness.** `SelectEntry`, `SelectStep`, `SelectCall` and
-`SelectReturn` give `Select.Statement`.
+/-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
+its instructions, the patched bytes placed in executable memory realise the function's Lin
+meaning, with the stack `stackNeed` gives, provided the symbols its `call` instructions name
+realise theirs.
 
 From an entry under the C convention, Lin's meaning gives a run from Lin's entry to a `ret`. The
-prologue runs on the machine to the first pattern by `SelectEntry` and `CodeStepsIn.machine`,
+prologue runs on the machine to the first pattern by `selectEntry` and `CodeStepsIn.machine`,
 starting at the function's address because the first instruction is at offset zero, and
 `run_composes` answers the rest of Lin's run. -/
-theorem select_of_pieces : SelectStep.Statement → SelectEntry.Statement →
-    SelectCall.Statement → SelectReturn.Statement → Select.Statement := by
-  intro stepPiece entryPiece callPiece returnPiece
+theorem select_correct : SelectCorrect := by
   intro fn instrs asm env placement bytes calls hsel hasm hpatch hpiece hcallees
   intro entry rsp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
   obtain ⟨junk, out, ⟨⟨count, hrun⟩, -⟩, rfl⟩ := hmeaning
-  have placed : SelPlaced fn instrs asm env placement calls :=
-    ⟨hsel, hasm, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
+  let image : SelImage := ⟨fn, instrs, asm, env, placement, calls⟩
+  let run : EntryRun := ⟨entry, rsp, retAddr, args, hidden, junk⟩
+  have placed : SelPlaced image := ⟨hsel, hasm, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
   -- the entry is at the function's address, which the pieces read off `rip`
   have hwrapCode := (hcode _ hpiece).noWrap
   have hripNat : entry.rip.toNat = placement.codeBase := by
@@ -289,22 +290,24 @@ theorem select_of_pieces : SelectStep.Statement → SelectEntry.Statement →
   have hentryAt : EntryOk entry.rip.toNat args retAddr (stackNeed placement fn) entry rsp :=
     hripNat ▸ hentry
   -- Lin's run from its entry, in the setting of the frame
-  have hsetting := frameSetting_ofEntry env calls fn entry rsp (stackNeed placement fn) hidden
-    junk hentry.noWrap
+  have hsetting := frameSetting_ofEntry image run hentry.noWrap
   simp only [Lin.Fn.run, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hrun
   obtain ⟨lin, hlin, config, hconfig, hleave⟩ := hrun
   rw [← hsetting] at hconfig
-  have hdata : (FrameAt.ofEntry (Frame.ofFn fn) entry rsp (stackNeed placement fn) hidden).rsp.toNat
-      + (Frame.ofFn fn).dataOffset = dataAddrAt (Frame.ofFn fn) rsp := by
+  have hdata : (run.frameAt image).rsp.toNat + (Frame.ofFn fn).dataOffset =
+      dataAddrAt (Frame.ofFn fn) rsp := by
     have := congrArg Lin.Setting.dataAddr hsetting
     exact this
   cases config with
   | running _ => simp [Lin.Config.leave] at hleave
   | returned last =>
   -- the prologue
-  obtain ⟨mach, hprologue, hagree⟩ := entryPiece fn instrs env calls junk entry rsp retAddr
+  obtain ⟨mach, hprologue, hagree⟩ := selectEntry fn instrs env calls junk entry rsp retAddr
     (stackNeed placement fn) args linMem hidden lin hsel (by simp [stackNeed]) hentryAt hview
-    hdefined (by rw [hsetting]; exact hlin)
+    hdefined (by
+      rw [show frameSetting env calls fn (FrameAt.ofEntry (Frame.ofFn fn) entry rsp
+        (stackNeed placement fn) hidden) junk = _ from hsetting]
+      exact hlin)
   obtain ⟨first, hfirst, hwithinFirst⟩ := CodeStepsIn.machine hasm hpatch hpiece hprologue hcode
     hentry.running hagree.rspIn
   have hstart : ({ entry with rip := codeAddr placement asm 0 } : MachState) = entry := by
@@ -316,8 +319,8 @@ theorem select_of_pieces : SelectStep.Statement → SelectEntry.Statement →
     simp only [Lin.Fn.entry, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hlin
     obtain ⟨_, _, _, _, rfl⟩ := hlin
     rfl
-  obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := run_composes stepPiece callPiece returnPiece
-    placed hpatch hpiece hentryAt rfl (by rw [hdata]; exact hleave) count lin _
+  obtain ⟨rest, final, hrest, hend, hwithinRest⟩ := run_composes image placed run hentryAt
+    (by rw [hdata]; exact hleave) count lin _
     (CodeIn.of_kept hcode (MemKept.of_stepN first hfirst)) (hagree.withRip _) (by rw [hpc]; rfl)
     hconfig
   exact ⟨first + rest, final, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest, hend,
