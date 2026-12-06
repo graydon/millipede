@@ -401,6 +401,53 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
   | [], _ :: _, _, _, _, _, _, entry, _, _, _, _
   | _ :: _, [], _, _, _, _, _, entry, _, _, _, _ => by simp [entryCells] at entry
 
+/-- A body's value held at its result's temporary, fresh storage of the data block, is ready to
+be returned from its source: the temporary's bytes, in the free stack, share none with the hidden
+result buffer, which lies outside it. -/
+theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : Alloc} {st : State}
+    {fst : Flat.State width.bits} {dest : Dest} {src : Src} {v : Val}
+    (ready : StoreReady run scope a st fst scope.resultTy dest .fresh)
+    (srcIs : dest = .none ∧ src = .none ∨ (∃ n, dest = .slot n ∧ src = .word (.slot n)) ∨
+      (∃ n, dest = .pair n ∧ src = .pair n) ∨ ∃ t, dest = .mem t 0 ∧ src = .mem t 0)
+    (noneUnit : dest = .none → scope.resultTy = .unit) (unit : scope.resultTy = .unit → v = .unit)
+    (holds : ∀ cell, destCell fst scope.resultTy dest = some cell →
+      Holds width (homeIn run scope) fst cell v)
+    (cls : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result)
+    (below : a.nextSlot ≤ mid.nextSlot) : ReturnReady run scope a mid st fst src v := by
+  have srcBelow : ∀ n ∈ srcSlots src, n < mid.nextSlot := fun n h => by
+    rcases srcIs with ⟨rfl, rfl⟩ | ⟨m, rfl, rfl⟩ | ⟨m, rfl, rfl⟩ | ⟨t, rfl, rfl⟩ <;>
+      have := ready.dest.below n (by simp_all [srcSlots, destSlots]) <;> omega
+  refine ⟨ready.inv, ?_, srcBelow, fun t o bytes hs hr pos => ?_, cls, below⟩
+  · rcases srcIs with ⟨rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨t, rfl, rfl⟩
+    · exact ⟨noneUnit rfl, unit (noneUnit rfl)⟩
+    · simpa [Holds, SrcAt] using holds _ rfl
+    · exact holds _ rfl
+    · obtain ⟨bytes, enc, read⟩ := holds _ rfl
+      have len := Ty.encodeIn_length width _ _ v bytes enc
+      rcases Nat.eq_zero_or_pos (scope.resultTy.size width) with zero | pos
+      · obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (len.trans zero)
+        exact ⟨[], enc, by simp, by simp [Memory.readable], by simp [Memory.readBytes]⟩
+      obtain ⟨fits, writable⟩ := DestOk.room ready pos
+      rw [effectiveAddr_of_fits pos fits] at read
+      exact ⟨bytes, enc, fun _ => len ▸ fits, len ▸ readable_of_writable writable, read⟩
+  · -- the temporary lies in the data block, in the free stack, and the hidden buffer outside it
+    obtain ⟨rfl, rfl⟩ : dest = .mem t 0 ∧ o = 0 := by
+      rcases srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨t', d, h⟩ <;> rw [h] at hs <;>
+        simp_all
+    obtain rfl : bytes = scope.resultTy.size width := by
+      have cls' := cls; rw [ready.inv.scopeWidth] at cls'
+      obtain ⟨-, shape⟩ := ofTy_ok cls'
+      rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> simp_all
+    have noWrap := ready.dest.noWrap _ _ rfl pos
+    obtain ⟨lo, hi, -⟩ := (ready.dest.fresh rfl).2 _ rfl _ rfl pos
+    simp only [destCell, Cell.span, effectiveAddr_ofNat noWrap rfl, Option.some.injEq] at lo hi
+    obtain ⟨-, -, outside, -⟩ := ready.inv.hiddenBuf _ hr
+    have top := Nat.le_trans ready.inv.allocated.top ready.fits
+    refine Decidable.byContradiction fun h => ?_
+    have := (outside (max ((fst.frame.slots t).toNat + 0) run.hidden) (by omega) (by omega)).1
+    rw [ready.inv.runOk.block _ (by omega) (by omega)] at this
+    cases this
+
 /-! ## The function -/
 
 theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f : Core.Fn)
