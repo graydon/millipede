@@ -240,54 +240,14 @@ theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = code'[stat
 /-- A step that keeps running goes to the next instruction or to a label. -/
 theorem step_pc {state' : State L width} (h : step setting code state = some (.running state')) :
     state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc := by
-  -- every instruction but a jump continues at the next index
-  have jump : ∀ l, state.jump code l = some (.running state') →
-      ∃ l, findLabel code l = some state'.pc := by
-    intro l hj
-    simp only [State.jump, Option.map_eq_some_iff, Config.running.injEq] at hj
-    obtain ⟨pc, hpc, rfl⟩ := hj
-    exact ⟨l, hpc⟩
-  have next : ∀ vals, state.next vals = .running state' → state'.pc = state.pc + 1 := by
-    intro vals hn
-    simp only [State.next, Config.running.injEq] at hn
-    subst hn; rfl
-  cases hi : code[state.pc]? with
-  | none => simp [step_none setting hi] at h
-  | some instr =>
-    cases instr with
-    | mov => rw [step_mov setting hi] at h; exact .inl (next _ (Option.some.inj h))
-    | bin => rw [step_bin setting hi] at h; exact .inl (next _ (Option.some.inj h))
-    | frameAddr => rw [step_frameAddr setting hi] at h; exact .inl (next _ (Option.some.inj h))
-    | load =>
-      rw [step_load setting hi, Option.map_eq_some_iff] at h
-      obtain ⟨_, _, hn⟩ := h; exact .inl (next _ hn)
-    | store =>
-      rw [step_store setting hi, Option.map_eq_some_iff] at h
-      obtain ⟨_, _, hn⟩ := h; cases hn; exact .inl rfl
-    | call =>
-      rw [step_call setting hi, Option.bind_eq_some_iff] at h
-      obtain ⟨_, _, h⟩ := h
-      rw [Option.map_eq_some_iff] at h
-      obtain ⟨_, _, hn⟩ := h; cases hn; exact .inl rfl
-    | syscall =>
-      rw [step_syscall setting hi, Option.bind_eq_some_iff] at h
-      obtain ⟨_, _, h⟩ := h
-      rw [Option.map_eq_some_iff] at h
-      obtain ⟨_, _, hn⟩ := h; cases hn; exact .inl rfl
-    | label => rw [step_label setting hi] at h; exact .inl (next _ (Option.some.inj h))
-    | tick => rw [step_tick setting hi] at h; cases h; exact .inl rfl
-    | jmp => rw [step_jmp setting hi] at h; exact .inr (jump _ h)
-    | jnz =>
-      rw [step_jnz setting hi] at h
-      split at h
-      · exact .inr (jump _ h)
-      · exact .inl (next _ (Option.some.inj h))
-    | jcmp =>
-      rw [step_jcmp setting hi] at h
-      split at h
-      · exact .inr (jump _ h)
-      · exact .inl (next _ (Option.some.inj h))
-    | ret => rw [step_ret setting hi] at h; cases h
+  unfold step at h
+  split at h
+  · simp at h
+  · repeat' split at h
+    all_goals simp only [State.next, State.jump, Option.map_eq_some_iff, Option.some.injEq,
+      Config.running.injEq, reduceCtorEq] at h
+    all_goals (try split at h) <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq,
+      Config.running.injEq] at h) <;> grind
 
 end Step
 
