@@ -81,12 +81,6 @@ theorem ExitedEarly.extend {outcome outcome' : CallOutcome 64} {final : MachStat
     ExitedEarly outcome' final :=
   ⟨hexit.ended, hexit.eventsPrefix.trans hworld, hexit.lastExits⟩
 
-/-- An early exit depends only on the outcome's events. -/
-theorem ExitedEarly.ofWorld {outcome outcome' : CallOutcome 64} {final : MachState}
-    (exit : ExitedEarly outcome final) (world : outcome.world = outcome'.world) :
-    ExitedEarly outcome' final :=
-  exit.extend (world ▸ List.prefix_refl _)
-
 /-- A run that keeps `rsp` in bounds keeps it in wider bounds. -/
 theorem RspWithin.widen {env : MachEnv} {state : MachState} {steps low high low' high' : Nat}
     (within : RspWithin env state steps low high) (lowLe : low' ≤ low) (highLe : high ≤ high') :
@@ -128,18 +122,10 @@ theorem call_symbolAddr {instrs : List Instr} {asm : AsmOut} {placement : Placem
     {bytes : List UInt8} {index : Nat} {sym : String} (assembled : assemble instrs = .ok asm)
     (patched : patchedBytes placement asm = some bytes)
     (hget : instrs[index]? = some (.call sym)) : ∃ addr, placement.symbolAddr sym = some addr := by
-  have layout := asm.layout_of_holds instrs (assemble_holds instrs asm assembled)
-  let r : AsmReloc :=
-    { offset := asm.offsets.getD index 0 + 1, symbol := sym, kind := .pc32, addend := -4 }
-  have hrmem : r ∈ asm.relocs := by
-    rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
-    exact ⟨(.call sym, index), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt, r]⟩
   rw [patchedBytes_eq] at patched
-  obtain ⟨current, out, hpatch⟩ := foldlM_some_mem _ asm.relocs asm.bytes bytes patched r hrmem
-  simp only [patchStep] at hpatch
-  cases haddr : placement.symbolAddr sym with
-  | none => simp [r, haddr] at hpatch
-  | some addr => exact ⟨addr, rfl⟩
+  obtain ⟨current, out, hpatch⟩ := foldlM_some_mem _ asm.relocs asm.bytes bytes patched _
+    ((asm.layout_of_holds instrs (assemble_holds instrs asm assembled)).call_reloc hget)
+  cases haddr : placement.symbolAddr sym <;> simp_all [patchStep]
 
 /-! ## The pattern -/
 
@@ -543,6 +529,22 @@ theorem resultMoves_dsts {dsts : List Spot} (few : dsts.length ≤ resultRegs.le
   intro j h h'
   simp only [List.getElem_map, resultMoves_getElem]
 
+/-- A spill slot of a location selection accepts is at `rsp` plus its offset, and may be written. -/
+theorem spill_addr {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {state : MachState}
+    (inFrame : InFrame (SelCtx.ofFn fn) frameAt state) {n : Nat} (ok : locOk fn (.stack n) = true) :
+    wordAddr frameAt.rsp ((Frame.ofFn fn).spillMem n) =
+        frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n ∧
+      state.mem.writable (frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n) 8 = true := by
+  simp only [locOk, decide_eq_true_eq] at ok
+  have : (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).dataOffset ∧
+      (Frame.ofFn fn).dataOffset ≤ (Frame.ofFn fn).stackBytes := spill_fits fn ok
+  have : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes < 2 ^ 64 := inFrame.noWrap
+  refine ⟨?_, (inFrame.word (offset := (Frame.ofFn fn).spillOffset n)
+    (show (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2⟩
+  rw [show (Frame.ofFn fn).spillMem n =
+    { base := .rsp, disp := (((Frame.ofFn fn).spillOffset n : Nat) : Int) } from rfl, wordAddr_nat,
+    Nat.mod_eq_of_lt (by omega)]
+
 /-- The state after a callee returns is ready for the result moves: it is in the frame, the
 destinations are distinct locations selection accepts, and the result words are in `rax` and
 `rdx`. This is proof-only evidence. -/
@@ -566,68 +568,61 @@ structure ResultsReady (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (final : Mach
 the result words leaves each in its destination's spot, writing only the scratch registers and
 the destinations. -/
 theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : MachState}
-    {dsts : List (Loc Reg)} {results : List (BitVec 64)} (ready : ResultsReady fn frameAt final dsts results)
-    {code : List Instr}
+    {dsts : List (Loc Reg)} {outcome : CallOutcome 64}
+    (ready : ResultsReady fn frameAt final dsts outcome.results) {code : List Instr}
     (hcode : parallelMove .r10 .r11 (resultMoves (dsts.map (SelCtx.ofFn fn).spot)) = .ok code) :
     ∃ after, execStraight code final = some after ∧
-      (∀ j (h : j < dsts.length) (h' : j < results.length),
-        after.spotValue ((SelCtx.ofFn fn).spot dsts[j]) = some results[j]) ∧
-      Writes (.r11 :: .r10 :: dsts.flatMap locRegs)
-        (dsts.flatMap ((SelCtx.ofFn fn).locWords frameAt.rsp)) final after := by
+      ResultsMoved fn frameAt dsts outcome final after := by
   let ctx := SelCtx.ofFn fn
   let spots : List Spot := dsts.map ctx.spot ++ [.reg .rax, .reg .rdx, .reg .r10]
-  let known : List Spot := (resultRegs.take dsts.length).map Spot.reg
   have few := ready.count.2
-  have noWrap : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes < 2 ^ 64 := ready.inFrame.noWrap
+  have count := ready.count.1
+  have dstsEq := resultMoves_dsts (dsts := dsts.map ctx.spot) (by simpa using few)
   have apart : SpotsApart .r11 frameAt.rsp spots := by
-    refine SpotsApart.frame _ _ ?_ ?_
-    · intro r hr
-      simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
+    refine SpotsApart.frame _ _ (fun r hr => ?_) (fun m hm => ?_)
+    · simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
         or_false] at hr
       rcases hr with ⟨l, hl, e⟩ | e | e | e
       · have := (spot_ok fn l (ready.ok l hl) ready.fits).1 r e; exact ⟨this.1, this.2.1⟩
       all_goals cases e; decide
-    · intro m hm
-      simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
+    · simp only [spots, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
         or_false] at hm
       rcases hm with ⟨l, hl, e⟩ | e | e | e
       · exact (spot_ok fn l (ready.ok l hl) ready.fits).2 m e
       all_goals cases e
-  let store : Spot → BitVec 64 := fun s => (final.spotValue s).getD 0
   have moveAt : ∀ m ∈ resultMoves (dsts.map ctx.spot), ∃ j, ∃ h : j < dsts.length,
       m = ⟨ctx.spot dsts[j], .loc (.reg (resultRegs[j]'(by omega)))⟩ := by
     intro m hm
     obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hm
     have hj' : j < dsts.length := by simp [resultMoves] at hj; omega
     exact ⟨j, hj', by rw [resultMoves_getElem]; simp⟩
-  have resultIn : ∀ j (h : j < resultRegs.length), Spot.reg resultRegs[j] ∈ spots := by
-    intro j h
-    simp only [spots, List.mem_append, List.mem_cons]
-    match j, h with
-    | 0, _ => simp [resultRegs]
-    | 1, _ => simp [resultRegs]
-  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
+  have knownAt : ∀ s ∈ (resultRegs.take dsts.length).map Spot.reg, ∃ j, ∃ h : j < dsts.length,
+      s = .reg (resultRegs[j]'(by omega)) := by
+    intro s hs
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
+    obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hr
+    exact ⟨j, by simp at hj; omega, by simp⟩
+  let place : MoveSpots :=
+    { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots,
+      known := (resultRegs.take dsts.length).map Spot.reg }
   obtain ⟨after, run, ⟨dstsHold, -, writes⟩⟩ := parallelMove_runs place
     (resultMoves (dsts.map ctx.spot))
     { tempIn := by simp [place, spots]
-      distinct := by
-        rw [resultMoves_dsts (by simpa using few)]; exact allDistinct_nodup ready.distinct
+      distinct := by rw [dstsEq]; exact allDistinct_nodup ready.distinct
       noTemp := fun m hm e => by
         obtain ⟨j, hj, rfl⟩ := moveAt m hm
-        have := (spot_ok fn _ (ready.ok _ (List.getElem_mem hj)) ready.fits).1 .r10 e
-        exact this.2.2 rfl
+        exact ((spot_ok fn _ (ready.ok _ (List.getElem_mem hj)) ready.fits).1 .r10 e).2.2 rfl
       srcsKnown := fun m hm s e => by
         obtain ⟨j, hj, rfl⟩ := moveAt m hm
         simp only [Lin.Operand.loc.injEq] at e; subst e
         exact List.mem_map_of_mem (List.mem_iff_getElem.mpr ⟨j, by simp; omega,
           by simp [List.getElem_take]⟩) }
-    (state := final) (store := store)
+    (state := final) (store := fun s => (final.spotValue s).getD 0)
     { apart := apart
       knownIn := fun s hs => by
-        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
-        obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
-        simp only [List.getElem_take] at e; subst e
-        exact resultIn j (by simp at hj; omega)
+        obtain ⟨j, hj, rfl⟩ := knownAt s hs
+        exact List.mem_append_right _ ((by decide : ∀ j (h : j < resultRegs.length),
+          Spot.reg resultRegs[j] ∈ [Spot.reg .rax, .reg .rdx, .reg .r10]) j (by omega))
       dstsIn := fun m hm => by
         obtain ⟨j, hj, rfl⟩ := moveAt m hm
         exact List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem hj))
@@ -639,57 +634,35 @@ theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : Ma
         | stack n =>
           rw [hloc] at e okj
           simp only [SelCtx.spot, Spot.mem.injEq] at e; subst e
-          simp only [locOk, decide_eq_true_eq] at okj
-          have : (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).dataOffset ∧
-              (Frame.ofFn fn).dataOffset ≤ (Frame.ofFn fn).stackBytes := spill_fits fn okj
-          have spill : (Frame.ofFn fn).spillMem n =
-              { base := .rsp, disp := (((Frame.ofFn fn).spillOffset n : Nat) : Int) } := rfl
+          obtain ⟨addr, writable⟩ := spill_addr ready.inFrame okj
           show final.mem.writable (wordAddr frameAt.rsp ((Frame.ofFn fn).spillMem n)) 8 = true
-          rw [spill, wordAddr_nat, Nat.mod_eq_of_lt (by omega)]
-          exact (ready.inFrame.word (offset := (Frame.ofFn fn).spillOffset n)
-            (show (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2
+          rw [addr]; exact writable
       holds := fun s hs => by
-        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
-        obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
-        simp only [List.getElem_take] at e; subst e
-        simp only [List.length_take] at hj
-        have count := ready.count.1
-        have held := ready.held j (by omega) (by omega)
-        simp [store, MachState.spotValue, held]
+        obtain ⟨j, hj, rfl⟩ := knownAt s hs
+        simp [MachState.spotValue, ready.held j (by omega) (by omega)]
       held := ready.inFrame.rsp
       defined := ready.inFrame.defined }
     hcode
-  refine ⟨after, run, fun j h h' => ?_, writes.mono (fun r hr => ?_) (fun w hw => ?_)⟩
-  · have := few
-    have := dstsHold _ (List.mem_iff_getElem.mpr ⟨j, by simp [resultMoves]; omega,
-      by rw [resultMoves_getElem]⟩)
-    simp only [List.getElem_map] at this
-    rw [this]
-    simp [Src.eval, store, MachState.spotValue, ready.held j h' (by omega)]
-  · rw [resultMoves_dsts (by simpa using few)] at hr
-    simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hr ⊢
+  refine ⟨after, run, ⟨_, _, writes, fun r hr => ?_, fun w hw => ?_⟩, fun j h h' => ?_⟩
+  · rw [dstsEq] at hr
+    simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hr
     rcases hr with rfl | rfl | ⟨_, ⟨l, hl, rfl⟩, hr⟩
-    · simp [place]
-    · simp [place]
-    · right; right; exact ⟨l, hl, by cases l <;> simp_all [SelCtx.spot, Spot.regs, locRegs]⟩
-  · rw [resultMoves_dsts (by simpa using few)] at hw
-    simp only [List.mem_flatMap, List.mem_map] at hw ⊢
+    · exact .inr (.inl rfl)
+    · exact .inl rfl
+    · cases l <;> simp_all [SelCtx.spot, Spot.regs]
+  · rw [dstsEq] at hw
+    simp only [List.mem_flatMap, List.mem_map] at hw
     obtain ⟨_, ⟨l, hl, rfl⟩, hw⟩ := hw
-    refine ⟨l, hl, ?_⟩
     cases l with
     | reg r => simp [SelCtx.spot, Spot.words] at hw
     | stack n =>
-      have okn := ready.ok _ hl
-      simp only [locOk, decide_eq_true_eq] at okn
-      have : (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).dataOffset ∧
-          (Frame.ofFn fn).dataOffset ≤ (Frame.ofFn fn).stackBytes := spill_fits fn okn
-      have spill : (Frame.ofFn fn).spillMem n =
-          { base := .rsp, disp := (((Frame.ofFn fn).spillOffset n : Nat) : Int) } := rfl
       simp only [SelCtx.spot, Spot.words, List.mem_singleton] at hw
-      simp only [SelCtx.locWords, List.mem_singleton, hw]
-      show wordAddr frameAt.rsp ((Frame.ofFn fn).spillMem n) = _
-      rw [spill, wordAddr_nat, Nat.mod_eq_of_lt (by omega)]
-      rfl
+      exact ⟨n, hl, hw.trans (spill_addr ready.inFrame (ready.ok _ hl)).1⟩
+  · have := dstsHold _ (List.mem_iff_getElem.mpr ⟨j, by simp [resultMoves]; omega,
+      by rw [resultMoves_getElem]⟩)
+    simp only [List.getElem_map] at this
+    rw [this]
+    simp [Src.eval, MachState.spotValue, ready.held j h' (by omega)]
 
 /-! ## The call -/
 
@@ -844,21 +817,17 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
       (show frameAt.rsp.toNat ≤ frameAt.top by omega))
   rcases hcase with exit | early
   rotate_left
-  · exact ⟨_, final, hcallRun, withinTwo, .inr (early.ofWorld rfl)⟩
+  · exact ⟨_, final, hcallRun, withinTwo, .inr (early.extend (List.prefix_refl _))⟩
   -- the callee returned: the frame is as before the call
   have made : CallMade image.fn frameAt lin call mach final outcome :=
     ⟨agrees, ⟨_, _, preWrites, preSaved, preOut⟩, rfl, rfl, exit, ⟨room8, needLow⟩, keepsRegions⟩
   have agreesBack := agrees_after_callee made
   have dstsOk : ∀ loc ∈ dsts, locOk image.fn loc = true := fun loc h => dst_locOk selOk hget h
-  obtain ⟨len, -, -⟩ := setVals_spec hvals
-  have resultsReady : ResultsReady image.fn frameAt final dsts outcome.results :=
-    { inFrame := agreesBack.inFrame
-      fits := fits
-      ok := dstsOk
-      distinct := by simpa using shape.distinct
-      count := ⟨len, by simpa using shape.few⟩
-      held := fun i h h' => exit.results i h h' }
-  obtain ⟨after, runResults, dstHold, post⟩ := call_results_run resultsReady shape.results
+  have nodup : dsts.Nodup :=
+    List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup shape.distinct)
+  obtain ⟨after, runResults, moved⟩ := call_results_run (outcome := outcome)
+    ⟨agreesBack.inFrame, fits, dstsOk, by simpa using shape.distinct,
+      ⟨(setVals_getElem hvals nodup).1, by simpa using shape.few⟩, exit.results⟩ shape.results
   -- the result moves in `stepCode`, then on the machine
   have resultKeeps : ∀ i ∈ resultCode, i.isStraight = true ∧ i.keepsRsp = true := by
     intro i hi
@@ -890,23 +859,7 @@ theorem call_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.Stat
     rw [show codeAddr image.placement image.asm (index + 1) = final.rip from exit.rip.symm]
   rw [finalAt] at hthird withinThird
   -- the state after the result moves agrees with Lin's after the call
-  have agreesAfter := agrees_after_call selOk made hget
-    (List.Pairwise.of_map _ (fun _ _ h e => h (e ▸ rfl)) (allDistinct_nodup shape.distinct))
-    hvals ⟨⟨_, _, post, fun r hr => by
-      simp only [List.mem_cons, List.mem_flatMap] at hr
-      rcases hr with rfl | rfl | ⟨l, hl, hr⟩
-      · exact .inr (.inl rfl)
-      · exact .inl rfl
-      · cases l with
-        | reg r' => simp only [locRegs, List.mem_singleton] at hr; subst hr; exact .inr (.inr hl)
-        | stack _ => simp [locRegs] at hr,
-      fun w hw => by
-        obtain ⟨l, hl, hw⟩ := List.mem_flatMap.mp hw
-        cases l with
-        | reg _ => simp [SelCtx.locWords] at hw
-        | stack n =>
-          simp only [SelCtx.locWords, List.mem_singleton] at hw
-          exact ⟨n, hl, hw⟩⟩, dstHold⟩
+  have agreesAfter := agrees_after_call selOk made hget nodup hvals moved
   refine ⟨first + (1 + steps) + third,
     { after with rip := codeAddr image.placement image.asm (index + 1 + resultCode.length) },
     by rw [stepN_add, hcallRun, Option.bind_some]; exact hthird,

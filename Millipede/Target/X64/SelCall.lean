@@ -7,20 +7,11 @@ public import Millipede.Target.X64.SelEntry
 /-!
 # Calls on the machine
 
-The facts about a call that `call_pattern` in `SelCallPat.lean` joins.
-
-`call_step` runs the `call` of a selected function on the machine: the patched field of the
-instruction reaches the symbol's address, because `patchedBytes` patched it and no other
-relocation touches the instruction's bytes, and the machine decodes it as a call of that
-address. `calleeEntry_ok` shows that the state the `call` leaves, from a state `CallReady`
-describes, is an entry under the C convention, where `call_runs` in `SelCCall.lean` applies the
-callee's `Realises`.
-
-`lin_step_call`, `setVals_spec` and `live_after_call` say what Lin's step at a call does and what
-is live after it: a destination, or a location live before the call that is not caller-saved.
-`spot_over_call` shows that such a location keeps its word on the machine, and
-`agrees_after_callee` and `agrees_after_call` rebuild `Agrees` after the callee returns and the
-result moves run.
+The facts about a call that `call_pattern` in `SelCallPat.lean` joins. `call_step` decodes the
+patched `call` as a call of the symbol's address, and `calleeEntry_ok` shows that the state it
+leaves is an entry under the C convention. `live_after_call` says what is live after Lin's call,
+`spot_over_call` that such a location keeps its word on the machine, and `agrees_after_callee`
+and `agrees_after_call` rebuild `Agrees` after the callee returns and the result moves run.
 -/
 
 @[expose] public section
@@ -46,10 +37,8 @@ theorem AsmOut.Layout.reloc_at {out : AsmOut} {instrs : List Instr}
   rw [List.mem_zipIdx_iff_getElem?] at hzip
   have hok := layout.instrOk index instr hzip
   refine ⟨index, instr, hzip, hreloc, ?_⟩
-  cases instr <;> simp [relocAt] at hreloc <;> subst hreloc
-  · simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes] at hok ⊢
-    omega
-  · simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢
+  cases instr <;> simp [relocAt] at hreloc <;> subst hreloc <;>
+    simp [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned, leBytes, leaRelLength] at hok ⊢ <;>
     omega
 
 /-- A fold of patches leaves in the field of one relocation the bytes its own patch writes, when
@@ -79,11 +68,7 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
       by_cases inRest : r ∈ rest
       · exact ih mid result h (fun x hx => hlen ▸ hfit x (by simp [hx])) inRest
           (fun x hx => hapart x (by simp [hx])) i hi
-      · have heq : reloc = r := by
-          rcases List.mem_cons.mp hmem with e | e
-          · exact e.symm
-          · exact absurd e inRest
-        subst heq
+      · obtain rfl : reloc = r := (List.mem_cons.mp hmem).elim Eq.symm (absurd · inRest)
         have hmid := hr init mid hstep (hfit reloc (by simp))
         -- the later patches keep the field
         have hkeep := foldlM_patch f hf rest mid result h
@@ -145,10 +130,17 @@ theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
     | none => simp [hy] at h
     | some mid =>
       simp only [hy, Option.bind_eq_bind, Option.bind_some] at h
-      rcases List.mem_cons.mp hx with e | e
-      · subst e; exact ⟨init, mid, hy⟩
+      rcases List.mem_cons.mp hx with rfl | e
+      · exact ⟨init, mid, hy⟩
       · exact ih mid result h x e
 
+/-- The relocation of a `call` of an assembled function patches the field after its opcode. -/
+theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
+    {index : Nat} {sym : String} (hget : instrs[index]? = some (.call sym)) :
+    { offset := asm.offsets.getD index 0 + 1, symbol := sym, kind := .pc32, addend := -4 } ∈
+      asm.relocs := by
+  rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
+  exact ⟨(.call sym, index), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt]⟩
 
 /-- **The machine runs a patched `call` as a call of its symbol's address.** At the offset of a
 `call` of a symbol that the placement gives an address, the machine decodes the patched bytes as
@@ -173,13 +165,11 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
     ite_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
   obtain ⟨⟨-, hnext⟩, hslice⟩ := hok
   simp only [leBytes, List.length_cons, List.length_nil] at hnext hslice
-  generalize hoff : asm.offsets.getD index 0 = off at hrip hnext hslice ⊢
+  have hrmem := layout.call_reloc hget
+  generalize hoff : asm.offsets.getD index 0 = off at hrip hnext hslice hrmem ⊢
   have hend := layout.le_length (index + 1) (by omega)
   -- this call's relocation, and every other relocation lies outside the call's bytes
   let r : AsmReloc := { offset := off + 1, symbol := sym, kind := .pc32, addend := -4 }
-  have hrmem : r ∈ asm.relocs := by
-    rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
-    exact ⟨(.call sym, index), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt, ← hoff, r]⟩
   have hapart : ∀ reloc ∈ asm.relocs, reloc = r ∨ reloc.offset + 4 ≤ off ∨
       off + 5 ≤ reloc.offset := by
     intro reloc hmem
@@ -211,39 +201,26 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
   have hfits := (hpatchR current out hcur).1
   have hkeepStep := patchStep_keeps placement
   -- the patched bytes of the call: the opcode, then the field
-  have hlenBytes := (foldlM_patch _ hkeepStep asm.relocs asm.bytes bytes patched hfit
-    asm.bytes.length (fun x hx => .inr (hfit x hx))).1
   have hop : bytes[off]? = asm.bytes[off]? := (foldlM_patch _ hkeepStep asm.relocs asm.bytes bytes
-    patched hfit off (fun x hx => by
-      rcases hapart x hx with e | e | e
-      · subst e; left; simp [r]
-      · right; omega
-      · left; omega)).2
+    patched hfit off (fun x hx => by rcases hapart x hx with rfl | e | e <;> first | omega | simp [r])).2
+  have := (foldlM_patch _ hkeepStep asm.relocs asm.bytes bytes patched hfit asm.bytes.length
+    (fun x hx => .inr (hfit x hx))).1
   have hfield := foldlM_patch_field _ r _ (by simp [Memory.natBytes])
     (fun current out h _ => (hpatchR current out h).2) hkeepStep asm.relocs asm.bytes bytes patched
-    hfit hrmem (fun x hx => by
-      rcases hapart x hx with e | e | e
-      · left; exact e
-      · right; left; simp [r]; omega
-      · right; right; simp [r]; omega)
+    hfit hrmem (fun x hx => (hapart x hx).imp_right fun e => by simp [r]; omega)
   have henc : encode (.callRel (field + 5)) = some (232 :: leSigned 4 field) := by
     simp [encode, hfits]
   have hslice' : (bytes.drop off).take (232 :: leSigned 4 field).length =
       232 :: leSigned 4 field := by
     apply List.ext_getElem?
-    intro i
-    simp only [List.getElem?_take, List.getElem?_drop]
-    have hlen4 : (leSigned 4 field).length = 4 := by simp [leSigned, leBytes]
-    rcases i with _ | i
-    · have h0 := congrArg (·[0]?) hslice
-      simp at h0
-      simpa [hop] using h0
+    rintro (_ | i) <;> simp only [List.getElem?_take, List.getElem?_drop]
+    · have h0 := congrArg (·[0]?) hslice; simp at h0; simpa [hop] using h0
     · by_cases hi : i < 4
       · have := hfield i hi
         simp only [r] at this
         rw [show off + (i + 1) = off + 1 + i by omega, this, natBytes_four]
         simp [leSigned]
-      · simp [hlen4, hi]; omega
+      · simp [leSigned, leBytes, hi]; omega
   have hfetch := fetch_at env state placement.codeBase off bytes _ _
     ⟨placed.bytesAt, placed.fetchable, placed.noWrap⟩ hrip henc (by simp [leSigned, leBytes, maxInstrLength])
     (by simp [leSigned, leBytes]; omega) hslice'
@@ -260,11 +237,12 @@ address stored there. -/
 def calleeEntry (state : MachState) (rsp next : BitVec 64) (addr : Nat) : MachState :=
   { (state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next with rip := BitVec.ofNat 64 addr }
 
-/-- A load of `[rsp + disp]` reads the bytes at `rsp + disp`. -/
-theorem load_rspMem {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
-    (disp : Nat) (fits : rsp.toNat + disp < 2 ^ 64) :
-    state.load 8 (rspMem disp) = (state.loadAt 8 (rsp.toNat + disp)).bind id := by
-  simp only [MachState.load, rspMem, MachState.addr_rsp held disp fits, Option.bind_eq_bind,
+/-- The word at `[rsp + offset]` of a state is read at `rsp + offset`. -/
+theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
+    {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
+    state.load 8 { base := .rsp, disp := (offset : Int) } =
+      (state.loadAt 8 (rsp.toNat + offset)).bind id := by
+  simp only [MachState.load, MachState.addr_rsp held offset fits, Option.bind_eq_bind,
     Option.bind_some]
   rfl
 
@@ -293,6 +271,15 @@ theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
 /-- `rsp` less a word, when `rsp` is at least a word. -/
 theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNat = rsp.toNat - 8 := by
   rw [BitVec.toNat_sub]; simp; omega
+
+/-- A register a call keeps, `rbp` or a callee-saved one, is not `rsp`. -/
+theorem kept_ne_rsp {r : Reg} (h : r ∈ Reg.rbp :: calleeSaved) : r ≠ .rsp :=
+  (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ≠ .rsp) r h
+
+/-- A register a call keeps is not caller-saved. -/
+theorem kept_not_caller {r : Reg} (h : r ∈ Reg.rbp :: calleeSaved) :
+    r ∉ X64.regConv.callerSaved :=
+  (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ∉ X64.regConv.callerSaved) r h
 
 /-- A call as the caller's code makes it at its `call` instruction: the state there, the return
 address, the symbol and the address the call reaches, the stack the callee may use, the argument
@@ -360,12 +347,8 @@ structure CallReady (call : CallFrom) : Prop where
 theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
     EntryOk call.addr call.args call.next call.need call.entry (call.rsp - 8) := by
   have hsub := toNat_sub_eight (rsp := call.rsp) (by have := ready.below; omega)
-  have hwrap : call.rsp.toNat < 2 ^ 64 := call.rsp.isLt
-  have below := ready.below
-  have room := ready.room
-  have noWrap := ready.noWrap
-  have pushWritable : call.state.mem.writable (call.rsp.toNat - 8) 8 = true :=
-    Memory.writable_sub ready.writable (by omega) (by omega)
+  have := call.rsp.isLt
+  have := ready.below; have := ready.room; have := ready.noWrap
   have heldE : call.entry.regs .rsp = some (call.rsp - 8) := by
     simp [CallFrom.entry, calleeEntry, MachState.setReg]
   refine
@@ -380,17 +363,17 @@ theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
         simp [CallFrom.entry, calleeEntry, MachState.setReg, hne, ready.regArgs i h h']
       stackArgs := fun i h h6 => ?_
       savedDefined := fun r hr => by
-        have hne : r ≠ .rsp := by
-          simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-        simpa [CallFrom.entry, calleeEntry, MachState.setReg, hne] using ready.savedDefined r hr
+        simpa [CallFrom.entry, calleeEntry, MachState.setReg, kept_ne_rsp hr] using
+          ready.savedDefined r hr
       stackRoom := ⟨by omega, by
         rw [hsub, show call.rsp.toNat - 8 + 8 - call.need = call.rsp.toNat - call.need by omega]
         rw [CallFrom.entry, calleeEntry_writable]; exact ready.writable⟩
       noWrap := by omega }
-  · rw [load_rspMem heldE 0 (by omega), Nat.add_zero, CallFrom.entry, calleeEntry_loadAt,
-      MachState.loadAt_stored_same8 _ _ (by rw [hsub]; exact pushWritable)]
+  · rw [rspMem, load_at_rsp heldE (by omega), Nat.add_zero, CallFrom.entry, calleeEntry_loadAt,
+      MachState.loadAt_stored_same8 _ _ (by
+        rw [hsub]; exact Memory.writable_sub ready.writable (by omega) (by omega))]
     rfl
-  · rw [load_rspMem heldE _ (by omega), CallFrom.entry, calleeEntry_loadAt, hsub,
+  · rw [rspMem, load_at_rsp heldE (by omega), CallFrom.entry, calleeEntry_loadAt, hsub,
       show call.rsp.toNat - 8 + 8 * (i - argRegs.length + 1) =
         call.rsp.toNat + 8 * (i - argRegs.length) by omega,
       MachState.loadAt_stored_apart _ _ (by omega), setReg_loadAt, ready.stackArgs i h h6]
@@ -469,34 +452,6 @@ theorem lin_step_call {setting : Lin.Setting (Loc Reg) 64} {code : List (Lin.Ins
     simp only [Option.map_eq_some_iff, Lin.Config.running.injEq] at h
     obtain ⟨vals, hvals, rfl⟩ := h
     exact ⟨outcome, vals, hcall, hvals, rfl⟩
-
-/-- Setting distinct locations sets each to its word and keeps every other location. -/
-theorem setVals_spec {vals vals' : Loc Reg → Word 64} :
-    ∀ {dsts : List (Loc Reg)} {words : List (Word 64)}, Lin.setVals vals dsts words = some vals' →
-      dsts.length = words.length ∧ (∀ l, l ∉ dsts → vals' l = vals l) ∧
-      (dsts.Nodup → ∀ j (h : j < dsts.length) (h' : j < words.length), vals' dsts[j] = words[j]) := by
-  intro dsts
-  induction dsts generalizing vals with
-  | nil =>
-    intro words h
-    cases words with
-    | nil => simp only [Lin.setVals, Option.some.injEq] at h; subst h; simp
-    | cons _ _ => simp [Lin.setVals] at h
-  | cons dst rest ih =>
-    intro words h
-    cases words with
-    | nil => simp [Lin.setVals] at h
-    | cons word others =>
-      simp only [Lin.setVals] at h
-      obtain ⟨hlen, hkeep, hset⟩ := ih h
-      refine ⟨by simp [hlen], fun l hl => ?_, fun nodup j hj hj' => ?_⟩
-      · rw [hkeep l (fun m => hl (List.mem_cons_of_mem _ m))]
-        simp [Lin.setVal, (List.ne_of_not_mem_cons hl)]
-      · rcases j with _ | j
-        · simp only [List.getElem_cons_zero]
-          rw [hkeep dst (List.nodup_cons.mp nodup).1]
-          simp [Lin.setVal]
-        · simpa using hset (List.nodup_cons.mp nodup).2 j (by simpa using hj) (by simpa using hj')
 
 /-- A location a call keeps is not destroyed by the call: a stack slot, or a register that is not
 caller-saved. -/
@@ -579,15 +534,6 @@ theorem bytes_over_call {before final after : MachState} {rsp next : BitVec 64}
   · exact (calleeEntry_facts before rsp next addr).2.2.2.2.2.2 a (by rw [hsub]; omega)
   · rfl
 
-/-- The word at `[rsp + offset]` of a state is read at `rsp + offset`. -/
-theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
-    {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
-    state.load 8 { base := .rsp, disp := (offset : Int) } =
-      (state.loadAt 8 (rsp.toNat + offset)).bind id := by
-  simp only [MachState.load, MachState.addr_rsp held offset fits, Option.bind_eq_bind,
-    Option.bind_some]
-  rfl
-
 /-- The callee's stack lies in the call's stack below the frame, where Lin sees nothing. -/
 theorem hidden_of_calleeStack {frameAt : FrameAt} {frame : Frame} {need a : Nat}
     (needLow : frameAt.low + need ≤ frameAt.rsp.toNat)
@@ -623,6 +569,15 @@ structure CallMade (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (lin : Lin.State 
   /-- the call keeps the regions of Lin's memory -/
   keepsRegions : outcome.mem.regions = lin.mem.regions
 
+/-- A register a call keeps holds after the callee what it held before the call's code. -/
+theorem CallMade.regs {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {lin : Lin.State (Loc Reg) 64}
+    {call : CallFrom} {before final : MachState} {outcome : CallOutcome 64}
+    (made : CallMade fn frameAt lin call before final outcome) {r : Reg}
+    (hr : r ∈ Reg.rbp :: calleeSaved) : final.regs r = before.regs r := by
+  obtain ⟨_, _, pre, preSaved, -⟩ := made.pre
+  rw [made.exit.saved r hr, ← pre.regs r fun h => kept_not_caller hr (preSaved r h)]
+  simp [CallFrom.entry, calleeEntry, MachState.setReg, kept_ne_rsp hr]
+
 /-- A location that keeps its word across a call and the code after it: a location selection
 accepts, not a caller-saved register, and not written by the code after the call, which does not
 write `rsp`. This is proof-only evidence. -/
@@ -651,31 +606,20 @@ theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     {postRegs : List Reg} {postWords : List Nat} (post : Writes postRegs postWords final after)
     {loc : Loc Reg} (kept : KeptOverCall fn frameAt postRegs postWords loc) :
     after.spotValue ((SelCtx.ofFn fn).spot loc) = before.spotValue ((SelCtx.ofFn fn).spot loc) := by
-  obtain ⟨agrees, ⟨preRegs, preWords, pre, preSaved, preOut⟩, hrsp, hhidden, exit, ⟨need8, needLow⟩,
-    keepsRegions⟩ := made
-  obtain ⟨mid, rsp, next, sym, addr, need, args, linMem, hidden⟩ := call
-  simp only [CallFrom.entry] at exit
-  dsimp only at hrsp hhidden exit pre need8 needLow
-  subst hrsp hhidden
   obtain ⟨rspNotPost, ok, notCaller, notPostReg, notPostWord⟩ := kept
-  replace preOut : ∀ w ∈ preWords, w + 8 ≤ frameAt.rsp.toNat + 8 * (Frame.ofFn fn).outArgWords :=
-    fun w hw => (preOut w hw).2
-  have hrsp := agrees.rsp
-  have low := agrees.stackWritable.1
-  have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
-  have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
-    have := preSaved _ h; simp [X64.regConv] at this
-  have midRsp : mid.regs .rsp = some frameAt.rsp := (pre.regs _ rspNotPre).trans hrsp
-  obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
   cases loc with
   | reg r =>
-    have notReserved : reservedRegs.contains r = false := by simpa [locOk] using ok
-    have callee := calleeSaved_of_kept notReserved (notCaller r rfl)
-    have rNotRsp : r ≠ .rsp := by rintro rfl; simp [reservedRegs] at notReserved
     show after.regs r = before.regs r
-    rw [post.regs r (notPostReg r rfl), exit.saved r (List.mem_cons_of_mem _ callee),
-      entryRegs r rNotRsp, pre.regs r (fun h => notCaller r rfl (preSaved r h))]
+    rw [post.regs r (notPostReg r rfl), made.regs (List.mem_cons_of_mem _
+      (calleeSaved_of_kept (by simpa [locOk] using ok) (notCaller r rfl)))]
   | stack n =>
+    obtain ⟨agrees, ⟨_, preWords, pre, -, preOut⟩, hrsp, hhidden, exit, ⟨need8, needLow⟩, -⟩ := made
+    obtain ⟨mid, rsp, next, sym, addr, need, args, linMem, hidden⟩ := call
+    simp only [CallFrom.entry] at exit
+    dsimp only at hrsp hhidden exit pre need8 needLow
+    subst hrsp hhidden
+    have low := agrees.stackWritable.1
+    have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
     have slot : n < fn.stackSlots := by simpa [locOk] using ok
     have below := (Frame.ofFn fn).spill_below_data n (by simpa [Frame.ofFn] using slot)
     have := (Frame.ofFn fn).dataOffset_le_stackBytes
@@ -684,10 +628,10 @@ theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
       rw [post.regs _ rspNotPost, exit.rspPopped, BitVec.sub_add_cancel]
     show after.load 8 _ = before.load 8 _
     simp only [SelCtx.ofFn, Frame.spillMem]
-    rw [load_at_rsp afterRsp (by omega), load_at_rsp hrsp (by omega)]
+    rw [load_at_rsp afterRsp (by omega), load_at_rsp agrees.rsp (by omega)]
     congr 1
     apply MachState.loadAt_congr
-    · rw [post.regions, exit.regions, entryRegions, pre.regions]
+    · rw [post.regions, exit.regions, (calleeEntry_facts mid _ next addr).2.2.1, pre.regions]
     · intro i hi
       have hidden := (FrameAt.private_byte (frame := Frame.ofFn fn)
         (w := frameAt.rsp.toNat + (Frame.ofFn fn).spillOffset n) ⟨by omega, by omega⟩
@@ -697,7 +641,7 @@ theorem spot_over_call {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
         have := notPostWord n rfl w hw; omega⟩, hidden]
       simp only [↓reduceIte]
       exact pre.bytes _ (fun w hw => by
-        have := preOut w hw
+        have := (preOut w hw).2
         simp only [Frame.spillOffset] at *
         omega)
     · intro i _
@@ -720,95 +664,67 @@ theorem agrees_after_callee {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     {outcome : CallOutcome 64} (made : CallMade fn frameAt lin call before final outcome) :
     Agrees (SelCtx.ofFn fn) frameAt
       { lin with pc := pastCode fn, mem := outcome.mem, world := outcome.world } final := by
-  obtain ⟨agrees, ⟨preRegs, preWords, pre, preSaved, preOut⟩, hrsp, hhidden, exit, ⟨need8, needLow⟩,
+  have keptRegs := fun r (hr : r ∈ Reg.rbp :: calleeSaved) => made.regs hr
+  obtain ⟨agrees, ⟨_, preWords, pre, -, preOut⟩, hrsp, hhidden, exit, ⟨need8, needLow⟩,
     keepsRegions⟩ := made
   obtain ⟨mid, rsp, next, sym, addr, need, args, linMem, hidden⟩ := call
   simp only [CallFrom.entry] at exit
   dsimp only at hrsp hhidden exit pre need8 needLow
   subst hrsp hhidden
-  have hrsp := agrees.rsp
   have low := agrees.stackWritable.1
   have frameTop : frameAt.rsp.toNat + (Frame.ofFn fn).stackBytes = frameAt.top := agrees.frameTop
   have := (Frame.ofFn fn).dataOffset_le_stackBytes
   have dataBelow := (Frame.ofFn fn).data_below_saved
   have outLe : 8 * (Frame.ofFn fn).outArgWords ≤ (Frame.ofFn fn).dataOffset := by
     simp only [Frame.dataOffset, roundUp16]; omega
-  have rspNotPre : Reg.rsp ∉ preRegs := fun h => by
-    have := preSaved _ h; simp [X64.regConv] at this
-  obtain ⟨-, -, entryRegions, -, entryRegs, -, -⟩ := calleeEntry_facts mid frameAt.rsp next addr
   have regions : final.mem.regions = before.mem.regions := by
-    rw [exit.regions, entryRegions, pre.regions]
-  -- a byte of the frame outside the words written before the call keeps its value
-  have kept : ∀ a, frameAt.hidden (Frame.ofFn fn) a = true → frameAt.rsp.toNat ≤ a →
+    rw [exit.regions, (calleeEntry_facts mid frameAt.rsp next addr).2.2.1, pre.regions]
+  -- a hidden byte outside the callee's stack and the words written before the call keeps its value
+  have kept : ∀ a, frameAt.hidden (Frame.ofFn fn) a = true →
+      (a < frameAt.rsp.toNat - need ∨ frameAt.rsp.toNat ≤ a) →
       (∀ w ∈ preWords, a < w ∨ w + 8 ≤ a) → final.mem.bytes a = before.mem.bytes a := by
-    intro a hidden above notPre
-    rw [bytes_over_call exit (Writes.refl final) ⟨need8, by omega⟩ ⟨.inr above, by simp⟩, hidden]
-    simp only [↓reduceIte]
+    intro a hidden outside notPre
+    rw [bytes_over_call exit (Writes.refl final) ⟨need8, by omega⟩ ⟨outside, by simp⟩, hidden]
     exact pre.bytes a notPre
-  -- every byte Lin sees is outside the call's stack below the frame
-  have visible : ∀ a, frameAt.hidden (Frame.ofFn fn) a = false →
-      a < frameAt.rsp.toNat - need ∨ frameAt.rsp.toNat ≤ a := by
-    intro a h
-    by_cases inside : frameAt.rsp.toNat - need ≤ a ∧ a < frameAt.rsp.toNat
-    · rw [hidden_of_calleeStack needLow frameTop inside] at h; cases h
-    · omega
   refine
     { live := fun loc h => by simp [liveBefore_pastCode] at h
       rsp := by rw [exit.rspPopped, BitVec.sub_add_cancel]
-      mem := ⟨fun a h => ?_, fun a h => ?_, fun a h => ?_⟩
+      mem := ⟨fun a h => ?_, exit.readable, exit.writable⟩
       callerKept := fun a caller outside => ?_
       savedKept := fun a inSaved => ?_
       world := exit.world
       running := exit.running
       frameTop := agrees.frameTop
       stackWritable := ⟨low, by
-        rw [show final.mem.writable frameAt.low (frameAt.top - frameAt.low) =
-          before.mem.writable frameAt.low (frameAt.top - frameAt.low) by
-            simp [Memory.writable, regions]]
-        exact agrees.stackWritable.2⟩
+        simpa [Memory.writable, regions] using agrees.stackWritable.2⟩
       noWrap := agrees.noWrap
       defined := exit.defined
       regions := regions.trans agrees.regions
       aligned := agrees.aligned
-      savedDefined := fun r hr => ?_
-      unsavedKept := fun r callee notSaved => ?_
+      savedDefined := fun r hr => by rw [keptRegs r hr]; exact agrees.savedDefined r hr
+      unsavedKept := fun r callee notSaved =>
+        (keptRegs r (List.mem_cons_of_mem _ callee)).trans (agrees.unsavedKept r callee notSaved)
       leaveView := fun a h => agrees.leaveView a (by
         simpa [leaveFrame, Memory.readable, keepsRegions] using h) }
-  · have h' : frameAt.hidden (Frame.ofFn fn) a = false := h
-    rw [bytes_over_call exit (Writes.refl final) ⟨need8, by omega⟩ ⟨visible a h', by simp⟩, h']
+  · -- every byte Lin sees is outside the call's stack below the frame
+    have h' : frameAt.hidden (Frame.ofFn fn) a = false := h
+    have outside : a < frameAt.rsp.toNat - need ∨ frameAt.rsp.toNat ≤ a := by
+      by_cases inside : frameAt.rsp.toNat - need ≤ a ∧ a < frameAt.rsp.toNat
+      · rw [hidden_of_calleeStack needLow frameTop inside] at h'; cases h'
+      · omega
+    rw [bytes_over_call exit (Writes.refl final) ⟨need8, by omega⟩ ⟨outside, by simp⟩, h']
     rfl
-  · exact exit.readable a h
-  · exact exit.writable a h
-  · have hidden := FrameAt.callerHidden_hidden (frame := Frame.ofFn fn) caller outside
-    have outsideStack : ¬ (frameAt.low ≤ a ∧ a < frameAt.top) := by
+  · have outsideStack : ¬ (frameAt.low ≤ a ∧ a < frameAt.top) := by
       simp [inRange] at outside; omega
-    rw [bytes_over_call exit (Writes.refl final) ⟨need8, by omega⟩ ⟨by omega, by simp⟩, hidden]
-    simp only [↓reduceIte]
-    rw [pre.bytes a (fun w hw => by have := preOut w hw; omega)]
+    rw [kept a (FrameAt.callerHidden_hidden caller outside) (by omega)
+      (fun w hw => by have := preOut w hw; omega)]
     exact agrees.callerKept a caller outside
-  · have hidden := FrameAt.savedArea_hidden inSaved frameTop low
-    have above : frameAt.rsp.toNat + (Frame.ofFn fn).bodyBytes ≤ a := by
-      have h := inSaved
-      simp only [FrameAt.savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact h.1
-    rw [kept a hidden (by omega) (fun w hw => by have := preOut w hw; omega)]
+  · have above : frameAt.rsp.toNat + (Frame.ofFn fn).bodyBytes ≤ a := by
+      simp only [FrameAt.savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at inSaved
+      exact inSaved.1
+    rw [kept a (FrameAt.savedArea_hidden inSaved frameTop low) (by omega)
+      (fun w hw => by have := preOut w hw; omega)]
     exact agrees.savedKept a inSaved
-  · have notRsp : r ≠ .rsp := by
-      simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-    have notPre : r ∉ preRegs := fun h => by
-      have := preSaved r h
-      simp [calleeSaved] at hr; rcases hr with rfl | rfl | rfl | rfl | rfl | rfl <;>
-        simp [X64.regConv] at this
-    rw [exit.saved r hr, entryRegs r notRsp, pre.regs r notPre]
-    exact agrees.savedDefined r hr
-  · have notRsp : r ≠ .rsp := by
-      simp [calleeSaved] at callee; rcases callee with rfl | rfl | rfl | rfl | rfl <;> decide
-    have notPre : r ∉ preRegs := fun h => by
-      have := preSaved r h
-      simp [calleeSaved] at callee; rcases callee with rfl | rfl | rfl | rfl | rfl <;>
-        simp [X64.regConv] at this
-    rw [exit.saved r (List.mem_cons_of_mem _ callee), entryRegs r notRsp, pre.regs r notPre]
-    exact agrees.unsavedKept r callee notSaved
 
 /-- A destination of a call is a location selection accepts. -/
 theorem dst_locOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs) {pc : Nat}
@@ -860,7 +776,7 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
   have back := agrees_after_callee made
   have agrees := made.agrees
   obtain ⟨⟨postRegs, postWords, post, postRegsIn, postWordsIn⟩, dstHold⟩ := moved
-  obtain ⟨hlen, hkeep, hset⟩ := setVals_spec hvals
+  obtain ⟨hlen, hset⟩ := setVals_getElem hvals nodup
   have dstOk := fun loc mem => dst_locOk ok hget (loc := loc) mem
   have rspNotPost : Reg.rsp ∉ postRegs := fun h => by
     rcases postRegsIn _ h with e | e | e
@@ -880,13 +796,13 @@ theorem agrees_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Se
   · by_cases hdst : loc ∈ dsts
     · obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hdst
       show after.spotValue _ = some (vals dsts[j])
-      rw [hset nodup j hj (by omega)]
+      rw [hset j hj (by omega)]
       exact dstHold j hj (by omega)
     · rcases live_after_call ok hget live with h | ⟨hbefore, notCaller⟩
       · exact absurd h hdst
       have locOk' := live_locOk ok hbefore
       show after.spotValue _ = some (vals loc)
-      rw [hkeep loc hdst, callClobbers_false notCaller]
+      rw [setVals_other hvals hdst, callClobbers_false notCaller]
       simp only [Bool.false_eq_true, ↓reduceIte]
       rw [spot_over_call made post ⟨rspNotPost, locOk', notCaller, fun r e hr => ?_,
         fun n e w hw => ?_⟩]
