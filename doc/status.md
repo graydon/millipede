@@ -98,8 +98,9 @@ input are blocked for the same reason.
 A generic function is compiled once for each instance a program calls, by
 `Millipede.Driver.withInstances` at the link, from the body the unit of its module holds. The
 units of instances are not covered by `Millipede.Link.Separate`, which compiles every unit with
-`Driver.compileUnit`, and the Core statements of generic functions and their callers are not
-stated, so a program that calls an instance is built only as `unproved`. The evidence is
+`Driver.compileUnit`. The Core statements of a generic function hold for every value of its
+parameters, and its callers cite them at the instance they call, as
+`Millipede/Tests/MetaGeneric.lean` checks. The evidence of the compiled instances is
 `Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the program
 `generic` of `scripts/test-multimodule.sh`.
 

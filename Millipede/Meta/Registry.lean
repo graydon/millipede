@@ -62,6 +62,31 @@ structure FnDecl where
   genericCost : Core.LinExpr := { const := 0, terms := [] }
   deriving Inhabited
 
+/-- An argument of an instance as the checks see it. -/
+inductive MArg where
+  /-- the type given for a type parameter -/
+  | type (ty : MTy)
+  /-- the number given for a size parameter -/
+  | size (n : Nat)
+  deriving BEq, Inhabited
+
+/-- The Core form of an argument. -/
+def MArg.core : MArg → GenericArg
+  | .type ty => .type ty.core
+  | .size n => .size n
+
+/-- A call of an instance of a generic function, as the caller's statements cite it: the generic
+function, the instance its compile calls, and the arguments as the checks see them, from which
+the statements name the instance's Lean types. This is data. -/
+structure InstanceCall where
+  /-- the Lean name of the generic function -/
+  fn : Name
+  /-- the instance, under the generic function's symbol -/
+  request : Core.Instance
+  /-- the arguments, one for each parameter, in order -/
+  args : List MArg
+  deriving Inhabited
+
 /-- The local record of a function of the current module: its declaration, its Core term and the
 state of its proofs. This is data, kept by the defining module only. -/
 structure LocalFn extends FnDecl where
@@ -75,6 +100,9 @@ structure LocalFn extends FnDecl where
   openClaims : List Name := []
   /-- the instances of generic functions the body calls -/
   instances : List Core.Instance := []
+  /-- the calls of those instances, one for each instance, with the arguments as the checks see
+  them -/
+  instanceCalls : List InstanceCall := []
   deriving Inhabited
 
 /-- Whether the constant `n` is defined by the imported module `m`. -/

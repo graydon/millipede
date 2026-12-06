@@ -179,11 +179,19 @@ do what a C compiler would do, and preserve modularity.
   node's cost taken as linear in the words of the widest type, which holds of x86-64's model. The
   compile of each instance checks its own cost and stack against the declaration at its
   arguments and refuses it otherwise, so the bound a caller relies on is a checked fact.
-- A type parameter stands for a type that is not linear. A generic function is not marked
-  `inline` and calls no other generic function.
-- The Core statements of a generic function, and of a function that calls an instance, are not
-  stated yet, so their theorems about Core terms stay open and `mp build` links such a program
-  only when marked `unproved`.
+- A type parameter stands for a type that is not linear and is passed by value, so the
+  convention of a parameter of that type is the same at every instance. A generic function is not
+  marked `inline` and calls no other generic function.
+- The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
+  `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
+  every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
+  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  specification, and the symbolic evaluation that proves `denote_eq` of other functions proves it
+  of a generic one, with the placeholders replaced by Lean variables.
+- A caller's statements cite a generic callee's statements at the arguments of the instance it
+  calls, named after the callee's section variables, under the instance's symbol, so a call of an
+  instance is proved exactly as a call of any other function.
 
 ## Targets
 

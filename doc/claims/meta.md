@@ -13,9 +13,13 @@ as a hypothesis. The functions of `Millipede/Tests/Meta.lean`, `Millipede/Exampl
 `Millipede/Lib/` are its tests. A function that calls an extern has no normal form, so it has no
 `denote_eq`, and its safety goal is proved on its Core term alone.
 
-A generic function, and a function that calls an instance of one or a function without Core
-statements, gets no Core statements yet, so it has no `denote_eq`, `safe` or `contract`, which
-`#mp_open` lists. Its module's unit is marked unproved, and `mp build` links a program that uses
-it only when marked `unproved`. Stating them needs `f.coreSpec` and `f.Agrees` under the section
-variables, and a caller's statements at the instance's arguments. The program `generic` of
-`Millipede/Examples/Generic*.lean` is linked so.
+The Core statements of a generic function hold for every value of its parameters and are about
+the Core term of the instance at those values, so `f.denote_eq`, `f.safe` and `f.contract` cover
+every instance at once, and a caller cites them at the arguments of the instance it calls.
+`Millipede/Tests/MetaGeneric.lean` and `Millipede/Examples/Generic*.lean` are their tests.
+
+`f.safe` is proved by the interval analysis, which reads no call, or from `f.spec` and
+`f.denote_eq`, which needs the agreement of each callee with its normal form and which a
+callee's contract does not give. So `f.safe` of a function that calls another Millipede function
+stays open, which `#mp_open` lists, and `mp build` links a program with such a function only when
+marked `unproved`. The programs `multi` and `generic` of `Millipede/Examples/` are linked so.

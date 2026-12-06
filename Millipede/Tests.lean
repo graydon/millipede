@@ -26,3 +26,4 @@ public import Millipede.Tests.LowerSimCheck
 public import Millipede.Tests.Generic
 public import Millipede.Tests.A64Samples
 public import Millipede.Tests.A64
+public import Millipede.Tests.MetaGeneric

@@ -539,7 +539,13 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
         -- gives it; the record's import already requires `fn`'s module to have made it
         let recorded := contractFn? env c == some fn && (findFn? env fn).isSome &&
           env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig)
-        let shaped := match info.type with
+        -- after the parameters of a generic function, as `genericBinders` binds them
+        let generic := ((findFn? env fn).map (genericBinderNames ·)).getD #[]
+        let peeled := (List.range generic.size).foldl (init := info.type) fun e _ =>
+          match e with
+          | .forallE _ _ body _ => body
+          | e => e
+        let shaped := match peeled with
           | .forallE _ (.const ``Millipede.Core.FnMeaning []) (.sort .zero) _ => true
           | _ => false
         if recorded && shaped then continue
@@ -649,9 +655,11 @@ def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tact
   -- peel the arguments off the precondition, one existential at a time
   let mut tacs : Array (TSyntax `tactic) := #[]
   let goal := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
+  -- a generic function's parameters and what they fit come first, and pass on to `f.denote_eq`
+  let generic := genericBinderNames info ++ genericHypNames info
   tacs := tacs.push (← `(tactic| unfold $goal:ident))
-  tacs := tacs.push (← if contract then `(tactic| intro width setting res hres)
-    else `(tactic| intro width setting))
+  tacs := tacs.push (← if contract then `(tactic| intro $generic* width setting res hres)
+    else `(tactic| intro $generic* width setting))
   tacs := tacs.push (← `(tactic| have hreq := setting.«requires»))
   for x in xs do
     tacs := tacs.push (← `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq))
@@ -659,7 +667,8 @@ def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tact
   tacs := tacs.push (← `(tactic|
     obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some ($spec $xs*) hpre))
   tacs := tacs.push (← `(tactic|
-    have hm := $denote width setting.env setting.oracle $xs* setting.world (by simp [hr])))
+    have hm := @$denote $generic* width setting.env setting.oracle $xs* setting.world
+      (by simp [hr])))
   tacs := tacs.push (← `(tactic| rw [hr, Option.map_some] at hm))
   if contract then
     tacs := tacs.push (← `(tactic|
@@ -675,35 +684,46 @@ def bridgeTactic (info : FnDecl) (contract : Bool) : CommandElabM (TSyntax `tact
 
 /-- The first steps of the proof of `f.DenoteEq`: unfold the statement, introduce the arguments
 and the callees' agreements, take the normal form's result `r` as `h : f xs = some r`, and unfold
-the bodies of `f` in `h` and of `f.core` in the goal. -/
-def denoteSetup (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+the bodies of `f` in `h` and of `f.core` in the goal. A generic function's parameters and what
+they fit come first, and its Core term is instantiated at them. -/
+def denoteSetup (info : LocalFn) : CoreM (TSyntax `tactic) := do
   let simpLemmas (names : Array Name) : CoreM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
     names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   let env ← getEnv
   let unfold ← simpLemmas (#[info.name ++ `DenoteEq, info.name ++ `Agrees] ++
-    (callees.map (· ++ `Agrees)).toArray)
+    (info.callees.map (· ++ `Agrees)).toArray)
   let nf ← simpLemmas #[info.name, hiddenName env info.name]
   let core ← simpLemmas #[coreName env info.name, hiddenName env (coreName env info.name)]
-  let hyps := (List.range callees.length).toArray.map fun k =>
+  -- one agreement for each callee that is not generic and for each instance called
+  let agreements := info.callees.foldl (init := 0) fun count c =>
+    count + match findFn? env c with
+      | some decl => if decl.generic.isEmpty then 1
+        else (info.instanceCalls.filter (·.fn == c)).length
+      | none => 1
+  let hyps := (List.range agreements).toArray.map fun k =>
     mkIdent (Name.appendIndexAfter `hcallee k)
+  let generic := genericBinderNames info.toFnDecl ++ genericHypNames info.toFnDecl
   let xs := info.paramIdents
+  let inst ← simpLemmas Denote.instLemmas
+  let instantiate ← `(tactic| simp only [$inst,*])
   let tacs : Array (TSyntax `tactic) :=
     #[← `(tactic| simp only [$unfold,*]),
-      ← `(tactic| intro width env oracle $hyps* $xs* world hsome),
+      ← `(tactic| intro $generic* width env oracle $hyps* $xs* world hsome),
       ← `(tactic| obtain ⟨r, h⟩ := Option.isSome_iff_exists.mp hsome),
       ← `(tactic| rw [h, Option.map_some]),
       ← `(tactic| simp only [$nf,*] at h),
-      ← `(tactic| simp only [$core,*])]
+      ← `(tactic| simp only [$core,*])] ++
+    (if info.generic.isEmpty then #[] else #[instantiate])
   `(tactic| ($tacs;*))
 
 /-- The tactic that proves `f.DenoteEq` by evaluating the Core term symbolically next to the normal
 form, with `mp_eval`, after splitting each parameter of an enum type into its constructors. -/
-def denoteTactic (info : FnDecl) (callees : List Name) : CoreM (TSyntax `tactic) := do
+def denoteTactic (info : LocalFn) : CoreM (TSyntax `tactic) := do
   let splits ← (info.params.toArray.zip info.paramIdents).filterMapM fun ((_, ty), x) => do
     match ty with
     | .enum .. | .result .. => return some (← `(tactic| cases $x:ident))
     | _ => return none
-  let tacs := #[← denoteSetup info callees] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
+  let tacs := #[← denoteSetup info] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
   `(tactic| ($tacs;*))
 
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
@@ -717,7 +737,7 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
   else if !(← hasTheorem denoteName) then
     -- the symbolic evaluation proves every function with a normal form, so a failure is an error
     if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
-        (← liftCoreM (denoteTactic info.toFnDecl callees)) then
+        (← liftCoreM (denoteTactic info)) then
       logError msg
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
@@ -729,14 +749,18 @@ def proveCore (info : LocalFn) (callees : List Name) : CommandElabM (List Messag
     let exactCheck ← `(tactic| exact Millipede.Core.Fn.safe_of_check rfl $checked)
     let interval ← `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
     let viaSpec ← bridgeTactic info.toFnDecl false
-    let tac ← if bridge then `(tactic| first | $interval:tactic | $viaSpec:tactic) else pure interval
+    -- the interval analysis needs the numbers of a Core term, which a generic function's lacks
+    let tac ← if !info.generic.isEmpty then pure viaSpec
+      else if bridge then `(tactic| first | $interval:tactic | $viaSpec:tactic) else pure interval
     if let some msg ← tryProve safeName (mkCIdent (info.name ++ `SafeGoal)) tac then
       left := left ++ [msg]
   let contractName := info.name ++ `contract
   if !(← hasTheorem contractName) && !info.hasEnsures then
     let contractGoal := mkCIdent (info.name ++ `Contract)
+    -- a generic function's parameters and what they fit come first
+    let generic := genericBinderNames info.toFnDecl ++ genericHypNames info.toFnDecl
     if let some msg ← tryProve contractName contractGoal
-        (← `(tactic| (unfold $contractGoal:ident; intro _ _ _ _; trivial))) then
+        (← `(tactic| (unfold $contractGoal:ident; intro $generic* _ _ _ _; trivial))) then
       left := left ++ [msg]
   if !(← hasTheorem contractName) && bridge then
     if let some msg ← tryProve contractName (mkCIdent (info.name ++ `Contract))
@@ -858,13 +882,20 @@ def defineNormalForm (info : FnDecl) (body : List St) : CommandElabM Unit := do
 function's obligations and contract in the shapes of `Core.Fn.Safe` and `Core.Fn.Satisfies`.
 The precondition holds of arguments that encode Lean values meeting `f.Pre`, and the
 postcondition says that what the call gives back encodes a normal-form result meeting
-`f.Post`. A function without `ensures` promises nothing. -/
+`f.Post`. A function without `ensures` promises nothing. The statements of a generic function
+are about its instance at every value of its parameters, as `forallGeneric` binds them, and its
+`coreSpec` takes them as arguments. A call of an instance is read with the callee's spec at the
+instance's arguments. -/
 def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let name := info.name
   let xs := info.paramIdents
   let pre := mkCIdent (name ++ `Pre)
   let post := mkCIdent (name ++ `Post)
-  let core := coreIdent (← getEnv) name
+  let (gBinders, core, sig) ← liftTermElabM do
+    let core ← statedCore info.toFnDecl (coreIdent (← getEnv) name)
+    let sig : Term ← if info.generic.isEmpty then pure (mkCIdent (name ++ `sig))
+      else `(Millipede.Core.Sig.inst $(← instArgsTerm info.toFnDecl) $(mkCIdent (name ++ `sig)))
+    return (← genericBinders info.toFnDecl, core, sig)
   let valTerms ← xs.mapM fun x => `(Millipede.Data.toVal $x:ident)
   let args := mkIdent `__mp_args
   let world := mkIdent `__mp_world
@@ -882,29 +913,38 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let ensuresFn ← if info.hasEnsures then `(fun _ $args:ident $world:ident $r:ident => $ensBody)
     else `(fun _ _ _ _ => True)
   let coreSpec := rootIdent (name ++ `coreSpec)
-  elabGenerated (← `(@[expose] public noncomputable def $coreSpec : Millipede.Core.Spec :=
-    { sig := $(mkCIdent (name ++ `sig))
+  elabGenerated (← `(@[expose] public noncomputable def $coreSpec $gBinders* : Millipede.Core.Spec :=
+    { sig := $sig
       contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } }))
     [name ++ `coreSpec]
   -- externs are answered by the oracle and have no spec in the environment
   let env ← getEnv
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
-  let specsBody ← fnCallees.foldrM (init := ← `(none)) fun c acc => do
-    let sym := (findFn? env c).map (·.sym) |>.getD (toString c)
-    `(if sym = $(quote sym) then some $(mkCIdent (c ++ `coreSpec)) else $acc)
+  let calleeSpecs ← liftTermElabM <|
+    fnCallees.flatMapM fun c => calleeStatements env info.instanceCalls c `coreSpec
+  let specsBody ← calleeSpecs.foldrM (init := ← `(none)) fun (sym, spec) acc => do
+    `(if sym = $(quote sym) then some $spec else $acc)
   let specs := rootIdent (name ++ `specs)
   elabGenerated (← `(@[no_expose] public noncomputable def $specs : Millipede.Core.Specs :=
     fun sym => $specsBody)) [name ++ `specs]
+  let (safeStmt, contractStmt) ← liftTermElabM do
+    let coreSpecApp := appNamed (mkCIdent (name ++ `coreSpec)) (← selfNamedArgs info.toFnDecl)
+    return (← forallGeneric info.toFnDecl
+        (← `(∀ width, Millipede.Core.Fn.Safe $core width $specs $coreSpecApp)),
+      ← forallGeneric info.toFnDecl
+        (← `(∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpecApp)))
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `SafeGoal)) : Prop :=
-    ∀ width, Millipede.Core.Fn.Safe $core width $specs $coreSpec)) [name ++ `SafeGoal]
+    $safeStmt)) [name ++ `SafeGoal]
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `Contract)) : Prop :=
-    ∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpec)) [name ++ `Contract]
+    $contractStmt)) [name ++ `Contract]
   liftTermElabM do
     for part in [`specs, `SafeGoal, `Contract] do addEqnLemmas (name ++ part)
 
 /-- Define `f.Agrees`, the agreement of a Core meaning with the normal form, and `f.DenoteEq`,
 the statement that the meaning of `f.core` agrees with `f` when the callees' meanings agree with
-theirs. -/
+theirs. The `Agrees` of a generic function takes its parameters as `coreSpec` does, and its
+`DenoteEq` is about its instance at every value of them; a call of an instance is read with the
+callee's `Agrees` at the instance's arguments. -/
 def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
   let name := info.name
   let xs := info.paramIdents
@@ -912,30 +952,35 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
   let valTerms ← xs.mapM fun x => `(Millipede.Data.toVal $x:ident)
   let r := mkIdent `__mp_r
   let world := mkIdent `__mp_world
-  let (binders, result, call) ← liftTermElabM do
-    return (← paramBinders info.params, ← info.nfResult, ← callResultTerm info.toFnDecl r world)
+  let (binders, result, call, gBinders) ← liftTermElabM do
+    return (← paramBinders info.params, ← info.nfResult, ← callResultTerm info.toFnDecl r world,
+      ← genericBinders info.toFnDecl)
   -- the `Agrees` is recorded as `mp`'s below, so a declaration of that name made before must be
   -- refused rather than recorded
   if (← getEnv).contains (name ++ `Agrees) then
     throwError "`{name ++ `Agrees}` is already declared; that name is reserved for the statement \
       `mp def` makes of `{name}`"
   -- stated as an equation with a condition, so that `simp` rewrites a call with it
-  elabGenerated (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) (m : Millipede.Core.FnMeaning) :
-      Prop :=
+  elabGenerated (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) $gBinders*
+      (m : Millipede.Core.FnMeaning) : Prop :=
       ∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
         m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call)) [name ++ `Agrees]
   -- record that `mp` made this `Agrees`, now that it is declared, so that a proof may cite it from
   -- an importing module; a definition of that name that `mp` did not make is judged like any other
   modifyEnv fun env => recordContract env (name ++ `Agrees) name
-  let hyps ← info.callees.toArray.mapM fun c => do
-    let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
-    `($(mkCIdent (c ++ `Agrees)) (env $(quote sym)))
-  let concl ← `($(mkCIdent (name ++ `Agrees))
-      (Millipede.Core.Fn.meaning ⟨width, env, oracle⟩ $(coreIdent (← getEnv) name)))
-  let stmt ← hyps.foldrM (fun h acc => `($h → $acc)) concl
+  let env ← getEnv
+  let stmt ← liftTermElabM do
+    let agreements ← info.callees.flatMapM fun c =>
+      calleeStatements env info.instanceCalls c `Agrees
+    let hyps ← agreements.toArray.mapM fun (sym, agrees) => `($agrees (env $(quote sym)))
+    let concl ← `($(appNamed (mkCIdent (name ++ `Agrees)) (← selfNamedArgs info.toFnDecl))
+        (Millipede.Core.Fn.meaning ⟨width, env, oracle⟩
+          $(← statedCore info.toFnDecl (coreIdent env name))))
+    let stmt ← hyps.foldrM (fun h acc => `($h → $acc)) concl
+    forallGeneric info.toFnDecl (← `(∀ (width : Millipede.Core.Width) (env : Millipede.Core.Env)
+        (oracle : Millipede.Oracle), $stmt))
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `DenoteEq)) : Prop :=
-      ∀ (width : Millipede.Core.Width) (env : Millipede.Core.Env) (oracle : Millipede.Oracle),
-        $stmt)) [name ++ `DenoteEq]
+      $stmt)) [name ++ `DenoteEq]
   liftTermElabM (addEqnLemmas (name ++ `DenoteEq))
 
 /-- The declared cost bound inferred from an inferred number of instructions: the next power of
@@ -1022,8 +1067,9 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   setGenericScope generic
   let (info, body) ← runTerm (!generic.isEmpty) <|
     checkMpDef name stx[4].getArgs ⟨stx[9]⟩ ⟨stx[11]⟩ ensures?.isSome inline
-  let instances ← liftCoreM takeInstances
-  let info : LocalFn := { info with generic, instances,
+  let instanceCalls ← liftCoreM takeInstances
+  let info : LocalFn := { info with generic, instanceCalls,
+                                    instances := instanceCalls.map (·.request),
                                     body := { info.body with params := generic.map (·.2) } }
   -- a function that calls an extern, directly or through a callee, has no normal form
   let env ← getEnv
