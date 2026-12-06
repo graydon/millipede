@@ -18,6 +18,14 @@ words the code uses, because `extArgs` returns the same `ExtArgsOut` that the th
 about. Version 2 did the same with sections and `variable`s; the owner found this version reads
 far better.
 
+Bundles should be used any time there are more than 3 or 4 parameters to a
+function or theorem: put them in a bundle and pass the bundle. They require a
+bit more legwork to pack and unpack arguments from when used in proofs, since
+some tactics do not look into the fields of a bundle, but giving them a reusable
+structure, a documentation field and smaller/simpler signatures in all functions
+that use them is worth this cost.
+
+
 ## 1. The bundles of `extArgs_runs`
 
 The theorem takes five arguments: the run's setting, the caller's frame, the call, and two facts.

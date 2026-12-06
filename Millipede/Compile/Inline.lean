@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Core.Decl
 public import Millipede.Compile.Borrow
 
 /-!
@@ -105,15 +106,16 @@ def inlineArms (inlinable : List Fn) : ExpList → ExpList
   | .cons arm rest => .cons (inlineExp inlinable arm) (inlineArms inlinable rest)
 end
 
-/-- Inline a module's calls. A function's calls are replaced using the inlinable functions of
-`imported`, whose bodies their declarations publish, and the functions of the module before
-it. -/
-def module (imported : List Fn) (m : Module) : Module :=
+/-- Inline a module's calls. A function's calls are replaced using the bodies that the
+declarations `imports` publish for `inline` functions, and the functions of the module before it.
+The inliner sees an imported function only through its declaration. -/
+def module (imports : List Decl) (m : Module) : Module :=
+  let published : List Fn := imports.filterMap (·.inlineBody)
   let step (acc : List Fn × List Fn) (f : Fn) : List Fn × List Fn :=
     let (done, avail) := acc
     let f' := { f with body := inlineExp avail f.body }
     (done ++ [f'], avail ++ [f])
-  { m with fns := (m.fns.foldl step ([], imported)).1 }
+  { m with fns := (m.fns.foldl step ([], published)).1 }
 
 /-- A function passes every check: its types and signature, and its linearity and borrows. -/
 def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=

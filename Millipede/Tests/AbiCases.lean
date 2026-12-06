@@ -551,8 +551,14 @@ def zOuterFn : Fn where
 
 /-! ## The cases -/
 
-/-- The modules of the test, one per case. -/
-def cases : List Module :=
+/-- One case of the test: a module that is compiled on its own, against the declarations of the
+C functions it imports, and linked with the C harness. -/
+structure AbiCase where
+  /-- the case's module -/
+  module : Module
+
+/-- The cases of the test, one module each, each compiled alone. -/
+def cases : List AbiCase := List.map AbiCase.mk <|
   (List.range 9).map (fun n => single (argsFn n)) ++
   [mixedFn, unitParamFn, retU8Fn, retBoolFn, retPairFn, retSmallFn, retWideFn, retEnumFn,
     retTripleFn, retHidden8Fn, retArrFn, paramSmallFn, refAddFn, refReadFn, refU8Fn, refFieldFn,
@@ -577,7 +583,7 @@ def cases : List Module :=
 
 -- Every case's signature has a word convention, so a refusal of a case comes from a later
 -- check of the compiler and not from the signature.
-#guard cases.all fun m => m.fns.all fun fn => (Lower.Convention.ofSig .w64 fn.sig).toBool
+#guard cases.all fun c => c.module.fns.all fun fn => (Lower.Convention.ofSig .w64 fn.sig).toBool
 
 -- The hidden result pointer is the first argument word of `mp_ret_hidden8`, so it takes nine.
 #guard (Lower.Convention.ofSig .w64 retHidden8Fn.sig).toOption.map (·.argWords) = some 9

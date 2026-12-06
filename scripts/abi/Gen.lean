@@ -17,7 +17,8 @@ def main (args : List String) : IO UInt32 := do
   IO.FS.createDirAll dir
   let mut compiled := ""
   let mut refused := ""
-  for module in Tests.Abi.cases do
+  for case in Tests.Abi.cases do
+    let module := case.module
     match Driver.compileUnit X64.linuxToolchain (Tests.Abi.cDecls module) module with
     | .ok unit =>
       Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") unit.object

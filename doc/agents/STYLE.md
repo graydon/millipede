@@ -116,8 +116,8 @@ says plainly when something failed, when a statement turned out false, or when a
     - Things that travel together are a record passed explicitly, so each signature is
       self-contained. A data bundle is a record the code itself takes or returns. More than three
       or four hypotheses become a `Prop` structure grouped by meaning, and a conclusion of more
-      than two or three conjuncts becomes one too. No long argument lists in functions, theorems
-      or constructors.
+      than two or three conjuncts becomes one too. **No long argument lists in functions, theorems
+      or constructors.**
     - A function returns a named record, not a tuple read with `.1` and `.2`.
     - Domain objects have descriptive names, never one letter or Greek. Project constants get a
       descriptive name or a doc. Register names stay as the assembler spells them.

@@ -53,7 +53,7 @@ def checkModule (width : Core.Width) (module : Core.Module) : Except String Core
 replaced by the function's body, taking the bodies of imported functions from the declarations
 that publish them. -/
 def corePasses (imports : List Core.Decl) (module : Core.Module) : Except String Core.Module :=
-  .ok (Inline.module (imports.filterMap (·.inlineBody)) module)
+  .ok (Inline.module imports module)
 
 /-- `lower`, from Core to Flat for words of the given width. -/
 def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat.Module :=
