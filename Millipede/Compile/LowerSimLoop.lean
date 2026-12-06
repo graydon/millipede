@@ -216,16 +216,9 @@ theorem Keeps.pop {width : Width} {run : Run width} {scope : Scope} {a b : Alloc
       rw [cellsOf_push] at hc
       rcases List.mem_cons.1 hc with rfl | hc
       · -- the variable's bytes lie above the outer top
-        cases hh : nv.home with
-        | none => simp [varCell, Cell.span, hh] at ht
-        | slot n => cases hty : nv.ty <;> simp [varCell, Cell.span, hh, hty] at ht
-        | frame off =>
-          simp only [varCell, Cell.span, hh, Option.some.injEq] at ht
-          subst ht
-          have := bytes off hh
-          simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq, decide_eq_false_iff_not,
-            Nat.not_lt]
-          omega
+        cases hh : nv.home <;> cases hty : nv.ty <;>
+          simp [varCell, Cell.span, hh, hty] at ht <;> subst ht <;> have := bytes _ hh <;>
+          simp [Span.contains] <;> omega
       · exact cells c hc t ht) ‹_›
 
 /-- What two pieces of code that write no destination leave alone, one after the other, both
@@ -254,28 +247,15 @@ theorem list_set_self {α : Type} {l : List α} {i : Nat} {a : α} (h : l[i]? = 
 theorem Val.set_get_self : (sel : List Nat) → (v w : Val) → v.get sel = some w → v.set sel w = some v
   | [], v, w, h => by simp only [Val.get, Option.some.injEq] at h; subst h; rfl
   | k :: rest, v, w, h => by
-    cases v with
-    | agg elems =>
-      simp only [Val.get] at h
-      split at h
-      · next elem helem =>
-        simp only [Val.set, helem, Val.set_get_self rest elem w h, Option.some.injEq]
-        rw [list_set_self helem]
-      · simp at h
-    | _ => simp [Val.get] at h
+    cases v <;> simp only [Val.get] at h <;> try split at h
+    all_goals simp_all [Val.set, Val.set_get_self rest, list_set_self]
 
 /-- Setting the place at a path to what it already holds gives the state back. -/
 theorem State.set_get_self {st : Core.State} {path : Path} {v : Val} (h : st.get path = some v) :
     st.set path v = some st := by
   simp only [State.get] at h
-  split at h
-  · next cell hcell =>
-    simp only [State.set, hcell, Val.set_get_self path.sel cell v h, Option.some.injEq]
-    simp only [State.cellAt] at hcell
-    split at hcell
-    · rw [list_set_self hcell]
-    · simp at hcell
-  · simp at h
+  split at h <;> simp_all [State.set, Val.set_get_self path.sel, State.cellAt]
+  rw [list_set_self ‹_ ∧ _›.2]
 
 /-- A destination of type `Unit` finishes with `()` once the code before has kept what every term
 keeps: nothing is written, a destination in memory holds the no bytes of `()`, and a place of
@@ -290,23 +270,16 @@ theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : A
   cases target with
   | fresh =>
     refine ⟨inv, fun t cell ht hc => ?_⟩
-    simp only [Option.some.injEq] at ht
-    subst ht
-    cases dest with
-    | none => simp [destCell] at hc
-    | slot n => simp [destFits, Ty.isWord] at fits
-    | pair n => simp [destFits] at fits
-    | mem a o =>
-      simp only [destCell, Option.some.injEq] at hc
-      subst hc
-      exact ⟨[], rfl, rfl⟩
+    cases ht
+    cases dest <;> simp [destCell, destFits, Ty.isWord] at hc fits
+    subst hc
+    exact ⟨[], rfl, rfl⟩
   | place path =>
     -- the place has type `Unit`, so it already holds `()`
     have unit : st.get path = some .unit := by
       have place := destOk.place path rfl
       cases dest with
-      | slot n => simp [destFits, Ty.isWord] at fits
-      | pair n => simp [destFits] at fits
+      | slot n | pair n => simp [destFits, Ty.isWord] at fits
       | mem a o =>
         obtain ⟨-, v, get, bytes, enc, -⟩ := inv.pathValue place.1
         cases v <;> simp [Ty.encodeIn] at enc
