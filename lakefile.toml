@@ -14,3 +14,7 @@ precompileModules = true
 [[lean_exe]]
 name = "millipede-link"
 root = "Millipede.Object.Main"
+
+[[lean_exe]]
+name = "millipede-e2e"
+root = "Millipede.Tests.E2EMain"

@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Syntax
 public import Millipede.Compile.Linearize
+public import Millipede.Compile.Lower
 public import Millipede.Target.Target
 
 /-!
@@ -31,13 +32,14 @@ def stage {α : Type} (name : String) (result : Except String α) : Except Strin
 def checkModule (_module : Core.Module) : Except String Core.Module :=
   .error "the checks are not built yet"
 
-/-- The Core passes, among them the inliner. -/
-def corePasses (_module : Core.Module) : Except String Core.Module :=
-  .error "the Core passes are not built yet"
+/-- The Core passes. The list of passes is empty, because the inliner is not built, so a module
+leaves them unchanged. -/
+def corePasses (module : Core.Module) : Except String Core.Module :=
+  .ok module
 
 /-- `lower`, from Core to Flat for words of the given width. -/
-def lowerModule (_width : Core.Width) (_module : Core.Module) : Except String Flat.Module :=
-  .error "lower is not built yet"
+def lowerModule (width : Core.Width) (module : Core.Module) : Except String Flat.Module :=
+  Lower.lower width module
 
 /-- What compiling one module gives: the module after register allocation, from which the build
 computes the stack each function needs, and the relocatable object. This is data. -/
