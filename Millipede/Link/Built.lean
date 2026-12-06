@@ -124,7 +124,7 @@ for its compiles in link order: each module placed as `UnitPlaced` says and the 
 the entry. -/
 def Pending.Built.Statement : Prop :=
   ∀ run : HeadlineRun, run.Assumptions X64.linux → ∀ steps : List CompileStep,
-    Steps X64.linuxToolchain run.meaning run.units steps → Nonempty (ProgramBuilt run steps)
+    Steps X64.linuxToolchain run.units steps → Nonempty (ProgramBuilt run steps)
 
 /-- The claims of the passes and the build that the reactor's code rests on. This is proof-only
 evidence. -/
@@ -152,7 +152,7 @@ def PassClaims.fn (claims : PassClaims) : FnClaims :=
 each of their functions means the function, and the units link. This is proof-only evidence. -/
 structure StepsLinked (run : HeadlineRun) (steps : List CompileStep) : Prop where
   /-- the compiles are the program's -/
-  compiles : Steps X64.linuxToolchain run.meaning run.units steps
+  compiles : Steps X64.linuxToolchain run.units steps
   /-- each function's symbol means the function -/
   means : StepsMean .w64 run.meaning steps
   /-- the units link -/
@@ -227,7 +227,7 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
         (built.units _ member) means
       have realised := unit.realises claims.fn
         { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
-          means, imports }
+          syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
       -- the module is concrete, so each of its functions has a build
       have concrete := after.concrete

@@ -27,8 +27,9 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   the machine model in `Millipede/Tests/E2EPrograms.lean`.
 - `Millipede.Link.Pending.Typed.Statement`: a function that passes the type and borrow checks,
   with the signatures of its own calls, gives only results a call can write as its outcome, as
-  `Millipede.Link.MeaningRepresentable` says, when the functions it calls do at the signatures
-  it calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
+  `Millipede.Link.MeaningRepresentable` says, and gives back no reference when passed none, as
+  `Millipede.Inline.RefFree` says, when the functions it calls do the same at the signatures it
+  calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
   that a checked function given values of its parameter types gives back values of its result
   type and slices of their lengths.
 - `Millipede.Link.Pending.UnitBuilt.Statement`: a module that `Millipede.Driver.compileUnit`
@@ -36,12 +37,11 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   meanings give its own symbols and the bodies its imports publish their functions' meanings,
   has a `Millipede.Link.UnitBuild` of that compile: its functions are the module's, each lowered
   and compiled from the inliner's output, its patched bytes placed at its symbol's address, its
-  calls made at their callees' signatures, its system calls agreeing with the model, its data
-  block aligned in its frame, its stack and cost those of its declaration, and each calling only
-  functions before it, declarations of the compile or C functions the unit lists. Blocked by a
-  proof that reads the stages of `Millipede.Driver.compileUnit` for each function, and by the
-  agreement of each system call with the model, which `Millipede.Lower.SyscallAgrees` states and
-  no check enforces yet.
+  calls made at their callees' signatures, its data block aligned in its frame, its stack and
+  cost those of its declaration, and each calling only functions before it, declarations of the
+  compile or C functions the unit lists. Blocked by a proof that reads the stages of
+  `Millipede.Driver.compileUnit` for each function. `Millipede/Tests/BuiltCheck.lean` checks the
+  parts that do not depend on placement on every function of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.Built.Statement`: for every run the headline is about on x86-64 Linux
   and its compiles in link order, the link and the loader give what
   `Millipede.Link.ProgramBuilt` lists: each module placed as `Millipede.Link.UnitPlaced` says,

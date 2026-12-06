@@ -148,12 +148,20 @@ do what a C compiler would do, and preserve modularity.
   because a call of C would reach Millipede's code with the wrong meaning, and one that no object
   defines. The compile refuses an object that defines, as a global symbol, anything its unit does
   not declare, so the linker tells Millipede's code from C's by the declarations alone. The unit
-  registry of `Millipede/Meta/` does not keep the list yet, so a unit read back from an imported
-  module lists no C function and `mp build` checks only the current module's.
+  registry keeps the list beside the object, out of the public part of a module, so a body edit
+  that adds a call of C rebuilds no importer.
 - The compile runs the type checker, the borrow checker and the check of call signatures again
   on each function after the inliner, and checks each body an imported declaration publishes
   before substituting it, because `lower` assumes the checks of the code it lowers. A C compiler
   checks the code it inlines in the same way.
+- Each toolchain says by a Boolean check, `Toolchain.syscallAgrees`, whether its model of a system
+  call agrees with Core's view of a call at a signature, and the compile refuses a system call
+  that fails it. For Linux, `Driver.linuxAgrees_sound` proves that the check implies
+  `Lower.SyscallAgrees`: `read` and `write` take their one slice as the second and third of three
+  words, and every other call passes no slice.
+- The theorem covers programs of concrete modules, which define no generic function and call no
+  instance, because the units of instances are compiled apart from the modules, by
+  `Driver.withInstances`, and `Separate` does not list them.
 
 ## Semantics and proofs
 

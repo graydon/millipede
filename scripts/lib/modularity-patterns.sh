@@ -30,6 +30,10 @@ patterns=(
   # a premise of a module's theorem about every symbol of the program or every unit of a run
   'ProgramCode\.Ok\b|program\.Ok\b'
   '∀ decl ∈ CompiledUnit\.exports run\.units'
+  '∀ \(?sym( : String\)?)?,[[:space:]]*[[:alnum:]_.]*Realises\b'
+  # the inliner's premises about the meanings of every callee, imports included, given as build
+  # data rather than taken from the callees' own conclusions
+  'Premises program\.coreCtx'
 )
 
 # Meta code, which can write the elaborator's registries or build terms the proof checks do not
