@@ -2,7 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimPath
-public import Millipede.Compile.LowerSimValueProofs
+public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
 public import Millipede.Compile.LowerSimLet
@@ -31,8 +31,6 @@ open Millipede.Core
 /-- The simulation statements `Lower.Statement` is proved from, one for each Core construct and
 one for a whole function. This is proof-only evidence. -/
 structure Parts : Prop where
-  /-- checked operations -/
-  checked : Checked.Statement
   /-- reading a place -/
   read : Read.Statement
   /-- borrows -/
@@ -66,7 +64,7 @@ induction on the term, applying the statement of each construct to its parts. -/
 theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .atom a => atom_sim width a
   | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
-  | .checked op ty lhs rhs => parts.checked width op ty lhs rhs
+  | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
   | .un op ty arg => un_sim width op ty arg
   | .read p => parts.read width p
   | .borrow exclusive p => parts.borrow width exclusive p
