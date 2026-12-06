@@ -192,6 +192,19 @@ def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if v < scalarBound s then return .lit s v
   throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
 
+/-- The Millipede function or extern that an identifier names: a Lean constant with a record, or
+a record whose name is the identifier in the current namespace or an enclosing one. A function
+that calls an extern has no normal form, so no Lean constant of its name. -/
+def resolveFn? (f : Syntax) : CoreM (Option FnInfo) := do
+  let env ← getEnv
+  if let some n ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none) then
+    if let some info := findFn? env n then return some info
+  let ns ← getCurrNamespace
+  let comps := ns.components
+  let candidates : List Name := (List.range (comps.length + 1)).reverse.map fun k =>
+    (comps.take k).foldl Name.append .anonymous ++ f.getId
+  return candidates.findSome? (findFn? env)
+
 /-- The expression that reads a variable. A reference variable reads the place it names. -/
 def varEx (v : VarInfo) : Ex :=
   match v.ty with
@@ -480,11 +493,10 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return .minLit a s n
   if let some e ← ctorApp? ctx f args expected then
     return e
-  let some fnName ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none)
-    | throwErrorAt f "unknown function `{f.getId}`"
-  let some info := findFn? (← getEnv) fnName
-    | throwErrorAt f "`{fnName}` is not a Millipede function; only functions defined with \
-        `mp def` before this one are called"
+  let some info ← resolveFn? f
+    | throwErrorAt f "`{f.getId}` is not a Millipede function; only functions defined with \
+        `mp def` or `mp extern` before this one are called"
+  let fnName := info.name
   if args.size != info.params.length then
     throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
   let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)

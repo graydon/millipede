@@ -318,7 +318,9 @@ or given up on: `f.denote_eq`, then `f.safe` by the interval analysis or from `f
 def proveCore (info : FnInfo) (callees : List Name) : CommandElabM (List MessageData) := do
   let mut left := []
   let denoteName := info.name ++ `denote_eq
-  if expHasLoop info.core.body then
+  if info.effectful then
+    pure ()
+  else if expHasLoop info.core.body then
     left := left ++ [m!"`{denoteName}` is not proved, because the symbolic evaluation that proves \
       it does not cover loops"]
   else if !(← hasTheorem denoteName) then
@@ -327,7 +329,7 @@ def proveCore (info : FnInfo) (callees : List Name) : CommandElabM (List Message
       left := left ++ [msg]
   -- an unproved `denote_eq` is an open claim, which the audit lists
   let claimName := denoteName ++ `Statement
-  if !(← hasTheorem denoteName) && !(← hasTheorem claimName) then
+  if !info.effectful && !(← hasTheorem denoteName) && !(← hasTheorem claimName) then
     elabCommand (← `(public def $(rootIdent claimName) : Prop := $(mkCIdent (info.name ++ `DenoteEq))))
   let specProved ← hasTheorem (info.name ++ `spec)
   let bridge := specProved && callees.isEmpty && (← hasTheorem denoteName)
@@ -360,7 +362,8 @@ def proveCore (info : FnInfo) (callees : List Name) : CommandElabM (List Message
       else m!"`{denoteName}` is not proved"
     left := left ++ [m!"`{contractName}` is not proved, because {reason}"]
   let proved := (← hasTheorem safeName) && (← hasTheorem contractName)
-  let openClaims ← [`spec, `denote_eq, `safe, `contract].filterM fun n => do
+  let claims := if info.effectful then [`safe, `contract] else [`spec, `denote_eq, `safe, `contract]
+  let openClaims ← claims.filterM fun n => do
     return !(← hasTheorem (info.name ++ n))
   modifyEnv fun env => fnExt.addEntry env { info with proved, openClaims }
   return left
@@ -477,8 +480,11 @@ def defineCoreStatements (info : FnInfo) : CommandElabM Unit := do
   elabCommand (← `(public noncomputable def $coreSpec : Millipede.Core.Spec :=
     { sig := Millipede.Core.Fn.sig $core
       contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } }))
-  let specsBody ← info.callees.foldrM (init := ← `(none)) fun c acc => do
-    let sym := (findFn? (← getEnv) c).map (·.sym) |>.getD (toString c)
+  -- externs are answered by the oracle and have no spec in the environment
+  let env ← getEnv
+  let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
+  let specsBody ← fnCallees.foldrM (init := ← `(none)) fun c acc => do
+    let sym := (findFn? env c).map (·.sym) |>.getD (toString c)
     `(if sym = $(quote sym) then some $(mkCIdent (c ++ `coreSpec)) else $acc)
   let specs := rootIdent (name ++ `specs)
   elabCommand (← `(public noncomputable def $specs : Millipede.Core.Specs := fun sym => $specsBody))
@@ -564,7 +570,10 @@ def declareCost (info : FnInfo) (written? : Option Term) : CommandElabM FnInfo :
   let ensures? : Option Term := stx[5].getOptional?.map fun e => ⟨e[1]⟩
   let (info, body) ← liftTermElabM <|
     checkMpDef name stx[3].getArgs ⟨stx[8]⟩ ⟨stx[10]⟩ ensures?.isSome
-  defineNormalForm info body
+  -- a function that calls an extern, directly or through a callee, has no normal form
+  let env ← getEnv
+  let info := { info with effectful := info.callees.any fun c => (findFn? env c).any (·.effectful) }
+  unless info.effectful do defineNormalForm info body
   -- the Core term and the contract over Lean values, where a primed name is the final value of
   -- a `&mut` parameter
   liftTermElabM do
@@ -577,10 +586,11 @@ def declareCost (info : FnInfo) (written? : Option Term) : CommandElabM FnInfo :
   let cost? : Option Term := stx[6].getOptional?.map fun c => ⟨c[1]⟩
   let info ← declareCost info cost?
   defineCoreStatements info
-  defineDenoteStatement info
+  unless info.effectful do defineDenoteStatement info
   modifyEnv fun env => fnExt.addEntry env info
   -- try to prove the specification of the normal form, then the Core statements
-  let specMsg ← proveSpec info (← liftTermElabM (autoTactic info (loopCount body) info.callees))
+  let specMsg ← if info.effectful then pure none else
+    proveSpec info (← liftTermElabM (autoTactic info (loopCount body) info.callees))
   let coreMsgs ← proveCore info info.callees
   let msgs := specMsg.toList ++ coreMsgs
   let hint := if specMsg.isSome then
@@ -590,14 +600,19 @@ def declareCost (info : FnInfo) (written? : Option Term) : CommandElabM FnInfo :
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
-  let name ← liftCoreM (realizeGlobalConstNoOverload id)
-  let some info := findFn? (← getEnv) name
-    | throwErrorAt id "`{name}` is not a Millipede function"
-  if ← hasTheorem (name ++ `spec) then
-    throwErrorAt id "the specification of `{name}` is already proved"
+  let some info ← liftCoreM (resolveFn? id)
+    | throwErrorAt id "`{id.getId}` is not a Millipede function"
+  let name := info.name
   let tac ← `(tactic| ($(⟨stx[4]⟩):tacticSeq))
-  if let some msg ← proveSpec info tac then
-    throwErrorAt id msg
+  if info.effectful then
+    -- a function without a normal form has its safety goal proved directly
+    if let some msg ← tryProve (name ++ `safe) (mkCIdent (name ++ `SafeGoal)) tac then
+      throwErrorAt id msg
+  else
+    if ← hasTheorem (name ++ `spec) then
+      throwErrorAt id "the specification of `{name}` is already proved"
+    if let some msg ← proveSpec info tac then
+      throwErrorAt id msg
   let msgs ← proveCore info info.callees
   unless msgs.isEmpty do
     logWarningAt id m!"{MessageData.joinSep msgs "\n\n"}"
