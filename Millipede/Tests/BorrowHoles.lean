@@ -22,6 +22,8 @@ The suite catches seeded bugs, each of which makes one `#guard` fail:
 - returning `[]` for `.ite` in `Borrow.borrowExp` accepts `fromIf`;
 - making `Borrow.escape` keep every place accepts `dangle` and `dangleArm`;
 - dropping `Borrow.indexKept` from the `.assign` arm accepts `lateCall` and `lateBorrow`;
+- counting the arms of a `match` on numerals as binding a variable, in `Borrow.usedCases` and
+  `Borrow.exclusiveRootsCases`, accepts `fromSwitchArm` and `lateBorrowArm`;
 - dropping the test of `Lower.Ty.holdsRef` from the `.assign` arm of `Check.typeOf` accepts
   `repoint`;
 - making `Borrow.accessArg` ignore the parameter's type accepts `sharedReborrow`;
@@ -194,6 +196,17 @@ def fromIf : Fn := fnOf "fromIf" <| twoLocals <|
 
 #guard refuses fromIf "borrowed exclusively" callable
 
+/-- An exclusive and a shared borrow of `x` passed to one call inside an arm of a `match` on
+numerals, the only place where the exclusive one is used after the shared one is taken. -/
+def fromSwitchArm : Fn := fnOf "fromSwitchArm" <|
+  .letIn .u64 (.atom (.lit .u64 0)) <|
+  .letIn (.ref true .u64) (.borrow true (.var 0)) <|
+  .letIn (.ref false .u64) (.borrow false (.var 1)) <|
+  .switch (.lit .u64 0) [0] (.ofList [.call (.fn "mix") mixSig [.var 0, .var 1]])
+    (.atom (.lit .u64 0))
+
+#guard refuses fromSwitchArm "borrowed exclusively" callable
+
 /-- An enum of two constructors without payloads. -/
 def twoTags : Ty := .enum (.cons .unit (.cons .unit .nil)) false
 
@@ -356,6 +369,20 @@ def lateBorrow : Fn := fnOf "lateBorrow" <|
 
 #guard refuses lateBorrow "indexes the assigned place" [("bumpIndex", bumpIndexSig)]
 
+/-- An index variable borrowed and bumped inside an arm of a `match` on numerals in the right
+side of the assignment it indexes. -/
+def lateBorrowArm : Fn := fnOf "lateBorrowArm" <|
+  .letIn (.arr .u64 2) (.mk (.arr .u64 2) [.lit .u64 0, .lit .u64 0]) <|
+  .letIn .usize (.atom (.lit .usize 0)) <|
+  .seq (.assign (.index (.var 1) (.var 0))
+          (.switch (.lit .u64 0) [0]
+            (.ofList [.letIn (.ref true .usize) (.borrow true (.var 0))
+              (.seq (.call (.fn "bumpIndex") bumpIndexSig [.var 0]) (.atom (.lit .u64 5)))])
+            (.atom (.lit .u64 5)))) <|
+  .read (.index (.var 1) (.lit .usize 0))
+
+#guard refuses lateBorrowArm "indexes the assigned place" [("bumpIndex", bumpIndexSig)]
+
 /-- `x := bump(&mut y); 5`, a call in the right side of an assignment that borrows another
 variable, which is how the elaborator writes an argument borrowed with `&mut`. -/
 def assignOfCall : Fn := fnOf "assignOfCall" <| twoLocals <|
@@ -412,7 +439,7 @@ def finishes (f : Fn) (args : List Val := []) : Bool := (f.meaning runCtx args [
 -- the refused functions break the statement: the calls are passed two references to one place,
 -- and the reference of `dangle` and `dangleArm` points at a cell no older than its own
 #guard [fromPair, pairCopy, repoint, reborrow, sliceOfSlice, fromIf, fromMatch,
-  nestedLetTwice, dangleArm, sharedReborrow, copyBehindShared].all (!keeps ·)
+  nestedLetTwice, dangleArm, sharedReborrow, copyBehindShared, fromSwitchArm].all (!keeps ·)
 #guard !keeps dangle [.u64 7]
 -- the accepted functions keep it, on runs that finish
 #guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,

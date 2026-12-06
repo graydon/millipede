@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.BorrowSoundPush
+public import Millipede.Compile.BorrowSoundCompound
 
 /-!
 # The borrow checker's guarantee from its parts
@@ -8,8 +8,9 @@ public import Millipede.Compile.BorrowSoundPush
 `statement_of_parts` proves `Borrow.NoAlias.Statement` from the open statements per constructor
 of `Millipede.Compile.BorrowSoundSteps` and `Entry.Statement`, using the arms already proved:
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
-`keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, and the constructions by `keeps_mk`
-and `keeps_ctor`.
+`keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
+and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
+`switch_keeps`, and loops by `loop_keeps`.
 -/
 
 @[expose] public section
@@ -32,16 +33,8 @@ structure Parts : Prop where
   letIn : LetIn.Statement
   /-- assignments -/
   assign : Assign.Statement
-  /-- sequences -/
-  seq : Seq.Statement
-  /-- `if` -/
-  ite : Ite.Statement
   /-- enum `match` -/
   matchEnum : MatchEnum.Statement
-  /-- `match` on numerals -/
-  switch : Switch.Statement
-  /-- loops -/
-  loop : Loop.Statement
 
 mutual
 theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
@@ -64,13 +57,13 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
     parts.letIn ctx ty bound body (keeps_of_parts parts ctx bound) (keeps_of_parts parts ctx body)
   | .assign p rhs => parts.assign ctx p rhs (keeps_of_parts parts ctx rhs)
   | .seq first second =>
-    parts.seq ctx first second (keeps_of_parts parts ctx first) (keeps_of_parts parts ctx second)
-  | .ite cond a b => parts.ite ctx cond a b (keeps_of_parts parts ctx a) (keeps_of_parts parts ctx b)
+    seq_keeps ctx first second (keeps_of_parts parts ctx first) (keeps_of_parts parts ctx second)
+  | .ite cond a b => ite_keeps ctx cond a b (keeps_of_parts parts ctx a) (keeps_of_parts parts ctx b)
   | .matchEnum scrut arms => parts.matchEnum ctx scrut arms (keepsArms_of_parts parts ctx arms)
   | .switch scrut cases arms dflt =>
-    parts.switch ctx scrut cases arms dflt (keepsArms_of_parts parts ctx arms)
+    switch_keeps ctx scrut cases arms dflt (keepsArms_of_parts parts ctx arms)
       (keeps_of_parts parts ctx dflt)
-  | .loop ty lo hi limit body => parts.loop ctx ty lo hi limit body (keeps_of_parts parts ctx body)
+  | .loop ty lo hi limit body => loop_keeps ctx ty lo hi limit body (keeps_of_parts parts ctx body)
 theorem keepsArms_of_parts (parts : Parts) (ctx : Ctx) : ∀ arms, KeepsArms ctx arms
   | .nil => trivial
   | .cons arm rest => ⟨keeps_of_parts parts ctx arm, keepsArms_of_parts parts ctx rest⟩

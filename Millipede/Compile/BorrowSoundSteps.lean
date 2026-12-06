@@ -76,30 +76,10 @@ def LetIn.Statement : Prop :=
 def Assign.Statement : Prop :=
   ∀ (ctx : Ctx) (p : Place) (rhs : Exp), Keeps ctx rhs → Keeps ctx (.assign p rhs)
 
-/-- A sequence keeps the invariant when its two parts do. -/
-def Seq.Statement : Prop :=
-  ∀ (ctx : Ctx) (first second : Exp), Keeps ctx first → Keeps ctx second →
-    Keeps ctx (.seq first second)
-
-/-- An `if` keeps the invariant when its branches do. -/
-def Ite.Statement : Prop :=
-  ∀ (ctx : Ctx) (cond : Atom) (thenBranch elseBranch : Exp), Keeps ctx thenBranch →
-    Keeps ctx elseBranch → Keeps ctx (.ite cond thenBranch elseBranch)
-
 /-- An enum `match` keeps the invariant when its arms do. -/
 def MatchEnum.Statement : Prop :=
   ∀ (ctx : Ctx) (scrut : Place) (arms : ExpList), KeepsArms ctx arms →
     Keeps ctx (.matchEnum scrut arms)
-
-/-- A `match` on numerals keeps the invariant when its arms and its default do. -/
-def Switch.Statement : Prop :=
-  ∀ (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpList) (dflt : Exp),
-    KeepsArms ctx arms → Keeps ctx dflt → Keeps ctx (.switch scrut cases arms dflt)
-
-/-- A loop keeps the invariant when its body does. -/
-def Loop.Statement : Prop :=
-  ∀ (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp), Keeps ctx body →
-    Keeps ctx (.loop ty lo hi limit body)
 
 /-- The visit of the body of a function that passes the checks, at its entry, is good. -/
 def Entry.Statement : Prop :=

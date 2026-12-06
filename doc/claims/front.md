@@ -132,9 +132,10 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   Blocked by a lemma that `State.writeBack` writes only places that the exclusive arguments'
   references name, which hold no reference.
 - `Millipede.Borrow.NoAlias.LetIn.Statement`, `Millipede.Borrow.NoAlias.Assign.Statement`,
-  `Millipede.Borrow.NoAlias.Seq.Statement`, `Millipede.Borrow.NoAlias.Ite.Statement`,
-  `Millipede.Borrow.NoAlias.MatchEnum.Statement`, `Millipede.Borrow.NoAlias.Switch.Statement`,
-  `Millipede.Borrow.NoAlias.Loop.Statement`: the compound terms keep the invariant when their
-  parts do. Blocked by lemmas that the invariant survives popping a cell whose variable the
-  value does not borrow, which `Borrow.escape` checks, and adding live variables used later;
-  for the loop by an induction over `visitIterate`.
+  `Millipede.Borrow.NoAlias.MatchEnum.Statement`: a `let`, an assignment and an enum `match`
+  keep the invariant when their parts do. Blocked by lemmas that the invariant survives dropping
+  a cell from below the value, whose variable the value does not borrow, which `Borrow.escape`
+  checks, and that a place of a type without references, which an assignment writes and a
+  `match` reads, lies in a cell without references. Sequences, `if`, `match` on numerals and
+  loops are proved by `Millipede.Borrow.NoAlias.seq_keeps`, `Millipede.Borrow.NoAlias.ite_keeps`,
+  `Millipede.Borrow.NoAlias.switch_keeps` and `Millipede.Borrow.NoAlias.loop_keeps`.
