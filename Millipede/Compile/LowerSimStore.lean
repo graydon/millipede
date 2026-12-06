@@ -23,8 +23,7 @@ open Millipede.Borrow.NoAlias
 
 /-! ## Changing one cell -/
 
-/-- What a change of the Flat state from `fst₀` to `fst` that writes the cell at index `i` with
-the value `v` must keep. This is proof-only evidence. -/
+/-- What a change from `fst₀` to `fst` that writes `v` to cell `i` keeps. Proof-only evidence. -/
 structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Core.State)
     (fst₀ fst : Flat.State width.bits) (i : Nat) (v : Val) : Prop where
   /-- the cell is in the store -/
@@ -57,8 +56,7 @@ theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodu
   · exact pairwise i j hi hj lt n inC n inD rfl
   · exact pairwise j i hj hi lt n inD n inC rfl
 
-/-- Changing one cell as `CellWrite` says keeps `Inv` of the Core state with that cell's new
-value, because the changed cell may be written and so shares no byte with another. -/
+/-- Changing one cell as `CellWrite` says keeps `Inv` of the state with that cell's new value. -/
 theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {i : Nat} {v : Val}
     (inv : Inv run scope alloc st fst₀) (write : CellWrite run scope st fst₀ fst i v) :
@@ -83,9 +81,7 @@ theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Al
         · rw [same]; exact inv.untouched a notFree notSpans
         obtain ⟨t, w, ht, ct⟩ := changed a same
         rcases ((inv.spans c (List.mem_of_getElem? hc) t ht).2.2 w).2 a ct with
-          free | ⟨span, mem, ex, contains⟩
-        · simp [free] at notFree
-        · simp [notSpans span mem ex] at contains
+          free | ⟨span, mem, ex, contains⟩ <;> simp_all
       world := write.world.trans inv.world
       hidden := fun n h => by
         rw [write.slots n (.inr h) fun c' hc' inC => (inv.allocated.slots n
@@ -114,8 +110,7 @@ theorem Inv.update {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 
 /-! ## What code that stores a value leaves -/
 
-/-- What code lowered from `alloc` that puts the value `v` of type `ty` at a destination leaves,
-run from `fst₀`, besides temporaries. This is proof-only evidence. -/
+/-- What code that puts `v` at a destination leaves, run from `fst₀`. Proof-only evidence. -/
 def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (ty : Ty) (v : Val)
     (fst₀ fst : Flat.State width.bits) : Dest → Prop
   | .none => OnlyFresh alloc fst₀ fst
@@ -128,8 +123,7 @@ def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (
       OnlyFresh alloc
         { fst₀ with mem := fst₀.mem.writeBytes (effectiveAddr (fst₀.frame.slots a) o) bytes } fst
 
-/-- What `stored_finish` needs of the state before the code that stores a value. This is
-proof-only evidence. -/
+/-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (st : Core.State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
     Prop where
@@ -140,8 +134,7 @@ structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : 
   /-- the data block holds what was allocated -/
   fits : alloc.dataMax ≤ run.dataBytes
 
-/-- Code that stores a value leaves alone what every term of the value's type must, when the slot
-of a destination's address was allocated before it. -/
+/-- Code that stores a value leaves alone what every term of the value's type must. -/
 theorem Stored.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
@@ -164,24 +157,16 @@ theorem Stored.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : 
     -- a byte outside the destination keeps its value
     have outside := notDest ty _ rfl rfl
       ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
-    refine Classical.byContradiction fun ne => ?_
-    rw [fresh.mem] at ne
-    have := writeBytes_changed ne
-    simp only [Span.contains, Bool.and_eq_false_imp, decide_eq_true_eq,
-      decide_eq_false_iff_not] at outside
-    have := outside this.1
-    omega
+    exact Classical.byContradiction fun ne => by
+      have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega
 
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
     (h : DestOk run scope alloc fst ty dest target) : ∀ n ∈ destReads dest, n < alloc.nextSlot := by
-  intro n hn
-  cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at hn
-  subst hn; exact (h.below n (by simp [destSlots])).1
+  cases dest <;> simp [destReads, destSlots] <;> exact (h.below _ (by simp [destSlots])).1
 
-/-- Storing a value at a destination in fresh storage keeps `Inv`, leaves alone what `Keeps` says,
-and leaves the value at the destination. -/
+/-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     (ready : StoreReady run scope alloc st fst₀ ty dest .fresh)
@@ -194,8 +179,7 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
   have notCell : ∀ n ∈ destSlots dest, ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨
       m ∈ hiddenSlots scope) → m ≠ n := by
     rintro n hn m (hm | hm) rfl
-    · obtain ⟨c, hc, inC⟩ := List.mem_flatMap.1 hm
-      exact freeSlots m hn c hc inC
+    · obtain ⟨c, hc, inC⟩ := List.mem_flatMap.1 hm; exact freeSlots m hn c hc inC
     · exact (destOk.below m hn).2 hm
   refine ⟨stored.keeps destOk.reads, ?_⟩
   cases dest with
@@ -223,14 +207,12 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
           (fun x _ _ => .inl (inv.runOk.block x (by simp at lo; omega) (by simp at hi; omega)))
       · exact inv.writeApart (fun c hc t ht => by
           simp [Span.disjoint, len, show ty.size width = 0 by omega]) (fun x _ _ => by omega)
-    · simp only [destCell, aKept, Option.some.injEq] at hc
-      subst hc
-      exact ⟨bytes, enc, by rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
+    simp only [destCell, aKept, Option.some.injEq] at hc; subst hc
+    exact ⟨bytes, enc, by rw [fresh.mem]; exact readBytes_writeBytes_self _ _ _⟩
 
 /-! ## Storing at a place -/
 
-/-- The cell at a place's root level is a cell of the store, with a value, and setting the place
-sets that cell. -/
+/-- The cell at a place's root level has a value, and setting the place sets that cell. -/
 theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {c : Cell} (h : cellAt (cellsOf run scope) path.root = some c) (v : Val) :
@@ -246,8 +228,7 @@ theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc 
   exact ⟨_, lt, cell, value, fun new set => by
     simp only [State.set, State.cellAt, lt, ↓reduceIte, value, set]⟩
 
-/-- Storing a value at a place that is a whole variable in a slot, or of `Unit`, sets the
-variable in Core and keeps `Inv`. -/
+/-- Storing a value at a slot or `Unit` variable sets it in Core and keeps `Inv`. -/
 theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty dest (.place path))
@@ -258,24 +239,19 @@ theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {all
   have place := destOk.place path rfl
   have fits := destOk.fits
   have noRef := destOk.noRef path rfl
-  -- the slots a cell or the hidden pointer occupies were allocated before
-  have below : ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope) →
-      m < alloc.nextSlot := fun m hm => hm.elim (fun hm => (inv.allocated.slots m hm).1)
-        (inv.allocated.hidden m)
+  have below : ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope →
+      m < alloc.nextSlot := fun _ => (·.elim (inv.allocated.slots _ · |>.1) (inv.allocated.hidden _))
   cases dest with
   | mem a o => exact absurd rfl (notMem a o)
   | none =>
     obtain ⟨sel, c, hc, cPlace, cTy⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
-    have holdsOld := inv.cells.2 _ c old cell value
-    simp only [Holds, cPlace] at holdsOld
-    obtain ⟨isUnit, rfl⟩ := holdsOld
+    obtain ⟨isUnit, rfl⟩ := (by simpa only [Holds, cPlace] using inv.cells.2 _ c old cell value)
     obtain rfl := unit (cTy ▸ isUnit)
     refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
       fun m hm _ => stored.slots m (below m hm), fun a ne => absurd (by rw [stored.mem]) ne,
       by rw [stored.mem], stored.dataAddr, stored.world, fun c' hc' => ?_, rfl⟩⟩
-    rw [cell] at hc'; cases hc'
-    simp [Holds, cPlace, isUnit]
+    rw [cell] at hc'; cases hc'; simp [Holds, cPlace, isUnit]
   | slot n =>
     obtain ⟨sel, c, hc, head, cTy, -⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v
@@ -290,13 +266,10 @@ theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {all
     refine ⟨_, set _ (by rw [sel]; rfl), inv.update ⟨by omega,
       fun m hm other => ?_, fun a ne => absurd (by rw [fresh.mem]) ne, by rw [fresh.mem],
       fresh.dataAddr, fresh.world, fun c' hc' => ?_, ?_⟩⟩
-    · have ne : m ≠ n := fun eq => other c cell (by simp [Cell.slots, cPlace, eq])
-      rw [fresh.slots m (below m hm)]; simp [ne]
-    · rw [cell] at hc'; cases hc'
-      obtain ⟨_, _, _⟩ := c
-      cases cTy; cases cPlace; exact holds
-    · obtain ⟨-, w', word, -⟩ := holds
-      cases v <;> simp [wordOf] at word; rfl
+    · rw [fresh.slots m (below m hm)]
+      simp [show m ≠ n from fun eq => other c cell (by simp [Cell.slots, cPlace, eq])]
+    · rw [cell] at hc'; cases hc'; obtain ⟨_, _, _⟩ := c; cases cTy; cases cPlace; exact holds
+    · obtain ⟨-, w', word, -⟩ := holds; cases v <;> simp [wordOf] at word; rfl
   | pair n =>
     -- a slice holds a reference, so no place of one is a destination
     cases ty <;> simp_all [destFits, Ty.holdsRef]
@@ -315,8 +288,7 @@ theorem readBytes_writeBytes_inside {mem : Memory} {base : Nat} {pre old post ne
   rw [readBytes_writeBytes_apart _ _ (by omega), hpre, ← same, readBytes_writeBytes_self,
     readBytes_writeBytes_apart _ _ (by omega), same, h₂]
 
-/-- Replacing a part of a value with a value that holds no reference keeps every reference the
-value holds below a level. -/
+/-- Replacing a part of a value by a value with no reference keeps its references below a level. -/
 theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true) :
     ∀ {cell : Val} {sel : List Nat} {c : Val}, pointsBelow lvl cell = true →
       cell.set sel new = some c → pointsBelow lvl c = true
@@ -338,8 +310,7 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
   | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
-/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`, because the
-bytes written are the place's part of its root cell's bytes. -/
+/-- Storing a value at a place in memory sets the place in Core and keeps `Inv`. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
     {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))
@@ -372,20 +343,16 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
       fresh.world, fun c' hc' => ?_,
       pointsBelow_set vFree (pointsDown_iff.1 inv.refsDown _ old value) nset⟩⟩
     · -- a byte that changes lies in the place, inside the root cell
-      rw [fresh.mem] at ne
-      have := writeBytes_changed ne
-      refine ⟨_, _, cell, rfl, rfl, ?_⟩
+      have := writeBytes_changed (fresh.mem ▸ ne)
       have : (pre ++ pb ++ post).length = ty₀.size width := by rw [← split, olen]
-      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq, List.length_append] at this ⊢
-      omega
+      exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
     · rw [cell] at hc'; cases hc'
       refine ⟨pre ++ bytes ++ post, nenc, ?_⟩
       rw [fresh.mem, ← faddr, ← paddr]
       exact readBytes_writeBytes_inside (by rw [← split]; exact oread) same
   · simp at home
 
-/-- Code that stores a value at a destination finishes as a term of the value's type that ends
-normally with it. -/
+/-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : Core.State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
     {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest target)

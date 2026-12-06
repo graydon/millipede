@@ -15,8 +15,7 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- The flattened chunks of elements of one size hold element `i`'s chunk after `i` chunks, and
-replacing the element replaces just its chunk. -/
+/-- Element `i`'s chunk follows `i` chunks, and replacing the element replaces just its chunk. -/
 theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat}
     (each : ∀ x chunk, f x = some chunk → chunk.length = size) :
     ∀ (xs : List α) (chunks : List (List UInt8)), xs.mapM f = some chunks →
@@ -45,8 +44,7 @@ section
 
 variable {width : Width} {homeOf : Path → Option PathHome}
 
-/-- An element of an array lies at its index times the element's size in the array's bytes, and
-replacing it replaces just its bytes. -/
+/-- An array element lies at its index times its size, and replacing it replaces its bytes. -/
 theorem encodeIn_elem {elem : Ty} {len : Nat} {elems : List Val} {bytes : List UInt8}
     (enc : Ty.encodeIn width homeOf (.arr elem len) (.agg elems) = some bytes) {i : Nat}
     (lt : i < len) :
@@ -66,8 +64,7 @@ theorem encodeIn_elem {elem : Ty} {len : Nat} {elems : List Val} {bytes : List U
       simpa [Ty.encodeIn, same] using replace e' eb' h'⟩
   · cases enc
 
-/-- A field of fields laid out from `offset` lies at its offset, and replacing it replaces just
-its bytes. -/
+/-- A field of fields laid out from `offset` lies at its offset, and replacing it replaces it. -/
 theorem encodeFieldsIn_at :
     ∀ (fields : TyList) (vs : List Val) (offset : Nat) (bytes : List UInt8),
       TyList.encodeFieldsIn width homeOf fields vs offset = some bytes →
@@ -103,8 +100,7 @@ theorem encodeFieldsIn_at :
           fun e' eb' h' => by simp [TyList.encodeFieldsIn, hhere, replace e' eb' h']⟩
     · cases h
 
-/-- A field of a structure lies at its offset in the structure's bytes, and replacing it replaces
-just its bytes. -/
+/-- A field of a structure lies at its offset, and replacing it replaces just its bytes. -/
 theorem encodeIn_field {fields : TyList} {name : Bool} {elems : List Val} {bytes : List UInt8}
     (enc : Ty.encodeIn width homeOf (.struct fields name) (.agg elems) = some bytes) {k : Nat}
     {fty : Ty} {off : Nat} (hk : fields.get? k = some fty)
@@ -124,8 +120,7 @@ theorem encodeIn_field {fields : TyList} {name : Bool} {elems : List Val} {bytes
     (Ty.encodeIn_length width homeOf fty e eb heb).symm
   simp [Ty.encodeIn, replace e' eb' h', split, same]
 
-/-- A value has a part at every path that `selAddr` accepts, whose bytes follow a prefix ending
-at the part's address, and replacing the part replaces just those bytes. -/
+/-- A value's part at a path `selAddr` accepts lies at its address, and is replaced in place. -/
 theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : List UInt8)
     (addr : Nat) (found : Nat × Ty),
     Ty.encodeIn width homeOf ty v = some bytes → selAddr width ty addr sel = some found →

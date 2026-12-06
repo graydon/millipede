@@ -80,8 +80,7 @@ theorem ofNat_umod (a b : Nat) (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb,
     Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha)]
 
-/-- On a 64-bit target the word that the Flat code of a defined Core binary operation leaves is
-the result's number. The proof takes the operations one by one. -/
+/-- On a 64-bit target a binary operation's Flat code leaves the Core result's number. -/
 theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
     (ha : a < ty.size .w64) (hb : b < ty.size .w64) (h : op.apply .w64 ty a b = some v) :
     binWord op ty (BitVec.ofNat 64 a) (BitVec.ofNat 64 b) = BitVec.ofNat 64 (valNumber v) := by
