@@ -41,14 +41,28 @@ theorem mem_callees_of_callSites {e : Exp} {sym : String} {sig : Sig}
 
 /-- A function that passes the checks after the Core passes passes the type checker with the
 signatures of its own calls, and the borrow checker. -/
-theorem recheckFn_ok {width : Width} {fn : Fn} (checked : recheckFn width fn = .ok ()) :
-    Check.fn width (Lower.callSites fn.body) fn = .ok () ∧ Borrow.fn width fn = .ok () := by
+theorem recheckFn_ok {toolchain : Toolchain} {fn : Fn}
+    (checked : recheckFn toolchain fn = .ok ()) :
+    (Check.fn toolchain.width (Lower.callSites fn.body) fn = .ok () ∧
+      Borrow.fn toolchain.width fn = .ok ()) ∧
+      ∀ number sig, (number, sig) ∈ Lower.syscallSites fn.body →
+        toolchain.syscallAgrees number sig = true := by
   unfold recheckFn at checked
-  split at checked <;> simp_all
+  split at checked
+  · rename_i checkOk borrowOk
+    split at checked
+    · cases checked
+    · rename_i none
+      refine ⟨⟨checkOk, borrowOk⟩, fun number sig member => ?_⟩
+      have := List.find?_eq_none.mp none (number, sig) member
+      simpa using this
+  · cases checked
+  · cases checked
 
 /-- Each function of a list that passes the checks after the Core passes passes them. -/
-theorem recheckFns_mem {width : Width} :
-    ∀ {fns : List Fn}, recheckFns width fns = .ok () → ∀ fn ∈ fns, recheckFn width fn = .ok ()
+theorem recheckFns_mem {toolchain : Toolchain} :
+    ∀ {fns : List Fn}, recheckFns toolchain fns = .ok () →
+      ∀ fn ∈ fns, recheckFn toolchain fn = .ok ()
   | [], _, _, member => by cases member
   | fn :: rest, checked, other, member => by
     simp only [recheckFns] at checked
@@ -58,6 +72,43 @@ theorem recheckFns_mem {width : Width} :
       rcases List.mem_cons.mp member with rfl | inRest
       · exact ok
       · exact recheckFns_mem checked other inRest
+
+/-- **Linux's model of a system call agrees with Core's** at every signature its check accepts. A
+call of `read` or `write` at three argument words passes its one slice as the second and third
+word, which are the buffer's address and length in the model, and every other call passes no
+slice, which the model gives no buffer. -/
+theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
+    (agrees : SyscallSpec.linuxAgrees width number sig = true) :
+    Lower.SyscallAgrees width SyscallSpec.linux number sig := by
+  intro conv convOk words length
+  change (SyscallSpec.linux.buffers number words).inputs.map (fun b => (b.addrArg, b.len)) =
+      ((syscallSlots sig conv).filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
+    (SyscallSpec.linux.buffers number words).output.toList.map (fun b => (b.addrArg, b.len)) =
+      ((syscallSlots sig conv).filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0))
+  simp only [SyscallSpec.linuxAgrees, convOk] at agrees
+  split at agrees
+  · rename_i small
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at small agrees
+    rw [agrees]
+    obtain ⟨number01, three⟩ := small
+    rw [three] at length
+    match words, length with
+    | [a, b, c], _ =>
+      rcases number01 with rfl | rfl <;> simp [SyscallSpec.linux]
+  · rename_i notSmall
+    rw [List.isEmpty_iff] at agrees
+    rw [agrees]
+    simp only [List.filter_nil, List.map_nil]
+    have plain : SyscallSpec.linux.buffers number words = { inputs := [], output := none } := by
+      match number, words, length with
+      | 0, [a, b, c], three => simp [← three] at notSmall
+      | 1, [a, b, c], three => simp [← three] at notSmall
+      | n + 2, [a, b, c], _ => rfl
+      | 0, [], _ | 0, [_], _ | 0, [_, _], _ | 0, _ :: _ :: _ :: _ :: _, _ => rfl
+      | 1, [], _ | 1, [_], _ | 1, [_, _], _ | 1, _ :: _ :: _ :: _ :: _, _ => rfl
+      | n + 2, [], _ | n + 2, [_], _ | n + 2, [_, _], _ | n + 2, _ :: _ :: _ :: _ :: _, _ => rfl
+    rw [plain]
+    simp
 
 /-- A function whose calls pass `checkFnCalls` calls only symbols its scope defines. -/
 theorem checkFnCalls_defines {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ())
@@ -131,11 +182,11 @@ structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Mod
   importsOk : ∃ instances, importedInstances toolchain.width imports module.instances =
     .ok instances ∧ checkImports (imports ++ instances) module = .ok ()
   /-- the bodies the imports publish pass the checks -/
-  published : recheckFns toolchain.width (imports.filterMap (·.inlineBody)) = .ok ()
+  published : recheckFns toolchain (imports.filterMap (·.inlineBody)) = .ok ()
   /-- the Core passes are the inliner -/
   rewritten : parts.rewritten = Inline.module imports (concreteModule imports module)
   /-- the module after the Core passes passes the checks -/
-  rechecked : recheckFns toolchain.width parts.rewritten.fns = .ok ()
+  rechecked : recheckFns toolchain parts.rewritten.fns = .ok ()
 
 /-- A stage that gives a value gives it without the stage's name. -/
 theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}

@@ -36,12 +36,10 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   meanings give its own symbols and the bodies its imports publish their functions' meanings,
   has a `Millipede.Link.UnitBuild` of that compile: its functions are the module's, each lowered
   and compiled from the inliner's output, its patched bytes placed at its symbol's address, its
-  calls made at their callees' signatures, its system calls agreeing with the model, its data
-  block aligned in its frame, its stack and cost those of its declaration, and each calling only
-  functions before it, declarations of the compile or C functions the unit lists. Blocked by a
-  proof that reads the stages of `Millipede.Driver.compileUnit` for each function, and by the
-  agreement of each system call with the model, which `Millipede.Lower.SyscallAgrees` states and
-  no check enforces yet.
+  calls made at their callees' signatures, its data block aligned in its frame, its stack and
+  cost those of its declaration, and each calling only functions before it, declarations of the
+  compile or C functions the unit lists. Blocked by a proof that reads the stages of
+  `Millipede.Driver.compileUnit` for each function.
 - `Millipede.Link.Pending.Built.Statement`: for every run the headline is about on x86-64 Linux
   and its compiles in link order, the link and the loader give what
   `Millipede.Link.ProgramBuilt` lists: each module placed as `Millipede.Link.UnitPlaced` says,

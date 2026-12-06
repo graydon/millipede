@@ -76,26 +76,6 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
 def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object :=
   (compileFlatParts toolchain flatModule).map (·.2)
 
-/-! ## Calls and declarations -/
-
-mutual
-/-- The calls of Millipede functions a term makes, with the signatures they are made at. -/
-def expCalls : Core.Exp → List (String × Core.Sig)
-  | .call (.fn sym) sig _ => [(sym, sig)]
-  | .letIn _ bound body => expCalls bound ++ expCalls body
-  | .assign _ rhs => expCalls rhs
-  | .seq first second => expCalls first ++ expCalls second
-  | .ite _ thenBranch elseBranch => expCalls thenBranch ++ expCalls elseBranch
-  | .matchEnum _ arms => armCalls arms
-  | .switch _ _ arms dflt => armCalls arms ++ expCalls dflt
-  | .loop _ _ _ _ body => expCalls body
-  | _ => []
-/-- The calls of Millipede functions the arms of a `match` make. -/
-def armCalls : Core.ExpList → List (String × Core.Sig)
-  | .nil => []
-  | .cons arm rest => expCalls arm ++ armCalls rest
-end
-
 /-! ## Instances -/
 
 /-- The signature of an instance that a module calls, from its generic function, which is a
@@ -424,21 +404,26 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
 /-! ## The checks after the Core passes -/
 
 /-- Check one function after the Core passes, as `lower` needs it: the rules of types with the
-signatures its own calls are made at, and the borrow checker. The Core passes rewrite bodies, so
-the checks of the module as written do not cover the bodies `lower` sees. -/
-def recheckFn (width : Core.Width) (fn : Core.Fn) : Except String Unit :=
-  match Check.fn width (Lower.callSites fn.body) fn, Borrow.fn width fn with
-  | .ok (), .ok () => .ok ()
+signatures its own calls are made at, the borrow checker, and the agreement of the target's model
+of each system call it makes with Core's view of it. The Core passes rewrite bodies, so the checks
+of the module as written do not cover the bodies `lower` sees. -/
+def recheckFn (toolchain : Toolchain) (fn : Core.Fn) : Except String Unit :=
+  match Check.fn toolchain.width (Lower.callSites fn.body) fn, Borrow.fn toolchain.width fn with
+  | .ok (), .ok () =>
+    match (Lower.syscallSites fn.body).find? fun call => !toolchain.syscallAgrees call.1 call.2 with
+    | some call => .error s!"function {fn.name}: system call {call.1} at a signature whose \
+        buffers the target's model of it does not pass"
+    | none => .ok ()
   | .error message, _ => .error message
   | .ok (), .error message => .error message
 
 /-- Check each function of a list after the Core passes. -/
-def recheckFns (width : Core.Width) : List Core.Fn → Except String Unit
+def recheckFns (toolchain : Toolchain) : List Core.Fn → Except String Unit
   | [] => .ok ()
   | fn :: rest =>
-    match recheckFn width fn with
+    match recheckFn toolchain fn with
     | .error message => .error message
-    | .ok () => recheckFns width rest
+    | .ok () => recheckFns toolchain rest
 
 /-- The instances of the module's own generic functions it calls, with their signatures. -/
 def ownInstances (imports : List Core.Decl) (module : Core.Module) : List (String × Core.Sig) :=
@@ -451,11 +436,11 @@ def ownInstances (imports : List Core.Decl) (module : Core.Module) : List (Strin
 function before it, an instance of the module or a declaration the module is compiled with, and
 each function passes the checks `lower` relies on. The inliner brings the calls of the bodies it
 substitutes into the functions it substitutes them in, so their calls are checked again. -/
-def recheckModule (width : Core.Width) (scope : CallScope) (rewritten : Core.Module) :
+def recheckModule (toolchain : Toolchain) (scope : CallScope) (rewritten : Core.Module) :
     Except String Unit :=
   match checkFnsCalls scope rewritten.fns with
   | .error message => .error message
-  | .ok () => recheckFns width rewritten.fns
+  | .ok () => recheckFns toolchain rewritten.fns
 
 /-! ## One module -/
 
@@ -478,10 +463,10 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
     Except String (UnitParts toolchain) := do
   let instances ← stage "instances" (importedInstances toolchain.width imports module.instances)
   stage "imports" (checkImports (imports ++ instances) module)
-  stage "imports" (recheckFns toolchain.width (imports.filterMap (·.inlineBody)))
+  stage "imports" (recheckFns toolchain (imports.filterMap (·.inlineBody)))
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
   let rewritten ← stage "core passes" (corePasses imports checked)
-  stage "check after the core passes" (recheckModule toolchain.width
+  stage "check after the core passes" (recheckModule toolchain
     { imports := imports ++ instances, module := rewritten, earlier := [],
       instances := ownInstances imports module } rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
@@ -580,7 +565,7 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   let promised ← stage "instance" (decl.instantiate toolchain.width request.args)
   let fn : Core.Fn := generic.inst promised.name request.args
   let module : Core.Module :=
-    { name := promised.name, fns := [fn], imports := (expCalls fn.body).eraseDups }
+    { name := promised.name, fns := [fn], imports := (Lower.callSites fn.body).eraseDups }
   let parts ← compileUnitParts toolchain known module
   let actual ← stage "declare" (bounds toolchain known (← compiledFn toolchain parts fn))
   unless actual.cost.terms.isEmpty && actual.cost.const ≤ promised.cost.const do

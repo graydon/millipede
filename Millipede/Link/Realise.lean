@@ -245,9 +245,6 @@ structure FnBuild (program : ProgramCode) where
   dataFits : flatFn.dataBytes ≤ (X64.Frame.ofFn allocated).dataBytes
   /-- each call of a function is made at the callee's signature -/
   callSigs : ∀ sym sig, (sym, sig) ∈ callSites core.body → program.sigs sym = some sig
-  /-- the model of each system call it makes agrees with Core's -/
-  syscalls : ∀ number sig, (number, sig) ∈ syscallSites core.body →
-    SyscallAgrees .w64 program.env.syscalls number sig
   /-- the stack its code needs is its symbol's -/
   stack : X64.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
@@ -268,8 +265,9 @@ def FnBuild.calls {program : ProgramCode} (fn : FnBuild program) : List String :
   Backend.callSyms fn.allocated.code ++ fn.core.body.callees
 
 /-- What the compile of a function's module and the link give one function beyond its build: its
-symbol means its body, it calls no C function, and after the inliner it passes the checks. This
-is proof-only evidence, which `UnitBuild.fnFacts` proves. -/
+symbol means its body, it calls no C function, after the inliner it passes the checks, and the
+machine's model of each system call it makes agrees with Core's. This is proof-only evidence,
+which `UnitBuild.fnFacts` proves. -/
 structure FnFacts (program : ProgramCode) (fn : FnBuild program) : Prop where
   /-- its symbol's meaning is its body's -/
   source : program.core fn.src.name = fn.src.meaning program.coreCtx
@@ -278,6 +276,9 @@ structure FnFacts (program : ProgramCode) (fn : FnBuild program) : Prop where
   /-- it passes the checks after the inliner -/
   checked : Check.fn .w64 (callSites fn.core.body) fn.core = .ok () ∧
     Borrow.fn .w64 fn.core = .ok ()
+  /-- the model of each system call it makes agrees with Core's -/
+  syscalls : ∀ number sig, (number, sig) ∈ syscallSites fn.core.body →
+    SyscallAgrees .w64 program.env.syscalls number sig
 
 /-- **The claim that a function's code keeps its declared cost.** The code of a function the build
 gives, which realises its symbol's canonical meaning when the symbols it calls realise their
@@ -359,7 +360,7 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
       canonical_realises (fn.callSigs sym sig member)
         (callee.typed sig (fn.callSigs sym sig member)) callee.appends _
     externs := fun sym sig member => by rw [facts.noExterns] at member; cases member
-    syscalls := fn.syscalls
+    syscalls := facts.syscalls
     checked := facts.checked }
 
 /-- A call of a function's source meaning that gives a result gives the same result in the
@@ -474,6 +475,8 @@ structure UnitLinked (program : ProgramCode) (step : CompileStep) : Prop where
   compiled : Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit
   /-- the unit calls no C function -/
   noC : step.unit.cImports = []
+  /-- the machine's system calls are the toolchain's -/
+  syscalls : program.env.syscalls = X64.linuxToolchain.syscalls
   /-- the module's symbols mean its functions -/
   means : UnitMeans program step
   /-- each declaration of the compile is realised -/
@@ -496,7 +499,11 @@ theorem fnFacts (unit : UnitBuild program) (linked : UnitLinked program unit.ste
     exact (List.mem_filter.mp this).1
   have checked := Driver.recheckFn_ok (Driver.recheckFns_mem
     (Driver.compileUnitParts_facts unit.partsOk).rechecked fn.core rewritten)
+  obtain ⟨checked, agrees⟩ := checked
   exact { source := linked.means.own fn.src own
+          syscalls := fun number sig member => by
+            rw [linked.syscalls]
+            exact Driver.linuxAgrees_sound (agrees number sig member)
           noExterns := Driver.compileUnit_cImports linked.compiled unit.partsOk linked.noC fn.core
             rewritten
           checked := checked }

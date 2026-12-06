@@ -34,7 +34,7 @@ declarations it is compiled against, and `FnFacts` of the function alone. -/
 example (program : ProgramCode) (step : CompileStep) :
     UnitLinked program step ↔
       (Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit ∧
-        step.unit.cImports = [] ∧ UnitMeans program step ∧
-        ∀ decl ∈ step.imports, program.Realises decl.name) :=
-  ⟨fun linked => ⟨linked.compiled, linked.noC, linked.means, linked.imports⟩,
-    fun ⟨compiled, noC, means, imports⟩ => ⟨compiled, noC, means, imports⟩⟩
+        step.unit.cImports = [] ∧ program.env.syscalls = X64.linuxToolchain.syscalls ∧
+        UnitMeans program step ∧ ∀ decl ∈ step.imports, program.Realises decl.name) :=
+  ⟨fun linked => ⟨linked.compiled, linked.noC, linked.syscalls, linked.means, linked.imports⟩,
+    fun ⟨compiled, noC, syscalls, means, imports⟩ => ⟨compiled, noC, syscalls, means, imports⟩⟩

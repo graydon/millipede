@@ -79,6 +79,21 @@ def illTyped : Core.Fn :=
   { name := "ill", sig := ⟨[], .bool⟩, body := .atom (.lit .u64 1) }
 
 -- the checks after the inliner refuse a function the type checker refuses
-#guard (Driver.recheckFns .w64 [illTyped]).toOption.isNone
+#guard (Driver.recheckFns X64.linuxToolchain [illTyped]).toOption.isNone
+
+/-- A function that calls `write` with its buffer before the descriptor, which Linux's model of
+`write` does not read as Core does. -/
+def writeSwapped : Core.Fn :=
+  { name := "swapped", sig := ⟨[.slice false .u8], .u64⟩,
+    body := .call (.syscall 1) ⟨[.slice false .u8, .u64], .u64⟩ [.var 0, .lit .u64 1] }
+
+-- a system call at a signature the model does not agree with is refused; seeding a check that
+-- accepts every signature makes this guard fail
+#guard match Driver.recheckFns X64.linuxToolchain [writeSwapped] with
+  | .error message => message.startsWith "function swapped: system call 1"
+  | .ok () => false
+-- the system calls of the end-to-end programs agree with the model
+#guard X64.linuxToolchain.syscallAgrees 1 ⟨[.u64, .slice false .u8], .u64⟩
+#guard X64.linuxToolchain.syscallAgrees 60 ⟨[.u64], .u64⟩
 
 end Millipede.Tests.LinkChecks

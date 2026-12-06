@@ -227,7 +227,7 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
         (built.units _ member) means
       have realised := unit.realises claims.fn
         { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
-          means, imports }
+          syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
       -- the module is concrete, so each of its functions has a build
       have concrete := after.concrete
