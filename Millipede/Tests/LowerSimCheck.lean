@@ -159,6 +159,9 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
   let cells := cellsOf run scope
   (destSlots dest).all (fun n => n < alloc.nextSlot && !(hiddenSlots scope).contains n) &&
   destFits ty dest &&
+  (match dest with
+    | .mem a o => ty.size .w64 == 0 || (fst.frame.slots a).toNat + o < 2 ^ 64
+    | _ => true) &&
   match target with
   | .fresh =>
     (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&

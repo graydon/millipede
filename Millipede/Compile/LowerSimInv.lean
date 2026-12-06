@@ -458,6 +458,8 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
         c.ty = ty
   /-- a place's type holds no reference, because the checks refuse an assignment of one -/
   noRef : ∀ path, target = .place path → Lower.Ty.holdsRef ty = false
+  /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
+  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-! ## Finishing a term -/
 

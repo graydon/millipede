@@ -332,6 +332,7 @@ theorem DestOk.none {width : Width} {run : Run width} {scope : Scope} {alloc : A
   fresh _ := ⟨by simp [destSlots], by simp [destCell]⟩
   place _ h := nomatch h
   noRef _ h := nomatch h
+  noWrap _ _ h := nomatch h
 
 /-- A destination stays one across a part that writes no destination, lowered before it. Its
 address slot holds a fresh temporary or a reference, which the part leaves alone. -/
@@ -356,7 +357,7 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
       | place path => exact .inl ((h.place path rfl).2 c hc hn)
     | _ => simp [destReads] at mem
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
-    h.fits, fun fresh => ?_, fun path place => ?_, h.noRef⟩, kept⟩
+    h.fits, fun fresh => ?_, fun path place => ?_, h.noRef, fun a o hd pos => ?_⟩, kept⟩
   · rw [destCell_congr kept]
     obtain ⟨slots, cells⟩ := h.fresh fresh
     refine ⟨slots, fun cell hc s hs => ?_⟩
@@ -368,6 +369,8 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
       dsimp only at this ⊢
       rw [kept addr (by simp [destReads])]; exact this
     | _ => exact this
+  · subst hd
+    rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos
 
 /-! ## Temporaries -/
 
