@@ -616,15 +616,27 @@ theorem call_enters {layout : ReactorLayout} (placed : layout.Placed) {state : M
     defined frame.defined, regions, fun r notRsp notRdi => by
       rw [kept r notRsp]; simp [moving, MachState.setReg, notRdi],
     fun a above => bytesKept a (Or.inr (by rw [toNat_sub_eight (by omega), rootNat]; omega)), ?_⟩
-  · refine calleeEntry_ok frame.running (by rw [rootNat]; exact aligned) room
-      (by rw [rootNat]; omega) writable (fun i lt lt' => ?_) (fun i lt ge => ?_)
-      (by rw [rootNat]; simp; omega) (fun r member => ?_)
-    · obtain rfl : i = 0 := by simp at lt'; omega
+  · -- the reactor hides nothing from a Lin view, so the view is one with no regions
+    let callFrom : CallFrom :=
+      { state := moving, rsp := BitVec.ofNat 64 layout.rootAddr, next := layout.addr (pc + 2),
+        sym, addr, need, args := [BitVec.ofNat 64 layout.rootAddr],
+        linMem := { moving.mem with regions := [] }, hidden := fun _ => true }
+    refine calleeEntry_ok callFrom ⟨frame.running, movingRsp, ?_, room, ?_, writable, frame.defined,
+      ?_, ?_, ?_, ?_, ?_, fun _ _ => rfl⟩ <;> try dsimp only [callFrom]
+    · rw [rootNat]; exact aligned
+    · rw [rootNat]; omega
+    · intro i lt lt'
+      obtain rfl : i = 0 := by simp at lt'; omega
       simp [moving, MachState.setReg, argRegs]
-    · simp at lt; simp [argRegs] at ge; omega
-    · have notRdi : r ≠ .rdi := by
+    · intro i lt ge; simp at lt; simp [argRegs] at ge; omega
+    · rw [rootNat]; simp; omega
+    · intro r member
+      have notRdi : r ≠ .rdi := by
         simp [calleeSaved] at member; rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
       simpa [moving, MachState.setReg, notRdi] using frame.saved r member
+    · exact ⟨fun _ hid => by simp at hid,
+        fun _ readable => by simp [Memory.readable] at readable,
+        fun _ writable => by simp [Memory.writable] at writable⟩
   · refine RspWithin.append movedWithin moved (RspWithin.upToOne (inRoot moving movingRsp) oneStep
       (Nat.le_refl _) ⟨_, entryRsp, ?_, ?_⟩)
     · rw [toNat_sub_eight (by omega), rootNat]; omega

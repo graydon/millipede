@@ -41,19 +41,17 @@ following.
 
 - `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
   Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
-- `Millipede.X64.Select.Statement` says that the selected and assembled code of a Lin function
-  realises the function's Lin meaning on the machine. Its evidence is
-  `Millipede/Tests/SelectExample.lean` and `scripts/test-select.sh`.
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
 
-The passes between `lower` and selection carry no open claim. `Millipede.Link.flat_realises`
-joins `Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and
-`Millipede.X64.Select.Statement`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
+The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
+that the selected and assembled code of a Lin function realises the function's Lin meaning on the
+machine, C and system calls included. `Millipede.Link.flat_realises` joins
+`Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and `Millipede.X64.SelectCorrect`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
 with it, so the machine code of a compiled Core function realises its Core meaning when its
 callees realise theirs in the call environment, `Millipede.Link.canonicalCalls` being the one in
 which the functions of a program are to be composed with `Millipede.Link.realise_modules`. That
 composition fails as the claims stand: `Lower.Statement` fixes only the value bytes of a result
-narrower than its words, while `X64.Select.Statement` asks a callee's code for the exact words of
+narrower than its words, while `X64.SelectCorrect` asks a callee's code for the exact words of
 the environment. No claim of the passes bounds the instructions of a call, so the step bound
 needs a claim of its own.
 
