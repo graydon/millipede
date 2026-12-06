@@ -46,7 +46,7 @@ following.
 The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
 that the selected and assembled code of a Lin function realises the function's Lin meaning on the
 machine, C and system calls included. `Millipede.Link.flat_realises` joins
-`Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and `Millipede.X64.SelectCorrect`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
+`Millipede.Linearize.correct`, `Millipede.Backend.runFn_sound` and `Millipede.X64.select_correct`, and `Millipede.Link.core_realises` joins `Millipede.Lower.Statement`
 with it, so the machine code of a compiled Core function realises its Core meaning when its
 callees realise theirs in the call environment, `Millipede.Link.canonicalCalls` being the one in
 which the functions of a program are to be composed with `Millipede.Link.realise_modules`. That

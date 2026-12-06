@@ -10,8 +10,8 @@ public import Millipede.Compile.LowerCorrect
 Core meaning, in the sense of `RealisesCore`: from every entry under the C convention whose
 memory represents the Core arguments, the machine returns, or ends the process on the way, with
 an outcome that represents the Core result. It joins `Lower.Statement` with `flat_realises`, so
-it rests on `Lower.Statement` and `X64.SelectCorrect`, and it assumes, as those do, that the
-function's callees realise their meanings.
+it rests on `Lower.Statement`, and it assumes, as `Lower.Statement` and `X64.select_correct` do,
+that the function's callees realise their meanings.
 
 The two statements meet at the memory a call sees. Lower's view is the caller's memory, in which
 no region covers the stack below the caller, and Flat runs on that memory with the bytes of the
@@ -220,7 +220,7 @@ symbols it calls realise theirs. `Lower.Statement`, applied to the caller's memo
 block's bytes taken from the machine, gives a Flat run that represents the Core result, and
 `flat_realises` gives a machine run that ends as that Flat run does. The two memories differ only
 in the data block, which lies in the call's stack, where the caller's memory has no region. -/
-theorem core_realises (lower : Lower.Statement) (select : X64.SelectCorrect)
+theorem core_realises (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc X64.Reg)}
     {env : X64.MachEnv} {placement : X64.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
@@ -274,7 +274,7 @@ theorem core_realises (lower : Lower.Statement) (select : X64.SelectCorrect)
   rw [argsBack] at ran
   -- selection gives a machine run that ends as the Flat run does
   obtain ⟨steps, final, stepped, exit, within⟩ :=
-    flat_realises select compiled.compiled callees entry rsp retAddr args linMem hidden out codeIn
+    flat_realises compiled.compiled callees entry rsp retAddr args linMem hidden out codeIn
       entryOk
       view defined ⟨fuel, ⟨out, cost⟩, ran, rfl⟩
   rw [sameView] at outRepresents
