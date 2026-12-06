@@ -35,7 +35,7 @@ by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.mk_sim`, `Millipede.Lowe
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
 `Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim`, whose value holds no reference to its variable by
-`Millipede.Borrow.NoAlias.letNoEscape`, which `Before` carries at every visit of the term's run.
+`Millipede.Borrow.NoAlias.valueNoEscape`, which `Before` carries at every visit of the term's run.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -109,8 +109,8 @@ share none.
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. It is proved, by `Millipede.Borrow.NoAlias.statement`, and stays a
   definition because `Millipede/Tests/BorrowHoles.lean` evaluates it.
-  `Millipede.Borrow.NoAlias.letNoEscape` proves beside it that the value of every `let` points
-  below the `let`'s own cell, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
+  `Millipede.Borrow.NoAlias.valueNoEscape` proves beside it that the value of every term points
+  below the term's own cells, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
   reference for each reference parameter and values without references. The proof keeps the invariant `Millipede.Borrow.NoAlias.Ghost.inv`
   at every visit of the run, `Millipede.Borrow.NoAlias.preserved`, one term at a time by
   `Millipede.Borrow.NoAlias.keeps_all`. `Millipede/Tests/BorrowHoles.lean` evaluates the
