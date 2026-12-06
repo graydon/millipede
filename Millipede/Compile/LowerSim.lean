@@ -221,9 +221,6 @@ def Borrow2.Statement : Prop := ∀ width p q, ExpSim width (.borrow2 p q)
 /-- A slice puts the address of its first element and its length in the destination. -/
 def Slice.Statement : Prop := ∀ width exclusive p lo hi, ExpSim width (.slice exclusive p lo hi)
 
-/-- The length of an array or slice place is put in the destination. -/
-def Len.Statement : Prop := ∀ width p, ExpSim width (.len p)
-
 /-- A `match` on an enum simulates when its arms do. -/
 def MatchEnum.Statement : Prop :=
   ∀ width scrut arms, ArmsSim width arms → ExpSim width (.matchEnum scrut arms)
@@ -255,8 +252,6 @@ structure Parts : Prop where
   borrow2 : Borrow2.Statement
   /-- slices -/
   slice : Slice.Statement
-  /-- lengths -/
-  len : Len.Statement
   /-- calls -/
   call : Call.Statement
   /-- assignments -/
@@ -278,7 +273,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .borrow exclusive p => parts.borrow width exclusive p
   | .borrow2 p q => parts.borrow2 width p q
   | .slice exclusive p lo hi => parts.slice width exclusive p lo hi
-  | .len p => parts.len width p
+  | .len p => len_sim width p
   | .mk ty args => mk_sim width ty args
   | .ctor ty tag payload => ctor_sim width ty tag payload
   | .call callee sig args => parts.call width callee sig args

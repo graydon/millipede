@@ -668,4 +668,121 @@ theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
   rw [← lowCode, ← chkTy]
   exact finish_after_tick (found.reach.seq reach) finish
 
+/-! ## The length of a place -/
+
+/-- The value at a resolved place is held by a cell of the place's type: its whole cell, or its
+home's bytes. -/
+theorem LocAt.holds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst fst' : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty}
+    {path : Path} {loc : Loc} {v : Val} (at_ : LocAt run scope fst' ty path loc)
+    (get : st.get path = some v) :
+    ∃ c : Cell, c.ty = ty ∧ Holds width (homeIn run scope) fst c v ∧
+      ∀ n, c.place = .pair n → loc = .pair n := by
+  cases loc with
+  | mem a o =>
+    obtain ⟨home, hh, rfl, -⟩ := at_
+    obtain ⟨-, v', get', holds⟩ := inv.pathValue hh
+    rw [get, Option.some.injEq] at get'
+    subst get'
+    exact ⟨_, rfl, holds, fun _ h => nomatch h⟩
+  | _ =>
+    obtain ⟨sel, c, hc, place, rfl⟩ := at_
+    refine ⟨c, rfl, inv.rootHolds hc (by rw [← get]; cases path; simp_all), fun n h => ?_⟩
+    simp_all [cellPlaceOf]
+
+/-- The length of an array or slice place is a number put at the destination: the array's
+length as an immediate, or a slice's length from its second slot. -/
+theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
+  intro run low chk target st fst out before eval
+  have lowered := before.lowered
+  simp only [lowerExp, M.bind_ok] at lowered
+  obtain ⟨r, mid, rOk, rest⟩ := lowered
+  have typed := before.typed
+  simp only [Check.typeOf, except_bind_ok] at typed
+  obtain ⟨t, typedP, chkTy⟩ := typed
+  have bits := before.inv.runOk.bits
+  have sw : low.scope.width = run.core.width := by
+    rw [before.inv.scopeWidth, before.inv.runOk.coreWidth]
+  simp only [Exp.eval] at eval
+  cases hres : p.resolve run.core.width st with
+  | none => simp [hres] at eval
+  | some path =>
+  cases hget : st.get path with
+  | none => simp [hres, hget] at eval
+  | some v =>
+  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := resolvePlace_found (before.inv.tick 1) before.agrees p
+    ⟨rOk, typedP, by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 p).trans hres⟩
+  obtain ⟨c, cty, holds, pairLoc⟩ := found.at_.holds before.inv hget
+  -- the length's code copies a word that holds it
+  have copied : ∀ {code : Flat.Stmt} (op : Flat.Operand) (n : Nat),
+      copy low.scope.width .usize (.word op) low.dest mid = .ok (code, low.after) →
+      seqs [.tick 1, code] = low.code → chk.ty = some .usize → n < 2 ^ width.bits →
+      (∀ k, op = .slot k → k < mid.nextSlot) →
+      op.eval { fst with cost := fst.cost + 1 }.frame = BitVec.ofNat width.bits n →
+      out = .value (.usize n) st.tick →
+      ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst out
+        (Flat.exec run.flat fuel low.code fst) := by
+    intro code op n copyOk lowCode tyU lt below opEval outEq
+    subst outEq
+    have start := before.start tyU
+    obtain ⟨ready, pre⟩ := start.prefixed (OnlyFresh.refl _ _) (grows_resolvePlace _ _ _ _ _ rOk)
+      (grows_copy _ _ _ _ _ _ _ copyOk)
+    rw [before.inv.scopeWidth] at copyOk
+    have src : SrcOk run low.scope mid { fst with cost := fst.cost + 1 } .usize (.usize n)
+        (.word op) :=
+      ⟨show SrcAt _ _ _ _ (.word op) from ⟨by simp [Ty.admits, Scalar.size, lt], n, rfl, opEval⟩,
+        fun k hk => by cases op <;> simp_all [srcSlots], by simp, by simp⟩
+    obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (src.copyReady ready) copyOk
+    have finish := (stored_finish ready stored (by simp)).after pre
+    rw [← lowCode, tyU]
+    exact finish_after_tick reach finish
+  rcases r with ⟨code, loc, ty⟩
+  rcases c with ⟨cty', place, writable⟩
+  simp only at rest cty pairLoc holds
+  subst cty
+  cases cty' <;> (try simp only [M.refuse_ok] at rest)
+  case arr elem n =>
+    -- an array's value is its elements, as many as its type says
+    split at rest
+    · simp [M.bind_ok] at rest
+    rename_i small
+    simp only [M.bind_ok, M.pure_ok] at rest
+    obtain ⟨code', after, copyOk, lowCode, rfl⟩ := rest
+    simp only [pure, Except.pure, Except.ok.injEq] at chkTy
+    obtain ⟨elems, rfl, len⟩ : ∃ elems, v = .agg elems ∧ elems.length = n := by
+      cases place <;> simp only [Holds] at holds
+      case none => exact absurd holds.1 (by simp)
+      case slot => obtain ⟨-, w, hw, -⟩ := holds; simp [wordOf] at hw
+      case mem =>
+        obtain ⟨bytes, enc, -⟩ := holds
+        cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at enc
+        split at enc
+        · exact ⟨_, rfl, ‹_›⟩
+        · simp at enc
+    simp only [hres, hget, Option.some.injEq] at eval
+    rw [before.inv.scopeWidth] at small
+    exact copied (.imm n) n copyOk lowCode chkTy.symm (by omega) (by simp) (by simp) (by rw [← len, eval])
+  case slice ex elem =>
+    -- a slice's length is in the second of its slots
+    cases loc <;> simp only [M.refuse_ok] at rest
+    rename_i f
+    simp only [M.bind_ok, M.pure_ok] at rest
+    obtain ⟨code', after, copyOk, lowCode, rfl⟩ := rest
+    simp only [pure, Except.pure, Except.ok.injEq] at chkTy
+    cases place <;> simp only [Holds] at holds
+    · exact absurd holds.1 (by simp)
+    · obtain ⟨-, w, hw, -⟩ := holds; simp [wordOf] at hw
+    rename_i g
+    cases v <;> simp only at holds
+    rename_i array start len
+    obtain ⟨home, count, -, -, -, -, lt, -, slotLen⟩ := holds
+    obtain rfl := (Loc.pair.inj (pairLoc g rfl)).symm
+    simp only [hres, hget, Option.some.injEq] at eval
+    exact copied (.slot (g + 1)) len copyOk lowCode chkTy.symm lt
+      (fun k hk => by
+        cases hk
+        exact Nat.lt_of_lt_of_le (found.below (g + 1) (by simp [locSlots])).1 (Nat.le_refl _))
+      (by simpa using slotLen) eval.symm
+    · obtain ⟨bytes, enc, -⟩ := holds; cases v <;> simp [Ty.encodeIn] at enc
+
 end Millipede.Lower.Sim

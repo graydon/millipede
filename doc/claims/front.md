@@ -44,15 +44,15 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
 code that reads, copies and zeroes bytes does, the last two with one loop over words,
 `Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
 `Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
-place is proved by `Millipede.Lower.Sim.read_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
+place and measuring its length are proved by `Millipede.Lower.Sim.read_sim` and
+`Millipede.Lower.Sim.len_sim`, from `Millipede.Lower.Sim.resolvePlace_found`
 of `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address
 of the home that `homeIn` gives the path `Place.resolve` finds, and from
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
 share none.
 
 - `Millipede.Lower.Sim.Borrow.Statement`, `Millipede.Lower.Sim.Borrow2.Statement`,
-  `Millipede.Lower.Sim.Slice.Statement`, `Millipede.Lower.Sim.Len.Statement`: borrowing, slicing
-  and measuring a place. They follow from `Millipede.Lower.Sim.resolvePlace_found` as
+  `Millipede.Lower.Sim.Slice.Statement`: borrowing and slicing a place. They follow from `Millipede.Lower.Sim.resolvePlace_found` as
   `Millipede.Lower.Sim.read_sim` does, and wait for that proof.
 - `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
   final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
