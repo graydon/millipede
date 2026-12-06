@@ -149,10 +149,6 @@ def instrLocs : Lin.Instr (Loc Reg) → List (Loc Reg)
 def usedLocsOf (fn : Lin.Fn (Loc Reg)) : List (Loc Reg) :=
   fn.params ++ fn.code.flatMap instrLocs
 
-/-- The registers a Lin function names, its parameters included. -/
-def usedRegsOf (fn : Lin.Fn (Loc Reg)) : List Reg :=
-  (usedLocsOf fn).flatMap locRegs
-
 /-- Whether a Lin instruction needs save slots: a division or a system call. -/
 def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
   | .bin _ .udiv _ _ | .bin _ .urem _ _ | .syscall _ _ => true

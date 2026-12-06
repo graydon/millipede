@@ -26,7 +26,7 @@ adds at entry and the caller's view does not have.
 
 The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
 run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
-exhaustively over small domains and `Millipede.X64.SelLemmas` begins to prove, and on
+exhaustively over small domains and the lemmas of `SelLemmas.lean` begin to prove, and on
 `AssembledRuns.Statement`, which says that the machine running the assembled bytes runs the
 instruction list as `runCode` does.
 -/
