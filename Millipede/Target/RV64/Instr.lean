@@ -31,21 +31,11 @@ inductive Reg where
   | a6 | a7 | s2 | s3 | s4 | s5 | s6 | s7 | s8 | s9 | s10 | s11 | t3 | t4 | t5 | t6
   deriving DecidableEq, Repr, Inhabited
 
-/-- The register's number in the encoding, 0 to 31. -/
-def Reg.num : Reg → Nat
-  | .zero => 0 | .ra => 1 | .sp => 2 | .gp => 3 | .tp => 4 | .t0 => 5 | .t1 => 6 | .t2 => 7
-  | .s0 => 8 | .s1 => 9 | .a0 => 10 | .a1 => 11 | .a2 => 12 | .a3 => 13 | .a4 => 14
-  | .a5 => 15 | .a6 => 16 | .a7 => 17 | .s2 => 18 | .s3 => 19 | .s4 => 20 | .s5 => 21
-  | .s6 => 22 | .s7 => 23 | .s8 => 24 | .s9 => 25 | .s10 => 26 | .s11 => 27 | .t3 => 28
-  | .t4 => 29 | .t5 => 30 | .t6 => 31
+/-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
+def Reg.num (reg : Reg) : Nat := reg.ctorIdx
 
 /-- The register with a number from 0 to 31; a larger number gives `t6`. -/
-def Reg.ofNum : Nat → Reg
-  | 0 => .zero | 1 => .ra | 2 => .sp | 3 => .gp | 4 => .tp | 5 => .t0 | 6 => .t1 | 7 => .t2
-  | 8 => .s0 | 9 => .s1 | 10 => .a0 | 11 => .a1 | 12 => .a2 | 13 => .a3 | 14 => .a4
-  | 15 => .a5 | 16 => .a6 | 17 => .a7 | 18 => .s2 | 19 => .s3 | 20 => .s4 | 21 => .s5
-  | 22 => .s6 | 23 => .s7 | 24 => .s8 | 25 => .s9 | 26 => .s10 | 27 => .s11 | 28 => .t3
-  | 29 => .t4 | 30 => .t5 | _ => .t6
+def Reg.ofNum (n : Nat) : Reg := Reg.ofNat n
 
 /-- The condition of a conditional branch, which compares two registers. -/
 inductive Cond where
@@ -65,16 +55,7 @@ def Cond.invert : Cond → Cond
 
 /-- An operation on two registers into a third. -/
 inductive RegOp where
-  /-- `add` -/
-  | add
-  /-- `sub` -/
-  | sub
-  /-- `and` -/
-  | and
-  /-- `or` -/
-  | or
-  /-- `xor` -/
-  | xor
+  | add | sub | and | or | xor
   /-- `sll`, a left shift by the low six bits of the second operand -/
   | sll
   /-- `srl`, a logical right shift by the low six bits of the second operand -/
@@ -91,10 +72,7 @@ inductive RegOp where
 
 /-- An operation on a register and a sign-extended 12-bit immediate into a register. -/
 inductive ImmOp where
-  /-- `addi` -/
-  | addi
-  /-- `xori` -/
-  | xori
+  | addi | xori
   /-- `sltiu`: 1 when the register is below the sign-extended immediate, unsigned, else 0 -/
   | sltiu
   deriving DecidableEq, Repr, Inhabited

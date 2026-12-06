@@ -5,14 +5,10 @@ public import Millipede.Target.RV64.Encode
 /-!
 # The RISC-V 64 decoder
 
-The decoder reads one machine instruction from a word. It finds the form whose pattern the word
-holds in the bits the form fixes, as the form table `Form.table` lists them, and reads the form's
-fields, gathering a scattered immediate back into one number. No two forms of the subset can
-match one word, which `Form.all_apart` checks, so the order of `Form.all` does not matter. The
-decoder accepts exactly the words the encoder in `Millipede.Target.RV64.Encode` gives and refuses
-every other word, so the semantics in `Millipede.Target.RV64.Sem` is stuck on an instruction
-outside the subset. `Millipede.Target.RV64.RoundTrip` proves that decoding the word of an encoded
-instruction gives the instruction back.
+The decoder reads one machine instruction from a word. It finds the form of `Form.table` whose
+pattern the word holds in the bits the form fixes, and reads the form's fields, gathering a
+scattered immediate back into one number. A word that no form matches decodes to nothing, so the
+semantics in `Millipede.Target.RV64.Sem` is stuck on it.
 -/
 
 @[expose] public section

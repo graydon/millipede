@@ -30,21 +30,11 @@ inductive Reg where
   | sp
   deriving DecidableEq, Repr, Inhabited
 
-/-- The register's number in the encoding, 0 to 31. -/
-def Reg.num : Reg → Nat
-  | .x0 => 0 | .x1 => 1 | .x2 => 2 | .x3 => 3 | .x4 => 4 | .x5 => 5 | .x6 => 6 | .x7 => 7
-  | .x8 => 8 | .x9 => 9 | .x10 => 10 | .x11 => 11 | .x12 => 12 | .x13 => 13 | .x14 => 14
-  | .x15 => 15 | .x16 => 16 | .x17 => 17 | .x18 => 18 | .x19 => 19 | .x20 => 20 | .x21 => 21
-  | .x22 => 22 | .x23 => 23 | .x24 => 24 | .x25 => 25 | .x26 => 26 | .x27 => 27 | .x28 => 28
-  | .x29 => 29 | .x30 => 30 | .sp => 31
+/-- The register's number in the encoding, 0 to 31, which is its position in `Reg`. -/
+def Reg.num (reg : Reg) : Nat := reg.ctorIdx
 
-/-- The register with a number from 0 to 31, where 31 is `sp`. -/
-def Reg.ofNum : Nat → Reg
-  | 0 => .x0 | 1 => .x1 | 2 => .x2 | 3 => .x3 | 4 => .x4 | 5 => .x5 | 6 => .x6 | 7 => .x7
-  | 8 => .x8 | 9 => .x9 | 10 => .x10 | 11 => .x11 | 12 => .x12 | 13 => .x13 | 14 => .x14
-  | 15 => .x15 | 16 => .x16 | 17 => .x17 | 18 => .x18 | 19 => .x19 | 20 => .x20 | 21 => .x21
-  | 22 => .x22 | 23 => .x23 | 24 => .x24 | 25 => .x25 | 26 => .x26 | 27 => .x27 | 28 => .x28
-  | 29 => .x29 | 30 => .x30 | _ => .sp
+/-- The register with a number from 0 to 31, where 31 and above give `sp`. -/
+def Reg.ofNum (n : Nat) : Reg := Reg.ofNat n
 
 /-- A condition, as `b.cond` and `cset` test the flags after a compare. -/
 inductive Cond where
@@ -78,16 +68,7 @@ def Cond.invert : Cond → Cond
 
 /-- An operation on two registers into a third, which leaves the flags alone. -/
 inductive RegOp where
-  /-- `add` -/
-  | add
-  /-- `sub` -/
-  | sub
-  /-- `and` -/
-  | and
-  /-- `orr` -/
-  | orr
-  /-- `eor` -/
-  | eor
+  | add | sub | and | orr | eor
   /-- `mul`, the low 64 bits of the product -/
   | mul
   /-- `udiv`, unsigned division, which gives zero for a zero divisor -/

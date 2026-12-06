@@ -9,13 +9,12 @@ meta import Std.Tactic.BVDecide.Reflect
 
 `decode_encode` says that decoding the word of an encoded machine instruction gives the
 instruction back, and `decode_encodeBytes` says the same of its four bytes followed by any
-others. It backs the encoder: the semantics in `Millipede.Target.A64.Sem` runs what the decoder
-reads, so the bytes the encoder writes run as the instruction it was given.
+others, so the bytes the encoder writes run in `Millipede.Target.A64.Sem` as the instruction it
+was given.
 
 `decodeWord_of_matches` finds the form of a word, because no two forms match one word, which
 `Form.all_apart` checks by `decide`. The lemmas on each shape's packing, proved by `bv_decide`,
-say that a packed word matches its form and that its fields read back, and the lemmas on
-registers, immediates and offsets say that each field names what the encoder put there.
+say that a packed word matches its form and that its fields read back.
 -/
 
 @[expose] public section

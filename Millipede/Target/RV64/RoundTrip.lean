@@ -9,15 +9,13 @@ meta import Std.Tactic.BVDecide.Reflect
 
 `decode_encode` says that decoding the word of an encoded machine instruction gives the
 instruction back, and `decode_encodeBytes` says the same of its four bytes followed by any
-others. It backs the encoder: the semantics in `Millipede.Target.RV64.Sem` runs what the decoder
-reads, so the bytes the encoder writes run as the instruction it was given.
+others, so the bytes the encoder writes run in `Millipede.Target.RV64.Sem` as the instruction it
+was given.
 
-The proof has three steps. `decodeWord_of_matches` finds the form of a word: no two forms match
-one word, by `Form.all_apart`, which `decide` checks on the patterns, so
-`Backend.FormTable.find?_eq` finds the form. The lemmas on each shape's packing, proved by
-`bv_decide`, say that a packed word matches its form and that its fields read back, the scattered
-immediates of the S, B and J formats gathered whole. The lemmas on registers, immediates and
-offsets then say that each field names what the encoder put there.
+`decodeWord_of_matches` finds the form of a word, because no two forms match one word, which
+`Form.all_apart` checks by `decide`. The lemmas on each shape's packing, proved by `bv_decide`,
+say that a packed word matches its form and that its fields read back, the scattered immediates
+gathered whole.
 -/
 
 @[expose] public section
@@ -129,8 +127,7 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
     obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.imm op).pattern dst.bits src.bits i
       (Form.free rfl)
     simp [decodeWord_of_matches (.imm op) rfl holds, Form.read, readImm, rd, rs1, ri,
-      Reg.ofBits_bits,
-      simmField_toInt hi]
+      Reg.ofBits_bits, simmField_toInt hi]
   case slli dst src shamt =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rd, rs1, ri⟩ := packShift_reads Form.slli.pattern dst.bits src.bits i
@@ -140,15 +137,13 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
   case lui dst imm =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rd, ri⟩ := packU_reads Form.lui.pattern dst.bits i (Form.free rfl)
-    simp [decodeWord_of_matches .lui rfl holds, Form.read, rd, ri, Reg.ofBits_bits,
-      simmField_toInt hi]
+    simp [decodeWord_of_matches .lui rfl holds, Form.read, rd, ri, Reg.ofBits_bits, simmField_toInt hi]
   case load width dst base offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rd, rs1, ri⟩ := packI_reads (Form.load width).pattern dst.bits base.bits i
       (Form.free rfl)
     simp [decodeWord_of_matches (.load width) rfl holds, Form.read, readLoad, rd, rs1, ri,
-      Reg.ofBits_bits,
-      simmField_toInt hi]
+      Reg.ofBits_bits, simmField_toInt hi]
   case store width src base offset =>
     obtain ⟨i, hi, rfl⟩ := h
     obtain ⟨holds, rs1, rs2, ri⟩ := packS_reads (Form.store width).pattern base.bits src.bits i

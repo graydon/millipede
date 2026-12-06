@@ -8,17 +8,13 @@ public import Millipede.Backend.Encoding
 
 Every AArch64 instruction is one 32-bit word, little-endian in memory. The encoder gives the word
 of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry a
-byte offset from the instruction's own address in place of a label or a symbol. The assembler in
-`Millipede.Target.A64.Asm` resolves labels into such offsets, and the decoder in
-`Millipede.Target.A64.Decode` is proved inverse to the encoder in
-`Millipede.Target.A64.RoundTrip`.
+byte offset from the instruction's own address in place of a label or a symbol.
 
 Each instruction of the subset has one form: a fixed pattern of bits and a shape, which says
-where the form's fields lie, such as the three register fields of `add` or the immediate of
-`movz`. The word of an instruction is the pattern with the fields placed in it. `encode` is
-partial: it refuses a label, a symbolic branch or call, `sp` where the form reads register 31
+where the form's fields lie. The word of an instruction is the pattern with the fields placed in
+it. `encode` refuses a label, a symbolic branch or call, `sp` where the form reads register 31
 as `xzr`, and an immediate or offset that its field cannot hold, so every instruction it accepts
-has exactly one word and the decoder recovers it.
+has exactly one word.
 -/
 
 @[expose] public section

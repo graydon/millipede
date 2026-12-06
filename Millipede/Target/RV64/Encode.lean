@@ -8,17 +8,13 @@ public import Millipede.Backend.Encoding
 
 Every instruction of the subset is one 32-bit word, little-endian in memory. The encoder gives the
 word of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry
-a byte offset from the instruction's own address in place of a label or a symbol. The assembler
-in `Millipede.Target.RV64.Asm` resolves labels into such offsets, and the decoder in
-`Millipede.Target.RV64.Decode` is proved inverse to the encoder in
-`Millipede.Target.RV64.RoundTrip`.
+a byte offset from the instruction's own address in place of a label or a symbol.
 
-Each instruction of the subset has one form: a fixed pattern of bits and a shape, which is one of
-the base formats of RISC-V, R, I, S, B, U and J, or the I format of a shift by six bits. The word
-of an instruction is the pattern with the fields placed in it, and the S, B and J formats
-scatter their immediates over several fields as the specification lays them out. `encode` is
-partial: it refuses a label, a symbolic branch or call, and an immediate or offset that its field
-cannot hold, so every instruction it accepts has exactly one word and the decoder recovers it.
+Each instruction has one form: a fixed pattern of bits and a shape, one of the base formats R, I,
+S, B, U and J of RISC-V or the I format of a shift by six bits. The word of an instruction is the
+pattern with the fields placed in it, the S, B and J formats scattering their immediates as the
+specification lays them out. `encode` refuses a label, a symbolic branch or call, and an
+immediate or offset that its field cannot hold.
 -/
 
 @[expose] public section

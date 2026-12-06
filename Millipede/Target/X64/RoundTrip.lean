@@ -6,14 +6,11 @@ public import Millipede.Target.X64.Decode
 # The decoder inverts the encoder
 
 `decode_encode` says that decoding the bytes of an encoded machine instruction, followed by any
-bytes, gives the instruction back with the length of its bytes. It backs the encoder: the
-semantics in `Millipede.Target.X64.Sem` runs what the decoder reads, so the bytes the encoder
-writes run as the instruction it was given.
-
-The proof reads each instruction's bytes as the decoder does. `readLE_leBytes` and
-`readSigned_leSigned` read back immediates and displacements, `readModRM_reg` and
-`readModRM_mem` read back the ModRM byte with what follows it, and `readPrefixes_bytes` reads
-back the prefixes. Each instruction's case then follows by `simp` with these lemmas.
+bytes, gives the instruction back with the length of its bytes, so the bytes the encoder writes
+run in `Millipede.Target.X64.Sem` as the instruction it was given. The proof reads each
+instruction's bytes as the decoder does, with `readLE_leBytes` and `readSigned_leSigned` for
+immediates, `readModRM_reg` and `readModRM_mem` for the ModRM byte and what follows it, and
+`readPrefixes_bytes` for the prefixes.
 -/
 
 @[expose] public section
@@ -48,21 +45,15 @@ theorem readLE_leBytes (count value : Nat) (rest : List UInt8) :
     rw [UInt8.toNat_ofNat', show 256 ^ (count + 1) = 256 * 256 ^ count by
       rw [Nat.pow_succ, Nat.mul_comm], Nat.mod_mul]
 
-/-- Reading back the two's complement bytes of an integer that fits one byte gives it. -/
-theorem readSigned_leSigned_one (value : Int) (rest : List UInt8) (fits : fitsSigned 8 value) :
-    readSigned 1 (leSigned 1 value ++ rest) = some { value, rest } := by
-  simp only [fitsSigned, Bool.and_eq_true, decide_eq_true_eq] at fits
-  simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
-    Parsed.mk.injEq, and_true]
-  split <;> omega
-
-/-- Reading back the two's complement bytes of an integer that fits four bytes gives it. -/
-theorem readSigned_leSigned_four (value : Int) (rest : List UInt8) (fits : fitsSigned 32 value) :
-    readSigned 4 (leSigned 4 value ++ rest) = some { value, rest } := by
-  simp only [fitsSigned, Bool.and_eq_true, decide_eq_true_eq] at fits
-  simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
-    Parsed.mk.injEq, and_true]
-  split <;> omega
+/-- Reading back the two's complement bytes of an integer that fits one or four bytes gives
+it. -/
+theorem readSigned_leSigned {count : Nat} (value : Int) (rest : List UInt8)
+    (hc : count = 1 ∨ count = 4) (fits : fitsSigned (8 * count) value) :
+    readSigned count (leSigned count value ++ rest) = some { value, rest } := by
+  rcases hc with rfl | rfl <;> simp only [fitsSigned, Bool.and_eq_true,
+    decide_eq_true_eq] at fits <;>
+    simp only [readSigned, leSigned, readLE_leBytes, Option.map_some, Option.some.injEq,
+      Parsed.mk.injEq, and_true] <;> split <;> omega
 
 /-- The three fields of a ModRM byte fit their bits: two for the mode and three each for the reg
 and rm fields. This is proof-only evidence. -/
@@ -169,22 +160,22 @@ theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt
   · rename_i fits
     cases enc
     simpa using readModRM_modeMem rex ⟨reg, mem, 1, leSigned 1 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned_one _ _ fits⟩
+      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inl rfl) fits⟩
   split at enc
   · rename_i fits
     cases enc
     simpa using readModRM_modeMem rex ⟨reg, mem, 2, leSigned 4 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned_four _ _ fits⟩
+      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inr rfl) fits⟩
   · cases enc
 
 /-- The REX bits a prefix encodes, as the decoder reads them. -/
 def Prefix.rex (pre : Prefix) : Rex :=
   { present := pre.force || pre.w + pre.r + pre.b != 0, w := pre.w, r := pre.r, x := 0, b := pre.b }
 
-/-- The decoder's reading of prefixes stops at the opcode byte `op` after the prefix `pre`: the
-prefix's REX bits are single bits, and `op` is neither a REX prefix nor `0x66`. This is
-proof-only evidence. -/
-structure Prefix.StopsAt (pre : Prefix) (op : UInt8) : Prop where
+/-- The decoder decodes the opcode byte `op` after the prefix `pre` as an opcode: the prefix's REX
+bits are single bits, `op` is neither a REX prefix nor `0x66`, so the reading of prefixes stops
+at it, and the bytes do not start with the `0x31` of `div`. This is proof-only evidence. -/
+structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   /-- REX.W is one bit -/
   wBit : pre.w ≤ 1
   /-- REX.R is one bit -/
@@ -195,33 +186,24 @@ structure Prefix.StopsAt (pre : Prefix) (op : UInt8) : Prop where
   notRex : op.toNat / 16 ≠ 4
   /-- the opcode byte is not the operand-size prefix -/
   not66 : op.toNat ≠ 0x66
-
-/-- The decoder decodes the opcode byte `op` after the prefix `pre` as an opcode: the reading of
-prefixes stops at it, and the bytes do not start with the `0x31` of `div`. This is proof-only
-evidence. -/
-structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop extends pre.StopsAt op where
   /-- the first byte is not the `0x31` of `div`, because a REX.W prefix comes first or the opcode
   is another -/
   notDiv : op.toNat ≠ 0x31 ∨ pre.w = 1
 
-/-- `Prefix.StopsAt` as its facts, so that `simp` proves it as a side condition. -/
-@[simp] theorem Prefix.stopsAt_iff (pre : Prefix) (op : UInt8) :
-    pre.StopsAt op ↔ pre.w ≤ 1 ∧ pre.r ≤ 1 ∧ pre.b ≤ 1 ∧ op.toNat / 16 ≠ 4 ∧ op.toNat ≠ 0x66 :=
-  ⟨fun h => ⟨h.wBit, h.rBit, h.bBit, h.notRex, h.not66⟩,
-    fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2⟩⟩
-
 /-- `Prefix.DecodesAt` as its facts, so that `simp` proves it as a side condition. -/
 @[simp] theorem Prefix.decodesAt_iff (pre : Prefix) (op : UInt8) :
-    pre.DecodesAt op ↔ pre.StopsAt op ∧ (op.toNat ≠ 0x31 ∨ pre.w = 1) :=
-  ⟨fun h => ⟨h.toStopsAt, h.notDiv⟩, fun h => ⟨h.1, h.2⟩⟩
+    pre.DecodesAt op ↔ pre.w ≤ 1 ∧ pre.r ≤ 1 ∧ pre.b ≤ 1 ∧ op.toNat / 16 ≠ 4 ∧ op.toNat ≠ 0x66 ∧
+      (op.toNat ≠ 0x31 ∨ pre.w = 1) :=
+  ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩, fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
+    h.2.2.2.2.2⟩⟩
 
 /-- The prefixes of an instruction read back, when the reading stops at the opcode's first
 byte. -/
 theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
-    (stops : pre.StopsAt op) :
+    (stops : pre.DecodesAt op) :
     readPrefixes (pre.bytes ++ op :: tail) =
       { value := { opsize := pre.opsize, rex := pre.rex }, rest := op :: tail } := by
-  obtain ⟨hw, hr, hb, hrex, h66⟩ := stops
+  obtain ⟨hw, hr, hb, hrex, h66, -⟩ := stops
   have hbyte : (0x40 + 8 * pre.w + 4 * pre.r + pre.b) % 256 =
       0x40 + 8 * pre.w + 4 * pre.r + pre.b := by omega
   have hfields : (0x40 + 8 * pre.w + 4 * pre.r + pre.b) / 16 = 4 ∧
@@ -247,11 +229,8 @@ theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (decodes : pre.DecodesAt op) :
     decodeParsed (pre.bytes ++ op :: tail) =
       decodeOpcode { opsize := pre.opsize, rex := pre.rex } (op :: tail) := by
-  have hw : pre.w ≤ 1 := decodes.wBit
-  have hr : pre.r ≤ 1 := decodes.rBit
-  have hb : pre.b ≤ 1 := decodes.bBit
-  have h31 : op.toNat ≠ 0x31 ∨ pre.w = 1 := decodes.notDiv
-  have hprefixes := readPrefixes_bytes pre op tail decodes.toStopsAt
+  have hprefixes := readPrefixes_bytes pre op tail decodes
+  obtain ⟨hw, hr, hb, -, -, h31⟩ := decodes
   -- the first byte is `0x66`, a REX prefix or the opcode, so it is not the `0x31` of `div`
   have hfirst : ∀ first second rest, pre.bytes ++ op :: tail = first :: second :: rest →
       first.toNat ≠ 0x31 := by
@@ -345,15 +324,13 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     cases enc
     obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0x50 src (by decide) (by decide)
     simp only [List.append_assoc, List.cons_append, List.nil_append]
-    rw [decodeParsed_prefix _ _ _ ⟨⟨by simp, by simp, by simp, by omega, by omega⟩,
-      .inl (by omega)⟩]
+    rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
     simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod]
   case pop src =>
     cases enc
     obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0x58 src (by decide) (by decide)
     simp only [List.append_assoc, List.cons_append, List.nil_append]
-    rw [decodeParsed_prefix _ _ _ ⟨⟨by simp, by simp, by simp, by omega, by omega⟩,
-      .inl (by omega)⟩]
+    rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
     simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod]
   case ret | syscall =>
     cases enc
@@ -367,7 +344,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     · rename_i hsmall
       cases enc
       simp only [List.append_assoc, List.cons_append, List.nil_append]
-      rw [decodeParsed_prefix _ _ _ ⟨⟨by simp, by simp, by simp, by omega, by omega⟩,
+      rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
         .inl (by omega)⟩]
       simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod, readLE_leBytes, Nat.mod_eq_of_lt hsmall]
     split at enc
@@ -381,7 +358,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     · rename_i hsmall hsigned hfits
       cases enc
       simp only [List.append_assoc, List.cons_append, List.nil_append]
-      rw [decodeParsed_prefix _ _ _ ⟨⟨by simp, by simp, by simp, by omega, by omega⟩,
+      rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
         .inl (by omega)⟩]
       simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod, readLE_leBytes,
         Nat.mod_eq_of_lt (show imm < 256 ^ 8 from hfits)]
@@ -394,7 +371,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     · rename_i fits
       cases enc
       simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
-        hext, readSigned_leSigned_one _ _ fits]
+        hext, readSigned_leSigned _ _ (.inl rfl) fits]
     split at enc
     · rename_i _ fits
       split at enc
@@ -403,10 +380,10 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
         subst hrax
         cases op <;>
           simp [decodeParsed, readPrefixes, readRex, decodeOpcode, AluOp.ext, AluOp.ofExt,
-            readSigned_leSigned_four _ _ fits]
+            readSigned_leSigned _ _ (.inr rfl) fits]
       · cases enc
         simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
-          Prefix.rex, hext, readSigned_leSigned_four _ _ fits]
+          Prefix.rex, hext, readSigned_leSigned _ _ (.inr rfl) fits]
     · cases enc
   case shiftI op dst amount =>
     simp only [encodeInstr] at enc
@@ -455,11 +432,11 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     split at enc
     · rename_i fits
       cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned_one _ _ fits]
+      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inl rfl) fits]
     split at enc
     · rename_i fits
       cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned_four _ _ fits]
+      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inr rfl) fits]
     · cases enc
   | jccRel c offset =>
     simp only [encode] at enc
@@ -468,20 +445,20 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
       cases enc
       cases c <;>
         simp [decodeParsed_noPrefix, decodeOpcode, Cond.code, Cond.ofCode,
-          readSigned_leSigned_one _ _ fits]
+          readSigned_leSigned _ _ (.inl rfl) fits]
     split at enc
     · rename_i fits
       cases enc
       cases c <;>
         simp [decodeParsed_noPrefix, decodeOpcode, Cond.code, Cond.ofCode,
-          readSigned_leSigned_four _ _ fits]
+          readSigned_leSigned _ _ (.inr rfl) fits]
     · cases enc
   | callRel offset =>
     simp only [encode] at enc
     split at enc
     · rename_i fits
       cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned_four _ _ fits]
+      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inr rfl) fits]
     · cases enc
   | leaRel dst offset =>
     simp only [encode] at enc
@@ -490,7 +467,7 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
       cases enc
       obtain ⟨hm, hf, hr⟩ := modrm_fields 0 dst.lo 5 ⟨by omega, dst.lo_lt, by omega⟩
       simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex, hm, hf, hr,
-        readSigned_leSigned_four _ _ fits]
+        readSigned_leSigned _ _ (.inr rfl) fits]
     · cases enc
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the

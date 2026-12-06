@@ -5,16 +5,11 @@ public import Std.Tactic.Do
 /-!
 # Fixed-width instruction encodings
 
-The pieces of an encoder and decoder that every instruction set of 32-bit little-endian words
-shares, AArch64 and RISC-V among them. An instruction set lists its forms in a `FormTable`, each
-form a pattern of fixed bits under a mask, with the form's fields in the bits the mask leaves
-out. A decoder finds the form whose pattern a word holds, and `FormTable.find?_eq` says that when
-no two forms of the table can match one word, which `decide` checks on the patterns, the form
-found for a word that holds a form's pattern is that form. A target's round trip then needs only
-its own lemmas on how each shape packs and reads its fields.
-
-`readWord_wordBytes` says that the four bytes of a word read back as the word, and
-`immField_toNat` and `simmField_toInt` that an immediate placed in a field reads back.
+The pieces of an encoder and decoder that instruction sets of 32-bit little-endian words share.
+An instruction set lists its forms in a `FormTable`, each form a pattern of fixed bits under a
+mask, with its fields in the bits the mask leaves out. `FormTable.find?_eq` says that when no two
+forms of the table can match one word, which `decide` checks on the patterns, the form found for
+a word that holds a form's pattern is that form.
 -/
 
 @[expose] public section
