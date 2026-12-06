@@ -19,6 +19,8 @@ The theorems are the ones that make the passes compose into the headline theorem
   traces are the same, when the source cannot get stuck and the target is deterministic.
 - `ForwardSim.safe` shows that the target then cannot get stuck either.
 - `ForwardSim.BoundedBy.costRun` bounds the number of target steps by the cost of the source run.
+- `ForwardSim.KeepsAlong.holds` shows that a property kept along every answer holds at every state
+  the target reaches, which bounds the machine's stack pointer.
 
 `ForwardSim.catchUp` feeds the last three. It says that whatever the deterministic target has
 done, the source can run far enough that the target reaches a matching state by going on.
@@ -471,6 +473,59 @@ theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim firs
   refine ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩,
     ?_, Nat.le_trans bound₂ (Nat.mul_le_mul_right _ bound₁)⟩
   exact decreases_comp decreases₁ answer.decreases
+
+/-- Every state a run of at most `steps` steps from `first` passes through, both ends included,
+satisfies `holds`. For a deterministic semantics these are the states of its one run. -/
+def _root_.Millipede.Sim.Semantics.AllAlong (sem : Semantics) (holds : sem.State → Prop)
+    (first : sem.State) (steps : Nat) : Prop :=
+  ∀ (k : Nat) (trace : List Event) (state : sem.State), k ≤ steps →
+    sem.StarN k first trace state → holds state
+
+/-- A simulation keeps a property of target states along its answers when it answers each source
+step from a matched pair with a run all of whose states satisfy it. This is proof-only evidence:
+a stronger form of the simulation's `step`. -/
+def KeepsAlong {src tgt : Semantics} (sim : ForwardSim src tgt) (holds : tgt.State → Prop) :
+    Prop :=
+  ∀ {index : sim.Index} {source next : src.State} {target : tgt.State} {events : List Event},
+    sim.Match index source target → src.Step source events next →
+      ∃ (index' : sim.Index) (steps : Nat) (target' : tgt.State),
+        tgt.StarN steps target events target' ∧ sim.Match index' next target' ∧
+          (0 < steps ∨ sim.order index' index) ∧ tgt.AllAlong holds target steps
+
+/-- A property that holds at every matched target state and along every answer holds at every
+state a deterministic target reaches from a matched pair whose source never gets stuck. The
+proof follows `ForwardSim.catchUp`: a state within the first answer is on that answer, and a state
+beyond it is reached from the next matched pair. -/
+theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt}
+    {holds : tgt.State → Prop} (keeps : sim.KeepsAlong holds) (det : tgt.Deterministic)
+    (atMatched : ∀ {index : sim.Index} {source : src.State} {target : tgt.State},
+      sim.Match index source target → holds target) :
+    ∀ (steps : Nat) (index : sim.Index) {source : src.State} {target last : tgt.State}
+      {trace : List Event}, sim.Match index source target → src.Safe source →
+      tgt.StarN steps target trace last → holds last := by
+  intro steps
+  induction steps using Nat.strongRecOn with
+  | ind steps ihSteps =>
+  intro index
+  induction index using sim.wf.induction with
+  | _ index ihIndex =>
+  intro source target last trace matched safe run
+  rcases safe 0 [] source (StarN.refl _) with halted | ⟨events, next, step⟩
+  · -- a halted source matches a halted target, which has not moved
+    obtain ⟨-, rfl, -⟩ := run.of_halted det (sim.halted matched halted)
+    exact atMatched matched
+  · obtain ⟨index₁, answer, target₁, answerRun, matched₁, decreases, along⟩ := keeps matched step
+    by_cases within : steps ≤ answer
+    · -- the state lies on the answer
+      exact along steps trace last within run
+    · -- the answer is a prefix of the given run: go on from the next matched pair
+      obtain ⟨remaining, remainingRun, -⟩ := StarN.prefix det answerRun run (by omega)
+      rcases decreases with positive | smaller
+      · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
+      · cases answer with
+        | succ _ =>
+          exact ihSteps (steps - _) (by omega) index₁ matched₁ (safe.step step) remainingRun
+        | zero => exact ihIndex index₁ smaller matched₁ (safe.step step) remainingRun
 
 end ForwardSim
 

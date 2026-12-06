@@ -7,20 +7,19 @@ public import Millipede.Target.X64.SelectCorrect
 /-!
 # Composing the headline theorem
 
-`Compose.headline` proves the headline theorem of a target from three claims about it. The first
+`Compose.headline` proves the headline theorem of a target from two claims about it. The first
 is that the passes together give a simulation of the source reactor by the machine, which
-starts matched and answers each reactor step within the step bound. The second is that the
-machine keeps an invariant that holds the stack pointer within the stack bound. The third is
-that the machine is deterministic, which `X64.machineSemantics_deterministic` proves for x86-64,
-so `Compose.x64_headline` needs only the first two.
+starts matched, answers each reactor step within the step bound, and keeps the stack pointer
+within the stack bound at every matched state and along every answer. The second is that the
+machine is deterministic, which `X64.machineSemantics_deterministic` proves for x86-64, so
+`Compose.x64_headline` needs only the first.
 
 The four properties then follow from the theorems of `Millipede.Link.Simulation`: safety from
 `ForwardSim.safe`, the trace prefixes from `ForwardSim.prefixTraces_iff`, the step bound from
-`ForwardSim.BoundedBy.costRun`, and the stack bound from `Semantics.Invariant.holds`.
+`ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
 
-The first two claims are open, as `Pending.ReactorSim.Statement` and `Pending.Stack.Statement`.
-Each will be proved from the claims of the passes and of the linker and loader, composed function
-by function and module by module.
+The first claim is open, as `Pending.ReactorSim.Statement`. It will be proved from the claims of
+the passes and of the linker and loader, composed function by function and module by module.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
@@ -56,9 +55,18 @@ theorem Semantics.Invariant.holds_of_starN {sem : Semantics} {start : sem.State}
 abbrev sourceSemantics (target : Target) (program : Program) (oracle : Oracle) : Semantics :=
   Reactor.semantics target.toolchain.width oracle target.toolchain.exits program
 
+/-- Whether a machine state's stack pointer lies within `bound` bytes below the top of the
+stack. -/
+def StackWithin (target : Target) (oracle : Oracle) (loaded : Loader.Loaded) (stackTop bound : Nat)
+    (state : (target.machine.semantics oracle loaded).State) : Prop :=
+  stackTop - bound ≤ target.machine.stackPointer oracle loaded state ∧
+    target.machine.stackPointer oracle loaded state ≤ stackTop
+
 /-- The claim that the passes together simulate the source reactor by the machine: for every
 run the headline is about, a simulation of the reactor by the machine matches the reactor's start
-with the machine's, and answers each reactor step within the step bound when there is one. -/
+with the machine's, answers each reactor step within the step bound when there is one, and keeps
+the stack pointer within the stack bound when there is one, at every matched state and along
+every answer. -/
 def Pending.ReactorSim.Statement (target : Target) : Prop :=
   ∀ (program : Program) (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
     (loaded : Loader.Loaded) (sourceStart : Reactor.State),
@@ -66,40 +74,30 @@ def Pending.ReactorSim.Statement (target : Target) : Prop :=
       ∃ (sim : ForwardSim (sourceSemantics target program oracle)
           (target.machine.semantics oracle loaded)) (index : sim.Index),
         sim.Match index sourceStart (target.machine.start oracle loaded) ∧
-          ∀ bound : Nat, built.stepBound = some bound → sim.BoundedBy fun _ => bound
+          (∀ bound : Nat, built.stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
+          ∀ bound : Nat, built.stackBound = some bound →
+            (∀ {index : sim.Index} {source} {state}, sim.Match index source state →
+              StackWithin target oracle loaded config.stackTop bound state) ∧
+            sim.KeepsAlong (StackWithin target oracle loaded config.stackTop bound)
 
-/-- The claim that the machine keeps its stack pointer within the stack bound: for every run the
-headline is about with a stack bound, the machine has an invariant from its start under which
-the stack pointer lies within the bound below the top of the stack. -/
-def Pending.Stack.Statement (target : Target) : Prop :=
-  ∀ (program : Program) (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
-    (loaded : Loader.Loaded) (sourceStart : Reactor.State) (bound : Nat),
-    Headline.Assumptions target program built oracle config loaded sourceStart →
-      built.stackBound = some bound →
-      ∃ holds : (target.machine.semantics oracle loaded).State → Prop,
-        Semantics.Invariant (target.machine.semantics oracle loaded)
-          (target.machine.start oracle loaded) holds ∧
-        ∀ state, holds state →
-          config.stackTop - bound ≤ target.machine.stackPointer oracle loaded state ∧
-            target.machine.stackPointer oracle loaded state ≤ config.stackTop
-
-/-- The headline theorem of a target follows from the simulation of the reactor by its machine,
-the invariant that bounds its stack, and the determinism of its machine. -/
+/-- The headline theorem of a target follows from the simulation of the reactor by its machine
+and the determinism of its machine. Safety, the trace prefixes and the step bound follow from the
+simulation by `ForwardSim.safe`, `ForwardSim.prefixTraces_iff` and `ForwardSim.BoundedBy.costRun`,
+and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
 theorem Compose.headline (target : Target) (reactorSim : Pending.ReactorSim.Statement target)
-    (stack : Pending.Stack.Statement target)
     (deterministic : ∀ (oracle : Oracle) (loaded : Loader.Loaded),
       (target.machine.semantics oracle loaded).Deterministic) :
     Headline.Statement target := by
   intro program built oracle config loaded sourceStart assumptions
-  obtain ⟨sim, index, matched, bounded⟩ :=
+  obtain ⟨sim, index, matched, bounded, stack⟩ :=
     reactorSim program built oracle config loaded sourceStart assumptions
   refine ⟨sim.safe (deterministic oracle loaded) matched assumptions.safe,
     sim.prefixTraces_iff (deterministic oracle loaded) matched assumptions.safe, ?_, ?_⟩
-  · -- the invariant holds at every reachable state, and it bounds the stack pointer
+  · -- the stack bound holds at matched states and along answers, so at every reachable state
     intro bound hasBound steps trace state run
-    obtain ⟨holds, invariant, inBounds⟩ :=
-      stack program built oracle config loaded sourceStart bound assumptions hasBound
-    exact inBounds state (invariant.holds_of_starN invariant.atStart run)
+    obtain ⟨atMatched, keeps⟩ := stack bound hasBound
+    exact ForwardSim.KeepsAlong.holds keeps (deterministic oracle loaded) atMatched steps index
+      matched assumptions.safe run
   · -- a costed source run is answered by a machine run of at most its cost
     intro bound hasBound trace last total costRun
     obtain ⟨_, instructions, state, run, -, fewer⟩ :=
@@ -107,10 +105,10 @@ theorem Compose.headline (target : Target) (reactorSim : Pending.ReactorSim.Stat
     exact ⟨instructions, state, run, fewer⟩
 
 /-- The headline theorem of x86-64 Linux follows from the simulation of the reactor by the
-machine and the invariant that bounds its stack, because the machine is deterministic. -/
-theorem Compose.x64_headline (reactorSim : Pending.ReactorSim.Statement X64.linux)
-    (stack : Pending.Stack.Statement X64.linux) : Headline.Statement X64.linux :=
-  Compose.headline X64.linux reactorSim stack X64.machineSemantics_deterministic
+machine, because the machine is deterministic. -/
+theorem Compose.x64_headline (reactorSim : Pending.ReactorSim.Statement X64.linux) :
+    Headline.Statement X64.linux :=
+  Compose.headline X64.linux reactorSim X64.machineSemantics_deterministic
 
 /-! ## The passes of one function from Flat to the machine -/
 

@@ -1,21 +1,20 @@
 # Open claims of the composition
 
-These claims of `Millipede/Link/` are the premises of `Millipede.Link.Compose.x64_headline`,
-which proves the headline theorem for x86-64 Linux from them. Each will be proved from the claims
-of the passes, the linker and the loader, composed function by function and module by module.
+These claims of `Millipede/Link/` stand between the headline theorem and the claims of the
+passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x86-64 Linux from
+the second.
 
 - `Millipede.Link.Headline.Statement`: for every program a target builds, the machine's run from
   the loaded executable never gets stuck, has the source reactor's trace prefixes and keeps the
-  stack and step bounds. Blocked by the two claims below, from which
+  stack and step bounds. Blocked by the claim below, from which
   `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
 - `Millipede.Link.Pending.ReactorSim.Statement`: for every program a target builds, a simulation
-  of the source reactor by the machine matches the reactor's start with the machine's, and
-  answers each reactor step within the step bound. Blocked by the proofs of
-  `Millipede.Lower.Statement` and `Millipede.X64.Select.Statement`, which the proof composes with
-  `Millipede.Link.flat_realises`. `Millipede/Tests/E2EPrograms.lean` checks its conclusion on two
-  programs.
-- `Millipede.Link.Pending.Stack.Statement`: for every program a target builds with a stack bound,
-  the machine has an invariant from its start that keeps the stack pointer within the bound.
-  Blocked by a proof that each function's code keeps the stack pointer within its frame, which
-  the library does not yet state. `Millipede/Tests/E2EPrograms.lean` checks the bound on two
-  programs.
+  of the source reactor by the machine matches the reactor's start with the machine's, answers
+  each reactor step within the step bound, and keeps the stack pointer within the stack bound at
+  every matched state and along every answer. Blocked by three proofs. The first composes
+  `Millipede.Link.core_realises` over the program's functions with `Millipede.Link.realise_modules`, which
+  needs a call environment whose outcomes are determined by the Core results. The second runs
+  the reactor's code `X64.reactorInstrs` on the machine with `Millipede.X64.assembledRuns`. The
+  third shows that the machine ends the process at the first event that ends it. `Millipede/Tests/E2EPrograms.lean` checks the
+  conclusion on two programs, and `Millipede/Tests/NonVacuous.lean` checks that the premises of
+  the composed theorems hold together on one.
