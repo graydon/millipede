@@ -30,6 +30,20 @@ structure Segment where
   memSize : Nat
   deriving DecidableEq, Repr, Inhabited
 
+/-- A function the image imports from a shared library, as the linker places it: a thunk in the
+code, which jumps to the function, and the word the thunk reads the function's address from,
+which the system's loader writes. This is data. -/
+structure ImageImport where
+  /-- the library, such as `/usr/lib/libSystem.B.dylib` or `KERNEL32.dll` -/
+  library : String
+  /-- the function's symbol in the library -/
+  symbol : String
+  /-- the address of the thunk, which the program calls in place of the function -/
+  thunk : Nat
+  /-- the address of the 8-byte word that holds the function's address once loaded -/
+  slot : Nat
+  deriving DecidableEq, Repr, Inhabited
+
 /-- A linked image. This is data. -/
 structure Image where
   /-- the segments, in increasing order of address -/
@@ -41,6 +55,8 @@ structure Image where
   positionIndependent : Bool
   /-- the machine the code is for -/
   machine : Machine := .x86_64
+  /-- the functions the image imports from shared libraries -/
+  imports : List ImageImport := []
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## Segments placed in a file -/

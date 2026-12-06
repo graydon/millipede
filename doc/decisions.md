@@ -370,6 +370,25 @@ do what a C compiler would do, and preserve modularity.
   placement of an image's segments at file offsets congruent to their addresses
   (`Object/Image.lean`), the linker with its relocation kinds and their fields, and the state a
   loader gives (`Object/Loader.lean`).
+- An operating system (`Os`, `Backend/Os.lean`) is what the compiler knows of the system: how a
+  system call is made, the entry symbol, and the functions every executable imports from the
+  system's libraries. The calls a program may make, their buffers and the calls that end the
+  process are the same on every system, by their x86-64 Linux numbers, so a trace means the same
+  everywhere. Linux (`Os.linux`) takes every call at the trap instruction. A system with a table
+  of service functions has each system call turned into a call of its function by
+  `Backend.callServices` before register allocation, so the selector compiles it as any other
+  call, and one whose table lacks a number refuses the call. The system's loader model, which
+  gives the state the process starts in, belongs to the object format, and the stack it gives is
+  `ObjectFormat.stackResidue` above a multiple of 16, which is 8 on x86-64 Windows, which calls the
+  entry, and 0 elsewhere.
+- An executable that imports functions from shared libraries is linked by `Linker.linkImports`,
+  which puts before the program's objects an object of thunks, one per import, each defining the
+  import's symbol and jumping through a word of its `.data` section, which the system's loader
+  fills with the function's address. The thunks use the relocation kinds every machine has, so
+  the linker's proofs cover them. The image lists each import's thunk and word, the loader model
+  takes the word's bytes from the background, and the machine model treats a call that reaches a
+  thunk as the call of the function it names, which puts the thunk's code and the system's loader
+  in the trusted base.
 - An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
   it in the file header and picks the relocation type numbers by it, the reader reads it back, the
   linker refuses an object for another machine than the one it links for, and the loader model

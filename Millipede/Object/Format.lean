@@ -42,6 +42,9 @@ structure ObjectFormat where
   /-- the state the operating system starts an executable in, or a message saying why it
   refuses the file; this is the trusted loader model -/
   load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
+  /-- how far above a multiple of 16 the system leaves the stack pointer at the entry: 8 when it
+  calls the entry on x86-64, as Windows does, and 0 otherwise -/
+  stackResidue : Nat := 0
 
 /-- What every object format proves of its writers, reader and loader. This is proof-only
 evidence. -/
@@ -55,6 +58,6 @@ structure ObjectFormat.Verified (format : ObjectFormat) : Prop where
       loaded = Loader.Loaded.ofImage config image
   /-- every state the loader gives places the stack -/
   loadStack : ∀ config file loaded, format.load config file = .ok loaded →
-    Loader.StackPlaced config loaded
+    Loader.StackPlaced format.stackResidue config loaded
 
 end Millipede

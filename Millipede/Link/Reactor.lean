@@ -217,7 +217,7 @@ above the stack's size, the stack lies above the first page and below `2^47`, `r
 top, and the stack region may be written, as every verified object format's loader guarantees. -/
 theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
     (loads : X64.linux.toolchain.objectFormat.load config file = .ok loaded) :
-    Loader.StackPlaced config loaded :=
+    Loader.StackPlaced 0 config loaded :=
   (ObjectFormat.elf_verified .x86_64).loadStack config file loaded loads
 
 /-! ## Runs and the reactor's cut -/

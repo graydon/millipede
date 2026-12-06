@@ -195,6 +195,8 @@ each segment's address and memory size fit in 64 bits, the number of program hea
 bits, and each segment holds fewer than `2^47` bytes in the file, which keeps every file offset
 and file size below `2^64`. This is proof-only evidence. -/
 structure ImageFits (image : Image) : Prop where
+  /-- the image imports nothing, which a static ELF executable cannot -/
+  imports : image.imports = []
   /-- the entry address fits in 64 bits -/
   entry : image.entry < 2 ^ 64
   /-- the program headers, one per segment and one for the stack, number fewer than `2^16` -/
@@ -272,7 +274,7 @@ theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {l
     let bias : Nat := if readLe file 16 2 = 3 then config.loadBias else 0
     let headers : List ProgramHeader := (List.range (readLe file 56 2)).map fun i =>
       readProgramHeader file (readLe file 32 8 + i * programHeaderSize)
-    checkStack config = .ok () ∧ loaded = Loaded.ofSegments config
+    checkStack 0 config = .ok () ∧ loaded = Loaded.ofSegments config
       ((headers.filter fun header => header.type = ptLoad).map (segmentMapping file bias))
       (bias + readLe file 24 8) := by
   unfold load at loads
@@ -285,7 +287,7 @@ theorem load_ok {machine : Machine} {config : LoadConfig} {file : List UInt8} {l
 /-- Every state the ELF loader gives places the stack. -/
 theorem load_stackPlaced {machine : Machine} {config : LoadConfig} {file : List UInt8}
     {loaded : Loaded} (loads : load machine config file = .ok loaded) :
-    StackPlaced config loaded := by
+    StackPlaced 0 config loaded := by
   obtain ⟨checked, shape⟩ := load_ok loads
   rw [shape]
   exact stackPlaced_ofSegments checked _ _
@@ -336,12 +338,14 @@ theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : Image
   have shape := (load_ok loads).2
   simp only [fileType, phoff, phnum, entry, programHeaders_executableBytes fits, loadsOnly, bias,
     segmentMappings_executableBytes] at shape
+  rw [Loaded.ofImage_of_imports fits.imports]
   exact shape
 
 /-- An image `imageFits` accepts fits the fields of its ELF executable. -/
 theorem imageFits_fits {image : Image} (fits : imageFits image = true) : ImageFits image := by
-  simp only [imageFits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at fits
-  exact ⟨fits.1.1, fits.1.2, fun segment mem => ⟨(fits.2 segment mem).1.1,
+  simp only [imageFits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    List.isEmpty_iff] at fits
+  exact ⟨fits.1.1.1, fits.1.1.2, fits.1.2, fun segment mem => ⟨(fits.2 segment mem).1.1,
     (fits.2 segment mem).1.2⟩, fun segment mem => (fits.2 segment mem).2⟩
 
 end Millipede.Elf

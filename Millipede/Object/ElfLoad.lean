@@ -74,15 +74,16 @@ def load (machine : Machine) (config : LoadConfig) (file : List UInt8) :
     if 2 ^ 47 < bias + header.vaddr + header.memSize then throw "a segment lies above 2^47"
   if headers.any (fun header => header.type = ptGnuStack && header.flags % 2 = 1) then
     throw "the stack is executable"
-  checkStack config
+  checkStack 0 config
   let segments : List Mapping := loads.map (segmentMapping file bias)
   let loaded : Loaded := Loaded.ofSegments config segments (bias + readLe file 24 8)
   if !disjointRegions (loaded.mappings.map Mapping.region) then throw "two mappings overlap"
   pure loaded
 
-/-- Whether the numbers of an image fit the fields of the ELF executable written for it. -/
+/-- Whether the numbers of an image fit the fields of the ELF executable written for it, which
+imports nothing. -/
 def imageFits (image : Image) : Bool :=
-  decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
+  image.imports.isEmpty && decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
     image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
       decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
 

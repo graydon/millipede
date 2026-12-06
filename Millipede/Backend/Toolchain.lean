@@ -8,6 +8,7 @@ public import Millipede.Compile.Abi
 public import Millipede.Object.ElfLoad
 public import Millipede.Link.Simulation
 public import Millipede.Backend.Machine
+public import Millipede.Backend.Os
 
 /-!
 # Targets
@@ -31,27 +32,6 @@ structure ReactorStub where
   /-- the size of the root in bytes -/
   rootBytes : Nat
 
-/-- The slices among the parameters of a signature, each with the index of the argument word that
-holds its address and whether it is exclusive, under the convention `conv`. -/
-def syscallSlots (sig : Core.Sig) (conv : Lower.Convention) : List (Nat × Bool) :=
-  ((sig.params.zip conv.params).foldl
-    (fun acc (ty, cls) =>
-      (acc.1 ++ (match ty with
-        | .slice exclusive _ => [(acc.2, exclusive)]
-        | _ => []), acc.2 + cls.wordCount)) ([], 0)).1
-
-/-- Whether `SyscallSpec.linux` agrees with Core's view of a system call of `number` made at
-`sig`: `read`, number 0, writes its one exclusive byte slice and `write`, number 1, reads its one
-shared byte slice, each passed as the second and third of three argument words, and every other
-call passes no slice. The compile refuses a system call for which this fails. -/
-def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig) : Bool :=
-  match Lower.Convention.ofSig width sig with
-  | .error _ => true
-  | .ok conv =>
-    if (number == 0 || number == 1) && conv.argWords == 3 then
-      syscallSlots sig conv == [(1, number == 0)]
-    else (syscallSlots sig conv).isEmpty
-
 /-- The data the compiler runs for one target. This is data, one value per target. -/
 structure Toolchain where
   /-- the target's name, such as `x86_64-linux` -/
@@ -73,8 +53,8 @@ structure Toolchain where
   frameBytes : Lin.Fn (Lin.Loc Reg) → Nat
   /-- the object format, linker and loader -/
   objectFormat : ObjectFormat
-  /-- the symbol where execution starts -/
-  entrySymbol : String
+  /-- the operating system, which names the symbol where execution starts -/
+  os : Os
   /-- the object that defines `entrySymbol`, the reactor: code that keeps the root in its frame,
   sets it to zero, calls `init` on it and then calls `step` on it forever -/
   entryStub : ReactorStub → Except String Obj.Object
@@ -91,6 +71,9 @@ structure Toolchain where
   exits : ExternCall → Bool
   /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
   entryCode : String
+
+/-- The symbol where execution starts. -/
+abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String := toolchain.os.entrySymbol
 
 /-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
@@ -115,12 +98,6 @@ namespace Backend
 instructions, `words` the most words of any type the function names, and each call 128 more. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
-
-/-- Whether an extern call ends the process on Linux. -/
-def linuxExits (call : ExternCall) : Bool :=
-  match call.name with
-  | .syscall number => linuxSyscallExits number
-  | .cfn _ => false
 
 /-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
