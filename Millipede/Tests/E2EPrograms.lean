@@ -15,7 +15,9 @@ compares the machine with a source behaviour that is known.
 the word reaches 42, calls `exit` with it, so the program ends with status 42 after two steps. `hello` keeps three bytes in its root, which
 `init` sets to `hi` and a newline, and its first `step` writes them to standard output and
 exits with status 0.
-Seeding a bug in `Reactor.cutAtExit`, such as dropping the exiting event, makes the guard on its
+The guards on `stagesAccept` check that the premises of `Link.flat_realises` about the stages
+hold for every function of both programs, so the theorem is not vacuous on them. Seeding a bug in
+`Reactor.cutAtExit`, such as dropping the exiting event, makes the guard on its
 events fail.
 -/
 
@@ -128,5 +130,23 @@ def runFromStart (program : Link.Program) : Option (List Event × Bool) :=
            answer := { result := 0, bytesOut := [] } },
          { call := { name := .syscall 60, args := [0], bytesIn := [] },
            answer := { result := 0, bytesOut := [] } }], true)
+
+/-- Whether every function of a program's modules passes the stages that `Link.flat_realises`
+assumes of it: lowered, its linearized form accepted by the backend's passes, and the result
+accepted by selection and the assembler. -/
+def stagesAccept (program : Link.Program) : Bool :=
+  program.modules.all fun module =>
+    match Lower.lower .w64 module with
+    | .error _ => false
+    | .ok flat => flat.fns.all fun flatFn =>
+      match Backend.runFn (Linearize.fn flatFn) with
+      | .error _ => false
+      | .ok allocated =>
+        match X64.select allocated with
+        | .error _ => false
+        | .ok instrs => (X64.assemble instrs).toOption.isSome
+
+#guard stagesAccept countdown
+#guard stagesAccept hello
 
 end Millipede.Tests.E2E

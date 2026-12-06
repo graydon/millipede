@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link
+public import Millipede.Core
 public import Millipede.Target.X64.RoundTrip
 
 /-!
@@ -68,3 +69,15 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Link.flat_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.flat_realises
+
+/-- info: 'Millipede.Core.Exp.eval_steps_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Core.Exp.eval_steps_le
+
+/-- info: 'Millipede.Core.Exp.check_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Core.Exp.check_sound
+
+/-- info: 'Millipede.Core.Fn.safe_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Core.Fn.safe_of_check
+
+/-- info: 'Millipede.Core.Fn.realizes_of' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Millipede.Core.Fn.realizes_of
