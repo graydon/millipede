@@ -47,28 +47,47 @@ def fieldWidth : RelocKind → Nat
   | .pc32 => 4
   | .abs64 => 8
 
-/-- Check that every index in an object names something in it, and that every relocation's
+/-- Why a symbol of an object cannot be placed, or nothing when it is an import or lies inside
+the section it names. -/
+def symbolProblem (obj : Object) (sym : Symbol) : Option String :=
+  match sym.def? with
+  | none => none
+  | some place =>
+    match obj.sections[place.1]? with
+    | none => some s!"symbol {sym.name} names section {place.1}, which is missing"
+    | some sec =>
+      if sec.bytes.length < place.2 then
+        some s!"symbol {sym.name} lies past the end of section {sec.name}"
+      else none
+
+/-- Why a relocation of an object cannot be applied, or nothing when its symbol exists and its
 field lies inside a section with bytes in the file. -/
-def checkObject (objName : String) (obj : Object) : Except String Unit := do
-  for sym in obj.symbols do
-    match sym.def? with
-    | none => pure ()
-    | some place =>
-      match obj.sections[place.1]? with
-      | none => throw s!"{objName}: symbol {sym.name} names section {place.1}, which is missing"
-      | some sec =>
-        if sec.bytes.length < place.2 then
-          throw s!"{objName}: symbol {sym.name} lies past the end of section {sec.name}"
-  for reloc in obj.relocs do
-    if obj.symbols.length ≤ reloc.symbol then
-      throw s!"{objName}: a relocation names symbol {reloc.symbol}, which is missing"
+def relocProblem (obj : Object) (reloc : Reloc) : Option String :=
+  if obj.symbols.length ≤ reloc.symbol then
+    some s!"a relocation names symbol {reloc.symbol}, which is missing"
+  else
     match obj.sections[reloc.sectionIdx]? with
-    | none => throw s!"{objName}: a relocation patches section {reloc.sectionIdx}, which is missing"
+    | none => some s!"a relocation patches section {reloc.sectionIdx}, which is missing"
     | some sec =>
       if sec.kind = .bss then
-        throw s!"{objName}: a relocation patches the zero-initialised section {sec.name}"
-      if sec.bytes.length < reloc.offset + fieldWidth reloc.kind then
-        throw s!"{objName}: a relocation at offset {reloc.offset} runs past the end of {sec.name}"
+        some s!"a relocation patches the zero-initialised section {sec.name}"
+      else if sec.bytes.length < reloc.offset + fieldWidth reloc.kind then
+        some s!"a relocation at offset {reloc.offset} runs past the end of {sec.name}"
+      else none
+
+/-- Check that every index in an object names something in it, and that every relocation's
+field lies inside a section with bytes in the file. -/
+def checkObject (objName : String) (obj : Object) : Except String Unit :=
+  match obj.symbols.filterMap (symbolProblem obj) ++ obj.relocs.filterMap (relocProblem obj) with
+  | [] => pure ()
+  | problem :: _ => throw s!"{objName}: {problem}"
+
+/-- Check every object of a list, the first of which is at position `position`. -/
+def checkObjects : Nat → List Object → Except String Unit
+  | _, [] => pure ()
+  | position, obj :: rest => do
+    checkObject s!"object {position}" obj
+    checkObjects (position + 1) rest
 
 /-! ## Layout -/
 
@@ -83,9 +102,9 @@ structure SectionRef where
 
 /-- Every section of the linked objects, object by object. -/
 def sectionRefs (objects : List Object) : List SectionRef :=
-  ((List.range objects.length).zip objects).flatMap fun (entry : Nat × Object) =>
-    ((List.range entry.2.sections.length).zip entry.2.sections).map fun (sec : Nat × Section) =>
-      { object := entry.1, index := sec.1, sec := sec.2 }
+  objects.zipIdx.flatMap fun (entry : Object × Nat) =>
+    entry.1.sections.zipIdx.map fun (sec : Section × Nat) =>
+      { object := entry.2, index := sec.2, sec := sec.1 }
 
 /-- A section placed at an address. This is data. -/
 structure Placed where
@@ -286,8 +305,7 @@ def runSegment (opts : LinkOptions) (objects : List Object) (resolution : Resolu
 /-- Link objects in order into an image that starts at the symbol `opts.entry`, or refuse with a
 message naming what cannot be linked. -/
 def link (objects : List Object) (opts : LinkOptions) : Except String Image := do
-  for (obj, position) in objects.zip (List.range objects.length) do
-    checkObject s!"object {position}" obj
+  checkObjects 0 objects
   let runs : List KindRun := layoutRuns (sectionRefs objects) opts.base kindOrder
   let resolution : Resolution ← resolve runs opts.externs 0 [] objects
   let segments : List (Option Segment) ← runs.mapM (runSegment opts objects resolution)

@@ -13,7 +13,10 @@ after the fixes of a section are applied, which write pairwise disjoint ranges, 
 fix's range holds the fix's byte, and `patchAll_outside` that every other byte is the section's
 own. `linkedSection_field` joins them: in the bytes of a linked section, the field of each
 relocation holds what its kind asks for. `runSegment_field` carries this to the segment that
-holds the section, using `runBytes_slice`, which finds each section's bytes in its segment.
+holds the section, using `runBytes_slice`, which finds each section's bytes in its segment, and
+`link_field`, the headline of the file, carries it to the image `link` gives: every relocation of
+every placed section has its field, in a segment of the image, computed from the address the
+resolution gives its symbol.
 -/
 
 @[expose] public section
@@ -497,5 +500,182 @@ theorem runSegment_field {opts : LinkOptions} {objects : List Object}
       congr 1
       omega
     simpa [within] using field
+
+/-! ## The linked image -/
+
+/-- An object that passes `checkObject` has no relocation with a problem. -/
+theorem checkObject_relocs {objName : String} {obj : Object}
+    (checked : checkObject objName obj = .ok ()) :
+    ∀ reloc ∈ obj.relocs, relocProblem obj reloc = none := by
+  intro reloc mem
+  unfold checkObject at checked
+  split at checked
+  · rename_i problems
+    have noRelocProblems := (List.append_eq_nil_iff.mp problems).2
+    exact List.filterMap_eq_nil_iff.mp noRelocProblems reloc mem
+  · cases checked
+
+/-- Objects that pass `checkObjects` have no relocation with a problem. -/
+theorem checkObjects_relocs :
+    ∀ {position : Nat} {objects : List Object}, checkObjects position objects = .ok () →
+      ∀ obj ∈ objects, ∀ reloc ∈ obj.relocs, relocProblem obj reloc = none
+  | _, [], _, obj, mem => by cases mem
+  | position, first :: rest, checked, obj, mem => by
+    simp only [checkObjects, bind, Except.bind] at checked
+    split at checked
+    · cases checked
+    · rename_i firstOk
+      cases List.mem_cons.mp mem with
+      | inl isFirst => exact isFirst ▸ checkObject_relocs firstOk
+      | inr inRest => exact checkObjects_relocs checked obj inRest
+
+/-- A relocation without a problem patches a field inside a section with bytes in the file. -/
+theorem relocProblem_none {obj : Object} {reloc : Reloc}
+    (noProblem : relocProblem obj reloc = none) :
+    ∃ sec, obj.sections[reloc.sectionIdx]? = some sec ∧ sec.kind ≠ .bss ∧
+      reloc.offset + fieldWidth reloc.kind ≤ sec.bytes.length := by
+  unfold relocProblem at noProblem
+  split at noProblem
+  · cases noProblem
+  · split at noProblem
+    · cases noProblem
+    · rename_i sec found
+      split at noProblem
+      · cases noProblem
+      · split at noProblem
+        · cases noProblem
+        · exact ⟨sec, found, by assumption, by omega⟩
+
+/-- A section of `sectionRefs` is the section of its object at its index. -/
+theorem mem_sectionRefs {objects : List Object} {ref : SectionRef}
+    (mem : ref ∈ sectionRefs objects) :
+    ∃ obj, objects[ref.object]? = some obj ∧ obj.sections[ref.index]? = some ref.sec := by
+  simp only [sectionRefs, List.mem_flatMap, List.mem_map] at mem
+  obtain ⟨⟨obj, object⟩, objMem, ⟨sec, index⟩, secMem, isRef⟩ := mem
+  subst isRef
+  exact ⟨obj, List.mk_mem_zipIdx_iff_getElem?.mp objMem,
+    List.mk_mem_zipIdx_iff_getElem?.mp secMem⟩
+
+/-- A section `placeRun` places is one of the sections it was given. -/
+theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
+    (mem : placed ∈ placeRun pos refs) : placed.ref ∈ refs := by
+  induction refs generalizing pos with
+  | nil => cases mem
+  | cons ref rest ih =>
+    simp only [placeRun, List.mem_cons] at mem
+    cases mem with
+    | inl isFirst => simp [isFirst]
+    | inr inRest => exact List.mem_cons_of_mem _ (ih inRest)
+
+/-- Each run `layoutRuns` gives places the sections of its kind from its start. -/
+theorem layoutRuns_placed {refs : List SectionRef} {pos : Nat} {kinds : List SectionKind}
+    {run : KindRun} (mem : run ∈ layoutRuns refs pos kinds) :
+    run.placed = placeRun run.start (refs.filter fun ref => ref.sec.kind = run.kind) := by
+  induction kinds generalizing pos with
+  | nil => cases mem
+  | cons kind rest ih =>
+    simp only [layoutRuns, List.mem_cons] at mem
+    cases mem with
+    | inl isFirst => subst isFirst; rfl
+    | inr inRest => exact ih inRest
+
+/-- Each run of the layout of objects that pass `checkObjects` is placed as `RunPlaced` says, and
+its sections are of its kind. -/
+theorem layoutRuns_runPlaced {objects : List Object} {pos : Nat} {kinds : List SectionKind}
+    {run : KindRun} (checked : checkObjects 0 objects = .ok ())
+    (mem : run ∈ layoutRuns (sectionRefs objects) pos kinds) :
+    RunPlaced objects run ∧ ∀ placed ∈ run.placed, placed.ref.sec.kind = run.kind := by
+  have placedEq := layoutRuns_placed mem
+  -- every placed section is a section of its object, of the run's kind
+  have source : ∀ placed ∈ run.placed, placed.ref ∈ sectionRefs objects ∧
+      placed.ref.sec.kind = run.kind := by
+    intro placed placedMem
+    rw [placedEq] at placedMem
+    have := mem_placeRun placedMem
+    simp only [List.mem_filter, decide_eq_true_eq] at this
+    exact this
+  refine ⟨⟨⟨_, placedEq⟩, ?_⟩, fun placed placedMem => (source placed placedMem).2⟩
+  intro placed placedMem reloc relocMem inSection
+  obtain ⟨obj, objFound, secFound⟩ := mem_sectionRefs (source placed placedMem).1
+  have objIs : objects.getD placed.ref.object default = obj := by simp [objFound]
+  rw [objIs] at relocMem
+  have objMem : obj ∈ objects := List.mem_of_getElem? objFound
+  obtain ⟨sec, found, _, fits⟩ :=
+    relocProblem_none (checkObjects_relocs checked obj objMem reloc relocMem)
+  rw [inSection, secFound] at found
+  cases found
+  exact fits
+
+/-- A run with sections and bytes in the file gives a segment. -/
+theorem runSegment_some {opts : LinkOptions} {objects : List Object} {resolution : Resolution}
+    {run : KindRun} {result : Option Segment}
+    (segmentOk : runSegment opts objects resolution run = .ok result)
+    (nonEmpty : run.placed ≠ []) : ∃ segment, result = some segment := by
+  have notEmpty : run.placed.isEmpty = false := by
+    cases emptiness : run.placed with
+    | nil => exact absurd emptiness nonEmpty
+    | cons _ _ => rfl
+  simp only [runSegment, notEmpty, Bool.false_eq_true, ite_false, bind, Except.bind] at segmentOk
+  split at segmentOk
+  · simp only [pure, Except.pure, Except.ok.injEq] at segmentOk
+    exact ⟨_, segmentOk.symm⟩
+  · split at segmentOk
+    · cases segmentOk
+    · simp only [pure, Except.pure, Except.ok.injEq] at segmentOk
+      exact ⟨_, segmentOk.symm⟩
+
+/-- In the image `link` gives, the field of every relocation of every placed section holds what
+the relocation's kind asks for: a segment of the image holds the field at its address, and the
+field is computed from the address the resolution gives the relocation's symbol. The proof
+follows `link`: `checkObjects` gives that every field lies inside its section, the layout places
+the run with `layoutRuns_runPlaced`, and `runSegment_field` finds the field in the run's
+segment. -/
+theorem link_field {objects : List Object} {opts : LinkOptions} {image : Image}
+    (linked : link objects opts = .ok image) {run : KindRun}
+    (runMem : run ∈ layoutRuns (sectionRefs objects) opts.base kindOrder) {placed : Placed}
+    (placedMem : placed ∈ run.placed) {reloc : Reloc}
+    (relocMem : reloc ∈ (objects.getD placed.ref.object default).relocs)
+    (inSection : reloc.sectionIdx = placed.ref.index) :
+    ∃ resolution, resolve (layoutRuns (sectionRefs objects) opts.base kindOrder) opts.externs 0
+        [] objects = .ok resolution ∧
+      ∃ segment ∈ image.segments, segment.vaddr ≤ placed.addr ∧
+        FieldHolds reloc.kind ((resolution.addrs.getD placed.ref.object []).getD reloc.symbol 0)
+          (placed.addr + reloc.offset) reloc.addend
+          ((segment.bytes.drop (placed.addr + reloc.offset - segment.vaddr)).take
+            (fieldWidth reloc.kind)) := by
+  simp only [link, bind, Except.bind] at linked
+  split at linked
+  · cases linked
+  · rename_i checked
+    split at linked
+    · cases linked
+    · rename_i resolution resolved
+      split at linked
+      · cases linked
+      · rename_i segments segmentsOk
+        split at linked
+        · cases linked
+        · simp only [pure, Except.pure, Except.ok.injEq] at linked
+          subst linked
+          refine ⟨resolution, resolved, ?_⟩
+          have ⟨runPlaced, kinds⟩ := layoutRuns_runPlaced checked runMem
+          obtain ⟨result, resultMem, resultOk⟩ := mapM_ok_mem segmentsOk run runMem
+          obtain ⟨segment, isSome⟩ :=
+            runSegment_some resultOk (List.ne_nil_of_mem placedMem)
+          subst isSome
+          -- the run has bytes in the file, since its section has a relocation
+          have inFile : run.kind ≠ .bss := by
+            obtain ⟨obj, objFound, secFound⟩ :=
+              mem_sectionRefs (mem_placeRun ((layoutRuns_placed runMem) ▸ placedMem) |>
+                fun mem => (List.mem_filter.mp mem).1)
+            have objIs : objects.getD placed.ref.object default = obj := by simp [objFound]
+            rw [objIs] at relocMem
+            obtain ⟨sec, found, notBss, _⟩ := relocProblem_none
+              (checkObjects_relocs checked obj (List.mem_of_getElem? objFound) reloc relocMem)
+            rw [inSection, secFound] at found
+            cases found
+            exact kinds placed placedMem ▸ notBss
+          exact ⟨segment, List.mem_filterMap.mpr ⟨_, resultMem, rfl⟩,
+            runSegment_field resultOk inFile runPlaced placedMem relocMem inSection⟩
 
 end Millipede.Linker
