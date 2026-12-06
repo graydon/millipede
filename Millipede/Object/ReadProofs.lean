@@ -746,13 +746,14 @@ theorem relocBytes_length (obj : Object) (reloc : Reloc) :
 
 /-- The entry the writer gives a relocation of a well-formed object reads back as the relocation
 with its symbol renumbered in the order of the symbol table. -/
-theorem readReloc_bytes {obj : Object} {reloc : Reloc} (rest : List UInt8)
+theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat} (rest : List UInt8)
     (fits : reloc.sectionIdx < obj.sections.length ∧ reloc.symbol < obj.symbols.length ∧
       reloc.offset < 2 ^ 64 ∧ -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63)
-    (symbols : obj.symbols.length < 2 ^ 32) :
+    (symbols : obj.symbols.length < 2 ^ 32) (same : reloc.sectionIdx = sectionIdx) :
     readReloc (relocBytes obj reloc ++ rest) ((List.range obj.symbols.length).map (· + 1))
-        reloc.sectionIdx 0 =
+        sectionIdx 0 =
       .ok { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol } := by
+  subst same
   obtain ⟨-, named, offset, low, high⟩ := fits
   have position : (symbolOrder obj).idxOf reloc.symbol < obj.symbols.length := by
     rw [← symbolOrder_length]; exact List.idxOf_lt_length_of_mem (mem_symbolOrder named)
@@ -952,6 +953,99 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     (wellFormed.symbols _ member) (by omega)]
   simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
 
+/-- The relocations of an object that patch section `sectionIdx`, as the reader gives them back,
+with their symbols renumbered in the order of the symbol table. -/
+def relocsOf (obj : Object) (sectionIdx : Nat) : List Reloc :=
+  (obj.relocs.filter fun reloc => reloc.sectionIdx = sectionIdx).map fun reloc =>
+    { reloc with symbol := (symbolOrder obj).idxOf reloc.symbol }
+
+/-- Each relocation section reads back as the relocations of its section. -/
+theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
+    List.mapM (fun rela => do
+        let sectionIdx ← objectIndex ((List.range obj.sections.length).map (· + 1)) rela.info
+        (List.range (rela.size / entrySize)).mapM fun i =>
+          readReloc (relocatableBytes obj) ((List.range obj.symbols.length).map (· + 1)) sectionIdx
+            (rela.offset + i * entrySize))
+      ((List.range (withRelocs obj).length).map fun j =>
+        (fileHeaders obj).getD (obj.sections.length + j) default) =
+    .ok ((List.range (withRelocs obj).length).map fun j =>
+      relocsOf obj ((withRelocs obj).getD j default).1) := by
+  have total := placedFile_length obj
+  rw [List.mapM_map]
+  apply mapM_ok_of_mem
+  simp only [List.mem_range, Function.comp]
+  intro j below
+  -- the `j`-th relocation section belongs to a section of the object with relocations
+  have inRange : obj.sections.length + j < (placedFile obj).length := by omega
+  have entry : (fileSections obj).getD (obj.sections.length + j) default =
+      relaEntry obj ((withRelocs obj).getD j default) := by
+    rw [fileSections_getD]
+    simp only [show ¬obj.sections.length + j < obj.sections.length by omega,
+      show obj.sections.length + j < obj.sections.length + (withRelocs obj).length by omega,
+      ite_false, ite_true, Nat.add_sub_cancel_left]
+  obtain ⟨-, -, info, size⟩ := fileHeaders_entry inRange
+  obtain ⟨rest, table⟩ := drop_section inRange
+  rw [entry] at info size table
+  have section' := (withRelocs_mem (obj := obj) (entry := (withRelocs obj).getD j default) (by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem below]; exact List.getElem_mem _)).1
+  simp only [relaEntry] at info size table
+  rw [info, objectIndex_succ section', size, length_flatten_records _ (relocBytes_length obj),
+    Nat.mul_div_cancel _ (by decide : 0 < entrySize)]
+  simp only [bind, Except.bind]
+  rw [mapM_ok_of_mem (g := fun i => { ((obj.relocs.filter fun reloc => reloc.sectionIdx =
+      ((withRelocs obj).getD j default).1).getD i default) with
+        symbol := (symbolOrder obj).idxOf ((obj.relocs.filter fun reloc => reloc.sectionIdx =
+          ((withRelocs obj).getD j default).1).getD i default).symbol })]
+  · simp only [Except.ok.injEq, relocsOf]
+    conv => rhs; rw [← map_range_getD (List.filter _ obj.relocs)]
+    simp only [List.map_map]; rfl
+  · -- the `i`-th relocation follows `i` others in its section
+    simp only [List.mem_range]
+    intro i inside
+    rw [readReloc_drop, ← List.drop_drop, table, drop_flatten_records _ (relocBytes_length obj) _ _
+      (by simpa using inside)]
+    have chosen := List.getElem_mem (l := obj.relocs.filter fun reloc => reloc.sectionIdx =
+      ((withRelocs obj).getD j default).1) (by simpa using inside)
+    have sameSection := (List.mem_filter.mp chosen).2
+    simp only [decide_eq_true_eq] at sameSection
+    rw [readReloc_bytes _ (wellFormed.relocs _ (List.mem_filter.mp chosen).1)
+      (symbols_lt wellFormed) sameSection]
+    simp only [List.getD_eq_getElem?_getD] at inside
+    simp [List.getD_eq_getElem?_getD, inside]
+
+/-- Grouping the relocations by the sections that have them gives every relocation. -/
+theorem relocsOf_withRelocs (obj : Object) :
+    ((List.range (withRelocs obj).length).map fun j =>
+      relocsOf obj ((withRelocs obj).getD j default).1).flatten =
+    (List.range obj.sections.length).flatMap (relocsOf obj) := by
+  -- the sections with relocations are the indices with relocations, and the others have none
+  have indices : (withRelocs obj).map Prod.fst = (List.range obj.sections.length).filter
+      (fun idx => obj.relocs.any fun reloc => reloc.sectionIdx = idx) := by
+    rw [withRelocs]
+    conv => rhs; rw [← List.map_fst_zip (l₁ := List.range obj.sections.length)
+      (l₂ := obj.sections) (by simp)]
+    rw [List.filter_map]; rfl
+  have dropped : ∀ (indices : List Nat),
+      (indices.filter (fun idx => obj.relocs.any fun reloc => reloc.sectionIdx = idx)).flatMap
+        (relocsOf obj) = indices.flatMap (relocsOf obj) := by
+    intro indices
+    induction indices with
+    | nil => rfl
+    | cons idx rest ih =>
+      by_cases some : obj.relocs.any fun reloc => reloc.sectionIdx = idx
+      · simp [some, ih]
+      · simp only [Bool.not_eq_true] at some
+        have none : relocsOf obj idx = [] := by
+          simp only [List.any_eq_false, decide_eq_true_eq] at some
+          simpa [relocsOf] using some
+        simp [some, ih, none]
+  have regroup : (List.range (withRelocs obj).length).map (fun j =>
+      relocsOf obj ((withRelocs obj).getD j default).1) =
+        ((withRelocs obj).map Prod.fst).map (relocsOf obj) := by
+    conv => rhs; rw [← map_range_getD (withRelocs obj)]
+    simp only [List.map_map]; rfl
+  rw [regroup, indices, ← List.flatMap_def, dropped]
+
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj
@@ -997,7 +1091,24 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     simp only [Nat.add_sub_cancel, List.getD_eq_getElem?_getD,
       List.getElem?_eq_getElem own, Option.getD_some]
     exact section_read wellFormed own)]
-  simp only [find_symtab, filter_rela, bind, Except.bind]
-  sorry
+  simp only [find_symtab, filter_rela]
+  rw [symbols_read wellFormed]
+  simp only [bind, Except.bind, List.map_map, Function.comp_def]
+  have relocsRead := relocs_read wellFormed
+  simp only [bind, Except.bind] at relocsRead
+  rw [relocsRead]
+  -- what was read is the object in the writer's form
+  simp only [relocsOf_withRelocs, pure, Except.pure, Except.ok.injEq, normalize,
+    Nat.add_sub_cancel]
+  rw [Object.mk.injEq]
+  refine ⟨?_, ?_, rfl⟩
+  · conv => rhs; rw [← map_range_getD obj.sections]
+    simp only [List.map_map]; rfl
+  · have ordered : (orderedSymbols obj).length = obj.symbols.length := by
+      simp [orderedSymbols, symbolOrder_length]
+    calc _ = (orderedSymbols obj).map (fun sym => { sym with global := elfGlobal sym }) := by
+          conv => rhs; rw [← map_range_getD (orderedSymbols obj)]
+          rw [ordered]; simp only [List.map_map]; rfl
+      _ = _ := by simp only [orderedSymbols, List.map_map]; rfl
 
 end Millipede.Reader

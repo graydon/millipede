@@ -14,9 +14,9 @@ writer emits are refused. The symbols of source files and of sections that are n
 dropped.
 
 The writer puts the local symbols first, makes every import global and groups the relocations by
-section, so reading what it writes gives the object in that form, `normalize`. The statement
-`readRelocatable_relocatableBytes.Statement` says so for every well-formed object, and the tests
-check it on the sample objects.
+section, so reading what it writes gives the object in that form, `normalize`.
+`Millipede.Object.ReadProofs` proves so for every well-formed object, as
+`readRelocatable_relocatableBytes`.
 -/
 
 @[expose] public section
@@ -161,25 +161,27 @@ def normalize (obj : Object) : Object :=
       (obj.relocs.filter fun reloc => reloc.sectionIdx = sectionIdx).map fun reloc =>
         { reloc with symbol := order.idxOf reloc.symbol } }
 
-/-- An object the writer stores faithfully: every index names something in the object, every
-symbol lies in its section, every name is free of zero bytes, every addend fits in 64 bits and
-every number fits in its field. -/
-def WellFormed (obj : Object) : Prop :=
-  (∀ sym ∈ obj.symbols, (∀ place, sym.def? = some place →
+/-- An object the writer stores faithfully, so that reading its file gives it back. Every index
+names something in the object, no name holds a zero byte, a zero-initialised section holds only
+zeros, every number fits in its field, and the file is shorter than `2^32` bytes, which keeps every
+offset into the file and into its string tables within its field. This is proof-only evidence. -/
+structure WellFormed (obj : Object) : Prop where
+  /-- each symbol's section exists, its offset and size fit in 64 bits and its name has no zero
+  byte -/
+  symbols : ∀ sym ∈ obj.symbols, (∀ place, sym.def? = some place →
       place.1 < obj.sections.length ∧ place.2 < 2 ^ 64) ∧ sym.size < 2 ^ 64 ∧
-      0 ∉ sym.name.toUTF8.toList) ∧
-  (∀ sec ∈ obj.sections, 0 ∉ sec.name.toUTF8.toList ∧ sec.align < 2 ^ 64 ∧
-      sec.bytes.length < 2 ^ 32) ∧
-  (∀ reloc ∈ obj.relocs, reloc.sectionIdx < obj.sections.length ∧
+      0 ∉ sym.name.toUTF8.toList
+  /-- each section's name has no zero byte, its alignment fits in 64 bits, its size in 32 bits,
+  and it holds only zeros when it is zero-initialised -/
+  sections : ∀ sec ∈ obj.sections, 0 ∉ sec.name.toUTF8.toList ∧ sec.align < 2 ^ 64 ∧
+      sec.bytes.length < 2 ^ 32 ∧ (sec.kind = .bss → ∀ byte ∈ sec.bytes, byte = 0)
+  /-- each relocation's section and symbol exist, and its offset and addend fit in 64 bits -/
+  relocs : ∀ reloc ∈ obj.relocs, reloc.sectionIdx < obj.sections.length ∧
       reloc.symbol < obj.symbols.length ∧ reloc.offset < 2 ^ 64 ∧
-      -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63) ∧
-  obj.sections.length + obj.symbols.length < 2 ^ 15
-
-/-- Reading the bytes the writer gives for a well-formed object gives the object in the form the
-writer stores it. It is open, blocked on read-back lemmas for the little-endian fields, the
-string tables and the placement of sections in the file; the tests check it on the sample
-objects. -/
-def readRelocatable_relocatableBytes.Statement : Prop :=
-  ∀ obj : Object, WellFormed obj → readRelocatable (relocatableBytes obj) = .ok (normalize obj)
+      -2 ^ 63 ≤ reloc.addend ∧ reloc.addend < 2 ^ 63
+  /-- the section headers, at most two per section and five more, number fewer than `2^16` -/
+  count : 2 * obj.sections.length + 5 < 2 ^ 16
+  /-- the file is shorter than `2^32` bytes -/
+  file : (relocatableBytes obj).length < 2 ^ 32
 
 end Millipede.Reader
