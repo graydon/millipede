@@ -1564,4 +1564,53 @@ theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
           simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi ⊢; grind)
       · exact finish_plain dstOk .r11 i hi
 
+/-- A pattern that writes its destination writes as `PatternWrites` says with more registers,
+each neither `rsp` nor callee-saved and each the destination, dead after the instruction or given
+back. -/
+theorem PatternWrites.withRegs {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {pc : Nat}
+    {instr : Lin.Instr (Loc Reg)} {regs : List Reg} {words : List Nat} {mach mach' : MachState}
+    (pw : PatternWrites fn frameAt pc instr regs words mach mach') (extra : List Reg)
+    (extraOk : ∀ r ∈ extra, r ≠ .rsp ∧ r ∉ calleeSaved ∧ (Loc.reg r ∈ Backend.defsOf instr ∨
+      (SelCtx.ofFn fn).live.regLiveAfter pc r = false ∨ mach'.regs r = mach.regs r)) :
+    PatternWrites fn frameAt pc instr (extra ++ regs) words mach mach' where
+  noRsp h := by
+    rcases List.mem_append.mp h with h | h
+    · exact (extraOk _ h).1 rfl
+    · exact pw.noRsp h
+  regOk r h := by
+    rcases List.mem_append.mp h with h | h
+    · rcases (extraOk r h).2.2 with e | e | e
+      · exact .inl e
+      · exact .inr (.inr (.inl e))
+      · exact .inr (.inr (.inr e))
+    · exact pw.regOk r h
+  callee r h callee := by
+    rcases List.mem_append.mp h with h | h
+    · exact absurd callee (extraOk r h).2.1
+    · exact pw.callee r h callee
+  wordOk := pw.wordOk
+
+/-- **A binary operation that falls through simulates Lin's step** once its pattern computes
+Lin's word into the destination. -/
+theorem step_binRan {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {dst : Loc Reg} {op : BinOp}
+    {lhs rhs : Lin.Operand (Loc Reg)} {pat : List Instr} {extra : List Reg} {value : BitVec 64}
+    (h : StepAt fn instrs frameAt lin mach (.bin dst op lhs rhs) pat)
+    (ran : BinRan fn frameAt lin.pc mach pat dst extra value)
+    (extraOk : ∀ r ∈ extra, r ≠ .rsp ∧ r ∉ calleeSaved) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt
+        { lin with pc := lin.pc + 1, vals := Lin.setVal lin.vals dst value } mach' := by
+  obtain ⟨⟨next, run, holds, writes, kept⟩, plain⟩ := ran
+  have mem : dst ∈ Backend.defsOf (Lin.Instr.bin dst op lhs rhs) := by simp [Backend.defsOf]
+  refine step_def h (by simp [Backend.defsOf]) (successors_next _ _ _ trivial) plain run
+    (writes.mono (regs' := extra ++ ([.r10, .r11] ++ locRegs dst))
+      (fun r hr => by simpa [List.append_assoc] using hr) (fun w hw => hw))
+    ((h.writesDst mem).withRegs extra fun r hr => ⟨(extraOk r hr).1, (extraOk r hr).2, ?_⟩) holds
+  · rcases kept r hr with e | e | e
+    · exact .inl (by simp [Backend.defsOf, e])
+    · exact .inr (.inl e)
+    · exact .inr (.inr e)
+
 end Millipede.X64
