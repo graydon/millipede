@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.X64.SelMovesRun
+public import Millipede.Target.X64.SelPattern
 
 /-!
 # Loads and stores in the machine model
@@ -597,5 +598,253 @@ theorem Agrees.load_linStore {ctx : SelCtx} {frameAt : FrameAt} {lin : Lin.State
       (fun i lt => by
         rw [MachState.stored_undef]; simp only [ite_eq_right_iff]; have := apart i lt; omega)]
   · simp at store
+
+end Millipede.X64
+
+namespace Millipede.Backend
+
+open Millipede.Lin (Instr)
+
+/-! ## Liveness holds only locations the code reads -/
+
+theorem mem_insertSorted {x n : Nat} : ∀ {l : List Nat}, x ∈ insertSorted n l ↔ x = n ∨ x ∈ l
+  | [] => by simp [insertSorted]
+  | m :: rest => by
+    simp only [insertSorted]
+    split
+    · simp
+    · split
+      · rename_i h; subst h; simp only [List.mem_cons]
+        constructor
+        · intro h; exact .inr h
+        · rintro (h | h) <;> simp [h]
+      · simp only [List.mem_cons, mem_insertSorted (l := rest)]
+        constructor
+        · rintro (h | h | h) <;> simp [h]
+        · rintro (h | h | h) <;> simp [h]
+
+theorem mem_unionSorted {x : Nat} : ∀ (extra base : List Nat),
+    x ∈ unionSorted extra base ↔ x ∈ extra ∨ x ∈ base
+  | [], base => by simp [unionSorted]
+  | n :: rest, base => by
+    have := mem_unionSorted (x := x) rest (insertSorted n base)
+    simp only [unionSorted, List.foldl_cons] at this ⊢
+    rw [this, mem_insertSorted]; simp only [List.mem_cons]
+    constructor
+    · rintro (h | h | h) <;> simp [h]
+    · rintro ((h | h) | h) <;> simp [h]
+
+/-- Every slot an array of live sets holds is read by an instruction of the code. -/
+def LiveUsed (code : List (Instr Nat)) (live : Array (List Nat)) : Prop :=
+  ∀ slots ∈ live.toList, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr
+
+theorem mem_getD {live : Array (List Nat)} {q x : Nat} (h : x ∈ live.getD q []) :
+    ∃ slots ∈ live.toList, x ∈ slots := by
+  unfold Array.getD at h
+  split at h
+  · exact ⟨_, Array.getElem_mem_toList .., h⟩
+  · simp at h
+
+theorem mem_liveOutOf {code : List (Instr Nat)} {live : Array (List Nat)} {pc x : Nat}
+    {instr : Instr Nat} (h : x ∈ liveOutOf code live pc instr) :
+    ∃ slots ∈ live.toList, x ∈ slots := by
+  unfold liveOutOf at h
+  suffices ∀ (qs : List Nat) (init : List Nat), x ∈ qs.foldl (fun acc q => unionSorted (live.getD q []) acc) init →
+      x ∈ init ∨ ∃ slots ∈ live.toList, x ∈ slots by
+    rcases this _ _ h with h | h
+    · simp at h
+    · exact h
+  intro qs
+  induction qs with
+  | nil => intro init h; exact .inl h
+  | cons q rest ih =>
+    intro init h
+    rcases ih _ h with h | h
+    · rcases (mem_unionSorted _ _).mp h with h | h
+      · exact .inr (mem_getD h)
+      · exact .inl h
+    · exact .inr h
+
+theorem livenessPass_used (code : List (Instr Nat)) (live : Array (List Nat))
+    (used : LiveUsed code live) : LiveUsed code (livenessPass code live) := by
+  unfold livenessPass
+  suffices ∀ (items : List (Instr Nat × Nat)), (∀ item ∈ items, item.1 ∈ code) →
+      ∀ acc, LiveUsed code acc → LiveUsed code (items.foldl (fun acc (instr, pc) =>
+        let out : List Nat := liveOutOf code acc pc instr
+        let kept : List Nat := out.filter fun x => !(defsOf instr).contains x
+        acc.set! pc (unionSorted (usesOf instr) (unionSorted kept []))) acc) from
+    this _ (fun item h => by
+      have := List.mem_zipIdx' (x := item.1) (i := item.2) (List.mem_reverse.mp h)
+      rw [this.2]; exact List.getElem_mem _) live used
+  intro items
+  induction items with
+  | nil => intro _ acc h; exact h
+  | cons item rest ih =>
+    intro inCode acc h
+    apply ih (fun i hi => inCode i (by simp [hi]))
+    intro slots hslots x hx
+    simp only [Array.set!_eq_setIfInBounds, Array.toList_setIfInBounds] at hslots
+    rcases List.mem_or_eq_of_mem_set hslots with hslots | rfl
+    · exact h slots hslots x hx
+    · rcases (mem_unionSorted _ _).mp hx with hx | hx
+      · exact ⟨item.1, inCode item (by simp), hx⟩
+      · rcases (mem_unionSorted _ _).mp hx with hx | hx
+        · obtain ⟨s, hs, hxs⟩ := mem_liveOutOf (List.mem_filter.mp hx).1
+          exact h s hs x hxs
+        · simp at hx
+
+theorem liveness_used (code : List (Instr Nat)) :
+    ∀ slots ∈ liveness code, ∀ x ∈ slots, ∃ instr ∈ code, x ∈ usesOf instr := by
+  unfold liveness
+  suffices ∀ fuel live, LiveUsed code live → LiveUsed code (livenessIter code fuel live) from
+    this _ _ (by intro slots h; simp at h; obtain ⟨_, rfl⟩ := h; simp)
+  intro fuel
+  induction fuel with
+  | zero => intro live h; exact h
+  | succ fuel ih =>
+    intro live h
+    simp only [livenessIter]
+    split
+    · exact h
+    · exact ih _ (livenessPass_used code live h)
+end Millipede.Backend
+
+namespace Millipede.X64
+
+open Millipede.Lin (Loc)
+
+/-! ## Liveness of a selected function -/
+
+theorem operandLocs_operandIndex (op : Lin.Operand (Loc Reg)) :
+    Backend.operandLocs (operandIndex op) = (Backend.operandLocs op).map locIndex := by
+  cases op <;> rfl
+
+/-- The numbered instruction reads the numbers of the locations the instruction reads. -/
+theorem usesOf_instrIndex (instr : Lin.Instr (Loc Reg)) :
+    Backend.usesOf (instrIndex instr) = (Backend.usesOf instr).map locIndex := by
+  cases instr <;> simp [instrIndex, Backend.usesOf, operandLocs_operandIndex, List.flatMap_map,
+    List.map_flatMap]
+
+/-- The numbered instruction writes the numbers of the locations the instruction writes. -/
+theorem defsOf_instrIndex (instr : Lin.Instr (Loc Reg)) :
+    Backend.defsOf (instrIndex instr) = (Backend.defsOf instr).map locIndex := by
+  cases instr <;> simp [instrIndex, Backend.defsOf]
+
+theorem Reg.num_lt (r : Reg) : r.num < 16 := by cases r <;> decide
+
+theorem Reg.num_inj {r r' : Reg} (h : r.num = r'.num) : r = r' := by
+  cases r <;> cases r' <;> simp_all [Reg.num]
+
+/-- Distinct locations have distinct numbers. -/
+theorem locIndex_inj {loc loc' : Loc Reg} (h : locIndex loc = locIndex loc') : loc = loc' := by
+  cases loc <;> cases loc' <;> simp only [locIndex] at h
+  · rw [Reg.num_inj h]
+  · have := Reg.num_lt ‹Reg›; omega
+  · have := Reg.num_lt ‹Reg›; omega
+  · congr 1; omega
+
+/-- A location is among the numbered ones exactly when its number is. -/
+theorem contains_map_locIndex {locs : List (Loc Reg)} {loc : Loc Reg} :
+    (locs.map locIndex).contains (locIndex loc) = true ↔ loc ∈ locs := by
+  simp only [List.contains_iff_mem, List.mem_map]
+  exact ⟨fun ⟨l, hl, e⟩ => locIndex_inj e ▸ hl, fun h => ⟨loc, h, rfl⟩⟩
+
+/-- The locations an instruction reads are among those it names. -/
+theorem usesOf_sub_instrLocs (instr : Lin.Instr (Loc Reg)) :
+    ∀ loc ∈ Backend.usesOf instr, loc ∈ instrLocs instr := by
+  have same (op : Lin.Operand (Loc Reg)) : Backend.operandLocs op = operandLocs op := by
+    cases op <;> rfl
+  cases instr <;> simp only [Backend.usesOf, instrLocs, same] <;> intro loc h <;>
+    simp_all [List.mem_flatMap]
+
+/-- **Every live location is one selection accepts.** Liveness holds only locations that some
+instruction reads, and `select` checked those. -/
+theorem live_locOk {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs)
+    {pc : Nat} {loc : Loc Reg}
+    (live : ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true) :
+    locOk fn loc = true := by
+  simp only [SelCtx.ofFn, liveInfo, LiveInfo.liveBefore, List.contains_iff_mem] at live
+  have : ∃ slots ∈ Backend.liveness (fn.code.map instrIndex), locIndex loc ∈ slots := by
+    rw [List.getD_eq_getElem?_getD] at live
+    cases h : (Backend.liveness (fn.code.map instrIndex))[pc]? with
+    | none => simp [h] at live
+    | some slots => simp only [h, Option.getD_some] at live; exact ⟨slots, List.mem_of_getElem? h, live⟩
+  obtain ⟨slots, hslots, hx⟩ := this
+  obtain ⟨numbered, hnum, huse⟩ := Backend.liveness_used _ slots hslots _ hx
+  obtain ⟨instr, hinstr, rfl⟩ := List.mem_map.mp hnum
+  rw [usesOf_instrIndex] at huse
+  obtain ⟨loc', hloc', e⟩ := List.mem_map.mp huse
+  rw [← locIndex_inj e]
+  exact ok.locs _ (List.mem_append_right _ (List.mem_flatMap.mpr
+    ⟨instr, hinstr, usesOf_sub_instrLocs instr loc' hloc'⟩))
+
+/-- A function whose liveness passes the check has no fault at any instruction. -/
+theorem LiveInfo.faultAt_of_check {info : LiveInfo} {params : List (Loc Reg)}
+    (check : info.check params = none) {pc : Nat} {instr : Lin.Instr Nat}
+    (at_ : info.code[pc]? = some instr) : info.faultAt pc instr = none := by
+  simp only [LiveInfo.check] at check
+  split at check
+  · cases check
+  · rw [List.head?_eq_none_iff, List.filterMap_eq_nil_iff] at check
+    exact check (instr, pc) (List.mem_zipIdx_iff_getElem?.mpr at_)
+
+/-- The liveness facts at one instruction of a selected function: what it reads is live before
+it, and what is live after it is written by it or live before it. This is proof-only evidence. -/
+structure LiveAt (fn : Lin.Fn (Loc Reg)) (pc : Nat) (instr : Lin.Instr (Loc Reg)) : Prop where
+  /-- every location the instruction reads is live before it -/
+  reads : ∀ loc ∈ Backend.usesOf instr,
+    ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true
+  /-- every location live before a successor is written by the instruction or live before it -/
+  after : ∀ q ∈ Backend.successors (SelCtx.ofFn fn).live.code pc (instrIndex instr), ∀ loc,
+    ((SelCtx.ofFn fn).live.liveBefore q).contains (locIndex loc) = true →
+    loc ∈ Backend.defsOf instr ∨ ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true
+
+theorem liveAt {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : SelectOk fn instrs) {pc : Nat}
+    {instr : Lin.Instr (Loc Reg)} (at_ : fn.code[pc]? = some instr) : LiveAt fn pc instr := by
+  have none := LiveInfo.faultAt_of_check ok.live (pc := pc) (instr := instrIndex instr)
+    (by simp [SelCtx.ofFn, liveInfo, at_])
+  simp only [LiveInfo.faultAt] at none
+  split at none
+  · cases none
+  rename_i noRead
+  split at none
+  · cases none
+  rename_i closed
+  simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_false,
+    Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at noRead closed
+  refine ⟨fun loc h => noRead _ (by rw [usesOf_instrIndex]; exact List.mem_map_of_mem h),
+    fun q hq loc live => ?_⟩
+  by_cases before : ((SelCtx.ofFn fn).live.liveBefore pc).contains (locIndex loc) = true
+  · exact .inr before
+  · left
+    apply Classical.byContradiction
+    intro notDef
+    have := closed (locIndex loc) (List.mem_flatMap.mpr ⟨q, hq, List.contains_iff_mem.mp live⟩)
+    rw [defsOf_instrIndex] at this
+    have notIn : ((Backend.defsOf instr).map locIndex).contains (locIndex loc) = false := by
+      cases h : ((Backend.defsOf instr).map locIndex).contains (locIndex loc)
+      · rfl
+      · exact absurd (contains_map_locIndex.mp h) notDef
+    simp_all
+
+/-- A register live before a successor of an instruction is live after it. -/
+theorem regLiveAfter_of_succ {fn : Lin.Fn (Loc Reg)} {pc q : Nat} {instr : Lin.Instr (Loc Reg)}
+    (at_ : fn.code[pc]? = some instr)
+    (succ : q ∈ Backend.successors (SelCtx.ofFn fn).live.code pc (instrIndex instr)) {r : Reg}
+    (live : ((SelCtx.ofFn fn).live.liveBefore q).contains (locIndex (.reg r)) = true) :
+    (SelCtx.ofFn fn).live.regLiveAfter pc r = true := by
+  have code : (SelCtx.ofFn fn).live.code[pc]? = some (instrIndex instr) := by
+    simp [SelCtx.ofFn, liveInfo, at_]
+  simp only [LiveInfo.regLiveAfter, code, LiveInfo.liveAfter, List.contains_iff_mem,
+    List.mem_flatMap]
+  exact ⟨q, succ, by simpa [locIndex] using live⟩
+
+/-- Labels are found in the numbered code where they are in the code. -/
+theorem findLabel_instrIndex (l : Nat) :
+    ∀ code : List (Lin.Instr (Loc Reg)), Lin.findLabel (code.map instrIndex) l = Lin.findLabel code l
+  | [] => rfl
+  | instr :: rest => by
+    have := findLabel_instrIndex l rest
+    cases instr <;> simp [Lin.findLabel, instrIndex, this]
 
 end Millipede.X64
