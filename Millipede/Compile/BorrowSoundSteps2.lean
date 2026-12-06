@@ -81,9 +81,7 @@ def Comparable (a b : List Nat) : Prop := a <+: b ∨ b <+: a
 
 theorem Comparable.cons {j j' : Nat} {a b : List Nat} (h : Comparable (j :: a) (j' :: b)) :
     j = j' ∧ Comparable a b := by
-  rcases h with ⟨t, ht⟩ | ⟨t, ht⟩ <;> simp only [List.cons_append, List.cons.injEq] at ht
-  · exact ⟨ht.1, .inl ⟨t, ht.2⟩⟩
-  · exact ⟨ht.1.symm, .inr ⟨t, ht.2⟩⟩
+  rcases h with ⟨t, ⟨⟩⟩ | ⟨t, ⟨⟩⟩ <;> simp [Comparable]
 
 /-- The steps of two places whose paths are comparable overlap, when the steps of one match its
 path and the steps of the other give its path exactly. -/
