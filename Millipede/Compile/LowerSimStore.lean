@@ -310,6 +310,52 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
   | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
+/-- Writing, at the home of a place of a type without references that may be written, the bytes
+by which a new value's encoding differs from the old value's sets the place in Core and keeps
+`Inv`. The new encoding keeps the old one's bytes before and after the run written. -/
+theorem Inv.writePath {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
+    {addr : Nat} {ty : Ty} (home : homeIn run scope path = some ⟨addr, ty, true⟩)
+    (noRef : Lower.Ty.holdsRef ty = false) {old v : Val} {pre mid mid' post : List UInt8}
+    (get : st.get path = some old) (oldEnc : ty.encode width old = some (pre ++ mid ++ post))
+    (newEnc : ty.encode width v = some (pre ++ mid' ++ post)) (same : mid'.length = mid.length) :
+    ∃ st', st.set path v = some st' ∧
+      Inv run scope alloc st' { fst with mem := fst.mem.writeBytes (addr + pre.length) mid' } := by
+  unfold homeIn pathHome at home
+  split at home
+  · next ty₀ base writable hcell =>
+    obtain ⟨found, hsel, hfound⟩ := Option.map_eq_some_iff.1 home
+    obtain ⟨faddr, fty, rfl⟩ := PathHome.mk.inj hfound
+    obtain ⟨cv, lt, cell, value, set⟩ := cell_of_cellAt inv hcell v
+    obtain ⟨ob, oenc, oread⟩ := inv.cells.2 _ _ cv cell value
+    obtain ⟨part, pb, pre₀, post₀, pget, penc, split, paddr, replace⟩ :=
+      Ty.encodeIn_set path.sel ty₀ cv ob base found oenc hsel
+    rw [fty] at penc replace
+    simp only [Ty.encodeIn_eq width _ ty noRef] at penc replace
+    have : part = old := by
+      simp only [State.get, State.cellAt_index lt, value] at get; rw [pget] at get; cases get; rfl
+    subst this
+    rw [oldEnc] at penc; cases penc
+    obtain ⟨new, nset, nenc⟩ := replace v _ newEnc
+    have olen := Ty.encodeIn_length width _ ty₀ cv ob oenc
+    have vFree : pointsBelow 0 v = true := Borrow.NoAlias.encode_refFree width ty v _ newEnc
+    refine ⟨_, set _ nset, inv.update ⟨by omega, fun m _ _ => rfl, fun x ne => ?_, rfl, rfl,
+      rfl, fun c' hc' => ?_, pointsBelow_set vFree (pointsDown_iff.1 inv.refsDown _ cv value) nset⟩⟩
+    · -- a byte that changes lies in the place, inside the root cell
+      have := writeBytes_changed ne
+      have : (pre₀ ++ (pre ++ mid ++ post) ++ post₀).length = ty₀.size width := by
+        rw [← split, olen]
+      exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
+    · rw [cell] at hc'; cases hc'
+      refine ⟨pre₀ ++ (pre ++ mid' ++ post) ++ post₀, nenc, ?_⟩
+      have shift : addr + pre.length = base + (pre₀ ++ pre).length := by
+        simp [← faddr, ← paddr]; omega
+      have := readBytes_writeBytes_inside (mem := fst.mem) (pre := pre₀ ++ pre) (old := mid)
+        (post := post ++ post₀) (by simpa [split] using oread) same
+      simp only [shift]
+      simpa using this
+  · simp at home
+
 /-- Storing a value at a place in memory sets the place in Core and keeps `Inv`. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
@@ -318,39 +364,14 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
   obtain ⟨inv, destOk, -⟩ := ready
   have noRef := destOk.noRef path rfl
-  obtain ⟨home, -⟩ := destOk.place path rfl
+  have home := (destOk.place path rfl).1
   obtain ⟨bytes, enc, fresh⟩ := stored
-  -- the place lies in the bytes of its root cell, which may be written
-  unfold homeIn pathHome at home
-  split at home
-  · next ty₀ base writable hcell =>
-    obtain ⟨found, hsel, hfound⟩ := Option.map_eq_some_iff.1 home
-    obtain ⟨faddr, fty, rfl⟩ := PathHome.mk.inj hfound
-    obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hcell v
-    obtain ⟨ob, oenc, oread⟩ := inv.cells.2 _ _ old cell value
-    obtain ⟨part, pb, pre, post, -, penc, split, paddr, replace⟩ :=
-      Ty.encodeIn_set path.sel ty₀ old ob base found oenc hsel
-    rw [fty] at penc replace
-    obtain ⟨new, nset, nenc⟩ := replace v bytes enc
-    have same : bytes.length = pb.length := by
-      rw [Ty.encodeIn_length width _ ty v bytes enc, Ty.encodeIn_length width _ ty part pb penc]
-    have olen := Ty.encodeIn_length width _ ty₀ old ob oenc
-    have vFree : pointsBelow 0 v = true := Borrow.NoAlias.encode_refFree width ty v bytes
-      (by rwa [Ty.encodeIn_eq width _ ty noRef] at enc)
-    refine ⟨_, set _ nset, inv.update ⟨by omega,
-      fun m hm _ => fresh.slots m (hm.elim (fun hm => (inv.allocated.slots m hm).1)
-        (inv.allocated.hidden m)), fun x ne => ?_, by rw [fresh.mem]; rfl, fresh.dataAddr,
-      fresh.world, fun c' hc' => ?_,
-      pointsBelow_set vFree (pointsDown_iff.1 inv.refsDown _ old value) nset⟩⟩
-    · -- a byte that changes lies in the place, inside the root cell
-      have := writeBytes_changed (fresh.mem ▸ ne)
-      have : (pre ++ pb ++ post).length = ty₀.size width := by rw [← split, olen]
-      exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
-    · rw [cell] at hc'; cases hc'
-      refine ⟨pre ++ bytes ++ post, nenc, ?_⟩
-      rw [fresh.mem, ← faddr, ← paddr]
-      exact readBytes_writeBytes_inside (by rw [← split]; exact oread) same
-  · simp at home
+  obtain ⟨-, old, get, ob, oenc, -⟩ := inv.pathValue home
+  simp only [Ty.encodeIn_eq width _ ty noRef] at enc oenc
+  obtain ⟨st', set, inv'⟩ := inv.writePath home noRef get (pre := []) (post := [])
+    (by simpa using oenc) (by simpa using enc)
+    (by rw [(Layout.roundTrip width _ _ _ enc).1, (Layout.roundTrip width _ _ _ oenc).1])
+  exact ⟨st', set, fresh.inv (by simpa using inv')⟩
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}

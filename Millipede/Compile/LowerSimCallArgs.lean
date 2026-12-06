@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimLayout
-public import Millipede.Compile.LowerSimCallWrite
+public import Millipede.Compile.LowerSimLet
 
 /-!
 # The argument words of a call
