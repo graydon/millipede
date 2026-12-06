@@ -150,17 +150,20 @@ def flatCtx (env : X64.MachEnv) (calls : CallEnv 64) : Flat.Ctx 64 :=
   { env := calls, oracle := env.oracle, syscalls := env.syscalls }
 
 /-- The code at `addr` realises the Core meaning `core` of a function with signature `sig`, using
-`need` bytes of stack: from every entry under the C convention whose memory, as Lin views it with
+`need` bytes of stack: from every entry under the C convention with the code pieces `code` in
+place and no byte undefined, whose memory, as Lin views it with
 the call's stack hidden, represents the Core arguments, and for which the Core call gives back a
 result, the machine returns with an outcome that represents the result, or ends the process on
 the way, and its stack pointer stays within the call's stack. This is a `Prop`. -/
-def RealisesCore (env : X64.MachEnv) (addr need : Nat) (sig : Core.Sig) (core : Core.FnMeaning) :
-    Prop :=
+def RealisesCore (env : X64.MachEnv) (code : List X64.CodePiece) (addr need : Nat)
+    (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : X64.MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
+    X64.CodeIn env entry.mem code →
     X64.EntryOk addr args retAddr need entry rsp →
     X64.MemView linMem entry.mem (fun a => hidden a || callStack rsp need a) →
+    (∀ addr, entry.undef addr = false) →
     Convention.ofSig .w64 sig = .ok conv →
     (callView .w64 sig conv vals (args.map BitVec.toNat) linMem).represents = true →
     core vals entry.world = some result →
@@ -220,10 +223,10 @@ theorem core_realises (lower : Lower.Statement) (select : X64.Select.Statement)
     {env : X64.MachEnv} {placement : X64.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : X64.CalleesRealise env placement calls) :
-    RealisesCore env placement.codeBase (X64.stackNeed placement allocated) f.sig
+    RealisesCore env placement.code placement.codeBase (X64.stackNeed placement allocated) f.sig
       (f.meaning core) := by
-  intro entry rsp retAddr args linMem hidden conv vals result entryOk view convOk represents
-    coreReturns
+  intro entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    represents coreReturns
   -- the frame, the data block and the memory Flat runs on
   let need : Nat := X64.stackNeed placement allocated
   let frame : X64.Frame := X64.Frame.ofFn allocated
@@ -269,8 +272,9 @@ theorem core_realises (lower : Lower.Statement) (select : X64.Select.Statement)
   rw [argsBack] at ran
   -- selection gives a machine run that ends as the Flat run does
   obtain ⟨steps, final, stepped, exit, within⟩ :=
-    flat_realises select compiled.compiled callees entry rsp retAddr args linMem hidden out entryOk
-      view ⟨fuel, ⟨out, cost⟩, ran, rfl⟩
+    flat_realises select compiled.compiled callees entry rsp retAddr args linMem hidden out codeIn
+      entryOk
+      view defined ⟨fuel, ⟨out, cost⟩, ran, rfl⟩
   rw [sameView] at outRepresents
   exact ⟨out, steps, final, Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents,
     stepped, exit, within⟩

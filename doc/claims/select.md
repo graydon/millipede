@@ -3,8 +3,8 @@
 The area of `Millipede/Target/X64/Frame.lean`, `Patterns.lean`, `SelLive.lean`, `Emit.lean`,
 `SelRun.lean`, `SelMoves.lean`, `SelMovesRun.lean`, `SelLemmas.lean`, `SelSim.lean` and
 `SelectCorrect.lean` has six
-open claims. `Select.Statement` is the area's result, and the other five are its pieces.
-`Millipede.Tests.SelectExample` evaluates the premises and the conclusion of `Select.Statement` on
+open claims. `Millipede.X64.Select.Statement` is the area's result, and the other five are its
+pieces. `Millipede.Tests.SelectExample` evaluates the premises and the conclusion of the result on
 two compiled functions, one of which calls C. `Millipede.Tests.SelectSim` runs eleven sample
 functions in lockstep with Lin and evaluates the conclusions of the pieces after every step.
 `scripts/test-select.sh` runs twelve selected functions natively against C. The proved parts are
@@ -18,4 +18,4 @@ the x86-64 area proves.
 - `Millipede.X64.SelectEntry.Statement`: the prologue runs from an entry under the C convention to a state that agrees with Lin's entry. Blocked by the same lemmas about moves and stack words, and by the pushes of the saved registers.
 - `Millipede.X64.SelectCall.Statement`: the pattern of a call or a system call runs on the machine from an agreeing state to one that agrees after Lin's call, or ends the process at an `exit`. Blocked by the same lemmas, by a proof that the callee's realisation keeps the frame, and by the check that no register a call destroys is live after it.
 - `Millipede.X64.SelectReturn.Statement`: the pattern of a return runs the epilogue and returns as `ExitOk` says. Blocked by the same lemmas and by the pops of the saved registers.
-- `Millipede.X64.SelectCompose.Statement`: the four pieces give `Select.Statement`. Blocked by an induction over Lin's run that steps the machine with `assembledRuns` at each instruction of a pattern.
+- `Millipede.X64.SelectCompose.Statement`: the four pieces give `Millipede.X64.Select.Statement`. Blocked by an induction over Lin's run that steps the machine with `assembledRuns` at each instruction of a pattern.

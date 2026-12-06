@@ -155,9 +155,18 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
         final.regs .rax == outcome.results.head? &&
         final.world == outcome.world &&
         (List.range 0x9000).all (fun a =>
-          hidden a || final.mem.bytes a == outcome.mem.bytes a) &&
+          (hidden a || final.mem.bytes a == outcome.mem.bytes a) && !entry.undef a &&
+            !final.undef a && (!outcome.mem.readable a 1 || final.mem.readable a 1) &&
+            (!outcome.mem.writable a 1 || final.mem.writable a 1)) &&
         final.mem.regions == entry.mem.regions
     | _, _ => false
+
+-- `calls` only appends to the world it starts from and keeps the regions, as
+-- `CalleesRealise.appends` and `keepsRegions` ask.
+#guard
+  let world := (World.callExtern oracle [] { name := .cfn "c_sum8", args := [7], bytesIn := [] }).world
+  ((calls "c_triple" world [1, 2, 3] (linMem [])).map fun out =>
+    world.isPrefixOf out.world && out.mem.regions == (linMem []).regions) == some true
 
 -- `mp_rotate(1, 2, 3)` returns `c_triple(3, 1, 2)`, which the oracle answers as 1006.
 #guard exampleHolds rotate [1, 2, 3]

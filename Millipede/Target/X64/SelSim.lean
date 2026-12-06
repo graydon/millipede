@@ -42,16 +42,20 @@ structure FrameAt where
   /-- the bytes of the saved registers, the saved `rbp` and the return address, as the prologue
   leaves them -/
   saved : Nat → UInt8
+  /-- the machine's registers at entry -/
+  entryRegs : Reg → Option (BitVec 64)
+  /-- the machine's accessible regions at entry, which no step changes -/
+  entryRegions : List Region
 
 /-- Whether an address is in the data block of the frame. -/
 def FrameAt.inData (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
   inRange (frameAt.rsp.toNat + frame.dataOffset) frame.dataBytes addr
 
-/-- The addresses Lin may not see while the function runs: those the caller hides, and the stack
-the call may use except the data block. -/
+/-- The addresses Lin may not see while the function runs: the stack the call may use except the
+data block, and outside that stack those the caller hides. -/
 def FrameAt.hidden (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
-  frameAt.callerHidden addr ||
-    (inRange frameAt.low (frameAt.top - frameAt.low) addr && !frameAt.inData frame addr)
+  if inRange frameAt.low (frameAt.top - frameAt.low) addr then !frameAt.inData frame addr
+  else frameAt.callerHidden addr
 
 /-- Whether an address holds a saved register, the saved `rbp` or the return address. -/
 def FrameAt.savedArea (frameAt : FrameAt) (frame : Frame) (addr : Nat) : Bool :=
@@ -68,8 +72,9 @@ structure Agrees (ctx : SelCtx) (frameAt : FrameAt) (lin : Lin.State (Loc Reg) 6
   rsp : mach.regs .rsp = some frameAt.rsp
   /-- Lin's memory is a view of the machine's -/
   mem : MemView lin.mem mach.mem (frameAt.hidden ctx.frame)
-  /-- the bytes the caller hides above its `rsp` are as at entry -/
-  callerKept : ∀ addr, frameAt.callerHidden addr = true → frameAt.top ≤ addr →
+  /-- the bytes the caller hides outside the call's stack are as at entry -/
+  callerKept : ∀ addr, frameAt.callerHidden addr = true →
+    inRange frameAt.low (frameAt.top - frameAt.low) addr = false →
     mach.mem.bytes addr = frameAt.entryBytes addr
   /-- the saved registers and the return address are as the prologue left them -/
   savedKept : ∀ addr, frameAt.savedArea ctx.frame addr = true →
@@ -85,15 +90,33 @@ structure Agrees (ctx : SelCtx) (frameAt : FrameAt) (lin : Lin.State (Loc Reg) 6
     mach.mem.writable frameAt.low (frameAt.top - frameAt.low) = true
   /-- the frame does not wrap around the end of the address space -/
   noWrap : frameAt.top < 2 ^ 64
+  /-- no byte is undefined -/
+  defined : ∀ addr, mach.undef addr = false
+  /-- the accessible memory is as at entry -/
+  regions : mach.mem.regions = frameAt.entryRegions
+  /-- the caller's `rsp` was 16-byte aligned, and so is the body's -/
+  aligned : frameAt.top % 16 = 0
+  /-- `rbp` and the callee-saved registers hold values -/
+  savedDefined : ∀ r, r ∈ Reg.rbp :: calleeSaved → (mach.regs r).isSome
+  /-- the callee-saved registers the function does not save are as at entry -/
+  unsavedKept : ∀ r, r ∈ calleeSaved → r ∉ ctx.frame.savedRegs → mach.regs r = frameAt.entryRegs r
+  /-- without the region of the data block, Lin's memory reaches nothing of the call's stack -/
+  leaveView : ∀ addr,
+    (leaveFrame lin.mem (frameAt.rsp.toNat + ctx.frame.dataOffset) ctx.frame.dataBytes).readable
+      addr 1 = true →
+    inRange frameAt.low (frameAt.top - frameAt.low) addr = false
 
-/-- Runs of `stepCode` over a list of instructions, from an index and a state to another. -/
-inductive CodeSteps (code : List Instr) : Nat → MachState → Nat → MachState → Prop
+/-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with
+`rsp` in `[low, high]` before every step. -/
+inductive CodeStepsIn (code : List Instr) (low high : Nat) : Nat → MachState → Nat → MachState →
+    Prop
   /-- no step -/
-  | refl (pc : Nat) (state : MachState) : CodeSteps code pc state pc state
-  /-- one step, then more -/
+  | refl (pc : Nat) (state : MachState) : CodeStepsIn code low high pc state pc state
+  /-- one step from a state whose `rsp` is in bounds, then more -/
   | step (pc : Nat) (state : MachState) (next : CodeStep) (pc' : Nat) (state' : MachState) :
-      stepCode code pc state = some next → CodeSteps code next.pc next.state pc' state' →
-      CodeSteps code pc state pc' state'
+      (∃ r, state.regs .rsp = some r ∧ low ≤ r.toNat ∧ r.toNat ≤ high) →
+      stepCode code pc state = some next → CodeStepsIn code low high next.pc next.state pc' state' →
+      CodeStepsIn code low high pc state pc' state'
 
 /-- The index in the selected instructions where the pattern of the Lin instruction at `pc`
 starts: after the prologue and the patterns before it. -/
@@ -127,8 +150,8 @@ def SelectStep.Statement : Prop :=
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     (fn.code[lin.pc]?).any isStraight = true →
     Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
-    ∃ mach' : MachState, CodeSteps instrs (patternStart fn lin.pc) mach (patternStart fn lin'.pc)
-      mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach'
+    ∃ mach' : MachState, CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+      (patternStart fn lin'.pc) mach' ∧ Agrees (SelCtx.ofFn fn) frameAt lin' mach'
 
 /-- The bytes the prologue leaves in the saved area: the return address as at entry, then `rbp`
 and the saved registers as at entry, pushed in order below it. -/
@@ -143,7 +166,8 @@ def FrameAt.ofEntry (frame : Frame) (entry : MachState) (rsp : BitVec 64) (need 
     (callerHidden : Nat → Bool) : FrameAt :=
   { rsp := BitVec.ofNat 64 (rsp.toNat + 8 - frame.stackBytes), top := rsp.toNat + 8,
     low := rsp.toNat + 8 - need,
-    callerHidden, entryBytes := entry.mem.bytes, saved := savedBytesOf frame entry rsp }
+    callerHidden, entryBytes := entry.mem.bytes, saved := savedBytesOf frame entry rsp,
+    entryRegs := entry.regs, entryRegions := entry.mem.regions }
 
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
 selected instructions run the prologue to the start of the first pattern, in a state that agrees
@@ -156,12 +180,13 @@ def SelectEntry.Statement : Prop :=
     select fn = .ok instrs → (Frame.ofFn fn).stackBytes ≤ need →
     EntryOk entry.rip.toNat args retAddr need entry rsp →
     MemView linMem entry.mem (fun a => callerHidden a || inRange (rsp.toNat + 8 - need) need a) →
+    (∀ addr, entry.undef addr = false) →
     let frameAt := FrameAt.ofEntry (Frame.ofFn fn) entry rsp need callerHidden
     let setting := frameSetting env calls fn frameAt junk
     fn.entry setting args
       (withMachineBlock linMem entry.mem setting.dataAddr (Frame.ofFn fn).dataBytes) entry.world =
         some lin →
-    ∃ mach : MachState, CodeSteps instrs 0 entry (patternStart fn 0) mach ∧
+    ∃ mach : MachState, CodeStepsIn instrs frameAt.low frameAt.top 0 entry (patternStart fn 0) mach ∧
       Agrees (SelCtx.ofFn fn) frameAt lin mach
 
 /-- The address of the start of the pattern of the Lin instruction at `pc` in placed code. -/
@@ -199,6 +224,7 @@ def SelectCall.Statement : Prop :=
     stackNeed placement fn ≤ frameAt.top - frameAt.low →
     Lin.step (frameSetting env calls fn frameAt junk) fn.code lin = some (.running lin') →
     ∃ (steps : Nat) (mach' : MachState), stepN env steps mach = some mach' ∧
+      RspWithin env mach steps frameAt.low frameAt.top ∧
       ((mach'.rip = patternAddr placement asm fn lin'.pc ∧
         Agrees (SelCtx.ofFn fn) frameAt lin' mach') ∨
        ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } mach')
@@ -219,9 +245,11 @@ def SelectReturn.Statement : Prop :=
     Agrees (SelCtx.ofFn fn) frameAt lin mach →
     mach.rip = patternAddr placement asm fn lin.pc →
     (Lin.step (frameSetting env calls fn frameAt junk) fn.code lin).map
-        (Lin.Config.leave frameAt.rsp.toNat (Frame.ofFn fn).dataBytes) =
+        (Lin.Config.leave (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset)
+          (Frame.ofFn fn).dataBytes) =
       some (.returned out) →
     ∃ (steps : Nat) (final : MachState), stepN env steps mach = some final ∧
+      RspWithin env mach steps frameAt.low frameAt.top ∧
       ExitOk entry rsp retAddr (stackNeed placement fn) callerHidden out.outcome final
 
 /-- **The pieces give selection's correctness.** Simulating Lin's run step by step with the

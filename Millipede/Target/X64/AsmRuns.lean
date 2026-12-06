@@ -60,10 +60,12 @@ theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placemen
     intro current reloc out hout hfitOne
     revert hout
     cases htarget : placement.symbolAddr reloc.symbol <;> simp only [Option.bind_eq_bind,
-      Option.bind_none, Option.bind_some, reduceCtorEq, false_implies, Option.some.injEq]
+      Option.bind_none, Option.bind_some, reduceCtorEq, false_implies]
     intro hout
-    subst hout
-    exact patch_preserves current _ reloc.offset (by simp [Memory.natBytes]) hfitOne)
+    split at hout
+    · cases hout
+      exact patch_preserves current _ reloc.offset (by simp [Memory.natBytes]) hfitOne
+    · cases hout)
     asm.relocs asm.bytes bytes hpatch hfit p hp
   refine ⟨(hkeep asm.bytes.length fun reloc hmem => .inr (hfit reloc hmem)).1, ?_⟩
   intro count hcount

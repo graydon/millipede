@@ -149,8 +149,8 @@ theorem realises_mono {env : X64.MachEnv} {code : List X64.CodePiece} {addr need
     (sub : ∀ rsp machMem world args mem outcome, weaker rsp machMem world args mem outcome →
       stronger rsp machMem world args mem outcome)
     (realises : X64.Realises env code addr need stronger) : X64.Realises env code addr need weaker :=
-  fun entry rsp retAddr args linMem hidden outcome codeIn entryOk view holds =>
-    realises entry rsp retAddr args linMem hidden outcome codeIn entryOk view
+  fun entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+    realises entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined
       (sub rsp entry.mem entry.world args linMem outcome holds)
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the

@@ -36,21 +36,24 @@ theorem execStraight_append (first second : List Instr) (state : MachState) :
     cases execPlain state state.rip instr <;> simp [ih]
 
 /-- A straight-line piece of a list of instructions runs in `stepCode` from its first index to
-the index after it, as `execStraight` gives. -/
-theorem codeSteps_straight (code : List Instr) :
+the index after it, as `execStraight` gives, when `rsp` is in `[low, high]` before each of its
+instructions. -/
+theorem codeSteps_straight (code : List Instr) (low high : Nat) :
     ∀ (piece : List Instr) (start : Nat) (state final : MachState),
       (∀ instr ∈ piece, instr.isStraight = true) →
       (∀ i (h : i < piece.length), code[start + i]? = some piece[i]) →
+      (∀ k st, k < piece.length → execStraight (piece.take k) state = some st →
+        ∃ r, st.regs .rsp = some r ∧ low ≤ r.toNat ∧ r.toNat ≤ high) →
       execStraight piece state = some final →
-      CodeSteps code start state (start + piece.length) final := by
+      CodeStepsIn code low high start state (start + piece.length) final := by
   intro piece
   induction piece with
   | nil =>
-    intro start state final _ _ ran
+    intro start state final _ _ _ ran
     simp only [execStraight, Option.some.injEq] at ran
     subst ran; exact .refl _ _
   | cons instr rest ih =>
-    intro start state final straight at_ ran
+    intro start state final straight at_ within ran
     simp only [execStraight] at ran
     cases hexec : execPlain state state.rip instr with
     | none => simp [hexec] at ran
@@ -61,12 +64,14 @@ theorem codeSteps_straight (code : List Instr) :
       have hstep : stepCode code start state = some { pc := start + 1, state := next } := by
         have hs := straight instr (by simp)
         cases instr <;> simp_all [stepCode, Instr.isStraight]
-      refine .step _ _ _ _ _ hstep ?_
+      refine .step _ _ _ _ _ (within 0 state (by simp) rfl) hstep ?_
       have := ih (start + 1) next final (fun i hi => straight i (by simp [hi]))
         (fun i h => by
           have := at_ (i + 1) (by simp; omega)
           rw [List.getElem_cons_succ] at this
           rwa [Nat.add_assoc, Nat.add_comm 1 i])
+        (fun k st hk ran' => within (k + 1) st (by simp; omega)
+          (by simp only [List.take_succ_cons, execStraight, hexec, Option.bind_some]; exact ran'))
         (by simpa using ran)
       simpa [Nat.add_assoc, Nat.add_comm 1] using this
 

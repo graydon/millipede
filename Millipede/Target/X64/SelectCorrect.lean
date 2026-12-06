@@ -71,14 +71,17 @@ structure Placement where
   code : List CodePiece := []
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
-symbol's address plus the addend, less the address of the field, modulo `2^32`. It is `none`
-when a symbol has no address. -/
+symbol's address plus the addend, less the address of the field, as a signed 32-bit number. It
+is `none` when a symbol has no address or the field does not fit, as a linker refuses a
+relocation that overflows, because the processor sign-extends the field. -/
 def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
   asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
     let target ← placement.symbolAddr reloc.symbol
     let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
-    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
-      bytes.drop (reloc.offset + 4))
+    if fitsSigned 32 field then
+      some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
+        bytes.drop (reloc.offset + 4))
+    else none
 
 /-- The patched bytes of a function lie in executable memory at its address. -/
 structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (bytes : List UInt8) :
@@ -175,6 +178,13 @@ structure ExitOk (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat) (hid
     final.mem.bytes addr = if hidden addr then entry.mem.bytes addr else outcome.mem.bytes addr
   /-- the accessible memory is as at entry -/
   regions : final.mem.regions = entry.mem.regions
+  /-- no byte is undefined -/
+  defined : ∀ addr, final.undef addr = false
+  /-- every byte the outcome's memory may read the machine may read, and it is not hidden -/
+  readable : ∀ addr, outcome.mem.readable addr 1 = true →
+    final.mem.readable addr 1 = true ∧ hidden addr = false
+  /-- every byte the outcome's memory may write the machine may write -/
+  writable : ∀ addr, outcome.mem.writable addr 1 = true → final.mem.writable addr 1 = true
 
 /-- Every state of the first `steps` steps of the machine from `entry`, both ends included, has
 `rsp` in `[low, high]`, so the run uses no stack below `low`. This is a `Prop`. -/
@@ -196,8 +206,8 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : MachState) : Prop wher
     linuxSyscallExits number = true
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
-C convention whose memory Lin views as `linMem`, with the call's stack hidden, the machine
-returns as the meaning's outcome says, or ends the process at a system call `exit` on the way,
+C convention whose memory Lin views as `linMem`, with the call's stack hidden, and with no byte
+undefined, the machine returns as the meaning's outcome says, or ends the process at a system call `exit` on the way,
 and `rsp` stays within the `need` bytes below the return address and the return address itself
 in every state of the run. The meaning may depend on `rsp` at entry, which places the callee's frame, and on the machine's
 memory at entry, whose bytes in the callee's stack are what the callee's data block starts with.
@@ -210,6 +220,7 @@ def Realises (env : MachEnv) (code : List CodePiece) (addr need : Nat)
     CodeIn env entry.mem code →
     EntryOk addr args retAddr need entry rsp →
     MemView linMem entry.mem (fun a => hidden a || inRange (rsp.toNat + 8 - need) need a) →
+    (∀ addr, entry.undef addr = false) →
     meaning rsp entry.mem entry.world args linMem outcome →
     ∃ (steps : Nat) (final : MachState), stepN env steps entry = some final ∧
       (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final) ∧
@@ -246,12 +257,20 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
 
 /-- The machine meets Lin's call environment: every symbol the function calls is placed at an
 address whose code realises the meaning the environment gives it, within the stack the placement
-allows it. -/
-def CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop :=
-  ∀ sym addr, placement.symbolAddr sym = some addr →
+allows it, and a call only appends events to the world and keeps the accessible regions. This is
+proof-only evidence. -/
+structure CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop where
+  /-- the code at each symbol's address realises the symbol's meaning -/
+  realise : ∀ sym addr, placement.symbolAddr sym = some addr →
     Realises env placement.code addr (placement.symbolStack sym)
       fun _ _ world args mem outcome =>
       calls sym world args mem = some outcome
+  /-- a call's world extends the world it starts from -/
+  appends : ∀ sym world args mem outcome, calls sym world args mem = some outcome →
+    world <+: outcome.world
+  /-- a call keeps the accessible regions of the memory it starts from -/
+  keepsRegions : ∀ sym world args mem outcome, calls sym world args mem = some outcome →
+    outcome.mem.regions = mem.regions
 
 /-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed in executable memory realise the function's Lin

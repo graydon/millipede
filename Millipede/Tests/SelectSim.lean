@@ -71,12 +71,20 @@ def agreesB (fn : Lin.Fn (Lin.Loc Reg)) (frameAt : FrameAt) (lin : Lin.State (Li
       (hidden a || mach.mem.bytes a == lin.mem.bytes a) &&
       (!lin.mem.readable a 1 || (mach.mem.readable a 1 && !hidden a)) &&
       (!lin.mem.writable a 1 || mach.mem.writable a 1) &&
-      (!callerHidden a || a < frameAt.top || mach.mem.bytes a == frameAt.entryBytes a) &&
-      (!frameAt.savedArea ctx.frame a || mach.mem.bytes a == frameAt.saved a)) &&
+      (!callerHidden a || inRange frameAt.low (frameAt.top - frameAt.low) a ||
+        mach.mem.bytes a == frameAt.entryBytes a) &&
+      (!frameAt.savedArea ctx.frame a || mach.mem.bytes a == frameAt.saved a) &&
+      !mach.undef a &&
+      (!(leaveFrame lin.mem (frameAt.rsp.toNat + ctx.frame.dataOffset)
+          ctx.frame.dataBytes).readable a 1 ||
+        !inRange frameAt.low (frameAt.top - frameAt.low) a)) &&
     mach.world == lin.world && mach.exitStatus == none &&
     frameAt.rsp.toNat + ctx.frame.stackBytes == frameAt.top &&
     decide (frameAt.low ≤ frameAt.rsp.toNat) &&
-    mach.mem.writable frameAt.low (frameAt.top - frameAt.low) && decide (frameAt.top < 2 ^ 64)
+    mach.mem.writable frameAt.low (frameAt.top - frameAt.low) && decide (frameAt.top < 2 ^ 64) &&
+    mach.mem.regions == frameAt.entryRegions && frameAt.top % 16 == 0 &&
+    (Reg.rbp :: calleeSaved).all (fun r => (mach.regs r).isSome) &&
+    calleeSaved.all (fun r => ctx.frame.savedRegs.contains r || mach.regs r == frameAt.entryRegs r)
 
 /-- Run the machine until `rip` is `target`, at most `fuel` steps. -/
 def runTo (env : MachEnv) (target : BitVec 64) : Nat → MachState → Option MachState
