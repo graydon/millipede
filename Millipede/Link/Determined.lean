@@ -277,4 +277,94 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
       simp only [Option.toList, List.nil_append, finalWrites] at h ⊢
       exact next restOk later h
 
+/-! ## Disjoint writes -/
+
+/-- The exclusive spans of a list that `exclusiveApart` accepts are pairwise disjoint. -/
+theorem exclusiveApart_pairwise {spans : List Span} (apart : exclusiveApart spans = true) :
+    (spans.filter (·.exclusive)).Pairwise fun s t => s.disjoint t = true := by
+  rw [List.pairwise_filter, List.pairwise_iff_getElem]
+  intro i j iLt jLt lt sExclusive _
+  simp only [exclusiveApart, List.all_eq_true, List.mem_range] at apart
+  have pair := apart i iLt j jLt
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem iLt, List.getElem?_eq_getElem jLt,
+    Option.getD_some, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at pair
+  rcases pair with (same | ⟨notExclusive, -⟩) | disjoint
+  · omega
+  · simp [notExclusive] at sExclusive
+  · exact disjoint
+
+/-- A byte of memory a list of writes leaves alone keeps its value. -/
+theorem applyWrites_outside {addr : Nat} :
+    ∀ {mem : Memory} {writes : List SpanWrite},
+      (∀ write ∈ writes, ¬ (write.span.addr ≤ addr ∧ addr < write.span.addr + write.bytes.length)) →
+      (applyWrites mem writes).bytes addr = mem.bytes addr
+  | _, [], _ => rfl
+  | mem, write :: writes, outside => by
+    rw [applyWrites_cons, applyWrites_outside (fun w member => outside w (List.mem_cons_of_mem _ member))]
+    simp only [Memory.writeBytes, outside write List.mem_cons_self, ↓reduceIte]
+
+/-- Memory holds bytes at an address when it holds each of them. -/
+theorem Memory.readBytes_eq_iff {mem : Memory} {addr : Nat} {bytes : List UInt8} :
+    mem.readBytes addr bytes.length = bytes ↔
+      ∀ i (lt : i < bytes.length), mem.bytes (addr + i) = bytes[i] := by
+  simp only [Memory.readBytes, List.ext_getElem_iff, List.length_map, List.length_range,
+    List.getElem_map, List.getElem_range, true_and]
+  exact ⟨fun h i lt => h i lt lt, fun h i lt _ => h i lt⟩
+
+/-- Two spans that are disjoint share no address. -/
+theorem Span.not_contains_of_disjoint {s t : Span} {a : Nat} (disjoint : s.disjoint t = true)
+    (inS : s.contains a = true) : t.contains a = false := by
+  simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+    Bool.and_eq_true] at disjoint inS ⊢
+  simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  omega
+
+/-- The writes of a list whose spans are pairwise disjoint and as long as their bytes can each be
+read back after all of them. -/
+theorem applyWrites_readBytes :
+    ∀ {mem : Memory} {writes : List SpanWrite},
+      writes.Pairwise (fun w v => w.span.disjoint v.span = true) →
+      (∀ write ∈ writes, write.bytes.length = write.span.len) →
+      ∀ write ∈ writes, (applyWrites mem writes).readBytes write.span.addr write.bytes.length =
+        write.bytes
+  | _, [], _, _, _, member => by cases member
+  | mem, first :: writes, pairwise, lengths, write, member => by
+    rw [List.pairwise_cons] at pairwise
+    rw [applyWrites_cons]
+    rcases List.mem_cons.mp member with rfl | later
+    · -- the later writes leave the first write's bytes alone
+      rw [Memory.readBytes_eq_iff]
+      intro i lt
+      have inFirst : write.span.contains (write.span.addr + i) = true := by
+        simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
+        have := lengths write List.mem_cons_self
+        omega
+      rw [applyWrites_outside fun w wMember inW => by
+        have notIn := Span.not_contains_of_disjoint (pairwise.1 w wMember) inFirst
+        have := lengths w (List.mem_cons_of_mem _ wMember)
+        simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not] at notIn
+        omega]
+      simp only [Memory.writeBytes, show write.span.addr ≤ write.span.addr + i ∧ _ from ⟨by omega, by omega⟩]
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
+      omega
+    · exact applyWrites_readBytes pairwise.2 (fun w wMember => lengths w (List.mem_cons_of_mem _ wMember))
+        write later
+
+/-- A memory that holds the bytes of a write agrees, inside the write, with memory the writes
+are applied to, when the writes are disjoint and as long as their spans. -/
+theorem applyWrites_determined {mem other : Memory} {writes : List SpanWrite}
+    (pairwise : writes.Pairwise fun w v => w.span.disjoint v.span = true)
+    (lengths : ∀ write ∈ writes, write.bytes.length = write.span.len)
+    (held : ∀ write ∈ writes, other.readBytes write.span.addr write.bytes.length = write.bytes)
+    {write : SpanWrite} (member : write ∈ writes) {addr : Nat}
+    (inside : write.span.contains addr = true) :
+    other.bytes addr = (applyWrites mem writes).bytes addr := by
+  have length := lengths write member
+  simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at inside
+  have lt : addr - write.span.addr < write.bytes.length := by omega
+  have mine := Memory.readBytes_eq_iff.mp (held write member) _ lt
+  have theirs := Memory.readBytes_eq_iff.mp (applyWrites_readBytes (mem := mem) pairwise lengths write member) _ lt
+  rw [show write.span.addr + (addr - write.span.addr) = addr by omega] at mine theirs
+  rw [mine, theirs]
+
 end Millipede.Link
