@@ -39,7 +39,8 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   calls made at their callees' signatures, its data block aligned in its frame, its stack and
   cost those of its declaration, and each calling only functions before it, declarations of the
   compile or C functions the unit lists. Blocked by a proof that reads the stages of
-  `Millipede.Driver.compileUnit` for each function.
+  `Millipede.Driver.compileUnit` for each function. `Millipede/Tests/BuiltCheck.lean` checks the
+  parts that do not depend on placement on every function of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.Built.Statement`: for every run the headline is about on x86-64 Linux
   and its compiles in link order, the link and the loader give what
   `Millipede.Link.ProgramBuilt` lists: each module placed as `Millipede.Link.UnitPlaced` says,

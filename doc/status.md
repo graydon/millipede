@@ -46,10 +46,13 @@ Four are claims of the composition, which `doc/claims/link.md` lists with what b
   the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
 - `Millipede.Link.Pending.Typed.Statement` says that a function that passes the checks gives
   results whose encodings fit the spans and words a call passes them in, when its callees do.
+  Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the roots of the source
+  reactor's runs of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.UnitBuilt.Statement` says that the compile of one module, in a setting
   that places its code and gives its symbols their declarations and meanings, gives its
   functions compiled and placed at their symbols' addresses with the stacks and costs of their
-  declarations.
+  declarations. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the parts that
+  do not depend on placement on every function of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.Built.Statement` says that the link and the loader place each module's
   code at its symbols' addresses, give its symbols the signatures, stacks and costs of their
   declarations, and place the reactor's code at the entry. Its evidence is
