@@ -80,6 +80,6 @@ syntax (name := mpOpen) "#mp_open" : command
   let name := (← getCurrNamespace) ++ stx[2].getId
   let m ← liftCoreM currentModule
   liftTermElabM do
-    addMpDef (mkPrivateName (← getEnv) name) (mkConst ``Core.Module) (toExpr m)
+    addMpDef (mkPrivateName (← getEnv) name) (mkConst ``Core.Module) (toExpr m) (compile := false)
 
 end Millipede.Meta

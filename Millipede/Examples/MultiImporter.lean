@@ -14,7 +14,9 @@ be named. The interface of `MultiA` publishes the body of the `inline` function 
 other body. The proof of `pushDigit.spec` in `MultiB` goes through `vcgen` with the
 specifications of `MultiA`'s functions, because their normal forms do not unfold there either.
 The module also imports `MultiA` for evaluation, as `#eval` would need, and still cannot run the
-normal form of `digitOf`, because it is noncomputable.
+normal form of `digitOf`, because it is noncomputable. The compiled code that this import loads
+holds no Core term either, as `scripts/test-multimodule.sh` checks, because `mp def` adds the
+Core term to the kernel without compiling it.
 
 The tests of what is hidden catch seeded bugs, each of which makes a `#guard_msgs` fail: when
 `mp def` gives the normal form without `@[no_expose]` the `unfold` succeeds, when it adds `f.core`

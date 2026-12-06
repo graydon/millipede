@@ -26,6 +26,13 @@
 # keeps the lemmas a proof realizes, Lean exports the congruence equations of `orZero`'s `match`,
 # whose statements name the arm's variable. When the normal form of `orZero` does not bind the
 # standard axioms, the list of the axioms it depends on gains `propext` with the shift.
+#
+# The compiled code of a module, its .ir file, is loaded by every module that imports it with
+# `meta import`, so it must hold no body either. The script checks that no .ir file of the
+# example modules names a Core term `f.core`: Lean stores each component of a name once, so the
+# string `core` appears in the file exactly when a compiled declaration has it in its name. The
+# check catches the seeded leak of `addMpDef` compiling every definition, the Core term with
+# the rest, as `addAndCompile` does.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -98,6 +105,13 @@ run_corpus() {
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" scripts/examples/sys.c || exit 1
 build_modules || { echo "test-multimodule: the modules do not build"; exit 1; }
+lake build Millipede.Examples.MultiImporter >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: MultiImporter does not build"; exit 1; }
+for ir in "$olean"/Multi*.ir; do
+  if strings "$ir" | grep -qx core; then
+    echo "test-multimodule: the compiled code $ir holds a Core term"; status=1
+  fi
+done
 emit_and_link "$work/clean" || { echo "test-multimodule: emit or link failed"; exit 1; }
 failed=$(run_corpus "$work/clean")
 if [ -n "$failed" ]; then
