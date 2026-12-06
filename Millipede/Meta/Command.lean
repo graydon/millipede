@@ -209,7 +209,27 @@ def effectHyps (info : FnDecl) (callees : List Name) :
   let mut hyps := #[]
   for c in callees.eraseDups do
     let some g := findFn? env c | continue
-    unless g.effectful && g.extern?.isNone && g.generic.isEmpty do continue
+    if let some callee := g.extern? then
+      -- an extern's call is read with `Effect.extern_triple`, at the name the event records
+      let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
+      let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+      let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do
+        `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
+      let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+      let (calleeTerm, name) ← match callee with
+        | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
+            ← `(Millipede.ExternName.cfn $(quote sym)))
+        | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
+            ← `(Millipede.ExternName.syscall $(quote n)))
+        | .fn _ => continue
+      let b := mkIdent `__mp_b
+      setup := setup.push (← `(tactic| have $hyp:ident := fun $binders* (__mp_w : Millipede.World) =>
+        @Millipede.Effect.extern_triple _ $(mkIdent `__mp_ctx) $calleeTerm $(mkCIdent (c ++ `sig))
+          [$vals,*] __mp_w (fun ($b : $(← g.result.lean)) => (Millipede.Data.toVal $b, [])) $name
+          (fun _ _ => rfl)))
+      hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
+      continue
+    unless g.effectful && g.generic.isEmpty do continue
     let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
     let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
     let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do

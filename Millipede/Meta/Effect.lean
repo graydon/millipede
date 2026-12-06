@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Meta.Loop
+public import Millipede.Meta.Trace
 
 /-!
 # The normal forms of effectful functions
@@ -120,5 +121,26 @@ theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals 
   obtain ⟨b, events, h, hpost⟩ := call_spec holds exact xs world admits hpre
   rw [h]
   exact ⟨events, rfl, hpost⟩
+
+open Std.WP in
+/-- A call of an extern, which the callee `callee` names as `name`, in a normal form: when Core's
+call of the extern gives back values that encode a Lean value, the normal form's call gives back
+such a value and the world after the call. `vcgen` uses it at each call of an extern, and the
+evaluation of the extern call by `simp` proves the precondition and reads the postcondition. -/
+theorem extern_triple {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Val}
+    {world : World} {enc : β → Val × List Val} (name : ExternName)
+    (named : ∀ args world, ctx.call callee sig args world = ctx.callExtern name sig args world) :
+    Std.WP.Triple (call ctx callee sig args world enc)
+      (∃ r, ctx.callExtern name sig args world = some r ∧ ∃ b, enc b = (r.result, r.finals))
+      (fun v => ∃ r, ctx.callExtern name sig args world = some r ∧
+        enc v.1 = (r.result, r.finals) ∧ v.2 = r.world)
+      Lean.Order.bot := by
+  apply Std.WP.Triple.intro
+  rintro ⟨r, hr, found⟩
+  have hcall : ctx.call callee sig args world = some r := by rw [named, hr]
+  have : call ctx callee sig args world enc = some (Classical.choose found, r.world) := by
+    simp only [call, hcall, found, dite_true]
+  rw [this]
+  exact ⟨r, hr, Classical.choose_spec found, rfl⟩
 
 end Millipede.Effect
