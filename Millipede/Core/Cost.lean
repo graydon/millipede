@@ -188,7 +188,7 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
       | (obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
          have h2 := Exp.eval_steps_le ctx body _ _ hbody)
       | cases h
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | assign p rhs =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
@@ -199,33 +199,33 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
          obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
          -- writing a place keeps the step count
          unfold State.set at hset; (repeat' split at hset) <;> cases hset)
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | seq first second =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals have h1 := Exp.eval_steps_le ctx first _ _ (by assumption)
     all_goals first | cases h | have h2 := Exp.eval_steps_le ctx second _ _ h
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals ((try simp at h2); simp [Exp.localBound] at h1 ⊢; omega)
   | ite cond thenBranch elseBranch =>
     simp only [Exp.eval] at h
     split at h <;> try contradiction
     all_goals first
       | have h1 := Exp.eval_steps_le ctx thenBranch _ _ h
       | have h1 := Exp.eval_steps_le ctx elseBranch _ _ h
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | matchEnum scrut arms =>
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     obtain ⟨o, harm, rfl⟩ := Option.map_eq_some_iff.mp h
     have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ harm
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | switch scrut cases arms dflt =>
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     all_goals first
       | have h1 := ExpList.evalArm_steps_le ctx arms _ _ _ h
       | have h1 := Exp.eval_steps_le ctx dflt _ _ h
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals (simp [Exp.localBound] at h1 ⊢; omega)
   | loop ty lo hi limit body =>
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
@@ -234,7 +234,7 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
       obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
       simpa using Exp.eval_steps_le ctx body _ _ hbody) _ _ _ _ h
     have h2 := Nat.mul_le_mul_right (body.stepBound ctx.width) hle
-    all_goals (simp [Exp.localBound] at *; omega)
+    all_goals (simp [Exp.localBound] at h1 h2 ⊢; omega)
   | _ =>
     simp only [Exp.eval] at h
     all_goals (repeat' split at h) <;> simp_all [Option.map_eq_some_iff, Exp.localBound]

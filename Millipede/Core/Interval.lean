@@ -285,12 +285,17 @@ theorem AEnv.Sound.set {width : Width} :
 /-- What an abstract value describes, a larger one describes too. -/
 theorem AVal.holds_of_le {width : Width} {a b : AVal} {v : Val} (hle : a.le b = true)
     (h : a.Holds width v) : b.Holds width v := by
-  cases a <;> cases b <;> simp [AVal.le, AVal.Holds] at hle h ⊢ <;> grind
+  cases a <;> cases b <;> simp [AVal.le, AVal.Holds] at hle h ⊢
+  · obtain ⟨n, rfl, h1, h2, h3⟩ := h; obtain ⟨⟨rfl, h4⟩, h5⟩ := hle
+    exact ⟨n, rfl, by omega, by omega, h3⟩
+  · obtain ⟨rfl, rfl⟩ := hle; exact h
 
 /-- The join of two abstract values describes what either of them describes. -/
 theorem AVal.holds_join {width : Width} {a b : AVal} {v : Val}
     (h : a.Holds width v ∨ b.Holds width v) : (a.join b).Holds width v := by
-  cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;> simp_all [AVal.Holds] <;> grind
+  rcases h with h | h <;> cases a <;> cases b <;> simp only [AVal.join] <;> (try split) <;>
+    simp_all [AVal.Holds]
+  all_goals obtain ⟨n, rfl, h1, h2, h3⟩ := h; exact ⟨n, rfl, by omega, by omega, h3⟩
 
 /-- A number below the size of its type is described by the whole range of the type. -/
 theorem AVal.holds_whole {width : Width} {ty : Scalar} {n : Nat} (h : n < ty.size width) :
@@ -379,8 +384,10 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
     | refine ⟨_, rfl, ?_⟩
     | (rename_i hc; refine ⟨_, ite_eq_left ?_, ?_⟩)
   all_goals first
-    | exact hc | (simp [hc.1]; omega) | (simp [AVal.Holds]; omega)
-    | (unfold Val.bool; split <;> simp [AVal.Holds, Scalar.size])
+    | exact hc | exact ⟨_, rfl, by omega, by omega, by omega⟩
+    | exact ⟨_, rfl, Nat.zero_le _, by omega, by omega⟩
+    | (simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne]; exact ⟨hc.1, by omega⟩)
+    | (unfold Val.bool; split <;> exact ⟨_, rfl, by omega, by omega, by simp [Scalar.size]⟩)
     | refine AVal.holds_whole ?_
   -- the results of the wrapping and bitwise operations are below the size, a power of two
   all_goals first
@@ -408,8 +415,11 @@ theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {
       exact ⟨_, rfl, AVal.holds_whole (by simp [Scalar.size] at ha ⊢; omega)⟩
   -- the conversions keep the number, which fits the new type
   all_goals first | refine ⟨_, rfl, ?_⟩ | refine ⟨_, ite_eq_left (by omega), ?_⟩
+  all_goals first
+    | exact AVal.holds_whole (by simp [Scalar.size]; omega)
+    | refine ⟨_, rfl, ha1, ha2, ?_⟩
   all_goals rcases width.valid with hw | hw <;> cases ty <;>
-    simp_all [AVal.Holds, Scalar.size, Width.max] <;> omega
+    simp [Scalar.size, Width.max, hw] at ha this ⊢ <;> omega
 
 /-! ## Reads and writes of variables -/
 
@@ -546,7 +556,8 @@ theorem AVal.holds_ofMk {width : Width} (ty : Ty) {avs : List AVal} {vs : List V
   obtain ⟨v, hv, hh⟩ := h.get (List.getElem?_eq_getElem hai)
   have hav := List.all_eq_true.mp hall _ (List.getElem_mem hai)
   simp only [List.getElem?_eq_getElem hi, Option.some.injEq] at hv; subst hv
-  revert hh hav; cases avs[i] <;> simp [AVal.Holds, AVal.ElemHolds] <;> grind
+  revert hh hav; cases avs[i] <;> simp [AVal.Holds, AVal.ElemHolds]
+  intro hts n hv _ _ h3; subst hts; exact ⟨n, hv, h3⟩
 
 /-- A loop body with a property of the state that every iteration keeps without getting stuck, for
 every counter from `start` up to below `stop`. This is a mix: `body`, `start`, `stop` and the
