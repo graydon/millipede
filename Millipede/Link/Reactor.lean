@@ -212,18 +212,21 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
 /-! ## What the loader gives -/
 
 /-- When the loader loads a file, the top of the stack is aligned to 16 bytes and above the
-stack's size, `rsp` starts there, and the stack region may be written. -/
+stack's size, the stack lies above the first page and below `2^47`, `rsp` starts at its top, and
+the stack region may be written. -/
 theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
     (loads : Loader.load config file = .ok loaded) :
     config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
+      (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
       loaded.stackPointer = config.stackTop ∧
       loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true := by
   have shape := Loader.load_ok loads
   unfold Loader.load at loads
   simp only [Loader.ite_eq_ok, Loader.bind_eq_ok, Loader.throw_eq_ok, false_and, exists_false,
     and_false, false_or] at loads
-  obtain ⟨-, -, -, -, -, -, -, -, sized, aligned, -, -⟩ := loads
-  refine ⟨by omega, by omega, by rw [shape], ?_⟩
+  obtain ⟨-, -, -, -, -, -, -, -, sized, aligned, low, high, -, -⟩ := loads
+  simp only [Elf.pageSize, Nat.not_lt] at low high
+  refine ⟨by omega, by omega, ⟨low, high⟩, by rw [shape], ?_⟩
   rw [shape]
   simp only [Memory.writable, List.all_eq_true, List.mem_range, List.any_eq_true, List.mem_map,
     List.mem_append, List.mem_singleton]
@@ -442,9 +445,8 @@ def lowest (code : ReactorCode run) : Nat :=
 /-- The reactor's layout is placed. -/
 theorem placed (code : ReactorCode run) (assumptions : run.Assumptions X64.linux) :
     code.layout.Placed := by
-  obtain ⟨aligned, sized, -, -⟩ := load_stack assumptions.loads
+  obtain ⟨aligned, sized, placed, -, -⟩ := load_stack assumptions.loads
   have fits := code.initCode.fits
-  have placed := assumptions.stackPlaced
   exact ⟨code.assembled, code.patched, code.piece, aligned, by
     show run.config.stackTop < 2 ^ 63; omega, by
     show run.config.stackTop - run.config.stackSize + reactorStack run.rootBytes ≤ run.config.stackTop
@@ -456,7 +458,7 @@ theorem callee_ok (code : ReactorCode run) (assumptions : run.Assumptions X64.li
     callee.Ok code.layout run.entry.root := by
   obtain ⟨-, -, -, conv⟩ := linkUnits_root assumptions.links
   have fits := entryCode.fits
-  have placed := assumptions.stackPlaced
+  obtain ⟨-, -, placed, -, -⟩ := load_stack assumptions.loads
   refine ⟨⟨entryCode.placed, rfl, entryCode.room, ?_, ?_⟩, entryCode.realises, conv, rfl⟩
   · show run.config.stackTop - run.config.stackSize + callee.need ≤
       run.config.stackTop - reactorStack run.rootBytes
@@ -535,7 +537,7 @@ theorem start_facts (code : ReactorCode run) (assumptions : run.Assumptions X64.
       (startState run.loaded).regs .rsp = some (BitVec.ofNat 64 run.config.stackTop) ∧
       (startState run.loaded).mem.writable code.layout.stackLow
         (code.layout.stackTop - code.layout.stackLow) = true := by
-  obtain ⟨-, sized, pointer, writable⟩ := load_stack assumptions.loads
+  obtain ⟨-, sized, -, pointer, writable⟩ := load_stack assumptions.loads
   refine ⟨code.start.symm, by simp [startState, pointer], ?_⟩
   show run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
     (run.config.stackTop - (run.config.stackTop - run.config.stackSize)) = true

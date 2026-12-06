@@ -12,7 +12,7 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   assumes of the source only `Millipede.Link.SourceObligations`: each function of each module
   realises its spec against the specs of the functions its body calls, each an import or an
   earlier function of its module, and `init` and `step` keep an invariant of the root. Of the
-  loader it assumes that the stack lies above the first page and below `2^47`.
+  loader it assumes only that its stack region holds the stack bound.
   `Millipede.Link.SourceObligations.safe` proves from these, by the fold over modules of
   `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claims
   below, from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
