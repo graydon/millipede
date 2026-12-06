@@ -11,6 +11,7 @@ public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Backend.Toolchain
+public import Millipede.Backend.Realise
 
 /-!
 # The driver
@@ -219,12 +220,6 @@ def checkImports (imports : List Core.Decl) (module : Core.Module) : Except Stri
   | .ok (), .ok () =>
     checkFnsCalls { imports, module, earlier := [], instances := [] } module.fns
 
-/-- The symbols a Lin function calls. -/
-def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
-  fn.code.filterMap fun
-    | .call sym _ _ => some sym
-    | _ => none
-
 /-- The least power of two at or above a number, to which declared bounds are rounded up so that
 small edits of a body rarely change them. -/
 def powerOfTwoAbove (n : Nat) : Nat := 2 ^ Nat.log2 (2 * n - 1)
@@ -341,7 +336,7 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
       cost := addLin cost (scaleLin count callee.cost)
       bounded := bounded && callee.bounded
   let mut calleeStack : Nat := 0
-  for sym in calledSymbols fn.allocated do
+  for sym in Backend.callSyms fn.allocated.code do
     match Core.Decl.find? known sym with
     | none => bounded := false
     | some callee =>

@@ -63,7 +63,11 @@ fields:
   Millipede.Link.FnBuild.inlined : self.core =
       { name := self.src.name, sig := self.src.sig, body := Inline.inlineExp self.inlinable self.src.body,
         inline := self.src.inline, params := self.src.params }
-  Millipede.Link.FnBuild.inlinePremises : Inline.Premises program.coreCtx self.callable self.inlinable self.src
+  Millipede.Link.FnBuild.envMeans : ∀ (g : Core.Fn),
+      g ∈ Inline.callees self.inlinable self.src → program.core g.name = Core.Fn.meaning program.coreCtx g
+  Millipede.Link.FnBuild.inlinableChecked : ∀ (g : Core.Fn),
+      g ∈ Inline.callees self.inlinable self.src → Inline.checked Core.Width.w64 self.callable g
+  Millipede.Link.FnBuild.fnChecked : Inline.checked Core.Width.w64 self.callable self.src
   Millipede.Link.FnBuild.lowered : Lower.lowerFn Core.Width.w64 self.core = Except.ok self.flatFn
   Millipede.Link.FnBuild.compiled : FlatCompiled self.flatFn self.allocated program.env (program.placementAt self.addr)
   Millipede.Link.FnBuild.dataAligned : ∀ (rsp : BitVec 64),
@@ -92,7 +96,10 @@ constructor:
       core =
         { name := src.name, sig := src.sig, body := Inline.inlineExp inlinable src.body, inline := src.inline,
           params := src.params })
-    (inlinePremises : Inline.Premises program.coreCtx callable inlinable src)
+    (envMeans :
+      ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → program.core g.name = Core.Fn.meaning program.coreCtx g)
+    (inlinableChecked : ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → Inline.checked Core.Width.w64 callable g)
+    (fnChecked : Inline.checked Core.Width.w64 callable src)
     (lowered : Lower.lowerFn Core.Width.w64 core = Except.ok flatFn)
     (compiled : FlatCompiled flatFn allocated program.env (program.placementAt addr))
     (dataAligned :
@@ -329,3 +336,47 @@ constructor:
     ProgramBuilt run steps
 -/
 #guard_msgs in #print ProgramBuilt
+
+/--
+info: structure Millipede.Link.ProgramCode.Realises (program : ProgramCode) (sym : String) : Prop
+number of parameters: 2
+fields:
+  Millipede.Link.ProgramCode.Realises.code : ∀ (addr : Nat),
+      program.symbolAddr sym = some addr →
+        RealisesWithin (program.site addr sym) (program.symbolCost sym) (program.canonical sym)
+  Millipede.Link.ProgramCode.Realises.noC : ∀ (addr : Nat),
+      program.symbolAddr sym = some addr → X64.cEntryAt program.env addr = none
+  Millipede.Link.ProgramCode.Realises.stackRoom : ∀ (addr : Nat),
+      program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym
+  Millipede.Link.ProgramCode.Realises.typed : ∀ (sig : Core.Sig),
+      program.sigs sym = some sig → MeaningRepresentable sig (program.core sym)
+  Millipede.Link.ProgramCode.Realises.appends : ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
+      program.core sym args world = some r → world <+: r.world
+  Millipede.Link.ProgramCode.Realises.refFree : Inline.RefFree (program.core sym)
+constructor:
+  Millipede.Link.ProgramCode.Realises.mk {program : ProgramCode} {sym : String}
+    (code :
+      ∀ (addr : Nat),
+        program.symbolAddr sym = some addr →
+          RealisesWithin (program.site addr sym) (program.symbolCost sym) (program.canonical sym))
+    (noC : ∀ (addr : Nat), program.symbolAddr sym = some addr → X64.cEntryAt program.env addr = none)
+    (stackRoom : ∀ (addr : Nat), program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym)
+    (typed : ∀ (sig : Core.Sig), program.sigs sym = some sig → MeaningRepresentable sig (program.core sym))
+    (appends :
+      ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
+        program.core sym args world = some r → world <+: r.world)
+    (refFree : Inline.RefFree (program.core sym)) : program.Realises sym
+-/
+#guard_msgs in #print ProgramCode.Realises
+
+/--
+info: @[expose] def Millipede.Link.Pending.Typed.Statement : Prop :=
+∀ (ctx : Core.Ctx) (f : Core.Fn),
+  ctx.width = Core.Width.w64 →
+    Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok () ∧ Borrow.fn Core.Width.w64 f = Except.ok () →
+      (∀ (sym : String) (sig : Core.Sig),
+          (sym, sig) ∈ Lower.callSites f.body → MeaningRepresentable sig (ctx.env sym)) →
+        (∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)) →
+          MeaningRepresentable f.sig (Core.Fn.meaning ctx f) ∧ Inline.RefFree (Core.Fn.meaning ctx f)
+-/
+#guard_msgs in #print Pending.Typed.Statement

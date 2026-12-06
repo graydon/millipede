@@ -30,13 +30,6 @@ namespace Millipede.Link
 
 /-! ## Meanings extended by functions -/
 
-/-- Extending meanings by a list of functions and then by another is extending them by both. -/
-theorem extendEnv_append (width : Core.Width) (oracle : Oracle) (before : Core.Env)
-    (first second : List Core.Fn) :
-    extendEnv width oracle before (first ++ second) =
-      extendEnv width oracle (extendEnv width oracle before first) second := by
-  simp [extendEnv, List.foldl_append]
-
 /-- Extending meanings by functions none of which is named `sym` keeps the meaning of `sym`. -/
 theorem extendEnv_not_mem {width : Core.Width} {oracle : Oracle} {sym : String} :
     ∀ {before : Core.Env} {fns : List Core.Fn}, sym ∉ fns.map (·.name) →
@@ -79,8 +72,7 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
       extendEnv width oracle (fun s => if s = fn.name then
         fn.meaning { width, env := earlier, oracle } else earlier s) (fns.drop (index + 1)) := by
     conv => lhs; rw [split]
-    rw [extendEnv_append]
-    rfl
+    simp only [extendEnv, List.foldl_append, List.foldl_cons]; rfl
   have distinct' := distinct
   rw [split, List.map_append, List.nodup_append, List.map_cons, List.nodup_cons] at distinct'
   obtain ⟨-, ⟨notLater, -⟩, disjoint⟩ := distinct'

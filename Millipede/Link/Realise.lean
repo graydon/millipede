@@ -217,6 +217,8 @@ structure Realises (program : ProgramCode) (sym : String) : Prop where
   typed : ∀ sig, program.sigs sym = some sig → MeaningRepresentable sig (program.core sym)
   /-- its Core meaning only appends events -/
   appends : ∀ args world r, program.core sym args world = some r → world <+: r.world
+  /-- its Core meaning gives back no reference when passed none -/
+  refFree : Inline.RefFree (program.core sym)
 
 end ProgramCode
 
@@ -264,8 +266,12 @@ structure FnBuild (program : ProgramCode) where
   sig : program.sigs src.name = some src.sig
   /-- the inliner gave its body -/
   inlined : core = { src with body := Inline.inlineExp inlinable src.body }
-  /-- what the inliner assumes holds -/
-  inlinePremises : Inline.Premises program.coreCtx callable inlinable src
+  /-- its symbol gives each `inline` function it calls the meaning of that function's body -/
+  envMeans : ∀ g ∈ Inline.callees inlinable src, program.core g.name = g.meaning program.coreCtx
+  /-- each `inline` function it calls passes the checks -/
+  inlinableChecked : ∀ g ∈ Inline.callees inlinable src, Inline.checked .w64 callable g
+  /-- it passes the checks as its module defines it -/
+  fnChecked : Inline.checked .w64 callable src
   /-- `lower` accepted it -/
   lowered : Lower.lowerFn .w64 core = .ok flatFn
   /-- the stages after `lower` accepted it and its bytes are placed -/
@@ -294,7 +300,8 @@ structure FnBuild (program : ProgramCode) where
 /-- The symbols a function calls, on the machine and in its body after and before the inliner,
 whose declarations its theorem assumes realised. -/
 def FnBuild.calls {program : ProgramCode} (fn : FnBuild program) : List String :=
-  Backend.callSyms fn.allocated.code ++ (fn.core.body.callees ++ fn.src.body.callees)
+  Backend.callSyms fn.allocated.code ++ (fn.core.body.callees ++ (fn.src.body.callees ++
+    (Inline.callees fn.inlinable fn.src).flatMap (·.body.callees)))
 
 /-- What the compile of a function's module and the link give one function beyond its build: its
 symbol means its body, it calls no C function, after the inliner it passes the checks, and the
@@ -334,7 +341,8 @@ def Pending.Typed.Statement : Prop :=
   ∀ (ctx : Core.Ctx) (f : Core.Fn), ctx.width = .w64 →
     Check.fn .w64 (callSites f.body) f = .ok () ∧ Borrow.fn .w64 f = .ok () →
     (∀ sym sig, (sym, sig) ∈ callSites f.body → MeaningRepresentable sig (ctx.env sym)) →
-    MeaningRepresentable f.sig (f.meaning ctx)
+    (∀ sym ∈ f.body.callees, Inline.RefFree (ctx.env sym)) →
+    MeaningRepresentable f.sig (f.meaning ctx) ∧ Inline.RefFree (f.meaning ctx)
 
 /-- The claims one function's theorem rests on. This is proof-only evidence. -/
 structure FnClaims : Prop where
@@ -395,59 +403,56 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
     syscalls := facts.syscalls
     checked := facts.checked }
 
-/-- A call of a function's source meaning that gives a result gives the same result in the
-meaning of its body after the inliner, by `Inline.Statement`. -/
-theorem source_inlined (inline : Inline.Statement) (fn : FnBuild program)
-    (facts : FnFacts program fn) {vals : List Core.Val} {world : World} {r : Core.CallResult}
-    (free : ∀ v ∈ vals, Borrow.NoAlias.refFree v = true)
-    (called : program.core fn.src.name vals world = some r) :
-    fn.core.meaning program.coreCtx vals world = some r := by
-  rw [facts.source] at called
-  have same := inline program.coreCtx fn.callable fn.inlinable fn.src vals world r
-    fn.inlinePremises free called
-  rw [← fn.inlined] at same
-  cases inlinedCall : fn.core.meaning program.coreCtx vals world with
-  | none => rw [inlinedCall] at same; cases same
-  | some r' =>
-    rw [inlinedCall] at same
-    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at same
-    obtain ⟨result, finals, world'⟩ := same
-    cases r; cases r'
-    simp_all
-
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives
-at least the results of its source meaning by `source_inlined`; `realisesCore_canonical` turns
+at least the results of its source meaning by `Inline.Statement`; `realisesCore_canonical` turns
 that into a realisation of its canonical meaning, and `Pending.Cost.Statement` bounds its
-instructions. Its meaning gives representable results by `Pending.Typed.Statement` and only
-appends events by `Core.Fn.meaning_world`, each from its callees'. -/
+instructions. Its meaning gives representable results and no reference when passed none by
+`Pending.Typed.Statement`, and only appends events by `Core.Fn.meaning_world`, each from its
+callees'. -/
 theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.calls, program.Realises sym) :
     program.Realises fn.src.name := by
   have sameSig : fn.core.sig = fn.src.sig := by rw [fn.inlined]
-  -- the meaning of the body after the inliner gives representable results
-  have coreTyped : MeaningRepresentable fn.src.sig (fn.core.meaning program.coreCtx) := by
-    rw [← sameSig]
-    exact claims.typed program.coreCtx fn.core rfl facts.checked fun sym sig member =>
-      (callees sym (fn.mem_calls_of_callSites member)).typed sig (fn.callSigs sym sig member)
+  -- a call of its source meaning gives the same result after the inliner
+  have inlined : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+      program.core fn.src.name vals world = some r →
+      fn.core.meaning program.coreCtx vals world = some r := by
+    intro vals world r free called
+    rw [facts.source] at called
+    have same := claims.inline program.coreCtx fn.callable fn.inlinable fn.src vals world r
+      ⟨fn.envMeans, fn.inlinableChecked, fn.fnChecked, fun sym member =>
+        (callees sym (List.mem_append_right _ (List.mem_append_right _
+          (by simpa using member)))).refFree⟩ free called
+    rw [← fn.inlined] at same
+    cases inlinedCall : fn.core.meaning program.coreCtx vals world with
+    | none => simp_all
+    | some r' => cases r; cases r'; simp_all
+  -- the meaning of the body after the inliner gives representable results and no reference
+  have coreTyped := claims.typed program.coreCtx fn.core rfl facts.checked
+    (fun sym sig member =>
+      (callees sym (fn.mem_calls_of_callSites member)).typed sig (fn.callSigs sym sig member))
+    (fun sym member => (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).refFree)
+  rw [sameSig] at coreTyped
   have typed : MeaningRepresentable fn.src.sig (program.core fn.src.name) :=
-    coreTyped.mono fun _ _ _ free called => fn.source_inlined claims.inline facts free called
+    coreTyped.1.mono inlined
   -- its meaning only appends events, as its callees' do
   have appends : ∀ args world r, program.core fn.src.name args world = some r →
       world <+: r.world := fun _ _ _ called =>
     Core.Fn.meaning_world (f := fn.src) (fun sym member =>
-      (callees sym (List.mem_append_right _ (List.mem_append_right _ member))).appends)
+      (callees sym (List.mem_append_right _ (List.mem_append_right _
+        (List.mem_append_left _ member)))).appends)
       (by rw [facts.source] at called; exact called)
   refine ⟨fun addr found => ?_, fun addr found => ?_, fun addr found => ?_,
-    fun sig found => ?_, appends⟩
+    fun sig found => ?_, appends, fun passed world r free called =>
+      coreTyped.2 passed world r free (inlined passed world r free called)⟩
   · -- its code, by the passes and the cost claim
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
     have core := core_realises claims.lower (fn.coreCompiled facts callees)
       (fn.calleesRealise callees)
     rw [sameSig, fn.stack] at core
-    have source := RealisesCore.mono (smaller := program.core fn.src.name)
-      (fun _ _ _ free called => fn.source_inlined claims.inline facts free called) core
+    have source := RealisesCore.mono (smaller := program.core fn.src.name) inlined core
     exact claims.cost program fn facts callees (realisesCore_canonical fn.sig typed source)
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
   · rw [← fn.stack]

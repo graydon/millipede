@@ -27,8 +27,9 @@ passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x8
   the machine model in `Millipede/Tests/E2EPrograms.lean`.
 - `Millipede.Link.Pending.Typed.Statement`: a function that passes the type and borrow checks,
   with the signatures of its own calls, gives only results a call can write as its outcome, as
-  `Millipede.Link.MeaningRepresentable` says, when the functions it calls do at the signatures
-  it calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
+  `Millipede.Link.MeaningRepresentable` says, and gives back no reference when passed none, as
+  `Millipede.Inline.RefFree` says, when the functions it calls do the same at the signatures it
+  calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
   that a checked function given values of its parameter types gives back values of its result
   type and slices of their lengths.
 - `Millipede.Link.Pending.UnitBuilt.Statement`: a module that `Millipede.Driver.compileUnit`
