@@ -848,3 +848,228 @@ theorem findLabel_instrIndex (l : Nat) :
     cases instr <;> simp [Lin.findLabel, instrIndex, this]
 
 end Millipede.X64
+
+namespace Millipede.X64
+
+open Millipede.Lin (Loc)
+
+/-! ## Where a label is in the selected code -/
+
+theorem moveTo_noLabel (scratch : Reg) (dst : Spot) (src : Src) (x : Nat) :
+    Instr.label x ∉ moveTo scratch dst src := by
+  cases dst <;> rcases src with (_ | _) | _ <;> simp [moveTo] <;> split <;> simp
+
+theorem movesCode_noLabel (scratch : Reg) (moves : List Move) (x : Nat) :
+    Instr.label x ∉ movesCode scratch moves := by
+  simp [movesCode, moveTo_noLabel]
+
+theorem parallelMove_noLabel {temp scratch : Reg} {moves : List Move} {code : List Instr}
+    (h : parallelMove temp scratch moves = .ok code) (x : Nat) : Instr.label x ∉ code := by
+  simp only [parallelMove] at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases hgo : parallelMoveGo temp (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
+      (moves.filter fun move => !move.src.reads move.dst) with
+  | error _ => simp [hgo, Functor.map, Except.map] at h
+  | ok seq =>
+    simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at h
+    subst h; exact movesCode_noLabel _ _ x
+
+theorem toReg_noLabel (scratch : Reg) (src : Src) (x : Nat) :
+    Instr.label x ∉ (toReg scratch src).code := by
+  rcases src with (_ | _) | _ <;> simp [toReg, moveTo_noLabel]
+
+theorem toAluSrc_noLabel (scratch : Reg) (src : Src) (x : Nat) :
+    Instr.label x ∉ (toAluSrc scratch src).code := by
+  rcases src with (_ | _) | value
+  · simp [toAluSrc, toReg]
+  · simp [toAluSrc, toReg, moveTo_noLabel]
+  · simp only [toAluSrc]; split <;> simp
+
+/-- The only label in the pattern of an instruction at `pc` is the instruction's own, when it is
+a label, or the pattern's fresh label `freshBase + pc`. -/
+theorem selectInstr_label {ctx : SelCtx} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : selectInstr ctx pc instr = .ok pat) {x : Nat}
+    (mem : Instr.label x ∈ pat) : instr = .label x ∨ x = ctx.freshBase + pc := by
+  have noLabel := fun x => moveTo_noLabel .r11 (x := x)
+  cases instr with
+  | mov dst src =>
+    simp only [selectInstr, Except.ok.injEq] at h; subst h; exact absurd mem (noLabel _ _ _)
+  | bin dst op lhs rhs =>
+    simp only [selectInstr, Except.ok.injEq] at h; subst h
+    cases op <;>
+      simp [selectBin, selectAlu, selectMul, selectSetcc, selectShift, selectDiv, finish, aluInstr,
+        moveTo_noLabel, toReg_noLabel, toAluSrc_noLabel] at mem <;>
+      first
+      | (right; omega)
+      | (rcases mem with mem | mem <;> (try split at mem) <;> simp_all [aluInstr])
+      | (split at mem <;> simp_all [moveTo_noLabel])
+      | skip
+  | frameAddr dst offset =>
+    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
+    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+    subst h; simp [moveTo_noLabel] at mem
+  | load dst width addr offset =>
+    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
+    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+    subst h; cases width <;> simp [loadInstr, moveTo_noLabel, toReg_noLabel] at mem
+  | store width addr offset src =>
+    simp only [selectInstr, SelCtx.disp, bind, Except.bind, pure, Except.pure] at h
+    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+    subst h; cases width <;> simp [storeInstr, toReg_noLabel] at mem
+  | call sym args dsts =>
+    simp only [selectInstr, selectCall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+    -- every check refuses or goes on; the code is moves, the call and moves
+    repeat (split at h <;> try (cases h; done))
+    simp only [Except.ok.injEq] at h; subst h
+    simp [stackArgCode, moveTo_noLabel, parallelMove_noLabel ‹parallelMove _ _ (regArgMoves _) = .ok _›,
+      parallelMove_noLabel ‹parallelMove _ _ (List.map _ _) = .ok _›] at mem
+  | syscall args dst =>
+    simp only [selectInstr, selectSyscall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+    repeat (split at h <;> try (cases h; done))
+    all_goals
+      simp only [Except.ok.injEq] at h; subst h
+      simp [finish, moveTo_noLabel, parallelMove_noLabel ‹parallelMove _ _ _ = .ok _›] at mem
+  | ret vals =>
+    simp only [selectInstr, selectRet, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i code hcode
+    simp only [Except.ok.injEq] at h; subst h
+    simp [epilogue, parallelMove_noLabel hcode] at mem
+  | label l =>
+    simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem; exact .inl (by rw [mem])
+  | jmp l => simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem
+  | jnz cond l =>
+    simp only [selectInstr] at h
+    split at h <;> simp only [Except.ok.injEq] at h <;> subst h
+    · split at mem <;> simp at mem
+    · simp [toReg_noLabel] at mem
+  | jcmp cmp lhs rhs l =>
+    simp only [selectInstr, Except.ok.injEq] at h; subst h
+    simp [toReg_noLabel, toAluSrc_noLabel] at mem
+    unfold aluInstr at mem; split at mem <;> simp at mem
+  | tick n => simp only [selectInstr, Except.ok.injEq] at h; subst h; simp at mem
+
+
+theorem prologue_noLabel {ctx : SelCtx} {params : List Spot} {code : List Instr}
+    (h : prologue ctx params = .ok code) (x : Nat) : Instr.label x ∉ code := by
+  simp only [prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+  -- every check refuses or goes on; the code is the pushes and the parallel move
+  repeat (split at h <;> try (cases h; done))
+  all_goals
+    simp only [Except.ok.injEq] at h; subst h
+    simp [parallelMove_noLabel ‹parallelMove _ _ _ = .ok _›]
+
+/-- A label in the code selected for a list of instructions comes from one of them: it is that
+instruction's own label or its pattern's fresh label. -/
+theorem selectCode_label {ctx : SelCtx} {x : Nat} :
+    ∀ (code : List (Lin.Instr (Loc Reg))) (start : Nat) (out : List Instr),
+      selectCode ctx start code = .ok out → Instr.label x ∈ out →
+      ∃ i instr, code[i]? = some instr ∧ (instr = .label x ∨ x = ctx.freshBase + (start + i))
+  | [], _, out, h, mem => by simp only [selectCode, Except.ok.injEq] at h; subst h; simp at mem
+  | instr :: rest, start, out, h, mem => by
+    simp only [selectCode, bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    rename_i pat hpat
+    split at h
+    · cases h
+    rename_i restCode hrest
+    simp only [Except.ok.injEq] at h; subst h
+    rcases List.mem_append.mp mem with mem | mem
+    · exact ⟨0, instr, rfl, by simpa using selectInstr_label hpat mem⟩
+    · obtain ⟨i, found, hi, which⟩ := selectCode_label rest (start + 1) restCode hrest mem
+      exact ⟨i + 1, found, by simpa using hi, by
+        rcases which with e | e
+        · exact .inl e
+        · right; rw [e]; omega⟩
+
+/-- The first `label l` of a Lin function is where `findLabel` finds it. -/
+theorem findLabel_spec {l : Nat} :
+    ∀ {code : List (Lin.Instr (Loc Reg))} {q : Nat}, Lin.findLabel code l = some q →
+      code[q]? = some (.label l) ∧ ∀ p, p < q → code[p]? ≠ some (.label l)
+  | [], _, h => by simp [Lin.findLabel] at h
+  | instr :: rest, q, h => by
+    cases instr with
+    | label l' =>
+      simp only [Lin.findLabel] at h
+      split at h
+      · rename_i e; subst e; simp only [Option.some.injEq] at h; subst h
+        exact ⟨rfl, fun p lt => by omega⟩
+      · obtain ⟨q', hq', rfl⟩ := Option.map_eq_some_iff.mp h
+        obtain ⟨at_, before⟩ := findLabel_spec hq'
+        refine ⟨by simpa using at_, fun p lt => ?_⟩
+        cases p with
+        | zero => simp; rename_i ne; exact fun e => ne e
+        | succ p => simpa using before p (by omega)
+    | _ =>
+      simp only [Lin.findLabel] at h
+      obtain ⟨q', hq', rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨at_, before⟩ := findLabel_spec hq'
+      refine ⟨by simpa using at_, fun p lt => ?_⟩
+      cases p with
+      | zero => simp
+      | succ p => simpa using before p (by omega)
+
+theorem le_foldr_max {x : Nat} : ∀ {l : List Nat}, x ∈ l → x ≤ l.foldr max 0
+  | a :: rest, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · simp only [List.foldr_cons]; omega
+    · have := le_foldr_max h; simp only [List.foldr_cons]; omega
+
+/-- Every label the Lin code names is below the first fresh label. -/
+theorem label_lt_freshBase {fn : Lin.Fn (Loc Reg)} {pc : Nat} {instr : Lin.Instr (Loc Reg)}
+    (at_ : fn.code[pc]? = some instr) {l : Nat} (mem : l ∈ instrLabels instr) :
+    l < (SelCtx.ofFn fn).freshBase := by
+  have := le_foldr_max (l := fn.code.flatMap instrLabels) (List.mem_flatMap.mpr
+    ⟨instr, List.mem_of_getElem? at_, mem⟩)
+  simp only [SelCtx.ofFn]; omega
+
+/-- **Where a label is in the selected code.** When the pattern of the instruction at `pc` holds
+`label x` first at index `k`, and no instruction before `pc` is `label x` or has `x` as its fresh
+label, the selected code holds `label x` first at `patternStart fn pc + k`. -/
+theorem labelIndex_at {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (h : select fn = .ok instrs)
+    {pc : Nat} {instr : Lin.Instr (Loc Reg)} (at_ : fn.code[pc]? = some instr)
+    {pat : List Instr} (hpat : selectInstr (SelCtx.ofFn fn) pc instr = .ok pat) {x k : Nat}
+    (first : pat.findIdx? (· == .label x) = some k)
+    (noLin : ∀ p, p < pc → fn.code[p]? ≠ some (.label x))
+    (noFresh : ∀ p, p < pc → x ≠ (SelCtx.ofFn fn).freshBase + p) :
+    labelIndex instrs x = some (patternStart fn pc + k) := by
+  obtain ⟨pat', hpat', ⟨before, after, split, hlen⟩, -, -⟩ := pattern_at h at_
+  rw [hpat] at hpat'; cases hpat'
+  -- the code before the pattern is the prologue and the patterns of the instructions before `pc`
+  obtain ⟨-, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
+  obtain ⟨upTo, rest, hupTo, -, hbodyEq⟩ := selectCode_append_ok _ (fn.code.take pc)
+    (fn.code.drop pc) 0 body (by rw [List.take_append_drop]; exact hbody)
+  have hstart : patternStart fn pc = pro.length + upTo.length := by
+    simp only [patternStart, hpro, hupTo, Except.toOption, Option.getD_some]
+  have hbefore : before = pro ++ upTo := by
+    rw [hbodyEq, ← List.append_assoc, List.append_assoc before] at split
+    exact (List.append_inj split (by simp; omega)).1.symm
+  have noLabel : ∀ i ∈ before, (i == Instr.label x) = false := by
+    intro i hi
+    rw [hbefore] at hi
+    cases e : i == Instr.label x
+    · rfl
+    · have e := beq_iff_eq.mp e; subst e
+      rcases List.mem_append.mp hi with hi | hi
+      · exact absurd hi (prologue_noLabel hpro x)
+      · obtain ⟨j, found, hj, which⟩ := selectCode_label _ 0 upTo hupTo hi
+        have lt : j < pc := by
+          have := (List.getElem?_eq_some_iff.mp hj).1; simp at this; omega
+        rw [List.getElem?_take, ite_eq_left_iff.mpr (fun n => absurd lt n)] at hj
+        rcases which with rfl | e
+        · exact absurd hj (noLin j lt)
+        · exact absurd (by simpa using e) (noFresh j lt)
+  rw [labelIndex, split, List.append_assoc, List.findIdx?_append,
+    List.findIdx?_eq_none_iff.mpr noLabel, List.findIdx?_append, first]
+  simp [hlen]; omega
+
+end Millipede.X64
