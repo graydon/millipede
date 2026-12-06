@@ -840,4 +840,135 @@ theorem step_store {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fram
     · have := toReg_plain _ (by decide : Reg.r10 ≠ .rsp) i hi; simp_all [Instr.plain]
     · cases width <;> simp [storeInstr, Instr.isStraight, Instr.keepsRsp]
 
+/-! ## Labels, jumps and ticks -/
+
+/-- A pattern that writes only scratch registers keeps agreement across a Lin step that writes no
+location and goes to a successor. -/
+theorem agrees_flow {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin lin' : Lin.State (Loc Reg) 64} {mach mach' : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} {regs : List Reg} (h : StepAt fn instrs frameAt lin mach instr pat)
+    (noDefs : Backend.defsOf instr = [])
+    (succ : lin'.pc ∈ Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr))
+    (vals : lin'.vals = lin.vals) (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world)
+    (writes : Writes regs [] mach mach') (scratch : ∀ r ∈ regs, r = .r10 ∨ r = .r11) :
+    Agrees (SelCtx.ofFn fn) frameAt lin' mach' :=
+  agrees_step h.sel h.agrees h.get succ mem world writes
+    ⟨(fun e => by rcases scratch _ e with e | e <;> cases e),
+      (fun r hr => .inr (.inl (by rcases scratch r hr with rfl | rfl <;> decide))),
+      (fun r hr callee => by rcases scratch r hr with rfl | rfl <;> simp [calleeSaved] at callee),
+      (fun w hw => by simp at hw)⟩
+    (by simp [noDefs]) (fun loc _ => by rw [vals])
+
+/-- The bound on `rsp` at the start of a pattern. -/
+theorem StepAt.bound {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) :
+    ∃ r, mach.regs .rsp = some r ∧ frameAt.low ≤ r.toNat ∧ r.toNat ≤ frameAt.top :=
+  ⟨frameAt.rsp, h.agrees.rsp, h.agrees.stackWritable.1, by have := h.agrees.frameTop; omega⟩
+
+/-- **The pattern of a label simulates Lin's step.** -/
+theorem step_label {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {l : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.label l) pat) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1 } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, Except.ok.injEq] at selected; subst selected
+  have at0 : instrs[patternStart fn lin.pc]? = some (.label l) := by simpa using h.at_ 0 (by simp)
+  refine ⟨mach, .step _ _ { pc := patternStart fn lin.pc + 1, state := mach } _ _ h.bound
+    (by simp [stepCode, at0]) (by rw [h.next]; exact .refl _ _), ?_⟩
+  exact agrees_flow h rfl (by simp [successors_next _ _ (Lin.Instr.label l) trivial]) rfl rfl rfl
+    (Writes.refl mach) (by simp)
+
+/-- **The pattern of a tick, which is empty, simulates Lin's step.** -/
+theorem step_tick {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {n : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.tick n) pat) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn (lin.pc + 1)) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := lin.pc + 1, cost := lin.cost + n } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, Except.ok.injEq] at selected; subst selected
+  refine ⟨mach, by rw [h.next]; exact .refl _ _, ?_⟩
+  exact agrees_flow h rfl (by simp [successors_next _ _ (Lin.Instr.tick n) trivial]) rfl rfl rfl
+    (Writes.refl mach) (by simp)
+
+/-- A jump lands where Lin's jump goes. -/
+theorem stepCode_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat}
+    (named : l ∈ instrLabels instr) {q : Nat} (found : Lin.findLabel fn.code l = some q)
+    {i : Nat} (at_ : instrs[i]? = some (.jmp l)) (state : MachState) :
+    stepCode instrs i state = some { pc := patternStart fn q, state } := by
+  simp [stepCode, at_, labelIndex_lin h.sel h.get named found]
+
+/-- The successors of a jump include its target. -/
+theorem target_successor {fn : Lin.Fn (Loc Reg)} {l q : Nat}
+    (found : Lin.findLabel fn.code l = some q) :
+    q ∈ (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList := by
+  simp [SelCtx.ofFn, liveInfo, findLabel_instrIndex, found]
+
+/-- **The pattern of a jump simulates Lin's step.** -/
+theorem step_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin : Lin.State (Loc Reg) 64} {mach : MachState} {l : Nat} {pat : List Instr}
+    (h : StepAt fn instrs frameAt lin mach (.jmp l) pat) {q : Nat}
+    (found : Lin.findLabel fn.code l = some q) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn q) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt { lin with pc := q } mach' := by
+  have selected := h.selected
+  simp only [selectInstr, Except.ok.injEq] at selected; subst selected
+  refine ⟨mach, .step _ _ _ _ _ h.bound
+    (stepCode_jmp h (by simp [instrLabels]) found (by simpa using h.at_ 0 (by simp)) mach)
+    (.refl _ _), ?_⟩
+  exact agrees_flow h rfl (by
+    simp only [Backend.successors, instrIndex]; exact target_successor found) rfl rfl rfl
+    (Writes.refl mach) (by simp)
+
+/-- **A conditional jump simulates Lin's branch.** When the pattern is straight code that writes
+only scratch registers and leaves the flags so that `jcc c l` takes the branch exactly when Lin
+does, the pattern goes where Lin goes. -/
+theorem step_cond {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
+    {lin lin' : Lin.State (Loc Reg) 64} {mach mid : MachState} {instr : Lin.Instr (Loc Reg)}
+    {pat pre : List Instr} {regs : List Reg} (h : StepAt fn instrs frameAt lin mach instr pat)
+    {l : Nat} (named : l ∈ instrLabels instr) (noDefs : Backend.defsOf instr = [])
+    (succs : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) =
+      (lin.pc + 1) :: (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList)
+    {c : Cond} (shape : pat = pre ++ [.jcc c l]) (plain : ∀ i ∈ pre, i.plain = true)
+    (ran : execStraight pre mach = some mid) (writes : Writes regs [] mach mid)
+    (scratch : ∀ r ∈ regs, r = .r10 ∨ r = .r11) {taken : Bool}
+    (holds : c.eval mid.flags = some taken)
+    (target : if taken then Lin.findLabel fn.code l = some lin'.pc else lin'.pc = lin.pc + 1)
+    (vals : lin'.vals = lin.vals) (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world) :
+    ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
+        (patternStart fn lin'.pc) mach' ∧
+      Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
+  subst shape
+  have noRsp : Reg.rsp ∉ regs := fun e => by rcases scratch _ e with e | e <;> cases e
+  have atJcc : instrs[patternStart fn lin.pc + pre.length]? = some (.jcc c l) := by
+    simpa using h.at_ pre.length (by simp)
+  have first := codeSteps_keepsRsp instrs (start := patternStart fn lin.pc)
+    (fun i hi => by have := plain i hi; simp_all [Instr.plain])
+    (fun i hi => by have := plain i hi; simp_all [Instr.plain])
+    (fun i hi => by
+      have := h.at_ i (by simp; omega)
+      rwa [List.getElem_append_left hi] at this)
+    h.bound ran
+  have midBound : ∃ r, mid.regs .rsp = some r ∧ frameAt.low ≤ r.toNat ∧ r.toNat ≤ frameAt.top := by
+    obtain ⟨r, hr, low, high⟩ := h.bound; exact ⟨r, (writes.regs _ noRsp).trans hr, low, high⟩
+  refine ⟨mid, first.trans (.step _ _ { pc := patternStart fn lin'.pc, state := mid } _ _ midBound
+    ?_ (.refl _ _)), ?_⟩
+  · cases taken
+    · simp only [Bool.false_eq_true, ite_false] at target
+      have := h.next; simp only [List.length_append, List.length_singleton] at this
+      simp [stepCode, atJcc, holds, target, this, Nat.add_assoc]
+    · simp only [ite_true] at target
+      simp [stepCode, atJcc, holds, labelIndex_lin h.sel h.get named target]
+  · refine agrees_flow h noDefs ?_ vals mem world writes scratch
+    rw [succs]
+    cases taken
+    · simp only [Bool.false_eq_true, ite_false] at target; simp [target]
+    · simp only [ite_true] at target; exact List.mem_cons_of_mem _ (target_successor target)
+
 end Millipede.X64

@@ -1189,4 +1189,15 @@ theorem labelIndex_at {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (h : select 
     List.findIdx?_eq_none_iff.mpr noLabel, List.findIdx?_append, first]
   simp [hlen]; omega
 
+
+/-- **A jump to a Lin label lands at the pattern of the label.** -/
+theorem labelIndex_lin {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (h : select fn = .ok instrs)
+    {pc : Nat} {instr : Lin.Instr (Loc Reg)} (at_ : fn.code[pc]? = some instr) {l : Nat}
+    (named : l ∈ instrLabels instr) {q : Nat} (found : Lin.findLabel fn.code l = some q) :
+    labelIndex instrs l = some (patternStart fn q) := by
+  obtain ⟨atLabel, before⟩ := findLabel_spec found
+  have := labelIndex_at h atLabel (pat := [.label l]) (by simp [selectInstr]) (k := 0) (by simp)
+    before (fun p _ e => by have := label_lt_freshBase at_ named; omega)
+  simpa using this
+
 end Millipede.X64
