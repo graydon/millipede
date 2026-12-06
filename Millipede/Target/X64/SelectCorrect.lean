@@ -83,7 +83,7 @@ structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (byt
 /-- The stack bytes one call of a selected function may use below its caller's `rsp`: its own
 frame and the most that any call it makes uses below that. -/
 def stackNeed (placement : Placement) (fn : Lin.Fn (Loc Reg)) : Nat :=
-  (Frame.ofFn fn).stackBytes - 8 +
+  (Frame.ofFn fn).stackBytes +
     (fn.code.map fun | .call sym _ _ => placement.symbolStack sym | _ => 0).foldr max 0
 
 /-! ## Entry, exit and the view of memory -/

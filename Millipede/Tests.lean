@@ -11,4 +11,5 @@ public import Millipede.Tests.Axioms
 public import Millipede.Tests.FrontCheck
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Tests.FrontInline
+public import Millipede.Tests.SelectExample
 public import Millipede.Tests.Backend
