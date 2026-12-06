@@ -12,10 +12,11 @@ by induction over its iterations.
 
 `Good` restates a good visit. `Ghost.inv_pop` proves that the invariant after a value is pushed
 as a new variable gives the invariant before the push, which a sequence needs after its first
-part and a loop after each iteration. A `Branch` of a term is a part that the checks see as the term: its type is the term's and the
-places its value points at are among the term's, so by `Branch.keeps` a branch that keeps the
-invariant keeps it for the term too. The places of a branch that does not run are rooted at
-variables in scope by `borrowExp_le`, so they are loans in scope.
+part and a loop after each iteration. A `Branch` of a term is a part that the checks see as the
+term: its type is the term's and the places its value points at are among the term's, so by
+`Branch.keeps` a branch that keeps the invariant keeps it for the term too. The places of a
+branch that does not run are rooted at variables in scope by `borrowExp_le`, so they are loans
+in scope.
 -/
 
 @[expose] public section
@@ -245,7 +246,8 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
       cases hout
       have := hpostA _ hev
       rw [post_exit (fun v h => hne v (by subst h; rfl))] at this ⊢
-      exact Ghost.inv_iff.mpr ((Ghost.inv_iff.mp this).mono fun _ => List.mem_append_left _).ofWithLive
+      exact Ghost.inv_iff.mpr
+        ((Ghost.inv_iff.mp this).mono fun _ => List.mem_append_left _).ofWithLive
     · simp at hout
 
 /-! ## The places a value points at are rooted at variables in scope -/
@@ -669,25 +671,22 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
       (g.liveAfter ++ [g.ctx.vars.length]) (fun x hx hlt => by simp at hx; grind)
     exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
   -- after an iteration the invariant holds again, with its value and the counter popped
-  have hnext : ∀ s i sig st', g.Inv live s →
-      (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some ⟨sig, st'⟩ →
-      g.Inv live st' := by
-    intro s i sig st' hs hev
-    simp only [Option.map_eq_some_iff] at hev
-    obtain ⟨⟨sig', st''⟩, hev, hpop⟩ := hev
-    simp only [Outcome.pop, Outcome.mk.injEq] at hpop
-    rw [← hpop.2]
-    have hp := (hkb bodyGhost _ hcb (hstart s i hs)).2 _ hev
-    have hbody : bodyGhost.Inv live st'' := by
-      cases sig' with
+  have hnext : ∀ s i out, g.Inv live s →
+      (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some out →
+      g.Inv live out.state := by
+    intro s i out hs hev
+    obtain ⟨⟨sig, st'⟩, hbody, rfl⟩ := Option.map_eq_some_iff.mp hev
+    have hp := (hkb bodyGhost _ hcb (hstart s i hs)).2 _ hbody
+    have hbody : bodyGhost.Inv live st' := by
+      cases sig with
       | normal v =>
         obtain ⟨tyv, tgs, _, _, hinv⟩ := post_normal.mp hp
         exact (Ghost.inv_pop (g := bodyGhost) (extra := tgs.map (⟨_, ·⟩)) (by simp)
-          (fun l hl => Nat.lt_succ_of_lt (hs.scope l hl).1) (ty := tyv) (binder := .local)
-          hinv).mono (fun x hx => List.mem_append_left _ hx)
+          (fun l hl => Nat.lt_succ_of_lt (hs.scope l hl).1) hinv).mono
+          fun _ => List.mem_append_left _
       | _ => rw [post_exit (by simp)] at hp; exact Ghost.inv_iff.mp hp
-    exact (Ghost.Inv.congr hbody rfl rfl rfl : (g.pushVar (.scalar ty) .counter).Inv live st'').pop
-      (fun l hl => (hs.scope l hl).1)
+    exact Ghost.Inv.pop (ty := .scalar ty) (binder := .counter) (fun l hl => (hs.scope l hl).1)
+      (Ghost.Inv.congr hbody rfl rfl rfl)
   -- the iterations, by induction
   have hiter : ∀ count i s, g.Inv live s →
       (∀ cv ∈ visitIterate (fun i s => cvisits ctx bodyGhost body (s.push (.scalar ty i)))
@@ -698,24 +697,21 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
     intro count
     induction count with
     | zero =>
-      intro i s hs
-      refine ⟨by simp [visitIterate], fun out hout => ?_⟩
-      cases hout
-      exact hdone s hs
+      exact fun i s hs => ⟨by simp [visitIterate], fun out hout => by cases hout; exact hdone s hs⟩
     | succ count ih =>
       intro i s hs
       refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
       · simp only [visitIterate, List.mem_append] at hcv
         rcases hcv with hcv | hcv
         · exact ((hkb bodyGhost _ hcb (hstart s i hs)).1) cv hcv
-        · split at hcv <;> first | exact (ih _ _ (hnext s i _ _ hs ‹_›)).1 cv hcv | simp at hcv
+        · split at hcv <;> first | exact (ih _ _ (hnext s i _ hs ‹_›)).1 cv hcv | simp at hcv
       · simp only [Exp.iterate] at hout
         split at hout <;> (try cases hout) <;>
           first
-          | exact (ih _ _ (hnext s i _ _ hs ‹_›)).2 out hout
-          | exact hdone _ (hnext s i _ _ hs ‹_›)
+          | exact (ih _ _ (hnext s i _ hs ‹_›)).2 out hout
+          | exact hdone _ (hnext s i _ hs ‹_›)
           | rw [post_exit (by simp)]
-            exact Ghost.inv_iff.mpr ((hnext s i _ _ hs ‹_›).mono fun _ => List.mem_append_left _)
+            exact Ghost.inv_iff.mpr ((hnext s i _ hs ‹_›).mono fun _ => List.mem_append_left _)
   refine ⟨fun cv hcv => ?_, fun out hout => ?_⟩
   · simp only [cvisits, List.mem_cons] at hcv
     rcases hcv with rfl | hcv
