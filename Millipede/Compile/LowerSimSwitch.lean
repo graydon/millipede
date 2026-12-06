@@ -28,12 +28,6 @@ theorem Ends.ite_true {cond : Flat.Operand} {a b : Flat.Stmt} {st : Flat.State w
   let ⟨fueled, fuel, e⟩ := h
   ⟨fueled, fuel + 1, by simp only [Flat.exec, nonzero, ↓reduceIte]; exact e⟩
 
-@[simp] theorem Operand.eval_slot (frame : Flat.Frame w) (k : Nat) :
-    (Flat.Operand.slot k).eval frame = frame.slots k := rfl
-
-@[simp] theorem Operand.eval_imm (frame : Flat.Frame w) (v : Nat) :
-    (Flat.Operand.imm v).eval frame = BitVec.ofNat w v := rfl
-
 /-- Arm `k` of a list of arms. -/
 def armAt : ExpList → Nat → Option Exp
   | .nil, _ => none
@@ -330,11 +324,6 @@ theorem Atom.evalNat_eval {width : Width} {cells : List Val} {a : Atom} {n : Nat
   split at h
   · next s m heq => simp only [Option.some.injEq] at h; subst h; exact ⟨s, heq⟩
   · cases h
-
-/-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
-theorem Scalar.size_le_64 {width : Width} (bits : width.bits = 64) (s : Scalar) :
-    s.size width ≤ 2 ^ 64 := by
-  cases s <;> simp [Scalar.size, bits]
 
 /-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
 leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,

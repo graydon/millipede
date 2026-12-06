@@ -440,10 +440,11 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
-  /-- fresh storage shares no slot or byte with a cell, and its bytes are in the data block -/
+  /-- fresh storage shares no slot or byte with a cell, and its bytes, if it has any, are in the
+  data block -/
   fresh : target = .fresh →
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
-    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s →
+    (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s → 0 < s.len →
       run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- a place's home is the destination, of type `ty` and writable -/

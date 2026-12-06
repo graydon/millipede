@@ -326,11 +326,18 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
     obtain ⟨bytes, enc, fresh⟩ := stored
     have len := Ty.encodeIn_length width _ ty v bytes enc
     let addr := effectiveAddr (fst₀.frame.slots a) o
-    obtain ⟨lo, hi, apart⟩ := freeBytes ⟨ty, .mem addr, true⟩ rfl ⟨addr, ty.size width, true⟩ rfl
     have top := Nat.le_trans inv.allocated.top fits
-    have inv₁ := inv.writeApart (addr := addr) (data := bytes)
-      (fun c hc t ht => by rw [Span.disjoint_comm, len]; exact apart c hc t ht)
-      (fun x lo' hi' => .inl (inv.runOk.block x (by simp at lo; omega) (by simp at hi; omega)))
+    -- the bytes written are none, or bytes of the data block that no cell occupies
+    have inv₁ : Inv run scope alloc st { fst₀ with mem := fst₀.mem.writeBytes addr bytes } := by
+      by_cases pos : 0 < ty.size width
+      · obtain ⟨lo, hi, apart⟩ := freeBytes ⟨ty, .mem addr, true⟩ rfl ⟨addr, ty.size width, true⟩
+          rfl pos
+        exact inv.writeApart (addr := addr) (data := bytes)
+          (fun c hc t ht => by rw [Span.disjoint_comm, len]; exact apart c hc t ht)
+          (fun x lo' hi' => .inl (inv.runOk.block x (by simp at lo; omega) (by simp at hi; omega)))
+      · exact inv.writeApart (addr := addr) (data := bytes)
+          (fun c hc t ht => by simp [Span.disjoint, len, show ty.size width = 0 by omega])
+          (fun x lo' hi' => by omega)
     have aKept : fst.frame.slots a = fst₀.frame.slots a :=
       fresh.slots a (destOk.below a (by simp [destSlots])).1
     refine ⟨fresh.inv inv₁, fun cell hc => ?_⟩

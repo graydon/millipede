@@ -360,8 +360,8 @@ theorem DestOk.keep {width : Width} {run : Run width} {scope : Scope} {a b : All
     h.fits, fun fresh => ?_, fun path place => ?_, h.noRef, fun a o hd pos => ?_⟩, kept⟩
   · rw [destCell_congr kept]
     obtain ⟨slots, cells⟩ := h.fresh fresh
-    refine ⟨slots, fun cell hc s hs => ?_⟩
-    obtain ⟨lo, hi, apart⟩ := cells cell hc s hs
+    refine ⟨slots, fun cell hc s hs pos => ?_⟩
+    obtain ⟨lo, hi, apart⟩ := cells cell hc s hs pos
     exact ⟨lo, Nat.le_trans hi (Nat.add_le_add_left grows.top _), apart⟩
   · have := h.place path place
     cases dest with

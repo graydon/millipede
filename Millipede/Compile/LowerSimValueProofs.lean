@@ -179,6 +179,11 @@ theorem Scalar.size_pow (width : Width) (s : Scalar) : ∃ k, s.size width = 2 ^
   · exact ⟨1, rfl⟩
   · exact ⟨width.bits, rfl⟩
 
+/-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
+theorem Scalar.size_le_64 {width : Width} (bits : width.bits = 64) (s : Scalar) :
+    s.size width ≤ 2 ^ 64 := by
+  cases s <;> simp [Scalar.size, bits]
+
 /-- The scalar type of a binary operation's result: `Bool` for a comparison, and the operands'
 type otherwise. -/
 def binResult (op : Core.BinOp) (ty : Scalar) : Scalar :=

@@ -25,10 +25,10 @@ exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
 hold. Atoms, binary and unary operations, `match` on numerals, `break`, `continue`, sequences,
-conditionals and `return` are proved, by `Millipede.Lower.Sim.atom_sim`,
+conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.atom_sim`,
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.switch_sim`,
-`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
-`Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`.
+`Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
+`Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and `Millipede.Lower.Sim.loop_sim`.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -67,12 +67,6 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. A counter,
-  parameter or payload variable is not writable, `Lower.Var.writable`, and `Keeps` keeps the
-  slots of cells that are not writable, so the counter's slot survives the body. Blocked by the
-  induction over `Core.Exp.iterate` against the Flat loop, for which
-  `Millipede.Lower.Sim.Ends.loop` runs the Flat side and `Inv.push` and `Inv.pop` enter and leave
-  the counter's scope each iteration.
 - `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
   an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's

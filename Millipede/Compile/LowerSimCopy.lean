@@ -18,6 +18,12 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+@[simp] theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
+    (Flat.Operand.slot k).eval frame = frame.slots k := rfl
+
+@[simp] theorem Operand.eval_imm {w : Nat} (frame : Flat.Frame w) (v : Nat) :
+    (Flat.Operand.imm v).eval frame = BitVec.ofNat w v := rfl
+
 /-! ## Words and their bytes -/
 
 /-- The bytes of a number below a word depend only on the number modulo the word. -/
@@ -456,7 +462,7 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
     effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
   cases target with
   | fresh =>
-    obtain ⟨lo, hi, -⟩ := (dest.fresh rfl).2 _ rfl _ rfl
+    obtain ⟨lo, hi, -⟩ := (dest.fresh rfl).2 _ rfl _ rfl pos
     simp only [at_] at lo hi
     have top := Nat.le_trans inv.allocated.top fits
     have blockEnd := inv.runOk.blockEnd
@@ -496,7 +502,7 @@ theorem DestOk.apartCell {width : Width} {run : Run width} {scope : Scope} {allo
     simp [Cell.span, place, cty]
   cases target with
   | fresh =>
-    obtain ⟨-, -, apart⟩ := (dest.fresh rfl).2 _ rfl _ rfl
+    obtain ⟨-, -, apart⟩ := (dest.fresh rfl).2 _ rfl _ rfl pos
     have := apart c (List.mem_of_getElem? cell) _ cspan
     simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
     omega
