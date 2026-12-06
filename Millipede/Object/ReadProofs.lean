@@ -548,8 +548,140 @@ theorem fileHeaders_fit {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
       all_goals simp_all [tailSections, shtProgbits, shtSymtab, shtStrtab, localCount,
         symbolTable_length, entrySize] <;> omega
 
+/-! ## The sections read back -/
+
+/-- The contents the reader takes for a section of an object's file are the section's, when its
+size is its contents' length. -/
+theorem contents_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length)
+    (sized : ((fileSections obj).getD k default).size =
+      ((fileSections obj).getD k default).body.length) :
+    contents (relocatableBytes obj) ((fileHeaders obj).getD k default) =
+      ((fileSections obj).getD k default).body := by
+  obtain ⟨before, tail, split, length⟩ := relocatableBytes_section (List.getElem_mem inRange)
+  have ⟨header, entry⟩ := fileHeaders_getD inRange
+  have placed : (placedFile obj).getD k default = (placedFile obj)[k] := by
+    simp [List.getD_eq_getElem?_getD, inRange]
+  rw [placed] at header entry
+  rw [header, contents, PlacedSection.header]
+  simp only
+  rw [entry, sized, ← entry, split, ← length, List.append_assoc, List.drop_left, List.take_left]
+
+/-- Only the object's own sections are loaded. -/
+theorem isLoaded_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
+    isLoaded ((fileHeaders obj).getD k default) = decide (k < obj.sections.length) := by
+  have total := placedFile_length obj
+  rw [(fileHeaders_getD inRange).1]
+  simp only [isLoaded, PlacedSection.header, (fileHeaders_getD inRange).2, fileSections_getD]
+  split
+  · simp only [objectSection]; split <;> cases (obj.sections.getD k default).kind <;>
+      simp_all [sectionFlags, shtNobits, shtProgbits]
+  · split
+    · simp_all [relaEntry, shtRela, shtProgbits, shtNobits]
+    · obtain ⟨t, rfl⟩ : ∃ t, k = obj.sections.length + (withRelocs obj).length + t :=
+        ⟨k - obj.sections.length - (withRelocs obj).length, by omega⟩
+      have index : obj.sections.length + (withRelocs obj).length + t - obj.sections.length -
+          (withRelocs obj).length = t := by omega
+      rw [index]
+      rcases t with _ | _ | _ | _ | t
+      all_goals simp_all [tailSections]; try omega
+
+/-- The sections the reader loads are the object's own, one after the null section each. -/
+theorem loaded_relocatableBytes (obj : Object) :
+    (List.range ((placedFile obj).length + 1)).filter
+        (fun i => isLoaded ((default :: fileHeaders obj).getD i default)) =
+      (List.range obj.sections.length).map (· + 1) := by
+  have total := placedFile_length obj
+  rw [List.range_succ_eq_map, List.filter_cons, List.filter_map]
+  have null : isLoaded default = false := by decide
+  simp only [List.getD_cons_zero, null, Bool.false_eq_true, ite_false, List.getD_cons_succ,
+    Function.comp_def]
+  rw [filter_range_interval (m := 0) (r := obj.sections.length) (by omega)
+    (fun k inRange => by rw [isLoaded_fileHeaders inRange]; simp)]
+  simp [Nat.add_comm]
+
+/-! ## Symbols and relocations read back -/
+
+/-- In the indices from one, `k + 1` is at position `k`. -/
+theorem idxOf_succ_range {k m : Nat} (below : k < m) :
+    ((List.range m).map (· + 1)).idxOf (k + 1) = k := by
+  have nodup : ((List.range m).map (· + 1)).Nodup :=
+    List.Pairwise.map _ (fun _ _ different => by omega) List.nodup_range
+  have := nodup.idxOf_getElem k (by simpa using below)
+  simpa using this
+
+/-- The reader finds a section by the index after the null section. -/
+theorem objectIndex_succ {k m : Nat} (below : k < m) :
+    objectIndex ((List.range m).map (· + 1)) (k + 1) = .ok k := by
+  simp [objectIndex, idxOf_succ_range below, below, pure, Except.pure]
+
+/-- A field of one byte is the byte. -/
+theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by
+  simp [le, Memory.natBytes]
+
+/-- A symbol reads the same from the bytes after its offset. -/
+theorem readSymbol_drop (file names : List UInt8) (loaded : List Nat) (offset : Nat) :
+    readSymbol file names loaded offset = readSymbol (file.drop offset) names loaded 0 := by
+  simp [readSymbol, readLe_eq, List.drop_drop]
+
+/-- The entry the writer gives a symbol reads back as the symbol with its ELF binding, when its
+name is at `nameOffset` of the names' table and its numbers fit. -/
+theorem readSymbol_bytes {obj : Object} {nameOffset : Nat} {sym : Symbol}
+    {names rest : List UInt8} (nameFits : nameOffset < 2 ^ 32)
+    (named : ∃ tail, names.drop nameOffset = cString sym.name ++ tail)
+    (fits : (∀ place, sym.def? = some place →
+      place.1 < obj.sections.length ∧ place.2 < 2 ^ 64) ∧ sym.size < 2 ^ 64 ∧
+      0 ∉ sym.name.toUTF8.toList)
+    (count : obj.sections.length < 2 ^ 15) :
+    readSymbol (symbolBytes obj nameOffset sym ++ rest) names
+        ((List.range obj.sections.length).map (· + 1)) 0 =
+      .ok (some { sym with global := elfGlobal sym }) := by
+  obtain ⟨tail, named⟩ := named
+  obtain ⟨placed, size, noZero⟩ := fits
+  have info : symbolInfo obj sym < 2 ^ 8 := by
+    simp only [symbolInfo]; split <;> (try split) <;> (try split) <;> simp
+  -- every field reads back
+  have nameFits' : nameOffset < 4294967296 := nameFits
+  have info' : symbolInfo obj sym < 256 := info
+  have size' : sym.size < 18446744073709551616 := size
+  have name : readLe (symbolBytes obj nameOffset sym ++ rest) 0 4 = nameOffset := by
+    simp [readLe_eq, symbolBytes, take_le_append, Linker.leValue_le, nameFits']
+  have infoField : readLe (symbolBytes obj nameOffset sym ++ rest) 4 1 = symbolInfo obj sym := by
+    simp [readLe_eq, symbolBytes, drop_le_append, info', le_one, Core.Layout.bytesToNat]
+  have sizeField : readLe (symbolBytes obj nameOffset sym ++ rest) 16 8 = sym.size := by
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, size',
+      le_one]
+  rw [readSymbol]
+  simp only [name, readName_of_drop named noZero, infoField, sizeField, Nat.zero_add]
+  cases defined : sym.def? with
+  | none =>
+    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = 0 := by
+      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
+        le_one]
+    simp [shndx, symbolInfo, elfGlobal, defined, pure, Except.pure, bind, Except.bind]
+  | some place =>
+    obtain ⟨inObject, offset⟩ := placed place defined
+    have offset' : place.2 < 18446744073709551616 := offset
+    have index' : place.1 + 1 < 65536 := by omega
+    have shndx : readLe (symbolBytes obj nameOffset sym ++ rest) 6 2 = place.1 + 1 := by
+      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
+        index', le_one]
+    have value : readLe (symbolBytes obj nameOffset sym ++ rest) 8 8 = place.2 := by
+      simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, defined,
+        offset', le_one]
+    have notCommon : ¬ place.1 + 1 ≥ 0xff00 := by omega
+    simp [shndx, value, symbolInfo, elfGlobal, defined, notCommon,
+      objectIndex_succ inObject, pure, Except.pure, bind, Except.bind]
+    cases isTextSection obj place.1 <;> cases sym.global <;> simp
+
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
+  have total := placedFile_length obj
+  have relocs := withRelocs_length_le obj
+  have count := wellFormed.count
+  have tableIn : headersOffset obj < (relocatableBytes obj).length := by
+    have := congrArg List.length (relocatableBytes_drop_headers obj)
+    have : 0 < (headerTable obj).length := by simp [headerTable, zeros, sectionHeaderSize]
+    rw [List.length_drop] at *; omega
   have magic : (relocatableBytes obj).take 8 = ident.take 8 := by
     rw [relocatableBytes_eq, FileHeader.read_magic]
   have fileType : readLe (relocatableBytes obj) 16 2 = 1 := by
@@ -557,14 +689,27 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   have machine : readLe (relocatableBytes obj) 18 2 = machineX86_64 := by
     rw [relocatableBytes_eq, FileHeader.read_machine]
   have shoff : readLe (relocatableBytes obj) 40 8 = headersOffset obj := by
-    rw [relocatableBytes_eq, FileHeader.read_shoff _ _ sorry]; rfl
+    rw [relocatableBytes_eq, FileHeader.read_shoff _ _ (by
+      simp only [relocatableHeader]; have := wellFormed.file; omega)]; rfl
   have shnum : readLe (relocatableBytes obj) 60 2 = (placedFile obj).length + 1 := by
-    rw [relocatableBytes_eq, FileHeader.read_shnum _ _ sorry]; rfl
+    rw [relocatableBytes_eq, FileHeader.read_shnum _ _ (by simp only [relocatableHeader]; omega)]
+    rfl
   have shstrndx : readLe (relocatableBytes obj) 62 2 = (placedFile obj).length := by
-    rw [relocatableBytes_eq, FileHeader.read_shstrndx _ _ sorry]; rfl
-  have headers := sectionHeaders_relocatableBytes (obj := obj) sorry
-  simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers,
-    ne_eq, not_true_eq_false, ite_false]
+    rw [relocatableBytes_eq,
+      FileHeader.read_shstrndx _ _ (by simp only [relocatableHeader]; omega)]; rfl
+  have headers : (List.range ((placedFile obj).length + 1)).map (fun i =>
+        readSectionHeader (relocatableBytes obj) (headersOffset obj + i * sectionHeaderSize)) =
+      default :: fileHeaders obj :=
+    sectionHeaders_relocatableBytes (fun k inRange => fileHeaders_fit wellFormed inRange)
+  have names : contents (relocatableBytes obj)
+      ((default :: fileHeaders obj).getD (placedFile obj).length default) =
+        (sectionNames obj).bytes := by
+    have := contents_fileHeaders (obj := obj) (k := obj.sections.length +
+      (withRelocs obj).length + 3) (by omega) (by rw [fileSections_getD_tail]; rfl)
+    rw [fileSections_getD_tail] at this
+    rw [total, List.getD_cons_succ, this]; rfl
+  simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers, names,
+    loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
   sorry
 
 end Millipede.Reader
