@@ -120,9 +120,8 @@ theorem CopyOk.push {g : Ghost} {st : State} {lvl : Nat} {ty : Ty} {targets : Li
     have hcov := hinv.covered _ (mem_heldAt hlvl hcell hx)
     simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true,
       beq_iff_eq, hexv] at hcov ⊢
-    rcases hcov with h1 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, hex⟩⟩
-    · exact .inl h1
-    · exact .inr ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hsteps⟩, hex⟩⟩
+    exact hcov.imp_right fun ⟨l, hl, ⟨⟨⟨hh, hroot⟩, hsteps⟩, hex⟩⟩ =>
+      ⟨_, hown l hl hh, ⟨⟨⟨rfl, hroot⟩, hsteps⟩, hex⟩⟩
   · -- the copy conflicts with no live reference without a loan
     obtain ⟨h', y⟩ := b
     have hlt' : h' < g.ctx.vars.length := mem_heldAt_lt hb

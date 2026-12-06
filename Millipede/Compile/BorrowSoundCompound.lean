@@ -5,18 +5,13 @@ public import Millipede.Compile.BorrowSoundPush
 /-!
 # Compound terms keep the invariant
 
-This file proves that the compound terms whose parts run in the state of the term keep the
-invariant of `Millipede.Compile.BorrowSoundInv` when their parts do: `seq_keeps` for a sequence,
-`ite_keeps` for an `if`, `switch_keeps` for a `match` on numerals and `loop_keeps` for a loop,
-by induction over its iterations.
-
-`Good` restates a good visit. `Ghost.inv_pop` proves that the invariant after a value is pushed
-as a new variable gives the invariant before the push, which a sequence needs after its first
-part and a loop after each iteration. A `Branch` of a term is a part that the checks see as the
-term: its type is the term's and the places its value points at are among the term's, so by
-`Branch.keeps` a branch that keeps the invariant keeps it for the term too. The places of a
-branch that does not run are rooted at variables in scope by `borrowExp_le`, so they are loans
-in scope.
+The compound terms whose parts run in the term's state keep the invariant of
+`Millipede.Compile.BorrowSoundInv` when their parts do: `seq_keeps`, `ite_keeps`, `switch_keeps`
+and `loop_keeps`, the last by induction over the iterations. `Ghost.inv_pop` gives the invariant
+before a value was pushed, which a sequence needs after its first part and a loop after each
+iteration. By `Branch.keeps`, a branch whose type and places are among the term's keeps the
+invariant for the term; the places of a branch that does not run are rooted at variables in
+scope by `borrowExp_le`.
 -/
 
 @[expose] public section
@@ -60,7 +55,9 @@ theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extra : Lis
     fun h' hh x => Ghost.exclusiveAt_pushVar g ty binder hh x
   refine ⟨hlen, ?_, fun lvl hl => hold lvl (by omega) ▸ h.targets lvl hl, fun w hw => ?_,
     fun h' t w ht hw => ?_, fun l hl => ⟨hscope l hl, (h.scope l (by simp [hl])).2⟩,
-    fun a ha => ?_, fun ⟨_, _⟩ ha ⟨_, _⟩ hb => ?_⟩
+    fun a ha => Ghost.covered_restrict (h.covered a (hmem a ha)) rfl
+      (fun l hl hh => hloan l hl (hh ▸ mem_heldAt_lt ha)) (hex _ (mem_heldAt_lt ha) _),
+    fun ⟨_, _⟩ ha ⟨_, _⟩ hb => ?_⟩
   · have := h.down
     simp only [pointsDown, List.all_eq_true, List.mem_range] at this ⊢
     exact fun lvl hl => hold lvl (by omega) ▸ this lvl (by simp [State.push]; omega)
@@ -72,9 +69,6 @@ theorem Ghost.inv_pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {extra : Lis
   · have hh := Ghost.varTy_lt ht
     exact h.shapes h' t w (by rw [← ht]; exact Ghost.varTy_pushVar g ty binder hh)
       (by show (st.push v).cellAt (g.base + h') = some w; rw [hold _ (by omega)]; exact hw)
-  · have hlt := mem_heldAt_lt ha
-    exact Ghost.covered_restrict (h.covered a (hmem a ha)) rfl
-      (fun l hl hh => hloan l hl (hh ▸ hlt)) (hex _ hlt _)
   · -- a link of old holders is a loan of an old holder
     have := h.pairs _ (hmem _ ha) _ (hmem _ hb)
     have hla := mem_heldAt_lt ha; have hlb := mem_heldAt_lt hb
@@ -141,8 +135,7 @@ theorem post_normal {g : Ghost} {e : Exp} {v : Val} {st : State} :
     g.post e ⟨.normal v, st⟩ = true ↔ ∃ ty targets, Check.typeOf g.ctx e = .ok (some ty) ∧
       borrowExp g.borrowCtx g.loans g.liveAfter e = .ok targets ∧
       (g.value ty targets).Inv (g.liveAfter ++ [g.ctx.vars.length]) (st.push v) := by
-  unfold Ghost.post
-  simp only
+  simp only [Ghost.post]
   split <;> simp_all [← Ghost.inv_iff, Ghost.value, Ghost.pushed, Ghost.pushVar]
 
 theorem post_exit {g : Ghost} {e : Exp} {sig : Signal} {st : State}
