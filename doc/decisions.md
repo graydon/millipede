@@ -1,0 +1,51 @@
+# Decision log
+
+This file records the decisions made while building Millipede that the owner did not make
+themselves, each with its reason, so that the owner can review and reverse them. The owner's own
+decisions are in `doc/agents/DECISIONS.md`. Every entry follows the design criteria: keep it simple,
+do what a C compiler would do, and preserve modularity.
+
+## Modularity
+
+- A module compiles to a `CompiledUnit`, which holds its object and its interface, the
+  declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
+  The compile of another module and the linker read only units. A C compiler's object file and
+  header play the same parts.
+- `f.core`, the constant of `mp module`, and every proof are private. The normal form is
+  noncomputable. Equation lemmas and lemmas that proofs make on demand are private copies, and
+  every generated declaration records the three standard axioms. So a body edit leaves a
+  module's public `.olean` unchanged and rebuilds no importer.
+- Programs written in Millipede (the arena library and the examples) are not precompiled. Lake
+  rebuilds every importer of a precompiled module when one of its bodies changes, and their normal
+  forms cannot run anyway. The compiler library stays precompiled, as the owner asked.
+- Commits are guarded by a scan of added lines (`scripts/precommit-modularity.sh`, run by the
+  pre-commit and pre-merge-commit hooks), a guard on commands that would skip it
+  (`scripts/lib/commit-guard.sh`), and an auditor agent on each commit and merge. An independent
+  audit runs every hour.
+
+## Semantics and proofs
+
+- An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
+  as the bytes read and written. Addresses depend on where the stack sits, and traces must not.
+- A function's data block is a memory region that exists from entry to return, as CompCert does.
+  Its starting bytes are whatever the stack held. Selection's statement chooses Lin's bytes there
+  to equal the machine's, rather than zeroing the block, because a C compiler does not zero frames.
+- After a call, caller-saved locations hold values that may differ at every call (`junk`, indexed
+  by a call counter), as on the machine.
+- No byte of the machine is ever undefined in a compiled program, because selected code pushes
+  only defined registers. Selection's invariant states this globally.
+- A narrow argument is masked at the callee's entry and a narrow C result after the call, as gcc
+  does. A result word is compared with Core on its value bytes only.
+- A hidden result pointer always points at a fresh buffer that is copied into the destination
+  after the call. A C compiler does the same when the destination may alias an argument.
+- The borrow checker refuses: assignment of a reference; a reference that outlives its variable;
+  an assignment nested in a value; reading a reference twice out of a pair. These close the holes
+  that broke the inliner's and lowering's statements.
+
+## Bounds
+
+- Cost and stack bounds are loose linear bounds in symbolic inputs and part of the declaration, as
+  the owner set out. Cost is rounded up to a power of two. Stack is exact for now.
+- A loop bounded by a slice's run-time length still lacks a symbolic limit. `Exp.loop` takes a
+  number, and such loops use a large constant. Deferred until the stages that use the limit are
+  stable.
