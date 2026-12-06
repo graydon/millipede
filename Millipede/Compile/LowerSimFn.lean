@@ -564,6 +564,48 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
           Borrow.NoAlias.letNoEscape core _ f vals world prem visit fnMem⟩
       dest := fun t ht => by rw [tyIs t ht]; exact destOk }
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ .fresh _ fst₂ out before evalBody
+  -- the body falls through with its value in the temporary, which `emitReturn` returns, or it
+  -- returns itself
+  have noneUnit : dest = .none → f.sig.result = .unit := fun h => by subst h; cases shape; assumption
+  obtain ⟨vals', fstF, ends, returns, invF⟩ : ∃ vals' fstF,
+      Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' fstF) ∧
+      Returns e.run
+        { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
+          result := conv.result, hiddenSlot := 0 } result vals' fstF.mem ∧
+      Inv e.run _ a₂ out.state fstF := by
+    change Finish e.run _ a₂ tyB dest .fresh fst₂ out (Flat.exec flat fuel bodyCode fst₂) at finish
+    cases hx : Flat.exec flat fuel bodyCode fst₂ with
+    | normal fstB =>
+      rw [hx] at finish
+      obtain ⟨keeps, sig⟩ := finish
+      cases hs : out.signal with
+      | normal v =>
+        rw [hs] at sig sigResult
+        simp only [Signal.result, Option.some.injEq] at sigResult
+        subst sigResult
+        obtain ⟨⟨t, ht, unitOk⟩, invB, holdsB⟩ := sig
+        have kept : ∀ n ∈ destReads dest, fstB.frame.slots n = fst₂.frame.slots n :=
+          fun n hn => keeps.slots n (destOk.below n (destReads_slots hn).1).1
+            (fun c hc hn' => absurd hn' ((destOk.fresh rfl).1 n (destReads_slots hn).1 c hc))
+            (destReads_slots hn).2
+        obtain rfl := tyIs t ht
+        obtain ⟨vals', fstF, endsR, returns, invF⟩ := emitReturn_ends
+          (tempReady ⟨invB, destOk.reframe kept, fitsAt _ (g₃.trans g₄)⟩ srcIs noneUnit unitOk
+            (fun cell hc => holdsB _ cell ht hc) (Entry.ofSig_classes convOk).2 g₃.slots) retOk
+        exact ⟨vals', fstF, Ends.seqs_cons ⟨fuel, hx⟩ endsR, returns, invF⟩
+      | _ => rw [hs] at sig; exact sig.elim
+    | branch d fstB =>
+      rw [hx] at finish
+      obtain ⟨-, sigs, -⟩ := finish
+      rcases sigs with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [h, Signal.result] at sigResult
+    | ret vals' fstF =>
+      rw [hx] at finish
+      obtain ⟨v, hs, returns, invF⟩ := finish
+      rw [hs] at sigResult
+      simp only [Signal.result, Option.some.injEq] at sigResult
+      subst sigResult
+      exact ⟨vals', fstF, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp), returns, invF⟩
+    | stuck | outOfFuel => rw [hx] at finish; exact finish.elim
   sorry
 
 end Millipede.Lower.Sim
