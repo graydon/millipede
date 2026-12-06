@@ -29,13 +29,9 @@ theorem placeTy_var {c : Check.Ctx} {idx : Nat} {t : Ty} :
 theorem placeTy_field {c : Check.Ctx} {base : Place} {k : Nat} {t : Ty}
     (h : Check.placeTy c (.field base k) = .ok t) :
     ∃ fs l, Check.placeTy c base = .ok (.struct fs l) ∧ fs.get? k = some t := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  split at h
-  · split at h
-    · exact ⟨_, _, htb, pure_eq_ok h ▸ by assumption⟩
-    · exact absurd h throw_ne_ok
-  · exact absurd h throw_ne_ok
+  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨tb, htb, h⟩ := bind_eq_ok h
+  split at h <;> (try split at h) <;> try exact absurd h throw_ne_ok
+  exact ⟨_, _, htb, pure_eq_ok h ▸ by assumption⟩
 
 theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
     (h : Check.placeTy c (.index base a) = .ok t) :
@@ -50,11 +46,9 @@ theorem placeTy_index {c : Check.Ctx} {base : Place} {a : Atom} {t : Ty}
 
 theorem placeTy_deref {c : Check.Ctx} {base : Place} {t : Ty}
     (h : Check.placeTy c (.deref base) = .ok t) : ∃ ex, Check.placeTy c base = .ok (.ref ex t) := by
-  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢
-  obtain ⟨tb, htb, h⟩ := bind_eq_ok h
-  split at h
-  · exact ⟨_, pure_eq_ok h ▸ htb⟩
-  · exact absurd h throw_ne_ok
+  simp only [Check.placeTy, Check.placeWritable.placeTy] at h ⊢; obtain ⟨tb, htb, h⟩ := bind_eq_ok h
+  split at h <;> try exact absurd h throw_ne_ok
+  exact ⟨_, pure_eq_ok h ▸ htb⟩
 
 /-! ## The places whose types hold references -/
 
@@ -72,11 +66,8 @@ theorem Ghost.Inv.varCell {g : Ghost} {live : List Nat} {st : State} (h : g.Inv 
 theorem Ghost.Inv.resolve_var {g : Ghost} {live : List Nat} {st : State} (h : g.Inv live st)
     {width : Width} {idx : Nat} {bp : Path} (hidx : idx < g.ctx.vars.length)
     (hr : (Place.var idx).resolve width st = some bp) : bp = ⟨g.base + level g.ctx idx, []⟩ := by
-  have := h.len
-  simp only [Place.resolve] at hr
-  split at hr <;> cases hr
-  simp only [level, Path.mk.injEq, and_true]
-  omega
+  have := h.len; simp only [Place.resolve] at hr; split at hr <;> cases hr
+  simp only [level, Path.mk.injEq, and_true]; omega
 
 /-- A place's type is one a place may have, and when it holds a reference the place is a
 variable or a field of a variable that holds a pair of exclusive references. -/
@@ -87,23 +78,19 @@ theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv li
           var.ty = .struct (.cons (.ref true a) (.cons (.ref true b) .nil)) false ∧
           ((k = 0 ∧ t = .ref true a) ∨ (k = 1 ∧ t = .ref true b)))
   | .var idx, t, ht => by
-    obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht
-    obtain ⟨v, _, hv⟩ := h.varCell hvar
+    obtain ⟨var, hvar, rfl⟩ := placeTy_var.mp ht; obtain ⟨v, _, hv⟩ := h.varCell hvar
     exact ⟨⟨v, hv⟩, fun _ => .inl ⟨idx, rfl⟩⟩
   | .field base k, t, ht => by
-    obtain ⟨fs, l, htb, hk⟩ := placeTy_field ht
-    obtain ⟨hok, ih⟩ := place_ref_cases h htb
+    obtain ⟨fs, l, htb, hk⟩ := placeTy_field ht; obtain ⟨hok, ih⟩ := place_ref_cases h htb
     rcases hok.struct with ⟨a, b, hpair, ha, hb⟩ | hfree
-    · obtain ⟨rfl, rfl⟩ := refPair_eq hpair
-      have hk' := pair_get hk
+    · obtain ⟨rfl, rfl⟩ := refPair_eq hpair; have hk' := pair_get hk
       refine ⟨by
         rcases hk' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨.ref ⟨0, []⟩, by simp [shapeOk, *]⟩,
         fun _ => .inr ?_⟩
       -- the pair is a variable, since a field of a pair is a reference
       rcases ih (by simp [Lower.Ty.holdsRef, Lower.Ty.holdsRef.TyList.holdsRef]) with
         ⟨idx, rfl⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, ⟨⟩⟩ | ⟨_, ⟨⟩⟩⟩
-      obtain ⟨var, hvar, hty⟩ := placeTy_var.mp htb
-      exact ⟨idx, k, var, a, b, rfl, hvar, hty, hk'⟩
+      obtain ⟨var, hvar, hty⟩ := placeTy_var.mp htb; exact ⟨idx, k, var, a, b, rfl, hvar, hty, hk'⟩
     · have ht' := holdsRef_fieldTy hfree hk
       exact ⟨⟨.unit, shapeOk_of_refFree ht' rfl⟩, by simp [ht']⟩
   | .index base a, t, ht => by
@@ -113,17 +100,14 @@ theorem place_ref_cases {g : Ghost} {live : List Nat} {st : State} (h : g.Inv li
       · exact (place_ref_cases h htb).1.slice
     exact ⟨⟨.unit, shapeOk_of_refFree hfree rfl⟩, by simp [hfree]⟩
   | .deref base, t, ht => by
-    obtain ⟨ex, htb⟩ := placeTy_deref ht
-    have hfree := (place_ref_cases h htb).1.ref
+    obtain ⟨ex, htb⟩ := placeTy_deref ht; have hfree := (place_ref_cases h htb).1.ref
     exact ⟨⟨.unit, shapeOk_of_refFree hfree rfl⟩, by simp [hfree]⟩
 
 /-! ## What the checker gives for a read -/
 
 theorem accessPlace_access {c : Check.Ctx} {loans : List Loan} {live : List Nat} {w : Bool}
     {p : Place} (h : accessPlace c loans live w p = .ok ()) : access c loans live w p = .ok () := by
-  unfold accessPlace at h
-  obtain ⟨⟨⟩, h, _⟩ := bind_eq_ok h
-  exact h
+  unfold accessPlace at h; obtain ⟨⟨⟩, h, _⟩ := bind_eq_ok h; exact h
 
 /-- A read the borrow checker accepts: the place's type, the access it makes, which is exclusive
 when the type holds an exclusive reference, and the places the value points at. -/
@@ -135,9 +119,7 @@ theorem readChecked_ok {c : Check.Ctx} {loans : List Loan} {live : List Nat} {p 
         (if holdsExclusive ty then [⟨(rootPath c p).1, (rootPath c p).2, true⟩] else []) ++
           heldBy loans (rootPath c p).1
       else [] := by
-  unfold readChecked at h
-  obtain ⟨ty, hty, h⟩ := bind_eq_ok h
-  obtain ⟨⟨⟩, hacc, h⟩ := bind_eq_ok h
+  unfold readChecked at h; obtain ⟨ty, hty, h⟩ := bind_eq_ok h; obtain ⟨⟨⟩, hacc, h⟩ := bind_eq_ok h
   refine ⟨ty, hty, accessPlace_access hacc, ?_⟩
   simp only [readTargets, hty, bind, Except.bind, pure, Except.pure] at h
   split at h <;> cases h <;> simp_all
