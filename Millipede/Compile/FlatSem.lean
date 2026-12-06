@@ -211,33 +211,12 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
   | zero => simp [exec] at h
   | succ n ih =>
     cases s with
-    | seq a b =>
+    | ite c t e => simp only [exec] at h ⊢; split <;> simp_all
+    | seq first body | block body | loop body =>
       simp only [exec] at h ⊢
-      have ha : exec ctx n a st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih a st ha]
-      split
-      · next st' heq => exact ih b st' (by rw [heq] at h; exact h)
-      · rfl
-    | ite c t e =>
-      simp only [exec] at h ⊢
-      split
-      · next hc => simp only [hc, ite_true] at h; exact ih e st h
-      · next hc => simp only [hc, ite_false] at h; exact ih t st h
-    | block body =>
-      simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
-    | loop body =>
-      simp only [exec] at h ⊢
-      have hb : exec ctx n body st ≠ .outOfFuel := by
-        intro hc; rw [hc] at h; exact h rfl
-      rw [ih body st hb]
-      split
-      · next st' heq => exact ih (.loop body) st' (by rw [heq] at h; exact h)
-      · rfl
-      · rfl
+      rw [ih _ st fun hc => by simp [hc] at h]
+      all_goals split <;>
+        first | rfl | (refine ih body _ ?_; simp_all) | (refine ih (.loop body) _ ?_; simp_all)
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/

@@ -332,11 +332,9 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       generalize hThen : stmt thenBranch targets elseOut.next = thenOut at hat
       -- where each piece of the code lies
       have rest := hat.tail.right
-      have atJmp : code[pc + 1 + elseOut.code.length]? = some (.jmp (next + 1)) := rest.head
-      have atThen : code[pc + 1 + elseOut.code.length + 1]? = some (.label next) :=
-        rest.tail.head
-      have atEnd : code[pc + 1 + elseOut.code.length + 1 + 1 + thenOut.code.length]? =
-          some (.label (next + 1)) := rest.tail.tail.right.head
+      have atJmp := rest.head
+      have atThen := rest.tail.head
+      have atEnd := rest.tail.tail.right.head
       have findThen := findLabel_of_getElem? distinct atThen
       have findEnd := findLabel_of_getElem? distinct atEnd
       apply Matches.congr_pc (pcEnd := pc + 1 + elseOut.code.length + 1 + 1 +
@@ -357,8 +355,7 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
         rw [hThen] at thenSim
         refine Matches.pre ((Reaches.single ?_).trans (reaches_label st calls atThen))
           (Matches.post thenSim fun st' calls' => reaches_label st' calls' atEnd)
-        simp [Lin.step, toLin, hat.head, Lin.State.jump, findThen]
-        exact fun isZero => absurd isZero nonZero
+        simp_all [Lin.step, toLin, hat.head, Lin.State.jump]
     | block body =>
       simp only [stmt, Flat.exec] at hat ⊢
       have bodySim := ih body (next :: targets) (next + 1) st pc calls hat.left addr
@@ -374,8 +371,8 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
         cases depth with
         | zero =>
           -- a branch to the block's own label falls through after the label
-          obtain ⟨calls', reach⟩ := reach next _ rfl findEnd
-          exact ⟨addr', calls', reach.trans (reaches_label st' calls' atEnd)⟩
+          exact ⟨addr', (reach next _ rfl findEnd).imp fun calls' reach =>
+            reach.trans (reaches_label st' calls' atEnd)⟩
         | succ depth =>
           exact ⟨addr', fun label target hl hp => reach label target (by simpa using hl) hp⟩
       | _ => exact bodySim
@@ -386,8 +383,8 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       have findHead := findLabel_of_getElem? distinct atHead
       have enter := reaches_label (lin := ⟨setting ctx dataAddr, code⟩) st calls atHead
       have bodySim := ih body (next :: targets) (next + 1) st (pc + 1) calls hat.tail addr
-      apply Matches.congr_pc (pcEnd := pc + 1 + (stmt body (next :: targets) (next + 1)).code.length)
-        (by simp; omega)
+      apply Matches.congr_pc
+        (pcEnd := pc + 1 + (stmt body (next :: targets) (next + 1)).code.length) (by simp; omega)
       generalize Flat.exec ctx fuel body st = outcome at bodySim ⊢
       cases outcome with
       | branch depth st' =>
@@ -399,9 +396,8 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
           have again := ih (.loop body) targets next st' pc calls' hatLoop addr'
           exact Matches.pre (enter.trans reach) (Matches.congr_pc (by simp [stmt]; omega) again)
         | succ depth =>
-          exact ⟨addr', fun label target hl hp => by
-            obtain ⟨calls', reach⟩ := reach label target (by simpa using hl) hp
-            exact ⟨calls', enter.trans reach⟩⟩
+          exact ⟨addr', fun label target hl hp =>
+            (reach label target (by simpa using hl) hp).imp fun _ => enter.trans⟩
       | _ => exact Matches.pre enter bodySim
     | _ =>
       -- an instruction that is not control takes one step, or none for `skip`

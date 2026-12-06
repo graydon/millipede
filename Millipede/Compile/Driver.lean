@@ -31,9 +31,6 @@ place of its name, and the stack from the function's frame and the largest decla
 callees. So an edit of one function's body changes the declaration of no other function, unless
 the function is marked `inline`. A function calls only functions before it in its module or
 imports, so every callee's declaration is known when the function's is computed.
-
-`compileFlat` runs the stages from `linearize` on, which lets a test compile a Flat module written
-by hand.
 -/
 
 @[expose] public section
@@ -71,10 +68,6 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
   let allocated ← stage "allocate" (toolchain.allocate linModule)
   let object ← stage "emit" (toolchain.emit allocated)
   return (allocated, object)
-
-/-- Compile a Flat module to a relocatable object. -/
-def compileFlat (toolchain : Toolchain) (flatModule : Flat.Module) : Except String Obj.Object :=
-  (compileFlatParts toolchain flatModule).map (·.2)
 
 /-! ## Calls and declarations -/
 
@@ -189,26 +182,20 @@ declaration's. -/
 def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
     List (String × Core.Sig) → Except String Unit
   | [] => .ok ()
-  | (sym, sig) :: rest =>
-    let checked : Except String Unit :=
-      match ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym with
-      | some own =>
-        if own ≠ sig then
-          .error s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
-        else .ok ()
+  | (sym, sig) :: rest => do
+    match ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym with
+    | some own =>
+      if own ≠ sig then
+        throw s!"{fn.name} calls {sym} at a signature that differs from {sym}'s own"
+    | none =>
+      match Core.Decl.find? scope.imports sym with
       | none =>
-        match Core.Decl.find? scope.imports sym with
-        | none =>
-          .error s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
-            it is compiled with defines"
-        | some decl =>
-          if decl.sig ≠ sig then
-            .error s!"{fn.name} calls {sym} at a signature that differs from the declaration \
-              of {sym}"
-          else .ok ()
-    match checked with
-    | .error message => .error message
-    | .ok () => checkCallSigs scope fn rest
+        throw s!"{fn.name} calls {sym}, which neither the module before it nor a declaration \
+          it is compiled with defines"
+      | some decl =>
+        if decl.sig ≠ sig then
+          throw s!"{fn.name} calls {sym} at a signature that differs from the declaration of {sym}"
+    checkCallSigs scope fn rest
 
 /-- Check the calls of one function: each symbol it calls is a function or instance of the module
 before it or has a declaration, and each call is made at the callee's signature. -/
@@ -248,14 +235,6 @@ def calledSymbols {L : Type} (fn : Lin.Fn L) : List String :=
 /-- The least power of two at or above a number, to which declared bounds are rounded up so that
 small edits of a body rarely change them. -/
 def powerOfTwoAbove (n : Nat) : Nat := 2 ^ Nat.log2 (2 * n - 1)
-
-/-- A linear function times a number. -/
-def scaleLin (k : Nat) (e : Core.LinExpr) : Core.LinExpr :=
-  { const := k * e.const, terms := e.terms.map fun term => (term.1, k * term.2) }
-
-/-- The sum of two linear functions. -/
-def addLin (a b : Core.LinExpr) : Core.LinExpr :=
-  { const := a.const + b.const, terms := a.terms ++ b.terms }
 
 /-- A linear function rounded up: its constant and each coefficient to a power of two. -/
 def roundLin (e : Core.LinExpr) : Core.LinExpr :=
@@ -358,7 +337,8 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
     match Core.Decl.find? known sym with
     | none => throw s!"{fn.core.name} calls {sym}, which has no declaration"
     | some callee =>
-      cost := addLin cost (scaleLin count callee.cost)
+      cost := { const := cost.const + count * callee.cost.const,
+                terms := cost.terms ++ callee.cost.terms.map fun term => (term.1, count * term.2) }
       bounded := bounded && callee.bounded
   let mut calleeStack : Nat := 0
   for sym in calledSymbols fn.allocated do
