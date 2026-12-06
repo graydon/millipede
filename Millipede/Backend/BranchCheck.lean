@@ -6,18 +6,15 @@ public import Millipede.Backend.LinStep
 /-!
 # The checker of the branch pass
 
-`checkBranch` validates the output of the branch pass instruction by instruction: each
-instruction of the new code is the instruction of the old code at the same index, or the
-conditional jump that `fuseBranch` makes of it and the instruction before it. The checker does
-not trust `branchFn`, so the pass may change without touching the proof.
+`checkBranch` validates the output of the branch pass instruction by instruction: each new
+instruction is the old one at the same index, or the jump `fuseBranch` makes of it and the
+instruction before it, so the pass itself is not trusted.
 
 `BranchCheck.sound` says that when the checker accepts, the new function runs exactly as the old
-one, for every setting, argument list and number of steps, on a target whose words have at least
-one bit. The proof keeps an invariant of the old run, `FusedHold`, which says that when the next
-instruction is a `jnz d l` that the pass rewrote, the slot `d` holds the comparison of the
-instruction before it. Under the invariant one step of the new code is one step of the old code
-(`step_branch_eq`), and every step establishes the invariant (`fusedHold_step`), because a fused
-`jnz` is not a label, so it is reached only from the comparison before it.
+one. The proof keeps the invariant `FusedHold`: when the next instruction is a rewritten
+`jnz d l`, the slot `d` holds the comparison before it. Under it one new step is one old step
+(`step_branch_eq`), and every step keeps it (`fusedHold_step`), because a fused `jnz` is not a
+label and is reached only from the comparison before it.
 -/
 
 @[expose] public section
@@ -218,10 +215,9 @@ structure BranchAccepted where
   /-- the checker accepted `result` as the branch pass's output on `fn` -/
   ok : checkBranch fn result = .ok ()
 
-/-- When `checkBranch` accepts the output `fn'` of the branch pass on `fn`, the two functions run
-alike: for every setting, call and number of steps, `fn'` reaches the configuration `fn` reaches,
-on a target whose words have at least one bit. The proof is `runSteps_branch_eq` from the entry,
-where the invariant holds because no instruction comes before the first. -/
+/-- When `checkBranch` accepts the output `fn'` of the branch pass on `fn`, for every setting,
+call and number of steps `fn'` reaches the configuration `fn` reaches. The proof is
+`runSteps_branch_eq` from the entry. -/
 theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)
     (call : CallInputs width) :
     ∀ steps : Nat, pass.result.run setting call.args call.mem call.world steps =

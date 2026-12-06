@@ -7,21 +7,13 @@ public import Millipede.Backend.SelectKit
 /-!
 # Instruction selection for AArch64
 
-`select` translates one Lin function after register allocation into AArch64 instructions. It lays
-out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign, a call with more than two result words, or a frame whose words lie
-beyond the reach of a load's offset from `sp`.
-
-The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
-others bring their operands into registers, `x16` and `x17` for those that are not in one,
-compute in the destination's register or in `x16`, and store a result whose destination is in
-memory. A constant is built in a register with `movz` and up to three `movk`.
-
-Every word of the frame is a multiple of eight bytes from `sp`, and `sp` is a multiple of 16, so
-every access through `sp` is aligned. The stack pointer moves in steps of at most 4080 bytes, the
-largest multiple of 16 that `add` and `sub` take as an immediate.
+`select` translates one allocated Lin function into AArch64 instructions, a fixed pattern per Lin
+instruction, and refuses with a message a function outside the patterns, such as one whose frame
+words lie beyond a load's offset from `sp`. The prologue, calls, system calls and returns are the
+shared patterns of `Backend.SelKit`. The others bring operands into registers, `x16` and `x17`
+for those not in one, compute in the destination's register or `x16`, and store a result bound
+for memory. A constant takes `movz` and up to three `movk`, and `sp` moves in steps of at most
+4080 bytes, the largest multiple of 16 that `add` and `sub` take.
 -/
 
 @[expose] public section

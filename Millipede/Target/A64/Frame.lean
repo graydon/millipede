@@ -7,21 +7,14 @@ public import Millipede.Backend.Regs
 /-!
 # The AArch64 convention and frame model
 
-The procedure call standard of AArch64, AAPCS64, passes the first eight argument words in `x0` to
-`x7` and the rest on the stack, from the stack pointer up at the call, and returns up to two
-result words in `x0` and `x1`. A call keeps `x19` to `x28`, the frame pointer `x29` and `sp`, and
-may destroy every other register; `bl` writes the return address to `x30`. The stack pointer is a
-multiple of 16 at every call, and Linux faults an access through a misaligned `sp`.
+AAPCS64 passes the first eight argument words in `x0` to `x7` and the rest on the stack, and
+returns up to two words in `x0` and `x1`. A call keeps `x19` to `x29` and `sp`; `bl` writes the
+return address to `x30`. The stack pointer is a multiple of 16 at every call.
 
-The frame of one activation is the generic layout of `Backend.Frame`. The prologue pushes the
-record of the caller's `x29` and the return address in `x30`, points `x29` at it, and then
-reserves the rest of the frame at once, the callee-saved registers the function writes at its
-top, so `sp` stays a multiple of 16 throughout.
-
-The allocator may assign `x0` to `x15` and `x19` to `x28`. The selector keeps `x16` and `x17`,
-which the standard reserves for code between a call and its callee, as the scratch registers of
-its patterns, and `x30` as a third within one pattern, since the frame record saves it. `x18` is
-the platform register, which the allocator leaves alone.
+The frame is the generic layout of `Backend.Frame`. The prologue pushes the record of `x29` and
+`x30`, points `x29` at it and reserves the rest of the frame at once. The allocator may assign
+`x0` to `x15` and `x19` to `x28`; the selector keeps `x16` and `x17` as scratch registers, and
+`x30` as a third within one pattern, since the frame record saves it.
 -/
 
 @[expose] public section

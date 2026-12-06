@@ -5,18 +5,15 @@ public import Millipede.Backend.LinStep
 /-!
 # The checker of register allocation
 
-Register allocation turns a Lin function over frame slots into one over locations. The allocator
-proposes an `Allocation`: a location for every slot, one new entry per old instruction, which is
-the renamed instruction or nothing for a dead definition or a move within one location, and the
-slots live before every instruction. `checkAlloc` validates the proposal one instruction at a time,
-so neither the allocator nor its liveness analysis is trusted. It asks that the slots an
-instruction reads are live before it, that the annotation is closed under the flow of the code,
-that a slot written shares its location with no other live slot but a move's source, that a slot
-live across a call sits where calls keep it, and that the parameters have distinct locations.
+The allocator proposes an `Allocation` of a Lin function over frame slots, and `checkAlloc`
+validates it one instruction at a time, so neither the allocator nor its liveness is trusted. It
+asks that the slots an instruction reads are live before it, that liveness is closed under the
+flow of the code, that a slot written shares its location with no other live slot but a move's
+source, that a slot live across a call sits where calls keep it, and that the parameters have
+distinct locations.
 
 `AllocCheck.sound` says that when the checker accepts, the new function returns whatever the old
-one returns, for every pair of settings that agree but for the locations a call destroys and the
-junk words. The proof is a forward simulation, `runSteps_sim`, in which each location holds the
+one returns. The proof is a forward simulation, `runSteps_sim`, in which each location holds the
 word of every live slot assigned to it, and `AllocCheck.run_sim` states it for whole functions.
 -/
 
@@ -815,11 +812,8 @@ structure AllocAccepted (M : Type) [DecidableEq M] [Inhabited M] where
   ok : checkAlloc clobbers fn alloc = .ok result
 
 /-- When `checkAlloc` accepts an allocation of `fn` and gives `fn'`, every run of `fn` for any
-number of steps on a call corresponds to a run of `fn'` on the same call that reaches a matching
-configuration: the same outcome when `fn` has returned, and the same memory, events, cost and words
-of the live slots when it is still running. It holds for every pair of settings that agree as
-`SettingsAgree` says, whatever junk words either gives, so it covers runs that have not returned
-yet as well as the events they have made. -/
+number of steps corresponds to a run of `fn'` on the same call that reaches a matching
+configuration, for every pair of settings that agree as `SettingsAgree` says. -/
 theorem AllocCheck.run_sim (accepted : AllocAccepted M)
     (settings : AgreeingSettings accepted.clobbers width) (call : CallInputs width) :
     ∀ config : Config Nat width,
@@ -841,10 +835,9 @@ theorem AllocCheck.run_sim (accepted : AllocAccepted M)
     exact (congrArg (Option.map _) hrun').trans rfl
   · cases inner <;> cases config' <;> simp_all [ConfigMatches, Config.leave]
 
-/-- When `checkAlloc` accepts an allocation of `fn` and gives `fn'`, whatever `fn` returns on a
-call under the setting `src`, `fn'` returns on the same call under the setting `dst`, for every
-pair of settings that agree but for the locations a call destroys and the junk words. The proof is
-`AllocCheck.run_sim` at a returned configuration. -/
+/-- When `checkAlloc` accepts an allocation of `fn` and gives `fn'`, whatever `fn` returns under
+`src`, `fn'` returns under `dst`, for settings that agree. It is `AllocCheck.run_sim` at a
+returned configuration. -/
 theorem AllocCheck.sound (accepted : AllocAccepted M)
     (settings : AgreeingSettings accepted.clobbers width) (call : CallInputs width) :
     ∀ out : Returned width, accepted.fn.Runs settings.src call.args call.mem call.world out →

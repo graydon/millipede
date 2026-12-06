@@ -6,17 +6,10 @@ public import Millipede.Backend.Asm
 /-!
 # The RISC-V 64 assembler
 
-The assembler gives the bytes of one function from its instructions. Every instruction takes four
-bytes and a label none, except a conditional branch in a long function, so the offset of each
-instruction is known before any is encoded, and each jump and branch to a label of the function
-is encoded with its offset in one pass. A call of a symbol becomes `jal ra` with a zero offset
-and a `jal` relocation against the symbol, which the linker fills with the whole instruction.
-
-A conditional branch reaches 4 KiB either way. A function shorter than 4 KiB therefore has every
-label in reach of every branch, and its branches are single instructions. In a longer function
-every conditional branch becomes the inverted branch over the next instruction followed by
-`j label`, whose reach is 1 MiB, and a function longer than that is refused when a jump does not
-encode.
+The assembler gives the bytes of one function in one pass, since every instruction takes four
+bytes and a label none. A call becomes `jal ra` with a `jal` relocation against the symbol. A
+conditional branch reaches 4 KiB, so in a function of 4 KiB or more every conditional branch
+becomes the inverted branch over a `j label`, whose reach is 1 MiB.
 -/
 
 @[expose] public section

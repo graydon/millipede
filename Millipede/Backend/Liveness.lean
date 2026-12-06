@@ -5,10 +5,9 @@ public import Millipede.Compile.LinSem
 /-!
 # Liveness of Lin
 
-A location is live before an instruction when some path from the instruction reads it before
-writing it. `liveness` computes the live slots by the usual backward iteration to a fixpoint and
-carries no proof, because the allocation checker validates its result against the flow of the
-code that `usesOf`, `defsOf` and `successors` describe.
+A location is live before an instruction when some path from it reads the location before
+writing it. `liveness` iterates backward to a fixpoint and carries no proof, because the
+allocation checker validates its result.
 -/
 
 @[expose] public section

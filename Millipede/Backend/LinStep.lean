@@ -5,10 +5,8 @@ public import Millipede.Backend.Liveness
 /-!
 # One step of Lin, instruction by instruction
 
-This file states what `Millipede.Lin.step` does for each kind of instruction, as one rewriting
-lemma per instruction, and how `findLabel` depends only on the labels a code defines. The
-simulations that prove the backend's checkers rewrite with these lemmas instead of unfolding
-`step`.
+One rewriting lemma per instruction for `Millipede.Lin.step`, and how `findLabel` depends only on
+the labels a code defines, so the checkers' simulations need not unfold `step`.
 -/
 
 @[expose] public section

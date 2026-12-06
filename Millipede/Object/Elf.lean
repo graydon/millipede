@@ -6,21 +6,17 @@ public import Millipede.Core.Memory
 /-!
 # ELF writer
 
-The writer gives the bytes of an ELF64 file for Linux on the object's machine, either a
-relocatable object (`ET_REL`) from an `Obj.Object` or an executable from a linked `Obj.Image`.
-The model of each file is a list of bytes, built by `relocatableBytes` and `executableBytes`, and
-`writeRelocatable` and `writeExecutable` give the same bytes as a `ByteArray`.
+The writer gives the bytes of an ELF64 file for Linux, a relocatable object (`ET_REL`) from an
+`Obj.Object` by `relocatableBytes` or an executable from an `Obj.Image` by `executableBytes`.
 
-A relocatable object holds its sections in order, then one `.rela` section for each section with
+A relocatable object holds its sections in order, a `.rela` section for each section with
 relocations, an empty `.note.GNU-stack` that asks for a stack that is not executable, the symbol
-table, the string tables and last the section header table. A local symbol always comes before a
-global one in the symbol table, as ELF requires, so the writer renumbers the symbols and their
-relocations.
+table, the string tables and the section header table. ELF wants local symbols first, so the
+writer renumbers the symbols and their relocations.
 
 An executable holds the file header, the program headers and the segments, each at a file offset
-congruent to its address modulo the page size so that the kernel can map it. A position
-independent image is an `ET_DYN` file without an interpreter or dynamic section, which the kernel
-loads at a page-aligned address of its choice, so every relocation in it must have been relative.
+congruent to its address modulo the page size. A position independent image is an `ET_DYN` file
+without an interpreter, which the kernel loads at an address of its choice.
 -/
 
 @[expose] public section

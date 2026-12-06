@@ -6,15 +6,10 @@ public import Millipede.Compile.LinSyntax
 /-!
 # Parallel moves
 
-Calls, system calls, returns and a function's entry move several words at once between the places
-the Lin code keeps them and the places the calling convention wants them. `parallelMoveGo` orders
-such a set of moves over the target's spots, such as registers and frame words, into a sequence
-that reads every source before it is overwritten.
-
-`parallelMoveGo_correct` proves that the sequence, run on an abstract store of words at spots,
-leaves every destination holding its source's earlier word and every other spot but the temporary
-as it was. The proof is by induction on the rounds: a move whose destination nothing reads can go
-first, and breaking a cycle copies one destination to the temporary and redirects its readers.
+Calls, returns and a function's entry move several words at once. `parallelMoveGo` orders such a
+set of moves into a sequence that reads every source before it is overwritten, and
+`parallelMoveGo_correct` proves that the sequence leaves every destination holding its source's
+earlier word and every other spot but the temporary as it was, by induction on the rounds.
 -/
 
 @[expose] public section

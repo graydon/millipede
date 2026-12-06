@@ -10,17 +10,13 @@ public import Millipede.Backend.Machine
 # What selection for a register machine is to achieve
 
 `ClaimTarget.SelectCorrect` says what a target's selection is to achieve, in the shape of
-`X64.SelectCorrect`, which x86-64 proves: the assembled code of a selected Lin function, placed in
-memory and run by the target's machine model from an entry under its convention, returns to its
-caller as the Lin function returns, for every placement of the stack, provided the symbols its
-calls name are placed at code that realises their meanings. AArch64 and RISC-V state their open
-claims as instances of it.
+`X64.SelectCorrect`: the assembled code of a selected Lin function, run from an entry under the
+convention, returns to its caller as the Lin function returns, provided the symbols its calls
+name realise their meanings. AArch64 and RISC-V state their open claims as instances of it.
 
-To return as Lin does is to come back to the address the link register held at entry with the
-stack pointer as it was, to put the result words in the result registers, keep the callee-saved
-registers and the frame pointer, make the same extern calls, and change memory as Lin changes
-it, except for the stack below the stack pointer, which the call may use. Lin sees memory through
-`MemView`, with the call's stack hidden, and its data block holds the machine's bytes at entry.
+To return as Lin does is to come back to the link register's address with the stack pointer as
+it was, the results in the result registers, the kept registers kept, the same extern calls, and
+memory changed as Lin changes it, except for the stack below the stack pointer.
 -/
 
 @[expose] public section

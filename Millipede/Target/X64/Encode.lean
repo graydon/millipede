@@ -5,12 +5,9 @@ public import Millipede.Target.X64.Instr
 /-!
 # The x86-64 encoder
 
-The encoder gives the bytes of one machine instruction, choosing the shortest form of each
-immediate, displacement and jump offset. A machine instruction, `MachInstr`, is an `Instr` whose
-jumps and calls carry an offset from the instruction's own address in place of a label or a
-symbol, so its bytes are fixed. `encode` refuses a label, a symbolic jump or call, and an
-immediate, displacement or offset that no form of the instruction can hold, so every instruction
-it accepts has exactly one encoding.
+The encoder gives the bytes of one machine instruction, `MachInstr`, choosing the shortest form of
+each immediate, displacement and jump offset. `encode` refuses a label, a symbolic jump or call,
+and a number that no form can hold, so every instruction it accepts has exactly one encoding.
 -/
 
 @[expose] public section

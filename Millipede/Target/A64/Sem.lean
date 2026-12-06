@@ -7,18 +7,12 @@ public import Millipede.Backend.Machine
 /-!
 # The AArch64 machine
 
-The model of the AArch64 machine that runs compiled code. One step fetches the four bytes at the
-program counter from executable memory, decodes one instruction of the subset and executes it.
-A step is stuck, `none`, when the bytes are not executable or not an instruction of the subset,
-when the program counter is not a multiple of four, when an access leaves the accessible memory,
-when an access through `sp` finds it not a multiple of 16, which faults on Linux, and when an
-instruction reads a register or flag whose value is undefined. Code proved not to get stuck
-therefore never depends on such a value.
-
-The model has no entries of C functions, so a call of C is a branch to an address with no code
-and is stuck. A system call is the shared Linux model `Backend.SyscallAbi.perform` with the
-registers `syscallAbi` names: the number is in `x8`, the arguments are in `x0` to `x5`, the result
-goes to `x0`, and the numbers are those of the kernel's generic table.
+The model of the AArch64 machine. One step fetches the four bytes at the program counter from
+executable memory, decodes one instruction and executes it. A step is stuck when the bytes are
+not executable or not an instruction of the subset, when an access leaves the accessible memory
+or goes through an `sp` that is not a multiple of 16, and when an instruction reads an undefined
+register or flag. A call of C is stuck. A system call is `Backend.SyscallAbi.perform` with the
+number in `x8`, the arguments in `x0` to `x5` and the result in `x0`.
 -/
 
 @[expose] public section

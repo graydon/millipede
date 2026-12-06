@@ -8,11 +8,9 @@ public import Millipede.Object.Link
 /-!
 # What a selector's correctness is stated over
 
-The pieces of the statement that selected code realises its Lin function which are the same on
-every target: where the code of a function and its callees is placed, Lin's view of the
-machine's memory, the symbols a function calls, and the bytes of an assembled function patched
-as the linker patches them. Each target's statement, such as
-`X64.SelectCorrect` and `A64.SelectCorrect.Statement`, adds its machine's entry, exit and runs.
+The pieces of the statement of selection that every target shares: where code is placed, Lin's
+view of the machine's memory, the symbols a function calls, and an assembled function's bytes
+patched as the linker patches them.
 -/
 
 @[expose] public section
@@ -56,9 +54,7 @@ structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
 def inRange (low count addr : Nat) : Bool := low ≤ addr && addr < low + count
 
 /-- The caller's memory with the bytes of the data block taken from the machine's memory at
-entry. Those bytes lie in the stack below the caller's stack pointer, which the caller's memory does not
-constrain, and Lin's entry adds the block's region over them, so a read of the block before a
-write gives the word the machine reads. -/
+entry, so a read of the block before a write gives the word the machine reads. -/
 def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
   { linMem with bytes := fun a => if addr ≤ a ∧ a < addr + bytes then machMem.bytes a
                                   else linMem.bytes a }

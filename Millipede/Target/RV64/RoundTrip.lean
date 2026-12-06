@@ -7,15 +7,10 @@ meta import Std.Tactic.BVDecide.Reflect
 /-!
 # The decoder inverts the encoder
 
-`decode_encode` says that decoding the word of an encoded machine instruction gives the
-instruction back, and `decode_encodeBytes` says the same of its four bytes followed by any
-others, so the bytes the encoder writes run in `Millipede.Target.RV64.Sem` as the instruction it
-was given.
-
-`decodeWord_of_matches` finds the form of a word, because no two forms match one word, which
-`Form.all_apart` checks by `decide`. The lemmas on each shape's packing, proved by `bv_decide`,
-say that a packed word matches its form and that its fields read back, the scattered immediates
-gathered whole.
+`decode_encode` says that decoding the word of an encoded machine instruction gives it back, and
+`decode_encodeBytes` says the same of its four bytes followed by any others.
+`decodeWord_of_matches` finds the form of a word, because no two forms match one word
+(`Form.all_apart`), and each shape's lemmas, by `bv_decide`, read the fields back.
 -/
 
 @[expose] public section

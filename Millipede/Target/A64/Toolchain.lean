@@ -10,10 +10,8 @@ public import Millipede.Backend.Toolchain
 /-!
 # The AArch64 Linux target
 
-`A64.linuxToolchain` is the toolchain of AArch64 Linux: the backend's generic passes over the
-registers of AAPCS64, the AArch64 selector and encoder, the generic placement of functions in an
-ELF64 object for `EM_AARCH64`, Millipede's linker and the loader model of Linux.
-`A64.machineModel` is the trusted model of the machine, and `A64.linux` joins the two.
+`A64.linuxToolchain` is the toolchain of AArch64 Linux, `A64.machineModel` the trusted model of
+the machine, and `A64.linux` joins the two.
 -/
 
 @[expose] public section

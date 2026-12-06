@@ -5,10 +5,8 @@ public import Millipede.Target.RV64.Encode
 /-!
 # The RISC-V 64 decoder
 
-The decoder reads one machine instruction from a word. It finds the form of `Form.table` whose
-pattern the word holds in the bits the form fixes, and reads the form's fields, gathering a
-scattered immediate back into one number. A word that no form matches decodes to nothing, so the
-semantics in `Millipede.Target.RV64.Sem` is stuck on it.
+The decoder finds the form of `Form.table` whose pattern a word holds and reads its fields,
+gathering a scattered immediate back into one number. A word no form matches decodes to nothing.
 -/
 
 @[expose] public section

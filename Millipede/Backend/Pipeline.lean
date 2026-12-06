@@ -6,17 +6,13 @@ public import Millipede.Backend.RegAlloc
 /-!
 # The backend's passes over Lin
 
-`Backend.run` takes a Lin module over frame slots to a Lin module over the locations of a target,
-which the target's selector translates to machine instructions. It is written once, against the
-description of the target's registers, `RegConv`, that the target supplies. For each function it runs the branch pass
-and checks it with `checkBranch`, then proposes an allocation with `allocate` and checks it with
-`checkAlloc`, and last checks that every location is one the selector accepts. A refusal of any
-check refuses the module with a message that names the function.
+`Backend.run` takes a Lin module over frame slots to one over the locations of a target, against
+the target's `RegConv`. For each function it runs the branch pass and checks it with
+`checkBranch`, proposes an allocation with `allocate` and checks it with `checkAlloc`, and checks
+that every location is one the selector accepts. A refusal names the function.
 
-`Backend.runFn_sound` says that what a function returns under the semantics of Lin over slots,
-its result through the backend returns under the semantics of Lin over locations, when the two
-settings agree but for the junk words and the registers a call destroys. It joins
-`BranchCheck.runs_iff` and `AllocCheck.sound`, so it rests on no open claim.
+`Backend.runFn_sound` says that what a function returns over slots, its result through the
+backend returns over locations. It joins `BranchCheck.runs_iff` and `AllocCheck.sound`.
 -/
 
 @[expose] public section
@@ -100,11 +96,10 @@ structure BackendAccepted (conv : RegConv R) where
   /-- the backend accepted `fn` and gave `result` -/
   ok : runFn conv fn = .ok result
 
-/-- When the backend accepts a function, whatever the function returns on a call under the
-setting `src` of Lin over slots, the function it gives returns on the same call under the setting
-`dst` of Lin over the target's registers, for every pair of settings that agree but for the junk
-words and the caller-saved registers a call destroys. The branch pass keeps every run, by
-`BranchCheck.runs_iff`, and the allocation keeps every return, by `AllocCheck.sound`. -/
+/-- When the backend accepts a function, whatever it returns on a call under the setting `src`
+over slots, the function it gives returns under the setting `dst` over registers, when the
+settings agree but for junk words and the registers a call destroys. The branch pass keeps every
+run, by `BranchCheck.runs_iff`, and the allocation every return, by `AllocCheck.sound`. -/
 theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
     (accepted : BackendAccepted conv)
     (settings : AgreeingSettings conv.callClobbers width) (call : CallInputs width) :

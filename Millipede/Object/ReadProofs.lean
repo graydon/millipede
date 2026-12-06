@@ -9,14 +9,10 @@ public import Millipede.Object.LoaderProofs
 The headline is `readRelocatable_relocatableBytes`: reading the ELF relocatable file the writer
 gives for a well-formed object gives the object in the form the writer stores it, `normalize`.
 
-The proof follows the reader through the file. The file header's fields read back with the lemmas
-on `FileHeader.bytes`, and `sectionHeaders_relocatableBytes` reads back the section header table,
-whose fields fit by `fileHeaders_fit`. `placedBodies_split` finds each section's contents at the
-offset its header names, and `StringTable.build_holds` finds each name in its string table, which
-`readName_of_drop` reads back. The sections that are loaded are the object's own, by
-`loaded_relocatableBytes`, and each reads back by `section_read`. `find_symtab` and `filter_rela`
-find the symbol table and the relocation sections, and `symbols_read` and `relocs_read` read
-their entries back with `readSymbol_bytes` and `readReloc_bytes`.
+The proof follows the reader through the file. `sectionHeaders_relocatableBytes` reads back the
+section header table, whose fields fit by `fileHeaders_fit`; the loaded sections are the object's
+own, by `loaded_relocatableBytes`, and each reads back by `section_read`; `symbols_read` and
+`relocs_read` read the entries of the tables that `find_symtab` and `filter_rela` find.
 -/
 
 @[expose] public section
@@ -990,9 +986,7 @@ theorem relocsOf_withRelocs (obj : Object) :
   rw [regroup, indices, ← List.flatMap_def, dropped]
 
 /-- Reading the ELF relocatable file the writer gives for a well-formed object gives the object
-in the form the writer stores it: its local symbols first, every import global, its relocations
-grouped by section and every alignment at least one. The proof rewrites each step of the reader
-with what it reads from the file, in the order the reader takes them. -/
+in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
   have total := placedFile_length obj

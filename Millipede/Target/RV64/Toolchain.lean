@@ -9,11 +9,8 @@ public import Millipede.Backend.Toolchain
 /-!
 # The RISC-V 64 Linux target
 
-`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux: the backend's generic passes over the
-registers of the standard convention, the RISC-V selector and encoder, the generic placement of
-functions in an ELF64 object for `EM_RISCV` with the soft-float LP64 ABI, Millipede's linker and
-the loader model of Linux. `RV64.machineModel` is the trusted model of the machine, and
-`RV64.linux` joins the two.
+`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux, `RV64.machineModel` the trusted model
+of the machine, and `RV64.linux` joins the two.
 -/
 
 @[expose] public section

@@ -6,11 +6,8 @@ public import Millipede.Backend.Asm
 /-!
 # The AArch64 assembler
 
-The assembler gives the bytes of one function from its instructions. Every instruction takes four
-bytes and a label none, so the offset of each instruction is known before any is encoded, and
-each branch to a label of the function is encoded with its offset in one pass. A call of a symbol
-becomes `bl` with a zero offset and a `call26` relocation against the symbol, which the linker
-fills with the whole instruction.
+The assembler gives the bytes of one function in one pass, since every instruction takes four
+bytes and a label none. A call becomes `bl` with a `call26` relocation against the symbol.
 -/
 
 @[expose] public section

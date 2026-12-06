@@ -6,13 +6,10 @@ public import Millipede.Backend.AllocCheck
 /-!
 # Register allocation
 
-`allocate` gives every frame slot of a Lin function a location by greedy colouring of the graph
-of slots that interfere, and proposes the result as an `Allocation`, which `checkAlloc`
-validates, so nothing here is proved. A slot interferes with every other slot live after an
-instruction that writes it, except a move's source, and the parameters interfere with each other.
-A slot live across a call gets a register that calls keep or a stack slot. Each slot in turn takes
-the first allowed register, preferring a parameter's argument register and the location of a slot
-it is moved from or to, or else the lowest stack slot no neighbour holds.
+`allocate` gives every frame slot a location by greedy colouring of the interference graph and
+proposes the result as an `Allocation`, which `checkAlloc` validates, so nothing here is proved.
+Each slot takes the first allowed register, preferring a parameter's argument register and the
+location of a move's other side, or else the lowest stack slot no neighbour holds.
 -/
 
 @[expose] public section

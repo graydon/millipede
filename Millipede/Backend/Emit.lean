@@ -6,15 +6,11 @@ public import Millipede.Compile.LinSyntax
 /-!
 # Emitting an object
 
-`emitModule` gives the relocatable object of a Lin module after register allocation, given the
-target's way of selecting and assembling one function. It assembles each function on its own and
-lays the functions out one after another in a single `.text` section, each starting at a
-multiple of the target's alignment, with the target's trapping byte in the gaps. Each function
-gets a global symbol at its offset, and each extern gets an undefined symbol.
-
-Every call is relocated against the called symbol, a call of a function of the same module
-included, so the parts of a module are joined by the linker exactly as modules are. The code has
-no absolute addresses, so it is position independent, and its section is never writable.
+`emitModule` assembles each function of an allocated Lin module on its own and lays them out in
+one `.text` section, each at a multiple of the target's alignment with its trapping byte in the
+gaps, under a global symbol, with an undefined symbol for each extern. Every call, within the
+module too, is relocated against the called symbol, so the linker joins the parts of a module as
+it joins modules. The code has no absolute addresses, and its section is never writable.
 -/
 
 @[expose] public section

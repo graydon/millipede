@@ -13,18 +13,9 @@ public import Millipede.Backend.Machine
 # Targets
 
 A target is what the compiler and the correctness theorem know of one instruction set and
-operating system. It has two parts. The toolchain is the data the compiler runs: the width of a
-word, the system-call model, the backend stages after `linearize`, the frame model and the
-object format with its linker and loader. The machine model is the trusted semantics of the
-instruction set, which the headline theorem runs from the state the loader gives.
-`Driver.compileUnit` and `Link.linkUnits` take only the toolchain, and the headline theorem takes
-the whole target.
-
-Every stage before the backend is shared by all targets, and the backend's own generic layer, the
-register allocator, the frame layout, the assembled function and the object it is placed in, is
-written once in `Millipede/Backend/`. A target supplies the rest: its registers and their
-convention, its selector and encoder, and its models. `Millipede.Target.Target` lists the
-toolchains built.
+operating system: the toolchain, the data the compiler runs, and the machine model, the trusted
+semantics that the headline theorem runs from the state the loader gives. `Driver.compileUnit`
+and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists the toolchains built.
 -/
 
 @[expose] public section
@@ -139,10 +130,9 @@ structure Target where
 namespace Backend
 
 /-- The cost model of every target, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type the function being
-compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
-entry, exit and the moves of its arguments. The build checks that the code of every function is
-no longer than this allows for one pass over its body. -/
+`64 + 16 * words` instructions, where `words` is the most words of any type the function names,
+and each call 128 for its entry, exit and argument moves. The build checks every function's code
+against it. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
 

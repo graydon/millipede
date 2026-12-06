@@ -7,14 +7,10 @@ public import Millipede.Backend.Encoding
 # The RISC-V 64 encoder
 
 Every instruction of the subset is one 32-bit word, little-endian in memory. The encoder gives the
-word of one machine instruction, `MachInstr`, which is an `Instr` whose branches and calls carry
-a byte offset from the instruction's own address in place of a label or a symbol.
-
-Each instruction has one form: a fixed pattern of bits and a shape, one of the base formats R, I,
-S, B, U and J of RISC-V or the I format of a shift by six bits. The word of an instruction is the
-pattern with the fields placed in it, the S, B and J formats scattering their immediates as the
-specification lays them out. `encode` refuses a label, a symbolic branch or call, and an
-immediate or offset that its field cannot hold.
+word of one machine instruction, `MachInstr`, whose branches and calls carry a byte offset in
+place of a label or symbol: the pattern of its form with the fields placed as its shape says, one
+of the formats R, I, S, B, U and J or the I format of a six-bit shift. `encode` refuses a label,
+a symbolic branch or call, and a number its field cannot hold.
 -/
 
 @[expose] public section

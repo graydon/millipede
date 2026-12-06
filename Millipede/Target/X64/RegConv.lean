@@ -10,15 +10,10 @@ The System V convention on x86-64 passes the first six argument words in `rdi`, 
 `rcx`, `r8` and `r9` and returns up to two result words in `rax` and `rdx`. A call keeps `rbx`,
 `rbp`, `rsp` and `r12` to `r15`, and may destroy every other general-purpose register.
 
-The allocator may assign every register except `rsp`, `rbp`, `r10` and `r11`. The stack and frame
-pointers hold the frame, and the selector keeps `r10` and `r11` as the scratch registers of its
-patterns, so the selector refuses an allocation that assigns any of the four. A division or a
-shift by a register needs `rax`, `rdx` or `rcx`, and the selector saves and restores them around
-such a pattern, so they stay allocatable.
-
-The argument registers come first in the order of preference, so a parameter can stay in the
-register it arrives in, and the callee-saved registers come last, so a function that makes no
-call saves none of them.
+The allocator may assign every register except `rsp`, `rbp` and the selector's scratch registers
+`r10` and `r11`. A division or a shift by a register needs `rax`, `rdx` or `rcx`, which the
+selector saves around the pattern, so they stay allocatable. The argument registers come first in
+the order of preference and the callee-saved registers last.
 -/
 
 @[expose] public section

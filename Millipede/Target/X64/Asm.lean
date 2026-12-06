@@ -6,16 +6,13 @@ public import Millipede.Backend.Asm
 /-!
 # The x86-64 assembler
 
-The assembler gives the bytes of one function from its instructions. It resolves each jump to a
-label of the function into an offset, choosing the two-byte form of every jump whose target is in
-reach. It turns each call of a symbol into a `call rel32`, and each `leaSym` into a
-`lea dst, [rip + disp32]`, whose field the linker patches through a relocation.
+The assembler gives the bytes of one function. It resolves each jump to a label into an offset,
+with the two-byte form when the target is in reach, and turns each call and `leaSym` into a
+`call rel32` or `lea dst, [rip + disp32]` whose field the linker patches.
 
-The layout starts with every jump in its short form and grows, round after round, each jump
-whose target is out of reach of the short form. Offsets are measured from the jump's own first
-byte, so growing a jump only moves other targets further away, and a jump that does not fit never
-fits again. The rounds stop when none changes, and every jump then has the form `encode` chooses
-for its final offset, which `assemble` checks as it emits the bytes.
+The layout starts with every jump short and grows, round after round, each jump whose target is
+out of reach. Growing a jump only moves other targets further away, so the rounds stop when none
+changes, and every jump then has the form `encode` chooses, which `assemble` checks.
 -/
 
 @[expose] public section
@@ -212,10 +209,8 @@ def AsmOut.holds (out : AsmOut) (instrs : List Instr) : Bool :=
     decide (out.labels.map (·.label)).Nodup
 
 /-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
-relocation for each call and `leaSym`. A label defined twice, a jump to an undefined label and
-an instruction without an encoding are errors. The result is checked with `AsmOut.holds`, and a
-result that fails the check is an error, so every function assembled holds its instructions, as
-`assemble_holds` says. -/
+relocation for each call and `leaSym`. The result is checked with `AsmOut.holds`, so every
+function assembled holds its instructions, as `assemble_holds` says. -/
 def assemble (instrs : List Instr) : Except String AsmOut :=
   match assembleUnchecked instrs with
   | .error message => .error message

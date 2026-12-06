@@ -5,11 +5,9 @@ public import Millipede.Target.X64.Encode
 /-!
 # The x86-64 decoder
 
-The decoder reads one machine instruction from the front of a list of bytes: the prefixes, then
-the opcode, then the operand bytes the opcode calls for. It refuses a byte sequence outside the
-subset, so the semantics in `Millipede.Target.X64.Sem` is stuck on it. It reads the pairs that
-`div`, which clears `edx` first, and `setcc`, which zero-extends the byte it sets, encode to as
-one instruction, and of the forms that address memory relative to `rip` it reads only `lea`.
+The decoder reads one machine instruction from the front of a list of bytes: the prefixes, the
+opcode and its operand bytes. It refuses bytes outside the subset, so the semantics is stuck on
+them, and reads the pairs that `div` and `setcc` encode to as one instruction.
 -/
 
 @[expose] public section

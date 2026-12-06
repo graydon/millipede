@@ -5,17 +5,13 @@ public import Millipede.Compile.Syscall
 /-!
 # Linux system calls on a register machine
 
-The model of a Linux system call that the machine semantics of a target makes at its trap
-instruction, written once for every target whose kernel takes the number in one register and
-the arguments in others. The call reads its number and as many argument registers as it takes,
-reads and writes memory as the shared `SyscallSpec` says, the oracle answers it, and its result
-goes back to the target's result register. The kernel keeps every other register.
+The model of a Linux system call made at a target's trap instruction, for a kernel that takes
+the number in one register and the arguments in others. The call reads and writes memory as the
+shared `SyscallSpec` says, the oracle answers it, and the kernel keeps every other register.
 
-Core and every level down to Lin name a system call by its number on x86-64, so a trace means the
-same on every target. AArch64 and RISC-V Linux number their calls by the kernel's generic table,
-`genericNumber`, so their selectors put the generic number in the number register, and their
-models record the event under the x86-64 number, which `genericCanonical` gives back. Only
-`read`, `write`, `exit` and `exit_group` are modelled, and any other number is stuck.
+Every level down to Lin names a system call by its x86-64 number. AArch64 and RISC-V number their
+calls by the kernel's generic table, `genericNumber`, and their models record the event under the
+x86-64 number, which `genericCanonical` gives back.
 -/
 
 @[expose] public section

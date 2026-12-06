@@ -5,11 +5,9 @@ public import Std.Tactic.Do
 /-!
 # Fixed-width instruction encodings
 
-The pieces of an encoder and decoder that instruction sets of 32-bit little-endian words share.
-An instruction set lists its forms in a `FormTable`, each form a pattern of fixed bits under a
-mask, with its fields in the bits the mask leaves out. `FormTable.find?_eq` says that when no two
-forms of the table can match one word, which `decide` checks on the patterns, the form found for
-a word that holds a form's pattern is that form.
+The pieces of an encoder and decoder that instruction sets of 32-bit words share. A `FormTable`
+lists the forms, each a pattern of fixed bits under a mask. `FormTable.find?_eq` says that when no
+two forms match one word, which `decide` checks, the form found for a word is the one it holds.
 -/
 
 @[expose] public section

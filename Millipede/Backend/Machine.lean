@@ -5,10 +5,9 @@ public import Millipede.Compile.Syscall
 /-!
 # What a fixed-width machine runs against
 
-The environment of a machine model whose instructions are four bytes, written once for AArch64
-and RISC-V: the executable regions, the system-call model and the oracle, and the fetch of an
-instruction's bytes, which is stuck when the program counter is not a multiple of four or a byte
-is not executable.
+The environment of a machine whose instructions are four bytes, and the fetch of an instruction's
+bytes, which is stuck when the program counter is not a multiple of four or a byte is not
+executable.
 -/
 
 @[expose] public section

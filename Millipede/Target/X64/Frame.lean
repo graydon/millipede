@@ -7,10 +7,9 @@ public import Millipede.Backend.Frame
 /-!
 # The x86-64 frame model
 
-The frame of one activation of a function on x86-64 is the generic layout of `Backend.Frame`,
-whose record at the top holds the return address that `call` pushed and the caller's `rbp`. The
-prologue `push rbp; mov rbp, rsp` keeps the frame-pointer chain and then pushes the callee-saved
-registers the function writes, and the body addresses every part of the frame from `rsp`.
+The frame on x86-64 is the generic layout of `Backend.Frame`, whose record holds the return
+address `call` pushed and the caller's `rbp`. The prologue `push rbp; mov rbp, rsp` then pushes
+the callee-saved registers the function writes.
 -/
 
 @[expose] public section

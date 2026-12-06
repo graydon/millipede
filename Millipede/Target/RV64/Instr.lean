@@ -7,15 +7,9 @@ public import Millipede.Compile.FlatSyntax
 # RISC-V 64 instructions
 
 The subset of RV64IM instructions that the selector emits, with symbolic branch targets and call
-symbols. Every instruction works on 64-bit registers except the loads and stores of fewer bytes,
-and none is compressed, so every instruction is one 32-bit word. The encoder in
-`Millipede.Target.RV64.Encode` gives the word of each instruction, and the semantics in
-`Millipede.Target.RV64.Sem` gives its effect.
-
-Register `zero` reads as 0 and ignores writes, and every one of the 32 register numbers names a
-register, so a register field has one meaning in every operand position. An immediate is a
-signed number, as the instruction sign-extends it, and the encoder refuses one its field cannot
-hold.
+symbols, on 64-bit registers except the loads and stores of fewer bytes, none compressed. Register
+`zero` reads as 0 and ignores writes, and an immediate is a signed number, as the instruction
+sign-extends it.
 -/
 
 @[expose] public section

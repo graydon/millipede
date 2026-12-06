@@ -7,25 +7,15 @@ public import Millipede.Backend.SelectKit
 /-!
 # Instruction selection for RISC-V 64
 
-`select` translates one Lin function after register allocation into RISC-V instructions. It lays
-out the frame with `Frame.ofFn`, emits the prologue, and then gives each Lin instruction a
-machine sequence from a fixed set of patterns. It refuses a function with a message that names
-the construct when the function falls outside the patterns, such as a location that register
-allocation may not assign or a call with more than two result words.
+`select` translates one allocated Lin function into RISC-V instructions, a fixed pattern per Lin
+instruction, and refuses with a message a function outside the patterns. The prologue, calls,
+system calls and returns are the shared patterns of `Backend.SelKit`. The others bring operands
+into registers, `t5` and `t6` for those not in one and `zero` for 0, compute in the destination's
+register or `t5`, and store a result bound for memory.
 
-The prologue, calls, system calls and returns are the shared patterns of `Backend.SelKit`. The
-others bring their operands into registers, `t5` and `t6` for those that are not in one and
-`zero` for the constant 0, compute in the destination's register or in `t5`, and store a result
-whose destination is in memory.
-
-Loads, stores and `addi` take a signed 12-bit offset, so a word of the frame at an offset of 2048
-or more is addressed through `t4`, which the pattern sets to `sp` plus the offset just before the
-access, and `sp` moves by such an amount through `t4` too. A constant is built in a register with
-one `addi` when it fits 12 bits, `lui` and `addi` when it fits 32, and otherwise eleven bits at a
-time with `slli` and `addi`.
-
-Lin divides by zero to 0, where `divu` gives all ones and `remu` the dividend, so the patterns of
-division and remainder multiply the machine's result by whether the divisor is nonzero.
+A frame word at an offset of 2048 or more is addressed through `t4`, set to `sp` plus the offset.
+Lin divides by zero to 0, where `divu` gives all ones and `remu` the dividend, so those patterns
+multiply the machine's result by whether the divisor is nonzero.
 -/
 
 @[expose] public section

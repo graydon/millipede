@@ -5,22 +5,15 @@ public import Millipede.Compile.LinSyntax
 /-!
 # The frame layout
 
-The frame of one activation of a function on the machine stack, as a selector lays it out. The
-layout is the same on every target that keeps a frame-pointer chain with a 16-byte record of the
-caller's frame pointer and the return address at the top of the frame, which x86-64 and AArch64
-both do, so it is written once here and each target's selector reads its offsets.
+The frame of one activation of a function on the machine stack, written once for every target
+that keeps a frame-pointer chain with a 16-byte record of the caller's frame pointer and the
+return address at the top of the frame. From the highest address down, a frame holds that record,
+the callee-saved registers the function writes, padding, the data block, the spill slots, the
+selector's save slots and the outgoing stack arguments. While the body runs the stack pointer is
+fixed and 16-byte aligned, so every part of the frame is at a constant offset from it.
 
-The stack grows down, and a frame holds, from the highest address to the lowest, the record of
-the caller's frame pointer and the return address, the callee-saved registers the function
-writes, padding, the data block, the spill slots, the selector's save slots and the outgoing
-stack arguments of the calls the function makes. While the body runs the stack pointer is fixed
-and 16-byte aligned, so every call in the body is made with an aligned stack and every part of
-the frame is addressed from the stack pointer at a constant offset.
-
-A target computes a `Frame` from a Lin function after register allocation, and
-`Frame.stackBytes` is the stack one call occupies, the number the stack bound of a program adds
-up along its calls. `Frame.layout` computes it for a target whose selector keeps its save slots
-for system calls only, from what the target's `FrameConv` says of its registers.
+`Frame.stackBytes` is the stack one call occupies, which the stack bound of a program adds up
+along its calls. `Frame.layout` computes a frame from what the target's `FrameConv` says.
 -/
 
 @[expose] public section

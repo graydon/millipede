@@ -10,12 +10,9 @@ public import Millipede.Backend.LinuxSyscall
 # The patterns a selector for a load-store machine shares
 
 The parts of selection that AArch64 and RISC-V write alike, over what a target supplies as a
-`SelKit`: its convention, its moves between spots, the code that saves and restores a register in
-a frame slot, and the code of its frame record, call and system call. A Lin location becomes a
-spot, a register or a word of the frame at an offset from the stack pointer. Calls, system calls,
-returns and the function's entry move several words at once with `parallelMoveGo`, breaking each
-cycle of moves with the first scratch register. The target writes the patterns of the other
-instructions itself.
+`SelKit`. A Lin location becomes a spot, a register or a frame word at an offset from the stack
+pointer. Calls, system calls, returns and the entry move words with `parallelMoveGo`, breaking
+cycles with the first scratch register. The target writes the other patterns itself.
 -/
 
 @[expose] public section
@@ -144,11 +141,10 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
     kit.moveTo (.slot (8 * i)) src
   return stackArgCode ++ argCode ++ [kit.call sym] ++ resultCode
 
-/-- The pattern of a system call, whose number must be a constant that the machine model supports
-with as many arguments as the call passes. The registers of `saveOrder` other than the
-destination are kept in their save slots, the arguments move to their registers as one parallel
-move, and after the trap the result goes to the destination while the saved registers come
-back. -/
+/-- The pattern of a system call, whose number must be a constant the model supports. The
+registers of `saveOrder` other than the destination go to their save slots, the arguments move
+as one parallel move, and after the trap the result goes to the destination and the saved
+registers come back. -/
 def selectSyscall (ctx : SelCtx R) (args : List (Src (Spot R))) (dst : Spot R) :
     Except String (List I) := do
   let number ← match args.head? with

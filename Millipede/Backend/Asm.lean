@@ -5,10 +5,8 @@ public import Millipede.Object.Obj
 /-!
 # Assembled functions
 
-What a target's assembler gives for one function, whatever the instruction set: the function's
-bytes, the relocations its calls and address computations ask for, and the offset of each label
-and instruction. `Millipede.Backend.Emit` places the assembled functions of a module in one
-object, and each target's proofs read the offsets to find an instruction's bytes.
+What a target's assembler gives for one function: its bytes, the relocations its calls and
+address computations ask for, and the offset of each label and instruction.
 -/
 
 @[expose] public section
@@ -64,10 +62,8 @@ def allDistinct {α : Type} [BEq α] : List α → Bool
   | [] => true
   | a :: rest => !rest.contains a && allDistinct rest
 
-/-- What the assembler of a target whose instructions all take the same number of bytes needs:
-the bytes each instruction of a function takes, which label one defines, the machine
-instructions one stands for at an offset, the encoder, and the relocation one asks for. This is
-data, one value per target. -/
+/-- What the assembler of a target whose instructions all take the same number of bytes needs.
+This is data, one value per target. -/
 structure FixedAsm (I M : Type) where
   /-- the target's name, for messages -/
   name : String

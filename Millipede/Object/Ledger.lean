@@ -6,15 +6,10 @@ public import Std.Tactic.Do
 # The ledger
 
 The ledger is a text file the compiler writes next to each executable, which says what a reader
-must trust to believe that the executable behaves as its source does. It names the program, the
-system calls and C functions the program calls, each trusted model with the evidence that backs
-it, the theorem that covers the executable's bytes, the entry code and the theorems that run it,
-the stack and instruction bounds, and every assumption about the world stronger than what every
-run of the real system satisfies.
-
-The driver fills a `Ledger` from what the build decided and `Ledger.render` gives its text, one
-entry per line, so that two ledgers compare with `diff`. A bound or a theorem the build could not
-establish is written as absent rather than left out, so the ledger always shows what is missing.
+must trust to believe that the executable behaves as its source does: the trusted models with
+their evidence, the theorem that covers the executable's bytes, the entry code, the bounds, and
+every assumption about the world. `Ledger.render` gives its text one entry per line, so two
+ledgers compare with `diff`, and writes what the build could not establish as absent.
 -/
 
 @[expose] public section

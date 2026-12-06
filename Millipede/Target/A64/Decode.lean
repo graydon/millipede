@@ -5,10 +5,8 @@ public import Millipede.Target.A64.Encode
 /-!
 # The AArch64 decoder
 
-The decoder reads one machine instruction from a word. It finds the form of `Form.table` whose
-pattern the word holds in the bits the form fixes, and reads the form's fields. A word that no
-form matches, or whose field holds a value the subset does not have, decodes to nothing, so the
-semantics in `Millipede.Target.A64.Sem` is stuck on it.
+The decoder finds the form of `Form.table` whose pattern a word holds and reads its fields. A word
+that no form matches, or whose field holds a value the subset lacks, decodes to nothing.
 -/
 
 @[expose] public section

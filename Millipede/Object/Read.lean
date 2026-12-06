@@ -6,15 +6,11 @@ public import Millipede.Object.Loader
 # ELF reader
 
 The reader gives the `Obj.Object` of an ELF64 relocatable file for x86-64, AArch64 or RISC-V 64,
-so that Millipede's linker can take objects from disk. It reads the loaded sections, which have
-the `SHF_ALLOC` flag and contents or zero-initialised space, the symbol table and the relocations
-of the loaded sections, and it ignores every other section. It refuses a symbol of a kind the
-linker does not know, such as a common or absolute symbol, and a relocation of a type the writer
-does not emit for the file's machine, and it drops the symbols of source files and of sections
-that are not loaded.
-
-The writer puts the local symbols first, makes every import global and groups the relocations by
-section, so reading what it writes gives the object in that form, `normalize`, as
+so that Millipede's linker can take objects from disk. It reads the sections with the `SHF_ALLOC`
+flag, the symbol table and their relocations, and ignores every other section. It refuses a
+symbol of a kind the linker does not know and a relocation type the writer does not emit, and
+drops the symbols of source files and of sections that are not loaded. Reading what the writer
+writes gives the object in the writer's form, `normalize`, as
 `readRelocatable_relocatableBytes` proves for every well-formed object.
 -/
 
