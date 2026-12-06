@@ -55,7 +55,7 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
     (h : ParamClass.ofTy width i ty = .ok cls) :
     (cls = .none ∧ ty = .unit) ∨
     (∃ size, cls = .word size ∧ Lower.Ty.holdsRef ty = false ∧ ty.size width = size ∧
-      size ≤ 8 ∧ ∀ ex t, ty ≠ .ref ex t) ∨
+      size ≤ 8 ∧ Ty.isByRef ty = false) ∨
     (∃ ex target, cls = .ref ∧ ty = .ref ex target ∧ Lower.Ty.holdsRef target = false) ∨
     (∃ ex elem, cls = .slice ∧ ty = .slice ex elem ∧ Lower.Ty.holdsRef elem = false) := by
   have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
@@ -63,7 +63,7 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
   split at h
   · cases h; exact .inl ⟨rfl, rfl⟩
   · cases h; rename_i s
-    refine .inr (.inl ⟨_, rfl, rfl, rfl, ?_, by simp⟩)
+    refine .inr (.inl ⟨_, rfl, rfl, rfl, ?_, rfl⟩)
     cases s <;> simp [Scalar.bytes, bytes8]
   · split at h <;> cases h
     exact .inr (.inr (.inl ⟨_, _, rfl, rfl, Bool.eq_false_iff.2 ‹_›⟩))
@@ -72,7 +72,8 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
   · split at h; · cases h
     dsimp only at h
     split at h <;> cases h
-    exact .inr (.inl ⟨_, rfl, Bool.eq_false_iff.2 ‹_›, rfl, by omega, fun _ _ h => by simp_all⟩)
+    refine .inr (.inl ⟨_, rfl, Bool.eq_false_iff.2 ‹_›, rfl, by omega, ?_⟩)
+    rename_i t _ _ _ _ _ _; cases t <;> simp_all [Ty.isByRef]
 
 /-- What the code of one argument starts from: the states are related, and the atom has the
 checked type and a value. Proof-only evidence. -/
@@ -199,7 +200,7 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
       refine ⟨fst₁, found.reach, found.fresh, fun op h n e => found.below n (by
         simp at h; subst h e; simp [srcSlots]), ?_⟩
       cases ty <;> cases v <;> simp only [wordOf, reduceCtorEq, Option.some.injEq] at word
-      case ref.ref ex t _ => exact absurd rfl (notRef ex t)
+      case ref.ref => simp [Ty.isByRef] at notRef
       rename_i s s' n; obtain rfl := word
       simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at admits
       obtain ⟨rfl, lt⟩ := admits
