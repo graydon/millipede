@@ -18,6 +18,9 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+variable {width : Width} {run : Run width} {scope : Scope} {nv : Var} {dest : Dest}
+  {fst₀ fst fstB : Flat.State width.bits}
+
 /-! ## The lowered `let` -/
 
 /-- How the type checker sees a `let`: the bound term's type, which is the variable's whenever it
@@ -102,9 +105,8 @@ structure LetHome {width : Width} (run : Run width) (scope : Scope) (alloc a₂ 
 
 /-- A home in slots or nowhere: its code does nothing, and a home in the data block: its code puts
 the address of the home's bytes in a new slot. Either way the home is a `LetHome`. -/
-theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : Core.State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {nv : Var} {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc} (writable : nv.writable = true)
+theorem letHome {alloc : Alloc} {st : Core.State} (inv : Inv run scope alloc st fst)
+    {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc} (writable : nv.writable = true)
     (shape : HomeShape scope.width nv.ty alloc nv.home hc hd a₂)
     (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst', Reaches run.flat hc fst fst' ∧ OnlyFresh alloc fst fst' ∧
@@ -205,9 +207,7 @@ theorem letHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
 
 /-- What a term that writes a fresh destination above `a` leaves alone, from a later allocation
 state, it leaves alone as a term that writes no destination, from `a`. -/
-theorem Keeps.fromFresh {width : Width} {run : Run width} {scope : Scope} {a b : Alloc}
-    {ty : Option Ty} {dest : Dest} {fst₀ fst : Flat.State width.bits}
-    (h : Keeps run scope b ty dest fst₀ fst)
+theorem Keeps.fromFresh {a b : Alloc} {ty : Option Ty} (h : Keeps run scope b ty dest fst₀ fst)
     (grows : Alloc.Grows a b) (slots : ∀ n ∈ destSlots dest, a.nextSlot ≤ n)
     (bytes : ∀ t cell, ty = some t → destCell fst₀ t dest = some cell → ∀ s,
       cell.span width = some s → 0 < s.len → run.dataAddr + a.dataTop ≤ s.addr) :
@@ -224,36 +224,24 @@ theorem Keeps.fromFresh {width : Width} {run : Run width} {scope : Scope} {a b :
 
 /-- What a term leaves alone in a scope it leaves alone in the scope with one more variable, which
 asks it to keep less. -/
-theorem Keeps.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc} {nv : Var}
-    {ty : Option Ty} {dest : Dest} {fst₀ fst : Flat.State width.bits}
-    (h : Keeps run scope a ty dest fst₀ fst) : Keeps run (scope.push nv) a ty dest fst₀ fst where
+theorem Keeps.push {a : Alloc} {ty : Option Ty} (h : Keeps run scope a ty dest fst₀ fst) :
+    Keeps run (scope.push nv) a ty dest fst₀ fst where
   slots n below cells notDest := h.slots n below (fun c hc hn => cells c (by
     rw [cellsOf_push]; exact List.mem_cons_of_mem _ hc) hn) notDest
   bytes addr lo hi cells notDest := h.bytes addr lo hi (fun c hc t ht => cells c (by
     rw [cellsOf_push]; exact List.mem_cons_of_mem _ hc) t ht) notDest
 
 /-- A place destination's root is a cell of the scope. -/
-theorem DestOk.root {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {path : Path}
+theorem DestOk.root {alloc : Alloc} {ty : Ty} {path : Path}
     (h : DestOk run scope alloc fst ty dest (.place path)) :
     path.root < (cellsOf run scope).length := by
   have place := h.place path rfl
-  cases dest with
-  | slot n | pair n | none =>
-    obtain ⟨-, c, hc, -⟩ := place
-    exact (cellAt_index hc).1
-  | mem a o =>
-    have home := place.1
-    unfold homeIn pathHome at home
-    split at home
-    · next hc => exact (cellAt_index hc).1
-    · simp at home
+  cases dest <;> simp only [homeIn, pathHome] at place <;> (try split at place) <;> grind [cellAt]
 
 /-- A destination in a scope is one in the scope with one more variable whose storage lies above
 the allocation state: its slots and bytes are not the variable's, and a place's home is the
 same, because the variable is newer than every place's root. -/
-theorem DestOk.push {width : Width} {run : Run width} {scope : Scope} {a : Alloc} {nv : Var}
-    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
+theorem DestOk.push {a : Alloc} {ty : Ty} {target : Target}
     (h : DestOk run scope a fst ty dest target)
     (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, a.nextSlot ≤ n)
     (bytes : ∀ off, nv.home = .frame off → a.dataTop ≤ off) :
@@ -299,16 +287,6 @@ theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
     List.getElem?_cons_succ] at h ⊢
   split at h <;> (try split at h) <;> simp_all <;> (subst h; simp)
 
-/-- The checker's context with a `let`'s variable describes the scope with it. -/
-theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
-    (writable : Bool) (binder : Check.Binder) :
-    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
-  width := h.width
-  vars := by simp [Scope.push, Check.Ctx.push, h.vars]
-  inLoop := h.inLoop
-  result := h.result
-  resultClass := h.resultClass
-
 /-! ## Leaving a `let` -/
 
 /-- What the code of a `let` before its body did, from the `let`'s state `fst` to the body's
@@ -326,8 +304,7 @@ structure LetPrefix {width : Width} (run : Run width) (scope : Scope) (before in
 
 /-- A body's finish in the scope with a `let`'s variable is the `let`'s finish in its own scope
 once the variable is dropped, when the body's value holds no reference to the variable. -/
-theorem Finish.leaveLet {width : Width} {run : Run width} {scope : Scope} {before inBody : Alloc}
-    {nv : Var} {fst fstB : Flat.State width.bits} {ty : Option Ty} {dest : Dest} {target : Target}
+theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty} {target : Target}
     {out : Core.Outcome} {o : Flat.Outcome width.bits}
     (pre : LetPrefix run scope before inBody nv fst fstB)
     (destOk : ∀ t, ty = some t → DestOk run scope before fst t dest target ∧
@@ -472,11 +449,8 @@ theorem letIn_sim (width : Width) (escape : LetEscape.Statement) {ty : Ty} {boun
               absurd hn' ((home.dest.fresh rfl).1 n (destReads_slots hn).1 cell hc))
             (destReads_slots hn).2)
           unitImp (fun cell hc => holdsB _ cell htB hc)
-      have down : Borrow.NoAlias.pointsDown (stB.push v) = true := by
-        have := soundLet ⟨body, stB.push v⟩ (List.mem_cons_of_mem _ (List.mem_append_right _
-          (visits_self _ _ _)))
-        simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true] at this
-        exact this.1
+      have down := ((Bool.and_eq_true _ _).mp (soundLet ⟨body, stB.push v⟩
+        (List.mem_cons_of_mem _ (List.mem_append_right _ (visits_self _ _ _))))).1
       have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=
         (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
       -- the `let`'s destination is the body's

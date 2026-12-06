@@ -168,18 +168,6 @@ theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} 
       MonadExceptOf.throw, bind, Except.bind]
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
-/-- How the borrow checker sees a loop: its body in the context with the counter bound, with the
-levels the loop uses live after it. -/
-theorem borrowed_loop {chk : Checked} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    (h : ∃ result, Borrow.borrowExp chk.ctx chk.loans chk.liveAfter (.loop ty lo hi limit body) =
-      .ok result) :
-    ∃ result, Borrow.borrowExp ((chk.ctx.push (.scalar ty) .counter).withLoop true) chk.loans
-      (chk.liveAfter ++ Borrow.usedLevels chk.ctx (.loop ty lo hi limit body)) body = .ok result := by
-  obtain ⟨result, h⟩ := h
-  simp only [Borrow.borrowExp, except_bind_ok] at h
-  obtain ⟨-, -, -, -, r, body, -⟩ := h
-  exact ⟨r, by rw [Borrow.borrowExp_inLoop]; exact body⟩
-
 /-! ## The body's scope -/
 
 /-- `Inv` does not read whether the code is inside a loop. -/
@@ -189,13 +177,6 @@ theorem Inv.withLoop {width : Width} {run : Run width} {scope : Scope} {alloc : 
   { inv with
     allocated := ⟨inv.allocated.slots, inv.allocated.hidden, inv.allocated.data,
       inv.allocated.top⟩ }
-
-/-- `Keeps` does not read whether the code is inside a loop. -/
-theorem Keeps.withLoop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {ty : Option Ty} {dest : Dest} {fst₀ fst : Flat.State width.bits}
-    (h : Keeps run scope alloc ty dest fst₀ fst) (b : Bool) :
-    Keeps run { scope with inLoop := b } alloc ty dest fst₀ fst :=
-  ⟨h.slots, h.bytes⟩
 
 /-- What a term in the scope of one more variable leaves alone it leaves alone in the outer scope,
 from an earlier allocation state below the variable's storage. -/
@@ -226,12 +207,6 @@ theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Al
     (second : Keeps run scope alloc none .none fst₁ fst₂) :
     Keeps run scope alloc none .none fst₀ fst₂ :=
   first.trans second (Alloc.Grows.refl _) (by simp [destReads])
-
-/-- Writing a slot from the first free slot on keeps what every term keeps. -/
-theorem Keeps.setFresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst : Flat.State width.bits} {n : Nat} (above : alloc.nextSlot ≤ n) (value : Word width.bits) :
-    Keeps run scope alloc none .none fst { fst with frame := fst.frame.set n value } :=
-  (OnlyFresh.set above value).keeps
 
 /-! ## A loop's value -/
 
@@ -382,15 +357,22 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   /-- the upper bound is below `2 ^ 64` -/
   upper : r.upper < 2 ^ 64
 
-/-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
-structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fst : Flat.State width.bits) : Prop where
+/-- What holds in a state `fst` of an iteration whose counter is `i`, in a scope with an
+allocation state and a Core state. This is proof-only evidence. -/
+structure LoopRun.At {width : Width} (r : LoopRun width) (scope : Scope) (alloc : Alloc) (i : Nat)
+    (st : Core.State) (fst : Flat.State width.bits) : Prop where
   /-- the states are related -/
-  inv : Inv r.run r.low.scope r.low.before st fst
+  inv : Inv r.run scope alloc st fst
+  /-- the loop's code so far kept what every term keeps -/
+  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fst
   /-- the counter's slot holds the counter -/
   counter : fst.frame.slots r.code.counter = BitVec.ofNat width.bits i
   /-- the bound's slot holds the upper bound -/
   bound : fst.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
+
+/-- The states at the head of an iteration whose counter is `i`. This is proof-only evidence. -/
+structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
+    (fst : Flat.State width.bits) : Prop extends r.At r.low.scope r.low.before i st fst where
   /-- the counter is below `2 ^ 64` -/
   small : i < 2 ^ 64
   /-- the iterations from here give the loop's outcome -/
@@ -398,66 +380,14 @@ structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : Core.
   /-- every visit of them is sound -/
   sound : ∀ visit ∈ Borrow.NoAlias.visitIterate r.visitStep r.step (r.upper - i) i st,
     visit.sound width
-  /-- the code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fst
 
 /-- How the whole loop finishes when the Flat `loop`'s body ends with `o`. -/
 def LoopRun.done {width : Width} (r : LoopRun width) (o : Flat.Outcome width.bits) : Prop :=
   Finish r.run r.low.scope r.low.before (some .unit) r.low.dest r.target r.fst r.out
     (blockExit (loopExit o))
 
-/-- The slots of the loop's bounds, counter and test are above the cells' slots. -/
-theorem LoopRun.Ok.slotsAbove {width : Width} {r : LoopRun width} (ok : r.Ok) :
-    r.low.before.nextSlot ≤ r.code.afterHi.nextSlot :=
-  ((grows_atomOperand _ _ _ _ _ ok.code.lo).trans (grows_atomOperand _ _ _ _ _ ok.code.hi)).slots
-
-/-- The test of an iteration's head puts whether the counter is below the bound in the test's
-slot, changing only that fresh slot. -/
-theorem LoopRun.Head.test {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) :
-    Reaches r.run.flat (.bin r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)) fst
-      { fst with frame := (fst.frame.set r.code.test (if i < r.upper then 1 else 0)) } := by
-  simpa only [Flat.BinOp.eval, Flat.Operand.eval, head.counter, head.bound, BitVec.toNat_ofNat,
-    ok.bits, Nat.mod_eq_of_lt head.small, Nat.mod_eq_of_lt ok.upper] using
-    Reaches.bin (ctx := r.run.flat) fst r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)
-
-/-- An iteration whose counter has reached the bound leaves the loop by `br 1`, and the loop
-finishes with `()` as Core's does. -/
-theorem LoopRun.Head.exit {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (reached : r.upper ≤ i) :
-    ∃ o, Ends r.run.flat r.code.iteration fst o ∧ (∀ s, o ≠ .branch 0 s) ∧ r.done o := by
-  have out := head.iterate
-  rw [show r.upper - i = 0 by omega] at out
-  simp only [Exp.iterate, Option.some.injEq] at out
-  have test := head.test ok
-  simp only [show ¬ i < r.upper by omega, ite_false] at test
-  have fresh : r.low.before.nextSlot ≤ r.code.test :=
-    show _ ≤ r.code.afterHi.nextSlot + 2 by have := ok.slotsAbove; omega
-  refine ⟨.branch 1 _, Ends.seqs_cons test (Ends.seqs_stop (Ends.ite_false (by
-    simp [Flat.Operand.eval]) (Ends.br _ 1)) (by simp)), by simp, ?_⟩
-  simp only [LoopRun.done, blockExit, loopExit, ← out]
-  exact finish_unit ((OnlyFresh.set fresh _).inv head.inv)
-    (head.keeps.then (Keeps.setFresh fresh _)) ok.dest
-
-/-! ## Entering an iteration -/
-
-/-- A run's first visit is the term's own. -/
-theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : Core.State) :
-    (⟨e, st⟩ : Borrow.NoAlias.Visit) ∈ Borrow.NoAlias.visits ctx e st := by
-  cases e <;> simp [Borrow.NoAlias.visits]
-
-/-- What holds once an iteration has bound its counter, in the state `fstS` before the body's
-code. This is proof-only evidence. -/
-structure LoopRun.Entered {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fst fstS : Flat.State width.bits) : Prop where
-  /-- the body's scope, with the counter bound to `i` -/
-  inv : Inv r.run r.bodyScope r.code.inBody (st.push (.scalar r.ty i)) fstS
-  /-- the loop's code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fstS
-  /-- the counter's slot holds the counter -/
-  counter : fstS.frame.slots r.code.counter = BitVec.ofNat width.bits i
-  /-- the bound's slot holds the upper bound -/
-  bound : fstS.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
+variable {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
+  {fst fstS fstB : Flat.State width.bits}
 
 /-- The body is lowered from an allocation state at or after the loop's three slots. -/
 theorem CounterHome.grows {width : Width} {ty : Scalar} {borrowed : Bool} {c : LoopCode}
@@ -470,7 +400,7 @@ theorem CounterHome.grows {width : Width} {ty : Scalar} {borrowed : Bool} {c : L
 
 /-- The three slots after the bounds' code are new, and the counter's home is allocated after
 them. -/
-theorem LoopRun.Ok.grows {width : Width} {r : LoopRun width} (ok : r.Ok) :
+theorem LoopRun.Ok.grows (ok : r.Ok) :
     Alloc.Grows r.low.before r.code.afterHi ∧ Alloc.Grows r.code.afterHi r.code.inBody ∧
       Alloc.Grows r.code.inBody r.code.afterBody :=
   ⟨(grows_atomOperand _ _ _ _ _ ok.code.lo).trans (grows_atomOperand _ _ _ _ _ ok.code.hi),
@@ -478,9 +408,48 @@ theorem LoopRun.Ok.grows {width : Width} {r : LoopRun width} (ok : r.Ok) :
       Alloc.Grows r.code.afterHi r.code.afterSlots).trans ok.code.home.grows,
     lowerExp_grows _ _ _ _ _ _ ok.code.body⟩
 
+/-- The test of an iteration's head puts whether the counter is below the bound in the test's
+slot, changing only that fresh slot. -/
+theorem LoopRun.Head.test (ok : r.Ok) (head : r.Head i st fst) :
+    Reaches r.run.flat (.bin r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)) fst
+      { fst with frame := (fst.frame.set r.code.test (if i < r.upper then 1 else 0)) } := by
+  simpa only [Flat.BinOp.eval, Flat.Operand.eval, head.counter, head.bound, BitVec.toNat_ofNat,
+    ok.bits, Nat.mod_eq_of_lt head.small, Nat.mod_eq_of_lt ok.upper] using
+    Reaches.bin (ctx := r.run.flat) fst r.code.test .ult (.slot r.code.counter) (.slot r.code.bound)
+
+/-- An iteration whose counter has reached the bound leaves the loop by `br 1`, and the loop
+finishes with `()` as Core's does. -/
+theorem LoopRun.Head.exit (ok : r.Ok) (head : r.Head i st fst) (reached : r.upper ≤ i) :
+    ∃ o, Ends r.run.flat r.code.iteration fst o ∧ (∀ s, o ≠ .branch 0 s) ∧ r.done o := by
+  have out := head.iterate
+  rw [show r.upper - i = 0 by omega] at out
+  simp only [Exp.iterate, Option.some.injEq] at out
+  have test := head.test ok
+  simp only [show ¬ i < r.upper by omega, ite_false] at test
+  have fresh : r.low.before.nextSlot ≤ r.code.test :=
+    show _ ≤ r.code.afterHi.nextSlot + 2 by have := ok.grows.1.slots; omega
+  refine ⟨.branch 1 _, Ends.seqs_cons test (Ends.seqs_stop (Ends.ite_false (by
+    simp [Flat.Operand.eval]) (Ends.br _ 1)) (by simp)), by simp, ?_⟩
+  simp only [LoopRun.done, blockExit, loopExit, ← out]
+  exact finish_unit ((OnlyFresh.set fresh _).inv head.inv)
+    (head.keeps.then (OnlyFresh.set fresh _).keeps) ok.dest
+
+/-! ## Entering an iteration -/
+
+/-- A run's first visit is the term's own. -/
+theorem visits_self (ctx : Core.Ctx) (e : Exp) (st : Core.State) :
+    (⟨e, st⟩ : Borrow.NoAlias.Visit) ∈ Borrow.NoAlias.visits ctx e st := by
+  cases e <;> simp [Borrow.NoAlias.visits]
+
+/-- What holds once an iteration has bound its counter, in the state `fstS` before the body's
+code, in the body's scope. -/
+abbrev LoopRun.Entered (r : LoopRun width) (i : Nat) (st : Core.State)
+    (fstS : Flat.State width.bits) : Prop :=
+  r.At r.bodyScope r.code.inBody i (st.push (.scalar r.ty i)) fstS
+
 /-- The counter's home is a `FreshHome` between the allocation state after the bounds and the
 one the body is lowered from. -/
-theorem LoopRun.Ok.freshHome {width : Width} {r : LoopRun width} (ok : r.Ok) :
+theorem LoopRun.Ok.freshHome (ok : r.Ok) :
     FreshHome r.run r.code.afterHi r.code.inBody (r.code.counterVar r.ty) := by
   obtain ⟨-, grows, body⟩ := ok.grows
   have fits := ok.fits
@@ -499,6 +468,16 @@ theorem LoopRun.Ok.freshHome {width : Width} {r : LoopRun width} (ok : r.Ok) :
     rw [inBody]; exact ⟨le, by rw [top, ok.scopeWidth]; exact Nat.le_refl _⟩
   · simp_all [LoopCode.counterVar]
 
+/-- The checker's context with one more variable describes the scope with it. -/
+theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
+    (writable : Bool) (binder : Check.Binder) :
+    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
+  width := h.width
+  vars := by simp [Scope.push, Check.Ctx.push, h.vars]
+  inLoop := h.inLoop
+  result := h.result
+  resultClass := h.resultClass
+
 /-- Writing bytes from the top of the data block on keeps what every term keeps. -/
 theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {fst : Flat.State width.bits} {addr : Nat} {data : List UInt8}
@@ -509,26 +488,22 @@ theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {allo
 
 /-- After the test of a head whose counter is below the bound, the code that stores the counter
 binds the counter's cell. -/
-theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
+theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     ∃ fstS, Reaches r.run.flat r.code.store
-      { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fst fstS := by
+      { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fstS := by
   obtain ⟨growsHi, -, -⟩ := ok.grows
-  have above := ok.slotsAbove
+  have above := ok.grows.1.slots
   have bits := ok.bits
   have fresh : r.low.before.nextSlot ≤ r.code.test := show _ ≤ r.code.afterHi.nextSlot + 2 by omega
   -- the test changes only its fresh slot
   have invT := ((OnlyFresh.set fresh (1 : Word width.bits)).inv head.inv).realloc
     (head.inv.allocated.grow growsHi)
-  have keepsT := head.keeps.then (Keeps.setFresh fresh (1 : Word width.bits))
+  have keepsT := head.keeps.then (OnlyFresh.set fresh (1 : Word width.bits)).keeps
   -- the counter's cell points nowhere, and the references below it still point down
-  have down : Borrow.NoAlias.pointsDown (st.push (.scalar r.ty i)) = true := by
-    obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
-    have sound := head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
-      simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]
-      exact .inl (visits_self _ _ _))
-    simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true] at sound
-    exact sound.1
+  obtain ⟨n, hn⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
+  have down := ((Bool.and_eq_true _ _).mp (head.sound ⟨r.body, st.push (.scalar r.ty i)⟩ (by
+    simp only [hn, Borrow.NoAlias.visitIterate, List.mem_append]
+    exact .inl (visits_self _ _ _)))).1
   have home := ok.code.home
   unfold CounterHome at home
   split at home
@@ -584,7 +559,7 @@ theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : C
     have := growsHi.top
     simp only [LoopCode.afterSlots] at offLe
     exact ⟨(invS.push ok.freshHome holds down).withLoop true,
-      (keepsT.then (Keeps.setFresh (show r.low.before.nextSlot ≤ a.nextSlot by omega) addr)).then
+      (keepsT.then (OnlyFresh.set (show r.low.before.nextSlot ≤ a.nextSlot by omega) addr).keeps).then
         (Keeps.writeAbove (data := bytes) (by omega)), counterF, by simp [fstF, tEq, head.bound]⟩
   · -- the counter stays in its slot
     obtain ⟨homeEq, storeEq, -⟩ := home
@@ -597,28 +572,14 @@ theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : C
 
 /-! ## Leaving an iteration -/
 
-/-- What holds once the body has run to `fstB` and left the Core state `st`, whose innermost cell
-is the counter's. This is proof-only evidence. -/
-structure LoopRun.Left {width : Width} (r : LoopRun width) (i : Nat) (st : Core.State)
-    (fstB : Flat.State width.bits) : Prop where
-  /-- the loop's scope, without the counter -/
-  inv : Inv r.run r.low.scope r.low.before st.pop fstB
-  /-- the loop's code so far kept what every term keeps -/
-  keeps : Keeps r.run r.low.scope r.low.before none .none r.fst fstB
-  /-- the counter's slot holds the counter -/
-  counter : fstB.frame.slots r.code.counter = BitVec.ofNat width.bits i
-  /-- the bound's slot holds the upper bound -/
-  bound : fstB.frame.slots r.code.bound = BitVec.ofNat width.bits r.upper
-
 /-- The body keeps the counter's slot, which is not writable, and the bound's, which no cell
 occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope. -/
-theorem LoopRun.Entered.leave {width : Width} {r : LoopRun width} {i : Nat} {st st' : Core.State}
-    {fst fstS fstB : Flat.State width.bits} {tyBody : Option Ty} (ok : r.Ok)
-    (head : r.Head i st fst) (ent : r.Entered i st fst fstS)
+theorem LoopRun.Entered.leave {st' : Core.State} {tyBody : Option Ty} (ok : r.Ok)
+    (head : r.Head i st fst) (ent : r.Entered i st fstS)
     (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
-      Inv r.run r.bodyScope r.code.inBody st' fstB) : r.Left i st' fstB := by
+      Inv r.run r.bodyScope r.code.inBody st' fstB) : r.At r.low.scope r.low.before i st'.pop fstB := by
   obtain ⟨growsHi, growsBody, -⟩ := ok.grows
-  have above := ok.slotsAbove
+  have above := ok.grows.1.slots
   have home := ok.freshHome
   have keeps : Keeps r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody tyBody .none
       fstS fstB := ⟨body.1.slots, body.1.bytes⟩
@@ -647,20 +608,14 @@ theorem LoopRun.Entered.leave {width : Width} {r : LoopRun width} {i : Nat} {st 
 /-! ## One iteration -/
 
 /-- The checker's context of the body describes the body's scope. -/
-theorem LoopRun.Ok.bodyAgrees {width : Width} {r : LoopRun width} (ok : r.Ok) :
-    Agrees r.bodyScope r.bodyCtx where
-  width := ok.agrees.width
-  vars := by
-    simp [LoopRun.bodyCtx, LoopCode.bodyScope, LoopCode.counterVar, Check.Ctx.withLoop,
-      Check.Ctx.push, Scope.push, ok.agrees.vars]
-  inLoop := rfl
-  result := ok.agrees.result
-  resultClass := ok.agrees.resultClass
+theorem LoopRun.Ok.bodyAgrees (ok : r.Ok) : Agrees r.bodyScope r.bodyCtx :=
+  let h := ok.agrees.push (.scalar r.ty) r.code.home false .counter
+  { width := h.width, vars := h.vars, inLoop := rfl, result := h.result
+    resultClass := h.resultClass }
 
 /-- An iteration's prefix, from its head to the body's code: the test, the branch that does not
 leave, and the store of the counter. -/
-theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
-    {fst fstS : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper)
+theorem LoopRun.Head.prefix (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper)
     (store : Reaches r.run.flat r.code.store { fst with frame := fst.frame.set r.code.test 1 } fstS)
     {rest : List Flat.Stmt} {out : Flat.Outcome width.bits}
     (ends : Ends r.run.flat (seqs (.block r.code.inner :: rest)) fstS out) :
@@ -676,8 +631,7 @@ theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : 
 
 /-- An iteration from a head whose counter is below the bound goes on to the next head when the
 body falls through or continues, and ends the loop as Core's does on `break` or `return`. -/
-theorem LoopRun.Head.next {width : Width} {r : LoopRun width} {i : Nat} {st : Core.State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
+theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     (∃ st' fst', Ends r.run.flat r.code.iteration fst (.branch 0 fst') ∧ r.Head (i + 1) st' fst') ∨
       ∃ o, Ends r.run.flat r.code.iteration fst o ∧ (∀ s, o ≠ .branch 0 s) ∧ r.done o := by
   obtain ⟨fstS, store, ent⟩ := head.enter ok below
@@ -719,15 +673,15 @@ theorem LoopRun.Head.next {width : Width} {r : LoopRun width} {i : Nat} {st : Co
         r.Head (i + 1) st' fst' := by
     intro fstB fueled ends body iterate' sound'
     have left := ent.leave ok head body
-    have fresh : r.low.before.nextSlot ≤ r.code.counter := ok.slotsAbove
+    have fresh : r.low.before.nextSlot ≤ r.code.counter := ok.grows.1.slots
     let next : Word width.bits := fstB.frame.slots r.code.counter + BitVec.ofNat width.bits 1
     refine ⟨stB.pop, { fstB with frame := fstB.frame.set r.code.counter next },
       head.prefix ok below store (Ends.seq_normal (ends ▸ block _ fueled rfl).2 (Ends.seqs_cons
         (Reaches.bin fstB r.code.counter .add (.slot r.code.counter) (.imm 1)) (Ends.br _ 0))),
-      (OnlyFresh.set fresh next).inv left.inv, by simp [next, left.counter, BitVec.ofNat_add_ofNat],
-      by simp [left.bound], by have := ok.upper; omega, by rwa [show r.upper - (i + 1) = n by omega],
-      by rwa [show r.upper - (i + 1) = n by omega],
-      left.keeps.then (Keeps.setFresh fresh next)⟩
+      ⟨(OnlyFresh.set fresh next).inv left.inv, left.keeps.then (OnlyFresh.set fresh next).keeps,
+        by simp [next, left.counter, BitVec.ofNat_add_ofNat], by simp [left.bound]⟩,
+      by have := ok.upper; omega, by rwa [show r.upper - (i + 1) = n by omega],
+      by rwa [show r.upper - (i + 1) = n by omega]⟩
   cases flatOut with
   | normal fstB =>
     obtain ⟨keeps, rest⟩ := finish
@@ -774,8 +728,7 @@ theorem Operand.eval_congr {w : Nat} {op : Flat.Operand} {frame frame' : Flat.Fr
 
 /-- From the head of an iteration, the Flat `loop` ends as the whole loop finishes. The proof is
 `Ends.loop` over the iterations left, each run by `Head.next` or `Head.exit`. -/
-theorem LoopRun.Head.loop {width : Width} {r : LoopRun width} {l : Nat} {st : Core.State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head l st fst) :
+theorem LoopRun.Head.loop {l : Nat} (ok : r.Ok) (head : r.Head l st fst) :
     ∃ o, Ends r.run.flat (.loop r.code.iteration) fst (loopExit o) ∧ r.done o :=
   Ends.loop (fun k f => ∃ s, r.Head (l + k) s f) r.done (r.upper - l)
     (fun k f _ ⟨s, head⟩ => by
@@ -835,7 +788,12 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
     have ok : r.Ok :=
       { code := codeOk, sim, fits := before.fits, typed := ⟨tyBody, typed⟩
-        borrowed := borrowed_loop before.borrowed, agrees := before.agrees
+        borrowed := by
+          obtain ⟨_, h⟩ := before.borrowed
+          simp only [Borrow.borrowExp, except_bind_ok] at h
+          obtain ⟨-, -, -, -, r, body, -⟩ := h
+          exact ⟨r, (Borrow.borrowExp_inLoop _ _ _ _ _).trans body⟩
+        agrees := before.agrees
         callees := before.callees.mono ⟨fun x h => by simpa [callSites] using h,
           fun x h => by simpa [externSites] using h, fun x h => by simpa [syscallSites] using h⟩
         dest := before.dest .unit tyUnit, scopeWidth := before.inv.scopeWidth, bits
