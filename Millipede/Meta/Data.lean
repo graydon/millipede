@@ -3,6 +3,7 @@ module
 public import Millipede.Core.Sem
 public import Millipede.Core.Contract
 public import Millipede.Core.Interval
+public import Millipede.Core.Cost
 public import Millipede.Meta.Ops
 
 /-!
@@ -66,5 +67,10 @@ instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
 result, no final values of references, and the world unchanged. -/
 def Data.callResult {α : Type} [Data α] (r : α) (world : World) : Core.CallResult :=
   { result := Data.toVal r, finals := [], world }
+
+/-- The cost model of declared bounds: a generous number of instructions for every node of a
+Core term and for a function's entry and exit, so that the bound covers what the backend
+emits for any node. The build checks the compiled code against the declared number. -/
+def declaredCostModel : Core.CostModel := ⟨fun _ _ => 16, 64⟩
 
 end Millipede

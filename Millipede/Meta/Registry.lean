@@ -39,6 +39,8 @@ structure FnInfo where
   callees : List Name
   /-- whether the function has an `ensures` clause; without one its contract promises nothing -/
   hasEnsures : Bool
+  /-- the declared bound on the instructions of one call -/
+  costBound : Nat := 0
   deriving Inhabited
 
 /-- The extension that holds the record of every Millipede function, of this module and of the
