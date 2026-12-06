@@ -5,7 +5,7 @@ public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimValue
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimBind
-public import Millipede.Compile.LowerSimControlProofs
+public import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimMatch
 public import Millipede.Compile.LowerSimFn
@@ -16,8 +16,8 @@ public import Millipede.Compile.LowerSimFn
 `statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
 constructs, of a whole function and of the borrow checker's soundness, which `Parts` collects.
 Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct, or a proved theorem such as `brk_sim`, `seq_sim` or `ret_sim`,
-applied to the simulation of its parts. `Fn.Statement` turns the simulation of a function's body
+statement of its construct, or a proved theorem such as `brk_sim`, `seq_sim`, `ret_sim` or
+`loop_sim`, applied to the simulation of its parts. `Fn.Statement` turns the simulation of a function's body
 into the function's realising its Core meaning.
 -/
 
@@ -62,8 +62,6 @@ structure Parts : Prop where
   matchEnum : MatchEnum.Statement
   /-- `match` on numerals -/
   switch : Switch.Statement
-  /-- loops -/
-  loop : Loop.Statement
   /-- a whole function -/
   fn : Fn.Statement
   /-- the borrow checker is sound -/
@@ -95,7 +93,7 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .matchEnum scrut arms => parts.matchEnum width scrut arms (armsSim parts width arms)
   | .switch scrut cases arms dflt =>
     parts.switch width scrut cases arms dflt (armsSim parts width arms) (expSim parts width dflt)
-  | .loop ty lo hi limit body => parts.loop width ty lo hi limit body (expSim parts width body)
+  | .loop _ _ _ _ body => loop_sim width (expSim parts width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
   | .ret a => ret_sim width a

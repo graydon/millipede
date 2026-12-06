@@ -139,6 +139,10 @@ do what a C compiler would do, and preserve modularity.
   array's length, so a cell that holds its value has a part at every path that has a home. Without
   the check, a destination could stand for an element past the end of an array, which Core cannot
   write, and a term with such a destination could not finish as its statement says.
+- A fresh destination's bytes need lie in the data block and apart from the cells only when there
+  are some. A value of a type of no bytes may get the address just past the data block, which
+  wraps to 0 when the block ends at the top of the address space, and an empty span holds no
+  byte that another cell could share.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers

@@ -166,7 +166,7 @@ def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 6
   | .fresh =>
     (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&
     match (destCell fst ty dest).bind (Cell.span .w64) with
-    | some s => run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
+    | some s => s.len == 0 || run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
         cells.all fun c => match c.span .w64 with
           | some t => s.disjoint t
           | none => true

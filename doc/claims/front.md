@@ -24,9 +24,10 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. `break`, `continue`, sequences, conditionals and `return` are proved, by
+hold. `break`, `continue`, sequences, conditionals, `return` and loops are proved, by
 `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`, `Millipede.Lower.Sim.seq_sim`,
-`Millipede.Lower.Sim.ite_sim` and `Millipede.Lower.Sim.ret_sim`, from the lemmas of
+`Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and `Millipede.Lower.Sim.loop_sim`,
+from the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
@@ -62,12 +63,6 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
   one that the path Core resolves after the right side is the one resolved before it, which the
   type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.Loop.Statement`: a loop simulates when its body does. A counter,
-  parameter or payload variable is not writable, `Lower.Var.writable`, and `Keeps` keeps the
-  slots of cells that are not writable, so the counter's slot survives the body. Blocked by the
-  induction over `Core.Exp.iterate` against the Flat loop, for which
-  `Millipede.Lower.Sim.Ends.loop` runs the Flat side and `Inv.push` and `Inv.pop` enter and leave
-  the counter's scope each iteration.
 - `Millipede.Lower.Sim.MatchEnum.Statement`, `Millipede.Lower.Sim.Switch.Statement`: the two
   kinds of `match` simulate when their arms do. Blocked by an induction over `lowerArms` and
   `lowerCases` against `ExpList.evalArm`, and for an enum by the payload's offset in its
