@@ -17,6 +17,10 @@ This suite has caught two seeded bugs, which were real bugs of the elaborator be
 fixed. When `ifStmt` dropped the `else` block of a statement `if`, the examples on `ab3` failed
 under both the normal form and `Fn.meaning`. When the Core term of `for i in 0...<min n 5` read
 `n` again in every iteration, the example `capped 1 = some 102` failed under `Fn.meaning`.
+
+`mp def` proves `f.denote_eq` of every function here or fails, so the suite checks the symbolic
+evaluation too. When the normal form of a loop carried its variables in the reverse of the order
+of their de Bruijn levels, `mp def capped` failed with `capped.denote_eq` not proved.
 -/
 
 set_option experimental.vcgen true
@@ -53,6 +57,17 @@ mp def capped (n : UInt64) : UInt64 := do
     c := c +% 1
   c *% 100 +% n
 
+mp def twoKinds (a : UInt64) (b : UInt64) : UInt64 := kindOf a +% kindOf b
+
+mp def nested (n : UInt64) : UInt64 := do
+  let mut c : UInt64 := 0
+  for _ in 0...<3 do
+    for j in (0 : UInt64)...<min n 4 do
+      if j == 2 then break
+      if j == 0 then continue
+      c := c +% 1
+  c
+
 -- the normal form's specification and the Core safety goal are proved; the examples below read
 -- the bodies, which `mp def` makes irreducible, so they unfold everything, as no proof of a
 -- Millipede function may
@@ -60,6 +75,13 @@ mp def capped (n : UInt64) : UInt64 := do
 #check (kindOf.safe : kindOf.SafeGoal)
 #check (capped.safe : capped.SafeGoal)
 #check (capped.contract : capped.Contract)
+-- the Core terms of loops mean their normal forms
+#check (kindOf.denote_eq : kindOf.DenoteEq)
+#check (capped.denote_eq : capped.DenoteEq)
+#check (twoKinds.denote_eq : twoKinds.DenoteEq)
+#check (nested.denote_eq : nested.DenoteEq)
+example : nested 9 = some 3 := by with_unfolding_all decide
+example : runCore nested.core [.u64 9] = some ⟨.u64 3, [], []⟩ := by with_unfolding_all decide
 
 example : kindOf 91 = some 1 := by with_unfolding_all decide
 example : kindOf 7 = some 3 := by with_unfolding_all decide
