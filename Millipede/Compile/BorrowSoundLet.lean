@@ -23,78 +23,6 @@ namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
 
-/-! ## No reference into a dropped variable -/
-
-/-- `Borrow.escape` keeps every place not rooted at the variable going out of scope. -/
-theorem escape_keep {lvl : Nat} {ty : Ty} {binder : String} {targets t : List Target}
-    (h : escape lvl ty binder targets = .ok t) : ∀ x ∈ targets, x.root ≠ lvl → x ∈ t := by
-  unfold escape at h
-  split at h
-  · cases h; intro x hx _; exact hx
-  · split at h
-    · cases h; intro x hx hne; simp [List.mem_filter, hx, hne]
-    · cases h
-
-/-- When the places a value points at pass `Borrow.escape` at a variable pushed below the value,
-the value holds no reference into that variable's cell. -/
-theorem noRef_of_escape {g : Ghost} {p q : Pushed} {live : List Nat} {st : State}
-    {binder : String} {t' : List Target}
-    (hinv : ((g.pushed p).pushed q).Inv live ((st.push p.v).push q.v))
-    (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length)
-    (hesc : escape g.ctx.vars.length p.ty binder q.targets = .ok t') :
-    ∀ x ∈ held q.v, x.span.path.root ≠ st.cells.length := by
-  intro x hx heq
-  have hlen : st.cells.length = g.base + g.ctx.vars.length := by
-    have := hinv.len
-    simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] at this
-    omega
-  have hlen1 : (st.push p.v).cells.length =
-      (g.pushed p).base + (g.pushed p).ctx.vars.length := by
-    simp [State.push, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, hlen]; omega
-  have hmem : (g.ctx.vars.length + 1, x) ∈
-      ((g.pushed p).pushed q).heldAt ((st.push p.v).push q.v) := by
-    have h1 : ((g.pushed p).pushed q).heldAt ((st.push p.v).push q.v) =
-        ((g.pushed p).pushVar q.ty q.binder).heldAt ((st.push p.v).push q.v) := rfl
-    rw [h1, Ghost.heldAt_push _ _ hlen1]
-    simp [Ghost.pushed, Ghost.pushVar, Check.Ctx.push, hx]
-  have hc := hinv.covered _ hmem
-  simp only [Ghost.covered, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq,
-    decide_eq_true_eq] at hc
-  have hb : ((g.pushed p).pushed q).base = g.base := rfl
-  rw [hb] at hc
-  rcases hc with h1 | ⟨l, hl, ⟨⟨⟨hh, hroot⟩, _⟩, _⟩⟩
-  · omega
-  · -- the loan is one of the value's, on a place rooted at the dropped variable
-    simp only [Ghost.pushed, Ghost.pushVar, Check.Ctx.push, List.length_cons, List.mem_append,
-      List.mem_map] at hl
-    rcases hl with ⟨t, ht, rfl⟩ | ⟨t, _, rfl⟩ | hl
-    · have hroot' : t.root = g.ctx.vars.length := by simp at hroot; omega
-      unfold escape at hesc
-      split at hesc
-      · rename_i hall
-        have := List.all_eq_true.mp hall t ht
-        simp [hroot'] at this
-      · split at hesc
-        · -- the dropped variable holds references, so no reference points into its cell
-          rename_i hr
-          have hcell := (hinv.cells q.v (by simp [State.push])).2 x hx
-          have hat : ((st.push p.v).push q.v).cellAt st.cells.length = some p.v := by
-            rw [cellAt_push, cellAt_push]; simp [State.push]
-          rw [heq, hat] at hcell
-          have hshape := hinv.shapes g.ctx.vars.length p.ty p.v
-            (by
-              have := Ghost.varTy_pushVar (g.pushed p) q.ty q.binder (h := g.ctx.vars.length)
-                (by simp [Ghost.pushed, Ghost.pushVar, Check.Ctx.push])
-              rw [show ((g.pushed p).pushed q).varTy g.ctx.vars.length =
-                ((g.pushed p).pushVar q.ty q.binder).varTy g.ctx.vars.length from rfl, this]
-              exact Ghost.varTy_pushed_top g p)
-            (by rw [hb, ← hlen, hat])
-          have := holdsRef_of_shapeOk hshape (by simpa using hcell)
-          simp_all
-        · cases hesc
-    · simp at hh
-    · have := hscope l hl; omega
-
 /-! ## Leaving a variable's scope -/
 
 /-- A term that binds a variable and runs `body` with it in scope, as the checks see it: the
@@ -124,7 +52,6 @@ theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Targ
   cases sig with
   | normal w =>
     obtain ⟨tyw, tW, htyw, hW, hinv⟩ := post_normal.mp h
-    obtain ⟨_, _, hesc, hsub⟩ := hs.escapes tW hW
     refine post_normal.mpr ⟨tyw, targets, hs.typed tyw htyw, hs.borrowed, ?_⟩
     have hlen := hinv.len
     cases hc : st.cells with
@@ -133,17 +60,9 @@ theorem Scoped.post {g : Ghost} {e body : Exp} {p : Pushed} {targets : List Targ
       omega
     | cons u rest =>
       rw [State.eq_push_pop hc] at hinv
-      have hinv' : ((g.pushed { p with v := u }).pushed ⟨tyw, .local, tW, w⟩).Inv
-          (g.liveAfter ++ [g.ctx.vars.length + 1]) ((st.pop.push u).push w) :=
-        Ghost.Inv.congr hinv rfl rfl rfl
       exact Ghost.Inv.drop (d := ⟨st.pop, { p with v := u }, ⟨tyw, .local, tW, w⟩, targets⟩)
-        { inv := hinv'
-          scope := hscope
-          noRef := noRef_of_escape hinv' hscope hesc
-          keep := fun x hx hne => hsub x (escape_keep hesc x hx hne)
-          rooted := fun x hx => Nat.le_trans
-            (borrowExp_le e (fun l hl => (hs.scope l hl).2) hs.borrowed x hx) (Nat.sub_le _ _)
-          live := fun h hh => by simp at hh ⊢; grind }
+        ⟨Ghost.Inv.congr hinv rfl rfl rfl, hscope, hs.escapes tW hW, fun x hx => Nat.le_trans
+          (borrowExp_le e (fun l hl => (hs.scope l hl).2) hs.borrowed x hx) (Nat.sub_le _ _)⟩
   | brk | cont | ret r =>
     rw [post_exit (by simp)] at h
     rw [post_exit (by simp [Outcome.pop])]
