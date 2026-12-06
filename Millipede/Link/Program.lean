@@ -132,9 +132,6 @@ def start (width : Core.Width) (entry : ProgramEntry) : Option State :=
 
 end Reactor
 
-/-- The largest of some numbers. -/
-def maxOf (ns : List Nat) : Nat := ns.foldl max 0
-
 /-- What `linkUnits` gives for a program. This is data. -/
 structure Build where
   /-- the relocatable object of each unit, then of the entry stub -/
