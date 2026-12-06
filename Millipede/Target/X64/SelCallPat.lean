@@ -372,22 +372,27 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
   -- the stack arguments
   have stackDsts : ∀ m ∈ stackArgMoves srcs, m.dst ∈ spots := fun m hm => by
     simp [spots, outs, List.mem_map_of_mem hm]
-  obtain ⟨mid1, run1, holds1, writes1⟩ := movesCode_runs apart (stackArgMoves srcs) known mach
-    store stackDsts (fun s hs => by simp [spots, hs])
-    (fun m hm word e => by
-      obtain ⟨i, lt, e', -⟩ := mem_stackArgMoves hm
-      rw [e', Spot.mem.injEq] at e; subst e
-      rw [srcsLen] at lt
-      rw [wordAddr_outgoing _ _ (by omega)]
-      exact (inFrame.word (offset := 8 * i)
-        (show 8 * i + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2)
+  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
+  obtain ⟨mid1, run1, holds1, writes1⟩ := movesCode_runs place (stackArgMoves srcs) mach store
+    { apart := apart
+      knownIn := fun s hs => by simp [place, spots, hs]
+      dstsIn := stackDsts
+      writable := fun m hm word e => by
+        obtain ⟨i, lt, e', -⟩ := mem_stackArgMoves hm
+        rw [e', Spot.mem.injEq] at e; subst e
+        rw [srcsLen] at lt
+        show mach.mem.writable (wordAddr frameAt.rsp (Frame.outgoingMem i)) 8 = true
+        rw [wordAddr_outgoing _ _ (by omega)]
+        exact (inFrame.word (offset := 8 * i)
+          (show 8 * i + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2
+      holds := fun s hs => by
+        obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
+        simp [store, useHolds l hl]
+      held := agrees.rsp
+      defined := agrees.defined }
     (SpotsKnown.of_all _ _ fun m hm s e => by
       obtain ⟨-, -, -, hsrc⟩ := mem_stackArgMoves hm
       exact srcKnown _ hsrc s e)
-    (fun s hs => by
-      obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
-      simp [store, useHolds l hl])
-    agrees.rsp agrees.defined
   have noReads : ∀ m ∈ stackArgMoves srcs, ∀ m' ∈ stackArgMoves srcs,
       m.src.reads m'.dst = false := by
     intro m hm m' hm'
@@ -429,25 +434,31 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
     apply List.ext_getElem (by simp [regArgMoves, Nat.min_comm])
     intro k h h'
     simp [regArgMoves]
-  obtain ⟨mid, run2, dsts2, keep2, writes2⟩ := parallelMove_runs apart (by simp [spots])
-    (regArgMoves srcs) argCode hcode
-    (by rw [regDsts]; exact ((List.take_sublist _ _).map _).nodup (by decide))
-    (fun m hm e => by
-      obtain ⟨k, hk, -, e', -⟩ := regMove m hm
-      rw [e', Spot.reg.injEq] at e
-      have := List.getElem_mem hk
-      rw [e] at this; simp [argRegs] at this)
-    (fun m hm => by
-      obtain ⟨k, hk, -, e', -⟩ := regMove m hm
-      rw [e']; simp [spots, List.getElem_mem])
-    (known ++ outs) (fun s hs => by
-      simp only [spots, List.mem_append] at hs ⊢; exact .inl (.inl hs))
-    (fun m hm s e => by
-      obtain ⟨k, hk, -, -, hsrc⟩ := regMove m hm
-      exact List.mem_append_left _ (srcKnown _ hsrc s e))
-    mid1 store'
-    (fun m hm word e => by obtain ⟨k, hk, -, e', -⟩ := regMove m hm; rw [e'] at e; cases e)
-    holds1 held1 (writes1.defined agrees.defined)
+  let place2 : MoveSpots := { place with known := known ++ outs }
+  obtain ⟨mid, run2, ⟨dsts2, keep2, writes2⟩⟩ := parallelMove_runs place2 (regArgMoves srcs)
+    { tempIn := by simp [place2, place, spots]
+      distinct := by rw [regDsts]; exact ((List.take_sublist _ _).map _).nodup (by decide)
+      noTemp := fun m hm e => by
+        obtain ⟨k, hk, -, e', -⟩ := regMove m hm
+        rw [e', Spot.reg.injEq] at e
+        have := List.getElem_mem hk
+        rw [e] at this; simp [argRegs] at this
+      srcsKnown := fun m hm s e => by
+        obtain ⟨k, hk, -, -, hsrc⟩ := regMove m hm
+        exact List.mem_append_left _ (srcKnown _ hsrc s e) }
+    (state := mid1) (store := store')
+    { apart := apart
+      knownIn := fun s hs => by
+        simp only [place2, place, spots, List.mem_append] at hs ⊢; exact .inl (.inl hs)
+      dstsIn := fun m hm => by
+        obtain ⟨k, hk, -, e', -⟩ := regMove m hm
+        rw [e']; simp [place2, place, spots, List.getElem_mem]
+      writable := fun m hm word e => by
+        obtain ⟨k, hk, -, e', -⟩ := regMove m hm; rw [e'] at e; cases e
+      holds := holds1
+      held := held1
+      defined := writes1.defined agrees.defined }
+    hcode
   have notRsp2 : Reg.rsp ∉ Reg.r11 :: Reg.r10 :: ((regArgMoves srcs).map (·.dst)).flatMap Spot.regs := by
     rw [regDsts]
     simp only [List.mem_cons, List.flatMap_map, List.mem_flatMap]
@@ -496,17 +507,17 @@ theorem call_args_run {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : F
       rw [regDsts] at hr
       simp only [List.mem_map] at hr
       rcases hr with (rfl | ⟨s, hs, hr⟩) | rfl | rfl | ⟨_, ⟨r', hr', rfl⟩, hr⟩
-      · simp
+      · simp [place]
       · obtain ⟨i, -, rfl⟩ := memOuts s (List.mem_map.mpr hs); simp [Spot.regs] at hr
-      · simp
-      · simp
+      · simp [place2, place]
+      · simp [place2, place]
       · simp only [Spot.regs, List.mem_singleton] at hr; subst hr
         exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_of_mem_take hr'))
     · simp only [List.mem_append, List.mem_flatMap] at hw
       rw [regDsts] at hw
       rcases hw with ⟨s, hs, hw⟩ | ⟨s, hs, hw⟩
       · obtain ⟨i, lt, rfl⟩ := memOuts s hs
-        simp only [Spot.words, List.mem_singleton] at hw
+        simp only [Spot.words, List.mem_singleton, place] at hw
         rw [wordAddr_outgoing _ _ (by omega)] at hw
         simp only [List.mem_map, List.mem_range, Lin.Operand.evalList, List.length_map]
         exact ⟨i, lt, hw.symm⟩
@@ -593,53 +604,59 @@ theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : Ma
     match j, h with
     | 0, _ => simp [resultRegs]
     | 1, _ => simp [resultRegs]
-  obtain ⟨after, run, dstsHold, -, writes⟩ := parallelMove_runs apart (by simp [spots])
-    (resultMoves (dsts.map ctx.spot)) code hcode
-    (by rw [resultMoves_dsts (by simpa using few)]; exact allDistinct_nodup ready.distinct)
-    (fun m hm e => by
-      obtain ⟨j, hj, rfl⟩ := moveAt m hm
-      have := (spot_ok fn _ (ready.ok _ (List.getElem_mem hj)) ready.fits).1 .r10 e
-      exact this.2.2 rfl)
-    (fun m hm => by
-      obtain ⟨j, hj, rfl⟩ := moveAt m hm
-      exact List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem hj)))
-    known (fun s hs => by
-      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
-      obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
-      simp only [List.getElem_take] at e; subst e
-      exact resultIn j (by simp at hj; omega))
-    (fun m hm s e => by
-      obtain ⟨j, hj, rfl⟩ := moveAt m hm
-      simp only [Lin.Operand.loc.injEq] at e; subst e
-      exact List.mem_map_of_mem (List.mem_iff_getElem.mpr ⟨j, by simp; omega,
-        by simp [List.getElem_take]⟩))
-    final store
-    (fun m hm word e => by
-      obtain ⟨j, hj, rfl⟩ := moveAt m hm
-      have okj := ready.ok _ (List.getElem_mem hj)
-      cases hloc : dsts[j] with
-      | reg r => rw [hloc] at e; cases e
-      | stack n =>
-        rw [hloc] at e okj
-        simp only [SelCtx.spot, Spot.mem.injEq] at e; subst e
-        simp only [locOk, decide_eq_true_eq] at okj
-        have : (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).dataOffset ∧
-            (Frame.ofFn fn).dataOffset ≤ (Frame.ofFn fn).stackBytes := spill_fits fn okj
-        have spill : (Frame.ofFn fn).spillMem n =
-            { base := .rsp, disp := (((Frame.ofFn fn).spillOffset n : Nat) : Int) } := rfl
-        show final.mem.writable (wordAddr frameAt.rsp ((Frame.ofFn fn).spillMem n)) 8 = true
-        rw [spill, wordAddr_nat, Nat.mod_eq_of_lt (by omega)]
-        exact (ready.inFrame.word (offset := (Frame.ofFn fn).spillOffset n)
-          (show (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2)
-    (fun s hs => by
-      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
-      obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
-      simp only [List.getElem_take] at e; subst e
-      simp only [List.length_take] at hj
-      have count := ready.count.1
-      have held := ready.held j (by omega) (by omega)
-      simp [store, MachState.spotValue, held])
-    ready.inFrame.rsp ready.inFrame.defined
+  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
+  obtain ⟨after, run, ⟨dstsHold, -, writes⟩⟩ := parallelMove_runs place
+    (resultMoves (dsts.map ctx.spot))
+    { tempIn := by simp [place, spots]
+      distinct := by
+        rw [resultMoves_dsts (by simpa using few)]; exact allDistinct_nodup ready.distinct
+      noTemp := fun m hm e => by
+        obtain ⟨j, hj, rfl⟩ := moveAt m hm
+        have := (spot_ok fn _ (ready.ok _ (List.getElem_mem hj)) ready.fits).1 .r10 e
+        exact this.2.2 rfl
+      srcsKnown := fun m hm s e => by
+        obtain ⟨j, hj, rfl⟩ := moveAt m hm
+        simp only [Lin.Operand.loc.injEq] at e; subst e
+        exact List.mem_map_of_mem (List.mem_iff_getElem.mpr ⟨j, by simp; omega,
+          by simp [List.getElem_take]⟩) }
+    (state := final) (store := store)
+    { apart := apart
+      knownIn := fun s hs => by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
+        simp only [List.getElem_take] at e; subst e
+        exact resultIn j (by simp at hj; omega)
+      dstsIn := fun m hm => by
+        obtain ⟨j, hj, rfl⟩ := moveAt m hm
+        exact List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem hj))
+      writable := fun m hm word e => by
+        obtain ⟨j, hj, rfl⟩ := moveAt m hm
+        have okj := ready.ok _ (List.getElem_mem hj)
+        cases hloc : dsts[j] with
+        | reg r => rw [hloc] at e; cases e
+        | stack n =>
+          rw [hloc] at e okj
+          simp only [SelCtx.spot, Spot.mem.injEq] at e; subst e
+          simp only [locOk, decide_eq_true_eq] at okj
+          have : (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).dataOffset ∧
+              (Frame.ofFn fn).dataOffset ≤ (Frame.ofFn fn).stackBytes := spill_fits fn okj
+          have spill : (Frame.ofFn fn).spillMem n =
+              { base := .rsp, disp := (((Frame.ofFn fn).spillOffset n : Nat) : Int) } := rfl
+          show final.mem.writable (wordAddr frameAt.rsp ((Frame.ofFn fn).spillMem n)) 8 = true
+          rw [spill, wordAddr_nat, Nat.mod_eq_of_lt (by omega)]
+          exact (ready.inFrame.word (offset := (Frame.ofFn fn).spillOffset n)
+            (show (Frame.ofFn fn).spillOffset n + 8 ≤ (Frame.ofFn fn).stackBytes by omega)).2
+      holds := fun s hs => by
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨j, hj, e⟩ := List.mem_iff_getElem.mp hr
+        simp only [List.getElem_take] at e; subst e
+        simp only [List.length_take] at hj
+        have count := ready.count.1
+        have held := ready.held j (by omega) (by omega)
+        simp [store, MachState.spotValue, held]
+      held := ready.inFrame.rsp
+      defined := ready.inFrame.defined }
+    hcode
   refine ⟨after, run, fun j h h' => ?_, writes.mono (fun r hr => ?_) (fun w hw => ?_)⟩
   · have := few
     have := dstsHold _ (List.mem_iff_getElem.mpr ⟨j, by simp [resultMoves]; omega,
@@ -650,8 +667,8 @@ theorem call_results_run {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} {final : Ma
   · rw [resultMoves_dsts (by simpa using few)] at hr
     simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hr ⊢
     rcases hr with rfl | rfl | ⟨_, ⟨l, hl, rfl⟩, hr⟩
-    · simp
-    · simp
+    · simp [place]
+    · simp [place]
     · right; right; exact ⟨l, hl, by cases l <;> simp_all [SelCtx.spot, Spot.regs, locRegs]⟩
   · rw [resultMoves_dsts (by simpa using few)] at hw
     simp only [List.mem_flatMap, List.mem_map] at hw ⊢

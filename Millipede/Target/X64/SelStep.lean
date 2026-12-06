@@ -1646,36 +1646,37 @@ theorem StepAt.saveSlots {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt 
 def saveAddr (fn : Lin.Fn (Loc Reg)) (frameAt : FrameAt) (r : Reg) : Nat :=
   frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.saveOffset (saveOrder.idxOf r)
 
-/-- The save slots of `rax` and `rdx` are private to the frame, apart from each other and from
-every spill slot. -/
+/-- The save slot of a register of `saveOrder` is private to the frame and below every spill
+slot. -/
 theorem save_private {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt)
-    (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) {r : Reg}
-    (hr : r = .rax ∨ r = .rdx) :
+    (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) {r : Reg} (hr : r ∈ saveOrder) :
     frameAt.Private (SelCtx.ofFn fn).frame (saveAddr fn frameAt r) ∧
       (∀ n, saveAddr fn frameAt r + 8 ≤ frameAt.rsp.toNat + (SelCtx.ofFn fn).frame.spillOffset n) ∧
       (SelCtx.ofFn fn).saveMem r =
         { base := .rsp, disp := ((SelCtx.ofFn fn).frame.saveOffset (saveOrder.idxOf r) : Int) } := by
   have := (Frame.dataOffset_le_stackBytes (SelCtx.ofFn fn).frame)
-  have idx : saveOrder.idxOf r ≤ 2 := by rcases hr with rfl | rfl <;> decide
+  have idx : saveOrder.idxOf r < saveOrder.length := List.idxOf_lt_length_of_mem hr
   refine ⟨⟨by simp [saveAddr], ?_⟩, fun n => ?_, rfl⟩ <;>
     simp only [saveAddr, Frame.saveOffset, Frame.spillOffset, Frame.dataOffset, roundUp16,
       slots, saveOrder, List.length_cons, List.length_nil] at * <;> omega
 
+/-- The save slots of two registers of `saveOrder` do not overlap. -/
 theorem saveAddr_apart {fn : Lin.Fn (Loc Reg)} (frameAt : FrameAt) {r r' : Reg}
-    (hr : r = .rax ∨ r = .rdx) (hr' : r' = .rax ∨ r' = .rdx) (ne : r ≠ r') :
+    (hr : r ∈ saveOrder) (hr' : r' ∈ saveOrder) (ne : r ≠ r') :
     saveAddr fn frameAt r + 8 ≤ saveAddr fn frameAt r' ∨
       saveAddr fn frameAt r' + 8 ≤ saveAddr fn frameAt r := by
-  rcases hr with rfl | rfl <;> rcases hr' with rfl | rfl
-  all_goals first
-    | exact absurd rfl ne
-    | (simp only [saveAddr, Frame.saveOffset, show saveOrder.idxOf Reg.rax = 0 by decide,
-        show saveOrder.idxOf Reg.rdx = 2 by decide]; omega)
+  have idxNe : saveOrder.idxOf r ≠ saveOrder.idxOf r' := by
+    simp only [saveOrder, List.mem_cons, List.not_mem_nil, or_false] at hr hr'
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rcases hr' with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | exact absurd rfl ne | decide
+  simp only [saveAddr, Frame.saveOffset]
+  omega
 
 /-- **Storing kept registers to their save slots** leaves each register's word in its slot and
 writes nothing but the slots. -/
 theorem run_saves {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt}
     (slots : (SelCtx.ofFn fn).frame.saveSlots = saveOrder.length) :
-    ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r = .rax ∨ r = .rdx) → kept.Nodup →
+    ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ∈ saveOrder) → kept.Nodup →
       InFrame (SelCtx.ofFn fn) frameAt state → (∀ r ∈ kept, (state.regs r).isSome) →
       ∃ next, execStraight (kept.map fun r => .store64 ((SelCtx.ofFn fn).saveMem r) r) state =
           some next ∧ Writes [] (kept.map (saveAddr fn frameAt)) state next ∧
@@ -1824,7 +1825,9 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
   -- the divisor into `r11`, the kept registers to their slots, the dividend into `rax`
   obtain ⟨m1, run1, held1, writes1, -⟩ :=
     run_moveTo_reg .r11 .r11 (ctx.src rhs) (h.srcValue rhs rhsUsed)
-  obtain ⟨m2, run2, writes2, saved2⟩ := run_saves slots kept m1 (fun r hr => (inKept r hr).1)
+  have inOrder : ∀ r ∈ kept, r ∈ saveOrder := fun r hr => by
+    rcases (inKept r hr).1 with rfl | rfl <;> decide
+  obtain ⟨m2, run2, writes2, saved2⟩ := run_saves slots kept m1 inOrder
     keptNodup (inFrame.writes writes1 (by decide)) (fun r hr => by
       rw [writes1.regs r (by simp [(keptRegs r hr).2.1])]; simp [(inKept r hr).2.1])
   have lhsHeld : m2.srcValue (ctx.src lhs) = some (lhs.eval lin.vals) := by
@@ -1837,17 +1840,17 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
         (fun n _ w hw => by
           simp only [List.nil_append, List.mem_map] at hw
           obtain ⟨r, hr, rfl⟩ := hw
-          exact .inr ((save_private frameAt slots (inKept r hr).1).2.1 n))
+          exact .inr ((save_private frameAt slots (inOrder r hr)).2.1 n))
   obtain ⟨m3, run3, held3, writes3, -⟩ := run_moveTo_reg .r11 .rax (ctx.src lhs) lhsHeld
   have divisor : m3.regs .r11 = some (rhs.eval lin.vals) := by
     rw [writes3.regs _ (by decide), writes2.regs _ (by simp)]; exact held1
   have writes123 : Writes [.r11, .rax] (kept.map (saveAddr fn frameAt)) mach m3 :=
     ((writes1.trans writes2).trans writes3).mono (by simp) (by simp)
   have saved3 : ∀ r ∈ kept, m3.load 8 (ctx.saveMem r) = some (lin.vals (.reg r)) := fun r hr => by
-    obtain ⟨-, -, mem⟩ := save_private frameAt slots (inKept r hr).1
+    obtain ⟨-, -, mem⟩ := save_private frameAt slots (inOrder r hr)
     rw [mem, writes3.load_apart (by simp) (inFrame.writes (writes1.trans writes2) (by decide)).defined
       (inFrame.writes (writes1.trans writes2) (by decide)).rsp (by
-        have := (save_private frameAt slots (inKept r hr).1).1
+        have := (save_private frameAt slots (inOrder r hr)).1
         have := inFrame.noWrap; have := Frame.dataOffset_le_stackBytes (SelCtx.ofFn fn).frame
         unfold FrameAt.Private saveAddr at *; omega) (by simp), ← mem, saved2 r hr,
       writes1.regs r (by simp [(keptRegs r hr).2.1]), (inKept r hr).2.1]
@@ -1922,8 +1925,8 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
             (kept.map (saveAddr fn frameAt)) fun w hw => by
           simp only [List.mem_map] at hw
           obtain ⟨r, hr, rfl⟩ := hw
-          exact ⟨(save_private frameAt slots (inKept r hr).1).1,
-            (save_private frameAt slots (inKept r hr).1).2.1⟩) ?_ ?_
+          exact ⟨(save_private frameAt slots (inOrder r hr)).1,
+            (save_private frameAt slots (inOrder r hr)).2.1⟩) ?_ ?_
       · -- `rax` and `rdx` are given back when kept, and otherwise dead or the destination
         by_cases keep : ctx.keeps lin.pc (ctx.spot dst) r = true
         · have hk : r ∈ kept := by simp [kept, keep]; simpa using hr
@@ -2011,10 +2014,10 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
         simp only [m6, MachState.setReg, ite_true, value, remainder]
         rcases hop with rfl | rfl <;> simp [BinOp.eval, x, y] <;> intro e <;> exact absurd e zero)
       (fun r hr => by
-        obtain ⟨-, -, mem⟩ := save_private frameAt slots (inKept r hr).1
+        obtain ⟨-, -, mem⟩ := save_private frameAt slots (inOrder r hr)
         rw [mem, writes56.load_apart (by simp) (inFrame.writes writes4 (by simp)).defined rsp4
           (by
-            have := (save_private frameAt slots (inKept r hr).1).1
+            have := (save_private frameAt slots (inOrder r hr)).1
             have := inFrame.noWrap; have := Frame.dataOffset_le_stackBytes (SelCtx.ofFn fn).frame
             unfold FrameAt.Private saveAddr at *; omega) (by simp), ← mem]
         exact saved4 r hr)

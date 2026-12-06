@@ -227,24 +227,30 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
       subst hs
       exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨.loc l, hv, by simp [Backend.operandLocs]⟩)
     | imm _ => cases hs
-  obtain ⟨mach1, run, dsts, -, writes⟩ := parallelMove_runs apart (by simp [spots]) moves code hcode
-    (resultMoves_distinct _ (by simpa using few))
-    (fun m hm e => by
-      obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-      cases e; simp [resultRegs] at hr)
-    (fun m hm => by
-      obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
-      rcases resultReg r hr with rfl | rfl <;> simp [spots])
-    known (fun s hs => by simp [spots, hs])
-    (fun m hm s hs => by
-      obtain ⟨r, hr, src, hsrc, rfl⟩ := mem_resultMoves hm
-      obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hsrc
-      exact srcIn v hv s hs)
-    mach store (fun m hm word e => by obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm; cases e)
-    (fun s hs => by
-      obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
-      simp [store, agrees.live l (reads l hl)])
-    agrees.rsp agrees.defined
+  let place : MoveSpots := { temp := .r10, scratch := .r11, rsp := frameAt.rsp, spots, known }
+  obtain ⟨mach1, run, ⟨dsts, -, writes⟩⟩ := parallelMove_runs place moves
+    { tempIn := by simp [place, spots]
+      distinct := resultMoves_distinct _ (by simpa using few)
+      noTemp := fun m hm e => by
+        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
+        cases e; simp [resultRegs] at hr
+      srcsKnown := fun m hm s hs => by
+        obtain ⟨r, hr, src, hsrc, rfl⟩ := mem_resultMoves hm
+        obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hsrc
+        exact srcIn v hv s hs }
+    (state := mach) (store := store)
+    { apart := apart
+      knownIn := fun s hs => by simp [place, spots, hs]
+      dstsIn := fun m hm => by
+        obtain ⟨r, hr, _, _, rfl⟩ := mem_resultMoves hm
+        rcases resultReg r hr with rfl | rfl <;> simp [place, spots]
+      writable := fun m hm word e => by obtain ⟨_, _, _, _, rfl⟩ := mem_resultMoves hm; cases e
+      holds := fun s hs => by
+        obtain ⟨l, hl, rfl⟩ := List.mem_map.mp hs
+        simp [store, agrees.live l (reads l hl)]
+      held := agrees.rsp
+      defined := agrees.defined }
+    hcode
   refine ⟨mach1, run, fun i h h' => ?_, writes.mono (fun r hr => ?_) (fun w hw => ?_),
     fun k st _ ran => ?_⟩
   · have hm : moves[i]'(by simp [moves]; omega) ∈ moves := List.getElem_mem _
@@ -254,8 +260,8 @@ theorem return_moves (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (selOk : Sele
     simpa [MachState.spotValue] using this
   · simp only [List.mem_cons, List.mem_flatMap, List.mem_map] at hr
     rcases hr with rfl | rfl | ⟨_, ⟨m, hm, rfl⟩, hr⟩
-    · simp
-    · simp
+    · simp [place]
+    · simp [place]
     · obtain ⟨r', hr', _, _, rfl⟩ := mem_resultMoves hm
       simp only [Spot.regs, List.mem_singleton] at hr
       subst hr
