@@ -7,8 +7,8 @@ meta import Millipede.Compile.Abi
 # Cases of the calling-convention conformance test
 
 The Core modules that `scripts/test-abi.sh` compiles with `Driver.compileModule` and links with
-gcc-compiled C from `scripts/abi/harness.c`. Each case is one module, so a module the compiler refuses
-costs only its own case, and the script reports the refusal with the compiler's message.
+gcc-compiled C from `scripts/abi/harness.c`. Each case is one module, so a module the compiler
+refuses costs only its own case, and the script reports the refusal with the compiler's message.
 
 The cases come in two directions. In the first, C calls a Millipede function `mp_*` with known
 arguments and checks its result and the memory it writes. In the second, a Millipede function
