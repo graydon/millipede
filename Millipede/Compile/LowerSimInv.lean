@@ -532,6 +532,8 @@ structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
   /-- the target's model of each system call agrees with Core's -/
   syscalls : ∀ number sig, (number, sig) ∈ syscallSites e →
     SyscallAgrees width run.flat.syscalls number sig
+  /-- the system calls are answered by Core's oracle -/
+  oracle : run.flat.oracle = run.core.oracle
 
 /-- One lowering of a term: the scope and destination it was lowered with, the allocation state
 before and after, and the code. This is data. -/

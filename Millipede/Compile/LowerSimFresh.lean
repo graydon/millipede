@@ -433,5 +433,6 @@ theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWithin e' e
   fns sym sig mem := h.fns sym sig (within.fns _ mem)
   externs sym sig mem := h.externs sym sig (within.externs _ mem)
   syscalls number sig mem := h.syscalls number sig (within.syscalls _ mem)
+  oracle := h.oracle
 
 end Millipede.Lower.Sim

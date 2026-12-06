@@ -441,3 +441,7 @@ do what a C compiler would do, and preserve modularity.
 - `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
   call number that does not, because an enum's encoding holds its tag in one word and Core gives
   no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.
+- `Lower.Sim.Callees`, what a run's environment does for a term's calls, includes that Flat's
+  oracle is Core's, which `Lower.Premises.sameOracle` gives for the whole run, because without it
+  a system call's events differ between the two and its simulation, `Call.Syscall.Statement`,
+  could not hold.

@@ -521,7 +521,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
           rw [← paramTys, List.map_reverse, List.map_reverse, List.map_map]
           congr 1
           exact List.map_congr_left fun v h => by simp [paramW v h]⟩
-      callees := ⟨premises.callees, premises.externs, premises.syscalls⟩
+      callees := ⟨premises.callees, premises.externs, premises.syscalls, premises.sameOracle⟩
       inv := inv₂
       sound := fun visit mem => by
         have fnMem : visit ∈ Borrow.NoAlias.fnVisits core f vals world := by
