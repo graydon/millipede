@@ -13,8 +13,8 @@ others. It backs the encoder: the semantics in `Millipede.Target.A64.Sem` runs w
 reads, so the bytes the encoder writes run as the instruction it was given.
 
 The proof has three steps. `decodeWord_of_matches` finds the form of a word: no two forms match
-one word, by `Form.all_apart`, which `decide` checks on the patterns, and `bits_apart`, which
-says that two forms that both match a word agree on the bits both fix. The lemmas on each
+one word, by `Form.all_apart`, which `decide` checks on the patterns, so
+`Backend.FormTable.find?_eq` finds the form. The lemmas on each
 shape's packing, proved by `bv_decide`, say that a packed word matches its form and that its
 fields read back. The lemmas on registers, immediates and offsets then say that each field
 names what the encoder put there.
@@ -24,57 +24,24 @@ names what the encoder put there.
 
 namespace Millipede.A64
 
+open Millipede.Backend (immField_toNat readWord_wordBytes)
+
 /-! ## Finding the form -/
 
-/-- Two forms are apart when their patterns differ in a bit both fix, so no word matches both. -/
-def Form.Apart (form other : Form) : Prop :=
-  (form.pattern ^^^ other.pattern) &&& form.mask &&& other.mask ≠ 0
-
-instance (form other : Form) : Decidable (Form.Apart form other) := by
-  unfold Form.Apart; infer_instance
-
 /-- No two forms of the subset match one word. -/
-theorem Form.all_apart : Form.all.Pairwise Form.Apart := by decide
+theorem Form.all_apart : Form.table.forms.Pairwise Form.table.Apart := by decide
 
 /-- Every form is in `Form.all`. -/
-theorem Form.mem_all (form : Form) : form ∈ Form.all := by cases form <;> decide
+theorem Form.mem_all (form : Form) : form ∈ Form.table.forms := by cases form <;> decide
 
 /-- A pattern holds no bit of its shape's fields. -/
 theorem Form.pattern_fields (form : Form) : form.pattern &&& form.shape.fields = 0 := by
   cases form <;> decide
 
-/-- Two masked copies of one word agree on the bits both masks keep. -/
-theorem bits_apart (word mask other pattern otherPattern : BitVec 32)
-    (holds : word &&& mask = pattern) (otherHolds : word &&& other = otherPattern) :
-    (pattern ^^^ otherPattern) &&& mask &&& other = 0 := by
-  subst holds otherHolds; bv_decide
-
-/-- In a list of forms that are pairwise apart, a form that matches a word is the first one that
-does. -/
-theorem find_matches {word : BitVec 32} {form : Form} (holds : word &&& form.mask = form.pattern) :
-    ∀ {forms : List Form}, forms.Pairwise Form.Apart → form ∈ forms →
-      forms.find? (·.matches word) = some form
-  | [], _, mem => by cases mem
-  | first :: rest, apart, mem => by
-    rw [List.pairwise_cons] at apart
-    by_cases same : first = form
-    · subst same; simp [Form.matches, holds]
-    · have inRest : form ∈ rest := by
-        rcases List.mem_cons.mp mem with h | h
-        · exact absurd h.symm same
-        · exact h
-      have notFirst : first.matches word = false := by
-        cases h : first.matches word
-        · rfl
-        · simp only [Form.matches, beq_iff_eq] at h
-          exact absurd (bits_apart _ _ _ _ _ h holds) (apart.1 form inRest)
-      rw [List.find?_cons_of_neg (by simp [notFirst])]
-      exact find_matches holds apart.2 inRest
-
 /-- A word that matches a form decodes as that form reads it. -/
 theorem decodeWord_of_matches {word : BitVec 32} {form : Form}
     (holds : word &&& form.mask = form.pattern) : decodeWord word = form.read word := by
-  simp [decodeWord, find_matches holds Form.all_apart (Form.mem_all form)]
+  simp [decodeWord, Form.table.find?_eq Form.all_apart (Form.mem_all form) holds]
 
 /-! ## Shapes -/
 
@@ -155,19 +122,11 @@ theorem packBcond_reads (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19
 /-- A register the encoder accepts where 31 is `xzr` reads back. -/
 theorem Reg.ofGp_gp {reg : Reg} {field : BitVec 5} (h : reg.gp = some field) :
     Reg.ofGp field = some reg := by
-  cases reg <;> simp only [Reg.gp, reduceCtorEq, if_false, if_true, Option.some.injEq] at h <;>
+  cases reg <;> simp only [Reg.gp, reduceCtorEq, ite_false, ite_true, Option.some.injEq] at h <;>
     (try cases h) <;> rfl
 
 /-- A register where 31 is `sp` reads back. -/
 theorem Reg.ofSp_bits (reg : Reg) : Reg.ofSp reg.bits = reg := by cases reg <;> rfl
-
-/-- An unsigned immediate reads back. -/
-theorem immField_toNat {bits value : Nat} {field : BitVec bits} (h : immField bits value = some field) :
-    field.toNat = value := by
-  simp only [immField] at h
-  split at h
-  · cases h; rename_i fits; simp [Nat.mod_eq_of_lt fits]
-  · cases h
 
 /-- The scaled offset of a load or store reads back. -/
 theorem offsetField_toNat {width : Flat.Width} {offset : Nat} {field : BitVec 12}
@@ -346,15 +305,6 @@ theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr =
     obtain ⟨matches_, ri⟩ := packB26_reads Form.bl.pattern i (by decide)
     rw [decodeWord_of_matches (form := .bl) matches_]
     simp [Form.read, ri, branchField_toInt hi]
-
-/-- The four bytes of a word read back as the word. -/
-theorem readWord_wordBytes (word : BitVec 32) (rest : List UInt8) :
-    readWord (wordBytes word ++ rest) = some word := by
-  simp only [wordBytes, List.cons_append, List.nil_append, readWord, Option.some.injEq]
-  apply BitVec.eq_of_toNat_eq
-  have := word.isLt
-  simp only [UInt8.toNat_ofNat', BitVec.toNat_ofNat]
-  omega
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
 instruction back. -/

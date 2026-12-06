@@ -71,12 +71,13 @@ if $seed; then
   # first; Lean finds a package's modules under one root, so the root holds copies of the
   # modules the encoder imports.
   mkdir -p "$work/olean/Millipede/Target/A64" "$work/olean/Millipede/Compile" \
-    "$work/olean/Millipede/Tests" "$work/src/Millipede/Target/A64"
+    "$work/olean/Millipede/Backend" "$work/olean/Millipede/Tests" "$work/src/Millipede/Target/A64"
   sed 's/| .sub => 0xCB000000/| .sub => 0xCB200000/' Millipede/Target/A64/Encode.lean \
     >"$work/src/Millipede/Target/A64/Encode.lean"
   grep -q '| .sub => 0xCB200000' "$work/src/Millipede/Target/A64/Encode.lean"
   cp .lake/build/lib/lean/Millipede/Target/A64/Instr.* "$work/olean/Millipede/Target/A64/"
   cp .lake/build/lib/lean/Millipede/Compile/FlatSyntax.* "$work/olean/Millipede/Compile/"
+  cp .lake/build/lib/lean/Millipede/Backend/Encoding.* "$work/olean/Millipede/Backend/"
   leanpath="$work/olean:${leanpath#*:}"
   LEAN_PATH="$leanpath" "$lean" --root="$work/src" "$work/src/Millipede/Target/A64/Encode.lean" \
     -o "$work/olean/Millipede/Target/A64/Encode.olean"

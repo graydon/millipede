@@ -69,19 +69,12 @@ def regConv : Backend.RegConv Reg where
 in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
-/-- The number of stack argument words of one Lin instruction, nonzero only for a call with more
-than eight argument words. -/
-def instrStackArgWords : Lin.Instr (Loc Reg) → Nat
-  | .call _ args _ => args.length - argRegs.length
-  | _ => 0
+/-- What the frame layout needs of AAPCS64. -/
+def frameConv : Backend.FrameConv Reg :=
+  { calleeSaved, argRegCount := argRegs.length, syscallSaves := saveOrder.length }
 
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame where
-  savedRegs := Backend.savedRegsOf calleeSaved fn
-  outArgWords := (fn.code.map instrStackArgWords).foldr max 0
-  saveSlots := if fn.code.any (fun | .syscall _ _ => true | _ => false) then saveOrder.length else 0
-  spillSlots := fn.stackSlots
-  dataBytes := fn.dataBytes
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
 
 /-- No allocatable register is reserved or a scratch register of the selector. -/
 theorem regConv_allocatable_free :

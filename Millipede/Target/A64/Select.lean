@@ -258,7 +258,7 @@ registers come back. -/
 def selectSyscall (ctx : SelCtx) (args : List Src) (dst : Spot) : Except String (List Instr) := do
   let number ← match args.head? with
     | some (.imm number) =>
-      match linuxNumber number, linuxSyscallArity number with
+      match Backend.genericNumber number, linuxSyscallArity number with
       | some native, some arity =>
         if arity = args.length - 1 then pure native
         else ctx.refuse s!"system call {number} with {args.length - 1} arguments"

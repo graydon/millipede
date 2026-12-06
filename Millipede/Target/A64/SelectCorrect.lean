@@ -26,24 +26,12 @@ machine's bytes at entry, as on x86-64.
 namespace Millipede.A64
 
 open Millipede.Lin (Loc)
-open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
+open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms patchedBytes)
 
 /-- Run `steps` machine steps, or `none` when a step is stuck. -/
 def stepN (env : MachEnv) : Nat → MachState → Option MachState
   | 0, state => some state
   | steps + 1, state => (step env state).bind (stepN env steps)
-
-/-- The bytes of an assembled function with each call's relocation applied as the linker applies
-it, against the symbol's address in the placement, or `none` when a symbol has no address or
-the linker would refuse the relocation. -/
-def patchedBytes (placement : Placement) (asm : Backend.AsmOut) : Option (List UInt8) :=
-  asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
-    let target ← placement.symbolAddr reloc.symbol
-    let request : Linker.FieldRequest :=
-      { kind := reloc.kind, target, place := placement.codeBase + reloc.offset,
-        addend := reloc.addend }
-    let field ← (Linker.relocField request true).toOption
-    some (Linker.patch bytes reloc.offset field)
 
 /-- The patched bytes of a function lie in executable memory at its address and cannot be
 written. This is proof-only evidence. -/
