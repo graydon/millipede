@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link
+public import Millipede.Target.X64.RoundTrip
 
 /-!
 # Axioms of the headline's theorems
@@ -34,3 +35,36 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Link.realise_modules' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.realise_modules
+
+/-- info: 'Millipede.Backend.runFn_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.runFn_sound
+
+/-- info: 'Millipede.Backend.AllocCheck.sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.AllocCheck.sound
+
+/-- info: 'Millipede.Backend.AllocCheck.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.AllocCheck.run_sim
+
+/-- info: 'Millipede.Backend.BranchCheck.sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.BranchCheck.sound
+
+/-- info: 'Millipede.Backend.BranchCheck.runs_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.BranchCheck.runs_iff
+
+/-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.run_ok
+
+/-- info: 'Millipede.Linearize.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Linearize.correct
+
+/-- info: 'Millipede.X64.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.X64.decode_encode
+
+/-- info: 'Millipede.X64.assemble_holds' depends on axioms: [propext] -/
+#guard_msgs in #print axioms Millipede.X64.assemble_holds
+
+/-- info: 'Millipede.X64.machineSemantics_deterministic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.X64.machineSemantics_deterministic
+
+/-- info: 'Millipede.Link.flat_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.flat_realises
