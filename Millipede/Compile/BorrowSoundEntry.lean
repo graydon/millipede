@@ -71,12 +71,8 @@ theorem start_cellAt {e : EntryCells} {world : World} (lvl : Nat) :
     ({ cells := e.params.reverse ++ e.targets.reverse, world, steps := 0 } : State).cellAt lvl =
       (e.targets ++ e.params)[lvl]? := by
   rw [← List.reverse_append]
-  unfold State.cellAt
-  dsimp only
-  simp only [List.length_reverse]
-  split
-  · rw [List.getElem?_reverse (by omega)]; congr 1; omega
-  · simp_all
+  simp only [State.cellAt, List.length_reverse]
+  grind
 
 /-- The visit of the body of a function that passes the checks, at its entry, is good. -/
 theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
@@ -124,13 +120,10 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
     rcases hc : st.cellAt lvl with _ | w
     · rfl
     refine pointsBelow_of_held fun x hx => ?_
-    rw [start_cellAt] at hc
-    by_cases hlt : lvl < entry.targets.length
-    · rw [List.getElem?_append_left hlt] at hc
-      simp [held_of_refFree _ (spec.targets w (List.mem_of_getElem? hc))] at hx
-    · rw [List.getElem?_append_right (by omega)] at hc
-      have := (spec.below w (List.mem_of_getElem? hc) x hx).2
-      omega
+    rw [start_cellAt, List.getElem?_append] at hc
+    split at hc
+    · simp [held_of_refFree _ (spec.targets w (List.mem_of_getElem? hc))] at hx
+    · have := (spec.below w (List.mem_of_getElem? hc) x hx).2; omega
   · intro w hw
     simp only [List.mem_append, List.mem_reverse] at hw
     rcases hw with hw | hw

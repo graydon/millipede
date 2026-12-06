@@ -160,19 +160,14 @@ theorem State.setFree {st st' : State} {path : Path} {v : Val}
   refine ⟨by simp, fun lvl w' hw' => ?_⟩
   by_cases hl : lvl = path.root
   · subst hl
-    simp only [State.cellAt, List.length_set, hlt, ↓reduceIte] at hw'
-    rw [List.getElem?_set_self (by omega)] at hw'
-    cases hw'
+    obtain rfl : cell' = w' := by simp only [State.cellAt, List.length_set] at hw'; grind
     rw [hc] at hcell ⊢
     have hfree : refFree cell = true := by simpa using hcell
     exact ⟨cell, rfl, held_set_sublist hv hset, .inr ⟨hfree, pointsBelow_of_held fun x hx => by
       simpa [held_of_refFree _ hfree] using (held_set_sublist hv hset).subset hx⟩⟩
   · refine ⟨w', ?_, List.Sublist.refl _, .inl rfl⟩
-    unfold State.cellAt at hw' ⊢
-    simp only [List.length_set] at hw'
-    split at hw' <;> try cases hw'
-    rw [List.getElem?_set_ne (by omega)] at hw'
-    simp [*]
+    simp only [State.cellAt, List.length_set] at hw' ⊢
+    grind
 
 theorem SetFree.freeAt {st st' : State} (h : SetFree st st') {lvl : Nat}
     (hl : (st.cellAt lvl).all refFree = true) : (st'.cellAt lvl).all refFree = true := by
@@ -253,14 +248,10 @@ theorem WriteOk.writeArg {g : Ghost} {live : List Nat} {st st' : State} {vals fi
     -- the slice's array gets new elements without references among its old ones
     have hcell := h.pointsAt _ hv _ (List.Mem.head _)
     refine h.set hcell ?_ hw
-    refine allPointBelow_iff.mpr fun w hw => ?_
     have hall := State.get_refFree hcell ‹_›
-    replace hall := allPointBelow_iff.mp hall
-    simp only [List.mem_append] at hw
-    rcases hw with (hw | hw) | hw
-    · exact hall w (List.mem_of_mem_take hw)
-    · exact allPointBelow_iff.mp (h.finals _ hf) w hw
-    · exact hall w (List.mem_of_mem_drop hw)
+    have hnew := h.finals _ hf
+    simp only [refFree, pointsBelow, allPointBelow_iff, List.mem_append] at hall hnew ⊢
+    grind [List.mem_of_mem_take, List.mem_of_mem_drop]
   · cases hw
 
 /-- Writing back a call's final values keeps the invariant. -/
