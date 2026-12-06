@@ -92,17 +92,12 @@ theorem srcValue_imm (state : MachState) (value : Nat) :
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := by
   apply BitVec.eq_of_toNat_eq; simp [wordOf]
 
-/-- Setting a register and `rip` writes the register. -/
-theorem writes_setRegRip (state : MachState) (r : Reg) (value rip : BitVec 64) :
-    Writes [r] [] state { state.setReg r value with rip } :=
-  ((Writes.setReg state r value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
 /-- Moving a source into a register leaves its word there and writes nothing else. -/
 theorem run_moveTo_reg (scratch d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : state.srcValue src = some value) :
     ∃ next, execStraight (moveTo scratch (.reg d) src) state = some next ∧
       next.regs d = some value ∧ Writes [d] [] state next ∧ next.flags = state.flags := by
-  have setReg := fun (v : BitVec 64) => writes_setRegRip state d v state.rip
+  have setReg := fun (v : BitVec 64) => Writes.setRegRip state d v state.rip
   rcases src with (s | m) | imm
   · by_cases same : d = s
     · subst same
@@ -155,7 +150,7 @@ theorem run_toAluSrc (scratch : Reg) (src : Src) {state : MachState} {value : Bi
       exact ⟨{ state.setReg scratch (BitVec.ofNat 64 (wordOf imm)) with rip := state.rip },
         by simp [toAluSrc, h, execStraight, execPlain], by
         simp [toAluSrc, h, AluSrc.value, MachState.setReg, ofNat_wordOf],
-        writes_setRegRip state scratch _ state.rip, rfl⟩
+        Writes.setRegRip state scratch _ state.rip, rfl⟩
 
 /-- `op dst, operand` computes the operation on the destination's word and the operand's. -/
 theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachState}
@@ -642,7 +637,7 @@ theorem step_frameAddr {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : 
       Option.bind_some, Option.pure_def, address]
   obtain ⟨next, ran, holds, writes⟩ := run_result h.agrees.inFrame dstOk
     (value := BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset))
-    (writes_setRegRip mach (resultReg ((SelCtx.ofFn fn).spot dst))
+    (Writes.setRegRip mach (resultReg ((SelCtx.ofFn fn).spot dst))
       (BitVec.ofNat 64 (frameAt.rsp.toNat + (Frame.ofFn fn).dataOffset + offset)) mach.rip)
     (by simp [resNotRsp.symm]) (resultReg ((SelCtx.ofFn fn).spot dst)) (by simp [MachState.setReg])
   replace writes := writes.mono (regs' := [.r10, .r11] ++ locRegs dst) (fun r hr => by
@@ -714,7 +709,7 @@ theorem step_load {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
     rw [view.loadAt (writesAddr.defined h.agrees.defined) load]
     rfl
   obtain ⟨next, ran, holds, writes⟩ := run_result h.agrees.inFrame dstOk (value := value)
-    (writesAddr.trans (writes_setRegRip loaded (resultReg ((SelCtx.ofFn fn).spot dst)) value
+    (writesAddr.trans (Writes.setRegRip loaded (resultReg ((SelCtx.ofFn fn).spot dst)) value
       loaded.rip)) (by simp [resNotRsp.symm]) (resultReg ((SelCtx.ofFn fn).spot dst))
       (by simp [MachState.setReg])
   replace writes := writes.mono (regs' := [.r10, .r11] ++ locRegs dst) (fun r hr => by
@@ -1363,7 +1358,7 @@ theorem bin_setcc {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
       simp only [execStraight, compare, Option.bind_some, cmpNone]
       simp [execPlain, m3, evals])
     (regs := [.r11, .r10, .r11]) ((writes.trans (Writes.ripFlags _ _ _)).trans
-      (writes_setRegRip m3 .r11 _ m3.rip) |>.mono (by simp) (by simp))
+      (Writes.setRegRip m3 .r11 _ m3.rip) |>.mono (by simp) (by simp))
     (by simp) (by simp only [MachState.setReg, ite_true]; rw [word])
   have lhsRsp := toReg_not_rsp lhs (h.operandOk lhs lhsUsed)
   simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, or_false] at hi
@@ -1526,7 +1521,7 @@ theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
     have rcxHeld : m1.regs .rcx = some (lin.vals (.reg .rcx)) := by
       rw [writes1.regs _ (by decide)]; exact original
     let m2 : MachState := { m1.setReg .r10 (lin.vals (.reg .rcx)) with rip := m1.rip }
-    have writes2 : Writes [.r10] [] m1 m2 := writes_setRegRip _ _ _ _
+    have writes2 : Writes [.r10] [] m1 m2 := Writes.setRegRip _ _ _ _
     obtain ⟨m3, run3, held3, writes3⟩ := run_shiftCL _ sop op hop
       (by rw [writes2.regs _ (by decide)]; exact held1)
       (rhsKept (writes1.trans writes2) (by simp))
@@ -1536,7 +1531,7 @@ theorem bin_shiftCL {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Fra
     have held4 : m4.regs .r11 = some (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals)) := by
       simp [m4, MachState.setReg, held3]
     have writes4 := ((writes1.trans writes2).trans writes3).trans
-      (writes_setRegRip m3 .rcx (lin.vals (.reg .rcx)) m3.rip)
+      (Writes.setRegRip m3 .rcx (lin.vals (.reg .rcx)) m3.rip)
     obtain ⟨next, ran, holds, writes5, -⟩ :=
       run_storeLoc (inFrame.writes writes4 (by decide)) dstOk .r11 .r11 held4
     have notWritten : Reg.rcx ∉ locRegs dst := fun hr =>
@@ -1733,7 +1728,7 @@ theorem run_restores {fn : Lin.Fn (Loc Reg)} {frameAt : FrameAt} (value : Reg �
   | [], state, _, _, _ => ⟨state, rfl, Writes.refl _, by simp⟩
   | r :: rest, state, notRsp, distinct, loads => by
     let first : MachState := { state.setReg r (value r) with rip := state.rip }
-    have writes1 : Writes [r] [] state first := writes_setRegRip _ _ _ _
+    have writes1 : Writes [r] [] state first := Writes.setRegRip _ _ _ _
     obtain ⟨next, run, writes, held⟩ := run_restores (fn := fn) (frameAt := frameAt) value rest first
       (fun r' h => notRsp r' (by simp [h])) (List.nodup_cons.mp distinct).2 (fun r' h => by
         rw [← loads r' (by simp [h])]
@@ -1996,7 +1991,7 @@ theorem step_div {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
     let m6 : MachState := { m5.setReg .r11 value with rip := m5.rip }
     have writes56 : Writes [.rax, .rdx, .r11] [] m4 m6 :=
       ((((Writes.setReg m4 .rax _).trans (Writes.setReg _ .rdx _)).trans
-        (Writes.ripFlags _ _ _)).trans (writes_setRegRip m5 .r11 value m5.rip)).mono
+        (Writes.ripFlags _ _ _)).trans (Writes.setRegRip m5 .r11 value m5.rip)).mono
         (by simp) (by simp)
     have rsp6 : m6.regs .rsp = some frameAt.rsp := (writes56.regs .rsp (by simp)).trans rsp4
     have divide := h.runPiece (pre := pre ++ [.testRR .r11 .r11, .jcc .e label])

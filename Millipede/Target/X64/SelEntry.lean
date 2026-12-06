@@ -120,14 +120,6 @@ theorem Writes.spotValue_apart {scratch : Reg} {rspValue : BitVec 64} {dsts spot
 
 /-! ## One move -/
 
-theorem writes_setReg (state : MachState) (r : Reg) (value rip : BitVec 64) :
-    Writes [r] [] state { state.setReg r value with rip } :=
-  ((Writes.setReg state r value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
-theorem writes_stored (state : MachState) (addr : Nat) (value rip : BitVec 64) :
-    Writes [] [addr] state { state.stored 8 addr value with rip } :=
-  ((Writes.stored state addr value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
 /-- `store64` of a register holding `value` to a word of the frame stores it there, and a load of
 the word then reads it. -/
 theorem store64_spot {state : MachState} {rspValue : BitVec 64} {m : Mem} {s : Reg}
@@ -170,7 +162,7 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
     cases src with
     | imm value =>
       refine ⟨{ state.setReg d (BitVec.ofNat 64 (wordOf value)) with rip := state.rip }, ?_, ?_,
-        (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+        (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
       · simp [moveTo, execStraight, execPlain]
       · have : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value := by
           apply BitVec.eq_of_toNat_eq; simp [wordOf]
@@ -184,13 +176,13 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
           exact ⟨state, by simp [moveTo, execStraight], srcValue,
             (Writes.refl state).mono (by simp) (by simp)⟩
         · refine ⟨{ state.setReg d (store (.reg s)) with rip := state.rip }, ?_, ?_,
-            (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+            (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
           · simp only [MachState.spotValue] at srcValue
             simp [moveTo, same, execStraight, execPlain, srcValue]
           · simp [MachState.spotValue, MachState.setReg, Src.eval]
       | mem m =>
         refine ⟨{ state.setReg d (store (.mem m)) with rip := state.rip }, ?_, ?_,
-          (writes_setReg _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
+          (Writes.setRegRip _ _ _ _).mono (by simp [Spot.regs]) (by simp)⟩
         · simp only [MachState.spotValue] at srcValue
           simp [moveTo, execStraight, execPlain, srcValue]
         · simp [MachState.spotValue, MachState.setReg, Src.eval]
@@ -209,8 +201,8 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
       intro value loaded
       obtain ⟨ran, value'⟩ := store64_spot (state := loaded) (scratchHeld value state.rip) base
         writable (s := scratch) (value := value) (by simp [loaded, MachState.setReg]) state.rip
-      exact ⟨ran, value', ((writes_setReg state scratch value state.rip).trans
-        (writes_stored loaded _ value state.rip)).mono (by simp [Spot.regs])
+      exact ⟨ran, value', ((Writes.setRegRip state scratch value state.rip).trans
+        (Writes.storedRip loaded _ value state.rip)).mono (by simp [Spot.regs])
           (by simp [Spot.words])⟩
     cases src with
     | imm value =>
@@ -230,7 +222,7 @@ theorem moveTo_runs {scratch : Reg} {rspValue : BitVec 64} {spots : List Spot}
         simp only [MachState.spotValue] at srcValue
         obtain ⟨ran, value'⟩ := store64_spot held base writable srcValue state.rip
         exact ⟨_, by simp [moveTo, execStraight, ran], value',
-          (writes_stored _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
+          (Writes.storedRip _ _ _ _).mono (by simp) (by simp [Spot.words])⟩
       | mem m' =>
         by_cases same : m = m'
         · subst same

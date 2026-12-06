@@ -684,7 +684,7 @@ theorem syscall_pattern (image : SelImage) (frameAt : FrameAt) (lin lin' : Lin.S
   let t1 : MachState := { sysState.setReg .r11 result with rip := sysState.rip }
   have runMov : execStraight [.movRR .r11 .rax] sysState = some t1 := by
     simp [execStraight, execPlain, raxHeld, t1]
-  have writesMov : Writes [.r11] [] sysState t1 := writes_setRegRip _ _ _ _
+  have writesMov : Writes [.r11] [] sysState t1 := Writes.setRegRip _ _ _ _
   -- the kept registers back from their save slots, which the moves and the call kept
   have keptNotRsp : ∀ r ∈ kept, r ≠ .rsp ∧ r ≠ .r11 := fun r hr => by
     have := (inKept r hr).1
