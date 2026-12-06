@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.Encode
+public import Millipede.Target.X64.Decode
 public import Millipede.Object.Obj
 
 /-!
@@ -169,10 +169,8 @@ def emitItem (labels : List LabelOffset) (item : AsmItem) (offset : Nat) :
 def labelsDistinct (labels : List LabelOffset) : Bool :=
   (labels.map (·.label)).eraseDups.length == labels.length
 
-/-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
-relocation for each call. A label defined twice, a jump to an undefined label and an
-instruction without an encoding are errors. -/
-def assemble (instrs : List Instr) : Except String AsmOut := do
+/-- Lay out and emit one function, without checking the result. -/
+def assembleUnchecked (instrs : List Instr) : Except String AsmOut := do
   let items ← instrs.mapM AsmItem.ofInstr
   let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
   let items := growJumps (jumpCount + 1) items
@@ -186,5 +184,73 @@ def assemble (instrs : List Instr) : Except String AsmOut := do
     bytes := bytes ++ emitted.bytes.toArray
     relocs := relocs ++ emitted.relocs.toArray
   return { bytes := bytes.toList, relocs := relocs.toList, labels }
+
+/-- The machine instruction that an instruction of a function stands for at `offset`, as its
+bytes read before the linker patches their relocation fields, which are zero then: a call reads
+as a call of the next instruction, and `leaSym` as the address of the next instruction. A label
+stands for no machine instruction. -/
+def expectedAt (labels : List LabelOffset) (instr : Instr) (offset : Nat) : Option MachInstr :=
+  match instr with
+  | .label _ => none
+  | .jmp label => (labels.find? (·.label == label)).map fun target =>
+      .jmpRel ((target.offset : Int) - offset)
+  | .jcc c label => (labels.find? (·.label == label)).map fun target =>
+      .jccRel c ((target.offset : Int) - offset)
+  | .call _ => some (.callRel 5)
+  | .leaSym dst _ _ => some (.leaRel dst leaRelLength)
+  | instr => some (.plain instr)
+
+/-- The relocation that an instruction at `offset` asks for, if any. -/
+def relocAt (instr : Instr) (offset : Nat) : Option AsmReloc :=
+  match instr with
+  | .call symbol => some { offset := offset + 1, symbol, kind := .pc32, addend := -4 }
+  | .leaSym dst symbol addend =>
+    some { offset := offset + (leaRelPrefix dst).length, symbol, kind := .pc32,
+           addend := addend - 4 }
+  | _ => none
+
+/-- Whether the bytes of an assembled function hold its instructions from `offset` on. Each label
+is listed at the offset reached; each other instruction decodes, at the offset reached, to the
+machine instruction it stands for, and the next one starts where it ends; each call and `leaSym`
+has its relocation; and the last instruction ends the bytes. -/
+def AsmOut.holdsFrom (out : AsmOut) : List Instr → Nat → Bool
+  | [], offset => offset == out.bytes.length
+  | instr :: rest, offset =>
+    match instr with
+    | .label label => out.labels.contains { label, offset } && out.holdsFrom rest offset
+    | _ =>
+      match expectedAt out.labels instr offset, decode (out.bytes.drop offset) with
+      | some expected, some decoded =>
+        decoded.instr == expected &&
+          (match relocAt instr offset with
+           | some reloc => out.relocs.contains reloc
+           | none => true) &&
+          out.holdsFrom rest (offset + decoded.length)
+      | _, _ => false
+
+/-- Assemble one function: lay out its jumps, then emit the bytes of each instruction and a
+relocation for each call and `leaSym`. A label defined twice, a jump to an undefined label and
+an instruction without an encoding are errors. The result is checked with `AsmOut.holdsFrom`, and
+a result that fails the check is an error, so every function assembled holds its instructions,
+as `assemble_holds` says. -/
+def assemble (instrs : List Instr) : Except String AsmOut :=
+  match assembleUnchecked instrs with
+  | .error message => .error message
+  | .ok out =>
+    if out.holdsFrom instrs 0 then .ok out
+    else .error "x64 assembler: the bytes do not decode to the instructions"
+
+/-- The bytes of every assembled function hold its instructions: each decodes, at its offset, to
+the machine instruction it stands for. The assembler checks this of its result, so the proof
+reads it off the check. -/
+theorem assemble_holds (instrs : List Instr) (out : AsmOut) (h : assemble instrs = .ok out) :
+    out.holdsFrom instrs 0 = true := by
+  unfold assemble at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+      assumption
+    · cases h
 
 end Millipede.X64
