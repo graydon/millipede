@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.CoreChain
+public import Millipede.Core.LayoutProofs
 
 /-!
 # The canonical call environment
@@ -21,7 +22,9 @@ changes, which is what `Lower.Represents` promises of every call outside its fre
 machine's outcome of a callee and the canonical one agree wherever a caller can see.
 
 `canonicalCalls_keepsRegions` and `canonicalCalls_appends` prove two of the facts
-`X64.CalleesRealise` asks of an environment.
+`X64.CalleesRealise` asks of an environment. `decodeArgs_of_represents` shows that the arguments
+read back are the ones the words represent, which the proof that the environment realises the
+Core meanings starts from.
 -/
 
 @[expose] public section
@@ -42,7 +45,8 @@ for, read from memory for a reference or a slice. -/
 def decodeParam (width : Core.Width) (mem : Memory) : ParamClass → Core.Ty → List Nat →
     Option Core.Val
   | .none, _, [] => some .unit
-  | .word _, ty, [word] => ty.decode width (natToBytes word (ty.size width))
+  | .word bytes, ty, [word] =>
+    if bytes = ty.size width then ty.decode width (natToBytes word bytes) else none
   | .ref, .ref _ target, [addr] => target.decode width (mem.readBytes addr (target.size width))
   | .slice, .slice _ elem, [addr, len] =>
     (Core.Ty.arr elem len).decode width (mem.readBytes addr ((Core.Ty.arr elem len).size width))
@@ -199,5 +203,100 @@ theorem canonicalCalls_appends {width : Core.Width} {core : Core.Env}
   obtain ⟨_, _, _, _, extending, h⟩ := canonicalCalls_some call
   rw [(canonicalOutcome_facts h).1]
   exact extending
+
+/-! ## Reading back what a call represents -/
+
+/-- The bytes of a number read back as bytes are the bytes. -/
+theorem natToBytes_bytesToNat : ∀ bytes : List UInt8,
+    natToBytes (Core.Layout.bytesToNat bytes) bytes.length = bytes
+  | [] => rfl
+  | byte :: rest => by
+    have small := byte.toNat_lt
+    simp only [natToBytes, Core.Layout.bytesToNat, List.length_cons]
+    congr 1
+    · apply UInt8.toNat_inj.mp
+      simp
+    · have : (byte.toNat + 256 * Core.Layout.bytesToNat rest) / 256 =
+          Core.Layout.bytesToNat rest := by omega
+      rw [this]
+      exact natToBytes_bytesToNat rest
+
+/-- The bytes of a number depend only on the number modulo the bytes' range. -/
+theorem natToBytes_mod : ∀ (count value : Nat),
+    natToBytes (value % 2 ^ (8 * count)) count = natToBytes value count
+  | 0, _ => rfl
+  | count + 1, value => by
+    simp only [natToBytes]
+    congr 1
+    · apply UInt8.toNat_inj.mp
+      have split : 2 ^ (8 * (count + 1)) = 256 * 2 ^ (8 * count) := by
+        rw [Nat.mul_succ, Nat.pow_add]; omega
+      simp [split, Nat.mod_mul_right_mod]
+    · rw [show 2 ^ (8 * (count + 1)) = 256 * 2 ^ (8 * count) by
+        rw [Nat.mul_succ, Nat.pow_add]; omega, Nat.mod_mul_right_div_self]
+      exact natToBytes_mod count (value / 256)
+
+/-- The words of a parameter that represent a Core value read back as that value. Reading back
+takes the type's size, which the layout's round trip shows is the length of its encoding, and a
+word class must give that size, as `Convention.ofSig` gives it. -/
+theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : ParamClass}
+    {ty : Core.Ty} {value : Core.Val} {words : List Nat}
+    (classSize : ∀ bytes, cls = .word bytes → bytes = ty.size width)
+    (represents : (paramView width mem cls ty value words).represents = true) :
+    decodeParam width mem cls ty words = some value := by
+  unfold paramView at represents
+  split at represents
+  · simp only [beq_iff_eq] at represents
+    simp [decodeParam, represents]
+  · rename_i size word
+    split at represents
+    · rename_i bytes encoded
+      simp only [beq_iff_eq] at represents
+      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width ty value bytes encoded
+      have sized : size = ty.size width := classSize size rfl
+      simp only [decodeParam, sized, if_true]
+      rw [← natToBytes_mod, ← sized, represents, sized, ← length, natToBytes_bytesToNat, decoded]
+    · cases represents
+  · rename_i exclusive target addr
+    split at represents
+    · rename_i bytes encoded
+      obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width target value bytes encoded
+      simp only [Lower.holdsBytes, Bool.and_eq_true, beq_iff_eq] at represents
+      simp only [decodeParam, ← length, represents.1, decoded]
+    · cases represents
+  · rename_i exclusive elem addr len
+    split at represents
+    · rename_i elems
+      split at represents
+      · rename_i bytes encoded
+        obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width _ _ bytes encoded
+        simp only [Lower.holdsBytes, Bool.and_eq_true, beq_iff_eq] at represents
+        obtain ⟨sameLength, held, -⟩ := represents
+        subst sameLength
+        simp only [decodeParam, ← length, held, decoded]
+      · cases represents
+    · cases represents
+  · cases represents
+
+/-- The words of a call that represent Core arguments read back as those arguments, when every
+word class gives its parameter type's size. -/
+theorem decodeArgs_of_represents {width : Core.Width} {mem : Memory} :
+    ∀ {classes : List ParamClass} {tys : List Core.Ty} {vals : List Core.Val} {words : List Nat},
+      (∀ bytes ty, (ParamClass.word bytes, ty) ∈ classes.zip tys → bytes = ty.size width) →
+      (argsView width mem classes tys vals words).represents = true →
+      decodeArgs width mem classes tys words = some vals
+  | [], [], [], [], _, _ => rfl
+  | [], [], [], _ :: _, _, represents => by simp [argsView] at represents
+  | cls :: classes, ty :: tys, value :: vals, words, sizes, represents => by
+    simp only [argsView, Bool.and_eq_true] at represents
+    have here := decodeParam_of_represents
+      (fun bytes same => sizes bytes ty (by simp [same])) represents.1
+    have rest := decodeArgs_of_represents
+      (fun bytes ty member => sizes bytes ty (List.mem_cons_of_mem _ member)) represents.2
+    simp [decodeArgs, here, rest]
+  | [], _ :: _, _, _, _, represents => by simp [argsView] at represents
+  | [], [], _ :: _, _, _, represents => by simp [argsView] at represents
+  | _ :: _, [], _, _, _, represents => by simp [argsView] at represents
+  | _ :: _, _ :: _, [], _, _, represents => by simp [argsView] at represents
 
 end Millipede.Link
