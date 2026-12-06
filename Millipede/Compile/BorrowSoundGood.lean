@@ -168,26 +168,22 @@ theorem bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β
   | error e => cases h
   | ok a => exact ⟨a, rfl, h⟩
 
+/-- An atom the types accept as of type `t` has type `t`. -/
+theorem expectAtom_ok {ctx : Check.Ctx} {a : Atom} {t : Ty} {what : String} {u : Unit}
+    (h : Check.expectAtom ctx a t what = .ok u) : Check.atomTy ctx a = .ok t := by
+  simp only [Check.expectAtom, bind, Except.bind] at h
+  split at h <;> (try split at h) <;> simp_all [throw, throwThe, MonadExceptOf.throw]
+
 /-- The arguments of a call the types accept have their parameters' types. -/
 theorem checkArgs_ok {ctx : Check.Ctx} :
     ∀ {tys : List Ty} {args : List Atom}, Check.checkArgs ctx tys args = .ok () →
       tys.length = args.length ∧ ∀ p ∈ tys.zip args, Check.atomTy ctx p.2 = .ok p.1
   | [], [], _ => by simp
   | t :: ts, a :: as, h => by
-    simp only [Check.checkArgs] at h
-    obtain ⟨u, hexp, h⟩ := bind_eq_ok h
-    simp only [Check.expectAtom] at hexp
-    obtain ⟨ty', hty, hexp⟩ := bind_eq_ok hexp
-    have hbeq : (ty' == t) = true := by
-      cases hb : (ty' == t)
-      · simp [hb, throw, throwThe, MonadExceptOf.throw] at hexp
-      · rfl
+    obtain ⟨_, hexp, h⟩ := bind_eq_ok h
     have hrest := checkArgs_ok h
-    refine ⟨by simp [hrest.1], ?_⟩
-    intro p hp
-    rcases List.mem_cons.mp hp with rfl | hp
-    · simp [hty, eq_of_beq hbeq]
-    · exact hrest.2 p hp
+    simp only [List.length_cons, hrest.1, List.zip_cons_cons, List.mem_cons, forall_eq_or_imp]
+    exact ⟨trivial, expectAtom_ok hexp, hrest.2⟩
   | [], _ :: _, h | _ :: _, [], h => by simp [Check.checkArgs] at h
 
 /-- A call the types accept passes arguments of its parameters' types. -/
