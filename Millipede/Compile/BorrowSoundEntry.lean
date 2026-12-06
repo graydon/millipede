@@ -6,9 +6,9 @@ public import Millipede.Compile.BorrowSoundCall
 # The visit at a function's entry is good
 
 `entry_good` proves that the visit of a checked function's body at its entry is good. The
-arguments have encodings, so by `encode_refFree` they hold no reference, and `entrySpec` proves
-that `Core.entryCells` gives each reference or slice parameter a reference to its own target
-cell, below every parameter. So every reference points down at a target cell without
+arguments hold no reference, and `entrySpec` proves that `Core.entryCells` gives each reference
+or slice parameter a reference to its own target cell, below every parameter, and every other
+parameter a value of the shape of its type. So every reference points down at a target cell without
 references, no loan is needed to cover it, and no two parameters' references share a cell.
 -/
 
@@ -17,45 +17,6 @@ references, no loan is needed to cover it, and no two parameters' references sha
 namespace Millipede.Borrow.NoAlias
 
 open Millipede.Core
-
-/-- Whether a parameter type passes the signature check's rule about references: a reference or
-a slice to values without references, or a type without references. -/
-def paramTyOk : Ty → Bool
-  | .ref _ t | .slice _ t => !Lower.Ty.holdsRef t
-  | t@.unit | t@(.scalar _) | t@(.arr ..) | t@(.struct ..) | t@(.enum ..) | t@(.slots ..) =>
-    !Lower.Ty.holdsRef t
-
-/-- A parameter type with a word convention passes the rule about references. -/
-theorem paramTyOk_of_class {width : Width} {index : Nat} {ty : Ty} {c : Lower.ParamClass}
-    (h : Lower.ParamClass.ofTy width index ty = .ok c) : paramTyOk ty = true := by
-  unfold Lower.ParamClass.ofTy at h
-  split at h
-  · rfl
-  · rfl
-  · split at h
-    · cases h
-    · rename_i hr; simp only [paramTyOk]; simpa using hr
-  · split at h
-    · cases h
-    · rename_i hr; simp only [paramTyOk]; simpa using hr
-  · split at h
-    · cases h
-    · rename_i hr
-      cases ty <;> simp_all [paramTyOk]
-
-/-- Every parameter type of a signature with a word convention passes the rule about
-references. -/
-theorem paramTyOk_of_classes {width : Width} :
-    ∀ {index : Nat} {tys : List Ty} {cs : List Lower.ParamClass},
-      Lower.paramClasses width index tys = .ok cs → ∀ ty ∈ tys, paramTyOk ty = true
-  | _, [], _, _, ty, hty => by simp at hty
-  | index, t :: ts, cs, h, ty, hty => by
-    simp only [Lower.paramClasses] at h
-    obtain ⟨c, hc, h⟩ := bind_eq_ok h
-    obtain ⟨cs', hcs, _⟩ := bind_eq_ok h
-    rcases List.mem_cons.mp hty with rfl | hty
-    · exact paramTyOk_of_class hc
-    · exact paramTyOk_of_classes hcs ty hty
 
 /-- What `Core.entryCells` lays out, given the parameter types and the first target level.
 This is proof-only evidence. -/
@@ -76,141 +37,93 @@ structure EntrySpec (tys : List Ty) (next : Nat) (e : EntryCells) : Prop where
   distinct : e.params.Pairwise
     (fun a b => ∀ x ∈ held a, ∀ y ∈ held b, x.span.path.root ≠ y.span.path.root)
 
-/-- An argument encoded for a parameter that is passed by value holds no reference. -/
-theorem externParam_refFree {width : Width} {ty : Ty} {v : Val}
-    (h : (externParam width ty v).isSome = true) : refFree v = true ∨ ty.isByRef = true := by
-  unfold externParam at h
-  split at h
-  · split at h
-    · rename_i hv; subst hv; exact .inl rfl
-    · cases h
-  · rename_i target
-    right; rfl
-  · right; rfl
-  · split at h
-    · rename_i bytes hb
-      exact .inl (encode_refFree width _ v bytes hb)
-    · cases h
-
-/-- The target of a reference or slice argument holds no reference. -/
-theorem externParam_target {width : Width} {ty : Ty} {v : Val}
-    (h : (externParam width ty v).isSome = true) (hby : ty.isByRef = true) :
-    refFree v = true := by
-  unfold externParam at h
-  split at h
-  · simp [Ty.isByRef] at hby
-  · simp only [Option.isSome_map] at h
-    obtain ⟨bytes, hb⟩ := Option.isSome_iff_exists.mp h
-    exact encode_refFree width _ v bytes hb
-  · split at h
-    · simp only [Option.isSome_map] at h
-      obtain ⟨bytes, hb⟩ := Option.isSome_iff_exists.mp h
-      exact encode_refFree width _ _ bytes hb
-    · cases h
-  · rename_i hr hs
-    cases ty <;> simp_all [Ty.isByRef]
-
-theorem entrySpec {width : Width} :
+theorem entrySpec :
     ∀ {tys : List Ty} {vs : List Val} {next : Nat} {e : EntryCells},
-      (externParams width tys vs).isSome = true → entryCells tys vs next = some e →
-      EntrySpec tys next e
+      (∀ v ∈ vs, refFree v = true) → entryCells tys vs next = some e → EntrySpec tys next e
   | [], [], _, e, _, h => by
     simp [entryCells] at h; subst h
     exact ⟨rfl, by simp, by simp, by simp, by simp, by simp⟩
-  | ty :: tys, v :: vs, next, e, hx, h => by
-    simp only [externParams] at hx
-    split at hx
-    · rename_i here later hhere hlater
-      have hhere' : (externParam width ty v).isSome = true := by simp [hhere]
-      have hlater' : (externParams width tys vs).isSome = true := by simp [hlater]
-      simp only [entryCells] at h
-      split at h
-      · -- a reference parameter points at its own target cell `next`
-        rename_i excl target
-        simp only [Option.map_eq_some_iff] at h
-        obtain ⟨later, hl, rfl⟩ := h
-        have ih := entrySpec hlater' hl
-        have hv := externParam_target hhere' rfl
-        refine ⟨by simp [ih.len], ?_, ?_, ?_, ?_, ?_⟩
-        · intro w hw
-          rcases List.mem_cons.mp hw with rfl | hw
-          · exact hv
-          · exact ih.targets w hw
-        · intro i hi t ht hok
-          cases i with
-          | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
-          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
-        · intro w hw
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held]
-          · exact ih.one w hw
-        · intro w hw x hx
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held] at hx; subst hx; simp
-          · have := ih.below w hw x hx
-            simp only [List.length_cons]; omega
-        · refine List.Pairwise.cons (fun w hw x hx y hy => ?_) ih.distinct
-          simp [held] at hx; subst hx
-          have := ih.below w hw y hy
-          simp only; omega
-      · -- a slice parameter views all of its own target cell `next`
-        rename_i excl elem elems
-        simp only [Option.map_eq_some_iff] at h
-        obtain ⟨later, hl, rfl⟩ := h
-        have ih := entrySpec hlater' hl
-        have hv := externParam_target hhere' rfl
-        refine ⟨by simp [ih.len], ?_, ?_, ?_, ?_, ?_⟩
-        · intro w hw
-          rcases List.mem_cons.mp hw with rfl | hw
-          · exact hv
-          · exact ih.targets w hw
-        · intro i hi t ht hok
-          cases i with
-          | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
-          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
-        · intro w hw
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held]
-          · exact ih.one w hw
-        · intro w hw x hx
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held] at hx; subst hx; simp
-          · have := ih.below w hw x hx
-            simp only [List.length_cons]; omega
-        · refine List.Pairwise.cons (fun w hw x hx y hy => ?_) ih.distinct
-          simp [held] at hx; subst hx
-          have := ih.below w hw y hy
-          simp only; omega
-      · cases h
-      · -- a parameter passed by value holds no reference
-        rename_i hnref hnslice
-        simp only [Option.map_eq_some_iff] at h
-        obtain ⟨later, hl, rfl⟩ := h
-        have ih := entrySpec hlater' hl
-        have hv : refFree v = true := by
-          rcases externParam_refFree hhere' with hv | hby
-          · exact hv
-          · cases ty <;> simp_all [Ty.isByRef]
-        refine ⟨by simp [ih.len], ih.targets, ?_, ?_, ?_, ?_⟩
-        · intro i hi t ht hok
-          cases i with
-          | zero =>
-            simp at ht; subst ht
-            refine shapeOk_of_refFree ?_ hv
-            cases ty <;> simp_all [paramTyOk]
-          | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
-        · intro w hw
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held_of_refFree _ hv]
-          · exact ih.one w hw
-        · intro w hw x hx
-          rcases List.mem_cons.mp hw with rfl | hw
-          · simp [held_of_refFree _ hv] at hx
-          · exact ih.below w hw x hx
-        · refine List.Pairwise.cons (fun w _ x hx => ?_) ih.distinct
-          simp [held_of_refFree _ hv] at hx
-    · simp at hx
-  | [], _ :: _, _, _, hx, _ | _ :: _, [], _, _, hx, _ => by simp [externParams] at hx
+  | ty :: tys, v :: vs, next, e, hargs, h => by
+    have hv := hargs v (by simp)
+    have hargs' : ∀ w ∈ vs, refFree w = true := fun w hw => hargs w (by simp [hw])
+    simp only [entryCells] at h
+    split at h
+    · -- a reference parameter points at its own target cell `next`
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨later, hl, rfl⟩ := h
+      have ih := entrySpec hargs' hl
+      refine ⟨by simp [ih.len], ?_, ?_, ?_, ?_, ?_⟩
+      · intro w hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact hv
+        · exact ih.targets w hw
+      · intro i hi t ht hok
+        cases i with
+        | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
+        | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
+      · intro w hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held]
+        · exact ih.one w hw
+      · intro w hw x hx
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held] at hx; subst hx; simp
+        · have := ih.below w hw x hx
+          simp only [List.length_cons]; omega
+      · refine List.Pairwise.cons (fun w hw x hx y hy => ?_) ih.distinct
+        simp [held] at hx; subst hx
+        have := ih.below w hw y hy
+        simp only; omega
+    · -- a slice parameter views all of its own target cell `next`
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨later, hl, rfl⟩ := h
+      have ih := entrySpec hargs' hl
+      refine ⟨by simp [ih.len], ?_, ?_, ?_, ?_, ?_⟩
+      · intro w hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · exact hv
+        · exact ih.targets w hw
+      · intro i hi t ht hok
+        cases i with
+        | zero => simp at ht; subst ht; simpa [shapeOk, paramTyOk] using hok
+        | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
+      · intro w hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held]
+        · exact ih.one w hw
+      · intro w hw x hx
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held] at hx; subst hx; simp
+        · have := ih.below w hw x hx
+          simp only [List.length_cons]; omega
+      · refine List.Pairwise.cons (fun w hw x hx y hy => ?_) ih.distinct
+        simp [held] at hx; subst hx
+        have := ih.below w hw y hy
+        simp only; omega
+    · cases h
+    · -- a parameter passed by value holds no reference
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨later, hl, rfl⟩ := h
+      have ih := entrySpec hargs' hl
+      refine ⟨by simp [ih.len], ih.targets, ?_, ?_, ?_, ?_⟩
+      · intro i hi t ht hok
+        cases i with
+        | zero =>
+          simp at ht; subst ht
+          refine shapeOk_of_refFree ?_ hv
+          cases ty <;> simp_all [paramTyOk]
+        | succ i => exact ih.shapes i (by simpa using hi) t (by simpa using ht) hok
+      · intro w hw
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held_of_refFree _ hv]
+        · exact ih.one w hw
+      · intro w hw x hx
+        rcases List.mem_cons.mp hw with rfl | hw
+        · simp [held_of_refFree _ hv] at hx
+        · exact ih.below w hw x hx
+      · refine List.Pairwise.cons (fun w _ x hx => ?_) ih.distinct
+        simp [held_of_refFree _ hv] at hx
+  | [], _ :: _, _, _, _, h | _ :: _, [], _, _, _, h => by simp [entryCells] at h
 
 /-! ## The state at entry -/
 
@@ -246,7 +159,7 @@ theorem entry_good (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
                              state := { cells := entry.params.reverse ++ entry.targets.reverse,
                                         world := world, steps := 0 } },
                   ghost := Ghost.entry ctx.width callable f entry.targets.length } = true := by
-  have spec := entrySpec hprem.typed hentry
+  have spec := entrySpec hprem.args hentry
   let g := Ghost.entry ctx.width callable f entry.targets.length
   let st : State := { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 }
   have hvars : g.ctx.vars.length = entry.params.length := by

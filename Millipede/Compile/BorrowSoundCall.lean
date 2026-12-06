@@ -433,13 +433,13 @@ theorem callExtern_refFree {ctx : Ctx} {name : ExternName} {sig : Sig} {passed :
 and an extern call because its values are decoded from bytes. -/
 theorem call_refFree {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom}
     {passed : List Val} {world : World} {r : CallResult}
-    (hcalls : CallsRefFree ctx (.call callee sig args))
+    (hcalls : CallsRefFree ctx (.call callee sig args)) (hpassed : ∀ v ∈ passed, refFree v = true)
     (h : ctx.call callee sig passed world = some r) :
     refFree r.result = true ∧ ∀ f ∈ r.finals, refFree f = true := by
   unfold Ctx.call at h
   split at h
   · rename_i sym
-    exact hcalls sym (by simp [Exp.callees]) passed world r h
+    exact hcalls sym (by simp [Exp.callees]) passed world r hpassed h
   · exact callExtern_refFree h
   · exact callExtern_refFree h
 
@@ -505,6 +505,164 @@ theorem args_pointAt {g : Ghost} {live : List Nat} {st : State} {width : Width}
     cases ha
     simp [held] at hx
 
+/-- Whether a parameter type passes the signature check's rule about references: a reference or
+a slice to values without references, or a type without references. -/
+def paramTyOk : Ty → Bool
+  | .ref _ t | .slice _ t => !Lower.Ty.holdsRef t
+  | t@.unit | t@(.scalar _) | t@(.arr ..) | t@(.struct ..) | t@(.enum ..) | t@(.slots ..) =>
+    !Lower.Ty.holdsRef t
+
+/-- A parameter type with a word convention passes the rule about references. -/
+theorem paramTyOk_of_class {width : Width} {index : Nat} {ty : Ty} {c : Lower.ParamClass}
+    (h : Lower.ParamClass.ofTy width index ty = .ok c) : paramTyOk ty = true := by
+  unfold Lower.ParamClass.ofTy at h
+  split at h
+  · rfl
+  · rfl
+  · split at h
+    · cases h
+    · rename_i hr; simp only [paramTyOk]; simpa using hr
+  · split at h
+    · cases h
+    · rename_i hr; simp only [paramTyOk]; simpa using hr
+  · split at h
+    · cases h
+    · rename_i hr
+      cases ty <;> simp_all [paramTyOk]
+
+/-- Every parameter type of a signature with a word convention passes the rule about
+references. -/
+theorem paramTyOk_of_classes {width : Width} :
+    ∀ {index : Nat} {tys : List Ty} {cs : List Lower.ParamClass},
+      Lower.paramClasses width index tys = .ok cs → ∀ ty ∈ tys, paramTyOk ty = true
+  | _, [], _, _, ty, hty => by simp at hty
+  | index, t :: ts, cs, h, ty, hty => by
+    simp only [Lower.paramClasses] at h
+    obtain ⟨c, hc, h⟩ := bind_eq_ok h
+    obtain ⟨cs', hcs, _⟩ := bind_eq_ok h
+    rcases List.mem_cons.mp hty with rfl | hty
+    · exact paramTyOk_of_class hc
+    · exact paramTyOk_of_classes hcs ty hty
+
+/-- An atom's value has the shape of its type. -/
+theorem shapeOk_atom {g : Ghost} {live : List Nat} {st : State} {width : Width} {a : Atom}
+    {t : Ty} {v : Val} (hinv : g.Inv live st) (hty : Check.atomTy g.ctx a = .ok t)
+    (hv : a.eval width st.cells = some v) : shapeOk t v = true := by
+  cases a with
+  | var x =>
+    obtain ⟨var, hvar, rfl⟩ := atomTy_var hty
+    have hx : x < g.ctx.vars.length := (List.getElem?_eq_some_iff.mp hvar).1
+    exact hinv.shapes _ _ v (Ghost.varTy_level hvar) (by rw [cellAt_var hinv.len hx]; exact hv)
+  | lit s n =>
+    simp only [Check.atomTy] at hty
+    simp only [Atom.eval] at hv
+    split at hty <;> split at hv <;> cases hty <;> cases hv
+    rfl
+  | unit => cases hty; cases hv; rfl
+
+theorem mapM_getElem? {f : Atom → Option Val} :
+    ∀ {args : List Atom} {vals : List Val}, args.mapM f = some vals →
+      ∀ (i : Nat) (v : Val), vals[i]? = some v → ∃ a, args[i]? = some a ∧ f a = some v
+  | [], vals, h, i, v, hv => by simp at h; subst h; simp at hv
+  | a :: args, vals, h, i, v, hv => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨w, hw, ws, hws, rfl⟩ := h
+    cases i with
+    | zero => simp at hv; subst hv; exact ⟨a, rfl, hw⟩
+    | succ i => exact mapM_getElem? hws i v (by simpa using hv)
+
+theorem passArgs_getElem? {st : State} :
+    ∀ {tys : List Ty} {vals passed : List Val}, st.passArgs tys vals = some passed →
+      ∀ w ∈ passed, ∃ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty ∧ vals[i]? = some v ∧
+        st.passArg ty v = some w
+  | [], [], passed, h, w, hw => by simp [State.passArgs] at h; subst h; simp at hw
+  | ty :: tys, v :: vs, passed, h, w, hw => by
+    simp only [State.passArgs] at h
+    split at h
+    · rename_i here later hh hl
+      cases h
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact ⟨0, ty, v, rfl, rfl, hh⟩
+      · obtain ⟨i, t, u, h1, h2, h3⟩ := passArgs_getElem? hl w hw
+        exact ⟨i + 1, t, u, by simpa using h1, by simpa using h2, h3⟩
+    · cases h
+  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => by simp [State.passArgs] at h
+
+/-- What a call passes, at a good visit of it: a reference for each reference parameter, and
+values without references, because the arguments have the shapes of their types, a reference
+or slice points into a cell without references, and a parameter of any other type holds
+none. -/
+theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+    (h : Good g (.call callee sig args) st) (width : Width) :
+    ∀ vals, args.mapM (Atom.eval width st.cells) = some vals →
+      (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.ref ex target) →
+        vals[i]? = some v → ∃ path, v = .ref path) ∧
+      ∀ passed, st.passArgs sig.params vals = some passed → ∀ v ∈ passed, refFree v = true := by
+  intro vals hvals
+  obtain ⟨t, ht⟩ := h.typed
+  obtain ⟨_, htys⟩ := checkArgs_ok (typeOf_call_ok ht)
+  have hok : ∀ ty ∈ sig.params, paramTyOk ty = true := by
+    simp only [Check.typeOf] at ht
+    split at ht
+    · exact absurd ht throw_ne_ok
+    · rename_i conv hconv
+      simp only [Lower.Convention.ofSig, bind, Except.bind] at hconv
+      split at hconv
+      · cases hconv
+      · rename_i cs hcs
+        exact paramTyOk_of_classes hcs
+  -- each value has the shape of its parameter's type
+  have hshape : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v →
+      shapeOk ty v = true := by
+    intro i ty v hty hv
+    obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
+    exact shapeOk_atom h.inv (htys (ty, a) (List.mem_iff_getElem?.mpr
+      ⟨i, List.getElem?_zip_eq_some.mpr ⟨hty, ha⟩⟩)) hav
+  have hpoint := args_pointAt h.inv hvals
+  refine ⟨fun i ex target v hty hv => (shapeOk_ref (hshape i _ v hty hv)).2, ?_⟩
+  intro passed hp w hw
+  obtain ⟨i, ty, v, hty, hv, hpass⟩ := passArgs_getElem? hp w hw
+  have hvmem : v ∈ vals := List.mem_of_getElem? hv
+  unfold State.passArg at hpass
+  split at hpass
+  · -- the value at the place a reference names
+    rename_i path _
+    have := hpoint _ hvmem ⟨[], ⟨path, none⟩⟩ (by simp [held])
+    rw [State.get_eq] at hpass
+    cases hc : st.cellAt path.root with
+    | none => simp [hc] at hpass
+    | some c =>
+      simp only [hc, Option.bind_some] at hpass
+      rw [hc] at this
+      exact get_refFree (by simpa using this) hpass
+  · -- the elements of a slice
+    rename_i array start len _
+    have := hpoint _ hvmem ⟨[], ⟨array, some (start, len)⟩⟩ (by simp [held])
+    split at hpass
+    · rename_i elems helems
+      cases hpass
+      rw [State.get_eq] at helems
+      cases hc : st.cellAt array.root with
+      | none => simp [hc] at helems
+      | some c =>
+        simp only [hc, Option.bind_some] at helems
+        rw [hc] at this
+        have hall := allPointBelow_iff.mp (get_refFree (by simpa using this) helems)
+        exact allPointBelow_iff.mpr fun u hu =>
+          hall u (List.mem_of_mem_drop (List.mem_of_mem_take hu))
+    · cases hpass
+  · cases hpass
+  · -- a value of a type without references
+    rename_i u _ _ hby
+    simp only [Option.some.injEq] at hpass
+    subst hpass
+    have hs := hshape i ty u hty hv
+    have hfree : Lower.Ty.holdsRef ty = false := by
+      have := hok ty (List.mem_of_getElem? hty)
+      cases ty <;> simp_all [paramTyOk, Ty.isByRef]
+    exact refFree_of_shapeOk hfree hs
+
 /-- A call keeps the invariant: it writes back final values without references into cells
 without references and gives a result without references. -/
 theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) :
@@ -524,11 +682,13 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
   split at hout
   · rename_i vals hvals
     split at hout
-    · split at hout
+    · rename_i passed hpassed
+      split at hout
       · rename_i r hr
         simp only [Option.map_eq_some_iff] at hout
         obtain ⟨st', hwb, rfl⟩ := hout
-        obtain ⟨hres, hfin⟩ := call_refFree hcalls hr
+        obtain ⟨hres, hfin⟩ := call_refFree hcalls
+          ((hgood.callArgs ctx.width vals hvals).2 passed hpassed) hr
         have hinv : g.Inv (g.liveAfter ++ usedLevels g.ctx (.call callee sig args)) st' :=
           WriteOk.writeBack ⟨hgood.inv, args_pointAt hgood.inv hvals, hfin⟩
             (fun _ h => h) (fun _ h => h) hwb

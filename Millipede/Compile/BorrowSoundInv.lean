@@ -45,7 +45,7 @@ would break it.
 
 `good_sound` proves that a visit at which the invariant holds and whose term the checks accept
 keeps the guarantee, and `statement_of_preserved` proves `Borrow.NoAlias.Statement` from
-`Preserved.Statement`, which says that every visit of a run of a checked function is good.
+`Preserved`, which says that every visit of a run of a checked function is good.
 `Millipede/Tests/BorrowHoles.lean` evaluates the invariant at every visit of runs of the
 accepted examples.
 -/
@@ -480,7 +480,7 @@ def CVisit.postOk (ctx : Ctx) (cv : CVisit) : Bool :=
 
 /-- Every visit of a run of a function that passes the checks keeps the invariant with the
 checker's state at it, and the checks accept its term in that state. -/
-def Preserved.Statement : Prop :=
+def Preserved : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ cv ∈ fnCVisits ctx callable f args world, cv.good
 

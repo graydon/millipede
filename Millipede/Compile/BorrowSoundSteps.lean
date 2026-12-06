@@ -6,20 +6,18 @@ public import Millipede.Core.Cost
 /-!
 # The invariant, term by term
 
-`Borrow.NoAlias.Preserved.Statement` says that every visit of a run of a checked function is
-good. This file splits it by the constructor of the term, so that each piece is one arm of
-`Core.Exp.eval` and can be proved on its own.
+`Borrow.NoAlias.Preserved` says that every visit of a run of a checked function is good. This
+file states what each term must do for it, `Keeps`, so that each constructor is one arm of
+`Core.Exp.eval` and is proved on its own.
 
 A term keeps the invariant, `Keeps`, when every run of it from a good visit has only good visits
 and ends in an outcome that keeps the invariant in the sense of `Ghost.post`: the value it
 finishes with, pushed as a new variable whose loans are the places the checker says it points
-at, or the state it leaves with. One statement per constructor says that the constructor keeps
-the invariant when its parts do. `exit_keeps` proves the arms of `break`, `continue` and
-`return`, and `Millipede.Compile.BorrowSoundParts` composes the statements by induction over the
-term.
+at, or the state it leaves with. `exit_keeps` proves the arms of `break`, `continue` and
+`return`, and `Millipede.Compile.BorrowSoundParts` composes the arms by induction over the term.
 
 `Millipede/Tests/BorrowHoles.lean` evaluates `Ghost.post` on the outcome of every visit of runs
-of the accepted examples, which is what all the statements together say of those runs.
+of the accepted examples, which is what `Keeps` says of those runs.
 -/
 
 @[expose] public section
@@ -31,8 +29,8 @@ open Millipede.Core
 /-- Every function a term calls gives back a result and final values that hold no
 reference. -/
 def CallsRefFree (ctx : Ctx) (e : Exp) : Prop :=
-  ∀ sym ∈ e.callees, ∀ passed world r, ctx.env sym passed world = some r →
-    refFree r.result ∧ ∀ v ∈ r.finals, refFree v
+  ∀ sym ∈ e.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
+    ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- A term keeps the invariant: from a good visit of it, every visit of its run is good, and its
 outcome keeps the invariant. -/
@@ -45,15 +43,6 @@ def Keeps (ctx : Ctx) (e : Exp) : Prop :=
 def KeepsArms (ctx : Ctx) : ExpList → Prop
   | .nil => True
   | .cons arm rest => Keeps ctx arm ∧ KeepsArms ctx rest
-
-/-! ## One statement per constructor -/
-
-/-- A borrow, a double borrow and a slice keep the invariant: the new reference is covered by
-the places the checker records, and the access check refuses every conflicting live
-reference. -/
-def Borrows.Statement : Prop :=
-  ∀ (ctx : Ctx), (∀ exclusive p, Keeps ctx (.borrow exclusive p)) ∧
-    (∀ p q, Keeps ctx (.borrow2 p q)) ∧ (∀ exclusive p lo hi, Keeps ctx (.slice exclusive p lo hi))
 
 /-! ## `break`, `continue` and `return` -/
 

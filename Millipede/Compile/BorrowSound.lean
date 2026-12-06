@@ -230,13 +230,12 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args 
   checked : Check.fn ctx.width callable f = .ok ()
   /-- the function's linearity and borrows pass the checks -/
   borrowed : Borrow.fn ctx.width f = .ok ()
-  /-- each argument is encoded by its parameter's type, as an extern call would pass it, so it
-  is a value of that type and holds no reference -/
-  typed : (externParams ctx.width f.sig.params args).isSome
+  /-- the arguments hold no reference -/
+  args : ∀ v ∈ args, refFree v = true
   /-- every function the body calls gives back a result and final values that hold no
-  reference -/
-  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, ctx.env sym passed world = some r →
-    refFree r.result ∧ ∀ v ∈ r.finals, refFree v
+  reference when it is passed values that hold none -/
+  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r, (∀ v ∈ passed, refFree v = true) →
+    ctx.env sym passed world = some r → refFree r.result ∧ ∀ v ∈ r.finals, refFree v
 
 /-- The borrow checker is sound: in a run of a function that passes the checks, every call is
 passed exclusive references and slices that overlap no other argument passed by reference, and

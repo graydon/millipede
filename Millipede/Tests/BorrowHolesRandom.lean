@@ -10,8 +10,8 @@ A generator draws small functions that borrow, reborrow, slice, copy and pass re
 every way the checks allow, from a fixed sequence of seeds. Every function that the checks
 accept is run, and every visit of its run must keep the guarantee, `Borrow.NoAlias.Visit.sound`,
 be good in the sense of `Borrow.NoAlias.CVisit.good`, and have an outcome that keeps the
-invariant, `CVisit.postOk`, which is what `Borrow.NoAlias.Preserved.Statement` and the
-statements per constructor say of the run.
+invariant, `CVisit.postOk`, which is what `Borrow.NoAlias.Preserved` and
+`Borrow.NoAlias.keeps_all` say of the run.
 
 The suite catches a seeded bug: with `Borrow.accessArg` passing every argument as a read, which
 is the hole the borrow checker had, some accepted functions pass an exclusive reference and a

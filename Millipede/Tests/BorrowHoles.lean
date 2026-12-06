@@ -481,8 +481,8 @@ def reborrowParams : Fn where
 #guard accepts reborrowParams callable
 
 -- every visit of the accepted functions is good and its outcome keeps the invariant, with or
--- without parameters, which is what `Borrow.NoAlias.Preserved.Statement` and the statements per
--- constructor of `Millipede.Compile.BorrowSoundSteps` say of these runs
+-- without parameters, which is what `Borrow.NoAlias.Preserved` and `Borrow.NoAlias.keeps_all`
+-- say of these runs
 #guard [pairApart, reborrowThenOriginal, sharedThenOriginal, nestedLet, callBesideIndex,
   assignOfCall, payloadField].all (allGood ·)
 #guard allGood reborrowParams [.u64 1, .u64 2] && allGood writeTwo [.u64 1, .u64 2] &&

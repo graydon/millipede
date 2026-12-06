@@ -8,7 +8,7 @@ public import Millipede.Compile.BorrowSoundInv
 This file proves that `cvisits` lists exactly the visits of a run, each with the checker's
 state at it, and that a good visit keeps the borrow checker's guarantee. Together they give
 `statement_of_preserved`, which proves `Borrow.NoAlias.Statement` from
-`Borrow.NoAlias.Preserved.Statement`.
+`Borrow.NoAlias.Preserved`.
 
 At a call, the invariant says that two live variables holding overlapping references, one of
 them exclusive, are linked by a loan of one on the other. Every argument variable is live at
@@ -523,7 +523,7 @@ theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
 
 /-- The borrow checker's guarantee holds when every visit of a run of a checked function is
 good. -/
-theorem statement_of_preserved (h : Preserved.Statement) : Statement := by
+theorem statement_of_preserved (h : Preserved) : Statement := by
   intro ctx callable f args world hprem visit hvisit
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hvisit
   exact good_sound ctx.width cv (h ctx callable f args world hprem cv hcv)
