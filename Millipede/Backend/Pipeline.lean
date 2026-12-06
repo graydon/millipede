@@ -97,16 +97,28 @@ theorem run_ok {mod : Module Nat} {mod' : Module (Loc Reg)} (ok : run mod = .ok 
     subst ok
     exact ⟨rfl, rfl, runFns_ok hfns⟩
 
-/-- When the backend accepts a function, whatever the function returns under the setting `src`
-of Lin over slots, the function it gives returns under the setting `dst` of Lin over the
-registers of x86-64, for every pair of settings that agree but for the junk words and the
-caller-saved registers a call destroys. The branch pass keeps every run, by `BranchCheck.runs_iff`,
-and the allocation keeps every return, by `AllocCheck.sound`. -/
-theorem runFn_sound {width : Nat} (pos : 0 < width) {fn : Fn Nat} {fn' : Fn (Loc Reg)}
-    (ok : runFn fn = .ok fn') {src : Setting Nat width} {dst : Setting (Loc Reg) width}
-    (agree : SettingsAgree x64Regs.callClobbers src dst) {args : List (Word width)}
-    {mem : Memory} {world : World} {out : Returned width}
-    (runs : fn.Runs src args mem world out) : fn'.Runs dst args mem world out := by
+/-- A function the backend accepted and the function it gave. This is a mix: `fn` and `result`
+are data, and `ok` is the backend's success. -/
+structure BackendAccepted where
+  /-- the function over frame slots -/
+  fn : Fn Nat
+  /-- the function over the locations of x86-64 that the backend gave -/
+  result : Fn (Loc Reg)
+  /-- the backend accepted `fn` and gave `result` -/
+  ok : runFn fn = .ok result
+
+/-- When the backend accepts a function, whatever the function returns on a call under the
+setting `src` of Lin over slots, the function it gives returns on the same call under the setting
+`dst` of Lin over the registers of x86-64, for every pair of settings that agree but for the junk
+words and the caller-saved registers a call destroys. The branch pass keeps every run, by
+`BranchCheck.runs_iff`, and the allocation keeps every return, by `AllocCheck.sound`. -/
+theorem runFn_sound {width : Nat} (pos : 0 < width) (accepted : BackendAccepted)
+    (settings : AgreeingSettings x64Regs.callClobbers width) (call : CallInputs width) :
+    ∀ out : Returned width, accepted.fn.Runs settings.src call.args call.mem call.world out →
+      accepted.result.Runs settings.dst call.args call.mem call.world out := by
+  intro out runs
+  obtain ⟨fn, fn', ok⟩ := accepted
+  dsimp only at runs ⊢
   simp only [runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok
   · simp at ok
@@ -118,7 +130,7 @@ theorem runFn_sound {width : Nat} (pos : 0 < width) {fn : Fn Nat} {fn' : Fn (Loc
       · simp at ok
       · simp only [Except.ok.injEq] at ok
         subst ok
-        exact AllocCheck.sound allocOk agree
-          ((BranchCheck.runs_iff pos branchOk src args mem world out).mpr runs)
+        exact AllocCheck.sound ⟨_, _, _, _, allocOk⟩ settings call out
+          ((BranchCheck.runs_iff pos ⟨_, _, branchOk⟩ settings.src call out).mpr runs)
 
 end Millipede.Backend

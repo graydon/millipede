@@ -224,6 +224,17 @@ def Fn.Runs (setting : Setting L width) (fn : Fn L) (args : List (Word width)) (
   (∃ steps : Nat, fn.run setting args mem world steps = some (.returned out)) ∧
     out.outcome.results.length = fn.results
 
+/-- What a caller gives one call of a Lin function: the argument words, its memory and its world.
+This is data. The theorems that compare two functions run on the same call take it whole, and
+read `Fn.run` and `Fn.Runs` at its fields. -/
+structure CallInputs (width : Nat) where
+  /-- the argument words -/
+  args : List (Word width)
+  /-- the caller's memory -/
+  mem : Memory
+  /-- the caller's world -/
+  world : World
+
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/
 theorem runSteps_add (setting : Setting L width) (code : List (Instr L)) (first second : Nat)
     (config : Config L width) :

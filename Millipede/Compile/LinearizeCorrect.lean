@@ -177,25 +177,31 @@ def toLin (st : Flat.State width) (pc calls : Nat) : Lin.State Nat width where
   cost := st.cost
   calls := calls
 
+/-- The Lin code a simulation runs and the setting it runs under. This is data, fixed for the
+whole simulation of one function. -/
+structure LinCode (width : Nat) where
+  /-- the setting of the Lin run -/
+  setting : Lin.Setting Nat width
+  /-- the linearized function's code -/
+  code : List (Instr Nat)
+
 /-- Lin code runs from one configuration to another in some number of steps. -/
-def Reaches (linSetting : Lin.Setting Nat width) (code : List (Instr Nat))
-    (start finish : Config Nat width) : Prop :=
-  ∃ steps : Nat, runSteps linSetting code steps start = some finish
+def Reaches (lin : LinCode width) (start finish : Config Nat width) : Prop :=
+  ∃ steps : Nat, runSteps lin.setting lin.code steps start = some finish
 
-theorem Reaches.refl (linSetting : Lin.Setting Nat width) (code : List (Instr Nat))
-    (config : Config Nat width) : Reaches linSetting code config config := ⟨0, rfl⟩
+theorem Reaches.refl (lin : LinCode width) (config : Config Nat width) :
+    Reaches lin config config := ⟨0, rfl⟩
 
-theorem Reaches.trans {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
-    {start middle finish : Config Nat width} (first : Reaches linSetting code start middle)
-    (second : Reaches linSetting code middle finish) : Reaches linSetting code start finish := by
+theorem Reaches.trans {lin : LinCode width} {start middle finish : Config Nat width} (first : Reaches lin start middle)
+    (second : Reaches lin middle finish) : Reaches lin start finish := by
   obtain ⟨n, hn⟩ := first
   obtain ⟨m, hm⟩ := second
   exact ⟨n + m, by rw [Lin.runSteps_add, hn]; exact hm⟩
 
-theorem Reaches.single {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem Reaches.single {lin : LinCode width}
     {state : Lin.State Nat width} {finish : Config Nat width}
-    (h : Lin.step linSetting code state = some finish) :
-    Reaches linSetting code (.running state) finish :=
+    (h : Lin.step lin.setting lin.code state = some finish) :
+    Reaches lin (.running state) finish :=
   ⟨1, by simp [runSteps, h]⟩
 
 /-- What the Lin code from `start` does when the Flat statement whose code ends at index `pcEnd`
@@ -203,26 +209,26 @@ has the outcome `outcome`. It reaches the corresponding state at `pcEnd` when th
 through, at the label of the `depth`th target when it branches, and the return when it returns,
 and the data block stays in place. Nothing is claimed when the statement is stuck or runs out of
 fuel. -/
-def Matches (linSetting : Lin.Setting Nat width) (code : List (Instr Nat)) (targets : List Nat)
+def Matches (lin : LinCode width) (targets : List Nat)
     (start : Lin.State Nat width) (pcEnd : Nat) : Flat.Outcome width → Prop
-  | .normal st' => st'.frame.dataAddr = linSetting.dataAddr ∧
-      ∃ calls, Reaches linSetting code (.running start) (.running (toLin st' pcEnd calls))
-  | .branch depth st' => st'.frame.dataAddr = linSetting.dataAddr ∧
-      ∀ label pc, targets[depth]? = some label → findLabel code label = some pc →
-        ∃ calls, Reaches linSetting code (.running start) (.running (toLin st' pc calls))
-  | .ret vals st' => Reaches linSetting code (.running start)
+  | .normal st' => st'.frame.dataAddr = lin.setting.dataAddr ∧
+      ∃ calls, Reaches lin (.running start) (.running (toLin st' pcEnd calls))
+  | .branch depth st' => st'.frame.dataAddr = lin.setting.dataAddr ∧
+      ∀ label pc, targets[depth]? = some label → findLabel lin.code label = some pc →
+        ∃ calls, Reaches lin (.running start) (.running (toLin st' pc calls))
+  | .ret vals st' => Reaches lin (.running start)
       (.returned { outcome := { results := vals, mem := st'.mem, world := st'.world },
                    cost := st'.cost })
   | .stuck => True
   | .outOfFuel => True
 
 /-- A run that first reaches `middle` and then does what an outcome says does what it says. -/
-theorem Matches.pre {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem Matches.pre {lin : LinCode width}
     {targets : List Nat} {start middle : Lin.State Nat width} {pcEnd : Nat}
     {outcome : Flat.Outcome width}
-    (first : Reaches linSetting code (.running start) (.running middle))
-    (rest : Matches linSetting code targets middle pcEnd outcome) :
-    Matches linSetting code targets start pcEnd outcome := by
+    (first : Reaches lin (.running start) (.running middle))
+    (rest : Matches lin targets middle pcEnd outcome) :
+    Matches lin targets start pcEnd outcome := by
   cases outcome with
   | normal st' =>
     obtain ⟨addr, calls, reach⟩ := rest
@@ -271,17 +277,16 @@ theorem setVals_eq_setAll (frame : Flat.Frame width) (dsts : List Nat)
   | cons dst dsts ih => cases results <;> simp [Flat.Frame.setAll, ih, Flat.Frame.set]
 
 /-- The Lin code of a call or system call does what Flat's `finishCall` says. -/
-theorem matches_finishCall (linSetting : Lin.Setting Nat width) (code : List (Instr Nat))
-    (targets : List Nat) (st : Flat.State width) (pc calls : Nat) (dsts : List Nat)
-    (result : Option (CallOutcome width))
-    (addr : st.frame.dataAddr = linSetting.dataAddr)
+theorem matches_finishCall {lin : LinCode width} {targets : List Nat} {st : Flat.State width}
+    {pc calls : Nat} {dsts : List Nat} {result : Option (CallOutcome width)}
+    (addr : st.frame.dataAddr = lin.setting.dataAddr)
     (stepEq : ∀ out : CallOutcome width, result = some out →
       out.results.length = dsts.length →
-      Lin.step linSetting code (toLin st pc calls) =
+      Lin.step lin.setting lin.code (toLin st pc calls) =
         (Lin.setVals st.frame.slots dsts out.results).map fun vals =>
           .running { pc := pc + 1, vals, mem := out.mem, world := out.world, cost := st.cost,
                      calls := calls + 1 }) :
-    Matches linSetting code targets (toLin st pc calls) (pc + 1)
+    Matches lin targets (toLin st pc calls) (pc + 1)
       (Flat.finishCall st dsts result) := by
   cases result with
   | none => trivial
@@ -295,22 +300,22 @@ theorem matches_finishCall (linSetting : Lin.Setting Nat width) (code : List (In
     · trivial
 
 /-- The end index of a matched outcome can be restated by an equal one. -/
-theorem Matches.congr_pc {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem Matches.congr_pc {lin : LinCode width}
     {targets : List Nat} {start : Lin.State Nat width} {pcEnd pcEnd' : Nat}
     {outcome : Flat.Outcome width} (same : pcEnd = pcEnd')
-    (h : Matches linSetting code targets start pcEnd outcome) :
-    Matches linSetting code targets start pcEnd' outcome := same ▸ h
+    (h : Matches lin targets start pcEnd outcome) :
+    Matches lin targets start pcEnd' outcome := same ▸ h
 
 /-- When the code from `pcMid` reaches `pcEnd` without changing the state, an outcome that
 falls through at `pcMid` falls through at `pcEnd`, and every other outcome is unchanged. -/
-theorem Matches.post {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem Matches.post {lin : LinCode width}
     {targets : List Nat} {start : Lin.State Nat width} {pcMid pcEnd : Nat}
     {outcome : Flat.Outcome width}
-    (rest : Matches linSetting code targets start pcMid outcome)
+    (rest : Matches lin targets start pcMid outcome)
     (after : ∀ (st' : Flat.State width) (calls : Nat),
-      Reaches linSetting code (.running (toLin st' pcMid calls))
+      Reaches lin (.running (toLin st' pcMid calls))
         (.running (toLin st' pcEnd calls))) :
-    Matches linSetting code targets start pcEnd outcome := by
+    Matches lin targets start pcEnd outcome := by
   cases outcome with
   | normal st' =>
     obtain ⟨addr, calls, reach⟩ := rest
@@ -318,17 +323,17 @@ theorem Matches.post {linSetting : Lin.Setting Nat width} {code : List (Instr Na
   | _ => exact rest
 
 /-- A label instruction steps to the next index. -/
-theorem reaches_label {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem reaches_label {lin : LinCode width}
     {pc label : Nat} (st : Flat.State width) (calls : Nat)
-    (h : code[pc]? = some (.label label)) :
-    Reaches linSetting code (.running (toLin st pc calls)) (.running (toLin st (pc + 1) calls)) :=
+    (h : lin.code[pc]? = some (.label label)) :
+    Reaches lin (.running (toLin st pc calls)) (.running (toLin st (pc + 1) calls)) :=
   Reaches.single (by simp [Lin.step, toLin, h, Lin.State.next])
 
 /-- A jump steps to the index of its label. -/
-theorem reaches_jmp {linSetting : Lin.Setting Nat width} {code : List (Instr Nat)}
+theorem reaches_jmp {lin : LinCode width}
     {pc label target : Nat} (st : Flat.State width) (calls : Nat)
-    (h : code[pc]? = some (.jmp label)) (found : findLabel code label = some target) :
-    Reaches linSetting code (.running (toLin st pc calls)) (.running (toLin st target calls)) :=
+    (h : lin.code[pc]? = some (.jmp label)) (found : findLabel lin.code label = some target) :
+    Reaches lin (.running (toLin st pc calls)) (.running (toLin st target calls)) :=
   Reaches.single (by simp [Lin.step, toLin, h, Lin.State.jump, found])
 
 /-! ## The simulation of statements -/
@@ -342,11 +347,13 @@ the `jnz` to its then-branch or falls into its else-branch and jumps over the th
 `block` turns a branch to its own label into falling through, and a `loop` turns a branch to its
 own label into a run of the whole loop again, by the induction hypothesis. -/
 theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat))
-    (distinct : (labelsOf code).Nodup) (fuel : Nat) :
-    ∀ (s : Stmt) (targets : List Nat) (next : Nat) (st : Flat.State width) (pc calls : Nat),
+    (distinct : (labelsOf code).Nodup) :
+    ∀ (fuel : Nat) (s : Stmt) (targets : List Nat) (next : Nat) (st : Flat.State width)
+      (pc calls : Nat),
       At code pc (stmt s targets next).code → st.frame.dataAddr = dataAddr →
-      Matches (setting ctx dataAddr) code targets (toLin st pc calls)
+      Matches ⟨setting ctx dataAddr, code⟩ targets (toLin st pc calls)
         (pc + (stmt s targets next).code.length) (Flat.exec ctx fuel s st) := by
+  intro fuel
   induction fuel with
   | zero => intros; simp [Flat.exec, Matches]
   | succ fuel ih =>
@@ -383,12 +390,12 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
         simp [Lin.step, toLin, hat.head, hstore]
     | call sym args dsts =>
       simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      apply matches_finishCall _ _ _ _ _ _ _ _ addr
+      apply matches_finishCall addr
       intro out hout _
       simp [Lin.step, toLin, hat.head, setting, hout]
     | syscall args dst =>
       simp only [stmt, Flat.exec, Flat.execSimple] at hat ⊢
-      apply matches_finishCall _ _ _ _ _ _ _ _ addr
+      apply matches_finishCall addr
       intro out hout _
       simp [Lin.step, toLin, hat.head, setting, hout]
     | ret vals =>
@@ -475,7 +482,7 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       simp only [stmt, Flat.exec] at hat ⊢
       have atHead := hat.head
       have findHead := findLabel_of_getElem? distinct atHead
-      have enter := reaches_label (linSetting := setting ctx dataAddr) st calls atHead
+      have enter := reaches_label (lin := ⟨setting ctx dataAddr, code⟩) st calls atHead
       have bodySim := ih body (next :: targets) (next + 1) st (pc + 1) calls hat.tail addr
       apply Matches.congr_pc (pcEnd := pc + 1 + (stmt body (next :: targets) (next + 1)).code.length)
         (by simp; omega)
@@ -528,13 +535,35 @@ theorem setVals_range' (vals : Nat → Word width) (start : Nat) (args : List (W
         simp [here, this]
         grind
 
+/-- One call of a Flat function as linearize's theorem sees it: the context of the run, the
+address of the function's data block, and what the caller gives. This is data. -/
+structure FlatCall (width : Nat) where
+  /-- the calls, oracle and system calls of the run -/
+  ctx : Flat.Ctx width
+  /-- the address of the function's data block, which the stack oracle chose -/
+  dataAddr : Nat
+  /-- the argument words and the caller's memory and world -/
+  inputs : Lin.CallInputs width
+
+/-- Flat's run of `flatFn` on `call` enters the function, with memory `entryMem`: the call has as
+many arguments as the function has parameters, and the data block fits. This is proof-only
+evidence, the two checks `Flat.Fn.run` makes before it runs the body. -/
+structure Entered (call : FlatCall width) (flatFn : Flat.Fn) (entryMem : Memory) : Prop where
+  /-- there is one argument word per parameter -/
+  arity : call.inputs.args.length = flatFn.params
+  /-- the data block is added to the caller's memory, giving `entryMem` -/
+  frame : enterFrame call.inputs.mem call.dataAddr flatFn.dataBytes = some entryMem
+
 /-- The entry state of a linearized function is the Lin state of Flat's entry state. -/
-theorem entry_eq (ctx : Flat.Ctx width) (flatFn : Flat.Fn) (dataAddr : Nat) (world : World)
-    (args : List (Word width)) (mem entryMem : Memory) (arity : args.length = flatFn.params)
-    (entered : enterFrame mem dataAddr flatFn.dataBytes = some entryMem) :
-    (fn flatFn).entry (setting ctx dataAddr) args mem world =
-      some (toLin { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 }
-        0 0) := by
+theorem entry_eq (call : FlatCall width) (flatFn : Flat.Fn) {entryMem : Memory}
+    (entered : Entered call flatFn entryMem) :
+    (fn flatFn).entry (setting call.ctx call.dataAddr) call.inputs.args call.inputs.mem
+        call.inputs.world =
+      some (toLin { frame := Flat.Frame.entry call.inputs.args call.dataAddr, mem := entryMem,
+                    world := call.inputs.world, cost := 0 } 0 0) := by
+  obtain ⟨ctx, dataAddr, ⟨args, mem, world⟩⟩ := call
+  obtain ⟨arity, entered⟩ := entered
+  dsimp only at arity entered ⊢
   have ranged := setVals_range' (fun _ => 0) 0 args
   simp only [Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero] at ranged
   simp only [Lin.Fn.entry, fn, setting, entered, Option.bind_some, List.range_eq_range',
@@ -545,21 +574,25 @@ theorem entry_eq (ctx : Flat.Ctx width) (flatFn : Flat.Fn) (dataAddr : Nat) (wor
   · rfl
   · grind
 
-/-- Linearize is correct: when a Flat function called with `args` on `mem` and `world`, with its
-data block at `dataAddr`, returns `out`, the Lin function that linearize gives for it, run with
-the same calls, oracle, system calls and data block, returns the same result words, memory,
-events and cost. It is proved by `correct`, so it is not an open claim. -/
+/-- Linearize is correct: when a Flat function, called on `call` with its context, data block,
+arguments, memory and world, returns `out` within some fuel, the Lin function that linearize gives
+for it, run with the same calls, oracle, system calls and data block, returns the same result
+words, memory, events and cost. It is proved by `correct`, so it is not an open claim. -/
 def Correctness : Prop :=
-  ∀ (width : Nat) (ctx : Flat.Ctx width) (flatFn : Flat.Fn) (fuel dataAddr : Nat)
-    (world : World) (args : List (Word width)) (mem : Memory) (out : Flat.Returned width),
-    flatFn.run ctx fuel dataAddr world args mem = .returned out →
-    (fn flatFn).Runs (setting ctx dataAddr) args mem world out
+  ∀ (width : Nat) (call : FlatCall width) (flatFn : Flat.Fn) (fuel : Nat)
+    (out : Flat.Returned width),
+    flatFn.run call.ctx fuel call.dataAddr call.inputs.world call.inputs.args call.inputs.mem =
+      .returned out →
+    (fn flatFn).Runs (setting call.ctx call.dataAddr) call.inputs.args call.inputs.mem
+      call.inputs.world out
 
 /-- Linearize is correct. The body's code lies at index 0 of the function's code, whose labels
 are distinct by `stmt_labels`, so `exec_sim` gives a Lin run to the return, or to the end of the
 body's code when the body falls through, where the final `ret []` returns no words. -/
 theorem correct : Correctness := by
-  intro width ctx flatFn fuel dataAddr world args mem out ran
+  intro width call flatFn fuel out ran
+  obtain ⟨ctx, dataAddr, ⟨args, mem, world⟩⟩ := call
+  dsimp only at ran ⊢
   simp only [Flat.Fn.run] at ran
   split at ran
   · contradiction
@@ -575,7 +608,7 @@ theorem correct : Correctness := by
     have sim := exec_sim ctx dataAddr (fn flatFn).code distinct fuel flatFn.body [] 0
       { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 } 0 0 bodyAt
       rfl
-    have entry := entry_eq ctx flatFn dataAddr world args mem entryMem arity entered
+    have entry := entry_eq ⟨ctx, dataAddr, ⟨args, mem, world⟩⟩ flatFn ⟨arity, entered⟩
     split at ran
     · next vals st' outcome =>
       rw [outcome] at sim
@@ -607,12 +640,12 @@ that returns what it returns. -/
 theorem module_correct (flatModule : Flat.Module) (flatFn : Flat.Fn)
     (member : flatFn ∈ flatModule.fns) :
     ∃ linFn ∈ (linearize flatModule).fns, linFn.name = flatFn.name ∧
-      ∀ (width : Nat) (ctx : Flat.Ctx width) (fuel dataAddr : Nat) (world : World)
-        (args : List (Word width)) (mem : Memory) (out : Flat.Returned width),
-        flatFn.run ctx fuel dataAddr world args mem = .returned out →
-        linFn.Runs (setting ctx dataAddr) args mem world out :=
+      ∀ (width : Nat) (call : FlatCall width) (fuel : Nat) (out : Flat.Returned width),
+        flatFn.run call.ctx fuel call.dataAddr call.inputs.world call.inputs.args
+            call.inputs.mem = .returned out →
+        linFn.Runs (setting call.ctx call.dataAddr) call.inputs.args call.inputs.mem
+          call.inputs.world out :=
   ⟨fn flatFn, List.mem_map_of_mem member, rfl,
-    fun width ctx fuel dataAddr world args mem out => correct width ctx flatFn fuel dataAddr world
-      args mem out⟩
+    fun width call fuel out => correct width call flatFn fuel out⟩
 
 end Millipede.Linearize
