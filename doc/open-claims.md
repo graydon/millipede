@@ -145,14 +145,30 @@ are not affected.
   once the imports' meanings are known to halt and `ImportsInline` holds, neither of which `ImpsAt`
   states.
 - `MemberEndsH.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — `MemberEnds.Statement`
-  with those two premises; `memberEnds_of_pieces` proves it from `MemberEntry.Statement`,
-  `MemberExit.Statement`, `CalleeHooks.Statement` and `MemberOpt.Statement`.
+  with those two premises and `MemberI.ConvFits` of each export; `memberEnds_of_pieces` proves it
+  from `MemberEntry.Statement`, `MemberExit.Statement`, `CalleeHooks.Statement` and
+  `MemberOpt.Statement`.
+- `MemberI.ConvFits` — Millipede/Link/BuildISim/MemberRunEnds.lean — a premise of
+  `MemberExit.Statement` and `MemberEndsH.Statement`: each export's interface splits the Core
+  result as its reference shape says (`IfaceConv.ofValue` or `IfaceConv.ofRef`). `MemberI.conv`
+  holds an arbitrary split and `Mod.memberOk` compares only the convention and the emptiness of the
+  outputs, so without it the member's answer is unprovable (an interface may promise any result).
+  The elaborator emits only `ofValue`/`ofRef`; making it structural (a field of `MemberI` in
+  Top/ModSrcI.lean, or `IfaceConv` computed from the declaration and the modes) discharges it. The
+  same gap sits under `CalleeHooks.Statement` for imports (`Part.importSigHook` takes `ofValue`).
 - `MemberEntry.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that the prologue of
   `CallKey.code` and `paramEntry` reach the lowering's hypotheses `MHyp` from `memberArgFrame`; the
   old `fnSigEntry_mhyp` (git `e094984d^`, Link/FnSigEntry.lean) is the template.
 - `MemberExit.Statement` — Millipede/Link/BuildISim/MemberRunEnds.lean — that from the body's
-  postcondition the exit code and the pending return reach `MemberEnd` with `IfaceAnswers`; it may
-  need each `&mut` parameter's place pinned to its argument word.
+  postcondition the exit code and the pending return reach `MemberEnd` with `IfaceAnswers`. For a
+  result in words the code side is proved (`fnKey_rest_words`, MemberExit.lean); left there: the
+  part's member key is `fnKey` at `SigConv.ofTypes` (`memberRef` is `none`, via `memberAt_of_mem`
+  and `memberOk` of the part's member), the part's writable lent ranges (`P.conv j`, C order) lie in
+  the interface's (`refRanges`, parameter order; every range of `ofTypes` is writable), the
+  destination is covered by the running block (`MHyp.dn`, `room`, `base`) and the clock starts at
+  zero. A result through memory needs `MemberAt` to pin the saved hidden pointer at frame offset
+  `d - 8` to `rp`, and `&mut` outputs need each `&mut` parameter's place pinned to its argument
+  word; both are `MemberEntry.Statement`'s to prove.
 - `CalleeHooks.Statement` — Millipede/Link/BuildISim/MemberRun.lean — that the body's calls meet
   `Exp.HookOk` under `Part.calleeImps`. `Part.importSigHook` (MemberRunHooks.lean) proves it for one
   by-value import call. It still needs every `fnRen` target of a member part to be an import

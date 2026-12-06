@@ -67,6 +67,17 @@ structure MemberAt (run : RunSetting) (k : CallKey) {fnSigs : List FSig} {ps : L
   /-- memory outside the running block is the start's -/
   keeps : ∀ a : UInt64, ¬ InR s₀.blocks.cur.base.toNat s₀.blocks.cur.size a.toNat → s.mem a = s₀.mem a
 
+/-- The interface of own function `e` splits the function's Core result as its reference shape
+says (proof-only): without a reference shape the declared result is the whole Core result
+(`IfaceConv.ofValue`), and with one it is the pair of the declared result and the `&mut`
+parameters' final values of the shape's modes (`IfaceConv.ofRef`). The module's checks compare only
+the convention and the emptiness of the outputs, so without this fact an interface may promise a
+result that the compiled code does not return. -/
+def _root_.Millipede.MemberI.ConvFits {ownSigs : List FSig} (e : MemberI ownSigs) : Prop :=
+  match e.ref? with
+  | none => e.conv = IfaceConv.ofValue e.conv.decl
+  | some v => e.conv = IfaceConv.ofRef e.conv.decl v.modes v.hret
+
 /-- Piece P2c-run-entry: in a member part that the build accepts, when every member meets its
 obligations, from a running world the prologue of the key's code (`.block BP`, the save and shift
 of `sretBody`) and the entry moves `paramEntry` of the compiled member reach its lowered body with
@@ -98,15 +109,20 @@ def MemberEntry.Statement (o : Compile.Options) : Prop :=
 (`MPost`, with the result where the tail mode leaves it and the protected bytes kept), the rest of
 the key's code (`memberRest`: the load of the result words, the copy through the hidden pointer,
 the exit stores) reaches an end of the member's function (`MemberEnd`) at the compiled body's
-result and within its steps. The `&mut` results and the result through memory are read where
-the body's frame shape places the parameters; should the exit need those places pinned to the
-argument words, `MemberAt` gains that field and `MemberEntry.Statement` proves it. It is open. -/
+result and within its steps, when the export's interface splits the result as its reference
+shape says (`MemberI.ConvFits`). It is open. For a result in words, the rest of the key's code
+reaches the pending return with the result in the returned words (`fnKey_rest_words`,
+MemberExit.lean); what is left there is the module's side: the key of a part's member is
+`fnKey` at the convention of its types, and the part's writable lent ranges lie in the
+interface's. A result through memory and the `&mut` outputs further need `MemberAt` to pin the
+saved hidden pointer and each `&mut` parameter's place to the argument words, which
+`MemberEntry.Statement` would then prove. -/
 def MemberExit.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
     m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems →
-    ∀ e ∈ m.exports, ∀ j fn, P.passes.p[j]? = some fn → P.name j = e.conv.decl.name →
+    ∀ e ∈ m.exports, e.ConvFits → ∀ j fn, P.passes.p[j]? = some fn → P.name j = e.conv.decl.name →
       ∀ own', (own' = (m.optimize (Mod.libOpt o)).own ∨ own' = m.own) → ∀ B', own'.body e.mem = some B' →
       ∀ oracle (hh : (calleeSems oracle).Halts) ws rp h w vs env, IfaceEntry P.k e.conv ws rp h vs env →
       w.halted = false →
@@ -128,15 +144,16 @@ def MemberExit.Statement (o : Compile.Options) : Prop :=
           Flat.ReachLG run s₂ (MemberEnd P j e.conv (r.val, r.world) r.steps ws rp h w k.ret G)
 
 /-- `MemberEnds.Statement` with two more facts of the imports' meaning that `ImpsAt` does not yet
-carry: it leaves a halted world unchanged, which the lowering's callees (`Flat.Callees.halts`)
-need, and the imports' inline bodies agree with it (`ImportsInline`), which `MemberOpt.Statement`
-needs. -/
+carry and one fact of the module: the imports' meaning leaves a halted world unchanged, which the
+lowering's callees (`Flat.Callees.halts`) need, the imports' inline bodies agree with it
+(`ImportsInline`), which `MemberOpt.Statement` needs, and each export's interface splits the
+result as its reference shape says (`MemberI.ConvFits`), which `MemberExit.Statement` needs. -/
 def MemberEndsH.Statement (o : Compile.Options) : Prop :=
   ∀ (m : ModSrcI) (out : Mod.Out) (P : Part)
     (calleeSems : Oracle → FEnv (IfaceConv.sigs m.imports)) (imps : List Export),
     m.IsPart → m.cImports = [] → m.root = none → PartBuilt o m out P →
     ImpsAt m P calleeSems imps → OwnSafe m calleeSems → ImportsInline m calleeSems →
-    (∀ oracle, (calleeSems oracle).Halts) →
+    (∀ oracle, (calleeSems oracle).Halts) → (∀ e ∈ m.exports, e.ConvFits) →
     ∀ e ∈ m.exports, ∀ B, m.own.body e.mem = some B → ∀ j fn, P.passes.p[j]? = some fn →
       P.name j = e.conv.decl.name →
       ∀ own', (own' = (m.optimize (Mod.libOpt o)).own ∨ own' = m.own) → ∀ B', own'.body e.mem = some B' →
@@ -162,7 +179,7 @@ result, and `MemberOpt` makes that result and its steps the source member's. -/
 theorem memberEnds_of_pieces {o : Compile.Options} (hentry : MemberEntry.Statement o)
     (hexit : MemberExit.Statement o) (hhooks : CalleeHooks.Statement o) (hopt : MemberOpt.Statement o) :
     MemberEndsH.Statement o := by
-  intro m out P calleeSems imps hpart hc hroot hB hI hsafe hinl hhalts e he B hBd j fn hj hn own' hown B' hB'
+  intro m out P calleeSems imps hpart hc hroot hB hI hsafe hinl hhalts hfits e he B hBd j fn hj hn own' hown B' hB'
     oracle ws rp h w vs env hE so root bytes hsz
   cases hw : w.halted
   · -- the entry reaches the body, the body runs to its end, and the exit reaches the member's end
@@ -184,7 +201,7 @@ theorem memberEnds_of_pieces {o : Compile.Options} (hentry : MemberEntry.Stateme
     have hw₁ : s₁.world = w := A.world
     rw [hw₁] at hP
     unfold MPost at hP
-    refine (hexit m out P calleeSems imps hpart hc hroot hB hI hsafe e he j fn hj hn own' hown B' hB'
+    refine (hexit m out P calleeSems imps hpart hc hroot hB hI hsafe e he (hfits e he) j fn hj hn own' hown B' hB'
       oracle (hhalts oracle) ws rp h w vs env hE hw so root bytes hsz s₁ shape A s₂ (by unfold MPost; exact hP)).mono
       fun s E => ⟨E.ends, Nat.le_trans E.clock (hhb ▸ hsteps), fun hw' => ?_⟩
     rw [← hval, ← hhb]; exact E.answers hw'
