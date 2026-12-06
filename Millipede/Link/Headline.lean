@@ -326,8 +326,8 @@ theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Cor
 /-- The assumptions of the headline theorem about one run: the program's modules are compiled one
 at a time into `units`, whose source meanings are `meaning`, the units are linked, the reactor
 has its starting state, the proofs of the program's obligations hold one function at a time, the
-loader loads the executable, and the loader's stack region holds the stack bound. This is
-proof-only evidence. -/
+loader loads the executable, and the loader's stack region holds the stack bound and lies where
+Linux places a stack. This is proof-only evidence. -/
 structure Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
     (units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
@@ -345,6 +345,8 @@ structure Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
   loads : target.toolchain.objectFormat.load config built.executable = .ok loaded
   /-- the loader's stack region holds the stack bound, when there is one -/
   stackFits : ∀ bound : Nat, built.stackBound = some bound → bound ≤ config.stackSize
+  /-- the stack region lies above the first page and below `2^47`, where Linux places it -/
+  stackPlaced : 4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47
 
 /-- The source reactor never gets stuck under the headline's assumptions, by
 `SourceObligations.safe`. -/
