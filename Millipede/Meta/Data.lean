@@ -48,6 +48,20 @@ instance {ε α : Type} [Data ε] [Data α] : Data (Result ε α) where
 instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
   ⟨Core.Ty.pair (Data.ty α) (Data.ty β), fun p => .agg [Data.toVal p.1, Data.toVal p.2]⟩
 
+@[simp] theorem Data.toVal_u64 (x : UInt64) : Data.toVal x = .u64 x.toNat := (rfl)
+@[simp] theorem Data.toVal_u8 (x : UInt8) : Data.toVal x = .u8 x.toNat := (rfl)
+@[simp] theorem Data.toVal_bool (b : Bool) : Data.toVal b = .bool b := (rfl)
+@[simp] theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n := (rfl)
+@[simp] theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit := (rfl)
+@[simp] theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
+    Data.toVal (Result.ok a : Result ε α) = Core.Val.ok (Data.toVal a) := (rfl)
+@[simp] theorem Data.toVal_err {ε α : Type} [Data ε] [Data α] (e : ε) :
+    Data.toVal (Result.err e : Result ε α) = Core.Val.err (Data.toVal e) := (rfl)
+@[simp] theorem Data.toVal_pair {α β : Type} [Data α] [Data β] (p : α × β) :
+    Data.toVal p = .agg [Data.toVal p.1, Data.toVal p.2] := (rfl)
+@[simp] theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
+    Data.toVal a = .agg (a.toList.map Data.toVal) := (rfl)
+
 /-- The outcome a Core meaning gives for a call whose normal form returns `r`: the encoded
 result, no final values of references, and the world unchanged. -/
 def Data.callResult {α : Type} [Data α] (r : α) (world : World) : Core.CallResult :=

@@ -147,6 +147,10 @@ inductive Ex where
   | call (fn : Name) (sym : String) (sig : Sig) (args : List Ex) (res : MTy)
   /-- an `if` expression with a value -/
   | ite (cond : Ex) (thenBranch elseBranch : Ex) (ty : MTy)
+  /-- constructor `tag`, named `ctor`, of an enum type, with its payload -/
+  | ctor (ty : MTy) (tag : Nat) (ctor : Name) (payload : Ex)
+  /-- `&p` or `&mut p`, a reference passed to a reference parameter -/
+  | borrow (exclusive : Bool) (p : Pl)
 
 /-- A typed place: a variable, a field of a place or an element of an array place. -/
 inductive Pl where
@@ -156,8 +160,11 @@ inductive Pl where
   | field (base : Pl) (k : Nat) (fname : Name) (ty : MTy)
   /-- element `index` of an array place -/
   | index (base : Pl) (index : Ex) (ty : MTy)
+  /-- the place a reference variable names; `ty` is the type of the place -/
+  | deref (base : Pl) (ty : MTy)
 end
 
+mutual
 /-- A typed statement of a body. A `letDecl` binds its variable for the statements that follow it
 in the same block, and the value of a block is the value of its last statement. -/
 inductive St where
@@ -178,7 +185,20 @@ inductive St where
   | ret (e : Ex)
   /-- an expression, whose value is the block's value when it comes last -/
   | expr (e : Ex)
-  deriving Inhabited
+  /-- `match` on a value of an enum type; each arm is a constructor, the unique id and name of
+  its payload variable, and its block, in the order of the constructors -/
+  | matchEnum (scrut : Ex) (arms : List MatchArm)
+  /-- `match` on a scalar against numerals, with a last arm `_` -/
+  | switch (scrut : Ex) (cases : List (Nat × List St)) (dflt : List St)
+
+/-- One arm of a `match` on an enum: the constructor's name, the unique id and the name of the
+payload variable, which is `none` when the arm does not name it, the payload's type, and the
+arm's block. -/
+inductive MatchArm where
+  | mk (ctor : Name) (id : Nat) (name : Option Name) (ty : MTy) (body : List St)
+end
+
+instance : Inhabited St := ⟨.brk⟩
 
 
 mutual
@@ -199,12 +219,15 @@ partial def Ex.ty : Ex → MTy
   | .mk ty _ => ty
   | .call _ _ _ _ res => res
   | .ite _ _ _ ty => ty
+  | .ctor ty .. => ty
+  | .borrow x p => .ref x p.ty
 
 /-- The type of a typed place. -/
 partial def Pl.ty : Pl → MTy
   | .var _ _ ty => ty
   | .field _ _ _ ty => ty
   | .index _ _ ty => ty
+  | .deref _ ty => ty
 end
 
 /-! ## Building the Core term -/
@@ -253,6 +276,8 @@ partial def genExp (g : GenEnv) : Ex → Exp
   | .mk ty args => genAtoms g args fun _ args => .mk ty.core args
   | .call _ sym sig args _ => genAtoms g args fun _ args => .call (.fn sym) sig args
   | .ite c a b _ => genAtom g c fun g c => .ite c (genExp g a) (genExp g b)
+  | .ctor ty tag _ payload => genAtom g payload fun _ a => .ctor ty.core tag a
+  | .borrow x p => genPlace g p fun _ p => .borrow x p
 
 /-- Bind an expression to an atom: a variable or literal is its own atom, and anything else is
 bound by a `let` around the term that `k` builds. -/
@@ -274,6 +299,7 @@ partial def genPlace (g : GenEnv) (p : Pl) (k : GenEnv → Place → Exp) : Exp 
   | .var id _ _ => k g (.var (g.level id))
   | .field base n _ _ => genPlace g base fun g base => k g (.field base n)
   | .index base i _ => genPlace g base fun g base => genAtom g i fun g i => k g (.index base i)
+  | .deref base _ => genPlace g base fun g base => k g (.deref base)
 end
 
 mutual
@@ -304,6 +330,16 @@ partial def genStmt (g : GenEnv) : St → Exp
   | .cont => .cont
   | .ret e => genAtom g e fun _ a => .ret a
   | .expr e => genExp g e
+  | .matchEnum scrut arms =>
+    -- the scrutinee is bound to a variable, whose place the `match` reads
+    .letIn scrut.ty.core (genExp g scrut)
+      (let g := g.push
+       .matchEnum (.var (g.depth - 1)) (ExpList.ofList (arms.map fun
+         | .mk _ id _ _ body => genBlock (g.bind id) body)))
+  | .switch scrut cases dflt =>
+    genAtom g scrut fun g a =>
+      .switch a (cases.map (·.1)) (ExpList.ofList (cases.map fun c => genBlock g c.2))
+        (genBlock g dflt)
 end
 
 /-- Turn a level into an index at depth `depth`. -/

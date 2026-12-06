@@ -182,6 +182,35 @@ fact about the counter that the obligations of a loop's body use. -/
     Scalar.toNat r.lo ≤ Scalar.toNat cur ∧ Scalar.toNat cur < Scalar.toNat r.hi :=
   Range.mem_toList (by simp [h])
 
+/-- A loop over a range split at the counter value `cur` has done `pref.length` iterations, so
+`cur` is the lower bound plus that count, and the values done and left make up the range. The
+proofs of loops use it to bound the counter and to count iterations. -/
+theorem Range.split_eq {α : Type} [Counter α] {r : Range α} {pref suff : List α} {cur : α}
+    (h : r.toList = pref ++ cur :: suff) :
+    Scalar.toNat cur = Scalar.toNat r.lo + pref.length ∧
+      pref.length + suff.length + 1 = Scalar.toNat r.hi - Scalar.toNat r.lo := by
+  -- the length of both sides counts the values, and the value at `pref.length` is `cur`
+  have hl := congrArg List.length h
+  have hget := congrArg (·[pref.length]?) h
+  simp only [Range.toList, List.length_map, List.length_range', List.length_append,
+    List.length_cons] at hl
+  simp only [Range.toList, List.getElem?_map, List.getElem?_append_right (Nat.le_refl _),
+    Nat.sub_self, List.getElem?_cons_zero] at hget
+  rw [List.getElem?_range' (by omega)] at hget
+  simp only [Option.map_some, Option.some.injEq] at hget
+  have hlt : Scalar.toNat r.lo + pref.length < Scalar.toNat r.hi := by omega
+  refine ⟨?_, by omega⟩
+  rw [← hget, Counter.toNat_ofNat _ r.hi (by simpa using hlt)]
+  simp
+
+/-- `Range.split_eq` for a loop over `0...<n` of sizes. -/
+theorem Range.split_usize {n : Nat} {pref suff : List Nat} {cur : Nat}
+    (h : ({ lo := 0, hi := n } : Range usize).toList = pref ++ cur :: suff) :
+    cur = pref.length ∧ pref.length + suff.length + 1 = n := by
+  have := Range.split_eq h
+  simp only [Scalar.toNat_usize] at this
+  omega
+
 /-- A loop over a range is a loop over its list of counter values, so `vcgen` proves it with an
 invariant over the values done and the values left. -/
 @[spec] theorem Range.forIn_eq {α β : Type} {m : Type → Type} [Monad m] [Counter α] (r : Range α)

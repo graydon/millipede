@@ -146,6 +146,14 @@ partial def nfExp : Ex → MetaM NfTerm
     if a.action || b.action then
       return .act (← `((← if $c.term then (do pure $a.term) else (do pure $b.term))))
     return { term := ← `((if $c.term then $a.term else $b.term)), action := c.action }
+  | .ctor ty _ ctor payload => do
+    let hasField := match ty with
+      | .enum _ ctors => ctors.any fun (c, p) => c == ctor && p.isSome
+      | _ => true
+    if !hasField then return .pure (mkCIdent ctor)
+    let p ← nfExp payload
+    return { p with term := ← `(($(mkCIdent ctor) $p.term)) }
+  | .borrow _ p => nfRead p
 
 /-- The normal form of reading a place. -/
 partial def nfRead : Pl → MetaM NfTerm
@@ -157,6 +165,7 @@ partial def nfRead : Pl → MetaM NfTerm
     let b ← nfRead base
     let i ← nfExp i
     return .act (← `((← Millipede.Op.idx $b.term $i.term)))
+  | .deref base _ => nfRead base
 
 end
 
@@ -172,70 +181,174 @@ partial def nfUpdate (p : Pl) (v : Term) : MetaM (Name × Term) := do
     let b ← nfRead base
     let i ← nfExp i
     nfUpdate base (← `((← Millipede.Op.set $b.term $i.term $v)))
+  | .deref base _ => nfUpdate base v
+
+/-- The statements of a `do` sequence built by `mkDoSeq`. -/
+def doElemsOf (seq : TSyntax ``Lean.Parser.Term.doSeq) : Array (TSyntax `doElem) :=
+  seq.raw[0].getArgs.map fun item => ⟨item[0]⟩
 
 /-- A `do` sequence of statements. -/
 def mkDoSeq (elems : Array (TSyntax `doElem)) : MetaM (TSyntax ``Lean.Parser.Term.doSeq) := do
   let items ← elems.mapM fun e => `(Lean.Parser.Term.doSeqItem| $e:doElem)
   `(Lean.Parser.Term.doSeq| $items*)
 
+/-- The components of a function's result `t` when it has `finals` final values of `&mut`
+parameters: `t` itself without any, else its result and each final value, from the right-nested
+pairs `(r, f₁, …, fₖ)`. -/
+def tupleParts (t : Term) (finals : Nat) : MetaM (Array Term) := do
+  if finals == 0 then return #[t]
+  let mut parts := #[← `(($t).1)]
+  let mut rest ← `(($t).2)
+  for _ in [1:finals] do
+    parts := parts.push (← `(($rest).1))
+    rest ← `(($rest).2)
+  return parts.push rest
+
+/-- The tuple `(v, f₁, …, fₖ)` of a value and the final values of the `&mut` parameters. -/
+def mkTuple (v : Term) (finals : Array Ident) : MetaM Term := do
+  if finals.isEmpty then return v
+  let fs : Array Term := finals.map fun f => ⟨f.raw⟩
+  `(($v, $fs,*))
+
+/-- The number of `&mut` parameters of a signature, which give back final values. -/
+def exclusiveCount (sig : Sig) : Nat :=
+  sig.params.countP fun | .ref true _ => true | _ => false
+
+/-- Where a block's statements are: whether the block is in tail position, so that its value is
+the function's, and the `&mut` parameters, whose final values the function gives back with its
+result. -/
+structure NfCtx where
+  /-- the `&mut` parameters, in order -/
+  finals : Array Ident
+  /-- whether the block's value is the function's result -/
+  tail : Bool
+
 mutual
 
-/-- The normal form of a block whose value has type `valueTy`, as the elements of a `do`
-sequence. -/
-partial def nfBlock (b : List St) (valueTy : MTy) : MetaM (Array (TSyntax `doElem)) := do
+/-- The normal form of a block, as the elements of a `do` sequence. A block in tail position
+gives back its value together with the final values of the `&mut` parameters. -/
+partial def nfBlock (ctx : NfCtx) (b : List St) : MetaM (Array (TSyntax `doElem)) := do
   let mut out := #[]
-  for st in b do
-    out := out ++ (← nfStmt st)
-  let needsUnit := match b.getLast? with
+  let n := b.length
+  for (st, k) in b.zipIdx do
+    out := out ++ (← nfStmt { ctx with tail := ctx.tail && k + 1 == n } st)
+  let needsUnit : Bool := match b.getLast? with
     | none => true
     | some (.letDecl ..) | some (.assign ..) | some (.loop ..) => true
-    | some (.expr e) => e.ty == .unit && !(e matches .call ..)
+    | some (.expr _) => false
     | _ => false
-  if needsUnit && valueTy == .unit then
-    out := out.push (← `(doElem| pure ()))
+  if needsUnit then
+    out := out.push (← `(doElem| pure $(← mkTuple (← `(())) (if ctx.tail then ctx.finals else #[]))))
   return out
 
-/-- The normal form of one statement. The last statement of a block that has a value gives it
-with `pure`. -/
-partial def nfStmt : St → MetaM (Array (TSyntax `doElem))
-  | .letDecl _ name ty mutable rhs => do
-    let r ← nfExp rhs
+/-- The normal form of a call whose `&mut` arguments get the callee's final values back, binding
+its result to `x` when there is one. A call whose callee has no `&mut` parameter is an ordinary
+expression. -/
+partial def nfCallStmt (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn : Name) (sig : Sig)
+    (args : List Ex) : MetaM (Array (TSyntax `doElem)) := do
+  let k := exclusiveCount sig
+  let argTerms ← args.toArray.mapM fun a => do pure (← nfExp a).term
+  let r := mkIdent `__mp_call
+  let fId := mkCIdent fn
+  let mut out := #[← `(doElem| let $r:ident ← $fId:ident $argTerms*)]
+  let parts ← tupleParts r k
+  -- write the final values back to the places borrowed with `&mut`
+  let mut j := 1
+  for a in args do
+    if let .borrow true p := a then
+      let (root, v) ← nfUpdate p parts[j]!
+      out := out.push (← `(doElem| $(mkIdent root):ident := $v))
+      j := j + 1
+  match x? with
+  | some (x, ty, mutable) =>
     let t ← ty.lean
-    if mutable then
-      return #[← `(doElem| let mut $(mkIdent name):ident : $t := $r.term)]
-    if name == `_unused then
-      return #[← `(doElem| let _ : $t := $r.term)]
-    return #[← `(doElem| let $(mkIdent name):ident : $t := $r.term)]
+    out := out.push (← if mutable then `(doElem| let mut $(mkIdent x):ident : $t := $(parts[0]!))
+      else `(doElem| let $(mkIdent x):ident : $t := $(parts[0]!)))
+  | none =>
+    if ctx.tail then
+      out := out.push (← `(doElem| pure $(← mkTuple parts[0]! ctx.finals)))
+  return out
+
+/-- The normal form of one statement. -/
+partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
+  | .letDecl _ name ty mutable (.call fn _ sig args _) =>
+    if exclusiveCount sig > 0 then nfCallStmt ctx (some (name, ty, mutable)) fn sig args
+    else nfLet name ty mutable (.call fn "" sig args ty)
+  | .letDecl _ name ty mutable rhs => nfLet name ty mutable rhs
   | .assign p rhs => do
     let r ← nfExp rhs
     let (root, v) ← nfUpdate p r.term
     return #[← `(doElem| $(mkIdent root):ident := $v)]
   | .ite c t e => do
     let c ← nfExp c
-    let t ← mkDoSeq (← nfBlock t .unit)
-    if e.isEmpty then
+    let t ← mkDoSeq (← nfBlock ctx t)
+    if e.isEmpty && !ctx.tail then
       return #[← `(doElem| if $c.term then $t)]
-    let e ← mkDoSeq (← nfBlock e .unit)
+    let e ← mkDoSeq (← nfBlock ctx e)
     return #[← `(doElem| if $c.term then $t else $e)]
   | .loop _ name s lo hi _ body => do
     let lo ← nfExp lo
     let hi ← nfExp hi
     let ty ← scalarTerm s
-    let body ← mkDoSeq (← nfBlock body .unit)
+    let body ← mkDoSeq (← nfBlock { ctx with tail := false } body)
     return #[← `(doElem| for $(mkIdent name):ident in (Millipede.Range.mk ($lo.term : $ty) $hi.term) do
         $body)]
   | .brk => return #[← `(doElem| break)]
   | .cont => return #[← `(doElem| continue)]
   | .ret e => do
     let r ← nfExp e
-    return #[← `(doElem| return $r.term)]
-  | .expr (.call fn _ _ args _) => do
+    return #[← `(doElem| return $(← mkTuple r.term ctx.finals))]
+  | .expr (.call fn _ sig args _) => do
+    if exclusiveCount sig > 0 then return ← nfCallStmt ctx none fn sig args
     let args ← args.mapM nfExp
     let ts := args.map (·.term) |>.toArray
+    if ctx.tail && !ctx.finals.isEmpty then
+      let r := mkIdent `__mp_call
+      return #[← `(doElem| let $r:ident ← $(mkCIdent fn):ident $ts*),
+        ← `(doElem| pure $(← mkTuple r ctx.finals))]
     return #[← `(doElem| $(mkCIdent fn):ident $ts*)]
   | .expr e => do
     let r ← nfExp e
-    return #[← `(doElem| pure $r.term)]
+    let v ← if ctx.tail then mkTuple r.term ctx.finals else pure r.term
+    return #[← `(doElem| pure $v)]
+  | .matchEnum scrut arms => do
+    let sc ← nfExp scrut
+    let pats ← arms.toArray.mapM fun
+      | .mk ctor _ name? payloadTy _ => do
+        let hasField := match scrut.ty with
+          | .enum _ ctors => ctors.any fun (c, p) => c == ctor && p.isSome
+          | _ => true
+        let _ := payloadTy
+        if !hasField then return (← `($(mkCIdent ctor):ident))
+        let x : Term ← match name? with
+          | some x => pure (mkIdent x)
+          | none => `(_)
+        `($(mkCIdent ctor):ident $x)
+    let rhss ← arms.toArray.mapM fun | .mk _ _ _ _ body => do mkDoSeq (← nfBlock ctx body)
+    return #[← `(doElem| match $sc.term:term with $[| $pats => $rhss]*)]
+  | .switch scrut cases dflt => do
+    let sc ← nfExp scrut
+    let s := mkIdent `__mp_switch
+    let s0 ← match scrut.ty with
+      | .scalar sc => pure sc
+      | _ => throwError "a switch is on a scalar"
+    let dfltSeq ← mkDoSeq (← nfBlock ctx dflt)
+    let chain ← cases.foldrM (init := dfltSeq) fun (v, body) acc => do
+      let lit ← litTerm s0 v
+      let b ← mkDoSeq (← nfBlock ctx body)
+      mkDoSeq #[← `(doElem| if $s:ident == $lit then $b else $acc)]
+    return #[← `(doElem| let $s:ident := $sc.term)] ++ (doElemsOf chain)
+
+/-- The normal form of `let x := rhs`. -/
+partial def nfLet (name : Name) (ty : MTy) (mutable : Bool) (rhs : Ex) :
+    MetaM (Array (TSyntax `doElem)) := do
+  let r ← nfExp rhs
+  let t ← ty.lean
+  if mutable then
+    return #[← `(doElem| let mut $(mkIdent name):ident : $t := $r.term)]
+  if name == `_unused then
+    return #[← `(doElem| let _ : $t := $r.term)]
+  return #[← `(doElem| let $(mkIdent name):ident : $t := $r.term)]
 
 end
 

@@ -40,3 +40,40 @@ example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ capped.co
     some ⟨.u64 512, [], []⟩ := by decide
 #print capped.DenoteEq
 #print capped.Agrees
+
+/-! A statement `if` keeps its `else` block in the normal form and in the Core term. -/
+
+namespace MetaTestNs
+
+mp def ab3 (c : Bool) : UInt64 := do
+  let mut a : UInt64 := 0
+  if c then a := 1 else a := 3
+  a
+
+mp def chain (x : UInt64) : UInt64 := do
+  if x == 0 then return 10
+  else if x == 1 then return 11
+  else return 12
+
+end MetaTestNs
+
+-- the definitions of a namespaced `mp def` are in that namespace, once
+#check MetaTestNs.ab3.core
+#check MetaTestNs.ab3.safe
+example : MetaTestNs.ab3 false = some 3 := by decide
+example : MetaTestNs.ab3 true = some 1 := by decide
+example : MetaTestNs.chain 0 = some 10 := by decide
+example : MetaTestNs.chain 1 = some 11 := by decide
+example : MetaTestNs.chain 7 = some 12 := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestNs.ab3.core
+    [.bool false] [] = some ⟨.u64 3, [], []⟩ := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestNs.ab3.core
+    [.bool true] [] = some ⟨.u64 1, [], []⟩ := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestNs.chain.core
+    [.u64 1] [] = some ⟨.u64 11, [], []⟩ := by decide
+open Millipede.Core in
+example : Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ MetaTestNs.chain.core
+    [.u64 9] [] = some ⟨.u64 12, [], []⟩ := by decide

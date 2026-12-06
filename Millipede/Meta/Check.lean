@@ -93,27 +93,55 @@ def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
     return n == c
   catch _ => return false
 
-/-- Read a type written in a signature or a `let`. -/
+/-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, or a structure
+or an enum, whose fields and constructors' fields are Millipede types. -/
+partial def mtyOfExpr (e : Expr) : MetaM MTy := do
+  let e ← instantiateMVars e
+  if e.isConstOf ``UInt64 then return .u64
+  if e.isConstOf ``UInt8 then return .u8
+  if e.isConstOf ``Bool then return .bool
+  if e.isConstOf ``Millipede.usize || e.isConstOf ``Nat then return .usize
+  if e.isConstOf ``Unit || e.isConstOf ``PUnit then return .unit
+  let args := e.getAppArgs
+  match e.getAppFn.constName?, args.size with
+  | some ``Millipede.Arr, 2 | some ``Vector, 2 =>
+    let n ← withTransparency .all <| reduce args[1]!
+    let some n := n.nat? <|> n.rawNatLit?
+      | throwError "the length of an array must be known before the program runs, but it is{indentExpr n}"
+    return .arr (← mtyOfExpr args[0]!) n
+  | some ``Millipede.Result, 2 => return .result (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
+  | some ``Prod, 2 => return .pair (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
+  | some c, 0 =>
+    let env ← getEnv
+    if isStructure env c then
+      let fields ← (getStructureFields env c).toList.mapM fun f => do
+        let proj ← getConstInfo (c ++ f)
+        return (f, ← mtyOfExpr proj.type.bindingBody!)
+      return .struct c fields
+    if let some (.inductInfo ind) := env.find? c then
+      let ctors ← ind.ctors.mapM fun ctor => do
+        let info ← getConstInfoCtor ctor
+        match info.numFields with
+        | 0 => return (ctor, none)
+        | 1 => return (ctor, some (← mtyOfExpr info.type.bindingDomain!))
+        | _ => throwError "the constructor `{ctor}` has more than one field; a constructor \
+            that needs several fields takes a structure"
+      if ctors.length < 2 then throwError "an enum has at least two constructors"
+      return .enum c ctors
+    throwError "`{c}` is not a Millipede type"
+  | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
+
+/-- Read a type written in a signature or a `let`: a reference type `&mut T` or `&T`, or a Lean
+type that is a Millipede type. -/
 partial def checkType (stx : Term) : CheckM MTy := do
   match stx with
   | `(($t)) => checkType t
   | `(&mut $t) => return .ref true (← checkType t)
   | `(&$t) => return .ref false (← checkType t)
-  | `($a × $b) => return .pair (← checkType a) (← checkType b)
-  | `(Unit) => return .unit
-  | `($f $a $b) =>
-    if ← isConst f ``Millipede.Arr then
-      return .arr (← checkType a) (← evalStaticNat b)
-    if ← isConst f ``Millipede.Result then
-      return .result (← checkType a) (← checkType b)
-    throwErrorAt stx "this type is not a Millipede type"
   | _ =>
-    if ← isConst stx ``UInt64 then return .u64
-    if ← isConst stx ``UInt8 then return .u8
-    if ← isConst stx ``Bool then return .bool
-    if ← isConst stx ``Millipede.usize then return .usize
-    if ← isConst stx ``Unit then return .unit
-    throwErrorAt stx "this type is not a Millipede type"
+    let e ← elabType stx
+    synthesizeSyntheticMVarsNoPostponing
+    try mtyOfExpr e catch ex => throwErrorAt stx ex.toMessageData
 
 /-! ## Expressions -/
 
@@ -164,7 +192,55 @@ def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if v < scalarBound s then return .lit s v
   throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
 
+/-- The expression that reads a variable. A reference variable reads the place it names. -/
+def varEx (v : VarInfo) : Ex :=
+  match v.ty with
+  | .ref _ target => .read (.deref (.var v.id v.name v.ty) target)
+  | ty => .var v.id v.name ty
+
+/-- The constructors of an enum type with their payload types, in order, and the type's Lean
+name. `Result` is the enum whose constructor 0 is `ok` and constructor 1 is `err`. -/
+def enumCtors? : MTy → Option (List (Name × MTy))
+  | .enum _ ctors => some (ctors.map fun (c, p) => (c, p.getD .unit))
+  | .result errTy okTy => some [(``Millipede.Result.ok, okTy), (``Millipede.Result.err, errTy)]
+  | _ => none
+
 mutual
+
+/-- Check the application of a constructor: a structure's `mk`, or a constructor of an enum or
+of `Result`, whose type comes from the expected type. Returns `none` when `f` names no
+constructor. -/
+partial def ctorApp? (ctx : CheckCtx) (f : Syntax) (args : Array Term) (expected : Option MTy) :
+    CheckM (Option Ex) := do
+  let name? ← match f with
+    | `(.$c:ident) =>
+      match expected with
+      | some (.enum decl _) => pure (some (decl ++ c.getId))
+      | some (.result ..) => pure (some (``Millipede.Result ++ c.getId))
+      | _ => throwErrorAt f "the type of this constructor must be known from its context"
+    | _ => try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none
+  let some name := name? | return none
+  let some (.ctorInfo info) := (← getEnv).find? name | return none
+  let ty ← if info.induct == ``Millipede.Result then
+      match expected with
+      | some ty@(.result ..) => pure ty
+      | _ => throwErrorAt f "the type of this `Result` must be known from its context"
+    else mtyOfExpr (mkConst info.induct)
+  match ty with
+  | .struct _ fields =>
+    unless args.size == fields.length do
+      throwErrorAt f "`{name}` takes {fields.length} fields, but {args.size} are given"
+    let args ← (args.toList.zip fields).mapM fun (a, (_, fty)) => checkExpr ctx a (some fty)
+    return some (.mk ty args)
+  | _ =>
+    let some ctors := enumCtors? ty | throwErrorAt f "`{name}` is not a Millipede constructor"
+    let some tag := ctors.findIdx? (·.1 == name) | throwErrorAt f "unknown constructor"
+    let payloadTy := ctors[tag]!.2
+    let payload ← match args.toList with
+      | [] => pure Ex.unit
+      | [a] => checkExpr ctx a (some payloadTy)
+      | _ => throwErrorAt f "a constructor takes at most one field"
+    return some (.ctor ty tag name payload)
 
 /-- Check an expression against an optional expected type. -/
 partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
@@ -241,6 +317,36 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
     let first ← checkExpr ctx xs[0]! elemTy?
     let rest ← xs[1:].toArray.mapM fun x => checkExpr ctx x (some first.ty)
     return .mk (.arr first.ty xs.size) (first :: rest.toList)
+  | `(&mut $p) => return .borrow true (← checkPlace ctx p)
+  | `(&$p) => return .borrow false (← checkPlace ctx p)
+  | `(⟨$args,*⟩) =>
+    match expected with
+    | some ty@(.struct _ fields) =>
+      let args := args.getElems
+      unless args.size == fields.length do
+        throwErrorAt stx "this structure has {fields.length} fields, but {args.size} are given"
+      let args ← (args.toList.zip fields).mapM fun (a, (_, fty)) => checkExpr ctx a (some fty)
+      return .mk ty args
+    | some (.pair a b) =>
+      let args := args.getElems
+      unless args.size == 2 do throwErrorAt stx "a pair has two components"
+      return .mk (.pair a b) [← checkExpr ctx args[0]! (some a), ← checkExpr ctx args[1]! (some b)]
+    | _ => throwErrorAt stx "the type of `⟨…⟩` must be a structure known from its context"
+  | `(($a, $b)) =>
+    let (ea, eb) := match expected with
+      | some (.pair a b) => (some a, some b)
+      | _ => (none, none)
+    let a ← checkExpr ctx a ea
+    let b ← checkExpr ctx b eb
+    return .mk (.pair a.ty b.ty) [a, b]
+  | `(.$c:ident) =>
+    match ← ctorApp? ctx stx #[] expected with
+    | some e => return e
+    | none => throwErrorAt c "unknown constructor"
+  | `(.$c:ident $args*) =>
+    match ← ctorApp? ctx (← `(.$c)) args expected with
+    | some e => return e
+    | none => throwErrorAt c "unknown constructor"
   | `($a[$i]) => return .read (← checkPlace ctx stx)
   | `($e.$f:ident) => checkMember ctx stx e f.getId
   | `(← $_) => throwErrorAt stx "`←` is not part of Millipede; a call is written without it"
@@ -298,17 +404,19 @@ Lean constant that takes no parameters. -/
 partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : CheckM Ex := do
   let name := id.getId
   if let some v := ctx.find? name then
-    return .var v.id v.name v.ty
+    return varEx v
   -- a variable followed by fields or conversions
   let comps := name.components
   for k in [1:comps.length] do
     let base := (comps.take (comps.length - k)).foldl Name.append .anonymous
     if let some v := ctx.find? base then
-      let mut e : Ex := .var v.id v.name v.ty
+      let mut e : Ex := varEx v
       for c in comps.drop (comps.length - k) do
         e ← applyMember id e c
       return e
   if let some e ← constLiteral? id expected then
+    return e
+  if let some e ← ctorApp? ctx id #[] expected then
     return e
   throwErrorAt id "unknown variable `{name}`"
 
@@ -370,6 +478,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     let s ← expectScalar args[0]! a.ty "the operand of min"
     let n ← evalStaticNat args[1]!
     return .minLit a s n
+  if let some e ← ctorApp? ctx f args expected then
+    return e
   let some fnName ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none)
     | throwErrorAt f "unknown function `{f.getId}`"
   let some info := findFn? (← getEnv) fnName
@@ -425,6 +535,7 @@ def Pl.root : Pl → Name × Nat
   | .var id name _ => (name, id)
   | .field base .. => base.root
   | .index base .. => base.root
+  | .deref base _ => base.root
 
 mutual
 
@@ -478,12 +589,15 @@ partial def checkStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) :
   | `(doElem| do $_) =>
     throwErrorAt stx "a nested `do` block is not part of Millipede"
   | `(doElem| $e:term) =>
+    if e.raw.isOfKind ``Lean.Parser.Term.match then
+      return (← matchStmt ctx e value? false, ctx)
     let e ← checkExpr ctx e value?
     if value?.isNone && e.ty != .unit then
       throwErrorAt stx "the value of this statement is not used; bind it with `let _ :=`"
     return (.expr e, ctx)
   | _ =>
     if stx.isOfKind ``Lean.Parser.Term.doIf then return (← ifStmt ctx stx value?, ctx)
+    if stx.isOfKind ``Lean.Parser.Term.doMatch then return (← matchStmt ctx stx value? true, ctx)
     if stx.isOfKind ``Lean.Parser.Term.doFor then return (← forStmt ctx stx, ctx)
     throwErrorAt stx "this statement is not part of Millipede"
 
@@ -516,8 +630,9 @@ partial def ifStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) : Check
     checkExpr ctx ⟨c[1]⟩ (some .bool)
   let c ← cond stx[1]
   let thenBlock ← checkBlock ctx (doElems stx[3]).toList valueTy
-  let elseBlock ← match stx[5].getOptional? with
-    | some e => checkBlock ctx (doElems e[1]).toList valueTy
+  -- the optional `else` part is a node of two arguments, the keyword and the block
+  let elseBlock ← match (if stx[5].getNumArgs == 2 then some stx[5][1] else none) with
+    | some e => checkBlock ctx (doElems e).toList valueTy
     | none =>
       if valueTy != .unit then
         throwErrorAt stx "this `if` needs an `else`, because the block's value has type \
@@ -581,12 +696,91 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
       if p.root.2 == v.id then throwErrorAt stx "the counter of a loop is not assigned"
   return .loop v.id x s loE hiE limit body
 
+/-- Check a `match` statement, in `do` notation (`isDo`) or as a term whose arms are expressions.
+A `match` on an enum or a `Result` has an arm for each constructor or a last arm `_` for the
+constructors left; a `match` on a scalar compares it with numerals and has a last arm `_`. -/
+partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isDo : Bool) :
+    CheckM St := do
+  let valueTy := value?.getD .unit
+  -- a `match` in `do` notation has one more optional part before its discriminants
+  let shift := if isDo then 1 else 0
+  let discrs := stx[3 + shift].getSepArgs
+  unless discrs.size == 1 do throwErrorAt stx "a `match` takes apart one value"
+  unless discrs[0]![0].isNone do throwErrorAt discrs[0]! "`match h : e` is not part of Millipede"
+  let scrut ← checkExpr ctx ⟨discrs[0]![1]⟩ none
+  -- each alternative pattern with the arm it selects
+  let alts : List (Syntax × Syntax) := stx[5 + shift][0].getArgs.toList.flatMap fun alt =>
+    alt[1].getSepArgs.toList.map fun pats => (pats, alt[3])
+  let armBlock (ctx : CheckCtx) (rhs : Syntax) : CheckM (List St) := do
+    let elems ← if isDo then pure (doElems rhs).toList else pure [← `(doElem| $(⟨rhs⟩):term)]
+    checkBlock ctx elems valueTy
+  for (pats, _) in alts do
+    unless pats.getSepArgs.size == 1 do throwErrorAt pats "an arm matches one pattern"
+  let pattern (pats : Syntax) : Syntax := pats.getSepArgs[0]!
+  let isWild (p : Syntax) : Bool := p.isOfKind ``Lean.Parser.Term.hole
+  match enumCtors? scrut.ty with
+  | some ctors =>
+    let decl? := match scrut.ty with
+      | .enum decl _ => some decl
+      | _ => some ``Millipede.Result
+    -- the constructor and payload name of each pattern, or `none` for `_`
+    let parsed ← alts.mapM fun (pats, rhs) => do
+      let p := pattern pats
+      if isWild p then return (none, rhs)
+      let (head, args) ← match p with
+        | `($c:ident $args*) => pure (c.raw, args)
+        | `(.$c:ident $args*) => pure (c.raw, args)
+        | `($c:ident) => pure (c.raw, #[])
+        | `(.$c:ident) => pure (c.raw, #[])
+        | _ => throwErrorAt p "this pattern is not a constructor"
+      let ctorName ← if p.isOfKind ``Lean.Parser.Term.dotIdent ||
+          (p.isOfKind ``Lean.Parser.Term.app && p[0].isOfKind ``Lean.Parser.Term.dotIdent) then
+          pure ((decl?.getD .anonymous) ++ head.getId)
+        else try realizeGlobalConstNoOverload head catch _ => pure head.getId
+      unless ctors.any (·.1 == ctorName) do
+        throwErrorAt p "`{ctorName}` is not a constructor of {scrut.ty.display}"
+      let binder ← match args.toList with
+        | [] => pure none
+        | [a] => match a with
+          | `($x:ident) => pure (some x.getId)
+          | `(_) => pure none
+          | _ => throwErrorAt a "the field of a constructor is bound to a name or `_`"
+        | _ => throwErrorAt p "a constructor has at most one field"
+      return (some (ctorName, binder), rhs)
+    let dflt? := parsed.find? (·.1.isNone) |>.map (·.2)
+    let arms ← ctors.mapM fun (ctorName, payloadTy) => do
+      let (binder, rhs) ← match parsed.find? (fun (c, _) => c.any (·.1 == ctorName)) with
+        | some (some (_, binder), rhs) => pure (binder, rhs)
+        | _ => match dflt? with
+          | some rhs => pure (none, rhs)
+          | none => throwErrorAt stx "this `match` has no arm for `{ctorName}`"
+      let id ← freshId
+      let ctx' := match binder with
+        | some x => ctx.push { id, name := x, ty := payloadTy, mutable := false }
+        | none => ctx
+      return MatchArm.mk ctorName id binder payloadTy (← armBlock ctx' rhs)
+    return .matchEnum scrut arms
+  | none =>
+    let s ← expectScalar stx scrut.ty "the value a `match` takes apart"
+    let some (lastPats, lastRhs) := alts.getLast? | throwErrorAt stx "a `match` needs an arm"
+    unless isWild (pattern lastPats) do
+      throwErrorAt lastPats "a `match` on a scalar ends with an arm `_`"
+    let cases ← (alts.dropLast).mapM fun (pats, rhs) => do
+      let p := pattern pats
+      let v ← match (← checkExpr ctx ⟨p⟩ (some (.scalar s))) with
+        | .lit _ v => pure v
+        | _ => throwErrorAt p "an arm of a `match` on a scalar is a numeral or a character"
+      return (v, ← armBlock ctx rhs)
+    return .switch scrut cases (← armBlock ctx lastRhs)
+
 /-- Whether a block contains a `return`. -/
 partial def hasReturn (b : List St) : Bool :=
   b.any fun
     | .ret _ => true
     | .ite _ t e => hasReturn t || hasReturn e
     | .loop _ _ _ _ _ _ body => hasReturn body
+    | .matchEnum _ arms => arms.any fun | .mk _ _ _ _ body => hasReturn body
+    | .switch _ cases dflt => cases.any (hasReturn ·.2) || hasReturn dflt
     | _ => false
 
 end
