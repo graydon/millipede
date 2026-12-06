@@ -79,10 +79,9 @@ theorem ExitedEarly.extend {outcome outcome' : CallOutcome 64} {final : MachStat
 /-- A run that keeps `rsp` in bounds keeps it in wider bounds. -/
 theorem RspWithin.widen {env : MachEnv} {state : MachState} {steps low high low' high' : Nat}
     (within : RspWithin env state steps low high) (lowLe : low' ≤ low) (highLe : high ≤ high') :
-    RspWithin env state steps low' high' := by
-  intro k reached hk hreached
-  obtain ⟨rsp, held, lo, hi⟩ := within k reached hk hreached
-  exact ⟨rsp, held, by omega, by omega⟩
+    RspWithin env state steps low' high' := fun k reached hk hreached =>
+  let ⟨rsp, held, lo, hi⟩ := within k reached hk hreached
+  ⟨rsp, held, by omega, by omega⟩
 
 /-! ## Facts about the call's frame -/
 
@@ -97,11 +96,10 @@ theorem outArgWords_le {fn : Lin.Fn (Loc Reg)} {pc : Nat} {sym : String}
 theorem symbolStack_le {placement : Placement} {fn : Lin.Fn (Loc Reg)} {pc : Nat} {sym : String}
     {args : List (Lin.Operand (Loc Reg))} {dsts : List (Loc Reg)}
     (hget : fn.code[pc]? = some (.call sym args dsts)) :
-    (Frame.ofFn fn).stackBytes + placement.symbolStack sym ≤ stackNeed placement fn := by
-  have := le_foldr_max (x := placement.symbolStack sym)
+    (Frame.ofFn fn).stackBytes + placement.symbolStack sym ≤ stackNeed placement fn :=
+  Nat.add_le_add_left (le_foldr_max (x := placement.symbolStack sym)
     (l := fn.code.map fun | .call sym _ _ => placement.symbolStack sym | _ => 0)
-    (List.mem_map.mpr ⟨_, List.mem_of_getElem? hget, rfl⟩)
-  exact Nat.add_le_add_left this _
+    (List.mem_map.mpr ⟨_, List.mem_of_getElem? hget, rfl⟩)) _
 
 /-- A selected function's frame is reachable by a 32-bit displacement from `rsp`. -/
 theorem frame_fits {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (selOk : SelectOk fn instrs) :
@@ -145,19 +143,12 @@ theorem selectCall_ok {ctx : SelCtx} {sym : String} {srcs : List Src} {dsts : Li
     ∃ argCode resultCode, CallPattern sym srcs dsts argCode resultCode pat := by
   unfold selectCall at h
   simp only [bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h
-  · cases h
-  rename_i few
-  split at h
-  · cases h
-  rename_i distinct
-  split at h
-  · cases h
-  rename_i argCode hargs
-  split at h
-  · cases h
-  rename_i resultCode hresults
+  split at h; · cases h
+  split at h; · cases h
+  split at h; · cases h
+  split at h; · cases h
   cases h
+  rename_i few distinct _ argCode hargs _ resultCode hresults
   exact ⟨argCode, resultCode, by simp at few; omega, by simpa using distinct, hargs, hresults, rfl⟩
 
 /-! ## Moves that read none of their destinations -/
@@ -262,9 +253,7 @@ theorem spotValue_outgoing {state : MachState} {rsp : BitVec 64} (held : state.r
     state.loadAt 8 (rsp.toNat + 8 * i) = some (some value) := by
   simp only [MachState.spotValue, MachState.load, outgoingMem_eq,
     MachState.addr_rsp held (8 * i) fits, Option.bind_eq_bind, Option.bind_some] at holds
-  cases h : state.loadAt 8 (rsp.toNat + 8 * i) with
-  | none => simp [h] at holds
-  | some v => simp only [h, Option.bind_some] at holds; rw [holds]
+  cases h : state.loadAt 8 (rsp.toNat + 8 * i) <;> simp_all
 
 /-- The address of an outgoing word. -/
 theorem wordAddr_outgoing (rsp : BitVec 64) (i : Nat) (fits : rsp.toNat + 8 * i < 2 ^ 64) :

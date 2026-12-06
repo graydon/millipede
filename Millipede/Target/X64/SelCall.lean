@@ -72,17 +72,13 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
         have hmid := hr init mid hstep (hfit reloc (by simp))
         -- the later patches keep the field
         have hkeep := foldlM_patch f hf rest mid result h
-          (fun x hx => hlen ▸ hfit x (by simp [hx])) (reloc.offset + i) (fun x hx => by
-            rcases hapart x (by simp [hx]) with e | e | e
-            · exact absurd (e ▸ hx) inRest
-            · right; omega
-            · left; omega)
-        rw [hkeep.2, hmid, List.append_assoc, List.getElem?_append_right (by simp; have := hfit reloc (by simp); omega)]
+          (fun x hx => hlen ▸ hfit x (by simp [hx])) (reloc.offset + i) (fun x hx =>
+            (hapart x (by simp [hx])).elim (fun e => absurd (e ▸ hx) inRest) fun e => by omega)
         have := hfit reloc (by simp)
+        rw [hkeep.2, hmid, List.append_assoc, List.getElem?_append_right (by simp; omega)]
         simp only [List.length_take, Nat.min_eq_left (by omega : reloc.offset ≤ init.length)]
         rw [List.getElem?_append_left (by omega)]
-        congr 1
-        omega
+        congr 1; omega
 
 /-- The little-endian bytes of a number are its four low bytes as the encoder writes them. -/
 theorem natBytes_four (value : Nat) : Memory.natBytes value 4 = leBytes 4 value := by
@@ -112,27 +108,21 @@ theorem patchStep_keeps (placement : Placement) :
   simp only [patchStep] at h
   cases htarget : placement.symbolAddr reloc.symbol <;>
     simp only [htarget, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
-  split at h
-  · cases h; exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
-  · cases h
+  split at h <;> cases h
+  exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
 
 /-- A fold that succeeds applies its step successfully to every element, at some point. -/
 theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
     ∀ (xs : List α) (init result : β), xs.foldlM f init = some result → ∀ x ∈ xs,
-      ∃ b out, f b x = some out := by
-  intro xs
-  induction xs with
-  | nil => intro _ _ _ x hx; cases hx
-  | cons y rest ih =>
-    intro init result h x hx
+      ∃ b out, f b x = some out
+  | [], _, _, _, _, hx => by cases hx
+  | y :: rest, init, result, h, x, hx => by
     simp only [List.foldlM_cons] at h
-    cases hy : f init y with
-    | none => simp [hy] at h
-    | some mid =>
-      simp only [hy, Option.bind_eq_bind, Option.bind_some] at h
-      rcases List.mem_cons.mp hx with rfl | e
-      · exact ⟨init, mid, hy⟩
-      · exact ih mid result h x e
+    cases hy : f init y <;>
+      simp only [hy, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
+    rcases List.mem_cons.mp hx with rfl | e
+    · exact ⟨init, _, hy⟩
+    · exact foldlM_some_mem f rest _ result h x e
 
 /-- The relocation of a `call` of an assembled function patches the field after its opcode. -/
 theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
@@ -402,11 +392,10 @@ theorem _root_.Millipede.Backend.MemView.hide {linMem machMem : Memory} {hidden 
     (moreHidden : ∀ a, more a = true → linMem.readable a 1 = true → False) :
     MemView linMem machMem (fun a => hidden a || more a) where
   agree a h := view.agree a (by simp only [Bool.or_eq_false_iff] at h; exact h.1)
-  readable a h := by
-    refine ⟨(view.readable a h).1, ?_⟩
+  readable a h := ⟨(view.readable a h).1, by
     cases hm : more a
     · simp [(view.readable a h).2]
-    · exact absurd h (fun h' => moreHidden a hm h')
+    · exact (moreHidden a hm h).elim⟩
   writable := view.writable
 
 /-- A view of memory survives a change of hidden bytes that keeps the regions. -/
@@ -446,26 +435,37 @@ theorem lin_step_call {setting : Lin.Setting (Loc Reg) 64} {code : List (Lin.Ins
       lin' = { lin with pc := lin.pc + 1, vals, mem := outcome.mem, world := outcome.world,
                         calls := lin.calls + 1 } := by
   simp only [Lin.step, hget] at h
-  split at h
-  · cases h
-  · rename_i outcome hcall
-    simp only [Option.map_eq_some_iff, Lin.Config.running.injEq] at h
-    obtain ⟨vals, hvals, rfl⟩ := h
-    exact ⟨outcome, vals, hcall, hvals, rfl⟩
+  split at h; · cases h
+  simp only [Option.map_eq_some_iff, Lin.Config.running.injEq] at h
+  obtain ⟨vals, hvals, rfl⟩ := h
+  exact ⟨_, vals, by assumption, hvals, rfl⟩
 
 /-- A location a call keeps is not destroyed by the call: a stack slot, or a register that is not
 caller-saved. -/
 theorem callClobbers_false {loc : Loc Reg}
     (h : ∀ r, loc = .reg r → r ∉ X64.regConv.callerSaved) :
     X64.regConv.callClobbers loc = false := by
-  cases loc with
-  | reg r => simpa [Backend.RegConv.callClobbers] using h r rfl
-  | stack _ => rfl
+  cases loc <;> simp_all [Backend.RegConv.callClobbers]
 
 /-- A register selection accepts that a call does not destroy is callee-saved. -/
 theorem calleeSaved_of_kept {r : Reg} (notReserved : reservedRegs.contains r = false)
     (notCaller : r ∉ X64.regConv.callerSaved) : r ∈ calleeSaved := by
   cases r <;> simp_all [reservedRegs, calleeSaved, X64.regConv]
+
+/-- Liveness that passes the check at a call has no caller-saved register live after the call
+unless the call writes it. -/
+theorem LiveInfo.faultAt_call {info : LiveInfo} {pc : Nat} {sym : String}
+    {args : List (Lin.Operand Nat)} {dsts : List Nat}
+    (h : info.faultAt pc (.call sym args dsts) = none) :
+    (info.liveAfter pc (.call sym args dsts)).any (fun l =>
+      (X64.regConv.callerSaved.map Reg.num).contains l && !dsts.contains l) = false := by
+  revert h
+  simp only [LiveInfo.faultAt]
+  cases (info.liveAfter pc (.call sym args dsts)).any (fun l =>
+      (X64.regConv.callerSaved.map Reg.num).contains l && !dsts.contains l)
+  · simp
+  · intro h; split at h; · cases h
+    split at h <;> simp at h
 
 /-- **What is live after a call.** A location live after a call is one of its destinations, or it
 was live before the call and is not a caller-saved register. -/
@@ -487,23 +487,7 @@ theorem live_after_call {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} (ok : Sele
       subst hr
       have code : (SelCtx.ofFn fn).live.code[pc]? = some (instrIndex (.call sym args dsts)) := by
         simp [SelCtx.ofFn, liveInfo, hget]
-      have none := LiveInfo.faultAt_of_check ok.live code
-      have noKill : ((SelCtx.ofFn fn).live.liveAfter pc
-          (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
-            (X64.regConv.callerSaved.map Reg.num).contains l &&
-              !(dsts.map locIndex).contains l) = false := by
-        revert none
-        simp only [LiveInfo.faultAt, instrIndex]
-        intro h
-        cases hc : ((SelCtx.ofFn fn).live.liveAfter pc
-            (.call sym (args.map operandIndex) (dsts.map locIndex))).any (fun l =>
-              (X64.regConv.callerSaved.map Reg.num).contains l &&
-                !(dsts.map locIndex).contains l)
-        · rfl
-        · simp only [hc] at h
-          split at h
-          · cases h
-          · split at h <;> cases h
+      have noKill := LiveInfo.faultAt_call (LiveInfo.faultAt_of_check ok.live code)
       simp only [List.any_eq_false, Bool.and_eq_true, Bool.not_eq_true', not_and,
         List.contains_iff_mem] at noKill
       have liveAfter : locIndex (.reg r) ∈ (SelCtx.ofFn fn).live.liveAfter pc
