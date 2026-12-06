@@ -222,8 +222,7 @@ theorem seq_keeps (ctx : Ctx) (a b : Exp) (hka : Keeps ctx a) (hkb : Keeps ctx b
       cases hout
       have := hpostA _ hev
       rw [post_exit (fun v h => hne v (by subst h; rfl))] at this ⊢
-      exact Ghost.inv_iff.mpr
-        ((Ghost.inv_iff.mp this).mono fun _ => List.mem_append_left _).ofWithLive
+      exact Ghost.inv_mono (fun _ => List.mem_append_left _) this
     · simp at hout
 
 /-! ## The places a value points at are rooted at variables in scope -/
@@ -265,9 +264,16 @@ theorem readChecked_le {c : Check.Ctx} {loans : List Loan} {live : List Nat}
 
 /-- A sequence of a step without a result and a second step succeeds only when the second does. -/
 theorem bind_unit_ok {α : Type} {x : Except String Unit} {f : Unit → Except String α} {b : α}
-    (h : (x >>= f) = .ok b) : f () = .ok b := by
-  obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
-  exact h
+    (h : (x >>= f) = .ok b) : f () = .ok b :=
+  let ⟨⟨⟩, _, h⟩ := bind_eq_ok h; h
+
+/-- A check followed by two steps whose places are joined succeeds only when both steps do. -/
+theorem bind_append_ok {x : Except String Unit} {y z : Except String (List Target)}
+    {t : List Target} (h : (x >>= fun _ => y >>= fun a => z >>= fun b => pure (a ++ b)) = .ok t) :
+    ∃ ta tb, y = .ok ta ∧ z = .ok tb ∧ t = ta ++ tb :=
+  let ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
+  let ⟨tb, hb, h⟩ := bind_eq_ok h
+  ⟨ta, tb, ha, hb, pure_eq_ok h⟩
 
 mutual
 /-- Every place the borrow checker says a value points at is rooted at a variable in scope, when
@@ -287,16 +293,12 @@ theorem borrowExp_le : ∀ (e : Exp) {c : Check.Ctx} {loans : List Loan} {live :
   | .matchEnum _ arms, _, _, _, _, hl, h => by
     obtain ⟨_, _, h⟩ := bind_eq_ok (bind_unit_ok h)
     split at h <;> first | exact borrowArms_le arms hl h | cases h
-  | .ite _ a b, _, _, _, _, hl, h => by
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
-    obtain ⟨tb, hb, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
-    exact List.forall_mem_append.mpr ⟨borrowExp_le a hl ha, borrowExp_le b hl hb⟩
-  | .switch _ _ arms b, _, _, _, _, hl, h => by
-    obtain ⟨ta, ha, h⟩ := bind_eq_ok (bind_unit_ok h)
-    obtain ⟨tb, hb, h⟩ := bind_eq_ok h
-    cases pure_eq_ok h
-    exact List.forall_mem_append.mpr ⟨borrowCases_le arms hl ha, borrowExp_le b hl hb⟩
+  | .ite _ a b, _, _, _, _, hl, h =>
+    let ⟨_, _, ha, hb, ht⟩ := bind_append_ok h
+    ht ▸ List.forall_mem_append.mpr ⟨borrowExp_le a hl ha, borrowExp_le b hl hb⟩
+  | .switch _ _ arms b, _, _, _, _, hl, h =>
+    let ⟨_, _, ha, hb, ht⟩ := bind_append_ok h
+    ht ▸ List.forall_mem_append.mpr ⟨borrowCases_le arms hl ha, borrowExp_le b hl hb⟩
   | .atom (.var _), _, _, _, _, hl, h | .read _, _, _, _, _, hl, h => readChecked_le hl h
   | .atom (.lit ..), _, _, _, _, hl, h | .atom .unit, _, _, _, _, hl, h
   | .bin .., _, _, _, _, hl, h | .checked .., _, _, _, _, hl, h | .un .., _, _, _, _, hl, h
@@ -370,10 +372,7 @@ theorem Branch.keeps {ctx : Ctx} {g : Ghost} {e branch : Exp} {st : State}
     cases hty.symm.trans htB
     cases hbr.symm.trans hxB
     refine post_normal.mpr ⟨ty, t', hsame ty rfl, ht', ?_⟩
-    have hold : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length + 1 ∧ l.target.root ≤ l.holder := by
-      intro l hl
-      simpa [Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push] using
-        hinv.scope l (by simp [Ghost.value, Ghost.pushed, hl])
+    have hold := hgood.inv.scope
     have hroots := borrowExp_le e (fun l hl => (hold l hl).2) ht'
     have hloans : ∀ l ∈ (g.value ty xB).loans, l ∈ (g.value ty t').loans := by
       simp only [Ghost.value, Ghost.pushed, List.mem_append, List.mem_map]
@@ -410,9 +409,7 @@ theorem ite_keeps (ctx : Ctx) (cond : Atom) (a b : Exp) (hka : Keeps ctx a) (hkb
   obtain ⟨ta, hta, ht'⟩ := bind_eq_ok (expectAtom_bind ht)
   obtain ⟨tb, htb, hj⟩ := bind_eq_ok ht'
   have hj := join_ok hj
-  obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb)
-  obtain ⟨xb, hxb, hb'⟩ := bind_eq_ok hb'
-  cases pure_eq_ok hb'
+  obtain ⟨xa, xb, hxa, hxb, rfl⟩ := bind_append_ok hb
   have ka := Branch.keeps (e := .ite cond a b) ⟨⟨ta, hta, fun ty h => by rw [ht, hj.1 ty h]⟩,
     ⟨xa, _, hxa, hb, fun _ => List.mem_append_left _⟩, fun x hx => by simp [usedLevels, hx]⟩ hka
     (callsRefFree_of_sub (by simp_all [Exp.callees]) hcalls) hgood
@@ -525,9 +522,7 @@ theorem switch_keeps (ctx : Ctx) (scrut : Atom) (cases : List Nat) (arms : ExpLi
   obtain ⟨armsT, harmsT, ht'⟩ := bind_eq_ok ht'
   obtain ⟨dT, hd, hj⟩ := bind_eq_ok ht'
   have hj := join_ok hj
-  obtain ⟨xa, hxa, hb'⟩ := bind_eq_ok (bind_unit_ok hb)
-  obtain ⟨xd, hxd, hb'⟩ := bind_eq_ok hb'
-  cases pure_eq_ok hb'
+  obtain ⟨xa, xd, hxa, hxd, rfl⟩ := bind_append_ok hb
   have kd := Branch.keeps (e := .switch scrut cases arms dflt) ⟨⟨dT, hd, fun ty h => by
       rw [ht, hj.2 ty h]⟩, ⟨xd, _, hxd, hb, fun _ => List.mem_append_right _⟩, fun x hx => by
       simp [usedLevels, hx]⟩ hkd
@@ -565,12 +560,9 @@ on the state with the youngest cell popped. -/
 theorem Ghost.Inv.pop {g : Ghost} {ty : Ty} {binder : Check.Binder} {live : List Nat}
     {st : State} (hscope : ∀ l ∈ g.loans, l.holder < g.ctx.vars.length)
     (h : (g.pushVar ty binder).Inv live st) : g.Inv live st.pop := by
-  have hlen := h.len
-  cases hc : st.cells with
-  | nil => simp [hc, Ghost.pushVar, Check.Ctx.push] at hlen
-  | cons v rest =>
-    rw [State.eq_push_pop hc] at h
-    exact Ghost.inv_pop (extra := []) (by simp) hscope (g := g) (ty := ty) (binder := binder)
+  obtain ⟨_ | ⟨v, cells⟩, world, steps⟩ := st
+  · have := h.len; simp [Ghost.pushVar, Check.Ctx.push] at this
+  · exact Ghost.inv_pop (extra := []) (st := ⟨cells, world, steps⟩) (v := v) (by simp) hscope
       (Ghost.Inv.congr h rfl (by simp [Ghost.pushVar]) rfl)
 
 /-- A loop keeps the invariant when its body does. Each iteration starts from the invariant
@@ -613,16 +605,13 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
     simp only [live, ← Ghost.usedLevels_borrowCtx]
     exact hxb
   -- a loop that finishes normally pushes `()`
-  have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := by
-    intro s hs
-    refine post_normal.mpr ⟨.unit, [], ht, hb, ?_⟩
-    have := hs.pushRefFree (v := .unit) rfl (ty := .unit) rfl .local
-      (g.liveAfter ++ [g.ctx.vars.length]) (fun x hx hlt => by simp at hx; grind)
-    exact Ghost.Inv.congr this rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl
+  have hdone : ∀ s, g.Inv live s → g.post e ⟨.normal .unit, s⟩ = true := fun s hs =>
+    post_normal.mpr ⟨.unit, [], ht, hb, Ghost.Inv.congr (hs.pushRefFree (v := .unit) rfl
+      (ty := .unit) rfl .local (g.liveAfter ++ [g.ctx.vars.length]) fun x hx hlt => by
+        simp at hx; grind) rfl (by simp [Ghost.value, Ghost.pushed, Ghost.pushVar]) rfl⟩
   -- after an iteration the invariant holds again, with its value and the counter popped
-  have hnext : ∀ s i out, g.Inv live s →
-      (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some out →
-      g.Inv live out.state := by
+  let run := fun i (s : State) => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
+  have hnext : ∀ s i out, g.Inv live s → run i s = some out → g.Inv live out.state := by
     intro s i out hs hev
     obtain ⟨⟨sig, st'⟩, hbody, rfl⟩ := Option.map_eq_some_iff.mp hev
     have hp := (hkb bodyGhost _ hcb (hstart s i hs)).2 _ hbody
@@ -637,12 +626,9 @@ theorem loop_keeps (ctx : Ctx) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body 
     exact Ghost.Inv.pop (ty := .scalar ty) (binder := .counter) (fun l hl => (hs.scope l hl).1)
       (Ghost.Inv.congr hbody rfl rfl rfl)
   -- the iterations, by induction
-  have hiter : ∀ count i s, g.Inv live s →
-      (∀ cv ∈ visitIterate (fun i s => cvisits ctx bodyGhost body (s.push (.scalar ty i)))
-          (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) count i s,
-        cv.good = true) ∧
-      ∀ out, Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop)
-          count i s = some out → g.post e out = true := by
+  have hiter : ∀ count i s, g.Inv live s → (∀ cv ∈ visitIterate
+      (fun i s => cvisits ctx bodyGhost body (s.push (.scalar ty i))) run count i s,
+        cv.good = true) ∧ ∀ out, Exp.iterate run count i s = some out → g.post e out = true := by
     intro count
     induction count with
     | zero =>
