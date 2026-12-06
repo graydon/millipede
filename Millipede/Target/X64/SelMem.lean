@@ -340,11 +340,6 @@ theorem load_apart {regs : List Reg} {words : List Nat} {state next : MachState}
     (fun i lt => writes.bytes _ (fun w hw => by have := apart w hw; omega))
     (fun i _ => by rw [writes.defined defined, defined])]
 
-/-- Storing a word and setting `rip` writes the word. -/
-theorem storedRip (state : MachState) (addr : Nat) (value rip : BitVec 64) :
-    Writes [] [addr] state { state.stored 8 addr value with rip } :=
-  ((Writes.stored state addr value).trans (Writes.rip _ rip)).mono (by simp) (by simp)
-
 end Writes
 
 /-! ## Moves -/
@@ -382,7 +377,8 @@ theorem run_store64 {state : MachState} {m : Mem} {a : Nat} {s : Reg} {value : B
     (held : state.regs s = some value) :
     ∃ next, execStraight [.store64 m s] state = some next ∧ next.spotValue (.mem m) = some value ∧
       Writes [] [a] state next ∧ next.flags = state.flags := by
-  refine ⟨{ state.stored 8 a value with rip := state.rip }, ?_, ?_, Writes.storedRip _ _ _ _, rfl⟩
+  refine ⟨{ state.stored 8 a value with rip := state.rip }, ?_, ?_,
+    ((Writes.stored state a value).trans (Writes.rip _ _)).mono (by simp) (by simp), rfl⟩
   · simp [execStraight, execPlain, held, MachState.store, addr, MachState.storeAt_some value writable]
   · have addr' : MachState.addr { state.stored 8 a value with rip := state.rip } m = some a := addr
     simp only [MachState.spotValue, MachState.load, addr', Option.bind_eq_bind, Option.bind_some]

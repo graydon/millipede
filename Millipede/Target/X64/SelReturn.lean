@@ -255,9 +255,6 @@ def epilogueHead (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     (frame.savedRegs.reverse ++ [Reg.rbp]).map Instr.pop
 
-theorem epilogue_eq (frame : Frame) : epilogue frame = epilogueHead frame ++ [.ret] := by
-  simp [epilogue, epilogueHead]
-
 /-- What the epilogue before its `ret` leaves: `rsp` at the return address, `rbp` and the saved
 registers holding the words the prologue pushed, and nothing else written. This is proof-only
 evidence. -/
@@ -445,7 +442,7 @@ theorem selectReturn :
   let start := patternStart fn lin.pc
   let piece := code ++ epilogueHead (Frame.ofFn fn)
   have patEq : code ++ epilogue (SelCtx.ofFn fn).frame = piece ++ [.ret] := by
-    simp [piece, ctxFrame, epilogue_eq]
+    simp [piece, ctxFrame, epilogue, epilogueHead]
   have steps := codeSteps_straight instrs frameAt.low frameAt.top piece start mach restored
     (by
       intro i hi
