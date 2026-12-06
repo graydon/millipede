@@ -460,13 +460,14 @@ theorem LoopRun.Ok.freshHome (ok : r.Ok) :
 
 /-- The checker's context with one more variable describes the scope with it. -/
 theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
-    (writable : Bool) (binder : Check.Binder) :
+    {writable : Bool} {binder : Check.Binder} (local_ : (binder == .local) = writable) :
     Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
   width := h.width
   vars := by simp [Scope.push, Check.Ctx.push, h.vars]
   inLoop := h.inLoop
   result := h.result
   resultClass := h.resultClass
+  writable := by simp [Scope.push, Check.Ctx.push, h.writable, local_]
 
 /-- Writing bytes from the top of the data block on keeps what every term keeps. -/
 theorem Keeps.writeAbove {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -599,9 +600,9 @@ theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
 
 /-- The checker's context of the body describes the body's scope. -/
 theorem LoopRun.Ok.bodyAgrees (ok : r.Ok) : Agrees r.bodyScope r.bodyCtx :=
-  let h := ok.agrees.push (.scalar r.ty) r.code.home false .counter
+  let h := ok.agrees.push (.scalar r.ty) r.code.home (binder := .counter) (writable := false) rfl
   { width := h.width, vars := h.vars, inLoop := rfl, result := h.result
-    resultClass := h.resultClass }
+    resultClass := h.resultClass, writable := h.writable }
 
 /-- An iteration's prefix, from its head to the body's code: the test, the branch that does not
 leave, and the store of the counter. -/

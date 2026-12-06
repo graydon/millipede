@@ -572,6 +572,8 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   result : ctx.result = scope.resultTy
   /-- the scope's result class is the result type's -/
   resultClass : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result
+  /-- a variable may be written exactly when the checker bound it by `let` -/
+  writable : ctx.vars.map (·.binder == .local) = scope.vars.map (·.writable)
 
 /-- What the borrow checker guarantees at a visit of a run: the visit is `Visit.sound`, and the
 value of a `let` that finishes points below the `let`'s own cell. This is proof-only evidence. -/
