@@ -74,13 +74,14 @@ structure DeclaredProgram where
   /-- the modules whose units the program links, in link order -/
   units : List Name
 
-/-- The programs declared in this module, by name. Programs are not published to importers. -/
+/-- The programs declared in this module and its imports, by name. A program is its entry and
+the names of its units, so publishing it publishes no body. -/
 initialize programExt : SimplePersistentEnvExtension (Name × DeclaredProgram)
     (NameMap DeclaredProgram) ←
   registerSimplePersistentEnvExtension {
     addEntryFn := fun m (n, p) => m.insert n p
-    addImportedFn := fun _ => {}
-    exportEntriesFnEx? := some fun _ _ _ => .uniform #[]
+    addImportedFn := fun mods =>
+      mods.foldl (fun m es => es.foldl (fun m (n, p) => m.insert n p) m) {}
   }
 
 /-- The list of modules whose units a program links. -/
@@ -91,8 +92,15 @@ program. -/
 syntax (name := mpProgram) "mp " "program " ident (mpUnits)? "(" ident " : " term ")" &" init "
   ident &" step " ident &" invariant " term : command
 
-/-- `mp build p "path"` links the program `p` and writes the executable. -/
-syntax (name := mpBuild) "mp " "build " ident str : command
+/-- The C objects a build links before the program's units, as ELF relocatable files. -/
+syntax mpCObjects := &" c " "[" str,* "]"
+
+/-- The mark of a build that links units whose theorems are not all proved. -/
+syntax mpUnproved := &" unproved"
+
+/-- `mp build p "path"` links the program `p` and writes the executable at `path` and the object
+of its entry at `path.entry.o`. `mp build p "path" c ["sys.o"]` links the C objects first. -/
+syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? : command
 
 /-- The declaration record of a reactor function, checked to have the signature
 `(&mut root) → Unit`. -/
@@ -146,25 +154,40 @@ deriving instance ToExpr for Link.ProgramEntry
 
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
-def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM CompiledUnit := do
+def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit × List Name) := do
   let env ← getEnv
-  if moduleName == env.mainModule then return ← currentUnit ref
+  if moduleName == env.mainModule then return (← currentUnit ref, unprovedFns env)
   match findUnit? env moduleName with
   | none => throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it through \
       `import all {moduleName}`"
-  | some { interface, object := some object, .. } => return { interface, object }
+  | some { interface, unproved, object := some object, .. } =>
+    return ({ interface, object }, unproved)
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let id : Ident := ⟨stx[2]⟩
   let path := stx[3].isStrLit?.getD ""
   let name ← liftCoreM (realizeGlobalConstNoOverload id)
   let some declared := (programExt.getState (← getEnv)).find? name
-    | throwErrorAt id "`{name}` is not a Millipede program of this module"
-  let units ← declared.units.mapM (linkedUnit stx)
-  match Link.linkUnits X64.linuxToolchain units declared.entry with
+    | throwErrorAt id "`{name}` is not a Millipede program"
+  let linked ← declared.units.mapM (linkedUnit stx)
+  let unproved := linked.flatMap (·.2)
+  unless unproved.isEmpty || !stx[5].isNone do
+    throwErrorAt stx "the theorems of {unproved} are not all proved, so the program is not built; \
+      `mp build p \"path\" unproved` builds an executable that no theorem covers"
+  -- a C object is a unit that declares nothing
+  let cPaths : Array String := match stx[4].getOptional? with
+    | some objs => objs[2].getSepArgs.filterMap (·.isStrLit?)
+    | none => #[]
+  let cUnits ← cPaths.toList.mapM fun (cPath : String) => do
+    let object ← Emit.readObjectFile ⟨cPath⟩
+    return ({ object, interface := { name := cPath, exports := [] } } : CompiledUnit)
+  match Link.linkUnits X64.linuxToolchain (cUnits ++ linked.map (·.1)) declared.entry with
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
-  | .ok built => Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
+  | .ok built =>
+    Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
+    if let some entry := built.objects.getLast? then
+      Emit.writeObjectFile (path ++ ".entry.o") entry
 
 end Millipede.Meta

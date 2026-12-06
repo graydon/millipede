@@ -18,13 +18,14 @@ publishes the compiled unit: its interface to every module that imports this one
 to a module that imports this one with `import all`, which is how a program's link reads it. It
 also defines `M.interface : Core.Interface` for the module `M`. `mp emit "path.o"` writes the
 current module's object as an ELF relocatable file, compiling the unit first when `mp unit` has
-not run.
+not run, and `mp emit M "path.o"` writes the object of an imported module's unit.
 
 The compile reads nothing of another module but the interface its unit publishes. A function
 called from another module must therefore come from a module that ends with `mp unit`, and its
 declaration there gives the signature, the declared cost and stack, and, for a function marked
-`inline`, the body the inliner substitutes. A module whose functions' theorems are not all
-proved is refused, with a message that names the functions left.
+`inline`, the body the inliner substitutes. A module whose functions' theorems are not all proved
+is compiled with a warning that names the functions left, and its unit records them, so that a
+link of the unit is refused unless it asks for an executable that no theorem covers.
 -/
 
 @[expose] public meta section
@@ -45,6 +46,8 @@ structure PublishedUnit where
   moduleName : Name
   /-- the declarations of the module's exports -/
   interface : Core.Interface
+  /-- the functions of the module whose theorems are not all proved -/
+  unproved : List Name
   /-- the relocatable object, present in the module itself and in a module that imports it with
   `import all` -/
   object : Option Obj.Object
@@ -84,14 +87,18 @@ def importDecls (env : Environment) (coreModule : Core.Module) : Except String (
     | none => .error s!"`{sym}` has no published declaration; the module that defines it ends \
         with `mp unit`, which publishes its interface"
 
+/-- The current module's functions whose theorems are not all proved. -/
+def unprovedFns (env : Environment) : List Name :=
+  (moduleFns env).filter (!·.proved) |>.map (·.name)
+
 /-- Compile the current module's own functions against the declarations of the functions they
-import, refusing a module whose theorems are not all proved. -/
+import, with a warning that names the functions whose theorems are not all proved. -/
 def compileCurrentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
   let env ← getEnv
-  let unproved := (moduleFns env).filter (!·.proved) |>.map (·.name)
+  let unproved := unprovedFns env
   unless unproved.isEmpty do
-    throwErrorAt ref "the theorems of {unproved} are not all proved, so the module is not \
-      compiled"
+    logWarningAt ref m!"the theorems of {unproved} are not all proved, so no theorem covers \
+      this module's object"
   let coreModule ← liftCoreM currentModule
   let imports ← match importDecls env coreModule with
     | .ok decls => pure decls
@@ -110,8 +117,9 @@ def currentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
 /-- `mp unit` compiles the current module and publishes its unit. -/
 syntax (name := mpUnit) "mp " &"unit" : command
 
-/-- `mp emit "path.o"` writes the current module's object file. -/
-syntax (name := mpEmit) "mp " "emit " str : command
+/-- `mp emit "path.o"` writes the current module's object file, and `mp emit M "path.o"` the
+object of the imported module `M`'s unit, which is visible through `import all M`. -/
+syntax (name := mpEmit) "mp " "emit " (ident)? str : command
 
 @[command_elab mpUnit] def elabMpUnit : CommandElab := fun stx => do
   let env ← getEnv
@@ -119,14 +127,21 @@ syntax (name := mpEmit) "mp " "emit " str : command
     throwErrorAt stx "this module's unit is already published"
   let unit ← compileCurrentUnit stx
   modifyEnv fun env => unitExt.addEntry env
-    { moduleName := env.mainModule, interface := unit.interface, object := some unit.object }
+    { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
+      object := some unit.object }
   liftTermElabM do
     addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr unit.interface)
       (expose := true)
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
-  let path := stx[2].isStrLit?.getD ""
-  let unit ← currentUnit stx
-  Emit.writeObjectFile path unit.object
+  let path := stx[3].isStrLit?.getD ""
+  match stx[2].getOptional? with
+  | none => Emit.writeObjectFile path (← currentUnit stx).object
+  | some moduleId =>
+    match findUnit? (← getEnv) moduleId.getId with
+    | some { object := some object, .. } => Emit.writeObjectFile path object
+    | some _ => throwErrorAt moduleId "the object of `{moduleId.getId}` is not visible; it is \
+        read through `import all {moduleId.getId}`"
+    | none => throwErrorAt moduleId "`{moduleId.getId}` publishes no unit"
 
 end Millipede.Meta
