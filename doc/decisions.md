@@ -98,6 +98,15 @@ do what a C compiler would do, and preserve modularity.
   registers and does not mark prunable, whose `.git` file and registration name each other, and
   under which the checkout tracks no file; seeded cases show that a work tree in the sources, one
   whose `.git` file is gone, and a made-up `.git` file are all still scanned.
+- Elaborator code run in place is meta code too. The hourly audit showed that an `#eval` whose
+  do-block Lean infers as a command, or a `by_elab` term, could elaborate a notation from a string
+  or call `importModules` with `importAll` and read another module's private bodies, while naming
+  none of the refused types. Outside `Millipede/Meta/` the scanners now refuse `#eval`, `by_elab`,
+  `elabCommand`, `runParserCategory`, `importAll`, the `Lean.Elab` namespaces and the unsafe IO
+  escapes, and loading modules at run time (`importModules`, `readModuleData`) is refused in
+  every Lean file but the elaborator and the audit's own reader of claims,
+  `scripts/lib/Statements.lean`. The two negative tests in `Examples/MultiImporter.lean` that
+  used `#eval` now use a definition and an `example`.
 - A syntax extension is meta code. A module-local `macro_rules` could rewrite a declaration that
   `mp def` generates, such as `g.Agrees`, before it is elaborated, so the statement `mp` records
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
