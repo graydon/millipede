@@ -333,6 +333,35 @@ structure RunAnswer {src tgt : Semantics} (sim : ForwardSim src tgt) (index : si
   decreases : (sourceSteps = 0 ∧ index' = index) ∨ 0 < steps ∨
     Relation.TransGen sim.order index' index
 
+/-- A step answered by `first` target steps or a decrease of the index to `middle`, followed by a
+run answered as `RunAnswer` says, is answered by `first + rest` steps or a decrease of the index
+in the transitive closure of the order. -/
+theorem decreases_cons {Index : Type} {order : Index → Index → Prop} {first rest sourceSteps : Nat}
+    {start middle last : Index} (head : 0 < first ∨ order middle start)
+    (tail : (sourceSteps = 0 ∧ last = middle) ∨ 0 < rest ∨ Relation.TransGen order last middle) :
+    0 < first + rest ∨ Relation.TransGen order last start := by
+  rcases tail with ⟨-, rfl⟩ | positive | smaller₂ <;> rcases head with positive₁ | smaller₁
+  all_goals first
+    | exact Or.inl (by omega)
+    | exact Or.inr (.single smaller₁)
+    | exact Or.inr (.tail smaller₂ smaller₁)
+
+/-- In a composition, a source step answered by `middleSteps` middle steps or a decrease of the
+first index, whose middle run the last semantics answers as `RunAnswer` says, is answered by a
+target run that takes a step or decreases the composed index. -/
+theorem decreases_comp {Index₁ Index₂ : Type} {order₁ : Index₁ → Index₁ → Prop}
+    {order₂ : Index₂ → Index₂ → Prop} {middleSteps steps : Nat} {index₁ index₁' : Index₁}
+    {index₂ index₂' : Index₂} (head : 0 < middleSteps ∨ order₁ index₁' index₁)
+    (tail : (middleSteps = 0 ∧ index₂' = index₂) ∨ 0 < steps ∨
+      Relation.TransGen order₂ index₂' index₂) :
+    0 < steps ∨ Prod.Lex (Relation.TransGen order₂) order₁ (index₂', index₁') (index₂, index₁) := by
+  rcases tail with ⟨noMiddle, rfl⟩ | positive | smaller₂
+  · rcases head with positive₁ | smaller₁
+    · omega
+    · exact Or.inr (Prod.Lex.right _ smaller₁)
+  · exact Or.inl positive
+  · exact Or.inr (Prod.Lex.left _ _ smaller₂)
+
 /-- Each source run from a matched pair is answered by a target run, as `RunAnswer` says. -/
 theorem starMatch {src tgt : Semantics} (sim : ForwardSim src tgt) {sourceSteps : Nat}
     {index : sim.Index} {source next : src.State} {target : tgt.State} {trace : List Event}
@@ -346,13 +375,7 @@ theorem starMatch {src tgt : Semantics} (sim : ForwardSim src tgt) {sourceSteps 
     obtain ⟨index₂, steps₂, target₂, answer⟩ := ih matched₁
     refine ⟨index₂, steps₁ + steps₂, target₂, ⟨StarN.trans run₁ answer.run, answer.matched, ?_⟩⟩
     -- the first step either ran the target or decreased the index, and the rest adds to that
-    right
-    rcases answer.decreases with ⟨-, rfl⟩ | positive | smaller₂ <;>
-      rcases decreases₁ with positive₁ | smaller₁
-    all_goals first
-      | exact Or.inl (by omega)
-      | exact Or.inr (.single smaller₁)
-      | exact Or.inr (.tail smaller₂ smaller₁)
+    exact Or.inr (decreases_cons decreases₁ answer.decreases)
 
 /-- The composition of a simulation of `first` by `middle` and one of `middle` by `last` is a
 simulation of `first` by `last`. A pair is matched when some middle state matches both. The
@@ -373,12 +396,7 @@ def comp {first middle last : Semantics} (sim₁ : ForwardSim first middle)
       sim₁.step matched₁ step
     obtain ⟨index₂', steps, target', answer⟩ := sim₂.starMatch matched₂ middleRun
     refine ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩, ?_⟩
-    rcases answer.decreases with ⟨noMiddle, rfl⟩ | positive | smaller₂
-    · rcases decreases₁ with positive₁ | smaller₁
-      · omega
-      · exact Or.inr (Prod.Lex.right _ smaller₁)
-    · exact Or.inl positive
-    · exact Or.inr (Prod.Lex.left _ _ smaller₂)
+    exact decreases_comp decreases₁ answer.decreases
 
 /-- A simulation is bounded by a cost on source states when it answers each source step from a
 state `source` with at most `cost source` target steps. This is proof-only evidence: a stronger
@@ -435,13 +453,7 @@ theorem BoundedBy.starMatch {src tgt : Semantics} {sim : ForwardSim src tgt} {bo
     dsimp only at bound₁
     refine ⟨index₂, steps₁ + steps₂, target₂,
       ⟨StarN.trans run₁ answer.run, answer.matched, ?_⟩, ?_⟩
-    · right
-      rcases answer.decreases with ⟨-, rfl⟩ | positive | smaller₂ <;>
-        rcases decreases₁ with positive₁ | smaller₁
-      all_goals first
-        | exact Or.inl (by omega)
-        | exact Or.inr (.single smaller₁)
-        | exact Or.inr (.tail smaller₂ smaller₁)
+    · exact Or.inr (decreases_cons decreases₁ answer.decreases)
     · rw [Nat.succ_mul]
       omega
 
@@ -458,12 +470,7 @@ theorem BoundedBy.comp {first middle last : Semantics} {sim₁ : ForwardSim firs
   obtain ⟨index₂', steps, target', answer, bound₂⟩ := bounded₂.starMatch matched₂ middleRun
   refine ⟨(index₂', index₁'), steps, target', answer.run, ⟨between', matched₁', answer.matched⟩,
     ?_, Nat.le_trans bound₂ (Nat.mul_le_mul_right _ bound₁)⟩
-  rcases answer.decreases with ⟨noMiddle, rfl⟩ | positive | smaller₂
-  · rcases decreases₁ with positive₁ | smaller₁
-    · omega
-    · exact Or.inr (Prod.Lex.right _ smaller₁)
-  · exact Or.inl positive
-  · exact Or.inr (Prod.Lex.left _ _ smaller₂)
+  exact decreases_comp decreases₁ answer.decreases
 
 end ForwardSim
 
