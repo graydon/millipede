@@ -85,7 +85,7 @@ structure Toolchain where
   `step`, for a root of the given size -/
   stubSteps : Nat → Nat × Nat
   /-- the cost model: the machine instructions one Core node may take, given the most words of
-  any type of the module, and the instructions of a call's entry and exit -/
+  any type the function being compiled names, and the instructions of a call's entry and exit -/
   costModel : Nat → Core.CostModel
   /-- the number of machine instructions selection gives for an allocated function -/
   codeLength : Lin.Fn (Lin.Loc Reg) → Except String Nat
@@ -154,10 +154,10 @@ def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (12 + rootBytes / 8 + rootBytes % 8, 3)
 
 /-- The cost model of x86-64, a generous bound rather than a count: each Core node may take
-`64 + 16 * words` instructions, where `words` is the most words of any type of the module being compiled, which
-bounds the copies of an aggregate, and each call 128 instructions for its entry, exit and the
-moves of its arguments. The build checks that the code of every function is no longer than this
-allows for one pass over its body. -/
+`64 + 16 * words` instructions, where `words` is the most words of any type the function being
+compiled names, which bounds the copies of an aggregate, and each call 128 instructions for its
+entry, exit and the moves of its arguments. The build checks that the code of every function is
+no longer than this allows for one pass over its body. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
 

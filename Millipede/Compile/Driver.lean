@@ -21,12 +21,14 @@ branch pass and register allocation, and the target's selection and encoding. It
 or refuses the module with a message that starts with the name of the stage that refused.
 
 A call of a symbol the module does not define is checked against the symbol's declaration, and
-the inliner sees only the bodies that `inline` declarations publish. The declaration of each
-function is computed from its own compiled code and the declarations of the functions it calls:
-the cost from `Core.Fn.costBound` with each callee's declared cost in place of its name, and the
-stack from the function's frame and the largest declared stack of its callees. A function calls
-only functions before it in its module or imports, so every callee's declaration is known when
-the function's is computed.
+the inliner sees only the bodies that `inline` declarations publish and those of the module's own
+functions marked `inline`. The declaration of each function is computed from its own compiled
+code and the declarations of the functions it calls: the cost from `Core.Fn.costBound`, under a
+cost model chosen by the widest type the function names, with each callee's declared cost in
+place of its name, and the stack from the function's frame and the largest declared stack of its
+callees. So an edit of one function's body changes the declaration of no other function, unless
+the function is marked `inline`. A function calls only functions before it in its module or
+imports, so every callee's declaration is known when the function's is computed.
 
 `compileFlat` runs the stages from `linearize` on, which lets a test compile a Flat module written
 by hand.
@@ -181,27 +183,27 @@ def armTypes : Core.ExpList → List Core.Ty
   | .cons arm rest => expTypes arm ++ armTypes rest
 end
 
-/-- The most words of any type that the functions of one module name in their signatures and
-bodies. The cost model of the module's compile is chosen by it. -/
-def maxWords (width : Core.Width) (fns : List Core.Fn) : Nat :=
-  let tys : List Core.Ty :=
-    fns.flatMap fun fn => fn.sig.result :: fn.sig.params ++ expTypes fn.body
+/-- The most words of any type that one function names in its signature and its body, which
+holds the bodies of the `inline` functions it calls once the Core passes have run. -/
+def maxWords (width : Core.Width) (fn : Core.Fn) : Nat :=
+  let tys : List Core.Ty := fn.sig.result :: fn.sig.params ++ expTypes fn.body
   (tys.map fun ty => (ty.size width + 7) / 8).foldl max 0
 
-/-- Check that the selected code of every function of a module is no longer than the cost model
-allows for one pass over its body: its node count times the cost of a node, and the call's entry
-and exit. A longer function would show that the model undercounts. -/
-def checkCodeLengths (toolchain : Toolchain) (model : Core.CostModel) (fns : List Core.Fn)
-    (allocated : List (Lin.Fn (Lin.Loc toolchain.Reg))) : Except String Unit := do
-  for fn in allocated do
-    match fns.find? (·.name = fn.name) with
-    | none => pure ()
-    | some core =>
-      let length ← toolchain.codeLength fn
-      let allowed : Nat := model.node toolchain.width core.body * expNodes core.body + model.entry
-      if allowed < length then
-        throw s!"the cost model allows {allowed} instructions for one pass over \
-          {fn.name}, whose code has {length}"
+/-- The cost model of one function, chosen by the widest type it names, so that the declaration
+of a function does not depend on the other functions of its module. -/
+def fnCostModel (toolchain : Toolchain) (fn : Core.Fn) : Core.CostModel :=
+  toolchain.costModel (maxWords toolchain.width fn)
+
+/-- Check that the selected code of a function is no longer than its cost model allows for one
+pass over its body: its node count times the cost of a node, and the call's entry and exit. A
+longer function would show that the model undercounts. -/
+def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Core.Fn)
+    (allocated : Lin.Fn (Lin.Loc toolchain.Reg)) : Except String Unit := do
+  let length ← toolchain.codeLength allocated
+  let allowed : Nat := model.node toolchain.width core.body * expNodes core.body + model.entry
+  if allowed < length then
+    throw s!"the cost model allows {allowed} instructions for one pass over \
+      {core.name}, whose code has {length}"
 
 /-- The declaration of one compiled function, from its Core term after the Core passes, its
 allocated code, and the declarations of the functions before it, which hold every function it
@@ -260,13 +262,13 @@ module, in order. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
-  let model : Core.CostModel := toolchain.costModel (maxWords toolchain.width parts.rewritten.fns)
-  stage "cost" (checkCodeLengths toolchain model parts.rewritten.fns parts.allocated.fns)
   let mut exports : List Core.Decl := []
   for (published, core) in module.fns.zip parts.rewritten.fns do
     match parts.allocated.fns.find? (·.name = core.name) with
     | none => throw s!"declare: {core.name} has no compiled code"
     | some code =>
+      let model : Core.CostModel := fnCostModel toolchain core
+      stage "cost" (checkCodeLength toolchain model core code)
       let decl ← stage "declare" (declare toolchain model (exports.reverse ++ imports)
         published core code)
       exports := decl :: exports

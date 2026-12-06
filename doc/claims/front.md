@@ -65,13 +65,15 @@ states of `kindOf` and `bump` is the first step for each.
   functions the body calls give back no reference, which `Lower.Premises` gives only through
   their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
-  function that passes the checks, when the environment gives each inlinable function the meaning
+  function that passes the checks, when the `inline` functions its body calls,
+  `Millipede.Inline.callees`, pass the checks and the environment gives each of them the meaning
   of its own body. It needs the checks to refuse a call that is passed two exclusive references
   to one place, because such a call writes back through both references in turn while the
   inlined body writes through each at once, which is what `Millipede.Borrow.NoAlias.Statement`
-  states. `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined
-  and on a call with two arguments, and shows on `fromPair` and `repoint` that inlining changes a
-  call passed two references to one place and that the checks refuse both functions.
+  states. `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined,
+  and on a call with two arguments in a context where only the callee means its body, and shows
+  on `fromPair` and `repoint` that inlining changes a call passed two references to one place and
+  that the checks refuse both functions.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
   arguments of its parameters' types and when the functions its body calls give back no
   reference, every call is passed exclusive references and slices that overlap no other argument
