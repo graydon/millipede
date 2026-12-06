@@ -120,21 +120,16 @@ hold. `break`, `continue`, sequences and conditionals are proved, by
   `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee, the invariant and `Ghost.post`
   at every visit of runs of random accepted functions, and `Millipede/Tests/BorrowHoles.lean`
   evaluates `Ghost.post` on the outcome of every visit of the accepted examples.
-- `Millipede.Borrow.NoAlias.Borrows.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`,
-  `Millipede.Borrow.NoAlias.MatchEnum.Statement`, `Millipede.Borrow.NoAlias.LetIn.Statement`: a
-  borrow, a double borrow and a slice, a read of a place, an enum `match` and a `let` keep the
-  invariant when their parts do. All four are false of the invariant as it stands, because
-  `Keeps` asks a term to keep it from every state the invariant admits, and the invariant admits
-  states that no run reaches. `Millipede/Tests/BorrowHoles.lean` builds a good visit of each
-  whose outcome or next visit breaks the invariant. Blocked by a stronger invariant with three
-  more facts. The first is that each variable's cell has the shape of its type, where only
-  references, slices and pairs of exclusive references hold references and their targets hold
-  none, which refutes the read, `match` and `let` examples. The second is that every loan's
-  holder and root are variables in scope, which the `let` needs when it drops its variable from
-  below the body's value. The third is that a loan covers a reference only when the loan's
-  steps, followed through the store's references, reach the reference's place, and that a loan
-  linking two conflicting references reaches the borrowed one through the other, which refutes
-  the borrow example. With them the read needs a lemma that `Place.resolve` either follows the
-  place's steps inside its root's cell or lands in a cell without references, and the borrow a
-  lemma that two walks of steps from one variable whose places overlap have steps that
-  `Borrow.overlap` says overlap.
+- `Millipede.Borrow.NoAlias.Borrows.Statement`, `Millipede.Borrow.NoAlias.Read.Statement`: a
+  borrow, a double borrow and a slice, and a read of a place keep the invariant. The invariant
+  says that each variable's cell has the shape of its type, that every loan's holder is in scope
+  and borrows no younger variable, and that a loan linking two conflicting references reaches
+  the borrowing one through the other, and `Millipede/Tests/BorrowHoles.lean` shows four states a
+  weaker invariant admits and at which these terms, a `let` and an enum `match` would break it.
+  `Millipede.Borrow.NoAlias.resolve_placeAt` proves that a place's path holds a value of the
+  shape of its type, in a cell without references when the type holds none, and `let` and enum
+  `match` are proved by `Millipede.Borrow.NoAlias.letIn_keeps` and
+  `Millipede.Borrow.NoAlias.matchEnum_keeps`. Blocked, for the read, by the copy of one
+  reference of a pair, and for the borrow by a lemma that ties `Place.resolve` to the steps of
+  `Borrow.rootPath`, so that two places reached from one variable whose paths overlap have steps
+  that `Borrow.overlap` says overlap.

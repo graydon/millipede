@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.BorrowSoundEntry
+public import Millipede.Compile.BorrowSoundLet
 
 /-!
 # The borrow checker's guarantee from its parts
@@ -11,8 +12,9 @@ and the arms already proved:
 `break`, `continue` and `return` by `exit_keeps`, the operations on scalars and lengths by
 `keeps_bin`, `keeps_checked`, `keeps_un` and `keeps_len`, the constructions by `keeps_mk`
 and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_keeps` and
-`switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps`, and calls and assignments by
-`call_keeps` and `assign_keeps`.
+`switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps`, calls and assignments by
+`call_keeps` and `assign_keeps`, and `let` and enum `match` by `letIn_keeps` and
+`matchEnum_keeps`.
 -/
 
 @[expose] public section
@@ -27,10 +29,6 @@ structure Parts : Prop where
   read : Read.Statement
   /-- borrows and slices -/
   borrow : Borrows.Statement
-  /-- `let` -/
-  letIn : LetIn.Statement
-  /-- enum `match` -/
-  matchEnum : MatchEnum.Statement
 
 mutual
 theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
@@ -50,12 +48,12 @@ theorem keeps_of_parts (parts : Parts) (ctx : Ctx) : ∀ e, Keeps ctx e
   | .cont => (exit_keeps ctx).2.1
   | .ret a => (exit_keeps ctx).2.2 a
   | .letIn ty bound body =>
-    parts.letIn ctx ty bound body (keeps_of_parts parts ctx bound) (keeps_of_parts parts ctx body)
+    letIn_keeps ctx ty bound body (keeps_of_parts parts ctx bound) (keeps_of_parts parts ctx body)
   | .assign p rhs => assign_keeps ctx p rhs (keeps_of_parts parts ctx rhs)
   | .seq first second =>
     seq_keeps ctx first second (keeps_of_parts parts ctx first) (keeps_of_parts parts ctx second)
   | .ite cond a b => ite_keeps ctx cond a b (keeps_of_parts parts ctx a) (keeps_of_parts parts ctx b)
-  | .matchEnum scrut arms => parts.matchEnum ctx scrut arms (keepsArms_of_parts parts ctx arms)
+  | .matchEnum scrut arms => matchEnum_keeps ctx scrut arms (keepsArms_of_parts parts ctx arms)
   | .switch scrut cases arms dflt =>
     switch_keeps ctx scrut cases arms dflt (keepsArms_of_parts parts ctx arms)
       (keeps_of_parts parts ctx dflt)

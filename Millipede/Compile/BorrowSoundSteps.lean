@@ -58,16 +58,6 @@ def Borrows.Statement : Prop :=
   ∀ (ctx : Ctx), (∀ exclusive p, Keeps ctx (.borrow exclusive p)) ∧
     (∀ p q, Keeps ctx (.borrow2 p q)) ∧ (∀ exclusive p lo hi, Keeps ctx (.slice exclusive p lo hi))
 
-/-- A `let` keeps the invariant when its value and its body do. -/
-def LetIn.Statement : Prop :=
-  ∀ (ctx : Ctx) (ty : Ty) (bound body : Exp), Keeps ctx bound → Keeps ctx body →
-    Keeps ctx (.letIn ty bound body)
-
-/-- An enum `match` keeps the invariant when its arms do. -/
-def MatchEnum.Statement : Prop :=
-  ∀ (ctx : Ctx) (scrut : Place) (arms : ExpList), KeepsArms ctx arms →
-    Keeps ctx (.matchEnum scrut arms)
-
 /-! ## `break`, `continue` and `return` -/
 
 theorem Ghost.inv_tick (g : Ghost) (live : List Nat) (st : State) :
