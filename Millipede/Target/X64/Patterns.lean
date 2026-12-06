@@ -2,6 +2,7 @@ module
 
 public import Millipede.Target.X64.Frame
 public import Millipede.Target.X64.SelLive
+public import Millipede.Target.X64.Syscall
 
 /-!
 # Instruction selection for x86-64
@@ -349,13 +350,18 @@ are live after the instruction, except the destination. -/
 def syscallKept (ctx : SelCtx) (pc : Nat) (dst : Spot) : List Reg :=
   saveOrder.filter (ctx.keeps pc dst)
 
-/-- The pattern of a system call. The registers it overwrites are stored to their save slots, the
+/-- The pattern of a system call, whose number must be a constant that the machine model supports
+with as many arguments as the call passes. The registers it overwrites are stored to their save slots, the
 fifth argument goes to `r10` before the rest move as one parallel move, and after the `syscall`
 the result goes to `r11` while the saved registers come back. -/
 def selectSyscall (ctx : SelCtx) (pc : Nat) (args : List Src) (dst : Spot) :
     Except String (List Instr) := do
-  if args.isEmpty || args.length > syscallRegs.length then
-    ctx.refuse s!"a system call with {args.length} words, number included"
+  match args.head? with
+  | some (.imm number) =>
+    if linuxSyscallArity number ≠ some (args.length - 1) then
+      ctx.refuse s!"system call {number} with {args.length - 1} arguments, which the machine \
+        model does not support"
+  | _ => ctx.refuse "a system call whose number is not a constant"
   let kept := syscallKept ctx pc dst
   let r10Code : List Instr := match args[4]? with
     | some src => moveTo .r11 (.reg .r10) src

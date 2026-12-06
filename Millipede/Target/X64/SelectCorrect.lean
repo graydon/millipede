@@ -1,0 +1,262 @@
+module
+
+public import Millipede.Target.X64.Emit
+public import Millipede.Target.X64.SelRun
+public import Millipede.Compile.LinSem
+
+/-!
+# The correctness of selection
+
+`Select.Statement` says what selection must achieve: the assembled code of a selected Lin function,
+placed in memory and run by the machine model from an entry under the C convention, returns to
+its caller as the Lin function returns, for every placement of the stack. To return as Lin does is
+to put the result words in `rax` and `rdx`, keep `rsp`, `rbp` and the callee-saved registers, make
+the same extern calls, and change memory as Lin changes it, except for the stack below the return
+address, which the call may use. A function realises a meaning when it does this from every entry
+for which the meaning gives an outcome, and `Realises` says so. The statement assumes that every
+symbol the function calls is placed at an address whose code realises the meaning Lin's call
+environment gives it.
+
+Lin sees memory through a view, `MemView`: Lin's bytes are the machine's outside a set of hidden
+addresses, which hold the private parts of the frames, and every address Lin may access the machine
+may access too. The private part of a frame is everything in it except its data block: the
+return address, the saved registers, the spill and save slots and the outgoing arguments. Lin's
+memory gives the data block of the running function a writable region, which `withDataBlock`
+adds at entry and the caller's view does not have.
+
+The open claims are listed in `doc/claims/select.md`. `Select.Statement` rests on the patterns
+run in `runCode` meaning what Lin's instructions mean, which `Millipede.Tests.Select` checks
+exhaustively over small domains and `moveTo_reg_reg` and its neighbours begin to prove, and on
+`AssembledRuns.Statement`, which says that the machine running the assembled bytes runs the
+instruction list as `runCode` does.
+-/
+
+@[expose] public section
+
+namespace Millipede.X64
+
+open Millipede.Lin (Loc)
+
+/-! ## Machine runs -/
+
+/-- Run `steps` machine steps, or `none` when a step is stuck. -/
+def stepN (env : MachEnv) : Nat → MachState → Option MachState
+  | 0, state => some state
+  | steps + 1, state => (step env state).bind (stepN env steps)
+
+/-- The memory operand `[rsp + disp]`. -/
+def rspMem (disp : Nat) : Mem := { base := .rsp, disp := disp }
+
+/-! ## Placing code -/
+
+/-- Where a function's code sits and what its calls reach. This is data the linker and loader
+fix. -/
+structure Placement where
+  /-- the address of the function's first byte -/
+  codeBase : Nat
+  /-- the address of each symbol the function may call -/
+  symbolAddr : String → Option Nat
+  /-- the stack bytes a call of each symbol may use below the caller's `rsp`, its return address
+  included -/
+  symbolStack : String → Nat
+
+/-- The bytes of an assembled function with each call's field patched to reach its symbol: the
+symbol's address plus the addend, less the address of the field, modulo `2^32`. It is `none`
+when a symbol has no address. -/
+def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
+  asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
+    let target ← placement.symbolAddr reloc.symbol
+    let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
+    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
+      bytes.drop (reloc.offset + 4))
+
+/-- The patched bytes of a function lie in executable memory at its address. -/
+structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (bytes : List UInt8) :
+    Prop where
+  /-- the bytes are in memory at the function's address -/
+  bytesAt : mem.readBytes placement.codeBase bytes.length = bytes
+  /-- the machine may fetch them -/
+  fetchable : executable env placement.codeBase bytes.length = true
+  /-- no address the machine may write holds them -/
+  readOnly : ∀ i, i < bytes.length → mem.writable (placement.codeBase + i) 1 = false
+
+/-- The stack bytes one call of a selected function may use below its caller's `rsp`: its own
+frame and the most that any call it makes uses below that. -/
+def stackNeed (placement : Placement) (fn : Lin.Fn (Loc Reg)) : Nat :=
+  (Frame.ofFn fn).stackBytes - 8 +
+    (fn.code.map fun | .call sym _ _ => placement.symbolStack sym | _ => 0).foldr max 0
+
+/-! ## Entry, exit and the view of memory -/
+
+/-- A machine state at the entry of the code at `addr` under the C convention, called with
+`args` and returning to `retAddr`, with `need` bytes of writable stack below `rsp`. This is
+proof-only evidence. -/
+structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)
+    (state : MachState) (rsp : BitVec 64) : Prop where
+  /-- the next instruction is the first of the code -/
+  rip : state.rip = BitVec.ofNat 64 addr
+  /-- the process is running -/
+  running : state.exitStatus = none
+  /-- `rsp` points at the return address -/
+  rspAt : state.regs .rsp = some rsp
+  /-- `rsp` was 16-byte aligned before the `call` pushed the return address -/
+  aligned : (rsp.toNat + 8) % 16 = 0
+  /-- the return address is on top of the stack -/
+  retAt : state.load 8 (rspMem 0) = some retAddr
+  /-- the first six argument words are in the argument registers -/
+  regArgs : ∀ i (h : i < argRegs.length) (h' : i < args.length),
+    state.regs argRegs[i] = some args[i]
+  /-- the other argument words are above the return address, in order -/
+  stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
+    state.load 8 (rspMem (8 * (i - argRegs.length + 1))) = some args[i]
+  /-- `rbp` and the callee-saved registers hold values -/
+  savedDefined : ∀ r, r ∈ .rbp :: calleeSaved → (state.regs r).isSome
+  /-- the `need` bytes below the return address and the return address itself may be written,
+  without wrapping below zero -/
+  stackRoom : need ≤ rsp.toNat ∧ state.mem.writable (rsp.toNat + 8 - need) need = true
+  /-- the stack does not reach the end of the address space -/
+  noWrap : rsp.toNat + 8 < 2 ^ 64
+
+/-- Lin's view of the machine's memory: outside the `hidden` addresses Lin's bytes are the
+machine's, Lin can access no hidden address, and every address Lin may read or write the machine
+may read or write. This is proof-only evidence. -/
+structure MemView (linMem machMem : Memory) (hidden : Nat → Bool) : Prop where
+  /-- the bytes agree outside the hidden addresses -/
+  agree : ∀ addr, hidden addr = false → machMem.bytes addr = linMem.bytes addr
+  /-- Lin reads only what the machine reads, and nothing hidden -/
+  readable : ∀ addr, linMem.readable addr 1 = true →
+    machMem.readable addr 1 = true ∧ hidden addr = false
+  /-- Lin writes only what the machine writes -/
+  writable : ∀ addr, linMem.writable addr 1 = true → machMem.writable addr 1 = true
+
+/-- Whether an address lies in `[low, low + count)`. -/
+def inRange (low count addr : Nat) : Bool := low ≤ addr && addr < low + count
+
+/-- The machine state a call returns in, from the entry state `entry` with `rsp` at `rsp`: back at
+the return address with `rsp` popped, `rbp` and the callee-saved registers as at entry, the result
+words in `rax` and `rdx`, the world of the outcome, and memory changed as Lin changed `linMem`
+into `outcome.mem`, except for hidden addresses, which keep their bytes, and the `need` bytes of
+stack below the return address, which the call may use. This is proof-only evidence. -/
+structure ExitOk (entry : MachState) (rsp retAddr : BitVec 64) (need : Nat) (hidden : Nat → Bool)
+    (outcome : CallOutcome 64) (final : MachState) : Prop where
+  /-- the next instruction is at the return address -/
+  rip : final.rip = retAddr
+  /-- the process is running -/
+  running : final.exitStatus = none
+  /-- the return address has been popped -/
+  rspPopped : final.regs .rsp = some (rsp + 8)
+  /-- `rbp` and the callee-saved registers are as at entry -/
+  saved : ∀ r, r ∈ .rbp :: calleeSaved → final.regs r = entry.regs r
+  /-- the result words are in `rax` and `rdx` -/
+  results : ∀ i (h : i < outcome.results.length) (h' : i < resultRegs.length),
+    final.regs resultRegs[i] = some outcome.results[i]
+  /-- the events are the outcome's -/
+  world : final.world = outcome.world
+  /-- every byte outside the call's stack is the outcome's, or the entry's when hidden -/
+  mem : ∀ addr, inRange (rsp.toNat + 8 - need) need addr = false →
+    final.mem.bytes addr = if hidden addr then entry.mem.bytes addr else outcome.mem.bytes addr
+  /-- the accessible memory is as at entry -/
+  regions : final.mem.regions = entry.mem.regions
+
+/-- The process has ended by a system call during the call, after the events of the outcome up
+to that system call: the machine's events are a prefix of the outcome's, and the last of them is
+an `exit` or `exit_group`. Lin goes on after such a system call, and the machine does not. This is
+proof-only evidence. -/
+structure ExitedEarly (outcome : CallOutcome 64) (final : MachState) : Prop where
+  /-- the process has ended -/
+  ended : final.exitStatus.isSome
+  /-- the machine's events begin the outcome's -/
+  eventsPrefix : final.world <+: outcome.world
+  /-- the last event is a system call that ends the process -/
+  lastExits : ∃ number, (final.world.getLast?.map (·.call.name)) = some (.syscall number) ∧
+    linuxSyscallExits number = true
+
+/-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
+C convention whose memory Lin views as `linMem`, with the call's stack hidden, the machine
+returns as the meaning's outcome says, or ends the process at a system call `exit` on the way. The meaning may depend on `rsp` at entry, which places the
+callee's frame. This is a `Prop`. -/
+def Realises (env : MachEnv) (addr need : Nat)
+    (meaning : BitVec 64 → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) : Prop :=
+  ∀ (entry : MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
+    (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    EntryOk addr args retAddr need entry rsp →
+    MemView linMem entry.mem (fun a => hidden a || inRange (rsp.toNat + 8 - need) need a) →
+    meaning rsp entry.world args linMem outcome →
+    ∃ (steps : Nat) (final : MachState), stepN env steps entry = some final ∧
+      (ExitOk entry rsp retAddr need hidden outcome final ∨ ExitedEarly outcome final)
+
+/-! ## The statement -/
+
+/-- The address of the data block of a selected function whose entry `rsp` is `rsp`. -/
+def dataAddrAt (frame : Frame) (rsp : BitVec 64) : Nat :=
+  rsp.toNat + 8 - frame.stackBytes + frame.dataOffset
+
+/-- Lin's memory with a writable region for the data block added, as the function sees it while
+it runs. -/
+def withDataBlock (mem : Memory) (addr bytes : Nat) : Memory :=
+  { mem with regions := { base := addr, size := bytes, writable := true } :: mem.regions }
+
+/-- Lin's memory with the data block's region dropped again, as the caller sees it after the
+call. -/
+def dropDataBlock (mem : Memory) : Memory :=
+  { mem with regions := mem.regions.drop 1 }
+
+/-- The meaning a Lin function gives a call from `rsp`: Lin, with calls clobbering the
+caller-saved registers, runs the function with its data block where the selected frame puts it,
+and the caller sees the outcome without the data block's region. The junk words are any. -/
+def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
+    (fn : Lin.Fn (Loc Reg)) (rsp : BitVec 64) (world : World) (args : List (BitVec 64))
+    (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+  let frame : Frame := Frame.ofFn fn
+  let dataAddr : Nat := dataAddrAt frame rsp
+  ∃ (junk : Nat → Loc Reg → Word 64) (out : Lin.Returned 64),
+    Lin.Fn.Runs { oracle, syscalls, calls, dataAddr, junk,
+                  clobbered := Backend.x64Regs.callClobbers } fn args
+      (withDataBlock linMem dataAddr frame.dataBytes) world out ∧
+    outcome = { out.outcome with mem := dropDataBlock out.outcome.mem }
+
+/-- The machine meets Lin's call environment: every symbol the function calls is placed at an
+address whose code realises the meaning the environment gives it, within the stack the placement
+allows it. -/
+def CalleesRealise (env : MachEnv) (placement : Placement) (calls : CallEnv 64) : Prop :=
+  ∀ sym addr, placement.symbolAddr sym = some addr →
+    Realises env addr (placement.symbolStack sym) fun _ world args mem outcome =>
+      calls sym world args mem = some outcome
+
+/-- **Selection is correct.** When `select` accepts a Lin function and the assembler assembles
+its instructions, the patched bytes placed in executable memory realise the function's Lin
+meaning, with the stack `stackNeed` gives, provided the symbols it calls realise theirs. -/
+def Select.Statement : Prop :=
+  ∀ (fn : Lin.Fn (Loc Reg)) (instrs : List Instr) (asm : AsmOut) (env : MachEnv)
+    (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64),
+    select fn = .ok instrs → assemble instrs = .ok asm →
+    patchedBytes placement asm = some bytes →
+    (∀ mem, CodePlaced env mem placement bytes) →
+    CalleesRealise env placement calls →
+    Realises env placement.codeBase (stackNeed placement fn)
+      (linMeaning env.oracle env.syscalls calls fn)
+
+/-- The offset of each instruction of a list in its assembled bytes, laid out as `assemble` lays
+it out, by the same steps. -/
+def instrOffsets (instrs : List Instr) : Except String (List Nat) := do
+  let items ← instrs.mapM AsmItem.ofInstr
+  let jumpCount := (items.filter fun | .jump .. => true | _ => false).length
+  return itemOffsets (growJumps (jumpCount + 1) items) 0
+
+/-- **The assembler's bytes run as its instructions do.** When the patched bytes of an assembled
+instruction list are placed at the code address, a machine state at the instruction of index
+`pc` takes no step for a label and one step otherwise to the state `stepCode` gives, at the
+address of the next instruction. -/
+def AssembledRuns.Statement : Prop :=
+  ∀ (instrs : List Instr) (asm : AsmOut) (offsets : List Nat) (env : MachEnv)
+    (placement : Placement) (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep),
+    assemble instrs = .ok asm → instrOffsets instrs = .ok offsets →
+    patchedBytes placement asm = some bytes → CodePlaced env state.mem placement bytes →
+    state.exitStatus = none →
+    state.rip = BitVec.ofNat 64 (placement.codeBase + offsets.getD pc 0) →
+    stepCode instrs pc state = some next →
+    ∃ steps : Nat, steps ≤ 1 ∧ stepN env steps state =
+      some { next.state with
+        rip := BitVec.ofNat 64 (placement.codeBase + offsets.getD next.pc bytes.length) }
+
+end Millipede.X64
