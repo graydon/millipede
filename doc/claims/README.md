@@ -5,8 +5,8 @@ definition `def Foo.Statement : Prop` with no proof, so a theorem that rests on 
 hypothesis and the dependence is visible in the theorem's type.
 
 Each area lists its open claims in its own file here, such as `link.md` for `Millipede/Link/`.
-A claim is one line, which gives its full Lean name in backquotes, what it says, and what blocks
-its proof.
+A claim is one list item, which gives its full Lean name in backquotes, what it says, what blocks
+its proof and, when there is one, the test that checks it on an example.
 
 ```
 - `Millipede.Link.Placeholder.Statement`: what the claim says. Blocked by what is missing.

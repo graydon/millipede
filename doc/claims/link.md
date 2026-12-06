@@ -1,13 +1,17 @@
 # Open claims of the composition
 
-These claims of `Millipede/Link/` are the premises of `Compose.headline`, which proves the
-headline theorem from them. Each will be proved from the claims of the passes, the linker and
-the loader, composed function by function and module by module.
+These claims of `Millipede/Link/` are the premises of `Millipede.Link.Compose.x64_headline`,
+which proves the headline theorem for x86-64 Linux from them. Each will be proved from the claims
+of the passes, the linker and the loader, composed function by function and module by module.
 
 - `Millipede.Link.Pending.ReactorSim.Statement`: for every program a target builds, a simulation
-  of the source reactor by the machine matches their starts and answers each reactor step within
-  the step bound. Blocked by `lower` and register allocation, which `build` needs, and by the
-  claims of those passes and of selection, which the proof composes.
+  of the source reactor by the machine matches the reactor's start with the machine's, and
+  answers each reactor step within the step bound. Blocked by the proofs of
+  `Millipede.Lower.Statement` and `Millipede.X64.Select.Statement`, which the proof composes with
+  `Millipede.Link.flat_realises`. `Millipede/Tests/E2EPrograms.lean` checks its conclusion on two
+  programs.
 - `Millipede.Link.Pending.Stack.Statement`: for every program a target builds with a stack bound,
   the machine has an invariant from its start that keeps the stack pointer within the bound.
-  Blocked by the claim of the frame model that each function's code stays within its frame.
+  Blocked by a proof that each function's code keeps the stack pointer within its frame, which
+  the library does not yet state. `Millipede/Tests/E2EPrograms.lean` checks the bound on two
+  programs.
