@@ -29,8 +29,9 @@ open Millipede.Core
 /-- The word width of the tests in bits. -/
 abbrev bits : Nat := 64
 
-/-- A memory of zeros with one writable region of 16 KiB at address 4096. -/
-def mem0 : Memory := { bytes := fun _ => 0, regions := [⟨4096, 16384, true⟩] }
+/-- A memory of zeros with one writable region `[12288, 20480)`, above the data blocks of the
+runs, which lie from 4096. -/
+def mem0 : Memory := { bytes := fun _ => 0, regions := [⟨12288, 8192, true⟩] }
 
 /-- The oracle of the Core tests, which answers every call with the word 5 and the bytes 1, 2,
 3. -/

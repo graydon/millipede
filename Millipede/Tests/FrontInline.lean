@@ -91,7 +91,7 @@ def meaningOf (f : Fn) (args : List Val) : Option (Val × List Val × World) :=
 #guard
   match Lower.lowerFn .w64 twiceInlined with
   | .ok f =>
-    let mem : Memory := { bytes := fun _ => 0, regions := [⟨4096, 4096, true⟩] }
+    let mem : Memory := { bytes := fun _ => 0, regions := [] }
     let fctx : Flat.Ctx 64 := { env := fun _ _ _ _ => none, oracle := fun _ _ => ⟨0, []⟩,
                                 syscalls := .linux }
     match f.run fctx 1000 4096 [] [40] mem with

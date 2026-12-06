@@ -29,9 +29,9 @@ def oracle : Oracle := fun _ _ => ⟨5, []⟩
 /-- The free stack of the tests, `[4096, 12288)`. -/
 def free (a : Nat) : Bool := 4096 ≤ a && a < 12288
 
-/-- A memory of zeros with one writable region `[4096, 20480)`, which holds the free stack and,
-above it, the caller's own data. -/
-def mem0 : Memory := { bytes := fun _ => 0, regions := [⟨4096, 16384, true⟩] }
+/-- A memory of zeros with one writable region `[12288, 20480)` above the free stack, which holds
+the caller's own data. -/
+def mem0 : Memory := { bytes := fun _ => 0, regions := [⟨12288, 8192, true⟩] }
 
 /-- `bump (p : &mut UInt64) : Unit`, which adds one through its reference. -/
 def bump : Fn where
@@ -94,15 +94,13 @@ def check (f : Fn) (dataAddr : Nat) (vals : List Val) (words : List Nat) (mem : 
   match lowerFn .w64 f, Convention.ofSig .w64 f.sig with
   | .ok flatFn, .ok conv =>
     let view := callView .w64 f.sig conv vals words mem
-    let free' (a : Nat) : Bool := free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes)
     -- the premises that are checks
     let premises := dataAddr % flatFn.dataAlign == 0 &&
       (List.range flatFn.dataBytes).all (fun k => free (dataAddr + k)) &&
       (Check.fn .w64 (callSites f.body) f).toOption.isSome && (Borrow.fn .w64 f).toOption.isSome
     -- the hypotheses of `Realises` on this call
     let input := view.represents &&
-      view.spans.all (fun span => (List.range span.len).all fun k => !free' (span.addr + k)) &&
-      (List.range 20480).all (fun a => !free a || mem.writable a 1)
+      (List.range 20480).all (fun a => !free a || !mem.regions.any (·.contains a))
     match f.meaning coreCtx vals [], flatFn.run flatCtx 10000 dataAddr []
         (words.map (BitVec.ofNat 64)) mem with
     | some r, .returned ret =>
@@ -112,7 +110,7 @@ def check (f : Fn) (dataAddr : Nat) (vals : List Val) (words : List Nat) (mem : 
           (out.results.map (·.toNat)) out.mem &&
         finalsRepresent .w64 out.mem f.sig.params view.spans r.finals &&
         out.mem.regions == mem.regions &&
-        (List.range 20480).all fun a => free a ||
+        (List.range 20480).all fun a => !mem.regions.any (·.contains a) ||
           view.spans.any (fun span => span.exclusive && span.contains a) ||
           out.mem.bytes a == mem.bytes a
     | _, _ => false
