@@ -722,7 +722,7 @@ structure ByteCopy where
   mem : Memory
 
 /-- What a copy needs: both runs end below `2 ^ 64`, the source is readable, the destination is
-writable, and they share no byte. This is proof-only evidence. -/
+writable, and they share no byte or are the same run. This is proof-only evidence. -/
 structure ByteCopy.Ok (copy : ByteCopy) : Prop where
   /-- the source ends below `2 ^ 64` -/
   srcFits : copy.src + copy.size ≤ 2 ^ 64
@@ -732,8 +732,8 @@ structure ByteCopy.Ok (copy : ByteCopy) : Prop where
   readable : copy.mem.readable copy.src copy.size = true
   /-- the destination is writable -/
   writable : copy.mem.writable copy.dst copy.size = true
-  /-- the runs share no byte -/
-  apart : copy.src + copy.size ≤ copy.dst ∨ copy.dst + copy.size ≤ copy.src
+  /-- the runs share no byte, or are the same run, which a copy leaves as it was -/
+  apart : copy.src + copy.size ≤ copy.dst ∨ copy.dst + copy.size ≤ copy.src ∨ copy.src = copy.dst
 
 /-- The memory once the first `count` bytes are copied. -/
 def ByteCopy.after (copy : ByteCopy) (count : Nat) : Memory :=
@@ -797,7 +797,7 @@ theorem Piece.reaches {copy : ByteCopy} {p : Piece} {st : Flat.State w}
   have readSame : st.mem.readNat (copy.src + p.at_) p.width.bytes =
       copy.mem.readNat (copy.src + p.at_) p.width.bytes := by
     rw [mem, ByteCopy.after, readNat_writeBytes_apart _ _ (by
-      rw [readBytes_length]; rcases ok.apart with h | h <;> omega)]
+      rw [readBytes_length]; rcases ok.apart with h | h | h <;> omega)]
   have loaded := Reaches.load (ctx := ctx) (st := st) (dst := p.temp) (width := p.width)
     (base := .slot p.srcBase) (offset := p.srcOffset) (by simpa [Flat.Operand.eval] using srcAddr)
     (by rw [mem]; simpa [ByteCopy.after] using readable_within ok.readable inside)
