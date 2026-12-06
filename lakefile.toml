@@ -28,7 +28,3 @@ precompileModules = true
 name = "MillipedeExamples"
 roots = ["Millipede.Examples"]
 precompileModules = true
-
-[[lean_exe]]
-name = "millipede-examples"
-root = "Millipede.Examples.Main"

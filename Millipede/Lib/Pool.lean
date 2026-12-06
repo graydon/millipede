@@ -117,6 +117,6 @@ mp prove free by
 
 end Pool8
 
-mp module pool
-
 end Millipede.Lib
+
+mp unit

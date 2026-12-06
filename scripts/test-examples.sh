@@ -1,75 +1,103 @@
 #!/usr/bin/env bash
-# The test of the example programs. `millipede-examples` compiles the module
-# Millipede/Examples/Basic.lean and the arenas of Millipede/Lib with Millipede's driver to ELF
-# objects, and writes for each example function and each arena the results its normal form
-# gives on the lines of its corpus scripts/examples/NAME.in. This script links the objects with
-# the C harness scripts/examples/harness.c, which calls each function through the C calling
-# convention, runs every corpus through the executable and compares its output with those
-# results.
+# The test of the example programs. Lake builds the modules Millipede/Examples/Basic.lean,
+# Upper.lean and Http.lean and the arenas Millipede/Lib/Bump.lean and Pool.lean, each of which
+# ends with `mp unit` and so is compiled alone. A Lean file that imports them writes each
+# module's object with `mp emit` and links the reactors `upper` and `http` with Millipede's
+# linker through `mp build`. The script links the objects of Basic and the arenas with the C
+# harness scripts/examples/harness.c, which calls each function through the C calling
+# convention, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
+# with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
+# input of scripts/examples/upper and scripts/examples/http. Every output and exit status is
+# compared with that of scripts/examples/reference.py.
 #
-# The reactors `upper` and `http` of Millipede/Examples are linked with the C functions of
-# scripts/examples/sys.c and run on each input of scripts/examples/upper and
-# scripts/examples/http, and their output and exit status are compared with those of the source
-# reactor's run under an oracle that answers its reads with the same input.
-#
-# The test then shows that it catches seeded bugs: `millipede-examples --seed` compiles `kindOf`
-# from a copy whose table holds 92 where it should hold 91, and `upper` with a copy of `upperOf`
-# that leaves `z` in lower case, and the comparison must fail on the corpus of `kindOf` and on
-# the input `mixed` of `upper`. The script fails if a seeded bug goes unnoticed.
+# The test then shows that it catches seeded bugs. The module Millipede/Examples/Seeded.lean
+# holds a `kindOf` whose table holds 92 where it should hold 91 and an `upperOf` that leaves `z`
+# in lower case, under the symbols of the right functions. The script makes those symbols weak
+# in the objects of Basic and Upper and links them with the object of Seeded, so the calls reach
+# the seeded functions, and the comparison must fail on the corpus of `kindOf` and on the input
+# `mixed` of `upper`. The script fails if a seeded bug goes unnoticed.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 corpus=scripts/examples
-lake build millipede-examples >/dev/null 2>&1 \
-  || { lake build millipede-examples 2>&1 | grep -E 'error' | head; exit 1; }
+clean=$work/clean
+lake build Millipede.Examples.Basic Millipede.Examples.Http Millipede.Lib \
+    Millipede.Examples.Seeded >"$work/build.log" 2>&1 \
+  || { grep -E 'error' "$work/build.log" | head; exit 1; }
+gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
+  -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
+mkdir -p "$clean/examples" "$clean/upper" "$clean/http"
+cat >"$work/emit.lean" <<EOF
+import Millipede.Examples.Basic
+import Millipede.Examples.Http
+import Millipede.Lib
+mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
+mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
+mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
+mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
+mp emit Millipede.Examples.Http "$clean/http/http.o"
+mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"] unproved
+mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"] unproved
+EOF
+printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"\n' \
+  "$work/seeded.o" >"$work/seeded.lean"
+{ lake env lean "$work/emit.lean" && lake env lean "$work/seeded.lean"; } >"$work/emit.log" 2>&1 \
+  || { grep -E 'error' "$work/emit.log" | head; exit 1; }
 
-# Build the examples into DIR, with the seeded bugs when the second argument is --seed, and print
-# the name of each function whose compiled results differ from its normal form's.
+# The seeded links: the same objects, in which the symbols of the right functions are weak, so
+# that the object of Seeded overrides them, and no executable of Millipede's linker.
+cp -r "$clean" "$work/seeded"
+rm "$work/seeded"/*/*.run
+objcopy --weaken-symbol=Millipede.Examples.kindOf "$work/seeded/examples/basic.o"
+objcopy --weaken-symbol=Millipede.Examples.upperOf "$work/seeded/upper/upper.o"
+cp "$work/seeded.o" "$work/seeded/examples/"
+cp "$work/seeded.o" "$work/seeded/upper/"
+
+# Link the harness from the objects in DIR and print the name of each corpus whose results differ
+# from the reference's.
 run_examples() {
-  local dir=$1 seed=${2:-}
-  mkdir -p "$dir"
-  .lake/build/bin/millipede-examples "$dir" "$corpus" $seed || { echo "build"; return; }
-  gcc -O1 -o "$dir/harness" "$corpus/harness.c" "$dir/basic.o" "$dir/bump.o" "$dir/pool.o" || { echo "link"; return; }
+  local dir=$1
+  gcc -O1 -o "$dir/harness" "$corpus/harness.c" "$dir"/*.o || { echo "link"; return; }
   for input in "$corpus"/*.in; do
     name=$(basename "$input" .in)
-    if ! timeout 10 "$dir/harness" "$name" < "$input" > "$dir/$name.got" 2>&1 \
+    python3 -I "$corpus/reference.py" "$name" <"$input" >"$dir/$name.expect"
+    if ! timeout 10 "$dir/harness" "$name" <"$input" >"$dir/$name.got" 2>&1 \
         || ! cmp -s "$dir/$name.expect" "$dir/$name.got"; then
       echo "$name"
     fi
   done
 }
 
-# Link each reactor P built into DIR with the C functions of scripts/examples/sys.c, run it on
-# each input of scripts/examples/P and print P/NAME for each input NAME on which its output or
-# exit status differs from the source reactor's.
-run_reactors() {
-  local dir=$1
-  gcc -O1 -ffreestanding -fno-stack-protector -c -o "$dir/sys.o" "$corpus/sys.c" \
-    || { echo "sys"; return; }
-  for program in upper http; do
-    gcc -nostdlib -static -o "$dir/$program.run" "$dir/$program.0.o" "$dir/$program.1.o" \
-      "$dir/sys.o" || { echo "$program-link"; continue; }
-    for input in "$corpus/$program"/*.txt; do
-      name=$(basename "$input" .txt)
-      timeout 10 "$dir/$program.run" < "$input" > "$dir/$program/$name.got"
-      echo $? > "$dir/$program/$name.gotstatus"
-      if ! cmp -s "$dir/$program/$name.out" "$dir/$program/$name.got" \
-          || ! cmp -s "$dir/$program/$name.status" "$dir/$program/$name.gotstatus"; then
+# Link the reactor P with gcc from the objects in DIR, which holds the object of P's entry that
+# `mp build` wrote, and run it and DIR/P.run, when Millipede's linker built one, on each input of
+# scripts/examples/P. Print P/NAME for each input on which an output or exit status differs from
+# the reference's.
+run_reactor() {
+  local dir=$1 program=$2
+  gcc -nostdlib -static -o "$dir/$program.gcc" "$dir"/*.o "$work/sys.o" \
+    || { echo "$program-link"; return; }
+  for input in "$corpus/$program"/*.txt; do
+    name=$(basename "$input" .txt)
+    python3 -I "$corpus/reference.py" "$program" <"$input" >"$dir/$name.expect"
+    expected=$?
+    for exe in "$dir/$program.gcc" "$dir/$program.run"; do
+      [ -e "$exe" ] || continue
+      timeout 10 "$exe" <"$input" >"$dir/$name.got"
+      if [ "$?" != "$expected" ] || ! cmp -s "$dir/$name.expect" "$dir/$name.got"; then
         echo "$program/$name"
       fi
     done
   done
 }
 
-failed=$(run_examples "$work/clean"; run_reactors "$work/clean")
 status=0
-for name in $failed; do
-  echo "test-examples: $name differs from its normal form"
-  diff "$work/clean/$name.expect" "$work/clean/$name.got" | head -5
+for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
+    run_reactor "$clean/http" http); do
+  echo "test-examples: $name differs from the reference"
   status=1
 done
-seeded=$(run_examples "$work/seeded" --seed; run_reactors "$work/seeded")
+seeded=$(run_examples "$work/seeded/examples"; run_reactor "$work/seeded/upper" upper)
 if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1

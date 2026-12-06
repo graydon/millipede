@@ -5,15 +5,16 @@ specification `f.spec` of every function, which states its contract and its safe
 normal form. Each open claim below is the statement that `mp def` declares for a function when
 it cannot prove that the meaning of the function's Core term agrees with its normal form, and
 without it the function's `safe` and `contract` theorems about its Core term do not follow.
-`scripts/test-examples.sh` checks the agreement for the five examples and the two arenas on
-their corpora, by running the compiled code and comparing each result with the normal form's.
+`scripts/test-examples.sh` tests the compiled code of the five examples and the two arenas on
+their corpora against the references of `scripts/examples/reference.py`, which is evidence for
+these claims but not a check of them, since no normal form is run.
 
 The reactors `upper` and `http` of `Millipede/Examples/Upper.lean` and `Http.lean` call externs,
 so their functions that call them have no normal form, and their theorems `upperStep.safe`,
 `httpStep.safe`, `respond.safe`, `writeOk.safe` and `writeBad.safe` about the Core terms are not
-proved, because the interval analysis refuses them. `mp build` therefore refuses both programs,
-and `scripts/test-examples.sh` links the objects the driver gives itself and compares the
-executables' runs with the source reactors'.
+proved, because the interval analysis refuses them. `mp build` therefore links both programs only
+when marked `unproved`, and `scripts/test-examples.sh` links them so, and with gcc, and compares
+the executables' runs with those of `scripts/examples/reference.py`.
 
 - `Millipede.Examples.kindOf.denote_eq.Statement`: the Core term of `kindOf` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.
 - `Millipede.Examples.capped.denote_eq.Statement`: the Core term of `capped` means its normal form. Blocked by the symbolic evaluation of `mp def`, which does not cover loops.

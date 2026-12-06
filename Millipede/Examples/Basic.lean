@@ -1,15 +1,16 @@
 module
 
-public import Millipede.Meta.Module
+public import Millipede.Meta
 public import Millipede.Core.Contract
 
 /-!
 # Small example programs
 
-The functions of this module are small Millipede programs with proved contracts. Each one is
-compiled to an object by `millipede-examples`, linked with a C harness and run on a corpus by
-`scripts/test-examples.sh`, which compares each result with the one the function's normal form
-gives, and `scripts/bench.sh` times each one against the same function written in C.
+The functions of this module are small Millipede programs with proved contracts. The module
+ends with `mp unit`, which compiles it alone. `scripts/test-examples.sh` links its object with a
+C harness, runs each function on a corpus and compares each result with the one a reference in
+`scripts/examples/reference.py` gives, and `scripts/bench.sh` times each one against the same
+function written in C.
 
 - `kindOf` finds the position of a character code in a table of three opening brackets.
 - `capped` runs a loop whose bound is known only at run time and capped at five.
@@ -201,6 +202,6 @@ mp prove countAbove by
   all_goals simp_all [countAbove.Post, Range.toList]
   all_goals omega
 
-mp module basic
-
 end Millipede.Examples
+
+mp unit

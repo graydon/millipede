@@ -70,6 +70,6 @@ mp def reset (b : &mut Bump8) ensures b'.used = 0 ∧ b'.cells = b.cells : Unit 
 
 end Bump8
 
-mp module bump
-
 end Millipede.Lib
+
+mp unit

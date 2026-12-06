@@ -1,0 +1,102 @@
+"""The reference behaviour of the examples of Millipede/Examples and the arenas of Millipede/Lib,
+which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
+calls of the function or arena NAME from standard input, one call per line as decimal numbers in
+the format scripts/examples/harness.c reads, and prints the result of each, one per line.
+`reference.py upper` and `reference.py http` instead read the input of the reactor, write what
+the reactor writes, and exit with its exit status."""
+import math
+import sys
+
+WORD = 2**64
+
+
+def kind_of(c):
+    return [40, 91, 123].index(c) if c in (40, 91, 123) else 3
+
+
+def capped(n):
+    count = min(n, 5)
+    return (count * 100 + n + count) % WORD
+
+
+def checksum(words):
+    s1 = s2 = 0
+    for w in (words + [0] * 16)[:16]:
+        s1 = (s1 + w) % WORD % 65521
+        s2 = (s2 + s1) % 65521
+    return (s2 << 16) | s1
+
+
+def count_above(t, *rest):
+    data = [b % 256 for b in (list(rest) + [0] * 64)[:64]]
+    return sum(1 for b in data if b > t % 256)
+
+
+def bump(ops):
+    cells, used, out = [0] * 8, 0, []
+    for op, arg in zip(ops[0::2], ops[1::2]):
+        if op == 1 and used < 8:
+            cells[used], used = arg, used + 1
+            out.append(used - 1)
+        elif op == 2 and arg < used:
+            out.append(cells[arg])
+        elif op == 3:
+            used = 0
+            out.append("R")
+        else:
+            out.append("E")
+    return " ".join(map(str, out))
+
+
+def pool(ops):
+    cells, full, out = [0] * 8, [False] * 8, []
+    for op, arg in zip(ops[0::2], ops[1::2]):
+        if op == 1:
+            key = full.index(False) if False in full else None
+            if key is not None:
+                cells[key], full[key] = arg, True
+            out.append("E" if key is None else key)
+        else:
+            if op == 3:
+                full[arg] = False
+            out.append(cells[arg])
+    return " ".join(map(str, out))
+
+
+def upper(data):
+    out = bytes(b - 32 if 97 <= b <= 122 else b for b in data)
+    return out, data.count(b"\n") % 256
+
+
+def http(data):
+    bad = b"HTTP/1.0 400 Bad Request\r\n\r\n"
+    # the method ends at the first space, the path at the next, and the request line at the
+    # first newline after that, whatever bytes come before
+    space = data.find(b" ")
+    second = data.find(b" ", space + 1) if space >= 0 else -1
+    if second < 0 or data.find(b"\n", second + 1) < 0:
+        return bad, 1
+    method, path = data[:space], data[space + 1:second]
+    if method == b"GET" and len(path) <= 64 and path.startswith(b"/"):
+        return b"HTTP/1.0 200 OK\r\n\r\n" + path + b"\n", 0
+    return bad, 0
+
+
+CALLS = {
+    "kindOf": lambda xs: kind_of(xs[0]),
+    "capped": lambda xs: capped(xs[0]),
+    "checksum": checksum,
+    "isqrt": lambda xs: math.isqrt(xs[0]),
+    "countAbove": lambda xs: count_above(*xs),
+    "bump": bump,
+    "pool": pool,
+}
+
+name = sys.argv[1]
+if name in ("upper", "http"):
+    out, status = (upper if name == "upper" else http)(sys.stdin.buffer.read())
+    sys.stdout.buffer.write(out)
+    sys.exit(status)
+for line in sys.stdin:
+    if line.split():
+        print(CALLS[name]([int(x) for x in line.split()]))
