@@ -940,24 +940,49 @@ theorem step_jmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
   exact step_jump h selected.symm (by simp [instrLabels]) rfl
     (by simp [Backend.successors, instrIndex]) found
 
+/-- The code of a conditional jump's pattern before its `jcc`: plain code that runs from `mach` to
+`mid`, writing only the scratch registers, and leaves flags under which `jcc c` decides `taken`.
+This is proof-only evidence. -/
+structure CondRan (pre : List Instr) (mach mid : MachState) (c : Cond) (taken : Bool) : Prop where
+  /-- every instruction is plain -/
+  plain : ∀ i ∈ pre, i.plain = true
+  /-- the code runs to `mid` -/
+  ran : execStraight pre mach = some mid
+  /-- only the scratch registers are written -/
+  writes : ∃ regs, Writes regs [] mach mid ∧ ∀ r ∈ regs, r = .r10 ∨ r = .r11
+  /-- the flags decide the jump -/
+  holds : c.eval mid.flags = some taken
+
+/-- Lin's conditional branch from `lin` to `lin'` at an instruction that names label `l`: it goes
+to the label when `taken` holds and falls through otherwise, writes no location and changes
+nothing else. This is proof-only evidence. -/
+structure CondBranch (fn : Lin.Fn (Loc Reg)) (lin lin' : Lin.State (Loc Reg) 64)
+    (instr : Lin.Instr (Loc Reg)) (l : Nat) (taken : Bool) : Prop where
+  /-- the instruction names the label -/
+  named : l ∈ instrLabels instr
+  /-- it writes no location -/
+  noDefs : Backend.defsOf instr = []
+  /-- its successors are the next instruction and the label -/
+  succs : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) =
+    (lin.pc + 1) :: (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList
+  /-- Lin goes to the label exactly when the branch is taken -/
+  target : if taken then Lin.findLabel fn.code l = some lin'.pc else lin'.pc = lin.pc + 1
+  /-- the words, the memory and the events are kept -/
+  same : lin'.vals = lin.vals ∧ lin'.mem = lin.mem ∧ lin'.world = lin.world
+
 /-- **A conditional jump simulates Lin's branch.** When the pattern is straight code that writes
 only scratch registers and leaves the flags so that `jcc c l` takes the branch exactly when Lin
 does, the pattern goes where Lin goes. -/
 theorem step_cond {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameAt}
     {lin lin' : Lin.State (Loc Reg) 64} {mach mid : MachState} {instr : Lin.Instr (Loc Reg)}
-    {pat pre : List Instr} {regs : List Reg} (h : StepAt fn instrs frameAt lin mach instr pat)
-    {l : Nat} (named : l ∈ instrLabels instr) (noDefs : Backend.defsOf instr = [])
-    (succs : Backend.successors (SelCtx.ofFn fn).live.code lin.pc (instrIndex instr) =
-      (lin.pc + 1) :: (Lin.findLabel (SelCtx.ofFn fn).live.code l).toList)
-    {c : Cond} (shape : pat = pre ++ [.jcc c l]) (plain : ∀ i ∈ pre, i.plain = true)
-    (ran : execStraight pre mach = some mid) (writes : Writes regs [] mach mid)
-    (scratch : ∀ r ∈ regs, r = .r10 ∨ r = .r11) {taken : Bool}
-    (holds : c.eval mid.flags = some taken)
-    (target : if taken then Lin.findLabel fn.code l = some lin'.pc else lin'.pc = lin.pc + 1)
-    (vals : lin'.vals = lin.vals) (mem : lin'.mem = lin.mem) (world : lin'.world = lin.world) :
+    {pat pre : List Instr} (h : StepAt fn instrs frameAt lin mach instr pat) {l : Nat} {c : Cond}
+    {taken : Bool} (shape : pat = pre ++ [.jcc c l]) (ran : CondRan pre mach mid c taken)
+    (branch : CondBranch fn lin lin' instr l taken) :
     ∃ mach', CodeStepsIn instrs frameAt.low frameAt.top (patternStart fn lin.pc) mach
         (patternStart fn lin'.pc) mach' ∧
       Agrees (SelCtx.ofFn fn) frameAt lin' mach' := by
+  obtain ⟨plain, ran, ⟨regs, writes, scratch⟩, holds⟩ := ran
+  obtain ⟨named, noDefs, succs, target, vals, mem, world⟩ := branch
   subst shape
   have noRsp : Reg.rsp ∉ regs := fun e => by rcases scratch _ e with e | e <;> cases e
   have atJcc : instrs[patternStart fn lin.pc + pre.length]? = some (.jcc c l) := by
@@ -1033,15 +1058,16 @@ theorem step_jnz {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : FrameA
         some { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
           (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip } := by
       simp [execStraight, execPlain, held]
-    refine step_cond h (lin' := { lin with pc := next }) (by simp [instrLabels]) rfl succs
+    refine step_cond h (lin' := { lin with pc := next })
       (pre := (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).code ++
         [.testRR (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg
           (toReg .r11 (.loc ((SelCtx.ofFn fn).spot loc))).reg])
       (mid := { m1 with flags := resultFlags ((Lin.Operand.loc loc).eval lin.vals &&&
           (Lin.Operand.loc loc).eval lin.vals) false false, rip := m1.rip })
       (by rw [← selected]; simp)
-      (fun i hi => ?_) (by rw [execStraight_append, run, Option.bind_some, test])
-      (writes.trans (Writes.ripFlags _ _ _)) (by simp) (testRR_ne _) ?_ rfl rfl rfl
+      ⟨fun i hi => ?_, by rw [execStraight_append, run, Option.bind_some, test],
+        ⟨_, writes.trans (Writes.ripFlags _ _ _), by simp⟩, testRR_ne _⟩
+      ⟨by simp [instrLabels], rfl, succs, ?_, rfl, rfl, rfl⟩
     · simp only [List.mem_append, List.mem_singleton] at hi
       rcases hi with hi | rfl
       · exact toReg_plain _ (by decide) i hi
@@ -1115,16 +1141,17 @@ theorem step_jcmp {fn : Lin.Fn (Loc Reg)} {instrs : List Instr} {frameAt : Frame
   let y := rhs.eval lin.vals
   have compare := exec_aluInstr .cmp _ _ m2.rip lhsHeld rhsHeld
   refine step_cond h (lin' := { lin with pc := next }) (l := l) (c := condOfCmp cmp)
-    (by simp [instrLabels]) rfl (by simp [Backend.successors, instrIndex])
     (pre := (toReg .r11 ((SelCtx.ofFn fn).src lhs)).code ++
       (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).code ++
       [aluInstr .cmp (toReg .r11 ((SelCtx.ofFn fn).src lhs)).reg
         (toAluSrc .r10 ((SelCtx.ofFn fn).src rhs)).operand])
     (mid := { m2 with flags := (AluOp.eval .cmp x y).flags, rip := m2.rip })
-    (by rw [← selected]; simp) (fun i hi => ?_)
-    (by rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2,
-      Option.bind_some]; simp only [execStraight, compare, Option.bind_some]; rfl)
-    (writes.trans (Writes.ripFlags _ _ _)) (by simp) (cmp_flags cmp x y) ?_ rfl rfl rfl
+    (by rw [← selected]; simp)
+    ⟨fun i hi => ?_, by
+      rw [execStraight_append, execStraight_append, run1, Option.bind_some, run2,
+        Option.bind_some]; simp only [execStraight, compare, Option.bind_some]; rfl,
+      ⟨_, writes.trans (Writes.ripFlags _ _ _), by simp⟩, cmp_flags cmp x y⟩
+    ⟨by simp [instrLabels], rfl, by simp [Backend.successors, instrIndex], ?_, rfl, rfl, rfl⟩
   · simp only [List.mem_append, List.mem_singleton] at hi
     rcases hi with (hi | hi) | rfl
     · exact toReg_plain_r11 _ i hi
