@@ -9,10 +9,9 @@ public meta import Millipede.Meta.Command
 A Lean module that defines Millipede functions is a Millipede module. `currentModule` collects
 the current module's own functions, in order of definition, into a `Core.Module`, together with
 the signatures of the functions they call from other modules, which it takes from the calls
-themselves and so from the callees' declarations. `#mp_module` shows that module, and
-`mp module m` defines the constant `m : Core.Module` that holds it. The constant is private to
-the module, because it holds every body, so only the module itself or a file that only links
-reads it.
+themselves and so from the callees' declarations. `#mp_module` shows that module. No command
+defines a constant holding it, because such a constant would hold every body of the module; `mp unit`
+compiles the module and publishes only its interface.
 -/
 
 @[expose] public meta section
@@ -57,10 +56,6 @@ def currentModule : CoreM Core.Module := do
 /-- `#mp_module` shows the current module's Millipede functions as a `Core.Module`. -/
 syntax (name := mpModuleShow) "#mp_module" : command
 
-/-- `mp module m` defines `m : Core.Module`, the current module's Millipede functions, private to
-the module. -/
-syntax (name := mpModuleDef) "mp " "module " ident : command
-
 /-- `#mp_open` lists the theorems of the current module's Millipede functions that are not proved
 yet. -/
 syntax (name := mpOpen) "#mp_open" : command
@@ -75,11 +70,5 @@ syntax (name := mpOpen) "#mp_open" : command
 @[command_elab mpModuleShow] def elabMpModuleShow : CommandElab := fun stx => do
   let m ← liftCoreM currentModule
   logInfoAt stx m!"{repr m}"
-
-@[command_elab mpModuleDef] def elabMpModuleDef : CommandElab := fun stx => do
-  let name := (← getCurrNamespace) ++ stx[2].getId
-  let m ← liftCoreM currentModule
-  liftTermElabM do
-    addMpDef (mkPrivateName (← getEnv) name) (mkConst ``Core.Module) (toExpr m) (compile := false)
 
 end Millipede.Meta
