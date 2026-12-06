@@ -287,16 +287,6 @@ theorem State.set_pop {st st' : Core.State} {path : Path} {v : Val}
     List.getElem?_cons_succ] at h ⊢
   split at h <;> (try split at h) <;> simp_all <;> (subst h; simp)
 
-/-- The checker's context with a `let`'s variable describes the scope with it. -/
-theorem Agrees.push {scope : Scope} {ctx : Check.Ctx} (h : Agrees scope ctx) (ty : Ty) (home : Home)
-    (writable : Bool) (binder : Check.Binder) :
-    Agrees (scope.push ⟨ty, home, writable⟩) (ctx.push ty binder) where
-  width := h.width
-  vars := by simp [Scope.push, Check.Ctx.push, h.vars]
-  inLoop := h.inLoop
-  result := h.result
-  resultClass := h.resultClass
-
 /-! ## Leaving a `let` -/
 
 /-- What the code of a `let` before its body did, from the `let`'s state `fst` to the body's
