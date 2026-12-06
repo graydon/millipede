@@ -62,10 +62,262 @@ abbrev sourceReactor (target : Target) (meaning : Oracle → Core.Env) (entry : 
     (oracle : Oracle) : Semantics :=
   Reactor.semantics target.toolchain.exits (meaning oracle) entry
 
+/-! ## The source side, one function at a time -/
+
+/-- The spec a function gives its callers: its signature and the contract its symbol has. -/
+def fnSpec (contracts : String → Core.Contract) (f : Core.Fn) : Core.Spec :=
+  { sig := f.sig, contract := contracts f.name }
+
+/-- The specs `before` extended by each function of a list, a later function replacing an
+earlier one of the same symbol, as `extendEnv` extends meanings. -/
+def extendSpecs (contracts : String → Core.Contract) (before : Core.Specs) (fns : List Core.Fn) :
+    Core.Specs :=
+  fns.foldl (fun before fn sym => if sym = fn.name then some (fnSpec contracts fn) else before sym)
+    before
+
+/-- The specs of a module's imports: the signature the module imports each symbol at, and the
+contract the symbol has. -/
+def importSpecs (contracts : String → Core.Contract) (imports : List (String × Core.Sig)) :
+    Core.Specs := fun sym =>
+  (imports.lookup sym).map fun sig => { sig, contract := contracts sym }
+
+/-- Each function of a module realises its spec against the specs of the functions it may call:
+the specs `callees` of the module's imports, extended by the functions before it in the module,
+which it calls exactly as it calls an import. This is what the proofs of a module's functions
+give, by `Core.Fn.realizes_of` from `Core.Fn.Safe`, `Core.Fn.Satisfies` and `Core.Fn.Typed`. -/
+def FnsRealize (width : Core.Width) (contracts : String → Core.Contract) :
+    Core.Specs → List Core.Fn → Prop
+  | _, [] => True
+  | callees, f :: fns => f.Realizes width callees (fnSpec contracts f) ∧
+    FnsRealize width contracts (extendSpecs contracts callees [f]) fns
+
+/-- The source side of a program, built by the same fold over modules as `Separate`: `meaning`
+gives the meanings of the functions of the modules so far, and `specs` their specs. Each module's
+imports, at the signatures `Driver.checkImports` checks against their declarations, resolve to
+functions of earlier modules, and each function of the module realises its spec against the specs
+of its imports and of the module's functions before it, and of nothing else. This is proof-only evidence. -/
+inductive Sources (width : Core.Width) (contracts : String → Core.Contract) :
+    (Oracle → Core.Env) → Core.Specs → Prop where
+  /-- the program with no modules -/
+  | empty : Sources width contracts (fun _ _ _ _ => none) (fun _ => none)
+  /-- one more module, whose functions realise their specs against its imports' -/
+  | add {meaning : Oracle → Core.Env} {specs : Core.Specs} (module : Core.Module) :
+      Sources width contracts meaning specs →
+      (∀ sym spec, importSpecs contracts module.imports sym = some spec → specs sym = some spec) →
+      FnsRealize width contracts (importSpecs contracts module.imports) module.fns →
+      Sources width contracts (fun oracle => moduleEnv width oracle (meaning oracle) module)
+        (extendSpecs contracts specs module.fns)
+
+/-- An environment that meets some specs meets fewer. -/
+theorem meets_mono {env : Core.Env} {width : Core.Width} {fewer more : Core.Specs}
+    (sub : ∀ sym spec, fewer sym = some spec → more sym = some spec) (meets : env.Meets width more) :
+    env.Meets width fewer :=
+  fun sym spec found => meets sym spec (sub sym spec found)
+
+/-- Extending an environment by functions that realise their specs against `callees`, which
+`before` contains, meets `before` extended by the functions' specs. The proof follows the list:
+each function's spec holds of its meaning because the environment before it meets `callees`
+extended by the functions before it. -/
+theorem extendEnv_meets {width : Core.Width} {oracle : Oracle}
+    {contracts : String → Core.Contract} :
+    ∀ (fns : List Core.Fn) {callees before : Core.Specs} {env : Core.Env},
+      (∀ sym spec, callees sym = some spec → before sym = some spec) →
+      env.Meets width before → FnsRealize width contracts callees fns →
+      (extendEnv width oracle env fns).Meets width (extendSpecs contracts before fns)
+  | [], _, _, _, _, meets, _ => meets
+  | f :: fns, callees, before, env, sub, meets, ⟨realizes, rest⟩ => by
+    apply extendEnv_meets fns (callees := extendSpecs contracts callees [f])
+    · intro sym spec found
+      by_cases same : sym = f.name <;> simp_all [extendSpecs]
+    · intro sym spec found
+      by_cases same : sym = f.name
+      · simp only [same, ite_true, Option.some.injEq] at found
+        subst found
+        simpa [same] using realizes env oracle (meets_mono sub meets)
+      · simp only [same, ite_false] at found
+        simpa [same] using meets sym spec found
+    · exact rest
+
+/-- The meanings of a program's source meet the specs the fold over its modules gives, for every
+oracle. -/
+theorem Sources.meets {width : Core.Width} {contracts : String → Core.Contract}
+    {meaning : Oracle → Core.Env} {specs : Core.Specs}
+    (sources : Sources width contracts meaning specs) (oracle : Oracle) :
+    (meaning oracle).Meets width specs := by
+  induction sources with
+  | empty => intro _ _ found; cases found
+  | add module _ resolve realize ih =>
+    exact extendEnv_meets module.fns resolve ih realize
+
+/-! ## The reactor's contracts -/
+
+/-- Whether a call that started in `world` and gave back `r` lets the reactor go on: none of its
+events ends the process. -/
+def Reactor.Continues (exits : ExternCall → Bool) (world : World) (r : Core.CallResult) : Prop :=
+  (Reactor.cutAtExit exits (r.world.drop world.length)).2 = false
+
+/-- The contracts of a program's functions, by symbol, the specs its fold over modules gives, and
+an invariant of the root. This is data, with proof-only contracts and invariant. -/
+structure ProgramSpecs where
+  /-- the contract of each symbol, as its declaration states it -/
+  contracts : String → Core.Contract
+  /-- the specs of the program's functions -/
+  specs : Core.Specs
+  /-- the invariant of the root that `init` establishes and `step` preserves -/
+  invariant : Core.Val → Prop
+
+/-- What the proofs of a program's obligations give about its source, one function at a time, as
+`mp def` and `mp program` state them: each function of each module realises its spec against the
+specs of its imports, `init` and `step` have the reactor's signature, `init`'s precondition holds
+of the root's starting value and its postcondition establishes the invariant, and `step`'s
+precondition holds under the invariant and its postcondition preserves it, whenever the reactor
+goes on. This is proof-only evidence. -/
+structure SourceObligations (toolchain : Toolchain) (meaning : Oracle → Core.Env)
+    (entry : ProgramEntry) (program : ProgramSpecs) : Prop where
+  /-- the functions of every module realise their specs -/
+  functions : Sources toolchain.width program.contracts meaning program.specs
+  /-- `init` has the reactor's signature -/
+  initSpec : program.specs entry.init =
+    some { sig := entry.reactorSig, contract := program.contracts entry.init }
+  /-- `step` has the reactor's signature -/
+  stepSpec : program.specs entry.step =
+    some { sig := entry.reactorSig, contract := program.contracts entry.step }
+  /-- the root's starting value is a value of its type and meets `init`'s precondition -/
+  initRequires : ∀ root, entry.rootStart toolchain.width = some root →
+    entry.root.admits toolchain.width root = true ∧
+      (program.contracts entry.init).requires toolchain.width [root]
+  /-- `init` establishes the invariant -/
+  initEstablishes : ∀ root root' world r, entry.rootStart toolchain.width = some root →
+    (program.contracts entry.init).ensures toolchain.width [root] world r → r.finals = [root'] →
+    Reactor.Continues toolchain.exits world r → program.invariant root'
+  /-- the invariant meets `step`'s precondition -/
+  stepRequires : ∀ root, program.invariant root →
+    (program.contracts entry.step).requires toolchain.width [root]
+  /-- `step` preserves the invariant -/
+  stepPreserves : ∀ root root' world r, program.invariant root →
+    (program.contracts entry.step).ensures toolchain.width [root] world r → r.finals = [root'] →
+    Reactor.Continues toolchain.exits world r → program.invariant root'
+
+/-- What a call of a function whose spec has the reactor's signature gives back on a root of the
+root's type that meets its precondition: a unit result, one final root of the root's type, and
+an outcome that meets its postcondition. -/
+theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
+    {contract : Core.Contract} {meaning : Core.FnMeaning} {root : Core.Val} {world : World}
+    (holds : Core.Spec.Holds { sig := entry.reactorSig, contract } width meaning)
+    (admits : entry.root.admits width root = true) (requires : contract.requires width [root]) :
+    ∃ root' world', meaning [root] world =
+        some { result := .unit, finals := [root'], world := world' } ∧
+      entry.root.admits width root' = true ∧
+      contract.ensures width [root] world { result := .unit, finals := [root'], world := world' } := by
+  obtain ⟨⟨result, finals, world'⟩, called, typed, ensures⟩ :=
+    holds [root] world (by simpa [Core.Sig.admitsArgs, ProgramEntry.reactorSig,
+      Core.admitsArgList, Core.Ty.admitsPassed] using admits) requires
+  simp only [Core.Sig.admitsResult, ProgramEntry.reactorSig, Core.Ty.admits, Core.admitsFinalList,
+    Core.Ty.isExclusive, Bool.and_eq_true, beq_iff_eq] at typed
+  obtain ⟨rfl, typedFinals⟩ := typed
+  rcases finals with _ | ⟨root', _ | ⟨_, _⟩⟩ <;> simp [Core.Ty.admitsPassed] at typedFinals
+  exact ⟨root', world', called, typedFinals, ensures⟩
+
+/-- What the source reactor knows at a state: before `init` the root is its starting value, and
+between calls of `step` it is a value of its type that meets the invariant. -/
+def SourceObligations.AtState (toolchain : Toolchain) (entry : ProgramEntry)
+    (program : ProgramSpecs) : Reactor.State → Prop
+  | .beforeInit root _ => entry.rootStart toolchain.width = some root
+  | .running root _ => entry.root.admits toolchain.width root = true ∧ program.invariant root
+  | .ended _ => True
+
+/-- From a state where the reactor knows what `AtState` says, it has ended, or it has a step to a
+state where it knows it again. -/
+theorem SourceObligations.progress {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+    {entry : ProgramEntry} {program : ProgramSpecs}
+    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
+    {state : Reactor.State} (known : SourceObligations.AtState toolchain entry program state) :
+    (Reactor.semantics toolchain.exits (meaning oracle) entry).Halted state ∨
+      ∃ events next, Reactor.transition toolchain.exits (meaning oracle) entry state =
+        some { events, next } ∧ SourceObligations.AtState toolchain entry program next := by
+  have meets := obligations.functions.meets oracle
+  -- a call of `init` or `step` on a known root gives a unit result and one final root
+  have callGoesOn : ∀ (sym : String) (root : Core.Val) (world : World),
+      program.specs sym = some { sig := entry.reactorSig, contract := program.contracts sym } →
+      entry.root.admits toolchain.width root = true →
+      (program.contracts sym).requires toolchain.width [root] →
+      (∀ root' r, (program.contracts sym).ensures toolchain.width [root] world r →
+        r.finals = [root'] → Reactor.Continues toolchain.exits world r → program.invariant root') →
+      ∃ events next, Reactor.call toolchain.exits (meaning oracle) sym root world =
+        some { events, next } ∧ SourceObligations.AtState toolchain entry program next := by
+    intro sym root world spec admits requires keeps
+    obtain ⟨root', world', called, admits', ensures⟩ :=
+      reactorCall_of_holds (world := world) (meets sym _ spec) admits requires
+    refine ⟨_, _, by simp only [Reactor.call, called]; exact rfl, ?_⟩
+    by_cases ends : (Reactor.cutAtExit toolchain.exits (world'.drop world.length)).2 = true
+    · simp only [ends, ite_true, SourceObligations.AtState]
+    · simp only [ends, Bool.false_eq_true, ite_false, SourceObligations.AtState]
+      exact ⟨admits', keeps root' _ ensures rfl (by simpa [Reactor.Continues] using ends)⟩
+  cases state with
+  | beforeInit root world =>
+    obtain ⟨admits, requires⟩ := obligations.initRequires root known
+    exact Or.inr (callGoesOn entry.init root world obligations.initSpec admits requires
+      fun root' r => obligations.initEstablishes root root' world r known)
+  | running root world =>
+    exact Or.inr (callGoesOn entry.step root world obligations.stepSpec known.1
+      (obligations.stepRequires root known.2)
+      fun root' r => obligations.stepPreserves root root' world r known.2)
+  | ended world => exact Or.inl ⟨world, rfl⟩
+
+/-- An invariant of a semantics from `start`: a property of states that holds at `start` and is
+kept by every step. This is proof-only evidence. -/
+structure Semantics.Invariant (sem : Semantics) (start : sem.State) (holds : sem.State → Prop) :
+    Prop where
+  /-- the property holds at the start -/
+  atStart : holds start
+  /-- each step keeps the property -/
+  keeps : ∀ {state next : sem.State} {events : List Event},
+    holds state → sem.Step state events next → holds next
+
+/-- An invariant holds at every state a run from the start reaches. -/
+theorem Semantics.Invariant.holds_of_starN {sem : Semantics} {start : sem.State}
+    {holds : sem.State → Prop} (invariant : Semantics.Invariant sem start holds)
+    {steps : Nat} {first last : sem.State} {trace : List Event} (atFirst : holds first)
+    (run : sem.StarN steps first trace last) : holds last := by
+  induction run with
+  | refl => exact atFirst
+  | step head _ ih => exact ih (invariant.keeps atFirst head)
+
+/-- **The source reactor never gets stuck.** When every function of every module realises its
+spec against its imports' specs and the entry functions' contracts keep the invariant, the
+reactor of the program never gets stuck, under every oracle. What it knows at each state,
+`AtState`, holds at the start and is kept by every step, and from such a state it has a step or
+has ended. -/
+theorem SourceObligations.safe {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+    {entry : ProgramEntry} {program : ProgramSpecs}
+    (obligations : SourceObligations toolchain meaning entry program) (oracle : Oracle)
+    {start : Reactor.State} (starts : Reactor.start toolchain.width entry = some start) :
+    (Reactor.semantics toolchain.exits (meaning oracle) entry).Safe start := by
+  have atStart : SourceObligations.AtState toolchain entry program start := by
+    simp only [Reactor.start, Option.map_eq_some_iff] at starts
+    obtain ⟨root, found, rfl⟩ := starts
+    exact found
+  have invariant : Semantics.Invariant (Reactor.semantics toolchain.exits (meaning oracle) entry)
+      start (SourceObligations.AtState toolchain entry program) := by
+    refine ⟨atStart, fun {state next events} known step => ?_⟩
+    rcases obligations.progress oracle known with ⟨world, rfl⟩ | ⟨events', next', taken, known'⟩
+    · simp [Reactor.transition] at step
+    · change Reactor.transition _ _ _ _ = _ at step
+      rw [taken, Option.some.injEq, Reactor.Transition.mk.injEq] at step
+      exact step.2 ▸ known'
+  intro steps trace last run
+  rcases obligations.progress oracle (invariant.holds_of_starN atStart run) with
+    halted | ⟨events, next, taken, -⟩
+  · exact Or.inl halted
+  · exact Or.inr ⟨events, next, taken⟩
+
+/-! ## The assumptions -/
+
 /-- The assumptions of the headline theorem about one run: the program's modules are compiled one
 at a time into `units`, whose source meanings are `meaning`, the units are linked, the reactor
-has its starting state and never gets stuck from it, the loader loads the executable, and the
-loader's stack region holds the stack bound. This is proof-only evidence. -/
+has its starting state, the proofs of the program's obligations hold one function at a time, the
+loader loads the executable, and the loader's stack region holds the stack bound. This is
+proof-only evidence. -/
 structure Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
     (units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
@@ -76,12 +328,24 @@ structure Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
   links : linkUnits target.toolchain units entry = .ok built
   /-- the reactor starts in `sourceStart` -/
   starts : Reactor.start target.toolchain.width entry = some sourceStart
-  /-- the reactor never gets stuck, which the proofs of the program's obligations give -/
-  safe : (sourceReactor target meaning entry oracle).Safe sourceStart
+  /-- each function realises its spec against its imports' specs, and the entry functions keep
+  an invariant of the root -/
+  sources : ∃ program : ProgramSpecs, SourceObligations target.toolchain meaning entry program
   /-- the loader loads the executable -/
   loads : target.toolchain.objectFormat.load config built.executable = .ok loaded
   /-- the loader's stack region holds the stack bound, when there is one -/
   stackFits : ∀ bound : Nat, built.stackBound = some bound → bound ≤ config.stackSize
+
+/-- The source reactor never gets stuck under the headline's assumptions, by
+`SourceObligations.safe`. -/
+theorem Headline.Assumptions.safe {target : Target} {meaning : Oracle → Core.Env}
+    {units : List CompiledUnit} {entry : ProgramEntry} {built : Build} {oracle : Oracle}
+    {config : Loader.LoadConfig} {loaded : Loader.Loaded} {sourceStart : Reactor.State}
+    (assumptions : Headline.Assumptions target meaning units entry built oracle config loaded
+      sourceStart) :
+    (sourceReactor target meaning entry oracle).Safe sourceStart :=
+  let ⟨_, obligations⟩ := assumptions.sources
+  obligations.safe oracle assumptions.starts
 
 /-- The headline theorem: for every program a target compiles one module at a time and links,
 every oracle and every way the loader starts the executable, the machine's run from the loaded

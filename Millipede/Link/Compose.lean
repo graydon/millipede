@@ -32,25 +32,6 @@ namespace Millipede.Link
 
 open Sim
 
-/-- An invariant of a semantics from `start`: a property of states that holds at `start` and is
-kept by every step. This is proof-only evidence. -/
-structure Semantics.Invariant (sem : Semantics) (start : sem.State) (holds : sem.State → Prop) :
-    Prop where
-  /-- the property holds at the start -/
-  atStart : holds start
-  /-- each step keeps the property -/
-  keeps : ∀ {state next : sem.State} {events : List Event},
-    holds state → sem.Step state events next → holds next
-
-/-- An invariant holds at every state a run from the start reaches. -/
-theorem Semantics.Invariant.holds_of_starN {sem : Semantics} {start : sem.State}
-    {holds : sem.State → Prop} (invariant : Semantics.Invariant sem start holds)
-    {steps : Nat} {first last : sem.State} {trace : List Event} (atFirst : holds first)
-    (run : sem.StarN steps first trace last) : holds last := by
-  induction run with
-  | refl => exact atFirst
-  | step head _ ih => exact ih (invariant.keeps atFirst head)
-
 /-- Whether a machine state's stack pointer lies within `bound` bytes below the top of the
 stack. -/
 def StackWithin (target : Target) (oracle : Oracle) (loaded : Loader.Loaded) (stackTop bound : Nat)
