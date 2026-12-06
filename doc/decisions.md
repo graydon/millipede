@@ -80,6 +80,10 @@ do what a C compiler would do, and preserve modularity.
   about that function, so a proof cannot reach a body's consequence through a projection. This is
   conservative: such a type is refused even where it is only used as a type.
 
+- Modularity was declared closed when an independent closure audit found no whole-program route
+  within the threat model above, after eight audits whose findings were each fixed with a test
+  that goes red without the fix. The hourly audit keeps checking, and any finding stops other work.
+
 ## Semantics and proofs
 
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel
