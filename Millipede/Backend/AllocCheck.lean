@@ -470,4 +470,429 @@ theorem setVals_length {L : Type} [DecidableEq L] {vals vals' : L → Word width
     | nil => simp [setVals] at h
     | cons v values => simpa using ih h
 
+/-- The kept entries keep exactly the labels of the old code, because a kept entry is the renamed
+instruction and a dropped one is a definition. -/
+theorem AllocChecked.labels {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
+    (checked : AllocChecked clobbers fn alloc) :
+    alloc.code.map (·.bind labelOf) = fn.code.map labelOf := by
+  apply List.ext_getElem?
+  intro n
+  simp only [List.getElem?_map]
+  cases h : fn.code[n]? with
+  | none =>
+    have hn : alloc.code[n]? = none := by
+      simp only [List.getElem?_eq_none_iff] at h ⊢; have := checked.length; omega
+    simp [hn]
+  | some instr =>
+    obtain ⟨entry, he, chk⟩ := checked.at_ n instr h
+    have entryOk := chk.entryOk
+    rw [he]
+    cases entry with
+    | some j =>
+      obtain ⟨rfl, -⟩ := entryOk
+      simp
+    | none => cases instr <;> simp_all [droppable, labelOf]
+
+section Step
+
+variable {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
+  {src : Setting Nat width} {dst : Setting M width}
+
+/-- A match after a step of both functions to their next instructions, from the facts about the
+new states. -/
+theorem matches_next {state state' : State Nat width} {tstate tstate' : State M width}
+    {j : Instr M} (m : Matches alloc state tstate)
+    (he : alloc.code[state.pc]? = some (some j)) (pcs : state'.pc = state.pc + 1)
+    (pct : tstate'.pc = tstate.pc + 1) (mem : tstate'.mem = state'.mem)
+    (world : tstate'.world = state'.world) (cost : tstate'.cost = state'.cost)
+    (calls : tstate'.calls = state'.calls)
+    (vals : ∀ x ∈ liveAt alloc.live (state.pc + 1), tstate'.vals (alloc.loc x) = state'.vals x) :
+    Matches alloc state' tstate' where
+  pc := by rw [pct, pcs, m.pc, keptBefore_succ he]; simp
+  mem := mem
+  world := world
+  cost := cost
+  calls := calls
+  vals := by rw [pcs]; exact vals
+
+/-- A step of the old function over an instruction the allocation drops corresponds to no step
+of the new function. -/
+theorem alloc_step_drop {instr : Instr Nat} {state : State Nat width} {tstate : State M width}
+    {config : Config Nat width} (m : Matches alloc state tstate)
+    (hi : fn.code[state.pc]? = some instr) (he : alloc.code[state.pc]? = some none)
+    (chk : CheckedAt alloc.loc clobbers fn.code alloc.live state.pc instr none)
+    (h : step src fn.code state = some config) : ConfigMatches alloc config (.running tstate) := by
+  have drop := chk.entryOk
+  have next : ∀ x ∈ liveAt alloc.live (state.pc + 1),
+      x ∈ liveAfter fn.code alloc.live state.pc instr :=
+    liveAt_succ_sub (by cases instr <;> simp_all [droppable, successors])
+  -- the new state stays where it is, which is the position of the next old instruction
+  have stay : ∀ vals : Nat → Word width,
+      (∀ x ∈ liveAt alloc.live (state.pc + 1), tstate.vals (alloc.loc x) = vals x) →
+      ConfigMatches alloc (state.next vals) (.running tstate) := fun vals agree =>
+    { pc := by
+        simp only [State.next]
+        rw [m.pc, keptBefore_succ he]; simp
+      mem := m.mem, world := m.world, cost := m.cost, calls := m.calls, vals := agree }
+  cases instr with
+  | mov d source =>
+    rw [step_mov src hi] at h
+    cases h
+    apply stay
+    intro x hx
+    have hout := next x hx
+    cases source with
+    | loc y =>
+      simp only [droppable, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true',
+        List.contains_iff_mem] at drop
+      rcases drop with same | dead
+      · -- `d` and `y` share a location, which holds `y`'s word
+        by_cases hxd : x = d
+        · subst hxd
+          rw [same, m.vals y (chk.uses y (by simp [usesOf, operandLocs]))]
+          simp [setVal, Operand.eval]
+        · have hin : x ∈ liveAt alloc.live state.pc := by
+            simpa [defsOf, hxd] using chk.closed x hout
+          simp [setVal, hxd, m.vals x hin]
+      · exact vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using dead) x hout
+    | imm _ =>
+      simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+      exact vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x hout
+  | bin d =>
+    rw [step_bin src hi] at h
+    cases h
+    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    exact stay _ fun x hx =>
+      vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
+  | frameAddr d =>
+    rw [step_frameAddr src hi] at h
+    cases h
+    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    exact stay _ fun x hx =>
+      vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
+  | load d =>
+    rw [step_load src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, -, rfl⟩ := h
+    simp only [droppable, Bool.not_eq_true', List.contains_iff_mem] at drop
+    exact stay _ fun x hx =>
+      vals_drop m.vals (by simpa [defsOf] using chk.closed) (by simpa using drop) x (next x hx)
+  | _ => simp [droppable] at drop
+
+
+/-- A step of the old function over an instruction the allocation keeps corresponds to one step
+of the new function over the renamed instruction. -/
+theorem alloc_step_kept (agree : SettingsAgree clobbers src dst) {instr : Instr Nat}
+    {state : State Nat width} {tstate : State M width} {config : Config Nat width}
+    (m : Matches alloc state tstate) (hi : fn.code[state.pc]? = some instr)
+    (he : alloc.code[state.pc]? = some (some (renameInstr alloc.loc instr)))
+    (labels : alloc.code.map (·.bind labelOf) = fn.code.map labelOf)
+    (chk : CheckedAt alloc.loc clobbers fn.code alloc.live state.pc instr
+      (some (renameInstr alloc.loc instr)))
+    (h : step src fn.code state = some config) :
+    ∃ config', step dst (alloc.code.filterMap id) tstate = some config' ∧
+      ConfigMatches alloc config config' := by
+  have keep := chk.entryOk.2
+  have hat : (alloc.code.filterMap id)[tstate.pc]? = some (renameInstr alloc.loc instr) := by
+    rw [m.pc]; exact keptBefore_get he
+  -- the slots the instruction reads have their words at their locations
+  have uses : ∀ x ∈ usesOf instr, tstate.vals (alloc.loc x) = state.vals x :=
+    fun x hx => m.vals x (chk.uses x hx)
+  -- an instruction that writes nothing keeps every slot live after it
+  have keepAll : defsOf instr = [] →
+      ∀ x ∈ liveAfter fn.code alloc.live state.pc instr, tstate.vals (alloc.loc x) = state.vals x :=
+    fun nodefs x hx => m.vals x (by simpa [nodefs] using chk.closed x hx)
+  have next : (state.pc + 1) ∈ successors fn.code state.pc instr →
+      ∀ x ∈ liveAt alloc.live (state.pc + 1), x ∈ liveAfter fn.code alloc.live state.pc instr :=
+    fun hq => liveAt_succ_sub hq
+  -- a jump of the old function to `l` is a jump of the new function to the same label
+  have jump : defsOf instr = [] → ∀ l q, findLabel fn.code l = some q →
+      q ∈ successors fn.code state.pc instr →
+      ∃ config', tstate.jump (alloc.code.filterMap id) l = some config' ∧
+        ConfigMatches alloc (.running { state with pc := q }) config' := by
+    intro nodefs l q hq hsucc
+    refine ⟨.running { tstate with pc := keptBefore alloc.code q },
+      by simp [State.jump, findLabel_filterMap labels, hq], ?_⟩
+    exact { pc := rfl, mem := m.mem, world := m.world, cost := m.cost, calls := m.calls,
+            vals := fun x hx => keepAll nodefs x (liveAt_succ_sub hsucc x hx) }
+  -- a step to the next instruction that keeps the valuation
+  have stay : defsOf instr = [] → (state.pc + 1) ∈ successors fn.code state.pc instr →
+      ConfigMatches alloc (state.next state.vals) (tstate.next tstate.vals) :=
+    fun nodefs hsucc => matches_next m he rfl rfl m.mem m.world m.cost m.calls
+      fun x hx => keepAll nodefs x (next hsucc x hx)
+  cases instr with
+  | mov d source =>
+    simp only [renameInstr] at hat
+    rw [step_mov src hi] at h
+    cases h
+    rw [step_mov dst hat]
+    refine ⟨_, rfl, matches_next m he rfl rfl m.mem m.world m.cost m.calls ?_⟩
+    intro x hx
+    rw [eval_rename fun y hy => uses y (by simpa [usesOf] using hy)]
+    refine vals_def m.vals (by simpa [defsOf] using chk.closed) ?_ x
+      (next (by simp [successors]) x hx)
+    intro y hy hyd
+    simp only [keptOk, List.all_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at keep
+    rcases keep y hy with (h | h) | h
+    · exact absurd h hyd
+    · subst h; exact .inr (by simp [Operand.eval])
+    · exact .inl h
+  | bin d op lhs rhs =>
+    simp only [renameInstr] at hat
+    rw [step_bin src hi] at h
+    cases h
+    rw [step_bin dst hat]
+    refine ⟨_, rfl, matches_next m he rfl rfl m.mem m.world m.cost m.calls ?_⟩
+    intro x hx
+    rw [eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy])]
+    refine vals_def m.vals (by simpa [defsOf] using chk.closed) ?_ x
+      (next (by simp [successors]) x hx)
+    intro y hy hyd
+    simp only [keptOk, List.all_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at keep
+    exact .inl ((keep y hy).resolve_left hyd)
+  | frameAddr d offset =>
+    simp only [renameInstr] at hat
+    rw [step_frameAddr src hi] at h
+    cases h
+    rw [step_frameAddr dst hat, agree.dataAddr]
+    refine ⟨_, rfl, matches_next m he rfl rfl m.mem m.world m.cost m.calls ?_⟩
+    intro x hx
+    refine vals_def m.vals (by simpa [defsOf] using chk.closed) ?_ x
+      (next (by simp [successors]) x hx)
+    intro y hy hyd
+    simp only [keptOk, List.all_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at keep
+    exact .inl ((keep y hy).resolve_left hyd)
+  | load d w addr offset =>
+    simp only [renameInstr] at hat
+    rw [step_load src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, hload, rfl⟩ := h
+    rw [step_load dst hat, eval_rename fun y hy => uses y (by simpa [usesOf] using hy), m.mem,
+      hload]
+    refine ⟨_, rfl, matches_next m he rfl rfl m.mem m.world m.cost m.calls ?_⟩
+    intro x hx
+    refine vals_def m.vals (by simpa [defsOf] using chk.closed) ?_ x
+      (next (by simp [successors]) x hx)
+    intro y hy hyd
+    simp only [keptOk, List.all_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at keep
+    exact .inl ((keep y hy).resolve_left hyd)
+  | store w addr offset source =>
+    simp only [renameInstr] at hat
+    rw [step_store src hi, Option.map_eq_some_iff] at h
+    obtain ⟨mem', hstore, rfl⟩ := h
+    rw [step_store dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hstore]
+    refine ⟨_, rfl, matches_next m he rfl rfl rfl m.world m.cost m.calls ?_⟩
+    exact fun x hx => keepAll rfl x (next (by simp [successors]) x hx)
+  | call sym args dsts =>
+    simp only [renameInstr] at hat
+    rw [step_call src hi, Option.bind_eq_some_iff] at h
+    obtain ⟨outcome, hcall, h⟩ := h
+    rw [Option.map_eq_some_iff] at h
+    obtain ⟨vals', hset, rfl⟩ := h
+    have kept : (fun l => if src.clobbered l = true then src.junk (state.calls + 1) l
+        else state.vals l) = state.vals := funext fun l => by simp [agree.srcKeeps]
+    rw [kept] at hset
+    simp only [keptOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.or_eq_true,
+      List.contains_iff_mem, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true] at keep
+    obtain ⟨distinct, across⟩ := keep
+    obtain ⟨tvals', htset⟩ := setVals_isSome
+      (fun l => if dst.clobbered l = true then dst.junk (tstate.calls + 1) l else tstate.vals l)
+      (dsts.map alloc.loc) outcome.results (by simpa using setVals_length hset)
+    rw [step_call dst hat, evalList_rename fun y hy => uses y (by simpa [usesOf] using hy),
+      agree.calls, m.world, m.mem, hcall]
+    simp only [Option.bind_some, htset, Option.map_some]
+    refine ⟨_, rfl, matches_next m he rfl rfl rfl rfl m.cost (by simp [m.calls]) ?_⟩
+    intro x hx
+    have hout := next (by simp [successors]) x hx
+    show tvals' (alloc.loc x) = vals' x
+    by_cases hd : x ∈ dsts
+    · exact setVals_map alloc.loc hset htset distinct hd
+    · obtain ⟨notImage, keptLoc⟩ := (across x hout).resolve_left hd
+      have notClobbered : dst.clobbered (alloc.loc x) = false := by
+        cases hc : dst.clobbered (alloc.loc x)
+        · rfl
+        · simp [agree.dstClobbers _ hc] at keptLoc
+      rw [setVals_other htset (by simpa using notImage), setVals_other hset hd]
+      simp only [notClobbered, Bool.false_eq_true, ↓reduceIte]
+      exact m.vals x (by simpa [defsOf, hd] using chk.closed x hout)
+  | syscall args d =>
+    simp only [renameInstr] at hat
+    rw [step_syscall src hi, Option.bind_eq_some_iff] at h
+    obtain ⟨outcome, hperf, h⟩ := h
+    rw [Option.map_eq_some_iff] at h
+    obtain ⟨vals', hset, rfl⟩ := h
+    obtain ⟨value, hres, rfl⟩ := setVals_single hset
+    rw [step_syscall dst hat, evalList_rename fun y hy => uses y (by simpa [usesOf] using hy),
+      agree.syscalls, agree.oracle, m.world, m.mem, hperf]
+    simp only [Option.bind_some, hres, setVals, Option.map_some]
+    refine ⟨_, rfl, matches_next m he rfl rfl rfl rfl m.cost (by simp [m.calls]) ?_⟩
+    intro x hx
+    refine vals_def m.vals (by simpa [defsOf] using chk.closed) ?_ x
+      (next (by simp [successors]) x hx)
+    intro y hy hyd
+    simp only [keptOk, List.all_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at keep
+    exact .inl ((keep y hy).resolve_left hyd)
+  | label l =>
+    simp only [renameInstr] at hat
+    rw [step_label src hi] at h
+    cases h
+    exact ⟨_, step_label dst hat, stay rfl (by simp [successors])⟩
+  | tick n =>
+    simp only [renameInstr] at hat
+    rw [step_tick src hi] at h
+    cases h
+    refine ⟨_, step_tick dst hat, matches_next m he rfl rfl m.mem m.world (by simp [m.cost])
+      m.calls ?_⟩
+    exact fun x hx => keepAll rfl x (next (by simp [successors]) x hx)
+  | jmp l =>
+    simp only [renameInstr] at hat
+    rw [step_jmp src hi] at h
+    simp only [State.jump, Option.map_eq_some_iff] at h
+    obtain ⟨q, hq, rfl⟩ := h
+    rw [step_jmp dst hat]
+    exact jump rfl l q hq (by simp [successors, hq])
+  | jnz cond l =>
+    simp only [renameInstr] at hat
+    rw [step_jnz src hi] at h
+    rw [step_jnz dst hat, eval_rename fun y hy => uses y (by simpa [usesOf] using hy)]
+    split at h
+    · simp only [State.jump, Option.map_eq_some_iff] at h
+      obtain ⟨q, hq, rfl⟩ := h
+      simp only [ne_eq, ‹¬_›, not_false_eq_true, ↓reduceIte]
+      exact jump rfl l q hq (by simp [successors, hq])
+    · cases h
+      simp only [‹¬¬_›, ↓reduceIte, Option.some.injEq, exists_eq_left']
+      exact stay rfl (by simp [successors])
+  | jcmp cmp lhs rhs l =>
+    simp only [renameInstr] at hat
+    rw [step_jcmp src hi] at h
+    rw [step_jcmp dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy])]
+    split at h
+    · simp only [State.jump, Option.map_eq_some_iff] at h
+      obtain ⟨q, hq, rfl⟩ := h
+      simp only [‹_ = true›, ↓reduceIte]
+      exact jump rfl l q hq (by simp [successors, hq])
+    · cases h
+      simp only [‹¬_ = true›, ↓reduceIte, Bool.false_eq_true, Option.some.injEq, exists_eq_left']
+      exact stay rfl (by simp [successors])
+  | ret vals =>
+    simp only [renameInstr] at hat
+    rw [step_ret src hi] at h
+    cases h
+    rw [step_ret dst hat, evalList_rename fun y hy => uses y (by simpa [usesOf] using hy)]
+    refine ⟨_, rfl, ?_⟩
+    simp [ConfigMatches, m.mem, m.world, m.cost]
+
+
+/-- One step of the old function corresponds to no step or one step of the new function. -/
+theorem alloc_step (checked : AllocChecked clobbers fn alloc) (agree : SettingsAgree clobbers src dst)
+    {state : State Nat width} {tstate : State M width} {config : Config Nat width}
+    (m : Matches alloc state tstate) (h : step src fn.code state = some config) :
+    ∃ steps config', runSteps dst (alloc.code.filterMap id) steps (.running tstate) = some config' ∧
+      ConfigMatches alloc config config' := by
+  cases hi : fn.code[state.pc]? with
+  | none => simp [step_none src hi] at h
+  | some instr =>
+    obtain ⟨entry, he, chk⟩ := checked.at_ state.pc instr hi
+    cases entry with
+    | none => exact ⟨0, _, rfl, alloc_step_drop m hi he chk h⟩
+    | some j =>
+      obtain ⟨rfl, -⟩ := chk.entryOk
+      obtain ⟨config', hstep, hm⟩ := alloc_step_kept agree m hi he checked.labels chk h
+      exact ⟨1, config', by rw [runSteps_one]; exact hstep, hm⟩
+
+/-- Every run of the old function from a state corresponds to a run of the new function from a
+matching state, which reaches a matching configuration. -/
+theorem runSteps_sim (checked : AllocChecked clobbers fn alloc)
+    (agree : SettingsAgree clobbers src dst) (steps : Nat) {state : State Nat width}
+    {tstate : State M width} {config : Config Nat width} (m : Matches alloc state tstate)
+    (h : runSteps src fn.code steps (.running state) = some config) :
+    ∃ steps' config', runSteps dst (alloc.code.filterMap id) steps' (.running tstate) = some config' ∧
+      ConfigMatches alloc config config' := by
+  induction steps generalizing state tstate with
+  | zero =>
+    simp only [runSteps, Option.some.injEq] at h
+    subst h
+    exact ⟨0, _, rfl, m⟩
+  | succ steps ih =>
+    simp only [runSteps] at h
+    cases hs : step src fn.code state with
+    | none => simp [hs] at h
+    | some config₁ =>
+      rw [hs] at h
+      obtain ⟨k, config₁', hrun, hm⟩ := alloc_step checked agree m hs
+      cases config₁ with
+      | returned out =>
+        simp only [runSteps_returned, Option.some.injEq] at h
+        subst h
+        exact ⟨k, config₁', hrun, hm⟩
+      | running state₁ =>
+        cases config₁' with
+        | returned _ => simp [ConfigMatches] at hm
+        | running tstate₁ =>
+          obtain ⟨k', config', hrun', hm'⟩ := ih hm h
+          exact ⟨k + k', config', by rw [runSteps_add, hrun]; exact hrun', hm'⟩
+
+end Step
+
+/-- The entries of the old and the new function match: the parameters' locations hold the
+arguments, and every slot live at the entry is a parameter. -/
+theorem entry_matches {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
+    (checked : AllocChecked clobbers fn alloc) (src : Setting Nat width) (dst : Setting M width)
+    {args : List (Word width)} {mem : Memory} {world : World} {state : State Nat width}
+    (h : fn.entry src args mem world = some state) :
+    ∃ tstate, (alloc.apply fn).entry dst args mem world = some tstate ∧
+      Matches alloc state tstate := by
+  simp only [Fn.entry, Option.map_eq_some_iff] at h
+  obtain ⟨vals, hset, rfl⟩ := h
+  obtain ⟨tvals, htset⟩ := setVals_isSome (dst.junk 0) (fn.params.map alloc.loc) args
+    (by simpa using setVals_length hset)
+  refine ⟨{ pc := 0, vals := tvals, mem, world, cost := 0, calls := 0 },
+    by simp [Fn.entry, Allocation.apply, htset], ?_⟩
+  exact { pc := by simp, mem := rfl, world := rfl, cost := rfl, calls := rfl,
+          vals := fun x hx =>
+            setVals_map alloc.loc hset htset checked.paramsDistinct (checked.entryLive x hx) }
+
+/-- When `checkAlloc` accepts the allocation `alloc` of `fn` and gives `fn'`, every run of `fn`
+for any number of steps corresponds to a run of `fn'` that reaches a matching configuration: the
+same outcome when `fn` has returned, and the same memory, events, cost and words of the live
+slots when it is still running. It holds for every pair of settings that agree as
+`SettingsAgree` says, whatever junk words either gives, so it covers runs that have not returned
+yet as well as the events they have made. -/
+theorem AllocCheck.run_sim {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
+    {fn' : Fn M} (ok : checkAlloc clobbers fn alloc = .ok fn') {src : Setting Nat width}
+    {dst : Setting M width} (agree : SettingsAgree clobbers src dst) {args : List (Word width)}
+    {mem : Memory} {world : World} {steps : Nat} {config : Config Nat width}
+    (h : fn.run src args mem world steps = some config) :
+    ∃ steps' config', fn'.run dst args mem world steps' = some config' ∧
+      ConfigMatches alloc config config' := by
+  obtain ⟨checked, rfl⟩ := checkAlloc_ok ok
+  simp only [Fn.run, Option.bind_eq_some_iff] at h
+  obtain ⟨state, hentry, hrun⟩ := h
+  obtain ⟨tstate, htentry, m⟩ := entry_matches checked src dst hentry
+  obtain ⟨steps', config', hrun', hm⟩ := runSteps_sim checked agree steps m hrun
+  refine ⟨steps', config', ?_, hm⟩
+  simp only [Fn.run, htentry, Option.bind_some]
+  exact hrun'
+
+/-- When `checkAlloc` accepts the allocation of `fn` and gives `fn'`, whatever `fn` returns
+under the setting `src`, `fn'` returns under the setting `dst`, for every pair of settings that
+agree but for the locations a call destroys and the junk words. The proof is `AllocCheck.run_sim`
+at a returned configuration. -/
+theorem AllocCheck.sound {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M}
+    {fn' : Fn M} (ok : checkAlloc clobbers fn alloc = .ok fn') {src : Setting Nat width}
+    {dst : Setting M width} (agree : SettingsAgree clobbers src dst) {args : List (Word width)}
+    {mem : Memory} {world : World} {out : Returned width}
+    (runs : fn.Runs src args mem world out) : fn'.Runs dst args mem world out := by
+  obtain ⟨⟨steps, hrun⟩, hlen⟩ := runs
+  obtain ⟨steps', config', hrun', hm⟩ := AllocCheck.run_sim ok agree hrun
+  cases config' with
+  | running _ => simp [ConfigMatches] at hm
+  | returned out' =>
+    simp only [ConfigMatches] at hm
+    subst hm
+    obtain ⟨-, rfl⟩ := checkAlloc_ok ok
+    exact ⟨⟨steps', hrun'⟩, by simpa [Allocation.apply] using hlen⟩
+
 end Millipede.Backend
