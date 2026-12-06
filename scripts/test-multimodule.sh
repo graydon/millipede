@@ -9,11 +9,18 @@
 # with those of scripts/examples/multi/reference.py.
 #
 # It then edits the body of `digitOf` in MultiA on the line marked MULTI-A-BODY, which keeps its
-# declaration, rebuilds, and checks that the object and the public olean of MultiB are
-# byte-identical to before while MultiA's object changed. The edit is a seeded bug, `c -% 47` for
-# `c -% 48`, so the comparison with the reference must now fail on the input `mixed`. The source
-# is restored on exit. Last, a module that calls `digitOf` at a signature other than its
-# declaration's must be refused by Driver.compileUnit.
+# declaration, and rebuilds. MultiA's object and the private part of its olean must change, while
+# the public olean of MultiA must stay byte-identical, so that Lake rebuilds neither MultiB nor
+# MultiMain: the build after the edit runs no job of theirs and leaves their oleans, ilean and
+# traces as they were. The object of MultiB must be as before. The edit is a seeded bug,
+# `c -% 47` for `c -% 48`, so the comparison with the reference must now fail on the input
+# `mixed`. The source is restored on exit. Last, a module that calls `digitOf` at a signature
+# other than its declaration's must be refused by Driver.compileUnit.
+#
+# The check of the public olean catches a body that leaks into it. When `mp def` does not add the
+# equation lemmas of the normal form itself, its proofs make Lean add `digitOf.eq_1`, which Lean
+# exports with the body in its statement, and the test fails because MultiA's public olean changed
+# and MultiB and MultiMain were rebuilt.
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -31,11 +38,20 @@ corpus=scripts/examples/multi
 olean=.lake/build/lib/lean/Millipede/Examples
 status=0
 
-# Build the three modules, one Lake target each, and print the errors of a failed build.
+# Build the three modules, one Lake target each, append Lake's output to $work/build.log, and
+# print the errors of a failed build.
 build_modules() {
   for module in MultiA MultiB MultiMain; do
-    lake build "Millipede.Examples.$module" >"$work/build.log" 2>&1 \
+    lake build "Millipede.Examples.$module" >>"$work/build.log" 2>&1 \
       || { grep -E 'error' "$work/build.log" | head; return 1; }
+  done
+}
+
+# The files of a built module that an importer reads or that change when Lake rebuilds it.
+module_files() {
+  for module in "$@"; do
+    echo "$olean/$module.olean" "$olean/$module.olean.private" "$olean/$module.ilean" \
+      "$olean/$module.trace"
   done
 }
 
@@ -83,21 +99,36 @@ if [ -n "$failed" ]; then
   echo "test-multimodule: runs differ from the reference: $(echo $failed)"
   status=1
 fi
-cp "$olean/MultiB.olean" "$work/MultiB.olean.before"
+mkdir -p "$work/before"
+cp $(module_files MultiA MultiB MultiMain) "$work/before/"
 
 # The seeded edit of a body of MultiA, which keeps every declaration.
 grep -q 'c -% 48 else 0 -- MULTI-A-BODY' "$source_a" || { echo "test-multimodule: no marked line"; exit 1; }
 sed -i 's/c -% 48 else 0 -- MULTI-A-BODY/c -% 47 else 0 -- MULTI-A-BODY/' "$source_a"
+: >"$work/build.log"
 build_modules || { echo "test-multimodule: the edited modules do not build"; exit 1; }
+changed() { ! cmp -s "$work/before/$1" "$olean/$1"; }
+if ! changed MultiA.olean.private; then
+  echo "test-multimodule: the edit of MultiA did not change the private part of its olean"; status=1
+fi
+if changed MultiA.olean; then
+  echo "test-multimodule: an edit of a body of MultiA changed its public olean"; status=1
+fi
+for file in MultiB.olean MultiB.ilean MultiB.trace MultiMain.olean MultiMain.ilean MultiMain.trace; do
+  if changed "$file"; then
+    echo "test-multimodule: an edit of a body of MultiA changed $file"; status=1
+  fi
+done
+rebuilt=$(grep -oE 'Built Millipede\.Examples\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
+if [ -n "$rebuilt" ]; then
+  echo "test-multimodule: an edit of a body of MultiA rebuilt importers: $(echo $rebuilt)"; status=1
+fi
 emit_and_link "$work/seeded" || { echo "test-multimodule: emit or link of the edit failed"; exit 1; }
 if cmp -s "$work/clean/a.o" "$work/seeded/a.o"; then
   echo "test-multimodule: the edit of MultiA did not change its object"; status=1
 fi
 if ! cmp -s "$work/clean/b.o" "$work/seeded/b.o"; then
   echo "test-multimodule: an edit of a body of MultiA changed the object of MultiB"; status=1
-fi
-if ! cmp -s "$work/MultiB.olean.before" "$olean/MultiB.olean"; then
-  echo "test-multimodule: an edit of a body of MultiA changed the public olean of MultiB"; status=1
 fi
 seeded=$(run_corpus "$work/seeded")
 if ! echo "$seeded" | grep -qx run/mixed || ! echo "$seeded" | grep -qx gcc/mixed; then
