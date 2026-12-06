@@ -148,40 +148,40 @@ def exits (call : ExternCall) : Bool := call.name = .syscall 60
 
 /-- The events of a source reactor's run for at most `fuel` calls of `init` and `step`, and
 whether the run ended. -/
-def runReactor (oracle : Oracle) (prog : Link.Program) :
+def runReactor (env : Core.Env) (entry : Link.ProgramEntry) :
     Nat → Link.Reactor.State → List Event × Bool
   | 0, _ => ([], false)
   | _, .ended _ => ([], true)
   | fuel + 1, state =>
-    match Link.Reactor.transition .w64 oracle exits prog state with
+    match Link.Reactor.transition exits env entry state with
     | none => ([], false)
     | some transition =>
-      let rest := runReactor oracle prog fuel transition.next
+      let rest := runReactor env entry fuel transition.next
       (transition.events ++ rest.1, rest.2)
 
 /-- What the source semantics of a reactor gives on `input`: the bytes it writes to standard
 output and its exit status, or `none` when the run does not end. -/
-def reactorExpected (prog : Link.Program) (input : List UInt8) : Option (List UInt8 × Nat) := do
-  let state ← Link.Reactor.start .w64 prog
-  let (events, ended) := runReactor (inputOracle input) prog (input.length + 3) state
+def reactorExpected (entry : Link.ProgramEntry) (reactorModule : Core.Module)
+    (input : List UInt8) : Option (List UInt8 × Nat) := do
+  let state ← Link.Reactor.start .w64 entry
+  let env : Core.Env := Link.moduleEnv .w64 (inputOracle input) (fun _ _ _ => none) reactorModule
+  let (events, ended) := runReactor env entry (input.length + 3) state
   unless ended do none
   let out := events.filterMap fun e =>
     if e.call.name = .cfn "mp_writebyte" then e.call.args[1]?.map (·.toUInt8) else none
   let status ← (events.find? (exits ·.call)).bind (·.call.args[0]?)
   return (out, status)
 
-/-- Write the objects of the reactor `prog` named `name`, its module's and the entry stub's, to
-`out` as `name.0.o` and `name.1.o`, and for each input `NAME.txt` of `corpus/name` the expected
-output `NAME.out` and exit status `NAME.status` in `out/name`. The module is compiled after
-`change`, which seeds a bug. -/
-def writeReactor (name : String) (prog : Link.Program) (change : Core.Module → Core.Module)
-    (out corpus : System.FilePath) : IO Bool := do
-  let ⟨_, modules, root, initSym, stepSym⟩ := prog
-  let some progModule := modules.head? | return false
-  match Driver.compileModule X64.linuxToolchain [] (change progModule),
-      X64.linuxToolchain.entryStub ⟨initSym, stepSym, root.size .w64⟩ with
-  | .ok obj, .ok stub =>
-    Emit.writeObjectFile (out / s!"{name}.0.o") obj
+/-- Write the objects of the reactor `reactor` named `name`, whose functions are those of the one
+module `reactorModule`, to `out` as `name.0.o` and `name.1.o`, the unit's and the entry stub's,
+and for each input `NAME.txt` of `corpus/name` the expected output `NAME.out` and exit status
+`NAME.status` in `out/name`. The module is compiled after `change`, which seeds a bug. -/
+def writeReactor (name : String) (reactor : Link.ProgramEntry) (reactorModule : Core.Module)
+    (change : Core.Module → Core.Module) (out corpus : System.FilePath) : IO Bool := do
+  match Driver.compileUnit X64.linuxToolchain [] (change reactorModule),
+      X64.linuxToolchain.entryStub ⟨reactor.init, reactor.step, reactor.root.size .w64⟩ with
+  | .ok unit, .ok stub =>
+    Emit.writeObjectFile (out / s!"{name}.0.o") unit.object
     Emit.writeObjectFile (out / s!"{name}.1.o") stub
   | .error message, _ | _, .error message =>
     IO.eprintln s!"millipede-examples: {name} is refused: {message}"
@@ -191,7 +191,7 @@ def writeReactor (name : String) (prog : Link.Program) (change : Core.Module →
     let some stem := entry.path.fileStem | continue
     unless entry.path.extension == some "txt" do continue
     let input := (← IO.FS.readBinFile entry.path).toList
-    match reactorExpected prog input with
+    match reactorExpected reactor reactorModule input with
     | none =>
       IO.eprintln s!"millipede-examples: the source run of {name} on {stem} does not end"
       return false
@@ -216,22 +216,23 @@ public def main (argv : List String) : IO UInt32 := do
       | _ => none : Option (String × String × Bool))
     | IO.eprintln "usage: millipede-examples OUT CORPUS [--seed]"; return 2
   IO.FS.createDirAll out
-  match Driver.compileModule X64.linuxToolchain [] (Examples.testedModule seed) with
+  -- each module is compiled on its own; none of them calls a function of another
+  match Driver.compileUnit X64.linuxToolchain [] (Examples.testedModule seed) with
   | .error message =>
     IO.eprintln s!"millipede-examples: the module is refused: {message}"
     return 1
-  | .ok obj => Emit.writeObjectFile (System.FilePath.mk out / "basic.o") obj
+  | .ok unit => Emit.writeObjectFile (System.FilePath.mk out / "basic.o") unit.object
   for (name, m) in [("bump", Lib.bump), ("pool", Lib.pool)] do
-    match Driver.compileModule X64.linuxToolchain [] m with
+    match Driver.compileUnit X64.linuxToolchain [] m with
     | .error message =>
       IO.eprintln s!"millipede-examples: the module {name} is refused: {message}"
       return 1
-    | .ok obj => Emit.writeObjectFile (System.FilePath.mk out / s!"{name}.o") obj
+    | .ok unit => Emit.writeObjectFile (System.FilePath.mk out / s!"{name}.o") unit.object
   let (outDir, corpusDir) := (System.FilePath.mk out, System.FilePath.mk corpus)
-  unless ← Examples.writeReactor "upper" Examples.upper
+  unless ← Examples.writeReactor "upper" Examples.upper Examples.upperModule
       (if seed then Examples.seedUpper else id) outDir corpusDir do
     return 1
-  unless ← Examples.writeReactor "http" Examples.http id outDir corpusDir do
+  unless ← Examples.writeReactor "http" Examples.http Examples.httpModule id outDir corpusDir do
     return 1
   for ex in Examples.examples do
     let calls ← IO.FS.readFile (System.FilePath.mk corpus / s!"{ex.name}.in")

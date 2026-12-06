@@ -48,4 +48,6 @@ mp def upperStep (r : &mut UpperRoot) : Unit := do
 
 mp program upper (root : UpperRoot) init upperInit step upperStep invariant fun _ => True
 
+mp module upperModule
+
 end Millipede.Examples

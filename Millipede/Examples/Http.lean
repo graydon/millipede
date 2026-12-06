@@ -98,4 +98,6 @@ mp def httpStep (r : &mut HttpRoot) : Unit := do
 
 mp program http (root : HttpRoot) init httpInit step httpStep invariant fun _ => True
 
+mp module httpModule
+
 end Millipede.Examples
