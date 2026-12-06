@@ -14,8 +14,12 @@
 set -u
 cd "$(dirname "$0")/.."
 
-lake build Millipede.Tests.AbiCases Millipede.Compile.Driver Millipede.Object.Emit >/dev/null 2>&1 ||
-  { lake build Millipede.Tests.AbiCases 2>&1 | grep -E 'error' | head; exit 1; }
+if ! lake build Millipede.Tests.AbiCases Millipede.Compile.Driver Millipede.Object.Emit \
+    >/dev/null 2>&1; then
+  echo "test-abi: the build failed"
+  lake build Millipede.Tests.AbiCases 2>&1 | grep -E 'error' | head
+  exit 1
+fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -26,12 +30,11 @@ while IFS=$'\t' read -r name message; do
   fail "the compiler refuses $name: $message"
 done <"$work/obj/refused"
 mapfile -t cases <"$work/obj/compiled"
-defines=("${cases[@]/#/-DHAVE_}")
 
 # Link the harness with the objects in directory $2 into the executable $1.
 link() {
   local objects=("${cases[@]/#/$2/}")
-  gcc -O1 -Wall -Werror -o "$1" scripts/abi/harness.c "${defines[@]}" "${objects[@]/%/.o}"
+  gcc -O1 -Wall -Werror -o "$1" scripts/abi/harness.c "${objects[@]/%/.o}"
 }
 
 link "$work/harness" "$work/obj" || { echo "test-abi: gcc could not link the harness"; exit 1; }
