@@ -189,27 +189,6 @@ theorem Env.Appends.right {syms more : List String} {env : Env}
     (appends : Env.Appends (syms ++ more) env) : Env.Appends more env :=
   fun sym member => appends sym (List.mem_append_right _ member)
 
-/-- Setting a place keeps the world. -/
-theorem State.set_world {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
-    st'.world = st.world := by
-  unfold State.set at h
-  (repeat' split at h) <;> cases h <;> rfl
-
-/-- Writing back a call's final values keeps the world. -/
-theorem State.writeBack_world :
-    ∀ {st st' : State} {tys : List Ty} {vals finals : List Val},
-      st.writeBack tys vals finals = some st' → st'.world = st.world
-  | st, st', [], [], [], h => by simp only [State.writeBack, Option.some.injEq] at h; rw [h]
-  | _, _, [], [], _ :: _, h | _, _, [], _ :: _, _, h | _, _, _ :: _, [], _, h => by
-    simp [State.writeBack] at h
-  | st, st', ty :: tys, v :: vals, finals, h => by
-    simp only [State.writeBack] at h
-    (repeat' split at h) <;> try contradiction
-    all_goals (refine (State.writeBack_world h).trans ?_; try rfl)
-    rename_i written
-    unfold State.writeArg at written
-    (repeat' split at written) <;> first | contradiction | exact State.set_world written
-
 /-- An extern call appends one event to the world. -/
 theorem Ctx.callExtern_world {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
     {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
@@ -276,7 +255,8 @@ theorem Exp.eval_world (ctx : Ctx) :
     all_goals rename_i hb; have first := Exp.eval_world ctx rhs _ _ appends hb
     · split at h <;> try contradiction
       obtain ⟨st'', set, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact first.trans (by simp [Outcome.value, State.set_world set])
+      -- writing a place keeps the world
+      unfold State.set at set; (repeat' split at set) <;> cases set <;> exact first
     · cases h; exact first
   | .seq a b, st, out, appends, h => by
     simp only [Exp.callees] at appends
