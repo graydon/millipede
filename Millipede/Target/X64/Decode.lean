@@ -211,8 +211,7 @@ def decodeMemForm (pre : Prefixes) (opcode : Opcode) (modrm : Parsed ModRM) (mem
     if reg.byteNeedsRex && !pre.rex.present then none else plainAt (.store8 mem reg) rest
   else none
 
-/-- Decode the second half of `setcc`, `movzx dst32, dst8`, and give `setcc` when it names the
-register the first half set. -/
+/-- Decode `setcc`'s second half, `movzx dst32, dst8`, when it names the register the first set. -/
 def decodeSetccTail (c : Cond) (dst : Reg) (bytes : List UInt8) : Option (Parsed MachInstr) :=
   let pre := readPrefixes bytes
   match pre.rest with

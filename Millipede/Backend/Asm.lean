@@ -70,8 +70,7 @@ structure FixedAsm (I M : Type) where
   size : I → Nat
   /-- the label an instruction defines, if it is one -/
   label? : I → Option Nat
-  /-- the machine instructions an instruction stands for at an offset, as its bytes read before
-  the linker patches them -/
+  /-- the machine instructions an instruction stands for at an offset, before the linker patches -/
   machInstrsAt : List LabelOffset → I → Nat → Except String (List M)
   /-- the bytes of a machine instruction, if it has an encoding -/
   encode : M → Option (List UInt8)

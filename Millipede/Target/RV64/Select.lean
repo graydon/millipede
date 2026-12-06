@@ -32,8 +32,7 @@ abbrev Spot := Backend.Spot Reg
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
 abbrev Src := Backend.Src Spot
 
-/-- The first scratch register, which holds an operand or result that is not in a register and
-breaks a cycle of moves. -/
+/-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
 def scratch0 : Reg := .t5
 
 /-- The second scratch register: a second operand, or a move between two frame words. -/
@@ -71,8 +70,7 @@ def movImm (dst : Reg) (value : Nat) : List Instr :=
       .imm .addi dst .zero (first : Int) :: rest.flatMap fun (digit : Nat) =>
         .slli dst dst 11 :: (if digit = 0 then [] else [.imm .addi dst dst (digit : Int)])
 
-/-- An address `base + offset` as a base register and a 12-bit offset, with the code that computes
-the base. This is data. -/
+/-- `base + offset` as a base register and a 12-bit offset, with code for the base. This is data. -/
 structure Addressed where
   /-- the code that computes the base -/
   code : List Instr
@@ -81,8 +79,7 @@ structure Addressed where
   /-- the offset from the base -/
   offset : Int
 
-/-- Address `base + offset`, computing `base + offset` into `t4` when the offset does not fit a
-signed 12-bit immediate. -/
+/-- Address `base + offset`, computing it into `t4` when the offset does not fit 12 signed bits. -/
 def addressFor (base : Reg) (offset : Nat) : Addressed :=
   if offset < 2048 then { code := [], base, offset }
   else { code := movImm addrScratch offset ++ [.reg .add addrScratch base addrScratch],

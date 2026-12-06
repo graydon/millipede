@@ -30,8 +30,7 @@ abbrev Spot := Backend.Spot Reg
 /-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
 abbrev Src := Backend.Src Spot
 
-/-- The first scratch register, which holds an operand or result that is not in a register and
-breaks a cycle of moves. -/
+/-- The first scratch register: an operand or result not in a register; it breaks move cycles. -/
 def scratch0 : Reg := .x16
 
 /-- The second scratch register: a second operand, or a move between two frame words. -/
@@ -40,8 +39,7 @@ def scratch1 : Reg := .x17
 /-- The 16 bits of a word at shift `shift`. -/
 def chunk (value shift : Nat) : Nat := value / 2 ^ (16 * shift) % 2 ^ 16
 
-/-- Build a constant in a register: `movz` with its low 16 bits, then `movk` for each other
-16 bits that are not zero. -/
+/-- Build a constant: `movz` with its low 16 bits, then `movk` for each nonzero 16 bits. -/
 def movImm (dst : Reg) (value : Nat) : List Instr :=
   let word := wordOf value
   .movz dst (chunk word 0) 0 ::
@@ -64,8 +62,7 @@ def moveTo (dst : Spot) (src : Src) : List Instr :=
     if offset = from_ then [] else [.ldr .w8 scratch1 .sp from_, .str .w8 scratch1 .sp offset]
   | .slot offset, .imm value => movImm scratch1 value ++ [.str .w8 scratch1 .sp offset]
 
-/-- Bring a source into a register: a register source stays where it is, and any other source is
-loaded into `scratch`. -/
+/-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
 def toReg (scratch : Reg) : Src → InReg Reg Instr
   | .loc (.reg r) => { code := [], reg := r }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
@@ -114,8 +111,7 @@ def compare (lhs : Reg) (rhs : Src) : List Instr :=
     else movImm scratch1 value ++ [.cmp lhs scratch1]
   | _ => let rhsIn := toReg scratch1 rhs; rhsIn.code ++ [.cmp lhs rhsIn.reg]
 
-/-- `dst := lhs op rhs` for a register operation. An addition or subtraction of a small constant
-takes the immediate form. -/
+/-- `dst := lhs op rhs`, with the immediate form for adding or subtracting a small constant. -/
 def selectRegOp (op : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
   let target := kit.resultReg dst

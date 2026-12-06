@@ -300,8 +300,7 @@ theorem placedFile_length (obj : Object) :
     fileSections]
   simp [tailSections]; omega
 
-/-- The `k`-th section of an object's file: one of its own sections, a relocation section or
-one of the four that follow them. -/
+/-- The `k`-th section of an object's file: its own, a relocation section, or one of four more. -/
 theorem fileSections_getD (obj : Object) (k : Nat) :
     (fileSections obj).getD k default =
       if k < obj.sections.length then objectSection (obj.sections.getD k default)
@@ -492,8 +491,7 @@ theorem drop_section {obj : Object} {k : Nat} (inRange : k < (placedFile obj).le
   simp only [fileHeader_eq inRange]
   rw [← placedFile_entry inRange, split, ← length, List.append_assoc, List.drop_left]
 
-/-- The contents the reader takes for a section of an object's file are the section's, when its
-size is its contents' length. -/
+/-- The reader takes a file section's contents, when its size is its contents' length. -/
 theorem contents_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length)
     (sized : ((fileSections obj).getD k default).size =
       ((fileSections obj).getD k default).body.length) :
@@ -613,8 +611,7 @@ structure SymbolEntry where
   /-- the offset of the symbol's name in the table -/
   nameOffset : Nat
 
-/-- The numbers of a symbol's entry fit their fields and its name is where the entry says. This
-is proof-only evidence. -/
+/-- A symbol's entry fits its fields and its name is where it says. This is proof-only evidence. -/
 structure SymbolEntry.Fits (entry : SymbolEntry) : Prop where
   /-- the name's offset fits in 32 bits -/
   nameFits : entry.nameOffset < 2 ^ 32
@@ -686,8 +683,7 @@ structure RelocEntryFits (obj : Object) (reloc : Reloc) (sectionIdx : Nat) : Pro
   /-- the relocation is of a kind the object's machine has -/
   kind : obj.machine.hasReloc reloc.kind
 
-/-- The relocation type the writer gives a relocation of a kind the machine has reads back as the
-kind, and fits in 32 bits. -/
+/-- The relocation type of a kind the machine has reads back as the kind and fits in 32 bits. -/
 theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
     (has : obj.machine.hasReloc reloc.kind) :
     relocKindOf obj.machine (relocType obj reloc) = some reloc.kind ∧

@@ -87,8 +87,7 @@ structure Toolchain where
   entryStub : ReactorStub → Except String Obj.Object
   /-- the bytes of stack the reactor's own frame occupies, for a root of the given size -/
   stubStack : Nat → Nat
-  /-- the instructions the reactor runs before its call of `init`, and around each call of
-  `step`, for a root of the given size -/
+  /-- the instructions the reactor runs up to calling `init`, and around each call of `step` -/
   stubSteps : Nat → Nat × Nat
   /-- the cost model: the machine instructions one Core node may take, given the most words of
   any type the function being compiled names, and the instructions of a call's entry and exit -/

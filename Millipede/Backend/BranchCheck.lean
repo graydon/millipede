@@ -237,8 +237,7 @@ theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : S
           (fun _ _ _ h => by simp [prevAt] at h)]
   · simp at ok
 
-/-- When `checkBranch` accepts, the new function returns on a call exactly when the old one does,
-with the same outcome. -/
+/-- When `checkBranch` accepts, the new function returns exactly what the old one returns. -/
 theorem BranchCheck.runs_iff (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)
     (call : CallInputs width) :
     ∀ out : Returned width, pass.result.Runs setting call.args call.mem call.world out ↔

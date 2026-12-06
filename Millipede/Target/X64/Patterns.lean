@@ -68,8 +68,7 @@ structure InReg where
   /-- the register that holds the source after the code -/
   reg : Reg
 
-/-- Bring a source into a register: a register source stays where it is, and any other source is
-loaded into `scratch`. -/
+/-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
 def toReg (scratch : Reg) : Src → InReg
   | .loc (.reg r) => { code := [], reg := r }
   | src => { code := moveTo scratch (.reg scratch) src, reg := scratch }
@@ -169,8 +168,7 @@ def SelCtx.refuse {α : Type} (ctx : SelCtx) (what : String) : Except String α 
 
 /-! ## Patterns -/
 
-/-- Store the result held in `r11` to the destination, which is the last step of a pattern that
-computes in the scratch register. -/
+/-- Store the result in `r11` to the destination, the last step of a pattern computing in `r11`. -/
 def finish (dst : Spot) : List Instr := moveTo .r11 dst (.loc (.reg .r11))
 
 /-- The ALU operation of a Lin binary operation that has one. -/
@@ -265,8 +263,7 @@ def storeInstr (width : Width) (dst : Mem) (src : Reg) : Instr :=
   | .w1 => .store8 dst src | .w2 => .store16 dst src | .w4 => .store32 dst src
   | .w8 => .store64 dst src
 
-/-- The register a pattern computes a result in: the destination's register, or `r11` when the
-destination is in memory. -/
+/-- The register a pattern computes in: the destination's, or `r11` for one in memory. -/
 def resultReg : Spot → Reg
   | .reg r => r
   | .mem _ => .r11
@@ -404,8 +401,7 @@ def prologue (ctx : SelCtx) (params : List Spot) : Except String (List Instr) :=
   return [.push .rbp, .movRR .rbp .rsp] ++ ctx.frame.savedRegs.map .push ++
     (if ctx.frame.bodyBytes = 0 then [] else [.aluRI .sub .rsp ctx.frame.bodyBytes]) ++ paramCode
 
-/-- Whether a location is one selection accepts: a register that allocation may assign, or a
-spill slot of the frame. -/
+/-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
 def locOk (fn : Lin.Fn (Loc Reg)) : Loc Reg → Bool
   | .reg r => !reservedRegs.contains r
   | .stack n => n < fn.stackSlots

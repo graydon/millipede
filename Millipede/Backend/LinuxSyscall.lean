@@ -45,8 +45,7 @@ structure SyscallAbi (R : Type) where
   /-- the x86-64 number of a call of this kernel's numbering -/
   canonical : Nat → Option Nat
 
-/-- The machine as a system call sees it: the registers, each `none` when undefined, the memory
-and the world. This is data. -/
+/-- The machine as a system call sees it: registers, memory and world. This is data. -/
 structure SyscallMachine (R : Type) where
   /-- each register's value, or `none` when it is undefined -/
   regs : R → Option (BitVec 64)

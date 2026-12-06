@@ -22,8 +22,7 @@ namespace Millipede.A64
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5]
 
-/-- How AArch64 Linux takes a system call: the number in `x8`, numbered by the generic table, and
-the arguments from `x0`. -/
+/-- How AArch64 Linux takes a system call: the generic number in `x8`, arguments from `x0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .x8, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 
@@ -120,8 +119,7 @@ end MachState
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
 def wideMask (shift : Nat) : BitVec 64 := BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-branches and calls are never plain. -/
+/-- The state after a plain instruction, never a label, branch or call, given the next address. -/
 def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
     Instr → Option MachState
   | .reg op dst lhs rhs => do

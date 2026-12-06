@@ -179,8 +179,7 @@ def checkAlloc (clobbers : M → Bool) (fn : Fn Nat) (alloc : Allocation M) : Ex
 
 /-! ## What the checker establishes -/
 
-/-- What the checker establishes about the instruction `instr` at index `pc` and its entry
-`entry`. This is proof-only evidence. -/
+/-- What the checker establishes of `instr` at `pc` and its entry. This is proof-only evidence. -/
 structure CheckedAt (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (entry : Option (Instr M)) :
     Prop where
   /-- the slots the instruction reads are live before it -/
@@ -236,8 +235,7 @@ structure AllocChecked (clobbers : M → Bool) (fn : Fn Nat) (alloc : Allocation
   at_ : ∀ pc instr, fn.code[pc]? = some instr → ∃ entry, alloc.code[pc]? = some entry ∧
     CheckedAt (alloc.checkCtx clobbers fn) pc instr entry
 
-/-- The success of `checkAlloc` gives the facts of `AllocChecked`, and the function it gives is
-the allocation applied. -/
+/-- A passing `checkAlloc` gives `AllocChecked`, and its function is the allocation applied. -/
 theorem checkAlloc_ok {clobbers : M → Bool} {fn : Fn Nat} {alloc : Allocation M} {fn' : Fn M}
     (ok : checkAlloc clobbers fn alloc = .ok fn') :
     AllocChecked clobbers fn alloc ∧ fn' = alloc.apply fn := by
@@ -274,8 +272,7 @@ theorem keptBefore_succ {α : Type} {entries : List (Option α)} {pc : Nat} {e :
     keptBefore entries 0 = 0 := by
   simp [keptBefore]
 
-/-- In the new code, a label lies at the index of the kept entry of the old label, when the
-entries keep exactly the old labels. -/
+/-- A label of the new code is at the old label's kept entry, when entries keep the old labels. -/
 theorem findLabel_filterMap {L M : Type} {code : List (Instr L)} {entries : List (Option (Instr M))}
     (labels : entries.map (·.bind labelOf) = code.map labelOf) (l : Nat) :
     findLabel (entries.filterMap id) l = (findLabel code l).map (keptBefore entries) := by

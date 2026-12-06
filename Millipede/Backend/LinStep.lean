@@ -71,8 +71,7 @@ theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : 
   induction dsts generalizing vals values <;> cases values <;> simp_all [setVals] <;>
     grind [setVal]
 
-/-- Setting the images of distinct destinations under a renaming sets each image to the word the
-destination itself gets. -/
+/-- Setting distinct destinations' images under a renaming gives each its destination's word. -/
 theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
     {vals' : L → Word width} {mvals mvals' : M → Word width} {dsts : List L}
     {values : List (Word width)} (h : setVals vals dsts values = some vals')

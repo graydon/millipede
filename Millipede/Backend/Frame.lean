@@ -56,14 +56,12 @@ def spillOffset (frame : Frame R) (n : Nat) : Nat :=
 def dataOffset (frame : Frame R) : Nat :=
   roundUp16 (8 * frame.outArgWords + 8 * frame.saveSlots + 8 * frame.spillSlots)
 
-/-- The bytes below the saved registers, which with them make a multiple of 16, so the stack
-pointer is aligned in the body. -/
+/-- The bytes below the saved registers, with them a multiple of 16, so the body's `sp` aligns. -/
 def bodyBytes (frame : Frame R) : Nat :=
   roundUp16 (frame.dataOffset + frame.dataBytes + 8 * frame.savedRegs.length)
     - 8 * frame.savedRegs.length
 
-/-- The offset from the stack pointer of the saved frame pointer, which is where the frame
-pointer points in the body. -/
+/-- The offset from the stack pointer of the saved frame pointer, where the frame pointer points. -/
 def rbpOffset (frame : Frame R) : Nat := frame.bodyBytes + 8 * frame.savedRegs.length
 
 /-- The offset from the stack pointer of incoming stack argument word `i`, counted from the first
@@ -106,8 +104,7 @@ def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
   | .call _ _ dsts => dsts.flatMap locRegs
   | _ => []
 
-/-- The registers of `calleeSaved` that a Lin function writes, parameter locations included, in
-the order of `calleeSaved`. -/
+/-- The registers of `calleeSaved`, in order, that a Lin function writes, parameters included. -/
 def savedRegsOf {R : Type} [BEq R] (calleeSaved : List R) (fn : Lin.Fn (Loc R)) : List R :=
   let written := fn.params.flatMap locRegs ++ fn.code.flatMap instrWrittenRegs
   calleeSaved.filter (written.contains ·)
@@ -121,8 +118,7 @@ structure FrameConv (R : Type) where
   /-- the save slots of a function that makes a system call -/
   syscallSaves : Nat
 
-/-- The number of stack argument words of one Lin instruction, nonzero only for a call with more
-argument words than registers. -/
+/-- The stack argument words of one Lin instruction, nonzero only for a call with many arguments. -/
 def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
   | .call _ args _ => args.length - argRegCount
   | _ => 0

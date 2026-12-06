@@ -339,8 +339,7 @@ theorem decodeParsed_noPrefix (op : UInt8) (tail : List UInt8)
         (op :: tail) :=
   decodeParsed_prefix {} op tail decodes
 
-/-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
-instruction and the bytes after it. -/
+/-- Decoding an encoded instruction's bytes, followed by any bytes, gives it and the bytes after. -/
 theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     (enc : encode instr = some bytes) :
     decodeParsed (bytes ++ rest) = some { value := instr, rest } := by

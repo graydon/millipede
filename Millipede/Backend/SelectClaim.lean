@@ -25,8 +25,7 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
-/-- The patched bytes of a function lie in executable memory at its address and cannot be
-written. This is proof-only evidence. -/
+/-- A function's patched bytes lie in executable, read-only memory. This is proof-only evidence. -/
 structure CodePlaced (env : MachEnv) (mem : Memory) (piece : CodePiece) : Prop where
   /-- the bytes are in memory at the piece's address -/
   bytesAt : mem.readBytes piece.base piece.bytes.length = piece.bytes

@@ -21,8 +21,7 @@ namespace Millipede.Backend
 
 open Millipede.Lin (Loc)
 
-/-- Where a word lives while the selected code runs: a register, or the word of the frame at an
-offset from the stack pointer. -/
+/-- Where a word lives while the selected code runs: a register, or a frame word at an offset. -/
 inductive Spot (R : Type) where
   | reg (r : R)
   | slot (offset : Nat)
@@ -95,8 +94,7 @@ namespace SelKit
 
 variable {R I : Type} [DecidableEq R] (kit : SelKit R I)
 
-/-- The register a pattern computes a result in: the destination's register, or `scratch0` when
-the destination is in memory. -/
+/-- The register a pattern computes in: the destination's, or `scratch0` for one in memory. -/
 def resultReg : Spot R → R
   | .reg r => r
   | .slot _ => kit.scratch0
@@ -188,8 +186,7 @@ def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) 
     frame.savedRegs.zipIdx.flatMap (fun (r, i) => kit.storeSlot r (frame.bodyBytes + 8 * i)) ++
     paramCode
 
-/-- Whether a location is one selection accepts: a register that allocation may assign, or a
-spill slot of the frame. -/
+/-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
 def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
   | .reg r => kit.conv.allocatable.contains r
   | .stack n => n < fn.stackSlots

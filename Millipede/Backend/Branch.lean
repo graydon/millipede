@@ -42,8 +42,7 @@ def fuseBranch (prev instr : Instr Nat) : Option (Instr Nat) :=
     | none => none
   | _, _ => none
 
-/-- Rewrite every instruction that `fuseBranch` turns into a conditional jump, given the
-instruction before the list. -/
+/-- Rewrite every instruction `fuseBranch` fuses, given the instruction before the list. -/
 def branchCodeFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Nat)
   | _, [] => []
   | prev, instr :: rest =>

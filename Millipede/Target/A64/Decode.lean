@@ -52,8 +52,7 @@ def imm19Of (word : BitVec 32) : BitVec 19 := word.extractLsb' 5 19
 def csetCond (field : BitVec 4) : Option Cond :=
   (Cond.ofCode field.toNat).map Cond.invert
 
-/-- The instruction a word of a form holds, read from its fields, or `none` when a field holds
-a value the subset does not have. -/
+/-- The instruction a word of a form holds, or `none` for a field value the subset lacks. -/
 def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   match form with
   | .reg op => do

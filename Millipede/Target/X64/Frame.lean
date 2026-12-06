@@ -92,8 +92,7 @@ def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
   | .bin _ .udiv _ _ | .bin _ .urem _ _ | .syscall _ _ => true
   | _ => false
 
-/-- The number of stack argument words of one Lin instruction, nonzero only for a call with more
-than six argument words. -/
+/-- The stack argument words of one Lin instruction, nonzero only for a call of over six words. -/
 def instrStackArgWords : Lin.Instr (Loc Reg) → Nat
   | .call _ args _ => args.length - argRegs.length
   | _ => 0

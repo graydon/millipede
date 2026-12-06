@@ -54,8 +54,7 @@ def Cond.eval (cond : Cond) (lhs rhs : BitVec 64) : Bool :=
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.a0, .a1, .a2, .a3, .a4, .a5]
 
-/-- How RISC-V Linux takes a system call: the number in `a7`, numbered by the generic table, and
-the arguments from `a0`. -/
+/-- How RISC-V Linux takes a system call: the generic number in `a7`, arguments from `a0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .a7, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
 

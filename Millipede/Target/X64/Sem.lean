@@ -191,8 +191,7 @@ end MachState
 def resultFlags (result : BitVec 64) (cf overflow : Bool) : Flags :=
   { zf := some (result == 0), cf := some cf, sf := some result.msb, of := some overflow }
 
-/-- The result of a two-operand operation, `none` for `cmp`, which writes no register, and the
-flags it sets. This is data. -/
+/-- A two-operand operation's result, `none` for `cmp`, and the flags it sets. This is data. -/
 structure AluResult where
   /-- the value written to the destination, if any -/
   value : Option (BitVec 64)
@@ -250,8 +249,7 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   | .be => return (← flags.cf) || (← flags.zf)
   | .a => return !(← flags.cf) && !(← flags.zf)
 
-/-- The state after a plain instruction, given the address of the next instruction. Labels,
-jumps and calls are never plain. -/
+/-- The state after a plain instruction, never a label, jump or call, given the next address. -/
 def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .movRR dst src => do return { (state.setReg dst (← state.regs src)) with rip := next }
   | .movRI dst imm => return { (state.setReg dst (BitVec.ofNat 64 imm)) with rip := next }
@@ -409,8 +407,7 @@ def step (env : MachEnv) (state : MachState) : Option MachState := do
   let decoded ← fetch env state
   exec env state (state.rip + BitVec.ofNat 64 decoded.length) decoded.instr
 
-/-- How a run of the machine ends: the process exits, a step is stuck, or the steps allowed run
-out. Each carries the last state. -/
+/-- How a run ends: an exit, a stuck step, or no steps left, each with the last state. -/
 inductive RunEnd where
   | exited (state : MachState)
   | stuck (state : MachState)

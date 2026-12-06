@@ -32,8 +32,7 @@ inductive MachInstr where
 
 /-! ## Shapes and forms -/
 
-/-- Where a form's fields lie in its word. Register fields are five bits: `rd` at bit 7, `rs1` at
-bit 15 and `rs2` at bit 20. -/
+/-- Where a form's fields lie: five-bit `rd` at bit 7, `rs1` at bit 15 and `rs2` at bit 20. -/
 inductive Shape where
   /-- R: `rd`, `rs1` and `rs2` -/
   | r

@@ -139,8 +139,7 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
   case ret => subst h; exact decodeWord_of_matches .ret rfl (by decide)
   case ecall => subst h; exact decodeWord_of_matches .ecall rfl (by decide)
 
-/-- **The decoder inverts the encoder.** Decoding the word of an encoded machine instruction
-gives the instruction back. -/
+/-- **The decoder inverts the encoder.** Decoding an encoded instruction's word gives it back. -/
 theorem decode_encode {instr : MachInstr} {word : BitVec 32} (h : encode instr = some word) :
     decodeWord word = some instr := by
   cases instr <;> simp only [encode, Option.map_eq_some_iff] at h

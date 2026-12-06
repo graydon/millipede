@@ -48,8 +48,7 @@ structure Ledger where
   cFunctions : List CFunction
   /-- the trusted models and their evidence -/
   models : List TrustedModel
-  /-- the Lean name of the theorem that covers the executable's bytes, or `none` when it is not
-  yet proved for this program -/
+  /-- the theorem that covers the executable's bytes, or `none` when not yet proved for it -/
   theoremName : Option String
   /-- the code the executable starts in and the theorems that run it on the machine model -/
   entryCode : String

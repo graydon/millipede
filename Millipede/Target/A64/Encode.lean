@@ -178,8 +178,7 @@ def packB26 (pattern : BitVec 32) (imm : BitVec 26) : BitVec 32 :=
 def packBcond (pattern : BitVec 32) (cond : BitVec 4) (imm : BitVec 19) : BitVec 32 :=
   pattern ||| cond.setWidth 32 ||| imm.setWidth 32 <<< 5
 
-/-- The scaled offset field of a load or store of `width` bytes, when the offset is a multiple of
-the width in reach. -/
+/-- The scaled offset field of a `width`-byte access, for an offset such a multiple in reach. -/
 def offsetField (width : Flat.Width) (offset : Nat) : Option (BitVec 12) :=
   if offset % width.bytes = 0 then immField 12 (offset / width.bytes) else none
 

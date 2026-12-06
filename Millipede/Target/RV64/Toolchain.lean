@@ -34,8 +34,7 @@ def zeroedRegs : List Reg :=
   [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
    .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
 
-/-- The stores of `zero` that set the `rootBytes` bytes at `sp` to zero: whole words while they
-fit, then single bytes. -/
+/-- The stores of `zero` that clear the `rootBytes` bytes at `sp`: words, then single bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
   let byteAt (width : Flat.Width) (offset : Nat) : List Instr :=
     let at_ := addressFor .sp offset
