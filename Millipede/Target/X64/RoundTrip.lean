@@ -150,23 +150,15 @@ theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt
       some { value := { reg := 8 * rex.r + reg, ext := reg, operand := .mem mem }, rest } := by
   unfold memBytes at enc
   -- one case for each displacement form
-  split at enc
-  · rename_i hzero
-    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hzero
-    cases enc
+  repeat' split at enc
+  all_goals cases enc
+  · simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at *
     simpa using readModRM_modeMem rex ⟨reg, mem, 0, []⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, fun _ => ⟨hzero.2, hzero.1, rfl⟩, by simp⟩
-  split at enc
-  · rename_i fits
-    cases enc
-    simpa using readModRM_modeMem rex ⟨reg, mem, 1, leSigned 1 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inl rfl) fits⟩
-  split at enc
-  · rename_i fits
-    cases enc
-    simpa using readModRM_modeMem rex ⟨reg, mem, 2, leSigned 4 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inr rfl) fits⟩
-  · cases enc
+      ⟨show _ < 3 by simp, hreg, hb, fun _ => ⟨‹_ ∧ _›.2, ‹_ ∧ _›.1, rfl⟩, by simp⟩
+  · simpa using readModRM_modeMem rex ⟨reg, mem, 1, leSigned 1 mem.disp⟩ rest
+      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inl rfl) ‹_›⟩
+  · simpa using readModRM_modeMem rex ⟨reg, mem, 2, leSigned 4 mem.disp⟩ rest
+      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inr rfl) ‹_›⟩
 
 /-- The REX bits a prefix encodes, as the decoder reads them. -/
 def Prefix.rex (pre : Prefix) : Rex :=
@@ -254,24 +246,14 @@ attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
 /-- The bytes of a memory operand never name `[rip + disp32]`. -/
 theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
     (enc : memBytes reg mem = some tail) : isRipModRM (tail ++ rest) = false := by
-  have hlo := mem.base.lo_lt
-  unfold memBytes at enc
+  obtain ⟨m0, -, r0⟩ := modrm_fields 0 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
+  obtain ⟨m1, -, -⟩ := modrm_fields 1 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
+  obtain ⟨m2, -, -⟩ := modrm_fields 2 reg mem.base.lo ⟨by omega, hreg, mem.base.lo_lt⟩
   -- mode 0 only for a base other than `rbp` and `r13`, and modes 1 and 2 otherwise
-  split at enc
-  · rename_i hzero
-    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hzero
-    obtain ⟨hm, -, hr⟩ := modrm_fields 0 reg mem.base.lo ⟨by omega, hreg, hlo⟩
-    cases enc
-    simp [isRipModRM, hm, hr, hzero.2]
-  split at enc
-  · obtain ⟨hm, -, -⟩ := modrm_fields 1 reg mem.base.lo ⟨by omega, hreg, hlo⟩
-    cases enc
-    simp [isRipModRM, hm]
-  split at enc
-  · obtain ⟨hm, -, -⟩ := modrm_fields 2 reg mem.base.lo ⟨by omega, hreg, hlo⟩
-    cases enc
-    simp [isRipModRM, hm]
-  · cases enc
+  unfold memBytes at enc
+  repeat' split at enc
+  all_goals cases enc
+  all_goals simp_all [isRipModRM]
 
 /-- The bytes of an instruction with a memory operand: prefixes, opcode, then the operand. -/
 theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem}
@@ -320,18 +302,13 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     try cases op
     all_goals simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
       Prefix.rex, ShiftOp.ext, ShiftOp.ofExt]
-  case push src =>
+  case push src | pop src =>
     cases enc
-    obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0x50 src (by decide) (by decide)
+    have := opcodeReg_fields 0x50 src (by decide) (by decide)
+    have := opcodeReg_fields 0x58 src (by decide) (by decide)
     simp only [List.append_assoc, List.cons_append, List.nil_append]
     rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
-    simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod]
-  case pop src =>
-    cases enc
-    obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0x58 src (by decide) (by decide)
-    simp only [List.append_assoc, List.cons_append, List.nil_append]
-    rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
-    simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod]
+    simp [decodeOpcode, Prefix.rex, *]
   case ret | syscall =>
     cases enc
     cases rest <;> simp [decodeParsed, readPrefixes, readRex, decodeOpcode]
@@ -340,66 +317,36 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     simp only [encodeInstr, encodeMovImm] at enc
     obtain ⟨hval, hval', hdiv, hmod, h16⟩ := opcodeReg_fields 0xB8 dst (by decide) (by decide)
     -- the 32-bit move, the sign-extended move, then `movabs`
-    split at enc
-    · rename_i hsmall
-      cases enc
-      simp only [List.append_assoc, List.cons_append, List.nil_append]
-      rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
-        .inl (by omega)⟩]
-      simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod, readLE_leBytes, Nat.mod_eq_of_lt hsmall]
-    split at enc
-    · rename_i hsmall hsigned
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hsigned
-      cases enc
+    repeat' split at enc
+    all_goals cases enc
+    rotate_left
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at *
       simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
         readSigned, readLE_leBytes]
       split <;> omega
-    split at enc
-    · rename_i hsmall hsigned hfits
-      cases enc
-      simp only [List.append_assoc, List.cons_append, List.nil_append]
-      rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
-        .inl (by omega)⟩]
-      simp [decodeOpcode, Prefix.rex, hval', hdiv, hmod, readLE_leBytes,
-        Nat.mod_eq_of_lt (show imm < 256 ^ 8 from hfits)]
-    · cases enc
+    all_goals simp only [List.append_assoc, List.cons_append, List.nil_append]
+    all_goals rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
+      .inl (by omega)⟩]
+    all_goals simp_all [decodeOpcode, Prefix.rex, readLE_leBytes, Nat.mod_eq_of_lt]
   case aluRI op dst imm =>
     simp only [encodeInstr, encodeAluImm] at enc
     have hext : AluOp.ofExt op.ext = some op := by cases op <;> rfl
     -- an 8-bit immediate, the short form for `rax`, then a 32-bit immediate
-    split at enc
-    · rename_i fits
-      cases enc
-      simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
-        hext, readSigned_leSigned _ _ (.inl rfl) fits]
-    split at enc
-    · rename_i _ fits
-      split at enc
-      · rename_i hrax
-        cases enc
-        subst hrax
-        cases op <;>
-          simp [decodeParsed, readPrefixes, readRex, decodeOpcode, AluOp.ext, AluOp.ofExt,
-            readSigned_leSigned _ _ (.inr rfl) fits]
-      · cases enc
-        simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
-          Prefix.rex, hext, readSigned_leSigned _ _ (.inr rfl) fits]
-    · cases enc
+    repeat' split at enc
+    all_goals cases enc
+    rotate_left
+    · subst_vars
+      cases op <;> simp_all [decodeParsed, readPrefixes, readRex, decodeOpcode, AluOp.ext,
+        AluOp.ofExt, readSigned_leSigned]
+    all_goals simp_all [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
+      Prefix.rex, readSigned_leSigned]
   case shiftI op dst amount =>
     simp only [encodeInstr] at enc
     have hext : ShiftOp.ofExt op.ext = some op := by cases op <;> rfl
-    split at enc
-    · rename_i hone
-      cases enc
-      subst hone
-      simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
-        hext]
-    split at enc
-    · rename_i hone hsmall
-      cases enc
-      simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm, Prefix.rex,
-        hext, readLE, Nat.mod_eq_of_lt (show amount < 256 by omega)]
-    · cases enc
+    repeat' split at enc
+    all_goals cases enc
+    all_goals simp_all [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
+      Prefix.rex, readLE, Nat.mod_eq_of_lt (show amount < 256 by omega)]
   case div src =>
     cases enc
     simp [decodeParsed, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg, Prefix.rex]
@@ -427,48 +374,23 @@ theorem decodeParsed_encode (instr : MachInstr) (bytes rest : List UInt8)
     decodeParsed (bytes ++ rest) = some { value := instr, rest } := by
   cases instr with
   | plain instr => exact decodeParsed_encodeInstr instr bytes rest enc
-  | jmpRel offset =>
+  | jmpRel offset | callRel offset =>
     simp only [encode] at enc
-    split at enc
-    · rename_i fits
-      cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inl rfl) fits]
-    split at enc
-    · rename_i fits
-      cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inr rfl) fits]
-    · cases enc
+    repeat' split at enc
+    all_goals cases enc
+    all_goals simp_all [shortJumpFits, decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned]
   | jccRel c offset =>
     simp only [encode] at enc
-    split at enc
-    · rename_i fits
-      cases enc
-      cases c <;>
-        simp [decodeParsed_noPrefix, decodeOpcode, Cond.code, Cond.ofCode,
-          readSigned_leSigned _ _ (.inl rfl) fits]
-    split at enc
-    · rename_i fits
-      cases enc
-      cases c <;>
-        simp [decodeParsed_noPrefix, decodeOpcode, Cond.code, Cond.ofCode,
-          readSigned_leSigned _ _ (.inr rfl) fits]
-    · cases enc
-  | callRel offset =>
-    simp only [encode] at enc
-    split at enc
-    · rename_i fits
-      cases enc
-      simp [decodeParsed_noPrefix, decodeOpcode, readSigned_leSigned _ _ (.inr rfl) fits]
-    · cases enc
+    repeat' split at enc
+    all_goals cases enc
+    all_goals cases c <;> simp_all [shortJumpFits, decodeParsed_noPrefix, decodeOpcode, Cond.code,
+      Cond.ofCode, readSigned_leSigned]
   | leaRel dst offset =>
+    obtain ⟨hm, hf, hr⟩ := modrm_fields 0 dst.lo 5 ⟨by omega, dst.lo_lt, by omega⟩
     simp only [encode] at enc
-    split at enc
-    · rename_i fits
-      cases enc
-      obtain ⟨hm, hf, hr⟩ := modrm_fields 0 dst.lo 5 ⟨by omega, dst.lo_lt, by omega⟩
-      simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex, hm, hf, hr,
-        readSigned_leSigned _ _ (.inr rfl) fits]
-    · cases enc
+    split at enc <;> cases enc
+    simp [leaRelPrefix, decodeParsed_prefix, decodeOpcode, isRipModRM, Prefix.rex,
+      readSigned_leSigned, *]
 
 /-- Decoding the bytes of an encoded machine instruction, followed by any bytes, gives the
 instruction and the number of its bytes. -/
