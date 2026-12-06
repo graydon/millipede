@@ -41,13 +41,14 @@ def writeParts (width : Width) (homeOf : Path → Option PathHome) :
   | ((t, off), v) :: rest, L =>
     (Ty.encodeIn width homeOf t v).bind fun b => writeParts width homeOf rest (overlay L off b)
 
-/-- Bytes that are zero over `[off, off + b.length + rest)`, with `b` written at `off`, are zero
-after it. -/
-theorem overlay_overlay {L b c : List UInt8} {off gap : Nat} (fits : off + gap + b.length +
-    c.length ≤ L.length) (zero : ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length +
-    c.length → L[i] = 0) :
-    overlay (overlay L (off + gap) b) (off + gap + b.length) c =
-      overlay L off (Layout.zeros gap ++ b ++ c) := by
+/-- Two runs of bytes written over zero bytes, the second after the first, leave them with the
+zeros between. -/
+theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
+    (fits : off + gap + b.length + gap' + c.length ≤ L.length)
+    (zero : ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length + gap' + c.length →
+      L[i] = 0) :
+    overlay (overlay L (off + gap) b) (off + gap + b.length + gap') c =
+      overlay L off (Layout.zeros gap ++ b ++ Layout.zeros gap' ++ c) := by
   apply List.ext_getElem
   · simp [overlay]; omega
   intro i h₁ h₂
@@ -135,7 +136,10 @@ theorem writeParts_fields : ∀ (fields : TyList) (vs : List Val) (offset : Nat)
     have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
     refine ⟨Layout.zeros gap ++ here ++ later, ?_, ?_⟩
     · simp only [TyList.encodeFieldsIn, hhere, hlater, hs, Ty.align, Ty.size, Nat.add_sub_cancel_left]
-    · rw [← hlen, overlay_overlay (by omega) (fun i h lo hi => zero i h lo (by omega))]
+    · have := overlay_overlay (L := L) (off := offset) (gap := gap) (b := here) (c := later)
+        (gap' := 0) (by omega)
+        (fun i h lo hi => zero i h lo (by omega))
+      simpa [← hlen, Layout.zeros] using this
 
 /-- The elements of an array, each written at its offset over zero bytes, leave the bytes of
 their encodings in order. -/
@@ -164,11 +168,11 @@ theorem writeParts_elems {elem : Ty} : ∀ (vs : List Val) (off : Nat) (L L' : L
       (overlay_zero (fun i h _ _ => zero i h (by omega) (by omega)) (by omega)) write
     have flen := mapM_flatten_length (Ty.encodeIn_length width homeOf elem) rest cs hcs
     have zero' := overlay_overlay (L := L) (b := c) (c := cs.flatten) (off := off) (gap := 0)
-      (by omega) (fun i h lo hi => zero i h lo (by omega))
+      (gap' := 0) (by omega) (fun i h lo hi => zero i h lo (by omega))
     simp only [Nat.add_zero, Layout.zeros, List.replicate_zero, List.nil_append] at zero'
     refine ⟨c :: cs, by simp [List.mapM_cons, hc, hcs], ?_⟩
     rw [← hlen, zero']
-    rfl
+    simp
 
 end
 
@@ -271,9 +275,6 @@ def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt 
   fun ((pty, poff), arg) => do
     let (c, src, _) ← atomSrc scope arg
     return .seq c (← copy scope.width pty src (.mem a (o + poff)))
-
-theorem grows_partWrite (scope : Scope) (a o : Nat) (part : (Ty × Nat) × Atom) :
-    Grows (partWrite scope a o part) := by unfold partWrite; grows
 
 /-- A cell in memory of a type smaller than a destination's, with bytes, shares no byte with it:
 a destination in fresh storage shares none with any cell, and one at a place lies in its root
@@ -434,7 +435,8 @@ theorem parts_written {width : Width} {b : Building width} (ok : b.Ok) :
       part_written ok (oks p (by simp)) hv now grows pOk
     obtain ⟨fst', L', reach', write, now'⟩ := parts_written ok items vs'
       (fun q hq => oks q (by simp [hq])) hvs now₁
-      (grows.trans (grows_partWrite _ _ _ _ _ _ _ pOk)) restOk
+      (grows.trans ((show Grows (partWrite b.scope b.addr b.offset p) by unfold partWrite; grows)
+        _ _ _ pOk)) restOk
     exact ⟨fst', L', Reaches.seqs_cons reach reach', by simp [writeParts, enc, write], now'⟩
 
 /-! ## Structures and arrays -/
@@ -447,16 +449,6 @@ theorem mapM_length {α β : Type} {f : α → Option β} :
       Option.some.injEq] at h
     obtain ⟨_, -, _, hs, rfl⟩ := h
     simp [mapM_length hs]
-
-theorem mem_zip_map {α β γ : Type} {f : α → β} :
-    ∀ {xs : List α} {ys : List γ} {p : α × γ}, p ∈ xs.zip ys → (f p.1, p.2) ∈ (xs.map f).zip ys
-  | [], _, _, h => by simp at h
-  | _ :: _, [], _, h => by simp at h
-  | x :: xs, y :: ys, p, h => by
-    simp only [List.zip_cons_cons, List.mem_cons, List.map_cons] at h ⊢
-    rcases h with rfl | h
-    · exact .inl rfl
-    · exact .inr (mem_zip_map h)
 
 /-- A construction the types accept builds a structure or an array without references from atoms
 of its parts' types. -/
@@ -544,9 +536,9 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
       · have hp₁ := (List.of_mem_zip hp).1
         simp only [TyList.fieldOffsets, scopeWidth] at hp₁
         have hmem := (List.of_mem_zip hp₁).1
-        have typed := mem_zip_map (f := Prod.fst) hp
-        simp only [TyList.fieldOffsets, scopeWidth] at typed
-        rw [List.map_fst_zip (by omega)] at typed
+        have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
+        rw [← List.zip_map_left, List.map_fst_zip (by simp [TyList.fieldOffsets, scopeWidth]; omega)]
+          at typed
         have := TyList.sizeOf_mem hmem
         exact ⟨tysOk _ typed,
           Borrow.NoAlias.holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using noRef) _ hmem,
@@ -568,7 +560,8 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
       refine ⟨_, zero, writes, a₃, a₄, by simpa using tysLen, fun p hp => ?_, zeroOk, writesOk,
         code.symm, fun L' write => ?_⟩
       · obtain ⟨⟨pt, poff⟩, arg⟩ := p
-        have typed := mem_zip_map (f := Prod.fst) hp
+        have typed := List.mem_map_of_mem (f := Prod.map Prod.fst id) hp
+        rw [← List.zip_map_left] at typed
         obtain ⟨i, lt, hi⟩ := List.mem_map.1 (List.of_mem_zip hp).1
         simp only [Prod.mk.injEq] at hi
         obtain ⟨rfl, rfl⟩ := hi
@@ -635,20 +628,6 @@ theorem encodeAtIn_get {width : Width} {homeOf : Path → Option PathHome} :
   | .nil, _, _, h, _ => by simp [TyList.get?] at h
   | .cons _ _, 0, _, h, _ => by simp only [TyList.get?, Option.some.injEq] at h; subst h; rfl
   | .cons _ ts, k + 1, _, h, v => encodeAtIn_get (payloads := ts) (tag := k) h v
-
-/-- A tag written over zeros and then a payload at its offset leave an enum value's bytes. -/
-theorem overlay_tag {n p : Nat} {t q : List UInt8} (tp : t.length ≤ p) (fits : p + q.length ≤ n) :
-    overlay (overlay (Layout.zeros n) 0 t) p q =
-      t ++ Layout.zeros (p - t.length) ++ q ++ Layout.zeros (n - p - q.length) := by
-  apply List.ext_getElem
-  · simp [overlay, Layout.zeros]; omega
-  intro i h₁ h₂
-  simp only [overlay, Layout.zeros, List.length_append, List.length_take, List.length_drop,
-    List.length_replicate] at h₁ h₂ ⊢
-  simp only [List.getElem_append, List.getElem_take, List.getElem_drop, List.length_append,
-    List.length_take, List.length_drop, List.getElem_replicate, List.length_replicate]
-  repeat' split
-  all_goals first | rfl | omega | (congr 1; omega)
 
 /-- An enum value built from a constructor and a payload atom is encoded at the destination: its
 code writes zeros over the value's bytes, then the tag, then the payload's encoding at the
@@ -751,9 +730,18 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
       { fst with cost := fst.cost + 1 } fst' (.mem a o) := by
     refine ⟨_, ?_, by
       rw [effectiveAddr_ofNat (base := (fst.frame.slots a).toNat) (by omega) rfl]; exact now'.2⟩
-    rw [overlay_tag (by simp; omega) (by omega)]
+    have := overlay_overlay (L := Layout.zeros ((Ty.enum payloads name).size width)) (off := 0)
+      (gap := 0) (b := Memory.natBytes tag 8) (c := bytes)
+      (gap' := Layout.payloadOffset width (payloads.shapes width) - 8) (by simp [Layout.zeros]; omega)
+      (fun i h _ _ => by simp [Layout.zeros])
+    simp only [Nat.zero_add, Memory.natBytes_length,
+      show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8) =
+        Layout.payloadOffset width (payloads.shapes width) by omega] at this
+    rw [this]
     simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_get hpty, enc,
-      Layout.enumBytes, bytes8, Ty.size, Ty.shape]
+      Layout.enumBytes, bytes8, Ty.size, Ty.shape, overlay, Layout.zeros, List.drop_replicate,
+      Nat.sub_sub, show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8 +
+        bytes.length) = Layout.payloadOffset width (payloads.shapes width) + bytes.length by omega]
   rw [← code]
   exact finish_stored start growsAll (by simp) (Reaches.seqs_cons reach₂
     (Reaches.seqs_cons store reach')) stored
