@@ -8,6 +8,7 @@ Millipede/Meta/Command.lean
 Millipede/Meta/Data.lean
 Millipede/Meta/Denote.lean
 Millipede/Meta/Derive.lean
+Millipede/Meta/Effect.lean
 Millipede/Meta/Eval.lean
 Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
@@ -25,5 +26,6 @@ Millipede/Meta/Quantity.lean
 Millipede/Meta/Refine.lean
 Millipede/Meta/Registry.lean
 Millipede/Meta/Safe.lean
+Millipede/Meta/Trace.lean
 Millipede/Meta/Unit.lean
 Millipede/Meta/Units.lean

@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Object.LoaderX64
+public import Millipede.Target.X64.Toolchain
 public import Millipede.Object.Link
 public import Millipede.Tests.ObjectSamples
-meta import Millipede.Object.LoaderX64
+meta import Millipede.Target.X64.Toolchain
 meta import Millipede.Object.Link
 meta import Millipede.Tests.ObjectSamples
 
@@ -30,10 +30,10 @@ def config : Loader.LoadConfig :=
 start configuration of the tests, or `none` when it does not exit. -/
 def exitStatus (objects : List Object) (fuel : Nat) : Option Nat := do
   let image ← (Linker.link objects { entry := "_start" }).toOption
-  let loaded ← (Loader.load .x86_64 config (Elf.executableBytes image)).toOption
+  let loaded ← (Elf.load .x86_64 config (Elf.executableBytes image)).toOption
   let env : X64.MachEnv :=
-    Loader.machEnv loaded [] .linux fun _ _ => { result := 0, bytesOut := [] }
-  match X64.run env fuel (Loader.initialState loaded) with
+    X64.machEnv (fun _ _ => { result := 0, bytesOut := [] }) loaded
+  match X64.run env fuel (X64.startState loaded) with
   | .exited state => state.exitStatus
   | _ => none
 

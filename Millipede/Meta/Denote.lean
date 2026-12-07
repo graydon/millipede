@@ -200,6 +200,29 @@ partial def instantiateCalls : TacticM Unit := withMainContext do
     -- the next call, in the context that now has this one's agreement
     return ← instantiateCalls
 
+/-- For each fact `Effect.call ctx callee sig args world enc = some v` of the normal form of an
+effectful function, add what Core's call of the same arguments gives, by `Effect.call_some`, with
+the call and the callee's signature unfolded as the Core term has them, and drop the fact. -/
+partial def instantiateEffects : TacticM Unit := withMainContext do
+  for decl in ← getLCtx do
+    if decl.isImplementationDetail then continue
+    let ty ← instantiateMVars decl.type
+    let some (_, lhs, _) := ty.eq? | continue
+    unless lhs.isAppOfArity ``Millipede.Effect.call 7 do continue
+    let sigConsts := (lhs.getArg! 3).getUsedConstants.filter fun c =>
+      c.isStr && c.getString! == "sig"
+    let fact ← Term.exprToSyntax decl.toExpr
+    let call := mkIdent `__mp_core_call
+    let unfold ← simpArgs (#[``Millipede.Core.Ctx.call] ++ sigConsts)
+    evalTactic (← `(tactic| have $call:ident := Millipede.Effect.call_some $fact))
+    evalTactic (← `(tactic| simp only [$unfold,*, $(← simpArgs #[``Millipede.Data.toVal_u64,
+      ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize,
+      ``Millipede.Data.toVal_unit, ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat,
+      ``UInt8.toNat_toUInt64, ``Nat.reduceMod, ``Nat.reducePow, ``Millipede.Effect.bool_true,
+      ``Millipede.Effect.bool_false]),*] at $call:ident))
+    replaceMainGoal [← (← getMainGoal).clear decl.fvarId]
+    return ← instantiateEffects
+
 /-! ## Loops -/
 
 /-- The cell, by index into the cells before a loop, innermost first, at the root of a Core place
@@ -330,8 +353,14 @@ def loopStep : TacticM Bool := withMainContext do
   let (range, limit, init, body) := (runArgs[4]!, runArgs[5]!, runArgs[6]!, runArgs[7]!)
   -- the carried cells, in the order of their levels, which is the order the normal form carries
   let writes := (termWrites cells 1 loopArgs[4]!).eraseDups.toArray.qsort (· > ·)
-  let count ← carriedCount β writes.size
-  unless count == writes.size do
+  -- a loop of an effectful function that calls the world carries the world too, last
+  let effects ← withLocalDeclD `s β fun s => do
+    let count ← carriedCount β (writes.size + 1)
+    unless count == writes.size + 1 do return false
+    let some last := (← carriedParts s count).back? | return false
+    isDefEq (← inferType last) (mkConst ``Millipede.World)
+  let count ← carriedCount β (if effects then writes.size + 1 else writes.size)
+  unless count == writes.size + (if effects then 1 else 0) do
     throwError "the normal form's loop carries {count} variables and the Core loop writes \
       {writes.size} cells"
   let cellsOf ← withLocalDeclD `s β fun s => do
@@ -340,7 +369,10 @@ def loopStep : TacticM Bool := withMainContext do
     for (i, part) in writes.zip parts do
       cells' := cells'.set! i (← mkAppM ``Millipede.Data.toVal #[part])
     mkLambdaFVars #[s] (← mkListLit (mkConst ``Core.Val) cells'.toList)
-  let frame ← mkAppM ``Millipede.Loop.Frame.mk #[cellsOf, world]
+  let worldOf ← withLocalDeclD `s β fun s => do
+    let parts ← carriedParts s count
+    mkLambdaFVars #[s] (if effects then parts.back! else world)
+  let frame ← mkAppM ``Millipede.Loop.Frame.mk #[cellsOf, worldOf]
   let core ← mkAppM ``Millipede.Loop.CoreLoop.mk
     #[ctx, loopArgs[0]!, loopArgs[1]!, loopArgs[2]!, loopArgs[4]!]
   let nf ← mkAppM ``Millipede.Loop.NfLoop.mk #[range, limit, init, body]
@@ -484,6 +516,8 @@ def introStep : TacticM Unit := do
 /-- Prove the main goal by symbolic evaluation, within `fuel` splits. -/
 partial def drive (fuel : Nat) : TacticM Unit := do
   if fuel == 0 then throwError "the symbolic evaluation took too many steps"
+  if mp.eval.trace.get (← getOptions) then
+    IO.eprintln s!"mp_eval drives:\n{← ppGoal (← getMainGoal)}"
   if ← isStepsGoal then introStep
   let nf ← simpArgs nfLemmas
   let core ← simpArgs coreLemmas
@@ -493,6 +527,7 @@ partial def drive (fuel : Nat) : TacticM Unit := do
   splitHyps
   evalTactic (← `(tactic| try subst_vars))
   instantiateCalls
+  instantiateEffects
   -- the Core term
   evalTactic (← `(tactic| try simp [$core,*, *]))
   if (← getGoals).isEmpty then return
@@ -510,12 +545,13 @@ partial def drive (fuel : Nat) : TacticM Unit := do
     return
   -- an index into a list written out takes each of its values in turn
   if let some (idx, len) ← findLiteralIndex then
-    let i ← Term.exprToSyntax idx
+    let i ← withMainContext (Term.exprToSyntax idx)
     -- the facts bound the index by the list's length, so it is one of the list's positions
     let cases ← (List.range (len - 1)).foldrM (init := ← `($i = $(quote (len - 1))))
       fun k acc => `($i = $(quote k) ∨ $acc)
     let hk := mkIdent `__mp_hk
-    evalTactic (← `(tactic| rcases (by omega : $cases) with $hk | $hk))
+    -- `omega` does not read an index of type `usize`, which `grind` does
+    evalTactic (← `(tactic| rcases (by first | omega | grind : $cases) with $hk | $hk))
     let mut goals := []
     for g in ← getGoals do
       setGoals [g]
@@ -575,6 +611,9 @@ partial def drive (fuel : Nat) : TacticM Unit := do
     | (simp_all [$close,*]; omega)
     | (simp_all [$close,*]; grind)
     | grind))
+
+/-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
+elab "mp_split_hyps" : tactic => splitHyps
 
 /-- `mp_eval` proves a goal about a Core term from facts about the normal form by symbolic
 evaluation. -/

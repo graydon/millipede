@@ -29,10 +29,10 @@ def buildInto (toolchain : Toolchain) (dir : System.FilePath) (test : Tests.E2E.
   | .ok built =>
     Emit.writeExecutableFile (dir / program.name) (ByteArray.mk built.executable.toArray)
     for (object, index) in built.objects.zip (List.range built.objects.length) do
-      Emit.writeObjectFile (dir / s!"{program.name}.{index}.o") object
+      Emit.writeObjectFile (dir / s!"{program.name}.{index}.o") object toolchain.objectFormat
     let ledger : Ledger.Ledger :=
       { program := program.name, executable := program.name, size := built.executable.length,
-        syscalls := [], cFunctions := [], models := Ledger.loaderModel :: Ledger.leanModels,
+        syscalls := [], cFunctions := [], models := Ledger.loaderModel toolchain.objectFormat.name :: Ledger.leanModels,
         theoremName := none, entryCode := toolchain.entryCode, stackBound := built.stackBound,
         instructionBound := built.stepBound.map toString,
         assumptions := ["the stack lies above the first page and below 2^47"] }

@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Object.Image
-public import Millipede.Core.Memory
 
 /-!
 # ELF writer
@@ -23,46 +22,7 @@ without an interpreter, which the kernel loads at an address of its choice.
 
 namespace Millipede.Elf
 
-open Millipede.Obj
-
-/-! ## Bytes -/
-
-/-- The little-endian bytes of the low `count` bytes of a number. -/
-def le (count value : Nat) : List UInt8 :=
-  Memory.natBytes value count
-
-/-- A signed number as 8 little-endian bytes in two's complement. -/
-def leInt64 (value : Int) : List UInt8 :=
-  le 8 (value % (2 ^ 64 : Int)).toNat
-
-/-- The smallest multiple of `align` at or above `pos`, where an alignment of zero means one. -/
-def alignUp (pos align : Nat) : Nat :=
-  if align ≤ 1 then pos else (pos + align - 1) / align * align
-
-/-- `count` zero bytes. -/
-def zeros (count : Nat) : List UInt8 :=
-  List.replicate count 0
-
-/-- The bytes of a name followed by the zero that ends it in a string table. -/
-def cString (name : String) : List UInt8 :=
-  name.toUTF8.toList ++ [0]
-
-/-- A string table and where each of its names starts. This is data. -/
-structure StringTable where
-  /-- the table's bytes, starting with the empty name -/
-  bytes : List UInt8
-  /-- the offset of each name in `bytes`, in the order the names were given -/
-  offsets : List Nat
-
-/-- The string table of a list of names, starting with the empty name as ELF requires. -/
-def StringTable.build (names : List String) : StringTable :=
-  names.foldl (fun (table : StringTable) (name : String) =>
-      { bytes := table.bytes ++ cString name, offsets := table.offsets ++ [table.bytes.length] })
-    { bytes := [0], offsets := [] }
-
-/-- The offset of the `index`-th name of a string table. -/
-def StringTable.offset (table : StringTable) (index : Nat) : Nat :=
-  table.offsets.getD index 0
+open Millipede.Obj Millipede.Bytes
 
 /-! ## ELF constants -/
 
@@ -364,32 +324,6 @@ theorem writeRelocatable_data (obj : Object) :
 
 /-! ## Executables -/
 
-/-- A segment placed in the file: the segment and the file offset of its bytes. This is data. -/
-structure PlacedSegment where
-  /-- the segment -/
-  segment : Segment
-  /-- the file offset of its bytes, congruent to its address modulo the page size -/
-  offset : Nat
-
-/-- The first file offset at or above `pos` that is congruent to `vaddr` modulo the page size. -/
-def congruentOffset (pos vaddr : Nat) : Nat :=
-  let candidate : Nat := pos / pageSize * pageSize + vaddr % pageSize
-  if pos ≤ candidate then candidate else candidate + pageSize
-
-/-- Place segments one after another from `pos`, each at a file offset congruent to its address. -/
-def placeSegments (pos : Nat) : List Segment → List PlacedSegment
-  | [] => []
-  | segment :: rest =>
-    let offset : Nat := congruentOffset pos segment.vaddr
-    { segment := segment, offset := offset } :: placeSegments (offset + segment.bytes.length) rest
-
-/-- The bytes of placed segments from `pos`, with the padding before each. -/
-def segmentBodies (pos : Nat) : List PlacedSegment → List UInt8
-  | [] => []
-  | placed :: rest =>
-    zeros (placed.offset - pos) ++ placed.segment.bytes ++
-      segmentBodies (placed.offset + placed.segment.bytes.length) rest
-
 /-- The program header type of a loadable segment, `PT_LOAD`. -/
 def ptLoad : Nat := 1
 
@@ -410,7 +344,7 @@ def stackHeaderBytes : List UInt8 :=
 def executableBytes (image : Image) : List UInt8 :=
   let phnum : Nat := image.segments.length + 1
   let headersEnd : Nat := fileHeaderSize + phnum * programHeaderSize
-  let placed : List PlacedSegment := placeSegments headersEnd image.segments
+  let placed : List PlacedSegment := placeSegments pageSize headersEnd image.segments
   let header : FileHeader :=
     { fileType := if image.positionIndependent then 3 else 2, machine := image.machine,
       entry := image.entry,

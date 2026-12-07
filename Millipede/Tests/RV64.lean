@@ -43,7 +43,7 @@ source runs, giving the run and the build. -/
 def machineRun (program : TestProgram) : Option (MachineRun.Run × Link.Build) := do
   let units ← (program.unitsFor RV64.linuxToolchain).toOption
   let built ← (Link.linkUnits RV64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load .riscv64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .riscv64 loadConfig built.executable).toOption
   let env : RV64.MachEnv := RV64.machEnv zeroOracle loaded
   return (MachineRun.runMachine (machine env) 10000 (RV64.startState loaded) loadConfig.stackTop 0,
     built)

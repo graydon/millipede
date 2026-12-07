@@ -5,10 +5,10 @@ public import Millipede.Core.Cost
 public import Millipede.Compile.LinSyntax
 public import Millipede.Compile.Syscall
 public import Millipede.Compile.Abi
-public import Millipede.Object.Loader
-public import Millipede.Object.Link
+public import Millipede.Object.ElfLoad
 public import Millipede.Link.Simulation
 public import Millipede.Backend.Machine
+public import Millipede.Backend.Os
 
 /-!
 # Targets
@@ -23,35 +23,6 @@ and `Link.linkUnits` take only the toolchain. `Millipede.Target.Target` lists th
 
 namespace Millipede
 
-/-- A target's object format: its object and executable writers, linker and loader. This is data. -/
-structure ObjectFormat where
-  /-- the bytes of a relocatable object file -/
-  writeObject : Obj.Object → List UInt8
-  /-- the image that linking objects in order gives, or a message saying why they do not link -/
-  link : List Obj.Object → Linker.LinkOptions → Except String Obj.Image
-  /-- the bytes of an executable file for an image -/
-  writeExecutable : Obj.Image → List UInt8
-  /-- the state the operating system starts an executable in, or a message saying why it
-  refuses the file; this is the trusted loader model -/
-  load : Loader.LoadConfig → List UInt8 → Except String Loader.Loaded
-
-/-- Whether the numbers of an image fit the fields of the ELF executable written for it. -/
-def imageFits (image : Obj.Image) : Bool :=
-  decide (image.entry < 2 ^ 64) && decide (image.segments.length + 1 < 2 ^ 16) &&
-    image.segments.all fun segment => decide (segment.vaddr < 2 ^ 64) &&
-      decide (segment.memSize < 2 ^ 64) && decide (segment.bytes.length < 2 ^ 47)
-
-/-- The object format of Linux on a machine: ELF64 files, Millipede's linker, which refuses an
-image that does not fit an ELF executable, and the loader model of Linux. -/
-def ObjectFormat.elf (machine : Obj.Machine) : ObjectFormat where
-  writeObject := Elf.relocatableBytes
-  link objects opts := do
-    let image ← Linker.link objects { opts with machine }
-    if !imageFits image then throw "link: the image does not fit the fields of an executable"
-    return image
-  writeExecutable := Elf.executableBytes
-  load := Loader.load machine
-
 /-- What the reactor needs of a program: `init`, `step` and the root's size. This is data. -/
 structure ReactorStub where
   /-- the symbol of `init` -/
@@ -60,18 +31,6 @@ structure ReactorStub where
   step : String
   /-- the size of the root in bytes -/
   rootBytes : Nat
-
-/-- Whether `SyscallSpec.linux` agrees with Core's view of a system call of `number` made at
-`sig`: `read`, number 0, writes its one exclusive byte slice and `write`, number 1, reads its one
-shared byte slice, each passed as the second and third of three argument words, and every other
-call passes no slice. The compile refuses a system call for which this fails. -/
-def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig) : Bool :=
-  match Lower.Convention.ofSig width sig with
-  | .error _ => true
-  | .ok conv =>
-    if (number == 0 || number == 1) && conv.argWords == 3 then
-      Lower.sliceSlots 0 sig.params conv.params == [(1, number == 0)]
-    else (Lower.sliceSlots 0 sig.params conv.params).isEmpty
 
 /-- The data the compiler runs for one target. This is data, one value per target. -/
 structure Toolchain where
@@ -94,8 +53,8 @@ structure Toolchain where
   frameBytes : Lin.Fn (Lin.Loc Reg) → Nat
   /-- the object format, linker and loader -/
   objectFormat : ObjectFormat
-  /-- the symbol where execution starts -/
-  entrySymbol : String
+  /-- the operating system, which names the symbol where execution starts -/
+  os : Os
   /-- the object that defines `entrySymbol`, the reactor: code that keeps the root in its frame,
   sets it to zero, calls `init` on it and then calls `step` on it forever -/
   entryStub : ReactorStub → Except String Obj.Object
@@ -112,6 +71,9 @@ structure Toolchain where
   exits : ExternCall → Bool
   /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
   entryCode : String
+
+/-- The symbol where execution starts. -/
+abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String := toolchain.os.entrySymbol
 
 /-- The trusted model of a machine, each of whose steps is one instruction. This is data. -/
 structure MachineModel where
@@ -136,12 +98,6 @@ namespace Backend
 instructions, `words` the most words of any type the function names, and each call 128 more. -/
 def costModel (words : Nat) : Core.CostModel :=
   { node := fun _ _ => 64 + 16 * words, entry := 128 }
-
-/-- Whether an extern call ends the process on Linux. -/
-def linuxExits (call : ExternCall) : Bool :=
-  match call.name with
-  | .syscall number => linuxSyscallExits number
-  | .cfn _ => false
 
 /-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=

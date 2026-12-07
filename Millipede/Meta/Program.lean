@@ -62,9 +62,15 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
     | _ => toString name
   -- `f.sig` marks this module as the extern's, so that an importer keeps its record
   liftTermElabM (addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr sig) (expose := true))
-  modifyEnv fun env => declExt.addEntry env
+  let decl : FnDecl :=
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
       effectful := true }
+  modifyEnv fun env => declExt.addEntry env decl
+  -- the triple of a call, which callers' specifications read: one event of the extern's name
+  if let some (some (stmt, proof), _) ← liftTermElabM (externTriple name decl) then
+    let tripleName := rootIdent (name ++ `triple)
+    withStdWP <| elabGenerated (← `(public theorem $tripleName : $stmt := $proof))
+      [name ++ `triple]
 
 @[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
   let sym := stx[3].isStrLit?.getD ""
