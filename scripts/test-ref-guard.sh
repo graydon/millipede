@@ -17,7 +17,7 @@ git clone -q "$root" "$work/repo"
 mkdir -p "$work/guard/scripts/lib"
 cp -r "$root/scripts/githooks" "$work/guard/scripts/"
 cp "$root/scripts/precommit-modularity.sh" "$work/guard/scripts/"
-cp "$root/scripts/lib/modularity-patterns.sh" "$root/scripts/lib/lakefile-roots.pl" "$work/guard/scripts/lib/"
+cp "$root/scripts/lib/modularity-patterns.sh" "$root/scripts/lib/lakefile-roots.pl" "$root/scripts/lib/lean-code.pl" "$work/guard/scripts/lib/"
 seed=${1:-}
 [ "$seed" = "--seed" ] && rm -f "$work/guard/scripts/githooks/reference-transaction"
 cd "$work/repo"

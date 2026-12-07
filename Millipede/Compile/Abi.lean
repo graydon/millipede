@@ -10,7 +10,8 @@ signature alone, so an edit of a body never changes how the function is called. 
 on both sides of every call, and the stages after `lower` see only lists of words.
 
 A scalar or a reference is one word, a slice is its pointer and then its length, and `Unit` takes
-no word. A structure, array or enum passed by value is one word holding its bytes, little-endian,
+no word. A scalar wider than a word, a `UInt64` on a 32-bit target, is two words, its low word
+first, as C passes it, so a scalar takes as many words as its bytes fill. A structure, array or enum passed by value is one word holding its bytes, little-endian,
 and a wider one is refused, so the caller passes it by reference. A result of at most two words
 returns in result words, lowest bytes first, and a wider one goes through a hidden pointer that the
 caller passes as the first argument word and the callee returns, as the C convention does.
@@ -32,6 +33,9 @@ inductive ParamClass where
   | ref
   /-- a slice, as two words, its address and its length -/
   | slice
+  /-- a scalar wider than one word, as two words, its low word first; a scalar is at most two
+  words wide on every target -/
+  | wide
   deriving DecidableEq, Repr, Inhabited
 
 /-- How the result crosses a call. This is data. -/
@@ -59,6 +63,7 @@ def ParamClass.wordCount : ParamClass → Nat
   | .word _ => 1
   | .ref => 1
   | .slice => 2
+  | .wide => 2
 
 /-- The number of result words a result of a class returns. -/
 def ResultClass.wordCount : ResultClass → Nat
@@ -92,7 +97,7 @@ naming the parameter. -/
 def ParamClass.ofTy (width : Width) (index : Nat) (ty : Ty) : Except String ParamClass :=
   match ty with
   | .unit => .ok .none
-  | .scalar s => .ok (.word (s.bytes width))
+  | .scalar s => .ok (if s.bytes width ≤ width.bytes then .word (s.bytes width) else .wide)
   | .ref _ target =>
     if Ty.holdsRef target then
       .error s!"parameter {index}: a reference to a value that holds a reference is not allowed"

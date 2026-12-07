@@ -31,7 +31,7 @@ def Convention.argBytes (width : Width) (conv : Convention) : List Nat :=
       | .none => []
       | .word bytes => [bytes]
       | .ref => [width.bytes]
-      | .slice => [width.bytes, width.bytes]
+      | .slice | .wide => [width.bytes, width.bytes]
 
 /-- The buffers the parameters of types `tys` and classes `classes` pass, when their first
 argument word has index `index` among the argument words `words`. -/

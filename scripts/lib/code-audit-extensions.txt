@@ -2,7 +2,11 @@
 # line, which scripts/lib/Statements.lean reads on its standard input when it audits the library's
 # code (scripts/lib/meta-audit.sh passes this file). They are those the library, its examples and
 # its tests use: they record plain declarations, their equations, compiled code and documentation,
-# instances, simp and grind sets, one-line tactic macros, and the registries of the `mp` commands.
+# instances, simp and grind sets, and the registries of the `mp` commands. No macro, syntax,
+# parser, elaborator or `meta` declaration is among them (`Lean.Elab.macroAttribute`,
+# `Lean.Parser.parserExtension` and the `meta` marks of `Lean.declMetaExt` and `Lean.metaExt` were
+# removed when the proofs' tactic macros moved to Millipede/Meta/ProofTactics.lean): the audit
+# exempts the modules of Millipede/Meta/, which may write them, and refuses them in every other.
 # Any other extension a module writes is refused, which is how a simplification procedure, an
 # elaborator attribute, a load-time initializer or any other registry write is found, whatever it
 # is called. A name is added here only for a kind of declaration that runs no code at elaboration
@@ -23,7 +27,6 @@ Lean.declRangeExt
 Lean.defeqAttr
 Lean.deprecatedModuleExt
 Lean.docStringExt
-Lean.Elab.macroAttribute
 Lean.Elab.Structural.eqnInfoExt
 Lean.Elab.Term.elabAsElim
 Lean.IR.declMapExt
@@ -38,7 +41,6 @@ Lean.Meta.Match.Extension.extension
 Lean.Meta.simpExtension
 Lean.noConfusionExt
 Lean.noncomputableExt
-Lean.Parser.parserExtension
 Lean.projectionFnInfoExt
 Lean.protectedExt
 Millipede.Meta.contractExt
@@ -51,8 +53,6 @@ _private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCache
 _private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt
 _private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt
 _private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt
-_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt
-_private.Lean.Compiler.MetaAttr.0.Lean.metaExt
 _private.Lean.Compiler.ModPkgExt.0.Lean.modPkgExt
 _private.Lean.DocString.Extension.0.Lean.inheritDocStringExt
 _private.Lean.DocString.Extension.0.Lean.moduleDocExt
