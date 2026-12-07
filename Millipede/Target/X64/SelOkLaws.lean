@@ -68,7 +68,7 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
     step env state = exec env state (codeAddr placement asm (pc + 1)) expected := by
   obtain ⟨bytes, code⟩ := assembledAt placed
   exact X64.step_at (asm.layout_of_holds instrs (assemble_holds instrs asm code.assembled))
-    code.patched code.placed code.noWrap hrun hrip hget hnotLabel hreloc hexp
+    code.patched code.placed hrun hrip hget hnotLabel hreloc hexp
 
 /-- The index of a label in a list of instructions is where it first is. -/
 theorem labelIndex_eq (code : List Instr) (l : Nat) :

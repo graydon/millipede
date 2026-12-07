@@ -3,6 +3,7 @@ module
 public import Millipede.Target.X64.Asm
 public import Millipede.Target.X64.Sem
 public import Millipede.Target.X64.RoundTrip
+public import Millipede.Target.X64.SelectCorrect
 
 /-!
 # The layout of assembled code
@@ -24,40 +25,30 @@ theorem readBytes_add (mem : Memory) (addr count more : Nat) :
       mem.readBytes addr count ++ mem.readBytes (addr + count) more := by
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
-/-- What placed code is: its bytes in memory at `base`, executable, below the end of the address
-space. This is proof-only evidence. -/
-structure Placed (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List UInt8) : Prop where
-  /-- the bytes are in memory at `base` -/
-  bytesAt : mem.readBytes base bytes.length = bytes
-  /-- the machine may fetch them -/
-  fetchable : executable env base bytes.length = true
-  /-- they end below `2^64` -/
-  noWrap : base + bytes.length < 2 ^ 64
-
 /-- The machine fetches from placed code, at an offset that holds the encoding of a machine
 instruction, that instruction. The proof reads the bytes at `rip`, which start with the encoding,
 and decodes them by the round trip; the bytes there are executable because the whole code is. -/
-theorem fetch_at (env : MachEnv) (state : MachState) (base offset : Nat) (bytes enc : List UInt8)
-    (instr : MachInstr) (placed : Placed env state.mem base bytes)
-    (hrip : state.rip = BitVec.ofNat 64 (base + offset)) (henc : encode instr = some enc)
+theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat) (bytes enc : List UInt8)
+    (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
+    (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset)) (henc : encode instr = some enc)
     (hlen : enc.length ≤ maxInstrLength) (hfit : offset + enc.length ≤ bytes.length)
     (hslice : (bytes.drop offset).take enc.length = enc) :
     fetch env state = some { instr, length := enc.length } := by
-  have hripNat : state.rip.toNat = base + offset := by
+  have hripNat : state.rip.toNat = placement.codeBase + offset := by
     rw [hrip, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := placed.noWrap; omega)]
   -- the bytes from the offset are the encoding, since each byte of the code is at its address
-  have hencAt : state.mem.readBytes (base + offset) enc.length = enc := by
+  have hencAt : state.mem.readBytes (placement.codeBase + offset) enc.length = enc := by
     refine Eq.trans (List.ext_getElem (by simp [Memory.readBytes]; omega) fun i h1 _ => ?_) hslice
     have := congrArg (·[offset + i]?) placed.bytesAt
     simp only [Memory.readBytes, List.length_map, List.length_range] at h1
     simpa [Memory.readBytes, Nat.add_assoc, show offset + i < bytes.length by omega] using this
-  have hread : state.mem.readBytes (base + offset) maxInstrLength =
-      enc ++ state.mem.readBytes (base + offset + enc.length) (maxInstrLength - enc.length) := by
+  have hread : state.mem.readBytes (placement.codeBase + offset) maxInstrLength =
+      enc ++ state.mem.readBytes (placement.codeBase + offset + enc.length) (maxInstrLength - enc.length) := by
     rw [show maxInstrLength = enc.length + (maxInstrLength - enc.length) by omega, readBytes_add,
       hencAt]
     simp
   -- the encoding's bytes are executable, as the whole code is
-  have hexec : executable env (base + offset) enc.length = true := by
+  have hexec : executable env (placement.codeBase + offset) enc.length = true := by
     have fetchable := placed.fetchable
     simp only [executable, List.all_eq_true, List.mem_range] at fetchable ⊢
     intro i hi

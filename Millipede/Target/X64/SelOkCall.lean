@@ -92,22 +92,16 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
   have stepped := callAt_step ⟨placed, hget, hrip, hrun, hsym⟩
   rw [← toNat_sub_eight room] at writable
   rw [show cEntryAt env addr = none by simpa [target] using hc, push_eq _ hsp writable] at stepped
-  have held : (stored (state.setReg .rsp (sp - 8)) 8 (sp - 8).toNat
-      (codeAddr placement asm (i + 1))).regs .rsp = some (sp - 8) := by
-    simp [stored, MachState.markBytes, MachState.setReg]
-  refine ⟨_, stepped, rfl, held, ?_, fun r hr => ?_, fun a ha => ?_, rfl, fun a => ?_, rfl, hrun⟩
-  · -- the return address is the word at the new `rsp`
-    change MachState.load (stored (state.setReg .rsp (sp - 8)) 8 (sp - 8).toNat
-      (codeAddr placement asm (i + 1))) 8 (slotMem 0) = _
-    simp only [MachState.load, addr_rsp held (offset := 0) (by omega), Nat.add_zero,
-      Option.bind_eq_bind, Option.bind_some]
-    rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) (addr := (sp - 8).toNat) _ writable]; rfl
-  · have : r ≠ .rsp := (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r
-      (List.mem_append.mpr hr)
-    simp [stored, MachState.markBytes, MachState.setReg, this]
+  obtain ⟨-, -, -, undef, regs, held, bytes⟩ :=
+    calleeEntry_facts state sp (codeAddr placement asm (i + 1)) addr
+  refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_, fun r hr => regs r ?_,
+    fun a ha => bytes a ?_, rfl, undef defined, rfl, hrun⟩
+  · rw [rspMem, load_at_rsp held (by omega), calleeEntry_loadAt]
+    simp only [Nat.add_zero]
+    rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) _ writable]; rfl
+  · exact (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r (List.mem_append.mpr hr)
   · simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
-    exact SelTarget.writeNat_bytes_apart _ _ (by simp; omega)
-  · simp [stored, MachState.markBytes, MachState.setReg, defined]
+    rw [toNat_sub_eight room]; omega
 
 /-! ## A call of C -/
 
