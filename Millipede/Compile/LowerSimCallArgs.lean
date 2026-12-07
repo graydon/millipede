@@ -245,11 +245,8 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
           readable }
       refine ⟨fst₂, found.reach.seq reach, found.fresh.trans (fresh.mono grows.slots),
         fun op h n e => by simp at h; subst h; cases e; omega, bytes, enc, len, ?_⟩
-      · have lt := bytesToNat_lt bytes
-        have : (256 : Nat) ^ bytes.length ≤ 2 ^ 64 := by
-          rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
-          exact Nat.pow_le_pow_right (by decide) (by omega)
-        simp [slotEq, read, pow, Nat.mod_eq_of_lt (by omega : Layout.bytesToNat bytes < 2 ^ 64)]
+      · rw [← read]
+        simp [slotEq, pow, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ small)]
     | none | pair _ => simp at rest
   · -- a reference is the address of its target's home
     simp only [argWords, M.bind_ok, M.pure_ok] at lowered
@@ -259,11 +256,8 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     cases v <;> simp only [wordOf, reduceCtorEq] at word
     rename_i path
     unfold refAddr at word
-    split at word
-    · next home hh =>
-      split at word <;> cases word
-      next cond => exact ⟨home, hh, cond.1, cond.2, by simp [opWord]⟩
-    · cases word
+    split at word <;> (try split at word) <;> cases word
+    rename_i home hh cond; exact ⟨home, hh, cond.1, cond.2, by simp [opWord]⟩
   · -- a slice is the address of its first element and its length
     simp only [argWords, M.bind_ok] at lowered
     obtain ⟨⟨srcCode, src, ty'⟩, mid, srcOk, rest⟩ := lowered

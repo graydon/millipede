@@ -387,12 +387,9 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
   simp only [Sig.syscallForm, Bool.and_eq_true, List.all_eq_true] at form
   obtain ⟨paramsOk, -⟩ := ofSig_parts convOk
   obtain ⟨params, res⟩ := conv
-  have noHidden : ∀ bytes, res ≠ .hidden bytes := by
-    rcases resultCls with ⟨rfl, -⟩ | ⟨_, -, rfl, -⟩ <;> simp
-  have wordsEq : paramWords ⟨params, res⟩ ws = ws := by
-    unfold paramWords; split <;> simp_all
-  have hiddenNone : hiddenSpan ⟨params, res⟩ ws = none := by
-    simp only [hiddenSpan]; split <;> simp_all
+  have ⟨wordsEq, hiddenNone⟩ : paramWords ⟨params, res⟩ ws = ws ∧
+      hiddenSpan ⟨params, res⟩ ws = none := by
+    rcases resultCls with ⟨rfl, -⟩ | ⟨_, -, rfl, -⟩ <;> simp [paramWords, hiddenSpan]
   have spansEq : (callView width sig ⟨params, res⟩ passed ws mem).spans =
       (argsView width mem params sig.params passed ws).spans := by
     simp [callView, wordsEq, hiddenNone]
