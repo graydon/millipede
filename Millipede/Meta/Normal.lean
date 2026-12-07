@@ -141,10 +141,11 @@ partial def nfExp : Ex → MetaM NfTerm
     match ty with
     | .arr .. => return { term := ← `(#v[$ts,*]), action }
     | .pair .. => return { term := ← `(($(ts[0]!), $(ts[1]!))), action }
-    | .struct decl _ =>
-      -- a value with ghost data is built by its checked constructor
-      if let some t ← ghostBuild? decl ts then return .act (← `((← $t:term)))
-      return { term := ← `(($(mkCIdent (decl ++ `mk)) $ts*)), action }
+    | .struct head _ =>
+      -- a value with ghost data is built by its checked constructor, at the type's indices
+      if let some t ← ghostBuild? head.decl ts then
+        return .act (← `((← ($t:term : Option $(← ty.lean)))))
+      return { term := ← `(($(mkCIdent (head.decl ++ `mk)) $ts*)), action }
     | _ => throwError "no normal form for a value of type {ty.display}"
   | .call fn _ _ args _ => do
     let args ← args.mapM nfExp
@@ -163,9 +164,19 @@ partial def nfExp : Ex → MetaM NfTerm
       | .enum _ ctors => ctors.any fun (c, p) => c == ctor && p.isSome
       | _ => true
     if !hasField then return .pure (mkCIdent ctor)
+    -- a constructor of several fields takes them one by one
+    if let .mk pty args := payload then
+      if (ctorFields? ctor pty).isSome then
+        let args ← args.mapM nfExp
+        let ts := args.map (·.term) |>.toArray
+        return { term := ← `(($(mkCIdent ctor) $ts*)), action := args.any (·.action) }
     let p ← nfExp payload
     return { p with term := ← `(($(mkCIdent ctor) $p.term)) }
   | .borrow _ p => nfRead p
+  | .proj e _ fname _ => do
+    let a ← nfExp e
+    return { a with term := ← `(($a.term).$(mkIdent fname):ident) }
+  | .replace .. => throwError "`replace` is the right side of a `let`"
 
 /-- The normal form of reading a place. -/
 partial def nfRead : Pl → MetaM NfTerm
@@ -247,7 +258,8 @@ partial def Ex.lent : Ex → List (Name × Nat)
   | .borrow true p => [p.root]
   | .call _ _ _ args _ | .mk _ args => args.flatMap Ex.lent
   | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.lent ++ b.lent
-  | .un _ _ _ a | .minLit a _ _ | .ctor _ _ _ a => a.lent
+  | .un _ _ _ a | .minLit a _ _ | .ctor _ _ _ a | .proj a .. => a.lent
+  | .replace p e => p.root :: e.lent
   | .ite c a b _ => c.lent ++ a.lent ++ b.lent
   | _ => []
 
@@ -305,6 +317,16 @@ def restoreCarried (carried : Array Ident) (s : Term) (declare : Bool) :
   (carried.zip parts).mapM fun (x, v) =>
     if declare then `(doElem| let mut $x:ident := $v) else `(doElem| $x:ident := $v)
 
+/-- The fields an arm reads out of its payload `id` of several fields, by position, with the
+names they are bound to, and the arm's block after those reads. -/
+def payloadReads (id : Nat) : List St → List (Nat × Name) × List St
+  | st@(.letDecl _ x _ _ (.read (.field (.var pid ..) k ..))) :: rest =>
+    if pid == id then
+      let (named, body) := payloadReads id rest
+      ((k, x) :: named, body)
+    else ([], st :: rest)
+  | body => ([], body)
+
 mutual
 
 /-- The normal form of a block, as the elements of a `do` sequence. A block in tail position
@@ -356,6 +378,12 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
   | .letDecl _ name ty mutable (.call fn _ sig args _) =>
     if exclusiveCount sig > 0 then nfCallStmt ctx (some (name, ty, mutable)) fn sig args
     else nfLet name ty mutable (.call fn (.fn "") sig args ty)
+  | .letDecl _ name ty _ (.replace p rhs) => do
+    -- the old value, then the place's root with the new one
+    let old ← nfRead p
+    let (root, v) ← nfUpdate p (← nfExp rhs).term
+    return #[← `(doElem| let $(mkIdent name):ident : $(← ty.lean) := $old.term),
+      ← `(doElem| $(mkIdent root):ident := $v)]
   | .letDecl _ name ty mutable rhs => nfLet name ty mutable rhs
   | .assign p rhs => do
     let r ← nfExp rhs
@@ -396,17 +424,27 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
   | .matchEnum scrut arms => do
     let sc ← nfExp scrut
     let pats ← arms.toArray.mapM fun
-      | .mk ctor _ name? payloadTy _ => do
+      | .mk ctor id name? payloadTy body => do
         let hasField := match scrut.ty with
           | .enum _ ctors => ctors.any fun (c, p) => c == ctor && p.isSome
           | _ => true
-        let _ := payloadTy
         if !hasField then return (← `($(mkCIdent ctor):ident))
+        -- a payload of several fields binds each field the arm's first `let`s read out of it
+        if let some fields := ctorFields? ctor payloadTy then
+          let named := (payloadReads id body).1
+          let xs ← (List.range fields.length).toArray.mapM fun k =>
+            match named.lookup k with
+            | some x => pure (⟨(mkIdent x).raw⟩ : Term)
+            | none => `(_)
+          return ← `($(mkCIdent ctor):ident $xs*)
         let x : Term ← match name? with
           | some x => pure (mkIdent x)
           | none => `(_)
         `($(mkCIdent ctor):ident $x)
-    let rhss ← arms.toArray.mapM fun | .mk _ _ _ _ body => do mkDoSeq (← nfBlock ctx body)
+    let rhss ← arms.toArray.mapM fun
+      | .mk ctor id _ payloadTy body => do
+        let body := if (ctorFields? ctor payloadTy).isSome then (payloadReads id body).2 else body
+        mkDoSeq (← nfBlock ctx body)
     return #[← `(doElem| match $sc.term:term with $[| $pats => $rhss]*)]
   | .switch scrut cases dflt => do
     let sc ← nfExp scrut

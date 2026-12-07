@@ -4,16 +4,21 @@ public import Millipede.Meta.Command
 public meta import Millipede.Meta.Command
 
 /-!
-# `deriving Data`
+# `deriving Data` and `deriving Linear`
 
 `deriving Data` makes a Lean structure or enum usable in Millipede. It gives the type an instance
 of `Data`, whose Core type lists the structure's fields in declaration order, or the enum's
 constructors with their payloads, and whose encoding gives a structure's fields or an enum's tag
-and payload. It also proves `T.layout_ty`, which says that the instance's Core type is the type
-that `mp def` gives values of `T` in Core terms, so the compiler lays them out by the type the
-encoding is made for. A field whose type is a proposition is ghost data, which the instance leaves
-out, and a structure with ghost data also gets its checked constructor `T.mk?`, as
-`Millipede/Meta/Ghost.lean` describes.
+and payload. The payload of a constructor of several fields is the structure of those fields. It
+also proves `T.layout_ty`, which says that the instance's Core type is the type that `mp def`
+gives values of `T` in Core terms, so the compiler lays them out by the type the encoding is made
+for. A type with parameters gets one instance for every value of them, because its parameters are
+indices that its Core type does not depend on. A field whose type is a proposition is ghost data,
+which the instance leaves out, and a structure with ghost data also gets its checked constructor
+`T.mk?`, as `Millipede/Meta/Ghost.lean` describes.
+
+`deriving Linear, Data` declares the type linear: `Linear` comes first, so the `Data` instance
+made after it sets the `linear` flag of the Core type.
 -/
 
 @[expose] public meta section
@@ -22,60 +27,74 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 
+/-- What an instance for the type `decl` is stated over: the type's parameters as implicit
+binders, and the type applied to them. -/
+structure InstanceHead where
+  /-- the parameters, as implicit binders -/
+  binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder)
+  /-- the type applied to its parameters -/
+  self : Term
+
+/-- The parameters of the type `decl` as binders, and the type applied to them, for `k` to read
+with the parameters in scope. -/
+def withInstanceHead {α : Type} (decl : Name) (k : InstanceHead → Array Expr → TermElabM α) :
+    TermElabM α :=
+  withTypeParams decl fun params self => do
+    let binders ← params.mapM fun p => do
+      `(bracketedBinder| {$(mkIdent (← p.fvarId!.getUserName)) : $(← PrettyPrinter.delab (← inferType p))})
+    k { binders, self := ← PrettyPrinter.delab self } params
+
 /-- The `Data` instance of a structure: its fields in order. -/
 def structDataInstance (decl : Name) : CommandElabM Unit := do
-  let env ← getEnv
-  -- ghost data takes no space and has no value
-  let fields ← liftTermElabM <| (getStructureFields env decl).filterM fun f =>
-    return !(← isGhostField decl f)
   let x := mkIdent `x
-  let (tys, vals) ← liftTermElabM do
-    let tys ← fields.mapM fun f => do
-      let proj ← getConstInfo (decl ++ f)
-      let t ← PrettyPrinter.delab proj.type.bindingBody!
-      `(Millipede.Data.ty $t)
-    let vals ← fields.mapM fun f => `(Millipede.Data.toVal ($x).$(mkIdent f):ident)
-    return (tys, vals)
-  elabCommand (← `(public instance : Millipede.Data $(mkCIdent decl) where
-    ty := Millipede.Core.Ty.struct (Millipede.Core.TyList.ofList [$tys,*]) false
+  let (head, tys, vals, linear) ← liftTermElabM <| withInstanceHead decl fun head _ => do
+    let fields ← structFieldTypes decl
+    let tys ← fields.mapM fun (_, t) => do `(Millipede.Data.ty $(← PrettyPrinter.delab t))
+    let vals ← fields.mapM fun (f, _) => `(Millipede.Data.toVal ($x).$(mkIdent f):ident)
+    return (head, tys.toArray, vals.toArray, quote (← linearDecl decl))
+  let (binders, self) := (head.binders, head.self)
+  elabCommand (← `(public instance $(mkIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
+    ty := Millipede.Core.Ty.struct (Millipede.Core.TyList.ofList [$tys,*]) $linear
     toVal $x:ident := Millipede.Core.Val.agg [$vals,*]))
   -- the encoding as a rewrite rule, which the proofs of `f.denote_eq` use
-  elabCommand (← `(@[simp] public theorem $(mkIdent (decl ++ `toVal_eq)) ($x : $(mkCIdent decl)) :
-      Millipede.Data.toVal $x = Millipede.Core.Val.agg [$vals,*] := (rfl)))
+  elabCommand (← `(@[simp] public theorem $(mkIdent (decl ++ `toVal_eq)) $binders*
+      ($x : $self) : Millipede.Data.toVal $x = Millipede.Core.Val.agg [$vals,*] := (rfl)))
 
 /-- The `Data` instance of an enum: its constructors' payloads in order, `Unit` for a constructor
-without a field, and each value as its constructor's tag with its payload. -/
-def enumDataInstance (decl : Name) (ctors : List Name) : CommandElabM Unit := do
-  let (tys, pats, vals) ← liftTermElabM do
-    let mut tys := #[]
-    let mut pats := #[]
-    let mut vals := #[]
-    for (ctor, tag) in ctors.zipIdx do
-      let info ← getConstInfoCtor ctor
-      if info.numFields == 0 then
-        tys := tys.push (← `(Millipede.Core.Ty.unit))
-        pats := pats.push (← `($(mkCIdent ctor):ident))
-        vals := vals.push (← `(Millipede.Core.Val.enum $(quote tag) Millipede.Core.Val.unit))
-      else
-        let t ← PrettyPrinter.delab info.type.bindingDomain!
-        tys := tys.push (← `(Millipede.Data.ty $t))
-        pats := pats.push (← `($(mkCIdent ctor):ident p))
-        vals := vals.push (← `(Millipede.Core.Val.enum $(quote tag) (Millipede.Data.toVal p)))
-    return (tys, pats, vals)
-  elabCommand (← `(public instance : Millipede.Data $(mkCIdent decl) where
-    ty := Millipede.Core.Ty.enum (Millipede.Core.TyList.ofList [$tys,*]) false
+without a field and the structure of the fields for one with several, and each value as its
+constructor's tag with its payload. -/
+def enumDataInstance (decl : Name) : CommandElabM Unit := do
+  let (head, ctors, linear) ← liftTermElabM <| withInstanceHead decl fun head _ => do
+    let ctors ← (← ctorFieldTypes decl).mapM fun (ctor, fields) => do
+      let tys ← fields.mapM fun (_, t) => PrettyPrinter.delab t
+      let xs := (List.range fields.length).toArray.map fun k => mkIdent (.mkSimple s!"p{k}")
+      return (ctor, tys.toArray, xs)
+    return (head, ctors, quote (← linearDecl decl))
+  let (binders, self) := (head.binders, head.self)
+  let mut tys : Array Term := #[]
+  let mut pats : Array Term := #[]
+  let mut vals : Array Term := #[]
+  for ((ctor, fieldTys, xs), tag) in ctors.zipIdx do
+    let payloads ← xs.mapM fun x => `(Millipede.Data.toVal $x)
+    let fieldDatas ← fieldTys.mapM fun t => `(Millipede.Data.ty $t)
+    let (ty, payload) ← match fieldTys.size with
+      | 0 => pure (← `(Millipede.Core.Ty.unit), ← `(Millipede.Core.Val.unit))
+      | 1 => pure (fieldDatas[0]!, payloads[0]!)
+      | _ => pure (← `(Millipede.Core.Ty.struct (Millipede.Core.TyList.ofList [$fieldDatas,*]) false),
+          ← `(Millipede.Core.Val.agg [$payloads,*]))
+    tys := tys.push ty
+    pats := pats.push (← if xs.isEmpty then `(($(mkCIdent ctor) : $self))
+      else `(($(mkCIdent ctor) $xs* : $self)))
+    vals := vals.push (← `(Millipede.Core.Val.enum $(quote tag) $payload))
+  elabCommand (← `(public instance $(mkIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
+    ty := Millipede.Core.Ty.enum (Millipede.Core.TyList.ofList [$tys,*]) $linear
     toVal $[| $pats => $vals]*))
   -- the encoding of each constructor as a rewrite rule, which the proofs of `f.denote_eq` use
-  for ((pat, val), tag) in (pats.zip vals).zipIdx do
-    let hasField := pat.raw.getNumArgs > 0 && pat.raw.isOfKind ``Lean.Parser.Term.app
+  for (((_, fieldTys, xs), pat, val), tag) in (ctors.zip (pats.zip vals).toList).zipIdx do
     let thm := mkIdent (decl ++ Name.appendIndexAfter `toVal_eq tag)
-    if hasField then
-      let info ← getConstInfoCtor ctors[tag]!
-      let t ← liftTermElabM (PrettyPrinter.delab info.type.bindingDomain!)
-      elabCommand (← `(@[simp] public theorem $thm (p : $t) :
-          Millipede.Data.toVal ($pat) = $val := (rfl)))
-    else
-      elabCommand (← `(@[simp] public theorem $thm : Millipede.Data.toVal $pat = $val := (rfl)))
+    let fieldBinders ← (xs.zip fieldTys).mapM fun (x, t) => `(bracketedBinder| ($x : $t))
+    elabCommand (← `(@[simp] public theorem $thm $binders* $fieldBinders* :
+        Millipede.Data.toVal $pat = $val := (rfl)))
 
 /-- The entries that the attribute `grind` has added in this file, the newest first. -/
 def grindEntries (env : Environment) : List (ScopedEnvExtension.Entry Grind.Entry) :=
@@ -122,7 +141,7 @@ def ghostDeclarations (decl : Name) : CommandElabM Unit := do
     checkGhostTag field before (← getEnv)
 
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
-`mp def` uses. -/
+`mp def` uses, at every value of the type's parameters. -/
 def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
   -- the instance, its rewrite rules and a checked constructor are generated as commands, which a
   -- syntax extension could change, as it could the declarations of `mp def`
@@ -132,20 +151,37 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
     if isStructure env decl then
       structDataInstance decl
       ghostDeclarations decl
-    else if let some (.inductInfo ind) := env.find? decl then
-      enumDataInstance decl ind.ctors
+    else if let some (.inductInfo _) := env.find? decl then
+      enumDataInstance decl
     else
       return false
     -- the instance's Core type is the elaborator's
-    let mty ← liftTermElabM (mtyOfExpr (mkConst decl))
-    liftTermElabM do
-      let ty ← mkEq (← mkAppOptM ``Data.ty #[mkConst decl, none]) (toExpr mty.core)
-      let value ← mkEqRefl (toExpr mty.core)
+    liftTermElabM <| withTypeParams decl fun params self => do
+      let core := (← userTyOf { decl, linear := ← linearDecl decl }).core
+      let ty ← mkForallFVars params (← mkEq (← mkAppOptM ``Data.ty #[self, none]) (toExpr core))
+      let value ← mkLambdaFVars params (← mkEqRefl (toExpr core))
       let thm := decl ++ `layout_ty
       addDecl <| .thmDecl { name := thm, levelParams := [], type := ty, value }
       enableRealizationsForConst thm
   return true
 
+/-- Declare each of `decls` linear, for every value of its parameters. `Data` is derived after
+`Linear`, so that its instance knows the type is linear. -/
+def mkLinearInstances (decls : Array Name) : CommandElabM Bool := do
+  for decl in decls do
+    unless (← getEnv).find? decl matches some (.inductInfo _) do return false
+    let (head, hasData) ← liftTermElabM <| withInstanceHead decl fun head params => do
+      let self := mkAppN (mkConst decl) params
+      return (head, (← synthInstance? (← mkAppM ``Data #[self])).isSome)
+    if hasData then
+      throwError "`Linear` is derived before `Data`, as in `deriving Linear, Data`, so that the \
+        Core type of `{decl}` is linear"
+    let (binders, self) := (head.binders, head.self)
+    elabCommand (← `(public instance $(mkIdent (decl ++ `instLinear)):ident $binders* :
+      Millipede.Linear $self := ⟨⟩))
+  return true
+
 initialize registerDerivingHandler ``Data mkDataInstances
+initialize registerDerivingHandler ``Linear mkLinearInstances
 
 end Millipede.Meta

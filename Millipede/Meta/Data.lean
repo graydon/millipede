@@ -11,7 +11,8 @@ public import Millipede.Meta.Ops
 
 `Data α` says how a Lean type stands for a Core type: `Data.ty` is the Core type and
 `Data.toVal` gives the Core value of a Lean value. The scalars, `Unit`, `Arr`, `Result` and pairs
-have instances here, and `deriving Data` gives one to a structure.
+have instances here, and `deriving Data` gives one to a structure. `Linear α` marks a user type
+declared linear.
 
 `Agrees` relates the normal form of a function to a Core meaning. A meaning agrees with a normal
 form when, for every argument on which the normal form gives a result, the meaning gives the same
@@ -30,6 +31,10 @@ class Data (α : Type) where
   ty : Core.Ty
   /-- the Core value of a Lean value -/
   toVal : α → Core.Val
+
+/-- A user type declared linear, by `deriving Linear, Data`: each of its values is used exactly
+once, and its Core type has the `linear` flag set. -/
+class Linear (α : Type) : Prop
 
 instance : Data UInt64 := ⟨.u64, fun x => .u64 x.toNat⟩
 instance : Data UInt8 := ⟨.u8, fun x => .u8 x.toNat⟩
