@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimCallBack
+public import Millipede.Compile.LowerSimCallArgs
 import Millipede.Meta.ProofTactics
 
 /-!
