@@ -238,6 +238,14 @@ theorem offset_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOu
     offsets_getD asm instrs 0 _ (Nat.le_of_lt hlt), List.take_add_one, hget]
   simp
 
+/-- The address after an instruction is its address plus its size. -/
+theorem codeAddr_succ [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+    (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} (hget : instrs[i]? = some instr)
+    (placement : Placement) :
+    SelTarget.codeAddr placement out (i + 1) =
+      SelTarget.codeAddr placement out i + BitVec.ofNat 64 (asm.size instr) := by
+  simp only [SelTarget.codeAddr, offset_succ h hget, BitVec.ofNat_add_ofNat, Nat.add_assoc]
+
 /-- Every offset of an accepted function is a multiple of four. -/
 theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
     {out : AsmOut} (h : asm.assemble instrs = .ok out) (i : Nat) : out.offsets.getD i 0 % 4 = 0 := by
@@ -477,9 +485,6 @@ theorem patchFold (placement : Placement) :
         rw [hkeep _ fun r' hr' => .inl (by have := hsorted.1 r' hr'; omega), hmid]
         simp [hq]
       · exact hfields r hr
-
-theorem patchedBytes_eq (placement : Placement) (out : AsmOut) :
-    patchedBytes placement out = out.relocs.foldlM (patchStep placement) out.bytes := rfl
 
 /-- An instruction's bytes end at or before the offset of every later instruction. -/
 theorem offset_apart [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
@@ -724,6 +729,18 @@ theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
     | 0, _ => cases hrun; rfl
     | 1, _ => simp [stepN, first] at hrun; subst hrun; exact keeps⟩
 
+/-- The index `labelIndex` finds holds an instruction that is the label to the target. -/
+theorem labelIndex_ctl {t : SelTarget} {code : List t.Instr} {l k : Nat}
+    (h : t.labelIndex code l = some k) : ∃ instr, code[k]? = some instr ∧ t.ctl instr = .label l := by
+  unfold labelIndex at h
+  obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+  refine ⟨code[k], List.getElem?_eq_getElem hlt, ?_⟩
+  split at hp
+  · rename_i hctl
+    simp only [beq_iff_eq] at hp
+    exact hp ▸ hctl
+  · cases hp
+
 end SelTarget
 
 /-! ## System calls -/
@@ -802,5 +819,21 @@ theorem linuxSyscallArity_le {number arity : Nat} (h : linuxSyscallArity number 
     arity ≤ 3 := by
   unfold linuxSyscallArity at h
   split at h <;> cases h <;> omega
+
+/-- Registers ready for `svc` or `ecall`, under the kernel's generic numbering with six argument
+registers, are ready for the kernel. -/
+theorem SyscallAbi.ready_of {R : Type} {abi : SyscallAbi R} {regs : R → Option (BitVec 64)}
+    {vals : List (BitVec 64)} (hcanon : abi.canonical = genericCanonical)
+    (hlen : abi.argRegs.length = 6)
+    (h : ∃ number rest native, vals = number :: rest ∧
+      genericCanonical native = some number.toNat ∧
+      regs abi.numberReg = some (BitVec.ofNat 64 native) ∧
+      linuxSyscallArity number.toNat = some rest.length ∧
+      ∀ i (h : i < rest.length) (h' : i < abi.argRegs.length), regs abi.argRegs[i] = some rest[i]) :
+    ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
+  obtain ⟨number, rest, native, rfl, hgeneric, hreg, harity, hargs⟩ := h
+  have := linuxSyscallArity_le harity
+  exact ⟨number, rest, rfl, ⟨native, genericCanonical_lt hgeneric, hcanon ▸ hgeneric, hreg⟩,
+    harity, by omega, hargs⟩
 
 end Millipede.Backend

@@ -105,15 +105,8 @@ theorem ctl_eq_label {instr : Instr} {l : Nat} (h : target.ctl instr = .label l)
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
     code[k]? = some (.label l) := by
-  unfold SelTarget.labelIndex at h
-  obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
-  refine List.getElem?_eq_some_iff.mpr ⟨hlt, ?_⟩
-  split at hp
-  · rename_i hctl
-    simp only [beq_iff_eq] at hp
-    subst hp
-    exact ctl_eq_label hctl
-  · cases hp
+  obtain ⟨instr, hget, hctl⟩ := SelTarget.labelIndex_ctl h
+  exact ctl_eq_label hctl ▸ hget
 
 /-- The machine running at instruction `pc` of a placed function. This is proof-only evidence. -/
 structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
@@ -349,15 +342,6 @@ theorem call26_field {callee place : Nat} {field : List UInt8}
 
 /-! ## The machine steps of selection's patterns -/
 
-/-- The address after an instruction of four bytes is four bytes on. -/
-theorem codeAddr_succ {instrs : List Instr} {asm : AsmOut} (h : fixedAsm.assemble instrs = .ok asm)
-    {i : Nat} {instr : Instr} (hget : instrs[i]? = some instr) (hsize : fixedAsm.size instr = 4)
-    (placement : Placement) :
-    SelTarget.codeAddr placement asm (i + 1) =
-      SelTarget.codeAddr placement asm i + BitVec.ofNat 64 instrLength := by
-  simp only [SelTarget.codeAddr, FixedAsm.offset_succ h hget, hsize, BitVec.ofNat_add_ofNat,
-    instrLength, Nat.add_assoc]
-
 /-- **`ret` returns.** At `ret`, the machine goes to the address in `x30` and changes nothing
 else. -/
 theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64),
@@ -410,11 +394,11 @@ theorem call_step : ∀ env placement instrs asm state i sym callee (sp : BitVec
   rw [hsym, Option.some.injEq] at haddress
   subst haddress
   have hstep := step_fetched hrun (by rw [hpc]; exact hfetch) (call26_field hok)
-  have hret := codeAddr_succ fixed.assembled hget rfl placement
+  have hret := FixedAsm.codeAddr_succ fixed.assembled hget placement
   have hkept : ∀ r : Reg, r ∈ regConv.args ∨ r ∈ Reg.x29 :: regConv.calleeSaved → r ≠ .x30 := by
     intro r; cases r <;> decide
   refine ⟨_, hstep, ?_, by simpa [target, MachState.setReg] using hsp,
-    by simp [target, MachState.setReg, hret, ← hpc],
+    by simp [target, MachState.setReg, hret, ← hpc, fixedAsm, kit, instrLength],
     fun r hr => by simp [target, MachState.setReg, hkept r hr], fun _ _ => rfl, rfl,
     fun _ => rfl, rfl, hrun⟩
   simpa [exec, hpc, SelTarget.codeAddr, target] using
@@ -440,16 +424,6 @@ theorem ccall_step : ∀ env placement instrs asm state i sym callee (sp : BitVe
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc
   cases hc
 
-/-- The registers `svc` reads hold a system call's number and arguments as the kernel reads
-them. -/
-theorem trapReady_ready {state : MachState} {vals : List (BitVec 64)} (h : trapReady state vals) :
-    ∃ number rest, vals = number :: rest ∧ syscallAbi.Ready state.regs number rest := by
-  obtain ⟨number, rest, native, rfl, hcanon, hreg, harity, hargs⟩ := h
-  refine ⟨number, rest, rfl, ⟨native, genericCanonical_lt hcanon, hcanon, hreg⟩, harity, ?_, hargs⟩
-  have := linuxSyscallArity_le harity
-  simp only [syscallAbi, syscallArgRegs, List.length_cons, List.length_nil]
-  omega
-
 /-- **`svc` makes the system call.** At `svc` with the registers ready, the machine makes the call
 the shared model makes, which ends the process at an exit and otherwise leaves its result in `x0`,
 which `add x16, x0, #0` copies to `x16`. -/
@@ -473,7 +447,8 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   intro env placement instrs asm state i vals outcome placed hget hpc hrun hready _ hperform
   change state.pc = _ at hpc
   change state.exitStatus = none at hrun
-  obtain ⟨number, rest, rfl, ready⟩ := trapReady_ready hready
+  obtain ⟨number, rest, rfl, ready⟩ := 
+    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.regs) rfl rfl hready
   have hsys : syscallAbi.perform env.syscalls env.oracle
       { regs := state.regs, mem := state.mem, world := state.world } = _ :=
     SyscallAbi.perform_ready ready hperform
@@ -483,7 +458,7 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   simp only [exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hstep
   simp only [List.headD_cons]
   refine ⟨_, hstep, rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
-    by rw [codeAddr_succ (placedFixed placed).assembled hget rfl placement, ← hpc]; rfl, ?_⟩⟩
+    by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
   refine ⟨_, .cons _ _ _ _ _ rfl rfl rfl (.nil _), ?_, fun (r : Reg) hsave hscratch => ?_,
     fun (r : Reg) hr => ?_, rfl, fun _ => rfl, rfl, by simp [hexit, target, MachState.setReg]⟩
   · rw [hresults]

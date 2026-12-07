@@ -5,6 +5,24 @@ public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Backend.FixedAsmRuns
 meta import Std.Tactic.BVDecide.Reflect
 
+/-!
+# The laws and machine steps of RISC-V selection
+
+`laws` proves `Backend.SelTarget.Laws` for `target`: the model's laws, the register facts, which
+`decide` checks, and `assembledRuns`, that the placed bytes of an assembled function step as its
+instructions do. A long conditional branch is two machine instructions, the inverted branch over a
+`jal zero`, so when it is taken the machine takes two steps, the first of which only moves the
+next address. `assembledRuns` rests on the shared `FixedAsm.Placed.fetch_plain`, with
+`fixedAsm_sound` for the assembler's facts with either kind of branch, and `decode_encodeBytes` to
+read the fetched bytes back.
+
+`ret_step`, `call_step`, `ccall_step` and `trap_step` are the machine-step fields of
+`Backend.SelTarget.Patterns` for `target`. A call fetches the field the linker patched, which
+`jal_field` shows is the encoding of `jal ra`, and its return address is even, as `ret` needs, so
+it returns there. `ecall` makes the call that `Backend.SyscallAbi.perform_ready` describes. A
+call of C is stuck, so `ccall_step` holds of no call.
+-/
+
 @[expose] public section
 
 namespace Millipede.RV64
@@ -60,22 +78,27 @@ theorem jal_field {callee site : Nat} {field : List UInt8}
 more. -/
 def asmLong (instrs : List Instr) : Bool := 4096 ≤ ((fixedAsm false).offsets instrs 0).getLastD 0
 
-theorem assemble_eq (instrs : List Instr) :
-    assemble instrs = (fixedAsm (asmLong instrs)).assemble instrs := rfl
-
-/-- Setting a register keeps everything but the registers. -/
+/-- Setting a register keeps the next address. -/
 @[simp] theorem setReg_pc (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).pc = state.pc := by unfold MachState.setReg; split <;> rfl
-@[simp] theorem setReg_mem (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).mem = state.mem := by unfold MachState.setReg; split <;> rfl
+
+/-- Setting a register keeps the events. -/
 @[simp] theorem setReg_world (state : MachState) (reg : Reg) (value : BitVec 64) :
     (state.setReg reg value).world = state.world := by unfold MachState.setReg; split <;> rfl
-@[simp] theorem setReg_exitStatus (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).exitStatus = state.exitStatus := by unfold MachState.setReg; split <;> rfl
 
+/-- Setting a register keeps the memory. -/
+@[simp] theorem setReg_mem (state : MachState) (reg : Reg) (value : BitVec 64) :
+    (state.setReg reg value).mem = state.mem := by unfold MachState.setReg; split <;> rfl
+
+/-- Setting a register keeps the exit status. -/
+@[simp] theorem setReg_exitStatus (state : MachState) (reg : Reg) (value : BitVec 64) :
+    (state.setReg reg value).exitStatus = state.exitStatus := by
+  unfold MachState.setReg; split <;> rfl
+
+/-- Setting a register other than `zero` sets it, and setting `zero` sets nothing. -/
 @[simp] theorem setReg_regs (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).regs =
-      if reg = .zero then state.regs else fun other => if other = reg then some value else state.regs other := by
+    (state.setReg reg value).regs = if reg = .zero then state.regs
+      else fun other => if other = reg then some value else state.regs other := by
   unfold MachState.setReg; split <;> rfl
 
 /-- A plain instruction runs alike from any address. -/
@@ -83,13 +106,6 @@ theorem execBasic_withPc (state : MachState) (pc next : BitVec 64) (instr : Inst
     execBasic { state with pc } next instr = execBasic state next instr := by
   cases instr <;> simp [execBasic, MachState.store, MachState.addr, MachState.load, MachState.get,
     Option.bind_assoc]
-
-/-- The value of a register after one is set. -/
-theorem get_setReg (state : MachState) (reg other : Reg) (value : BitVec 64) :
-    (state.setReg reg value).get other =
-      if other = .zero then some 0 else if other = reg then some value else state.get other := by
-  unfold MachState.setReg MachState.get
-  by_cases h : reg = .zero <;> by_cases h' : other = .zero <;> simp_all
 
 /-- An instruction other than `ret` sets the next address to the one it is given. -/
 theorem execBasic_next (state : MachState) (next next' : BitVec 64) (instr : Instr)
@@ -175,15 +191,8 @@ theorem ctl_eq_label {instr : Instr} {l : Nat} (h : target.ctl instr = .label l)
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
     code[k]? = some (.label l) := by
-  unfold SelTarget.labelIndex at h
-  obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
-  refine List.getElem?_eq_some_iff.mpr ⟨hlt, ?_⟩
-  split at hp
-  · rename_i hctl
-    simp only [beq_iff_eq] at hp
-    subst hp
-    exact ctl_eq_label hctl
-  · cases hp
+  obtain ⟨instr, hget, hctl⟩ := SelTarget.labelIndex_ctl h
+  exact ctl_eq_label hctl ▸ hget
 
 /-- The machine running at the byte `at_` of a placed function. This is proof-only evidence. -/
 structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
@@ -455,5 +464,163 @@ theorem laws : target.Laws where
   ctl_call _ := rfl
   ctl_trap := rfl
   ctl_ret := rfl
+
+/-! ## The machine steps of selection's patterns -/
+
+/-- An even address keeps its value when bit 0 is cleared. -/
+theorem and_not_one (addr : BitVec 64) (even : addr.toNat % 2 = 0) : addr &&& ~~~1#64 = addr := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true, Bool.true_and,
+    BitVec.getLsbD_one]
+  by_cases h0 : i = 0
+  · subst h0
+    simp [BitVec.getLsbD, Nat.testBit, even]
+  · simp [h0]
+
+/-- **`ret` returns.** At `ret`, the machine goes to the address in `ra`, which is even, and
+changes nothing else. -/
+theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64),
+    target.Placed env placement instrs asm (target.mem state) → instrs[i]? = some target.kit.ret →
+    target.pc state = SelTarget.codeAddr placement asm i → target.exitStatus state = none →
+    target.retAt state retAddr → target.regs state target.sp = some sp →
+    ∃ next, target.step env state = some next ∧ target.pc next = retAddr ∧
+      target.regs next target.sp = some (sp + BitVec.ofNat 64 target.retBytes) ∧
+      (∀ r, r ≠ target.sp → target.regs next r = target.regs state r) ∧
+      target.mem next = target.mem state ∧
+      target.undef next = target.undef state ∧ target.world next = target.world state ∧
+      target.exitStatus next = none := by
+  intro env placement instrs asm state i retAddr sp placed hget hpc hrun hret hsp
+  change state.pc = _ at hpc
+  have at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * 0) :=
+    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
+  obtain ⟨hra, heven⟩ : state.get .ra = some retAddr ∧ retAddr &&& ~~~1 = retAddr := hret
+  refine ⟨{ state with pc := retAddr }, ?_, rfl, by simpa [target, MachState.get] using hsp,
+    fun _ _ => rfl, rfl, rfl, rfl, hrun⟩
+  change step env state = _
+  rw [at_.step hget (machInstrs := [.plain .ret]) rfl rfl (by simp)]
+  simp at heven
+  simp [exec, execPlain, execBasic, hra, heven]
+  rfl
+
+/-- **`jal ra` calls.** At a call, the machine jumps to the symbol's address, through the field the
+linker patched, with the return address, the next instruction's, in `ra`. -/
+theorem call_step : ∀ env placement instrs asm state i sym callee (sp : BitVec 64),
+    target.Placed env placement instrs asm (target.mem state) →
+    instrs[i]? = some (target.kit.call sym) →
+    target.pc state = SelTarget.codeAddr placement asm i → target.exitStatus state = none →
+    placement.symbolAddr sym = some callee → target.cCall env callee = none →
+    target.regs state target.sp = some sp → sp.toNat % 16 = 0 → target.retBytes ≤ sp.toNat →
+    (target.mem state).writable (sp.toNat - target.retBytes) target.retBytes = true →
+    (∀ a, target.undef state a = false) →
+    ∃ next, target.step env state = some next ∧ target.pc next = BitVec.ofNat 64 callee ∧
+      target.regs next target.sp = some (sp - BitVec.ofNat 64 target.retBytes) ∧
+      target.retAt next (SelTarget.codeAddr placement asm (i + 1)) ∧
+      (∀ r, r ∈ target.kit.conv.args ∨ r ∈ target.keptRegs →
+        target.regs next r = target.regs state r) ∧
+      (∀ a, inRange (sp.toNat - target.retBytes) target.retBytes a = false →
+        (target.mem next).bytes a = (target.mem state).bytes a) ∧
+      (target.mem next).regions = (target.mem state).regions ∧
+      (∀ a, target.undef next a = false) ∧
+      target.world next = target.world state ∧ target.exitStatus next = none := by
+  intro env placement instrs asm (state : MachState) i sym callee sp placed hget hpc hrun hsym _ hsp
+  intro _ _ _ _
+  change state.pc = _ at hpc
+  change state.exitStatus = none at hrun
+  have fixed := placedFixed placed
+  obtain ⟨field, ⟨address, haddress, hok⟩, hoffset, hfetch⟩ :=
+    fixed.fetch_reloc (fixedAsm_sound _) hget (reloc := ⟨asm.offsets.getD i 0, sym, .jal, 0⟩) rfl
+  rw [hsym, Option.some.injEq] at haddress
+  subst haddress
+  have hstep := step_fetched hrun (by rw [hpc]; exact hfetch) (jal_field hok)
+  have hret := FixedAsm.codeAddr_succ fixed.assembled hget placement
+  have heven : SelTarget.codeAddr placement asm (i + 1) &&& ~~~1 =
+      SelTarget.codeAddr placement asm (i + 1) := by
+    have := FixedAsm.offset_mod (fixedAsm_sound _) fixed.assembled (i + 1)
+    have : placement.codeBase % 4 = 0 := placed.aligned
+    exact and_not_one _ (by simp only [SelTarget.codeAddr, BitVec.toNat_ofNat]; omega)
+  have hkept : ∀ r : Reg, r ∈ regConv.args ∨ r ∈ Reg.s0 :: regConv.calleeSaved → r ≠ .ra := by
+    intro r; cases r <;> decide
+  refine ⟨_, hstep, ?_, by simpa [target, MachState.get] using hsp,
+    ⟨by simp [MachState.get, hret, ← hpc, fixedAsm, kit, instrLength, target], heven⟩,
+    fun r hr => by simp [target, MachState.get, hkept r hr], fun _ _ => rfl, rfl,
+    fun _ => rfl, rfl, hrun⟩
+  simpa [exec, hpc, SelTarget.codeAddr, target] using
+    ofNat_add_ofInt_sub 0 (placement.codeBase + asm.offsets.getD i 0) callee
+
+/-- **A call of C is stuck on RISC-V**, so its step holds of no call. -/
+theorem ccall_step : ∀ env placement instrs asm state i sym callee (sp : BitVec 64) meaning args
+      linMem hidden outcome,
+    target.Placed env placement instrs asm (target.mem state) →
+    instrs[i]? = some (target.kit.call sym) →
+    target.pc state = SelTarget.codeAddr placement asm i → target.exitStatus state = none →
+    placement.symbolAddr sym = some callee → target.cCall env callee = some meaning →
+    target.regs state target.sp = some sp → sp.toNat % 16 = 0 → target.retBytes ≤ sp.toNat →
+    (target.mem state).writable (sp.toNat - target.retBytes) target.retBytes = true →
+    (∀ a, target.undef state a = false) → (∀ r ∈ target.keptRegs, (target.regs state r).isSome) →
+    target.ArgsAt state sp args →
+    MemView linMem (target.mem state)
+      (fun a => hidden a || inRange (sp.toNat - target.retBytes) target.retBytes a) →
+    meaning (target.world state) args linMem = some outcome →
+    ∃ next, target.step env state = some next ∧
+      target.ExitOk state (sp - BitVec.ofNat 64 target.retBytes)
+        (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden outcome next := by
+  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc
+  cases hc
+
+/-- **`ecall` makes the system call.** At `ecall` with the registers ready, the machine makes the
+call the shared model makes, which ends the process at an exit and otherwise leaves its result in
+`a0`, which `addi t5, a0, 0` copies to `t5`. -/
+theorem trap_step : ∀ env placement instrs asm state i vals outcome,
+    target.Placed env placement instrs asm (target.mem state) → instrs[i]? = some target.kit.trap →
+    target.pc state = SelTarget.codeAddr placement asm i → target.exitStatus state = none →
+    target.trapReady state vals → (∀ a, target.undef state a = false) →
+    (target.syscalls env).perform (target.oracle env) (target.world state) (target.mem state) vals =
+      some outcome →
+    ∃ next, target.step env state = some next ∧ target.world next = outcome.world ∧
+      (linuxSyscallExits (vals.headD 0).toNat = true → (target.exitStatus next).isSome) ∧
+      (linuxSyscallExits (vals.headD 0).toNat = false → target.exitStatus next = none ∧
+        target.pc next = SelTarget.codeAddr placement asm (i + 1) ∧
+        ∃ final, target.Straight target.kit.trapPost next final ∧
+          target.regs final target.kit.resultScratch = outcome.results.head? ∧
+          (∀ r, r ∉ target.kit.saveOrder → r ∉ target.kit.conv.scratch →
+            target.regs final r = target.regs state r) ∧
+          (∀ r, (target.regs state r).isSome → (target.regs final r).isSome) ∧
+          target.mem final = outcome.mem ∧ (∀ a, target.undef final a = false) ∧
+          target.world final = outcome.world ∧ target.exitStatus final = none) := by
+  intro env placement instrs asm (state : MachState) i vals outcome placed hget hpc hrun hready _
+    hperform
+  change state.pc = _ at hpc
+  change state.exitStatus = none at hrun
+  obtain ⟨number, rest, rfl, ready⟩ := 
+    SyscallAbi.ready_of (abi := syscallAbi) (regs := state.get) rfl rfl hready
+  have hsys : syscallAbi.perform env.syscalls env.oracle
+      { regs := state.get, mem := state.mem, world := state.world } = _ :=
+    SyscallAbi.perform_ready ready hperform
+  have at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * 0) :=
+    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
+  have hresults := perform_results hperform
+  have hstep := at_.step hget (machInstrs := [.plain .ecall]) rfl rfl (by simp)
+  simp only [List.getElem_cons_zero, exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some,
+    Option.pure_def] at hstep
+  simp only [List.headD_cons]
+  refine ⟨_, hstep, rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
+    by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
+  refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [target, kit, scratch0, MachState.get]) (.nil _), ?_,
+    fun (r : Reg) hsave hscratch => ?_, fun (r : Reg) hr => ?_, by simp [target], fun _ => rfl,
+    by simp [target], by simp [hexit, target]⟩
+  · rw [hresults]
+    simp [target, kit, scratch0, MachState.get, ImmOp.eval]
+  · have h5 : r ≠ .t5 := by rintro rfl; exact hscratch (show Reg.t5 ∈ regConv.scratch by decide)
+    have h0 : r ≠ .a0 := by rintro rfl; exact hsave (show Reg.a0 ∈ saveOrder by decide)
+    simp [target, kit, scratch0, h5, h0, MachState.get]
+  · simp only [target, kit, scratch0] at hr ⊢
+    by_cases hz : r = .zero
+    · subst hz; simp [MachState.get]
+    by_cases h5 : r = .t5
+    · subst h5; simp [MachState.get]
+    by_cases h0 : r = .a0
+    · subst h0; simp [MachState.get]
+    simpa [MachState.get, hz, h5, h0] using hr
 
 end Millipede.RV64
