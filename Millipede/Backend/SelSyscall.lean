@@ -138,11 +138,8 @@ theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
           t.kit.moveTo (.reg r) (.loc (.slot (t.kit.saveOffset ctx r)))) ++
         t.kit.moveTo dst (.loc (.reg t.kit.resultScratch)) := by
   simp only [SelKit.selectSyscall, bind, Except.bind, pure, Except.pure] at h
-  split at h
-  · cases h
-  rename_i setup hsetup
-  cases h
-  exact ⟨setup, hsetup, rfl⟩
+  split at h <;> cases h
+  exact ⟨_, ‹_›, rfl⟩
 
 /-- Reading the images of a list with `f` gives the list `g` gives, when each reads so. -/
 theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β} {g : α → γ} :
@@ -196,12 +193,9 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {ba
 
 /-! ## The system call -/
 
-/-- **The pattern of a system call simulates Lin's step.** From a state that agrees with Lin at a
-`syscall`, at the start of its pattern, the machine keeps the registers of the save order live
-after the call in their save slots, places the number and the arguments, and traps. When the call
-ends the process the run ends there with Lin's events; otherwise the machine loads the kept
-registers back and stores the result to the destination, reaching the start of the next pattern
-in a state that agrees with Lin's state after the call. -/
+/-- **The pattern of a system call simulates Lin's step**: it saves the registers of the save order
+live after the call, places the number and the arguments and traps, and unless the call ends the
+process, loads the saved registers back and stores the result to the destination. -/
 theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {image : t.SelImage} {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64}
     {mach : t.State} (at_ : t.CallStepAt image frameAt lin lin' mach)

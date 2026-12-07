@@ -233,11 +233,9 @@ theorem mem_spotWords {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {base : BitVec 6
   | reg _ => simp [SelCtx.spot, spotWords] at hw
   | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, hl, hw⟩
 
-/-- A run around a call or a trap from a state `mach` that agrees with Lin: the code before it
-writes as `PreWrites` says up to `mid`, the call or trap keeps the frame up to `final` with Lin's
-memory `linMem`, and the code after it writes the spots of the destinations `dsts`, which are
-locations selection accepts, and no other callee-saved register, up to `after`. This is
-proof-only evidence. -/
+/-- A run around a call or a trap from `mach`, which agrees with Lin: code writing as `PreWrites`
+says up to `mid`, the call or trap keeping the frame up to `final`, and code writing the spots of
+the destinations `dsts` and no other callee-saved register up to `after`. Proof-only evidence. -/
 structure Around (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) 64) (dsts : List (Loc t.Reg)) (mach mid final after : t.State)
     (linMem : Memory) : Prop where
@@ -570,11 +568,9 @@ theorem outArgWords_le {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
   rw [← laws.frameConv_argRegCount]
   exact le_foldr_max (List.mem_map.mpr ⟨_, List.mem_of_getElem? hget, rfl⟩)
 
-/-- **The arguments of a call are placed.** From a state that agrees with Lin at a call, the stores
-of the stack arguments and the parallel move of the register arguments leave every argument word
-where the convention puts it, writing only argument and scratch registers and outgoing words. The
-stores read only Lin's locations, which lie above the outgoing words, and the parallel move writes
-no word. -/
+/-- **The arguments of a call are placed** where the convention puts them, by stores of the stack
+arguments, which read Lin's locations above the outgoing words, and the parallel move of the
+register arguments, which writes no word. -/
 theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
     {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {mach : t.State}
@@ -777,12 +773,10 @@ theorem ExitOk.frameKept {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.
     fun a h out => by rw [exit.mem a (by rw [inRange_false_iff]; omega)]; simp [h],
     exit.regions, exit.defined, exit.running⟩
   -- a byte Lin sees is outside the callee's stack, which is hidden, so it is the outcome's
-  have notIn : inRange (frameAt.sp.toNat - need) need a = false := by
-    cases e : inRange (frameAt.sp.toNat - need) need a
-    · rfl
-    · simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at e
-      cases (FrameAt.below_hidden frameTop (by omega) (by omega)).symm.trans h
-  rw [exit.mem a (by rw [top]; exact notIn)]
+  rw [exit.mem a (by
+    rw [top, inRange_false_iff]
+    refine (Nat.lt_or_ge a _).imp_right fun _ => Nat.le_of_not_lt fun _ => ?_
+    cases (FrameAt.below_hidden frameTop (by omega) (by omega)).symm.trans h)]
   simp [h]
 
 /-- A call instruction of a placed selected function, reached with the argument words `words` in
@@ -801,11 +795,9 @@ structure CallAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
   /-- the argument words are in place -/
   args : t.ArgsAt state frameAt.sp words
 
-/-- **A call returns as `ExitOk` says.** From the call instruction of a Lin `call`, with the
-argument words in place, the machine runs the call of the symbol to a return as `ExitOk` says,
-keeping the frame, or to an `exit` on the way, keeping the stack pointer in the call's stack. At
-the entry of a C function the machine makes the call in one step, as `ccall_step` says; otherwise
-it enters the callee with `call_step`, whose code realises its meaning. -/
+/-- **A call returns as `ExitOk` says**, keeping the frame, or ends the process on the way, within
+the call's stack. A C function's call is one step (`ccall_step`); otherwise `call_step` enters
+the callee, whose code realises its meaning. -/
 theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
@@ -920,9 +912,8 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
 def resultMoves {R : Type} (dsts : List (Spot R)) (regs : List R) : List (Move (Spot R)) :=
   (dsts.zip regs).map fun (dst, r) => { dst, src := .loc (.reg r) }
 
-/-- A call's results are ready to move: the state is in the body of the frame, the destinations
-are distinct locations selection accepts, as many as the result words and no more than the result
-registers, and the result words are in the result registers. This is proof-only evidence. -/
+/-- A call's results are ready to move from the result registers to as many distinct accepted
+destinations, in the body of the frame. This is proof-only evidence. -/
 structure ResultsReady (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt)
     (final : t.State) (dsts : List (Loc t.Reg)) (results : List (BitVec 64)) : Prop where
   /-- the state is in the body of the frame -/
@@ -1028,23 +1019,13 @@ theorem selectCall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {sym : String}
       t.kit.parallelMove t.kit.temp (resultMoves dsts t.kit.conv.results) = .ok resultCode ∧
       pat = t.kit.stackArgCode srcs ++ argCode ++ [t.kit.call sym] ++ resultCode := by
   simp only [SelKit.selectCall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h; · cases h
-  rename_i few
-  split at h; · cases h
-  rename_i distinct
-  split at h; · cases h
-  rename_i argCode hargs
-  split at h; · cases h
-  rename_i resultCode hresults
-  cases h
-  exact ⟨argCode, resultCode, by simp at few; omega, by simpa using distinct, hargs, hresults, rfl⟩
+  repeat' split at h
+  all_goals cases h
+  exact ⟨_, _, by simp at *; omega, by simpa using ‹¬(!allDistinct dsts) = true›, ‹_›, ‹_›, rfl⟩
 
-/-- **The pattern of a call simulates Lin's step.** From a state that agrees with Lin at a `call`,
-at the start of its pattern, the machine places the arguments, runs the call and the callee, and
-moves the results, reaching the start of the next pattern in a state that agrees with Lin's state
-after the call, or the callee ends the process at an `exit`. A destination holds its result word,
-and every other location live after the call is a callee-saved register, which the callee gives
-back, or a spill slot, which the callee keeps. -/
+/-- **The pattern of a call simulates Lin's step**: it places the arguments, calls, and moves the
+results. A destination holds its result word, and every other location live after the call is a
+callee-saved register, which the callee gives back, or a spill slot, which the callee keeps. -/
 theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}

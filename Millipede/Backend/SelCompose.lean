@@ -56,12 +56,8 @@ theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Settin
       setting.calls sym world args mem = some outcome → world <+: outcome.world) :
     ∀ (steps : Nat) (config last : Lin.Config L width),
       Lin.runSteps setting code steps config = some last → configWorld config <+: configWorld last
-  | 0, config, last, hrun => by
-    simp only [Lin.runSteps, Option.some.injEq] at hrun
-    exact hrun ▸ List.prefix_refl _
-  | steps + 1, .returned out, last, hrun => by
-    simp only [Lin.runSteps, Option.some.injEq] at hrun
-    exact hrun ▸ List.prefix_refl _
+  | 0, config, _, hrun | _ + 1, config@(.returned _), _, hrun => by
+    simp only [Lin.runSteps, Option.some.injEq] at hrun; exact hrun ▸ List.prefix_refl _
   | steps + 1, .running state, last, hrun => by
     simp only [Lin.runSteps] at hrun
     split at hrun
