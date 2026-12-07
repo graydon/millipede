@@ -28,6 +28,19 @@ namespace Millipede.Meta
 open Lean
 open Millipede.Core
 
+/-- What a function's callers check of its capabilities, which neither the compile nor the
+proofs read: the capability parameters and result, which the elaborator erases before the Core
+signature and the normal form, and for an extern whether a caller must hold a capability of each
+of its classes. This is data. -/
+structure CapSig where
+  /-- the capability parameters, each with its position among all the parameters as written -/
+  params : List (Nat × Name × MTy) := []
+  /-- the result as written, when it is a capability, which the Core signature gives as `Unit` -/
+  result : Option MTy := none
+  /-- for an extern, whether a caller must hold a capability of each of its classes -/
+  gated : Bool := false
+  deriving Inhabited
+
 /-- The declaration record of a Millipede function or extern: what a caller's check, its normal
 form and its proofs read of the function. This is data, published to importing modules, and it
 holds no body. -/
@@ -48,9 +61,11 @@ structure FnDecl where
   costBound : Nat := 0
   /-- for an extern, what Core calls: a C function or a system call -/
   extern? : Option Callee := none
-  /-- whether the function calls an extern, directly or through its callees; such a function
-  has no normal form, because its meaning depends on the world -/
-  effectful : Bool := false
+  /-- the function's effect set, the classes of the externs it calls directly or through its
+  callees, which is empty exactly when it calls none; for an extern, its classes -/
+  effects : List Name := []
+  /-- the capability parameters and result, which the Core signature leaves out -/
+  caps : CapSig := {}
   /-- whether the function is marked `inline`, so that its module's interface publishes its
   body -/
   inline : Bool := false
@@ -61,6 +76,17 @@ structure FnDecl where
   function in the named quantities of `Core.Generic.quantity` -/
   genericCost : Core.LinExpr := { const := 0, terms := [] }
   deriving Inhabited
+
+/-- Whether the function calls an extern, directly or through its callees; such a function has
+no normal form unless it states a trace contract, because its meaning depends on the world. -/
+def FnDecl.effectful (info : FnDecl) : Bool := !info.effects.isEmpty
+
+/-- The parameters as a caller writes them, the capabilities among them. -/
+def FnDecl.surfaceParams (info : FnDecl) : List (Name × MTy) :=
+  info.caps.params.foldl (fun ps (k, x, ty) => ps.insertIdx k (x, ty)) info.params
+
+/-- The result as a caller sees it, which may be a capability. -/
+def FnDecl.surfaceResult (info : FnDecl) : MTy := info.caps.result.getD info.result
 
 /-- An argument of an instance as the checks see it. -/
 inductive MArg where

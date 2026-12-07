@@ -28,7 +28,7 @@ What a caller sees of a function is held in two records. `Core.Decl` in
 the Core signature, the cost and stack bounds and an inline body. `FnDecl` in
 `Millipede/Meta/Registry.lean` is the elaborator's record, which `declExt` publishes to importers.
 It holds the `MTy` of each parameter and of the result, whether the function has an `ensures`
-clause, whether it is `effectful`, and its generic parameters. The contract travels as the public
+clause, its effect set, its capability parameters, and its generic parameters. The contract travels as the public
 statements `f.Pre`, `f.Post` and `f.coreSpec`. A feature whose checks need more of a callee
 extends `FnDecl` or the contract, and leaves `Core.Decl` alone unless the compile must act on it.
 
@@ -61,7 +61,7 @@ tokens are in DESIGN.md, and the other two are needs that this document identifi
 | units `Q u` | not needed | `Q u` and `Measure` in `Meta/Units.lean`, checked by `Meta/Quantity.lean` |
 | user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Linear, Data` sets the flag |
 | user types with parameters | not needed, since types are structural | type indices, which `MTy.core` erases |
-| capability tokens for `init` | absent | `reactorFn` in `Meta/Program.lean` requires the signature `(&mut R) → Unit` |
+| capability tokens for `init` | not needed, since tokens are erased | `Cap c` in `Meta/Cap.lean`, checked and erased by `Meta/Capability.lean` |
 
 ## Features expected to exist
 
@@ -394,9 +394,8 @@ conformance.
 
 ### Capabilities
 
-Capabilities are absent, although DESIGN.md calls for capability tokens. Any function may call
-any extern it can name, `reactorFn` gives `init` no parameter but the root, and the only record of
-effects is the Boolean `FnDecl.effectful`, which `mp def` computes from the callees.
+DESIGN.md calls for capability tokens, which the status below describes. The plan for them
+follows.
 
 Two pieces would give static capabilities, both in the elaborator. The first is an effect set.
 Each `mp extern` would name a class, such as `stdout` or `net`, and `effectful` would become the
@@ -423,6 +422,19 @@ extern in the set. A generalisation of `Exp.eval_world` would prove it once for 
 Core's semantics as it is. Effect sets are about 150 to 300 lines, tokens about 300 to 500, and
 the lemma about Core about 100 to 200. A token is a type index with no constructor, and the set
 of granted classes belongs in the ledger.
+
+Status: built, except the ledger entry and a theorem per function. `FnDecl.effects` is the effect
+set, and `mp def … effects [c]` declares one, which `effectSet` in
+`Millipede/Meta/Capability.lean` holds the callees to. An extern declares its classes with the
+same clause, and a class covers the classes whose names it begins. `Cap "c"` of
+`Millipede/Meta/Cap.lean` is a linear token, held as a parameter `Cap c` or `&Cap c`, which
+`mp program` grants to `init` and `step` and `Cap.narrow` attenuates; `eraseCaps` checks that a
+function holds a token for each gated extern it calls and erases tokens before Core. The index is
+a string, `Cap "stdio.out"`. `Core.Fn.meaning_appendsOnly` in `Millipede/Core/SemProofs.lean` is
+the meaning of an effect set, an instance of `Core.Exp.eval_keeps`, the generalisation of
+`Exp.eval_world`. `Millipede/Examples/CapUpper.lean` is a reactor whose `step` alone holds tokens,
+run by `scripts/test-examples.sh`, and `Millipede/Tests/MetaCaps.lean` tests attenuation, effect
+sets and the refusals.
 
 ### Information-flow control
 
@@ -532,7 +544,7 @@ sizes are the sums of the estimates above.
 | type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
 | proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, and validated decoding waits for slices |
-| effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | 550 to 1000 |
+| effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | built, `Tests/MetaCaps.lean` |
 | place aliases | accessors, element iteration, later generators | elaborator | 450 to 750, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
 
