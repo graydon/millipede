@@ -192,10 +192,12 @@ partial def instantiateCalls : TacticM Unit := withMainContext do
     let call := mkIdent `__mp_call
     evalTactic (← `(tactic| have $call:ident := fun w =>
       $agreementStx $args* w (Option.isSome_iff_exists.mpr ⟨$value, $fact⟩)))
-    evalTactic (← `(tactic| simp only [$fact:term, $(← simpArgs (#[``Option.map_some,
+    evalTactic (← `(tactic| simp only [$fact:term, $(← simpArgs #[``Option.map_some,
       ``Option.isSome_some, ``Millipede.Data.callResult, ``Millipede.Data.toVal_u64,
       ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize,
-      ``Millipede.Data.toVal_unit] ++ sliceValLemmas)),*] at $call:ident))
+      ``Millipede.Data.toVal_unit]),*] at $call:ident))
+    -- then the encodings of slices and windows, once the fact has rewritten the call
+    evalTactic (← `(tactic| try simp only [$(← simpArgs sliceValLemmas),*] at $call:ident))
     replaceMainGoal [← (← getMainGoal).clear decl.fvarId]
     -- the next call, in the context that now has this one's agreement
     return ← instantiateCalls
@@ -233,7 +235,11 @@ partial def placeRoot (cells : Array Expr) (depth : Nat) (p : Expr) : Option Nat
   | (``Core.Place.var, #[i]) => do
     let i ← i.nat?
     if i ≥ depth then some (i - depth) else none
-  | (``Core.Place.field, #[base, _]) | (``Core.Place.index, #[base, _]) => placeRoot cells depth base
+  | (``Core.Place.field, #[base, _]) => placeRoot cells depth base
+  | (``Core.Place.index, #[base, _]) => do
+    -- an element of a slice is an element of the array the slice views
+    let at_ ← placeRoot cells depth base
+    return (sliceTarget cells at_).getD at_
   | (``Core.Place.deref, #[base]) => do
     let at_ ← placeRoot cells depth base
     refTarget cells at_
@@ -243,7 +249,14 @@ where
   refTarget (cells : Array Expr) (i : Nat) : Option Nat := do
     let cell ← cells[i]?
     guard (cell.isAppOfArity ``Core.Val.ref 1)
-    let path := cell.appArg!
+    pathCell cells cell.appArg!
+  /-- The cell of the array that the slice in cell `i` views. -/
+  sliceTarget (cells : Array Expr) (i : Nat) : Option Nat := do
+    let cell ← cells[i]?
+    guard (cell.isAppOfArity ``Core.Val.slice 3)
+    pathCell cells (cell.getArg! 0)
+  /-- The cell at the root of a path. -/
+  pathCell (cells : Array Expr) (path : Expr) : Option Nat := do
     guard (path.isAppOfArity ``Core.Path.mk 2)
     let level ← path.appFn!.appArg!.nat?
     if level < cells.size then some (cells.size - 1 - level) else none
@@ -265,7 +278,9 @@ partial def termWrites (cells : Array Expr) (depth : Nat) (e : Expr) : List Nat 
   | (``Core.Exp.borrow2, #[p, q]) =>
     (placeRoot cells depth p).toList ++ (placeRoot cells depth q).toList
   | (``Core.Exp.slice, #[x, p, _, _]) =>
-    if x.isConstOf ``Bool.true then (placeRoot cells depth p).toList else []
+    if x.isConstOf ``Bool.true then
+      (placeRoot cells depth p).toList.map fun i => (placeRoot.sliceTarget cells i).getD i
+    else []
   | (``Core.Exp.call, #[_, sig, args]) =>
     -- an exclusive reference passed as it is names a cell that the call writes back
     let params := (sig.getAppArgs[0]?.bind (·.listLit?)).map (·.2) |>.getD []

@@ -836,7 +836,10 @@ partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (m
     if f.getId == `replace && args.size == 2 then
       return ← replaceStmt ctx x t? args[0]! args[1]! mutable
   let ty? ← t?.mapM checkType
-  let e ← checkExpr ctx e ty?
+  let ex ← checkExpr ctx e ty?
+  if ex.ty matches .slice true _ then
+    throwErrorAt e "an exclusive slice is passed to a call and not bound by `let`"
+  let e := ex
   let (v, ctx') ← bindVar ctx x e.ty mutable
   return (.letDecl v.id x e.ty mutable e, ctx')
 

@@ -95,12 +95,22 @@ starts from. -/
 def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
   ⟨w.lo, w.hi, by grind⟩
 
-@[simp] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
-@[simp] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
+@[simp, grind =] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
+@[simp, grind =] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
 
 /-- The elements of `d` that a window over it views. -/
 abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
   (d.toList.drop w.lo).take (w.hi - w.lo)
+
+/-- Core passes all of a slice as the first `l.length` of its encoded elements, which are all of
+them. -/
+@[simp] theorem take_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).take l.length = l.map f := List.take_of_length_le (by simp)
+
+/-- Core writes the final value of all of a slice back before the elements from `l.length`, of
+which there are none. -/
+@[simp] theorem drop_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).drop l.length = [] := List.drop_of_length_le (by simp)
 
 namespace Op
 

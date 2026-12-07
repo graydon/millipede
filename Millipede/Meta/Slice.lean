@@ -95,19 +95,29 @@ def nfIndexOp (ty : MTy) : Ident :=
 /-- The normal form of the window `⟨lo, hi⟩`, at the type the context gives it. -/
 def nfWindow (lo hi : Term) : MetaM Term := `((← Millipede.Window.mk? $lo $hi))
 
+/-- The lemmas that put lists of slices' elements in one form, in the facts of a normal form and in
+the agreement of a call alike. -/
+def listLemmas : Array Name :=
+  #[``List.take_length, ``List.drop_length, ``List.append_nil, ``Vector.toList_mk,
+    ``List.toList_toArray, ``Vector.length_toList, ``List.length_map,
+    ``Millipede.take_length_map, ``Millipede.drop_length_map]
+
 /-- The lemmas that take the slice and cursor operations of a normal form apart into facts, which
 the proof of `f.denote_eq` uses with those of the other operations. -/
 def sliceNfLemmas : Array Name :=
   #[``Millipede.Op.slice_eq_some, ``Millipede.Op.sliceArr_eq_some, ``Millipede.Op.sidx_eq_some,
     ``Millipede.Op.splice_eq_some, ``Nat.add_zero,
-    ``List.getElem?_take, ``List.getElem?_drop, ``Millipede.Slice.len]
+    ``List.getElem?_take, ``List.getElem?_drop, ``Millipede.Slice.len, ``Vector.size,
+    ``Nat.sub_zero, ``List.drop_zero, ``List.take_zero, ``List.nil_append,
+    ``Millipede.Slice.toList_toVector] ++ listLemmas
+
 
 /-- The lemmas that encode slices and windows as Core values, in the form the evaluation of a Core
 term gives them, which the agreement of a call is read with. -/
 def sliceValLemmas : Array Name :=
   #[``Millipede.Data.toVal_slice, ``Millipede.Data.toVal_window, ``List.map_take, ``List.map_drop,
     ``Millipede.Data.toVal, ``Millipede.Core.Val.u64, ``Millipede.Core.Val.u8,
-    ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat, ``Nat.reduceMod, ``Nat.reducePow]
+    ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat, ``Nat.reduceMod, ``Nat.reducePow] ++ listLemmas
 
 /-! ## Checks -/
 
@@ -143,8 +153,8 @@ cursor's window is expected. -/
 def coerceSlice (expected : MTy) (e : Ex) : Option Ex :=
   match expected, e with
   | .slice x elem, .borrow y p => if p.ty.elemTy == elem && (y || !x) then wholeSlice x p else none
-  | .slice x elem, .var id n ty@(.slice y elem') =>
-    if elem == elem' && y && ty != expected then wholeSlice x (.var id n ty) else none
+  | .slice x elem, .var id n ty@(.slice true elem') =>
+    if elem == elem' then wholeSlice x (.var id n ty) else none
   | .ref true (.window _), .borrow true p => if p.ty matches .window _ then some e else none
   | _, _ => none
 
@@ -219,8 +229,7 @@ def narrow (window : Pl) (lo hi : Ex) : St :=
   .assign window (.mk window.ty [lo, hi])
 
 /-- Check a statement about slices or cursors, which may stand for several: `let mut c := s.cursor`,
-`let x := c.take n`, `c.advance n` and `c.dropBack n`. A slice or a window is never assigned, and
-an exclusive slice is never bound by `let`. -/
+`let x := c.take n`, `c.advance n` and `c.dropBack n`. A slice or a window is never assigned. -/
 def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) := do
   match stx with
   | `(doElem| let mut $c:ident := $e:term) => cursorLet c.getId e true
@@ -243,11 +252,9 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     return none
   | _ => return none
 where
-  /-- `let c := e` when `e` makes a cursor, takes from one, or is an exclusive slice. -/
+  /-- `let c := e` when `e` makes a cursor or takes from one. -/
   cursorLet (x : Name) (e : Term) (mutable : Bool) : SliceM (Option (List St)) := do
     match e with
-    | `(&mut $_[$_...<$_]) =>
-      throwErrorAt e "an exclusive slice is passed to a call and not bound by `let`"
     | `($f:ident $n:term) =>
       let some (c, `take) := splitMember? k f.getId | return none
       let some (window, data) := cursorOf? k c | return none
