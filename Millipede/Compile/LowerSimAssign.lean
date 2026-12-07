@@ -267,17 +267,14 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
             cases shape; simp_all [Lower.Ty.holdsRef]
           memApart := fun tSlot o b q hs hd => by
             rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
-            rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
-            · omega
-            obtain ⟨-, -, apart⟩ := (temp.dest.fresh rfl).2 _ rfl _ rfl pos
-            rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at apart
             subst hd
             obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.place path rfl
-            obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within invP home'
-            have := apart _ (List.mem_of_getElem? cell) _ rfl
-            rw [← at_ pos, effectiveAddr_of_fits pos (DestOk.room ready pos).1] at lo hi
-            simp only [effectiveAddr, BitVec.add_zero, Span.disjoint, Bool.or_eq_true,
-              beq_iff_eq, decide_eq_true_eq] at this lo hi
+            have := temp.dest.freshApart invP home' (y := addr) ⟨Nat.le_refl _, Nat.le_refl _⟩
+            rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at this
+            dsimp only at this
+            rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
+            · omega
+            rw [← at_ pos, effectiveAddr_of_fits pos (DestOk.room ready pos).1] at this
             omega } ccOk
       obtain ⟨keepsC, -, st₃', set, invC⟩ := stored_finish ready stored unitImp
       rw [hset, Option.some.injEq] at set

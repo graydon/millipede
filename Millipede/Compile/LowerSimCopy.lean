@@ -510,6 +510,25 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
     rw [Nat.add_sub_cancel' lo] at within
     exact ⟨by omega, within⟩
 
+/-- Fresh storage in memory for a value of type `ty` shares no byte with as many bytes inside a
+path's home, which lies inside a cell. -/
+theorem DestOk.freshApart {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc}
+    {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {b p : Nat}
+    (inv : Inv run scope alloc' st fst') (dest : DestOk run scope alloc fst ty (.mem b p) .fresh)
+    {path : Path} {home : PathHome} (h : homeIn run scope path = some home) {y : Nat}
+    (inside : home.addr ≤ y ∧ y + ty.size width ≤ home.addr + home.ty.size width) :
+    y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
+      (fst.frame.slots b).toNat + p + ty.size width ≤ y := by
+  rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
+  · omega
+  obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv h
+  have := ((dest.fresh rfl).2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? cell)
+    ⟨base, ty₀.size width, home.writable⟩ (by simp [Cell.span])
+  have eff : effectiveAddr (fst.frame.slots b) p = (fst.frame.slots b).toNat + p :=
+    effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
+  simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this lo hi
+  omega
+
 /-- A whole cell in memory is the home of the path to its level. -/
 theorem homeIn_whole {width : Width} {run : Run width} {scope : Scope} {j : Nat} {c : Cell}
     {x : Nat} (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x) :
@@ -539,13 +558,7 @@ theorem DestOk.apartHome {width : Width} {run : Run width} {scope : Scope} {allo
   rw [at_ pos]
   subst hty
   cases target with
-  | fresh =>
-    obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv h
-    have := ((dest.fresh rfl).2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? cell)
-      ⟨base, ty₀.size width, home.writable⟩ (by simp [Cell.span])
-    simp only [destCell, Cell.span, eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq,
-      decide_eq_true_eq] at this lo hi
-    omega
+  | fresh => exact .imp_right .inl (dest.freshApart inv h ⟨Nat.le_refl _, Nat.le_refl _⟩)
   | place q =>
     obtain ⟨_, hq, at'⟩ := (dest.place q rfl).1
     rw [← at' pos, eff] at hq

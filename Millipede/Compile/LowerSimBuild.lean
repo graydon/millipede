@@ -601,13 +601,13 @@ theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t :
   all_goals simp_all [Lower.Ty.holdsRef]
   exact Borrow.NoAlias.expectAtom_ok ‹_›
 
-/-- The payload of constructor `tag` is encoded as its type. -/
-theorem encodeAtIn_get {width : Width} {homeOf : Path → Option PathHome} :
-    ∀ {payloads : TyList} {tag : Nat} {pty : Ty}, payloads.get? tag = some pty → ∀ v,
-      TyList.encodeAtIn width homeOf payloads tag v = Ty.encodeIn width homeOf pty v
-  | .nil, _, _, h, _ => by simp [TyList.get?] at h
-  | .cons _ _, 0, _, h, _ => by simp only [TyList.get?, Option.some.injEq] at h; subst h; rfl
-  | .cons _ ts, k + 1, _, h, v => encodeAtIn_get (payloads := ts) (tag := k) h v
+/-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
+theorem encodeAtIn_eq {width : Width} {homeOf : Path → Option PathHome} :
+    ∀ (payloads : TyList) (tag : Nat) (v : Val), TyList.encodeAtIn width homeOf payloads tag v =
+      (payloads.get? tag).bind fun pty => Ty.encodeIn width homeOf pty v
+  | .nil, _, _ => rfl
+  | .cons _ _, 0, _ => rfl
+  | .cons _ ts, k + 1, v => encodeAtIn_eq ts k v
 
 /-- An enum value built from a constructor and a payload atom is encoded at the destination: its
 code writes zeros over the value's bytes, then the tag, then the payload's encoding at the
@@ -713,7 +713,7 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
       show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8) =
         Layout.payloadOffset width (payloads.shapes width) by omega] at this
     rw [this]
-    simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_get hpty, enc,
+    simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_eq, hpty, enc,
       Layout.enumBytes, bytes8, Ty.size, Ty.shape, overlay, Layout.zeros, List.drop_replicate,
       Nat.sub_sub, show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8 +
         bytes.length) = Layout.payloadOffset width (payloads.shapes width) + bytes.length by omega]
