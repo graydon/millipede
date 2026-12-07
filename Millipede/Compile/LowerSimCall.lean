@@ -149,7 +149,6 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
     (lowered : hiddenOf scope sig cls dest a₁ = .ok (hidden, a₂))
     (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst', Reaches run.flat hidden.code fst fst' ∧ OnlyFresh a₁ fst fst' ∧
-      (∀ op ∈ hidden.words, ∀ n, op = .slot n → n < a₂.nextSlot) ∧
       HiddenWords run scope fst'.mem cls (hidden.words.map fun op => (op.eval fst'.frame).toNat) ∧
       HiddenAfter run scope sig a₁ a₂ fst' cls dest hidden := by
   obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
@@ -196,9 +195,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
       simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt]
     have reach := (Reaches.frameAddr (ctx := run.flat) fst a'.nextSlot off).seq
       (Reaches.bin fst₁ (a'.nextSlot + 1) .add (.slot a'.nextSlot) (.imm 0))
-    refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _),
-      fun op h n e => ?_, ?_, ?_⟩
-    · simp at h; subst h; cases e; have := growsCopy.slots; simp at this; omega
+    refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _), ?_, ?_⟩
     · refine ⟨run.dataAddr + off, by simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], fitsH, ?_,
         fun c hc t ht => by rw [Span.disjoint_comm]; exact apart c hc t ht⟩
       simpa [fst₁] using writable
@@ -208,8 +205,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
         by have := growsCopy.top; simp at this; omega, rfl⟩
   | _ =>
     obtain ⟨⟨rfl⟩, rfl⟩ := M.pure_ok.1 lowered
-    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp, by simp [HiddenWords],
-      by simp [HiddenAfter]⟩
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp [HiddenWords], by simp [HiddenAfter]⟩
 
 /-! ## The call itself -/
 
@@ -378,16 +374,9 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
   rw [wlen, show (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
     2 ^ (8 * min 8 (sig.result.size width - 8 * k)) by rw [Nat.pow_mul]] at wlt
   have := congrArg (·[k]?) rep
-  simp only [List.getElem?_map, hy, Option.map_some, resultWords] at this
-  generalize hk : (List.range _)[k]? = o at this
-  cases o with
-  | none => simp at this
-  | some j =>
-  obtain ⟨_, hj⟩ := List.getElem?_eq_some_iff.1 hk
-  simp only [List.getElem_range] at hj
-  subst hj
-  simp only [Option.map_some, Option.some.injEq] at this
-  rw [this, Nat.mod_eq_of_lt wlt]
+  simp only [List.getElem?_map, hy, resultWords, List.getElem?_range (show k < count by
+    have := congrArg List.length rep; simp [resultWords] at this; omega)] at this
+  simp_all [Nat.mod_eq_of_lt wlt]
 
 /-! ## The whole call -/
 
@@ -462,8 +451,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
   obtain ⟨fst₁, reach₁, fresh₁, below₁, holds₁⟩ := argsWords_holds
     ⟨start.inv, ⟨chk.ctx, before.agrees, checked⟩, ⟨0, paramsOk⟩, hvals⟩ argsOk
   have inv₁ := (fresh₁.inv start.inv).realloc (start.inv.allocated.grow growsArgs)
-  obtain ⟨fst₂, reach₂, fresh₂, belowH, hiddenW, hiddenAfter⟩ := hiddenOf_ready inv₁ clsOk hidOk
-    (by omega)
+  obtain ⟨fst₂, reach₂, fresh₂, hiddenW, hiddenAfter⟩ := hiddenOf_ready inv₁ clsOk hidOk (by omega)
   have topFit : a₄.dataTop ≤ run.dataBytes := by
     have := growsHid.fit (growsArgs.fit before.inv.allocated.top); omega
   -- the slots the call statement writes, the result slots first, and its answer to the call
@@ -651,3 +639,5 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
   exact finish_after_tick reach finish
 
 end Millipede.Lower.Sim
+
+
