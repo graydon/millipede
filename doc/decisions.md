@@ -652,11 +652,14 @@ do what a C compiler would do, and preserve modularity.
   `mp def` to `elabMpDef`, so `Command.lean` is unchanged. `inline` is required, because the
   accessor's place crosses the module boundary as an inline body does (DECISIONS 16), and
   `ensures` and `cost` are refused, because an accessor has no call.
-- The accessor's record, `AccessorDecl`, holds the typed place over the parameters rather than a
-  `Core.Place`, because the caller's check needs the types of its parts, and it is owned, like a
-  function's records, by the module that defines `f.Pre`. A use substitutes the arguments into
-  the place, so an index of the place is a value parameter or a numeral, and a value parameter
-  appears at most once, which evaluates each argument once at the use.
+- An accessor is an `inline` function whose published inline body is its place. Its declaration
+  record, the `FnDecl` that `declExt` publishes and the module defining `f.sig` owns, holds the
+  typed place over the parameters in `accessor?`, rather than a `Core.Place`, because the caller's
+  check needs the types of its parts, and no other channel carries it. As with every inline
+  function, an edit of an accessor rebuilds its importers, and a caller's proofs see its place as
+  they see any inline body substituted at a call. A use substitutes the arguments into the place,
+  so an index of the place is a value parameter or a numeral, and a value parameter appears at
+  most once, which evaluates each argument once at the use.
 - An accessor's precondition is a `require` statement of the typed body, the one new form of
   `St`, which the checker puts before the statement that uses the accessor. The normal form tests
   it with `Op.ghost`, classically, and the Core term leaves it out, so `denote_eq` is unchanged and

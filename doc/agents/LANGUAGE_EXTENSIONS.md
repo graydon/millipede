@@ -109,9 +109,9 @@ mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &
 ```
 
 A use `cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`, which the caller reads,
-assigns or borrows in place, and the accessor makes no Core function. Its record holds the place
-over the parameters and is published as an `inline` body is, so an importing module expands the
-accessor one module at a time. The precondition `cell.Pre` is an obligation of each statement that
+assigns or borrows in place, and the accessor makes no Core function. It is an `inline` function
+whose published inline body is its place, which its declaration record `FnDecl` holds, so an
+importing module expands the accessor one module at a time. The precondition `cell.Pre` is an obligation of each statement that
 uses the accessor, which the normal form tests and the Core term leaves out, so a use inside one
 branch of an `if` expression needs it on both branches, while an `if` statement keeps it to its
 own. The place's indices are value parameters, each used once, or numerals, and a place of a

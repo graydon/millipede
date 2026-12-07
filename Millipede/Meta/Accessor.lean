@@ -10,9 +10,9 @@ public meta import Millipede.Meta.Command
 result is a reference into one of its reference parameters. Each use of `f` stands for the place
 itself, so a caller reads, writes and borrows the place in place, and the reference never outlives
 the statement that uses it. `f` makes no Core function, symbol or normal form. It makes its
-precondition `f.Pre`, which each statement that uses `f` requires, and its record, which
-`Millipede/Meta/Place.lean` defines and publishes so that an importing module expands `f` as its
-own module does.
+precondition `f.Pre`, which each statement that uses `f` requires, its signature `f.sig`, and its
+declaration record, which holds the place as the published inline body of an
+`inline` function, so that an importing module expands `f` as its own module does.
 
 The place is a field or element path into one reference parameter, the root, whose indices are
 value parameters or numerals. A value parameter appears in the place at most once, so a use
@@ -62,8 +62,8 @@ partial def checkAccessorPlace (stx : Syntax) (params : List (Name × MTy)) (exc
 /-- Check an accessor's signature and body: its parameters, its reference result and its place,
 with the ids of its parameters numbered from zero. -/
 def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term) :
-    TermElabM AccessorDecl := do
-  let go : CheckM AccessorDecl := do
+    TermElabM FnDecl := do
+  let go : CheckM FnDecl := do
     let params ← readParams binders
     let result ← checkType resultStx
     let .ref exclusive _ := result | throwErrorAt resultStx "an accessor gives a reference"
@@ -77,7 +77,9 @@ def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Te
       throwErrorAt bodyStx "the place of an accessor uses no accessor with a precondition"
     let .borrow _ place := body | throwErrorAt bodyStx "an accessor names a place"
     discard <| checkAccessorPlace bodyStx params exclusive place
-    return { name, params, result, place, hasRequires := false }
+    let sig : Core.Sig := { params := params.map (·.2.core), result := result.core }
+    return { name, sym := toString name, params, result, sig, hasEnsures := false, inline := true,
+             accessor? := some (place, false) }
   go.run' 0
 
 /-- Elaborate an `mp def` whose result is a reference as an accessor, and leave every other `mp def`
@@ -93,14 +95,17 @@ to `elabMpDef`. -/
       module's interface publishes; mark it `inline`"
   unless stx[6].isNone && stx[7].isNone do
     throwErrorAt id "an accessor names a place, so it has no `ensures` or `cost`"
-  refuseTaken [name, name ++ `Pre] m!"the names of the accessor `{name}` and its precondition"
+  refuseTaken [name, name ++ `sig, name ++ `Pre]
+    m!"the names of the accessor `{name}`, its signature and its precondition"
   let requires? : Option Term := stx[5].getOptional?.map fun r => ⟨r[1]⟩
   let acc ← liftTermElabM do
     let acc ← checkAccessor name stx[4].getArgs ⟨stx[9]⟩ ⟨stx[11]⟩
     let pre ← elabContract acc.params requires?
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     setReducibleAttribute (name ++ `Pre)
-    return { acc with hasRequires := requires?.isSome }
-  modifyEnv (accessorExt.addEntry · acc)
+    -- the signature, which makes this module the owner of the declaration record
+    addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr acc.sig) (expose := true)
+    return { acc with accessor? := acc.accessor?.map fun (p, _) => (p, requires?.isSome) }
+  modifyEnv (declExt.addEntry · acc)
 
 end Millipede.Meta

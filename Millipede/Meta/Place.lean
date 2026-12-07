@@ -12,9 +12,9 @@ sees an alias, and the Core term and the normal form of a use are those of the p
 
 An accessor is the alias that a function declares: `mp def inline cell (p : &mut Pool) (k : usize)
 : &mut UInt64 := &mut p.cells[k]` names a place of its reference parameter, and each use
-`cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`. The accessor's record, `AccessorDecl`,
-holds the place over the parameters and is published, as an `inline` function publishes its body,
-so a module that imports the accessor's module expands it one module at a time. The precondition
+`cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`. An accessor is an `inline` function
+whose published inline body is its place, which its declaration record `FnDecl` holds, so a module
+that imports the accessor's module expands it one module at a time. The precondition
 `cell.Pre` is an obligation of each statement that uses the accessor, which the normal form tests
 with a `require` statement before the statement and which the Core term leaves out.
 
@@ -28,40 +28,14 @@ namespace Millipede.Meta
 
 open Lean
 
-instance : Inhabited Pl := ⟨.var 0 .anonymous .unit⟩
-
-/-- The record of an accessor, which is data published to importing modules: the parameters, the
-reference type of the place, and the place over the parameters, in which parameter `k` is the
-variable with unique id `k`. -/
-structure AccessorDecl where
-  /-- the Lean name of the accessor, the prefix of its precondition `name.Pre` -/
-  name : Name
-  /-- the parameters, with their names and types -/
-  params : List (Name × MTy)
-  /-- the type of a use, `&mut T` or `&T` -/
-  result : MTy
-  /-- the place, rooted at a reference parameter, whose indices are value parameters or numerals -/
-  place : Pl
-  /-- whether the accessor has a `requires` clause, which each use then tests -/
-  hasRequires : Bool
-  deriving Inhabited
-
-/-- The extension of accessor records, of this module's accessors and of every imported module's.
-A record counts only when it comes from the module that defines the accessor's precondition. -/
-initialize accessorExt : SimplePersistentEnvExtension AccessorDecl (NameMap AccessorDecl) ←
-  registerOwnedExtension {
-    addEntryFn := fun m acc => m.insert acc.name acc
-    addImportedFn := fun _ => {}
-  } fun env m acc => definedIn env m (acc.name ++ `Pre)
-
 /-- The accessor that the identifier `f` names, found through its precondition `f.Pre` as Lean
 resolves names, so an accessor of another module is named as its functions are. -/
-def resolveAccessor? (f : Syntax) : CoreM (Option AccessorDecl) := do
+def resolveAccessor? (f : Syntax) : CoreM (Option FnDecl) := do
   unless f.isIdent do return none
   let pre ← try pure (some (← realizeGlobalConstNoOverload (mkIdentFrom f (f.getId ++ `Pre))))
     catch _ => pure none
-  let accessors := accessorExt.getState (← getEnv)
-  return pre.bind fun n => accessors.find? n.getPrefix
+  let env ← getEnv
+  return pre.bind fun n => (findFn? env n.getPrefix).filter (·.accessor?.isSome)
 
 /-- The `require` statements of the accessors used by the statement being checked, newest
 first. The checker of a block collects them around each statement. -/
@@ -95,10 +69,11 @@ partial def Pl.instantiate (args : Array Ex) : Pl → Option Pl
 
 /-- The place of a use of the accessor `acc` with the checked arguments `args`, whose precondition
 the statement of the use then requires. -/
-def useAccessor (stx : Syntax) (acc : AccessorDecl) (args : List Ex) : CoreM Pl := do
-  let some p := acc.place.instantiate args.toArray
+def useAccessor (stx : Syntax) (acc : FnDecl) (args : List Ex) : CoreM Pl := do
+  let some (place, hasRequires) := acc.accessor? | throwErrorAt stx "`{acc.name}` is no accessor"
+  let some p := place.instantiate args.toArray
     | throwErrorAt stx "the arguments of the accessor `{acc.name}` do not name a place"
-  if acc.hasRequires then
+  if hasRequires then
     modifyEnv (requireExt.modifyState · (.require (acc.name ++ `Pre) args :: ·))
   return p
 

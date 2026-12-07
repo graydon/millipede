@@ -60,6 +60,10 @@ structure FnDecl where
   /-- the bound on the instructions of one call of an instance of a generic function, a linear
   function in the named quantities of `Core.Generic.quantity` -/
   genericCost : Core.LinExpr := { const := 0, terms := [] }
+  /-- for an accessor, an `inline` function whose published inline body is the place it names:
+  the place over the parameters, in which parameter `k` is the variable with unique id `k`, and
+  whether the accessor has a `requires` clause, which each use then tests -/
+  accessor? : Option (Pl × Bool) := none
   deriving Inhabited
 
 /-- An argument of an instance as the checks see it. -/
