@@ -186,9 +186,11 @@ def fallsOff : Flat.Fn :=
 -- The return removes the region of the data block that the entry added.
 #guard (flatRun effects [0x636261]).map (·.regions) == some testMem.regions
 
--- A data block placed over a region of the caller's memory is stuck in both semantics.
-#guard (sumTo.run testCtx 1000 1032 [] [BitVec.ofNat width 3] testMem) matches .stuck
-#guard ((Linearize.fn sumTo).run { testSetting with dataAddr := 1032 } [BitVec.ofNat width 3]
-  testMem [] 10000).isNone
+-- A data block placed over a region of the caller's memory is stuck in both semantics, and an
+-- empty one, which shares no address with the region, is not.
+#guard (effects.run testCtx 1000 1032 [] [BitVec.ofNat width 0x636261] testMem) matches .stuck
+#guard ((Linearize.fn effects).run { testSetting with dataAddr := 1032 }
+  [BitVec.ofNat width 0x636261] testMem [] 10000).isNone
+#guard (sumTo.run testCtx 1000 1032 [] [BitVec.ofNat width 3] testMem) matches .returned _
 
 end Millipede.Tests.LinLinearize

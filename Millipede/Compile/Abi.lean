@@ -79,6 +79,17 @@ def Convention.argWords (conv : Convention) : Nat :=
 def Convention.resultWords (conv : Convention) : Nat :=
   conv.result.wordCount
 
+/-- The slices among parameters of types `tys` and classes `classes` whose words start at index
+`start`: the index of each slice's address word and whether the slice is exclusive. Its equations
+are simp lemmas, so a signature's slices compute by `simp`. -/
+@[simp] def sliceSlots : Nat → List Ty → List ParamClass → List (Nat × Bool)
+  | start, ty :: tys, cls :: classes =>
+    (match ty with
+      | .slice exclusive _ => [(start, exclusive)]
+      | _ => []) ++ sliceSlots (start + cls.wordCount) tys classes
+  | _, [], _ => []
+  | _, _ :: _, [] => []
+
 /-- Whether a type contains a reference or a slice, which no value stored in memory or returned
 may hold. -/
 def Ty.holdsRef : Ty → Bool
