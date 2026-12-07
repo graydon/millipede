@@ -529,6 +529,31 @@ def afterLoop {result : Code} {A : Type} : (returns : Bool) → Option (retCode 
   | true, r, ret, next => Loop.after r ret next
   | false, _, _, next => next
 
+/-- The value a joined branch gives back: its own, or in a join whose branch may return, either
+the value it returns or its own. -/
+def joinVal (returns : Bool) (result c : Code) : Type :=
+  match returns with
+  | false => c.lean
+  | true => result.lean ⊕ c.lean
+
+/-- A joined branch's return of `x` with the variables `t`; a join whose branches never return
+has none. -/
+def joinRet {result c : Code} {β : Type} : (returns : Bool) → result.lean → β →
+    Option (joinVal returns result c × β)
+  | true, x, t => pure (.inl x, t)
+  | false, _, _ => none
+
+/-- A joined branch's own value `x`. -/
+def joinNext {result c : Code} : (returns : Bool) → c.lean → joinVal returns result c
+  | true, x => .inr x
+  | false, x => x
+
+/-- What follows a join: the function's return when the branch returned, and otherwise `next`. -/
+def afterJoin {result c : Code} {A : Type} : (returns : Bool) → joinVal returns result c →
+    (result.lean → Option A) → (c.lean → Option A) → Option A
+  | true, v, ret, next => Loop.afterIf v ret next
+  | false, x, _, next => next x
+
 namespace Kont
 
 variable {result : Code} {scope : List Code} {c : Code} {A : Type}
@@ -546,10 +571,12 @@ def withNext {d : Code} (k : Kont result scope c A) (next : Store scope → d.le
     Kont result scope d A :=
   ⟨k.ret, k.brk, k.cont, next⟩
 
-/-- The continuations of a joined branch, which gives back its value and the variables `vars`;
-it neither returns, breaks nor continues. -/
-def join {cs : List Code} (vars : Vars scope cs) : Kont result scope c (c.lean × Tuple cs) :=
-  ⟨fun _ _ => none, fun _ => none, fun _ => none, fun s x => pure (x, Tuple.ofStore (vars.pick s))⟩
+/-- The continuations of a joined branch, which gives back its value, or the value it returns
+when `returns` holds, with the variables `vars`; it neither breaks nor continues. -/
+def join {cs : List Code} (vars : Vars scope cs) (returns : Bool) :
+    Kont result scope c (joinVal returns result c × Tuple cs) :=
+  ⟨fun s x => joinRet returns x (Tuple.ofStore (vars.pick s)), fun _ => none, fun _ => none,
+    fun s x => pure (joinNext returns x, Tuple.ofStore (vars.pick s))⟩
 
 /-- The continuations of the body of a loop that carries the variables `vars`, under the binder
 of its counter: each iteration ends in a step with the carried variables as it leaves them. -/
@@ -593,9 +620,9 @@ inductive Join (scope : List Code) where
   /-- each branch runs what follows; for an `if` with nothing after it, or with a branch that
   always leaves the block -/
   | copy
-  /-- the branches give back the value and the variables `vars` assign, and what follows runs
-  once after them -/
-  | vars {cs : List Code} (vars : Vars scope cs)
+  /-- the branches give back the value, or the value a branch returns when `returns` holds, and
+  the variables `vars` assign, and what follows runs once after them -/
+  | vars {cs : List Code} (vars : Vars scope cs) (returns : Bool)
 
 /-- A typed term over a scope of variables, with a value of code `c`, in a function whose result
 has code `result` and which calls the functions `callees`. Each constructor is a constructor of
@@ -684,7 +711,7 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
     thenBranch.ok && elseBranch.ok &&
       match join with
       | .copy => true
-      | .vars vars => vars.covers fun i => thenBranch.keeps i && elseBranch.keeps i
+      | .vars vars _ => vars.covers fun i => thenBranch.keeps i && elseBranch.keeps i
   | .loop _ vars body => body.ok && vars.covers fun i => body.keeps (i + 1)
   | _ => true
 
@@ -704,10 +731,10 @@ def den {A : Type} {scope : List Code} {c : Code} : Exp callees result scope c �
   | .seq first second, s, k => first.den s (k.withNext fun s' _ => second.den s' k)
   | .ite cond thenBranch elseBranch .copy, s, k =>
     if cond.den s = true then thenBranch.den s k else elseBranch.den s k
-  | .ite cond thenBranch elseBranch (.vars vars), s, k =>
-    bind (if cond.den s = true then thenBranch.den s (Kont.join vars)
-      else elseBranch.den s (Kont.join vars))
-      fun p => vars.unpick (Tuple.toStore p.2) s fun s' => k.next s' p.1
+  | .ite cond thenBranch elseBranch (.vars vars returns), s, k =>
+    bind (if cond.den s = true then thenBranch.den s (Kont.join vars returns)
+      else elseBranch.den s (Kont.join vars returns))
+      fun p => vars.unpick (Tuple.toStore p.2) s fun s' => afterJoin returns p.1 (k.ret s') (k.next s')
   | .ret a, s, k => k.ret s (a.den s)
   | .brk, s, k => k.brk s
   | .cont, s, k => k.cont s

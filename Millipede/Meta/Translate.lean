@@ -24,8 +24,10 @@ An `if` with nothing after it in its block, or with a branch that always leaves 
 `return`, `break` or `continue`, copies what follows it into each branch, where it appears once in
 the normal form all the same. Any other `if` is a join: its branches give back its value and the
 variables of the scope they assign, and what follows runs once. A loop carries the variables of
-the scope its body assigns. A `return`, `break` or `continue` inside a joined branch is not
-covered, nor is an accessor's precondition, which the normal form in `do` notation tests.
+the scope its body assigns. A joined branch may `return`, and the join then gives back either
+the value returned or its own, which `Loop.afterIf` tells apart. A `break` or `continue` inside a
+joined branch is not covered, nor is an accessor's precondition, which the normal form in `do`
+notation tests.
 -/
 
 @[expose] public meta section
@@ -245,20 +247,22 @@ def varsOf (g : Env) (ids : List (Nat × String)) : Expr × Expr :=
       (mkApp6 (tc ``Typed.Vars.cons) g.scope g.codes[l]! cs (mkStrLit n) (g.var l) rest,
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
 
-/-- The join of the variables of `ids` in scope. -/
-def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
+/-- The join of the variables of `ids` in scope, of branches that may return when `returns`
+holds. -/
+def joinVars (g : Env) (ids : List (Nat × String)) (returns : Bool) : Expr :=
   let (e, cs) := varsOf g ids
-  mkApp3 (tc ``Typed.Join.vars) g.scope cs e
+  mkApp4 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns)
 
 /-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
-the branches join and give back the variables `assigned` names that are in scope. -/
+the branches join and give back the variables `assigned` names that are in scope, or the value a
+branch returns when `returns` holds. -/
 def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
-    (thenB elseB : Env → TM TExp) : TM TExp := do
-  let inner := if copy then g else { g with canRet := false, canBrk := false }
+    (thenB elseB : Env → TM TExp) (returns : Bool := false) : TM TExp := do
+  let inner := if copy then g else { g with canRet := returns, canBrk := false }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
-  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
+  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned returns
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
 
 /-- The bounds of a loop at the point of the loop: its counter's first value and bound, and for a
@@ -413,6 +417,7 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
   | .ite c t e =>
     let copy := tail || leaves t || leaves e
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
+      (g.canRet && hasReturn (t ++ e))
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
@@ -515,7 +520,8 @@ def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (b
 def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.Exp.den,
   ``Typed.Kont.body, ``Typed.Kont.under, ``Typed.Kont.withNext, ``Typed.Kont.join,
   ``Typed.Kont.loop, ``Typed.Tuple, ``Typed.Tuple.ofStore, ``Typed.Tuple.toStore,
-  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop, ``Typed.Code.empty, ``Core.Scalar.counter,
+  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop,
+  ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,

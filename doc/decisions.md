@@ -572,14 +572,16 @@ do what a C compiler would do, and preserve modularity.
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
   anything else, a `requires` clause, generic parameters, an accessor's precondition, or a
-  `return`, `break` or `continue` inside a joined branch falls back to the normal form in `do`
+  `break` or `continue` inside a joined branch falls back to the normal form in `do`
   notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
   compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
   appears once in the normal form. Any other `if` joins: its branches give back the variables they
   assign as a tuple, and the kernel checks `Exp.ok`, that the join names every variable of the
-  scope that a branch assigns.
+  scope that a branch assigns. A join whose branch may `return` gives back either the value
+  returned or the branch's own, with the variables, and what follows tells them apart with
+  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above.
 - A typed term goes on through four continuations, for a `return`, a `break`, a `continue` and
   the end of the term, and each takes the store where the term leaves. A loop carries the
   variables of the scope that its body assigns, as a tuple in the order they are declared, and
