@@ -50,11 +50,8 @@ theorem Holds.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Fl
     {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v) (unit : cell.ty = .unit) :
     v = .unit := by
   unfold Holds at h
-  split at h
-  · exact h.2
-  · simpa [unit, Ty.admits] using h.1
-  · split at h <;> simp_all
-  · obtain ⟨_, enc, -⟩ := h; rw [unit] at enc; cases v <;> simp_all [Ty.encodeIn]
+  split at h <;> (try split at h) <;> simp_all [Ty.admits]
+  obtain ⟨_, enc, -⟩ := h; cases v <;> simp_all [Ty.encodeIn]
 
 /-- What the class of a parameter's type says of the type, on a target with 64-bit words. -/
 theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} {cls : ParamClass}
@@ -150,19 +147,15 @@ theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {all
 /-- `atomSrc` finds an atom in memory at the start of the bytes its slot points at. -/
 theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
     {t o : Nat} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, .mem t o, ty), mid)) : o = 0 := by
-  cases a with
-  | var idx =>
-    simp only [atomSrc, varSrc] at h
-    cases hv : scope.vars[idx]? with
-    | none => simp [hv] at h
-    | some var =>
-      simp only [hv] at h
-      cases hh : var.home <;> simp only [hh] at h
-      · simp [M.pure_ok] at h
-      · revert h; cases var.ty <;> simp [M.pure_ok]
-      · simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at h
-        obtain ⟨_, _, -, ⟨⟨-, h, -⟩, -⟩⟩ := h; cases h; rfl
-  | _ => simp [atomSrc, M.pure_ok] at h
+  cases a <;> simp only [atomSrc, varSrc, M.pure_ok, Prod.mk.injEq, reduceCtorEq, false_and,
+    and_false] at h
+  rename_i idx
+  cases hv : scope.vars[idx]? <;> simp only [hv, M.refuse_ok] at h
+  rename_i var
+  cases hh : var.home <;> simp only [hh, M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at h
+  · simp_all
+  · revert h; cases var.ty <;> simp [M.pure_ok]
+  · grind
 
 /-- An argument of type `Unit` is `()`. -/
 theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}

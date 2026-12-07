@@ -113,14 +113,11 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
       split
       · -- a narrow scalar is masked to its bytes
         refine ⟨_, Reaches.bin fst _ .band _ _, OnlyFresh.set (Nat.le_refl _) _, ?_⟩
-        apply BitVec.eq_of_toNat_eq
-        have : 2 ^ (8 * s.bytes width) - 1 < 2 ^ width.bits := by
-          rw [pow]; exact Nat.lt_of_lt_of_le (Nat.sub_lt (Nat.two_pow_pos _) (by decide))
-            (Nat.pow_le_pow_right (by decide) (by omega))
-        simp only [Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, Operand.eval_slot,
-          Operand.eval_imm, BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt this,
-          Nat.and_two_pow_sub_one_eq_mod]
-        rw [Nat.pow_mul, show (2 : Nat) ^ 8 = 256 from rfl, rawMod, pow, Nat.mod_eq_of_lt nSmall]
+        simp only [Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, Operand.eval_slot, Operand.eval_imm]
+        rw [show fst.frame.slots alloc.nextSlot = BitVec.ofNat width.bits
+          (fst.frame.slots alloc.nextSlot).toNat by simp]
+        generalize (fst.frame.slots alloc.nextSlot).toNat = x at rawMod ⊢
+        rw [bits, mask_ofNat _ _ (by omega), Nat.pow_mul, show (2 : Nat) ^ 8 = 256 from rfl, rawMod]
       · -- a scalar of a whole word is its word
         rename_i notLt
         have full : s.bytes width = 8 := by rw [bytes8] at notLt; omega
