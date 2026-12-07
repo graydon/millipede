@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimLoop
 public import Millipede.Core.SemSteps
+import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of a `let`

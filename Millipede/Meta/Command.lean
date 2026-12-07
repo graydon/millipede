@@ -4,6 +4,7 @@ public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
 public import Millipede.Meta.Denote
 public import Millipede.Meta.Linear
+public import Millipede.Meta.Safe
 public meta import Millipede.Meta.Normal
 public meta import Millipede.Meta.Linear
 public meta import Millipede.Meta.Data
@@ -120,6 +121,25 @@ def elabGenerated (cmd : Syntax) (defines : List Name := []) : CommandElabM Unit
   for n in defines do
     unless (← getEnv).contains n do
       throwError "`mp` could not declare `{n}`, so the command is refused"
+
+/-- Check that the definition `name`, which `mp` has just declared by elaborating a command, has
+exactly the value that the term elaborator makes of `value` under `binders`, and that value's
+type. A command macro can rewrite the declaration `elabGenerated` elaborates before it is
+elaborated, but not this term, which is elaborated directly; so a statement that `mp` records as
+its own, `g.Agrees` or `g.coreSpec`, which `checkSealed` lets a caller's proof read, is the one
+`mp` built. -/
+def checkGenerated (name : Name) (binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder))
+    (value : Term) : CommandElabM Unit := liftTermElabM do
+  let expected ← Term.elabBinders binders fun xs => do
+    let v ← Term.elabTermAndSynthesize value none
+    mkLambdaFVars xs (← instantiateMVars v)
+  let expected ← instantiateMVars expected
+  let some (.defnInfo info) := ((← getEnv).setExporting false).find? name
+    | throwError "`mp` could not find the definition `{name}` it generated, so the command is \
+        refused"
+  unless info.levelParams.isEmpty && info.value == expected && info.type == (← inferType expected) do
+    throwError "`{name}` is not the definition `mp` generated (a macro changed it), so the \
+      command is refused"
 
 /-- Run the command `x` so that it records nothing when it fails: the environment is restored to
 what it was before `x`, so a failed `mp` command leaves no record of a function, a contract or a
@@ -913,6 +933,11 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     let mut tacs := #[← if info.generic.isEmpty then
         `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
       else `(tactic| fail "the interval analysis does not read a generic function")]
+    -- a function with extern calls has no normal form, so its term is evaluated alone
+    if info.effectful && info.generic.isEmpty then
+      let hidden := mkCIdent (hiddenName env (coreName env info.name))
+      tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
+        $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
     if denoteProved && specProved then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     if let (true, some triple) := (denoteProved, triple?) then
@@ -1108,10 +1133,12 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
     | true, true => `(fun _ $args:ident $world:ident $r:ident => $ensBody)
     | true, false => `(fun _ _ _ _ => True)
   let coreSpec := rootIdent (name ++ `coreSpec)
-  elabGenerated (← `(@[expose] public noncomputable def $coreSpec $gBinders* : Millipede.Core.Spec :=
+  let specValue : Term ← `(term|
     { sig := $sig
-      contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } }))
-    [name ++ `coreSpec]
+      contract := { «requires» := fun _ $args:ident => $reqBody, «ensures» := $ensuresFn } })
+  elabGenerated (← `(@[expose] public noncomputable def $coreSpec $gBinders* : Millipede.Core.Spec :=
+    $specValue)) [name ++ `coreSpec]
+  checkGenerated (name ++ `coreSpec) gBinders (← `(($specValue : Millipede.Core.Spec)))
   -- record that `mp` made this `coreSpec`, so that a caller's proof may read it from an importing
   -- module, as it reads `g.Agrees`
   modifyEnv fun env => recordContract env (name ++ `coreSpec) name
@@ -1159,10 +1186,14 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
     throwError "`{name ++ `Agrees}` is already declared; that name is reserved for the statement \
       `mp def` makes of `{name}`"
   -- stated as an equation with a condition, so that `simp` rewrites a call with it
+  -- the meaning's binder, hygienic as a quotation's `m` is, so that no parameter captures it
+  let m := mkIdent (← MonadQuotation.addMacroScope `m)
+  let agrees ← `(∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
+        $m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call)
   elabGenerated (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) $gBinders*
-      (m : Millipede.Core.FnMeaning) : Prop :=
-      ∀ $binders*, ∀ ($world : Millipede.World), ($f $xs*).isSome = true →
-        m [$valTerms,*] $world = ($f $xs*).map fun ($r : $result) => $call)) [name ++ `Agrees]
+      ($m : Millipede.Core.FnMeaning) : Prop := $agrees)) [name ++ `Agrees]
+  checkGenerated (name ++ `Agrees) gBinders
+    (← `(fun ($m : Millipede.Core.FnMeaning) => ($agrees : Prop)))
   -- record that `mp` made this `Agrees`, now that it is declared, so that a proof may cite it from
   -- an importing module; a definition of that name that `mp` did not make is judged like any other
   modifyEnv fun env => recordContract env (name ++ `Agrees) name

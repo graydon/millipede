@@ -342,8 +342,9 @@ def access (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) (write : Bool
   for loan in loans do
     if live.contains loan.holder && loan.holder != root && loan.target.root == root &&
         overlap loan.target.path path && (loan.target.exclusive || write) then
-      throw s!"variable {ctx.vars.length - 1 - root} is {if write then "written" else "used"} \
-        while it is borrowed{if loan.target.exclusive then " exclusively" else ""}"
+      let use := if write then "written" else "used"
+      let how := if loan.target.exclusive then " exclusively" else ""
+      throw s!"variable {ctx.vars.length - 1 - root} is {use} while it is borrowed{how}"
 
 /-- Refuse a read of an atom's variable that conflicts with a live loan. -/
 def accessAtom (ctx : Check.Ctx) (loans : List Loan) (live : List Nat) : Atom → Except String Unit
