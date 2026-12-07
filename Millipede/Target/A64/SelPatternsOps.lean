@@ -177,24 +177,28 @@ theorem Runs.compare (body : InBody target base size state) {lhs : Reg} {x y : B
     · exact ⟨_, by simpa [A64.compare, small] using ((Runs.movImm (dst := scratch1) (by decide) state value).append
         (Runs.flags rfl (by simp [execBasic, held.1, held.2, scratch1]; rfl))).mono (by simp [scratch1]) (by simp), rfl⟩
 
-/-- The code of an access through a register other than `sp` and `x17` leaves in its base the
-address less its offset, writing only `x16` and `x17`. -/
-theorem Runs.address {state : MachState} (width : Width) {base : Reg} {a : BitVec 64}
-    (held : state.regs base = some a ∧ base ≠ .sp ∧ base ≠ .x17) (offset : Nat) :
-    let at_ := addressFor width base offset
-    ∃ next b, Runs at_.code [.x16, .x17] [] state next ∧ next.regs at_.base = some b ∧
-      b + BitVec.ofNat 64 at_.offset = a + BitVec.ofNat 64 offset ∧ at_.base ≠ .sp ∧
-      at_.base ≠ .x17 := by
+/-- An address operand brought into a base register other than `sp` and `x17` that holds the
+address less the offset of the access, writing only `x16` and `x17`. -/
+theorem Runs.address (body : InBody target base size state) {addr : Lin.Operand (Loc Reg)}
+    (ok : target.OperandOk ctx.frame addr) {a : BitVec 64}
+    (held : target.srcValue state (ctx.src addr) = some a) (width : Width) (offset : Nat) :
+    let at_ := addressFor width (A64.toReg scratch0 (ctx.src addr)).reg offset
+    ∃ next b, Runs ((A64.toReg scratch0 (ctx.src addr)).code ++ at_.code) [.x16, .x17] [] state next ∧
+      next.regs at_.base = some b ∧ b + BitVec.ofNat 64 at_.offset = a + BitVec.ofNat 64 offset ∧
+      at_.base ≠ .sp ∧ at_.base ≠ .x17 := by
+  obtain ⟨s1, run1, addrIn⟩ := Runs.toReg body (scratch := scratch0) (by decide) held
+  have ne := toReg_ne ok
+  generalize A64.toReg scratch0 (ctx.src addr) = inReg at run1 addrIn ne ⊢
   simp only [addressFor]
   split
-  · exact ⟨state, a, .nil (t := target) state, held.1, rfl, held.2.1, held.2.2⟩
+  · exact ⟨s1, a, by simpa using run1.mono (regs' := [Reg.x16, Reg.x17]) (by simp [scratch0]) (by simp), addrIn, rfl, ne⟩
   split
-  · exact ⟨_, a + BitVec.ofNat 64 offset, (Runs.setReg (instr := .addImm scratch0 base offset)
-      (value := a + BitVec.ofNat 64 offset) rfl (by simp [execBasic, held.1]; rfl) (by decide)).mono
+  · exact ⟨_, a + BitVec.ofNat 64 offset, (run1.append (Runs.setReg (instr := .addImm scratch0 inReg.reg offset)
+      (value := a + BitVec.ofNat 64 offset) rfl (by simp [execBasic, addrIn]; rfl) (by decide))).mono
       (by simp [scratch0]) (by simp), by simp [scratch0]⟩
-  · exact ⟨_, a + BitVec.ofNat 64 offset, ((Runs.movImm (dst := scratch1) (by decide) state offset).append
-      (Runs.setReg (instr := .reg .add scratch0 base scratch1) (value := a + BitVec.ofNat 64 offset) rfl
-        (by simp [execBasic, held.1, held.2.2, scratch1, RegOp.eval]; rfl) (by decide))).mono
+  · exact ⟨_, a + BitVec.ofNat 64 offset, (run1.append ((Runs.movImm (dst := scratch1) (by decide) s1 offset).append
+      (Runs.setReg (instr := .reg .add scratch0 inReg.reg scratch1) (value := a + BitVec.ofNat 64 offset) rfl
+        (by simp [execBasic, addrIn, ne.2, scratch1, RegOp.eval]; rfl) (by decide)))).mono
       (by simp [scratch0, scratch1]) (by simp), by simp [scratch0]⟩
 
 /-! ## Binary operations -/
@@ -328,18 +332,13 @@ theorem load_runs : ∀ (ctx : SelCtx) pc base state dst width addr offset code 
       target.PatDone ctx pc base (ctx.spot dst) state next := by
   intro ctx pc base state dst width addr offset code a value selected body ok addrOk held loaded
   cases selected
-  -- the address to a register, then its base and offset
-  obtain ⟨s1, run1, addrIn⟩ := Runs.toReg body (scratch := scratch0) (by decide) held
-  obtain ⟨s2, b, run2, bHeld, sum, notSp, -⟩ :=
-    Runs.address (state := s1) width ⟨addrIn, toReg_ne addrOk⟩ offset
-  have mem : s2.mem = state.mem := (run1.append run2).2.mem_eq
-  simp only [← mem, effectiveAddr] at loaded; simp at loaded
+  obtain ⟨s2, b, run2, bHeld, sum, notSp, -⟩ := Runs.address body addrOk held width offset
+  simp only [← show s2.mem = state.mem from run2.2.mem_eq, effectiveAddr] at loaded; simp at loaded
   simpa [selectLoad] using Runs.result (pc := pc) (value := value)
     (instr := .ldr width (resultReg (ctx.spot dst))
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).base
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).offset) body ok
-    ⟨run1.append run2, by simp [scratch0]⟩
-    ⟨rfl, by simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld, sum, loaded]; rfl⟩
+    ⟨run2, by simp⟩ ⟨rfl, by simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld, sum, loaded]; rfl⟩
 
 /-- **A store writes the memory as Lin's store does**, and changes only scratch registers. -/
 theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
@@ -354,15 +353,11 @@ theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a 
   intro ctx base state width addr offset src code a value mem selected body addrOk srcOk held
     srcHeld stored
   cases selected
-  -- the address to a register, then its base and offset, then the source to a register
-  obtain ⟨s1, run1, addrIn⟩ := Runs.toReg body (scratch := scratch0) (by decide) held
-  obtain ⟨s2, b, run2, bHeld, sum, notSp, notX17⟩ :=
-    Runs.address (state := s1) width ⟨addrIn, toReg_ne addrOk⟩ offset
-  have run12 := run1.append run2
-  obtain ⟨s3, run3, srcIn⟩ := Runs.toReg (body.of_writes run12.2 run12.1.sp) (scratch := scratch1)
-    (by decide) ((srcValue_kept run12.2 run12.1.sp
-      (operand_apart srcOk (by simp [scratch0]))).trans srcHeld)
-  have run123 := run12.append run3
+  -- the address to a base register, then the source to a register
+  obtain ⟨s2, b, run2, bHeld, sum, notSp, notX17⟩ := Runs.address body addrOk held width offset
+  obtain ⟨s3, run3, srcIn⟩ := Runs.toReg (body.of_writes run2.2 run2.1.sp) (scratch := scratch1)
+    (by decide) ((srcValue_kept run2.2 run2.1.sp (operand_apart srcOk (by simp))).trans srcHeld)
+  have run123 := run2.append run3
   have b3 : s3.regs _ = some b := (run3.2.regs _ (by simpa [scratch1] using notX17)).trans bHeld
   have mem3 : s3.mem = state.mem := run123.2.mem_eq
   -- the store
