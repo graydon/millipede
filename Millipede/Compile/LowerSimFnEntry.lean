@@ -529,9 +529,8 @@ theorem ParamsAt.next {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
 home and allocates nothing. -/
 theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc : Nat}
     {nv : Var} (fits : a.dataMax ≤ run.dataBytes)
-    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, slot ≤ n ∧ n < slot + wc := by
-      simp [varCell, Cell.slots, ParamClass.wordCount])
-    (notFrame : ∀ off, nv.home ≠ .frame off := by simp) :
+    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, slot ≤ n ∧ n < slot + wc)
+    (notFrame : ∀ off, nv.home ≠ .frame off) :
     FreshHome run { a with nextSlot := slot } { a with nextSlot := slot + wc } nv :=
   ⟨⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩, fits, slots,
     fun off h => absurd h (notFrame off)⟩
@@ -665,7 +664,9 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     obtain ⟨later, laterOk, rfl⟩ := entryCells_plain rfl entry
     obtain rfl : v = .unit := by simpa [ParamClass.wordCount, paramView] using here
     exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .unit, [], later, Reaches.skip fst,
-      laterOk, rfl, at_.next ⟨inv, .ofSlots fitsA, by simp [varCell, Holds], rfl, fun _ _ _ => rfl⟩
+      laterOk, rfl, at_.next ⟨inv,
+        .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
+        by simp [varCell, Holds], rfl, fun _ _ _ => rfl⟩
         (Nat.zero_le _) (Nat.le_refl _) (targetCells_plain rfl)⟩
   | scalar s =>
     have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
@@ -706,7 +707,8 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           (∀ m, slot + 1 ≤ m → fst₁.frame.slots m = fst.frame.slots m) →
           ParamsAt e tys classes vals ((w :: ws).drop 1) (slot + 1) (next + ([] : List Cell).length)
             a (scope.push ⟨.scalar s, .slot slot, false⟩) (st.push (.scalar s n)) fst₁ :=
-        fun inv₁ value kept => at_.next ⟨inv₁, .ofSlots fitsA,
+        fun inv₁ value kept => at_.next ⟨inv₁,
+          .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
           by simpa [varCell, Holds, Ty.admits, wordOf, nLt] using value, rfl,
           fun m lo _ => kept m lo⟩ wcLe (Nat.le_refl _) (targetCells_plain rfl)
       have wn : w < 2 ^ 64 := bits ▸ wSmall
@@ -746,7 +748,8 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     have slotWord : fst.frame.slots slot = BitVec.ofNat width.bits addr := at_.held 0 (by simp)
     exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .ref ⟨next, []⟩,
       [⟨target, .mem addr, ex⟩], later, Reaches.skip fst, laterOk, rfl,
-      at_.next ⟨inv, .ofSlots fitsA,
+      at_.next ⟨inv,
+          .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
           by simpa [varCell, Holds, Ty.admits, wordOf, refAddr, home] using slotWord,
           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩
         wcLe (Nat.le_refl _)
@@ -774,7 +777,8 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     obtain ⟨home, lt⟩ := targetAt (by simpa using cell)
     exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .slice ⟨next, []⟩ 0 elems.length,
       [⟨.arr elem elems.length, .mem addr, ex⟩], later, Reaches.skip fst, laterOk, rfl,
-      at_.next ⟨inv, .ofSlots fitsA,
+      at_.next ⟨inv,
+          .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
           by simpa [varCell, Holds, SliceHolds, home] using
             ⟨at_.small elems.length (by simp), at_.held 0 (by simp), at_.held 1 (by simp)⟩,
           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩
