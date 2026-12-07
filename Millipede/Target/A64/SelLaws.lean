@@ -284,6 +284,8 @@ theorem laws : target.Laws where
     | _ => simp only [exec] at hexec; cases hexec; exact ⟨rfl, fun _ _ => rfl⟩
   assembledRuns := assembledRuns
   offset_zero _ _ h := FixedAsm.offset_zero h
+  call_symbol placement instrs asm _ i sym h hpatch hget :=
+    FixedAsm.reloc_symbol fixedAsm_sound h hpatch hget (reloc := ⟨asm.offsets.getD i 0, sym, .call26, 0⟩) rfl
   regNum_inj r r' h := by
     change Reg.num r = Reg.num r' at h
     exact (Reg.ofNum_num r).symm.trans ((congrArg Reg.ofNum h).trans (Reg.ofNum_num r'))
@@ -304,6 +306,7 @@ theorem laws : target.Laws where
   resultScratch_scratch := by decide
   moveScratch_scratch := by decide
   temp_ne_moveScratch := by decide
+  resultScratch_kept := .inl rfl
   frameConv_calleeSaved := rfl
   frameConv_argRegCount := rfl
   frameConv_saves := rfl
@@ -395,7 +398,7 @@ theorem call_step : ∀ env placement instrs asm state i sym callee (sp : BitVec
     intro r; cases r <;> decide
   refine ⟨_, hstep, ?_, by simpa [target, MachState.setReg] using hsp,
     by simp [target, MachState.setReg, hret, ← hpc, fixedAsm, kit, instrLength],
-    fun r hr => by simp [target, MachState.setReg, hkept r hr], fun _ _ => rfl, rfl,
+    fun r hr => by simp [MachState.setReg, hkept r hr], fun _ _ => rfl, rfl,
     fun _ => rfl, rfl, hrun⟩
   simpa [exec, hpc, SelTarget.codeAddr, target] using
     ofNat_add_ofInt_sub 0 (placement.codeBase + asm.offsets.getD i 0) callee
@@ -429,7 +432,8 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
     target.trapReady state vals → (∀ a, target.undef state a = false) →
     (target.syscalls env).perform (target.oracle env) (target.world state) (target.mem state) vals =
       some outcome →
-    ∃ next, target.step env state = some next ∧ target.world next = outcome.world ∧
+    ∃ next, target.step env state = some next ∧
+      target.regs next target.sp = target.regs state target.sp ∧ target.world next = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → (target.exitStatus next).isSome) ∧
       (linuxSyscallExits (vals.headD 0).toNat = false → target.exitStatus next = none ∧
         target.pc next = SelTarget.codeAddr placement asm (i + 1) ∧
@@ -453,17 +457,17 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   have hstep := at_.step hget (machInstr := .plain .svc) rfl rfl
   simp only [exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hstep
   simp only [List.headD_cons]
-  refine ⟨_, hstep, rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
+  refine ⟨_, hstep, by simp [MachState.setReg], rfl, fun hexit => by simp [hexit], fun hexit => ⟨by simp [hexit],
     by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
-  refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [MachState.setReg]) (.nil _), ?_,
+  refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [MachState.setReg, scratch0]) (.nil _), ?_,
     fun (r : Reg) hsave hscratch => ?_,
-    fun (r : Reg) hr => ?_, rfl, fun _ => rfl, rfl, by simp [hexit, target, MachState.setReg]⟩
+    fun (r : Reg) hr => ?_, rfl, fun _ => trivial, rfl, by simp [hexit, MachState.setReg]⟩
   · rw [hresults]
-    simp [target, kit, scratch0, MachState.setReg]
+    simp [kit, scratch0, MachState.setReg]
   · have h16 : r ≠ .x16 := by rintro rfl; exact hscratch (show Reg.x16 ∈ regConv.scratch by decide)
     have h0 : r ≠ .x0 := by rintro rfl; exact hsave (show Reg.x0 ∈ saveOrder by decide)
-    simp [target, kit, scratch0, MachState.setReg, h16, h0]
-  · simp only [target, kit, scratch0, MachState.setReg] at hr ⊢
+    simp [scratch0, MachState.setReg, h16, h0]
+  · simp only [scratch0, MachState.setReg] at hr ⊢
     by_cases h16 : r = .x16 <;> by_cases h0 : r = .x0 <;> simp [h16, h0, hr]
 
 end Millipede.A64
