@@ -73,10 +73,9 @@ theorem toReg_two {state : MachState} {first second : Reg}
     rcases b with (r | o) | v
     · exact (runA.get (toReg_not_mem (scratch := second) bReg
         (by rcases scratch with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide))).trans held.2
-    · have sp : one.get .sp = state.get .sp := runA.straight.sp
-      rw [← held.2]; show target.spotValue one (.slot o) = target.spotValue state (.slot o)
-      have mem : one.mem = state.mem := runA.writes.mem_eq
-      rw [spotValue_slot, spotValue_slot, sp, mem]
+    · rw [← held.2]; show target.spotValue one (.slot o) = target.spotValue state (.slot o)
+      rw [spotValue_slot, spotValue_slot, show one.get .sp = state.get .sp from runA.straight.sp,
+        show one.mem = state.mem from runA.writes.mem_eq]
     · exact held.2
   obtain ⟨two, runB, holdsB⟩ := toReg_runs (scratch := second)
     (by rcases scratch with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp) keptB
@@ -132,11 +131,6 @@ theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64}
 
 /-! ## Binary operations -/
 
-/-- The register operation of a Lin operation computes it. -/
-theorem regOpOf_eval {op : BinOp} {regOp : RegOp} (h : regOpOf op = some regOp)
-    (x y : BitVec 64) : regOp.eval x y = op.eval x y := by
-  cases op <;> simp [regOpOf] at h <;> subst h <;> rfl
-
 /-- **A binary operation on two registers** leaves its value in the target register, writing only
 it, `t5` and `t6`. A division multiplies the machine's quotient by whether the divisor is nonzero,
 which `sltu t6, zero, divisor` gives; an equality asks whether the exclusive or is below 1. -/
@@ -148,8 +142,8 @@ theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y
   unfold binOpCode
   cases hop : regOpOf op with
   | some regOp =>
-    exact ⟨_, (Runs.reg (op := regOp) hx hy notSp).mono (by simp) (by simp), by
-      simp [notZero, regOpOf_eval hop]⟩
+    refine ⟨_, (Runs.reg (op := regOp) hx hy notSp).mono (by simp) (by simp), ?_⟩
+    cases op <;> simp [regOpOf] at hop <;> subst hop <;> simp [notZero] <;> rfl
   | none =>
     -- each run, then its value: a division masks the quotient by whether the divisor is nonzero,
     -- and an equality compares the exclusive or with 0

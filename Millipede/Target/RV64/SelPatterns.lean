@@ -147,10 +147,6 @@ end Runs
 
 /-! ## Constants -/
 
-/-- A constant whose word is 0 is the word 0. -/
-theorem ofNat_eq_zero {value : Nat} (zero : wordOf value = 0) : BitVec.ofNat 64 value = 0 := by
-  apply BitVec.eq_of_toNat_eq; simp only [wordOf] at zero; simp [zero]
-
 /-- The number whose digits in base `2^11` are `digits`, the most significant first, after the
 digits that make `acc`. -/
 def fromDigits11 (acc : Nat) (digits : List Nat) : Nat :=
@@ -299,16 +295,15 @@ theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat
     (holds : state.get src = some value) (fits : offset + 8 ≤ size) :
     ∃ next, Runs (storeSlot src offset) [.t4] [base.toNat + offset] state next ∧
       target.spotValue next (.slot offset) = some value := by
-  have sp : state.get .sp = some base := body.sp
-  have addr := SelTarget.wordAt_addr base (offset := offset) (by have := body.noWrap; omega)
+  have fits' : base.toNat + offset < 2 ^ 64 := by have := body.noWrap; omega
+  have addr := SelTarget.wordAt_addr base fits'
   have writable : state.mem.writable (base.toNat + offset) 8 = true :=
     SelTarget.writable_sub body.writable (by omega) (by omega)
-  obtain ⟨next, run, mem⟩ := storeAt_runs (width := .w8) (by decide) (by simpa using notT4)
-    sp holds offset (by rw [addr]; exact writable)
+  obtain ⟨next, run, mem⟩ := storeAt_runs (width := .w8) (base := .sp) (by decide) (by simpa using notT4)
+    body.sp holds offset (by rw [addr]; exact writable)
   rw [addr] at run mem
   refine ⟨next, run, ?_⟩
-  have spKept : next.get .sp = state.get .sp := run.straight.sp
-  rw [spotValue_slot, spKept, sp, Option.bind_some, addr, mem]
+  rw [SelTarget.spotValue_slot_at (run.straight.sp.trans body.sp) (fun _ => rfl) fits', target_mem, mem]
   exact loadWord_writeNat writable value
 
 /-- **A load from a frame word** into `dst`, writing only `t4` and `dst`. -/
@@ -336,8 +331,8 @@ theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t
     exact ⟨next, by simpa [toReg, moveTo] using run, by simpa [toReg] using loaded⟩
   · cases holds
     by_cases zero : wordOf v = 0
-    · refine ⟨state, by simpa [toReg, zero] using (.nil state : Runs [] [.t4, scratch] [] state state),
-        by simpa [toReg, zero] using (ofNat_eq_zero zero).symm⟩
+    · refine ⟨state, by simpa [toReg, zero] using (.nil state : Runs [] [.t4, scratch] [] state state), ?_⟩
+      simp only [wordOf] at zero; simp [toReg, wordOf, zero, ← BitVec.toNat_inj]
     · obtain ⟨next, run, built⟩ := movImm_runs notZero notSp v state
       have run := run.mono (regs' := [.t4, scratch]) (words' := []) (by simp) (fun _ h => h)
       exact ⟨next, by simpa [toReg, zero, moveTo] using run, by simpa [toReg, zero] using built⟩
