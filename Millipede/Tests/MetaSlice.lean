@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Meta
+public import Millipede.Compile.Borrow
 open Millipede
 
 set_option experimental.vcgen true
@@ -103,5 +104,62 @@ mp def word (c : &mut Cursor UInt8) requires 3 ≤ c.hi - c.lo : UInt64 := do
   w[0].toUInt64 +% w[1].toUInt64 +% c[0].toUInt64 *% 0 +% r.len.toUInt64
 
 #check (word.denote_eq : word.DenoteEq)
+
+/-! ## Refusals -/
+
+-- an index past the end of a slice of an array is an obligation that fails
+#guard_msgs (drop warning) in
+mp def pastEnd (a : Arr UInt64 4) : UInt64 := do
+  let s := &a[1...<3]
+  s[2]
+
+/-- error: Unknown constant `MetaSlice.pastEnd.spec` -/
+#guard_msgs in
+#check pastEnd.spec
+
+-- a cursor narrows only by as much as it holds
+#guard_msgs (drop warning) in
+mp def overrun (c : &mut Cursor UInt8) : Unit := do
+  c.advance 1
+
+/-- error: Unknown constant `MetaSlice.overrun.spec` -/
+#guard_msgs in
+#check overrun.spec
+
+/-- error: a cursor only narrows, with `advance`, `dropBack` and `take` -/
+#guard_msgs in
+mp def widen (c : &mut Cursor UInt8) (d : &mut Cursor UInt8) : Unit := do
+  c := d
+
+/-- error: a slice is not returned, because it would outlive the array it views -/
+#guard_msgs in
+mp def escape (a : Arr UInt64 4) : &[UInt64] := &a[0...<2]
+
+/-- error: an exclusive slice is passed to a call and not bound by `let` -/
+#guard_msgs in
+mp def bindExclusive (a : Arr UInt64 4) : Unit := do
+  let mut b := a
+  let s := &mut b[0...<2]
+  setFirst s 1
+
+/-- error: `s` is a shared slice, through which nothing is written; take `&mut [T]` to write it -/
+#guard_msgs in
+mp def writeShared (s : &[UInt64]) : Unit := do
+  s[0] := 1
+
+/-- error: an exclusive slice is cut only from an array or an exclusive slice -/
+#guard_msgs in
+mp def exclusiveOfShared (s : &[UInt64]) requires 0 < s.len : Unit := setFirst (&mut s[0...<1]) 1
+
+-- writing an array while a slice of it is live is refused by Core's borrow checker, and the
+-- normal form, which reads the slice as a copy, does not agree with the Core term
+#guard_msgs (drop error) in
+mp def writeWhileLent (a : Arr UInt64 4) : UInt64 := do
+  let mut b := a
+  let s := &b[0...<2]
+  b[0] := 5
+  s[0]
+
+example : (Borrow.fn .w64 writeWhileLent.core).toBool = false := by with_unfolding_all decide
 
 end MetaSlice

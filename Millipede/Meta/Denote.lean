@@ -598,6 +598,9 @@ partial def drive (fuel : Nat) (numerals : Bool) : TacticM Unit := do
   if (← getGoals).isEmpty then return
   splitHyps
   evalTactic (← `(tactic| try subst_vars))
+  -- the facts that the split gave, about a slice of a slice in particular, in the same form
+  evalTactic (← `(tactic| try simp only [$nf,*] at *))
+  if (← getGoals).isEmpty then return
   instantiateCalls
   instantiateEffects
   -- the Core term, with its large numerals as variables
