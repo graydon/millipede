@@ -19,3 +19,4 @@ public import Millipede.Object.MachORead
 public import Millipede.Object.MachOLoad
 public import Millipede.Object.MachOProofs
 public import Millipede.Object.MachOReadProofs
+public import Millipede.Object.MachOLoadProofs

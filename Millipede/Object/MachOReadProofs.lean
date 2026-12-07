@@ -222,7 +222,7 @@ theorem objectSegment_fits {obj : Object} (wellFormed : WellFormed obj) :
   have := bound.file
   have := bound.data
   have := bound.relocs
-  refine ⟨field16_length _, ?_, by simp [objectSegment], ?_, ?_⟩
+  refine ⟨?_, by simp [objectSegment], ?_, ?_⟩
   · simp only [objectSegment]; omega
   · simp only [objectSegment, List.length_map, List.length_range]; have := wellFormed.count; omega
   · simp only [objectSegment, List.mem_map, List.mem_range]
@@ -236,7 +236,7 @@ theorem object_commands {obj : Object} (wellFormed : WellFormed obj) :
     (objectData obj) (by
       simp only [objectCommands, List.mem_cons, List.not_mem_nil, or_false]
       rintro cmd (rfl | rfl | rfl | rfl)
-      · exact SegmentCommand.sized (objectSegment_fits wellFormed)
+      · exact SegmentCommand.sized (objectSegment_fits wellFormed).count
       all_goals exact command_sized _ _ (by simp [length_le, zeros, alignUp]))
   rw [headerBytes_length] at walk
   exact walk

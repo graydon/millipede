@@ -107,6 +107,13 @@ def textSegment : List UInt8 := ascii [95, 95, 84, 69, 88, 84]
 @[inherit_doc textSegment] def linkEditSegment : List UInt8 :=
   ascii [95, 95, 76, 73, 78, 75, 69, 68, 73, 84]
 
+/-- The paths of dyld, `/usr/lib/dyld`, and of libSystem, `/usr/lib/libSystem.B.dylib`, each
+ended by a zero. -/
+def dyldPath : List UInt8 := ascii [47, 117, 115, 114, 47, 108, 105, 98, 47, 100, 121, 108, 100, 0]
+@[inherit_doc dyldPath] def libSystemPath : List UInt8 :=
+  ascii [47, 117, 115, 114, 47, 108, 105, 98, 47, 108, 105, 98, 83, 121, 115, 116, 101, 109, 46,
+    66, 46, 100, 121, 108, 105, 98, 0]
+
 /-- The names of sections: `__stubs` and `__got`. -/
 def stubsSection : List UInt8 := ascii [95, 95, 115, 116, 117, 98, 115]
 @[inherit_doc stubsSection] def gotSection : List UInt8 := ascii [95, 95, 103, 111, 116]
@@ -420,6 +427,26 @@ def executableSection (kind : SectionKind) (sectname : List UInt8) (spot : Secti
     size := spot.size, offset := spot.offset, align := 3, reloff := 0, nreloc := 0, flags,
     reserved1 := 0, reserved2 := 0 }
 
+/-- The section of stubs of a segment of an image with `count` imports, at its start. -/
+def stubsHeader (count : Nat) (placed : PlacedSegment) : SectionHeader :=
+  { executableSection .text stubsSection
+      { addr := placed.segment.vaddr, size := stubSize * count, offset := placed.offset }
+      (codeAttributes + sSymbolStubs) with align := 2, reserved2 := stubSize }
+
+/-- The section of the words of the imports of a segment of an image with `count` imports, at
+its start. -/
+def gotHeader (count : Nat) (placed : PlacedSegment) : SectionHeader :=
+  { executableSection .data gotSection
+      { addr := placed.segment.vaddr, size := 8 * count, offset := placed.offset }
+      sNonLazyPointers with reserved1 := count }
+
+/-- The section after the first `part` bytes of a segment, with a name, a kind and flags. -/
+def restSection (kind : SectionKind) (part : Nat) (placed : PlacedSegment) (flags : Nat) :
+    SectionHeader :=
+  executableSection kind (sectNameBytes kind)
+    { addr := placed.segment.vaddr + part, size := placed.segment.memSize - part,
+      offset := placed.offset + part } flags
+
 /-- The sections of a placed segment of an image with `count` imports: the stubs and then the
 code in the code's segment, the words of the imports and then the data in the data's segment, and
 otherwise one section for the whole segment. -/
@@ -427,22 +454,12 @@ def segmentSections (count : Nat) (placed : PlacedSegment) : List SectionHeader 
   let segment : Segment := placed.segment
   let whole : SectionSpot := { addr := segment.vaddr, size := segment.memSize,
                                offset := if segment.kind = .bss then 0 else placed.offset }
-  let split (part : Nat) : SectionSpot × SectionSpot :=
-    ({ addr := segment.vaddr, size := part, offset := placed.offset },
-     { addr := segment.vaddr + part, size := segment.memSize - part,
-       offset := placed.offset + part })
   if count = 0 then [executableSection segment.kind (sectNameBytes segment.kind) whole
     (sectionFlags segment.kind)]
   else match segment.kind with
-    | .text =>
-      [{ executableSection .text stubsSection (split (stubSize * count)).1
-           (codeAttributes + sSymbolStubs) with align := 2, reserved2 := stubSize },
-       { executableSection .text (sectNameBytes .text) (split (stubSize * count)).2 codeAttributes with
-           align := 2 }]
-    | .data =>
-      [{ executableSection .data gotSection (split (8 * count)).1 sNonLazyPointers with
-           reserved1 := count },
-       executableSection .data (sectNameBytes .data) (split (8 * count)).2 0]
+    | .text => [stubsHeader count placed,
+        { restSection .text (stubSize * count) placed codeAttributes with align := 2 }]
+    | .data => [gotHeader count placed, restSection .data (8 * count) placed 0]
     | kind => [executableSection kind (sectNameBytes kind) whole (sectionFlags kind)]
 
 /-- The segments of an image as the executable places them, after the first page, which holds
@@ -519,36 +536,54 @@ def linkEditOffset (image : Image) : Nat :=
 /-- The library every executable imports its functions from. -/
 def libSystem : String := "/usr/lib/libSystem.B.dylib"
 
-/-- The load commands of an image's executable. -/
-def executableCommands (image : Image) : List (List UInt8) :=
-  let edit : LinkEdit := linkEdit image
-  let editOff : Nat := linkEditOffset image
-  let editSize : Nat := edit.bind.length + edit.symbols.length + edit.strings.length +
-    edit.indirect.length
-  let symoff : Nat := editOff + edit.bind.length
-  let stroff : Nat := symoff + edit.symbols.length
+/-- The segment command of `__PAGEZERO`, the unmapped 4 GiB below the header. -/
+def pageZeroCommand (image : Image) : SegmentCommand :=
+  { segname := field16 pageZeroSegment, vmaddr := 0, vmsize := textBase image, fileoff := 0,
+    filesize := 0, prot := 0, sections := [] }
+
+/-- The segment commands of an image's segments. -/
+def imageCommands (image : Image) : List (List UInt8) :=
+  ((List.range image.segments.length).zip (placedImage image)).map
+    fun (index, placed) => (imageSegmentCommand image index placed).bytes
+
+/-- The size of an image's `__LINKEDIT`. -/
+def linkEditSize (image : Image) : Nat :=
+  (linkEdit image).bind.length + (linkEdit image).symbols.length + (linkEdit image).strings.length +
+    (linkEdit image).indirect.length
+
+/-- The segment command of `__LINKEDIT`, read-only after the image's segments. -/
+def linkEditCommand (image : Image) : SegmentCommand :=
   let lastEnd : Nat := (image.segments.map fun segment => segment.vaddr + segment.memSize).foldl
     max 0
+  { segname := field16 linkEditSegment, vmaddr := alignUp lastEnd pageSize,
+    vmsize := alignUp (linkEditSize image) pageSize, fileoff := linkEditOffset image,
+    filesize := linkEditSize image, prot := 1, sections := [] }
+
+/-- The load commands of an executable after its image's segments: `__LINKEDIT`, the bind
+opcodes, the symbol table and its index, dyld, a UUID, the platform, the entry and libSystem. -/
+def linkEditCommands (image : Image) : List (List UInt8) :=
+  let edit : LinkEdit := linkEdit image
+  let editOff : Nat := linkEditOffset image
+  let symoff : Nat := editOff + edit.bind.length
+  let stroff : Nat := symoff + edit.symbols.length
   let count : Nat := image.imports.length
-  ({ segname := field16 pageZeroSegment, vmaddr := 0, vmsize := textBase image, fileoff := 0,
-     filesize := 0, prot := 0, sections := [] } : SegmentCommand).bytes ::
-  ((List.range image.segments.length).zip (placedImage image)).map
-    (fun (index, placed) => (imageSegmentCommand image index placed).bytes) ++
-  [({ segname := field16 linkEditSegment, vmaddr := alignUp lastEnd pageSize,
-      vmsize := alignUp editSize pageSize, fileoff := editOff, filesize := editSize, prot := 1,
-      sections := [] } : SegmentCommand).bytes,
+  [(linkEditCommand image).bytes,
    command lcDyldInfoOnly (le 4 0 ++ le 4 0 ++ le 4 editOff ++ le 4 edit.bind.length ++
      zeros 24),
    symtabCommand symoff count stroff edit.strings.length,
    Dysymtab.bytes { nlocal := 0, nextdef := 0, nundef := count,
                     indirectOff := stroff + edit.strings.length, nindirect := 2 * count },
-   command lcLoadDylinker (le 4 12 ++ cString "/usr/lib/dyld"),
+   command lcLoadDylinker (le 4 12 ++ dyldPath),
    command lcUuid [0x6d, 0x69, 0x6c, 0x6c, 0x69, 0x70, 0x65, 0x64, 0x40, 0x00, 0x40, 0x00,
      0x80, 0x00, 0x00, 0x01],
    buildVersionCommand,
    command lcMain (le 8 (image.entry - textBase image) ++ le 8 0),
    command lcLoadDylib (le 4 24 ++ le 4 2 ++ le 4 0x05416402 ++ le 4 0x10000 ++
-     cString libSystem)]
+     libSystemPath)]
+
+/-- The load commands of an image's executable. -/
+def executableCommands (image : Image) : List (List UInt8) :=
+  (pageZeroCommand image).bytes :: (imageCommands image ++ linkEditCommands image)
 
 /-- The first page of an image's executable: the header and the load commands, padded with
 zeros. -/

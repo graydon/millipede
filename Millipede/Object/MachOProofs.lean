@@ -119,13 +119,11 @@ theorem readSectionHeader_drop (cmd : List UInt8) (offset : Nat) :
     readSectionHeader cmd offset = readSectionHeader (cmd.drop offset) 0 := by
   simp [readSectionHeader, readLe_drop]
 
-/-- The numbers of a segment command fit its fields, its name takes 16 bytes and its sections'
+/-- The numbers of a segment command that the loader reads fit their fields, and its sections'
 headers fit. This is proof-only evidence. -/
 structure SegmentCommand.Fits (seg : SegmentCommand) : Prop where
-  /-- the name takes 16 bytes -/
-  segname : seg.segname.length = 16
-  /-- the address, sizes and file offset fit in 64 bits -/
-  wide : seg.vmaddr < 2 ^ 64 ∧ seg.vmsize < 2 ^ 64 ∧ seg.fileoff < 2 ^ 64 ∧ seg.filesize < 2 ^ 64
+  /-- the address, the file offset and the size in the file fit in 64 bits -/
+  wide : seg.vmaddr < 2 ^ 64 ∧ seg.fileoff < 2 ^ 64 ∧ seg.filesize < 2 ^ 64
   /-- the permissions fit in 32 bits -/
   prot : seg.prot < 2 ^ 32
   /-- the sections number fewer than `2^24`, which keeps the command's size in 32 bits -/
@@ -138,61 +136,78 @@ structure SegmentCommand.ReadsBack (seg : SegmentCommand) (cmd : List UInt8) : P
   /-- the type is `LC_SEGMENT_64` -/
   isSegment : readLe cmd 0 4 = lcSegment64
   /-- the name -/
-  segname : (cmd.drop 8).take 16 = seg.segname
+  segname : (cmd.drop 8).take 16 = field16 seg.segname
   /-- the address -/
   vmaddr : readLe cmd 24 8 = seg.vmaddr
-  /-- the size in memory -/
-  vmsize : readLe cmd 32 8 = seg.vmsize
   /-- the file offset -/
   fileoff : readLe cmd 40 8 = seg.fileoff
   /-- the size in the file -/
   filesize : readLe cmd 48 8 = seg.filesize
   /-- the permissions the segment starts with -/
   prot : readLe cmd 60 4 = seg.prot
+  /-- the number of sections -/
+  nsects : readLe cmd 64 4 = seg.sections.length
   /-- the section headers -/
   sections : sectionHeaders cmd = seg.sections
 
 /-- The size of a segment command fits in 32 bits, so its size field holds its length. -/
-theorem SegmentCommand.sized {seg : SegmentCommand} (fits : seg.Fits) :
+theorem SegmentCommand.sized {seg : SegmentCommand} (count : seg.sections.length < 2 ^ 24) :
     readLe seg.bytes 4 4 = seg.bytes.length ∧ 8 ≤ seg.bytes.length := by
-  have := fits.count
   apply command_sized
   simp [length_le, field16_length, length_flatten_records _ SectionHeader.bytes_length,
     sectionHeaderSize, alignUp]
   omega
 
-/-- Every field of a segment command and its section headers read back, whatever bytes follow
-it, when its numbers fit. Each section header is found with `drop_flatten_records`. -/
-theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest : List UInt8) :
-    seg.ReadsBack (seg.bytes ++ rest) := by
-  obtain ⟨segname, ⟨vmaddr, vmsize, fileoff, filesize⟩, prot, count, sections⟩ := fits
-  simp only [Nat.reducePow] at vmaddr vmsize fileoff filesize prot count
-  -- the fields follow the type and the size
-  obtain ⟨tail, body⟩ : ∃ tail, (seg.bytes ++ rest).drop 8 = field16 seg.segname ++
-      (le 8 seg.vmaddr ++ (le 8 seg.vmsize ++ (le 8 seg.fileoff ++ (le 8 seg.filesize ++
-        (le 4 seg.prot ++ (le 4 seg.prot ++ (le 4 seg.sections.length ++ (le 4 0 ++
-          ((seg.sections.map SectionHeader.bytes).flatten ++ tail))))))))) :=
-    ⟨_, by rw [SegmentCommand.bytes, command_drop]; simp only [List.append_assoc]; rfl⟩
-  have read : ∀ offset count, 8 ≤ offset → readLe (seg.bytes ++ rest) offset count =
-      readLe (field16 seg.segname ++
-        (le 8 seg.vmaddr ++ (le 8 seg.vmsize ++ (le 8 seg.fileoff ++ (le 8 seg.filesize ++
-          (le 4 seg.prot ++ (le 4 seg.prot ++ (le 4 seg.sections.length ++ (le 4 0 ++
-            ((seg.sections.map SectionHeader.bytes).flatten ++ tail)))))))))) (offset - 8) count := by
-    intro offset count above
-    rw [← body, readLe_drop]; congr 1; omega
-  have count' : seg.sections.length < 4294967296 := by omega
-  have nsects : readLe (seg.bytes ++ rest) 64 4 = seg.sections.length := by
-    rw [read _ _ (by decide)]
-    simp [readLe_eq, List.drop_append, field16_length, List.drop_eq_nil_of_le, length_le,
-      leValue_le, Nat.mod_eq_of_lt, count']
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+/-- The fields of a segment command after its type and size. -/
+def SegmentCommand.fields (seg : SegmentCommand) (tail : List UInt8) : List UInt8 :=
+  field16 seg.segname ++ (le 8 seg.vmaddr ++ (le 8 seg.vmsize ++ (le 8 seg.fileoff ++
+    (le 8 seg.filesize ++ (le 4 seg.prot ++ (le 4 seg.prot ++ (le 4 seg.sections.length ++
+      (le 4 0 ++ ((seg.sections.map SectionHeader.bytes).flatten ++ tail)))))))))
+
+/-- A segment command's fields follow its type and size. -/
+theorem SegmentCommand.drop_fields (seg : SegmentCommand) (rest : List UInt8) :
+    ∃ tail, (seg.bytes ++ rest).drop 8 = seg.fields tail :=
+  ⟨_, by rw [SegmentCommand.bytes, command_drop]; simp only [List.append_assoc]; rfl⟩
+
+/-- A field at `offset` of a segment command is the field `offset - 8` of its fields. -/
+theorem SegmentCommand.read_fields {seg : SegmentCommand} {rest tail : List UInt8}
+    (body : (seg.bytes ++ rest).drop 8 = seg.fields tail) {offset : Nat} (count : Nat)
+    (above : 8 ≤ offset) :
+    readLe (seg.bytes ++ rest) offset count = readLe (seg.fields tail) (offset - 8) count := by
+  rw [← body, readLe_drop]; congr 1; omega
+
+/-- The type, name and number of sections of a segment command read back, whatever its other
+numbers, when it has fewer than `2^24` sections. -/
+theorem SegmentCommand.read_shape {seg : SegmentCommand} (count : seg.sections.length < 2 ^ 24)
+    (rest : List UInt8) :
+    readLe (seg.bytes ++ rest) 0 4 = lcSegment64 ∧
+      ((seg.bytes ++ rest).drop 8).take 16 = field16 seg.segname ∧
+      readLe (seg.bytes ++ rest) 64 4 = seg.sections.length := by
+  obtain ⟨tail, body⟩ := seg.drop_fields rest
+  have count' : seg.sections.length < 4294967296 := by simp only [Nat.reducePow] at count; omega
+  refine ⟨?_, ?_, ?_⟩
   · simp only [SegmentCommand.bytes, List.append_assoc]
     rw [read_command _ _ _ (by decide)]
-  · rw [body, field16_of_length segname]
-    exact List.take_left' segname
-  all_goals try (rw [read _ _ (by decide)]
-                 simp [readLe_eq, List.drop_append, field16_length, List.drop_eq_nil_of_le,
-                   length_le, leValue_le, Nat.mod_eq_of_lt, vmaddr, vmsize, fileoff, filesize, prot])
+  · rw [body, SegmentCommand.fields]
+    exact List.take_left' (field16_length _)
+  · rw [SegmentCommand.read_fields body _ (by decide)]
+    simp [SegmentCommand.fields, readLe_eq, List.drop_append, field16_length,
+      List.drop_eq_nil_of_le, length_le, leValue_le, Nat.mod_eq_of_lt, count']
+
+/-- Every field of a segment command the loader reads and its section headers read back,
+whatever bytes follow it, when its numbers fit. Each section header is found with
+`drop_flatten_records`. -/
+theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest : List UInt8) :
+    seg.ReadsBack (seg.bytes ++ rest) := by
+  obtain ⟨⟨vmaddr, fileoff, filesize⟩, prot, count, sections⟩ := fits
+  obtain ⟨isSegment, segname, nsects⟩ := SegmentCommand.read_shape count rest
+  obtain ⟨tail, body⟩ := seg.drop_fields rest
+  simp only [Nat.reducePow] at vmaddr fileoff filesize prot
+  refine ⟨isSegment, segname, ?_, ?_, ?_, ?_, nsects, ?_⟩
+  all_goals try (rw [SegmentCommand.read_fields body _ (by decide)]
+                 simp [SegmentCommand.fields, readLe_eq, List.drop_append, field16_length,
+                   List.drop_eq_nil_of_le, length_le, leValue_le, Nat.mod_eq_of_lt, vmaddr,
+                   fileoff, filesize, prot])
   -- the `k`-th section header follows `k` others after the command's first 72 bytes
   rw [sectionHeaders, nsects]
   conv => rhs; rw [← map_range_getD seg.sections]
@@ -202,11 +217,38 @@ theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest 
   have skip : (seg.bytes ++ rest).drop segmentHeaderSize =
       (seg.sections.map SectionHeader.bytes).flatten ++ tail := by
     rw [show segmentHeaderSize = 8 + 64 from rfl, ← List.drop_drop, body]
-    simp [List.drop_append, field16_length, length_le, List.drop_eq_nil_of_le]
+    simp [SegmentCommand.fields, List.drop_append, field16_length, length_le,
+      List.drop_eq_nil_of_le]
   rw [readSectionHeader_drop, ← List.drop_drop, skip, Nat.mul_comm,
     drop_flatten_records _ SectionHeader.bytes_length _ _ inRange,
     readSectionHeader_bytes (sections _ (List.getElem_mem inRange))]
   simp [List.getD_eq_getElem?_getD, inRange]
+
+/-! ## Commands found by a predicate -/
+
+/-- The commands of two lists one after the other. -/
+theorem suffixes_append (front back : List (List UInt8)) (rest : List UInt8) :
+    suffixes (front ++ back) rest = suffixes front (back.flatten ++ rest) ++ suffixes back rest := by
+  induction front <;> simp_all [suffixes]
+
+/-- Keeping the commands a predicate holds of, when it holds of each whatever follows it. -/
+theorem filter_suffixes_all {keep : List UInt8 → Bool} {cmds : List (List UInt8)}
+    (all : ∀ cmd ∈ cmds, ∀ tail, keep (cmd ++ tail) = true) (rest : List UInt8) :
+    (suffixes cmds rest).filter keep = suffixes cmds rest := by
+  induction cmds <;> simp_all [suffixes]
+
+/-- Keeping the commands a predicate holds of, when it holds of none whatever follows it. -/
+theorem filter_suffixes_none {keep : List UInt8 → Bool} {cmds : List (List UInt8)}
+    (none : ∀ cmd ∈ cmds, ∀ tail, keep (cmd ++ tail) = false) (rest : List UInt8) :
+    (suffixes cmds rest).filter keep = [] := by
+  induction cmds <;> simp_all [suffixes]
+
+/-- Mapping the commands with a function that reads only each command. -/
+theorem map_suffixes {β : Type} {read : List UInt8 → β} {view : List UInt8 → β}
+    {cmds : List (List UInt8)} (same : ∀ cmd ∈ cmds, ∀ tail, read (cmd ++ tail) = view cmd)
+    (rest : List UInt8) :
+    (suffixes cmds rest).map read = cmds.map view := by
+  induction cmds <;> simp_all [suffixes]
 
 /-! ## File headers -/
 

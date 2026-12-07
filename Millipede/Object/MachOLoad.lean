@@ -132,20 +132,20 @@ def load (config : LoadConfig) (file : List UInt8) : Except String Loaded := do
 
 /-- Whether the imports of an image are as the executable writer lays them out: the `i`-th thunk
 `stubSize * i` bytes into the code's segment, the first, and the `i`-th word `8 * i` bytes into
-the one data segment, both inside their segments, with names that have no zero byte. -/
+the one data segment, both inside their segments' bytes, with names that have no zero byte. -/
 def importsFit (image : Image) : Bool :=
   match image.segments, image.segments.filter (·.kind = .data) with
   | code :: _, [data] =>
     image.imports.zipIdx.all (fun (imp, index) =>
       imp.thunk = code.vaddr + stubSize * index && imp.slot = data.vaddr + 8 * index &&
         !imp.symbol.toUTF8.toList.contains 0) &&
-      decide (stubSize * image.imports.length ≤ code.memSize) &&
-      decide (8 * image.imports.length ≤ data.memSize)
+      decide (stubSize * image.imports.length ≤ code.bytes.length) &&
+      decide (8 * image.imports.length ≤ data.bytes.length)
   | _, _ => image.imports.isEmpty
 
 /-- Whether an image fits the executable written for it: it is position independent code for
 arm64, its first segment and only that one holds code and starts on a page, each segment's
-numbers fit in 64 bits and its file bytes in its memory, the entry lies after the header, the
+numbers fit in 64 bits and its file bytes in its memory, none of zero-initialised data, the entry lies after the header, the
 header and commands fit in the first page, the file is shorter than `2^32` bytes, and the imports
 fit. -/
 def imageFits (image : Image) : Bool :=
@@ -155,7 +155,8 @@ def imageFits (image : Image) : Bool :=
     image.positionIndependent && image.machine == .aarch64 && first.kind == .text &&
       rest.all (·.kind != .text) && decide (first.vaddr % pageSize = 0) &&
       image.segments.all (fun segment => decide (segment.vaddr + segment.memSize < 2 ^ 64) &&
-        decide (segment.bytes.length ≤ segment.memSize)) &&
+        decide (segment.bytes.length ≤ segment.memSize) &&
+        (segment.kind != .bss || segment.bytes.isEmpty)) &&
       decide (textBase image ≤ image.entry) && decide (image.entry < 2 ^ 64) &&
       decide (headerSize + (executableCommands image).flatten.length ≤ pageSize) &&
       decide ((executableBytes image).length < 2 ^ 32) && importsFit image
