@@ -81,6 +81,15 @@ attributes=$(printf '%s\n' "$every" | grep -E '(^|/)\.git(attributes|modules)$' 
 # a Lean file outside the library and the scripts
 stray=$(printf '%s\n' "$every" | grep -E '\.lean$' | grep -vE '^(Millipede\.lean|Millipede/.+|scripts/.+)$' || true)
 [ -n "$stray" ] && hits="$hits\nLean files outside Millipede/ and scripts/:\n$stray"
+# a file under Millipede/Meta/ that the list of the elaborator's files, as the change records it, does
+# not hold: a new or renamed file there would be exempt from the refusals of meta code and syntax
+if [ $# -eq 2 ]; then
+  listed=$(git show --no-textconv "$2:$meta_files_list" 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
+else
+  listed=$(git show --no-textconv ":$meta_files_list" 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
+fi
+unlisted=$(printf '%s\n' "$every" | grep -E "$meta_files_dir" | grep -vxF -f <(printf '%s\n' "$listed") || true)
+[ -n "$unlisted" ] && hits="$hits\nfiles under Millipede/Meta/ not listed in $meta_files_list (a new or renamed file of the elaborator is added to the list by the lead, in an audited edit):\n$unlisted"
 # a lakefile that builds or loads code from outside Millipede/: the lines it adds, and the roots of
 # its libraries and executables as it is after the change
 if printf '%s\n' "$every" | grep -qxE 'lakefile\.toml'; then
@@ -141,6 +150,21 @@ for file in $changed; do
   if [ "$code" -ne 0 ] || [ -n "$found" ]; then
     hits="$hits\nsyntax, a macro or a syntax quotation outside Millipede/Meta/, a string the scans cannot read, or no module header, in $file:\n$found"
   fi
+  # the file of the proofs' tactic macros, held to tactic macros that only rewrite tactics
+  if printf '%s\n' "$file" | grep -qE "$proof_tactics_file"; then
+    found=$(printf '%s' "$content" | perl "$root/scripts/lib/lean-code.pl" "${proof_tactics_pcre[@]}" 2>&1)
+    if [ $? -ne 0 ] || [ -n "$found" ]; then
+      hits="$hits\nmore than tactic macros that only rewrite tactics, in $file:\n$found"
+    fi
+  fi
+  # options under `debug`, in every Lean file, Millipede/Meta/ included
+  for pattern in "${debug_patterns[@]}"; do
+    found=$(printf '%s\n' "$content" | grep -nE -- "$pattern" || true)
+    if printf '%s\n' "$file" | grep -qE "$debug_exempt"; then
+      found=$(printf '%s\n' "$found" | grep -vE "^[0-9]+:${debug_exempt_line#^}" || true)
+    fi
+    [ -n "$found" ] && hits="$hits\nan option under debug ('$pattern') in $file:\n$found"
+  done
   if ! printf '%s\n' "$file" | grep -qE "$meta_exempt"; then
     # meta code split across lines, read in the whole file as it is after the change
     if ! printf '%s' "$content" | perl -0777 -ne "exit 1 if /${meta_multiline[0]}/s" \
