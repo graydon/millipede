@@ -147,8 +147,7 @@ theorem casesTy_at {ctx : Check.Ctx} : ∀ {count : Nat} {arms : ExpList} {ty : 
     {arm : Exp}, Check.casesTy ctx count arms = .ok ty → armAt arms k = some arm →
     ∃ tk, Check.typeOf ctx arm = .ok tk ∧ ∀ t, tk = some t → ty = some t
   | n + 1, .cons a rest, ty, k, arm, h, at_ => by
-    simp only [Check.casesTy, except_bind_ok] at h
-    obtain ⟨ta, ha, trest, hrest, joined⟩ := h
+    obtain ⟨ta, ha, trest, hrest, joined⟩ := by simpa only [Check.casesTy, except_bind_ok] using h
     have both := join_some joined
     cases k with
     | zero => simp only [armAt, Option.some.injEq] at at_; subst at_; exact ⟨ta, ha, both.1⟩
@@ -164,8 +163,7 @@ theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List
     Borrow.borrowCases ctx loans live arms = .ok r → armAt arms k = some arm →
     ∃ r', Borrow.borrowExp ctx loans live arm = .ok r'
   | .cons a rest, k, arm, r, h, at_ => by
-    simp only [Borrow.borrowCases, except_bind_ok] at h
-    obtain ⟨ra, ha, rrest, hrest, -⟩ := h
+    obtain ⟨ra, ha, rrest, hrest, -⟩ := by simpa only [Borrow.borrowCases, except_bind_ok] using h
     cases k with
     | zero => simp only [armAt, Option.some.injEq] at at_; subst at_; exact ⟨ra, ha⟩
     | succ k => exact borrowCases_at hrest at_
@@ -182,8 +180,7 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
       (∀ c ∈ cases, c < s.size ctx.width) ∧
       Check.casesTy ctx cases.length arms = .ok armsTy ∧ Check.typeOf ctx dflt = .ok dfltTy ∧
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨t, typed, rest⟩ := h
+  obtain ⟨t, typed, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   cases t <;> simp only at rest <;> try split at rest
   all_goals simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
 
@@ -194,9 +191,8 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     {dflt : Exp} (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
     ExpSim width (.switch scrut cases arms dflt) := by
   intro run low chk st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
-  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := lowered
+  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := by
+    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
   dsimp only at h₃
   obtain ⟨s, armsTy, dfltTy, scrutTy, fits, armsTyped, dfltTyped, joined⟩ :=
     typed_switch before.typed
@@ -218,13 +214,11 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     unfold Atom.evalNat at hn; split at hn <;> simp_all
   have inv₀ := before.inv.tick 1
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
-  have start : ∀ fst', OnlyFresh m₂ fst₁ fst' →
-      BranchStart run low chk st.tick { fst with cost := fst.cost + 1 } fst' :=
-    fun fst' fresh => ⟨inv₀, before.agrees, before.destTick, before.fits,
-      fresh₁.trans (fresh.mono (g₁.trans g₂).slots)⟩
+  have start : ∀ {fst'}, OnlyFresh m₂ fst₁ fst' →
+      OnlyFresh low.before { fst with cost := fst.cost + 1 } fst' :=
+    fun fresh => fresh₁.trans (fresh.mono (g₁.trans g₂).slots)
   obtain ⟨o, ends, finish⟩ := cases_ends (ctx := run.flat)
-    (G := Finish run low.scope low.before chk.ty low.dest { fst with cost := fst.cost + 1 }
-      out) cases arms m₂ _ chain fst₁ h₃
+    (G := Finish run low.scope low.before chk.ty low.dest fst out) cases arms m₂ _ chain fst₁ h₃
     { bits, word
       below := fun j hj => Nat.lt_of_lt_of_le (atomOperand_below inv₀ (hj ▸ h₁)) g₂.slots
       small := Nat.lt_of_lt_of_le (inv₀.atom_lt vScrut) (Scalar.size_le_64 bits s')
@@ -234,7 +228,7 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
       simp only [none] at eval soundAll
       exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₁, m₂, dfltCode⟩)
         simDflt ⟨h₂, g₁, lowerCases_grows _ _ _ _ _ _ _ _ _ h₃, dfltTyped, both.2,
-          ⟨_, borrowDflt⟩, by sites_within⟩ (start fst' fresh) before.callees
+          ⟨_, borrowDflt⟩, by sites_within⟩ before (start fresh)
         (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
     (fun k arm m₀ m₀' armCode first at_ lowArm g g' fst' fresh => by
       have ar := armAt_some at_
@@ -245,9 +239,9 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
           fun t ht => both.1 t (same t ht), borrowCases_at borrowArms at_,
           ⟨fun x h => by simp [callSites, ar.calls x h], fun x h => by simp [externSites,
             ar.externs x h], fun x h => by simp [syscallSites, ar.syscalls x h]⟩⟩
-        (start fst' fresh) before.callees (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
+        before (start fresh) (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
   obtain ⟨fueled, fuel, ran⟩ := Ends.seq_normal (Reaches.tick (ctx := run.flat) fst 1)
     (Ends.seq_normal ⟨fuel₁, exec₁⟩ ends)
-  exact ⟨fuel, by rw [← lowCode, ran]; exact finish.restart rfl rfl⟩
+  exact ⟨fuel, by rw [← lowCode, ran]; exact finish⟩
 
 end Millipede.Lower.Sim
