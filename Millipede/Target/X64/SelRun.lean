@@ -16,8 +16,7 @@ namespace Millipede.X64
 def labelIndex (code : List Instr) (l : Nat) : Option Nat :=
   code.findIdx? (· == .label l)
 
-/-- Where one step of `stepCode` leaves a run: the index of the next instruction and the state.
-This is data. -/
+/-- The next instruction's index and the state after a step of `stepCode`. This is data. -/
 structure CodeStep where
   /-- the index of the next instruction -/
   pc : Nat

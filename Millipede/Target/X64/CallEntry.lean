@@ -133,8 +133,7 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
 
 /-! ## The callee's entry -/
 
-/-- The state a `call` leaves before the callee runs: `rsp` lowered by a word and the return
-address stored there. -/
+/-- The state a `call` leaves: `rsp` lowered by a word and the return address stored there. -/
 def calleeEntry (state : MachState) (rsp next : BitVec 64) (addr : Nat) : MachState :=
   { (state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next with rip := BitVec.ofNat 64 addr }
 
@@ -147,19 +146,10 @@ theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rs
     Option.bind_some]
   rfl
 
-/-- A load does not depend on the registers. -/
-theorem setReg_loadAt (state : MachState) (r : Reg) (value : BitVec 64) (count addr : Nat) :
-    (state.setReg r value).loadAt count addr = state.loadAt count addr := rfl
-
 /-- The callee's entry loads as the state with the return address stored. -/
 theorem calleeEntry_loadAt (state : MachState) (rsp next : BitVec 64) (addr count at_ : Nat) :
     (calleeEntry state rsp next addr).loadAt count at_ =
       ((state.setReg .rsp (rsp - 8)).stored 8 (rsp - 8).toNat next).loadAt count at_ := rfl
-
-/-- The callee's entry may write what the state before the call may write. -/
-theorem calleeEntry_writable (state : MachState) (rsp next : BitVec 64) (addr at_ count : Nat) :
-    (calleeEntry state rsp next addr).mem.writable at_ count = state.mem.writable at_ count := by
-  simp [calleeEntry, Memory.writable, Memory.writeNat, Memory.writeBytes, MachState.setReg]
 
 /-- A push of a defined word at a writable word below `rsp` stores it there. -/
 theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
@@ -172,10 +162,6 @@ theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
 /-- `rsp` less a word, when `rsp` is at least a word. -/
 theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNat = rsp.toNat - 8 := by
   rw [BitVec.toNat_sub]; simp; omega
-
-/-- A register a call keeps, `rbp` or a callee-saved one, is not `rsp`. -/
-theorem kept_ne_rsp {r : Reg} (h : r ∈ Reg.rbp :: calleeSaved) : r ≠ .rsp :=
-  (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ≠ .rsp) r h
 
 /-- A call as the caller's code makes it at its `call` instruction: the state there, the return
 address, the symbol and the address the call reaches, the stack the callee may use, the argument
@@ -259,11 +245,12 @@ theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
         simp [CallFrom.entry, calleeEntry, MachState.setReg, hne, ready.regArgs i h h']
       stackArgs := fun i h h6 => ?_
       savedDefined := fun r hr => by
-        simpa [CallFrom.entry, calleeEntry, MachState.setReg, kept_ne_rsp hr] using
+        simpa [CallFrom.entry, calleeEntry, MachState.setReg,
+          (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ≠ .rsp) r hr] using
           ready.savedDefined r hr
       stackRoom := ⟨by omega, by
         rw [hsub, show call.rsp.toNat - 8 + 8 - call.need = call.rsp.toNat - call.need by omega]
-        rw [CallFrom.entry, calleeEntry_writable]; exact ready.writable⟩
+        exact ready.writable⟩
       noWrap := by omega }
   · rw [rspMem, load_at_rsp heldE (by omega), Nat.add_zero, CallFrom.entry, calleeEntry_loadAt,
       MachState.loadAt_stored_same8 _ _ (by
@@ -272,8 +259,8 @@ theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
   · rw [rspMem, load_at_rsp heldE (by omega), CallFrom.entry, calleeEntry_loadAt, hsub,
       show call.rsp.toNat - 8 + 8 * (i - argRegs.length + 1) =
         call.rsp.toNat + 8 * (i - argRegs.length) by omega,
-      MachState.loadAt_stored_apart _ _ (by omega), setReg_loadAt, ready.stackArgs i h h6]
-    rfl
+      MachState.loadAt_stored_apart _ _ (by omega)]
+    exact congrArg (·.bind id) (ready.stackArgs i h h6)
 
 /-- The callee's entry has the state's events, exit status and regions, and no byte undefined
 when the state has none. -/
@@ -286,8 +273,8 @@ theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat
       (calleeEntry state rsp next addr).regs .rsp = some (rsp - 8) ∧
       (∀ a, a < (rsp - 8).toNat ∨ (rsp - 8).toNat + 8 ≤ a →
         (calleeEntry state rsp next addr).mem.bytes a = state.mem.bytes a) := by
-  refine ⟨rfl, rfl, rfl, fun h a => MachState.stored_undef_false 8 _ next (by simpa [MachState.setReg]
-    using h) a, fun r hr => by simp [calleeEntry, MachState.setReg, hr], by
+  refine ⟨rfl, rfl, rfl, fun h a => by
+    simp only [calleeEntry, MachState.stored_undef]; split <;> simp [MachState.setReg, h], fun r hr => by simp [calleeEntry, MachState.setReg, hr], by
     simp [calleeEntry, MachState.setReg], fun a ha => ?_⟩
   simp only [calleeEntry, MachState.stored_mem]
   exact Backend.SelTarget.writeNat_bytes_apart _ _ ha

@@ -68,8 +68,7 @@ theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : fiel
   · rw [List.getElem?_append_right (by simp [hfield]; omega), List.getElem?_drop]
     congr 1; simp [hfield]; omega
 
-/-- A fold of patches, each of which keeps the length and the bytes outside its field, keeps
-every byte outside all the fields. -/
+/-- A fold of patches that each keep the bytes outside their field keeps those bytes. -/
 theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
     (hf : ∀ bytes reloc out, f bytes reloc = some out → reloc.offset + 4 ≤ bytes.length →
       out.length = bytes.length ∧
@@ -90,8 +89,7 @@ theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
 
 /-! ## Plain instructions -/
 
-/-- A plain instruction other than `ret` has the same effect whatever address it falls through
-to, apart from `rip`. -/
+/-- A plain instruction other than `ret` runs alike whatever address it falls through to. -/
 theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
     execPlain state next' instr = (execPlain state next instr).map fun t => { t with rip := next' } := by
@@ -128,8 +126,7 @@ theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.hol
   have := hall index (List.getElem?_eq_some_iff.mp hget).1
   rwa [List.getD_eq_getElem?_getD, hget, Option.getD_some] at this
 
-/-- The offsets increase along the instructions. The proof reads off the check of each
-instruction that its offset is at most the next one's. -/
+/-- The offsets increase along the instructions, as the check of each instruction says. -/
 theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (i j : Nat) (hij : i ≤ j) (hj : j ≤ instrs.length) :
     out.offsets.getD i 0 ≤ out.offsets.getD j 0 := by
@@ -152,8 +149,7 @@ theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : o
     (i : Nat) (hi : i ≤ instrs.length) : out.offsets.getD i 0 ≤ out.bytes.length :=
   layout.last ▸ layout.mono i instrs.length hi (Nat.le_refl _)
 
-/-- Each relocation is the one an instruction asks for, and its field lies within that
-instruction's bytes. -/
+/-- Each relocation is one an instruction asks for, its field within that instruction's bytes. -/
 theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr}
     (layout : out.Layout instrs) (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
     ∃ index instr, instrs[index]? = some instr ∧
@@ -190,8 +186,7 @@ theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).
         simpa using fun heq => nodup.1 ⟨entry, hrest, heq.symm⟩
       simp only [List.find?_cons, hlabel, ih nodup.2 hrest]
 
-/-- The offset of a jump's label, as the machine instruction of the jump reads it, is the offset
-of the instruction `label`. -/
+/-- A jump's label is found at the offset of the instruction `label`. -/
 theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr}
     (layout : out.Layout instrs) (label target : Nat)
     (htarget : instrs[target]? = some (.label label)) :

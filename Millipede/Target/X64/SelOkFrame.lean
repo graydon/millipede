@@ -33,8 +33,7 @@ theorem spIn_ofNat {low high n : Nat} {state : MachState}
     (hi : n ≤ high) : target.SpIn low high state :=
   ⟨_, held, by simp only [BitVec.toNat_ofNat]; omega, by simp only [BitVec.toNat_ofNat]; omega⟩
 
-/-- A load of a word apart from the words a run writes, between states whose bytes are all
-defined, reads what it read before. -/
+/-- A load apart from the words a run writes, all bytes defined, reads what it read before. -/
 theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (defined : ∀ a, state.undef a = false) {a : Nat}
     (apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w) : next.loadAt 8 a = state.loadAt 8 a :=
@@ -101,8 +100,7 @@ structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   /-- no byte is undefined -/
   defined : ∀ a, state.undef a = false
 
-/-- **Pushes run** and leave a state ready for the pops that undo them, having written only `rsp`
-and the pushed words. -/
+/-- **Pushes run**, writing only `rsp` and the pushed words, ready for the pops that undo them. -/
 theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Reg) (start : Nat)
     (state : MachState), PushReady top start regs value state → ∃ final : MachState,
       target.RunsIn (top - 8 * (start + regs.length)) (top - 8 * start)

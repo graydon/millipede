@@ -48,8 +48,7 @@ theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pr
 
 /-! ## Operations that run straight -/
 
-/-- The operands of a binary operation as selection accepts them, holding their words. This is
-proof-only evidence. -/
+/-- Accepted operands holding their words. This is proof-only evidence. -/
 structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
     (state : MachState) : Prop where
   /-- the left operand is an allocatable register, a spill slot or an immediate -/
@@ -61,8 +60,7 @@ structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVe
   /-- the right operand holds `y` -/
   rhsHeld : target.srcValue state (ctx.src rhs) = some y
 
-/-- **The ALU pattern** computes in the destination's register when the right operand does not
-read it, and otherwise in `r11`. -/
+/-- **The ALU pattern** computes in the destination's register, or in `r11` when `rhs` reads it. -/
 theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {aluOp : AluOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)

@@ -109,8 +109,7 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
       Option.bind_eq_bind, Option.bind_some, hrip, BitVec.ofNat_add_ofNat, hnext, Nat.add_assoc]
   · cases hok
 
-/-- Whether an instruction is plain for `stepCode`: neither a label, a jump, a call, `leaSym`,
-`ret` nor `syscall`. -/
+/-- Whether `stepCode` runs an instruction as `execPlain` does. -/
 def Instr.isPlainStep : Instr → Bool
   | .label _ | .jmp _ | .jcc _ _ | .call _ | .leaSym _ _ _ | .ret | .syscall => false
   | _ => true

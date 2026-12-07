@@ -135,10 +135,6 @@ theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = 
   | nil => simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hresult; cases hresult; rfl
   | cons item rest => simp [itemOffsets]
 
-/-- The register numbers are distinct. -/
-theorem regNum_inj (r r' : Reg) (h : r.num = r'.num) : r = r' := by
-  cases r <;> cases r' <;> first | rfl | (simp [Reg.num] at h)
-
 /-- A register that is neither reserved nor scratch is caller-saved or callee-saved, not both. -/
 theorem saved_ok (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scratch →
     (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
@@ -176,7 +172,9 @@ theorem laws : target.Laws where
   call_symbol := call_symbol
   resultScratch_kept := .inr rfl
   -- the registers and the convention
-  regNum_inj := regNum_inj; regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
+  regNum_inj := fun (r r' : Reg) (h : r.num = r'.num) => by
+    cases r <;> cases r' <;> first | rfl | (simp [Reg.num] at h)
+  regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
   sp_reserved := (by decide); fp_reserved := (by decide); fp_ne_sp := (by decide)
   allocatable_ok := (by decide); args_ok := (by decide); results_ok := (by decide)
   saveOrder_ok := (by decide); saveOrder_nodup := (by decide); args_nodup := (by decide)

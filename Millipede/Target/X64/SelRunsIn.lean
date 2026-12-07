@@ -195,8 +195,7 @@ theorem CodeIn.of_kept {env : MachEnv} {mem mem' : Memory} {code : List CodePiec
 
 /-! ## Selected code on the machine -/
 
-/-- A plain instruction does not read `rip` from the state, only the address of the next
-instruction it is given. -/
+/-- A plain instruction does not read `rip`, only the next address it is given. -/
 theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : Instr) :
     execPlain { state with rip } next instr = execPlain state next instr := by
   cases instr

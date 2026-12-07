@@ -18,8 +18,7 @@ open Millipede.Backend.SelTarget (Writes PieceAt)
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
-/-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has
-them. -/
+/-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has them. -/
 theorem saveOffset_ok (ctx : SelCtx) (slots : ctx.frame.saveSlots = saveOrder.length) :
     saveOffset ctx .rax = 8 * ctx.frame.outArgWords ∧
       saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 ∧
@@ -44,8 +43,7 @@ structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state 
   /-- no register is listed twice -/
   nodup : kept.Nodup
 
-/-- **Storing registers to their save slots** leaves each register's word in its slot and writes
-nothing but the slots. -/
+/-- **Storing registers to their save slots** leaves their words there, writing only the slots. -/
 theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), SavesReady ctx base kept state →
       ∃ next, run (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r) state = some next ∧
@@ -105,8 +103,7 @@ theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     · rw [writes_kept writes (List.nodup_cons.mp nodup).1]; simp [MachState.setReg]
     · exact held r' h
 
-/-- A label steps to the next index, and a conditional jump to its label's index when its
-condition holds and on otherwise. -/
+/-- How `stepCode` steps at a label and at a conditional jump. -/
 theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
     (code[pc]? = some (.label l) → target.stepCode code pc state = some ⟨pc + 1, state⟩) ∧
     ∀ {cond : Cond}, code[pc]? = some (.jcc cond l) →

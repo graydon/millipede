@@ -174,8 +174,7 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (Backend.wordOf value) = BitVec.ofNat 64 value := by
   apply BitVec.eq_of_toNat_eq; simp [Backend.wordOf]
 
-/-- Moving a source into a register other than `rsp` leaves its word there and writes nothing
-else. -/
+/-- A move into a register but `rsp` leaves the source's word there, writing nothing else. -/
 theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (moveTo (.reg d) src) state = some next ∧ next.regs d = some value ∧
@@ -194,8 +193,7 @@ theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec
       by simp [moveTo, execPlain], by simp [MachState.setReg, ofNat_wordOf],
       writes_rip (writes_setReg state d _) state.rip⟩
 
-/-- Storing a register to a writable frame word leaves the register's word there and writes
-nothing but the word. -/
+/-- Storing a register to a writable frame word leaves its word there, writing only the word. -/
 theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec 64}
     (addr : state.addr (slotMem offset) = some a) (writable : state.mem.writable a 8 = true)
     (held : state.regs s = some value) :

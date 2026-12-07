@@ -38,8 +38,7 @@ theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, hrun]
   grind
 
-/-- A `call` at the state's instruction of a placed function, of a symbol placed at `addr`. This
-is proof-only evidence. -/
+/-- A `call` of a symbol placed at `addr`, at the state's `rip`. This is proof-only evidence. -/
 structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) : Prop where
   /-- the function is placed -/
@@ -120,8 +119,7 @@ theorem writeBuffers_bytes (args : List Nat) (a : Nat) (bufs : List Buffer) :
     refine ⟨regions, fun ⟨here, rest⟩ => (outside rest).trans ?_, fun same => congr ?_⟩ <;>
       simp only [Memory.writeBytes, List.length_take] <;> split <;> first | rfl | omega | exact same
 
-/-- Writing the answer on the machine writes it on the machine's memory and leaves every defined
-byte defined. -/
+/-- The machine writes the answer on its memory and leaves every defined byte defined. -/
 theorem writeBuffers_eq (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8), ∃ undef : Nat → Bool,
       state.writeBuffers args bufs out =

@@ -70,12 +70,6 @@ theorem stored_undef (state : MachState) (count addr : Nat) (value : BitVec 64) 
     (state.stored count addr value).undef a =
       if addr ≤ a ∧ a < addr + count then false else state.undef a := rfl
 
-/-- A store leaves defined every byte that was defined. -/
-theorem stored_undef_false {state : MachState} (count addr : Nat) (value : BitVec 64)
-    (defined : ∀ a, state.undef a = false) (a : Nat) :
-    (state.stored count addr value).undef a = false := by
-  rw [stored_undef]; split <;> simp [defined]
-
 /-- A store of a defined word at writable bytes gives `stored`. -/
 theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr count = true) :
@@ -95,8 +89,7 @@ theorem loadAt_congr {state state' : MachState} {count addr : Nat}
   simp [loadAt, loadWord, (Backend.SelTarget.access_of_regions regions _ _).1,
     Backend.SelTarget.readNat_congr bytes, undef]
 
-/-- **A load of the word just stored reads it**, its eight bytes being the word's, little-endian,
-and defined. -/
+/-- **A load of the word just stored reads it.** -/
 theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr 8 = true) :
     (state.stored 8 addr value).loadAt 8 addr = some (some value) := by

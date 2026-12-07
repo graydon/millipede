@@ -34,8 +34,7 @@ theorem r10_scratch : Reg.r10 ∈ regConv.scratch := by decide
 /-- `r11` is a scratch register. -/
 theorem r11_scratch : Reg.r11 ∈ regConv.scratch := by decide
 
-/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its
-index. -/
+/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
 theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
     xs.mapM f = some ys ↔
       xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
@@ -84,16 +83,14 @@ theorem src_reg_ok {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.Oper
   rcases op with (r' | n) | imm <;> simp [Backend.SelCtx.src, Backend.SelCtx.spot] at e
   subst e; exact allocatable_ne ok
 
-/-- The register `toReg .r11` brings an operand selection accepts into is neither `rsp` nor
-`r10`. -/
+/-- The register `toReg .r11` brings an accepted operand into is neither `rsp` nor `r10`. -/
 theorem toReg_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
     (toReg .r11 (ctx.src op)).reg ≠ .rsp ∧ (toReg .r11 (ctx.src op)).reg ≠ .r10 := by
   rcases h : ctx.src op with (r | n) | imm
   · exact ⟨(src_reg_ok ok r h).1, (src_reg_ok ok r h).2.1⟩
   all_goals simp [toReg]
 
-/-- The word of a source is kept by code that writes neither its register, nor `rsp`, nor
-memory. -/
+/-- The word of a source is kept by code that writes neither its register, nor `rsp`, nor memory. -/
 theorem srcValue_kept {regs : List Reg} {state mid : MachState} {src : Src}
     (writes : target.Writes regs [] state mid) (defined : ∀ a, state.undef a = false)
     (notSrc : ∀ r, src = .loc (.reg r) → r ∉ regs) (notRsp : Reg.rsp ∉ regs) :
@@ -108,8 +105,7 @@ theorem srcValue_kept {regs : List Reg} {state mid : MachState} {src : Src}
     | some base => exact Writes.slot_apart writes (spMid.trans sp) sp defined (by simp)
   · rfl
 
-/-- Bringing a source into a register leaves its word in the register `toReg` names and writes
-nothing but the scratch register. -/
+/-- Bringing a source into a register leaves its word there, writing only the scratch register. -/
 theorem run_toReg (scratch : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (toReg scratch src).code state = some next ∧
@@ -250,8 +246,7 @@ structure Computes (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (pr
   /-- `res` is `r11` or the destination's register -/
   res : res = .r11 ∨ dst = .reg res
 
-/-- **A pattern whose code before its last move computes the value puts it in the destination**,
-running straight. -/
+/-- **A pattern whose code before its last move computes the value puts it in the destination.** -/
 theorem finish_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.DstOk ctx.frame.stackBytes dst)
@@ -396,8 +391,7 @@ theorem store_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (width 
 
 /-! ## Conditional jumps -/
 
-/-- The condition code of a Lin comparison, read from the flags `cmp lhs, rhs` sets, holds
-exactly when Lin's comparison does. -/
+/-- The condition code of a Lin comparison holds on the flags of `cmp` exactly when it does. -/
 theorem cmp_flags (cmp : Lin.Cmp) (lhs rhs : BitVec 64) :
     (condOfCmp cmp).eval (AluOp.eval .cmp lhs rhs).flags = some (cmp.eval lhs rhs) := by
   have zero : (lhs - rhs == 0#64) = decide (lhs.toNat = rhs.toNat) := by
@@ -407,8 +401,7 @@ theorem cmp_flags (cmp : Lin.Cmp) (lhs rhs : BitVec 64) :
   cases cmp <;> simp [condOfCmp, Cond.eval, AluOp.eval, resultFlags, Lin.Cmp.eval, zero,
     BitVec.toNat_inj] <;> (apply Bool.eq_iff_iff.mpr; simp [BitVec.toNat_eq]; try omega)
 
-/-- **A conditional jump on a register or frame word ends in a branch taken when it is
-nonzero.** -/
+/-- **A conditional jump on a register or frame word ends in a branch taken when it is nonzero.** -/
 theorem jnz_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (loc : Loc Reg) (l : Nat)
     (value : BitVec 64) (_body : target.InBody base ctx.frame.stackBytes state)
     (_ok : target.LocOk ctx.frame loc) (held : target.spotValue state (ctx.spot loc) = some value) :
