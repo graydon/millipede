@@ -17,9 +17,11 @@ The translation covers straight-line code over scalars and `()`, `if` and calls 
 without effects whose parameters are scalars. A body with anything else fails to translate, and
 `mp def` falls back to the normal form in `do` notation and the symbolic evaluation of `mp_eval`.
 
-An `if` with nothing after it in the function copies the rest of the function, the return, into
-each branch. Any other `if` is a join: its branches give back its value and the variables of the
-scope they assign, and what follows runs once. A `return` inside a joined branch is not covered.
+An `if` with nothing after it in the function, or with a branch that always returns, copies what
+follows it into each branch, where it appears once in the normal form all the same. Any other `if`
+is a join: its branches give back its value and the variables of the scope they assign, and what
+follows runs once. A `return` inside a joined branch is not covered, nor is an accessor's
+precondition, which the normal form in `do` notation tests.
 -/
 
 @[expose] public meta section
@@ -126,15 +128,17 @@ def exp (ctor : Name) : TM Expr := do
   let ctx ← read
   return mkApp2 (tc ctor) ctx.callees ctx.result
 
-/-- The atom of a numeral, which fits its type on a 32-bit target. -/
-def litAtom (g : Env) (s : Core.Scalar) (n : Nat) : MetaM TExp := do
-  unless n < size32 s do throwError "the numeral {n} does not fit on a 32-bit target"
+/-- An atom as it is written at a point of the body: an atom of a variable names it by its index,
+which depends on the point. -/
+abbrev AtomAt := Env → TExp
+
+/-- The atom of a numeral, which fits its type on a 32-bit target, as `trAtom` checks. -/
+def litAtom (s : Core.Scalar) (n : Nat) : AtomAt := fun g =>
   let nE := mkRawNatLit n
   let size := mkApp2 (tc ``Core.Scalar.size) (tc ``Core.Width.w32) (toExpr s)
   let lt := mkApp4 (.const ``LT.lt [0]) (tc ``Nat) (tc ``instLTNat) nE size
   let fits := mkApp3 (tc ``of_decide_eq_true) lt (mkApp2 (tc ``Nat.decLt) nE size) reflTrue
-  return (mkApp4 (tc ``Typed.Atom.lit) g.scope (toExpr s) nE fits,
-    mkApp (tc ``Core.Scalar.code) (toExpr s))
+  (mkApp4 (tc ``Typed.Atom.lit) g.scope (toExpr s) nE fits, mkApp (tc ``Core.Scalar.code) (toExpr s))
 
 /-- The term of an atom. -/
 def atomExp (g : Env) (a : TExp) : TM TExp := do
@@ -164,15 +168,15 @@ def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
   mkApp3 (tc ``Typed.Join.vars) g.scope cs e
 
-/-- An `if` on the atom `cond`: in tail position each branch runs the rest of the function, and
-otherwise the branches join and give back the variables `assigned` names that are in scope. -/
-def ite (g : Env) (tail : Bool) (cond : TExp) (assigned : List (Nat × String))
+/-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
+the branches join and give back the variables `assigned` names that are in scope. -/
+def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
     (thenB elseB : Env → TM TExp) : TM TExp := do
-  let inner := if tail then g else { g with canRet := false }
+  let inner := if copy then g else { g with canRet := false }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
-  let join := if tail then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
+  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
 
 /-- The variables a block assigns, by unique id and name. -/
@@ -182,52 +186,61 @@ partial def assignedIn (b : List St) : List (Nat × String) :=
     | .ite _ t e => assignedIn t ++ assignedIn e
     | _ => []
 
+/-- Whether a block always ends in a `return`, so that an `if` with such a branch passes what
+follows it to the other branch alone, and copies it without doubling the normal form. -/
+partial def returns (b : List St) : Bool :=
+  match b.getLast? with
+  | some (.ret _) => true
+  | some (.ite _ t e) => returns t && returns e
+  | _ => false
+
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
 partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
   match e with
-  | .var .. | .lit .. | .unit => trAtom g e fun g a => atomExp g a
+  | .var .. | .lit .. | .unit => trAtom g e fun g a => atomExp g (a g)
   | .bin op s a b =>
     let c ← codeOf e.ty
     trAtom g a fun g a => trAtom g b fun g b => do
-      return (mkApp5 (← exp ``Typed.Exp.bin) g.scope (toExpr op) (toExpr s) a.1 b.1, c)
+      return (mkApp5 (← exp ``Typed.Exp.bin) g.scope (toExpr op) (toExpr s) (a g).1 (b g).1, c)
   | .un op s _ a =>
     let c ← codeOf e.ty
-    trAtom g a fun g a => do return (mkApp4 (← exp ``Typed.Exp.un) g.scope (toExpr op) (toExpr s) a.1, c)
+    trAtom g a fun g a => do return (mkApp4 (← exp ``Typed.Exp.un) g.scope (toExpr op) (toExpr s) (a g).1, c)
   | .and a b =>
-    trAtom g a fun g a => ite g tail a [] (trExp · tail b) fun g => do atomExp g (← litAtom g .bool 0)
+    trAtom g a fun g a => ite g tail (a g) [] (trExp · tail b) fun g => atomExp g (litAtom .bool 0 g)
   | .or a b =>
-    trAtom g a fun g a => ite g tail a [] (fun g => do atomExp g (← litAtom g .bool 1)) (trExp · tail b)
+    trAtom g a fun g a => ite g tail (a g) [] (fun g => atomExp g (litAtom .bool 1 g)) (trExp · tail b)
   | .read (.var id _ ty) =>
     let c ← codeOf ty
     return (mkApp3 (← exp ``Typed.Exp.read) g.scope c (g.var (g.level id)), c)
-  | .call fn (.fn _) _ args _ =>
+  | .call fn (.fn _) _ args res =>
     let some (_, callee, mem) := (← read).calleeOf.find? (·.1 == fn)
       | throwError "`{fn}` is not a callee without effects"
-    trAtoms g args fun g as => do
-      return (mkApp4 (← exp ``Typed.Exp.call) g.scope callee mem as,
-        mkApp (tc ``Typed.Callee.result) callee)
-  | .ite c a b _ => trAtom g c fun g c => ite g tail c [] (trExp · tail a) (trExp · tail b)
+    let c ← codeOf res
+    trAtoms g args fun g as => do return (mkApp4 (← exp ``Typed.Exp.call) g.scope callee mem as, c)
+  | .ite c a b _ => trAtom g c fun g c => ite g tail (c g) [] (trExp · tail a) (trExp · tail b)
   | _ => throwError "a typed term does not cover this expression"
 
 /-- Bind an expression to an atom, as `genAtom` does: a variable or numeral is its own atom, and
 anything else is bound by a `let` of a temporary around what `k` builds. -/
-partial def trAtom (g : Env) (e : Ex) (k : Env → TExp → TM TExp) : TM TExp := do
+partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp := do
   match e with
-  | .var id _ _ => k g (g.varAtom (g.level id))
-  | .lit s n => k g (← litAtom g s n)
-  | .unit => k g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+  | .var id _ _ => k g (·.varAtom (g.level id))
+  | .lit s n =>
+    unless n < size32 s do throwError "the numeral {n} does not fit on a 32-bit target"
+    k g (litAtom s n)
+  | .unit => k g fun g => (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
   | _ =>
     let bound ← trExp g false e
     let g' := g.push bound.2
-    letIn g none bound (← k g' (g'.varAtom g.depth))
+    letIn g none bound (← k g' (·.varAtom g.depth))
 
 /-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/
 partial def trAtoms (g : Env) (es : List Ex) (k : Env → Expr → TM TExp) : TM TExp :=
   go g es []
 where
-  go (g : Env) : List Ex → List TExp → TM TExp
-    | [], as => k g (as.foldl (init := (mkApp (tc ``Typed.Atoms.nil) g.scope, listOf codeTy []))
+  go (g : Env) : List Ex → List AtomAt → TM TExp
+    | [], as => k g ((as.map (· g)).foldl (init := (mkApp (tc ``Typed.Atoms.nil) g.scope, listOf codeTy []))
         fun (rest, cs) (a, c) =>
           (mkApp5 (tc ``Typed.Atoms.cons) g.scope c cs a rest,
             mkApp3 (.const ``List.cons [1]) codeTy c cs)).1
@@ -238,7 +251,7 @@ mutual
 /-- The typed term of a block, as `genBlock` builds its Core term. -/
 partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
   | [] => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
-  | .require .. :: rest => trBlock g tail rest
+  | .require .. :: _ => throwError "a typed term does not cover an accessor's precondition"
   | .letDecl _ _ _ _ (.replace ..) :: _ => throwError "a typed term does not cover `replace`"
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
@@ -259,11 +272,13 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
     return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, mkStrLit name.toString,
       g.var (g.level id), r], tc ``Typed.Code.unit)
   | .ite c t e =>
-    trAtom g c fun g c => ite g tail c (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
+    let copy := tail || returns t || returns e
+    trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
     trAtom g e fun g a => do
+      let a := a g
       unless a.2 == result do throwError "a `return` of another type"
       let c ← mkFreshExprMVar codeTy
       return (mkAppN (← exp ``Typed.Exp.ret) #[g.scope, c, a.1], c)
@@ -337,7 +352,9 @@ def partialEval (e : Expr) : MetaM Expr := do
   let config : Simp.Config :=
     { zeta := false, beta := true, proj := true, iota := true, eta := true, instances := true }
   let ctx ← Simp.mkContext config (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
-  return (← dsimp e ctx).1
+  -- the denotation of a long body nests as deep as the body is long
+  withTheReader Core.Context (fun c => { c with maxRecDepth := max c.maxRecDepth 100000 }) do
+    return (← dsimp e ctx).1
 
 /-- `e` with each `let y := named n x` written `let n := x`. -/
 partial def dropNamed (e : Expr) : Expr :=

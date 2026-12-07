@@ -531,10 +531,13 @@ its value only when `expose` holds, and otherwise only its type. It is compiled 
 `compile` holds: the compiled code of a module is loaded by every module that imports it with
 `meta import`, so a definition that holds a body, which only proofs and the module itself read,
 is added to the kernel alone. -/
-def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile : Bool := true) :
-    TermElabM Unit := do
+def addMpDef (name : Name) (type value : Expr) (expose : Bool := false) (compile : Bool := true)
+    (unfoldLast := false) : TermElabM Unit := do
+  -- a definition with opaque hints is unfolded after any other, so that the kernel compares a
+  -- call of a function by its arguments before it looks into the function's body
+  let hints := if unfoldLast then .opaque else .abbrev
   withExporting (isExporting := expose) do
-    let decl := .defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
+    let decl := .defnDecl { name, levelParams := [], type, value, hints, safety := .safe }
     if compile then addAndCompile decl else addDecl decl
   enableRealizationsForConst name
   unless expose do addEqnLemmas name
@@ -912,6 +915,13 @@ def addProof (name : Name) (ty value : Expr) (env : Environment) : TermElabM (Op
   enableRealizationsForConst name
   modifyEnv (recordContract · name name.getPrefix)
   return none
+
+/-- `set_option mp.typedTerms false` makes `mp def` prove `f.denote_eq` by `mp_eval` even of a body
+that a typed term covers, to compare the two. -/
+register_option mp.typedTerms : Bool := {
+  defValue := true
+  descr := "whether `mp def` proves `f.denote_eq` from a typed term where one covers the body"
+}
 
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
 `n` thousand heartbeats; a proof that runs out leaves its theorem unproved. -/
@@ -1479,7 +1489,7 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
   if let some (type, value) := typed? then
     liftTermElabM do
       let value ← lambdaTelescope value fun xs b => do mkLambdaFVars xs (← withStandardAxioms b)
-      addMpDef hidden type value (compile := false)
+      addMpDef hidden type value (compile := false) (unfoldLast := true)
   else withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
     elabGenerated (← `(open scoped Classical in private noncomputable def
       $(mkIdent (hiddenShort env info.name)):ident $binders* : Option $result :=
@@ -1498,16 +1508,17 @@ a function without effects, generic parameters or a `requires` clause, over scal
 callees are such functions too. `ids` are the unique ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
-  unless !info.effectful && !info.hasRequires && info.generic.isEmpty do return none
-  try
-    let env ← getEnv
-    let b ← Translate.translate env (ids.zip (info.params.map (·.2))) info.result body
-      (pureCallees env info.callees)
-    let (type, value) ← Translate.normalForm b (info.params.map (·.1))
-    return some (b, type, value)
-  catch e =>
-    trace[mp.translate] "{info.name}: {e.toMessageData}"
-    return none
+  unless mp.typedTerms.get (← getOptions) && !info.effectful && !info.hasRequires &&
+    info.generic.isEmpty do return none
+  let env ← getEnv
+  tryCatchRuntimeEx (do
+      let b ← Translate.translate env (ids.zip (info.params.map (·.2))) info.result body
+        (pureCallees env info.callees)
+      let (type, value) ← Translate.normalForm b (info.params.map (·.1))
+      return some (b, type, value))
+    fun e => do
+      trace[mp.translate] "{info.name}: {e.toMessageData}"
+      return none
 
 /-- Prove `f.denote_eq` of a function with a typed body: `Typed.Exp.agrees` at the body, which
 `checkSealed` and the kernel check as any other proof. -/
