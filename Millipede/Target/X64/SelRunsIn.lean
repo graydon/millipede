@@ -1,14 +1,16 @@
 module
 
 public import Millipede.Target.X64.AsmRuns
+public import Millipede.Backend.FixedAsmRuns
+public import Millipede.Backend.SelRuns
 
 /-!
-# Runs of selected code on the machine
+# Runs of the machine over selected code
 
-`CodeStepsIn.machine` turns a run of `stepCode` over the selected instructions of a function into
-a run of the machine over its placed bytes, applying `assembledRuns` at each step. It can go on
-because a machine step keeps every byte that may not be written, `CodeIn.of_kept`, and a plain
-instruction keeps the exit status.
+The facts about runs of x86-64's machine that the linker's proofs use: runs join (`stepN_add`,
+`RspWithin.append`), a machine step keeps every byte that may not be written (`MemKept.of_step`),
+so placed code stays placed (`CodeIn.of_kept`), and `stepCode` neither reads `rip` nor changes the
+exit status.
 -/
 
 @[expose] public section
@@ -18,19 +20,6 @@ namespace Millipede.X64
 open Millipede.Backend
 
 /-! ## Runs of the machine -/
-
-/-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with
-`rsp` in `[low, high]` before every step. -/
-inductive CodeStepsIn (code : List Instr) (low high : Nat) : Nat → MachState → Nat → MachState →
-    Prop
-  /-- no step -/
-  | refl (pc : Nat) (state : MachState) : CodeStepsIn code low high pc state pc state
-  /-- one step from a state whose `rsp` is in bounds, then more -/
-  | step (pc : Nat) (state : MachState) (next : CodeStep) (pc' : Nat) (state' : MachState) :
-      (∃ r, state.regs .rsp = some r ∧ low ≤ r.toNat ∧ r.toNat ≤ high) →
-      stepCode code pc state = some next → CodeStepsIn code low high next.pc next.state pc' state' →
-      CodeStepsIn code low high pc state pc' state'
-
 
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/
 theorem stepN_add (env : MachEnv) (first second : Nat) (state : MachState) :
@@ -66,33 +55,8 @@ theorem RspWithin.append {env : MachEnv} {state middle : MachState} {first secon
 /-! ## Code stays placed -/
 
 /-- A change of memory that keeps the accessible regions and every byte that may not be written,
-so code placed in memory stays placed. This is a `Prop`. -/
-structure MemKept (before after : Memory) : Prop where
-  /-- the regions are the same -/
-  regions : after.regions = before.regions
-  /-- a byte that may not be written keeps its value -/
-  bytes : ∀ addr, before.writable addr 1 = false → after.bytes addr = before.bytes addr
-
-theorem MemKept.refl (mem : Memory) : MemKept mem mem := ⟨rfl, fun _ _ => rfl⟩
-
-theorem MemKept.trans {first middle last : Memory} (hfirst : MemKept first middle)
-    (hsecond : MemKept middle last) : MemKept first last := by
-  refine ⟨hsecond.regions.trans hfirst.regions, fun addr hnot => ?_⟩
-  rw [hsecond.bytes addr (by simpa [Memory.writable, hfirst.regions] using hnot),
-    hfirst.bytes addr hnot]
-
-/-- Writing bytes into memory that may be written keeps the code. -/
-theorem MemKept.of_writeBytes {mem : Memory} {addr count : Nat} (data : List UInt8)
-    (hwritable : mem.writable addr count = true) (hlen : data.length ≤ count) :
-    MemKept mem (mem.writeBytes addr data) := by
-  refine ⟨rfl, fun a hnot => ?_⟩
-  simp only [Memory.writeBytes]
-  split
-  · simp only [Memory.writable, List.all_eq_true, List.mem_range] at hwritable hnot
-    have := hwritable (a - addr) (by omega)
-    rw [show addr + (a - addr) = a by omega] at this
-    simp [this] at hnot
-  · rfl
+as `SelTarget.MemKept` says, so code placed in memory stays placed. -/
+abbrev MemKept := SelTarget.MemKept
 
 /-- A store, defined or not, keeps the code and the exit status. -/
 theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
@@ -103,9 +67,9 @@ theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : 
     simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, reduceCtorEq] at hstore
   all_goals first
     | (obtain ⟨_, rfl, rfl⟩ := hstore
-       exact ⟨MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl⟩)
+       exact ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl⟩)
     | (obtain ⟨_, h, _⟩ := hstore; exact h.elim)
-    | (subst hstore; exact ⟨MemKept.refl _, rfl⟩)
+    | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl⟩)
 
 /-- A push keeps the code and the exit status. -/
 theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
@@ -125,13 +89,8 @@ theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {ins
   case div =>
     split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
       obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;>
-      exact ⟨MemKept.refl _, rfl⟩
-  all_goals grind [MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
-
-/-- Two memories with the same regions may write the same addresses. -/
-theorem writable_of_regions {mem mem' : Memory} (hregions : mem'.regions = mem.regions)
-    (addr count : Nat) : mem'.writable addr count = mem.writable addr count := by
-  simp [Memory.writable, hregions]
+      exact ⟨SelTarget.MemKept.refl _, rfl⟩
+  all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
 /-- Every buffer a call writes may be written when its buffers are accessible. -/
 theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat}
@@ -152,9 +111,9 @@ theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} 
     · rename_i haccess
       cases hperform
       split
-      · exact MemKept.refl _
+      · exact SelTarget.MemKept.refl _
       · rename_i buf hout
-        exact MemKept.of_writeBytes _ (SyscallBuffers.writes_writable haccess buf
+        exact SelTarget.MemKept.of_writeBytes _ (SyscallBuffers.writes_writable haccess buf
           (by simp [SyscallBuffers.writes, hout])) (List.length_take_le _ _)
     · cases hperform
 
@@ -171,15 +130,15 @@ theorem MemKept.of_writeBuffers (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8),
       (∀ buf ∈ bufs, state.mem.writable (buf.addr args) buf.len = true) →
       MemKept state.mem (state.writeBuffers args bufs out).mem
-  | [], _, _, _ => MemKept.refl _
+  | [], _, _, _ => SelTarget.MemKept.refl _
   | buf :: bufs, state, out, hwritable => by
     simp only [MachState.writeBuffers]
-    have hfirst := MemKept.of_writeBytes (out.take buf.len)
+    have hfirst := SelTarget.MemKept.of_writeBytes (out.take buf.len)
       (hwritable buf (List.mem_cons_self ..)) (List.length_take_le _ _)
     refine hfirst.trans (MemKept.of_writeBuffers args bufs
       { state.markBytes (buf.addr args) buf.len false with
         mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) } _ fun other hother => ?_)
-    rw [writable_of_regions hfirst.regions]
+    rw [(SelTarget.access_of_regions hfirst.regions _ _).2]
     exact hwritable other (List.mem_cons_of_mem _ hother)
 
 /-- A call of C keeps the code. -/
@@ -197,7 +156,7 @@ theorem MemKept.of_callC {env : MachEnv} {state next : MachState} {entry : CEntr
     simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not, Bool.not_true,
       not_or, Bool.not_eq_false] at hok
     refine hpush.trans ?_
-    have hwritable := fun buf hbuf => (writable_of_regions hpush.regions _ _).trans
+    have hwritable := fun buf hbuf => (SelTarget.access_of_regions hpush.regions _ _).2.trans
       (SyscallBuffers.writes_writable hok.1.2 buf hbuf)
     split <;> (try split) <;> exact MemKept.of_writeBuffers _ _ pushed _ hwritable
 
@@ -217,8 +176,8 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
     exact MemKept.of_linuxSyscall heffect
   · exact (MemKept.of_execPlain hexec).1
   all_goals first
-    | (subst hexec; exact MemKept.refl _)
-    | (obtain ⟨_, _, rfl⟩ := hexec; exact MemKept.refl _)
+    | (subst hexec; exact SelTarget.MemKept.refl _)
+    | (obtain ⟨_, _, rfl⟩ := hexec; exact SelTarget.MemKept.refl _)
     | skip
   split at hexec
   · exact MemKept.of_callC hexec
@@ -232,7 +191,7 @@ theorem MemKept.of_stepN {env : MachEnv} :
       MemKept state.mem next.mem
   | 0, _, _, hrun => by
     simp only [stepN, Option.some.injEq] at hrun
-    exact hrun ▸ MemKept.refl _
+    exact hrun ▸ SelTarget.MemKept.refl _
   | steps + 1, state, _, hrun => by
     simp only [stepN, Option.bind_eq_some_iff] at hrun
     obtain ⟨middle, hstep, hrest⟩ := hrun
@@ -246,7 +205,7 @@ theorem CodeIn.of_kept {env : MachEnv} {mem mem' : Memory} {code : List CodePiec
   refine ⟨Eq.trans (List.map_congr_left fun i hi => ?_) hplaced.bytesAt, hplaced.fetchable,
     fun i hi => ?_, hplaced.noWrap⟩
   · exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
-  · rw [writable_of_regions hkept.regions]; exact hplaced.readOnly i hi
+  · rw [(SelTarget.access_of_regions hkept.regions _ _).2]; exact hplaced.readOnly i hi
 
 /-! ## Selected code on the machine -/
 
@@ -328,42 +287,5 @@ theorem RspWithin.upToOne {env : MachEnv} {state next : MachState} {steps low hi
 /-- The address of the instruction of index `pc` of an assembled function in placed code. -/
 def codeAddr (placement : Placement) (asm : AsmOut) (pc : Nat) : BitVec 64 :=
   BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0)
-
-/-- **A run of the selected instructions is a run of the machine.** When the patched bytes of an
-assembled function are a placed piece of code, a run of `stepCode` over its instructions that
-keeps `rsp` in `[low, high]` before each step, ending in a state whose `rsp` is in bounds too,
-is a run of the machine from the address of its first instruction to the address of its last,
-which keeps `rsp` in bounds in every state.
-
-The proof takes the steps one at a time with `assembledRuns`, which needs the code placed and the
-process running; a machine step keeps the code and a plain instruction keeps the exit status. -/
-theorem CodeStepsIn.machine {env : MachEnv} {placement : Placement} {instrs : List Instr}
-    {asm : AsmOut} {bytes : List UInt8} {low high : Nat}
-    (hasm : assemble instrs = .ok asm) (hpatch : patchedBytes placement asm = some bytes)
-    (hpiece : ⟨placement.codeBase, bytes⟩ ∈ placement.code)
-    {pc : Nat} {state : MachState} {pc' : Nat} {state' : MachState}
-    (run : CodeStepsIn instrs low high pc state pc' state') :
-    CodeIn env state.mem placement.code → state.exitStatus = none → RspIn low high state' →
-    ∃ steps : Nat, stepN env steps { state with rip := codeAddr placement asm pc } =
-        some { state' with rip := codeAddr placement asm pc' } ∧
-      RspWithin env { state with rip := codeAddr placement asm pc } steps low high := by
-  induction run with
-  | refl pc state => exact fun _ _ hend => ⟨0, rfl, RspWithin.zero hend⟩
-  | step pc state next pc' state' hin hstep _ ih =>
-    intro hcode hrun hend
-    -- the first step, on the machine, from the address of its instruction
-    have hstepAt := stepCode_withRip instrs pc state (codeAddr placement asm pc)
-    rw [hstep, Option.map_some] at hstepAt
-    have hplaced := hcode _ hpiece
-    obtain ⟨first, hle, hfirst⟩ := assembledRuns env placement instrs asm bytes
-      { state with rip := codeAddr placement asm pc } pc _
-      ⟨hasm, hpatch, ⟨hplaced.1, hplaced.2, hplaced.3, hplaced.4⟩, hplaced.4⟩ hrun rfl hstepAt
-    -- the rest, from a state where the code is still placed and the process still runs
-    have hkept := MemKept.of_stepN first hfirst
-    obtain ⟨rest, hrest, hwithin⟩ :=
-      ih (CodeIn.of_kept hcode hkept) ((stepCode_exitStatus hstep).trans hrun) hend
-    refine ⟨first + rest, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest, ?_⟩
-    exact RspWithin.append (RspWithin.upToOne hin hfirst hle (hwithin 0 _ (Nat.zero_le _) rfl))
-      hfirst hwithin
 
 end Millipede.X64

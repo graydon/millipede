@@ -23,16 +23,9 @@ namespace Millipede.X64.Sel
 open Millipede.Backend
 open Millipede.Backend.SelTarget (MemKept codeAddr)
 
-/-- How the target sees an instruction's control. -/
-@[simp] theorem ctl_eq (instr : target.Instr) : target.ctl instr = ctlOf instr := rfl
-
 /-- How the target runs a plain instruction. -/
 @[simp] theorem exec_eq (state : target.State) (instr : target.Instr) :
     target.exec state instr = execPlain state state.rip instr := rfl
-
-/-- Code kept as `X64.MemKept` says is kept as `SelTarget.MemKept` says. -/
-theorem memKept {mem mem' : Memory} (h : X64.MemKept mem mem') : SelTarget.MemKept mem mem' :=
-  ⟨h.regions, h.bytes⟩
 
 /-! ## The next address -/
 
@@ -179,8 +172,8 @@ theorem laws : target.Laws where
     rfl
   -- the machine keeps the code
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2
-  exec_kept _ _ _ h := memKept (X64.MemKept.of_execPlain h).1
-  step_kept _ _ _ h := memKept (X64.MemKept.of_step h)
+  exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
+  step_kept _ _ _ h := X64.MemKept.of_step h
   assembledRuns := assembledRuns
   offset_zero := offset_zero
   call_symbol := call_symbol

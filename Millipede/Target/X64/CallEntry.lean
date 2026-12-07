@@ -17,11 +17,6 @@ namespace Millipede.X64
 
 open Millipede.Backend
 
-open Millipede.Lin (Loc)
-open Millipede.Backend
-
-open Millipede.Lin (Loc)
-
 /-! ## The bytes of a patched call -/
 
 /-- A fold of patches leaves in the field of one relocation the bytes its own patch writes, when
@@ -185,20 +180,6 @@ theorem load_at_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rs
     Option.bind_some]
   rfl
 
-/-- Two states with the same `rsp`, regions and bytes of a word of the frame, and every byte
-defined, load the same word there. -/
-theorem load_frame_congr {state state' : MachState} {rsp : BitVec 64} {offset : Nat}
-    (held : state.regs .rsp = some rsp) (held' : state'.regs .rsp = some rsp)
-    (fits : rsp.toNat + offset < 2 ^ 64) (regions : state'.mem.regions = state.mem.regions)
-    (defined : ∀ a, state.undef a = false) (defined' : ∀ a, state'.undef a = false)
-    (bytes : ∀ i, i < 8 → state'.mem.bytes (rsp.toNat + offset + i) =
-      state.mem.bytes (rsp.toNat + offset + i)) :
-    state'.load 8 { base := .rsp, disp := (offset : Int) } =
-      state.load 8 { base := .rsp, disp := (offset : Int) } := by
-  simp only [MachState.load, MachState.addr_rsp held offset fits,
-    MachState.addr_rsp held' offset fits, Option.bind_eq_bind, Option.bind_some]
-  rw [MachState.loadAt_congr regions bytes (fun i _ => by rw [defined, defined'])]
-
 /-- A load does not depend on the registers. -/
 theorem setReg_loadAt (state : MachState) (r : Reg) (value : BitVec 64) (count addr : Nat) :
     (state.setReg r value).loadAt count addr = state.loadAt count addr := rfl
@@ -228,11 +209,6 @@ theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNa
 /-- A register a call keeps, `rbp` or a callee-saved one, is not `rsp`. -/
 theorem kept_ne_rsp {r : Reg} (h : r ∈ Reg.rbp :: calleeSaved) : r ≠ .rsp :=
   (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ≠ .rsp) r h
-
-/-- A register a call keeps is not caller-saved. -/
-theorem kept_not_caller {r : Reg} (h : r ∈ Reg.rbp :: calleeSaved) :
-    r ∉ X64.regConv.callerSaved :=
-  (by decide : ∀ r ∈ Reg.rbp :: calleeSaved, r ∉ X64.regConv.callerSaved) r h
 
 /-- A call as the caller's code makes it at its `call` instruction: the state there, the return
 address, the symbol and the address the call reaches, the stack the callee may use, the argument
@@ -347,9 +323,7 @@ theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat
     using h) a, fun r hr => by simp [calleeEntry, MachState.setReg, hr], by
     simp [calleeEntry, MachState.setReg], fun a ha => ?_⟩
   simp only [calleeEntry, MachState.stored_mem]
-  exact Memory.writeNat_bytes_apart _ _ ha
-
-
+  exact Backend.SelTarget.writeNat_bytes_apart _ _ ha
 
 /-- The address a `call` reaches is the symbol's address. -/
 theorem callRel_target (codeBase off addr : Nat) :
@@ -358,8 +332,5 @@ theorem callRel_target (codeBase off addr : Nat) :
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
   omega
-
-/-! ## Lin's call -/
-
 
 end Millipede.X64
