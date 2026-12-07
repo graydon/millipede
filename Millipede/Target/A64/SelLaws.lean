@@ -1,9 +1,8 @@
 module
 
 public import Millipede.Target.A64.SelectCorrect
-public import Millipede.Target.A64.RoundTrip
+public import Millipede.Target.A64.RoundTripReloc
 public import Millipede.Backend.FixedAsmRuns
-meta import Std.Tactic.BVDecide.Reflect
 
 /-!
 # The laws and machine steps of AArch64 selection
@@ -316,31 +315,6 @@ theorem laws : target.Laws where
   ctl_call _ := rfl
   ctl_trap := rfl
   ctl_ret := rfl
-
-/-- The field the linker writes for a `call26` relocation is the encoding of `bl` to the symbol's
-offset from the field. The word is the pattern of `bl` plus the offset in words, which `bv_decide`
-shows is the pattern with the offset's 26 bits in its low bits. -/
-theorem call26_field {callee place : Nat} {field : List UInt8}
-    (h : Linker.relocField { kind := .call26, target := callee, place, addend := 0 } true =
-      .ok field) :
-    encodeBytes (.blRel ((callee : Int) - place)) = some field := by
-  simp only [Linker.relocField] at h
-  split at h
-  · rename_i hfit
-    cases h
-    have hdiv : -(2 : Int) ^ 25 ≤ ((callee : Int) - place) / 4 ∧
-        ((callee : Int) - place) / 4 < 2 ^ 25 := by omega
-    have hpack : ∀ imm : BitVec 26, packB26 Form.bl.pattern imm = 0x94000000#32 + imm.setWidth 32 := by
-      intro imm; simp only [packB26, Form.pattern]; bv_decide
-    simp only [encodeBytes, encode, scaledField, simmField, show ((callee : Int) - place) % 4 = 0 by omega,
-      hdiv, and_self, ite_true, Option.map_some, hpack, Backend.wordBytes_eq_le, Option.some.injEq]
-    congr 1
-    rw [BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    simp only [Linker.call26Opcode]
-    omega
-  · cases h
-
-/-! ## The machine steps of selection's patterns -/
 
 /-- **`ret` returns.** At `ret`, the machine goes to the address in `x30` and changes nothing
 else. -/
