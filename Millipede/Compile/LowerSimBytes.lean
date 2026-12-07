@@ -312,10 +312,7 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
         simp only [numberOf, Flat.BinOp.eval, fresh.mem, readNat_eq_bytesToNat, BitVec.toNat_ofNat,
           show 8 * o % 2 ^ 64 % 64 = 8 * o by omega]
         exact orPiece st.mem base o width.bytes (by omega)
-      have below := fresh.slots n lt
-      simp only [Frame.set_slots, Nat.ne_of_lt lt, ite_false, Flat.Operand.eval, ite_true,
-        Nat.ne_of_lt dstLt] at below ⊢
-      split <;> simp_all)
+      have := fresh.slots n lt; simp only [Frame.set_slots, Flat.Operand.eval] at this ⊢; grind)
     (st := { st with frame := st.frame.set dst (BitVec.ofNat 64 0) })
     (by simpa [numberOf, Memory.readBytes, Layout.bytesToNat] using OnlyFresh.refl _ _)
   exact ⟨st', Reaches.seqs_cons (Reaches.mov st dst (.imm 0)) run, done⟩
@@ -348,12 +345,10 @@ theorem Ty.encodeIn_length (width : Width) (homeOf : Path → Option PathHome) :
   | .struct fields _, v, bytes, h => by
     cases v <;> simp only [Ty.encodeIn, reduceCtorEq, Option.map_eq_some_iff] at h
     obtain ⟨inner, hinner, rfl⟩ := h
-    have ends := TyList.encodeFieldsIn_length width homeOf fields _ 0 inner hinner
-    have round := Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
+    have := TyList.encodeFieldsIn_length width homeOf fields _ 0 inner hinner
+    have := Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
       (Layout.maxAlign (fields.shapes width)) (Layout.maxAlign_pos _)
-    simp only [List.length_append, Layout.zeros_length, Ty.size, Ty.shape, Layout.structShape]
-      at ends ⊢
-    omega
+    simp [Ty.size, Ty.shape, Layout.structShape] at *; omega
   | .enum payloads _, v, bytes, h => by
     cases v <;> simp only [Ty.encodeIn, reduceCtorEq] at h
     split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
@@ -374,13 +369,11 @@ theorem TyList.encodeFieldsIn_length (width : Width) (homeOf : Path → Option P
   | .cons t ts, [], _, _, h => by simp [TyList.encodeFieldsIn] at h
   | .cons t ts, v :: rest, offset, bytes, h => by
     simp only [TyList.encodeFieldsIn] at h
-    split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
-    next here later hhere hlater =>
-    subst h
-    have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
-    have hlen := Ty.encodeIn_length width homeOf t v here hhere
-    have llen := TyList.encodeFieldsIn_length width homeOf ts rest _ later hlater
-    simp only [Ty.size, Ty.align] at *; simp [TyList.shapes, Layout.fieldsEnd]; omega
+    split at h <;> cases h
+    have := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
+    have := Ty.encodeIn_length width homeOf t v _ ‹_›
+    have := TyList.encodeFieldsIn_length width homeOf ts rest _ _ ‹_›
+    simp [Ty.size, Ty.align, TyList.shapes, Layout.fieldsEnd] at *; omega
 /-- The payload of constructor `tag`, with references as addresses, fits in the largest
 payload. -/
 theorem TyList.encodeAtIn_length (width : Width) (homeOf : Path → Option PathHome) :
@@ -427,8 +420,8 @@ theorem TyList.encodeAtIn_eq (width : Width) (homeOf : Path → Option PathHome)
     → Ty.holdsRef.TyList.holdsRef payloads = false → ∀ tag v, TyList.encodeAtIn width homeOf
     payloads tag v = payloads.encodeAt width tag v
   | .nil, _, _, _ => rfl
-  | .cons t ts, h, 0, v => Ty.encodeIn_eq width homeOf t (Bool.or_eq_false_iff.1 h).1 v
-  | .cons t ts, h, k + 1, v =>
+  | .cons t _, h, 0, v => Ty.encodeIn_eq width homeOf t (Bool.or_eq_false_iff.1 h).1 v
+  | .cons _ ts, h, k + 1, v =>
     TyList.encodeAtIn_eq width homeOf ts (Bool.or_eq_false_iff.1 h).2 k v
 end
 
@@ -501,10 +494,8 @@ theorem natBytes_bytesToNat : ∀ bytes : List UInt8, Memory.natBytes (Layout.by
   | [] => rfl
   | b :: bs => by
     have : b.toNat < 256 := b.toNat_lt_size
-    rw [List.length_cons, Memory.natBytes_succ, Layout.bytesToNat,
-      show (b.toNat + 256 * Layout.bytesToNat bs) / 256 = Layout.bytesToNat bs by omega,
-      natBytes_bytesToNat bs]
-    congr 1; apply UInt8.toNat_inj.1; simp only [UInt8.toNat_ofNat']; omega
+    simp [Memory.natBytes_succ, Layout.bytesToNat, natBytes_bytesToNat bs,
+      show (b.toNat + 256 * Layout.bytesToNat bs) / 256 = Layout.bytesToNat bs by omega]
 
 /-- A copy of `size` bytes from `src` to `dst` in the memory `mem` before it. This is data. -/
 structure ByteCopy where
@@ -671,9 +662,8 @@ theorem Reaches.advance {addrs : List Nat} (nodup : addrs.Nodup) (st : Flat.Stat
     refine ⟨frame', Reaches.seqs_cons (Reaches.bin st a .add (.slot a) (.imm 8)) run,
       ((SameBut.refl (a :: rest) _).set (by simp) _).trans_sub same (by simp_all),
       fun b mem => ?_⟩
-    rcases List.mem_cons.1 mem with rfl | mem
-    · rw [same.2 b notIn]; simp [Flat.BinOp.eval, Flat.Operand.eval]
-    · rw [adv b mem]; simp [show b ≠ a from fun e => notIn (e ▸ mem)]
+    rcases List.mem_cons.1 mem with rfl | mem <;>
+      grind [Flat.BinOp.eval, Flat.Operand.eval, SameBut, Frame.set_slots]
 
 /-- The loop `wordLoop` writes: its counter and test slots, the address slots it advances by 8
 after each word, the code of one word, and the number of words. This is data. -/

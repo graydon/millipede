@@ -234,9 +234,7 @@ theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc 
       exact Span.disjoint_of_bytes fun a h h' => by
         simpa [runOk.targets c target t ht a h'] using free a h
   · obtain ⟨-, -, outside, -⟩ := inv.hiddenBuf bytes h
-    exact Span.disjoint_of_bytes fun a h h' => by
-      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h'
-      simpa [free a h] using (outside a h'.1 h'.2).1
+    exact Span.disjoint_of_bytes fun a h h' => by simp only [Span.contains] at h'; grind
 
 /-- A new innermost variable, in new storage that holds its value, extends `Inv` to the scope
 with the variable, when the references in the store still point down. -/
