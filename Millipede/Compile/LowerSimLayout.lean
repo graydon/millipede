@@ -204,8 +204,7 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
   obtain ⟨A, ta, sa, ra⟩ := ha.place
   obtain ⟨B, tb, sb, rb⟩ := hb.place
   rw [← hd, selAddr_append, sa, Option.bind_some] at sb
-  unfold Borrow.NoAlias.Span.meetBelow at meet
-  rw [← hd, List.drop_left] at meet
+  rw [Borrow.NoAlias.Span.meetBelow, ← hd, List.drop_left] at meet
   cases d with
   | nil =>
     cases sb
@@ -270,14 +269,10 @@ theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoA
   obtain ⟨c, k₁, r₁, k₂, r₂, ne, e₁, e₂⟩ := parting _ _ p₁ p₂
   obtain ⟨A, ta, sa, ra⟩ := ha.place
   obtain ⟨B, tb, sb, rb⟩ := hb.place
-  rw [e₁, selAddr_append] at sa
-  rw [e₂, selAddr_append] at sb
-  obtain ⟨⟨C, tc⟩, hc, sa⟩ := Option.bind_eq_some_iff.1 sa
-  obtain ⟨⟨C', tc'⟩, hc', sb⟩ := Option.bind_eq_some_iff.1 sb
+  simp only [e₁, e₂, selAddr_append, selAddr_cons, Option.bind_eq_some_iff] at sa sb
+  obtain ⟨⟨C, tc⟩, hc, ⟨o₁, t₁⟩, p₁, sa⟩ := sa
+  obtain ⟨⟨C', tc'⟩, hc', ⟨o₂, t₂⟩, p₂, sb⟩ := sb
   rw [hc] at hc'; cases hc'
-  rw [selAddr_cons] at sa sb
-  obtain ⟨⟨o₁, t₁⟩, p₁, sa⟩ := Option.bind_eq_some_iff.1 sa
-  obtain ⟨⟨o₂, t₂⟩, p₂, sb⟩ := Option.bind_eq_some_iff.1 sb
   dsimp only at sa sb
   have := partAt_apart ne p₁ p₂
   have := selAddr_within width _ _ _ _ _ sa
