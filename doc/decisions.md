@@ -172,6 +172,20 @@ do what a C compiler would do, and preserve modularity.
   an interpolated part or a comment; `'/'`, which the HTTP example uses, stays readable, since a
   `/` makes a comment marker only beside a `-` and the literal's primes stand on both sides. The
   probe and the letter-like form are seeded in `scripts/lib/scan-seeds.sh`.
+- `Millipede/Meta/` is exempt from the scanners' refusals of meta code and syntax and from the code
+  audit, so which files are there is pinned: `scripts/lib/meta-files.txt`, a guard file, lists
+  them, and both scanners refuse any other file under `Millipede/Meta/` (the pre-commit scan reads
+  the list as the change records it), as the code audit audits one like any module of the
+  library. A new or renamed file of the elaborator is added to the list by the lead, in an
+  audited edit; an agent that needs one asks. `Millipede/Meta/ProofTactics.lean`, the proofs'
+  shared tactics, is an ordinary edit path, so both scanners hold it to tactic macros that only
+  rewrite tactics: no import, only its header, section and namespace, `set_option hygiene false
+  in`, `syntax … : tactic` and `macro`/`macro_rules` whose right-hand sides are tactic quotations,
+  with no `do`, `$(…)`, `open`, declaration, quotation of another category, name under `Lean` (but
+  the simp-lemma parser its `syntax` names) or name through which a tactic runs elaborator code.
+  And an option under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the
+  kernel, is refused in every Lean file, the elaborator's included. Each is seeded in
+  `scripts/lib/scan-seeds.sh`.
 - Every file of the library starts with the `module` header, a file of the library outside the
   object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
   at all, and the lakefile may not give a library or executable as an inline table or dotted key,

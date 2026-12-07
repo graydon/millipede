@@ -20,11 +20,17 @@ reader=scripts/lib/Statements.lean
 allowed=scripts/lib/code-audit-extensions.txt
 
 if [ "${1:-}" != "--seed" ]; then
-  # every tracked Lean file of the library outside the elaborator, read whole (NUL-separated)
+  # every tracked Lean file of the library outside the elaborator, read whole (NUL-separated); a file
+  # under Millipede/Meta/ is the elaborator's only when scripts/lib/meta-files.txt lists it, and is
+  # audited like any other otherwise
+  listed=$(grep -vE '^[[:space:]]*(#|$)' scripts/lib/meta-files.txt 2>/dev/null || true)
   modules=()
   while IFS= read -r -d '' path; do
     case "$path" in
-      Millipede/Meta/*|Millipede/Meta.lean) continue ;;
+      Millipede/Meta/*) printf '%s\n' "$listed" | grep -qxF -- "$path" && continue ;;
+    esac
+    case "$path" in
+      Millipede/Meta.lean) continue ;;
       *[!A-Za-z0-9_./]*) echo "meta-audit: a path that is not a module name: $(printf '%q' "$path")"; exit 1 ;;
     esac
     module=${path%.lean}
