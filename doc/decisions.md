@@ -534,3 +534,32 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- arm64 macOS (`A64.macosToolchain`, `arm64-macos`) reuses the AArch64 backend and reactor with
+  Mach-O files (`ObjectFormat.macho`, proved by `ObjectFormat.macho_verified`). macOS has no
+  stable system-call interface, so `Os.macos` makes each system call through libSystem as a C
+  compiler's output does: `_read`, `_write`, `__exit` for Linux's `exit` and `_exit` for
+  `exit_group`, the symbols of C's `read`, `write`, `_exit` and `exit`. Every executable imports
+  the four from `/usr/lib/libSystem.B.dylib`, and dyld calls the reactor through `LC_MAIN`.
+- A Mach-O executable maps the 4 GiB below its header as `__PAGEZERO`, holds each segment of the
+  image in a segment command of its own on 16 KiB pages, the code's segment `__TEXT` also mapping
+  the header from the file's start, and places the image's thunks in the section `__stubs` and
+  their words in `__got`. The indirect symbol table names the function of each stub and word, and
+  bind opcodes of `LC_DYLD_INFO_ONLY` ask dyld to write each word; a position independent image has
+  only relative relocations, so nothing is rebased. The loader model maps each segment with
+  sections over the span of its sections, finds the imports from the stubs and the indirect
+  symbol table, and takes the words of `__got` from the background. `A64.macosStep` is the trusted
+  model of libSystem's entry points: at a stub's entry it makes the function's system call with
+  the arguments in `x0` to `x5`, leaves `x1` to `x18`, `x30` and the flags undefined as a C
+  function may, and returns to `x30`.
+- The Mach-O writer spells the names of segments, sections and paths as bytes, since proofs
+  cannot compute the bytes of a string, and the reader names each section by its kind, as the
+  linker places sections by kind. Mach-O keeps no symbol sizes and keeps the addend of
+  `ARM64_RELOC_UNSIGNED` in the word it patches, so `MachO.WellFormed` asks that an `abs64`'s word
+  hold its addend and that a `call26` have none; `pc32` has no single arm64 relocation.
+- arm64 macOS kills an executable without a code signature, and the writer gives none, so an
+  executable must be signed (`codesign -s -`) before it runs; `ld64.lld` signs what it links. No
+  macOS machine runs the tests: `scripts/test-macho.sh` checks the files with the LLVM tools and
+  links the objects with `ld64.lld`.
+- A call of a libSystem function counts as a call of C in `Driver.bounds`, so a program built for
+  arm64 macOS that makes a system call has no stack or step bound. Declaring the service functions
+  with bounds would give them back.
