@@ -262,7 +262,7 @@ theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : L
       List.getElem?_eq_none (by simp only [length_offsets]; omega)]
     rfl
 
-/-- A list of distinct elements has as many without duplicates. -/
+/-- Erasing duplicates never lengthens a list. -/
 theorem length_eraseDups_le {α : Type} [BEq α] :
     ∀ (n : Nat) (l : List α), l.length ≤ n → l.eraseDups.length ≤ l.length
   | _, [], _ => by simp
@@ -707,23 +707,23 @@ theorem MemKept.of_perform {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec} 
       exact MemKept.of_writeBytes _ haccess.2.1 (List.length_take_le _ _)
   · cases hperform
 
-/-- One machine step that `stepCode` takes is a run of one step, before which the stack pointer
-is as at the start. -/
+/-- The machine runs from `state` to `final` in steps before each of which the stack pointer is
+as at the start, as `Laws.assembledRuns` asks of a step of `stepCode`. -/
+def RunsTo (t : SelTarget) (env : t.Env) (state final : t.State) : Prop :=
+  ∃ steps, t.stepN env steps state = some final ∧
+    ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp
+
+/-- One machine step is such a run. -/
 theorem runs_one {t : SelTarget} {env : t.Env} {state next : t.State}
-    (h : t.step env state = some next) :
-    ∃ steps, t.stepN env steps state = some next ∧
-      ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp :=
+    (h : t.step env state = some next) : t.RunsTo env state next :=
   ⟨1, by simp [stepN, h], fun k inner hk hrun => by
     obtain rfl : k = 0 := by omega
     cases hrun; rfl⟩
 
-/-- Two machine steps, the first of which keeps the stack pointer, are a run before each step of
-which the stack pointer is as at the start. -/
+/-- Two machine steps, the first of which keeps the stack pointer, are such a run. -/
 theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
     (first : t.step env state = some middle) (keeps : t.regs middle t.sp = t.regs state t.sp)
-    (second : t.step env middle = some next) :
-    ∃ steps, t.stepN env steps state = some next ∧
-      ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp :=
+    (second : t.step env middle = some next) : t.RunsTo env state next :=
   ⟨2, by simp [stepN, first, second], fun k inner hk hrun => by
     match k, hk with
     | 0, _ => cases hrun; rfl

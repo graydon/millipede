@@ -141,10 +141,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hpc : state.pc = SelTarget.codeAddr placement asm pc)
     (hstep : target.stepCode instrs pc state = some next) :
-    ∃ steps, target.stepN env steps state =
-        some (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) ∧
-      ∀ k inner, k < steps → target.stepN env k state = some inner →
-        target.regs inner target.sp = target.regs state target.sp := by
+    target.RunsTo env state (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) := by
   have fixed := placedFixed placed
   have h := fixed.assembled
   unfold SelTarget.stepCode at hstep
