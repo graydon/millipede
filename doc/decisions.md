@@ -496,5 +496,11 @@ do what a C compiler would do, and preserve modularity.
   no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.
 - `Lower.Sim.Callees`, what a run's environment does for a term's calls, includes that Flat's
   oracle is Core's, which `Lower.Premises.sameOracle` gives for the whole run, because without it
-  a system call's events differ between the two and its simulation, `Call.Syscall.Statement`,
+  a system call's events differ between the two and its simulation, `Lower.Sim.syscall_perform`,
   could not hold.
+- `Lower.SyscallAgrees`, the premise that a target's model of a system call agrees with Core's
+  view of it, says that the model gives the call no buffer in `SyscallBuffers.outputs`, which only
+  a call of C uses. A model that gave one would have its address word dropped from the event and
+  its writability checked, so the event and the stuck cases would differ from Core's, and the
+  simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
+  are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.

@@ -344,21 +344,19 @@ where
 
 /-- The target's model of a system call agrees with Core's view of it: for every argument words
 the lowered call passes, the input buffers are the shared byte slices in order, at their address
-and length words, and the output buffer is the only exclusive byte slice, if there is one. This
-is a fact about the trusted system-call model, checked per system call the function makes. -/
+and length words, the output buffer is the only exclusive byte slice, if there is one, and the
+call writes no other buffer. This is a fact about the trusted system-call model, checked per
+system call the function makes. -/
 def SyscallAgrees (width : Width) (spec : SyscallSpec) (number : Nat) (sig : Sig) : Prop :=
   ∀ conv, Convention.ofSig width sig = .ok conv → ∀ words : List Nat,
     words.length = conv.argWords →
-    let slots : List (Nat × Bool) := (sig.params.zip conv.params).foldl
-      (fun acc (ty, cls) =>
-        (acc.1 ++ (match ty with
-          | .slice exclusive _ => [(acc.2, exclusive)]
-          | _ => []), acc.2 + cls.wordCount)) ([], 0) |>.1
+    let slots := sliceSlots 0 sig.params conv.params
     let buffers := spec.buffers number words
     buffers.inputs.map (fun b => (b.addrArg, b.len)) =
         (slots.filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
       buffers.output.toList.map (fun b => (b.addrArg, b.len)) =
-        (slots.filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0))
+        (slots.filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
+      buffers.outputs = []
 
 /-- What `Lower.Statement` assumes of one lowered function: where its data block lies and what
 its callees and system calls do. This is proof-only evidence. -/

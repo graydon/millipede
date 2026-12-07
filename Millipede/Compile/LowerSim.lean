@@ -14,14 +14,12 @@ public import Millipede.Compile.LowerSimAssign
 /-!
 # lower's correctness from its parts
 
-`statement_of_parts` proves `Lower.Statement` from the simulation statements of the Core
-constructs, which `Parts` collects, and `fn_sim`, which makes a function whose body simulates
-realise its Core meaning.
-Every term simulates, `expSim`, by structural induction on the term, each case being the
-statement of its construct or a proved theorem such as `ret_sim`, `loop_sim` or `letIn_sim`. The
-constructs still open are stated here. `ret_sim` proves that `return` simulates: `atomSrc_found`
-finds the returned atom, and `emitReturn` returns it in words, read from its bytes, or through
-the hidden result buffer, which lies apart from every cell.
+`Lower.statement` proves `Lower.Statement`: every term simulates, `expSim`, by structural
+induction on the term, each case being the theorem of its construct, such as `ret_sim`,
+`call_sim`, `loop_sim` or `letIn_sim`, and `fn_sim` makes a function whose body simulates realise
+its Core meaning. `ret_sim` proves that `return` simulates: `atomSrc_found` finds the returned
+atom, and `emitReturn` returns it in words, read from its bytes, or through the hidden result
+buffer, which lies apart from every cell.
 -/
 
 @[expose] public section
@@ -51,23 +49,12 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
   exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
 
-/-! ## The open constructs and the composition -/
-
-/-- A system call leaves the Core call's result at the destination and its final values in the
-arguments' places; `call_sim` proves this for calls of Millipede functions and C functions. -/
-def Call.Syscall.Statement : Prop :=
-  ∀ width number sig args, ExpSim width (.call (.syscall number) sig args)
-
-/-- The simulation statements `Lower.Statement` is proved from, one for each open Core construct.
-This is proof-only evidence. -/
-structure Parts : Prop where
-  /-- system calls -/
-  syscall : Call.Syscall.Statement
+/-! ## The composition -/
 
 mutual
-/-- Every term simulates, given the statements of the constructs. The proof is by structural
-induction on the term, applying the statement of each construct to its parts. -/
-theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
+/-- Every term simulates. The proof is by structural induction on the term, applying the theorem
+of each construct to its parts. -/
+theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .atom a => atom_sim width a
   | .bin op ty lhs rhs => bin_sim width op ty lhs rhs
   | .checked op ty lhs rhs => checked_sim width op ty lhs rhs
@@ -79,33 +66,31 @@ theorem expSim (parts : Parts) (width : Width) : (e : Exp) → ExpSim width e
   | .len p => len_sim width p
   | .mk ty args => mk_sim width ty args
   | .ctor ty tag payload => ctor_sim width ty tag payload
-  | .call (.fn _) _ _ => call_sim width (.inl rfl)
-  | .call (.externC _) _ _ => call_sim width (.inr rfl)
-  | .call (.syscall number) sig args => parts.syscall width number sig args
+  | .call callee sig args => call_sim width callee sig args
   | .letIn _ bound body =>
-    letIn_sim width (expSim parts width bound) (expSim parts width body)
-  | .assign p rhs => assign_sim width p rhs (expSim parts width rhs)
+    letIn_sim width (expSim width bound) (expSim width body)
+  | .assign p rhs => assign_sim width p rhs (expSim width rhs)
   | .seq first second =>
-    seq_sim width (expSim parts width first) (expSim parts width second)
+    seq_sim width (expSim width first) (expSim width second)
   | .ite _ thenBranch elseBranch =>
-    ite_sim width (expSim parts width thenBranch) (expSim parts width elseBranch)
-  | .matchEnum _ arms => matchEnum_sim width (armsSim parts width arms)
-  | .switch scrut cases arms dflt =>
-    switch_sim width (armsSim parts width arms) (expSim parts width dflt)
-  | .loop _ _ _ _ body => loop_sim width (expSim parts width body)
+    ite_sim width (expSim width thenBranch) (expSim width elseBranch)
+  | .matchEnum _ arms => matchEnum_sim width (armsSim width arms)
+  | .switch _ _ arms dflt =>
+    switch_sim width (armsSim width arms) (expSim width dflt)
+  | .loop _ _ _ _ body => loop_sim width (expSim width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
   | .ret a => ret_sim width a
-/-- Every arm of a list simulates, given the statements of the constructs. -/
-theorem armsSim (parts : Parts) (width : Width) : (arms : ExpList) → ArmsSim width arms
+/-- Every arm of a list simulates. -/
+theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .nil => trivial
-  | .cons arm rest => ⟨expSim parts width arm, armsSim parts width rest⟩
+  | .cons arm rest => ⟨expSim width arm, armsSim width rest⟩
 end
 
-/-- `Lower.Statement` follows from the simulation statements of the constructs: the body of every
-function simulates by `expSim`, and `fn_sim` makes the function realise its Core meaning. -/
-theorem statement_of_parts (parts : Parts) : Lower.Statement :=
+/-- **`lower` keeps meanings.** The body of every function simulates by `expSim`, and `fn_sim`
+makes the function realise its Core meaning. -/
+theorem _root_.Millipede.Lower.statement : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-    fn_sim width core flat f flatFn dataAddr free (expSim parts width f.body) lowered premises
+    fn_sim width core flat f flatFn dataAddr free (expSim width f.body) lowered premises
 
 end Millipede.Lower.Sim

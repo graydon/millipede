@@ -8,17 +8,18 @@ compiled examples before any proof is attempted.
   the free stack and every environment whose callees, C functions and system calls realise their
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
-  slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
-  proves it from the statements below and `Millipede.Lower.Sim.fn_sim`, which proves that a
-  lowered function realises its Core meaning when its body simulates: the body starts from the
-  relation `Millipede.Lower.Sim.Entry.Ok.paramsInv` builds at entry, with the borrow checker's
-  guarantee from `Millipede.Borrow.NoAlias.statement`, and its result is returned from a fresh
-  temporary by `Millipede.Lower.Sim.emitReturn_ends`.
+  slices, and changes no other byte outside the free stack. It is proved, by
+  `Millipede.Lower.statement`, from `Millipede.Lower.Sim.expSim`, by which every term simulates,
+  and `Millipede.Lower.Sim.fn_sim`, which proves that a lowered function realises its Core meaning
+  when its body simulates: the body starts from the relation
+  `Millipede.Lower.Sim.Entry.Ok.paramsInv` builds at entry, with the borrow checker's guarantee
+  from `Millipede.Borrow.NoAlias.statement`, and its result is returned from a fresh temporary by
+  `Millipede.Lower.Sim.emitReturn_ends`. It stays a definition because
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
   on which it failed, each now refused by the checks or compiled correctly.
 
-The statements below are about `Millipede.Lower.Sim.ExpSim`, which says that a term's lowered
+The proof is about `Millipede.Lower.Sim.ExpSim`, which says that a term's lowered
 code simulates it: from Core and Flat states related by `Millipede.Lower.Sim.Inv`, when the Core
 term finishes, the Flat code finishes the same way with the states related after it and with
 what the term's code must leave alone kept, `Millipede.Lower.Sim.Keeps`. `Inv` gives
@@ -58,21 +59,16 @@ the home that `homeIn` gives the path `Place.resolve` finds, and on
 `Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
 share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its right side
 runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
-copied to the place's home.
+copied to the place's home. A call, of a Millipede function, a C function or a system call, is
+proved by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and `callView_holds` show that the
+argument words represent the passed values with exclusive spans apart, and the callee is reached
+only through `Callees`. A Millipede function or a C function answers by `callee_outcome`, and a
+system call by `Millipede.Lower.Sim.syscall_perform`, which shows that the target's model of the
+call, when it agrees with Core's view by `SyscallAgrees` and answers from Core's oracle, makes
+Core's event and lays the answer's bytes over the exclusive slice as `externFinals` does.
+`writeBack_inv` writes the final values back as `State.writeBack` does, and `resultCode_stored`
+or the copy out of the hidden buffer stores the result.
 
-- `Millipede.Lower.Sim.Call.Syscall.Statement`: a system call leaves the Core result at the
-  destination and the final values in the arguments' places. Calls of Millipede functions and C
-  functions are proved, by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and
-  `callView_holds` show that the argument words represent the passed values with exclusive spans
-  apart, `callee_outcome` reaches the callee only through `Callees`, `writeBack_inv` writes the
-  final values back as `State.writeBack` does, and `resultCode_stored` or the copy out of the
-  hidden buffer stores the result. Blocked by a lemma that `SyscallSpec.perform`, under
-  `SyscallAgrees` and with Core's oracle (`Callees.oracle`), does what Core's `Ctx.callExtern` of
-  a system call does: the same event words and input bytes, the output buffer laid over the
-  exclusive slice as `externFinals` lays it, and a result word that the mask cuts to the result's
-  bytes. A system call writes one result word even when its result is `()`, into a slot that is
-  not among the call's result slots, so its outcome is not a `Represents` one, whose words a
-  result of no bytes leaves empty, and `call_step` must take that word count as a parameter.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
