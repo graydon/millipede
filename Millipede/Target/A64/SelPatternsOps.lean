@@ -118,8 +118,7 @@ theorem locOk_dst {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.frame ds
   · refine ⟨.inl ok, ?_⟩
     simp only [SelCtx.spot, resultReg, SelTarget.spotRegs, List.mem_singleton, forall_eq]
     refine ⟨?_, ?_, ?_⟩ <;> (rintro rfl; simp [SelTarget.LocOk, kit, moves, regConv] at ok)
-  · have := SelTarget.dataOffset_le ctx.frame
-    have := ctx.frame.spill_below_data n ok
+  · have := SelTarget.dataOffset_le ctx.frame; have := ctx.frame.spill_below_data n ok
     exact ⟨show ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes by omega,
       by simp [SelCtx.spot, resultReg, scratch0, SelTarget.spotRegs]⟩
 
@@ -237,8 +236,7 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     obtain ⟨next, run, value, done⟩ := this
     have steps := run.codeSteps (code := selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
       (start := 0) (fun i h => by simp) ⟨base, body.sp, Nat.le_refl _, Nat.le_refl _⟩
-    rw [Nat.zero_add] at steps
-    exact ⟨next, steps, run.sp.trans body.sp, value, done⟩
+    exact ⟨next, by simpa [kit] using steps, run.sp.trans body.sp, value, done⟩
   unfold selectBin
   split
   · rename_i regOp selected
@@ -376,8 +374,7 @@ theorem jnz_runs : ∀ (ctx : SelCtx) base state loc l value,
       holds next = some (value != 0) ∧
       ∃ regs, target.Writes regs [] state next ∧ ∀ r ∈ regs, r ∈ target.kit.conv.scratch := by
   intro ctx base state loc l value body ok held
-  obtain ⟨s1, run1, condIn⟩ :=
-    Runs.toReg body (scratch := scratch0) (src := .loc (ctx.spot loc)) (by decide) held
+  obtain ⟨s1, run1, condIn⟩ := Runs.toReg body (scratch := scratch0) (src := .loc (ctx.spot loc)) (by decide) held
   have run := run1.append (Runs.flags (instr := .cmpImm (toReg scratch0 (.loc (ctx.spot loc))).reg 0)
     (flags := Flags.ofCompare value 0) rfl (by simp [execBasic, condIn]))
   exact ⟨_, .bcond .ne l, _, _, by simp [kit], rfl, run.1, by simp [Cond.eval, Flags.ofCompare, bne],
@@ -396,7 +393,6 @@ theorem jcmp_runs : ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
   obtain ⟨s1, run1, lhsIn, body1, y1⟩ := Runs.lhsIn body rhsOk ⟨xHeld, yHeld⟩
   obtain ⟨s2, run2, flags⟩ := Runs.compare body1 ⟨lhsIn, (toReg_ne lhsOk).2⟩ y1
   exact ⟨_, .bcond (condOfCmp cmp) l, _, s2, by simp [kit], rfl, (run1.append run2).1,
-    by simp [flags, condOfCmp_eval], _, (run1.append run2).2,
-    by simp [kit, moves, regConv, scratch0]⟩
+    by simp [flags, condOfCmp_eval], _, (run1.append run2).2, by simp [kit, moves, regConv, scratch0]⟩
 
 end Millipede.A64

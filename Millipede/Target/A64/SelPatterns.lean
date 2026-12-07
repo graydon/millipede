@@ -119,7 +119,7 @@ theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) : ∀ (count s
     · -- a chunk of zero adds nothing to the bits below it
       have same : word % 2 ^ (16 * (shift + 1)) = word % 2 ^ (16 * shift) := by
         rw [show 16 * (shift + 1) = 16 * shift + 16 by omega, Nat.pow_add, Nat.mod_mul]; simp_all [chunk]
-      simpa [zero] using Runs.movks dst word notSp count (shift + 1) state (same ▸ held)
+      simpa [zero] using Runs.movks dst word notSp count (shift + 1) state (by rw [same]; exact held)
     · simpa [zero] using ((Runs.setReg (instr := .movk dst (chunk word shift) shift) (state := state)
         (value := .ofNat 64 (word % 2 ^ (16 * (shift + 1)))) rfl (by simp [execBasic, held, movk_chunk]; rfl)
         notSp).append (Runs.movks dst word notSp count (shift + 1) _ (by simp))).mono (regs' := [dst]) (by simp) (by simp)
@@ -180,7 +180,7 @@ theorem Runs.moveToReg (body : InBody target base size state) {dst : Reg} (notSp
   rcases src with (s | offset) | imm
   · simp only [SelTarget.srcValue, SelTarget.spotValue] at held
     by_cases same : dst = s
-    · subst same; simpa [moveTo, MachState.setReg_self held] using .nil (t := target) state
+    · subst same; simp only [moveTo, ite_true, MachState.setReg_self held]; exact .nil (t := target) state
     · simpa [moveTo, same] using Runs.setReg (instr := .addImm dst s 0) (state := state)
         (value := value) rfl (by simp [execBasic, held]; rfl) notSp
   · exact Runs.ldrSlot body notSp held
@@ -213,7 +213,7 @@ theorem moveTo_runs : ∀ base size state dst src value, target.InBody base size
   rcases src with (s | from_) | imm
   · simpa [moveTo] using via (.nil (t := target) state) held
   · by_cases same : offset = from_
-    · subst same; exact ⟨state, by simpa [moveTo] using .nil (t := target) state, held⟩
+    · subst same; exact ⟨state, by simp only [moveTo, ite_true]; exact .nil (t := target) state, held⟩
     · simpa [moveTo, same, scratch1] using via (Runs.ldrSlot body (by decide) held) (by simp)
   · cases held; exact via (Runs.movImm (by decide) state imm) (by simp)
 
