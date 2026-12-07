@@ -333,18 +333,15 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
       fst'.mem.bytes a = fst.mem.bytes a) :
     Holds width homeOf fst' cell v := by
   unfold Holds at h ⊢
-  split at h
-  · exact h
-  · rwa [frame]
-  · simpa only [SliceHolds, frame] using h
-  · next addr place =>
-    obtain ⟨bytes, enc, read⟩ := h
-    refine ⟨bytes, enc, Eq.trans ?_ read⟩
-    simp only [Memory.readBytes]
-    refine List.map_congr_left fun i hi => ?_
-    have := Ty.encodeIn_length width homeOf cell.ty v bytes enc
-    exact mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
-      (by simp_all [Span.contains])
+  split at h <;> try simpa only [SliceHolds, frame] using h
+  next addr place =>
+  obtain ⟨bytes, enc, read⟩ := h
+  refine ⟨bytes, enc, Eq.trans ?_ read⟩
+  simp only [Memory.readBytes]
+  refine List.map_congr_left fun i hi => ?_
+  have := Ty.encodeIn_length width homeOf cell.ty v bytes enc
+  exact mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
+    (by simp_all [Span.contains])
 
 /-- A byte that a write changes lies in the bytes written. -/
 theorem writeBytes_changed {mem : Memory} {addr : Nat} {data : List UInt8} {a : Nat}

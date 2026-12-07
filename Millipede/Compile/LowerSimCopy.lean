@@ -427,7 +427,7 @@ theorem Inv.homesApart {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-- A path's home lies inside the bytes of its root cell, which lives in memory, and its type is
 part of the cell's. -/
 theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
+    {st : State} {fst : Flat.State width.bits} (_inv : Inv run scope alloc st fst)
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
