@@ -24,28 +24,19 @@ open Millipede.Core
 /-- The offset after a structure's fields is at least the offset they start from. -/
 theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ o, o ≤ Layout.fieldsEnd ss o := by
-  induction ss with
-  | nil => simp [Layout.fieldsEnd]
-  | cons s ss ih => grind [Layout.fieldsEnd, Layout.roundUp_ge]
+  induction ss <;> grind [Layout.fieldsEnd, Layout.roundUp_ge]
 
 /-- A field starts at or after the offset the fields start from. -/
 theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k off : Nat), (Layout.fieldOffsets ss o)[k]? = some off → o ≤ off := by
-  induction ss with
-  | nil => simp [Layout.fieldOffsets]
-  | cons t ss ih =>
-    intro o k off hoff
-    cases k <;> grind [Layout.fieldOffsets, Layout.roundUp_ge]
+  induction ss <;> intro o k off hoff <;> cases k <;> grind [Layout.fieldOffsets, Layout.roundUp_ge]
 
 /-- A field ends before the fields' end. -/
 theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k off : Nat) (s : Shape), (Layout.fieldOffsets ss o)[k]? = some off → ss[k]? = some s →
       off + s.size ≤ Layout.fieldsEnd ss o := by
-  induction ss with
-  | nil => simp
-  | cons t ss ih =>
-    intro o k off s hoff hs
-    cases k <;> grind [Layout.fieldOffsets, Layout.fieldsEnd, fieldsEnd_ge]
+  induction ss <;> intro o k off s hoff hs <;> cases k <;>
+    grind [Layout.fieldOffsets, Layout.fieldsEnd, fieldsEnd_ge]
 
 /-- An earlier field ends before a later one starts. -/
 theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
@@ -55,9 +46,8 @@ theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | nil => simp
   | cons t ss ih =>
     intro o k₁ k₂ off₁ off₂ s₁ lt h₁ hs h₂
-    obtain ⟨k₂, rfl⟩ : ∃ k, k₂ = k + 1 := ⟨k₂ - 1, by omega⟩
     have := fieldOffsets_ge ss fun s h => pos s (by simp [h])
-    cases k₁ <;> grind [Layout.fieldOffsets]
+    cases k₁ <;> cases k₂ <;> grind [Layout.fieldOffsets]
 
 /-- The field of a structure type at a number has its shape among the fields' shapes. -/
 theorem TyList.shapes_get (width : Width) :
@@ -111,14 +101,10 @@ theorem selAddr_append (width : Width) : ∀ (s r : List Nat) (ty : Ty) (addr : 
 /-- A part lies inside the value. -/
 theorem partAt_within {width : Width} {ty : Ty} {k off : Nat} {t : Ty}
     (h : partAt width ty k = some (off, t)) : off + t.size width ≤ ty.size width := by
-  cases ty <;> simp only [partAt, reduceCtorEq] at h
-  · split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    simp only [Ty.size, Ty.shape]
+  cases ty <;> simp only [partAt, reduceCtorEq] at h <;> split at h <;> cases h
+  · simp only [Ty.size, Ty.shape]
     rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ (by omega)
-  · split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rename_i fields _ _ _ t off hk hoff
+  · rename_i fields _ _ _ hoff hk
     have le := fieldOffsets_le _ (TyList.shapes_pos width fields) 0 k off _ hoff
       (TyList.shapes_get width fields k t hk)
     have := Layout.roundUp_ge (Layout.fieldsEnd (fields.shapes width) 0)
@@ -129,21 +115,15 @@ theorem partAt_within {width : Width} {ty : Ty} {k off : Nat} {t : Ty}
 theorem partAt_apart {width : Width} {ty : Ty} {k₁ k₂ off₁ off₂ : Nat} {t₁ t₂ : Ty} (ne : k₁ ≠ k₂)
     (h₁ : partAt width ty k₁ = some (off₁, t₁)) (h₂ : partAt width ty k₂ = some (off₂, t₂)) :
     off₁ + t₁.size width ≤ off₂ ∨ off₂ + t₂.size width ≤ off₁ := by
-  cases ty <;> simp only [partAt, reduceCtorEq] at h₁ h₂
-  · split at h₁ <;> split at h₂ <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h₁ h₂
-    obtain ⟨rfl, rfl⟩ := h₁; obtain ⟨rfl, rfl⟩ := h₂
-    rcases Nat.lt_or_gt_of_ne ne with lt | lt
-    · exact .inl (by rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ lt)
-    · exact .inr (by rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ lt)
-  · split at h₁ <;> split at h₂ <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h₁ h₂
-    obtain ⟨rfl, rfl⟩ := h₁; obtain ⟨rfl, rfl⟩ := h₂
-    rename_i fields _ _ _ _ _ hk₁ hoff₁ _ _ _ _ hk₂ hoff₂
+  cases ty <;> simp only [partAt, reduceCtorEq] at h₁ h₂ <;> split at h₁ <;> split at h₂ <;>
+    cases h₁ <;> cases h₂
+  · rcases Nat.lt_or_gt_of_ne ne with lt | lt <;>
+      have := Nat.mul_le_mul_right (Ty.size width t₁) lt <;> rw [Nat.succ_mul] at this <;> omega
+  · rename_i fields _ _ _ _ _ o₁ g₁ o₂ g₂
     have pos := TyList.shapes_pos width fields
     rcases Nat.lt_or_gt_of_ne ne with lt | lt
-    · exact .inl (fieldOffsets_apart _ pos 0 _ _ _ _ _ lt hoff₁ (TyList.shapes_get width _ _ _ hk₁)
-        hoff₂)
-    · exact .inr (fieldOffsets_apart _ pos 0 _ _ _ _ _ lt hoff₂ (TyList.shapes_get width _ _ _ hk₂)
-        hoff₁)
+    · exact .inl (fieldOffsets_apart _ pos 0 _ _ _ _ _ lt o₁ (TyList.shapes_get width _ _ _ g₁) o₂)
+    · exact .inr (fieldOffsets_apart _ pos 0 _ _ _ _ _ lt o₂ (TyList.shapes_get width _ _ _ g₂) o₁)
 
 /-- The place a selection finds lies inside the value. -/
 theorem selAddr_within (width : Width) : ∀ (sel : List Nat) (ty : Ty) (addr a : Nat) (t : Ty),
@@ -224,8 +204,7 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
   obtain ⟨A, ta, sa, ra⟩ := ha.place
   obtain ⟨B, tb, sb, rb⟩ := hb.place
   rw [← hd, selAddr_append, sa, Option.bind_some] at sb
-  unfold Borrow.NoAlias.Span.meetBelow at meet
-  rw [← hd, List.drop_left] at meet
+  rw [Borrow.NoAlias.Span.meetBelow, ← hd, List.drop_left] at meet
   cases d with
   | nil =>
     cases sb
@@ -290,14 +269,10 @@ theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoA
   obtain ⟨c, k₁, r₁, k₂, r₂, ne, e₁, e₂⟩ := parting _ _ p₁ p₂
   obtain ⟨A, ta, sa, ra⟩ := ha.place
   obtain ⟨B, tb, sb, rb⟩ := hb.place
-  rw [e₁, selAddr_append] at sa
-  rw [e₂, selAddr_append] at sb
-  obtain ⟨⟨C, tc⟩, hc, sa⟩ := Option.bind_eq_some_iff.1 sa
-  obtain ⟨⟨C', tc'⟩, hc', sb⟩ := Option.bind_eq_some_iff.1 sb
+  simp only [e₁, e₂, selAddr_append, selAddr_cons, Option.bind_eq_some_iff] at sa sb
+  obtain ⟨⟨C, tc⟩, hc, ⟨o₁, t₁⟩, p₁, sa⟩ := sa
+  obtain ⟨⟨C', tc'⟩, hc', ⟨o₂, t₂⟩, p₂, sb⟩ := sb
   rw [hc] at hc'; cases hc'
-  rw [selAddr_cons] at sa sb
-  obtain ⟨⟨o₁, t₁⟩, p₁, sa⟩ := Option.bind_eq_some_iff.1 sa
-  obtain ⟨⟨o₂, t₂⟩, p₂, sb⟩ := Option.bind_eq_some_iff.1 sb
   dsimp only at sa sb
   have := partAt_apart ne p₁ p₂
   have := selAddr_within width _ _ _ _ _ sa

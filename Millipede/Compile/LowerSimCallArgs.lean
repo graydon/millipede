@@ -50,11 +50,8 @@ theorem Holds.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Fl
     {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v) (unit : cell.ty = .unit) :
     v = .unit := by
   unfold Holds at h
-  split at h
-  · exact h.2
-  · simpa [unit, Ty.admits] using h.1
-  · split at h <;> simp_all
-  · obtain ⟨_, enc, -⟩ := h; rw [unit] at enc; cases v <;> simp_all [Ty.encodeIn]
+  split at h <;> (try split at h) <;> simp_all [Ty.admits]
+  obtain ⟨_, enc, -⟩ := h; cases v <;> simp_all [Ty.encodeIn]
 
 /-- What the class of a parameter's type says of the type, on a target with 64-bit words. -/
 theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} {cls : ParamClass}
@@ -150,19 +147,15 @@ theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {all
 /-- `atomSrc` finds an atom in memory at the start of the bytes its slot points at. -/
 theorem atomSrc_mem_zero {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
     {t o : Nat} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, .mem t o, ty), mid)) : o = 0 := by
-  cases a with
-  | var idx =>
-    simp only [atomSrc, varSrc] at h
-    cases hv : scope.vars[idx]? with
-    | none => simp [hv] at h
-    | some var =>
-      simp only [hv] at h
-      cases hh : var.home <;> simp only [hh] at h
-      · simp [M.pure_ok] at h
-      · revert h; cases var.ty <;> simp [M.pure_ok]
-      · simp only [M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at h
-        obtain ⟨_, _, -, ⟨⟨-, h, -⟩, -⟩⟩ := h; cases h; rfl
-  | _ => simp [atomSrc, M.pure_ok] at h
+  cases a <;> simp only [atomSrc, varSrc, M.pure_ok, Prod.mk.injEq, reduceCtorEq, false_and,
+    and_false] at h
+  rename_i idx
+  cases hv : scope.vars[idx]? <;> simp only [hv, M.refuse_ok] at h
+  rename_i var
+  cases hh : var.home <;> simp only [hh, M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at h
+  · simp_all
+  · revert h; cases var.ty <;> simp [M.pure_ok]
+  · grind
 
 /-- An argument of type `Unit` is `()`. -/
 theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -229,12 +222,9 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
       simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest
       obtain ⟨t', a₁, ⟨rfl, rfl⟩, load, a₂, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
       obtain ⟨bytes, enc, fits, readable, read⟩ := found.holds
+      have len : bytes.length = size := sizeEq ▸ Ty.encodeIn_length width _ ty v bytes enc
       rw [Ty.encodeIn_eq width _ ty noRef] at enc
-      have len : bytes.length = size := by
-        rw [← sizeEq, ← Ty.encodeIn_length width (homeIn run scope) ty v bytes
-          (by rw [Ty.encodeIn_eq width _ ty noRef]; exact enc)]
-      rw [len] at fits readable read
-      simp only [Nat.add_zero] at read
+      simp only [len, Nat.add_zero] at fits readable read
       have tBelow := found.below t (by simp [srcSlots])
       obtain ⟨fst₂, reach, fresh, next, slotEq⟩ := bytesToWord_fresh (ctx := run.flat) loadOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega, small
@@ -253,9 +243,7 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     obtain ⟨⟨c, op⟩, mid, opOk, ⟨rfl, rfl⟩, rfl⟩ := lowered
     obtain ⟨fst₁, reach, fresh, below, -, w, word, opWord⟩ := atomOperand_holds start rfl opOk
     refine ⟨fst₁, reach, fresh, fun op' h n e => by simp at h; subst h; exact below n e, ?_⟩
-    cases v <;> simp only [wordOf, reduceCtorEq] at word
-    rename_i path
-    unfold refAddr at word
+    cases v <;> simp only [wordOf, refAddr, reduceCtorEq] at word
     split at word <;> (try split at word) <;> cases word
     rename_i home hh cond; exact ⟨home, hh, cond.1, cond.2, by simp [opWord]⟩
   · -- a slice is the address of its first element and its length
@@ -331,19 +319,14 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
     obtain ⟨i, classes⟩ := start.classes
     obtain ⟨ctx, agrees, checked⟩ := start.checked
     have values := start.values
-    cases tys with
-    | nil => simp [paramClasses] at classes
-    | cons t ts =>
+    cases tys with | nil => simp [paramClasses] at classes | cons t ts =>
     simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq,
       List.cons.injEq] at classes
     obtain ⟨c', classOk, cs', csOk, rfl, rfl⟩ := classes
     simp only [Check.checkArgs, Check.expectAtom, except_bind_ok] at checked
     obtain ⟨_, ⟨t', typed, same⟩, checkedRest⟩ := checked
-    have tEq : t' = t := by
-      revert same; cases hb : (t' == t)
-      · simp [throw, throwThe, MonadExceptOf.throw]
-      · intro _; exact eq_of_beq hb
-    subst tEq
+    obtain rfl : t' = t := by
+      revert same; cases hb : (t' == t) <;> simp_all [throw, throwThe, MonadExceptOf.throw]
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at values
     obtain ⟨v, value, vs, valuesRest, rfl⟩ := values
     obtain ⟨fst₁, reach₁, fresh₁, below₁, holds₁⟩ :=
@@ -356,11 +339,9 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
     have kept := fresh₂.operands below₁
     refine ⟨fst₂, reach₁.seq reach₂, fresh₁.trans (fresh₂.mono grows₁.slots),
       fun op h n e => ?_, ?_⟩
-    · rcases List.mem_append.1 h with h | h
-      · exact Nat.lt_of_lt_of_le (below₁ op h n e) grows₂.slots
-      · exact below₂ op h n e
-    · have len := holds₁.length
-      simp only [List.length_map] at len
+    · exact (List.mem_append.1 h).elim (fun h => Nat.lt_of_lt_of_le (below₁ op h n e) grows₂.slots)
+        (below₂ op · n e)
+    · have len : ws.length = c'.wordCount := by simpa using holds₁.length
       refine ⟨?_, ?_⟩
       · rw [List.map_append, List.take_append_of_le_length (by simp [len]),
           List.take_of_length_le (by simp [len]), kept]; exact holds₁
@@ -379,11 +360,7 @@ theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (byt
         Ty.encode width (.arr elem B.length) (.agg B) = some bB ∧
         Ty.encode width (.arr elem C.length) (.agg C) = some bC ∧ bytes = bA ++ bB ++ bC := by
   simp [Ty.encode, List.mapM_append, Option.bind_eq_some_iff]
-  constructor
-  · rintro ⟨a, ha, _, ⟨b, hb, c, hc, rfl⟩, rfl⟩
-    exact ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, by simp⟩
-  · rintro ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, rfl⟩
-    exact ⟨a, ha, _, ⟨b, hb, c, hc, rfl⟩, by simp⟩
+  grind
 
 /-- An array's encoding is those of the elements before a run, of the run and of the elements
 after it, and replacing the run's elements by as many others replaces the run's bytes. -/
@@ -397,18 +374,13 @@ theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old :
         Ty.encode width (.arr elem new.length) (.agg new) = some nb →
         Ty.encode width (.arr elem count) (.agg (elems.take start ++ new ++
           elems.drop (start + len))) = some (bA ++ nb ++ bC) := by
-  cases old <;> simp only [Ty.encode, reduceCtorEq] at enc
-  rename_i elems
-  split at enc <;> try cases enc
-  next count_eq =>
-  subst count_eq
+  obtain ⟨elems, rfl⟩ : ∃ elems, old = .agg elems := by cases old <;> simp_all [Ty.encode]
+  obtain rfl : elems.length = count := by simp only [Ty.encode] at enc; split at enc <;> simp_all
   have split := List.take_append_drop start elems
   rw [← List.take_append_drop len (elems.drop start), List.drop_drop, ← List.append_assoc]
     at split
-  have enc' : Ty.encode width (.arr elem elems.length) (.agg elems) = some bytes := by
-    simp only [Ty.encode, ↓reduceIte]; exact enc
-  rw [← split] at enc'
-  obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc'
+  rw [← split] at enc
+  obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc
   have takeLen : (elems.take start).length = start := by simp; omega
   have subLen : ((elems.drop start).take len).length = len := by simp; omega
   have lenA := (Layout.roundTrip width _ _ _ eA).1
@@ -458,11 +430,10 @@ theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc :
   have within : lo - base + len ≤ ty₀.size width := by omega
   have shift : base + (lo - base) = lo := by omega
   have r := readable_within readable within
-  rw [shift] at r
-  refine ⟨by omega, r, fun w => ?_, j, ty₀, base, cell, by omega, by omega⟩
-  have wr := writable_within (writable w).1 within
-  rw [shift] at wr
-  exact ⟨wr, fun a l h => (writable w).2 a (by simp [Span.contains]; omega)⟩
+  have wr := fun w => writable_within (writable w).1 within
+  rw [shift] at r wr
+  exact ⟨by omega, r, fun w => ⟨wr w, fun a _ _ =>
+    (writable w).2 a (by simp [Span.contains]; omega)⟩, j, ty₀, base, cell, by omega, by omega⟩
 
 /-- Memory holds bytes read from a run of a place's bytes, at the run's first byte as a word
 holds it, and they may be accessed as the place may. -/
@@ -512,27 +483,23 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
   · cases v <;> simp only [ArgHolds] at h
     rename_i path
     obtain ⟨home, hh, hty, w, rfl⟩ := h
-    obtain ⟨-, old, get, bytes, enc, read⟩ := inv.pathValue hh
-    simp only at enc read
-    rw [hty, Ty.encodeIn_eq width _ _ noRef] at enc
+    obtain ⟨fits, old, get, bytes, enc, read⟩ := inv.pathValue hh
+    simp only [hty] at fits enc read
+    rw [Ty.encodeIn_eq width _ _ noRef] at enc
     have blen := (Layout.roundTrip width _ _ _ enc).1
     have hr : runIn width home.ty home.addr none = some (home.addr, target.size width) := by
       simp [runIn, hty]
     refine ⟨old, by simp [State.passArg, Ty.isByRef, get], ?_⟩
     simp only [paramView, enc, argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal,
       Option.bind_some, spanIn, hh, w, ↓reduceIte, hr, Option.map_some, ParamView.mk.injEq, blen,
-      and_true]
-    rw [blen] at read
-    have fits := (inv.pathValue hh).1
-    rw [hty] at fits
-    simp only [Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨inv.holdsRun hh hr read blen w, mod_add_le fits⟩
+      and_true, Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨inv.holdsRun hh hr (blen ▸ read) blen w, mod_add_le fits⟩
   · cases v <;> simp only [ArgHolds] at h
     rename_i array start len
     obtain ⟨home, count, hh, hty, fit, w, small, rfl⟩ := h
-    obtain ⟨-, old, get, bytes, enc, read⟩ := inv.pathValue hh
-    simp only at enc read
-    rw [hty, Ty.encodeIn_eq width _ _ (by simpa [Lower.Ty.holdsRef] using noRef)] at enc
+    obtain ⟨fits, old, get, bytes, enc, read⟩ := inv.pathValue hh
+    simp only [hty, Ty.size, Ty.shape] at fits enc read
+    rw [Ty.encodeIn_eq width _ _ (by simpa [Lower.Ty.holdsRef] using noRef)] at enc
     -- the slice's elements are a run of the array's
     obtain ⟨elems, bA, bB, bC, rfl, count_eq, eB, rfl, lenA, lenB, -⟩ := Ty.encode_run enc fit
     have subLen : ((elems.drop start).take len).length = len := by simp; omega
@@ -542,12 +509,9 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
     refine ⟨.agg ((elems.drop start).take len), by simp [State.passArg, Ty.isByRef, get], ?_⟩
     simp only [paramView, subLen, eB, argSpan, Ty.isByRef, Ty.isExclusive,
       Borrow.NoAlias.Span.ofVal, Option.bind_some, spanIn, hh, w, ↓reduceIte, hr,
-      Option.map_some, ParamView.mk.injEq, lenB, beq_self_eq_true, Bool.true_and, and_true]
-    have fits := (inv.pathValue hh).1
-    rw [hty] at fits
-    simp only [Ty.size, Ty.shape] at fits
+      Option.map_some, ParamView.mk.injEq, lenB, beq_self_eq_true, Bool.true_and, and_true,
+      Bool.and_eq_true, decide_eq_true_eq]
     have := Nat.mul_le_mul_right (Ty.size width elem) fit
-    simp only [Bool.and_eq_true, decide_eq_true_eq]
     refine ⟨inv.holdsRun hh hr ?_ lenB w, mod_add_le (by rw [Nat.add_mul] at this; simp only [Ty.size] at this ⊢; omega)⟩
     have := readBytes_part (mem := fst.mem) (addr := home.addr) (pre := bA) (part := bB)
       (post := bC) read
@@ -587,15 +551,13 @@ theorem exclusiveApart_of_pairwise {spans : List Span}
     exclusiveApart spans = true := by
   simp only [exclusiveApart, List.all_eq_true, List.mem_range]
   intro i hi j hj
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
+    List.getElem?_eq_getElem hj, Option.getD_some]
   rcases Nat.lt_trichotomy i j with lt | rfl | gt
   · have := List.pairwise_iff_getElem.1 h i j hi hj lt
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
-      List.getElem?_eq_getElem hj, Option.getD_some]
     cases hx : (spans[i].exclusive || spans[j].exclusive) <;> simp_all
   · simp
   · have := List.pairwise_iff_getElem.1 h j i hj hi gt
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
-      List.getElem?_eq_getElem hj, Option.getD_some]
     rw [Span.disjoint_comm]
     cases hx : (spans[j].exclusive || spans[i].exclusive) <;> simp_all [Bool.or_comm]
 
@@ -614,16 +576,14 @@ theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
 
 /-- Two spans of a call's arguments, of which one is exclusive and which do not overlap in Core,
 share no byte. -/
-theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {a b : Borrow.NoAlias.Span} {ea eb : Bool} {sa sb : Span}
-    (ha : spanIn width (homeIn run scope) ea a = some sa)
+theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+    {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a b : Borrow.NoAlias.Span}
+    {ea eb : Bool} {sa sb : Span} (ha : spanIn width (homeIn run scope) ea a = some sa)
     (hb : spanIn width (homeIn run scope) eb b = some sb)
     (no : (!(ea || eb) || !a.overlaps b) = true) (ex : (ea || eb) = true) :
     sa.disjoint sb = true := by
-  simp only [spanIn, Option.bind_eq_some_iff] at ha hb
-  obtain ⟨A, hA, ha⟩ := ha
-  obtain ⟨B, hB, hb⟩ := hb
+  obtain ⟨A, hA, ha⟩ := Option.bind_eq_some_iff.1 ha
+  obtain ⟨B, hB, hb⟩ := Option.bind_eq_some_iff.1 hb
   split at ha <;> try cases ha
   split at hb <;> try cases hb
   next wa wb =>
@@ -678,8 +638,7 @@ theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : A
     (h : spanIn width (homeIn run scope) ex s = some S) :
     S.exclusive = ex ∧ (0 < S.len → ∃ c ∈ cellsOf run scope, ∃ cs, c.span width = some cs ∧
       cs.addr ≤ S.addr ∧ S.addr + S.len ≤ cs.addr + cs.len) := by
-  simp only [spanIn, Option.bind_eq_some_iff] at h
-  obtain ⟨home, hh, h⟩ := h
+  obtain ⟨home, hh, h⟩ := Option.bind_eq_some_iff.1 h
   split at h <;> try cases h
   obtain ⟨⟨lo, len⟩, hr, rfl⟩ := Option.map_eq_some_iff.1 h
   obtain ⟨fits, -, -, j, ty₀, base, cell, lo₀, hi₀⟩ := inv.runAccess hh hr
@@ -759,8 +718,7 @@ theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     omega
   | _ =>
     subst hidden
-    simp [paramWords, hiddenSpan, view, Convention.argWords, len,
-      exclusiveApart_of_pairwise pairs]
+    simp [paramWords, hiddenSpan, view, Convention.argWords, len, exclusiveApart_of_pairwise pairs]
 
 /-! ## Writing the final values back -/
 
@@ -785,16 +743,13 @@ theorem copyBack_bytes (M : Memory) : ∀ (spans : List Span) (mem : Memory),
     · simp only [inRest, ↓reduceIte, List.mem_cons, exists_eq_or_imp, or_false]
       by_cases ex : s.exclusive <;> simp only [ex, ↓reduceIte, true_and, Bool.false_eq_true,
         false_and]
+      simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
+        decide_eq_true_eq, List.length_map, List.length_range]
       split
       · next h =>
-        simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
-          decide_eq_true_eq] at h ⊢
-        simp [h, List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
+        simp [List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
           Nat.add_sub_cancel' h.1]
-      · next h =>
-        simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
-          decide_eq_true_eq, List.length_map, List.length_range] at h ⊢
-        simp [h]
+      · simp
 
 /-- Bytes that end below `2 ^ bits` are written at their address taken modulo `2 ^ bits`. -/
 theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
@@ -846,8 +801,8 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
         simp [runIn, hty]
       have span : argSpan width (homeIn run scope) (.ref ex target) (.ref path) =
           some ⟨home.addr % 2 ^ width.bits, target.size width, ex⟩ := by
-        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, hr]
-        cases ex <;> simp_all
+        cases ex <;>
+          simp_all [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn]
       simp only [argSpans, span, Option.toList_some, List.cons_append, finalsRepresent,
         State.writeBack, Ty.isExclusive] at reps back ⊢
       cases ex
@@ -863,8 +818,7 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
       rename_i st₁ set
       simp only [State.writeArg] at set
       obtain ⟨-, old, get, oldBytes, oldEnc, -⟩ := inv.pathValue hh
-      simp only at oldEnc
-      rw [hty, Ty.encodeIn_eq width _ _ noRef] at oldEnc
+      simp only [hty, Ty.encodeIn_eq width _ _ noRef] at oldEnc
       have home' : homeIn run scope path = some ⟨home.addr, target, true⟩ := by
         rw [hh]; cases home; simp_all
       have lenNew := (Layout.roundTrip width _ _ _ encF).1
@@ -884,8 +838,8 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
       have span : argSpan width (homeIn run scope) (.slice ex elem) (.slice array start len) =
           some ⟨(home.addr + start * elem.size width) % 2 ^ width.bits,
             len * elem.size width, ex⟩ := by
-        simp [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn, hh, hr]
-        cases ex <;> simp_all
+        cases ex <;>
+          simp_all [argSpan, Ty.isByRef, Ty.isExclusive, Borrow.NoAlias.Span.ofVal, spanIn]
       simp only [argSpans, span, Option.toList_some, List.cons_append, finalsRepresent,
         State.writeBack, Ty.isExclusive] at reps back ⊢
       cases ex
@@ -901,10 +855,9 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
       split at back <;> try cases back
       rename_i st₁ set
       obtain ⟨-, old, get, oldBytes, oldEnc, -⟩ := inv.pathValue hh
-      simp only at oldEnc
       have noRefArr : Lower.Ty.holdsRef (.arr elem count) = false := by
         simpa [Lower.Ty.holdsRef] using noRef
-      rw [hty, Ty.encodeIn_eq width _ _ noRefArr] at oldEnc
+      simp only [hty, Ty.encodeIn_eq width _ _ noRefArr] at oldEnc
       -- the array's bytes are its runs' bytes, and the slice's run is replaced
       obtain ⟨elems, bA, bB, bC, rfl, -, -, rfl, lenA, lenB, replace⟩ := Ty.encode_run oldEnc fit
       simp only [State.writeArg, get] at set
