@@ -51,15 +51,6 @@ def Emits (asm : FixedAsm I M) (labels : List LabelOffset) (instr : I) (offset :
     ∀ j (h : j < machInstrs.length), ∃ word, asm.encode machInstrs[j] = some word ∧
       word <+: bytes.drop (4 * j)
 
-/-- Longer bytes begin with what an instruction emits too. -/
-theorem Emits.append {asm : FixedAsm I M} {labels : List LabelOffset} {instr : I} {offset : Nat}
-    {bytes : List UInt8} (h : asm.Emits labels instr offset bytes) (more : List UInt8) :
-    asm.Emits labels instr offset (bytes ++ more) := by
-  obtain ⟨machInstrs, hmach, hwords⟩ := h
-  refine ⟨machInstrs, hmach, fun j hj => ?_⟩
-  obtain ⟨word, henc, hword⟩ := hwords j hj
-  exact ⟨word, henc, hword.trans (by rw [List.drop_append]; exact List.prefix_append _ _)⟩
-
 /-- The inner loop of `assemble`, over the machine instructions of one instruction, appends their
 encodings, four bytes each. The loop's body is any function that appends one encoding or fails. -/
 theorem encodeLoop {asm : FixedAsm I M} (sound : asm.Sound)
@@ -115,7 +106,12 @@ theorem emitLoop {asm : FixedAsm I M} {labels : List LabelOffset}
     rw [hsize] at hemitsRest
     refine ⟨chunk ++ rest, by simp [hlen, hrest], fun k hk => ?_, ?_⟩
     · cases k with
-      | zero => simpa [offsets, List.drop_left'] using hemits.append rest
+      | zero =>
+        obtain ⟨machInstrs, hmach, hwords⟩ := hemits
+        refine ⟨machInstrs, by simpa [offsets] using hmach, fun j hj => ?_⟩
+        obtain ⟨word, henc, hword⟩ := hwords j hj
+        simpa [offsets, List.drop_left', List.drop_append] using
+          ⟨word, henc, hword.trans (List.prefix_append _ (rest.drop (4 * j - chunk.length)))⟩
       | succ k => simpa [offsets] using hemitsRest k (by simpa using hk)
     · cases hr : asm.relocAt instr bytes.size <;> simp [hr, offsets, hsize]
 
@@ -215,8 +211,7 @@ theorem offset_mod [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : L
     induction instrs.take i with
     | nil => rfl
     | cons instr rest ih => have := sound.size_mod instr; simp only [List.map_cons, List.sum_cons]; omega
-  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by simp only [length_offsets]; omega)]
-    rfl
+  · simp [List.getD_eq_getElem?_getD, length_offsets, show instrs.length + 1 ≤ i by omega]
 
 /-- Erasing duplicates never lengthens a list, and a list it does not shorten has no duplicates. -/
 theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) :
@@ -245,10 +240,8 @@ theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmO
   have hlen : k < (asm.offsets instrs 0).length := by simp [length_offsets]; omega
   have hmem : ({ label, offset := out.offsets.getD k 0 } : LabelOffset) ∈ out.labels := by
     rw [hlabels, labelOffsets, List.mem_filterMap]
-    refine ⟨(instrs[k], (asm.offsets instrs 0)[k]), ?_, ?_⟩
-    · have := List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k)
-        (by simp [length_offsets]; omega)
-      simpa using this
+    refine ⟨_, List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k)
+      (by simp [length_offsets]; omega), ?_⟩
     simp [hoffsets, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen, hlabel]
   have hnodup : (out.labels.map (·.label)).Nodup := by
     simp only [labelsDistinct, beq_iff_eq] at hd
@@ -263,21 +256,20 @@ theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmO
 
 /-! ## Patching -/
 
-/-- The linker's request for the field of a relocation against a symbol at `target`. -/
-def relocRequest (placement : Placement) (reloc : AsmReloc) (target : Nat) : Linker.FieldRequest :=
-  { kind := reloc.kind, target, place := placement.codeBase + reloc.offset, addend := reloc.addend }
-
 /-- The field a relocation writes for a placement: the linker's field for the address of its
 symbol. This is proof-only evidence. -/
 def Patched (placement : Placement) (reloc : AsmReloc) (field : List UInt8) : Prop :=
-  ∃ target, placement.symbolAddr reloc.symbol = some target ∧
-    Linker.relocField (relocRequest placement reloc target) true = .ok field
+  ∃ target, placement.symbolAddr reloc.symbol = some target ∧ Linker.relocField
+    { kind := reloc.kind, target, place := placement.codeBase + reloc.offset, addend := reloc.addend }
+    true = .ok field
 
 /-- One patch of `patchedBytes`. -/
 def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
     Option (List UInt8) := do
   let target ← placement.symbolAddr reloc.symbol
-  let field ← (Linker.relocField (relocRequest placement reloc target) true).toOption
+  let request : Linker.FieldRequest :=
+    { kind := reloc.kind, target, place := placement.codeBase + reloc.offset, addend := reloc.addend }
+  let field ← (Linker.relocField request true).toOption
   some (Linker.patch bytes reloc.offset field)
 
 /-- A patch of a field of four bytes inside the bytes writes those four bytes and keeps the
@@ -290,9 +282,8 @@ theorem patchStep_some {placement : Placement} {bytes out : List UInt8} {reloc :
         else bytes[p]? := by
   simp only [patchStep, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   obtain ⟨target, htarget, field, hfield, rfl⟩ := h
-  have hok : Linker.relocField (relocRequest placement reloc target) true = .ok field := by
-    revert hfield; cases Linker.relocField (relocRequest placement reloc target) true <;>
-      simp [Except.toOption]
+  have hok := (show ∀ {e : Except String (List UInt8)}, e.toOption = some field → e = .ok field by
+    intro e; cases e <;> simp [Except.toOption]) hfield
   have hlen := (Linker.relocField_length hok).trans hwidth
   have fits : (⟨reloc.offset, field⟩ : Linker.Fix).offset +
       (⟨reloc.offset, field⟩ : Linker.Fix).field.length ≤ bytes.length := by simp; omega
