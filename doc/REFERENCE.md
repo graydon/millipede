@@ -1,0 +1,966 @@
+# The Millipede reference manual
+
+This manual describes the Millipede language as the elaborator in `Millipede/Meta/` accepts it
+today. It is written for a programmer who knows Lean and wants to use Millipede, and it is meant to
+be read through once and then consulted. Most of its examples are taken from the modules in
+`Millipede/Examples/`, `Millipede/Lib/` and `Millipede/Tests/`, and the rest were elaborated against
+the current elaborator.
+
+## Overview
+
+Millipede is a small imperative language embedded in Lean 4. A function is written with the
+command `mp def` in the notation of Lean's `do` blocks, and the command checks it, builds a term
+of Millipede's core language for the compiler, and defines an ordinary Lean function with the
+same meaning, called its normal form, which proofs about the program are about. A theorem checked
+by Lean's kernel says that the two agree. A function may state a contract, which is a precondition
+that its callers establish and a postcondition that it guarantees to them.
+
+The following function returns the position of the character code `c` in a table of three opening
+brackets, or 3 when `c` is not one of them:
+
+```lean
+mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
+  let openers : Arr UInt64 3 := #v[40, 91, 123]
+  for i in (0 : UInt64)...<3 do
+    if openers[i.toUsize] == c then return i
+  return 3
+```
+
+A program is a set of Lean modules, each compiled on its own to a relocatable object, and the
+objects are linked into one executable. The program is a reactor, which holds one persistent value
+called the root, builds it once with a function `init`, and then calls a function `step` on it
+again and again. Apart from that repetition every loop is bounded and no function calls itself, so
+every call of `step` ends. When the program calls no C function, the time and stack of a step have
+bounds computed before the program runs.
+
+The language has no heap, no recursion, no stored references, no closures, no global variables, no
+exceptions and no floating point, and a program is sequential. It reaches the outside world only by
+calling externs, which are Linux system calls and C functions.
+
+Millipede is an experiment that tests three hypotheses: that a highly restricted language can rule
+out classes of bugs statically while still expressing useful programs, that a verified compiler can
+ensure a program is compiled as written down to the bytes of the executable, and that embedding the
+language in a proof assistant makes proofs of programs practical. Its theorems say only that the
+compiled code behaves as the source does under trusted models of the machine and the system, so it
+makes no claim that its programs withstand attackers in general.
+
+## Modules and declarations
+
+### Millipede modules
+
+A Lean module that defines Millipede functions is a Millipede module. It is a file in Lean's
+module system, so it starts with `module` and imports with `public import`, and it imports
+`Millipede.Meta`. The commands `mp def`, `mp prove`, `mp extern`, `mp unit` and `mp program` are
+refused in a file that is not a module and in one that imports a module with `import all`, because
+such a file would see the bodies of the functions it imports. They are also refused while a syntax
+extension from outside Lean and `Millipede.Meta` is in force, such as a macro or a notation that the
+file or one of its imports declares, because it could change what the command declares. The
+examples set `set_option experimental.vcgen true`, which the automation that proves contracts uses.
+
+The command `mp unit` at the end of a module compiles the module's own functions to one object
+against the declarations of the functions they import, and publishes the result. A function that
+another module calls, or that a program links, must come from a module that ends with `mp unit`.
+
+### Declarations
+
+A declaration describes one function to its callers. It holds the function's symbol, its
+parameter and result types, the calling convention those types give, its contract, and its bounds
+on cost and stack. The compile of an importing module and every proof about it read the
+declarations of the functions it calls and nothing else of them. A function of the same module is
+called and proved exactly as an imported one, so the parts of one module compose by the same rule
+as the modules of a program.
+
+The calling convention is computed from the types alone, so an edit of a body never changes how
+the function is called. Lean's module system keeps a function's core term, its normal form and
+every proof private, and makes its declaration and the statements of its theorems public. Lake
+rebuilds an importer only when that public part changes, so an edit of a body that keeps the
+function's contract and bounds rebuilds only its own module. A cost that is inferred is rounded up
+to a power of two, so most edits of a body leave it as it was.
+
+### Inline functions
+
+A function marked `inline` publishes its body in its declaration, and the compile of a caller may
+substitute that body at a call:
+
+```lean
+mp def inline isDigit (c : UInt64) : Bool :=
+  48 ≤ c && c ≤ 57
+```
+
+Because the body is public, an edit of an inline function's body rebuilds every module that
+imports it. The inliner substitutes a body only when every `return` in it is in tail position,
+and it substitutes once, so a call inside a
+substituted body stays a call. Where it does not substitute, the call is compiled as any other.
+
+## Types
+
+Every value has a type, which fixes how the value is laid out in memory and whether it may be
+copied.
+
+### Scalars and sizes
+
+The scalar types are `UInt64`, `UInt8`, `Bool` and `usize`. A `UInt64` is an unsigned word of 64
+bits, a `UInt8` a byte and a `Bool` either `true` or `false`. A `usize` is a size, a length or an
+index, which is held in a machine word but is a different type from `UInt64`, so a size and a word
+never mix in one operation. The type `Unit` has the single value `()`.
+
+A numeral takes the type its context expects, and a numeral with no expected type is a `UInt64`,
+or a `usize` in the bounds of a loop. A numeral must fit its type, and a size numeral must be below
+`2^32`. A character literal such as `'a'` or `'\n'` stands for its ASCII code, as a numeral does.
+A Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` that takes no parameters may be used as
+its value, so a program and its specification can share one definition, and a `Nat` constant is a
+size unless its context expects another scalar.
+
+### Arithmetic
+
+A partial operation is one that is not defined for every input. Its plain form performs no test
+and carries an obligation, a statement that the operation is defined at that point, which must be
+proved before the program is built. The plain operators on words and bytes carry these
+obligations:
+
+- `a + b` and `a * b`, that the result fits in the type;
+- `a - b`, that `b ≤ a`;
+- `a / b` and `a % b`, that `b` is not zero;
+- `a <<< b` and `a >>> b` on words, that `b` is below 64.
+
+The wrapping operators `+%`, `-%` and `*%` compute modulo the width of the type and are defined
+everywhere. The checked operators `+?`, `-?` and `*?` test at run time whether the result fits and
+give a `Result Unit α`, which is `ok r` or `err ()`:
+
+```lean
+mp def chk (a : UInt64) (b : UInt64) : UInt64 := do
+  match a +? b with
+  | ok s => return s
+  | err _ => return 0
+```
+
+The bitwise operators `&&&`, `|||`, `^^^` and `~~~` apply to words and bytes. A byte is not
+shifted, so a program widens it with `toUInt64` first. The comparisons `==`, `!=`, `≠`, `<`, `≤`,
+`>` and `≥` take two operands of one scalar type, and a `Bool` is compared only for equality.
+The operators `&&` and `||` evaluate their right operand only when the left one does not decide
+the result, and `!` negates a `Bool`.
+
+A size has only the arithmetic whose result does not depend on the width of a word. Its `+`, `-`
+and `*` carry the obligation that the result is at most `2^32 - 1`, and its `/` and `%` that the
+divisor is not zero, and the wrapping operators and the bitwise operators are refused on it.
+
+A conversion is written as a field of the value it converts. `x.toUsize` converts a word, with the
+obligation that it is at most `2^32 - 1`, or a byte to a size. `x.toUInt64` converts a size or a
+byte to a word, and `x.toUInt8` converts a size or a word to a byte, with the obligation that it is
+below 256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`.
+
+### Arrays, pairs and results
+
+`Arr T n` is an array of `n` elements of type `T`, where `n` is known before the program runs. An
+array is written `#v[40, 91, 123]`, with at least one element. Its element `a[i]` takes an index of
+type `usize` and carries the obligation that `i < n`, and `a[i] := v` writes one element with the
+same obligation.
+
+A pair of an `A` and a `B` has the type `A × B` and is built with `(a, b)`. The language has no
+form that reads the components of a pair.
+
+`Result ε α` is either `ok a` or `err e`. It is linear, which means that each of its values must be
+used exactly once, so an error cannot be ignored, and it is taken apart with `match`.
+
+### Structures and enums
+
+A Lean structure or inductive type becomes usable in Millipede when it is declared with
+`deriving Data`, which fixes its layout in memory in the module that declares it. A structure
+keeps its fields in declaration order, laid out as a C compiler lays out a structure. An enum is a
+Lean `inductive` with at least two constructors, and it is laid out as a tag followed by the
+payload of its constructor. A constructor of several fields has the structure of those fields as
+its payload.
+
+```lean
+structure Depth where
+  cur : UInt64
+  max : UInt64
+  deriving DecidableEq, Data
+
+inductive Shape where
+  | dot
+  | rect (w h : UInt64)
+  deriving Data
+```
+
+A structure is built with `⟨x, y⟩` where its type is known from the context, and an enum value
+with a constructor such as `.rect n n`. A field is read with `p.f`. A structure that extends
+another with `extends` holds its parent as its first field, and a field of the parent is read by
+its own name, so `q.x` reads `q.toPoint.x`. Equality `==` does not apply to structures or enums,
+which a body tells apart with `match`.
+
+A type may not contain itself, so the nodes of a list or a tree are kept in an array and linked by
+indices. The library in `Millipede/Lib/` has two such arenas over arrays of eight words, the pool
+`Pool8`, which hands out keys and takes them back, and the bump arena `Bump8`, which hands out cells
+in order until it is reset.
+
+### Linear types
+
+A type is linear when each of its values must be used exactly once on every path through a
+function. `Result` is linear, a type declared with `deriving Linear, Data` is linear, and so is a
+structure, enum, array or pair that holds a linear value. A type is declared linear in its own
+module, and `Linear` is written before `Data`, since the reverse order is refused.
+
+The elaborator checks the following rules and refuses a breach with a message that names the
+variable:
+
+- Reading, passing, returning or matching on a linear variable moves it, and a later use is
+  refused with "`d` is used after it was moved".
+- A linear value that is never used is refused with a message that ends "is never used".
+- The branches of an `if` and the arms of a `match` move the same linear variables.
+- A loop does not move a linear variable bound outside it.
+- A linear value is never moved out of a part of a variable or a reference, and a part that holds
+  one is never overwritten.
+
+Reading a field of a linear structure takes the structure apart. The statement `let ⟨a, b⟩ := x`
+reads every field of `x` at once, binding each field written as a name and dropping each one
+written `_`, which must not be linear, and after it `x` is used up. A linear value with no fields
+that matter is used up this way, as `spend` does with a token:
+
+```lean
+structure Token where
+  serial : UInt64
+  deriving Linear, Data
+
+mp def spend (t : Token) : UInt64 := do
+  let ⟨serial⟩ := t
+  serial
+```
+
+The statement `let old := replace p e` moves the value out of the place `p`, which is a variable or
+a part of one such as `r.tok`, and writes `e` there in the same statement, so a linear value kept in a field of the root or behind a reference is taken
+out while the field keeps a value. The indices of `p` are variables or numerals. The reactor of
+`Examples/Tokens.lean` spends one token at each step this way, where `r` is a reference through
+which `tokStep` writes the root:
+
+```lean
+mp def tokStep (r : &mut TokRoot) : Unit := do
+  let old := replace r.tok ⟨r.next⟩
+  r.next := r.next +% 1
+  r.spent := r.spent +% spend old
+```
+
+### Type indices
+
+A structure may take parameters, which are type indices. An index distinguishes types without
+changing their layout, because no field's type may depend on it, and the elaborator erases it
+before the core term. Two types are equal when their indices reduce to the same term, and an index
+must be known before the program runs, so a function generic over an index is refused. An index
+is how a type carries a state, as the following functions of `Tests/MetaIndices.lean` open and
+close a door:
+
+```lean
+inductive DoorState where
+  | opened
+  | closed
+
+structure Door (state : DoorState) where
+  handle : UInt64
+  deriving Linear, Data
+
+mp def openDoor (h : UInt64) : Door .opened := ⟨h⟩
+
+mp def closeDoor (d : Door .opened) : Door .closed := do
+  let ⟨h⟩ := d
+  ⟨h⟩
+```
+
+Passing an open door where a closed one is expected is refused with the message "this expression
+has type Door DoorState.opened, but Door DoorState.closed is expected". The declaration of each
+function holds the indices of its parameter types, so an importer's calls are checked against them
+too.
+
+### Units of measure
+
+A quantity `Q u` is a word tagged with a unit `u`, which is a type index, so the tag costs nothing
+at run time. A program declares its dimensions as a Lean type and each unit as an `abbrev` of type
+`Measure D`, which gives a dimension and the number of base units in one of the unit:
+
+```lean
+inductive Dim where
+  | time
+  | bytes
+
+abbrev ns : Measure Dim := ⟨.time, 1⟩
+abbrev us : Measure Dim := ⟨.time, 1000⟩
+abbrev KiB : Measure Dim := ⟨.bytes, 1024⟩
+abbrev kB : Measure Dim := ⟨.bytes, 1000⟩
+
+mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
+
+mp def deadline (now : Q ns) (timeout : Q us) requires timeout.val.toNat ≤ 18446744073709551 :
+    Q ns := now +% usToNs timeout
+```
+
+The operators `+`, `-` and `%`, their wrapping forms and the comparisons take two quantities of one
+unit. A quantity is multiplied or divided by a plain `UInt64`, and two quantities of one unit
+divide into a plain number. Two quantities of different units are neither added nor compared, and
+no two quantities are multiplied, because Millipede has no algebra of dimensions. A plain number is
+given a unit with `⟨n⟩`, and a quantity's word is read as `t.val`.
+
+`Q.conv t` converts `t` to the unit its context expects, which must have the same dimension. From a
+coarse unit to a fine one it multiplies by the exact factor between them, with the obligation that
+the product fits, and from a fine unit to a coarse one it divides, which rounds down. A conversion
+between dimensions is refused, and so is one between scales that do not divide each other, such as
+`KiB` and `kB`.
+
+### Ghost data and refinement types
+
+A field of a `deriving Data` structure whose type is a proposition is ghost data. It takes no space
+and no code is compiled for it, and a body never reads or writes it. It states an invariant of the
+structure's other fields:
+
+```lean
+structure Buf where
+  data : Arr UInt64 16
+  len : usize
+  cap : usize
+  capOk : cap ≤ 16
+  lenOk : len ≤ cap
+  deriving Data
+```
+
+Building a value of such a structure carries the obligation that its propositions hold, and so
+does assigning a field that a proposition mentions, while assigning any other field keeps the
+proofs as they were. Where a value is read, its propositions are facts that the automation uses,
+so in the following function the obligation `i < 16` of the index follows from the precondition and
+the invariant of `Buf`:
+
+```lean
+mp def peek (b : &Buf) (i : usize) requires i < b.len : UInt64 := b.data[i]
+```
+
+A refinement type is an `abbrev` of a Lean subtype of a Millipede type, such as
+`abbrev NonZero := {d : UInt64 // d ≠ 0}`. It is laid out as its value, which a body reads as
+`d.val`, and its proposition is an obligation where it is built and a fact where it is used. A
+refined parameter thus adds its proposition to the function's precondition, and the following
+division needs no further proof:
+
+```lean
+mp def divBy (x : UInt64) (d : NonZero) : UInt64 := x / d.val
+
+mp def nonZero (x : UInt64) : Result Unit NonZero := if x == 0 then .err () else .ok ⟨x⟩
+```
+
+## Functions and bodies
+
+### Definitions
+
+A function is defined by the following command, in which every clause in brackets is optional:
+
+```
+mp def [inline] f (x : T) … [effects [c, …]] [requires P] [ensures Q] [cost N] : R := body
+```
+
+Each parameter is written `(x : T)` with its type. A parameter of type `&mut T` is an exclusive
+reference, through which the function reads and writes a value of its caller, and one of type `&T`
+is a shared reference, through which it only reads. The clause `effects` declares the classes of
+externs the function may reach. `requires` and `ensures` are the function's contract, and `cost` a
+declared bound on the instructions of one call. The command refuses a tactic block anywhere in
+it, so a type, a contract or a cost is written as a term.
+
+A function may call only functions defined before it, by `mp def` or `mp extern`, in its own
+module or in one it imports. A call of a function that is not yet defined is refused with "`fact`
+is not a Millipede function; only functions defined with `mp def` or `mp extern` before this one
+are called", so no function calls itself, directly or through another.
+
+### Bodies
+
+A body is an expression, an expression after term-level `let`s, or a `do` block of statements. The
+statements of a block run in order, and the value of the last one is the value of the block. Every
+other statement has the type `Unit`, and a value that is not needed is bound with `let _ := e`.
+
+A block may contain the following statements:
+
+- `let x := e` and `let x : T := e` bind `x` for the rest of the block.
+- `let mut x := e` binds a variable that may be assigned.
+- `x := e` assigns a variable, and `p.f := e` and `a[i] := e` assign a part of one, whose root
+  variable was bound by `let mut` or is an `&mut` parameter.
+- `let ⟨a, b⟩ := s` takes a structure apart into its fields, and `let x := replace p e` takes a
+  value out of a place and writes `e` in its stead.
+- `if c then … else if c then … else …` runs one branch, and needs an `else` when the block's value
+  is not `Unit`.
+- `match` runs the arm whose pattern one value matches.
+- `for` is a loop, `break` leaves the innermost loop and `continue` ends its current iteration.
+- `return e` leaves the function with the value `e`, and `return` alone leaves a function whose
+  result is `Unit`.
+- A call of a function whose result is `Unit` is a statement of its own.
+
+An expression `if c then a else b` gives a value, and `min e N` is the smaller of a run-time value
+and a number known before the program runs. Statements that follow `break`, `continue` or `return`
+in the same block can never run, and they are refused.
+
+A variable is assigned only by statements of the block that binds it or of blocks nested in it by
+`if`, `match` and `for`, and a loop body that assigns a variable bound outside the loop leaves it
+holding the last value assigned. The following function, whose loop runs at most five times, shows
+this:
+
+```lean
+mp def capped (n : UInt64) : UInt64 := do
+  let mut n := n
+  let mut c := 0
+  for i in 0...<min n 5 do
+    n := n +% 1
+    c := c +% 1
+  c *% 100 +% n
+```
+
+### Matching
+
+A `match` on an enum or a `Result` has one arm for each constructor, or a last arm `_` for the
+constructors left, and a pattern binds each field of its constructor by name or `_`. A `match` on a
+scalar compares it with numerals and characters, several of which may share one arm, and it
+must end with an arm `_`:
+
+```lean
+mp def area (s : &Shape) : UInt64 := do
+  match s with
+  | .dot => return 0
+  | .rect w h => return w *% h
+
+mp def sw (c : UInt64) : UInt64 := do
+  match c with
+  | 'a' | 'b' => return 1
+  | 200 => return 2
+  | _ => return 3
+```
+
+A `match` takes apart one value, and a pattern of several values or `match h : e` is refused.
+
+### Loops over ranges
+
+The loop `for i in lo...<hi do body` runs the body once for each value of the counter `i` from `lo`
+up to, but not including, `hi`, and `for i in lo...=hi do body` includes `hi`. Both bounds are
+evaluated once, before the first iteration, and when `lo` is not below the upper bound the body does
+not run. The counter is a new variable that the body may not assign, and it may be written `_`.
+
+Every loop has a limit on its iterations known before the program runs, so the upper bound is a
+`Nat` term that reduces to a number before the program runs, such as a numeral or a `Nat` constant,
+a size parameter of a generic function, or `min e N`, where `e` is known only at run time and `N`
+caps it. A loop up to a size parameter is written with `...<`. A bound known only at run time is refused with "the upper bound of
+a loop must be known before the program runs; a bound known only at run time is written `min e N`".
+
+The counter has the type of the lower bound. When the lower bound is a numeral the counter is a
+size, unless the upper bound is `min e N`, in which case it has the type of `e`. A loop over a word
+therefore starts at `(0 : UInt64)`, as `kindOf` does.
+
+### Loops over the elements of an array
+
+A loop may also run over the elements of an array. In `for x in &mut a do body`, the name `x`
+stands for the element `a[i]` at each index `i` of the array, so reading `x` reads that element and
+assigning `x` writes it. The loops `for x in a` and `for x in &a` read the elements and refuse a
+write through `x`. The array is any array place, such as a variable, a reference parameter or a
+field of one. The following functions of `Tests/MetaPlaceA.lean` and `Tests/MetaPlace.lean` loop
+over an array parameter and over the array field of a record `Pool`:
+
+```lean
+structure Pool where
+  cells : Arr UInt64 8
+  count : UInt64
+  deriving Data
+
+mp def bumpAll (a : &mut (Arr UInt64 8)) : Unit := do
+  for x in &mut a do
+    x := x +% 1
+
+mp def total (p : &Pool) : UInt64 := do
+  let mut s : UInt64 := 0
+  for x in &p.cells do
+    s := s +% x
+  return s
+```
+
+The loop is a loop over the range of the array's indices, so it is bounded by the array's length,
+and `x` is read again at each use, so the body sees its own writes through `x` and may name `a` as
+well. Each index in the place of `a` is a numeral or a variable that cannot be assigned, so `x`
+names one element throughout an iteration. The body may not bind the name of the array's root variable again,
+and `x` is not in scope after the loop.
+
+### Forms that are refused
+
+Some forms of Lean's `do` notation are not part of Millipede, and each is refused with a message at
+its position. They are `while` and `repeat`, `try`, `←`, `unless`, `let … | …`, `if let`,
+`if h : c`, a nested `do` block, a `for` over anything but a range or an array, `for h : x in`, and
+the clauses `invariant` and `decreasing` of a loop. The message for a loop without a bound is "a
+`while` or `repeat` loop is not part of Millipede, because every loop has a bound known before the
+program runs; write `for i in lo...<hi`".
+
+## References and borrowing
+
+### References
+
+A reference gives access to a place without moving the value out of it. A place is a variable or a
+part of one, named by a path such as `p.f` or `a[i]`. A shared reference allows reading its place
+and an exclusive reference allows reading and writing it. A parameter is declared as a reference by
+the type `&T` or `&mut T`, and a call passes `&p` or `&mut p` for it. Inside the function the
+parameter's name stands for the place itself, so the following function swaps the values of two
+places:
+
+```lean
+mp def swap (a : &mut UInt64) (b : &mut UInt64) : Unit := do
+  let t := a
+  a := b
+  b := t
+  ()
+```
+
+A reference cannot be stored in a structure, an array or an enum, and a function cannot return
+one, unless the function is an accessor, which names a place of its parameter and is expanded where
+it is used. A reference therefore never outlives the call that passes it, and the language needs no
+lifetimes.
+The compiled code passes a pointer to the place, and the normal form gives the final value of each
+`&mut` parameter as an extra result, so `swap 1 2 = some ((), 2, 1)`.
+
+A parameter passed by value is at most one machine word wide. The compile of a module refuses a
+wider one with "a value of 16 bytes is wider than one word and cannot be passed by value; pass it by
+reference instead". A result may be wider, and a result wider than two words is returned through
+memory that the caller provides, as the C convention does.
+
+### Borrowing
+
+To borrow a place is to create a reference to it, and the borrow lasts while its reference can still
+be used. Two places overlap when one contains the other, as `p` contains `p.f`. While a borrow of a
+place is live, a checker restricts the use of every place that overlaps it:
+
+- while an exclusive borrow is live, an overlapping place is used only through the reference;
+- while a shared borrow is live, overlapping places may be read but not written;
+- one call is not passed the same exclusive reference twice.
+
+Two fields of a structure do not overlap, so they can be borrowed at once, as
+`swap (&mut p.cur) (&mut p.max)` does. Two elements of one array whose indices are different
+numerals do not overlap, and any other two elements are treated as overlapping, because their
+indices may be equal.
+
+The borrow checker runs on the core term when `mp unit` compiles the module. Its refusals name the
+function and give a variable as a number counted back from the most recently bound one, as in
+"variable 1 is written while it is borrowed exclusively".
+
+The elaborator accepts a reference bound with `let r := &mut p`, but a reference bound this way
+cannot yet be passed on to a call or written through, so a body makes its references as arguments
+of calls.
+
+### Accessors
+
+An accessor is a function that names a place inside one of its reference parameters. It is
+declared by an `mp def inline` whose result type is a reference and whose body is `&mut p` or `&p`
+for a path `p` into a reference parameter. The following accessors of `Tests/MetaPlaceA.lean` name
+places of the record `Pool` shown with loops over arrays:
+
+```lean
+mp def inline count (p : &mut Pool) : &mut UInt64 := &mut p.count
+
+mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &mut p.cells[k]
+```
+
+A use of an accessor stands for the place it names, so a caller uses `cell (&mut p) k` wherever it
+could write `p.cells[k]`. In the following functions, `incr` adds one to the word its exclusive
+reference names:
+
+```lean
+mp def incr (x : &mut UInt64) : Unit := do
+  x := x +% 1
+
+mp def bump (p : &mut Pool) (k : usize) requires k < 8
+    ensures p'.count = p.count + 1 : Unit := do
+  cell (&mut p) k := cell (&mut p) k +% 1
+  count (&mut p) := count (&mut p) +% 1
+
+mp def bumpCount (p : &mut Pool) : Unit := do
+  incr (&mut (count (&mut p)))
+```
+
+An accessor is a kind of inline function, whose declaration publishes its place in place of a body,
+so an importing module expands it as its own module does and an edit of the accessor rebuilds its
+importers. It makes no core function and no symbol. Its precondition is an obligation of each
+statement that uses it. An accessor whose result is `&T` gives a place that is only read.
+
+The elaborator holds an accessor to the following rules:
+
+- it is marked `inline`, and it has no `ensures` or `cost` clause;
+- its place is a path of fields and elements into a reference parameter, never into a parameter
+  passed by value or a local, whose reference would outlive the call;
+- each index of the place is a numeral or a value parameter, and a value parameter appears at most
+  once, so a use evaluates each argument once;
+- an accessor that gives `&mut` names a place of an `&mut` parameter.
+
+A function that calls an extern and has no `ensures` clause has no normal form, so it may not use
+an accessor with a precondition, which only the normal form tests.
+
+## Contracts and proofs
+
+### Contracts
+
+A function states a precondition with `requires`, which every caller must establish, and a
+postcondition with `ensures`, which the function guarantees to its callers. Together they are the
+function's contract. Each is a Lean proposition over the parameters, and the postcondition may also
+name `result` and, for each `&mut` parameter `p`, its final value `p'`:
+
+```lean
+mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
+    ensures d'.cur.toNat = d.cur.toNat + 1 : Unit := do
+  d.cur := d.cur + 1
+  if d.max < d.cur then d.max := d.cur
+```
+
+In a contract, a parameter or result of type `UInt64` or `UInt8`, or a reference to one, reads as
+the natural number it stands for, so the postcondition `result * result ≤ x` of the function
+`isqrt` in `Examples/Basic.lean` bounds the mathematical product. A field keeps its Lean type, which is why `enter` writes `d.cur.toNat`. A
+contract may use any Lean definition, such as the predicate `Pool8.Owns` of the pool arena.
+
+A call of a function with a precondition adds that precondition to the caller's obligations. The
+obligations of a function are proved once, for all its calls, and the proof may assume the
+function's own precondition. In the following functions of `Tests/Meta.lean`, the obligation that
+`x + 1` fits in a word follows from `x < 100`, the call in `goodCall` meets the precondition, and the
+call in `badCall` breaks it, so the safety of `badCall` stays unproved:
+
+```lean
+mp def under100 (x : UInt64) requires x < 100 ensures result ≤ 100 : UInt64 := x + 1
+
+mp def goodCall ensures result ≤ 100 : UInt64 := under100 7
+
+mp def badCall : UInt64 := under100 200
+```
+
+### What `mp def` generates
+
+For a function `f`, `mp def` defines the following, among others:
+
+- `f`, the normal form, a Lean function into `Option R` that gives `none` where an obligation
+  fails, paired with the final values of the `&mut` parameters when there are any;
+- `f.Pre` and `f.Post`, the precondition and postcondition;
+- `f.sig`, the core signature, and `f.cost`, the declared cost;
+- `f.spec`, a Hoare triple about the normal form that implies both safety and the contract, tagged
+  `@[spec]` so that Lean's verification-condition generator `vcgen` uses it at calls;
+- `f.safe : f.SafeGoal`, that the core term meets every obligation when `f.Pre` holds, for every
+  meaning of its callees that meets their contracts;
+- `f.contract : f.Contract`, that its result meets `f.Post`;
+- `f.denote_eq : f.DenoteEq`, that the meaning of the core term is the normal form;
+- `f.cost_le`, that the cost inferred from the body is at most the declared cost;
+- `f.coreSpec`, the contract over core values, which the theorems `safe`, `contract` and
+  `denote_eq` of a caller cite, as the proofs about a caller's normal form cite `f.spec`.
+
+A function with a `requires` clause has a normal form that tests the precondition first, and
+`f.pre_of_isSome` says that the precondition held wherever `f` gives a result.
+
+### Proving
+
+`mp def` tries to prove every theorem when the function is defined. It proves `f.spec` with `vcgen`
+and `grind` using the callees' contracts, and `f.denote_eq` by evaluating the core term symbolically
+beside the normal form. For `f.safe` it first tries an interval analysis, which bounds each value of
+the core term by an interval and whose soundness is proved once, and then derives `f.safe` from
+`f.spec` and `f.denote_eq`. The interval analysis does not read a generic function. When a proof fails, the command reports the goals left in a warning and the
+function is still defined. A failure of `f.denote_eq` is an error, and so is an unproved `f.safe`
+once `f.spec` is proved. The option `mp.proofHeartbeats` bounds each attempt, in thousands of
+heartbeats.
+
+The command `mp prove f by tac` proves `f.spec` with a tactic, and then the theorems that follow
+from it. For a function without a normal form it proves `f.safe` instead. It runs only in the module
+that defines `f`. A loop usually needs an invariant, which
+`vcgen` takes after `invariants`:
+
+```lean
+mp prove kindOf by
+  intro c
+  vcgen [kindOf, kindOf.Pre, kindOf.Post] invariants
+    · fun _ _ (s : Option UInt64 × PUnit) => ∀ v, s.1 = some v → v.toNat ≤ 3
+  <;> grind [kindOf.Pre, kindOf.Post, Millipede.Range.bounds_of_split, Millipede.sizeMax]
+```
+
+The command `#mp_open` lists the theorems of the current module's functions that are not proved,
+with a line such as `f: [f.spec, f.contract]` for each function that has some, or says that every
+theorem is proved. The command `#mp_module` shows the module's functions as core terms.
+
+The symbolic evaluation that proves `f.denote_eq` grows quickly with the number of `if` statements
+in sequence and with long loops, so a function with many of them may run out of heartbeats, and
+such a function is split into smaller ones.
+
+### Proofs see contracts only
+
+A proof about a caller sees each callee through its contract alone. Once `mp def` has made its
+proofs, the body of `f` is irreducible, so `unfold f`, `simp [f]`, `rfl` and `decide` reach no body,
+and each proof is checked again by the kernel with the bodies of the module's other functions
+sealed. A proof may use a statement about another function only when it is one of that function's
+contract theorems as `mp def` or `mp prove` made them. A change to a callee's body that keeps its
+contract therefore never breaks a caller's proof.
+
+### Declared cost
+
+The clause `cost N` declares a bound on the instructions of one call, where `N` is a number known
+before the program runs. It must be at least the bound the compiler infers from the body, with each
+callee's declared cost for its calls, and a smaller one is refused with a message that gives both
+numbers. Without the clause, the declared cost is the inferred bound rounded up to the next power
+of two from 64.
+
+## Effects
+
+### Externs
+
+An extern is a function implemented outside the program, and it is declared with one of these
+commands:
+
+```lean
+mp extern c "mp_readbyte" readByte (fd : UInt64) : UInt64
+mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) : UInt64
+mp extern syscall 60 exit (status : UInt64) : UInt64
+```
+
+`mp extern c "sym" f` declares the C function `sym` as `f`, and `mp extern syscall n f` the Linux
+system call of number `n`. The parameters of an extern are scalars. A call of an extern is one event
+of the world, which records the extern's name, its argument words, the bytes it reads and writes,
+and its answer, and the world is the list of events so far. The answer comes from an oracle, which
+stands for everything outside the program, so a theorem about a program holds for every oracle. The
+system calls `exit` and `exit_group` end the process.
+
+Because an extern takes only scalars, a program reads and writes bytes through small C functions,
+such as `mp_readbyte` and `mp_writebyte` of `scripts/examples/sys.c`, which the build links with
+the program.
+
+### Effectful functions
+
+A function that calls an extern, directly or through a callee, is effectful. In a function that
+has a normal form, a call of an effectful function is a statement of its own, `let x := g …` or a
+call of a `Unit` function, and a call nested in an expression is refused.
+
+An effectful function without an `ensures` clause has no normal form, its contract is `True`, and
+`mp def` tries to prove its safety on the core term by evaluating it against every oracle.
+
+An effectful function with an `ensures` clause states a trace contract. Its normal form takes the
+context of the run and the world before the call, `f ctx world xs`, and gives the world after it as
+its last result. Its postcondition may name `trace`, the events before the call, `events`, the
+events the call appends, and `width`, the width of a machine word. In a proof, each call of an
+extern reads as one event of that extern's name, through the theorem `e.triple` that `mp extern`
+proves. Each call of an effectful function reads through the callee's trace contract, so a callee
+that a trace contract relies on states its own, even if that contract is only `ensures True`. The
+following functions state how many bytes they write:
+
+```lean
+mp def writeNumber (n : UInt64) ensures events.length = 4 ∧
+    Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events : Unit := do
+  let _ := writeByte 1 (48 +% (n / 100) % 10)
+  let _ := writeByte 1 (48 +% (n / 10) % 10)
+  let _ := writeByte 1 (48 +% n % 10)
+  let _ := writeByte 1 10
+
+mp def twoNumbers (n : UInt64) ensures events.length = 8 : Unit := do
+  writeNumber n
+  writeNumber (n +% 1)
+```
+
+An event's call has a name, which is `.cfn "sym"` for a C function and `.syscall n` for a system
+call.
+
+### Temporal properties
+
+The namespace `Trace` holds predicates on lists of events for contracts to use.
+`Trace.Always p` says that every event meets `p`, `Trace.Eventually p` that some event does, and
+`Trace.Until p q` that some event meets `q` and every event before the first such meets `p`.
+`Trace.Calls name` is the predicate of an event that calls the extern `name`, and
+`Trace.PrefixClosed P` says that `P` holds of every prefix of a trace it holds of. `Always` is
+closed under prefixes, so a property of a program's traces that it states carries to the machine's
+traces through the compiler's theorem. The `simp` lemmas of the namespace take `Always` and `Eventually` apart
+over `[]`, `::` and `++`.
+
+### Effect sets
+
+Every function has an effect set, the classes of the externs it calls directly or through its
+callees, which its declaration publishes. A class is a dotted name, and a class covers each class
+whose name it begins, so `stdio` covers `stdio.out`. An extern declares its classes with
+`effects [c, …]`, and an extern that declares none has the class of its own name. A function may
+declare its effect set with the same clause, and a call of a callee whose class it does not cover
+is then refused:
+
+```
+`Millipede.TestCaps.quiet` calls `Millipede.TestCaps.greet`, of effect `stdio.out`, which is
+outside the effect set [net] that `Millipede.TestCaps.quiet` declares
+```
+
+A function that reaches no extern has the empty effect set, whatever it declares. A function adds
+no event of a class outside its effect set to the trace, which `Core.Fn.meaning_appendsOnly` proves
+once over the core language.
+
+### Capability tokens
+
+An extern that declares its classes is gated, and a function calls it only when it holds a
+capability token whose class covers each of them. A token has the type `Cap c` for a class written
+as a string, such as `Cap "stdio.out"`, and a function holds a token by taking it as a parameter of
+type `Cap c` or `&Cap c`. A body never builds a token. `mp program` grants `init` and `step` the
+tokens they take, and `Cap.narrow t` derives a token of a narrower class from a token `t` that the
+function holds. A token is linear, so one held by value is passed on, or dropped with
+`let ⟨_⟩ := t`, exactly once.
+
+The reactor of `Examples/CapUpper.lean` grants its `step` the classes `stdio` and `proc`, and lends
+a writer only the right to write:
+
+```lean
+mp extern c "mp_readbyte" capRead (fd : UInt64) effects [stdio.in] : UInt64
+mp extern c "mp_writebyte" capWrite (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern syscall 60 capExit (status : UInt64) effects [proc] : UInt64
+
+mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
+  let _ := capWrite 1 b
+
+mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
+    Unit := do
+  let c := capRead 0
+  if c > 255 then
+    let _ := capExit (r.lines % 256)
+  else
+    if c == 10 then r.lines := r.lines +% 1
+    let out : Cap "stdio.out" := Cap.narrow io
+    put (&out) (capUpperOf c)
+    let ⟨_⟩ := out
+```
+
+A token holds no data, and the elaborator erases tokens before the core term and the normal form
+are built, so a token costs nothing at run time and does not change a function's calling
+convention. A token is not kept in a structure, an array, a pair or an enum, or behind `&mut`, and a
+call of a gated extern without a token is refused with a message that names the extern and its
+class.
+
+## Generic functions
+
+A function may be generic over types and sizes, which are declared as Lean section variables,
+`variable {T : Type}` or `variable {n : Nat}`. A function is generic over the variables its
+signature names:
+
+```lean
+variable {T : Type}
+variable {n : Nat}
+
+mp def fill (a : &mut (Arr T n)) (x : T) : Unit := do
+  for i in 0...<n do
+    a[i] := x
+```
+
+A generic function is checked once, and its specification and its other theorems are proved once
+for every value of its variables, as ordinary Lean statements over them. A call supplies the
+variables by matching the parameter types against the arguments' types, as `fill (&mut r.words) 7`
+does at `UInt64` and 4, and a caller's proofs cite the generic function's theorems at those values.
+
+Each call is of an instance, the function at particular values of its variables. The driver
+collects the instances a program's modules call, removes duplicates, and compiles each instance
+once, from the body that the unit of the defining module holds, under a symbol made of the
+function's symbol and its arguments. The declaration of a generic function holds no body, so an edit
+of a generic body that keeps the declaration rebuilds no importer, and the next link compiles the
+instances again.
+
+A type variable stands for a type that is not linear and holds no reference. A generic function is
+not marked `inline` and has no `cost` clause, because its cost is a function of its variables, which
+`mp def` infers. A generic function calls no other generic function, which the compile of its module
+refuses. The normal form of a generic function does not test its precondition, so it has no
+theorem `f.pre_of_isSome`.
+
+## Programs and building
+
+### Programs
+
+A program is declared with `mp program`, which names it, the modules whose units it links, the type
+of the root, the functions `init` and `step`, and an invariant of the root:
+
+```lean
+mp program multi units [Millipede.Examples.MultiA, Millipede.Examples.MultiB]
+  (root : MultiRoot) init multiInit step multiStep invariant fun _ => True
+```
+
+The units are linked in the order listed, followed by the current module, which ends with
+`mp unit`. A function may call only functions of units before its own. `init` and `step` each have
+the signature `(&mut R) → Unit` for the root type `R`, besides any capability tokens they take.
+The root lives in the stack frame of the executable's entry function for the whole run, and every
+other value lives in the frame of a call. The root starts as zero bytes before `init` runs, so the
+link refuses a root type that has no value whose bytes are all zero. The program ends when it makes
+the `exit` system call.
+
+`mp program` defines `p.Invariant`, the invariant as a predicate on the root. When neither `init`
+nor `step` is effectful it also states `p.InitEstablishes`, that `init` establishes the invariant,
+and `p.StepPreserves`, that every call of `step` preserves it, which the programmer proves as Lean
+theorems. Building a program does not require them.
+
+### Building
+
+A program is linked by a separate Lean file that only links, which is not a module or imports with
+`import all`, so that it sees the objects the modules hold privately. It imports the program's
+module, defines and proves nothing, and runs these commands:
+
+- `mp emit M "path.o"` writes the object of the imported module `M`, and `mp emit "path.o"` in a
+  module writes that module's own object;
+- `mp build p "path"` links the program `p` and writes the executable at `path`, with its entry's
+  object at `path.entry.o` and each instance's object at `path.inst<i>.o`;
+- `mp build p "path" c ["sys.o"]` links the C objects named, which are ELF relocatable files,
+  before the program's units.
+
+The examples are linked this way by `scripts/test-examples.sh`:
+
+```lean
+import Millipede.Examples.Http
+mp build Millipede.Examples.http "out/http.run" c ["sys.o"]
+```
+
+A module whose theorems are not all proved compiles with a warning that names the functions left,
+and its unit records them. `mp build` refuses to link such a unit with a message naming the
+functions, and `mp build p "path" unproved` builds an executable that no theorem covers.
+
+### Targets
+
+The compiler builds for five targets from the same modules. They are named `x86_64-linux`,
+`aarch64-linux`, `riscv64-linux`, `arm64-macos` and `x86_64-windows`. The commands `mp unit`,
+`mp emit` and `mp build` compile and link for x86-64 Linux, and the other targets are reached
+through the program `millipede-e2e DIR TARGET`, which builds the test programs of
+`Millipede/Tests/E2EPrograms.lean` for the target named. The targets differ in what is proved and
+tested:
+
+- x86-64 Linux is the default target. Its compiler is proved correct by the headline theorem from a
+  short list of open claims, which `doc/status.md` names, for programs that call no C function and
+  define no generic function.
+- AArch64 Linux and RISC-V 64 Linux have their instruction selection and their encoders proved, and
+  their programs are run under qemu and compared with the x86-64 runs. Their machine models have
+  no C functions, so a program for either does not call C yet.
+- arm64 macOS makes its system calls through libSystem, and its Mach-O files are checked with the
+  LLVM tools, since no macOS machine runs the tests.
+- x86-64 Windows makes its system calls through kernel32, and its PE executables are run under
+  wine. On macOS and Windows a system call that the system's table of functions lacks is refused.
+
+Every target has a 64-bit word. A trace names a system call by its x86-64 Linux number on every
+target, so a trace means the same everywhere.
+
+## Resource bounds
+
+Every function's declaration states a bound on the instructions of one call and a bound on the
+stack bytes it uses, each including the function's callees. The bounds are for ruling out denial
+of service, so they are loose and stable under small edits.
+
+The cost of a function is inferred from its core term under a model of the instructions each
+construct may take, with each callee's declared cost for its calls, and an inferred cost is rounded
+up to a power of two. The compile refuses a module when the selected code of a function is longer than the model
+allows. A declared stack bound is the function's frame plus the largest declared stack of its
+callees. A generic function's bounds are sums of terms in its size variables and in the words of
+its type variables, so a loop over `n` that copies a `T` costs a multiple of `n` times the words of
+`T`, and each instance is checked against them when it is compiled.
+
+The link adds the reactor's own instructions to the costs of `init` and `step` and rounds up to a
+power of two, which gives the bound on one step of the program, and the stack bound of the program
+comes from the declarations of `init` and `step`. A function that calls a C function, directly or
+through a callee, has unbounded cost and stack, because Millipede does not know the C function's,
+and a program whose `init` or `step` is unbounded has no step or stack bound.
+
+## Forms that are not yet available
+
+The design of the language includes the following forms, which the elaborator does not accept
+today:
+
+- slices `&a[lo...<hi]` of type `&[T; n]`, which the core language has and the elaborator refuses,
+  and with them cursors and loops bounded by a slice's length;
+- the double borrow `let (x, y) := &mut (a[i], a[j])` of two elements of one array;
+- the storage primitive `Slots T n`, whose cells may be empty, which the core language has;
+- the checked forms `a[i]?`, `a /? b` and `a %? b`, and a checked construction of a value with ghost
+  data that would test its proposition at run time;
+- generators, functions that yield places or values to a loop over them;
+- information-flow labels and the checking of constant-time code;
+- serialisers derived from a type's layout, and parsers derived from format descriptions;
+- monitors of temporal properties kept in the root, and invariants of `mp program` over the trace;
+- 32-bit targets, and the `requires Word.max = 2^64 - 1` by which a function would ask for 64-bit
+  sizes, so a size is at most `2^32 - 1` on every target today;
+- the operator `wrap`, by which a contract would state arithmetic modulo the width of a word;
+- clauses `cost` and `stack` on `mp extern c`, which would give a C function bounds;
+- the ledger of trusted assumptions next to each executable, which `millipede-e2e` writes and
+  `mp build` does not;
+- a `stack` clause on `mp def`, so a function's stack bound is always the inferred one.
