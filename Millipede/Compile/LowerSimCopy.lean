@@ -48,17 +48,8 @@ theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord ty = true)
     (enc : Ty.encodeIn width homeOf ty v = some bytes) :
     ty.admits width v = true ∧ ∃ w, wordOf homeOf ty v = some w ∧
       bytes = Memory.natBytes w (ty.size width) ∧ (w < 256 ^ ty.size width ∨ ty.size width = width.bytes) := by
-  cases ty <;> simp [Ty.isWord] at isWord
-  · rename_i s
-    cases v <;> simp [Ty.encodeIn, Ty.encode] at enc
-    rename_i s' n
-    obtain ⟨⟨rfl, small⟩, rfl⟩ := enc
-    refine ⟨by simp [Ty.admits, small], n, rfl, rfl, .inl ?_⟩
-    have := Layout.scalar_size_le width s
-    simp only [Ty.size, Ty.shape]; omega
-  · cases v <;> simp [Ty.encodeIn] at enc
-    obtain ⟨addr, ref, rfl⟩ := enc
-    exact ⟨rfl, addr, ref, rfl, .inr rfl⟩
+  cases ty <;> cases v <;> simp_all [Ty.isWord, Ty.encodeIn, Ty.encode, Ty.admits, wordOf, Ty.size,
+    Ty.shape] <;> grind [Layout.scalar_size_le]
 
 /-- The number of bytes `wordBytes` gives a word-held type is its size. -/
 theorem wordBytes_ok {k : Nat} {a a' : Alloc} (h : wordBytes width ty a = .ok (k, a')) :
