@@ -406,7 +406,7 @@ meta unsafe def forge : CommandElabM Unit := do
     let interface := { name := toString m, exports := [forged] }
     modifyEnv (unitExt.addEntry · { moduleName := m, interface, unproved := [], object := none })
   let some info := findFn? env g | throwError "no record"
-  let asExtern := { info with extern? := some (.externC "forged"), effectful := true }
+  let asExtern := { info with extern? := some (.externC "forged"), effects := [`forged] }
   modifyEnv (declExt.addEntry · asExtern)
   modifyEnv (contractExt.addEntry · (`ForgeH.fact, g))
 #eval forge
