@@ -40,6 +40,14 @@ theorem eval_ite (ctx : Ctx) (cond : Atom) (yes no : Exp) (st : State) :
 @[simp] theorem branch_one {α : Type} (yes no : Option α) : branch (some 1) yes no = yes := rfl
 @[simp] theorem branch_zero {α : Type} (yes no : Option α) : branch (some 0) yes no = no := rfl
 
+/-- `Lit n k`: the variable `k` stands for the numeral `n` of a Core term, which `mp_eval` replaces
+by a variable while it evaluates the term, and stated so that no `subst` or `simp` uses it before
+`mp_eval` puts the numeral back. -/
+def Lit (n k : Nat) : Prop := n = k
+
+/-- What holds of every variable that stands for `n` holds of `n`. -/
+theorem Lit.intro {P : Nat → Prop} (n : Nat) (h : ∀ k, Lit n k → P k) : P n := h n rfl
+
 /-- A number below `2^32` is below the size of a word of every target, so a size of the normal
 form, which the obligations keep below `2^32`, is a size of the Core term too. -/
 theorem lt_pow_bits (width : Width) {n : Nat} (h : n < 2 ^ 32) : n < 2 ^ width.bits := by
