@@ -7,6 +7,14 @@ do what a C compiler would do, and preserve modularity.
 
 ## Modularity
 
+- The owner judged on 2026-12-07 that the guarding had become too paranoid, and asked for it to
+  be dialled back while keeping guards and audits. The independent audit now runs every six hours
+  instead of hourly, and only over substantive merges. Real whole-program code, premises or body
+  leaks are still fixed at once; routes that need deliberate sabotage, or that only respell code
+  past a scanner, are logged as residual risks rather than starting new rounds of hardening. The
+  hand-written lexer of the scanners, `scripts/lib/lean-code.pl`, is not extended further: the
+  Lean-level code audit and `mp`'s own refusal of foreign syntax, which read Lean's own parser and
+  environment, carry the guarantee, and the scanners are an early warning at commit time.
 - A module compiles to a `CompiledUnit`, which holds its object and its interface, the
   declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
   The compile of another module and the linker read only units. A C compiler's object file and
