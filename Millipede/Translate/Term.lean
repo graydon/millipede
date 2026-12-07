@@ -145,6 +145,88 @@ def den {scope : List Code} {c : Code} : Atom scope c → Store scope → c.lean
 
 end Atom
 
+/-- `Arr`, the code of an array of `n` values of code `c`. -/
+def Code.arr (c : Code) (n : Nat) : Code := ⟨Arr c.lean n, @instDataArr c.lean n c.data⟩
+
+/-- A field of a structure of code `c`, of code `d`: its number, its projection and its update,
+with the evidence that they select and update the same field of the encoding as Core does. This
+is a mix: `idx`, `get` and `set` are data and the rest is evidence. -/
+structure Field (c d : Code) where
+  /-- the field's number, which Core selects -/
+  idx : Nat
+  /-- the field's value -/
+  get : c.lean → d.lean
+  /-- the structure with the field replaced -/
+  set : c.lean → d.lean → c.lean
+  /-- Core selects the field's encoding -/
+  get_val : ∀ x, (c.val x).get [idx] = some (d.val (get x))
+  /-- Core replaces the field's encoding -/
+  set_val : ∀ x y, (c.val x).set [idx] (d.val y) = some (c.val (set x y))
+
+/-- A function that builds a value of code `c` from values of the codes `cs`, curried. -/
+def Build : List Code → Code → Type
+  | [], c => c.lean
+  | p :: ps, c => p.lean → Build ps c
+
+/-- Apply a function that builds a value to the values of a store, first value first. -/
+def Build.apply {c : Code} : {cs : List Code} → Build cs c → Store cs → c.lean
+  | [], f, _ => f
+  | _ :: _, f, s => Build.apply (f s.1) s.2
+
+/-- How a value of code `c` is built from values of the codes `cs`, a structure from its fields or
+an array from its elements, with the evidence that its encoding is the aggregate of theirs. This
+is a mix: `build` is data and `build_val` evidence. -/
+structure Shape (cs : List Code) (c : Code) where
+  /-- the constructor, curried -/
+  build : Build cs c
+  /-- the encoding of a value built is the aggregate of its parts' -/
+  build_val : ∀ s, c.val (build.apply s) = .agg s.cells
+
+/-- A place of a typed term: a variable, which carries its name, a field of a structure place, or
+an element of an array place. -/
+inductive Place (scope : List Code) : Code → Type 1
+  /-- a variable and its name -/
+  | var {c : Code} (name : String) (v : Var scope c) : Place scope c
+  /-- a field of a structure place -/
+  | field {c d : Code} (base : Place scope c) (f : Field c d) : Place scope d
+  /-- an element of an array place, at the index an atom holds -/
+  | elem {c : Code} {n : Nat} (base : Place scope (Code.arr c n))
+      (i : Atom scope (Core.Scalar.code .usize)) : Place scope c
+
+namespace Place
+
+variable {scope : List Code}
+
+/-- The Core place. -/
+def erase {c : Code} : Place scope c → Core.Place
+  | .var _ v => .var v.idx
+  | .field base f => .field base.erase f.idx
+  | .elem base i => .index base.erase i.erase
+
+/-- The de Bruijn index of the place's variable. -/
+def root {c : Code} : Place scope c → Nat
+  | .var _ v => v.idx
+  | .field base _ => base.root
+  | .elem base _ => base.root
+
+/-- Pass the place's value in a store to `k`; an element out of range has none. -/
+def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
+  | .var _ v, s, k => k (v.get s)
+  | .field base f, s, k => base.getK s fun x => k (f.get x)
+  | .elem base i, s, k => base.getK s fun a => bind (Op.idx a (i.den s)) k
+
+/-- Pass the store with the place's value replaced by `y` to `k`, binding the variable's new value
+by a `let` that carries its name; an element out of range has none. -/
+def setK {A : Type} {c : Code} : Place scope c → Store scope → c.lean → (Store scope → Option A) →
+    Option A
+  | .var n v, s, y, k => let x := named n y; k (v.set s x)
+  | .field base f, s, y, k => base.getK s fun x => base.setK s (f.set x y) k
+  | .elem base i, s, y, k =>
+    base.getK s fun a => bind (Op.set a (i.den s) y) fun a' => base.setK s a' k
+
+end Place
+
+
 /-- The atoms passed to a call, one for each parameter code. -/
 inductive Atoms (scope : List Code) : List Code → Type 1
   /-- no atoms -/
@@ -157,6 +239,11 @@ inductive Atoms (scope : List Code) : List Code → Type 1
 def Atoms.erase {scope : List Code} {cs : List Code} : Atoms scope cs → List Core.Atom
   | .nil => []
   | .cons a rest => a.erase :: rest.erase
+
+/-- The store of the atoms' values, first atom first. -/
+def Atoms.store {scope cs : List Code} : Atoms scope cs → Store scope → Store cs
+  | .nil, _ => ()
+  | .cons a rest, s => (a.den s, rest.store s)
 
 /-- A function of the normal form, curried over its parameters' codes. -/
 def Fun : List Code → Code → Type
@@ -523,17 +610,20 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
   /-- a unary operation on a scalar -/
   | un {scope : List Code} (op : UnOp) (s : Core.Scalar) (a : Atom scope s.code) :
       Exp callees result scope (unResult op s).code
-  /-- read a variable -/
-  | read {scope : List Code} {c : Code} (v : Var scope c) : Exp callees result scope c
+  /-- read a place -/
+  | read {scope : List Code} {c : Code} (p : Place scope c) : Exp callees result scope c
+  /-- a structure or an array built from atoms -/
+  | mk {scope cs : List Code} {c : Code} (shape : Shape cs c) (args : Atoms scope cs) :
+      Exp callees result scope c
   /-- a call of a function of `callees` -/
   | call {scope : List Code} (g : Callee) (mem : g ∈ callees) (args : Atoms scope g.params) :
       Exp callees result scope g.result
   /-- `let`, whose variable has a name, or none for a temporary of the Core term -/
   | letIn {scope : List Code} {c d : Code} (name : Option String) (bound : Exp callees result scope c)
       (body : Exp callees result (c :: scope) d) : Exp callees result scope d
-  /-- assign a variable, which has a name -/
-  | assign {scope : List Code} {c : Code} (name : String) (v : Var scope c)
-      (rhs : Exp callees result scope c) : Exp callees result scope Code.unit
+  /-- assign a place -/
+  | assign {scope : List Code} {c : Code} (p : Place scope c) (rhs : Exp callees result scope c) :
+      Exp callees result scope Code.unit
   /-- run `first`, then `second` -/
   | seq {scope : List Code} {c d : Code} (first : Exp callees result scope c)
       (second : Exp callees result scope d) : Exp callees result scope d
@@ -561,10 +651,11 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
   | .atom a => .atom a.erase
   | .bin op s a b => .bin op s a.erase b.erase
   | .un op s a => .un op s a.erase
-  | .read v => .read (.var v.idx)
+  | .read p => .read p.erase
+  | .mk (c := c) _ args => .mk c.ty args.erase
   | .call g _ args => .call (.fn g.sym) g.sig args.erase
   | .letIn (c := c) _ bound body => .letIn c.ty bound.erase body.erase
-  | .assign _ v rhs => .assign (.var v.idx) rhs.erase
+  | .assign p rhs => .assign p.erase rhs.erase
   | .seq first second => .seq first.erase second.erase
   | .ite cond thenBranch elseBranch _ => .ite cond.erase thenBranch.erase elseBranch.erase
   | .ret a => .ret a.erase
@@ -576,7 +667,7 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
 each variable it carries. -/
 def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Bool
   | .letIn _ bound body, i => bound.keeps i && body.keeps (i + 1)
-  | .assign _ v rhs, i => v.idx != i && rhs.keeps i
+  | .assign p rhs, i => p.root != i && rhs.keeps i
   | .seq first second, i => first.keeps i && second.keeps i
   | .ite _ thenBranch elseBranch _, i => thenBranch.keeps i && elseBranch.keeps i
   | .loop _ vars body, i => body.keeps (i + 1) && !vars.idxs.contains i
@@ -587,7 +678,7 @@ join gives back or the loop carries among those of the scope. The denotation of 
 this fails may lose an assignment. -/
 def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .letIn _ bound body => bound.ok && body.ok
-  | .assign _ _ rhs => rhs.ok
+  | .assign _ rhs => rhs.ok
   | .seq first second => first.ok && second.ok
   | .ite _ thenBranch elseBranch join =>
     thenBranch.ok && elseBranch.ok &&
@@ -604,12 +695,12 @@ def den {A : Type} {scope : List Code} {c : Code} : Exp callees result scope c �
   | .atom a, s, k => k.next s (a.den s)
   | .bin op ty a b, s, k => binK op ty (a.den s) (b.den s) (k.next s)
   | .un op ty a, s, k => unK op ty (a.den s) (k.next s)
-  | .read v, s, k => k.next s (v.get s)
+  | .read p, s, k => p.getK s (k.next s)
+  | .mk shape args, s, k => k.next s (shape.build.apply (args.store s))
   | .call g _ args, s, k => bind (args.apply s g.fn) (k.next s)
   | .letIn name bound body, s, k =>
     bound.den s (k.withNext fun s' x => bindName name x fun y => body.den (y, s') k.under)
-  | .assign name v rhs, s, k =>
-    rhs.den s (k.withNext fun s' x => let y := named name x; k.next (v.set s' y) ())
+  | .assign p rhs, s, k => rhs.den s (k.withNext fun s' x => p.setK s' x fun s'' => k.next s'' ())
   | .seq first second, s, k => first.den s (k.withNext fun s' _ => second.den s' k)
   | .ite cond thenBranch elseBranch .copy, s, k =>
     if cond.den s = true then thenBranch.den s k else elseBranch.den s k

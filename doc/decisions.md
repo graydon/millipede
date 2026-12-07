@@ -564,8 +564,10 @@ do what a C compiler would do, and preserve modularity.
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
-- The translation covers straight-line code over scalars and `()`, `if`, loops over a range with
-  `break`, `continue` and `return`, and calls of functions that call no extern and take scalars.
+- The translation covers straight-line code over scalars, `()`, arrays of these and structures
+  of these without indices or ghost fields, with reads and assignments of fields and elements;
+  `if`; loops over a range with `break`, `continue` and `return`; and calls of functions that
+  call no extern and take such values.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
@@ -587,6 +589,14 @@ do what a C compiler would do, and preserve modularity.
   scope that the body assigns. A loop without `return` returns `Empty`, and after a loop with one
   the normal form tests whether it returned with `Loop.after`, which `vcgen` unfolds. The hand
   proof of `isqrt` in `Examples/Basic` holds of either normal form.
+- A place is a variable, a field of a place or an element of an array place. A field is a node
+  that carries the structure's projection and its update by the constructor, with the evidence
+  that Core selects and replaces the field's encoding, and a structure or array built from atoms
+  carries the constructor, curried, with the evidence that its encoding is the aggregate of its
+  parts'. The evidence holds by evaluation of the instance that `deriving Data` writes, so
+  `Eq.refl` is its proof, and the translation checks its type before the kernel does. An element
+  is read with `Op.idx` and replaced with `Op.set`, as in the normal form in `do` notation, and an
+  assignment to a field rebuilds the variable's value with the constructor.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
   usually has, it unfolded the callee's normal form first, and a function of five calls of
@@ -606,6 +616,7 @@ do what a C compiler would do, and preserve modularity.
   | 160 statements | 20 s | 21 s, `denote_eq` not proved |
   | four functions with calls | 11 s | 18 s |
   | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
+  | 40 assignments of fields and elements of a nested structure and an array | 15 s | 660 s, `denote_eq` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 

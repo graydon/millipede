@@ -168,10 +168,139 @@ theorem set_var (st : State) {i : Nat} (h : i < st.cells.length) (v : Val) :
   obtain ⟨cell, hcell⟩ := Option.isSome_iff_exists.mp (by simp [h] : st.cells[i]?.isSome)
   simp [hcell, Core.Val.set]
 
+/-- Replacing a part one step below a path replaces, at the path, the value there by that value
+with the part replaced. -/
+theorem Val.set_snoc : ∀ (v : Val) (sel : List Nat) (k : Nat) (new : Val),
+    v.set (sel ++ [k]) new = (v.get sel).bind fun w => (w.set [k] new).bind (v.set sel)
+  | v, [], k, new => by cases v.set [k] new <;> simp [Core.Val.get, Core.Val.set]
+  | .agg elems, j :: sel, k, new => by
+    simp only [List.cons_append, Core.Val.set, Core.Val.get]
+    cases elems[j]? with
+    | none => rfl
+    | some e =>
+      simp only [Val.set_snoc e sel k new]
+      cases e.get sel with
+      | none => rfl
+      | some w =>
+        simp only [Option.bind_some]
+        cases w.set [k] new <;> rfl
+  | .unit, _ :: _, _, _ | .scalar .., _ :: _, _, _ | .enum .., _ :: _, _, _ | .ref _, _ :: _, _, _
+  | .slice .., _ :: _, _, _ => rfl
+
+theorem State.get_snoc (st : State) (path : Core.Path) (k : Nat) :
+    st.get { path with sel := path.sel ++ [k] } = (st.get path).bind (·.get [k]) := by
+  simp only [State.get]
+  split <;> simp [Core.Val.get_append]
+
+theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
+    st.set { path with sel := path.sel ++ [k] } v =
+      (st.get path).bind fun w => (w.set [k] v).bind (st.set path) := by
+  simp only [State.set, State.get]
+  split
+  · rename_i cell hcell
+    simp only [Val.set_snoc]
+    cases cell.get path.sel with
+    | none => rfl
+    | some w =>
+      simp only [Option.bind_some]
+      cases w.set [k] v <;> simp [State.set, hcell]
+  · rfl
+
+theorem arr_val {c : Code} {n : Nat} (a : (Code.arr c n).lean) :
+    (Code.arr c n).val a = .agg (a.toList.map c.val) := (rfl)
+
+theorem arr_getElem? {α : Type} {n : Nat} (a : Arr α n) (i : usize) (h : i < n) :
+    a.toList[i]? = some a[i] := by simp [h]
+
+/-- Where a place's value, passed to `k`, gives an answer, Core resolves the place to a path of
+the place's variable that holds the value's encoding. -/
+theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) :
+    ∀ {A : Type} {k : c.lean → Option A} {a : A}, p.getK s k = some a →
+      ∃ path x, p.erase.resolve width st = some path ∧ st.get path = some (c.val x) ∧ k x = some a := by
+  induction p with
+  | var n v =>
+    intro A k a h
+    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
+    exact ⟨_, v.get s, resolve_var width st hlt, by rw [get_var _ hlt, hst, Var.getElem_cells], h⟩
+  | field base f ih =>
+    intro A k a h
+    obtain ⟨path, x, hr, hg, hk⟩ := ih h
+    exact ⟨{ path with sel := path.sel ++ [f.idx] }, f.get x,
+      by simp [Place.erase, Core.Place.resolve, hr], by simp [State.get_snoc, hg, f.get_val], hk⟩
+  | @elem c' n base i ih =>
+    intro A k a h
+    obtain ⟨path, arr, hr, hg, hk⟩ := ih h
+    obtain ⟨e, he, hk⟩ := Option.bind_eq_some_iff.mp hk
+    simp only [Op.idx] at he
+    split at he <;> simp only [reduceCtorEq, pure, Option.some.injEq] at he
+    rename_i hlt
+    subst he
+    rw [arr_val] at hg
+    have hi := i.evalScalar_erase width s
+    rw [← hst] at hi
+    have hlen : (Vector.toList (arr : Vector c'.lean n)).length = n := Vector.length_toList
+    have hget := arr_getElem? arr (i.den s) hlt
+    exact ⟨{ path with sel := path.sel ++ [i.den s] }, _,
+      by simp [Place.erase, Core.Place.resolve, hr, hi, hg, Core.Scalar.nat, hlen, hlt],
+      by simp [State.get_snoc, hg, Core.Val.get, hget], hk⟩
+
+/-- Where replacing a place's value by `y` in a store, and passing the store to `k`, gives an
+answer, Core resolves the place to a path, and replacing the value there by the encoding of `y`
+gives the cells of that store, which differs from the first only at the place's variable. -/
+theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) :
+    ∀ {A : Type} (y : c.lean) {k : Store scope → Option A} {a : A}, p.setK s y k = some a →
+      ∃ path s', p.erase.resolve width st = some path ∧
+        st.set path (c.val y) = some { st with cells := s'.cells } ∧
+        (∀ i, i ≠ p.root → s'.cells[i]? = s.cells[i]?) ∧ k s' = some a := by
+  induction p with
+  | var n v =>
+    intro A y k a h
+    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
+    exact ⟨_, v.set s y, resolve_var width st hlt, by rw [set_var _ hlt, hst, Var.set_cells],
+      fun i hi => by rw [Var.set_cells, List.getElem?_set_ne (Ne.symm hi : v.idx ≠ i)], h⟩
+  | field base f ih =>
+    intro A y k a h
+    obtain ⟨path, x, hr, hg, hk⟩ := base.getK_sound width hst h
+    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih (f.set x y) hk
+    rw [hr] at hr'
+    cases hr'
+    exact ⟨{ path with sel := path.sel ++ [f.idx] }, s', by simp [Place.erase, Core.Place.resolve, hr],
+      by simp [State.set_snoc, hg, f.set_val, hset], hframe, hk'⟩
+  | @elem c' n base i ih =>
+    intro A y k a h
+    obtain ⟨path, arr, hr, hg, hk⟩ := base.getK_sound width hst h
+    obtain ⟨arr', hset0, hk⟩ := Option.bind_eq_some_iff.mp hk
+    simp only [Op.set] at hset0
+    split at hset0 <;> simp only [reduceCtorEq, pure, Option.some.injEq] at hset0
+    rename_i hlt
+    subst hset0
+    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih _ hk
+    rw [hr] at hr'
+    cases hr'
+    have hi := i.evalScalar_erase width s
+    rw [← hst] at hi
+    rw [arr_val] at hg
+    rw [arr_val (c := c') (n := n) (Vector.set arr _ y hlt)] at hset
+    have hlen : (Vector.toList (arr : Vector c'.lean n)).length = n := Vector.length_toList
+    have hget := arr_getElem? arr (i.den s) hlt
+    refine ⟨{ path with sel := path.sel ++ [i.den s] }, s',
+      by simp [Place.erase, Core.Place.resolve, hr, hi, hg, Core.Scalar.nat, hlen, hlt], ?_, hframe,
+      hk'⟩
+    rw [State.set_snoc, hg, ← hset]
+    simp [Core.Val.set, hget]
+    rw [← List.map_set]
+    rfl
+
 /-- The Core values of a call's atoms. -/
 def Atoms.vals {scope cs : List Code} : Atoms scope cs → Store scope → List Val
   | .nil, _ => []
   | .cons (c := c) a rest, s => c.val (a.den s) :: rest.vals s
+
+theorem Atoms.vals_eq {scope cs : List Code} (args : Atoms scope cs) (s : Store scope) :
+    args.vals s = (args.store s).cells := by
+  induction args <;> simp_all [Atoms.vals, Atoms.store, Store.cells]
 
 theorem Atoms.mapM_eval (width : Width) {scope cs : List Code} (args : Atoms scope cs)
     (s : Store scope) : args.erase.mapM (Core.Atom.eval width s.cells) = some (args.vals s) := by
@@ -425,13 +554,16 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     obtain ⟨x, happly, hk⟩ := unK_some setting.ctx.width h
     exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
       rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
-  | read v =>
+  | read p =>
     intro _ A run st hst h
-    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
-    have hget : st.get ⟨st.cells.length - 1 - v.idx, []⟩ = some (Code.val _ (v.get run.store)) := by
-      rw [get_var _ hlt, hst, Var.getElem_cells]
-    exact ⟨.value _ st.tick, by simp only [Exp.erase, Core.Exp.eval, resolve_var _ _ hlt, hget,
-      Option.map_some], rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
+    obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound setting.ctx.width hst h
+    exact ⟨.value (Code.val _ x) st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hg], rfl,
+      run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+  | mk shape args =>
+    intro _ A run st hst h
+    exact ⟨.value (Code.val _ (shape.build.apply (args.store run.store))) st.tick,
+      by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val, Atoms.vals_eq],
+      rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | call g mem args =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := Option.bind_eq_some_iff.mp h
@@ -460,23 +592,22 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
         by simp [Outcome.pop, State.pop, hw2, State.push, hw1, State.tick],
         reach2.pop.from hframe fun i hi => by simp_all [Exp.keeps]⟩
     all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
-  | assign name v rhs ih =>
+  | assign p rhs ih =>
     intro hok A run st hst h
     simp only [Exp.ok] at hok
     obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ih hok ⟨run.store, _, run.answer⟩ st.tick hst h
-    have sub : ∀ i, (Exp.assign name v rhs).keeps i = true → rhs.keeps i = true :=
+    have sub : ∀ i, (Exp.assign p rhs).keeps i = true → rhs.keeps i = true :=
       fun i hi => by simp_all [Exp.keeps]
     cases sig
     case normal w =>
       obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
-      dsimp only at hcells hw1
-      have hlt : v.idx < st1.cells.length := by rw [hcells, Store.length_cells]; exact v.idx_lt
-      refine ⟨.value .unit { st1 with cells := st1.cells.set v.idx (Code.val _ x) },
-        by simp [Exp.erase, Core.Exp.eval, h1, resolve_var _ _ hlt, set_var _ hlt], hw1,
-        v.set s1 x, by simp [Var.set_cells, hcells, Core.Outcome.value], ?_, (), rfl, hk⟩
+      dsimp only at hcells hw1 hk
+      obtain ⟨path, s2, hr, hset, hframe2, hk2⟩ := p.setK_sound setting.ctx.width hcells x hk
+      refine ⟨.value .unit { st1 with cells := s2.cells },
+        by simp [Exp.erase, Core.Exp.eval, h1, hr, hset], hw1, s2, rfl, ?_, (), rfl, hk2⟩
       intro i hi
       simp only [Exp.keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
-      rw [Var.set_cells, List.getElem?_set_ne hi.1, hframe i hi.2]
+      rw [hframe2 i (Ne.symm hi.1), hframe i hi.2]
     all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
   | seq first second ihf ihs =>
     intro hok A run st hst h

@@ -14,8 +14,9 @@ definition. The normal form is the typed term's denotation, partially evaluated 
 denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
 term: one theorem, proved once, whose premises are the callees' agreements.
 
-The translation covers straight-line code over scalars and `()`, `if`, loops over a range, and
-calls of functions without effects whose parameters are scalars. A body with anything else fails
+The translation covers straight-line code over scalars, `()`, arrays and structures without
+indices or ghost fields, with reads and assignments of their fields and elements, `if`, loops over
+a range, and calls of functions without effects. A body with anything else fails
 to translate, and `mp def` falls back to the normal form in `do` notation and the symbolic
 evaluation of `mp_eval`.
 
@@ -54,11 +55,82 @@ def optName : Option String → Expr
   | some n => mkApp2 (.const ``Option.some [0]) (tc ``String) (mkStrLit n)
   | none => mkApp (.const ``Option.none [0]) (tc ``String)
 
-/-- The code of a type that typed terms cover: a scalar or `()`. -/
-def codeOf : MTy → MetaM Expr
+/-- The code of a type that typed terms cover: a scalar, `()`, an array of such, or a structure
+without indices or ghost fields whose fields are such. -/
+partial def codeOf : MTy → MetaM Expr
   | .unit => pure (tc ``Typed.Code.unit)
   | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
-  | _ => throwError "a typed term covers only scalars and `()`"
+  | .arr elem n => return mkApp2 (tc ``Typed.Code.arr) (← codeOf elem) (mkNatLit n)
+  | .struct head fields => do
+    unless head.indices.isEmpty do throwError "a typed term does not cover a type with indices"
+    let some info := getStructureInfo? (← getEnv) head.decl
+      | throwError "`{head.decl}` is not a structure"
+    unless info.fieldNames.size == fields.length do
+      throwError "a typed term does not cover a structure with ghost fields"
+    discard <| fields.mapM (codeOf ·.2)
+    let inst ← synthInstance (mkApp (tc ``Millipede.Data) head.type)
+    return mkApp2 (tc ``Typed.Code.mk) head.type inst
+  | _ => throwError "a typed term covers only scalars, `()`, arrays and structures"
+
+/-- The Lean type of a code that `codeOf` gives. -/
+def leanOf (c : Expr) : MetaM Expr := whnfD (mkApp (tc ``Typed.Code.lean) c)
+
+/-- `Eq.refl x` at type `α` in `Type`. -/
+def eqRefl (α x : Expr) : Expr := mkApp2 (.const ``Eq.refl [1]) α x
+
+/-- The constructor of the structure type `t`, at its arguments. -/
+def ctorOf (t : Expr) : MetaM Expr := do
+  let ctor := getStructureCtor (← getEnv) t.getAppFn.constName!
+  return mkAppN (.const ctor.name t.getAppFn.constLevels!) t.getAppArgs
+
+/-- Fail early, with `msg`, where the kernel would reject evidence that holds by evaluation. -/
+def checkEvidence (e : Expr) (msg : MessageData) : MetaM Expr := do
+  unless ← isTypeCorrect e do throwError msg
+  return e
+
+/-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
+its projection, its update and the evidence that they are Core's, which holds by evaluation. -/
+def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := do
+  let .struct head fields := ty | throwError "a field of a value that is not a structure"
+  let (c, d) := (← codeOf ty, ← codeOf fieldTy)
+  let t := head.type
+  let dLean ← leanOf d
+  let get ← withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
+  let set ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+    let args ← fields.mapM fun (f, _) => if f == fname then pure y else mkProjection x f
+    mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args.toArray)
+  let val (c x : Expr) := mkApp2 (tc ``Typed.Code.val) c x
+  let optVal := mkApp (.const ``Option [0]) (tc ``Core.Val)
+  let sel := mkApp3 (.const ``List.cons [0]) (tc ``Nat) (mkNatLit k) (mkApp (.const ``List.nil [0]) (tc ``Nat))
+  let getVal ← withLocalDeclD `x t fun x => do
+    mkLambdaFVars #[x] (eqRefl optVal (mkApp2 (tc ``Core.Val.get) (val c x) sel))
+  let setVal ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+    mkLambdaFVars #[x, y] (eqRefl optVal (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
+  checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, mkNatLit k, get, set, getVal, setVal])
+    m!"the encoding of `{head.decl}` is not its fields'"
+
+/-- The shape of a structure or an array type and the codes of its parts: its constructor,
+curried, and the evidence that its encoding is the aggregate of its parts', which holds by
+evaluation. -/
+def shapeOf (ty : MTy) : MetaM (Expr × Expr) := do
+  let c ← codeOf ty
+  let (cs, build) ← match ty with
+    | .struct head fields => do pure (← fields.mapM (codeOf ·.2), ← ctorOf head.type)
+    | .arr elem n => do
+      let d ← codeOf elem
+      let lean ← leanOf d
+      let xs := (List.range n).reverse.map Expr.bvar
+      let list := xs.foldr (mkApp3 (.const ``List.cons [0]) lean) (mkApp (.const ``List.nil [0]) lean)
+      let vec := mkApp4 (.const ``Vector.mk [0]) lean (mkNatLit n)
+        (mkApp2 (.const ``List.toArray [0]) lean list) (eqRefl (tc ``Nat) (mkNatLit n))
+      pure (List.replicate n d, (List.range n).foldl (fun b _ => .lam `x lean b .default) vec)
+    | _ => throwError "a typed term builds only structures and arrays"
+  let csE := listOf codeTy cs
+  let buildVal ← withLocalDeclD `s (mkApp (tc ``Typed.Store) csE) fun s => do
+    mkLambdaFVars #[s] (eqRefl (tc ``Core.Val) (mkApp (tc ``Core.Val.agg) (mkApp2 (tc ``Typed.Store.cells) csE s)))
+  let shape ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c, build, buildVal])
+    m!"the encoding of a {ty.display} is not its parts'"
+  return (shape, csE)
 
 /-- The number of values of a scalar on a 32-bit target, which bounds the numerals a typed term
 takes. -/
@@ -202,7 +274,7 @@ structure LoopBounds where
 /-- The variables a block assigns, by unique id and name. -/
 partial def assignedIn (b : List St) : List (Nat × String) :=
   b.flatMap fun
-    | .assign (.var id n _) _ => [(id, n.toString)]
+    | .assign p _ => [(p.root.2, p.root.1.toString)]
     | .ite _ t e => assignedIn t ++ assignedIn e
     | .loop _ _ _ _ _ _ body => assignedIn body
     | _ => []
@@ -222,6 +294,14 @@ def leaveExp (g : Env) (ctor : Name) : TM TExp := do
   let c ← mkFreshExprMVar codeTy
   return (mkApp2 (← exp ctor) g.scope c, c)
 
+/-- A place as it is written at a point of the body, with its code. -/
+abbrev PlaceAt := Env → TExp
+
+/-- The place of the field `f`, of code `d`, of the place `base`. -/
+def fieldPlace (base : PlaceAt) (f d : Expr) : PlaceAt := fun g =>
+  let (b, c) := base g
+  (mkAppN (tc ``Typed.Place.field) #[g.scope, c, d, b, f], d)
+
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
 partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
@@ -238,9 +318,22 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     trAtom g a fun g a => ite g tail (a g) [] (trExp · tail b) fun g => atomExp g (litAtom .bool 0 g)
   | .or a b =>
     trAtom g a fun g a => ite g tail (a g) [] (fun g => atomExp g (litAtom .bool 1 g)) (trExp · tail b)
-  | .read (.var id _ ty) =>
+  | .read p => trPlace g p fun g p => do
+    let (p, c) := p g
+    return (mkApp3 (← exp ``Typed.Exp.read) g.scope c p, c)
+  | .mk ty args => do
+    let (shape, cs) ← shapeOf ty
     let c ← codeOf ty
-    return (mkApp3 (← exp ``Typed.Exp.read) g.scope c (g.var (g.level id)), c)
+    trAtoms g args fun g as => do return (mkAppN (← exp ``Typed.Exp.mk) #[g.scope, cs, c, shape, as], c)
+  | .proj (.var id name ty) k fname fty => trExp g tail (.read (.field (.var id name ty) k fname fty))
+  | .proj e k fname fty => do
+    -- the value is bound to a temporary, whose field is read
+    let bound ← trExp g false e
+    let g' := g.push bound.2
+    let base : PlaceAt := fun h => (mkApp4 (tc ``Typed.Place.var) h.scope bound.2 (mkStrLit "_")
+      (h.var g.depth), bound.2)
+    let (p, c) := fieldPlace base (← fieldOf e.ty k fname fty) (← codeOf fty) g'
+    letIn g none bound (mkApp3 (← exp ``Typed.Exp.read) g'.scope c p, c)
   | .call fn (.fn _) _ args res =>
     let some (_, callee, mem) := (← read).calleeOf.find? (·.1 == fn)
       | throwError "`{fn}` is not a callee without effects"
@@ -262,6 +355,24 @@ partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp
     let bound ← trExp g false e
     let g' := g.push bound.2
     letIn g none bound (← k g' (·.varAtom g.depth))
+
+/-- Build the typed place of a place, binding its indices to atoms, as `genPlace` does. -/
+partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TExp := do
+  match p with
+  | .var id name ty =>
+    let c ← codeOf ty
+    k g fun g => (mkApp4 (tc ``Typed.Place.var) g.scope c (mkStrLit name.toString) (g.var (g.level id)), c)
+  | .field base n fname ty =>
+    let f ← fieldOf base.ty n fname ty
+    let d ← codeOf ty
+    trPlace g base fun g b => k g (fieldPlace b f d)
+  | .index base i ty =>
+    let .arr _ n := base.ty | throwError "an element of a value that is not an array"
+    unless i.ty == .usize do throwError "an index that is not a `usize`"
+    let c ← codeOf ty
+    trPlace g base fun g b => trAtom g i fun g i => k g fun g =>
+      (mkAppN (tc ``Typed.Place.elem) #[g.scope, c, mkNatLit n, (b g).1, (i g).1], c)
+  | .deref .. => throwError "a typed term does not cover a reference"
 
 /-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/
 partial def trAtoms (g : Env) (es : List Ex) (k : Env → Expr → TM TExp) : TM TExp :=
@@ -294,11 +405,11 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
 /-- The typed term of a statement other than a `let`, as `genStmt` builds its Core term. -/
 partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
   | .letDecl .. | .require .. => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
-  | .assign (.var id name ty) rhs => do
-    let (r, c) ← trExp g false rhs
-    unless c == (← codeOf ty) do throwError "an assignment of another type"
-    return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, mkStrLit name.toString,
-      g.var (g.level id), r], tc ``Typed.Code.unit)
+  | .assign p rhs => trPlace g p fun g p => do
+    let (p, c) := p g
+    let (r, c') ← trExp g false rhs
+    unless c == c' do throwError "an assignment of another type"
+    return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, p, r], tc ``Typed.Code.unit)
   | .ite c t e =>
     let copy := tail || leaves t || leaves e
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
@@ -358,7 +469,7 @@ structure Body where
   callees : Expr
   term : Expr
 
-/-- The `Typed.Callee` of a function without effects whose parameters are scalars. -/
+/-- The `Typed.Callee` of a function without effects whose parameters are passed by value. -/
 def calleeOf (decl : FnDecl) : MetaM Expr := do
   unless decl.generic.isEmpty do throwError "a typed term does not call a generic function"
   let params ← decl.params.mapM (codeOf ·.2)
@@ -408,7 +519,8 @@ def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.E
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
-  ``List.reverseAux, ``Typed.Atoms.apply]
+  ``List.reverseAux, ``Typed.Atoms.apply, ``Typed.Code.arr, ``Typed.Build, ``Typed.Build.apply,
+  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK]
 
 /-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
 denotation stays a `let`. -/

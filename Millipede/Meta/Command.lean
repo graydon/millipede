@@ -1504,8 +1504,8 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
     addEqnLemmas info.name
 
 /-- The typed term of a function's body and its normal form, when a typed term covers the body:
-a function without effects, generic parameters or a `requires` clause, over scalars, whose
-callees are such functions too. `ids` are the unique ids of the parameters. -/
+a function without effects, generic parameters or a `requires` clause, whose callees are such
+functions too. `ids` are the unique ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
   unless mp.typedTerms.get (← getOptions) && !info.effectful && !info.hasRequires &&
