@@ -532,10 +532,8 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
   obtain ⟨bytes, enc, rep⟩ : ∃ bytes, ty.encode width v = some bytes ∧
       w % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes := by
     simp only [ParamClass.wordCount, paramView, List.take_succ_cons, List.take_zero] at here
-    split at here
-    · rename_i bytes enc
-      exact ⟨bytes, enc, by simpa [← (Layout.roundTrip width _ _ _ enc).1] using here⟩
-    · cases here
+    split at here <;> try cases here
+    exact ⟨_, ‹_›, by simpa [← (Layout.roundTrip width _ _ _ ‹_›).1] using here⟩
   have word : fst.frame.slots slot = BitVec.ofNat width.bits w := at_.held 0 (by simp)
   have wSmall := at_.small w (by simp)
   have bits := at_.inv.runOk.bits

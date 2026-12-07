@@ -101,9 +101,8 @@ theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig 
       raw.world = out.world → CutTo width sig raw.results out.results →
       raw.results.length = conv.resultWords ∧ Answers run sig conv passed words mem r raw out :=
     @fun raw out rep same world cut => by
-      have len := resultRepresents_length rep.result
-      simp only [List.length_map] at len
-      have rawLen : raw.results.length = conv.resultWords := cut.1.trans len
+      have rawLen : raw.results.length = conv.resultWords :=
+        cut.1.trans ((List.length_map ..).symm.trans (resultRepresents_length rep.result))
       exact ⟨rawLen, rep, same, world, by rw [List.take_of_length_le (Nat.le_of_eq rawLen)]; exact cut⟩
   rcases hsym with rfl | rfl
   · obtain ⟨out, env, rep⟩ := callees.fns sym sig (by simp [callSites]) conv convOk passed world r
@@ -543,11 +542,9 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
         have : width.bytes = 8 := by simp [Width.bytes, bits]
         rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨-, h⟩ <;> first | simp at h | omega
       have noMask : maskOf width sig.result dsts = .skip := by
-        rw [dstsEq]
-        simp only [Convention.resultWords, hcls, ResultClass.wordCount]
+        rw [dstsEq]; simp only [Convention.resultWords, hcls, ResultClass.wordCount]
         cases hty : sig.result <;> simp only [maskOf, List.range_one, List.map]
-        rename_i s; rw [hty] at big
-        cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes, Width.bytes, bits] at big
+        have := (Scalar.bytes_le bits ‹_›).2.2; simp [hty, Ty.size, Ty.shape] at big <;> omega
       rw [hcls, hdest] at resOk
       obtain ⟨rfl, -⟩ := M.pure_ok.1 (show resultCodeOf width sig.result (.hidden bytes) dsts .none _
         = _ from resOk)
@@ -577,14 +574,10 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
           pairApart := nofun
           memApart := fun a o b p hs hd => by
             cases hs
-            have ready := ready
-            rw [hd] at ready
-            rw [t₀Same, t₀At]
             have pos : 0 < sig.result.size width := by omega
-            have eff := effectiveAddr_of_fits pos ((DestOk.room ready pos).1)
-            obtain ⟨lo', hi', -⟩ := ready.dest.fresh.2 _ rfl _ rfl pos
-            simp only [eff] at lo' hi'
-            omega } copyOk
+            obtain ⟨lo', hi', -⟩ := ready.dest.fresh.2 _ (by rw [hd]; rfl) _ rfl pos
+            simp only [effectiveAddr_ofNat (ready.dest.noWrap b p hd pos) rfl] at lo' hi'
+            rw [t₀Same, t₀At]; omega } copyOk
       exact ⟨fst₄, by rw [noMask]; exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons reach),
         stored, bs, enc⟩
     · -- the result words go to the destination
