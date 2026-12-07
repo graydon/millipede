@@ -74,11 +74,7 @@ theorem Before.stores {low : Lowered} {chk : Checked} {e : Exp} {fst fst₁ : Fl
 /-- A value of `Unit` that a source holds is `()`. -/
 theorem SrcAt.unit {homeOf : Path → Option PathHome} {src : Src} (h : SrcAt homeOf fst .unit v src) :
     v = .unit := by
-  cases src with
-  | none => exact h.2
-  | word op => simpa [Ty.admits] using h.1
-  | pair n => simp [SrcAt, Holds] at h
-  | mem a o => obtain ⟨bytes, enc, -⟩ := h; cases v <;> simp_all [Ty.encodeIn]
+  cases src <;> cases v <;> simp_all [SrcAt, Ty.admits, Holds, Ty.encodeIn]
 
 /-- An atom simulates: the code that finds it, then the copy to the destination. -/
 theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
@@ -103,8 +99,7 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   exact ⟨fst₂, found.reach.seq reach, stored⟩
 
 /-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
-theorem Scalar.size_le_64 (bits : width.bits = 64) (s : Scalar) :
-    s.size width ≤ 2 ^ 64 := by
+theorem Scalar.size_le_64 (bits : width.bits = 64) (s : Scalar) : s.size width ≤ 2 ^ 64 := by
   cases s <;> simp [Scalar.size, bits]
 
 /-- The type of a binary operation's result: `Bool` for a comparison, else the operands'. -/
@@ -145,8 +140,7 @@ theorem Holds.scalar_lt {homeOf : Path → Option PathHome} {cell : Cell} {n : N
 
 /-- An atom whose value is a scalar has a number below its type's size. -/
 theorem Inv.atom_lt (inv : Inv run scope alloc st fst) {n : Nat}
-    (value : a.eval width st.cells = some (.scalar s n)) :
-    n < s.size width := by
+    (value : a.eval width st.cells = some (.scalar s n)) : n < s.size width := by
   cases a with
   | unit | lit => simp only [Atom.eval] at value; (try split at value) <;> simp_all
   | var idx =>
@@ -315,9 +309,8 @@ theorem xor_mask {k x : Nat} (hk : k ≤ 64) (lt : x < 2 ^ k) :
   omega
 
 /-- A binary instruction whose operation gives the word `v` sets its destination to `v`. -/
-theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {t : Nat}
-    {op : Flat.BinOp} {lhs rhs : Flat.Operand} {v : Word w}
-    (h : op.eval (lhs.eval st.frame) (rhs.eval st.frame) = v) :
+theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {t : Nat} {op : Flat.BinOp}
+    {lhs rhs : Flat.Operand} {v : Word w} (h : op.eval (lhs.eval st.frame) (rhs.eval st.frame) = v) :
     Reaches ctx (.bin t op lhs rhs) st { st with frame := st.frame.set t v } :=
   h ▸ Reaches.bin st t op lhs rhs
 

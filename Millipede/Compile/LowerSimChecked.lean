@@ -45,8 +45,7 @@ structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res
 
 /-- An operand whose slot is below `r` keeps its word when a slot from `r` on is set. -/
 theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a = .slot j → j < r)
-    (le : r ≤ k) (frame : Flat.Frame 64) (v : Word 64) :
-    a.eval (frame.set k v) = a.eval frame := by
+    (le : r ≤ k) (frame : Flat.Frame 64) (v : Word 64) : a.eval (frame.set k v) = a.eval frame := by
   cases a with
   | imm _ => rfl
   | slot j => have := below j rfl; simp [Flat.Operand.eval, show j ≠ k by omega]

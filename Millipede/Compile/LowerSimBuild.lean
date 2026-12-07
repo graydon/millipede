@@ -49,8 +49,7 @@ def writeParts (width : Width) (homeOf : Path → Option PathHome) :
 zeros between. -/
 theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
     (fits : off + gap + b.length + gap' + c.length ≤ L.length)
-    (zero : ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length + gap' + c.length →
-      L[i] = 0) :
+    (zero : ∀ i (h : i < L.length), off ≤ i → i < off + gap + b.length + gap' + c.length → L[i] = 0) :
     overlay (overlay L (off + gap) b) (off + gap + b.length + gap') c =
       overlay L off (Layout.zeros gap ++ b ++ Layout.zeros gap' ++ c) := by
   apply List.ext_getElem
