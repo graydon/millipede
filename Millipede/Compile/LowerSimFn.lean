@@ -80,8 +80,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         n < s.size width := by
       generalize scope.resultTy = ty at noRef admits hw
       cases ty <;> cases v <;> simp_all [wordOf, Ty.holdsRef, Ty.admits]
-    have sBytes : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
-    have sPos : 0 < s.bytes width := by cases s <;> simp [Scalar.bytes, bytes8]
+    obtain ⟨sPos, sBytes⟩ : 0 < s.bytes width ∧ s.bytes width ≤ 8 := by
+      cases s <;> simp [Scalar.bytes, bytes8]
     have size : scope.resultTy.size width = s.bytes width := by rw [sTy]; rfl
     have one : scope.result = .words 1 (s.bytes width) := by
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [size] at * <;> first
@@ -458,9 +458,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     split at h
     · cases h
     · exact ⟨_, ‹_›, by simp⟩
-    · rename_i t ht
-      split at h
-      · exact ⟨_, ht, fun t' h' => by cases h'; simpa using ‹(t == f.sig.result) = true›⟩
+    · split at h
+      · exact ⟨_, ‹_›, fun _ h' => by cases h'; simpa using ‹(_ == f.sig.result) = true›⟩
       · cases h
   obtain ⟨borrowed, borrowOk⟩ : ∃ r, Borrow.borrowExp ctx [] [] f.body = .ok r := by
     have h := premises.checked.2
