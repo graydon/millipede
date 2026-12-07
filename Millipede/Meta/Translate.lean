@@ -3,6 +3,7 @@ module
 public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
 public meta import Millipede.Meta.Registry
+public meta import Millipede.Meta.Check
 
 /-!
 # The typed term of a body and its normal form
@@ -13,15 +14,20 @@ definition. The normal form is the typed term's denotation, partially evaluated 
 denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
 term: one theorem, proved once, whose premises are the callees' agreements.
 
-The translation covers straight-line code over scalars and `()`, `if` and calls of functions
-without effects whose parameters are scalars. A body with anything else fails to translate, and
-`mp def` falls back to the normal form in `do` notation and the symbolic evaluation of `mp_eval`.
+The translation covers straight-line code over scalars, `()`, arrays and structures without
+indices or ghost fields, with reads and assignments of their fields and elements, `if`, loops over
+a range, and calls of functions without effects. A body with anything else fails
+to translate, and `mp def` falls back to the normal form in `do` notation and the symbolic
+evaluation of `mp_eval`.
 
-An `if` with nothing after it in the function, or with a branch that always returns, copies what
-follows it into each branch, where it appears once in the normal form all the same. Any other `if`
-is a join: its branches give back its value and the variables of the scope they assign, and what
-follows runs once. A `return` inside a joined branch is not covered, nor is an accessor's
-precondition, which the normal form in `do` notation tests.
+An `if` with nothing after it in its block, or with a branch that always leaves the block by
+`return`, `break` or `continue`, copies what follows it into each branch, where it appears once in
+the normal form all the same. Any other `if` is a join: its branches give back its value and the
+variables of the scope they assign, and what follows runs once. A loop carries the variables of
+the scope its body assigns. A joined branch may `return`, and the join then gives back either
+the value returned or its own, which `Loop.afterIf` tells apart. A `break` or `continue` inside a
+joined branch is not covered. A `requires` clause or an accessor's precondition is a guard,
+which runs no code and which the normal form tests with `if`.
 -/
 
 @[expose] public meta section
@@ -51,11 +57,82 @@ def optName : Option String → Expr
   | some n => mkApp2 (.const ``Option.some [0]) (tc ``String) (mkStrLit n)
   | none => mkApp (.const ``Option.none [0]) (tc ``String)
 
-/-- The code of a type that typed terms cover: a scalar or `()`. -/
-def codeOf : MTy → MetaM Expr
+/-- The code of a type that typed terms cover: a scalar, `()`, an array of such, or a structure
+without indices or ghost fields whose fields are such. -/
+partial def codeOf : MTy → MetaM Expr
   | .unit => pure (tc ``Typed.Code.unit)
   | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
-  | _ => throwError "a typed term covers only scalars and `()`"
+  | .arr elem n => return mkApp2 (tc ``Typed.Code.arr) (← codeOf elem) (mkNatLit n)
+  | .struct head fields => do
+    unless head.indices.isEmpty do throwError "a typed term does not cover a type with indices"
+    let some info := getStructureInfo? (← getEnv) head.decl
+      | throwError "`{head.decl}` is not a structure"
+    unless info.fieldNames.size == fields.length do
+      throwError "a typed term does not cover a structure with ghost fields"
+    discard <| fields.mapM (codeOf ·.2)
+    let inst ← synthInstance (mkApp (tc ``Millipede.Data) head.type)
+    return mkApp2 (tc ``Typed.Code.mk) head.type inst
+  | _ => throwError "a typed term covers only scalars, `()`, arrays and structures"
+
+/-- The Lean type of a code that `codeOf` gives. -/
+def leanOf (c : Expr) : MetaM Expr := whnfD (mkApp (tc ``Typed.Code.lean) c)
+
+/-- `Eq.refl x` at type `α` in `Type`. -/
+def eqRefl (α x : Expr) : Expr := mkApp2 (.const ``Eq.refl [1]) α x
+
+/-- The constructor of the structure type `t`, at its arguments. -/
+def ctorOf (t : Expr) : MetaM Expr := do
+  let ctor := getStructureCtor (← getEnv) t.getAppFn.constName!
+  return mkAppN (.const ctor.name t.getAppFn.constLevels!) t.getAppArgs
+
+/-- Fail early, with `msg`, where the kernel would reject evidence that holds by evaluation. -/
+def checkEvidence (e : Expr) (msg : MessageData) : MetaM Expr := do
+  unless ← isTypeCorrect e do throwError msg
+  return e
+
+/-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
+its projection, its update and the evidence that they are Core's, which holds by evaluation. -/
+def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := do
+  let .struct head fields := ty | throwError "a field of a value that is not a structure"
+  let (c, d) := (← codeOf ty, ← codeOf fieldTy)
+  let t := head.type
+  let dLean ← leanOf d
+  let get ← withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
+  let set ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+    let args ← fields.mapM fun (f, _) => if f == fname then pure y else mkProjection x f
+    mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args.toArray)
+  let val (c x : Expr) := mkApp2 (tc ``Typed.Code.val) c x
+  let optVal := mkApp (.const ``Option [0]) (tc ``Core.Val)
+  let sel := mkApp3 (.const ``List.cons [0]) (tc ``Nat) (mkNatLit k) (mkApp (.const ``List.nil [0]) (tc ``Nat))
+  let getVal ← withLocalDeclD `x t fun x => do
+    mkLambdaFVars #[x] (eqRefl optVal (mkApp2 (tc ``Core.Val.get) (val c x) sel))
+  let setVal ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+    mkLambdaFVars #[x, y] (eqRefl optVal (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
+  checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, mkNatLit k, get, set, getVal, setVal])
+    m!"the encoding of `{head.decl}` is not its fields'"
+
+/-- The shape of a structure or an array type and the codes of its parts: its constructor,
+curried, and the evidence that its encoding is the aggregate of its parts', which holds by
+evaluation. -/
+def shapeOf (ty : MTy) : MetaM (Expr × Expr) := do
+  let c ← codeOf ty
+  let (cs, build) ← match ty with
+    | .struct head fields => do pure (← fields.mapM (codeOf ·.2), ← ctorOf head.type)
+    | .arr elem n => do
+      let d ← codeOf elem
+      let lean ← leanOf d
+      let xs := (List.range n).reverse.map Expr.bvar
+      let list := xs.foldr (mkApp3 (.const ``List.cons [0]) lean) (mkApp (.const ``List.nil [0]) lean)
+      let vec := mkApp4 (.const ``Vector.mk [0]) lean (mkNatLit n)
+        (mkApp2 (.const ``List.toArray [0]) lean list) (eqRefl (tc ``Nat) (mkNatLit n))
+      pure (List.replicate n d, (List.range n).foldl (fun b _ => .lam `x lean b .default) vec)
+    | _ => throwError "a typed term builds only structures and arrays"
+  let csE := listOf codeTy cs
+  let buildVal ← withLocalDeclD `s (mkApp (tc ``Typed.Store) csE) fun s => do
+    mkLambdaFVars #[s] (eqRefl (tc ``Core.Val) (mkApp (tc ``Core.Val.agg) (mkApp2 (tc ``Typed.Store.cells) csE s)))
+  let shape ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c, build, buildVal])
+    m!"the encoding of a {ty.display} is not its parts'"
+  return (shape, csE)
 
 /-- The number of values of a scalar on a 32-bit target, which bounds the numerals a typed term
 takes. -/
@@ -76,13 +153,15 @@ structure Ctx where
   calleeOf : List (Name × Expr × Expr)
 
 /-- The scope at one point of a body: the code of each variable by level, the scope as a list at
-each depth, the level of each variable of the program by unique id, and whether a `return` here
-leaves the function, which it does outside a joined branch. -/
+each depth, the level of each variable of the program by unique id, whether a `return` here
+leaves the function, which it does outside a joined branch, and whether a `break` or `continue`
+leaves a loop, which it does in a loop's body outside a joined branch. -/
 structure Env where
   codes : Array Expr := #[]
   scopes : Array Expr := #[listOf codeTy []]
   levels : Std.HashMap Nat Nat := {}
   canRet : Bool := true
+  canBrk : Bool := false
 
 namespace Env
 
@@ -158,41 +237,74 @@ def unify (a b : Expr) : MetaM Expr := do
   if b.isMVar then b.mvarId!.assign a; return a
   throwError "the branches of an `if` have different types"
 
-/-- The variables of `ids` in scope, assigned in a joined branch, as `Typed.Vars`. -/
-def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
+/-- The variables of `ids` in scope, which a joined branch or a loop assigns, as `Typed.Vars`, in
+the order of their levels, with their codes. -/
+def varsOf (g : Env) (ids : List (Nat × String)) : Expr × Expr :=
   let vars := ids.filterMap fun (id, n) => (g.levels.get? id).map (·, n)
   let vars := (vars.toArray.qsort (·.1 < ·.1)).toList.eraseDups
-  let (e, cs) := vars.foldr (init := (mkApp (tc ``Typed.Vars.nil) g.scope, listOf codeTy []))
+  vars.foldr (init := (mkApp (tc ``Typed.Vars.nil) g.scope, listOf codeTy []))
     fun (l, n) (rest, cs) =>
       (mkApp6 (tc ``Typed.Vars.cons) g.scope g.codes[l]! cs (mkStrLit n) (g.var l) rest,
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
-  mkApp3 (tc ``Typed.Join.vars) g.scope cs e
+
+/-- The join of the variables of `ids` in scope, of branches that may return when `returns`
+holds. -/
+def joinVars (g : Env) (ids : List (Nat × String)) (returns : Bool) : Expr :=
+  let (e, cs) := varsOf g ids
+  mkApp4 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns)
 
 /-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
-the branches join and give back the variables `assigned` names that are in scope. -/
+the branches join and give back the variables `assigned` names that are in scope, or the value a
+branch returns when `returns` holds. -/
 def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
-    (thenB elseB : Env → TM TExp) : TM TExp := do
-  let inner := if copy then g else { g with canRet := false }
+    (thenB elseB : Env → TM TExp) (returns : Bool := false) : TM TExp := do
+  let inner := if copy then g else { g with canRet := returns, canBrk := false }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
-  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
+  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned returns
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
+
+/-- The bounds of a loop at the point of the loop: its counter's first value and bound, and for a
+bound `min e n` the variable that holds `e`, at which the loop leaves. -/
+structure LoopBounds where
+  /-- the first value -/
+  lo : AtomAt
+  /-- the bound -/
+  hi : AtomAt
+  /-- the value at which the loop leaves early -/
+  stop? : Option AtomAt := none
 
 /-- The variables a block assigns, by unique id and name. -/
 partial def assignedIn (b : List St) : List (Nat × String) :=
   b.flatMap fun
-    | .assign (.var id n _) _ => [(id, n.toString)]
+    | .assign p _ => [(p.root.2, p.root.1.toString)]
     | .ite _ t e => assignedIn t ++ assignedIn e
+    | .loop _ _ _ _ _ _ body => assignedIn body
     | _ => []
 
-/-- Whether a block always ends in a `return`, so that an `if` with such a branch passes what
-follows it to the other branch alone, and copies it without doubling the normal form. -/
-partial def returns (b : List St) : Bool :=
+/-- Whether a block always ends by leaving it, with `return`, `break` or `continue`, so that an
+`if` with such a branch passes what follows it to the other branch alone, and copies it without
+doubling the normal form. -/
+partial def leaves (b : List St) : Bool :=
   match b.getLast? with
-  | some (.ret _) => true
-  | some (.ite _ t e) => returns t && returns e
+  | some (.ret _) | some .brk | some .cont => true
+  | some (.ite _ t e) => leaves t && leaves e
   | _ => false
+
+/-- `break` or `continue`, of any code. -/
+def leaveExp (g : Env) (ctor : Name) : TM TExp := do
+  unless g.canBrk do throwError "a typed term does not cover a `break` or `continue` in a joined branch"
+  let c ← mkFreshExprMVar codeTy
+  return (mkApp2 (← exp ctor) g.scope c, c)
+
+/-- A place as it is written at a point of the body, with its code. -/
+abbrev PlaceAt := Env → TExp
+
+/-- The place of the field `f`, of code `d`, of the place `base`. -/
+def fieldPlace (base : PlaceAt) (f d : Expr) : PlaceAt := fun g =>
+  let (b, c) := base g
+  (mkAppN (tc ``Typed.Place.field) #[g.scope, c, d, b, f], d)
 
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
@@ -210,9 +322,22 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     trAtom g a fun g a => ite g tail (a g) [] (trExp · tail b) fun g => atomExp g (litAtom .bool 0 g)
   | .or a b =>
     trAtom g a fun g a => ite g tail (a g) [] (fun g => atomExp g (litAtom .bool 1 g)) (trExp · tail b)
-  | .read (.var id _ ty) =>
+  | .read p => trPlace g p fun g p => do
+    let (p, c) := p g
+    return (mkApp3 (← exp ``Typed.Exp.read) g.scope c p, c)
+  | .mk ty args => do
+    let (shape, cs) ← shapeOf ty
     let c ← codeOf ty
-    return (mkApp3 (← exp ``Typed.Exp.read) g.scope c (g.var (g.level id)), c)
+    trAtoms g args fun g as => do return (mkAppN (← exp ``Typed.Exp.mk) #[g.scope, cs, c, shape, as], c)
+  | .proj (.var id name ty) k fname fty => trExp g tail (.read (.field (.var id name ty) k fname fty))
+  | .proj e k fname fty => do
+    -- the value is bound to a temporary, whose field is read
+    let bound ← trExp g false e
+    let g' := g.push bound.2
+    let base : PlaceAt := fun h => (mkApp4 (tc ``Typed.Place.var) h.scope bound.2 (mkStrLit "_")
+      (h.var g.depth), bound.2)
+    let (p, c) := fieldPlace base (← fieldOf e.ty k fname fty) (← codeOf fty) g'
+    letIn g none bound (mkApp3 (← exp ``Typed.Exp.read) g'.scope c p, c)
   | .call fn (.fn _) _ args res =>
     let some (_, callee, mem) := (← read).calleeOf.find? (·.1 == fn)
       | throwError "`{fn}` is not a callee without effects"
@@ -235,6 +360,24 @@ partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp
     let g' := g.push bound.2
     letIn g none bound (← k g' (·.varAtom g.depth))
 
+/-- Build the typed place of a place, binding its indices to atoms, as `genPlace` does. -/
+partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TExp := do
+  match p with
+  | .var id name ty =>
+    let c ← codeOf ty
+    k g fun g => (mkApp4 (tc ``Typed.Place.var) g.scope c (mkStrLit name.toString) (g.var (g.level id)), c)
+  | .field base n fname ty =>
+    let f ← fieldOf base.ty n fname ty
+    let d ← codeOf ty
+    trPlace g base fun g b => k g (fieldPlace b f d)
+  | .index base i ty =>
+    let .arr _ n := base.ty | throwError "an element of a value that is not an array"
+    unless i.ty == .usize do throwError "an index that is not a `usize`"
+    let c ← codeOf ty
+    trPlace g base fun g b => trAtom g i fun g i => k g fun g =>
+      (mkAppN (tc ``Typed.Place.elem) #[g.scope, c, mkNatLit n, (b g).1, (i g).1], c)
+  | .deref .. => throwError "a typed term does not cover a reference"
+
 /-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/
 partial def trAtoms (g : Env) (es : List Ex) (k : Env → Expr → TM TExp) : TM TExp :=
   go g es []
@@ -247,11 +390,42 @@ where
     | e :: es, as => trAtom g e fun g a => go g es (a :: as)
 end
 
+/-- The decidability of the predicate `p` at each argument, as a function of the arguments: an
+instance of its definition unfolded where `unfold?` names it, and classical where none is found,
+as the normal form in `do` notation decides it. -/
+def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
+  forallTelescope (← inferType p) fun xs _ => do
+    let prop := mkAppN p xs
+    let shown ← match unfold? with
+      | some n => deltaExpand prop (· == n)
+      | none => pure prop
+    let dec ← try synthInstance (mkApp (.const ``Decidable []) shown)
+      catch _ => pure (mkApp (.const ``Classical.propDecidable []) prop)
+    -- `id` keeps the instance's type the predicate's, which `split` needs, where the partial
+    -- evaluation unfolds the instance
+    mkLambdaFVars xs (mkApp2 (.const ``id [1]) (mkApp (.const ``Decidable []) prop) dec)
+
+/-- The obligation that the predicate `p`, decided by `dec`, holds of the atoms `args`, around
+the term `body`. -/
+def guardOn (g : Env) (p dec : Expr) (args : List TExp) (body : TExp) : TM TExp := do
+  let ofStore (f : Expr) : MetaM Expr :=
+    withLocalDeclD `s (mkApp (tc ``Typed.Store) g.scope) fun s => do
+      mkLambdaFVars #[s] (mkAppN f (args.map fun (a, c) => mkApp4 (tc ``Typed.Atom.den) g.scope c a s).toArray)
+  return (mkAppN (← exp ``Typed.Exp.guard) #[g.scope, body.2, ← ofStore p, ← ofStore dec, body.1],
+    body.2)
+
 mutual
 /-- The typed term of a block, as `genBlock` builds its Core term. -/
 partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
   | [] => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
-  | .require .. :: _ => throwError "a typed term does not cover an accessor's precondition"
+  | .require pre args :: rest => do
+    unless (← getConstInfo pre).levelParams.isEmpty do throwError "a precondition with universes"
+    let atoms ← args.mapM fun
+      | .var id _ _ => pure (g.varAtom (g.level id))
+      | .lit s n => pure (litAtom s n g)
+      | .unit => pure (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+      | _ => throwError "a typed term does not cover a precondition of an expression"
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms (← trBlock g tail rest)
   | .letDecl _ _ _ _ (.replace ..) :: _ => throwError "a typed term does not cover `replace`"
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
@@ -266,14 +440,15 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
 /-- The typed term of a statement other than a `let`, as `genStmt` builds its Core term. -/
 partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
   | .letDecl .. | .require .. => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
-  | .assign (.var id name ty) rhs => do
-    let (r, c) ← trExp g false rhs
-    unless c == (← codeOf ty) do throwError "an assignment of another type"
-    return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, mkStrLit name.toString,
-      g.var (g.level id), r], tc ``Typed.Code.unit)
+  | .assign p rhs => trPlace g p fun g p => do
+    let (p, c) := p g
+    let (r, c') ← trExp g false rhs
+    unless c == c' do throwError "an assignment of another type"
+    return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, p, r], tc ``Typed.Code.unit)
   | .ite c t e =>
-    let copy := tail || returns t || returns e
+    let copy := tail || leaves t || leaves e
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
+      (g.canRet && hasReturn (t ++ e))
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
@@ -283,7 +458,43 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
       let c ← mkFreshExprMVar codeTy
       return (mkAppN (← exp ``Typed.Exp.ret) #[g.scope, c, a.1], c)
   | .expr e => trExp g tail e
+  | .brk => leaveExp g ``Typed.Exp.brk
+  | .cont => leaveExp g ``Typed.Exp.cont
+  | loop@(.loop _ _ s lo (.minLit e _ n) _ _) =>
+    -- the bound `e` is read once, before the loop, which runs to `n` and leaves when the counter
+    -- reaches `e`, as `genStmt` builds it
+    trAtom g lo fun g lo => do
+      let bound ← trExp g false e
+      let g' := g.push bound.2
+      letIn g none bound
+        (← trLoop g' loop { lo, hi := litAtom s n, stop? := some (·.varAtom g.depth) })
+  | loop@(.loop _ _ _ lo hi _ _) =>
+    trAtom g lo fun g lo => trAtom g hi fun g hi => trLoop g loop { lo, hi }
   | _ => throwError "a typed term does not cover this statement"
+
+/-- The typed term of a loop with the bounds `bounds`. -/
+partial def trLoop (g : Env) (loop : St) (bounds : LoopBounds) : TM TExp := do
+  let .loop id name s _ _ limit body := loop | throwError "not a loop"
+  let c := mkApp (tc ``Core.Scalar.code) (toExpr s)
+  let (vars, cs) := varsOf g (assignedIn body)
+  let gb := { g.bind id c with canBrk := true }
+  let i : AtomAt := (·.varAtom g.depth)
+  let (b, d) ← trBlock gb true body
+  let (b, d) ← match bounds.stop? with
+    | none => pure (b, d)
+    | some stop => do
+      -- `let t := stop ≤ i; if t then break`, then the body
+      let boolCode := mkApp (tc ``Core.Scalar.code) (toExpr Core.Scalar.bool)
+      let test := (mkApp5 (← exp ``Typed.Exp.bin) gb.scope (toExpr Core.BinOp.le) (toExpr s)
+        (stop gb).1 (i gb).1, boolCode)
+      let gt := gb.push boolCode
+      let leave ← ite gt true (gt.varAtom gb.depth) [] (leaveExp · ``Typed.Exp.brk)
+        fun g => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+      let (guard, _) ← letIn gb none test leave
+      pure (mkAppN (← exp ``Typed.Exp.seq) #[gb.scope, tc ``Typed.Code.unit, d, guard, b], d)
+  let head := mkAppN (tc ``Typed.LoopHead.mk) #[g.scope, toExpr s, (bounds.lo g).1, (bounds.hi g).1,
+    mkNatLit limit, mkStrLit name.toString, toExpr (hasReturn body)]
+  return (mkAppN (← exp ``Typed.Exp.loop) #[g.scope, cs, d, head, vars, b], tc ``Typed.Code.unit)
 end
 
 /-- The typed term of a function's body and what its theorem names: the codes of the parameters,
@@ -294,17 +505,26 @@ structure Body where
   callees : Expr
   term : Expr
 
-/-- The `Typed.Callee` of a function without effects whose parameters are scalars. -/
+/-- The `Typed.Callee` of a function without effects whose parameters are passed by value. -/
 def calleeOf (decl : FnDecl) : MetaM Expr := do
   unless decl.generic.isEmpty do throwError "a typed term does not call a generic function"
   let params ← decl.params.mapM (codeOf ·.2)
   return mkApp5 (tc ``Typed.Callee.mk) (listOf codeTy params) (← codeOf decl.result)
     (tc decl.name) (mkStrLit decl.sym) reflTrue
 
-/-- The typed term of a body whose parameters have the unique ids `ids`, which calls the
-functions `callees`, in the order of the premises of its `DenoteEq`. -/
-def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (body : List St)
-    (callees : List Name) : MetaM Body := do
+/-- What a body's typed term is written from: the unique ids and types of its parameters, its
+result's type, its statements, its callees in the order of the premises of its `DenoteEq`, and
+its precondition when it has a `requires` clause. -/
+structure Source where
+  params : List (Nat × MTy)
+  result : MTy
+  body : List St
+  callees : List Name
+  pre? : Option Name := none
+
+/-- The typed term of a body. -/
+def translate (env : Environment) (src : Source) : MetaM Body := do
+  let { params, result, body, callees, pre? } := src
   let calleeTy := tc ``Typed.Callee
   let decls ← callees.mapM fun c => do
     let some decl := findFn? env c | throwError "`{c}` has no record"
@@ -328,7 +548,12 @@ def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (b
     let c ← codeOf ty
     codes := codes.push c
     g := g.bind id c
-  let (term, c) ← (trBlock g true body).run ctx
+  let (term, c) ← (do
+    let b ← trBlock g true body
+    let some pre := pre? | pure b
+    -- the precondition is tested first, decided as its definition unfolded is
+    let atoms := (List.range params.length).map g.varAtom
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms b).run ctx
   discard <| unify c resultCode
   let term ← instantiateMVars term
   -- the code of a branch that returns and that nothing joins with is any code
@@ -338,10 +563,15 @@ def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (b
 
 /-- The definitions that the partial evaluation of a denotation unfolds. -/
 def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.Exp.den,
+  ``Typed.Kont.body, ``Typed.Kont.under, ``Typed.Kont.withNext, ``Typed.Kont.join,
+  ``Typed.Kont.loop, ``Typed.Tuple, ``Typed.Tuple.ofStore, ``Typed.Tuple.toStore,
+  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop,
+  ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
-  ``List.reverseAux, ``Typed.Atoms.apply]
+  ``List.reverseAux, ``Typed.Atoms.apply, ``Typed.Code.arr, ``Typed.Build, ``Typed.Build.apply,
+  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK]
 
 /-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
 denotation stays a `let`. -/
@@ -356,14 +586,18 @@ def partialEval (e : Expr) : MetaM Expr := do
   withTheReader Core.Context (fun c => { c with maxRecDepth := max c.maxRecDepth 100000 }) do
     return (← dsimp e ctx).1
 
-/-- `e` with each `let y := named n x` written `let n := x`. -/
+/-- `e` with each `let y := named n x` written `let n := x`, and each `named n (fun x => b)`, the
+body of a loop, written `fun n => b`. -/
 partial def dropNamed (e : Expr) : Expr :=
   e.replace fun
     | .letE _ t v b nd => match v.getAppFnArgs with
       | (``Typed.named, #[_, .lit (.strVal n), x]) =>
         some (.letE (.mkSimple n) (dropNamed t) (dropNamed x) (dropNamed b) nd)
       | _ => none
-    | _ => none
+    | e => match e.getAppFnArgs with
+      | (``Typed.named, #[_, .lit (.strVal n), .lam _ t b bi]) =>
+        some (.lam (.mkSimple n) (dropNamed t) (dropNamed b) bi)
+      | _ => none
 
 /-- The raw literal of a `Nat` numeral `OfNat.ofNat n`. -/
 def rawNat? (e : Expr) : Option Expr :=

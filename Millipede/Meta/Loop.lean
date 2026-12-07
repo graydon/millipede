@@ -71,6 +71,21 @@ and the carried state. -/
   | .brk s' => pure (.done (none, s'))
   | .ret v s' => pure (.done (some v, s'))
 
+/-- What follows a loop whose `return` gave `r`: the function's return of the value, or `next`
+when the loop finished without one. `vcgen` splits on the two. -/
+@[spec] def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
+  match r with
+  | some v => ret v
+  | none => next
+
+/-- What follows an `if` whose branch may return: the function's return of the value `v` the
+branch returned, or `next` of the value it gave. `vcgen` splits on the two. -/
+@[spec] def afterIf {ρ β A : Type} (v : ρ ⊕ β) (ret : ρ → Option A) (next : β → Option A) :
+    Option A :=
+  match v with
+  | .inl r => ret r
+  | .inr x => next x
+
 /-- A `forIn` of `forStep` over counter values from `lo` is `iterate`. -/
 theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Option (Step ρ β)) :
     ∀ (count lo : Nat) (s : β),

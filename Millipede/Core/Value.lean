@@ -165,6 +165,12 @@ def set : Val → List Nat → Val → Option Val
     | none => none
   | _, _ :: _, _ => none
 
+/-- Selecting a path in two parts selects the second part in the value the first selects. -/
+theorem get_append : ∀ (v : Val) (a b : List Nat), v.get (a ++ b) = (v.get a).bind (·.get b)
+  | v, [], b => by simp [Val.get]
+  | v, k :: rest, b => by
+    cases v <;> simp only [List.cons_append, Val.get] <;> (try split) <;> simp [get_append]
+
 end Val
 
 /-- Whether a value is a cell of `Slots elem n`: an empty cell is `enum 0 unit` and a full cell is

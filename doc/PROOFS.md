@@ -368,12 +368,13 @@ arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of 
 `f` in every environment in which each callee `g` agrees with its own normal form, `g.Agrees`. `mp
 def` proves it as `f.denote_eq` and reports an error when it cannot.
 
-A body of straight-line code over scalars, `if`s and calls of functions that call no extern is
-proved through its typed term. `mp def` writes the term next to the Core term, in
+A body of straight-line code over scalars, `if`s, loops and calls of functions that call no extern
+is proved through its typed term. `mp def` writes the term next to the Core term, in
 `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
 denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
-term. It reads each callee only through the premise `g.Agrees`.
+term. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
+`Loop.eval_agrees`.
 
 Any other body is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
 the Core term next to the normal form one small step at a time. It takes the normal form apart into

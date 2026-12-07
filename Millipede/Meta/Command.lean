@@ -1561,16 +1561,16 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
     addEqnLemmas info.name
 
 /-- The typed term of a function's body and its normal form, when a typed term covers the body:
-a function without effects, generic parameters or a `requires` clause, over scalars, whose
-callees are such functions too. `ids` are the unique ids of the parameters. -/
+a function without effects or generic parameters, whose callees are such functions too. `ids` are the unique ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
-  unless mp.typedTerms.get (← getOptions) && !info.effectful && !info.hasRequires &&
-    info.generic.isEmpty do return none
+  unless mp.typedTerms.get (← getOptions) && !info.effectful && info.generic.isEmpty do return none
   let env ← getEnv
   tryCatchRuntimeEx (do
-      let b ← Translate.translate env (ids.zip (info.params.map (·.2))) info.result body
-        (pureCallees env info.callees)
+      let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
+      let b ← Translate.translate env
+        { params := ids.zip (info.params.map (·.2)), result := info.result, body := body,
+          callees := pureCallees env info.callees, pre? := pre? }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
       return some (b, type, value))
     fun e => do

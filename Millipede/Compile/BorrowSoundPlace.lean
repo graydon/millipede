@@ -30,12 +30,6 @@ theorem allPointBelow_iff {lvl : Nat} :
   | [] => by simp [allPointBelow]
   | v :: vs => by simp [allPointBelow, allPointBelow_iff (vs := vs)]
 
-/-- Selecting a path in two parts selects the second part in the value the first selects. -/
-theorem Val.get_append : ∀ (v : Val) (a b : List Nat), v.get (a ++ b) = (v.get a).bind (·.get b)
-  | v, [], b => by simp [Val.get]
-  | v, k :: rest, b => by
-    cases v <;> simp only [List.cons_append, Val.get] <;> (try split) <;> simp [Val.get_append]
-
 mutual
 /-- A reference that a part of a value holds is one the value holds. -/
 theorem held_get : ∀ {v : Val} {sel : List Nat} {w : Val}, v.get sel = some w →

@@ -168,10 +168,139 @@ theorem set_var (st : State) {i : Nat} (h : i < st.cells.length) (v : Val) :
   obtain ⟨cell, hcell⟩ := Option.isSome_iff_exists.mp (by simp [h] : st.cells[i]?.isSome)
   simp [hcell, Core.Val.set]
 
+/-- Replacing a part one step below a path replaces, at the path, the value there by that value
+with the part replaced. -/
+theorem Val.set_snoc : ∀ (v : Val) (sel : List Nat) (k : Nat) (new : Val),
+    v.set (sel ++ [k]) new = (v.get sel).bind fun w => (w.set [k] new).bind (v.set sel)
+  | v, [], k, new => by cases v.set [k] new <;> simp [Core.Val.get, Core.Val.set]
+  | .agg elems, j :: sel, k, new => by
+    simp only [List.cons_append, Core.Val.set, Core.Val.get]
+    cases elems[j]? with
+    | none => rfl
+    | some e =>
+      simp only [Val.set_snoc e sel k new]
+      cases e.get sel with
+      | none => rfl
+      | some w =>
+        simp only [Option.bind_some]
+        cases w.set [k] new <;> rfl
+  | .unit, _ :: _, _, _ | .scalar .., _ :: _, _, _ | .enum .., _ :: _, _, _ | .ref _, _ :: _, _, _
+  | .slice .., _ :: _, _, _ => rfl
+
+theorem State.get_snoc (st : State) (path : Core.Path) (k : Nat) :
+    st.get { path with sel := path.sel ++ [k] } = (st.get path).bind (·.get [k]) := by
+  simp only [State.get]
+  split <;> simp [Core.Val.get_append]
+
+theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
+    st.set { path with sel := path.sel ++ [k] } v =
+      (st.get path).bind fun w => (w.set [k] v).bind (st.set path) := by
+  simp only [State.set, State.get]
+  split
+  · rename_i cell hcell
+    simp only [Val.set_snoc]
+    cases cell.get path.sel with
+    | none => rfl
+    | some w =>
+      simp only [Option.bind_some]
+      cases w.set [k] v <;> simp [State.set, hcell]
+  · rfl
+
+theorem arr_val {c : Code} {n : Nat} (a : (Code.arr c n).lean) :
+    (Code.arr c n).val a = .agg (a.toList.map c.val) := (rfl)
+
+theorem arr_getElem? {α : Type} {n : Nat} (a : Arr α n) (i : usize) (h : i < n) :
+    a.toList[i]? = some a[i] := by simp [h]
+
+/-- Where a place's value, passed to `k`, gives an answer, Core resolves the place to a path of
+the place's variable that holds the value's encoding. -/
+theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) :
+    ∀ {A : Type} {k : c.lean → Option A} {a : A}, p.getK s k = some a →
+      ∃ path x, p.erase.resolve width st = some path ∧ st.get path = some (c.val x) ∧ k x = some a := by
+  induction p with
+  | var n v =>
+    intro A k a h
+    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
+    exact ⟨_, v.get s, resolve_var width st hlt, by rw [get_var _ hlt, hst, Var.getElem_cells], h⟩
+  | field base f ih =>
+    intro A k a h
+    obtain ⟨path, x, hr, hg, hk⟩ := ih h
+    exact ⟨{ path with sel := path.sel ++ [f.idx] }, f.get x,
+      by simp [Place.erase, Core.Place.resolve, hr], by simp [State.get_snoc, hg, f.get_val], hk⟩
+  | @elem c' n base i ih =>
+    intro A k a h
+    obtain ⟨path, arr, hr, hg, hk⟩ := ih h
+    obtain ⟨e, he, hk⟩ := Option.bind_eq_some_iff.mp hk
+    simp only [Op.idx] at he
+    split at he <;> simp only [reduceCtorEq, pure, Option.some.injEq] at he
+    rename_i hlt
+    subst he
+    rw [arr_val] at hg
+    have hi := i.evalScalar_erase width s
+    rw [← hst] at hi
+    have hlen : (Vector.toList (arr : Vector c'.lean n)).length = n := Vector.length_toList
+    have hget := arr_getElem? arr (i.den s) hlt
+    exact ⟨{ path with sel := path.sel ++ [i.den s] }, _,
+      by simp [Place.erase, Core.Place.resolve, hr, hi, hg, Core.Scalar.nat, hlen, hlt],
+      by simp [State.get_snoc, hg, Core.Val.get, hget], hk⟩
+
+/-- Where replacing a place's value by `y` in a store, and passing the store to `k`, gives an
+answer, Core resolves the place to a path, and replacing the value there by the encoding of `y`
+gives the cells of that store, which differs from the first only at the place's variable. -/
+theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) :
+    ∀ {A : Type} (y : c.lean) {k : Store scope → Option A} {a : A}, p.setK s y k = some a →
+      ∃ path s', p.erase.resolve width st = some path ∧
+        st.set path (c.val y) = some { st with cells := s'.cells } ∧
+        (∀ i, i ≠ p.root → s'.cells[i]? = s.cells[i]?) ∧ k s' = some a := by
+  induction p with
+  | var n v =>
+    intro A y k a h
+    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
+    exact ⟨_, v.set s y, resolve_var width st hlt, by rw [set_var _ hlt, hst, Var.set_cells],
+      fun i hi => by rw [Var.set_cells, List.getElem?_set_ne (Ne.symm hi : v.idx ≠ i)], h⟩
+  | field base f ih =>
+    intro A y k a h
+    obtain ⟨path, x, hr, hg, hk⟩ := base.getK_sound width hst h
+    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih (f.set x y) hk
+    rw [hr] at hr'
+    cases hr'
+    exact ⟨{ path with sel := path.sel ++ [f.idx] }, s', by simp [Place.erase, Core.Place.resolve, hr],
+      by simp [State.set_snoc, hg, f.set_val, hset], hframe, hk'⟩
+  | @elem c' n base i ih =>
+    intro A y k a h
+    obtain ⟨path, arr, hr, hg, hk⟩ := base.getK_sound width hst h
+    obtain ⟨arr', hset0, hk⟩ := Option.bind_eq_some_iff.mp hk
+    simp only [Op.set] at hset0
+    split at hset0 <;> simp only [reduceCtorEq, pure, Option.some.injEq] at hset0
+    rename_i hlt
+    subst hset0
+    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih _ hk
+    rw [hr] at hr'
+    cases hr'
+    have hi := i.evalScalar_erase width s
+    rw [← hst] at hi
+    rw [arr_val] at hg
+    rw [arr_val (c := c') (n := n) (Vector.set arr _ y hlt)] at hset
+    have hlen : (Vector.toList (arr : Vector c'.lean n)).length = n := Vector.length_toList
+    have hget := arr_getElem? arr (i.den s) hlt
+    refine ⟨{ path with sel := path.sel ++ [i.den s] }, s',
+      by simp [Place.erase, Core.Place.resolve, hr, hi, hg, Core.Scalar.nat, hlen, hlt], ?_, hframe,
+      hk'⟩
+    rw [State.set_snoc, hg, ← hset]
+    simp [Core.Val.set, hget]
+    rw [← List.map_set]
+    rfl
+
 /-- The Core values of a call's atoms. -/
 def Atoms.vals {scope cs : List Code} : Atoms scope cs → Store scope → List Val
   | .nil, _ => []
   | .cons (c := c) a rest, s => c.val (a.den s) :: rest.vals s
+
+theorem Atoms.vals_eq {scope cs : List Code} (args : Atoms scope cs) (s : Store scope) :
+    args.vals s = (args.store s).cells := by
+  induction args <;> simp_all [Atoms.vals, Atoms.store, Store.cells]
 
 theorem Atoms.mapM_eval (width : Width) {scope cs : List Code} (args : Atoms scope cs)
     (s : Store scope) : args.erase.mapM (Core.Atom.eval width s.cells) = some (args.vals s) := by
@@ -231,7 +360,12 @@ theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee
   | head => exact agree.1
   | tail _ _ ih => exact ih agree.2
 
-/-! ## Joins -/
+/-! ## Joins and loops -/
+
+theorem afterJoin_next {result c : Code} {A : Type} (returns : Bool) (x : c.lean)
+    (ret : result.lean → Option A) (next : c.lean → Option A) :
+    afterJoin returns (joinNext returns x) ret next = next x := by
+  cases returns <;> rfl
 
 /-- The store with the variables' values replaced by those of a tuple. -/
 def Vars.restore {scope cs : List Code} : Vars scope cs → Store cs → Store scope → Store scope
@@ -243,6 +377,22 @@ theorem Vars.unpick_eq {scope cs : List Code} {A : Type} (vars : Vars scope cs) 
   induction vars generalizing s with
   | nil => rfl
   | cons n v rest ih => exact ih p.2 _
+
+theorem Tuple.toStore_ofStore : {cs : List Code} → (s : Store cs) → toStore (ofStore s) = s
+  | [], () => rfl
+  | [_], (_, ()) => rfl
+  | _ :: _ :: _, (_, s) => congrArg (Prod.mk _) (Tuple.toStore_ofStore s)
+
+/-- Restoring the variables changes no other variable. -/
+theorem Vars.restore_other {scope cs : List Code} (vars : Vars scope cs) {i : Nat}
+    (hi : i ∉ vars.idxs) : ∀ (p : Store cs) (s : Store scope),
+      (vars.restore p s).cells[i]? = s.cells[i]? := by
+  induction vars with
+  | nil => intro _ _; rfl
+  | cons n v rest ih =>
+    intro p s
+    simp only [Vars.idxs, List.mem_cons, not_or] at hi
+    rw [Vars.restore, ih hi.2, Var.set_cells, List.getElem?_set_ne (Ne.symm hi.1)]
 
 /-- A join gives back what its branches left: restoring the variables a store `s'` holds, over a
 store `s` that differs from it only at those variables, gives `s'`. -/
@@ -263,17 +413,49 @@ theorem Vars.restore_pick {scope cs : List Code} (vars : Vars scope cs) {s' : St
     · simp only [hv, ite_false]
       exact same i (by simp [Vars.idxs, hi, Ne.symm hv])
 
-/-- A join's check gives what `restore_pick` needs: a store that keeps every variable the join does
-not give back differs from the store before the join only at those variables. -/
-theorem Vars.differ_only {scope cs : List Code} (vars : Vars scope cs) {keeps : Nat → Bool}
-    (covers : (List.range scope.length).all (fun i => vars.idxs.contains i || keeps i) = true)
-    {s s' : Store scope} (frame : ∀ i, keeps i = true → s'.cells[i]? = s.cells[i]?) :
-    ∀ i, i ∉ vars.idxs → s'.cells[i]? = s.cells[i]? := by
-  intro i hi
+/-- The variables of a store `s'` that keeps each variable `keeps` holds of, given back as a tuple
+over a store `s` that it agrees with there, give `s'`, when the variables and `keeps` cover the
+scope. -/
+theorem Vars.restore_tuple {scope cs : List Code} (vars : Vars scope cs) {keeps : Nat → Bool}
+    (covers : vars.covers keeps = true) {s s' : Store scope}
+    (frame : ∀ i, i ∉ vars.idxs → keeps i = true → s'.cells[i]? = s.cells[i]?) :
+    (vars.restore (Tuple.toStore (Tuple.ofStore (vars.pick s'))) s).cells = s'.cells := by
+  rw [Tuple.toStore_ofStore]
+  refine vars.restore_pick s fun i hi => ?_
   by_cases hlt : i < scope.length
   · have := List.all_eq_true.mp covers i (List.mem_range.mpr hlt)
-    exact frame i (by simpa [hi] using this)
+    exact frame i hi (by simpa [hi] using this)
   · simp [Store.length_cells, Nat.le_of_not_lt hlt]
+
+/-- How a Core state holds the carried state of a loop that carries `vars` from the store `s` and
+calls nothing that changes the world `world`. -/
+def Vars.frame {scope cs : List Code} (vars : Vars scope cs) (s : Store scope) (world : World) :
+    Loop.Frame (Tuple cs) :=
+  ⟨fun p => (vars.restore (Tuple.toStore p) s).cells, fun _ => world⟩
+
+theorem retStep_some {result : Code} {β : Type} {returns : Bool} {x : result.lean} {b : β}
+    {step : Loop.Step (retCode returns result).lean β} (h : retStep returns x b = some step) :
+    ∃ y, step = .ret y b ∧ (retCode returns result).val y = result.val x := by
+  cases returns
+  · cases h
+  · exact ⟨x, (Option.some.inj h).symm, rfl⟩
+
+theorem afterLoop_some {result : Code} {A : Type} {returns : Bool} {v : (retCode returns result).lean}
+    {ret : result.lean → Option A} {next : Option A} {a : A}
+    (h : afterLoop returns (some v) ret next = some a) :
+    ∃ x, (retCode returns result).val v = result.val x ∧ ret x = some a := by
+  cases returns
+  · exact (v : Empty).elim
+  · exact ⟨v, rfl, h⟩
+
+theorem afterLoop_none {result : Code} {A : Type} (returns : Bool) (ret : result.lean → Option A)
+    (next : Option A) : afterLoop returns none ret next = next := by
+  cases returns <;> rfl
+
+/-- The loop counter's number is the scalar's. -/
+theorem counter_toNat (s : Core.Scalar) (x : s.code.lean) :
+    @Scalar.toNat _ s.counter.toScalar x = s.nat x := by
+  cases s <;> rfl
 
 /-! ## The theorem -/
 
@@ -295,37 +477,70 @@ the answer. This is data. -/
 structure Ran (result : Code) (scope : List Code) (c : Code) (A : Type) where
   /-- the store the term ran on -/
   store : Store scope
-  /-- what a returned value goes on to -/
-  ret : result.lean → Option A
-  /-- what a value the term finishes with goes on to, with the store after the term -/
-  next : Store scope → c.lean → Option A
+  /-- what the term goes on to -/
+  kont : Kont result scope c A
   /-- the answer -/
   answer : A
 
-/-- A Core outcome reaches the answer of a run: it returns a value that the run's `ret` takes to
-the answer, or it finishes with a value, on the cells of a store that keeps each variable `keeps`
-names, which the run's `next` takes to the answer. -/
+/-- The continuation of `k` for a Core signal takes the store `s` to the answer `a`: the end of
+the term or a `return` with the encoding of a value, a `break`, or a `continue`. -/
+def Kont.Takes {result : Code} {scope : List Code} {c : Code} {A : Type}
+    (k : Kont result scope c A) (s : Store scope) : Signal → A → Prop
+  | .normal v, a => ∃ x, v = c.val x ∧ k.next s x = some a
+  | .ret v, a => ∃ x, v = result.val x ∧ k.ret s x = some a
+  | .brk, a => k.brk s = some a
+  | .cont, a => k.cont s = some a
+
+/-- A Core outcome reaches the answer of a run: it leaves the term on the cells of a store that
+keeps each variable `keeps` names, which the run's continuation for its signal takes to the
+answer. -/
 def Ran.Reaches {result : Code} {scope : List Code} {c : Code} {A : Type}
     (run : Ran result scope c A) (keeps : Nat → Bool) (out : Outcome) : Prop :=
-  (∃ x, out.signal = .ret (result.val x) ∧ run.ret x = some run.answer) ∨
-  ∃ (s : Store scope) (x : c.lean), out.signal = .normal (c.val x) ∧ out.state.cells = s.cells ∧
-    (∀ i, keeps i = true → s.cells[i]? = run.store.cells[i]?) ∧ run.next s x = some run.answer
+  ∃ s : Store scope, out.state.cells = s.cells ∧
+    (∀ i, keeps i = true → s.cells[i]? = run.store.cells[i]?) ∧ run.kont.Takes s out.signal run.answer
 
-theorem Ran.Reaches.mono {result : Code} {scope : List Code} {c : Code} {A : Type}
-    {run : Ran result scope c A} {keeps fewer : Nat → Bool} {out : Outcome}
-    (reach : run.Reaches keeps out) (sub : ∀ i, fewer i = true → keeps i = true) :
-    run.Reaches fewer out := by
-  rcases reach with ret | ⟨s, x, hsig, hcells, frame, hk⟩
-  · exact .inl ret
-  · exact .inr ⟨s, x, hsig, hcells, fun i hi => frame i (sub i hi), hk⟩
+variable {result : Code} {scope : List Code} {c : Code} {A : Type}
+
+/-- A run reaches an outcome from a store `s1` that agrees with its own where `keeps1` holds. -/
+theorem Ran.Reaches.from {run : Ran result scope c A} {s1 : Store scope} {keeps1 keeps2 fewer : Nat → Bool}
+    {out : Outcome} (reach : (⟨s1, run.kont, run.answer⟩ : Ran result scope c A).Reaches keeps2 out)
+    (frame : ∀ i, keeps1 i = true → s1.cells[i]? = run.store.cells[i]?)
+    (sub : ∀ i, fewer i = true → keeps1 i = true ∧ keeps2 i = true) : run.Reaches fewer out := by
+  obtain ⟨s, hc, hf, ht⟩ := reach
+  exact ⟨s, hc, fun i hi => (hf i (sub i hi).2).trans (frame i (sub i hi).1), ht⟩
+
+/-- A term that leaves before its end leaves the term around it as it is: the continuations of
+the term around it take its signal alike. -/
+theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code} {n : Store scope → d.lean → Option A}
+    {keeps fewer : Nat → Bool} {sig : Signal} {st : State}
+    (reach : (⟨run.store, run.kont.withNext n, run.answer⟩ : Ran result scope d A).Reaches keeps ⟨sig, st⟩)
+    (abrupt : ∀ v, sig ≠ .normal v) (sub : ∀ i, fewer i = true → keeps i = true) :
+    run.Reaches fewer ⟨sig, st⟩ := by
+  obtain ⟨s, hc, hf, ht⟩ := reach
+  refine ⟨s, hc, fun i hi => hf i (sub i hi), ?_⟩
+  cases sig
+  · exact absurd rfl (abrupt _)
+  all_goals exact ht
+
+/-- A run under the binder of one more variable reaches, once the binder is popped, what the run
+around it reaches. -/
+theorem Ran.Reaches.pop {run : Ran result scope c A} {d : Code} {x : d.lean} {keeps : Nat → Bool}
+    {out : Outcome}
+    (reach : (⟨(x, run.store), run.kont.under, run.answer⟩ : Ran result (d :: scope) c A).Reaches
+      keeps out) : run.Reaches (fun i => keeps (i + 1)) out.pop := by
+  obtain ⟨s, hc, hf, ht⟩ := reach
+  refine ⟨s.2, by simp [Outcome.pop, State.pop, hc, Store.cells], fun i hi => by
+    simpa [Store.cells] using hf (i + 1) hi, ?_⟩
+  obtain ⟨sig, st⟩ := out
+  cases sig <;> exact ht
 
 /-- Where the denotation of a typed term gives an answer, the Core meaning of its erasure, run on
 the cells of the store, gives an outcome that reaches the answer and leaves the world as it was.
 The proof is by induction on the term, with each callee read through its agreement. -/
-theorem Exp.sound {callees : List Callee} {result : Code} (setting : Setting callees)
-    {scope : List Code} {c : Code} (t : Exp callees result scope c) :
+theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : List Code} {c : Code}
+    (t : Exp callees result scope c) :
     t.ok = true → ∀ {A : Type} (run : Ran result scope c A) (st : State),
-      st.cells = run.store.cells → t.den run.store run.ret run.next = some run.answer →
+      st.cells = run.store.cells → t.den run.store run.kont = some run.answer →
       ∃ out, t.erase.eval setting.ctx st = some out ∧ out.state.world = st.world ∧
         run.Reaches t.keeps out := by
   induction t with
@@ -333,24 +548,27 @@ theorem Exp.sound {callees : List Callee} {result : Code} (setting : Setting cal
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (a.den run.store)) st.tick,
       by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], rfl,
-      .inr ⟨run.store, _, rfl, hst, fun _ _ => rfl, h⟩⟩
+      run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | bin op ty a b =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := binK_some setting.ctx.width h
-    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly], rfl,
-      .inr ⟨run.store, x, rfl, hst, fun _ _ => rfl, hk⟩⟩
+    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
+      rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | un op ty a =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := unK_some setting.ctx.width h
-    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly], rfl,
-      .inr ⟨run.store, x, rfl, hst, fun _ _ => rfl, hk⟩⟩
-  | read v =>
+    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
+      rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+  | read p =>
     intro _ A run st hst h
-    have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
-    have hget : st.get ⟨st.cells.length - 1 - v.idx, []⟩ = some (Code.val _ (v.get run.store)) := by
-      rw [get_var _ hlt, hst, Var.getElem_cells]
-    exact ⟨.value _ st.tick, by simp only [Exp.erase, Core.Exp.eval, resolve_var _ _ hlt, hget,
-      Option.map_some], rfl, .inr ⟨run.store, _, rfl, hst, fun _ _ => rfl, h⟩⟩
+    obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound setting.ctx.width hst h
+    exact ⟨.value (Code.val _ x) st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hg], rfl,
+      run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+  | mk shape args =>
+    intro _ A run st hst h
+    exact ⟨.value (Code.val _ (shape.build.apply (args.store run.store))) st.tick,
+      by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val, Atoms.vals_eq],
+      rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | call g mem args =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := Option.bind_eq_some_iff.mp h
@@ -361,130 +579,181 @@ theorem Exp.sound {callees : List Callee} {result : Code} (setting : Setting cal
       simp [Exp.erase, Core.Exp.eval, Callee.sig, Atoms.mapM_eval, hst,
         args.passArgs _ g.byValueParams, Core.Ctx.call, hm, Data.callResult,
         args.writeBack _ g.byValueParams, Core.Outcome.value]
-    exact ⟨_, heval, rfl, .inr ⟨run.store, x, rfl, hst, fun _ _ => rfl, hk⟩⟩
+    exact ⟨_, heval, rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | letIn name bound body ihb ihbody =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
-    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihb hok.1 ⟨run.store, run.ret, fun s' x =>
-      bindName name x fun y => body.den (y, s') run.ret fun s'' z => run.next s''.2 z,
-      run.answer⟩ st.tick hst h
-    rcases reach1 with ⟨x, hsig, hkr⟩ | ⟨s1, x, hsig, hcells, hframe, hk⟩
-    · simp only at hsig
-      subst hsig
-      exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, .inl ⟨x, rfl, hkr⟩⟩
-    · simp only at hsig hcells hw1
-      subst hsig
-      dsimp only at hk
+    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihb hok.1 ⟨run.store, _, run.answer⟩ st.tick hst h
+    have sub : ∀ i, (Exp.letIn name bound body).keeps i = true → bound.keeps i = true :=
+      fun i hi => by simp_all [Exp.keeps]
+    cases sig
+    case normal v =>
+      obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
+      dsimp only [Kont.withNext] at hk hcells hw1
       rw [bindName_eq] at hk
-      obtain ⟨out2, h2, hw2, reach2⟩ := ihbody hok.2 ⟨(x, s1), run.ret, _, run.answer⟩
+      obtain ⟨out2, h2, hw2, reach2⟩ := ihbody hok.2 ⟨(x, s1), run.kont.under, run.answer⟩
         (st1.push (Code.val _ x)) (by simp [State.push, hcells, Store.cells]) hk
-      refine ⟨out2.pop, by simp [Exp.erase, Core.Exp.eval, h1, h2],
-        by simp [Outcome.pop, State.pop, hw2, State.push, hw1, State.tick], ?_⟩
-      rcases reach2 with ⟨y, hsig2, hkr2⟩ | ⟨s2, y, hsig2, hcells2, hframe2, hk2⟩
-      · exact .inl ⟨y, hsig2, hkr2⟩
-      · refine .inr ⟨s2.2, y, hsig2, by simp [Outcome.pop, State.pop, hcells2, Store.cells], ?_,
-          hk2⟩
-        intro i hi
-        simp only [Exp.keeps, Bool.and_eq_true] at hi
-        have := hframe2 (i + 1) hi.2
-        simp only [Store.cells, List.getElem?_cons_succ] at this
-        rw [this, hframe i hi.1]
-  | assign name v rhs ih =>
+      exact ⟨out2.pop, by simp [Exp.erase, Core.Exp.eval, h1, h2],
+        by simp [Outcome.pop, State.pop, hw2, State.push, hw1, State.tick],
+        reach2.pop.from hframe fun i hi => by simp_all [Exp.keeps]⟩
+    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
+  | assign p rhs ih =>
     intro hok A run st hst h
     simp only [Exp.ok] at hok
-    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ih hok ⟨run.store, run.ret, fun s' x =>
-      let y := named name x; run.next (v.set s' y) (), run.answer⟩ st.tick hst h
-    rcases reach1 with ⟨x, hsig, hkr⟩ | ⟨s1, x, hsig, hcells, hframe, hk⟩
-    · simp only at hsig
-      subst hsig
-      exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, .inl ⟨x, rfl, hkr⟩⟩
-    · simp only at hsig hcells hw1
-      subst hsig
-      have hlt : v.idx < st1.cells.length := by rw [hcells, Store.length_cells]; exact v.idx_lt
-      refine ⟨.value .unit { st1 with cells := st1.cells.set v.idx (Code.val _ x) },
-        by simp [Exp.erase, Core.Exp.eval, h1, resolve_var _ _ hlt, set_var _ hlt],
-        hw1, .inr ⟨v.set s1 x, (), rfl, by simp [Var.set_cells, hcells, Core.Outcome.value], ?_,
-          hk⟩⟩
+    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ih hok ⟨run.store, _, run.answer⟩ st.tick hst h
+    have sub : ∀ i, (Exp.assign p rhs).keeps i = true → rhs.keeps i = true :=
+      fun i hi => by simp_all [Exp.keeps]
+    cases sig
+    case normal w =>
+      obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
+      dsimp only at hcells hw1 hk
+      obtain ⟨path, s2, hr, hset, hframe2, hk2⟩ := p.setK_sound setting.ctx.width hcells x hk
+      refine ⟨.value .unit { st1 with cells := s2.cells },
+        by simp [Exp.erase, Core.Exp.eval, h1, hr, hset], hw1, s2, rfl, ?_, (), rfl, hk2⟩
       intro i hi
       simp only [Exp.keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
-      rw [Var.set_cells, List.getElem?_set_ne hi.1, hframe i hi.2]
+      rw [hframe2 i (Ne.symm hi.1), hframe i hi.2]
+    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
   | seq first second ihf ihs =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
-    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihf hok.1 ⟨run.store, run.ret, fun s' _ =>
-      second.den s' run.ret run.next, run.answer⟩ st.tick hst h
-    rcases reach1 with ⟨x, hsig, hkr⟩ | ⟨s1, x, hsig, hcells, hframe, hk⟩
-    · simp only at hsig
-      subst hsig
-      exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, .inl ⟨x, rfl, hkr⟩⟩
-    · simp only at hsig hcells hw1
-      subst hsig
-      obtain ⟨out2, h2, hw2, reach2⟩ := ihs hok.2 ⟨s1, run.ret, run.next, run.answer⟩ st1
-        hcells hk
-      refine ⟨out2, by simp [Exp.erase, Core.Exp.eval, h1, h2], hw2.trans hw1, ?_⟩
-      rcases reach2 with ret | ⟨s2, y, hsig2, hcells2, hframe2, hk2⟩
-      · exact .inl ret
-      · refine .inr ⟨s2, y, hsig2, hcells2, fun i hi => ?_, hk2⟩
-        simp only [Exp.keeps, Bool.and_eq_true] at hi
-        rw [hframe2 i hi.2, hframe i hi.1]
+    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihf hok.1 ⟨run.store, _, run.answer⟩ st.tick hst h
+    have sub : ∀ i, (Exp.seq first second).keeps i = true → first.keeps i = true :=
+      fun i hi => by simp_all [Exp.keeps]
+    cases sig
+    case normal w =>
+      obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
+      obtain ⟨out2, h2, hw2, reach2⟩ := ihs hok.2 ⟨s1, run.kont, run.answer⟩ st1 hcells hk
+      exact ⟨out2, by simp [Exp.erase, Core.Exp.eval, h1, h2], hw2.trans hw1,
+        reach2.from hframe fun i hi => by simp_all [Exp.keeps]⟩
+    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
   | @ite scope c cond thenB elseB join iht ihe =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
     obtain ⟨⟨hokt, hoke⟩, hjoin⟩ := hok
     have hcond := cond.evalScalar_erase setting.ctx.width run.store
     rw [← hst] at hcond
-    have keepsThen : ∀ i, (Exp.ite cond thenB elseB join).keeps i = true → thenB.keeps i = true :=
-      fun i hi => by simp only [Exp.keeps, Bool.and_eq_true] at hi; exact hi.1
-    have keepsElse : ∀ i, (Exp.ite cond thenB elseB join).keeps i = true → elseB.keeps i = true :=
-      fun i hi => by simp only [Exp.keeps, Bool.and_eq_true] at hi; exact hi.2
     cases join with
     | copy =>
       simp only [Exp.den] at h
       cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at h
       · obtain ⟨out, he, hw, reach⟩ := ihe hoke run st.tick hst h
         exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          reach.mono keepsElse⟩
+          reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
       · obtain ⟨out, he, hw, reach⟩ := iht hokt run st.tick hst h
         exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          reach.mono keepsThen⟩
-    | vars vars =>
+          reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
+    | vars vars returns =>
       simp only [Exp.den] at h
       obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
       rw [Vars.unpick_eq] at hrest
       simp only at hjoin
       -- the branch taken finishes with the value and the store the join gives back
       have joined : ∀ {branch : Exp callees result scope c} {out : Outcome},
-          (∀ i, (Exp.ite cond thenB elseB (.vars vars)).keeps i = true → branch.keeps i = true) →
-          (∀ i, i < scope.length → vars.idxs.contains i = false → branch.keeps i = true) →
-          (⟨run.store, fun _ => none, fun s' x => pure (x, vars.pick s'), p⟩ :
-            Ran result scope c (c.lean × Store _)).Reaches branch.keeps out →
-          run.Reaches (Exp.ite cond thenB elseB (.vars vars)).keeps out := by
-        intro branch out sub covered reach
-        rcases reach with ⟨x, _, hkr⟩ | ⟨s1, x, hsig, hcells, hframe, hk⟩
-        · cases hkr
-        · cases hk
-          have same := vars.restore_pick run.store (vars.differ_only (keeps := branch.keeps)
-            (List.all_eq_true.mpr fun i hi => by
-              cases hc : vars.idxs.contains i
-              · simpa using covered i (List.mem_range.mp hi) hc
-              · rfl) hframe)
-          exact .inr ⟨_, x, hsig, hcells.trans same.symm, fun i hi => by
-            rw [same]; exact hframe i (sub i hi), hrest⟩
+          (∀ i, (Exp.ite cond thenB elseB (.vars vars returns)).keeps i = true →
+            branch.keeps i = true) →
+          (∀ i, (thenB.keeps i && elseB.keeps i) = true → branch.keeps i = true) →
+          (⟨run.store, Kont.join vars returns, p⟩ : Ran result scope c _).Reaches branch.keeps out →
+          run.Reaches (Exp.ite cond thenB elseB (.vars vars returns)).keeps out := by
+        rintro branch ⟨sig, stO⟩ sub covered ⟨s1, hcells, hframe, ht⟩
+        have same := vars.restore_tuple hjoin fun i _ hi => hframe i (covered i hi)
+        cases sig <;> simp only [Kont.Takes, Kont.join, reduceCtorEq, and_false, exists_false] at ht
+        · obtain ⟨x, hx, hk⟩ := ht
+          cases hk
+          rw [afterJoin_next] at hrest
+          exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
+            x, hx, hrest⟩
+        · obtain ⟨x, hx, hk⟩ := ht
+          cases returns <;> simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hk
+          subst hk
+          exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
+            x, hx, hrest⟩
       cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at hp
-      · obtain ⟨out, he, hw, reach⟩ := ihe hoke ⟨run.store, _, _, p⟩ st.tick hst hp
-        refine ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          joined keepsElse (fun i hi hc => ?_) reach⟩
-        have := List.all_eq_true.mp hjoin i (List.mem_range.mpr hi)
-        simp_all
-      · obtain ⟨out, he, hw, reach⟩ := iht hokt ⟨run.store, _, _, p⟩ st.tick hst hp
-        refine ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          joined keepsThen (fun i hi hc => ?_) reach⟩
-        have := List.all_eq_true.mp hjoin i (List.mem_range.mpr hi)
-        simp_all
+      · obtain ⟨out, he, hw, reach⟩ := ihe hoke ⟨run.store, _, p⟩ st.tick hst hp
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
+          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all) reach⟩
+      · obtain ⟨out, he, hw, reach⟩ := iht hokt ⟨run.store, _, p⟩ st.tick hst hp
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
+          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all) reach⟩
   | ret a =>
     intro _ A run st hst h
     exact ⟨⟨.ret (Code.val _ (a.den run.store)), st.tick⟩,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], rfl, .inl ⟨_, rfl, h⟩⟩
+      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], rfl, run.store, hst,
+      fun _ _ => rfl, _, rfl, h⟩
+  | brk =>
+    intro _ A run st hst h
+    exact ⟨⟨.brk, st.tick⟩, rfl, rfl, run.store, hst, fun _ _ => rfl, h⟩
+  | cont =>
+    intro _ A run st hst h
+    exact ⟨⟨.cont, st.tick⟩, rfl, rfl, run.store, hst, fun _ _ => rfl, h⟩
+  | guard pre dec body ih =>
+    intro hok A run st hst h
+    simp only [Exp.den] at h
+    split at h
+    · exact ih hok run st hst h
+    · cases h
+  | @loop scope cs d head vars body ih =>
+    intro hok A run st hst h
+    simp only [Exp.ok, Bool.and_eq_true] at hok
+    simp only [Exp.den] at h
+    obtain ⟨⟨ret?, p⟩, hrun, hafter⟩ := Option.bind_eq_some_iff.mp h
+    rw [Vars.unpick_eq] at hafter
+    have agrees : @Loop.Agrees _ _ _ head.ty.counter (retCode head.returns result).data
+        ⟨setting.ctx, head.ty, head.lo.erase, head.hi.erase, body.erase⟩ st
+        (vars.frame run.store st.world)
+        ⟨⟨head.lo.den run.store, head.hi.den run.store⟩, head.limit,
+          Tuple.ofStore (vars.pick run.store), named head.name fun i p =>
+            vars.unpick (Tuple.toStore p) run.store fun s' =>
+              body.den (i, s') (Kont.loop vars head.returns)⟩ := by
+      refine @Loop.Agrees.mk _ _ _ head.ty.counter (retCode head.returns result).data _ _ _ _ ?_ ?_ ?_ ⟨?_, rfl⟩
+      · simp [hst, Atom.evalScalar_erase, counter_toNat]
+      · simp [hst, Atom.evalScalar_erase, counter_toNat]
+      · -- an iteration of the body: its outcome is a step with the variables it leaves
+        intro x p st' _ _ hold step hstep
+        simp only [named, Vars.unpick_eq] at hstep
+        obtain ⟨out, he, hw, s2, hc2, hf2, ht⟩ := ih hok.1 ⟨(x, _), Kont.loop vars head.returns, step⟩
+          (st'.push (.scalar head.ty (@Scalar.toNat _ head.ty.counter.toScalar x)))
+          (by simp [State.push, Store.cells, hold.1, Vars.frame, scalar_val, counter_toNat]) hstep
+        have hcells : (vars.frame run.store st.world).cellsOf (Tuple.ofStore (vars.pick s2.2)) =
+            s2.2.cells :=
+          vars.restore_tuple hok.2 fun i hi hk => by
+            have := hf2 (i + 1) hk
+            simp only [Store.cells, List.getElem?_cons_succ] at this
+            rw [this, vars.restore_other hi]
+        have hpop : out.pop.state.cells = s2.2.cells := by
+          simp [Outcome.pop, State.pop, hc2, Store.cells]
+        have hworld : out.pop.state.world = st.world := by
+          simp [Outcome.pop, State.pop, hw, State.push, hold.2, Vars.frame]
+        dsimp only
+        rw [he, Option.map_some]
+        obtain ⟨sig, stE⟩ := out
+        cases sig <;> simp only [Kont.Takes, Kont.loop] at ht
+        · obtain ⟨_, _, hk⟩ := ht
+          obtain rfl := Option.some.inj hk
+          exact ⟨hpop.trans hcells.symm, hworld⟩
+        · obtain rfl := Option.some.inj ht
+          exact ⟨hpop.trans hcells.symm, hworld⟩
+        · obtain rfl := Option.some.inj ht
+          exact ⟨hpop.trans hcells.symm, hworld⟩
+        · obtain ⟨_, rfl, hk⟩ := ht
+          obtain ⟨y, rfl, hy⟩ := retStep_some hk
+          exact ⟨hy.symm, hpop.trans hcells.symm, hworld⟩
+      · simp only [Vars.frame, Tuple.toStore_ofStore, vars.restore_pick run.store fun _ _ => rfl, hst]
+    have exit := @Loop.eval_agrees _ _ _ head.ty.counter (retCode head.returns result).data _ _ _ _ _
+      agrees hrun
+    -- after the loop, the store holds the carried variables it ended with
+    have frameAfter : ∀ i, (Exp.loop head vars body).keeps i = true →
+        (vars.restore (Tuple.toStore p) run.store).cells[i]? = run.store.cells[i]? := fun i hi =>
+      vars.restore_other (by simp_all [Exp.keeps]) _ _
+    cases ret? with
+    | none =>
+      obtain ⟨stE, he, hold⟩ := exit
+      rw [afterLoop_none] at hafter
+      exact ⟨_, he, hold.2, _, hold.1, frameAfter, (), rfl, hafter⟩
+    | some v =>
+      obtain ⟨stE, he, hold⟩ := exit
+      obtain ⟨x, hx, hk⟩ := afterLoop_some hafter
+      exact ⟨_, he, hold.2, _, hold.1, frameAfter, x, hx, hk⟩
 
 /-! ## Functions -/
 
@@ -546,11 +815,14 @@ theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting ca
   have hlen : fn.sig.params.length = s.cells.reverse.length := by
     simp [erases.sig, Store.length_cells]
   obtain ⟨out, heval, hw, reach⟩ := body.sound setting erases.joins
-    ⟨s, pure, fun _ x => pure x, answer⟩ ⟨s.cells, world, 0⟩ rfl hans
+    ⟨s, Kont.body result _, answer⟩ ⟨s.cells, world, 0⟩ rfl hans
   rw [hans]
   simp only [Core.Fn.meaning, entryCells_byValue _ _ 0 hlen hbv, List.reverse_reverse,
     List.reverse_nil, List.append_nil, erases.erasure, heval, finalValues_byValue _ _ 0 hbv]
-  rcases reach with ⟨x, hsig, hx⟩ | ⟨_, x, hsig, _, _, hx⟩ <;> cases hx <;>
-    simp [hsig, Core.Signal.result, hw, Data.callResult]
+  obtain ⟨_, _, _, ht⟩ := reach
+  cases hsig : out.signal <;> rw [hsig] at ht <;> simp only [Kont.Takes, Kont.body] at ht
+  all_goals first
+    | (obtain ⟨x, rfl, hx⟩ := ht; cases hx; simp [Core.Signal.result, hw, Data.callResult])
+    | cases ht
 
 end Millipede.Typed

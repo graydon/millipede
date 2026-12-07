@@ -564,18 +564,47 @@ do what a C compiler would do, and preserve modularity.
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
-- The translation's first stage covers straight-line code over scalars and `()`, `if`, and calls
-  of functions that call no extern and take scalars. `Millipede/Translate/Term.lean` defines the
-  typed term, its erasure and its denotation, and `Millipede/Translate/Sound.lean` proves
-  `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean` writes a body's typed term and
-  partially evaluates its denotation with `dsimp`. A body with anything else, a `requires`
-  clause, generic parameters, an accessor's precondition or a `return` inside a joined branch
-  falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false`
-  forces the fallback, so the two can be compared.
-- An `if` copies what follows it into both branches when nothing follows it in the function or
-  when one branch always returns, since what follows then appears once in the normal form. Any
-  other `if` joins: its branches give back the variables they assign, and the kernel checks
-  `Exp.ok`, that the join names every variable of the scope that a branch assigns.
+- The translation covers straight-line code over scalars, `()`, arrays of these and structures
+  of these without indices or ghost fields, with reads and assignments of fields and elements;
+  `if`; loops over a range with `break`, `continue` and `return`; and calls of functions that
+  call no extern and take such values.
+  `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
+  `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
+  writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
+  anything else, generic parameters, an accessor's precondition over an expression other than a
+  variable or numeral, or a `break` or `continue` inside a joined branch falls back to the normal form in `do`
+  notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
+  compared.
+- An `if` copies what follows it into both branches when nothing follows it in its block or when
+  one branch always leaves the block by `return`, `break` or `continue`, since what follows then
+  appears once in the normal form. Any other `if` joins: its branches give back the variables they
+  assign as a tuple, and the kernel checks `Exp.ok`, that the join names every variable of the
+  scope that a branch assigns. A join whose branch may `return` gives back either the value
+  returned or the branch's own, with the variables, and what follows tells them apart with
+  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above.
+- A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
+  since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
+  normal form in `do` notation tests a `requires` clause. The test is decided by the instance of
+  the predicate's definition unfolded, or classically where there is none, wrapped in `id` at the
+  predicate's own type, because the partial evaluation unfolds the instance and `split` matches
+  the instance's type against the test.
+- A typed term goes on through four continuations, for a `return`, a `break`, a `continue` and
+  the end of the term, and each takes the store where the term leaves. A loop carries the
+  variables of the scope that its body assigns, as a tuple in the order they are declared, and
+  its denotation is `Loop.run` over that tuple, whose iterations end in the steps that the
+  continuations of the body give. So the loop case of `Typed.Exp.sound` is `Loop.eval_agrees`
+  once, and the kernel checks with `Exp.ok` that the carried variables name every variable of the
+  scope that the body assigns. A loop without `return` returns `Empty`, and after a loop with one
+  the normal form tests whether it returned with `Loop.after`, which `vcgen` unfolds. The hand
+  proof of `isqrt` in `Examples/Basic` holds of either normal form.
+- A place is a variable, a field of a place or an element of an array place. A field is a node
+  that carries the structure's projection and its update by the constructor, with the evidence
+  that Core selects and replaces the field's encoding, and a structure or array built from atoms
+  carries the constructor, curried, with the evidence that its encoding is the aggregate of its
+  parts'. The evidence holds by evaluation of the instance that `deriving Data` writes, so
+  `Eq.refl` is its proof, and the translation checks its type before the kernel does. An element
+  is read with `Op.idx` and replaced with `Op.set`, as in the normal form in `do` notation, and an
+  assignment to a field rebuilds the variable's value with the constructor.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
   usually has, it unfolded the callee's normal form first, and a function of five calls of
@@ -594,12 +623,18 @@ do what a C compiler would do, and preserve modularity.
   | 40 statements, 10 `if`s | 5.8 s | not measured |
   | 160 statements | 20 s | 21 s, `denote_eq` not proved |
   | four functions with calls | 11 s | 18 s |
+  | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
+  | 40 assignments of fields and elements of a nested structure and an array | 15 s | 660 s, `denote_eq` not proved |
+  | effects: 5 `if`s in sequence, each calling an extern | falls back | 55 s, `denote_eq` not proved, `f.spec` proved |
+  | effects: 10 `if`s in sequence, each calling an extern | falls back | 109 s, neither `denote_eq` nor `f.spec` proved, out of heartbeats |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
-  statements they take 0.6 s and 0.9 s.
+  statements they take 0.6 s and 0.9 s. The specification fails on both normal forms for a
+  function with two loops in sequence, so the row with loops proves `denote_eq` and not the
+  specification.
 - `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
   `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
   `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is
