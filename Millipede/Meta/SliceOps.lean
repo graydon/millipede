@@ -27,6 +27,9 @@ Each partial operation here is tagged `@[spec]`, as those of `Millipede.Op` are,
 
 namespace Millipede
 
+/-- `sizeMax` as its numeral, which `grind` reads the bounds of slices and windows with. -/
+@[grind =] theorem sizeMax_eq : sizeMax = 4294967295 := rfl
+
 /-- The elements a slice views, at most `sizeMax` of them. This is data, with the bound as a
 proof. -/
 structure Slice (α : Type) where
@@ -44,6 +47,9 @@ abbrev len {α : Type} (s : Slice α) : Nat := s.toList.length
 
 instance {α : Type} : GetElem (Slice α) Nat α fun s i => i < s.len where
   getElem s i h := s.toList[i]
+
+@[simp] theorem getElem_eq {α : Type} (s : Slice α) (i : Nat) (h : i < s.len) :
+    s[i] = s.toList[i] := rfl
 
 /-- The elements of an exclusive slice parameter as the array the body writes. -/
 def toVector {α : Type} (s : Slice α) : Arr α s.len := ⟨s.toList.toArray, by simp⟩
@@ -88,6 +94,9 @@ instance {lo₀ hi₀ : Nat} : Data (Window lo₀ hi₀) :=
 starts from. -/
 def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
   ⟨w.lo, w.hi, by grind⟩
+
+@[simp] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
+@[simp] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
 
 /-- The elements of `d` that a window over it views. -/
 abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
@@ -141,10 +150,14 @@ theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice α} {lo
   unfold sliceArr
   by_cases h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax <;> simp [h, throw, throwThe, MonadExceptOf.throw]
 
+/-- A read of a slice gives `c` when the list holds `c` at the index, stated with `getElem?` so that
+the fact names no proof of the bound, and `simp` reads the index of a slice of a slice as an index
+of the list it was cut from. -/
 theorem sidx_eq_some {α : Type} {s : Slice α} {i : usize} {c : α} :
-    sidx s i = some c ↔ ∃ h : i < s.len, s.toList[i] = c := by
+    sidx s i = some c ↔ s.toList[i]? = some c := by
   unfold sidx
-  by_cases h : i < s.len <;> simp [h, throw, throwThe, MonadExceptOf.throw]; rfl
+  by_cases h : i < s.len <;> simp_all [throw, throwThe, MonadExceptOf.throw, Slice.len]
+  exact fun h' => absurd h' (Nat.not_lt.mpr h)
 
 theorem splice_eq_some {α : Type} {n m : Nat} {a c : Arr α n} {lo hi : usize} {new : Arr α m} :
     splice a lo hi new = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo,

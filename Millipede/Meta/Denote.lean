@@ -192,10 +192,10 @@ partial def instantiateCalls : TacticM Unit := withMainContext do
     let call := mkIdent `__mp_call
     evalTactic (← `(tactic| have $call:ident := fun w =>
       $agreementStx $args* w (Option.isSome_iff_exists.mpr ⟨$value, $fact⟩)))
-    evalTactic (← `(tactic| simp only [$fact:term, $(← simpArgs #[``Option.map_some,
+    evalTactic (← `(tactic| simp only [$fact:term, $(← simpArgs (#[``Option.map_some,
       ``Option.isSome_some, ``Millipede.Data.callResult, ``Millipede.Data.toVal_u64,
       ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize,
-      ``Millipede.Data.toVal_unit]),*] at $call:ident))
+      ``Millipede.Data.toVal_unit] ++ sliceValLemmas)),*] at $call:ident))
     replaceMainGoal [← (← getMainGoal).clear decl.fvarId]
     -- the next call, in the context that now has this one's agreement
     return ← instantiateCalls

@@ -99,7 +99,15 @@ def nfWindow (lo hi : Term) : MetaM Term := `((← Millipede.Window.mk? $lo $hi)
 the proof of `f.denote_eq` uses with those of the other operations. -/
 def sliceNfLemmas : Array Name :=
   #[``Millipede.Op.slice_eq_some, ``Millipede.Op.sliceArr_eq_some, ``Millipede.Op.sidx_eq_some,
-    ``Millipede.Op.splice_eq_some]
+    ``Millipede.Op.splice_eq_some, ``Nat.add_zero,
+    ``List.getElem?_take, ``List.getElem?_drop, ``Millipede.Slice.len]
+
+/-- The lemmas that encode slices and windows as Core values, in the form the evaluation of a Core
+term gives them, which the agreement of a call is read with. -/
+def sliceValLemmas : Array Name :=
+  #[``Millipede.Data.toVal_slice, ``Millipede.Data.toVal_window, ``List.map_take, ``List.map_drop,
+    ``Millipede.Data.toVal, ``Millipede.Core.Val.u64, ``Millipede.Core.Val.u8,
+    ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat, ``Nat.reduceMod, ``Nat.reducePow]
 
 /-! ## Checks -/
 
@@ -275,7 +283,10 @@ def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Te
   let rec go : List (Name × MTy) → List Term → SliceM (List Term)
     | (d, .slice false _) :: (_, .ref true (.window d')) :: ps, a :: as => do
       unless d == d' do return a :: (← go ps as)
-      let `(&mut $c:ident) := a
+      let a' : Term := match a with
+        | `(($t)) => t
+        | t => t
+      let `(&mut $c:ident) := a'
         | throwErrorAt a "a cursor parameter takes `&mut c` of a cursor `c`"
       let some (_, data) := cursorOf? k c.getId
         | throwErrorAt a "`{c.getId}` is not a cursor"
