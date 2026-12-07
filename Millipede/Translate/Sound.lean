@@ -686,6 +686,12 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
   | cont =>
     intro _ A run st hst h
     exact ⟨⟨.cont, st.tick⟩, rfl, rfl, run.store, hst, fun _ _ => rfl, h⟩
+  | guard pre dec body ih =>
+    intro hok A run st hst h
+    simp only [Exp.den] at h
+    split at h
+    · exact ih hok run st hst h
+    · cases h
   | @loop scope cs d head vars body ih =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok

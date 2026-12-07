@@ -26,8 +26,8 @@ the normal form all the same. Any other `if` is a join: its branches give back i
 variables of the scope they assign, and what follows runs once. A loop carries the variables of
 the scope its body assigns. A joined branch may `return`, and the join then gives back either
 the value returned or its own, which `Loop.afterIf` tells apart. A `break` or `continue` inside a
-joined branch is not covered, nor is an accessor's precondition, which the normal form in `do`
-notation tests.
+joined branch is not covered. A `requires` clause or an accessor's precondition is a guard,
+which runs no code and which the normal form tests with `if`.
 -/
 
 @[expose] public meta section
@@ -390,11 +390,42 @@ where
     | e :: es, as => trAtom g e fun g a => go g es (a :: as)
 end
 
+/-- The decidability of the predicate `p` at each argument, as a function of the arguments: an
+instance of its definition unfolded where `unfold?` names it, and classical where none is found,
+as the normal form in `do` notation decides it. -/
+def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
+  forallTelescope (← inferType p) fun xs _ => do
+    let prop := mkAppN p xs
+    let shown ← match unfold? with
+      | some n => deltaExpand prop (· == n)
+      | none => pure prop
+    let dec ← try synthInstance (mkApp (.const ``Decidable []) shown)
+      catch _ => pure (mkApp (.const ``Classical.propDecidable []) prop)
+    -- `id` keeps the instance's type the predicate's, which `split` needs, where the partial
+    -- evaluation unfolds the instance
+    mkLambdaFVars xs (mkApp2 (.const ``id [1]) (mkApp (.const ``Decidable []) prop) dec)
+
+/-- The obligation that the predicate `p`, decided by `dec`, holds of the atoms `args`, around
+the term `body`. -/
+def guardOn (g : Env) (p dec : Expr) (args : List TExp) (body : TExp) : TM TExp := do
+  let ofStore (f : Expr) : MetaM Expr :=
+    withLocalDeclD `s (mkApp (tc ``Typed.Store) g.scope) fun s => do
+      mkLambdaFVars #[s] (mkAppN f (args.map fun (a, c) => mkApp4 (tc ``Typed.Atom.den) g.scope c a s).toArray)
+  return (mkAppN (← exp ``Typed.Exp.guard) #[g.scope, body.2, ← ofStore p, ← ofStore dec, body.1],
+    body.2)
+
 mutual
 /-- The typed term of a block, as `genBlock` builds its Core term. -/
 partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
   | [] => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
-  | .require .. :: _ => throwError "a typed term does not cover an accessor's precondition"
+  | .require pre args :: rest => do
+    unless (← getConstInfo pre).levelParams.isEmpty do throwError "a precondition with universes"
+    let atoms ← args.mapM fun
+      | .var id _ _ => pure (g.varAtom (g.level id))
+      | .lit s n => pure (litAtom s n g)
+      | .unit => pure (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+      | _ => throwError "a typed term does not cover a precondition of an expression"
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms (← trBlock g tail rest)
   | .letDecl _ _ _ _ (.replace ..) :: _ => throwError "a typed term does not cover `replace`"
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
@@ -481,10 +512,19 @@ def calleeOf (decl : FnDecl) : MetaM Expr := do
   return mkApp5 (tc ``Typed.Callee.mk) (listOf codeTy params) (← codeOf decl.result)
     (tc decl.name) (mkStrLit decl.sym) reflTrue
 
-/-- The typed term of a body whose parameters have the unique ids `ids`, which calls the
-functions `callees`, in the order of the premises of its `DenoteEq`. -/
-def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (body : List St)
-    (callees : List Name) : MetaM Body := do
+/-- What a body's typed term is written from: the unique ids and types of its parameters, its
+result's type, its statements, its callees in the order of the premises of its `DenoteEq`, and
+its precondition when it has a `requires` clause. -/
+structure Source where
+  params : List (Nat × MTy)
+  result : MTy
+  body : List St
+  callees : List Name
+  pre? : Option Name := none
+
+/-- The typed term of a body. -/
+def translate (env : Environment) (src : Source) : MetaM Body := do
+  let { params, result, body, callees, pre? } := src
   let calleeTy := tc ``Typed.Callee
   let decls ← callees.mapM fun c => do
     let some decl := findFn? env c | throwError "`{c}` has no record"
@@ -508,7 +548,12 @@ def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (b
     let c ← codeOf ty
     codes := codes.push c
     g := g.bind id c
-  let (term, c) ← (trBlock g true body).run ctx
+  let (term, c) ← (do
+    let b ← trBlock g true body
+    let some pre := pre? | pure b
+    -- the precondition is tested first, decided as its definition unfolded is
+    let atoms := (List.range params.length).map g.varAtom
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms b).run ctx
   discard <| unify c resultCode
   let term ← instantiateMVars term
   -- the code of a branch that returns and that nothing joins with is any code

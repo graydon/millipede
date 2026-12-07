@@ -625,9 +625,9 @@ inductive Join (scope : List Code) where
   | vars {cs : List Code} (vars : Vars scope cs) (returns : Bool)
 
 /-- A typed term over a scope of variables, with a value of code `c`, in a function whose result
-has code `result` and which calls the functions `callees`. Each constructor is a constructor of
-`Core.Exp`, and an `if`, a `let` and a loop carry what the denotation needs to write the normal
-form. -/
+has code `result` and which calls the functions `callees`. Each constructor but `guard`, which
+erases to its body, is a constructor of `Core.Exp`, and an `if`, a `let` and a loop carry what
+the denotation needs to write the normal form. -/
 inductive Exp (callees : List Callee) (result : Code) : List Code → Code → Type 1
   /-- the value of an atom -/
   | atom {scope : List Code} {c : Code} (a : Atom scope c) : Exp callees result scope c
@@ -664,6 +664,10 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
   | brk {scope : List Code} {c : Code} : Exp callees result scope c
   /-- go on to the next iteration of the innermost loop -/
   | cont {scope : List Code} {c : Code} : Exp callees result scope c
+  /-- the obligation that `pre` holds, a `requires` clause or an accessor's precondition, which
+  runs no code; the denotation has no answer where it fails -/
+  | guard {scope : List Code} {c : Code} (pre : Store scope → Prop) (dec : ∀ s, Decidable (pre s))
+      (body : Exp callees result scope c) : Exp callees result scope c
   /-- a loop, which carries the variables `vars` from one iteration to the next; the body sees
   the counter as its innermost variable -/
   | loop {scope cs : List Code} {d : Code} (head : LoopHead scope) (vars : Vars scope cs)
@@ -687,6 +691,7 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
   | .ite cond thenBranch elseBranch _ => .ite cond.erase thenBranch.erase elseBranch.erase
   | .ret a => .ret a.erase
   | .brk => .brk
+  | .guard _ _ body => body.erase
   | .cont => .cont
   | .loop head _ body => .loop head.ty head.lo.erase head.hi.erase head.limit body.erase
 
@@ -698,6 +703,7 @@ def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat �
   | .seq first second, i => first.keeps i && second.keeps i
   | .ite _ thenBranch elseBranch _, i => thenBranch.keeps i && elseBranch.keeps i
   | .loop _ vars body, i => body.keeps (i + 1) && !vars.idxs.contains i
+  | .guard _ _ body, i => body.keeps i
   | _, _ => true
 
 /-- Whether the branches of each join, and the body of each loop, assign only the variables the
@@ -713,6 +719,7 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
       | .copy => true
       | .vars vars _ => vars.covers fun i => thenBranch.keeps i && elseBranch.keeps i
   | .loop _ vars body => body.ok && vars.covers fun i => body.keeps (i + 1)
+  | .guard _ _ body => body.ok
   | _ => true
 
 /-- The denotation in continuation-passing style: run the term on a store, and pass the store
@@ -737,6 +744,7 @@ def den {A : Type} {scope : List Code} {c : Code} : Exp callees result scope c �
       fun p => vars.unpick (Tuple.toStore p.2) s fun s' => afterJoin returns p.1 (k.ret s') (k.next s')
   | .ret a, s, k => k.ret s (a.den s)
   | .brk, s, k => k.brk s
+  | .guard pre dec body, s, k => @_root_.ite _ (pre s) (dec s) (body.den s k) (throw ())
   | .cont, s, k => k.cont s
   | .loop head vars body, s, k =>
     bind (@Loop.run _ _ _ head.ty.counter ⟨head.lo.den s, head.hi.den s⟩ head.limit

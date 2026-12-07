@@ -571,8 +571,8 @@ do what a C compiler would do, and preserve modularity.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
-  anything else, a `requires` clause, generic parameters, an accessor's precondition, or a
-  `break` or `continue` inside a joined branch falls back to the normal form in `do`
+  anything else, generic parameters, an accessor's precondition over an expression other than a
+  variable or numeral, or a `break` or `continue` inside a joined branch falls back to the normal form in `do`
   notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
   compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
@@ -582,6 +582,12 @@ do what a C compiler would do, and preserve modularity.
   scope that a branch assigns. A join whose branch may `return` gives back either the value
   returned or the branch's own, with the variables, and what follows tells them apart with
   `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above.
+- A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
+  since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
+  normal form in `do` notation tests a `requires` clause. The test is decided by the instance of
+  the predicate's definition unfolded, or classically where there is none, wrapped in `id` at the
+  predicate's own type, because the partial evaluation unfolds the instance and `split` matches
+  the instance's type against the test.
 - A typed term goes on through four continuations, for a `return`, a `break`, a `continue` and
   the end of the term, and each takes the store where the term leaves. A loop carries the
   variables of the scope that its body assigns, as a tuple in the order they are declared, and
