@@ -356,20 +356,20 @@ theorem moveTo_runs : target.MoveToRuns := by
     · exact .inr (.inr (show Reg.t4 ∈ [Reg.t5, .t6, .t4] ∧ Reg.t4 ≠ .t5 ∧ Reg.t4 ≠ .t6 by decide))
     · subst h; exact .inl (List.mem_singleton_self _)
     · exact .inr (.inl h)
+  -- a move of a spot to itself is no code
+  by_cases same : src = .loc dst
+  · subst same
+    have run : Runs [] [] (target.spotWords base dst) state state := .nil state
+    exact ⟨state, [], by cases dst <;> simpa [moveTo] using run, holds, by simp⟩
   cases dst with
   | reg d =>
     have ok : d ∈ regConv.allocatable ∨ d = .t5 := dstOk
     obtain ⟨notZero, notSp⟩ : d ≠ .zero ∧ d ≠ .sp := by cases d <;> revert ok <;> decide
     rcases src with (s | o) | v
-    · -- from a register: nothing, or `addi d, s, 0`
-      have holds : state.get s = some value := holds
-      by_cases same : d = s
-      · subst same
-        have run : Runs [] [] [] state state := .nil state
-        exact ⟨state, [], by simpa [moveTo, SelTarget.spotWords] using run, holds, by simp⟩
-      · have run := Runs.imm (op := .addi) (imm := 0) holds notSp
-        exact ⟨_, [d], by simpa [moveTo, same, SelTarget.spotWords] using run,
-          by simp [SelTarget.spotValue, notZero, ImmOp.eval], by simp⟩
+    · -- from another register, by `addi d, s, 0`
+      have run := Runs.imm (op := .addi) (imm := 0) (holds : state.get s = some value) notSp
+      exact ⟨_, [d], by simpa [moveTo, show d ≠ s by rintro rfl; exact same rfl,
+        SelTarget.spotWords] using run, by simp [SelTarget.spotValue, notZero, ImmOp.eval], by simp⟩
     · -- from a frame word
       obtain ⟨next, run, loaded⟩ := loadSlot_runs notZero notSp holds
       exact ⟨next, [.t4, d], by simpa [moveTo, SelTarget.spotWords] using run, loaded, by simp⟩
@@ -378,27 +378,18 @@ theorem moveTo_runs : target.MoveToRuns := by
       cases holds
       exact ⟨next, [d], by simpa [moveTo, SelTarget.spotWords] using run, built, by simp⟩
   | slot o =>
-    have fits : o + 8 ≤ size := dstOk
-    by_cases same : src = .loc (.slot o)
-    · subst same
-      have run : Runs [] [] [base.toNat + o] state state := .nil state
-      exact ⟨state, [], by simpa [moveTo, SelTarget.spotWords] using run, holds, by simp⟩
-    -- any other source into `t6`, or its own register or `zero`, which is not `t4`, then stored
-    have notT4 : (toReg .t6 src).reg ≠ .t4 := by
+    -- the source into `t6`, or its own register or `zero`, which is not `t4`, then stored
+    obtain ⟨notT4, code⟩ : (toReg .t6 src).reg ≠ .t4 ∧
+        moveTo (.slot o) src = (toReg .t6 src).code ++ storeSlot (toReg .t6 src).reg o := by
       rcases src with (s | f) | v
-      · rintro (rfl : s = .t4)
-        exact absurd (srcOk .t4 rfl (show Reg.t4 ∈ [Reg.t5, .t6, .t4] by decide))
+      · refine ⟨fun (h : s = .t4) => ?_, by simp [moveTo, toReg]⟩
+        exact absurd (srcOk .t4 (h ▸ rfl) (show Reg.t4 ∈ [Reg.t5, .t6, .t4] by decide))
           (show ¬(Reg.t4 = .t5 ∨ Reg.t4 = .t6) by decide)
-      · simp [toReg]
-      · simp only [toReg]; split <;> simp
-    have code : moveTo (.slot o) src = (toReg .t6 src).code ++ storeSlot (toReg .t6 src).reg o := by
-      rcases src with (s | f) | v
-      · simp [moveTo, toReg]
       · simp [moveTo, toReg, scratch1, show o ≠ f by rintro rfl; exact same rfl]
       · simp only [moveTo, toReg, scratch1]; split <;> simp
     obtain ⟨loaded, load, value'⟩ := toReg_runs (.inr rfl) holds
     obtain ⟨next, store, stored⟩ := storeSlot_runs (body.of_writes load.writes load.straight.sp)
-      notT4 value' fits
+      notT4 value' dstOk
     have run := (load.append store).mono (regs' := [.t4, .t6]) (words' := [base.toNat + o])
       (by simp) (by simp)
     exact ⟨next, [.t4, .t6], by rw [code]; exact run, stored, by simp⟩
