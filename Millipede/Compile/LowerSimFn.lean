@@ -123,14 +123,13 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         { bits, srcBelow := tBelow, dstBelow := hiddenBelow
           ok := ⟨fitsAddr (by omega), hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-      have hiddenKept := fresh.slots scope.hiddenSlot hiddenBelow
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
         (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
           fun a lo hi => .inr (inside a lo (by simpa [readBytes_length] using hi)).2)⟩
       have written := readBytes_length .. ▸ readBytes_writeBytes_self fst.mem run.hidden
         (fst.mem.readBytes ((fst.frame.slots t).toNat + o) (scope.resultTy.size width))
       simp only [Returns, resultRepresents, hidden, enc, fresh.mem, ByteCopy.after,
-        List.map_cons, List.map_nil, Flat.Operand.eval, hiddenKept, hiddenWord,
+        List.map_cons, List.map_nil, Flat.Operand.eval, fresh.slots _ hiddenBelow, hiddenWord,
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega : run.hidden < 2 ^ 64),
         readBytes_length, written, beq_self_eq_true, Bool.and_self]
     -- a value of one or two words has its first eight bytes read into one slot
@@ -264,8 +263,7 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
     finalValues st tys next = some finals →
     ∀ extra, finalsRepresent width fst.mem tys (spans ++ extra) finals = true
   | [], [], spans, _, _, _, finals, _, targets, _, values, extra => by
-    simp only [finalValues, Option.some.injEq] at values; subst values
-    simp [finalsRepresent]
+    simp_all [finalValues, finalsRepresent]
   | ty :: tys, v :: vals, spans, next, next', en, finals, entry, targets, held, values,
       extra => by
     cases ty with
@@ -276,9 +274,7 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
           obtain ⟨later, laterOk, rfl⟩ := entry
         | cases v <;> simp only [entryCells, Option.map_eq_some_iff, reduceCtorEq] at entry
           obtain ⟨later, laterOk, rfl⟩ := entry
-      cases spans with
-      | nil => simp [targetCells, TargetsOk] at targets
-      | cons s spans =>
+      obtain _ | ⟨s, spans⟩ := spans; · simp [targetCells, TargetsOk] at targets
       simp only [targetCells, TargetsOk] at targets held
       obtain ⟨w, hw, hold⟩ := held 0 _ rfl
       have rest := fun (finals' : List Val) (values' : finalValues st tys (next + 1) = some finals') =>
@@ -291,10 +287,9 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
         -- the final value is the one the target's cell holds, whose bytes are its encoding
         rw [Nat.add_zero] at hw
         simp only [↓reduceIte, hw] at values
-        obtain ⟨finals', hr, rfl⟩ : ∃ finals', finalValues st tys (next + 1) = some finals' ∧
-            finals = w :: finals' := by
-          cases hr : finalValues st tys (next + 1) <;> simp [hr] at values
-          exact ⟨_, rfl, values.symm⟩
+        cases hr : finalValues st tys (next + 1) <;> simp only [hr, Option.map_eq_some_iff,
+          reduceCtorEq, Option.some.injEq, exists_eq_left'] at values
+        rename_i finals'; subst values
         unfold Holds at hold; rw [targets.1.place] at hold
         obtain ⟨bytes, enc, read⟩ := hold
         rw [Ty.encodeIn_eq width homeOf _ targets.1.noRef] at enc
@@ -304,8 +299,7 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
             obtain ⟨len, -⟩ : _ ∧ _ := by simpa [Ty.encode] using enc
             simp [finalsRepresent, len, enc, read, rest finals' hr extra]
     | _ =>
-      simp only [entryCells, Option.map_eq_some_iff] at entry
-      obtain ⟨later, laterOk, rfl⟩ := entry
+      obtain ⟨later, laterOk, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [entryCells] using entry)
       simp only [finalValues, Ty.isByRef, targetCells] at values targets held
       simpa [finalsRepresent] using finals_represent laterOk targets held values extra
   | [], _ :: _, _, _, _, _, _, entry, _, _, _, _
