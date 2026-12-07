@@ -371,30 +371,23 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
   have resultCls := (syscall_result bits core convOk).2
   -- Core's call
   simp only [Ctx.call, Ctx.callExtern, coreWidth, Bool.false_or] at core
-  split at core
-  case isFalse => cases core
+  split at core <;> try cases core
   rename_i form
-  cases hps : externParams width sig.params passed with
-  | none => simp [hps] at core
-  | some ps =>
-  simp only [hps, Bool.not_false, Bool.and_true] at core
+  split at core <;> try cases core
+  rename_i ps hps
+  simp only [Bool.not_false, Bool.and_true] at core
   generalize hout : World.callExtern run.core.oracle world
     ⟨.syscall number, ps.flatMap (·.words), ps.flatMap fun p => if p.exclusive then [] else p.bytes⟩
     = out at core
-  cases hwr : externFinals width ps out.answer.bytesOut with
-  | none => simp [hwr] at core
-  | some written =>
-  cases hres : externResult width sig.result out.answer written.rest with
-  | none => simp [hwr, hres] at core
-  | some result =>
-  simp only [hwr, hres, Option.some.injEq] at core
-  subst core
+  split at core <;> try cases core
+  rename_i written hwr
+  split at core <;> cases core
+  rename_i result hres
   -- the parameters are scalars and byte slices and the result is a scalar or `()`
   have agrees := callees.syscalls number sig (by simp [syscallSites]) conv convOk ws
   simp only [Sig.syscallForm, Bool.and_eq_true, List.all_eq_true] at form
-  simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
-  obtain ⟨params, paramsOk, res, -, rfl⟩ := convOk
-  simp only at resultCls
+  obtain ⟨paramsOk, -⟩ := ofSig_parts convOk
+  obtain ⟨params, res⟩ := conv
   have noHidden : ∀ bytes, res ≠ .hidden bytes := by
     rcases resultCls with ⟨rfl, -⟩ | ⟨_, -, rfl, -⟩ <;> simp
   have wordsEq : paramWords ⟨params, res⟩ ws = ws := by
@@ -422,12 +415,8 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
     have := List.mem_map_of_mem (f := fun s => (s.1, ws.getD (s.1 + 1) 0))
       (List.mem_filter.2 ⟨h, by simpa using ex⟩)
     rw [← outputEq] at this
-    cases ho : (run.flat.syscalls.buffers number ws).output with
-    | none => simp [ho] at this
-    | some buf =>
-      simp only [ho, Option.toList_some, List.map_cons, List.map_nil, List.mem_singleton,
-        Prod.mk.injEq] at this
-      exact ⟨buf, rfl, this.1, this.2⟩
+    cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [ho] at this
+    exact ⟨_, rfl, this⟩
   have one : (S.filter (·.2)).length ≤ 1 := by
     have := congrArg List.length outputEq
     simp only [List.length_map] at this
@@ -441,21 +430,15 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
       List.mem_append]
     rw [e₁, e₂]
     simp only [List.mem_map, List.mem_filter]
-    constructor
-    · rintro (⟨s, ⟨h, -⟩, rfl⟩ | ⟨s, ⟨h, -⟩, rfl⟩) <;> exact ⟨s, h, rfl⟩
-    · rintro ⟨s, h, rfl⟩
-      cases e : s.2
-      · exact .inl ⟨s, ⟨h, by simp [e]⟩, rfl⟩
-      · exact .inr ⟨s, ⟨h, e⟩, rfl⟩
+    grind
   have outputIn : ∀ buf, (run.flat.syscalls.buffers number ws).output = some buf → ∃ s ∈ S,
       s.2 = true ∧ s.1 = buf.addrArg ∧ ws.getD (s.1 + 1) 0 = buf.len := fun buf h => by
     simpa [outputEq] using List.mem_map_of_mem (f := fun b => (b.addrArg, b.len))
       (show buf ∈ (run.flat.syscalls.buffers number ws).output.toList by simp [h])
   -- so the call is not stuck, records Core's event and reads Core's bytes
   have argNats : (ws.map (BitVec.ofNat width.bits)).map BitVec.toNat = ws := by
-    rw [List.map_map]
-    exact (List.map_congr_left (g := id) fun w h => by
-      simp [Nat.mod_eq_of_lt (bounded w h)]).trans (List.map_id ws)
+    exact List.ext_getElem (by simp) fun i h _ => by
+      simp [Nat.mod_eq_of_lt (bounded _ (List.getElem_mem _))]
   have numNat : (BitVec.ofNat width.bits number).toNat = number := by
     simp [Nat.mod_eq_of_lt fits]
   have accessible : (run.flat.syscalls.buffers number ws).accessible ws mem = true := by
