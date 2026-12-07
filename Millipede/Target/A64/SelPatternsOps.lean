@@ -27,9 +27,11 @@ open Millipede.Flat (BinOp Width)
 
 /-! ## Words and conditions -/
 
+/-- An immediate as a word is the immediate modulo `2^64`. -/
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (wordOf value) = BitVec.ofNat 64 value :=
   BitVec.eq_of_toNat_eq (by simp [wordOf])
 
+/-- A difference is zero exactly when the words are equal. -/
 theorem sub_eq_zero_iff {x y : BitVec 64} : x - y = 0 ↔ x = y :=
   ⟨fun h => by rw [← BitVec.sub_add_cancel x y, h]; simp, fun h => by simp [h]⟩
 
@@ -292,6 +294,8 @@ theorem toReg_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.Operan
   · rw [h]; decide
   · constructor <;> (intro e; rw [e] at h; simp [regConv] at h)
 
+/-- A register operation computes its value, in one instruction for an immediate below 4096
+added or subtracted. -/
 theorem selectRegOp_computes {args : BinArgs} {ctx : SelCtx} {base : BitVec 64}
     {state : MachState} (ready : args.Ready ctx base state) {op : BinOp} {regOp : RegOp}
     (selected : regOpOf op = some regOp) :
@@ -417,7 +421,7 @@ theorem bin_labels : ∀ (ctx : SelCtx) pc dst op lhs rhs,
   rw [target_ctl_label] at isLabel; subst isLabel
   have notMove := fun dst src => moveTo_plain dst src (.label l)
   have notIn := label_not_mem_toReg (l := l)
-  simp only [target_kit, kit, selectBin] at mem
+  simp only [kit, selectBin] at mem
   split at mem <;> simp only [selectRegOp, selectCset, selectRem, compare, finish] at mem <;>
     (repeat' split at mem) <;> simp [A64.movImm] at mem <;> grind
 
@@ -471,7 +475,7 @@ theorem load_runs : ∀ (ctx : SelCtx) pc base state dst width addr offset code 
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).base
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).offset) body ok
     ⟨run1.append run2, by simp [scratch0]⟩ ⟨rfl, by
-      simp only [target_mem, ← mem, effectiveAddr] at loaded; simp at loaded
+      simp only [← mem, effectiveAddr] at loaded; simp at loaded
       simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld, sum, loaded]; rfl⟩
   exact ⟨next, by simpa [selectLoad] using run.1, loadedValue, Computes.patDone ok run.2 which⟩
 
@@ -495,7 +499,7 @@ theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a 
   have run12 := run1.append run2
   obtain ⟨s3, run3, srcIn⟩ := Runs.toReg (body.of_writes run12.2 run12.1.sp) (scratch := scratch1)
     (by decide) ((srcValue_kept run12.2 run12.1.sp
-      (operand_apart srcOk (by simp [scratch0, scratch1]))).trans srcHeld)
+      (operand_apart srcOk (by simp [scratch0]))).trans srcHeld)
   have run123 := run12.append run3
   have b3 : s3.regs _ = some b := (run3.2.regs _ (by simpa [scratch1] using notX17)).trans bHeld
   have mem3 : s3.mem = state.mem := run123.2.mem_eq

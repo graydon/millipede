@@ -22,22 +22,10 @@ namespace Millipede.A64
 open Millipede.Backend
 open Millipede.Backend.SelTarget (InBody)
 
-
 /-! ## The target's view of the machine -/
 
-@[simp] theorem target_regs (state : MachState) : target.regs state = state.regs := rfl
-@[simp] theorem target_mem (state : MachState) : target.mem state = state.mem := rfl
-@[simp] theorem target_undef (state : MachState) (a : Nat) : target.undef state a = false := rfl
-@[simp] theorem target_world (state : MachState) : target.world state = state.world := rfl
-@[simp] theorem target_exitStatus (state : MachState) :
-    target.exitStatus state = state.exitStatus := rfl
-@[simp] theorem target_sp : target.sp = Reg.sp := rfl
-@[simp] theorem target_fp : target.fp = Reg.x29 := rfl
-@[simp] theorem target_retBytes : target.retBytes = 0 := rfl
-@[simp] theorem target_kit : target.kit = kit := rfl
+/-- A move of the kit is AArch64's. -/
 @[simp] theorem kit_moveTo : kit.moveTo = moveTo := rfl
-@[simp] theorem target_exec (state : MachState) (instr : Instr) :
-    target.exec state instr = execBasic state state.pc instr := rfl
 
 /-- Only a label is a label. -/
 @[simp] theorem target_ctl_label (instr : Instr) (l : Nat) :
@@ -48,16 +36,22 @@ open Millipede.Backend.SelTarget (InBody)
 
 namespace MachState
 
+/-- Setting a register sets it and keeps the rest of the state. -/
 @[simp] theorem setReg_regs (state : MachState) (r : Reg) (value : BitVec 64) (other : Reg) :
     (state.setReg r value).regs other = if other = r then some value else state.regs other := rfl
+/-- Setting a register keeps this part of the state. -/
 @[simp] theorem setReg_mem (state : MachState) (r : Reg) (value : BitVec 64) :
     (state.setReg r value).mem = state.mem := rfl
+/-- Setting a register keeps this part of the state. -/
 @[simp] theorem setReg_flags (state : MachState) (r : Reg) (value : BitVec 64) :
     (state.setReg r value).flags = state.flags := rfl
+/-- Setting a register keeps this part of the state. -/
 @[simp] theorem setReg_world (state : MachState) (r : Reg) (value : BitVec 64) :
     (state.setReg r value).world = state.world := rfl
+/-- Setting a register keeps this part of the state. -/
 @[simp] theorem setReg_exitStatus (state : MachState) (r : Reg) (value : BitVec 64) :
     (state.setReg r value).exitStatus = state.exitStatus := rfl
+/-- Setting a register keeps this part of the state. -/
 @[simp] theorem setReg_pc (state : MachState) (r : Reg) (value : BitVec 64) :
     (state.setReg r value).pc = state.pc := rfl
 
@@ -113,7 +107,7 @@ theorem Runs.mono {code : List Instr} {regs regs' : List Reg} {words words' : Li
 /-- Setting a register writes it. -/
 theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
     target.Writes [r] [] state (state.setReg r value) :=
-  ⟨⟨fun other h => by simp_all, fun other h => by simp only [target_regs, MachState.setReg_regs]; split <;> simp_all,
+  ⟨⟨fun other h => by simp_all, fun other h => by simp only [MachState.setReg_regs]; split <;> simp_all,
     rfl, rfl⟩, fun _ _ => rfl, rfl, fun _ _ => rfl⟩
 
 /-- An instruction that sets a register other than `sp` runs straight and writes it. -/
@@ -309,7 +303,7 @@ theorem moveTo_runs : ∀ base size state dst src value, target.InBody base size
       by simp [SelTarget.spotRegs]⟩
   | slot offset =>
     obtain ⟨next, run, value⟩ := Runs.moveToSlot body ok held
-    exact ⟨next, run.1, value, _, run.2, by simp [kit, moves, scratch1, SelTarget.spotWords]⟩
+    exact ⟨next, run.1, value, _, run.2, by simp [kit, moves, scratch1]⟩
 
 /-- Every instruction of a move is plain. -/
 theorem moveTo_plain (dst : Spot) (src : Src) : ∀ instr ∈ moveTo dst src, ∀ l, instr ≠ .label l := by

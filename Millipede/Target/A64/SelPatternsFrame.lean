@@ -606,7 +606,7 @@ theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Lo
       holds := fun s hs => by
         obtain ⟨op, hop, e⟩ := knownOk s hs
         obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hop
-        have := (evals i (by simpa [srcs] using hi) (by have := each.1; simp [srcs] at this; omega)).1
+        have := (evals i (by simpa [srcs] using hi) (by have := each.1; simp at this; omega)).1
         simp only [srcs, List.getElem_map, e, SelTarget.srcValue] at this
         simp [store, this]
       body := body }
@@ -643,6 +643,7 @@ theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Lo
 
 /-! ## Labels -/
 
+/-- A move has no label instruction. -/
 theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) : Instr.label l ∉ moveTo dst src :=
   fun h => moveTo_plain dst src _ h l rfl
 
