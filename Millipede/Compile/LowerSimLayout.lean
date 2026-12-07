@@ -26,11 +26,7 @@ theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ o, o ≤ Layout.fieldsEnd ss o := by
   induction ss with
   | nil => simp [Layout.fieldsEnd]
-  | cons s ss ih =>
-    intro o
-    have := Layout.roundUp_ge o s.align (pos s (by simp))
-    have := ih (fun t ht => pos t (by simp [ht])) (Layout.roundUp o s.align + s.size)
-    simp only [Layout.fieldsEnd]; omega
+  | cons s ss ih => grind [Layout.fieldsEnd, Layout.roundUp_ge]
 
 /-- A field starts at or after the offset the fields start from. -/
 theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
@@ -39,12 +35,7 @@ theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | nil => simp [Layout.fieldOffsets]
   | cons t ss ih =>
     intro o k off hoff
-    have := Layout.roundUp_ge o t.align (pos t (by simp))
-    cases k with
-    | zero => simp [Layout.fieldOffsets] at hoff; omega
-    | succ k =>
-      have := ih (fun s h => pos s (by simp [h])) _ k off (by simpa [Layout.fieldOffsets] using hoff)
-      omega
+    cases k <;> grind [Layout.fieldOffsets, Layout.roundUp_ge]
 
 /-- A field ends before the fields' end. -/
 theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
@@ -54,14 +45,7 @@ theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | nil => simp
   | cons t ss ih =>
     intro o k off s hoff hs
-    have pos' : ∀ s ∈ ss, 0 < s.align := fun s h => pos s (by simp [h])
-    cases k with
-    | zero =>
-      simp only [Layout.fieldOffsets, List.getElem?_cons_zero, Option.some.injEq] at hoff hs
-      subst hoff hs
-      exact fieldsEnd_ge ss pos' _
-    | succ k =>
-      exact ih pos' _ k off s (by simpa [Layout.fieldOffsets] using hoff) (by simpa using hs)
+    cases k <;> grind [Layout.fieldOffsets, Layout.fieldsEnd, fieldsEnd_ge]
 
 /-- An earlier field ends before a later one starts. -/
 theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
@@ -71,17 +55,9 @@ theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
   | nil => simp
   | cons t ss ih =>
     intro o k₁ k₂ off₁ off₂ s₁ lt h₁ hs h₂
-    have pos' : ∀ s ∈ ss, 0 < s.align := fun s h => pos s (by simp [h])
     obtain ⟨k₂, rfl⟩ : ∃ k, k₂ = k + 1 := ⟨k₂ - 1, by omega⟩
-    simp only [Layout.fieldOffsets, List.getElem?_cons_succ] at h₂
-    cases k₁ with
-    | zero =>
-      simp only [Layout.fieldOffsets, List.getElem?_cons_zero, Option.some.injEq] at h₁ hs
-      subst h₁ hs
-      exact fieldOffsets_ge ss pos' _ k₂ off₂ h₂
-    | succ k₁ =>
-      simp only [Layout.fieldOffsets, List.getElem?_cons_succ] at h₁ hs
-      exact ih pos' _ k₁ k₂ off₁ off₂ s₁ (by omega) h₁ hs h₂
+    have := fieldOffsets_ge ss fun s h => pos s (by simp [h])
+    cases k₁ <;> grind [Layout.fieldOffsets]
 
 /-- The field of a structure type at a number has its shape among the fields' shapes. -/
 theorem TyList.shapes_get (width : Width) :
