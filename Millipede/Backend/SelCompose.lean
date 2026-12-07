@@ -8,8 +8,8 @@ public import Millipede.Backend.SelSyscall
 `Backend.select_correct` proves `SelectCorrect` for every target that proves its `Laws` and
 `Patterns`, by following Lin's run from its entry to its `ret`. The prologue runs by
 `selectEntry`, and `run_composes` answers one Lin instruction at a time with `selectStep`,
-`select_call` or `selectReturn`, keeping the machine at the start of the next pattern in agreement
-with Lin. When a call ends the process at an `exit` while Lin goes on, the run ends early, and
+`call_pattern`, `syscall_pattern` or `selectReturn`, keeping the machine at the start of the next
+pattern in agreement with Lin. When a call ends the process at an `exit` while Lin goes on, the run ends early, and
 `run_world` shows that Lin's later steps only add events.
 -/
 
@@ -56,12 +56,8 @@ theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Settin
       setting.calls sym world args mem = some outcome → world <+: outcome.world) :
     ∀ (steps : Nat) (config last : Lin.Config L width),
       Lin.runSteps setting code steps config = some last → configWorld config <+: configWorld last
-  | 0, config, last, hrun => by
-    simp only [Lin.runSteps, Option.some.injEq] at hrun
-    exact hrun ▸ List.prefix_refl _
-  | steps + 1, .returned out, last, hrun => by
-    simp only [Lin.runSteps, Option.some.injEq] at hrun
-    exact hrun ▸ List.prefix_refl _
+  | 0, config, _, hrun | _ + 1, config@(.returned _), _, hrun => by
+    simp only [Lin.runSteps, Option.some.injEq] at hrun; exact hrun ▸ List.prefix_refl _
   | steps + 1, .running state, last, hrun => by
     simp only [Lin.runSteps] at hrun
     split at hrun
@@ -75,13 +71,14 @@ theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64
     {code : List (Lin.Instr L)} {state state' : Lin.State L 64}
     (hstep : Lin.step setting code state = some (.running state')) :
     (code[state.pc]?).any instrStraight = true ∨
-      (code[state.pc]?).any instrCalls = true := by
+      (∃ sym args dsts, code[state.pc]? = some (.call sym args dsts)) ∨
+      ∃ args dst, code[state.pc]? = some (.syscall args dst) := by
   unfold Lin.step at hstep
   split at hstep
   · cases hstep
   · rename_i instr hget
     rw [hget]
-    cases instr <;> simp [instrStraight, instrCalls] at hstep ⊢
+    cases instr <;> simp [instrStraight] at hstep ⊢
 
 /-! ## The run -/
 
@@ -127,13 +124,15 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   obtain ⟨first, mach', ran, within, next⟩ : ∃ steps mach', t.CallStepDone image
       (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin' mach
       steps mach' := by
-    rcases step_running_kind hstep with straight | call
+    have callAt : t.CallStepAt image _ lin lin' mach := ⟨placed, at_,
+      by simp only [EntryRun.frameAt]; omega, by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
+    rcases step_running_kind hstep with straight | ⟨_, _, _, hget⟩ | ⟨_, _, hget⟩
     · obtain ⟨mach', codeRun, agrees'⟩ := selectStep laws patterns image _ run.junk placed.selected
         at_.agrees straight hstep
       exact Reached.done laws placed ⟨rfl, SpWithin.zero at_.agrees.spIn, at_.pc,
         at_.agrees.running, at_.codeIn⟩ codeRun agrees'
-    · exact select_call laws patterns ⟨placed, at_, by simp only [EntryRun.frameAt]; omega,
-        by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩ call
+    · exact call_pattern laws patterns callAt hget
+    · exact syscall_pattern laws patterns callAt hget
   rcases next with at' | exit
   · obtain ⟨rest, final, hrest, hend, withinRest⟩ := ih lin' mach' at' hrun
     exact ⟨first + rest, final, by rw [stepN_add, ran, Option.bind_some]; exact hrest, hend,
