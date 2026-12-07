@@ -625,6 +625,8 @@ do what a C compiler would do, and preserve modularity.
   | four functions with calls | 11 s | 18 s |
   | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
   | 40 assignments of fields and elements of a nested structure and an array | 15 s | 660 s, `denote_eq` not proved |
+  | effects: 5 `if`s in sequence, each calling an extern | falls back | 55 s, `denote_eq` not proved, `f.spec` proved |
+  | effects: 10 `if`s in sequence, each calling an extern | falls back | 109 s, neither `denote_eq` nor `f.spec` proved, out of heartbeats |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
