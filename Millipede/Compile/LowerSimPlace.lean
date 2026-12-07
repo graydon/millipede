@@ -23,17 +23,6 @@ open Millipede.Core
 
 /-! ## Whole cells -/
 
-/-- The cell of a variable in scope is at its level. -/
-theorem Inv.varCellAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {idx : Nat}
-    {var : Var} (h : scope.vars[idx]? = some var) :
-    idx < st.cells.length ∧
-      cellAt (cellsOf run scope) (st.cells.length - 1 - idx) = some (varCell run.dataAddr var) := by
-  have cell := cellsOf_var (run := run) h
-  have len := inv.cells.1
-  have := (List.getElem?_eq_some_iff.1 cell).1
-  exact ⟨by omega, by grind [cellAt]⟩
-
 /-- A whole cell holds the value at its path. -/
 theorem Inv.rootHolds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {root : Nat}
@@ -165,12 +154,6 @@ theorem indexAddr_reaches {w : Nat} {ctx : Flat.Ctx w} {base index : Flat.Operan
       ?_⟩
     simp [Flat.BinOp.eval, keep base (fun k h => reads k (.inl h))]
 
-/-- The number of a base plus an index times an element size. -/
-theorem toNat_index {w : Nat} (x : BitVec w) (i es : Nat) :
-    (x + BitVec.ofNat w i * BitVec.ofNat w es).toNat = (x.toNat + i * es) % 2 ^ w := by
-  simp only [BitVec.toNat_add, BitVec.toNat_mul, BitVec.toNat_ofNat, ← Nat.mul_mod,
-    Nat.add_mod_mod]
-
 section found
 
 variable {width : Width} {run : Run width} {scope : Scope} {ctx : Check.Ctx} {alloc : Alloc}
@@ -224,8 +207,8 @@ theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope
     cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
     rename_i fields _ _ _
     cases hg : fields.get? k <;> cases ho : (fields.fieldOffsets scope.width)[k]? <;>
-      simp only [hg, ho, M.refuse_ok, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq]
-        at rest typed
+      simp only [hg, ho, M.refuse_ok, StateT.pure, pure, Except.pure, Except.ok.injEq,
+        Prod.mk.injEq] at rest typed
     obtain ⟨rfl, -⟩ := rest; exact typed
   | .index base _, a, a', r, t, lowered, typed | .deref base, a, a', r, t, lowered, typed => by
     simp only [resolvePlace, M.bind_ok] at lowered
@@ -254,7 +237,12 @@ theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx)
     split at typed <;> simp_all [bind, Except.bind]
   have wEq : (cv.binder == .local) = var.writable := by
     simpa [hc, hv] using congrArg (·[idx]?) agrees.writable
-  obtain ⟨lt, cell⟩ := inv.varCellAt hv
+  -- the variable's cell is at its level
+  have len := inv.cells.1
+  have := (List.getElem?_eq_some_iff.1 (cellsOf_var (run := run) hv)).1
+  have lt : idx < st.cells.length := by omega
+  have cell : cellAt (cellsOf run scope) (st.cells.length - 1 - idx) =
+      some (varCell run.dataAddr var) := by grind [cellAt, cellsOf_var]
   simp only [Core.Place.resolve, lt, ↓reduceIte, Option.some.injEq] at resolved
   subst resolved
   have cellW : (varCell run.dataAddr var).writable = var.writable := by
@@ -480,7 +468,9 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
         fun c hc ht => absurd ht (tmp.1 c hc)⟩, fun m hm => ?_⟩
       · simp only at pos ⊢
         have := hB pos
-        rw [value, toNat_index, Nat.mod_eq_of_lt (by omega)]; omega
+        simp only [value, BitVec.toNat_add, BitVec.toNat_mul, BitVec.toNat_ofNat, ← Nat.mul_mod,
+          Nat.add_mod_mod]
+        rw [Nat.mod_eq_of_lt (by omega)]; omega
       · rw [value, BitVec.ofNat_add, ← word, BitVec.ofNat_mul]; ac_rfl
       · simp only [locSlots, List.mem_singleton] at hm; subst hm; exact ⟨lt, tmp.2⟩
   cases ty₁ <;> cases loc₁ <;> simp only [M.refuse_ok] at rest
@@ -537,8 +527,8 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
       ⟨c, List.mem_of_getElem? (cellAt_index hc).2, by simp [Cell.slots, ← cplace]⟩)).1
     refine ⟨rfl, index f 0 _ (Nat.lt_of_lt_of_le fBelow g₁.slots) addrOk (fun pos => ?_)
       (by simp [fb.fresh.slots f fBelow, slotF]) newHome, fun w => ?_⟩
-    · rw [fb.fresh.slots f fBelow, slotF, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by simp at fits; omega)]
-      rfl
+    · simp only at fits
+      rw [fb.fresh.slots f fBelow, slotF, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; rfl
     · simp only [Check.placeWritable, tb, bind, Except.bind, pure, Except.pure,
         Except.ok.injEq] at w
       subst w
@@ -828,18 +818,6 @@ theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
   rw [← lowCode, chkTy]
   exact finish_after_tick (found.reach.seq reach) finish
 
-/-- The two references of a double borrow are encoded as their two words. -/
-theorem encodeIn_refPair {width : Width} (bits : width.bits = 64)
-    {homeOf : Path → Option PathHome} {tp tq : Ty} {pp qp : Path} {hp hq : PathHome}
-    (hP : homeOf pp = some hp) (hQ : homeOf qp = some hq) (tyP : hp.ty = tp) (tyQ : hq.ty = tq)
-    (wP : hp.writable = true) (wQ : hq.writable = true) :
-    Ty.encodeIn width homeOf (.pair (.ref true tp) (.ref true tq)) (.agg [.ref pp, .ref qp]) =
-      some (Memory.natBytes hp.addr 8 ++ Memory.natBytes hq.addr 8) := by
-  have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
-  simp [Ty.encodeIn, TyList.encodeFieldsIn, refAddr, hP, hQ, tyP, tyQ, wP, wQ, b8, Ty.align,
-    Ty.size, Ty.shape, Layout.roundUp, Layout.structShape, Layout.fieldsEnd, Layout.maxAlign,
-    TyList.shapes, Layout.zeros]
-
 /-- A double borrow puts the addresses of its two places' homes at the destination, as the two
 words of a pair, each the address slot of its resolved place plus its offset. -/
 theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 p q) := by
@@ -878,8 +856,14 @@ theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 
   have bBelow : b < m₂.nextSlot := (fQ.below b (by simp [locSlots])).1
   rw [← fQ.fresh.slots a aBelow] at wordP
   have fresh := fP.fresh.trans (fQ.fresh.mono g₁.slots)
-  have encoded := encodeIn_refPair bits hhP hhQ homeP homeQ
-    ((writP (expectWritable_ok wp)).home hhP) ((writQ (expectWritable_ok wq)).home hhQ)
+  -- the two references are encoded as their two words
+  have encoded : Ty.encodeIn width (homeIn run low.scope) (.pair (.ref true tp') (.ref true tq'))
+      (.agg [.ref pp, .ref qp]) = some (Memory.natBytes hP.addr 8 ++ Memory.natBytes hQ.addr 8) := by
+    have b8 : width.bytes = 8 := by simp [Width.bytes, bits]
+    simp [Ty.encodeIn, TyList.encodeFieldsIn, refAddr, hhP, hhQ, homeP, homeQ, b8, Ty.align,
+      Ty.size, Ty.shape, Layout.roundUp, Layout.structShape, Layout.fieldsEnd, Layout.maxAlign,
+      TyList.shapes, Layout.zeros, (writP (expectWritable_ok wp)).home hhP,
+      (writQ (expectWritable_ok wq)).home hhQ]
   have size16 : Ty.size width (.pair (.ref true tp') (.ref true tq')) = 16 := by
     have := Ty.encodeIn_length width _ _ _ _ encoded; simpa using this.symm
   cases hd : low.dest with
