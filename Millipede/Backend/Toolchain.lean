@@ -61,15 +61,6 @@ structure ReactorStub where
   /-- the size of the root in bytes -/
   rootBytes : Nat
 
-/-- The slices among the parameters of a signature, each with the index of the argument word that
-holds its address and whether it is exclusive, under the convention `conv`. -/
-def syscallSlots (sig : Core.Sig) (conv : Lower.Convention) : List (Nat × Bool) :=
-  ((sig.params.zip conv.params).foldl
-    (fun acc (ty, cls) =>
-      (acc.1 ++ (match ty with
-        | .slice exclusive _ => [(acc.2, exclusive)]
-        | _ => []), acc.2 + cls.wordCount)) ([], 0)).1
-
 /-- Whether `SyscallSpec.linux` agrees with Core's view of a system call of `number` made at
 `sig`: `read`, number 0, writes its one exclusive byte slice and `write`, number 1, reads its one
 shared byte slice, each passed as the second and third of three argument words, and every other
@@ -79,8 +70,8 @@ def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig)
   | .error _ => true
   | .ok conv =>
     if (number == 0 || number == 1) && conv.argWords == 3 then
-      syscallSlots sig conv == [(1, number == 0)]
-    else (syscallSlots sig conv).isEmpty
+      Lower.sliceSlots 0 sig.params conv.params == [(1, number == 0)]
+    else (Lower.sliceSlots 0 sig.params conv.params).isEmpty
 
 /-- The data the compiler runs for one target. This is data, one value per target. -/
 structure Toolchain where
