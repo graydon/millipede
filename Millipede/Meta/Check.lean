@@ -2,8 +2,10 @@ module
 
 public import Millipede.Meta.Quantity
 public import Millipede.Meta.Ops
+public import Millipede.Meta.Capability
 public meta import Lean
 public meta import Millipede.Meta.Quantity
+public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Ops
 
 /-!
@@ -179,6 +181,9 @@ type that is a Millipede type. -/
 partial def checkType (stx : Term) : CheckM MTy := do
   match stx with
   | `(($t)) => checkType t
+  -- `&Cap c` is `&(Cap c)`, though Lean reads it as `&Cap` applied to `c`
+  | `(&mut $t $args*) => return .ref true (← checkType (← `($t $args*)))
+  | `(&$t $args*) => return .ref false (← checkType (← `($t $args*)))
   | `(&mut $t) => return .ref true (← checkType t)
   | `(&$t) => return .ref false (← checkType t)
   | _ =>
@@ -569,18 +574,21 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     let some target := expected
       | throwErrorAt stx "the unit that `Q.conv` converts to must be known from its context"
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
+  if (f.getId == `Cap.narrow || f.getId == narrowName) && args.size == 1 then
+    return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
   if let some e ← ctorApp? ctx f args expected then
     return e
   let some info ← resolveFn? f
     | throwErrorAt f "`{f.getId}` is not a Millipede function; only functions defined with \
         `mp def` or `mp extern` before this one are called"
   let fnName := info.name
-  if args.size != info.params.length then
-    throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
+  let params := info.surfaceParams
+  if args.size != params.length then
+    throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
   if !info.generic.isEmpty then
     return ← genericCall stx info args fun a ty => checkExpr ctx a ty
-  let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
-  return .call info.name info.callee info.sig args info.result
+  let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+  return .call info.name info.callee info.sig args info.surfaceResult
 
 end
 

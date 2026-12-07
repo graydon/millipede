@@ -620,6 +620,36 @@ do what a C compiler would do, and preserve modularity.
   1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
   is not found; the tests use factors of a thousand.
 
+## Effect sets and capabilities
+
+- `Millipede/Meta/Cap.lean` and `Millipede/Meta/Capability.lean` are the elaborator's part for
+  effect sets and capability tokens, listed in `scripts/lib/meta-files.txt`.
+- A class is a dotted name, and a class covers each class whose name it begins, so `stdio`
+  covers `stdio.out`. The index of `Cap c` is a string, `Cap "stdio.out"`, because a string
+  literal reduces to itself and a `Name` literal does not reduce to a form the elaborator can
+  read reliably.
+- An extern that declares no classes has the class of its own name and needs no capability, so
+  the programs written before tokens keep working. Only an extern that declares its classes is
+  gated.
+- A function holds the capabilities it takes as parameters, `Cap c` or `&Cap c`. Tokens are not
+  kept in structures, arrays, pairs or enums, or behind `&mut`, and `mp program` grants `init`
+  and `step` the tokens they take. Because tokens are erased, a token parameter does not change
+  the reactor's signature, so `step` can hold a token that `init` does not.
+- Tokens are erased on the typed body, after the linearity check and before the Core term and
+  the normal form are built, so the linearity of tokens is checked as for any declared linear
+  type and nothing after the elaborator sees a token. A declaration publishes its token
+  parameters and token result in `FnDecl.caps` for callers' checks only.
+- A function's published effect set is its declared one when it reaches the world, or else the
+  union of its callees'. A function that reaches no extern has the empty set whatever it
+  declares, because the empty set is what keeps it a pure function with a normal form.
+- `Core.Exp.eval_world` is now the instance of `Core.Exp.eval_keeps`, which holds for any
+  reflexive and transitive relation of worlds that each call keeps, and
+  `Core.Fn.meaning_appendsOnly` is the meaning of an effect set. No theorem per function states
+  its effect set yet, because a class names externs across modules, and a statement local to one
+  module would need a classification of extern names that its callees' statements share.
+- The set of classes a program grants is not written to the ledger yet, because `mp build` does
+  not write the ledger.
+
 ## Targets
 
 - The compiler stays under 75,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`

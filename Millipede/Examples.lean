@@ -7,3 +7,4 @@ public import Millipede.Examples.MultiMain
 public import Millipede.Examples.MultiImporter
 public import Millipede.Examples.MultiSame
 public import Millipede.Examples.Tokens
+public import Millipede.Examples.CapUpper
