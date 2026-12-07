@@ -18,6 +18,9 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+variable {width : Width} {run : Run width} {scope : Scope} {st : State} {fst : Flat.State width.bits}
+  {v : Val}
+
 /-! ## Bytes written over parts -/
 
 /-- The bytes `L` with `b` written over them from offset `off`. -/
@@ -260,11 +263,10 @@ def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt 
     return .seq c (← copy scope.width pty src (.mem a (o + poff)))
 
 /-- A cell in memory with bytes shares no byte with a destination, which is fresh storage. -/
-theorem StoreReady.apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat}
-    (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width)
-    {j : Nat} {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c)
-    (place : c.place = .mem x) (cpos : 0 < c.ty.size width) :
+theorem StoreReady.apart {alloc : Alloc} {ty : Ty} {a o : Nat}
+    (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width) {j : Nat}
+    {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x)
+    (cpos : 0 < c.ty.size width) :
     x + c.ty.size width ≤ (fst.frame.slots a).toNat + o ∨
       (fst.frame.slots a).toNat + o + ty.size width ≤ x := by
   have eff : effectiveAddr (fst.frame.slots a) o = (fst.frame.slots a).toNat + o :=
@@ -277,10 +279,9 @@ theorem StoreReady.apart {width : Width} {run : Run width} {scope : Scope} {allo
 /-- The code of one part copies the atom's value over the part's bytes and changes nothing else
 but temporaries. The atom is found as if memory were as before the value's code, which differs
 only inside the value, apart from the atom's bytes. -/
-theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
-    {part : (Ty × Nat) × Atom} (pok : PartOk b.ctx width b.ty part) {v : Val}
-    (value : part.2.eval width b.st.cells = some v) {L : List UInt8}
-    {fst : Flat.State width.bits} (now : b.At L fst) {mid after : Alloc} {code : Flat.Stmt}
+theorem part_written {b : Building width} (ok : b.Ok) {part : (Ty × Nat) × Atom}
+    (pok : PartOk b.ctx width b.ty part) (value : part.2.eval width b.st.cells = some v)
+    {L : List UInt8} (now : b.At L fst) {mid after : Alloc} {code : Flat.Stmt}
     (grows : Alloc.Grows b.alloc mid)
     (lowered : partWrite b.scope b.addr b.offset part mid = .ok (code, after)) :
     ∃ fst' bytes, Reaches b.run.flat code fst fst' ∧
@@ -371,7 +372,7 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
 
 /-- The code of the parts of a value, one after another, writes each part's encoding over the
 bytes so far. -/
-theorem parts_written {width : Width} {b : Building width} (ok : b.Ok) :
+theorem parts_written {b : Building width} (ok : b.Ok) :
     ∀ (items : List ((Ty × Nat) × Atom)) (vs : List Val) {L : List UInt8}
       {fst : Flat.State width.bits} {mid after : Alloc} {codes : List Flat.Stmt},
       (∀ p ∈ items, PartOk b.ctx width b.ty p) →
@@ -423,9 +424,8 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
 
 /-- Code that reaches a state that stores a value, from the state after its tick, finishes as the
 term does. -/
-theorem finish_stored {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
-    {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
-    {v : Val} {code : Flat.Stmt}
+theorem finish_stored {alloc after : Alloc} {fst fst' : Flat.State width.bits} {ty : Ty}
+    {dest : Dest} {code : Flat.Stmt}
     (start : TermStart run scope alloc after st.tick { fst with cost := fst.cost + 1 } ty dest)
     (grows : Alloc.Grows alloc after) (unit : ty = .unit → v = .unit)
     (reach : Reaches run.flat code fst fst')
@@ -565,7 +565,7 @@ theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t :
     grind [Lower.Ty.holdsRef, Borrow.NoAlias.expectAtom_ok]
 
 /-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
-theorem encodeAtIn_eq {width : Width} {homeOf : Path → Option PathHome} :
+theorem encodeAtIn_eq {homeOf : Path → Option PathHome} :
     ∀ (payloads : TyList) (tag : Nat) (v : Val), TyList.encodeAtIn width homeOf payloads tag v =
       (payloads.get? tag).bind fun pty => Ty.encodeIn width homeOf pty v
   | .nil, _, _ => rfl

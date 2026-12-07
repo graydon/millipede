@@ -18,6 +18,10 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+variable {width : Width} {homeOf : Path → Option PathHome} {run : Run width} {scope : Scope}
+  {alloc : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
+  {dest : Dest} {path : Path}
+
 @[simp] theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
     (Flat.Operand.slot k).eval frame = frame.slots k := rfl
 
@@ -34,14 +38,13 @@ theorem natBytes_mod (x count : Nat) (small : count ≤ 8) :
   rw [← Memory.natBytes_mod, Nat.mod_mod_of_dvd _ dvd, Memory.natBytes_mod]
 
 /-- A word-held value's bytes in memory are the little-endian bytes of its word. -/
-theorem encodeIn_word {width : Width} {homeOf : Path → Option PathHome} {ty : Ty} {v : Val}
-    {w : Nat} (admits : ty.admits width v = true) (word : wordOf homeOf ty v = some w) :
+theorem encodeIn_word {w : Nat} (admits : ty.admits width v = true)
+    (word : wordOf homeOf ty v = some w) :
     Ty.encodeIn width homeOf ty v = some (Memory.natBytes w (ty.size width)) := by
   cases ty <;> cases v <;> simp_all [wordOf, Ty.admits, Ty.encodeIn, Ty.encode, Ty.size, Ty.shape]
 
 /-- A word-held value whose bytes are in memory holds the word of their number. -/
-theorem encodeIn_word_inv {width : Width} {homeOf : Path → Option PathHome} {ty : Ty} {v : Val}
-    {bytes : List UInt8} (isWord : Ty.isWord ty = true)
+theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord ty = true)
     (enc : Ty.encodeIn width homeOf ty v = some bytes) :
     ty.admits width v = true ∧ ∃ w, wordOf homeOf ty v = some w ∧
       bytes = Memory.natBytes w (ty.size width) ∧ (w < 256 ^ ty.size width ∨ ty.size width = width.bytes) := by
@@ -58,8 +61,8 @@ theorem encodeIn_word_inv {width : Width} {homeOf : Path → Option PathHome} {t
     exact ⟨rfl, addr, ref, rfl, .inr rfl⟩
 
 /-- The number of bytes `wordBytes` gives a word-held type is its size. -/
-theorem wordBytes_ok {width : Width} {ty : Ty} {k : Nat} {a a' : Alloc}
-    (h : wordBytes width ty a = .ok (k, a')) : k = ty.size width ∧ a' = a := by
+theorem wordBytes_ok {k : Nat} {a a' : Alloc} (h : wordBytes width ty a = .ok (k, a')) :
+    k = ty.size width ∧ a' = a := by
   cases ty <;> simp_all [wordBytes, M.pure_ok, Ty.size, Ty.shape]
 
 /-! ## Sources -/
@@ -84,10 +87,9 @@ def srcSlots : Src → List Nat
   | _ => []
 
 /-- A source holds its value across code that changes only temporaries above its slots. -/
-theorem SrcAt.fresh {width : Width} {homeOf : Path → Option PathHome} {alloc : Alloc}
-    {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
-    (h : SrcAt homeOf fst ty v src) (fresh : OnlyFresh alloc fst fst')
-    (below : ∀ n ∈ srcSlots src, n < alloc.nextSlot) : SrcAt homeOf fst' ty v src := by
+theorem SrcAt.fresh {fst fst' : Flat.State width.bits} (h : SrcAt homeOf fst ty v src)
+    (fresh : OnlyFresh alloc fst fst') (below : ∀ n ∈ srcSlots src, n < alloc.nextSlot) :
+    SrcAt homeOf fst' ty v src := by
   cases src with
   | none => exact h
   | word op =>
@@ -138,9 +140,8 @@ theorem ofNat_bytesToNat_word {bits x k : Nat} (small : x < 256 ^ k ∨ 256 ^ k 
     BitVec.eq_of_toNat_eq (by simp [eq])
 
 /-- `copy` leaves what `Stored` says, for every source and destination it accepts. -/
-theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path → Option PathHome}
-    {alloc mid after : Alloc} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
-    {dest : Dest} {code : Flat.Stmt} (ready : CopyReady homeOf alloc mid fst ty v src dest)
+theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code : Flat.Stmt}
+    (ready : CopyReady homeOf alloc mid fst ty v src dest)
     (lowered : copy width ty src dest mid = .ok (code, after)) :
     ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' dest := by
   obtain ⟨bits, grows, holds, srcBelow, destBelow, fits, room, pairApart, memApart⟩ := ready
@@ -233,8 +234,7 @@ theorem copy_stored {width : Width} {ctx : Flat.Ctx width.bits} {homeOf : Path �
 /-! ## Finding an atom -/
 
 /-- The cell of a variable in scope is at its index among the cells. -/
-theorem cellsOf_var {width : Width} {run : Run width} {scope : Scope} {idx : Nat} {var : Var}
-    (h : scope.vars[idx]? = some var) :
+theorem cellsOf_var {idx : Nat} {var : Var} (h : scope.vars[idx]? = some var) :
     (cellsOf run scope)[idx]? = some (varCell run.dataAddr var) := by
   grind [cellsOf, List.getElem?_append_left, List.getElem?_eq_some_iff]
 
@@ -257,10 +257,8 @@ structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid
     c.ty = ty ∧ c.place = .mem base ∧ (0 < ty.size width → (fst'.frame.slots t).toNat + o = base)
 
 /-- The code that finds an atom leaves its value where `AtomFound` says. -/
-theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
-    {code : Flat.Stmt} {src : Src} {ty : Ty}
-    (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {v : Val}
+theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
+    {code : Flat.Stmt} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid))
     (value : a.eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
   -- code that finds the atom in place runs as `skip`
@@ -344,8 +342,7 @@ theorem atomSrc_found {width : Width} {run : Run width} {scope : Scope} {alloc m
 /-! ## Destinations a copy can write -/
 
 /-- The home of a path one step longer is the step's part of the path's home. -/
-theorem homeIn_snoc {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) (k : Nat) :
+theorem homeIn_snoc {home : PathHome} (h : homeIn run scope path = some home) (k : Nat) :
     homeIn run scope { path with sel := path.sel ++ [k] } =
       (selAddr width home.ty home.addr [k]).map fun f => ⟨f.1, f.2, home.writable⟩ := by
   unfold homeIn pathHome at h ⊢
@@ -356,8 +353,7 @@ theorem homeIn_snoc {width : Width} {run : Run width} {scope : Scope} {path : Pa
   · simp at h
 
 /-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
-theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) :
+theorem homeIn_within {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
       base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width := by
@@ -366,9 +362,8 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {path : 
   exact ⟨_, ty₀, base, (cellAt_index cell).2, this.1, this.2⟩
 
 /-- A destination in memory does not wrap and its bytes may be written. -/
-theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat}
-    (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width) :
+theorem DestOk.room {a o : Nat} (ready : StoreReady run scope alloc st fst ty (.mem a o))
+    (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
       fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
   obtain ⟨inv, dest, fits⟩ := ready
@@ -381,10 +376,8 @@ theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : A
   exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
 
 /-- A place's home in memory does not wrap and its bytes may be written. -/
-theorem PlaceDest.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {path : Path}
-    (inv : Inv run scope alloc st fst) (dest : PlaceDest run scope alloc fst ty (.mem a o) path)
-    (pos : 0 < ty.size width) :
+theorem PlaceDest.room {a o : Nat} (inv : Inv run scope alloc st fst)
+    (dest : PlaceDest run scope alloc fst ty (.mem a o) path) (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
       fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
   obtain ⟨_, home, at'⟩ := dest.home.1
@@ -400,9 +393,8 @@ theorem PlaceDest.room {width : Width} {run : Run width} {scope : Scope} {alloc 
 
 /-- Fresh storage in memory for a value of type `ty` shares no byte with as many bytes inside a
 path's home, which lies inside a cell. -/
-theorem DestOk.freshApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} (dest : DestOk run scope alloc fst ty (.mem b p))
-    {path : Path} {home : PathHome} (h : homeIn run scope path = some home) {y : Nat}
+theorem DestOk.freshApart {b p : Nat} (dest : DestOk run scope alloc fst ty (.mem b p))
+    {home : PathHome} (h : homeIn run scope path = some home) {y : Nat}
     (inside : home.addr ≤ y ∧ y + ty.size width ≤ home.addr + home.ty.size width) :
     y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
       (fst.frame.slots b).toNat + p + ty.size width ≤ y := by
@@ -417,8 +409,8 @@ theorem DestOk.freshApart {width : Width} {run : Run width} {scope : Scope} {all
   omega
 
 /-- A whole cell in memory is the home of the path to its level. -/
-theorem homeIn_whole {width : Width} {run : Run width} {scope : Scope} {j : Nat} {c : Cell}
-    {x : Nat} (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x) :
+theorem homeIn_whole {j : Nat} {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c)
+    (place : c.place = .mem x) :
     homeIn run scope ⟨(cellsOf run scope).length - 1 - j, []⟩ = some ⟨x, c.ty, c.writable⟩ := by
   have lt := (List.getElem?_eq_some_iff.1 cell).1
   obtain ⟨ty, _, w⟩ := c
@@ -429,9 +421,7 @@ theorem homeIn_whole {width : Width} {run : Run width} {scope : Scope} {j : Nat}
 
 /-- A destination in memory and the home of a path of its type share no byte, because fresh
 storage shares none with a cell. -/
-theorem DestOk.apartHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat}
-    (ready : StoreReady run scope alloc st fst ty (.mem b p)) {path : Path}
+theorem DestOk.apartHome {b p : Nat} (ready : StoreReady run scope alloc st fst ty (.mem b p))
     {home : PathHome} (h : homeIn run scope path = some home) (hty : home.ty = ty) {y : Nat}
     (at_ : 0 < ty.size width → y = home.addr) :
     y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
@@ -457,9 +447,7 @@ structure SrcOk {width : Width} (run : Run width) (scope : Scope) (mid : Alloc)
     home.ty = ty ∧ (0 < ty.size width → (fst.frame.slots t).toNat + o = home.addr)
 
 /-- A found value can be copied to a destination that may receive it. -/
-theorem SrcOk.copyReady {width : Width} {run : Run width} {scope : Scope} {mid : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src} {dest : Dest}
-    (found : SrcOk run scope mid fst ty v src)
+theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty v src)
     (ready : StoreReady run scope mid st fst ty dest) :
     CopyReady (homeIn run scope) mid mid fst ty v src dest where
   bits := ready.inv.runOk.bits
@@ -479,9 +467,8 @@ theorem SrcOk.copyReady {width : Width} {run : Run width} {scope : Scope} {mid :
     exact DestOk.apartHome ready h hty at_
 
 /-- A found atom can be copied to a destination that may receive its value. -/
-theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
-    {code : Flat.Stmt} {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val}
-    {src : Src} {dest : Dest}
+theorem AtomFound.copyReady {alloc mid : Alloc} {code : Flat.Stmt}
+    {fst fst' : Flat.State width.bits}
     (found : AtomFound run scope alloc mid code fst fst' ty v src)
     (ready : StoreReady run scope mid st fst' ty dest) :
     CopyReady (homeIn run scope) mid mid fst' ty v src dest :=
@@ -490,10 +477,9 @@ theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {a
     exact ⟨_, _, homeIn_whole cell place, cty, at_⟩⟩ ready
 
 /-- Code that changes only temporaries, then storing code, leave together what `Stored` says. -/
-theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc : Alloc}
-    {fst fst₁ fst₂ : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
-    (fresh : OnlyFresh alloc fst fst₁) (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot)
-    (h : Stored homeOf alloc ty v fst₁ fst₂ dest) : Stored homeOf alloc ty v fst fst₂ dest := by
+theorem Stored.prefix {fst fst₁ fst₂ : Flat.State width.bits} (fresh : OnlyFresh alloc fst fst₁)
+    (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot) (h : Stored homeOf alloc ty v fst₁ fst₂ dest) :
+    Stored homeOf alloc ty v fst fst₂ dest := by
   -- setting the same slot in both states keeps `OnlyFresh`
   have set : ∀ {f f₁ : Flat.State width.bits}, OnlyFresh alloc f f₁ → ∀ n w,
       OnlyFresh alloc { f with frame := f.frame.set n w } { f₁ with frame := f₁.frame.set n w } :=
@@ -511,13 +497,10 @@ theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc
     exact ⟨fresh.slots, fresh.dataAddr, by simp [aSame, fresh.mem], fresh.world, fresh.cost⟩
 
 /-- `toDest` stores the word that `make` computes at the destination. -/
-theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
-    {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
-    (ready : StoreReady run scope mid st fst ty dest)
-    (admits : ty.admits width v = true) (isWord : wordOf (homeIn run scope) ty v = some word)
-    (makes : ∀ t, Reaches run.flat (make t) fst
-      { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
+theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
+    (ready : StoreReady run scope mid st fst ty dest) (admits : ty.admits width v = true)
+    (isWord : wordOf (homeIn run scope) ty v = some word)
+    (makes : ∀ t, Reaches run.flat (make t) fst { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
     (lowered : toDest width ty dest make mid = .ok (code, after)) :
     ∃ fst', Reaches run.flat code fst fst' ∧ Stored (homeIn run scope) mid ty v fst fst' dest := by
   cases dest with
