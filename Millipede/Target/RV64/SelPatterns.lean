@@ -157,10 +157,8 @@ theorem fromDigits11_dropWhile : ∀ digits : List Nat,
     fromDigits11 0 (digits.dropWhile (· == 0)) = fromDigits11 0 digits
   | [] => rfl
   | digit :: rest => by
-    by_cases h : digit = 0
-    · subst h; simpa [List.dropWhile, fromDigits11] using fromDigits11_dropWhile rest
-    · have : (digit == 0) = false := by simp [h]
-      simp [List.dropWhile, this]
+    have := fromDigits11_dropWhile rest
+    cases h : digit == 0 <;> simp only [List.dropWhile, h] <;> simp_all [fromDigits11]
 
 /-- Shifting in the digits of `movImm` one at a time, `slli` then `addi` for a nonzero digit,
 leaves the number they make after `acc`. -/
@@ -299,11 +297,12 @@ theorem storeSlot_runs {state : MachState} {base : BitVec 64} {size offset : Nat
   have addr := SelTarget.wordAt_addr base fits'
   have writable : state.mem.writable (base.toNat + offset) 8 = true :=
     SelTarget.writable_sub body.writable (by omega) (by omega)
-  obtain ⟨next, run, mem⟩ := storeAt_runs (width := .w8) (base := .sp) (by decide) (by simpa using notT4)
-    body.sp holds offset (by rw [addr]; exact writable)
+  obtain ⟨next, run, mem⟩ := storeAt_runs (width := .w8) (base := .sp) (by decide)
+    (by simpa using notT4) body.sp holds offset (by rw [addr]; exact writable)
   rw [addr] at run mem
   refine ⟨next, run, ?_⟩
-  rw [SelTarget.spotValue_slot_at (run.straight.sp.trans body.sp) (fun _ => rfl) fits', target_mem, mem]
+  rw [SelTarget.spotValue_slot_at (run.straight.sp.trans body.sp) (fun _ => rfl) fits', target_mem,
+    mem]
   exact loadWord_writeNat writable value
 
 /-- **A load from a frame word** into `dst`, writing only `t4` and `dst`. -/
@@ -331,7 +330,8 @@ theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t
     exact ⟨next, by simpa [toReg, moveTo] using run, by simpa [toReg] using loaded⟩
   · cases holds
     by_cases zero : wordOf v = 0
-    · refine ⟨state, by simpa [toReg, zero] using (.nil state : Runs [] [.t4, scratch] [] state state), ?_⟩
+    · have run : Runs [] [.t4, scratch] [] state state := .nil state
+      refine ⟨state, by simpa [toReg, zero] using run, ?_⟩
       simp only [wordOf] at zero; simp [toReg, wordOf, zero, ← BitVec.toNat_inj]
     · obtain ⟨next, run, built⟩ := movImm_runs notZero notSp v state
       have run := run.mono (regs' := [.t4, scratch]) (words' := []) (by simp) (fun _ h => h)

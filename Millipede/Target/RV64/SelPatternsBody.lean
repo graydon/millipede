@@ -37,8 +37,8 @@ theorem locOk_spot {ctx : SelCtx} {loc : Loc Reg} (ok : target.LocOk ctx.frame l
   cases loc with
   | reg r =>
     have ok : r ∈ regConv.allocatable := ok
-    exact ⟨.inl ok, show r ≠ _ by revert ok; cases r <;> decide,
-      show r ≠ _ by revert ok; cases r <;> decide, fun r' e => by cases e; revert ok; cases r <;> decide⟩
+    have : r ≠ .sp ∧ r ≠ .zero ∧ r ∉ regConv.scratch := by revert ok; cases r <;> decide
+    exact ⟨.inl ok, this.1, this.2.1, fun r' e => by cases e; exact this.2.2⟩
   | stack n =>
     have := ctx.frame.spill_below_data n ok
     have := SelTarget.dataOffset_le ctx.frame
@@ -108,15 +108,15 @@ theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64}
       | reg d => exact absurd hs (notScratch d rfl)
       | slot _ => exact .inl rfl) holds
   -- the move writes the destination's register, `t6` and scratch registers
-  have regsOk : ∀ r : Reg, r ∈ regs → r ∈ ([.t4, .t5, .t6, resultReg dst] : List Reg) := fun r hr => by
-    rcases which r hr with h | ⟨h, -⟩ | ⟨h, -⟩
+  have regsOk : ∀ r : Reg, r ∈ regs → r ∈ ([.t4, .t5, .t6, resultReg dst] : List Reg) := by
+    intro r hr; rcases which r hr with h | ⟨h, -⟩ | ⟨h, -⟩
     · cases dst with
       | reg d => have h : r ∈ [d] := h; simp_all [resultReg]
       | slot _ => cases h
     · have h : r = .t6 := h; simp [h]
     · have h : r ∈ [Reg.t5, .t6, .t4] := h; simp at h; rcases h with rfl | rfl | rfl <;> simp
-  have run := (compute.append ⟨run, writes.mono regsOk (fun _ h => h)⟩).mono
-    (regs' := [.t4, .t5, .t6, resultReg dst]) (words' := target.spotWords base dst) (by simp) (by simp)
+  have run := (compute.append ⟨run, writes.mono regsOk (fun _ h => h)⟩).mono (by simp) (by simp)
+    (regs' := [.t4, .t5, .t6, resultReg dst]) (words' := target.spotWords base dst)
   -- so the pattern writes scratch registers, the destination's register and its word
   refine ⟨next, run.straight, value, _, _, run.writes,
     show Reg.sp ∉ [Reg.t4, .t5, .t6, resultReg dst] by simp [Ne.symm notSp], fun (r : Reg) hr => ?_,
@@ -127,7 +127,8 @@ theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64}
   · cases dst with
     | reg d => exact .inl (show r ∈ [d] by simp_all [resultReg])
     | slot _ =>
-      exact (scratch (by simp [resultReg, scratch0] at hr ⊢; rcases hr with h | h | h | h <;> simp [h])).elim
+      simp [resultReg, scratch0] at hr
+      exact (scratch (by rcases hr with h | h | h | h <;> simp [h])).elim
 
 /-! ## Binary operations -/
 
@@ -327,12 +328,8 @@ theorem jcmp_runs : ∀ (ctx : SelCtx) base state cmp lhs rhs l x y,
   intro ctx base (state : MachState) cmp lhs rhs l x y body lhsOk rhsOk hx hy
   obtain ⟨both, run, holdsLhs, holdsRhs⟩ := toReg_two (.inl ⟨rfl, rfl⟩) (operandOk_reg lhsOk)
     (operandOk_reg rhsOk) ⟨hx, hy⟩
-  refine ⟨_, branchOf cmp (toReg .t5 (ctx.src lhs)).reg (toReg .t6 (ctx.src rhs)).reg l,
-    match target.ctl (branchOf cmp (toReg .t5 (ctx.src lhs)).reg (toReg .t6 (ctx.src rhs)).reg l) with
-      | .branch holds _ => holds
-      | _ => fun _ => none, both, rfl, ?_, run.straight, ?_, _, run.writes,
-    fun r hr => mem_scratch hr⟩
-  all_goals cases cmp <;> simp [branchOf, target, holdsLhs, holdsRhs, Cond.eval, Lin.Cmp.eval]
-  all_goals omega
+  cases cmp <;> refine ⟨_, _, _, both, rfl, rfl, run.straight, ?_, _, run.writes,
+    fun r hr => mem_scratch hr⟩ <;>
+    simp [scratch0, scratch1, holdsLhs, holdsRhs, Cond.eval, Lin.Cmp.eval] <;> omega
 
 end Millipede.RV64
