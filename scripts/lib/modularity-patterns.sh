@@ -104,6 +104,10 @@ meta_patterns=(
   '«|»'
   # `meta` at the end of a line, with the declaration it marks on the next
   '\bmeta[[:space:]]*($|--|/-)'
+  # the erasure of an instance, as in `attribute [-instance] T.instLinear`, by which a module could
+  # change how it sees a type another module defines (the elaborator reads a type's linearity and
+  # layout from the type's own module whatever is erased, and this refuses the attempt)
+  '\[[^]]*-[[:space:]]*instance\b'
 )
 
 # The elaborator's state and context by their short names, which Millipede's own `Core.State`

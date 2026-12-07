@@ -17,9 +17,11 @@ value, and `MTy.core` erases it, so every index gives one Core type. A field's t
 not depend on an index, and an index must be known before the program runs, so a function
 generic over an index is refused.
 
-A type is linear when it derives `Linear`, which `deriving Linear, Data` gives every value of its
-indices. The head of such a type sets the `linear` flag of its Core type, and so does its `Data`
-instance, which is made after it.
+A type is linear when its own module derives `Linear`, which `deriving Linear, Data` gives every
+value of its indices. The head of such a type sets the `linear` flag of its Core type, and so does
+its `Data` instance, which is made after it. Both are read from the module that defines the type,
+and an index is reduced as every module sees it, so the module that defines a function and its
+importers give its parameters the same types.
 -/
 
 @[expose] public meta section
@@ -39,10 +41,34 @@ def withTypeParams {n : Type → Type} [Monad n] [MonadControlT MetaM n] [MonadL
   forallBoundedTelescope ind.type ind.numParams fun params _ =>
     k params (mkAppN (mkConst decl) params)
 
-/-- Whether the inductive `decl` is declared linear at every value of its parameters. -/
-def linearDecl (decl : Name) : MetaM Bool :=
+/-- Whether the constants `a` and `b` are declared in the same module. -/
+def sameModule (env : Environment) (a b : Name) : Bool :=
+  (env.getModuleIdxFor? a).map (·.toNat) == (env.getModuleIdxFor? b).map (·.toNat)
+
+/-- Whether the inductive `decl` is declared linear at every value of its parameters: whether the
+module that defines `decl` declares `decl.instLinear`, an instance of `Linear` for it, which
+`deriving Linear` makes. Linearity is read from that module alone and not found by instance
+search, so another module can neither make a type linear by an instance of its own nor make a
+linear type ordinary by erasing its instance. -/
+def linearDecl (decl : Name) : MetaM Bool := do
+  let env ← getEnv
+  let inst := decl ++ `instLinear
+  let some info := env.find? inst | return false
+  unless sameModule env decl inst do return false
+  forallTelescope info.type fun _ body =>
+    return body.isAppOfArity ``Millipede.Linear 1 && body.appArg!.isAppOf decl
+
+/-- Refuse the user type `decl` unless the `Data` instance that instance search finds for it is
+declared in the module that defines `decl`, so that its layout, which every statement about a
+value of the type reads, is the one its module gave it, whatever instances other modules add. -/
+def ownedData (decl : Name) : MetaM Unit :=
   withTypeParams decl fun _ self => do
-    return (← synthInstance? (mkApp (mkConst ``Millipede.Linear) self)).isSome
+    let some inst ← synthInstance? (mkApp (mkConst ``Millipede.Data) self)
+      | throwError "`{decl}` has no `Data` instance; its module derives one with `deriving Data`"
+    let env ← getEnv
+    unless inst.getAppFn.constName?.any (sameModule env decl) do
+      throwError "the `Data` instance of `{decl}` found here,{indentExpr inst}\nis not the one of \
+        the module that defines `{decl}`, which alone gives the type its layout"
 
 /-- `ty`, the type of field `field` of `decl` under the parameters `params`, refused when it
 depends on a parameter or on another field, because the Core type of `decl` is the same at every
@@ -87,6 +113,7 @@ def userHead (decl : Name) (ty : Expr) (args : Array Expr) (reduce : Expr → Me
       throwError "the index{indentExpr a}\nof `{decl}` must be known before the program runs; a \
         function generic over an index is not part of Millipede"
     reduce a
+  ownedData decl
   let shown ← if args.isEmpty then pure (toString decl) else pure (toString (← ppExpr ty))
   return { decl, indices, type := ty, shown, linear := ← linearDecl decl }
 

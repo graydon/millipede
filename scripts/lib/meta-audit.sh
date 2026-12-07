@@ -198,6 +198,20 @@ module
 public section
 macro_rules | `(($a).isSome = true) => `(Option.isSome $a = true ∧ True)
 EOF
+# instances of `Linear` and `Data` for types that another module defines, which would make a plain
+# type linear, or change a type's layout, for every module that imports this one
+seed SeedOrphanLinear 'is an instance of Millipede.Linear for UInt64, a type that another module defines' <<'EOF'
+module
+public import Millipede.Meta
+public section
+instance seedLinear : Millipede.Linear UInt64 := ⟨⟩
+EOF
+seed SeedOrphanData 'is an instance of Millipede.Data for Bool, a type that another module defines' <<'EOF'
+module
+public import Millipede.Meta
+public section
+instance (priority := high) seedData : Millipede.Data Bool := ⟨.u64, fun _ => .u64 0⟩
+EOF
 # Modules that must not compile, each with the text its error must hold: a macro that adds a fact
 # to the `g.Agrees` that `mp def` generates, which `mp` would record as its own and `checkSealed`
 # would let a caller's proof read, refused by `mp`'s check that the definition is the one it built.

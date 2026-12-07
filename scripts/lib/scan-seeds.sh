@@ -273,6 +273,13 @@ module
 def seedHi : IO Unit := IO.println "hi"
 EOF
 expect+=("input and output in the library|input and output in the library.*SeedIOLib\.lean")
+# the erasure of another module's instance, which would make a linear type ordinary to the module
+plant Millipede/SeedEraseInst.lean <<'EOF'
+module
+public import Millipede.Examples.Tokens
+attribute [ -instance] Millipede.Examples.Token.instLinear
+EOF
+expect+=("the erasure of an instance|-\[\[:space:\]\]\*instance.*SeedEraseInst\.lean")
 
 git add -A
 git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),Millipede/SeedSub"

@@ -32,6 +32,8 @@ Such a module must not
   type or value mentions a constant whose type does, except the entry points `ioAllowed` lists;
 - give a constant an attribute that runs it at load time, implements it outside Lean or by other
   code, or exports it to C, or run code when it is loaded;
+- declare an instance of `Millipede.Linear` or `Millipede.Data` for a type that another module
+  defines, which would change that type's linearity or layout for every module that imports it;
 - add entries to an environment extension other than those listed on standard input, one full name
   a line (scripts/lib/code-audit-extensions.txt). This is how a registered simplification
   procedure, an elaborator attribute or any other registry write is found, whatever its name.
@@ -186,6 +188,15 @@ def usedConstants (constants : Array ConstantInfo) : Std.HashSet Name :=
     | some value => value.getUsedConstants.foldl Std.HashSet.insert used
     | none => used
 
+/-- The class and the type of a constant whose type is `Millipede.Linear T` or `Millipede.Data T`
+under any binders, with `T` a constant applied to arguments: an instance that gives `T` its
+linearity or its layout, which only the module that defines `T` may declare. -/
+def millipedeInstance? (info : ConstantInfo) : Option (Name × Name) := do
+  let body := info.type.getForallBody
+  let cls ← [`Millipede.Linear, `Millipede.Data].find? (body.isAppOfArity · 1)
+  let ty ← body.appArg!.getAppFn.constName?
+  return (cls, ty)
+
 /-- The findings about one constant of the audited module `module`. The mentions in its type and
 value are read when `readUses` holds, which the caller sets whenever any constant its module
 mentions is suspect; otherwise none of them can be a finding. -/
@@ -195,6 +206,9 @@ def Imported.constant (imported : Imported) (module : Name) (readUses : Bool)
   let name := info.name
   let mut found : Array String := #[]
   if info.isUnsafe then found := found.push s!"{name} is unsafe"
+  if let some (cls, ty) := millipedeInstance? info then
+    unless imported.moduleOf ty == some module do
+      found := found.push s!"{name} is an instance of {cls} for {ty}, a type that another module defines"
   if readUses then
     let typeUses := info.type.getUsedConstants
     let uses := typeUses ++ ((runValue? info).map (·.getUsedConstants)).getD #[]

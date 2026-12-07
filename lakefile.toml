@@ -40,4 +40,5 @@ name = "MillipedeMulti"
 roots = ["Millipede.Examples.MultiA", "Millipede.Examples.MultiB", "Millipede.Examples.MultiMain",
   "Millipede.Examples.MultiImporter", "Millipede.Examples.MultiCiteA", "Millipede.Examples.MultiCiteH",
   "Millipede.Examples.MultiCiteB", "Millipede.Examples.GenericA", "Millipede.Examples.GenericB",
-  "Millipede.Examples.GenericC"]
+  "Millipede.Examples.GenericC",
+  "Millipede.Examples.MultiIdxA", "Millipede.Examples.MultiIdxB", "Millipede.Examples.MultiIdxC"]

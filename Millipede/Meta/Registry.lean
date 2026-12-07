@@ -204,31 +204,48 @@ def moduleFns (env : Environment) : List LocalFn :=
   let names := ((localExt.getEntries env).reverse.map (·.name)).eraseDups
   names.filterMap (findLocal? env)
 
-/-- The name of the Core term `f.core` of the function `f`, which is private to its module, so
-that no importer can name it or evaluate it. -/
-def coreName (env : Environment) (name : Name) : Name := mkPrivateName env (name ++ `core)
+/-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is
+private to that module, so that no importer can name it or evaluate it. -/
+def coreNameIn (m : Name) (name : Name) : Name := mkPrivateNameCore m (name ++ `core)
+
+/-- The name of the Core term `f.core` of the current module's function `f`. -/
+def coreName (env : Environment) (name : Name) : Name := coreNameIn env.mainModule name
 
 /-- The Core term `f.core` of the function `f` as an identifier. -/
 def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
 
-/-- The hygienic part of the name of the private definition that holds the body of `name`, which
-no source text can write. -/
-def hiddenShort (env : Environment) (name : Name) : Name :=
-  addMacroScope env.mainModule (.mkSimple s!"{name.getString!}_body") 1
+/-- The hygienic part of the name of the private definition that holds the body of `name` in the
+module `m`, which no source text can write. -/
+def hiddenShortIn (m : Name) (name : Name) : Name :=
+  addMacroScope m (.mkSimple s!"{name.getString!}_body") 1
 
-/-- The name of the private definition that holds the body of `name`, the normal form `f` or the
-Core term `f.core`, of which `name` is an alias. -/
-def hiddenName (env : Environment) (name : Name) : Name :=
+/-- The same in the current module. -/
+def hiddenShort (env : Environment) (name : Name) : Name := hiddenShortIn env.mainModule name
+
+/-- The name of the private definition that holds the body of `name` in the module `m`, the normal
+form `f` or the Core term `f.core`, of which `name` is an alias. -/
+def hiddenNameIn (m : Name) (name : Name) : Name :=
   let name := privateToUserName name
-  mkPrivateName env (name.getPrefix ++ hiddenShort env name)
+  mkPrivateNameCore m (name.getPrefix ++ hiddenShortIn m name)
+
+/-- The same in the current module. -/
+def hiddenName (env : Environment) (name : Name) : Name := hiddenNameIn env.mainModule name
+
+/-- The module that defines the function `name`: the one that defines `name.sig`, or the current
+one. -/
+def fnModule (env : Environment) (name : Name) : Name :=
+  match env.getModuleIdxFor? (name ++ `sig) with
+  | some i => env.header.moduleNames[i.toNat]!
+  | none => env.mainModule
 
 /-- The constants that hold the function `f`'s bodies: its Core term and its normal form, each with
-the definition that holds it, whichever of them exist. The answer depends only on which constants
-the environment holds, not on any field of the record, so rewriting the record cannot unseal a
-body. -/
+the definition that holds it, whichever of them exist, named after the module that defines `f`.
+The answer depends only on which constants the environment holds, not on any field of the record,
+so rewriting the record cannot unseal a body. -/
 def bodyConsts (env : Environment) (info : FnDecl) : List Name :=
-  let core := coreName env info.name
-  [core, hiddenName env core, info.name, hiddenName env info.name].filter env.contains
+  let m := fnModule env info.name
+  let core := coreNameIn m info.name
+  [core, hiddenNameIn m core, info.name, hiddenNameIn m info.name].filter env.contains
 
 /-- Whether `c` comes from a module of Lean itself, which no Millipede function precedes. -/
 def isLeanConst (env : Environment) (c : Name) : Bool :=
