@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link
+public import Millipede.Compile.LowerSim
 public import Millipede.Core
 public import Millipede.Target.X64.RoundTrip
 public import Millipede.Target.X64.AsmRuns
@@ -34,6 +35,9 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 
 /-- info: 'Millipede.Link.Compose.x64_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Compose.x64_headline
+
+/-- info: 'Millipede.Lower.statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Lower.statement
 
 /-- info: 'Millipede.Backend.runFn_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.runFn_sound

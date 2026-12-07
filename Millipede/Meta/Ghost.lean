@@ -43,8 +43,10 @@ def fieldKinds? (decl : Name) : MetaM (Option (List FieldKind)) := do
   let env ← getEnv
   unless isStructure env decl do return none
   let fields := (getStructureFields env decl).toList
-  forallTelescope (getStructureCtor env decl).type fun xs _ => do
-    let named := fields.zip xs.toList
+  let ctor := getStructureCtor env decl
+  forallTelescope ctor.type fun xs _ => do
+    -- the type's parameters come first, and are indices, not fields
+    let named := fields.zip (xs.toList.drop ctor.numParams)
     some <$> named.mapM fun (f, x) => do
       let ty ← inferType x
       let mentions := named.filterMap fun (g, y) =>
@@ -86,7 +88,8 @@ field mentions `f`: `b` built again from its data fields, so that the propositio
 again. Assigning a field that no proposition mentions keeps the proofs, as `{ b with f := v }`
 does, and gives none here. -/
 def ghostUpdate? (ty : MTy) (f : Name) (b v : Term) : MetaM (Option Term) := do
-  let .struct decl fields := (match ty with | .ref _ t => t | t => t) | return none
+  let .struct head fields := (match ty with | .ref _ t => t | t => t) | return none
+  let decl := head.decl
   let mentioned ← match ← fieldKinds? decl with
     | some kinds => pure (kinds.any fun k => k.ghost && k.mentions.contains f)
     | none => pure (← hasGhost decl)
@@ -112,20 +115,27 @@ def ghostDecls? (decl : Name) : MetaM (Option GhostDecls) := do
   let some kinds ← fieldKinds? decl | return none
   unless kinds.any (·.ghost) do return none
   let env ← getEnv
-  let binders ← kinds.filter (!·.ghost) |>.toArray.mapM fun k => do
-    let ty ← PrettyPrinter.delab (← getConstInfo (decl ++ k.name)).type.bindingBody!
-    `(bracketedBinder| ($(mkIdent k.name) : $ty))
+  let ctor := getStructureCtor env decl
+  -- the type's parameters, as implicit binders, then its data fields
+  let (binders, self) ← forallBoundedTelescope ctor.type ctor.numParams fun params _ => do
+    let implicit ← params.mapM fun p => do
+      `(bracketedBinder| {$(mkIdent (← p.fvarId!.getUserName)) : $(← PrettyPrinter.delab (← inferType p))})
+    let data ← kinds.filter (!·.ghost) |>.toArray.mapM fun k => do
+      let proj ← getConstInfo (decl ++ k.name)
+      let ty ← PrettyPrinter.delab (← instantiateForall proj.type params).bindingBody!
+      `(bracketedBinder| ($(mkIdent k.name) : $ty))
+    return (implicit ++ data, ← PrettyPrinter.delab (mkAppN (mkConst decl) params))
   -- the constructor's arguments: each data field, and a proof for each ghost field
   let proofs := (List.range kinds.length).toArray.map fun k => mkIdent (.mkSimple s!"__mp_h{k}")
   let args : Array Term := (kinds.toArray.zip proofs).map fun (k, h) =>
     if k.ghost then ⟨h.raw⟩ else ⟨(mkIdent k.name).raw⟩
-  let built ← `(pure ($(mkCIdent (getStructureCtor env decl).name) $args*))
+  let built ← `(pure ($(mkCIdent ctor.name) $args*))
   -- each ghost field's proposition is inferred from the constructor's use of its proof
   let body ← (kinds.toArray.zip proofs).foldrM (init := built) fun (k, h) acc =>
     if k.ghost then `(Millipede.Op.ghost _ fun $h:ident => $acc) else pure acc
   let name := mkIdent (`_root_ ++ decl ++ `mk?)
   let checkedMk ← `(open scoped Classical in @[expose, reducible] public noncomputable def
-    $name:ident $binders* : Option $(mkCIdent decl) := $body)
+    $name:ident $binders* : Option $self := $body)
   let isData (g : Name) : Bool := kinds.any fun d => d.name == g && !d.ghost
   let tags ← kinds.filter (fun k => k.ghost && k.mentions.any isData) |>.toArray.mapM fun k =>
     `(attribute [grind! .] $(mkCIdent (decl ++ k.name)))

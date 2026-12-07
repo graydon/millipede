@@ -193,4 +193,12 @@ theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8
     exact Nat.pow_le_pow_right (by decide) (by omega)
   simp only [readBytes_length] at *; omega
 
+/-- Results that represent a value are as many as the result class's words. -/
+theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v : Val}
+    {words results : List Nat} {mem : Memory}
+    (h : resultRepresents width cls ty v words results mem = true) :
+    results.length = cls.wordCount := by
+  unfold resultRepresents at h
+  split at h <;> (try split at h) <;> simp_all [ResultClass.wordCount, resultWords]
+
 end Millipede.Lower.Sim

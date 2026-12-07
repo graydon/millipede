@@ -114,15 +114,6 @@ theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
     have := writable_of_writable writable (i := at_ + i - addr) (by omega)
     rwa [show addr + (at_ + i - addr) = at_ + i by omega] at this
 
-/-- A writable run is readable. -/
-theorem readable_of_writable {mem : Memory} {addr count : Nat}
-    (writable : mem.writable addr count = true) : mem.readable addr count = true := by
-  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
-    Bool.and_eq_true] at writable ⊢
-  intro i lt
-  obtain ⟨region, member, -, contains⟩ := writable i lt
-  exact ⟨region, member, contains⟩
-
 end Memory
 
 /-- A store succeeds exactly at writable bytes, and writes the word's bytes. -/

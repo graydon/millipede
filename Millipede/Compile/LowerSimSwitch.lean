@@ -82,14 +82,14 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
       have nonzero : (Flat.Operand.slot m.nextSlot).eval fst₁.frame ≠ 0 := by
         simp [fst₁, eqWord, Flat.BinOp.eval, word]
       obtain ⟨o, ends, goal⟩ := armOk 0 arm _ _ armCode (by simp [firstCase]) rfl armOk'
-        ⟨by simp, Nat.le_refl _, Nat.le_refl _, id⟩ gOthers fst₁ fresh₁
+        ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ gOthers fst₁ fresh₁
       exact ⟨o, Ends.seq_normal tested (Ends.ite_true nonzero ends), goal⟩
     · have zero : (Flat.Operand.slot m.nextSlot).eval fst₁.frame = 0 := by
         simp only [fst₁, eqWord, Operand.eval_slot, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval,
           word]
         exact ite_eq_right_iff.2 fun h => absurd ((ofNat_eq_iff n c small cSmall).1 h) same
       have grows₁ : Alloc.Grows m a₂ := ⟨by have := gArm.slots; simp only at this; omega,
-        gArm.top, gArm.size, gArm.fit⟩
+        gArm.top, gArm.size, gArm.fit, gArm.align⟩
       have rest' : firstCase (c :: cs) n = (firstCase cs n).map (· + 1) := by
         simp [firstCase, Ne.symm same]
       obtain ⟨o, ends, goal⟩ := ih a₂ _ others fst₁ othersOk

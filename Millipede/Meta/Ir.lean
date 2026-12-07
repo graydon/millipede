@@ -45,6 +45,27 @@ deriving instance Repr for Core.Fn
 instance : Inhabited Exp := ⟨.atom .unit⟩
 instance : Inhabited Fn := ⟨{ name := "", sig := default, body := default }⟩
 
+/-- The head of a user type as the elaborator sees it, which is data: the structure or inductive
+that declares it, the arguments it is applied to, and whether it is declared linear. The
+arguments are type indices, which the elaborator compares and `MTy.core` erases, so `Door .opened`
+and `Door .closed`, or `Q ms` and `Q ns`, are different types with one Core type. -/
+structure TyHead where
+  /-- the Lean structure or inductive -/
+  decl : Name
+  /-- the arguments the type is applied to, reduced, which two types must share to be equal -/
+  indices : List Expr := []
+  /-- the Lean type as written, which the normal form names -/
+  type : Expr := .const decl []
+  /-- how the type is written in a message -/
+  shown : String := toString decl
+  /-- whether the type is declared linear, which sets the `linear` flag of its Core type -/
+  linear : Bool := false
+  deriving Inhabited, Repr
+
+/-- Two heads are one type when they name one declaration at equal indices. -/
+instance : BEq TyHead where
+  beq a b := a.decl == b.decl && a.indices == b.indices && a.linear == b.linear
+
 /-- A Millipede type as the elaborator sees it: its Core shape together with the names of the
 Lean declarations behind it, which the normal form needs. -/
 inductive MTy where
@@ -55,9 +76,10 @@ inductive MTy where
   /-- `Arr elem len` -/
   | arr (elem : MTy) (len : Nat)
   /-- a structure declared with `deriving Data`, with its fields in order -/
-  | struct (decl : Name) (fields : List (Name × MTy))
-  /-- an enum declared with `deriving Data`, with each constructor's optional field -/
-  | enum (decl : Name) (ctors : List (Name × Option MTy))
+  | struct (head : TyHead) (fields : List (Name × MTy))
+  /-- an enum declared with `deriving Data`, with each constructor's optional payload; the
+  payload of a constructor of several fields is a structure headed by the constructor -/
+  | enum (head : TyHead) (ctors : List (Name × Option MTy))
   /-- `Result err ok` -/
   | result (err ok : MTy)
   /-- `a × b` -/
@@ -93,12 +115,19 @@ partial def core : MTy → Ty
   | .unit => .unit
   | .scalar s => .scalar s
   | .arr elem len => .arr elem.core len
-  | .struct _ fields => .struct (TyList.ofList (fields.map (·.2.core))) false
-  | .enum _ ctors => .enum (TyList.ofList (ctors.map fun c => (c.2.map core).getD .unit)) false
+  | .struct head fields => .struct (TyList.ofList (fields.map (·.2.core))) head.linear
+  | .enum head ctors =>
+    .enum (TyList.ofList (ctors.map fun c => (c.2.map core).getD .unit)) head.linear
   | .result err ok => Ty.result err.core ok.core
   | .pair a b => Ty.pair a.core b.core
   | .ref exclusive target => .ref exclusive target.core
   | .param _ idx => Generic.typeHole idx
+
+/-- The Lean type a head stands for: its declaration, or the type as written when it has
+indices, printed with full names. -/
+def headTerm (head : TyHead) : MetaM Term :=
+  if head.indices.isEmpty then pure (mkCIdent head.decl)
+  else withOptions (·.setBool `pp.fullNames true) (PrettyPrinter.delab head.type)
 
 /-- The Lean type that stands for a Millipede type in the normal form. A reference stands for
 the type of its target. -/
@@ -113,8 +142,7 @@ partial def lean : MTy → MetaM Term
       | some name => pure (mkIdent name)
       | none => pure (quote len)
     `($(mkCIdent `Millipede.Arr) $(← elem.lean) $lenTerm)
-  | .struct decl _ => pure (mkCIdent decl)
-  | .enum decl _ => pure (mkCIdent decl)
+  | .struct head _ | .enum head _ => headTerm head
   | .result err ok => do `($(mkCIdent `Millipede.Result) $(← err.lean) $(← ok.lean))
   | .pair a b => do `($(← a.lean) × $(← b.lean))
   | .ref _ target => target.lean
@@ -128,8 +156,7 @@ partial def display : MTy → String
   | .scalar .bool => "Bool"
   | .scalar .usize => "usize"
   | .arr elem len => s!"Arr {elem.display} {len}"
-  | .struct decl _ => toString decl
-  | .enum decl _ => toString decl
+  | .struct head _ | .enum head _ => head.shown
   | .result err ok => s!"Result {err.display} {ok.display}"
   | .pair a b => s!"{a.display} × {b.display}"
   | .ref true target => s!"&mut {target.display}"
@@ -172,6 +199,11 @@ inductive Ex where
   | ctor (ty : MTy) (tag : Nat) (ctor : Name) (payload : Ex)
   /-- `&p` or `&mut p`, a reference passed to a reference parameter -/
   | borrow (exclusive : Bool) (p : Pl)
+  /-- field `k`, named `fname`, of a structure value that is not a place, such as a result -/
+  | proj (e : Ex) (k : Nat) (fname : Name) (ty : MTy)
+  /-- `replace p e`, the value the place `p` held before `e` replaced it, which only the
+  right side of a `let` is -/
+  | replace (p : Pl) (e : Ex)
 
 /-- A typed place: a variable, a field of a place or an element of an array place. -/
 inductive Pl where
@@ -242,6 +274,8 @@ partial def Ex.ty : Ex → MTy
   | .ite _ _ _ ty => ty
   | .ctor ty .. => ty
   | .borrow x p => .ref x p.ty
+  | .proj _ _ _ ty => ty
+  | .replace p _ => p.ty
 
 /-- The type of a typed place. -/
 partial def Pl.ty : Pl → MTy
@@ -299,6 +333,11 @@ partial def genExp (g : GenEnv) : Ex → Exp
   | .ite c a b _ => genAtom g c fun g c => .ite c (genExp g a) (genExp g b)
   | .ctor ty tag _ payload => genAtom g payload fun _ a => .ctor ty.core tag a
   | .borrow x p => genPlace g p fun _ p => .borrow x p
+  | .proj e k _ _ => genAtom g e fun _ a =>
+    match a with
+    | .var v => .read (.field (.var v) k)
+    | _ => .atom .unit
+  | .replace p _ => genPlace g p fun _ p => .read p
 
 /-- Bind an expression to an atom: a variable or literal is its own atom, and anything else is
 bound by a `let` around the term that `k` builds. -/
@@ -334,6 +373,11 @@ mutual
 /-- Build the Core term of a block, whose value is the value of its last statement. -/
 partial def genBlock (g : GenEnv) : List St → Exp
   | [] => .atom .unit
+  | .letDecl id _ ty _ (.replace p rhs) :: rest =>
+    -- the old value is read and the new one written in one statement, whose indices are atoms
+    genPlace g p fun g p =>
+      let g := g.bind id
+      .letIn ty.core (.read p) (.seq (.assign p (genExp g rhs)) (genBlock g rest))
   | .letDecl id _ ty _ rhs :: rest => .letIn ty.core (genExp g rhs) (genBlock (g.bind id) rest)
   | [s] => genStmt g s
   | s :: rest => .seq (genStmt g s) (genBlock g rest)

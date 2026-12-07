@@ -309,6 +309,18 @@ do what a C compiler would do, and preserve modularity.
   are some. A value of a type of no bytes may get the address just past the data block, which
   wraps to 0 when the block ends at the top of the address space, and an empty span holds no
   byte that another cell could share.
+- A function's entry is stuck only when a region of the caller's memory shares an address with
+  its data block, `enterFrame`. An empty block or region shares none. `Lower.Statement` failed
+  for a function with an empty data block placed inside a caller's region, and for any block
+  over an empty region, because the free stack says nothing of an address no byte occupies.
+- The memory a reference, a slice or the hidden result pointer passes to a call ends below
+  `2 ^ bits`, `Lower.callView`, and so does the data block, `Lower.Premises`, as every address of
+  the machine does. `Lower.Statement` failed for a reference whose target straddled `2 ^ 64`,
+  because the lowered code's address arithmetic wraps there and Core's does not.
+- `Lower.Premises` assumes that the functions a body calls give back no reference when passed
+  none, as their declarations make sure. The borrow checker's guarantee rests on it, and a
+  callee's realisation alone does not give it, since it says nothing of a call whose arguments
+  match no signature.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
@@ -369,6 +381,12 @@ do what a C compiler would do, and preserve modularity.
 - The `?` form of a construction, a run-time test of a decidable proposition returning a
   `Result`, is not built, because a body writes the test as an `if` whose condition discharges
   the obligation. Validated decoding waits for slices in the surface.
+
+- `lower` runs an assignment's right side into a temporary of the place's type, then resolves
+  the place and copies the temporary to it, as a C compiler evaluates `a[i] = f()` into a
+  temporary first. Core resolves the place after the right side, so the Flat code resolves it at
+  the same point and `Lower.Sim.assign_sim` needs no proof that the right side leaves the
+  place's index variables and references alone. The cost is one more copy of the value.
 
 ## Bounds
 
@@ -434,6 +452,43 @@ do what a C compiler would do, and preserve modularity.
   instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
+
+## Type indices, linearity and units
+
+- An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
+  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
+  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
+  variable is refused, because a function generic over an index would need unit polymorphism,
+  which DECISIONS 6 leaves out.
+- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
+  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+  in the order written and the `Data` instance cannot be changed once made; the handler refuses
+  the other order with a message. An attribute would have needed a registry outside the list of
+  extensions the code audit allows.
+- Core has no form that takes a structure apart, so reading a field of a variable whose structure
+  is declared linear, or reading a linear field, takes the variable apart in both the elaborator's
+  check and `Borrow.linExp`: the variable is used up, each linear field may be read once, and each
+  must have been read when the variable's scope ends. `let ⟨a, b⟩ := x` reads every field, binding
+  one written `_` to a hidden variable. A field of a linear value is read without using the value
+  up only through a reference.
+- `let x := replace p e` is the Core term `let x := p; p := e`, which `Borrow.linExp` recognises
+  by its shape, so a linear part of a variable or a reference keeps a value. Its indices must be
+  variables or numerals, so the translation binds no temporary around the statement.
+- The elaborator checks linearity on the typed body as well as the compile checking it on Core,
+  so that a refusal names the variable as the source writes it. The two follow the same rules.
+- Quantities are the library type `Q u` over `Measure D`, whose Core type is the structure of one
+  `UInt64` rather than a bare word, so units use the one mechanism of indices and a derived
+  layout. A quantity is one word, passed and returned in one register.
+- `Q.conv q` converts to the unit its context expects, multiplying by the exact factor from a
+  coarse unit to a fine one, with the usual obligation, or dividing from a fine unit to a coarse
+  one, which rounds down. Units of different dimensions, or whose scales do not divide one
+  another, are refused, so `KiB` and `kB` do not convert.
+- A constructor of several fields has the structure of its fields as its Core payload, and a
+  pattern binds each field, which the Core term reads out of the payload.
+- A multiplication by a large numeral makes the kernel's check of `mp def`'s proofs slow: `t *
+  1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
+  is not found; the tests use factors of a thousand.
 
 ## Targets
 
@@ -523,3 +578,16 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
+  call number that does not, because an enum's encoding holds its tag in one word and Core gives
+  no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.
+- `Lower.Sim.Callees`, what a run's environment does for a term's calls, includes that Flat's
+  oracle is Core's, which `Lower.Premises.sameOracle` gives for the whole run, because without it
+  a system call's events differ between the two and its simulation, `Lower.Sim.syscall_perform`,
+  could not hold.
+- `Lower.SyscallAgrees`, the premise that a target's model of a system call agrees with Core's
+  view of it, says that the model gives the call no buffer in `SyscallBuffers.outputs`, which only
+  a call of C uses. A model that gave one would have its address word dropped from the event and
+  its writability checked, so the event and the stuck cases would differ from Core's, and the
+  simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
+  are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.

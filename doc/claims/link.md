@@ -2,8 +2,8 @@
 
 These claims of `Millipede/Link/` stand between the headline theorem and the claims of the
 passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x86-64 Linux from
-`Millipede.Link.PassClaims`, which bundles `Millipede.Lower.Statement`,
-`Millipede.Inline.Statement` and the last four claims below.
+`Millipede.Link.PassClaims`, which bundles `Millipede.Inline.Statement` and the last four claims
+below; `lower`'s claim is proved, by `Millipede.Lower.statement`.
 
 - `Millipede.Link.Headline.Statement`: for every program whose modules a target compiles one at
   a time with `Millipede.Driver.compileUnit`, as `Millipede.Link.Separate` says, and whose units

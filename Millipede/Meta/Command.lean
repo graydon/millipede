@@ -3,8 +3,10 @@ module
 public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
 public import Millipede.Meta.Denote
+public import Millipede.Meta.Linear
 public import Millipede.Meta.Safe
 public meta import Millipede.Meta.Normal
+public meta import Millipede.Meta.Linear
 public meta import Millipede.Meta.Data
 
 /-!
@@ -229,6 +231,8 @@ partial def Ex.callees : Ex → List Name
   | .ite c a b _ => c.callees ++ a.callees ++ b.callees
   | .ctor _ _ _ payload => payload.callees
   | .borrow _ p => p.callees
+  | .proj e .. => e.callees
+  | .replace p e => p.callees ++ e.callees
   | _ => []
 
 /-- The functions the indices of a place call. -/
@@ -778,6 +782,18 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
   let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
     (← `(⟨rfl, $preOfSome __mp_some⟩))
+  -- an argument of an enum type is admitted constructor by constructor
+  let admits ← (ys.zip callee.params.toArray).foldlM (init := ← `(tactic|
+      (simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+        Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
+        Millipede.Core.TyList.admitsAt, Millipede.Core.Scalar.size, List.length_map,
+        Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
+        Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
+        <;> grind [Millipede.Eval.lt_pow_bits, $calleePre:ident])))
+    fun acc (y, (_, ty)) => match ty with
+      | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
+      | _ => pure acc
   let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
   let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)
     else `($agree $ys* rfl __mp_res __mp_hres)
@@ -787,12 +803,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
       obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ := setting.meets $(quote sym) $coreSpec
         (by simp [$specs:ident]) [$vals,*] __mp_w
         (by have := $preOfSome __mp_some
-            simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
-          Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
-          Millipede.Core.Scalar.size, List.length_map, Vector.length_toList, List.all_map,
-          List.all_eq_true, Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.Data.ty,
-          $inst,*] <;> grind [Millipede.Eval.lt_pow_bits, $calleePre:ident])
+            $admits:tactic)
         (by dsimp only [$coreSpecId:ident]; exact $held)
       dsimp only [$coreSpecId:ident] at __mp_ens
       rw [__mp_hr, __mp_hres, Option.map_some]
@@ -928,7 +939,8 @@ form, with `mp_eval`, after splitting each parameter of an enum type into its co
 def denoteTactic (info : LocalFn) (guarded : Bool := false) : CoreM (TSyntax `tactic) := do
   let splits ← (info.params.toArray.zip info.paramIdents).filterMapM fun ((_, ty), x) => do
     match ty with
-    | .enum .. | .result .. => return some (← `(tactic| cases $x:ident))
+    | .enum .. | .result .. | .ref _ (.enum ..) | .ref _ (.result ..) =>
+      return some (← `(tactic| cases $x:ident))
     | _ => return none
   let tacs := #[← denoteSetup info guarded] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
   `(tactic| ($tacs;*))
@@ -1089,6 +1101,7 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
       ctx := ctx'
       ids := ids.push v.id
     let body ← checkBlock ctx (← bodyElems bodyStx) result
+    checkLinear ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) body
     let sig : Sig := { params := params.map (·.2.core), result := result.core }
     let fn : Fn := { name := toString name, sig, body := coreOfBody ids.toList body, inline }
     let callees := (blockCallees body).eraseDups

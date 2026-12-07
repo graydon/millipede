@@ -16,8 +16,8 @@ and `keeps_ctor`, sequences, `if` and `match` on numerals by `seq_keeps`, `ite_k
 `switch_keeps`, loops by `loop_keeps`, atoms by `atom_keeps`, calls and assignments by
 `call_keeps` and `assign_keeps`, reads by `read_keeps`, `let` and enum `match` by
 `letIn_keeps` and `matchEnum_keeps`, and borrows, double borrows and slices by `borrow_keeps`,
-`borrow2_keeps` and `slice_keeps`. `letNoEscape` proves that the value of every `let` points
-below the `let`'s own cell.
+`borrow2_keeps` and `slice_keeps`. `valueNoEscape` proves that the value of every term points
+below the term's own cells.
 -/
 
 @[expose] public section
@@ -102,21 +102,20 @@ theorem visitArm_callees (ctx : Ctx) : ∀ (arms : ExpList) (k : Nat) (st : Stat
 end
 
 /-- In a run of a function that passes the checks, under the premises of `Statement`, the value
-of every `let` points below the `let`'s own cell, so it holds no reference to the variable the
-`let` drops. -/
-theorem letNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
+of every term points below the term's own cells, so it holds no reference to the variable that a
+`let` or a `match` arm drops. -/
+theorem valueNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
     (f : Fn) (args : List Val) (world : World), Premises ctx callable f args →
-      ∀ visit ∈ fnVisits ctx f args world, visit.letBelow ctx := by
-  intro ctx callable f args world hprem visit hv ty bound body w st' hexp heval
+      ∀ visit ∈ fnVisits ctx f args world, visit.valueBelow ctx := by
+  intro ctx callable f args world hprem visit hv w st' heval
   have hcallees : ∀ s ∈ visit.exp.callees, s ∈ f.body.callees := by
     unfold fnVisits at hv
     split at hv <;> first | exact visits_callees ctx f.body _ visit hv | simp at hv
   obtain ⟨cv, hcv, rfl⟩ := mem_fnCVisits ctx callable f args world visit hv
   have hgood := good_iff.mp (preserved ctx callable f args world hprem cv hcv)
-  rw [hexp] at hgood heval hcallees
   obtain ⟨_, _, _, _, hinv⟩ := post_normal.mp ((keeps_all ctx _ _ _
     (fun s hs => hprem.calleesRefFree s (hcallees s hs)) (good_iff.mpr hgood)).2 _ heval)
-  -- the value is the youngest cell after the `let`, above as many cells as before it
+  -- the value is the youngest cell after the term, above as many cells as before it
   have hd := hinv.down
   simp only [pointsDown, List.all_eq_true, List.mem_range] at hd
   have := hd st'.cells.length (by simp [State.push])
