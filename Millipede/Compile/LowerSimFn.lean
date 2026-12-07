@@ -271,13 +271,6 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
     simp [finalsRepresent]
   | ty :: tys, v :: vals, spans, next, next', en, finals, entry, targets, held, values,
       extra => by
-    have encodes : ∀ {c : Cell} {s : Span} {tv w : Val},
-        TargetOk width mem c s tv → Holds width homeOf fst c w →
-        ∃ bytes, c.ty.encode width w = some bytes ∧ fst.mem.readBytes s.addr bytes.length = bytes :=
-      fun tok h => by
-        unfold Holds at h; rw [tok.place] at h
-        obtain ⟨bytes, enc, read⟩ := h
-        exact ⟨bytes, by rwa [Ty.encodeIn_eq width homeOf _ tok.noRef] at enc, read⟩
     cases ty with
     | ref ex _ | slice ex _ =>
       -- the target's cell is the first, at level `next`; a slice's target is an array
@@ -301,18 +294,18 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
         -- the final value is the one the target's cell holds, whose bytes are its encoding
         rw [Nat.add_zero] at hw
         simp only [↓reduceIte, hw] at values
-        cases hr : finalValues st tys (next + 1) with
-        | none => simp [hr] at values
-        | some finals' =>
-          simp only [hr, Option.some.injEq] at values
-          subst values
-          obtain ⟨bytes, enc, read⟩ := encodes targets.1 hold
-          first
-            | simp [finalsRepresent, enc, read, rest finals' hr extra]; done
-            | obtain ⟨elems', rfl⟩ : ∃ elems', w = .agg elems' := by
-                cases w <;> simp_all [Ty.encode]
-              obtain ⟨len, -⟩ : _ ∧ _ := by simpa [Ty.encode] using enc
-              simp [finalsRepresent, len, enc, read, rest finals' hr extra]
+        obtain ⟨finals', hr, rfl⟩ : ∃ finals', finalValues st tys (next + 1) = some finals' ∧
+            finals = w :: finals' := by
+          cases hr : finalValues st tys (next + 1) <;> simp [hr] at values
+          exact ⟨_, rfl, values.symm⟩
+        unfold Holds at hold; rw [targets.1.place] at hold
+        obtain ⟨bytes, enc, read⟩ := hold
+        rw [Ty.encodeIn_eq width homeOf _ targets.1.noRef] at enc
+        first
+          | simp [finalsRepresent, enc, read, rest finals' hr extra]; done
+          | obtain ⟨elems', rfl⟩ : ∃ elems', w = .agg elems' := by cases w <;> simp_all [Ty.encode]
+            obtain ⟨len, -⟩ : _ ∧ _ := by simpa [Ty.encode] using enc
+            simp [finalsRepresent, len, enc, read, rest finals' hr extra]
     | _ =>
       simp only [entryCells, Option.map_eq_some_iff] at entry
       obtain ⟨later, laterOk, rfl⟩ := entry
@@ -344,12 +337,11 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
     · exact holds _ rfl
     · obtain ⟨bytes, enc, read⟩ := holds _ rfl
       have len := Ty.encodeIn_length width _ _ v bytes enc
+      refine ⟨bytes, enc, fun pos => len ▸ (DestOk.room ready (len ▸ pos)).1, ?_,
+        by simpa [effectiveAddr] using read⟩
       rcases Nat.eq_zero_or_pos (scope.resultTy.size width) with zero | pos
-      · obtain rfl : bytes = [] := List.eq_nil_of_length_eq_zero (len.trans zero)
-        exact ⟨[], enc, by simp, by simp [Memory.readable], by simp [Memory.readBytes]⟩
-      obtain ⟨fits, writable⟩ := DestOk.room ready pos
-      rw [effectiveAddr_of_fits pos fits] at read
-      exact ⟨bytes, enc, fun _ => len ▸ fits, len ▸ Memory.readable_of_writable writable, read⟩
+      · simp [len, zero, Memory.readable]
+      · exact len ▸ Memory.readable_of_writable (DestOk.room ready pos).2
   · -- the temporary lies in the data block, in the free stack, and the hidden buffer outside it
     obtain ⟨rfl, rfl⟩ : dest = .mem t 0 ∧ o = 0 := by
       rcases srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨t', d, h⟩ <;> rw [h] at hs <;>
