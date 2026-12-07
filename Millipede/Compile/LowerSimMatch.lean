@@ -12,7 +12,7 @@ the scrutinee's place by `resolvePlace_found`, loads the tag word from the start
 bytes, and runs the chain of tests that `lowerArms` writes, one per arm but the last, which
 `arms_ends` follows to the arm of the tag. That arm binds a copy of the payload, which
 `Inv.enumAt` finds at the payload's offset in the enum's bytes, in a new home as a `let` binds its
-value, by `letHome` and `Inv.push`, and `Finish.leaveLet` drops it again after the arm's body.
+value, by `letHome` and `Inv.push`, and `LetBound.body` drops it again after the arm's body.
 -/
 
 @[expose] public section
@@ -188,7 +188,7 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
 /-- A `match` on an enum simulates when its arms do. The scrutinee's code leaves the address of
 its home, from which the tag is loaded; `arms_ends` follows the chain of tests to the arm of the
 tag, which copies the payload from its offset into a new home as a `let` binds its value, binds it
-by `Inv.push`, runs the arm's body, and drops the payload by `Finish.leaveLet`. -/
+by `Inv.push`, runs the arm's body, and drops the payload by `LetBound.body`. -/
 theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (simArms : ArmsSim width arms) : ExpSim width (.matchEnum scrut arms) := by
   intro run low chk st fst out before eval
@@ -343,14 +343,14 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
         rw [← before.inv.cells.1]
         refine (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop ?_
         rw [evalMatch]; simp [Outcome.pop, sig]
-      obtain ⟨fuelBody, fin⟩ := Bound.body (after := aBody) (code := bodyCode)
+      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode)
         (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
-        ⟨⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
+        ⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
           (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
           (fun t cell ht hc s hs pos => by
             cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega)),
           before.inv.allocated,
-          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀⟩,
+          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
           invB.realloc before.inv.allocated,
           home.holds _ fstB payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
         (at_.sim width simArms) soundArm

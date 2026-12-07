@@ -10,7 +10,7 @@ import Millipede.Meta.ProofTactics
 `letIn_sim` proves that a `let` simulates when its bound term and its body do. Its value holds
 no reference to its variable, which `Before.sound` gives at the `let`'s own visit, from the borrow
 checker's escape check by `Borrow.NoAlias.valueNoEscape`. The bound term runs into the variable's home, a fresh destination by `letHome`, `Inv.push` binds the
-variable for the body, and `Finish.leaveLet` drops it from the body's finish.
+variable for the body, and `LetBound.body` drops it from the body's finish.
 -/
 
 @[expose] public section
@@ -257,71 +257,29 @@ theorem DestOk.push {a : Alloc} {ty : Ty}
 
 /-! ## Leaving a `let` -/
 
-/-- What the code of a `let` before its body did, from the `let`'s state `fst` to the body's
-state `fstB`: it kept what every term keeps and the slot of the destination's address, the
-variable's storage is new, and the `let`'s destination and value are what its body needs. This is
-proof-only evidence. -/
-structure LetPrefix {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
-    (nv : Var) (fst fstB : Flat.State width.bits) : Prop where
+/-- What the body of a `let`, or an arm of a `match`, starts from once the code before it, from
+the state `fst` to the body's `fstB`, has put the value `v` in its variable's new home: that code
+kept what every term keeps, the cells lie in storage allocated before it, the variable's storage
+is new, the states are related, and the variable's cell holds `v`. This is proof-only evidence. -/
+structure LetBound {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
+    (nv : Var) (st : State) (v : Val) (fst fstB : Flat.State width.bits) : Prop where
   /-- the code kept what every term keeps -/
   keeps : Keeps run scope before none .none fst fstB
   /-- the cells lie in storage allocated before the `let` -/
   allocated : Allocated run scope before
   /-- the variable's storage is new -/
   fresh : FreshHome run before inBody nv
-
-/-- A body's finish in the scope with a `let`'s variable is the `let`'s finish in its own scope
-once the variable is dropped, when the body's value holds no reference to the variable. -/
-theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty}
-    {out : Core.Outcome} {o : Flat.Outcome width.bits}
-    (pre : LetPrefix run scope before inBody nv fst fstB)
-    (destKept : ∀ t, ty = some t → ∀ n ∈ destReads dest, fstB.frame.slots n = fst.frame.slots n)
-    (escape : ∀ v, out.signal = .normal v →
-      Borrow.NoAlias.pointsBelow (cellsOf run scope).length v = true)
-    (h : Finish run (scope.push nv) inBody ty dest fstB out o) :
-    Finish run scope before ty dest fst out.pop o := by
-  have keeps : ∀ {fstE : Flat.State width.bits},
-      Keeps run (scope.push nv) inBody ty dest fstB fstE →
-        Keeps run scope before ty dest fst fstE :=
-    fun k => pre.keeps.trans (k.pop pre.fresh.grows (fun n hn => (pre.fresh.slots n hn).1)
-      (fun off h => (pre.fresh.bytes off h).1)) (Alloc.Grows.refl _)
-      destKept
-  have popInv : ∀ {st : State} {fstE : Flat.State width.bits},
-      Inv run (scope.push nv) inBody st fstE → Inv run scope before st.pop fstE :=
-    fun inv => inv.pop.realloc pre.allocated
-  match o, h with
-  | .normal fstE, ⟨k, rest⟩ =>
-    refine ⟨keeps k, ?_⟩
-    revert rest
-    simp only [Outcome.pop]
-    cases signal : out.signal with
-    | normal v =>
-      rintro ⟨tyOk, rest⟩
-      obtain ⟨inv, holds⟩ := rest
-      refine ⟨tyOk, popInv inv, fun t cell ht hc => (holds t cell ht hc).congrHome
-        (fun path lt => ?_) (escape v signal)⟩
-      simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
-    | _ => exact id
-  | .branch depth fstE, ⟨k, signal, inv⟩ => exact ⟨keeps k, signal, popInv inv⟩
-  | .ret vals fstE, ⟨v, signal, returns, inv⟩ => exact ⟨v, signal, returns, popInv inv⟩
-
-/-- What the body of a `let`, or an arm of a `match`, starts from once the code before it has put
-the value `v` in its variable's new home: that code kept what every term keeps, the states are
-related, and the variable's cell holds `v`. This is proof-only evidence. -/
-structure Bound {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
-    (nv : Var) (st : State) (v : Val) (fst fstB : Flat.State width.bits) : Prop
-    extends LetPrefix run scope before inBody nv fst fstB where
   /-- the states are related -/
   inv : Inv run scope before st fstB
   /-- the variable's cell holds the value -/
   holds : Holds width (homeIn run scope) fstB (varCell run.dataAddr nv) v
 
 /-- The body of a `let` or an arm of a `match`, run in the scope with its variable by `Inv.push`,
-finishes as the term around it by `Finish.leaveLet`, when its value holds no reference to the
-variable. `mk` gives the body's `Before` from its states and destination. -/
-theorem Bound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp}
+finishes as the term around it once the variable is dropped, when its value holds no reference to
+the variable. `mk` gives the body's `Before` from its states and destination. -/
+theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp}
     {code : Flat.Stmt} {chk chkB : Checked} {out : Core.Outcome}
-    (b : Bound run scope before inBody nv st v fst fstB) (sim : ExpSim width e)
+    (b : LetBound run scope before inBody nv st v fst fstB) (sim : ExpSim width e)
     (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e (st.push v), VisitOk width run.core visit)
     (mk : Inv run (scope.push nv) inBody (st.push v) fstB →
       (∀ t, chkB.ty = some t → DestOk run (scope.push nv) inBody fstB t dest) →
@@ -337,7 +295,31 @@ theorem Bound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp
   have down := ((Bool.and_eq_true _ _).mp (sound _ (visits_self _ _ _)).1).1
   obtain ⟨fuel, fin⟩ := sim run _ chkB _ fstB out
     (mk (b.inv.push b.fresh b.holds down) fun t ht => (destBody t ht).1) eval
-  exact ⟨fuel, (fin.leaveLet b.toLetPrefix (fun t ht => (destBody t ht).2) escape).retype same⟩
+  refine ⟨fuel, Finish.retype ?_ same⟩
+  -- the body's finish, with the variable dropped from what it kept and from its states
+  have keeps : ∀ {fstE : Flat.State width.bits},
+      Keeps run (scope.push nv) inBody chkB.ty dest fstB fstE →
+        Keeps run scope before chkB.ty dest fst fstE :=
+    fun k => b.keeps.trans (k.pop b.fresh.grows (fun n hn => (b.fresh.slots n hn).1)
+      (fun off h => (b.fresh.bytes off h).1)) (Alloc.Grows.refl _) fun t ht => (destBody t ht).2
+  have popInv : ∀ {st : State} {fstE : Flat.State width.bits},
+      Inv run (scope.push nv) inBody st fstE → Inv run scope before st.pop fstE :=
+    fun inv => inv.pop.realloc b.allocated
+  generalize Flat.exec run.flat fuel code fstB = o at fin
+  match o, fin with
+  | .normal fstE, ⟨k, rest⟩ =>
+    refine ⟨keeps k, ?_⟩
+    revert rest
+    simp only [Outcome.pop]
+    cases signal : out.signal with
+    | normal v =>
+      rintro ⟨tyOk, inv, holds⟩
+      refine ⟨tyOk, popInv inv, fun t cell ht hc => (holds t cell ht hc).congrHome
+        (fun path lt => ?_) (escape v signal)⟩
+      simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
+    | _ => exact id
+  | .branch depth fstE, ⟨k, signal, inv⟩ => exact ⟨keeps k, signal, popInv inv⟩
+  | .ret vals fstE, ⟨v, signal, returns, inv⟩ => exact ⟨v, signal, returns, popInv inv⟩
 
 /-! ## The `let` -/
 
@@ -345,7 +327,7 @@ theorem Bound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp
 variable by `Visit.valueBelow` at its visit. The bound term runs into the variable's home, a fresh destination
 by `letHome`; when it does not finish normally, neither does the `let`. Otherwise the home holds
 the bound value, `Inv.push` binds the variable, the body runs in the scope with it, and
-`Finish.leaveLet` drops the variable from the body's finish. -/
+`LetBound.body` drops the variable from the body's finish. -/
 theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
     (simBound : ExpSim width bound) (simBody : ExpSim width body) :
     ExpSim width (.letIn ty bound body) := by
@@ -431,11 +413,11 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
       have sound := fun visit mem => soundLet visit
         (List.mem_cons_of_mem _ (List.mem_append_right _ mem))
-      obtain ⟨fuelBody, fin⟩ := Bound.body (after := aAfter) (code := bodyCode) (chkB :=
+      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aAfter) (code := bodyCode) (chkB :=
         ⟨chk.ctx.push ty .local, chk.ty,
           targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans, chk.liveAfter⟩)
-        ⟨⟨keepsBound keepsB, before.inv.allocated,
-          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩,
+        ⟨keepsBound keepsB, before.inv.allocated,
+          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll),
           invB.realloc before.inv.allocated,
           home.holds _ fstB v (keepsB.reads home.dest) unitImp (holdsB _ · htB)⟩ simBody sound
         (fun inv dest => { lowered := bodyOk, fits := fitsAll, typed := typedBody
