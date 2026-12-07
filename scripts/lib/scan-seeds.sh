@@ -259,6 +259,9 @@ set_option   debug.skipKernelTC true in
 theorem seedSkip : True := trivial
 EOF
 expect+=("debug option outside Millipede/Meta/|[0-9]+:set_option   debug\.skipKernelTC true in")
+# the same in the one file where one exact line may name the family, to read the options in force
+printf '\nset_option  debug.skipKernelTC  true in\ntheorem seedSkipForeign : True := trivial\n' >>Millipede/Meta/Foreign.lean
+expect+=("debug option in the file of the exempt line|[0-9]+:set_option  debug\.skipKernelTC  true in")
 # a library file without the `module` header, and input and output in the library
 plant Millipede/SeedNoHeader.lean <<'EOF'
 /-- not a module -/

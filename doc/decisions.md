@@ -155,8 +155,9 @@ do what a C compiler would do, and preserve modularity.
     `SpotsApart.frame`'s, is now an explicit argument);
   - `mp def` checks that `g.Agrees` and `g.coreSpec`, the statements `checkSealed` lets a
     caller's proof read, are exactly what the term elaborator makes of the values `mp` built
-    (`checkGenerated`), which no command macro reaches, so a macro that slips past every scanner
-    still cannot change a recorded statement.
+    (`checkGenerated`). A command macro does not reach that term, but a term macro does, and
+    changes both alike (corrected below: this check alone does not stop a macro that slips past
+    every scanner; `mp` now also refuses to run while one is in force).
   Each form is seeded: the probes' forms in `scripts/lib/scan-seeds.sh` and as modules of the
   seeded code audit, each refused for its reason and missed by the guards before this change, and
   a module whose macro adds a fact to `g.Agrees`, which must fail to compile with `mp`'s refusal.
@@ -172,6 +173,26 @@ do what a C compiler would do, and preserve modularity.
   an interpolated part or a comment; `'/'`, which the HTTP example uses, stays readable, since a
   `/` makes a comment marker only beside a `-` and the literal's primes stand on both sides. The
   probe and the letter-like form are seeded in `scripts/lib/scan-seeds.sh`.
+- `mp` refuses to run while a syntax extension it does not admit is in force. `checkGenerated`
+  elaborates the value `mp` built with the term elaborator, which expands term macros as the
+  generated command does, so a term `macro_rules` on `(($a).isSome = true)` changed `g.Agrees` on
+  both sides and was not refused, and `g.SafeGoal`, `g.Contract`, `g.DenoteEq` and `g.specs` were
+  not checked at all. Now every `mp` command that declares or records anything (`mp def`,
+  `mp prove`, `mp extern`, `mp unit`, `mp program`) first refuses, in `requireModule`
+  (`Millipede/Meta/Foreign.lean`), when the tables of macros, of term, command, tactic and `do`
+  element elaborators or of parsers hold an entry declared outside Lean (`Init`, `Std`, `Lean`,
+  `Lake`) and `Millipede.Meta`, an entry any other module adds, global or scoped, any entry the
+  current file adds, global, scoped or local, or a binding of a key that neither Lean builds in
+  nor an admitted module makes; and while an option under `debug` is set. This reads what is in
+  force, not how it was spelled, so it holds even where the scanners are wrong. What the imports
+  hold is read once per file. `checkGenerated` now also checks `g.specs`, `g.SafeGoal`,
+  `g.Contract`, `g.DenoteEq`, `g.CostLe` and a program's `Invariant`, `InitEstablishes` and
+  `StepPreserves`; it remains the check that stops a macro of an admitted module from changing a
+  declaration through the command alone. The trust left is in the files of the elaborator, which
+  the next entry pins. Seeded in the code audit's seeded run (`scripts/lib/meta-audit.sh`): the
+  term macro in the module, `local`, and imported from another module, the declaration macro in
+  the module, the `debug` option, each refused at `mp def`, and the declaration macro from a
+  module `mp` admits, refused by `checkGenerated`.
 - `Millipede/Meta/` is exempt from the scanners' refusals of meta code and syntax and from the code
   audit, so which files are there is pinned: `scripts/lib/meta-files.txt`, a guard file, lists
   them, and both scanners refuse any other file under `Millipede/Meta/` (the pre-commit scan reads
@@ -184,8 +205,9 @@ do what a C compiler would do, and preserve modularity.
   with no `do`, `$(…)`, `open`, declaration, quotation of another category, name under `Lean` (but
   the simp-lemma parser its `syntax` names) or name through which a tactic runs elaborator code.
   And an option under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the
-  kernel, is refused in every Lean file, the elaborator's included. Each is seeded in
-  `scripts/lib/scan-seeds.sh`.
+  kernel, is refused in every Lean file, the elaborator's included, but for the one exact line of
+  `Millipede/Meta/Foreign.lean` with which `mp` reads the options in force to refuse to run while
+  one is set. Each is seeded in `scripts/lib/scan-seeds.sh`.
 - Every file of the library starts with the `module` header, a file of the library outside the
   object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
   at all, and the lakefile may not give a library or executable as an inline table or dotted key,

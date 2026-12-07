@@ -160,6 +160,9 @@ for file in $changed; do
   # options under `debug`, in every Lean file, Millipede/Meta/ included
   for pattern in "${debug_patterns[@]}"; do
     found=$(printf '%s\n' "$content" | grep -nE -- "$pattern" || true)
+    if printf '%s\n' "$file" | grep -qE "$debug_exempt"; then
+      found=$(printf '%s\n' "$found" | grep -vE "^[0-9]+:${debug_exempt_line#^}" || true)
+    fi
     [ -n "$found" ] && hits="$hits\nan option under debug ('$pattern') in $file:\n$found"
   done
   if ! printf '%s\n' "$file" | grep -qE "$meta_exempt"; then

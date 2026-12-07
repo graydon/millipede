@@ -11,7 +11,8 @@
 # module that uses the kinds of declaration the library does), audits them, and fails unless every
 # seeded module is refused for its reason and the clean one is not. It also compiles the seeded
 # modules that the elaborator itself must refuse (a macro that changes a statement `mp def`
-# generates and records) and fails unless each fails to compile with its error. A seed is refused by name, so
+# generates and records; a macro, local or imported, that `mp` does not admit, in force at
+# `mp def`) and fails unless each fails to compile with its error. A seed is refused by name, so
 # a check that stops firing shows as the seed it no longer catches.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -191,17 +192,75 @@ module
 public section
 theorem seedAuto (h : 1 = 1 := by decide) : True := trivial
 EOF
+# a module with a term macro and nothing else, which a seeded module below imports
+seed SeedMacroLib 'adds .* entries to the extension Lean.Elab.macroAttribute' <<'EOF'
+module
+public section
+macro_rules | `(($a).isSome = true) => `(Option.isSome $a = true ∧ True)
+EOF
 # Modules that must not compile, each with the text its error must hold: a macro that adds a fact
 # to the `g.Agrees` that `mp def` generates, which `mp` would record as its own and `checkSealed`
 # would let a caller's proof read, refused by `mp`'s check that the definition is the one it built.
+# The macro is declared in a module whose name `mp` admits, as it admits Lean's and the elaborator's,
+# so that it reaches that check (a helper, compiled first); it is named under `Lake`, because a
+# directory `Millipede/` among the seeds would hide the library's on the search path.
 refused=()
 refuse() { refused+=("$1|$2"); cat >"$work/$1.lean"; }
-refuse SeedAltersAgrees 'is not the definition `mp` generated' <<'EOF'
+helpers=()
+helper() { helpers+=("$1"); mkdir -p "$(dirname "$work/$1.lean")"; cat >"$work/$1.lean"; }
+helper Lake/SeedAlterMacro <<'EOF'
 module
 public import Millipede.Meta
 public section
 def seedG (n : Nat) : Option Nat := some n
 open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "Agrees" && ((toString v.raw.getKind).splitOn "∧").length == 1 then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ seedG 3 = some 3) else Lean.Macro.throwUnsupported
+EOF
+refuse SeedAltersAgrees 'is not the definition `mp` generated' <<'EOF'
+module
+public import Millipede.Meta
+public import Lake.SeedAlterMacro
+public section
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
+# Every `mp` command is refused while a syntax extension that `mp` does not admit is in force,
+# whoever declares it outside Lean and `Millipede.Meta`: the same macro on the declarations `mp`
+# generates, declared in the module itself; a term macro on `(($a).isSome = true)`, which changes
+# `g.Agrees` and the term `checkGenerated` elaborates to compare with it alike, so that only this
+# refusal stops it, declared in the module, declared `local`, or imported.
+refuse SeedDeclMacroHere 'a syntax extension `mp` does not admit is in force' <<'EOF'
+module
+public import Millipede.Meta
+public section
+def seedG (n : Nat) : Option Nat := some n
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "Agrees" && ((toString v.raw.getKind).splitOn "∧").length == 1 then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ seedG 3 = some 3) else Lean.Macro.throwUnsupported
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
+refuse SeedTermMacro 'a syntax extension `mp` does not admit is in force' <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro_rules | `(($a).isSome = true) => `(Option.isSome $a = true ∧ True)
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
+refuse SeedLocalTermMacro 'a syntax extension `mp` does not admit is in force' <<'EOF'
+module
+public import Millipede.Meta
+public section
+local macro_rules | `(($a).isSome = true) => `(Option.isSome $a = true ∧ True)
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
+refuse SeedImportedMacro 'a syntax extension `mp` does not admit is in force' <<'EOF'
+module
+public import Millipede.Meta
+public import SeedMacroLib
+public section
+mp def seedF (x : UInt64) : UInt64 := x
+EOF
+refuse SeedDebugOption 'is refused while the option `debug.skipKernelTC` is set' <<'EOF'
+module
+public import Millipede.Meta
+public section
+set_option debug.skipKernelTC true in
 mp def seedF (x : UInt64) : UInt64 := x
 EOF
 # the clean module: the kinds of declaration the library uses, which must pass
@@ -246,10 +305,11 @@ EOF
 names=()
 for entry in "${seeds[@]}"; do names+=("${entry%%|*}"); done
 names+=(SeedClean)
-# compile the seeded modules outside the repository, against the built library
+# compile the seeded modules outside the repository, against the built library, and the helpers of
+# the modules that must not compile, which are not audited
 compiled=$(lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"
   for m in "$@"; do lean --root="$dir" -o "$dir/$m.olean" "$dir/$m.lean" || { echo "seed $m does not compile"; exit 1; }; done' \
-  _ "$work" "${names[@]}" 2>&1) || { printf '%s\n' "$compiled"; echo "meta-audit: BROKEN SEED (a seeded module does not compile)"; exit 0; }
+  _ "$work" "${names[@]}" "${helpers[@]}" 2>&1) || { printf '%s\n' "$compiled"; echo "meta-audit: BROKEN SEED (a seeded module does not compile)"; exit 0; }
 output=$(lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"; lean --run "$@"' \
   _ "$work" "$reader" --audit-code "${names[@]}" <"$allowed" 2>&1)
 missed=0

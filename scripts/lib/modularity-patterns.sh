@@ -237,7 +237,12 @@ proof_tactics_pcre=(
 )
 
 # Options under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the kernel's
-# check, refused in every Lean file, Millipede/Meta/ included, read in raw lines.
+# check, refused in every Lean file, Millipede/Meta/ included, read in raw lines. The one exception
+# is the line of the file of `debug_exempt` that reads the options in force to refuse an `mp`
+# command while one under `debug` is set: there a line that is exactly `debug_exempt_line` is not
+# refused, and every other line holding the word still is.
 debug_patterns=(
   '\bdebug\b|skipKernel'
 )
+debug_exempt='^Millipede/Meta/Foreign\.lean$'
+debug_exempt_line='^    if \(`debug : Name\)\.isPrefixOf n then$'

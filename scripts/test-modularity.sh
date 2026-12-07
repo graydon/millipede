@@ -261,6 +261,9 @@ for file in $files; do
   fi
   for pattern in "${debug_patterns[@]}"; do
     hits=$(grep -nE -- "$pattern" "$file" 2>/dev/null || true)
+    if printf '%s\n' "$file" | grep -qE "$debug_exempt"; then
+      hits=$(printf '%s\n' "$hits" | grep -vE "^[0-9]+:${debug_exempt_line#^}" || true)
+    fi
     if [ -n "$hits" ]; then
       echo "modularity: an option under debug ('$pattern') in $file:"
       echo "$hits"
