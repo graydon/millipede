@@ -5,10 +5,8 @@ public import Millipede.Target.X64.SelOkPieces
 /-!
 # x86-64's prologue head and epilogue
 
-`enter_runs` and `leave_runs` prove the fields of `SelTarget.Patterns` for `enter` and `leave`.
-`pushes_run` runs pushes and reads each pushed word back from its place, and `head_run` runs all of
-`enter` to `HeadDone`, which `enter_runs` reads off. `leave_runs` finds that `enter` reaches only the
-state `head_run` gives (`run_of_runsIn`), so the words `pops_run` pops are those `pushes_run` pushed.
+`enter_runs` and `leave_runs` prove the fields of `SelTarget.Patterns` for `enter` and `leave`:
+`head_run` runs `enter` to `HeadDone`, and the words `pops_run` pops are those `pushes_run` pushed.
 -/
 
 @[expose] public section
@@ -104,8 +102,7 @@ structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   defined : ∀ a, state.undef a = false
 
 /-- **Pushes run** and leave a state ready for the pops that undo them, having written only `rsp`
-and the pushed words. Each push stores its register's value one word lower; the induction runs
-the first push, then the rest from one word lower, whose writes are apart from the first word. -/
+and the pushed words. -/
 theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Reg) (start : Nat)
     (state : MachState), PushReady top start regs value state → ∃ final : MachState,
       target.RunsIn (top - 8 * (start + regs.length)) (top - 8 * start)
@@ -339,9 +336,8 @@ theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAdd
   simp [inRange] at out hi
   omega
 
-/-- **`leave` runs**, as `SelTarget.Patterns.leave_runs` states it. `enter` reaches only the state
-`head_run` gives, so the saved area of `state` holds what `HeadDone.loads` reads; `adjust_run`
-releases the body and `pops_run` pops those words back into `rbp` and the saved registers. -/
+/-- **`leave` runs**: `enter` reached the state `head_run` gives, so `pops_run` pops back the words
+`HeadDone.loads` reads. -/
 theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top : Nat)
     (retAddr : BitVec 64),
     entry.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → top < 2 ^ 64 →

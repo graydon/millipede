@@ -6,11 +6,9 @@ public import Millipede.Backend.SelMoves
 /-!
 # x86-64's moves, frame addresses, loads, stores and conditional jumps
 
-The pieces of x86-64's selector that run straight through, each proved as `SelTarget.Patterns`
-states it: `moveTo_runs`, `frameAddr_runs`, `load_runs`, `store_runs`, `jnz_runs` and `jcmp_runs`.
-A pattern loads its operands into registers with `run_toReg` and `run_toAluSrc`, computes into
-the destination's register or `r11`, and `run_finish` moves the result to the destination, with
-`PatDone` saying what the pattern wrote; `finish_runs` puts the two together from `Computes`.
+The straight pieces of `SelTarget.Patterns`: `moveTo_runs`, `frameAddr_runs`, `load_runs`,
+`store_runs`, `jnz_runs` and `jcmp_runs`. A pattern's code before its last move `Computes` the
+value, and `finish_runs` adds the move.
 -/
 
 @[expose] public section
@@ -137,9 +135,7 @@ def AluSrc.value (state : MachState) : AluSrc → Option (BitVec 64)
   | .reg r => state.regs r
   | .imm value => some (BitVec.ofInt 64 value)
 
-/-- Preparing an ALU operand leaves its word in the operand and writes nothing but the scratch
-register. A 32-bit immediate that `imm32Of` chooses sign-extends to the word of the Lin
-immediate. -/
+/-- Preparing an ALU operand leaves its word in the operand and writes only the scratch register. -/
 theorem run_toAluSrc (scratch : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (toAluSrc scratch src).code state = some next ∧
@@ -210,9 +206,8 @@ theorem patDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
     · exact .inr (.inl r11_scratch)
     · exact .inl (List.mem_singleton_self _)
 
-/-- **The last move of a pattern runs.** From a state that a pattern wrote as `PatDone` allows,
-with the result in a register that is not `rsp`, moving it to the destination leaves it there,
-and the whole pattern still writes as `PatDone` allows. -/
+/-- **The last move of a pattern runs**, leaving the result in the destination, and the whole
+pattern still writes as `PatDone` allows. -/
 theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.DstOk ctx.frame.stackBytes dst) (done : target.PatDone ctx pc base dst state mid)
@@ -243,9 +238,8 @@ theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
         (·.imp_right (·.imp_right (·.imp_right ((writes'.regs r e).trans ·))))
   · exact (List.mem_append.mp hw).elim (wordOk w) .inl
 
-/-- What the code before the last move of a pattern does: it keeps `rsp`, runs, writes as
-`PatDone` allows, and leaves the value in `res`, which is `r11` or the destination's register.
-This is proof-only evidence. -/
+/-- What the code before the last move of a pattern does: it keeps `rsp`, runs as `PatDone`
+allows, and leaves the value in `r11` or the destination's register. This is proof-only evidence. -/
 structure Computes (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (pre : List Instr)
     (res : Reg) (value : BitVec 64) (state : MachState) : Prop where
   /-- every instruction keeps `rsp` -/

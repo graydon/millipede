@@ -6,11 +6,8 @@ public import Millipede.Backend.SelMem
 /-!
 # Straight-line x86-64 code
 
-The tools the proofs of x86-64's pieces of selection share. `run` runs a list of instructions one
-after another as `exec` does, and `straight_of_run` turns such a run into `Straight` when every
-instruction is one that `keepsRsp` accepts. `Writes.setReg` and `Writes.stored` say what one
-instruction writes, `spotValue_slot` reads a frame word as the operand `[rsp + offset]`, and
-`run_moveTo` runs a move between spots.
+`run` runs instructions one after another as `exec` does, and `straight_of_run` makes such a run
+`Straight` when every instruction keeps `rsp`; `run_moveTo` runs a move between spots.
 -/
 
 @[expose] public section
@@ -215,9 +212,8 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
       (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored_same8 state value writable]
     rfl
 
-/-- **A move runs.** Moving a source to a register other than `rsp`, or to a writable frame word
-that does not wrap, leaves the source's word there and writes nothing but the destination and,
-for a word, `r11`. -/
+/-- **A move runs** to a register other than `rsp` or a writable frame word, writing nothing but
+the destination and, for a word, `r11`. -/
 theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp = some rsp)
     (dst : Spot) (src : Src) {value : BitVec 64} (held : target.srcValue state src = some value)
     (ok : ∀ offset, dst = .slot offset →

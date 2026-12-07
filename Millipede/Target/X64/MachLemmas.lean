@@ -6,10 +6,8 @@ public import Millipede.Backend.SelMem
 /-!
 # Loads and stores in the x86-64 machine model
 
-Lemmas about the x86-64 machine state that the proofs of selection and of the reactor share: the
-state a store leaves, `MachState.stored`, and what a load reads after it,
-`MachState.loadAt_stored_same8` and `MachState.loadAt_stored_apart`. The lemmas about memory alone
-are those of `Backend.SelMem`, restated here under the names the reactor uses.
+The state a store leaves, `MachState.stored`, and what a load reads after it; the memory lemmas
+are `Backend.SelMem`'s, restated under the names the reactor uses.
 -/
 
 @[expose] public section

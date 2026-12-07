@@ -8,13 +8,9 @@ public import Millipede.Target.X64.SelOkSyscall
 /-!
 # x86-64 meets what generic selection asks of a target
 
-`laws : target.Laws` is proved in `SelOkLaws.lean`, and `patterns : target.Patterns` here, from
-one theorem for each field: `moveTo_runs`, `frameAddr_runs`, `load_runs`, `store_runs`,
-`jnz_runs` and `jcmp_runs` in `SelOkPieces.lean`, `bin_runs` here from the patterns of
-`SelOkBin.lean` and `SelOkDiv.lean`, `enter_runs` and `leave_runs` in `SelOkFrame.lean`,
-`ret_step`, `call_step` and `ccall_step` in `SelOkCall.lean`, `setup_runs` and `trap_step` in
-`SelOkSyscall.lean`, and the facts about labels here: only a division's pattern defines a label,
-its own, and every other piece defines none.
+`patterns : target.Patterns` collects the theorems of `SelOkPieces`, `SelOkBin`, `SelOkDiv`,
+`SelOkFrame`, `SelOkCall` and `SelOkSyscall`, with `bin_runs` and the facts about labels: only a
+division's pattern defines a label, its own.
 -/
 
 @[expose] public section

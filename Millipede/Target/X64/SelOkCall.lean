@@ -7,11 +7,8 @@ public import Millipede.Backend.SelSyscall
 # x86-64's calls and returns for generic selection
 
 `ret_step`, `call_step` and `ccall_step` prove the fields of `SelTarget.Patterns` of the same
-names for x86-64, each one machine step at an assembled instruction. A `ret` asks for no
-relocation, so `step_at` runs it. A `call` does, and `callAt_step` reads it with `X64.call_step`:
-the machine calls the C function whose entry is at the symbol's address, or pushes the return
-address and jumps there. `ccall_step` reads the arguments with `callC_args` and
-Lin's view of the buffers with `SelTarget.view_buffers`.
+names, each one machine step at an assembled instruction; `callAt_step` reads a `call` through
+`X64.call_step`.
 -/
 
 @[expose] public section
@@ -56,9 +53,8 @@ structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   /-- the symbol is placed at `addr` -/
   symbol : placement.symbolAddr sym = some addr
 
-/-- **The machine runs a patched `call` as a call of its symbol's address.** It calls the C
-function whose entry is there, or pushes the return address and jumps there. The proof reads the
-patched field of the call's relocation, which no other relocation's field overlaps. -/
+/-- **The machine runs a patched `call` as a call of its symbol's address**: of the C function
+whose entry is there, or a push of the return address and a jump there. -/
 theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i : Nat} {sym : String} {addr : Nat}
     (call : CallAt env placement instrs asm state i sym addr) :
@@ -165,9 +161,8 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
       Option.bind_assoc, Option.bind_some]
     rfl
 
-/-- **A call of C makes the call in one step, returning as its meaning says.** The machine's
-`callC` reads the arguments where `ArgsAt` puts them and the input buffers as Lin sees them, and
-writes the answer over the buffers; a byte Lin hides is not in a buffer Lin may write. -/
+/-- **A call of C makes the call in one step, returning as its meaning says**: `callC` reads the
+arguments where `ArgsAt` puts them and the buffers as Lin sees them. -/
 theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) (sp : BitVec 64)
     (meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64))

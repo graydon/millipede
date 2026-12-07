@@ -6,9 +6,8 @@ public import Millipede.Target.X64.MachLemmas
 /-!
 # Calls on the x86-64 machine
 
-`call_step` decodes the patched `call` of an assembled function, and `calleeEntry_ok` shows that
-the state it steps to is an entry of the callee under the C convention, as `EntryOk` says. The
-reactor's proof uses them for its calls of `init` and `step`.
+`call_step` decodes the patched `call` of an assembled function, and `calleeEntry_ok` shows that it
+enters the callee as `EntryOk` says. The reactor's proof uses them for its calls.
 -/
 
 @[expose] public section
@@ -19,9 +18,8 @@ open Millipede.Backend
 
 /-! ## The bytes of a patched call -/
 
-/-- A fold of patches that succeeds patches the relocation `r`, so the patch's condition `fits`
-holds, and leaves in its field the bytes its patch writes, when every relocation of the fold is `r`
-or has a field apart from it. -/
+/-- A fold of patches whose relocations are `r` or apart from it meets `r`'s condition `fits` and
+leaves in `r`'s field the bytes its patch writes. -/
 theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8)) (r : AsmReloc)
     (field : List UInt8) (fits : Prop)
     (hr : ∀ bytes out, f bytes r = some out →
@@ -61,9 +59,8 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
     rw [List.getElem?_append_left (by omega)]
     congr 1; omega
 
-/-- **The machine runs a patched `call` as a call of its symbol's address.** At the offset of a
-`call` of a symbol that the placement gives an address, the machine decodes the patched bytes as
-a call whose target is that address, falling through to the next instruction's offset. -/
+/-- **The machine runs a patched `call` as a call of its symbol's address**, falling through to
+the next instruction's offset. -/
 theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {index : Nat} {sym : String} {addr : Nat}
     (assembled : assemble instrs = .ok asm) (patched : patchedBytes placement asm = some bytes)

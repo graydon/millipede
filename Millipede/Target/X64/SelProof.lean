@@ -6,12 +6,8 @@ public import Millipede.Backend.SelCompose
 /-!
 # x86-64 selection is correct
 
-`select_correct` proves `SelectCorrect`, the statement of `SelectCorrect.lean` that the linker's
-proofs use, from `Backend.select_correct` for `target`. The two statements say the same thing in
-two spellings: x86-64's names `rsp` at the return address and reads stack words through `rspMem`,
-and the generic one names the stack pointer and reads words with `SelTarget.wordAt`.
-`realises_iff` and `calleesRealise_iff` translate between them, from `stepN_eq`, `codeIn_iff`,
-`entryOk_iff` and `exitOk_iff`.
+`select_correct` proves `SelectCorrect` from `Backend.select_correct` for `target`. The two
+statements differ in spelling only, and `realises_iff` and `calleesRealise_iff` translate.
 -/
 
 @[expose] public section
@@ -103,11 +99,8 @@ theorem calleesRealise_iff {env : MachEnv} {placement : Placement} {calls : Call
       fun sym hs addr entry ha he => h.realiseC sym hs addr _ ha (by simp [target, he]),
       h.appends, h.keepsRegions, h.stackRoom⟩
 
-/-- **Selection is correct**: when `select` accepts a Lin function and the assembler assembles its
-instructions, the patched bytes placed in executable memory realise the function's Lin meaning,
-with the stack `stackNeed` gives, provided the symbols its `call` instructions name realise theirs.
-It is `Backend.select_correct` for `target`, read through `realises_iff` and
-`calleesRealise_iff`. -/
+/-- **Selection is correct**: the placed bytes of a selected and assembled Lin function realise
+its Lin meaning when its callees realise theirs. It is `Backend.select_correct` for `target`. -/
 theorem select_correct : SelectCorrect := by
   intro fn instrs asm env placement bytes calls selected assembled patched placed callees
   have need : stackNeed placement fn = target.stackNeed placement fn := by

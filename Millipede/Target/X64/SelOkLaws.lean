@@ -7,13 +7,10 @@ public import Millipede.Backend.SelRuns
 /-!
 # The laws of the x86-64 machine for selection
 
-`laws : target.Laws` gives what the generic proof of selection asks of the x86-64 model. Most of
-its fields are facts about `withPc`, which only sets `rip`, and register facts that `decide`
-checks. A plain instruction and a step of the machine keep every byte that may not be written,
-`MemKept.of_execPlain` and `MemKept.of_step`, because each write is checked to be writable.
-`assembledRuns` says that placed assembled bytes step as `stepCode` steps: `step_at` fetches and
-executes an instruction that asks for no relocation, and a jump reads its label's offset from the
-layout the assembler checked.
+`laws : target.Laws` gives what generic selection asks of the x86-64 model: facts about `withPc`,
+which only sets `rip`, register facts that `decide` checks, `X64.MemKept`'s memory laws, and
+`assembledRuns`, which is `X64.assembledRuns` read through `stepCode_eq`. `stepCode_withRip`,
+`stepCode_exitStatus` and `MemKept.of_stepN` then follow from the laws.
 -/
 
 @[expose] public section

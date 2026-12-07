@@ -8,9 +8,8 @@ public import Millipede.Target.X64.SelectCorrect
 /-!
 # The layout of assembled code
 
-Lemmas about the code `assemble` gives, which `Millipede.Target.X64.AsmRuns` uses to show that
-the machine runs it as its instructions: `AsmOut.layout_of_holds` reads the layout off the
-assembler's check, and `fetch_at` fetches and decodes an instruction from placed code.
+`AsmOut.layout_of_holds` reads the layout off the assembler's check, and `fetch_at` fetches and
+decodes an instruction from placed code.
 -/
 
 @[expose] public section
@@ -26,8 +25,7 @@ theorem readBytes_add (mem : Memory) (addr count more : Nat) :
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
 /-- The machine fetches from placed code, at an offset that holds the encoding of a machine
-instruction, that instruction. The proof reads the bytes at `rip`, which start with the encoding,
-and decodes them by the round trip; the bytes there are executable because the whole code is. -/
+instruction, that instruction, by the round trip of the encoder. -/
 theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat) (bytes enc : List UInt8)
     (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
     (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset)) (henc : encode instr = some enc)

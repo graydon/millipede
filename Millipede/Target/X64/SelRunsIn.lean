@@ -7,10 +7,8 @@ public import Millipede.Backend.SelRuns
 /-!
 # Runs of the machine over selected code
 
-The facts about runs of x86-64's machine that the linker's proofs use: runs join (`stepN_add`,
-`RspWithin.append`), a machine step keeps every byte that may not be written (`MemKept.of_step`),
-so placed code stays placed (`CodeIn.of_kept`), and `stepCode` neither reads `rip` nor changes the
-exit status.
+The facts about x86-64's runs that the linker's proofs use: runs join (`stepN_add`,
+`RspWithin.append`), and a machine step keeps the code (`MemKept.of_step`, `CodeIn.of_kept`).
 -/
 
 @[expose] public section

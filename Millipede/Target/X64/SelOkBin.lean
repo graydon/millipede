@@ -5,10 +5,8 @@ public import Millipede.Target.X64.SelOkPieces
 /-!
 # x86-64's binary operations
 
-`bin_runs` proves that the pattern of every binary operation puts Lin's value in its destination,
-as `SelTarget.Patterns` states it. Every pattern but division runs straight: its code before the
-last move `Computes` the value into `r11` or the destination's register, and `binDone_of` adds the
-move. `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` give `Computes` for their patterns.
+Every pattern of a binary operation but division runs straight: its code before the last move
+`Computes` the value, which `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` show.
 -/
 
 @[expose] public section
@@ -110,9 +108,8 @@ theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
     · simpa [selectAlu, Backend.SelCtx.spot, reads] using withTarget d dOk.2.1 dOk.1
         (fun r e same => by subst same; simp [e, Src.reads] at reads) (.inr rfl)
 
-/-- Code that writes `r10`, `r11`, the destination's register, registers the pattern need not give
-back and registers it gave back, but neither `rsp` nor memory other than `words`, writes as a
-pattern may. A register the pattern need not give back is dead after it or is its destination. -/
+/-- Code that writes scratch registers, the destination's, registers it need not or did give back,
+and no memory but `words`, writes as a pattern may. -/
 theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     {regs : List Reg} {words : List Nat} (writes : target.Writes regs words state mid)
     (notRsp : Reg.rsp ∉ regs)
@@ -188,8 +185,7 @@ theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
   simp [execPlain, flagged, evals]
 
 /-- **The shift patterns**: by an immediate count, or by `cl`, keeping `rcx` in `r10` meanwhile
-when it is needed afterwards. The count `shl r, cl` uses, the low byte of `rcx` modulo 64, is the
-count modulo 64, and the shift computes Lin's. -/
+when it is needed afterwards. -/
 theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {sop : ShiftOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)

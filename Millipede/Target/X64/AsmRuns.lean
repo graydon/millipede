@@ -7,10 +7,8 @@ public import Millipede.Backend.FixedAsmRuns
 /-!
 # Assembled bytes run as their instructions
 
-`assembledRuns` proves that the machine running the patched bytes of an assembled function takes,
-from the offset of each instruction, the step `stepCode` takes on the instruction list. It rests
-on the layout the assembler checked and on the round trip of the encoder, and `step_at` fetches
-and executes an instruction without a relocation.
+`assembledRuns` proves that placed assembled bytes take, from the offset of each instruction, the
+step `stepCode` takes; `step_at` fetches an instruction without a relocation.
 -/
 
 @[expose] public section
@@ -79,9 +77,8 @@ theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placemen
   · exact (patched_keeps layout patched _ (hapart _ (by omega) (by omega))).2
   · rfl
 
-/-- From the offset of an instruction that is not a label and asks for no relocation, the
-machine fetches the machine instruction it stands for and executes it, falling through to the
-offset of the next instruction. -/
+/-- From the offset of an instruction that is no label and asks for no relocation, the machine
+fetches and executes what it stands for, falling through to the next instruction's offset. -/
 theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (layout : asm.Layout instrs) (hpatch : patchedBytes placement asm = some bytes)
@@ -133,9 +130,8 @@ theorem labelIndex_get (code : List Instr) (label target : Nat)
   simp only [beq_iff_eq] at hp
   rw [List.getElem?_eq_getElem hlt, hp]
 
-/-- An assembled function placed in memory: its instructions assembled to `asm`, patched to
-`bytes` for the placement, and those bytes placed at the code address in `mem`, below the end of
-the address space. This is proof-only evidence. -/
+/-- An assembled function placed in memory: assembled to `asm`, patched to `bytes`, and placed at
+the code address in `mem`. This is proof-only evidence. -/
 structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (mem : Memory) : Prop where
   /-- the assembler accepted the instructions -/
@@ -147,14 +143,10 @@ structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Ins
   /-- they end below `2^64` -/
   noWrap : placement.codeBase + bytes.length < 2 ^ 64
 
-/-- **The assembler's bytes run as its instructions do.** When an assembled function is placed in
-memory and the machine is running at the offset of its instruction of index `pc`, the machine
-takes the step `stepCode` takes: none for a label, and otherwise one fetch, decode and execution,
-which lands at the offset of the instruction `stepCode` goes on to.
-
-The proof reads the layout off the assembler's check. A plain instruction is fetched by
-`step_at` and executes as `execPlain` does whatever it falls through to; a jump reads its label's
-offset from the list of labels, which the check ties to the offset of the instruction `label`. -/
+/-- **The assembler's bytes run as its instructions do.** From the offset of the instruction of
+index `pc`, the machine takes the step `stepCode` takes: none for a label, and otherwise one fetch
+and execution, landing at the offset of the instruction `stepCode` goes on to. A jump reads its
+label's offset from the labels, which the assembler's check ties to the label's index. -/
 theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep)
     (code : AssembledAt env placement instrs asm bytes state.mem) (hrun : state.exitStatus = none)

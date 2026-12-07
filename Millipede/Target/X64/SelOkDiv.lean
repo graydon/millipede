@@ -5,11 +5,8 @@ public import Millipede.Target.X64.SelOkBin
 /-!
 # x86-64's division
 
-`bin_div` proves that the pattern of an unsigned division or remainder puts Lin's value in its
-destination. The pattern loads the divisor into `r11`, keeps each of `rax` and `rdx` that is live
-after it in its save slot, `run_saves`, loads the dividend into `rax`, tests the divisor and jumps
-over the division when it is zero, which leaves Lin's value, zero, in `r11`. After the label it
-loads the kept registers back, `run_restores`, and moves `r11` to the destination.
+`bin_div` proves the pattern of an unsigned division or remainder: it keeps the live ones of `rax`
+and `rdx` in their save slots (`run_saves`, `run_restores`) and jumps over a division by zero.
 -/
 
 @[expose] public section
