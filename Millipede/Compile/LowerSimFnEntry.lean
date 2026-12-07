@@ -276,8 +276,7 @@ theorem Ok.parts (ok : e.Ok) : e.words.length = e.conv.argWords ∧ e.args.repre
       e.mem.writable span.addr span.len = true ∧ span.addr + span.len ≤ 2 ^ width.bits) ∧
     exclusiveApart (e.args.spans ++ (hiddenSpan e.conv e.words).toList) = true ∧
     e.view.spans = e.args.spans ++ (hiddenSpan e.conv e.words).toList := by
-  have h := ok.represents
-  simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h ⊢
+  have h := ok.represents; simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h ⊢
   exact ⟨h.1.1.1, h.1.1.2, fun span hs => by simpa [hs] using h.1.2, h.2, rfl⟩
 
 /-- A convention gives each parameter the class of its type and the result the class of the
@@ -345,7 +344,6 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
             rw [tok.span] at hs; cases hs
             simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
             exact notFree tok.access.1 ha.1 ha.2 }
-      scopeWidth := rfl
       cells := ⟨by simp [cells, lc], fun i c v hc hv => by
         obtain ⟨s, v', _, _, hv', tok⟩ := at_ i c hc; rw [hv'] at hv; cases hv
         -- the caller's bytes at the target's span encode its value
@@ -386,7 +384,7 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
           rw [tok.span] at hs'; cases hs'
           exact exclusiveApart_get apart (i := cs.length - 1 - i) (j := e.args.spans.length)
             (by omega) (app hidx) (by simp [hs]) (by simp)
-      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl
+      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, scopeWidth := rfl
       hidden := fun n hn => by
         simp only [hiddenSlots] at hn
         split at hn <;> simp only [List.mem_singleton, List.not_mem_nil] at hn
@@ -558,8 +556,7 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
   rw [wordQ, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, ← len, stored] at fresh
   obtain ⟨-, invS, holdsS⟩ := stored_fresh ready
     ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, by simpa [effectiveAddr] using fresh⟩
-  obtain ⟨⟨-, top, size, fit, align⟩, fitsH, -, bytesH⟩ :=
-    home.fresh a₂ g₂ fits
+  obtain ⟨⟨-, top, size, fit, align⟩, fitsH, -, bytesH⟩ := home.fresh a₂ g₂ fits
   refine ⟨fst', (reachQ.seqs_cons reach), at_.next (cls := .word (ty.size width))
     ⟨invS.realloc at_.inv.allocated, ⟨⟨by simp, top, size, fit, align⟩, fitsH,
       by simp [varCell, Cell.slots], bytesH⟩,
@@ -789,9 +786,7 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
   have at_ : ParamsAt e e.fn.sig.params e.conv.params e.vals (paramWords e.conv e.words)
       e.hiddenCount 0 { nextSlot := e.conv.argWords } e.scope
       { cells := en.targets.reverse, world := e.world, steps := 0 } e.start :=
-    { inv := ok.baseInv hen
-      classOk := ⟨0, (ofSig_classes ok.conv).1⟩
-      represents := rep
+    { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_classes ok.conv).1⟩, represents := rep
       held := fun j h => by
         simp only [hw, List.length_drop] at h
         simp [hw, Entry.start, Flat.Frame.entry, List.getD_eq_getElem?_getD,

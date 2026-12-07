@@ -74,9 +74,8 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
         fun s hs a ha => bytes a (.inr ⟨cell, List.mem_of_getElem? hc, s, hs, ha⟩)⟩
       spans := by simpa only [SpansOk, Memory.readable, Memory.writable, regions] using inv.spans
       hiddenBuf := by simpa only [HiddenOk, Memory.writable, regions] using inv.hiddenBuf
-      regions := regions.trans inv.regions
-      untouched := fun a free notSpans => (bytes a (.inl free)).trans (inv.untouched a free notSpans)
-      world := rfl }
+      regions := regions.trans inv.regions, world := rfl
+      untouched := fun a free notSpans => (bytes a (.inl free)).trans (inv.untouched a free notSpans) }
   exact inv'.frame (fun n mem => slots n (mem.elim (inv.allocated.slots n · |>.1)
     (inv.allocated.hidden n))) rfl rfl dataAddr
 
@@ -153,8 +152,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
   have growsH := (by grows : Grows (hiddenOf scope sig cls dest)) _ _ _ lowered
   cases cls with
   | hidden bytes =>
-    have bits := inv.runOk.bits
-    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
+    have bits := inv.runOk.bits; rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
     subst h; have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
     simp only [hiddenOf, M.bind_ok, M.pure_ok] at lowered
     obtain ⟨⟨c, d, src⟩, a₃, tempOk, ⟨b, o⟩, a₄, memOk, t, a₅, tOk, out, a₆, copyOk, ⟨rfl⟩, rfl⟩ :=
@@ -308,10 +306,8 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
           · simp [inv.runOk.block a (by omega) hi] at free
           · omega
   -- the final values written back keep `Inv`, and so does the callee's memory
-  have argsOk : ArgsOk width (homeIn run scope) sig.params vals :=
-    ⟨_, _, _, (ofSig_parts convOk).1, argsHold⟩
-  have invAfter := Inv.afterCall (G := fst') (k := k)
-    (writeBack_inv sig.params vals r.finals inv argsOk rep.finals back)
+  have invAfter := Inv.afterCall (G := fst') (k := k) (writeBack_inv sig.params vals r.finals inv
+      ⟨_, _, _, (ofSig_parts convOk).1, argsHold⟩ rep.finals back)
     (fun n lt => setAll_slots _ _ _ n fun h => by have := dstsOk.2 n h; omega) (by simp [fst'])
     (by simp only [fst', rawMem, regions, (copyBack_bytes _ _ _).1])
     (fun a cond => by
@@ -319,9 +315,7 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
       · rfl
       · next notArg =>
         refine key a ?_ fun S mem ex => Bool.eq_false_iff.2 fun h => notArg ⟨S, mem, ex, h⟩
-        rcases cond with free | ⟨c, hc, cs, hcs, ha⟩
-        · exact .inl free
-        · exact (inv.cell_byte hc hcs ha).symm)
+        exact cond.elim .inl fun ⟨c, hc, cs, hcs, ha⟩ => (inv.cell_byte hc hcs ha).symm)
   rw [show fst'.world = r.world from rawWorld.trans rep.world] at invAfter
   refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, by simp [fst'], rfl,
     fun a lo hi cells => ?_, out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
@@ -587,8 +581,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       rw [h] at enc; cases hv : r.result <;> simp_all [Ty.encode]).after
     ⟨keepsT, growsArgs, start.inv.allocated, fun _ _ => destKept⟩
   have reach : Reaches run.flat callCode { fst with cost := fst.cost + 1 } fst₄ := by
-    rw [← callEq]
-    exact reach₁.seqs_cons (reach₂.seqs_cons (reach₃.seqs_cons reachR))
+    rw [← callEq]; exact reach₁.seqs_cons (reach₂.seqs_cons (reach₃.seqs_cons reachR))
   rw [← codeEq, tyEq]; exact finish_after_tick reach finish
 
 end Millipede.Lower.Sim
