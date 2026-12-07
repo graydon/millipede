@@ -245,11 +245,6 @@ def leave (frame : Frame) : List Instr :=
   (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
     frame.savedRegs.reverse.map .pop ++ [.pop .rbp]
 
-/-- What the frame layout needs to know: a division or a system call needs the save slots. -/
-def frameConv : Backend.FrameConv Reg :=
-  { calleeSaved, argRegCount := argRegs.length, syscallSaves := saveOrder.length,
-    needsSaves := needsSaveSlots }
-
 /-- The pieces x86-64 gives selection. A frame or a parameter word beyond the reach of a 32-bit
 displacement from `rsp` is refused. -/
 def kit : SelKit Reg Instr where
@@ -284,7 +279,12 @@ def kit : SelKit Reg Instr where
   leave := leave
   ret := .ret
 
-/-- Select a Lin function. -/
-def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := kit.select fn
-
 end Millipede.X64.Sel
+
+namespace Millipede.X64
+
+/-- Select a Lin function after register allocation: the prologue of its frame, then the pattern
+of each instruction, or a refusal that names the construct it cannot select. -/
+def select (fn : Lin.Fn (Lin.Loc Reg)) : Except String (List Instr) := Sel.kit.select fn
+
+end Millipede.X64

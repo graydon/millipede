@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.Patterns
+public import Millipede.Target.X64.Kit
 public import Millipede.Target.X64.Asm
 public import Millipede.Backend.Emit
 

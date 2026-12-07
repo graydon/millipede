@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Target.X64.Sem
-public import Millipede.Target.X64.Patterns
 
 /-!
 # Running a pattern
@@ -42,15 +41,5 @@ def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeSte
       else some { pc := pc + 1, state }
   | some .ret => none
   | some instr => (execPlain state state.rip instr).map fun next => { pc := pc + 1, state := next }
-
-/-- The word at a spot, or `none` when its register is undefined or its memory unreadable. -/
-def MachState.spotValue (state : MachState) : Spot → Option (BitVec 64)
-  | .reg r => state.regs r
-  | .mem m => state.load 8 m
-
-/-- The word a source denotes, an immediate taken modulo `2^64`. -/
-def MachState.srcValue (state : MachState) : Src → Option (BitVec 64)
-  | .loc spot => state.spotValue spot
-  | .imm value => some (BitVec.ofNat 64 value)
 
 end Millipede.X64

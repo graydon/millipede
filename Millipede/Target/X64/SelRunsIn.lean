@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.SelSim
+public import Millipede.Target.X64.AsmRuns
 
 /-!
 # Runs of selected code on the machine
@@ -18,6 +18,19 @@ namespace Millipede.X64
 open Millipede.Backend
 
 /-! ## Runs of the machine -/
+
+/-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with
+`rsp` in `[low, high]` before every step. -/
+inductive CodeStepsIn (code : List Instr) (low high : Nat) : Nat → MachState → Nat → MachState →
+    Prop
+  /-- no step -/
+  | refl (pc : Nat) (state : MachState) : CodeStepsIn code low high pc state pc state
+  /-- one step from a state whose `rsp` is in bounds, then more -/
+  | step (pc : Nat) (state : MachState) (next : CodeStep) (pc' : Nat) (state' : MachState) :
+      (∃ r, state.regs .rsp = some r ∧ low ≤ r.toNat ∧ r.toNat ≤ high) →
+      stepCode code pc state = some next → CodeStepsIn code low high next.pc next.state pc' state' →
+      CodeStepsIn code low high pc state pc' state'
+
 
 /-- Running `first` steps and then `second` more is running `first + second` steps. -/
 theorem stepN_add (env : MachEnv) (first second : Nat) (state : MachState) :
