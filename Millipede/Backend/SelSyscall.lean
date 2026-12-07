@@ -303,69 +303,6 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {ba
         · exact .inr h
       · exact (whichRest r' h).imp_left (List.mem_cons_of_mem _)
 
-/-! ## The trap -/
-
-/-- What the trap of a system call and the code after it leave, from `state` to `final`, as
-`Patterns.trap_step` says of a call that does not end the process. This is proof-only evidence. -/
-structure TrapRan (t : SelTarget) (state final : t.State) (out : CallOutcome 64) : Prop where
-  /-- the stack pointer is kept -/
-  sp : t.regs final t.sp = t.regs state t.sp
-  /-- every register outside the save order and the scratch registers is kept -/
-  regs : ∀ r, r ∉ t.kit.saveOrder → r ∉ t.kit.conv.scratch → t.regs final r = t.regs state r
-  /-- a register that holds a value still holds one -/
-  defRegs : ∀ r, (t.regs state r).isSome → (t.regs final r).isSome
-  /-- the memory is the call's -/
-  mem : t.mem final = out.mem
-  /-- no byte is undefined -/
-  defined : ∀ a, t.undef final a = false
-  /-- the events are the call's -/
-  world : t.world final = out.world
-  /-- the process is running -/
-  running : t.exitStatus final = none
-
-/-- **Agreement survives a system call's trap.** When the trap and the code after it leave what
-`TrapRan` says of the machine's outcome of the call Lin makes, the machine agrees with Lin's state
-past the code with the call's memory and events. -/
-theorem Agrees.of_trap {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
-    {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {state final : t.State}
-    {out out' : CallOutcome 64} (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
-    (view : SyscallView out out' (t.mem state) (frameAt.hidden (t.frameOf fn)))
-    (ran : t.TrapRan state final out') (keepsRegions : out.mem.regions = lin.mem.regions) :
-    t.Agrees (t.kit.ctxOf fn) frameAt
-      { lin with pc := t.pastCode fn, mem := out.mem, world := out.world } final := by
-  have frameTop := agrees.frameTop
-  have low := agrees.stackWritable.1
-  have regions : (t.mem final).regions = (t.mem state).regions := by rw [ran.mem]; exact view.regions
-  have hiddenKept : ∀ a, frameAt.hidden (t.frameOf fn) a = true →
-      (t.mem final).bytes a = (t.mem state).bytes a := fun a h => by
-    rw [ran.mem]; exact view.hiddenKept a h
-  exact
-    { live := fun loc h => by simp [liveBefore_pastCode] at h
-      sp := ran.sp.trans agrees.sp
-      mem := by rw [ran.mem]; exact view.view
-      callerKept := fun a caller outside => by
-        rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
-        exact agrees.callerKept a caller outside
-      savedKept := fun a inSaved => by
-        rw [hiddenKept a (FrameAt.savedArea_hidden inSaved frameTop low)]
-        exact agrees.savedKept a inSaved
-      world := ran.world.trans view.world
-      running := ran.running
-      frameTop := frameTop
-      stackWritable := ⟨low, by rw [(access_of_regions regions _ _).2]; exact agrees.stackWritable.2⟩
-      noWrap := agrees.noWrap
-      defined := ran.defined
-      regions := regions.trans agrees.regions
-      aligned := agrees.aligned
-      keptDefined := fun r hr => ran.defRegs r (agrees.keptDefined r hr)
-      unsavedKept := fun r callee notSaved => by
-        rw [ran.regs r (fun h => not_callee laws (.inl (laws.saveOrder_ok r h).2) callee)
-          (fun h => not_callee laws (.inr h) callee)]
-        exact agrees.unsavedKept r callee notSaved
-      leaveView := fun a h => agrees.leaveView a (by
-        simpa [leaveFrame, Memory.readable, keepsRegions] using h)
-      entered := agrees.entered }
-
 /-! ## The system call -/
 
 /-- **The pattern of a system call simulates Lin's step.** From a state that agrees with Lin at a
@@ -480,25 +417,20 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       ⟨number.toNat, by simp [worldNext, sv.world, worldEq, name], ends⟩⟩⟩
   obtain ⟨running, pcNext, final, runPost, resultHeld, regsKept, defRegs, memFinal, undefFinal,
     worldFinal, exitFinal⟩ := notExits (by simpa using ends)
-  have ran : t.TrapRan atTrap final out' :=
-    ⟨runPost.sp.trans spNext, regsKept, defRegs, memFinal, undefFinal, worldFinal, exitFinal⟩
-  have agreesSys := agreesTrap.of_trap laws sv ran keepsRegions
-  -- a frame word below the data block keeps across the trap
+  -- the trap keeps the frame, so the machine agrees with Lin past the code
+  have trapKept : t.FrameKept frameAt (t.frameOf image.fn) atTrap final outcome.mem :=
+    ⟨runPost.sp.trans spNext, fun r callee => regsKept r
+      (fun h => not_callee laws (.inl (laws.saveOrder_ok r h).2) callee)
+      (fun h => not_callee laws (.inr h) callee), fun r _ h => defRegs r h,
+      by rw [memFinal]; exact sv.view, fun a h _ => by rw [memFinal]; exact sv.hiddenKept a h,
+      by rw [memFinal]; exact sv.regions, undefFinal, exitFinal⟩
+  have agreesSys := agreesTrap.past trapKept (worldFinal.trans sv.world) keepsRegions
   have trapSlot : ∀ o, o + 8 ≤ (t.frameOf image.fn).dataOffset →
       t.spotValue final (.slot o) = t.spotValue saved (.slot o) := fun o below => by
-    rw [← setupWrites.slot_apart (runSetup.sp.trans bodySaved.sp) bodySaved.sp bodySaved.defined
-      (by simp)]
-    have spSet : t.regs set t.sp = some frameAt.sp := (runSaves.append runSetup).sp.trans agrees.sp
-    simp only [spotValue, agreesSys.sp, spSet, Option.bind_some, wordAt,
-      wordAt_addr _ (show frameAt.sp.toNat + o < 2 ^ 64 by omega)]
-    have := load8_congr (t := t) (state := atTrap) (state' := final)
-      (addr := frameAt.sp.toNat + o) (by rw [memFinal]; exact sv.regions)
-      (fun i lt => by
-        rw [memFinal]; exact sv.hiddenKept _ (FrameAt.private_byte (frame := t.frameOf image.fn)
-          (w := frameAt.sp.toNat + o) ⟨by omega, by omega⟩ (by omega) (by omega) frameTop
-          agrees.stackWritable.1).2.1)
-      (fun i _ => by rw [undefFinal, agreesTrap.defined])
-    rw [this]; simp only [atTrap, load8, anyUndef, laws.mem_withPc, laws.undef_withPc]; rfl
+    rw [trapKept.slot agreesTrap below, ← setupWrites.slot_apart (runSetup.sp.trans bodySaved.sp)
+      bodySaved.sp bodySaved.defined (by simp)]
+    simp [atTrap, spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc,
+      laws.undef_withPc]
   -- the kept registers back from their save slots
   obtain ⟨restored, runRestores, restoredRegs, writtenR, writesR, whichR⟩ := restores_run laws
     patterns (t.kit.saveOffset ctx) kept final agreesSys.inBody keptAlloc fun r hr => by
@@ -587,7 +519,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         simp only [SelCtx.spot, Spot.isReg, beq_eq_false_iff_ne]; exact fun e => isDst (by rw [e])
       | stack _ => rfl⟩)
     rw [writesR.regs r fun h => (whichR r h).elim inK fun h => notScratch h.1,
-      ran.regs r notSave notScratch, laws.regs_withPc, preWrites.regs r fun h =>
+      regsKept r notSave notScratch, laws.regs_withPc, preWrites.regs r fun h =>
         (List.mem_append.mp h).elim (fun h => notScratch (savesScratch r h))
           fun h => (setupWhich r h).elim notSave notScratch]
   | stack n =>

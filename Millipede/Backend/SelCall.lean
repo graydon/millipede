@@ -713,6 +713,87 @@ theorem FrameAt.below_hidden {t : SelTarget} {frameAt : t.FrameAt} {frame : Fram
   have range : frameAt.inStack a = true := by simp [FrameAt.inStack, inRange]; omega
   simp only [FrameAt.hidden, range, ite_true]; simp [FrameAt.inData, inRange]; omega
 
+/-- A change of the machine from `state` to `next` around a call or a system call that keeps what
+agreement past the code needs: the stack pointer, the callee-saved registers, the regions, and every
+hidden byte outside the stack below the frame, with the kept registers holding values, every byte
+defined, the process running and Lin's memory `linMem` a view of the machine's. This is proof-only
+evidence. -/
+structure FrameKept (t : SelTarget) (frameAt : t.FrameAt) (frame : Frame t.Reg)
+    (state next : t.State) (linMem : Memory) : Prop where
+  /-- the stack pointer is kept -/
+  sp : t.regs next t.sp = t.regs state t.sp
+  /-- the callee-saved registers are kept -/
+  callee : ∀ r ∈ t.kit.conv.calleeSaved, t.regs next r = t.regs state r
+  /-- a kept register that holds a value still holds one -/
+  defRegs : ∀ r ∈ t.keptRegs, (t.regs state r).isSome → (t.regs next r).isSome
+  /-- Lin's memory is a view of the machine's -/
+  view : MemView linMem (t.mem next) (frameAt.hidden frame)
+  /-- a hidden byte outside the stack below the frame is kept -/
+  hidden : ∀ a, frameAt.hidden frame a = true → (a < frameAt.low ∨ frameAt.sp.toNat ≤ a) →
+    (t.mem next).bytes a = (t.mem state).bytes a
+  /-- the regions are kept -/
+  regions : (t.mem next).regions = (t.mem state).regions
+  /-- no byte is undefined -/
+  defined : ∀ a, t.undef next a = false
+  /-- the process is running -/
+  running : t.exitStatus next = none
+
+/-- **Agreement past the code survives a change that keeps the frame**, with Lin's memory and
+events those the change gives, when Lin's memory keeps its regions. -/
+theorem Agrees.past {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+    {lin : Lin.State (Loc t.Reg) 64} {state next : t.State} {linMem : Memory} {world : World}
+    (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
+    (kept : t.FrameKept frameAt (t.frameOf fn) state next linMem) (sameWorld : t.world next = world)
+    (regions : linMem.regions = lin.mem.regions) :
+    t.Agrees (t.kit.ctxOf fn) frameAt { lin with pc := t.pastCode fn, mem := linMem, world } next := by
+  have frameTop := agrees.frameTop
+  have low := agrees.stackWritable.1
+  have dl := dataOffset_le (t.frameOf fn)
+  exact
+    { live := fun loc h => by simp [liveBefore_pastCode] at h
+      sp := kept.sp.trans agrees.sp
+      mem := kept.view
+      callerKept := fun a caller outside => by
+        rw [kept.hidden a (FrameAt.callerHidden_hidden caller outside) (by
+          simp [FrameAt.inStack, inRange] at outside; rw [ctxOf_frame] at frameTop; omega)]
+        exact agrees.callerKept a caller outside
+      savedKept := fun a inSaved => by
+        rw [kept.hidden a (FrameAt.savedArea_hidden inSaved frameTop low) (by
+          simp [FrameAt.savedArea, inRange] at inSaved; omega)]
+        exact agrees.savedKept a inSaved
+      world := sameWorld
+      running := kept.running
+      frameTop := frameTop
+      stackWritable := ⟨low, by
+        rw [(access_of_regions kept.regions _ _).2]; exact agrees.stackWritable.2⟩
+      noWrap := agrees.noWrap
+      defined := kept.defined
+      regions := kept.regions.trans agrees.regions
+      aligned := agrees.aligned
+      keptDefined := fun r hr => kept.defRegs r hr (agrees.keptDefined r hr)
+      unsavedKept := fun r callee notSaved => by
+        rw [kept.callee r callee]; exact agrees.unsavedKept r callee notSaved
+      leaveView := fun a h => agrees.leaveView a (by
+        simpa [leaveFrame, Memory.readable, regions] using h)
+      entered := agrees.entered }
+
+/-- A frame word below the data block reads the same across a change that keeps the frame. -/
+theorem FrameKept.slot {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt}
+    {lin : Lin.State (Loc t.Reg) 64} {state next : t.State} {linMem : Memory}
+    (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin state)
+    (kept : t.FrameKept frameAt (t.frameOf fn) state next linMem) {o : Nat}
+    (below : o + 8 ≤ (t.frameOf fn).dataOffset) :
+    t.spotValue next (.slot o) = t.spotValue state (.slot o) := by
+  have frameTop : frameAt.sp.toNat + (t.frameOf fn).stackBytes = frameAt.top := agrees.frameTop
+  have := (frame_words (t.frameOf fn)).2.2.2
+  have := agrees.noWrap
+  simp only [spotValue, kept.sp, agrees.sp, Option.bind_some, wordAt,
+    wordAt_addr _ (show frameAt.sp.toNat + o < 2 ^ 64 by omega)]
+  exact load8_congr kept.regions (fun i lt => kept.hidden _ (FrameAt.private_byte
+      (frame := t.frameOf fn) (w := frameAt.sp.toNat + o) ⟨by omega, by omega⟩ (by omega)
+      (by omega) frameTop agrees.stackWritable.1).2.1 (by omega))
+    (fun i _ => by rw [kept.defined, agrees.defined])
+
 /-- The code before a call, from `mach` to `callState`, writes argument and scratch registers and
 outgoing words, and keeps the stack pointer. -/
 def CallPre (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (frameAt : t.FrameAt) (mach callState : t.State) :
@@ -775,39 +856,42 @@ theorem regKept (laws : t.Laws) (made : t.CallMade fn frameAt lin mach callState
   rw [exit.kept r (List.mem_cons_of_mem _ callee), pre.regs r fun h => not_callee laws
     ((preRegs r h).imp_left fun h => (laws.args_ok r h).2) callee]
 
-/-- A byte hidden from Lin outside the callee's stack keeps across the callee. -/
-theorem byteKept (made : t.CallMade fn frameAt lin mach callState final outcome) {a : Nat}
-    (hidden : frameAt.hidden (t.frameOf fn) a = true)
-    (outside : a < frameAt.low ∨ frameAt.sp.toNat ≤ a) :
-    (t.mem final).bytes a = (t.mem callState).bytes a := by
+/-- The frame across the callee, as `FrameKept` says, with Lin's memory the outcome's. -/
+theorem frameKept (made : t.CallMade fn frameAt lin mach callState final outcome) :
+    t.FrameKept frameAt (t.frameOf fn) callState final outcome.mem := by
+  obtain ⟨regs, words, pre, preSp, -, -⟩ := made.pre
+  obtain ⟨need, retAddr, exit, room, needLow⟩ := made.exit
   have top := made.spSub
-  obtain ⟨_, _, exit, -, needLow⟩ := made.exit
-  rw [exit.mem a (by rw [inRange_false_iff]; omega)]
-  simp [hidden]
+  have frameTop : frameAt.sp.toNat + (t.frameOf fn).stackBytes = frameAt.top := made.agrees.frameTop
+  refine ⟨by rw [exit.spKept, BitVec.sub_add_cancel, preSp, made.agrees.sp],
+    fun r h => exit.kept r (List.mem_cons_of_mem _ h), fun r hr h => by rw [exit.kept r hr]; exact h,
+    ⟨fun a h => ?_, exit.readable, exit.writable⟩,
+    fun a h out => by rw [exit.mem a (by rw [inRange_false_iff]; omega)]; simp [h],
+    exit.regions, exit.defined, exit.running⟩
+  -- a byte Lin sees is outside the callee's stack, which is hidden, so it is the outcome's
+  have notIn : inRange (frameAt.sp.toNat - need) need a = false := by
+    cases e : inRange (frameAt.sp.toNat - need) need a
+    · rfl
+    · simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at e
+      cases (FrameAt.below_hidden frameTop (by omega) (by omega)).symm.trans h
+  rw [exit.mem a (by rw [top]; exact notIn)]
+  simp [h]
 
 /-- A spill slot holds after the callee what it held before the call's code. -/
-theorem slotKept (made : t.CallMade fn frameAt lin mach callState final outcome) {n : Nat}
-    (hn : n < (t.frameOf fn).spillSlots) :
+theorem slotKept (laws : t.Laws) (made : t.CallMade fn frameAt lin mach callState final outcome)
+    {n : Nat} (hn : n < (t.frameOf fn).spillSlots) :
     t.spotValue final (.slot ((t.frameOf fn).spillOffset n)) =
       t.spotValue mach (.slot ((t.frameOf fn).spillOffset n)) := by
   obtain ⟨regs, words, pre, preSp, -, preWords⟩ := made.pre
-  obtain ⟨_, _, exit, -⟩ := made.exit
   have agrees := made.agrees
   have below := (t.frameOf fn).spill_below_data n hn
   have := (frame_words (t.frameOf fn)).2.2.2
   have frameTop : frameAt.sp.toNat + (t.frameOf fn).stackBytes = frameAt.top := agrees.frameTop
   have noWrap := agrees.noWrap
-  have spCall : t.regs callState t.sp = some frameAt.sp := preSp.trans agrees.sp
-  have fits : frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ 64 := by omega
-  rw [← pre.slot_apart spCall agrees.sp agrees.defined (by
-    rw [wordAt_addr _ fits]; intro w hw; have := preWords w hw
-    simp only [Frame.spillOffset] at this ⊢; omega)]
-  simp only [spotValue, exit.spKept, BitVec.sub_add_cancel, spCall, Option.bind_some, wordAt,
-    wordAt_addr _ fits]
-  exact load8_congr exit.regions (fun i lt => made.byteKept (FrameAt.private_byte
-      (frame := t.frameOf fn) (w := frameAt.sp.toNat + (t.frameOf fn).spillOffset n)
-      ⟨by omega, by omega⟩ (by omega) (by omega) frameTop agrees.stackWritable.1).2.1 (by omega))
-    (fun i _ => by rw [exit.defined, pre.defined agrees.defined])
+  rw [made.frameKept.slot (agrees_at_call laws agrees made.pre) below,
+    pre.slot_apart (preSp.trans agrees.sp) agrees.sp agrees.defined (by
+      rw [wordAt_addr _ (by omega)]; intro w hw; have := preWords w hw
+      simp only [Frame.spillOffset] at this ⊢; omega)]
 
 end CallMade
 
@@ -820,48 +904,8 @@ theorem agrees_after_callee {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.
     {outcome : CallOutcome 64} (made : t.CallMade fn frameAt lin mach callState final outcome) :
     t.Agrees (t.kit.ctxOf fn) frameAt
       { lin with pc := t.pastCode fn, mem := outcome.mem, world := outcome.world } final := by
-  obtain ⟨need, retAddr, exit, room, needLow⟩ := made.exit
-  have top := made.spSub
-  have agrees := agrees_at_call laws made.agrees made.pre
-  have low := agrees.stackWritable.1
-  have frameTop := agrees.frameTop
-  have dl := dataOffset_le (t.frameOf fn)
-  have regions : (t.mem final).regions = (t.mem callState).regions := exit.regions
-  refine
-    { live := fun loc h => by simp [liveBefore_pastCode] at h
-      sp := by rw [exit.spKept, BitVec.sub_add_cancel]
-      mem := ⟨fun a h => ?_, exit.readable, exit.writable⟩
-      callerKept := fun a caller outside => by
-        rw [made.byteKept (FrameAt.callerHidden_hidden caller outside) (by
-          simp [FrameAt.inStack, inRange] at outside; rw [ctxOf_frame] at frameTop; omega)]
-        exact agrees.callerKept a caller outside
-      savedKept := fun a inSaved => by
-        rw [made.byteKept (FrameAt.savedArea_hidden inSaved frameTop low) (by
-          simp [FrameAt.savedArea, inRange] at inSaved; omega)]
-        exact agrees.savedKept a inSaved
-      world := exit.world
-      running := exit.running
-      frameTop := frameTop
-      stackWritable := ⟨low, by
-        rw [(access_of_regions regions _ _).2]; exact agrees.stackWritable.2⟩
-      noWrap := agrees.noWrap
-      defined := exit.defined
-      regions := regions.trans agrees.regions
-      aligned := agrees.aligned
-      keptDefined := fun r hr => by rw [exit.kept r hr]; exact agrees.keptDefined r hr
-      unsavedKept := fun r callee notSaved => by
-        rw [exit.kept r (List.mem_cons_of_mem _ callee)]; exact agrees.unsavedKept r callee notSaved
-      leaveView := fun a h => agrees.leaveView a (by
-        simpa [leaveFrame, Memory.readable, made.keepsRegions] using h)
-      entered := agrees.entered }
-  -- a byte Lin sees is outside the callee's stack, which is hidden, so it is the outcome's
-  have notIn : inRange (frameAt.sp.toNat - need) need a = false := by
-    cases e : inRange (frameAt.sp.toNat - need) need a
-    · rfl
-    · simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at e
-      cases (FrameAt.below_hidden (frame := t.frameOf fn) frameTop (by omega) (by omega)).symm.trans h
-  rw [exit.mem a (by rw [top]; exact notIn)]
-  simp [show frameAt.hidden (t.frameOf fn) a = false from h]
+  obtain ⟨_, _, exit, -⟩ := made.exit
+  exact (agrees_at_call laws made.agrees made.pre).past made.frameKept exit.world made.keepsRegions
 
 /-! ## The results -/
 
@@ -1065,7 +1109,7 @@ theorem agrees_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Re
     have spill := (locOk_spot laws locOk).2.2 n rfl
     show t.spotValue after (.slot ((t.frameOf fn).spillOffset n)) =
       t.spotValue mach (.slot ((t.frameOf fn).spillOffset n))
-    rw [← made.slotKept spill.1]
+    rw [← made.slotKept laws spill.1]
     refine post.slot_apart (moved.sp.trans back.sp) back.sp back.defined fun w hw => ?_
     obtain ⟨n', hn', rfl⟩ := postWord w hw
     have := (frame_words (t.frameOf fn)).2.1 n n' fun e => hdst (e ▸ hn')
