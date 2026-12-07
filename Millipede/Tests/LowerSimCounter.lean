@@ -8,8 +8,8 @@ meta import Millipede.Compile.LowerCorrect
 
 Each program here is one on which `Lower.Statement` failed, and each test shows what now rules it
 out. On `dangle` a reference outlives the variable it borrows, so Core returns a reference as a
-`UInt64`, which no words represent. On `late` Core resolves the assigned place after the right
-side runs and the lowered code before. On `fromPair` and `repoint` two exclusive references to
+`UInt64`, which no words represent. On `late` Core resolved the assigned place after the right
+side runs and the lowered code before; `lower` now resolves it after, too. On `fromPair` and `repoint` two exclusive references to
 one place reach a call, where Core passes copies and the lowered code passes one address twice.
 The checks now refuse these four. On `alias` the hidden result pointer of a call was the address
 of a variable whose reference the call also receives, and `lower` now passes a fresh buffer.
@@ -74,11 +74,12 @@ def flatResult (ctx : Flat.Ctx 64) (f : Fn) (args : List Nat) : Option (List Nat
     | _ => none
   | .error _ => none
 
--- Core writes `a[1]`, so `a[0]` stays 0, and the lowered code writes `a[0]`
--- the type checker refuses the assignment nested in the right side of another
+-- Core writes `a[1]`, so `a[0]` stays 0, and the lowered code, which resolves the place after the
+-- right side as Core does, writes `a[1]` too; the type checker also refuses the assignment nested
+-- in the right side of another
 #guard (Check.fn .w64 [] late).toOption.isNone
 #guard (late.meaning coreCtx [.u64 7] []).map (·.result) == some (.u64 0)
-#guard flatResult flatCtx late [7] == some [5]
+#guard flatResult flatCtx late [7] == some [0]
 
 /-- `writeTwo (a b : &mut UInt64) : UInt64`, which writes 1 through `a` and 2 through `b` and
 returns the value behind `a`. -/

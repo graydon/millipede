@@ -41,15 +41,6 @@ theorem Memory.readable_of_readable {mem : Memory} {addr count i : Nat}
   simp only [Memory.readable, List.all_eq_true, List.mem_range] at readable
   simpa [Memory.readable] using readable i lt
 
-/-- A writable run is readable. -/
-theorem Memory.readable_of_writable {mem : Memory} {addr count : Nat}
-    (writable : mem.writable addr count = true) : mem.readable addr count = true := by
-  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
-    Bool.and_eq_true] at writable ⊢
-  intro i lt
-  obtain ⟨region, member, -, contains⟩ := writable i lt
-  exact ⟨region, member, contains⟩
-
 /-- Two memories agree where the first is accessible: they have the same regions, and the same
 byte at every address a region covers. This is proof-only evidence. -/
 structure AgreeAccessible (mem mem' : Memory) : Prop where
@@ -213,6 +204,16 @@ theorem dataBlock_in_callStack {frame : X64.Frame} {rsp : BitVec 64} {need : Nat
   have inside := Frame.data_le_stackBytes frame
   simp only [X64.dataAddrAt] at above below
   simp only [callStack, Backend.inRange, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+/-- The data block of a call ends below `2 ^ 64`, under the saved registers and the return
+address of its frame. -/
+theorem dataBlock_below {frame : X64.Frame} {rsp : BitVec 64} {need : Nat}
+    (fits : frame.stackBytes ≤ need) (room : need ≤ rsp.toNat) :
+    X64.dataAddrAt frame rsp + frame.dataBytes ≤ 2 ^ 64 := by
+  have := frame.data_below_saved
+  have := rsp.isLt
+  simp only [X64.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset] at *
   omega
 
 /-- The machine code of a compiled Core function realises the function's Core meaning, when the

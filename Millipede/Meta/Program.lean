@@ -162,14 +162,19 @@ deriving instance ToExpr for Link.ProgramEntry
   let rootTy ← liftTermElabM root.lean
   elabGenerated (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
     [name ++ `Invariant]
+  checkGenerated (name ++ `Invariant) #[] inv (← `($rootTy → Prop))
   if !init.effectful && !step.effectful then
     let invId := mkCIdent (name ++ `Invariant)
+    let establishes ← `(∀ (r : $rootTy) (r' : Unit × $rootTy),
+      $(mkCIdent init.name) r = some r' → $invId r'.2)
     elabGenerated (← `(public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent init.name) r = some r' → $invId r'.2))
-      [name ++ `InitEstablishes]
+      $establishes)) [name ++ `InitEstablishes]
+    checkGenerated (name ++ `InitEstablishes) #[] establishes (← `(Prop))
+    let preserves ← `(∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r →
+      $(mkCIdent step.name) r = some r' → $invId r'.2)
     elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r → $(mkCIdent step.name) r = some r' →
-        $invId r'.2)) [name ++ `StepPreserves]
+      $preserves)) [name ++ `StepPreserves]
+    checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
   liftTermElabM do
     addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
   modifyEnv fun env => programExt.addEntry env (name, { entry, units })

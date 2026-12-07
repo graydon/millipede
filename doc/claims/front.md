@@ -8,13 +8,18 @@ compiled examples before any proof is attempted.
   the free stack and every environment whose callees, C functions and system calls realise their
   Core meanings. Its conclusion is that the lowered code returns the same events, result words and
   memory that represent the result, holds the final values of its exclusive references and
-  slices, and changes no other byte outside the free stack. `Millipede.Lower.Sim.statement_of_parts`
-  proves it from the statements below and `Millipede.Borrow.NoAlias.Statement`.
+  slices, and changes no other byte outside the free stack. It is proved, by
+  `Millipede.Lower.statement`, from `Millipede.Lower.Sim.expSim`, by which every term simulates,
+  and `Millipede.Lower.Sim.fn_sim`, which proves that a lowered function realises its Core meaning
+  when its body simulates: the body starts from the relation
+  `Millipede.Lower.Sim.Entry.Ok.paramsInv` builds at entry, with the borrow checker's guarantee
+  from `Millipede.Borrow.NoAlias.statement`, and its result is returned from a fresh temporary by
+  `Millipede.Lower.Sim.emitReturn_ends`. It stays a definition because
   `Millipede/Tests/FrontLowerCorrect.lean` evaluates its premises and conclusion on calls of
   `kindOf`, `bump` and `twice`, and `Millipede/Tests/LowerSimCounter.lean` keeps the five programs
   on which it failed, each now refused by the checks or compiled correctly.
 
-The statements below are about `Millipede.Lower.Sim.ExpSim`, which says that a term's lowered
+The proof is about `Millipede.Lower.Sim.ExpSim`, which says that a term's lowered
 code simulates it: from Core and Flat states related by `Millipede.Lower.Sim.Inv`, when the Core
 term finishes, the Flat code finishes the same way with the states related after it and with
 what the term's code must leave alone kept, `Millipede.Lower.Sim.Keeps`. `Inv` gives
@@ -24,13 +29,14 @@ reference pointing at an older cell, and the caller's memory outside the free st
 exclusive spans. `ExpSim` assumes that the term's run is sound in the sense of
 `Borrow.NoAlias.Statement`. `Millipede/Tests/LowerSimCheck.lean` evaluates `Inv` and the
 premises and conclusion of `ExpSim` at every Core step of `kindOf`, `bump` and `twice`, and all
-hold. Atoms, binary, unary and checked operations, `match` on numerals, `break`, `continue`,
-sequences, conditionals, `return` and loops are proved, by `Millipede.Lower.Sim.atom_sim`,
+hold. Atoms, binary, unary and checked operations, structures, arrays and enum constructors,
+`match` on numerals, `break`, `continue`, sequences, conditionals, `return` and loops are proved,
+by `Millipede.Lower.Sim.atom_sim`, `Millipede.Lower.Sim.mk_sim`, `Millipede.Lower.Sim.ctor_sim`,
 `Millipede.Lower.Sim.bin_sim`, `Millipede.Lower.Sim.un_sim`, `Millipede.Lower.Sim.checked_sim`,
 `Millipede.Lower.Sim.switch_sim`, `Millipede.Lower.Sim.brk_sim`, `Millipede.Lower.Sim.cont_sim`,
 `Millipede.Lower.Sim.seq_sim`, `Millipede.Lower.Sim.ite_sim`, `Millipede.Lower.Sim.ret_sim` and
-`Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim` from the statement
-below.
+`Millipede.Lower.Sim.loop_sim`, and `let` by `Millipede.Lower.Sim.letIn_sim`, whose value holds no reference to its variable by
+`Millipede.Borrow.NoAlias.valueNoEscape`, which `Before` carries at every visit of the term's run.
 A term that computes a value ends with code that stores it at the destination, and
 `Millipede.Lower.Sim.stored_finish` shows once that such code finishes as `Finish` asks, whether
 the destination is fresh storage or the home of a place, with `Millipede.Lower.Sim.copy_stored`
@@ -38,43 +44,31 @@ for the code of `copy`. These rest on the lemmas of
 `Compile/LowerSimFresh.lean`, which carry `Inv`, the destination and what a part keeps across the
 parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv.push` and
 `Millipede.Lower.Sim.Inv.pop` enter and leave a variable's scope, and of
-`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches` and
-`Millipede.Lower.Sim.copyBytes_reaches` show what the code that reads and copies bytes does.
+`Compile/LowerSimBytes.lean`, where `Millipede.Lower.Sim.bytesToWord_reaches`,
+`Millipede.Lower.Sim.copyBytes_reaches` and `Millipede.Lower.Sim.zeroBytes_reaches` show what the
+code that reads, copies and zeroes bytes does, the last two with one loop over words,
+`Millipede.Lower.Sim.WordLoop.reaches`. `Millipede.Lower.Sim.part_written` of
+`Compile/LowerSimBuild.lean` follows the code of one part of a value built in memory. Reading a
+place, measuring its length, borrowing it and slicing it are proved by
+`Millipede.Lower.Sim.read_sim`, `Millipede.Lower.Sim.len_sim`, `Millipede.Lower.Sim.borrow_sim`,
+`Millipede.Lower.Sim.borrow2_sim` and `Millipede.Lower.Sim.slice_sim`, and a `match` on an enum
+by `Millipede.Lower.Sim.matchEnum_sim`, which binds the payload as a `let` binds its value and follows the tests by
+`Millipede.Lower.Sim.arms_ends`. They rest on `Millipede.Lower.Sim.resolvePlace_found` of
+`Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
+the home that `homeIn` gives the path `Place.resolve` finds, and on
+`Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
+share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its right side
+runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
+copied to the place's home. A call, of a Millipede function, a C function or a system call, is
+proved by `Millipede.Lower.Sim.call_sim`: `argsWords_holds` and `callView_holds` show that the
+argument words represent the passed values with exclusive spans apart, and the callee is reached
+only through `Callees`. A Millipede function or a C function answers by `callee_outcome`, and a
+system call by `Millipede.Lower.Sim.syscall_perform`, which shows that the target's model of the
+call, when it agrees with Core's view by `SyscallAgrees` and answers from Core's oracle, makes
+Core's event and lays the answer's bytes over the exclusive slice as `externFinals` does.
+`writeBack_inv` writes the final values back as `State.writeBack` does, and `resultCode_stored`
+or the copy out of the hidden buffer stores the result.
 
-- `Millipede.Lower.Sim.Mk.Statement`, `Millipede.Lower.Sim.Ctor.Statement`: a structure, array
-  or enum built from atoms is encoded at the destination. Blocked by a lemma that `zeroBytes`
-  writes zeros for any size, including its loop over words, and by one that the parts' copies,
-  each at its offset by `Millipede.Lower.Sim.copy_stored` and
-  `Millipede.Lower.Sim.writeBytes_inside`, leave `Ty.encode`'s bytes.
-- `Millipede.Lower.Sim.Read.Statement`, `Millipede.Lower.Sim.Borrow.Statement`,
-  `Millipede.Lower.Sim.Borrow2.Statement`, `Millipede.Lower.Sim.Slice.Statement`,
-  `Millipede.Lower.Sim.Len.Statement`: reading, borrowing, slicing and measuring a place. Blocked
-  by a lemma that `resolvePlace`'s code leaves the address that `Lower.Sim.homeIn` gives the path
-  `Place.resolve` finds, and for a read into a place by one that two places of one type in one
-  cell are the same or share no byte, which `Millipede.Lower.Sim.DestOk.apartCell` shows only for
-  a whole cell.
-- `Millipede.Lower.Sim.Call.Statement`: a call leaves the Core result at the destination and the
-  final values in the arguments' places. Blocked by lemmas that `argsWords` gives words that
-  `callView` accepts, with the spans apart by the call's sound point, and that a callee's
-  `Represents` keeps `Inv`; a system call rests on `SyscallAgrees`.
-- `Millipede.Lower.Sim.LetEscape.Statement`: the value a `let` finishes with, from a state where
-  `Millipede.Lower.Sim.Before` holds, holds no reference to the variable the `let` binds.
-  `Millipede.Lower.Sim.letIn_sim` proves that a `let` simulates from it. It is what the borrow
-  checker's escape check ensures, and waits for a statement of that check about runs beside
-  `Borrow.NoAlias.Statement`, which would reach `Before` the way its `sound` field does.
-- `Millipede.Lower.Sim.Assign.Statement`: an assignment simulates when its right side does.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the place's path, and by
-  one that the path Core resolves after the right side is the one resolved before it, which the
-  type checker's `assignsOutside` and the borrow checker's `indexKept` ensure.
-- `Millipede.Lower.Sim.MatchEnum.Statement`: a `match` on an enum simulates when its arms do.
-  Blocked by the lemma that `resolvePlace`'s code leaves the address of the scrutinee's path, by
-  an induction over `lowerArms` like `Millipede.Lower.Sim.cases_ends`, and by the payload's
-  offset in the enum's encoding, which `Inv.push` needs for the payload's new cell.
-- `Millipede.Lower.Sim.Fn.Statement`: a function realises its Core meaning when its body
-  simulates and the borrow checker is sound. Blocked by the construction of the run's cells at
-  entry from `callView`, by `lowerParams`, and by `Borrow.NoAlias.Statement`'s premise that the
-  functions the body calls give back no reference, which `Lower.Premises` gives only through
-  their signatures.
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
   `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
@@ -105,9 +99,9 @@ parts of a term, of `Compile/LowerSimScope.lean`, where `Millipede.Lower.Sim.Inv
   when passed none, every call is passed exclusive references and slices that overlap no other argument
   passed by reference, and every reference in the store points at a cell older than its own, so
   at a live variable. It is proved, by `Millipede.Borrow.NoAlias.statement`, and stays a
-  definition because `Millipede.Lower.Sim.Parts` takes it as a part.
-  `Millipede.Borrow.NoAlias.letNoEscape` proves beside it that the value of every `let` points
-  below the `let`'s own cell, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
+  definition because `Millipede/Tests/BorrowHoles.lean` evaluates it.
+  `Millipede.Borrow.NoAlias.valueNoEscape` proves beside it that the value of every term points
+  below the term's own cells, and `Millipede.Borrow.NoAlias.callArgs` that every call passes a
   reference for each reference parameter and values without references. The proof keeps the invariant `Millipede.Borrow.NoAlias.Ghost.inv`
   at every visit of the run, `Millipede.Borrow.NoAlias.preserved`, one term at a time by
   `Millipede.Borrow.NoAlias.keeps_all`. `Millipede/Tests/BorrowHoles.lean` evaluates the

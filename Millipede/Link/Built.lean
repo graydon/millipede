@@ -131,8 +131,6 @@ def Pending.Built.Statement : Prop :=
 /-- The claims of the passes and the build that the reactor's code rests on. This is proof-only
 evidence. -/
 structure PassClaims : Prop where
-  /-- `lower` keeps meanings -/
-  lower : Lower.Statement
   /-- the inliner keeps meanings -/
   inline : Inline.Statement
   /-- code keeps its declared cost -/
@@ -146,7 +144,7 @@ structure PassClaims : Prop where
 
 /-- The claims one function's theorem rests on, among the claims of the passes and the build. -/
 def PassClaims.fn (claims : PassClaims) : FnClaims :=
-  ⟨claims.lower, claims.inline, claims.cost, claims.typed⟩
+  ⟨claims.inline, claims.cost, claims.typed⟩
 
 /-! ## Composing the modules -/
 
