@@ -71,6 +71,13 @@ and the carried state. -/
   | .brk s' => pure (.done (none, s'))
   | .ret v s' => pure (.done (some v, s'))
 
+/-- What follows a loop whose `return` gave `r`: the function's return of the value, or `next`
+when the loop finished without one. `vcgen` splits on the two. -/
+@[spec] def after {ρ A : Type} (r : Option ρ) (ret : ρ → Option A) (next : Option A) : Option A :=
+  match r with
+  | some v => ret v
+  | none => next
+
 /-- A `forIn` of `forStep` over counter values from `lo` is `iterate`. -/
 theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Option (Step ρ β)) :
     ∀ (count lo : Nat) (s : β),

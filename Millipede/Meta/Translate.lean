@@ -3,6 +3,7 @@ module
 public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
 public meta import Millipede.Meta.Registry
+public meta import Millipede.Meta.Check
 
 /-!
 # The typed term of a body and its normal form
@@ -13,15 +14,17 @@ definition. The normal form is the typed term's denotation, partially evaluated 
 denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
 term: one theorem, proved once, whose premises are the callees' agreements.
 
-The translation covers straight-line code over scalars and `()`, `if` and calls of functions
-without effects whose parameters are scalars. A body with anything else fails to translate, and
-`mp def` falls back to the normal form in `do` notation and the symbolic evaluation of `mp_eval`.
+The translation covers straight-line code over scalars and `()`, `if`, loops over a range, and
+calls of functions without effects whose parameters are scalars. A body with anything else fails
+to translate, and `mp def` falls back to the normal form in `do` notation and the symbolic
+evaluation of `mp_eval`.
 
-An `if` with nothing after it in the function, or with a branch that always returns, copies what
-follows it into each branch, where it appears once in the normal form all the same. Any other `if`
-is a join: its branches give back its value and the variables of the scope they assign, and what
-follows runs once. A `return` inside a joined branch is not covered, nor is an accessor's
-precondition, which the normal form in `do` notation tests.
+An `if` with nothing after it in its block, or with a branch that always leaves the block by
+`return`, `break` or `continue`, copies what follows it into each branch, where it appears once in
+the normal form all the same. Any other `if` is a join: its branches give back its value and the
+variables of the scope they assign, and what follows runs once. A loop carries the variables of
+the scope its body assigns. A `return`, `break` or `continue` inside a joined branch is not
+covered, nor is an accessor's precondition, which the normal form in `do` notation tests.
 -/
 
 @[expose] public meta section
@@ -76,13 +79,15 @@ structure Ctx where
   calleeOf : List (Name × Expr × Expr)
 
 /-- The scope at one point of a body: the code of each variable by level, the scope as a list at
-each depth, the level of each variable of the program by unique id, and whether a `return` here
-leaves the function, which it does outside a joined branch. -/
+each depth, the level of each variable of the program by unique id, whether a `return` here
+leaves the function, which it does outside a joined branch, and whether a `break` or `continue`
+leaves a loop, which it does in a loop's body outside a joined branch. -/
 structure Env where
   codes : Array Expr := #[]
   scopes : Array Expr := #[listOf codeTy []]
   levels : Std.HashMap Nat Nat := {}
   canRet : Bool := true
+  canBrk : Bool := false
 
 namespace Env
 
@@ -158,41 +163,64 @@ def unify (a b : Expr) : MetaM Expr := do
   if b.isMVar then b.mvarId!.assign a; return a
   throwError "the branches of an `if` have different types"
 
-/-- The variables of `ids` in scope, assigned in a joined branch, as `Typed.Vars`. -/
-def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
+/-- The variables of `ids` in scope, which a joined branch or a loop assigns, as `Typed.Vars`, in
+the order of their levels, with their codes. -/
+def varsOf (g : Env) (ids : List (Nat × String)) : Expr × Expr :=
   let vars := ids.filterMap fun (id, n) => (g.levels.get? id).map (·, n)
   let vars := (vars.toArray.qsort (·.1 < ·.1)).toList.eraseDups
-  let (e, cs) := vars.foldr (init := (mkApp (tc ``Typed.Vars.nil) g.scope, listOf codeTy []))
+  vars.foldr (init := (mkApp (tc ``Typed.Vars.nil) g.scope, listOf codeTy []))
     fun (l, n) (rest, cs) =>
       (mkApp6 (tc ``Typed.Vars.cons) g.scope g.codes[l]! cs (mkStrLit n) (g.var l) rest,
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
+
+/-- The join of the variables of `ids` in scope. -/
+def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
+  let (e, cs) := varsOf g ids
   mkApp3 (tc ``Typed.Join.vars) g.scope cs e
 
 /-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
 the branches join and give back the variables `assigned` names that are in scope. -/
 def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
     (thenB elseB : Env → TM TExp) : TM TExp := do
-  let inner := if copy then g else { g with canRet := false }
+  let inner := if copy then g else { g with canRet := false, canBrk := false }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
   let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
 
+/-- The bounds of a loop at the point of the loop: its counter's first value and bound, and for a
+bound `min e n` the variable that holds `e`, at which the loop leaves. -/
+structure LoopBounds where
+  /-- the first value -/
+  lo : AtomAt
+  /-- the bound -/
+  hi : AtomAt
+  /-- the value at which the loop leaves early -/
+  stop? : Option AtomAt := none
+
 /-- The variables a block assigns, by unique id and name. -/
 partial def assignedIn (b : List St) : List (Nat × String) :=
   b.flatMap fun
     | .assign (.var id n _) _ => [(id, n.toString)]
     | .ite _ t e => assignedIn t ++ assignedIn e
+    | .loop _ _ _ _ _ _ body => assignedIn body
     | _ => []
 
-/-- Whether a block always ends in a `return`, so that an `if` with such a branch passes what
-follows it to the other branch alone, and copies it without doubling the normal form. -/
-partial def returns (b : List St) : Bool :=
+/-- Whether a block always ends by leaving it, with `return`, `break` or `continue`, so that an
+`if` with such a branch passes what follows it to the other branch alone, and copies it without
+doubling the normal form. -/
+partial def leaves (b : List St) : Bool :=
   match b.getLast? with
-  | some (.ret _) => true
-  | some (.ite _ t e) => returns t && returns e
+  | some (.ret _) | some .brk | some .cont => true
+  | some (.ite _ t e) => leaves t && leaves e
   | _ => false
+
+/-- `break` or `continue`, of any code. -/
+def leaveExp (g : Env) (ctor : Name) : TM TExp := do
+  unless g.canBrk do throwError "a typed term does not cover a `break` or `continue` in a joined branch"
+  let c ← mkFreshExprMVar codeTy
+  return (mkApp2 (← exp ctor) g.scope c, c)
 
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
@@ -272,7 +300,7 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
     return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, mkStrLit name.toString,
       g.var (g.level id), r], tc ``Typed.Code.unit)
   | .ite c t e =>
-    let copy := tail || returns t || returns e
+    let copy := tail || leaves t || leaves e
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
@@ -283,7 +311,43 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
       let c ← mkFreshExprMVar codeTy
       return (mkAppN (← exp ``Typed.Exp.ret) #[g.scope, c, a.1], c)
   | .expr e => trExp g tail e
+  | .brk => leaveExp g ``Typed.Exp.brk
+  | .cont => leaveExp g ``Typed.Exp.cont
+  | loop@(.loop _ _ s lo (.minLit e _ n) _ _) =>
+    -- the bound `e` is read once, before the loop, which runs to `n` and leaves when the counter
+    -- reaches `e`, as `genStmt` builds it
+    trAtom g lo fun g lo => do
+      let bound ← trExp g false e
+      let g' := g.push bound.2
+      letIn g none bound
+        (← trLoop g' loop { lo, hi := litAtom s n, stop? := some (·.varAtom g.depth) })
+  | loop@(.loop _ _ _ lo hi _ _) =>
+    trAtom g lo fun g lo => trAtom g hi fun g hi => trLoop g loop { lo, hi }
   | _ => throwError "a typed term does not cover this statement"
+
+/-- The typed term of a loop with the bounds `bounds`. -/
+partial def trLoop (g : Env) (loop : St) (bounds : LoopBounds) : TM TExp := do
+  let .loop id name s _ _ limit body := loop | throwError "not a loop"
+  let c := mkApp (tc ``Core.Scalar.code) (toExpr s)
+  let (vars, cs) := varsOf g (assignedIn body)
+  let gb := { g.bind id c with canBrk := true }
+  let i : AtomAt := (·.varAtom g.depth)
+  let (b, d) ← trBlock gb true body
+  let (b, d) ← match bounds.stop? with
+    | none => pure (b, d)
+    | some stop => do
+      -- `let t := stop ≤ i; if t then break`, then the body
+      let boolCode := mkApp (tc ``Core.Scalar.code) (toExpr Core.Scalar.bool)
+      let test := (mkApp5 (← exp ``Typed.Exp.bin) gb.scope (toExpr Core.BinOp.le) (toExpr s)
+        (stop gb).1 (i gb).1, boolCode)
+      let gt := gb.push boolCode
+      let leave ← ite gt true (gt.varAtom gb.depth) [] (leaveExp · ``Typed.Exp.brk)
+        fun g => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+      let (guard, _) ← letIn gb none test leave
+      pure (mkAppN (← exp ``Typed.Exp.seq) #[gb.scope, tc ``Typed.Code.unit, d, guard, b], d)
+  let head := mkAppN (tc ``Typed.LoopHead.mk) #[g.scope, toExpr s, (bounds.lo g).1, (bounds.hi g).1,
+    mkNatLit limit, mkStrLit name.toString, toExpr (hasReturn body)]
+  return (mkAppN (← exp ``Typed.Exp.loop) #[g.scope, cs, d, head, vars, b], tc ``Typed.Code.unit)
 end
 
 /-- The typed term of a function's body and what its theorem names: the codes of the parameters,
@@ -338,6 +402,9 @@ def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (b
 
 /-- The definitions that the partial evaluation of a denotation unfolds. -/
 def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.Exp.den,
+  ``Typed.Kont.body, ``Typed.Kont.under, ``Typed.Kont.withNext, ``Typed.Kont.join,
+  ``Typed.Kont.loop, ``Typed.Tuple, ``Typed.Tuple.ofStore, ``Typed.Tuple.toStore,
+  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
@@ -356,14 +423,18 @@ def partialEval (e : Expr) : MetaM Expr := do
   withTheReader Core.Context (fun c => { c with maxRecDepth := max c.maxRecDepth 100000 }) do
     return (← dsimp e ctx).1
 
-/-- `e` with each `let y := named n x` written `let n := x`. -/
+/-- `e` with each `let y := named n x` written `let n := x`, and each `named n (fun x => b)`, the
+body of a loop, written `fun n => b`. -/
 partial def dropNamed (e : Expr) : Expr :=
   e.replace fun
     | .letE _ t v b nd => match v.getAppFnArgs with
       | (``Typed.named, #[_, .lit (.strVal n), x]) =>
         some (.letE (.mkSimple n) (dropNamed t) (dropNamed x) (dropNamed b) nd)
       | _ => none
-    | _ => none
+    | e => match e.getAppFnArgs with
+      | (``Typed.named, #[_, .lit (.strVal n), .lam _ t b bi]) =>
+        some (.lam (.mkSimple n) (dropNamed t) (dropNamed b) bi)
+      | _ => none
 
 /-- The raw literal of a `Nat` numeral `OfNat.ofNat n`. -/
 def rawNat? (e : Expr) : Option Expr :=

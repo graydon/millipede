@@ -564,18 +564,29 @@ do what a C compiler would do, and preserve modularity.
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
-- The translation's first stage covers straight-line code over scalars and `()`, `if`, and calls
-  of functions that call no extern and take scalars. `Millipede/Translate/Term.lean` defines the
-  typed term, its erasure and its denotation, and `Millipede/Translate/Sound.lean` proves
-  `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean` writes a body's typed term and
-  partially evaluates its denotation with `dsimp`. A body with anything else, a `requires`
-  clause, generic parameters, an accessor's precondition or a `return` inside a joined branch
-  falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false`
-  forces the fallback, so the two can be compared.
-- An `if` copies what follows it into both branches when nothing follows it in the function or
-  when one branch always returns, since what follows then appears once in the normal form. Any
-  other `if` joins: its branches give back the variables they assign, and the kernel checks
-  `Exp.ok`, that the join names every variable of the scope that a branch assigns.
+- The translation covers straight-line code over scalars and `()`, `if`, loops over a range with
+  `break`, `continue` and `return`, and calls of functions that call no extern and take scalars.
+  `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
+  `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
+  writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
+  anything else, a `requires` clause, generic parameters, an accessor's precondition, or a
+  `return`, `break` or `continue` inside a joined branch falls back to the normal form in `do`
+  notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
+  compared.
+- An `if` copies what follows it into both branches when nothing follows it in its block or when
+  one branch always leaves the block by `return`, `break` or `continue`, since what follows then
+  appears once in the normal form. Any other `if` joins: its branches give back the variables they
+  assign as a tuple, and the kernel checks `Exp.ok`, that the join names every variable of the
+  scope that a branch assigns.
+- A typed term goes on through four continuations, for a `return`, a `break`, a `continue` and
+  the end of the term, and each takes the store where the term leaves. A loop carries the
+  variables of the scope that its body assigns, as a tuple in the order they are declared, and
+  its denotation is `Loop.run` over that tuple, whose iterations end in the steps that the
+  continuations of the body give. So the loop case of `Typed.Exp.sound` is `Loop.eval_agrees`
+  once, and the kernel checks with `Exp.ok` that the carried variables name every variable of the
+  scope that the body assigns. A loop without `return` returns `Empty`, and after a loop with one
+  the normal form tests whether it returned with `Loop.after`, which `vcgen` unfolds. The hand
+  proof of `isqrt` in `Examples/Basic` holds of either normal form.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
   usually has, it unfolded the callee's normal form first, and a function of five calls of
@@ -594,6 +605,7 @@ do what a C compiler would do, and preserve modularity.
   | 40 statements, 10 `if`s | over 400 s, in the specification | not measured |
   | 160 statements | 20 s | 21 s, `denote_eq` not proved |
   | four functions with calls | 11 s | 18 s |
+  | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
@@ -602,7 +614,8 @@ do what a C compiler would do, and preserve modularity.
   statements they take 0.6 s and 0.9 s. The specification's proof by `vcgen` and `grind` is now
   the larger part. It takes 4 s with 5 `if`s in sequence, as it does on the normal form in `do`
   notation, and with 10 it runs out of heartbeats after 46 s, in `grind`'s unfolding of the
-  decidability of comparisons between sums of words.
+  decidability of comparisons between sums of words. It fails on both normal forms for a function
+  with two loops in sequence, so the row with loops proves `denote_eq` and not the specification.
 
 ## Effects and traces
 
