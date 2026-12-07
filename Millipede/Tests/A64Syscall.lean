@@ -15,7 +15,8 @@ reaches the trap. From an entry where every register of the save order holds a v
 pattern reaches it too.
 
 Making `Backend.SelKit.syscallKept` keep the whole save order makes the current pattern the
-earlier one, and the second guard fails.
+earlier one, and the second guard fails. The last guard runs a load at an offset beyond the scaled
+field of `ldr`.
 -/
 
 @[expose] public section
@@ -68,5 +69,22 @@ def reachesTrap (code : Except String (List Instr)) (state : MachState) : Bool :
 #guard !reachesTrap (earlierSyscall args (.reg .x0)) (entry [.x0])
 #guard reachesTrap (kit.selectSyscall ctx 0 args (.reg .x0)) (entry [.x0])
 #guard reachesTrap (earlierSyscall args (.reg .x0)) (entry saveOrder)
+
+/-! ## A load at an offset beyond the scaled field
+
+A load whose address is in a spill slot brings the address into `x16`, and an offset the scaled
+field of `ldr` cannot hold is built in `x17` and added to it. Building the offset in `x16` as well
+overwrote the address, and the guard below, which loads the word at `0x7100 + 40000` through an
+address in the frame word at `sp + 8`, then fails. -/
+
+/-- A state whose frame word at `sp + 8` holds `0x7100`, with the byte `7` at `0x7100 + 40000`. -/
+def farEntry : MachState :=
+  { entry [] with
+    mem := { bytes := fun a => if a = 0x8008 then 0x00 else if a = 0x8009 then 0x71
+               else if a = 0x7100 + 40000 then 7 else 0,
+             regions := [{ base := 0x7000, size := 0x20000, writable := true }] } }
+
+#guard (runToTrap farEntry (selectLoad (.reg .x0) .w8 (.loc (.slot 8)) 40000)).bind
+  (·.regs .x0) == some 7
 
 end Millipede.Tests.A64Syscall

@@ -85,6 +85,18 @@ def premisesHold (module : Core.Module) : Bool :=
 #guard premisesHold twiceModule
 #guard premisesHold multiModule
 
+/-- A function whose data block alone takes `2^63` bytes. Selection refuses a function whose frame
+and parameter words reach `2^63` bytes, where the caller's stack words of the parameters would wrap
+around memory onto the callee's spill slots. RISC-V checks no frame size of its own, so dropping
+the check from `Backend.SelKit.select` makes the guard below fail. -/
+def huge : Lin.Fn (Lin.Loc RV64.Reg) :=
+  { name := "huge", params := [.reg .a0], results := 0, dataBytes := 2 ^ 63, stackSlots := 0,
+    code := [.ret []] }
+
+#guard match RV64.select huge with
+  | .error message => message.endsWith "wrap around memory"
+  | .ok _ => false
+
 /-! ## Constants -/
 
 /-- The value `RV64.movImm` leaves in `a0` when run on the model from a state whose `a0` is

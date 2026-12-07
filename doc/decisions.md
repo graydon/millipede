@@ -495,6 +495,10 @@ do what a C compiler would do, and preserve modularity.
 - Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
   caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
   the moves of the parameters would write before they read them.
+  `Millipede.Tests.RV64` checks the refusal.
+- An AArch64 load or store whose address is not in a register brings it into `x16` and builds an
+  offset that the scaled field cannot hold in `x17`, then adds the two. Building the offset in
+  `x16` overwrote the address. `Millipede.Tests.A64Syscall` runs such a load on the model.
 - RISC-V 64 Linux (`RV64.linuxToolchain`, `riscv64-linux`) is the third target: RV64IM without
   compressed instructions, the LP64 integer convention and ELF objects for `EM_RISCV` whose
   `e_flags` are 0, the soft-float ABI. The selector keeps `t5` and `t6` as its scratch registers
