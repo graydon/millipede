@@ -949,8 +949,9 @@ theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have moveAt : ∀ j (h : j < moves.length), moves[j] =
       { dst := ctx.spot (dsts[j]'(by omega)), src := .loc (.reg (t.kit.conv.results[j]'(by omega))) } :=
     fun j h => by simp [moves, resultMoves, spots]
-  have moveOf : ∀ m ∈ moves, ∃ j, ∃ (h : j < moves.length), m = moves[j] := fun m hm =>
-    let ⟨j, h, e⟩ := List.mem_iff_getElem.mp hm; ⟨j, h, e.symm⟩
+  have moveOf : ∀ m ∈ moves, ∃ j, ∃ (h : j < moves.length),
+      m = ⟨ctx.spot (dsts[j]'(by omega)), .loc (.reg (t.kit.conv.results[j]'(by omega)))⟩ := fun m hm =>
+    let ⟨j, h, e⟩ := List.mem_iff_getElem.mp hm; ⟨j, h, e ▸ moveAt j h⟩
   have dstsEq : moves.map (·.dst) = spots :=
     List.ext_getElem (by simp [len, spots]) fun j h h' => by simp [moveAt, spots]
   let place : t.MoveSpots :=
@@ -958,33 +959,31 @@ theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       size := (t.frameOf fn).stackBytes
       spots := .reg t.kit.temp :: (spots ++ t.kit.conv.results.map Spot.reg)
       known := (t.kit.conv.results.take dsts.length).map Spot.reg }
-  have apart : t.SpotsApart place := SpotsApart.of_locs laws ready.body.noWrap ready.ok
-    (fun r hr => by obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact (laws.results_ok r hr').1)
-    (fun o ho => by obtain ⟨r', -, e⟩ := List.mem_map.mp ho; cases e)
   obtain ⟨after, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
     { tempIn := List.mem_cons_self ..
       distinct := dstsEq ▸ ready.distinct
       noTemp := fun m hm e => by
         obtain ⟨j, h, rfl⟩ := moveOf m hm
-        rw [moveAt] at e
         exact (spot_of_locOk laws (ready.ok _ (List.getElem_mem _))).1 _ e laws.temp_scratch
       srcsKnown := fun m hm s e => by
         obtain ⟨j, h, rfl⟩ := moveOf m hm
-        rw [moveAt] at e; cases e
+        cases e
         exact List.mem_map_of_mem (List.mem_iff_getElem.mpr ⟨j, by simp; omega, by simp⟩) }
     (state := final) (store := fun s => (t.spotValue final s).getD 0)
-    { apart := apart
+    { apart := SpotsApart.of_locs laws ready.body.noWrap ready.ok
+        (fun r hr => by
+          obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact (laws.results_ok r hr').1)
+        (fun o ho => by obtain ⟨r', -, e⟩ := List.mem_map.mp ho; cases e)
       knownIn := fun s hs => by
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
         exact List.mem_cons_of_mem _ (List.mem_append_right _
           (List.mem_map_of_mem (List.mem_of_mem_take hr)))
       dstsIn := fun m hm => by
         obtain ⟨j, h, rfl⟩ := moveOf m hm
-        rw [moveAt]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem _)))
       dstOk := fun m hm => by
         obtain ⟨j, h, rfl⟩ := moveOf m hm
-        rw [moveAt]; exact (locOk_spot laws (ready.ok _ (List.getElem_mem _))).1
+        exact (locOk_spot laws (ready.ok _ (List.getElem_mem _))).1
       holds := fun s hs => by
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
         obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
