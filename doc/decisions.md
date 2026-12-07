@@ -620,7 +620,7 @@ do what a C compiler would do, and preserve modularity.
   | 10 statements, 2 `if`s | 5.5 s | 7.5 s |
   | 20 statements, 5 `if`s | 9.8 s | 60 s, `denote_eq` not proved |
   | 40 statements | 7.8 s | over 400 s |
-  | 40 statements, 10 `if`s | over 400 s, in the specification | not measured |
+  | 40 statements, 10 `if`s | 5.8 s | not measured |
   | 160 statements | 20 s | 21 s, `denote_eq` not proved |
   | four functions with calls | 11 s | 18 s |
   | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
@@ -630,11 +630,47 @@ do what a C compiler would do, and preserve modularity.
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
-  statements they take 0.6 s and 0.9 s. The specification's proof by `vcgen` and `grind` is now
-  the larger part. It takes 4 s with 5 `if`s in sequence, as it does on the normal form in `do`
-  notation, and with 10 it runs out of heartbeats after 46 s, in `grind`'s unfolding of the
-  decidability of comparisons between sums of words. It fails on both normal forms for a function
-  with two loops in sequence, so the row with loops proves `denote_eq` and not the specification.
+  statements they take 0.6 s and 0.9 s. The specification fails on both normal forms for a
+  function with two loops in sequence, so the row with loops proves `denote_eq` and not the
+  specification.
+- `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
+  `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
+  `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is
+  the translation's join in the form of a triple, and it loses nothing, because the `wp` of an
+  `Option` program is a test of its result. Without the rule, `vcgen` copies the rest of the body
+  into both branches of every `if`, so the conditions double with each `if` in sequence and
+  `grind` runs out of heartbeats on them. `grind` reads the hypothesis with
+  `Option.bind_eq_some_iff`, the definitions of the checked operations the body uses, and, for
+  each callee `g`, the fact that a result of `g` meets `g.Post`, which `Triple.post_of_eq_some`
+  derives from `g.spec` and `g.pre_of_isSome`, so a proof still sees a callee only through its
+  contract. The times of `elaborate.sh` for one function over two words of `gen.py`, before and
+  after the rule, and the time of the tactic of `f.spec` within them, are these:
+
+  | body | before | after | `f.spec`, after |
+  |---|---|---|---|
+  | 2 `if`s in sequence | 5.8 s | 5.3 s | 0.17 s |
+  | 5 `if`s | 9.7 s, of which `f.spec` 3.4 s | 5.5 s | 0.22 s |
+  | 10 `if`s | over 900 s, stopped | 5.8 s | 0.35 s |
+  | 20 `if`s | not measured | 6.9 s | 0.48 s |
+  | 40 statements without `if`s | 7.6 s, of which `f.spec` 1.2 s | 7.6 s | 1.2 s |
+
+  The examples, the libraries and the tests prove the same theorems as before, in the same time,
+  and `Tests/MetaJoin` proves a function of twelve `if`s and one that calls a function in a branch.
+  `grind` leaves its proofs in place, because an auxiliary theorem of its proof would state the
+  hypothesis, which names the callee, and `checkSealed` refuses a statement about another function.
+- A function with effects gets the same rule, and each triple of a call of the world in
+  `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
+  precondition holds. Its normal form is still the one in `do` notation, which copies the rest of
+  the body into both branches of an `if`, so the rule finds no `if` to join until the typed terms
+  cover effects, and the specification of a function with an extern call in each of its `if`s
+  takes 0.13 s with 2 `if`s and 1.8 s with 5, before and after.
+- A specification that does not hold fails at the first condition `grind` cannot prove, which the
+  message shows, because the tactic of `f.spec` runs without error recovery and so stops there.
+  `f.safe` of a function without an `ensures` clause is not tried from the triple that the
+  normal form gives a result, which is then `f.spec` itself. A function of words whose checked
+  addition can overflow takes 4.6 s with 5 `if`s and 5.0 s with 10, against 28 s and 83 s
+  before, when `grind` tried every condition until `mp.proofHeartbeats` ran out, for `f.spec`
+  and again for the triple.
 
 ## Effects and traces
 
