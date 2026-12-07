@@ -442,6 +442,33 @@ theorem saved_ok (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scratch �
       ¬ (r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
   cases r <;> decide
 
+/-- Each step of a fold of patches that succeeds succeeds. -/
+theorem foldlM_step {f : List UInt8 → AsmReloc → Option (List UInt8)} {r : AsmReloc} :
+    ∀ {relocs : List AsmReloc} {init result : List UInt8}, relocs.foldlM f init = some result →
+      r ∈ relocs → ∃ bytes out, f bytes r = some out
+  | [], _, _, _, hmem => by cases hmem
+  | reloc :: rest, init, result, h, hmem => by
+    simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨mid, hstep, h⟩ := h
+    rcases List.mem_cons.mp hmem with rfl | hmem
+    · exact ⟨_, _, hstep⟩
+    · exact foldlM_step h hmem
+
+/-- **A symbol a call names has an address** in every placement whose patch succeeds: the call
+asks for a relocation against it, and the patch of that relocation looks the symbol up. -/
+theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
+    (bytes : List UInt8) (i : Nat) (sym : String) (assembled : assemble instrs = .ok asm)
+    (patched : patchedBytes placement asm = some bytes) (hget : instrs[i]? = some (.call sym)) :
+    ∃ addr, placement.symbolAddr sym = some addr := by
+  have layout := asm.layout_of_holds instrs (assemble_holds instrs asm assembled)
+  have patched' : asm.relocs.foldlM (patchStep placement) asm.bytes = some bytes := patched
+  obtain ⟨_, _, h⟩ := foldlM_step patched'
+    (r := { offset := asm.offsets.getD i 0 + 1, symbol := sym, kind := .pc32, addend := -4 }) (by
+      rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
+      exact ⟨(.call sym, i), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt]⟩)
+  simp only [patchStep] at h
+  cases ha : placement.symbolAddr sym <;> simp_all
+
 /-- The laws of x86-64 that the proof of selection uses. -/
 theorem laws : target.Laws where
   -- `withPc` sets only `rip`
@@ -459,6 +486,8 @@ theorem laws : target.Laws where
   step_kept _ _ _ h := MemKept.of_step h
   assembledRuns := assembledRuns
   offset_zero := offset_zero
+  call_symbol := call_symbol
+  resultScratch_kept := .inr rfl
   -- the registers and the convention
   regNum_inj := regNum_inj; regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
   sp_reserved := (by decide); fp_reserved := (by decide); fp_ne_sp := (by decide)

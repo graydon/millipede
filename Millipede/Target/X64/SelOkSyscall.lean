@@ -231,7 +231,8 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
     (hrip : state.rip = codeAddr placement asm i) (hrun : state.exitStatus = none)
     (ready : trapReady state vals) (defined : ∀ a, state.undef a = false)
     (perform : env.syscalls.perform env.oracle state.world state.mem vals = some outcome) :
-    ∃ next, step env state = some next ∧ next.world = outcome.world ∧
+    ∃ next, step env state = some next ∧ next.regs .rsp = state.regs .rsp ∧
+      next.world = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → next.exitStatus.isSome) ∧
       (linuxSyscallExits (vals.headD 0).toNat = false → next.exitStatus = none ∧
         next.rip = codeAddr placement asm (i + 1) ∧
@@ -262,8 +263,10 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
   have copy : ∀ next : MachState, next.regs .rax = some result →
       run [.movRR .r11 .rax] next = some { next.setReg .r11 result with rip := next.rip } :=
     fun next h => by simp [execPlain, h]
-  refine ⟨trivial, fun exits => by simp [exits], fun exits => ⟨by simp [exits], trivial, _,
+  refine ⟨?_, trivial, fun exits => by simp [exits], fun exits => ⟨by simp [exits], trivial, _,
     straight_of_run (by decide) (copy _ (by simp [MachState.setReg, MachState.forgetRegs])), ?_⟩⟩
+  · cases (env.syscalls.buffers number.toNat (rest.map (·.toNat))).output <;>
+      simp [MachState.setReg, MachState.forgetRegs, MachState.markBytes]
   cases (env.syscalls.buffers number.toNat (rest.map (·.toNat))).output <;>
     simp [MachState.setReg, MachState.forgetRegs, MachState.markBytes, defined, exits]
   all_goals exact ⟨fun r => by cases r <;> simp [saveOrder, scratchRegs],
