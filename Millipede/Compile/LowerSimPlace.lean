@@ -109,7 +109,7 @@ theorem Inv.homeReadable {width : Width} {run : Run width} {scope : Scope} {allo
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :
     fst.mem.readable home.addr (home.ty.size width) = true := by
-  obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within inv h
+  obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within h
   obtain ⟨-, readable, -⟩ := inv.spans _ (List.mem_of_getElem? cell) _ rfl
   simpa [Nat.add_sub_cancel' lo] using readable_within readable
     (start := home.addr - base) (len := home.ty.size width) (by simp only; omega)

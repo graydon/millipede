@@ -260,6 +260,19 @@ theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none where
   fresh := ⟨by simp [destSlots], by simp [destCell]⟩
   noWrap _ _ h := nomatch h
 
+/-- A slot a destination's address is read from is one of its slots that it does not write. -/
+theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
+    n ∈ destSlots dest ∧ n ∉ destWrites dest := by
+  cases dest <;> simp_all [destReads, destSlots, destWrites]
+
+/-- A term that writes a destination leaves alone the slot of the destination's address, which is
+a fresh temporary that no cell occupies. -/
+theorem Keeps.reads {ty : Ty} (h : Keeps run scope alloc ty' dest fst₀ fst)
+    (ok : DestOk run scope alloc fst₀ ty dest) :
+    ∀ n ∈ destReads dest, fst.frame.slots n = fst₀.frame.slots n := fun n hn =>
+  h.slots n (ok.below n (destReads_slots hn).1).1
+    (fun c hc hn' => absurd hn' (ok.fresh.1 n (destReads_slots hn).1 c hc)) (destReads_slots hn).2
+
 /-- A destination stays one across a part that writes no destination, lowered before it. Its
 address slot holds a fresh temporary or a reference, which the part leaves alone. -/
 theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)

@@ -450,7 +450,7 @@ theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc :
       ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
         (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
         base ≤ lo ∧ lo + len ≤ base + ty₀.size width := by
-  obtain ⟨j, ty₀, base, cell, lo₀, hi₀⟩ := homeIn_within inv h
+  obtain ⟨j, ty₀, base, cell, lo₀, hi₀⟩ := homeIn_within h
   obtain ⟨lo₁, hi₁⟩ := runIn_within hr
   obtain ⟨fits, readable, writable⟩ :=
     inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, home.writable⟩ rfl

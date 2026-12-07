@@ -307,11 +307,6 @@ theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty}
 
 /-! ## The `let` -/
 
-/-- A slot a destination's address is read from is one of its slots that it does not write. -/
-theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
-    n ∈ destSlots dest ∧ n ∉ destWrites dest := by
-  cases dest <;> simp_all [destReads, destSlots, destWrites]
-
 /-- A `let` simulates when its bound term and its body do; its value holds no reference to its
 variable by `Visit.valueBelow` at its visit. The bound term runs into the variable's home, a fresh destination
 by `letHome`; when it does not finish normally, neither does the `let`. Otherwise the home holds
@@ -390,11 +385,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
         ⟨keepsBound keepsB, before.inv.allocated,
           home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩
       have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (nv)) v :=
-        home.holds _ fstB v (fun n hn => keepsB.slots n (home.dest.below n (destReads_slots hn).1).1
-            (fun cell hc hn' =>
-              absurd hn' (home.dest.fresh.1 n (destReads_slots hn).1 cell hc))
-            (destReads_slots hn).2)
-          unitImp (fun cell hc => holdsB _ cell htB hc)
+        home.holds _ fstB v (keepsB.reads home.dest) unitImp (fun cell hc => holdsB _ cell htB hc)
       have down := ((Bool.and_eq_true _ _).mp (soundLet ⟨body, stB.push v⟩
         (List.mem_cons_of_mem _ (List.mem_append_right _ (visits_self _ _ _)))).1).1
       have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=

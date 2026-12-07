@@ -337,7 +337,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
             rw [srcAt]
             -- the payload lies in the enum's home, which the fresh home shares no byte with
             have plen := Ty.encodeIn_length width _ _ _ _ penc
-            have := home.dest.freshApart invH hh
+            have := home.dest.freshApart hh
               (y := eh.addr + Layout.payloadOffset width (payloads.shapes width))
               ⟨by omega, by rw [homeTy]; simp only [nv]; omega⟩
             simp only [nv] at this
@@ -358,12 +358,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
           before.inv.allocated,
           (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀⟩
       have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr nv) payload :=
-        home.holds _ fstB payload (fun n hn => keepsB.slots n
-            (home.dest.below n (destReads_slots hn).1).1
-            (fun cell hc hn' =>
-              absurd hn' (home.dest.fresh.1 n (destReads_slots hn).1 cell hc))
-            (destReads_slots hn).2)
-          unitImp (fun cell hc => holdsB _ cell rfl hc)
+        home.holds _ fstB payload (keepsB.reads home.dest) unitImp (fun cell hc => holdsB _ cell rfl hc)
       have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload),
           VisitOk width run.core visit := fun visit mem =>
         soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
