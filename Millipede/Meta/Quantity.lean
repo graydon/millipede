@@ -101,6 +101,8 @@ def quantConv (stx : Syntax) (target : MTy) (e : Ex) : MetaM Ex := do
   unless fromDim == toDim do
     throwErrorAt stx "{src.shown} and {to.shown} measure different dimensions, so no factor \
       converts one into the other"
+  if 2 ^ 64 ≤ fromScale / toScale || 2 ^ 64 ≤ toScale / fromScale then
+    throwErrorAt stx "the factor between {src.shown} and {to.shown} does not fit in a word"
   if toScale ≤ fromScale && fromScale % toScale == 0 then
     let factor := fromScale / toScale
     return if factor == 1 then quantMk target (quantVal e)

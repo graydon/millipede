@@ -139,14 +139,13 @@ partial def linPlaceUse (c : LinCtx) (s : LinState) : Pl → MetaM LinState
 linear structure may take it apart, and any other linear value is refused. -/
 partial def linRead (c : LinCtx) (s : LinState) (p : Pl) : MetaM LinState := do
   match p with
-  | .var .. => linEx c s (match p with | .var id name ty => .var id name ty | _ => .unit)
-  | .field (.var id name ty@(.struct head fields)) k f fty =>
+  | .var id name ty => linEx c s (.var id name ty)
+  | .field (.var id name ty@(.struct head _)) k f fty =>
     if ty.isLinear && (head.linear || fty.isLinear || s.opened.contains id) then
       if s.moved.contains id && !s.opened.contains id then s.notMoved id name
       if fty.isLinear && s.taken.contains (id, k) then
         throwError "the linear field `{f}` of {linName name} is read twice"
       c.notOuter id name
-      let _ := fields
       return { moved := if s.moved.contains id then s.moved else id :: s.moved,
                opened := if s.opened.contains id then s.opened else id :: s.opened,
                taken := if fty.isLinear then (id, k) :: s.taken else s.taken }

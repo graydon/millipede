@@ -698,8 +698,9 @@ partial def checkStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) :
     throwErrorAt stx "this statement is not part of Millipede"
 
 /-- Check `let ⟨a, b, …⟩ := e`, which takes a structure apart into its fields, binding each
-field named by a variable and leaving out each one written `_`. A value that is not a place is
-bound to a variable first. -/
+field named by a variable and dropping each one written `_`, which must not be linear. Every field
+is read, so the structure is taken apart whole. A value that is not a place is bound to a
+variable first. -/
 partial def destructStmt (ctx : CheckCtx) (xs : Array Term) (e : Term) :
     CheckM (List St × CheckCtx) := do
   let src ← checkExpr ctx e none
@@ -715,15 +716,15 @@ partial def destructStmt (ctx : CheckCtx) (xs : Array Term) (e : Term) :
       pure ([St.letDecl v.id v.name src.ty false src], Pl.var v.id v.name src.ty, ctx')
   let mut ctx := ctx
   let mut reads : Array St := #[]
-  for (x, (f, fty), k) in xs.toList.zip (fields.zipIdx.map fun (f, k) => (f, k)) |>.map
-      (fun (x, (f, k)) => (x, f, k)) do
-    match x with
-    | `(_) => pure ()
-    | `($x:ident) =>
-      let (v, ctx') ← bindVar ctx x.getId fty false
-      ctx := ctx'
-      reads := reads.push (.letDecl v.id x.getId fty false (.read (.field base k f fty)))
-    | _ => throwErrorAt x "a field is bound to a name or `_`"
+  for (x, (f, fty), k) in xs.toList.zip fields.zipIdx |>.map (fun (x, (f, k)) => (x, f, k)) do
+    -- a field written `_` is read too, so that the structure is taken apart whole
+    let name ← match x with
+      | `(_) => pure `_unused
+      | `($x:ident) => pure x.getId
+      | _ => throwErrorAt x "a field is bound to a name or `_`"
+    let (v, ctx') ← bindVar ctx name fty false
+    if name != `_unused then ctx := ctx'
+    reads := reads.push (.letDecl v.id name fty false (.read (.field base k f fty)))
   return (pre ++ reads.toList, ctx)
 
 /-- Check `let x := replace p e`, which reads the place `p` into `x` and writes `e` there in the

@@ -53,6 +53,10 @@ mp def finish (d : Door .closed) : UInt64 := do
 
 mp def cycle (h : UInt64) : UInt64 := finish (closeDoor (openDoor h))
 
+-- taking a door apart without naming its field uses it up
+mp def discard (d : Door .closed) : Unit := do
+  let ⟨_⟩ := d
+
 #check (cycle.denote_eq : cycle.DenoteEq)
 #check (cycle.safe : cycle.SafeGoal)
 #check (closeDoor.safe : closeDoor.SafeGoal)
@@ -201,6 +205,10 @@ mp def mixSizes (a : Q KiB) (b : Q kB) : Bool := a < b
 /-- error: this expression has type Q ms, but Q ns is expected -/
 #guard_msgs in
 mp def passWrong (t : Q ms) : Bool := expired t t
+
+/-- error: this combines a quantity in Q ns with a plain number; give the number a unit with `⟨n⟩` -/
+#guard_msgs in
+mp def plusPlain (t : Q ns) : Q ns := t +% 1
 
 /-- error: the product of two quantities has no unit, because Millipede has no algebra of dimensions; multiply a quantity by a plain number -/
 #guard_msgs in
