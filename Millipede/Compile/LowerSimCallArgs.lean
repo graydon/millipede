@@ -222,12 +222,9 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
       simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest
       obtain ⟨t', a₁, ⟨rfl, rfl⟩, load, a₂, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
       obtain ⟨bytes, enc, fits, readable, read⟩ := found.holds
+      have len : bytes.length = size := sizeEq ▸ Ty.encodeIn_length width _ ty v bytes enc
       rw [Ty.encodeIn_eq width _ ty noRef] at enc
-      have len : bytes.length = size := by
-        rw [← sizeEq, ← Ty.encodeIn_length width (homeIn run scope) ty v bytes
-          (by rw [Ty.encodeIn_eq width _ ty noRef]; exact enc)]
-      rw [len] at fits readable read
-      simp only [Nat.add_zero] at read
+      simp only [len, Nat.add_zero] at fits readable read
       have tBelow := found.below t (by simp [srcSlots])
       obtain ⟨fst₂, reach, fresh, next, slotEq⟩ := bytesToWord_fresh (ctx := run.flat) loadOk
         { bits, srcBelow := by simp; omega, dstBelow := by simp, apart := by omega, small
@@ -246,9 +243,7 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     obtain ⟨⟨c, op⟩, mid, opOk, ⟨rfl, rfl⟩, rfl⟩ := lowered
     obtain ⟨fst₁, reach, fresh, below, -, w, word, opWord⟩ := atomOperand_holds start rfl opOk
     refine ⟨fst₁, reach, fresh, fun op' h n e => by simp at h; subst h; exact below n e, ?_⟩
-    cases v <;> simp only [wordOf, reduceCtorEq] at word
-    rename_i path
-    unfold refAddr at word
+    cases v <;> simp only [wordOf, refAddr, reduceCtorEq] at word
     split at word <;> (try split at word) <;> cases word
     rename_i home hh cond; exact ⟨home, hh, cond.1, cond.2, by simp [opWord]⟩
   · -- a slice is the address of its first element and its length
@@ -324,19 +319,14 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
     obtain ⟨i, classes⟩ := start.classes
     obtain ⟨ctx, agrees, checked⟩ := start.checked
     have values := start.values
-    cases tys with
-    | nil => simp [paramClasses] at classes
-    | cons t ts =>
+    cases tys with | nil => simp [paramClasses] at classes | cons t ts =>
     simp only [paramClasses, except_bind_ok, pure, Except.pure, Except.ok.injEq,
       List.cons.injEq] at classes
     obtain ⟨c', classOk, cs', csOk, rfl, rfl⟩ := classes
     simp only [Check.checkArgs, Check.expectAtom, except_bind_ok] at checked
     obtain ⟨_, ⟨t', typed, same⟩, checkedRest⟩ := checked
-    have tEq : t' = t := by
-      revert same; cases hb : (t' == t)
-      · simp [throw, throwThe, MonadExceptOf.throw]
-      · intro _; exact eq_of_beq hb
-    subst tEq
+    obtain rfl : t' = t := by
+      revert same; cases hb : (t' == t) <;> simp_all [throw, throwThe, MonadExceptOf.throw]
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at values
     obtain ⟨v, value, vs, valuesRest, rfl⟩ := values
     obtain ⟨fst₁, reach₁, fresh₁, below₁, holds₁⟩ :=
@@ -349,11 +339,9 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
     have kept := fresh₂.operands below₁
     refine ⟨fst₂, reach₁.seq reach₂, fresh₁.trans (fresh₂.mono grows₁.slots),
       fun op h n e => ?_, ?_⟩
-    · rcases List.mem_append.1 h with h | h
-      · exact Nat.lt_of_lt_of_le (below₁ op h n e) grows₂.slots
-      · exact below₂ op h n e
-    · have len := holds₁.length
-      simp only [List.length_map] at len
+    · exact (List.mem_append.1 h).elim (fun h => Nat.lt_of_lt_of_le (below₁ op h n e) grows₂.slots)
+        (below₂ op · n e)
+    · have len : ws.length = c'.wordCount := by simpa using holds₁.length
       refine ⟨?_, ?_⟩
       · rw [List.map_append, List.take_append_of_le_length (by simp [len]),
           List.take_of_length_le (by simp [len]), kept]; exact holds₁
@@ -372,11 +360,7 @@ theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (byt
         Ty.encode width (.arr elem B.length) (.agg B) = some bB ∧
         Ty.encode width (.arr elem C.length) (.agg C) = some bC ∧ bytes = bA ++ bB ++ bC := by
   simp [Ty.encode, List.mapM_append, Option.bind_eq_some_iff]
-  constructor
-  · rintro ⟨a, ha, _, ⟨b, hb, c, hc, rfl⟩, rfl⟩
-    exact ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, by simp⟩
-  · rintro ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, rfl⟩
-    exact ⟨a, ha, _, ⟨b, hb, c, hc, rfl⟩, by simp⟩
+  grind
 
 /-- An array's encoding is those of the elements before a run, of the run and of the elements
 after it, and replacing the run's elements by as many others replaces the run's bytes. -/
@@ -451,11 +435,10 @@ theorem Inv.runAccess {width : Width} {run : Run width} {scope : Scope} {alloc :
   have within : lo - base + len ≤ ty₀.size width := by omega
   have shift : base + (lo - base) = lo := by omega
   have r := readable_within readable within
-  rw [shift] at r
-  refine ⟨by omega, r, fun w => ?_, j, ty₀, base, cell, by omega, by omega⟩
-  have wr := writable_within (writable w).1 within
-  rw [shift] at wr
-  exact ⟨wr, fun a l h => (writable w).2 a (by simp [Span.contains]; omega)⟩
+  have wr := fun w => writable_within (writable w).1 within
+  rw [shift] at r wr
+  exact ⟨by omega, r, fun w => ⟨wr w, fun a _ _ =>
+    (writable w).2 a (by simp [Span.contains]; omega)⟩, j, ty₀, base, cell, by omega, by omega⟩
 
 /-- Memory holds bytes read from a run of a place's bytes, at the run's first byte as a word
 holds it, and they may be accessed as the place may. -/
@@ -573,15 +556,13 @@ theorem exclusiveApart_of_pairwise {spans : List Span}
     exclusiveApart spans = true := by
   simp only [exclusiveApart, List.all_eq_true, List.mem_range]
   intro i hi j hj
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
+    List.getElem?_eq_getElem hj, Option.getD_some]
   rcases Nat.lt_trichotomy i j with lt | rfl | gt
   · have := List.pairwise_iff_getElem.1 h i j hi hj lt
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
-      List.getElem?_eq_getElem hj, Option.getD_some]
     cases hx : (spans[i].exclusive || spans[j].exclusive) <;> simp_all
   · simp
   · have := List.pairwise_iff_getElem.1 h j i hj hi gt
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
-      List.getElem?_eq_getElem hj, Option.getD_some]
     rw [Span.disjoint_comm]
     cases hx : (spans[j].exclusive || spans[i].exclusive) <;> simp_all [Bool.or_comm]
 
@@ -600,16 +581,14 @@ theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
 
 /-- Two spans of a call's arguments, of which one is exclusive and which do not overlap in Core,
 share no byte. -/
-theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {a b : Borrow.NoAlias.Span} {ea eb : Bool} {sa sb : Span}
-    (ha : spanIn width (homeIn run scope) ea a = some sa)
+theorem spanIn_apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+    {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a b : Borrow.NoAlias.Span}
+    {ea eb : Bool} {sa sb : Span} (ha : spanIn width (homeIn run scope) ea a = some sa)
     (hb : spanIn width (homeIn run scope) eb b = some sb)
     (no : (!(ea || eb) || !a.overlaps b) = true) (ex : (ea || eb) = true) :
     sa.disjoint sb = true := by
-  simp only [spanIn, Option.bind_eq_some_iff] at ha hb
-  obtain ⟨A, hA, ha⟩ := ha
-  obtain ⟨B, hB, hb⟩ := hb
+  obtain ⟨A, hA, ha⟩ := Option.bind_eq_some_iff.1 ha
+  obtain ⟨B, hB, hb⟩ := Option.bind_eq_some_iff.1 hb
   split at ha <;> try cases ha
   split at hb <;> try cases hb
   next wa wb =>
@@ -664,8 +643,7 @@ theorem spanIn_cell {width : Width} {run : Run width} {scope : Scope} {alloc : A
     (h : spanIn width (homeIn run scope) ex s = some S) :
     S.exclusive = ex ∧ (0 < S.len → ∃ c ∈ cellsOf run scope, ∃ cs, c.span width = some cs ∧
       cs.addr ≤ S.addr ∧ S.addr + S.len ≤ cs.addr + cs.len) := by
-  simp only [spanIn, Option.bind_eq_some_iff] at h
-  obtain ⟨home, hh, h⟩ := h
+  obtain ⟨home, hh, h⟩ := Option.bind_eq_some_iff.1 h
   split at h <;> try cases h
   obtain ⟨⟨lo, len⟩, hr, rfl⟩ := Option.map_eq_some_iff.1 h
   obtain ⟨fits, -, -, j, ty₀, base, cell, lo₀, hi₀⟩ := inv.runAccess hh hr
@@ -771,16 +749,13 @@ theorem copyBack_bytes (M : Memory) : ∀ (spans : List Span) (mem : Memory),
     · simp only [inRest, ↓reduceIte, List.mem_cons, exists_eq_or_imp, or_false]
       by_cases ex : s.exclusive <;> simp only [ex, ↓reduceIte, true_and, Bool.false_eq_true,
         false_and]
+      simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
+        decide_eq_true_eq, List.length_map, List.length_range]
       split
       · next h =>
-        simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
-          decide_eq_true_eq] at h ⊢
         simp [h, List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
           Nat.add_sub_cancel' h.1]
-      · next h =>
-        simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
-          decide_eq_true_eq, List.length_map, List.length_range] at h ⊢
-        simp [h]
+      · next h => simp [h]
 
 /-- Bytes that end below `2 ^ bits` are written at their address taken modulo `2 ^ bits`. -/
 theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
