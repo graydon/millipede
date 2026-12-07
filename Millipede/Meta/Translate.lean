@@ -1,0 +1,405 @@
+module
+
+public import Millipede.Translate.Sound
+public import Millipede.Meta.Registry
+public meta import Millipede.Meta.Registry
+
+/-!
+# The typed term of a body and its normal form
+
+`mp def` writes the typed term of a body (`Millipede.Typed.Exp`) next to its Core term, node for
+node as `coreOfBody` builds the Core term, so that the Core term is the typed term's erasure by
+definition. The normal form is the typed term's denotation, partially evaluated by unfolding the
+denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
+term: one theorem, proved once, whose premises are the callees' agreements.
+
+The translation covers straight-line code over scalars and `()`, `if` and calls of functions
+without effects whose parameters are scalars. A body with anything else fails to translate, and
+`mp def` falls back to the normal form in `do` notation and the symbolic evaluation of `mp_eval`.
+
+An `if` with nothing after it in the function copies the rest of the function, the return, into
+each branch. Any other `if` is a join: its branches give back its value and the variables of the
+scope they assign, and what follows runs once. A `return` inside a joined branch is not covered.
+-/
+
+@[expose] public meta section
+
+namespace Millipede.Meta.Translate
+
+open Lean Meta
+
+/-- `set_option trace.mp.translate true` reports why a body falls back to `mp_eval`. -/
+initialize registerTraceClass `mp.translate
+
+/-- The constant `n` of the typed terms, with no universe levels. -/
+def tc (n : Name) : Expr := .const n []
+
+/-- `Typed.Code`. -/
+def codeTy : Expr := tc ``Typed.Code
+
+/-- A list of codes or of callees, of type `List α` in `Type 1`. -/
+def listOf (α : Expr) (xs : List Expr) : Expr :=
+  xs.foldr (fun x acc => mkApp3 (.const ``List.cons [1]) α x acc) (mkApp (.const ``List.nil [1]) α)
+
+/-- `Eq.refl true`, a proof that a Boolean test the kernel evaluates holds. -/
+def reflTrue : Expr := mkApp2 (.const ``Eq.refl [1]) (tc ``Bool) (tc ``Bool.true)
+
+/-- An `Option String`: the name of a variable of the program, or none for a temporary. -/
+def optName : Option String → Expr
+  | some n => mkApp2 (.const ``Option.some [0]) (tc ``String) (mkStrLit n)
+  | none => mkApp (.const ``Option.none [0]) (tc ``String)
+
+/-- The code of a type that typed terms cover: a scalar or `()`. -/
+def codeOf : MTy → MetaM Expr
+  | .unit => pure (tc ``Typed.Code.unit)
+  | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
+  | _ => throwError "a typed term covers only scalars and `()`"
+
+/-- The number of values of a scalar on a 32-bit target, which bounds the numerals a typed term
+takes. -/
+def size32 : Core.Scalar → Nat
+  | .u64 => 2 ^ 64
+  | .u8 => 256
+  | .bool => 2
+  | .usize => 2 ^ 32
+
+/-- What the translation of one body reads: the callees, the result's code, and each callee by
+its Lean name, with its record and the proof that it is in the list. -/
+structure Ctx where
+  /-- the list of callees, a `List Typed.Callee` -/
+  callees : Expr
+  /-- the code of the function's result -/
+  result : Expr
+  /-- each callee: its Lean name, its `Typed.Callee` and the proof that it is in `callees` -/
+  calleeOf : List (Name × Expr × Expr)
+
+/-- The scope at one point of a body: the code of each variable by level, the scope as a list at
+each depth, the level of each variable of the program by unique id, and whether a `return` here
+leaves the function, which it does outside a joined branch. -/
+structure Env where
+  codes : Array Expr := #[]
+  scopes : Array Expr := #[listOf codeTy []]
+  levels : Std.HashMap Nat Nat := {}
+  canRet : Bool := true
+
+namespace Env
+
+/-- The number of variables in scope. -/
+def depth (g : Env) : Nat := g.codes.size
+
+/-- The scope, innermost first, as a `List Code`. -/
+def scope (g : Env) : Expr := g.scopes.back!
+
+/-- The scope inside one more binder, of a variable of code `c`. -/
+def push (g : Env) (c : Expr) : Env :=
+  { g with codes := g.codes.push c,
+           scopes := g.scopes.push (mkApp3 (.const ``List.cons [1]) codeTy c g.scope) }
+
+/-- The scope inside the binder of the variable with unique id `id`. -/
+def bind (g : Env) (id : Nat) (c : Expr) : Env :=
+  { g.push c with levels := g.levels.insert id g.depth }
+
+/-- The level of the variable with unique id `id`. -/
+def level (g : Env) (id : Nat) : Nat := g.levels.getD id 0
+
+/-- The `Typed.Var` of the variable at level `l`. -/
+def var (g : Env) (l : Nat) : Expr := Id.run do
+  let c := g.codes[l]!
+  let mut v := mkApp2 (tc ``Typed.Var.zero) c g.scopes[l]!
+  for k in [l + 1:g.depth] do
+    v := mkApp4 (tc ``Typed.Var.succ) c g.codes[k]! g.scopes[k]! v
+  return v
+
+/-- The atom of the variable at level `l`, with its code. -/
+def varAtom (g : Env) (l : Nat) : Expr × Expr :=
+  (mkApp3 (tc ``Typed.Atom.var) g.scope g.codes[l]! (g.var l), g.codes[l]!)
+
+end Env
+
+/-- A term and its code. -/
+abbrev TExp := Expr × Expr
+
+abbrev TM := ReaderT Ctx MetaM
+
+/-- A constructor of `Typed.Exp` applied to the callees and the result. -/
+def exp (ctor : Name) : TM Expr := do
+  let ctx ← read
+  return mkApp2 (tc ctor) ctx.callees ctx.result
+
+/-- The atom of a numeral, which fits its type on a 32-bit target. -/
+def litAtom (g : Env) (s : Core.Scalar) (n : Nat) : MetaM TExp := do
+  unless n < size32 s do throwError "the numeral {n} does not fit on a 32-bit target"
+  let nE := mkRawNatLit n
+  let size := mkApp2 (tc ``Core.Scalar.size) (tc ``Core.Width.w32) (toExpr s)
+  let lt := mkApp4 (.const ``LT.lt [0]) (tc ``Nat) (tc ``instLTNat) nE size
+  let fits := mkApp3 (tc ``of_decide_eq_true) lt (mkApp2 (tc ``Nat.decLt) nE size) reflTrue
+  return (mkApp4 (tc ``Typed.Atom.lit) g.scope (toExpr s) nE fits,
+    mkApp (tc ``Core.Scalar.code) (toExpr s))
+
+/-- The term of an atom. -/
+def atomExp (g : Env) (a : TExp) : TM TExp := do
+  return (mkApp3 (← exp ``Typed.Exp.atom) g.scope a.2 a.1, a.2)
+
+/-- `let` of a term of code `c` around a body of code `d`. -/
+def letIn (g : Env) (name : Option String) (bound body : TExp) : TM TExp := do
+  return (mkApp6 (← exp ``Typed.Exp.letIn) g.scope bound.2 body.2 (optName name) bound.1 body.1,
+    body.2)
+
+/-- The code of two branches, which agree; a branch that returns has any code. -/
+def unify (a b : Expr) : MetaM Expr := do
+  let a ← instantiateMVars a
+  let b ← instantiateMVars b
+  if a == b then return a
+  if a.isMVar then a.mvarId!.assign b; return b
+  if b.isMVar then b.mvarId!.assign a; return a
+  throwError "the branches of an `if` have different types"
+
+/-- The variables of `ids` in scope, assigned in a joined branch, as `Typed.Vars`. -/
+def joinVars (g : Env) (ids : List (Nat × String)) : Expr :=
+  let vars := ids.filterMap fun (id, n) => (g.levels.get? id).map (·, n)
+  let vars := (vars.toArray.qsort (·.1 < ·.1)).toList.eraseDups
+  let (e, cs) := vars.foldr (init := (mkApp (tc ``Typed.Vars.nil) g.scope, listOf codeTy []))
+    fun (l, n) (rest, cs) =>
+      (mkApp6 (tc ``Typed.Vars.cons) g.scope g.codes[l]! cs (mkStrLit n) (g.var l) rest,
+        mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
+  mkApp3 (tc ``Typed.Join.vars) g.scope cs e
+
+/-- An `if` on the atom `cond`: in tail position each branch runs the rest of the function, and
+otherwise the branches join and give back the variables `assigned` names that are in scope. -/
+def ite (g : Env) (tail : Bool) (cond : TExp) (assigned : List (Nat × String))
+    (thenB elseB : Env → TM TExp) : TM TExp := do
+  let inner := if tail then g else { g with canRet := false }
+  let (t, ct) ← thenB inner
+  let (e, ce) ← elseB inner
+  let c ← unify ct ce
+  let join := if tail then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned
+  return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
+
+/-- The variables a block assigns, by unique id and name. -/
+partial def assignedIn (b : List St) : List (Nat × String) :=
+  b.flatMap fun
+    | .assign (.var id n _) _ => [(id, n.toString)]
+    | .ite _ t e => assignedIn t ++ assignedIn e
+    | _ => []
+
+mutual
+/-- The typed term of an expression, as `genExp` builds its Core term. -/
+partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
+  match e with
+  | .var .. | .lit .. | .unit => trAtom g e fun g a => atomExp g a
+  | .bin op s a b =>
+    let c ← codeOf e.ty
+    trAtom g a fun g a => trAtom g b fun g b => do
+      return (mkApp5 (← exp ``Typed.Exp.bin) g.scope (toExpr op) (toExpr s) a.1 b.1, c)
+  | .un op s _ a =>
+    let c ← codeOf e.ty
+    trAtom g a fun g a => do return (mkApp4 (← exp ``Typed.Exp.un) g.scope (toExpr op) (toExpr s) a.1, c)
+  | .and a b =>
+    trAtom g a fun g a => ite g tail a [] (trExp · tail b) fun g => do atomExp g (← litAtom g .bool 0)
+  | .or a b =>
+    trAtom g a fun g a => ite g tail a [] (fun g => do atomExp g (← litAtom g .bool 1)) (trExp · tail b)
+  | .read (.var id _ ty) =>
+    let c ← codeOf ty
+    return (mkApp3 (← exp ``Typed.Exp.read) g.scope c (g.var (g.level id)), c)
+  | .call fn (.fn _) _ args _ =>
+    let some (_, callee, mem) := (← read).calleeOf.find? (·.1 == fn)
+      | throwError "`{fn}` is not a callee without effects"
+    trAtoms g args fun g as => do
+      return (mkApp4 (← exp ``Typed.Exp.call) g.scope callee mem as,
+        mkApp (tc ``Typed.Callee.result) callee)
+  | .ite c a b _ => trAtom g c fun g c => ite g tail c [] (trExp · tail a) (trExp · tail b)
+  | _ => throwError "a typed term does not cover this expression"
+
+/-- Bind an expression to an atom, as `genAtom` does: a variable or numeral is its own atom, and
+anything else is bound by a `let` of a temporary around what `k` builds. -/
+partial def trAtom (g : Env) (e : Ex) (k : Env → TExp → TM TExp) : TM TExp := do
+  match e with
+  | .var id _ _ => k g (g.varAtom (g.level id))
+  | .lit s n => k g (← litAtom g s n)
+  | .unit => k g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+  | _ =>
+    let bound ← trExp g false e
+    let g' := g.push bound.2
+    letIn g none bound (← k g' (g'.varAtom g.depth))
+
+/-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/
+partial def trAtoms (g : Env) (es : List Ex) (k : Env → Expr → TM TExp) : TM TExp :=
+  go g es []
+where
+  go (g : Env) : List Ex → List TExp → TM TExp
+    | [], as => k g (as.foldl (init := (mkApp (tc ``Typed.Atoms.nil) g.scope, listOf codeTy []))
+        fun (rest, cs) (a, c) =>
+          (mkApp5 (tc ``Typed.Atoms.cons) g.scope c cs a rest,
+            mkApp3 (.const ``List.cons [1]) codeTy c cs)).1
+    | e :: es, as => trAtom g e fun g a => go g es (a :: as)
+end
+
+mutual
+/-- The typed term of a block, as `genBlock` builds its Core term. -/
+partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
+  | [] => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+  | .require .. :: rest => trBlock g tail rest
+  | .letDecl _ _ _ _ (.replace ..) :: _ => throwError "a typed term does not cover `replace`"
+  | .letDecl id name ty _ rhs :: rest => do
+    let bound ← trExp g false rhs
+    unless bound.2 == (← codeOf ty) do throwError "a `let` of another type"
+    letIn g (some name.toString) bound (← trBlock (g.bind id bound.2) tail rest)
+  | [s] => trStmt g tail s
+  | s :: rest => do
+    let (first, c) ← trStmt g false s
+    let (second, d) ← trBlock g tail rest
+    return (mkAppN (← exp ``Typed.Exp.seq) #[g.scope, c, d, first, second], d)
+
+/-- The typed term of a statement other than a `let`, as `genStmt` builds its Core term. -/
+partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
+  | .letDecl .. | .require .. => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+  | .assign (.var id name ty) rhs => do
+    let (r, c) ← trExp g false rhs
+    unless c == (← codeOf ty) do throwError "an assignment of another type"
+    return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, mkStrLit name.toString,
+      g.var (g.level id), r], tc ``Typed.Code.unit)
+  | .ite c t e =>
+    trAtom g c fun g c => ite g tail c (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
+  | .ret e => do
+    unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
+    let result := (← read).result
+    trAtom g e fun g a => do
+      unless a.2 == result do throwError "a `return` of another type"
+      let c ← mkFreshExprMVar codeTy
+      return (mkAppN (← exp ``Typed.Exp.ret) #[g.scope, c, a.1], c)
+  | .expr e => trExp g tail e
+  | _ => throwError "a typed term does not cover this statement"
+end
+
+/-- The typed term of a function's body and what its theorem names: the codes of the parameters,
+first parameter first, the code of the result, the callees, and the term. -/
+structure Body where
+  params : Expr
+  result : Expr
+  callees : Expr
+  term : Expr
+
+/-- The `Typed.Callee` of a function without effects whose parameters are scalars. -/
+def calleeOf (decl : FnDecl) : MetaM Expr := do
+  unless decl.generic.isEmpty do throwError "a typed term does not call a generic function"
+  let params ← decl.params.mapM (codeOf ·.2)
+  return mkApp5 (tc ``Typed.Callee.mk) (listOf codeTy params) (← codeOf decl.result)
+    (tc decl.name) (mkStrLit decl.sym) reflTrue
+
+/-- The typed term of a body whose parameters have the unique ids `ids`, which calls the
+functions `callees`, in the order of the premises of its `DenoteEq`. -/
+def translate (env : Environment) (params : List (Nat × MTy)) (result : MTy) (body : List St)
+    (callees : List Name) : MetaM Body := do
+  let calleeTy := tc ``Typed.Callee
+  let decls ← callees.mapM fun c => do
+    let some decl := findFn? env c | throwError "`{c}` has no record"
+    calleeOf decl
+  let list := listOf calleeTy decls
+  -- the proof that callee `i` is in the list, `List.Mem.tail` over the callees before it
+  let rec mems : List Expr → List Expr
+    | [] => []
+    | g :: rest =>
+      let tail := listOf calleeTy rest
+      mkApp3 (.const ``List.Mem.head [1]) calleeTy g tail ::
+        ((mems rest).zip rest).map fun (m, a) =>
+          mkApp5 (.const ``List.Mem.tail [1]) calleeTy a g tail m
+  let memProofs := mems decls
+  let resultCode ← codeOf result
+  let ctx : Ctx := { callees := list, result := resultCode,
+                     calleeOf := callees.zip (decls.zip memProofs) |>.map fun (n, g, m) => (n, g, m) }
+  let mut g : Env := {}
+  let mut codes := #[]
+  for (id, ty) in params do
+    let c ← codeOf ty
+    codes := codes.push c
+    g := g.bind id c
+  let (term, c) ← (trBlock g true body).run ctx
+  discard <| unify c resultCode
+  let term ← instantiateMVars term
+  -- the code of a branch that returns and that nothing joins with is any code
+  for m in (← getMVars term) do m.assign (tc ``Typed.Code.unit)
+  return { params := listOf codeTy codes.toList, result := resultCode, callees := list,
+           term := ← instantiateMVars term }
+
+/-- The definitions that the partial evaluation of a denotation unfolds. -/
+def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.Exp.den,
+  ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
+  ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
+  ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
+  ``List.reverseAux, ``Typed.Atoms.apply]
+
+/-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
+denotation stays a `let`. -/
+def partialEval (e : Expr) : MetaM Expr := do
+  let mut thms : SimpTheorems := {}
+  for n in unfoldNames do
+    thms ← thms.addDeclToUnfold n
+  let config : Simp.Config :=
+    { zeta := false, beta := true, proj := true, iota := true, eta := true, instances := true }
+  let ctx ← Simp.mkContext config (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
+  return (← dsimp e ctx).1
+
+/-- `e` with each `let y := named n x` written `let n := x`. -/
+partial def dropNamed (e : Expr) : Expr :=
+  e.replace fun
+    | .letE _ t v b nd => match v.getAppFnArgs with
+      | (``Typed.named, #[_, .lit (.strVal n), x]) =>
+        some (.letE (.mkSimple n) (dropNamed t) (dropNamed x) (dropNamed b) nd)
+      | _ => none
+    | _ => none
+
+/-- The raw literal of a `Nat` numeral `OfNat.ofNat n`. -/
+def rawNat? (e : Expr) : Option Expr :=
+  match e.getAppFnArgs with
+  | (``OfNat.ofNat, #[.const ``Nat [], l@(.lit (.natVal _)), _]) => some l
+  | _ => none
+
+/-- `e` with each numeral of another type written over a raw literal, as the elaborator writes
+it, where `dsimp` wrote a `Nat` numeral. -/
+def rawNumerals (e : Expr) : Expr :=
+  e.replace fun e => match e.getAppFnArgs with
+    | (``OfNat.ofNat, #[ty, n, inst]) => do
+      let l ← rawNat? n
+      some (mkApp3 e.getAppFn ty l (inst.replace rawNat?))
+    | _ => none
+
+/-- `e` with its first binders named `names`. -/
+def nameBinders : List Name → Expr → Expr
+  | n :: ns, .lam _ t b bi => .lam n t (nameBinders ns b) bi
+  | n :: ns, .forallE _ t b bi => .forallE n t (nameBinders ns b) bi
+  | _, e => e
+
+/-- The normal form of a typed body, its type and its value over the parameters `names`: the
+denotation partially evaluated, which mentions nothing of the typed terms. -/
+def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
+  let value := mkApp4 (tc ``Typed.normalForm) b.callees b.result b.params b.term
+  let value := nameBinders names (rawNumerals (dropNamed (← partialEval value)))
+  let type := nameBinders names (← partialEval (mkApp2 (tc ``Typed.Fun) b.params b.result))
+  for e in [value, type] do
+    if let some c := e.find? fun
+        | .const n _ => (`Millipede.Typed).isPrefixOf n
+        | _ => false then
+      throwError "the partial evaluation left {c}"
+  return (type, value)
+
+/-- The proof of `f.DenoteEq`, whose statement is `stmt`: `Typed.Exp.agrees` at the typed term,
+in the setting of the statement's width, environment and oracle and with its premises, the
+callees' agreements, as the callees' agreement. The Core term `core` is the erasure, and the
+normal form the denotation, by definition. -/
+def denoteProof (b : Body) (core stmt : Expr) : MetaM Expr :=
+  forallTelescope stmt fun xs _ => do
+    let ctx := mkApp3 (tc ``Core.Ctx.mk) xs[0]! xs[1]! xs[2]!
+    let hyps := xs[3:].toArray
+    let agree ← hyps.foldrM (init := tc ``True.intro) fun h acc => do
+      return mkApp4 (tc ``And.intro) (← inferType h) (← inferType acc) h acc
+    let setting := mkApp3 (tc ``Typed.Setting.mk) b.callees ctx agree
+    let refl (ty e : Expr) := mkApp2 (.const ``Eq.refl [1]) ty e
+    let erases := mkAppN (tc ``Typed.Erases.mk) #[b.callees, b.result, core, b.params, b.term,
+      refl (tc ``Core.Exp) (mkApp (tc ``Core.Fn.body) core),
+      refl (mkApp (.const ``List [0]) (tc ``Core.Ty))
+        (mkApp (tc ``Core.Sig.params) (mkApp (tc ``Core.Fn.sig) core)),
+      reflTrue, reflTrue]
+    mkLambdaFVars xs (mkAppN (tc ``Typed.Exp.agrees)
+      #[b.callees, b.result, setting, b.params, b.term, core, erases])
+
+end Millipede.Meta.Translate

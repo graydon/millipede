@@ -10,6 +10,8 @@ public meta import Millipede.Meta.Linear
 public meta import Millipede.Meta.Data
 public import Millipede.Meta.Foreign
 public meta import Millipede.Meta.Foreign
+public import Millipede.Meta.Translate
+public meta import Millipede.Meta.Translate
 
 /-!
 # The `mp def` and `mp prove` commands
@@ -898,6 +900,19 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     mentionsNone, passed := passed.foldl (·.insert ·) cache.passed })
   return none
 
+/-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
+record it as a contract theorem of its function. Constants that the proof made since `env` stay
+private. On refusal, return why and restore `env`. -/
+def addProof (name : Name) (ty value : Expr) (env : Environment) : TermElabM (Option MessageData) := do
+  let value ← keepNewConstantsPrivate env value
+  if let some why ← checkSealed name.getPrefix ty value then
+    setEnv env
+    return some m!"`{name}` is refused: {why}"
+  addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
+  enableRealizationsForConst name
+  modifyEnv (recordContract · name name.getPrefix)
+  return none
+
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
 `n` thousand heartbeats; a proof that runs out leaves its theorem unproved. -/
 register_option mp.proofHeartbeats : Nat := {
@@ -959,14 +974,7 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
   if let some msg := failure? then
     setEnv env
     return some msg
-  let value ← keepNewConstantsPrivate env value
-  if let some why ← checkSealed name.getPrefix ty value then
-    setEnv env
-    return some m!"`{name}` is refused: {why}"
-  addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
-  enableRealizationsForConst name
-  modifyEnv (recordContract · name name.getPrefix)
-  return none
+  addProof name ty value env
 
 /-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
 made any other way does not count. -/
@@ -1401,10 +1409,11 @@ def callResultTerm (info : FnDecl) (r world : Term) : TermElabM Term := do
   `(({ result := Millipede.Data.toVal $result, finals := [$finals,*], world := $world } :
       Millipede.Core.CallResult))
 
-/-- Check the body of an `mp def` and build its Core function and its record. -/
+/-- Check the body of an `mp def` and build its Core function and its record, with the typed body
+and the unique ids of its parameters. -/
 def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
-    (hasEnsures inline : Bool) : TermElabM (LocalFn × List St) := do
-  let go : CheckM (LocalFn × List St) := do
+    (hasEnsures inline : Bool) : TermElabM (LocalFn × List St × List Nat) := do
+  let go : CheckM (LocalFn × List St × List Nat) := do
     let params ← readParams binders
     let result ← checkType resultStx
     if result matches .slice .. then
@@ -1428,7 +1437,7 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     let info : LocalFn :=
       { name, sym := toString name, params, result, sig, proved := false, body := fn, callees,
         hasEnsures, inline, caps := erased.caps }
-    return (info, body)
+    return (info, body, erased.params.map (·.1))
   go.run' 0
 
 /-- Define the normal form `f`: the parameters, a mutable copy of each `&mut` parameter, and the
@@ -1439,9 +1448,12 @@ body leave the `let`s out, and those of `f` give only the alias.
 
 A function with a `requires` clause, `guarded`, has a normal form that is `none` where its
 precondition fails, so that a result of `f` tells a caller that the precondition held, as
-`f.pre_of_isSome` states. A precondition that is not decidable is tested classically. -/
-def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false) :
-    CommandElabM Unit := do
+`f.pre_of_isSome` states. A precondition that is not decidable is tested classically.
+
+A body that a typed term covers has its normal form given, `typed?`, as the type and value of the
+partially evaluated denotation, which is defined as it is. -/
+def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
+    (typed? : Option (Expr × Expr) := none) : CommandElabM Unit := do
   let finals := info.finals.toArray.map fun (x, _) => mkIdent x
   -- an effectful function's world is a mutable variable that it gives back last
   let (finals, effect?) := match info.worldIdents with
@@ -1463,19 +1475,51 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false) 
         if $preXs then do $seq else throw ())
     else `(do $seq)
   let env ← getEnv
-  withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
+  let hidden := hiddenName env info.name
+  if let some (type, value) := typed? then
+    liftTermElabM do
+      let value ← lambdaTelescope value fun xs b => do mkLambdaFVars xs (← withStandardAxioms b)
+      addMpDef hidden type value (compile := false)
+  else withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
     elabGenerated (← `(open scoped Classical in private noncomputable def
       $(mkIdent (hiddenShort env info.name)):ident $binders* : Option $result :=
         let _propext := @propext
         let _choice := @Classical.choice.{1}
         let _sound := @Quot.sound.{1}
-        $value)) [hiddenName env info.name]
-  let hidden := hiddenName env info.name
+        $value)) [hidden]
   elabGenerated (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
     Option $result := $(mkCIdent hidden) $info.nfArgs*)) [info.name]
   liftTermElabM do
-    addEqnLemmas hidden
+    if typed?.isNone then addEqnLemmas hidden
     addEqnLemmas info.name
+
+/-- The typed term of a function's body and its normal form, when a typed term covers the body:
+a function without effects, generic parameters or a `requires` clause, over scalars, whose
+callees are such functions too. `ids` are the unique ids of the parameters. -/
+def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
+    TermElabM (Option (Translate.Body × Expr × Expr)) := do
+  unless !info.effectful && !info.hasRequires && info.generic.isEmpty do return none
+  try
+    let env ← getEnv
+    let b ← Translate.translate env (ids.zip (info.params.map (·.2))) info.result body
+      (pureCallees env info.callees)
+    let (type, value) ← Translate.normalForm b (info.params.map (·.1))
+    return some (b, type, value)
+  catch e =>
+    trace[mp.translate] "{info.name}: {e.toMessageData}"
+    return none
+
+/-- Prove `f.denote_eq` of a function with a typed body: `Typed.Exp.agrees` at the body, which
+`checkSealed` and the kernel check as any other proof. -/
+def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit := do
+  let name := info.name ++ `denote_eq
+  let msg? ← liftTermElabM do
+    let env ← getEnv
+    let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
+      | throwError "`{info.name ++ `DenoteEq}` is not defined"
+    let value ← Translate.denoteProof b (mkConst (coreName env info.name)) stmt.value
+    addProof name (mkConst (info.name ++ `DenoteEq)) value env
+  if let some msg := msg? then logError msg
 
 /-- The Core contract `f.coreSpec` of an effectful function, `Effect.spec` over the tuple of its
 parameters and the tuple of its result and final values: its precondition is `f.Pre`, and its
@@ -1720,7 +1764,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- a generic function is checked once, with its section variables as its parameters
   let generic ← genericVars (stx[4].getArgs.push stx[10])
   setGenericScope generic
-  let (info, body) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
+  let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
     checkMpDef name stx[4].getArgs ⟨stx[10]⟩ ⟨stx[12]⟩ ensures?.isSome inline
   let instanceCalls ← liftCoreM takeInstances
   let info : LocalFn := { info with generic, instanceCalls,
@@ -1750,7 +1794,9 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     let post ← generalizeVars (← elabContract (info.params ++ [(`result, info.result)] ++ primed)
       ensures? extra)
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
-  if info.hasNormalForm then defineNormalForm info.toFnDecl body (guarded := info.hasRequires)
+  let typed? ← if info.hasNormalForm then liftTermElabM (typedBody? info ids body) else pure none
+  if info.hasNormalForm then
+    defineNormalForm info.toFnDecl body (guarded := info.hasRequires) (typed?.map (·.2))
   let cost? : Option Term := stx[8].getOptional?.map fun c => ⟨c[1]⟩
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
@@ -1760,6 +1806,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
   if info.hasNormalForm && stated then
     withNamedQuotContext name "denote" (defineDenoteStatement info)
+    if let some (b, _) := typed? then proveTypedDenote info b
   modifyEnv fun env => addLocalFn env info
   if stated then provePreOfSome info
   -- try to prove the specification of the normal form, then the Core statements
