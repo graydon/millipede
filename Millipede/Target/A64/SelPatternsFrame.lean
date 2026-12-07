@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.A64.SelPatternsOps
+public import Millipede.Backend.SelReturn
 
 /-!
 # The AArch64 prologue, epilogue and system-call setup
@@ -454,5 +455,237 @@ theorem leave_runs : ∀ (frame : Frame) entry headed state (top : Nat) (retAddr
   · simp only [List.mem_cons, not_or] at notSaved
     simp [kit, moves, regConv] at notReserved
     simp [notSp, notSaved.1, notSaved.2, notReserved]
+
+/-! ## The setup of a system call -/
+
+/-- What the setup of a system call accepts: a constant number the model supports with as many
+arguments as the call passes, and moves of the arguments that the parallel move makes. -/
+theorem syscallSetupWith_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
+    (selected : syscallSetupWith ctx args = .ok code) :
+    ∃ number native rest, args = .imm number :: rest ∧
+      Backend.genericCanonical native = some number ∧ linuxSyscallArity number = some rest.length ∧
+      ∃ argCode, kit.parallelMove kit.temp (regMoves syscallArgRegs rest) = .ok argCode ∧
+        code = argCode ++ movImm .x8 native := by
+  rcases args with _ | ⟨(_ | _) | number, rest⟩ <;>
+    simp only [syscallSetupWith, SelCtx.refuse, List.head?, bind, Except.bind,
+      pure, Except.pure] at selected
+  all_goals try (cases selected; done)
+  split at selected
+  · rename_i native arity hnative harity
+    split at selected
+    · split at selected
+      · cases selected
+      · rename_i argCode hmove; cases selected
+        refine ⟨number, native, rest, rfl, ?_, by simp_all, argCode, by simp at hmove; exact hmove, rfl⟩
+        unfold genericNumber at hnative; split at hnative <;> cases hnative <;> rfl
+    · cases selected
+  · cases selected
+
+/-- A `mapM` that succeeds gives each element's image. -/
+theorem mapM_getElem {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
+    xs.mapM f = some ys → xs.length = ys.length ∧
+      ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
+  | [], ys, h => by simp at h; subst h; simp
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys', hys, rfl⟩ := h
+    have rest := mapM_getElem hys
+    refine ⟨by simp [rest.1], fun i h h' => ?_⟩
+    cases i with
+    | zero => simpa using hy
+    | succ i => simpa using rest.2 i (by simpa using h) (by simpa using h')
+
+/-- What a parallel move needs of AArch64. -/
+theorem moveLaws : target.MoveLaws := ⟨moveTo_runs, by decide, by decide, by decide⟩
+
+/-- **The setup of a system call puts its number and arguments where `svc` reads them**,
+changing only registers of the save order and scratch registers. -/
+theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
+    target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
+    target.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
+    (args.map ctx.src).mapM (target.srcValue state) = some vals →
+    ∃ next, target.Straight code state next ∧ target.trapReady next vals ∧
+      ∃ regs, target.Writes regs [] state next ∧
+        ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch := by
+  intro ctx base state args code vals selected body argsOk held
+  obtain ⟨number, native, srcs, hsrcs, canonical, arity, argCode, moved, rfl⟩ :=
+    syscallSetupWith_ok selected
+  obtain ⟨first, rest, rfl, hfirst, rfl⟩ := List.map_eq_cons_iff.mp hsrcs
+  obtain rfl : first = .imm number := by
+    rcases first with (_ | _) | _ <;> simp [SelCtx.src, SelCtx.spot] at hfirst ⊢; exact hfirst
+  simp only [List.length_map] at arity
+  simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at held
+  obtain ⟨_, first, restVals, restHeld, rfl⟩ := held
+  simp only [SelCtx.src, SelTarget.srcValue, Option.some.injEq] at first; subst first
+  have each := mapM_getElem restHeld
+  -- the moves of the arguments, between spots that are apart
+  let srcs := rest.map ctx.src
+  let known : List Spot := srcs.filterMap fun | .loc s => some s | .imm _ => none
+  have knownOk : ∀ s ∈ known, ∃ op ∈ rest, ctx.src op = .loc s := fun s hs => by
+    obtain ⟨src, hsrc, e⟩ := List.mem_filterMap.mp hs
+    obtain ⟨op, hop, rfl⟩ := List.mem_map.mp hsrc
+    rcases h : ctx.src op with _ | _ <;> rw [h] at e <;> cases e
+    exact ⟨op, hop, h⟩
+  have moveAt : ∀ m ∈ regMoves syscallArgRegs srcs, ∃ i, ∃ (h : i < srcs.length)
+      (h' : i < syscallArgRegs.length), m = { dst := .reg syscallArgRegs[i], src := srcs[i] } := by
+    intro m hm
+    obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨i, hi, e⟩ := List.getElem_of_mem hp
+    simp only [List.getElem_zip, Prod.mk.injEq] at e
+    simp only [List.length_zip, Nat.lt_min] at hi
+    exact ⟨i, hi.2, hi.1, by rw [← e.1, ← e.2]⟩
+  let place : target.MoveSpots :=
+    { base, size := ctx.frame.stackBytes, known
+      spots := .reg scratch0 :: (syscallArgRegs.map Spot.reg ++ known) }
+  let store : Spot → BitVec 64 := fun s => (target.spotValue state s).getD 0
+  have argRegs : ∀ r ∈ syscallArgRegs, r ∈ regConv.allocatable ∧ r ∉ regConv.scratch ∧
+      r ∈ saveOrder ∧ r ≠ .x8 ∧ r ≠ scratch0 := by decide
+  have evals : ∀ i (h : i < srcs.length) (h' : i < restVals.length),
+      target.srcValue state srcs[i] = some restVals[i] ∧ srcs[i].eval store = restVals[i] := by
+    intro i h h'
+    have value := each.2 i (by simpa [srcs] using h) h'
+    refine ⟨by simpa [srcs] using value, ?_⟩
+    rcases e : srcs[i] with spot | imm <;> rw [e] at value <;>
+      simp_all [Src.eval, store, SelTarget.srcValue]
+  obtain ⟨final, run, done⟩ := SelTarget.parallelMove_runs moveLaws place _
+    { tempIn := List.mem_cons_self ..
+      distinct := by
+        have : (regMoves syscallArgRegs srcs).map (·.dst) =
+            ((syscallArgRegs.zip srcs).map Prod.fst).map Spot.reg := by simp [regMoves]
+        rw [this]
+        exact List.Pairwise.map Spot.reg (fun _ _ h e => h (Spot.reg.inj e))
+          (SelTarget.nodup_zip_fst (by decide) srcs)
+      noTemp := fun m hm e => by
+        obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+        exact (argRegs _ (List.getElem_mem h')).2.2.2.2 (Spot.reg.inj e)
+      srcsKnown := fun m hm s e => by
+        obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+        exact List.mem_filterMap.mpr ⟨_, List.getElem_mem h, by simp only at e; simp [e]⟩ }
+    (store := store)
+    { apart :=
+        { regs := fun r hr => by
+            simp only [place, List.mem_cons, List.mem_append, List.mem_map] at hr
+            rcases hr with e | ⟨_, mem, e⟩ | hr
+            · exact .inr (Spot.reg.inj e)
+            · cases e; exact .inl (argRegs r mem).2.1
+            · obtain ⟨op, hop, e⟩ := knownOk _ hr
+              have := operand_reg (argsOk op (by simp [hop])) r e
+              have : r ∉ regConv.scratch := by simpa using ((regConv_ok r).1 (by simpa using this)).1
+              exact .inl this
+          apart := fun o o' ho ho' ne fits => by
+            have slot : ∀ o, Spot.slot o ∈ place.spots → ∃ n, n < ctx.frame.spillSlots ∧
+                o = ctx.frame.spillOffset n := fun o h => by
+              simp only [place, List.mem_cons, List.mem_append, List.mem_map] at h
+              rcases h with e | ⟨_, -, e⟩ | h
+              · cases e
+              · cases e
+              · obtain ⟨op, hop, e⟩ := knownOk _ h
+                have ok := argsOk op (by simp [hop])
+                rcases op with (_ | n) | _ <;> simp [SelCtx.src, SelCtx.spot] at e
+                exact ⟨n, ok, e.symm⟩
+            obtain ⟨n, hn, rfl⟩ := slot o ho
+            obtain ⟨n', hn', rfl⟩ := slot o' ho'
+            have := ctx.frame.spill_below_data n hn
+            have := (SelTarget.dataOffset_le ctx.frame).2
+            have := (SelTarget.dataOffset_le ctx.frame).1
+            have := body.noWrap
+            change (base + _).toNat + 8 ≤ base.toNat + _ ∨ base.toNat + _ + 8 ≤ (base + _).toNat
+            rw [SelTarget.wordAt_addr _ (by omega)]
+            have : n ≠ n' := fun e => ne (by rw [e])
+            simp only [Frame.spillOffset]; omega }
+      knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_right _ hs)
+      dstsIn := fun m hm => by
+        obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+        exact List.mem_cons_of_mem _ (List.mem_append_left _
+          (List.mem_map_of_mem (List.getElem_mem h')))
+      dstOk := fun m hm => by
+        obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+        exact .inl (argRegs _ (List.getElem_mem h')).1
+      holds := fun s hs => by
+        obtain ⟨op, hop, e⟩ := knownOk s hs
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hop
+        have := (evals i (by simpa [srcs] using hi) (by have := each.1; simp [srcs] at this; omega)).1
+        simp only [srcs, List.getElem_map, e, SelTarget.srcValue] at this
+        simp [store, this]
+      body := body }
+    moved
+  -- then the number
+  have x8 := Runs.movImm (dst := .x8) (by decide) final native
+  have small : number < 2 ^ 64 := by
+    unfold linuxSyscallArity at arity; split at arity <;> first | omega | cases arity
+  have lengths : srcs.length = restVals.length := each.1
+  obtain ⟨regs, writes, which⟩ := done.writes
+  refine ⟨_, run.append x8.1, ⟨BitVec.ofNat 64 number, restVals, native, rfl,
+    by simp [Nat.mod_eq_of_lt small, canonical], by simp,
+    by simp [Nat.mod_eq_of_lt small, arity]; simpa [srcs] using lengths, fun i h h' => ?_⟩,
+    regs ++ [.x8], (writes.trans x8.2).mono (by simp) (fun w hw => by
+      simp only [List.append_nil, List.mem_flatMap, List.mem_map] at hw
+      obtain ⟨_, ⟨m, hm, rfl⟩, hw⟩ := hw
+      obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+      simp [SelTarget.spotWords] at hw),
+    fun r hr => ?_⟩
+  · have hlen : i < (regMoves syscallArgRegs srcs).length := by simp [regMoves]; omega
+    have := done.dsts _ (List.getElem_mem hlen)
+    simp only [regMoves, List.getElem_map, List.getElem_zip] at this
+    rw [(evals i (by omega) h).2] at this
+    simpa [SelTarget.spotValue, (argRegs _ (List.getElem_mem h')).2.2.2.1] using this
+  · rcases List.mem_append.mp hr with hr | hr
+    · rcases which r hr with h | h
+      · obtain ⟨d, hd, hr'⟩ := List.mem_flatMap.mp h
+        obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hd
+        obtain ⟨i, h, h', rfl⟩ := moveAt m hm
+        simp only [SelTarget.spotRegs, List.mem_singleton] at hr'; subst hr'
+        exact .inl (argRegs _ (List.getElem_mem h')).2.2.1
+      · exact .inr h
+    · simp at hr; subst hr; exact .inl (by decide)
+
+/-! ## Labels -/
+
+theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) : Instr.label l ∉ moveTo dst src :=
+  fun h => moveTo_plain dst src _ h l rfl
+
+/-- Code without a label instruction defines no label. -/
+theorem noLabels_of {code : List Instr} (none : ∀ l, Instr.label l ∉ code) : target.NoLabels code :=
+  fun instr mem l e => none l (by rw [target_ctl_label] at e; exact e ▸ mem)
+
+/-- **The pieces other than binary operations and labels define no label.** -/
+theorem pieces_noLabels : ∀ (ctx : SelCtx), (∀ dst total code,
+      target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
+    (∀ dst width addr offset code, target.kit.load ctx dst width addr offset = .ok code →
+      target.NoLabels code) ∧
+    (∀ width addr offset src code, target.kit.store ctx width addr offset src = .ok code →
+      target.NoLabels code) ∧
+    (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
+    (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
+    (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
+    target.NoLabels target.kit.trapPost ∧ (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
+    (∀ frame, target.NoLabels (target.kit.leave frame)) := by
+  intro ctx
+  have notToReg := label_not_mem_toReg
+  have notMove := label_not_mem_moveTo
+  have notAddress : ∀ width base offset l, Instr.label l ∉ (addressFor width base offset).code := by
+    intro width base offset l; simp only [addressFor]; split <;> (try split) <;> simp [A64.movImm]
+  have notCompare : ∀ lhs rhs l, Instr.label l ∉ A64.compare lhs rhs := by
+    intro lhs rhs l; simp only [A64.compare]; split <;> (try split) <;> simp [A64.movImm, notToReg]
+  have notMoveSp : ∀ down bytes l, Instr.label l ∉ A64.moveSp down bytes := by
+    intro down bytes l; rw [(moveSp_eq down bytes).1]; cases down <;> simp
+  refine ⟨fun dst total code sel => ?_, fun dst width addr offset code sel => ?_,
+    fun width addr offset src code sel => ?_, fun src l => noLabels_of fun l' => ?_,
+    fun cmp lhs rhs l => noLabels_of fun l' => ?_, fun args code sel => ?_,
+    noLabels_of fun l => by simp [kit], fun frame => noLabels_of fun l => ?_,
+    fun frame => noLabels_of fun l => ?_⟩
+  · cases sel; exact noLabels_of fun l => by
+      simp only [selectFrameAddr, finish]; split <;> simp [A64.movImm, notMove]
+  · cases sel; exact noLabels_of fun l => by simp [selectLoad, finish, notToReg, notMove, notAddress]
+  · cases sel; exact noLabels_of fun l => by simp [selectStore, notToReg, notAddress]
+  · simp [kit, notToReg]
+  · simp [kit, notToReg, notCompare]
+  · obtain ⟨_, native, _, _, _, _, argCode, moved, rfl⟩ := syscallSetupWith_ok sel
+    obtain ⟨seq, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) moved
+    exact noLabels_of fun l => by simp [MoveKit.movesCode, notMove, A64.movImm]
+  · simp [kit, A64.enter, pushRecord, notMoveSp]
+  · simp [kit, A64.leave, notMoveSp]
 
 end Millipede.A64
