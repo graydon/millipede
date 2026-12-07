@@ -516,9 +516,7 @@ theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
     (head : r.Head i st fst) (ent : r.Entered i st fstS)
     (body : Keeps r.run r.bodyScope r.code.inBody tyBody .none fstS fstB ∧
       Inv r.run r.bodyScope r.code.inBody st' fstB) : r.At r.low.scope r.low.before i st'.pop fstB := by
-  obtain ⟨growsHi, growsBody, -⟩ := ok.grows
-  have above := ok.grows.1.slots
-  have home := ok.freshHome
+  have growsHi := ok.grows.1
   have keeps : Keeps r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody tyBody .none
       fstS fstB := ⟨body.1.slots, body.1.bytes⟩
   have inv : Inv r.run (r.low.scope.push (r.code.counterVar r.ty)) r.code.inBody st' fstB :=
@@ -532,11 +530,11 @@ theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
       rcases List.mem_cons.1 hc with rfl | hc
       · exact .inr (by simp [varCell, LoopCode.counterVar]; split <;> rfl)
       · have := (head.inv.allocated.slots n (List.mem_flatMap.2 ⟨c, hc, hn⟩)).1
-        omega) (by simp [destWrites])
+        have := growsHi.slots; omega) (by simp [destWrites])
   have slotsHi : r.code.afterHi.nextSlot + 3 ≤ r.code.inBody.nextSlot := ok.code.home.grows.slots
-  refine ⟨inv.pop.realloc head.inv.allocated, ?_, ?_, ?_⟩
-  · -- the counter's storage lies above what the loop's scope keeps
-    exact ent.keeps.then (keeps.pop (home.mono growsHi)).weaken
+  -- the counter's storage lies above what the loop's scope keeps
+  refine ⟨inv.pop.realloc head.inv.allocated,
+    ent.keeps.then (keeps.pop (ok.freshHome.mono growsHi)).weaken, ?_, ?_⟩
   · rw [kept _ (Nat.le_refl _) (by omega)]; exact ent.counter
   · rw [kept _ (Nat.le_succ _) (show r.code.afterHi.nextSlot + 1 < _ by omega)]; exact ent.bound
 
@@ -573,18 +571,15 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   obtain ⟨n, count⟩ : ∃ n, r.upper - i = n + 1 := ⟨r.upper - i - 1, by omega⟩
   have iterate := head.iterate
   have sound := head.sound
-  rw [count] at iterate sound
-  simp only [Exp.iterate, LoopRun.step] at iterate
-  simp only [Borrow.NoAlias.visitIterate, List.mem_append] at sound
+  simp only [count, Exp.iterate, LoopRun.step] at iterate
+  simp only [count, Borrow.NoAlias.visitIterate, List.mem_append] at sound
   cases evalBody : r.body.eval r.run.core (st.push (.scalar r.ty i)) with
   | none => simp [evalBody] at iterate
   | some outB =>
   obtain ⟨tyBody, typed⟩ := ok.typed
-  have fits := ok.fits
-  rw [ok.code.after] at fits
   -- the body simulates from the state after the store
   obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) _ fstS outB
-    ⟨ok.code.body, fits, typed, ok.borrowed, ok.bodyAgrees, ok.callees, ent.inv,
+    ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits, typed, ok.borrowed, ok.bodyAgrees, ok.callees, ent.inv,
       fun visit mem => sound visit (.inl mem), fun _ _ => DestOk.none⟩ evalBody
   simp only [evalBody, Option.map_some, Outcome.pop] at iterate
   simp only [LoopRun.step, evalBody, Option.map_some, Outcome.pop] at sound
