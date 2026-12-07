@@ -5,12 +5,10 @@ public import Millipede.Backend.SelPattern
 /-!
 # Parallel moves on the machine
 
-`parallelMove_runs` proves that the code `MoveKit.parallelMove` gives, for moves between
-registers and words of the frame, leaves every destination holding its source's word from before
-the first move, and writes nothing but the destinations and scratch registers. It rests on
-`parallelMoveGo_correct`, on `parallelMoveGo_reads`, which says that the ordered moves read only
-words already known, and on `movesCode_runs`, which runs the code of a sequence of moves one move
-at a time with the target's `Patterns.moveTo_runs`. The calls, the returns and the prologue use it.
+`parallelMove_runs` proves that the code `MoveKit.parallelMove` gives for moves between registers
+and frame words leaves every destination holding its source's word from before the moves, and
+writes nothing but the destinations and scratch registers. It rests on `parallelMoveGo_correct`
+and on `movesCode_runs`, which runs the moves one at a time with `Patterns.moveTo_runs`.
 -/
 
 @[expose] public section
@@ -19,9 +17,7 @@ namespace Millipede.Backend
 
 namespace SelTarget
 
-/-- Where a set of moves happens: the stack pointer and the size of the frame the moves run in,
-the spots the moves may name and the spots whose words are known before the moves. This is
-data. -/
+/-- Where a set of moves happens: the frame and the spots the moves may name. This is data. -/
 structure MoveSpots (t : SelTarget) where
   /-- the stack pointer, from which the words of the frame are addressed -/
   base : BitVec 64
@@ -32,9 +28,8 @@ structure MoveSpots (t : SelTarget) where
   /-- the spots whose words are known before the moves -/
   known : List (Spot t.Reg)
 
-/-- The spots a set of moves may name, laid out so a move writes no other: registers that are not
-scratch registers but for the temporary, and frame words whose addresses, wrapping at 64 bits, do
-not overlap a different word that a move may write. This is proof-only evidence. -/
+/-- The spots a set of moves may name, laid out so a move writes no other. This is proof-only
+evidence. -/
 structure SpotsApart (t : SelTarget) (place : t.MoveSpots) : Prop where
   /-- no register is a scratch register but the temporary -/
   regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp
@@ -43,9 +38,7 @@ structure SpotsApart (t : SelTarget) (place : t.MoveSpots) : Prop where
     o' + 8 ≤ place.size → (place.base + BitVec.ofNat 64 o).toNat + 8 ≤ place.base.toNat + o' ∨
       place.base.toNat + o' + 8 ≤ (place.base + BitVec.ofNat 64 o).toNat
 
-/-- The state moves between spots of `place` start from: the spots are apart and contain the
-known ones and the destinations, every destination may be written, every known spot holds its
-word in `store`, and the state is in the body of a frame. This is proof-only evidence. -/
+/-- The state moves between spots of `place` start from. This is proof-only evidence. -/
 structure MovesStart (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (Spot t.Reg)))
     (state : t.State) (store : Spot t.Reg → BitVec 64) : Prop where
   /-- the spots are apart -/
@@ -80,8 +73,7 @@ def MovesWrite (t : SelTarget) (base : BitVec 64) (dsts : List (Spot t.Reg)) (st
   ∃ regs, t.Writes regs (dsts.flatMap (t.spotWords base)) state final ∧
     ∀ r ∈ regs, r ∈ dsts.flatMap t.spotRegs ∨ r ∈ t.kit.conv.scratch
 
-/-- What the moves need of a target's laws and patterns: a move runs, and the scratch registers
-moves use. This is proof-only evidence. -/
+/-- What the moves need of a target's laws and patterns. This is proof-only evidence. -/
 structure MoveLaws (t : SelTarget) : Prop where
   /-- a move runs -/
   moveTo_runs : t.MoveToRuns
@@ -157,10 +149,8 @@ theorem MovesWrite.trans {t : SelTarget} {base : BitVec 64} {first second : List
   simp only [List.flatMap_append, List.mem_append] at hr ⊢
   grind
 
-/-- **A sequence of moves runs as `execMoves` says.** The code of moves between spots that are
-apart, each reading a spot that holds its word or that an earlier move wrote, leaves every such
-spot holding the word `execMoves` gives, and writes nothing but the destinations and scratch
-registers. -/
+/-- **A sequence of moves runs as `execMoves` says**, each reading a spot that holds its word or
+that an earlier move wrote, and writes nothing but the destinations and scratch registers. -/
 theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
     ∀ (place : t.MoveSpots) (seq : List (Move (Spot t.Reg))) (state : t.State)
       (store : Spot t.Reg → BitVec 64), t.MovesStart place seq state store →
@@ -200,24 +190,18 @@ theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
     · simpa using writesFirst.trans writesRest
 
 /-- The code `parallelMove` gives is that of the moves `parallelMoveGo` orders from the moves
-that are not of a spot to itself. -/
+not of a spot to itself. -/
 theorem parallelMove_seq {t : SelTarget} {moves : List (Move (Spot t.Reg))} {code : List t.Instr}
     (ran : t.kit.parallelMove t.kit.temp moves = .ok code) :
     ∃ seq, parallelMoveGo (.reg t.kit.temp)
         (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
         (moves.filter fun move => !move.src.reads move.dst) = .ok seq ∧
       code = t.kit.movesCode seq := by
-  simp only [MoveKit.parallelMove] at ran
+  simp only [MoveKit.parallelMove, Functor.map, Except.map] at ran
   repeat (split at ran <;> try (simp at ran; done))
-  cases hgo : parallelMoveGo (.reg t.kit.temp) _ (moves.filter fun move => !move.src.reads move.dst) with
-  | error _ => simp [hgo, Functor.map, Except.map] at ran
-  | ok seq =>
-    simp only [hgo, Functor.map, Except.map, Except.ok.injEq] at ran
-    exact ⟨seq, rfl, ran.symm⟩
+  simp_all
 
-/-- A set of moves that `parallelMove` makes at once: the temporary is one of the spots, the
-destinations are distinct and none is the temporary, and every source is known. This is
-proof-only evidence. -/
+/-- A set of moves that `parallelMove` makes at once. This is proof-only evidence. -/
 structure ParallelOk (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (Spot t.Reg))) :
     Prop where
   /-- the temporary is one of the spots -/
@@ -229,9 +213,7 @@ structure ParallelOk (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (
   /-- every source is known -/
   srcsKnown : ∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ place.known
 
-/-- What a parallel move leaves: every destination holds its source's word from before, every
-other known spot but the temporary holds its word, and only the destinations and scratch
-registers are written. This is proof-only evidence. -/
+/-- What a parallel move leaves. This is proof-only evidence. -/
 structure ParallelDone (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (Spot t.Reg)))
     (store : Spot t.Reg → BitVec 64) (state final : t.State) : Prop where
   /-- every destination holds its source's word -/
@@ -242,9 +224,8 @@ structure ParallelDone (t : SelTarget) (place : t.MoveSpots) (moves : List (Move
   /-- only the destinations and scratch registers are written -/
   writes : t.MovesWrite place.base (moves.map (·.dst)) state final
 
-/-- **The parallel move runs on the machine.** When `parallelMove` gives code for a set of moves
-it can make at once, between spots that are apart, the code runs straight and leaves the state
-`ParallelDone` describes. -/
+/-- **The parallel move runs on the machine**, straight, and leaves the state `ParallelDone`
+describes. -/
 theorem parallelMove_runs {t : SelTarget} (moveLaws : t.MoveLaws)
     (place : t.MoveSpots) (moves : List (Move (Spot t.Reg))) (ok : t.ParallelOk place moves)
     {state : t.State} {store : Spot t.Reg → BitVec 64} (start : t.MovesStart place moves state store)

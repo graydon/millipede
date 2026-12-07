@@ -5,13 +5,10 @@ public import Millipede.Backend.SelTarget
 /-!
 # The simulation of Lin by selected code, for every target
 
-While a selected function runs, a machine state agrees with a Lin state, `SelTarget.Agrees`, when
-every location live at Lin's next instruction holds its Lin word in its spot, Lin's memory is a
-view of the machine's that hides the private part of the frame, and the saved area at the top of
-the frame holds what the head of the prologue left there. `FrameAt` records where the frame is,
-and `FrameAt.Entered` the facts of the entry that the epilogue needs to give the caller's
-registers back. `selectEntry`, `selectStep`, `select_call` and `selectReturn` prove that the
-patterns keep agreement.
+A machine state agrees with a Lin state, `SelTarget.Agrees`, when every live location holds its
+Lin word in its spot, Lin's memory is a view of the machine's that hides the private part of the
+frame `FrameAt` places, and the saved area holds what the prologue left there. `selectEntry`,
+`selectStep`, `select_call` and `selectReturn` prove that the patterns keep agreement.
 -/
 
 @[expose] public section
@@ -22,8 +19,7 @@ namespace SelTarget
 
 open Millipede.Lin (Loc)
 
-/-- Where the running function's frame is on the machine, how it was entered, and what Lin may
-not see. This is data fixed by the function's entry. -/
+/-- Where the running function's frame is and how it was entered. This is data. -/
 structure FrameAt (t : SelTarget) where
   /-- the stack pointer in the body, the lowest address of the frame -/
   sp : BitVec 64
@@ -52,24 +48,20 @@ def inData (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
 def inStack (frameAt : t.FrameAt) (addr : Nat) : Bool :=
   inRange frameAt.low (frameAt.top - frameAt.low) addr
 
-/-- The addresses Lin may not see while the function runs: the stack the call may use except the
-data block, and outside that stack those the caller hides. -/
+/-- The addresses Lin may not see: the call's stack but the data block, and what the caller hides. -/
 def hidden (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   if frameAt.inStack addr then !frameAt.inData frame addr else frameAt.callerHidden addr
 
-/-- Whether an address is in the saved area at the top of the frame, which the head of the
-prologue writes and the epilogue reads. -/
+/-- Whether an address is in the saved area at the top of the frame, which the prologue writes. -/
 def savedArea (frameAt : t.FrameAt) (frame : Frame t.Reg) (addr : Nat) : Bool :=
   inRange (frameAt.sp.toNat + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes) addr
 
-/-- Whether the eight bytes at `w` lie in the frame below its data block, in the outgoing
-arguments, the save slots or the spill slots, which Lin does not see. -/
+/-- Whether the eight bytes at `w` lie in the frame below its data block, which Lin does not see. -/
 def Private (frameAt : t.FrameAt) (frame : Frame t.Reg) (w : Nat) : Prop :=
   frameAt.sp.toNat ≤ w ∧ w + 8 ≤ frameAt.sp.toNat + frame.dataOffset
 
-/-- The facts of the entry that the epilogue needs to give the caller's registers and stack
-back: the entry state's stack pointer, return address, stack and registers, and the run of the
-head of the prologue to `headed`. This is proof-only evidence. -/
+/-- The facts of the entry that the epilogue needs to give the caller's registers and stack back.
+This is proof-only evidence. -/
 structure Entered (frameAt : t.FrameAt) (frame : Frame t.Reg) : Prop where
   /-- the stack pointer at entry is the caller's less the return address's stack -/
   sp : t.regs frameAt.entry t.sp = some (BitVec.ofNat 64 (frameAt.top - t.retBytes))
@@ -89,8 +81,8 @@ structure Entered (frameAt : t.FrameAt) (frame : Frame t.Reg) : Prop where
 
 end FrameAt
 
-/-- A machine state agrees with a Lin state of the function that `ctx` selects. This is
-proof-only evidence. -/
+/-- A machine state agrees with a Lin state of the function `ctx` selects. This is proof-only
+evidence. -/
 structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
     (lin : Lin.State (Loc t.Reg) 64) (mach : t.State) : Prop where
   /-- every location live before Lin's next instruction holds its word in its spot -/
@@ -135,17 +127,14 @@ structure Agrees (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
   /-- the function was entered as `frameAt` says -/
   entered : frameAt.Entered ctx.frame
 
-/-- The Lin setting of a selected function whose frame is at `frameAt`: calls destroy the
-caller-saved registers and the data block is where the frame puts it. -/
+/-- The Lin setting of a selected function whose frame is at `frameAt`. -/
 def frameSetting (t : SelTarget) (env : t.Env) (calls : CallEnv 64) (fn : Lin.Fn (Loc t.Reg))
     (frameAt : t.FrameAt) (junk : Nat → Loc t.Reg → Word 64) : Lin.Setting (Loc t.Reg) 64 :=
   { oracle := t.oracle env, syscalls := t.syscalls env, calls, junk,
     dataAddr := frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset,
     clobbered := t.kit.conv.callClobbers }
 
-/-- One run of a placed selected function from an entry under the C convention: the entry state,
-the stack pointer and the return address there, the argument words, the addresses the caller
-hides, and the junk words of Lin's setting. This is data. -/
+/-- One run of a placed selected function from an entry under the C convention. This is data. -/
 structure EntryRun (t : SelTarget) where
   /-- the machine state at the entry -/
   entry : t.State
@@ -160,17 +149,14 @@ structure EntryRun (t : SelTarget) where
   /-- the words Lin's setting gives the locations a call destroys -/
   junk : Nat → Loc t.Reg → Word 64
 
-/-- The frame of `frame` that a run's entry places, using `need` bytes of stack, with the head of
-the prologue run to `headed`. -/
+/-- The frame of `frame` that a run's entry places, using `need` bytes of stack. -/
 def EntryRun.frameAt {t : SelTarget} (run : t.EntryRun) (frame : Frame t.Reg) (need : Nat)
     (headed : t.State) : t.FrameAt :=
   { sp := BitVec.ofNat 64 (run.sp.toNat + t.retBytes - frame.stackBytes),
     top := run.sp.toNat + t.retBytes, low := run.sp.toNat + t.retBytes - need,
     callerHidden := run.callerHidden, entry := run.entry, headed, retAddr := run.retAddr }
 
-/-- A selected Lin function as it is compiled, placed and run: the function, its selected
-instructions and their assembly, the machine it runs on, where its code and its callees are
-placed, and what Lin's calls mean. This is data. -/
+/-- A selected Lin function as it is compiled, placed and run. This is data. -/
 structure SelImage (t : SelTarget) where
   /-- the Lin function -/
   fn : Lin.Fn (Loc t.Reg)
@@ -185,9 +171,7 @@ structure SelImage (t : SelTarget) where
   /-- the meaning of each symbol Lin calls -/
   calls : CallEnv 64
 
-/-- How the machine code of a selected function is placed: selected, assembled and patched, its
-bytes one of the pieces of loaded code at an aligned address, with its callees realising the call
-environment. This is proof-only evidence. -/
+/-- How the machine code of a selected function is placed. This is proof-only evidence. -/
 structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
   /-- selection accepts the function -/
   selected : t.kit.select image.fn = .ok image.instrs

@@ -6,12 +6,9 @@ public import Millipede.Backend.LinStep
 /-!
 # The prologue
 
-`selectEntry` proves that from an entry under the C convention, the prologue of a selected
-function runs in `stepCode` to the first pattern, with the stack pointer within the call's stack
-before each instruction, and leaves a state that agrees with Lin's entry state. The head of the
-prologue runs as the target's `Patterns.enter_runs` says, and the parameter words move to their
-Lin locations with `parallelMove_runs`, from the argument registers and the caller's stack words
-above the frame. `entry_agrees` checks each part of `Agrees` against what the two runs leave.
+`selectEntry` proves that from an entry under the C convention the prologue runs in `stepCode` to
+the first pattern and leaves a state that agrees with Lin's entry state: the head runs as
+`Patterns.enter_runs` says, and `params_run` moves the parameter words to their locations.
 -/
 
 @[expose] public section
@@ -31,17 +28,13 @@ theorem setVals_getElem {L : Type} [DecidableEq L] {vals vals' : L → Word 64} 
       dsts.length = values.length ∧
         ∀ i (h : i < dsts.length) (h' : i < values.length), vals' dsts[i] = values[i]
   | [], [], _, _ => ⟨rfl, fun _ h => by simp at h⟩
-  | [], _ :: _, h, _ => by simp [Lin.setVals] at h
-  | _ :: _, [], h, _ => by simp [Lin.setVals] at h
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [Lin.setVals] at h
   | dst :: dsts, value :: values, h, distinct => by
     simp only [Lin.setVals] at h
     obtain ⟨len, rest⟩ := setVals_getElem h (List.nodup_cons.mp distinct).2
     refine ⟨by simp [len], fun i hi hi' => ?_⟩
     cases i with
-    | zero =>
-      simp only [List.getElem_cons_zero]
-      rw [setVals_other h (List.nodup_cons.mp distinct).1]
-      simp [Lin.setVal]
+    | zero => simp [setVals_other h (List.nodup_cons.mp distinct).1, Lin.setVal]
     | succ i => simpa using rest i (by simpa using hi) (by simpa using hi')
 
 /-- Lin's entry state: the parameters set to the argument words, and the caller's memory with the
@@ -54,9 +47,7 @@ theorem fn_entry_some {L : Type} [DecidableEq L] {setting : Lin.Setting L 64} {f
       lin.mem.regions = frameRegion setting.dataAddr fn.dataBytes :: mem.regions := by
   simp only [Lin.Fn.entry, enterFrame, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨entryMem, hmem, vals, hvals, rfl⟩ := h
-  split at hmem
-  · cases hmem; exact ⟨hvals, rfl, rfl, rfl, rfl⟩
-  · cases hmem
+  split at hmem <;> cases hmem; exact ⟨hvals, rfl, rfl, rfl, rfl⟩
 
 /-- The Lin setting of a run's entry: calls destroy the caller-saved registers, and the data
 block is where the selected frame puts it. -/
@@ -89,14 +80,7 @@ theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.
       t.kit.parallelMove t.kit.temp (t.kit.paramMoves ctx.frame params) = .ok paramCode ∧
       pro = t.kit.enter ctx.frame ++ paramCode := by
   simp only [SelKit.prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h
-  · cases h
-  rename_i distinct
-  split at h
-  · cases h
-  rename_i code hcode
-  cases h
-  exact ⟨by simpa using distinct, code, hcode, rfl⟩
+  split at h <;> (try split at h) <;> simp_all
 
 /-- The spot a parameter word arrives in under the convention. -/
 def srcSpot (t : SelTarget) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=

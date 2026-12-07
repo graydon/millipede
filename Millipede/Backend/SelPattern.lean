@@ -5,11 +5,9 @@ public import Millipede.Backend.SelRuns
 /-!
 # Where each pattern sits in the selected code
 
-`SelectOk` is what `SelKit.select` checks of a function it accepts, `select_ok` derives it, and
-`pattern_at` says that the pattern of each Lin instruction sits at `patternStart` in the selected
-code. `liveAt` gives what the liveness check establishes at each instruction, `live_locOk` that
-every live location is one selection accepts, and `labelIndex_at` and `labelIndex_lin` find a
-pattern's own labels and Lin's labels in the selected code.
+`select_ok` gives what `SelKit.select` checks, and `pattern_at` that each pattern sits at
+`patternStart`. `liveAt` and `live_locOk` give what the liveness check establishes, and
+`labelIndex_lin` and `pattern_labels` find labels in the selected code.
 -/
 
 @[expose] public section
@@ -50,6 +48,7 @@ structure SelectOk (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.In
   code : ∃ pro body, t.kit.prologue (t.kit.ctxOf fn) (fn.params.map (t.kit.ctxOf fn).spot) = .ok pro ∧
     t.kit.selectCode (t.kit.ctxOf fn) 0 fn.code = .ok body ∧ instrs = pro ++ body
 
+/-- A function `select` accepts passed its checks. -/
 theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (h : t.kit.select fn = .ok instrs) : t.SelectOk fn instrs := by
   unfold SelKit.select at h
@@ -57,10 +56,9 @@ theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Ins
   repeat (split at h <;> try (cases h; done))
   cases h
   rename_i _ noBad fewResults _ _ fits _ noFault _ pro hpro _ body hbody
-  refine ⟨fun loc mem => ?_, by simpa using fewResults, by have := fits; simp only [ge_iff_le, Nat.not_le] at this; exact this, ?_, pro, body, hpro,
-    hbody, rfl⟩
-  · simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem
-  · exact Option.eq_none_iff_forall_ne_some.mpr noFault
+  refine ⟨fun loc mem => ?_, by simpa using fewResults, by simp only [ge_iff_le, Nat.not_le] at fits; exact fits,
+    Option.eq_none_iff_forall_ne_some.mpr noFault, pro, body, hpro, hbody, rfl⟩
+  simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem
 
 /-- The code selected for two pieces of Lin code one after the other is the code of the first
 and then the code of the second. -/
@@ -75,18 +73,45 @@ theorem selectCode_append_ok {t : SelTarget} (ctx : SelCtx t.Reg) :
   | nil => intro pc code h; exact ⟨[], code, rfl, by simpa using h, rfl⟩
   | cons instr rest ih =>
     intro pc code h
-    simp only [List.cons_append, SelKit.selectCode] at h
-    cases hinstr : t.kit.selectInstr ctx pc instr with
-    | error e => simp [hinstr, bind, Except.bind] at h
-    | ok instrCode =>
-      cases hrest : t.kit.selectCode ctx (pc + 1) (rest ++ second) with
-      | error e => simp [hinstr, hrest, bind, Except.bind] at h
-      | ok restCode =>
-        simp only [hinstr, hrest, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-        obtain ⟨c1, c2, h1, h2, rfl⟩ := ih (pc + 1) restCode hrest
-        refine ⟨instrCode ++ c1, c2, ?_, ?_, by rw [← h, List.append_assoc]⟩
-        · simp [SelKit.selectCode, hinstr, h1, bind, Except.bind, pure, Except.pure]
-        · rw [← h2]; congr 1; simp; omega
+    simp only [List.cons_append, SelKit.selectCode, bind, Except.bind, pure, Except.pure] at h
+    split at h
+    · cases h
+    rename_i instrCode hinstr
+    split at h
+    · cases h
+    rename_i restCode hrest
+    cases h
+    obtain ⟨c1, c2, h1, h2, rfl⟩ := ih (pc + 1) restCode hrest
+    refine ⟨instrCode ++ c1, c2, by simp [SelKit.selectCode, hinstr, h1, bind, Except.bind, pure,
+      Except.pure], by rw [← h2]; congr 1; simp; omega, by simp⟩
+
+/-- The selected code splits at the pattern of the instruction at `pc`: the prologue, the code of
+the instructions before `pc`, the pattern, and the code after it. -/
+theorem code_split {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
+    (h : t.kit.select fn = .ok instrs) {pc : Nat} {instr : Lin.Instr (Loc t.Reg)}
+    (hget : fn.code[pc]? = some instr) :
+    ∃ pro upTo pat after,
+      t.kit.prologue (t.kit.ctxOf fn) (fn.params.map (t.kit.ctxOf fn).spot) = .ok pro ∧
+      t.kit.selectCode (t.kit.ctxOf fn) 0 (fn.code.take pc) = .ok upTo ∧
+      t.kit.selectInstr (t.kit.ctxOf fn) pc instr = .ok pat ∧
+      t.kit.selectCode (t.kit.ctxOf fn) 0 (fn.code.take (pc + 1)) = .ok (upTo ++ pat) ∧
+      instrs = pro ++ upTo ++ pat ++ after := by
+  obtain ⟨-, -, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
+  have hpc : pc < fn.code.length := (List.getElem?_eq_some_iff.mp hget).1
+  obtain ⟨upTo', after, hupTo', -, rfl⟩ :=
+    selectCode_append_ok _ (fn.code.take (pc + 1)) (fn.code.drop (pc + 1)) 0 body
+      (by rw [List.take_append_drop]; exact hbody)
+  have hsplit : fn.code.take (pc + 1) = fn.code.take pc ++ [instr] := by
+    rw [List.take_add_one, List.getElem?_eq_getElem hpc] at *
+    simp_all
+  obtain ⟨upTo, pat, hupTo, hpat, rfl⟩ := selectCode_append_ok _ _ _ 0 upTo' (hsplit ▸ hupTo')
+  simp only [SelKit.selectCode, bind, Except.bind, pure, Except.pure, List.length_take,
+    Nat.min_eq_left (Nat.le_of_lt hpc), Nat.zero_add] at hpat
+  split at hpat
+  · cases hpat
+  rename_i v hv
+  simp only [List.append_nil, Except.ok.injEq] at hpat; subst hpat
+  exact ⟨pro, upTo, v, after, hpro, hupTo, hv, hupTo', by simp⟩
 
 /-- **The pattern of a Lin instruction sits at `patternStart`.** The instructions `select` gives
 are the code before `patternStart fn pc`, the pattern of the Lin instruction at `pc`, and the code
@@ -98,35 +123,14 @@ theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
       (∃ before after, instrs = before ++ pat ++ after ∧ before.length = t.patternStart fn pc) ∧
       PieceAt instrs pat (t.patternStart fn pc) ∧
       t.patternStart fn (pc + 1) = t.patternStart fn pc + pat.length := by
-  obtain ⟨-, -, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
-  have hpc : pc < fn.code.length := (List.getElem?_eq_some_iff.mp hget).1
-  -- the code before the instruction and up to it are selected
-  obtain ⟨upTo, after, hupTo, -, hbodyEq⟩ :=
-    selectCode_append_ok _ (fn.code.take (pc + 1)) (fn.code.drop (pc + 1)) 0 body
-      (by rw [List.take_append_drop]; exact hbody)
-  have hsplit : fn.code.take (pc + 1) = fn.code.take pc ++ [instr] := by
-    rw [List.take_add_one, List.getElem?_eq_getElem hpc] at *
-    simp_all
-  rw [hsplit] at hupTo
-  obtain ⟨before, pat, hbefore, hpat, rfl⟩ := selectCode_append_ok _ _ _ 0 upTo hupTo
-  have hlen : (fn.code.take pc).length = pc := by simp; omega
-  rw [hlen, Nat.zero_add] at hpat
-  have hstart : t.patternStart fn pc = pro.length + before.length := by
-    simp only [patternStart, hpro, hbefore, Except.toOption, Option.getD_some]
-  have hsingle : t.kit.selectInstr (t.kit.ctxOf fn) pc instr = .ok pat := by
-    simp only [SelKit.selectCode, bind, Except.bind, pure, Except.pure] at hpat
-    split at hpat
-    · cases hpat
-    · cases hpat; simp_all
-  refine ⟨pat, hsingle, ⟨pro ++ before, after, by simp [hbodyEq], by simp [hstart]⟩, ?_, ?_⟩
-  · intro i hi
-    rw [hstart, hbodyEq, show pro ++ (before ++ pat ++ after) = (pro ++ before) ++ (pat ++ after) by
-      simp, List.getElem?_append_right (by simp), List.getElem?_append_left (by simp; omega)]
+  obtain ⟨pro, upTo, pat, after, hpro, hupTo, hpat, hnext, rfl⟩ := code_split h hget
+  have start : t.patternStart fn pc = (pro ++ upTo).length := by
+    simp [patternStart, hpro, hupTo, Except.toOption]
+  refine ⟨pat, hpat, ⟨pro ++ upTo, after, rfl, start.symm⟩, fun i hi => ?_, ?_⟩
+  · rw [start, List.append_assoc (pro ++ upTo), List.getElem?_append_right (by simp),
+      List.getElem?_append_left (by simpa using hi)]
     simp
-  · simp only [patternStart, hpro, hbefore, hupTo, hsplit, Except.toOption, Option.getD_some,
-      List.length_append]
-    omega
-
+  · rw [start]; simp [patternStart, hpro, hnext, Except.toOption]; omega
 /-! ## Liveness holds only locations the code reads -/
 
 theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔ x = n ∨ x ∈ l := by
@@ -308,13 +312,12 @@ theorem liveAfterAt_of_succ {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc q : Na
   exact ⟨q, succ, by simpa using live⟩
 
 /-- Labels are found in the numbered code where they are in the code. -/
-theorem findLabel_instrIndex {R : Type} (index : Loc R → Nat) (l : Nat) :
-    ∀ code : List (Lin.Instr (Loc R)),
-      Lin.findLabel (code.map (instrIndex index)) l = Lin.findLabel code l
-  | [] => rfl
-  | instr :: rest => by
-    have := findLabel_instrIndex index l rest
-    cases instr <;> simp [Lin.findLabel, instrIndex, this]
+theorem findLabel_instrIndex {R : Type} (index : Loc R → Nat) (l : Nat)
+    (code : List (Lin.Instr (Loc R))) :
+    Lin.findLabel (code.map (instrIndex index)) l = Lin.findLabel code l := by
+  induction code with
+  | nil => rfl
+  | cons instr rest ih => cases instr <;> simp [Lin.findLabel, instrIndex, ih]
 
 /-! ## Where a label is in the selected code -/
 
@@ -437,11 +440,9 @@ theorem findLabel_spec {L : Type} [DecidableEq L] {l : Nat} :
     | zero => simpa using here
     | succ p => simpa using before p (by omega)
 
-theorem le_foldr_max {x : Nat} : ∀ {l : List Nat}, x ∈ l → x ≤ l.foldr max 0
-  | a :: rest, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · simp only [List.foldr_cons]; omega
-    · have := le_foldr_max h; simp only [List.foldr_cons]; omega
+/-- A member of a list is at most its maximum. -/
+theorem le_foldr_max {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ l.foldr max 0 := by
+  induction l <;> grind
 
 /-- Every label the Lin code names is below the first fresh label. -/
 theorem label_lt_freshBase {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
@@ -474,19 +475,10 @@ theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     (noLin : ∀ p, p < pc → fn.code[p]? ≠ some (.label x))
     (noFresh : ∀ p, p < pc → x ≠ (t.kit.ctxOf fn).freshBase + p) :
     t.labelIndex instrs x = some (t.patternStart fn pc + k) := by
-  obtain ⟨pat, hpat, ⟨before, after, split, hlen⟩, -, -⟩ := pattern_at h at_
   -- the code before the pattern is the prologue and the patterns of the instructions before `pc`
-  obtain ⟨-, -, -, -, pro, body, hpro, hbody, rfl⟩ := select_ok h
-  obtain ⟨upTo, rest, hupTo, -, hbodyEq⟩ := selectCode_append_ok _ (fn.code.take pc)
-    (fn.code.drop pc) 0 body (by rw [List.take_append_drop]; exact hbody)
-  have hstart : t.patternStart fn pc = pro.length + upTo.length := by
-    simp only [patternStart, hpro, hupTo, Except.toOption, Option.getD_some]
-  have hbefore : before = pro ++ upTo := by
-    rw [hbodyEq, ← List.append_assoc, List.append_assoc before] at split
-    exact (List.append_inj split (by simp; omega)).1.symm
-  rw [split, ← hlen]
+  obtain ⟨pro, upTo, pat, after, hpro, hupTo, hpat, -, rfl⟩ := code_split h at_
+  rw [show t.patternStart fn pc = (pro ++ upTo).length by simp [patternStart, hpro, hupTo, Except.toOption]]
   refine labelIndex_append (fun i hi isLabel => ?_) (first pat hpat)
-  rw [hbefore] at hi
   rcases List.mem_append.mp hi with hi | hi
   · exact prologue_noLabels patterns hpro i hi x isLabel
   · obtain ⟨j, found, hj, which⟩ := selectCode_label laws patterns isLabel _ 0 upTo hupTo hi

@@ -175,6 +175,15 @@ theorem operandOk (h : t.StepAt fn instrs frameAt lin mach instr pat) (op : Lin.
   | loc loc => exact h.dstOk (.inl (mem loc rfl))
   | imm _ => trivial
 
+/-- An operand whose locations the instruction reads is one selection accepts and holds Lin's
+word. -/
+theorem operand (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+    (op : Lin.Operand (Loc t.Reg)) (mem : operandLocs op ⊆ usesOf instr) :
+    t.OperandOk (t.frameOf fn) op ∧
+      t.srcValue mach ((t.kit.ctxOf fn).src op) = some (op.eval lin.vals) :=
+  have used : ∀ loc, op = .loc loc → loc ∈ usesOf instr := fun loc e => mem (by simp [e, operandLocs])
+  ⟨h.operandOk op used, h.srcValue laws op used⟩
+
 /-- A spot of a live location that the code writes neither as a register nor in a word keeps its
 word. -/
 theorem spotKept (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
@@ -359,13 +368,10 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
       (setNext lin dst (op.eval (lhs.eval lin.vals) (rhs.eval lin.vals))) mach := by
   have selected := h.selected
   simp only [SelKit.selectInstr, Except.ok.injEq] at selected
-  have used : ∀ op' : Lin.Operand (Loc t.Reg), (op' = lhs ∨ op' = rhs) →
-      ∀ loc, op' = .loc loc → loc ∈ usesOf (Lin.Instr.bin dst op lhs rhs) := by
-    rintro op' (rfl | rfl) loc rfl <;> simp [usesOf, operandLocs]
+  have x := h.operand laws lhs (by simp [usesOf])
+  have y := h.operand laws rhs (by simp [usesOf])
   obtain ⟨next, run, sp, value, done⟩ := patterns.bin_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
-    dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (by simp [defsOf])))
-    (h.operandOk lhs (used lhs (.inl rfl))) (h.operandOk rhs (used rhs (.inr rfl)))
-    (h.srcValue laws lhs (used lhs (.inl rfl))) (h.srcValue laws rhs (used rhs (.inr rfl)))
+    dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (by simp [defsOf]))) x.1 y.1 x.2 y.2
     (h.keptHeld laws (by simp [defsOf])) (h.saveSlots laws)
   rw [selected] at run
   -- the pattern's run over its own list runs in the selected code, with its labels where it put them
@@ -394,11 +400,10 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
     (h : t.StepAt fn instrs frameAt lin mach (.load dst width addr offset) pat) {value : BitVec 64}
     (load : loadWord 64 lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset) = some value) :
     t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
-  have used : ∀ loc, addr = .loc loc → loc ∈ usesOf (Lin.Instr.load dst width addr offset) := by
-    rintro loc rfl; simp [usesOf, operandLocs]
+  have a := h.operand laws addr (by simp [usesOf])
   obtain ⟨next, run, held, done⟩ := patterns.load_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach dst
     width addr offset pat _ value h.selected h.agrees.inBody (h.dstOk (.inr (by simp [defsOf])))
-    (h.operandOk addr used) (h.srcValue laws addr used) (MemView.loadWord_eq h.agrees.mem load)
+    a.1 a.2 (MemView.loadWord_eq h.agrees.mem load)
   exact h.reachesDef laws (by simp [defsOf]) (h.straightRun run) done.stepDone held
 
 /-- **The pattern of a store simulates Lin's step.** -/
@@ -408,15 +413,12 @@ theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
     (store : storeWord lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset)
       (src.eval lin.vals) = some linMem) :
     t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
-  have used : ∀ op : Lin.Operand (Loc t.Reg), (op = addr ∨ op = src) →
-      ∀ loc, op = .loc loc → loc ∈ usesOf (Lin.Instr.store width addr offset src) := by
-    rintro op (rfl | rfl) loc rfl <;> simp [usesOf, operandLocs]
+  have a := h.operand laws addr (by simp [usesOf])
+  have v := h.operand laws src (by simp [usesOf])
   obtain ⟨machMem, machStore, hiddenKept, cont⟩ :=
     h.agrees.of_linStore (lin' := { lin with pc := lin.pc + 1, mem := linMem }) store
   obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := patterns.store_runs (t.kit.ctxOf fn)
-    frameAt.sp mach width addr offset src pat _ _ machMem h.selected h.agrees.inBody
-    (h.operandOk addr (used addr (.inl rfl))) (h.operandOk src (used src (.inr rfl)))
-    (h.srcValue laws addr (used addr (.inl rfl))) (h.srcValue laws src (used src (.inr rfl)))
+    frameAt.sp mach width addr offset src pat _ _ machMem h.selected h.agrees.inBody a.1 v.1 a.2 v.2
     machStore
   refine ⟨next, h.straightRun run, cont next regs mem writes run.sp
     (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
@@ -560,13 +562,10 @@ theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
     t.Reaches fn instrs frameAt lin { lin with pc := next } mach := by
   have selected := h.selected
   simp only [SelKit.selectInstr, Except.ok.injEq] at selected
-  have used : ∀ op : Lin.Operand (Loc t.Reg), (op = lhs ∨ op = rhs) →
-      ∀ loc, op = .loc loc → loc ∈ usesOf (Lin.Instr.jcmp cmp lhs rhs l) := by
-    rintro op (rfl | rfl) loc rfl <;> simp [usesOf, operandLocs]
+  have x := h.operand laws lhs (by simp [usesOf])
+  have y := h.operand laws rhs (by simp [usesOf])
   obtain ⟨pre, branch, holds, mid, shape, ctl, run, holdsEq, writes⟩ := patterns.jcmp_runs
-    (t.kit.ctxOf fn) frameAt.sp mach cmp lhs rhs l _ _ h.agrees.inBody
-    (h.operandOk lhs (used lhs (.inl rfl))) (h.operandOk rhs (used rhs (.inr rfl)))
-    (h.srcValue laws lhs (used lhs (.inl rfl))) (h.srcValue laws rhs (used rhs (.inr rfl)))
+    (t.kit.ctxOf fn) frameAt.sp mach cmp lhs rhs l _ _ h.agrees.inBody x.1 y.1 x.2 y.2
   exact h.cond laws patterns (.inr (.inr ⟨_, _, _, rfl⟩)) ⟨pre, branch, mid,
     selected.symm.trans shape, run, .inl ⟨holds, ctl, holdsEq⟩, writes⟩ target
 

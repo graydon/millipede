@@ -5,11 +5,10 @@ public import Millipede.Backend.SelSim
 /-!
 # Memory and what selected code writes
 
-Lemmas about memory, `Writes` and Lin's view of the machine's memory that the proof of
-selection shares. `Agrees.of_writes` keeps agreement across code that writes registers and
-private words of the frame, and `Agrees.of_linStore` across a store that Lin makes, which the
-machine makes at the same address. `MemView.loadWord_eq` says a load Lin makes reads the same
-word on the machine.
+Lemmas about memory and `Writes` that the proof of selection shares. `Agrees.of_writes` keeps
+agreement across code that writes registers and private words of the frame, `Agrees.of_linStore`
+across a store Lin makes, and `MemView.loadWord_eq` says a load Lin makes reads the same word on
+the machine.
 -/
 
 @[expose] public section
@@ -137,9 +136,11 @@ namespace Writes
 
 variable {t : SelTarget}
 
+/-- Code that runs no instruction writes nothing. -/
 theorem refl (state : t.State) : t.Writes [] [] state state :=
   ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩, fun _ _ => rfl, rfl, fun h => h⟩
 
+/-- Two runs one after the other write what each writes. -/
 theorem trans {regs regs' : List t.Reg} {words words' : List Nat} {first second third : t.State}
     (one : t.Writes regs words first second) (two : t.Writes regs' words' second third) :
     t.Writes (regs ++ regs') (words ++ words') first third :=
@@ -150,6 +151,7 @@ theorem trans {regs regs' : List t.Reg} {words words' : List Nat} {first second 
       rw [two.bytes a (fun w hw => h w (by simp [hw])), one.bytes a (fun w hw => h w (by simp [hw]))],
     two.regions.trans one.regions, fun h => two.defined (one.defined h)⟩
 
+/-- What code writes may be widened. -/
 theorem mono {regs regs' : List t.Reg} {words words' : List Nat} {state next : t.State}
     (writes : t.Writes regs words state next) (subRegs : ∀ r ∈ regs, r ∈ regs')
     (subWords : ∀ w ∈ words, w ∈ words') : t.Writes regs' words' state next :=
@@ -165,12 +167,6 @@ theorem mem_eq {regs : List t.Reg} {state next : t.State} (writes : t.Writes reg
   revert bytes regions
   cases t.mem next; cases t.mem state; simp_all
 
-/-- Code whose registers are written as `RegWrites` says and whose memory is unchanged writes
-those registers and no word. -/
-theorem of_regWrites {regs : List t.Reg} {state next : t.State} (writes : t.RegWrites regs state next)
-    (mem : t.mem next = t.mem state) (defined : ∀ a, t.undef next a = false) :
-    t.Writes regs [] state next :=
-  ⟨writes, fun _ _ => by rw [mem], by rw [mem], fun _ => defined⟩
 
 /-- A frame word whose address is apart from every word written reads as it did, when the stack
 pointer is kept and every byte is defined. -/
@@ -200,8 +196,7 @@ namespace FrameAt
 
 variable {t : SelTarget}
 
-/-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved
-area. -/
+/-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved area. -/
 theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
     (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + 8)
     (frameTop : frameAt.sp.toNat + frame.stackBytes = frameAt.top)
@@ -235,9 +230,8 @@ end FrameAt
 
 /-! ## Agreement across writes -/
 
-/-- What a piece of code writes, as agreement can survive it: registers whose callee-saved ones
-are saved or kept, private words of the frame, and the stack pointer kept. This is proof-only
-evidence. -/
+/-- What code writes that agreement survives: registers whose callee-saved ones are saved or kept,
+private words of the frame, and not the stack pointer. This is proof-only evidence. -/
 structure PrivateWrites (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameAt)
     (mach next : t.State) : Prop where
   /-- the registers and words written -/
@@ -248,9 +242,8 @@ structure PrivateWrites (t : SelTarget) (ctx : SelCtx t.Reg) (frameAt : t.FrameA
   /-- the stack pointer is kept -/
   sp : t.regs next t.sp = t.regs mach t.sp
 
-/-- **Agreement survives code that writes registers and private words of the frame.** The new
-Lin state has the same memory and events, and every location live in it holds its word in the
-new machine state. -/
+/-- **Agreement survives code that writes registers and private words of the frame**, when Lin's
+memory and events are kept and every location live after holds its word. -/
 theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin lin' : Lin.State (Loc t.Reg) 64} {mach next : t.State}
     (agrees : t.Agrees ctx frameAt lin mach) (pw : t.PrivateWrites ctx frameAt mach next)
@@ -296,10 +289,9 @@ theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Frame
       readable := fun a h => by rw [(access _ _).1]; exact agrees.mem.readable a h
       writable := fun a h => by rw [(access _ _).2]; exact agrees.mem.writable a h }
 
-/-- **Agreement survives a store that Lin makes.** When Lin stores `count` bytes of `value` at
-`addr`, the machine may store them at the same address, and a machine state with that memory,
-the stack pointer and every callee-saved register kept and no byte undefined agrees with Lin's
-state after the store when every location live there holds its word. -/
+/-- **Agreement survives a store that Lin makes.** The machine may make the same store, and a
+state with its memory, the stack pointer and the callee-saved registers kept and no byte
+undefined agrees with Lin's state after the store when every live location holds its word. -/
 theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State} {count addr : Nat} {value : BitVec 64}
     (agrees : t.Agrees ctx frameAt lin mach)

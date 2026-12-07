@@ -5,12 +5,9 @@ public import Millipede.Backend.SelMem
 /-!
 # Runs of selected code
 
-The pieces of a target's selector run as `Straight`, `RunsIn` or `CodeStepsIn` over their own
-instruction lists. The lemmas here put such runs where the pieces sit in a function's selected
-code, `Straight.codeSteps`, `RunsIn.codeSteps` and `CodeStepsIn.lift`, and `CodeStepsIn.machine`
-turns a run of `stepCode` over the selected code into a run of the machine over its placed bytes,
-applying `Laws.assembledRuns` at each step. It can go on because a machine step keeps every byte
-that may not be written, `Placed.of_kept`, and a plain instruction keeps the exit status.
+`Straight.codeSteps`, `RunsIn.codeSteps` and `CodeStepsIn.lift` put runs of a selector's pieces
+where the pieces sit in the selected code, and `CodeStepsIn.machine` turns a run of `stepCode`
+into a run of the machine over the placed bytes with `Laws.assembledRuns`.
 -/
 
 @[expose] public section
@@ -63,8 +60,10 @@ theorem SpIn.widen {t : SelTarget} {low high low' high' : Nat} {state : t.State}
 
 /-! ## Code stays placed -/
 
+/-- A memory keeps itself. -/
 theorem MemKept.refl (mem : Memory) : MemKept mem mem := ⟨rfl, fun _ _ => rfl⟩
 
+/-- Memories kept one after the other are kept. -/
 theorem MemKept.trans {first middle last : Memory} (hfirst : MemKept first middle)
     (hlast : MemKept middle last) : MemKept first last :=
   ⟨hlast.regions.trans hfirst.regions, fun addr h => by
@@ -172,19 +171,6 @@ theorem stepCode_plain {t : SelTarget} {code : List t.Instr} {pc : Nat} {instr :
     t.stepCode code pc state = some { pc := pc + 1, state := next } := by
   simp [stepCode, at_, plain, ran]
 
-/-- **Straight code runs in `stepCode` from where it sits**, with the stack pointer as at the
-start before every step. -/
-theorem Straight.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low high : Nat}
-    {state final : t.State} (run : t.Straight piece state final) (at_ : PieceAt code piece start)
-    (bound : t.SpIn low high state) :
-    t.CodeStepsIn code low high start state (start + piece.length) final := by
-  induction run generalizing start with
-  | nil => exact .refl _ _
-  | cons instr rest state middle final plain ran sp _ ih =>
-    have := (PieceAt.append (first := [instr]) at_)
-    refine .step _ _ _ _ _ bound (stepCode_plain (by simpa using this.1 0 (by simp)) plain ran) ?_
-    simpa [Nat.add_assoc, Nat.add_comm 1] using ih this.2 (bound.of_sp sp)
-
 /-- **A run of a piece without jumps runs in `stepCode` from where it sits.** -/
 theorem RunsIn.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low high : Nat}
     {state final : t.State} (run : t.RunsIn low high piece state final)
@@ -219,6 +205,14 @@ theorem Straight.runsIn {t : SelTarget} {piece : List t.Instr} {low high : Nat}
   induction run with
   | nil => exact .nil _ bound
   | cons _ _ _ _ _ plain ran sp _ ih => exact .cons _ _ _ _ _ bound plain ran (ih (bound.of_sp sp))
+
+/-- **Straight code runs in `stepCode` from where it sits**, with the stack pointer as at the
+start before every step. -/
+theorem Straight.codeSteps {t : SelTarget} {code piece : List t.Instr} {start low high : Nat}
+    {state final : t.State} (run : t.Straight piece state final) (at_ : PieceAt code piece start)
+    (bound : t.SpIn low high state) :
+    t.CodeStepsIn code low high start state (start + piece.length) final :=
+  (run.runsIn bound).codeSteps at_
 
 /-- Two straight pieces one after the other make one. -/
 theorem Straight.append {t : SelTarget} {first second : List t.Instr} {state middle final : t.State}
@@ -291,14 +285,9 @@ theorem CodeStepsIn.lift {t : SelTarget} {code piece : List t.Instr} {start low 
 
 /-! ## Selected code on the machine -/
 
-/-- **A run of the selected instructions is a run of the machine.** When an assembled function is
-placed, a run of `stepCode` over its instructions that keeps the stack pointer in `[low, high]`
-before each step, ending in a state whose stack pointer is in bounds too, is a run of the machine
-from the address of its first instruction to the address of its last, which keeps the stack
-pointer in bounds in every state.
-
-The proof takes the steps one at a time with `assembledRuns`, which needs the code placed and the
-process running; a machine step keeps the code and a plain instruction keeps the exit status. -/
+/-- **A run of the selected instructions is a run of the machine**, between the addresses of its
+first and last instructions, keeping the stack pointer in bounds. The proof takes the steps one at
+a time with `assembledRuns`; a machine step keeps the code and the exit status. -/
 theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {env : t.Env} {placement : Placement}
     {instrs : List t.Instr} {asm : AsmOut} {low high pc pc' : Nat} {state state' : t.State}
     (run : t.CodeStepsIn instrs low high pc state pc' state') :
