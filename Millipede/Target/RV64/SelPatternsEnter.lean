@@ -322,4 +322,49 @@ theorem enter_spec {frame : Frame} {state : MachState} {top : Nat}
     rw [Nat.zero_add] at this
     rw [this, keptMoved _ (start.saved _ (List.getElem_mem h)).1]
 
+/-- **The head of the prologue runs**, as `Patterns.enter_runs` says for RISC-V. -/
+theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
+    target.regs state target.sp = some (BitVec.ofNat 64 (top - target.retBytes)) →
+    target.retAt state retAddr → top < 2 ^ 64 →
+    frame.stackBytes ≤ top → top % 16 = 0 →
+    (target.mem state).writable (top - frame.stackBytes) frame.stackBytes = true →
+    (∀ a, target.undef state a = false) → (∀ r ∈ target.keptRegs, (target.regs state r).isSome) →
+    (∀ r ∈ frame.savedRegs, r ∈ target.kit.conv.calleeSaved) →
+    ∃ next, target.RunsIn (top - frame.stackBytes) top (target.kit.enter frame) state next ∧
+      target.regs next target.sp = some (BitVec.ofNat 64 (top - frame.stackBytes)) ∧
+      (target.regs next target.fp).isSome ∧
+      (∀ r, r ≠ target.sp → r ≠ target.fp → r ∉ target.kit.conv.scratch →
+        target.regs next r = target.regs state r) ∧
+      (∀ r, (target.regs state r).isSome → (target.regs next r).isSome) ∧
+      (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
+          (frame.stackBytes - frame.bodyBytes) a = false →
+        (target.mem next).bytes a = (target.mem state).bytes a) ∧
+      (target.mem next).regions = (target.mem state).regions ∧ (∀ a, target.undef next a = false) ∧
+      target.world next = target.world state ∧ target.exitStatus next = target.exitStatus state := by
+  intro frame (state : MachState) top retAddr sp retAt noWrap fits aligned writable _ kept saved
+  have sp : state.get .sp = some (BitVec.ofNat 64 top) := sp
+  obtain ⟨next, run, ⟨regs, words, writes, keptNext, bounds⟩, spNext, fpNext, -⟩ := enter_spec
+    { sp := sp, noWrap, fits, aligned, writable, fp := kept .s0 (List.mem_cons_self ..)
+      ra := by rw [retAt.1]; rfl
+      saved := fun r h => ⟨saved r h, kept r (List.mem_cons_of_mem _ (saved r h))⟩ }
+  refine ⟨next, run, spNext, by simp [fpNext], fun (r : Reg) h1 h2 h3 => keptNext r h1 h2 fun e =>
+    h3 (e ▸ show Reg.t4 ∈ [Reg.t5, .t6, .t4] by decide), writes.defRegs,
+    fun a h => writes.bytes a fun w hw => ?_, writes.regions, fun _ => rfl, writes.world,
+    writes.exitStatus⟩
+  have := bounds w hw
+  have := Backend.SelTarget.dataOffset_le frame
+  simp only [Backend.inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at h
+  omega
+
+/-- Runs of the same code from the same state end in the same state. -/
+theorem RunsIn.det {low high low' high' : Nat} {code : List target.Instr}
+    {state one two : target.State}
+    (first : target.RunsIn low high code state one) (second : target.RunsIn low' high' code state two) :
+    one = two := by
+  induction first generalizing two with
+  | nil => cases second; rfl
+  | cons _ _ _ _ _ _ _ exec _ ih =>
+    cases second with
+    | cons _ _ _ _ _ _ _ exec' rest => rw [exec] at exec'; cases exec'; exact ih rest
+
 end Millipede.RV64
