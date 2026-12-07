@@ -264,14 +264,6 @@ theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v 
       simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
   | _ => rfl
 
-/-- The cell at a level below the targets' count is a target's. -/
-theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
-    cellAt (l ++ r.reverse) k = r[k]? := by
-  simp only [cellAt, List.length_append, List.length_reverse, show k < l.length + r.length by omega,
-    ↓reduceIte]
-  rw [List.getElem?_append_right (by omega), List.getElem?_reverse (by omega)]
-  congr 1; omega
-
 /-- The final values of the exclusive references and slices are what the targets' cells hold,
 whose bytes are their encodings. -/
 theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Option PathHome}
