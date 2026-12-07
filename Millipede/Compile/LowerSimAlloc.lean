@@ -52,23 +52,19 @@ theorem grows_pure {α : Type} (x : α) : Grows (pure x : M α) := by
   exact h.2 ▸ Alloc.Grows.refl _
 
 theorem grows_bind {α β : Type} {m : M α} {f : α → M β} (hm : Grows m) (hf : ∀ x, Grows (f x)) :
-    Grows (m >>= f) := by
-  intro before result after h
+    Grows (m >>= f) := fun before result after h => by
   simp only [bind, StateT.bind, Except.bind] at h
   split at h
   · cases h
   · next x mid heq => exact (hm _ _ _ heq).trans (hf _ _ _ _ h)
 
-theorem grows_refuse {α : Type} (msg : String) : Grows (refuse msg : M α) := by
-  intro before result after h
+theorem grows_refuse {α : Type} (msg : String) : Grows (refuse msg : M α) := fun _ _ _ h => by
   simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map] at h
 
-theorem grows_freshSlot : Grows freshSlot := by
-  intro before result after h
+theorem grows_freshSlot : Grows freshSlot := fun _ _ _ h => by
   simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨-, rfl⟩ := h
-  exact Alloc.Grows.bump _ 1
+  exact h.2 ▸ Alloc.Grows.bump _ 1
 
 theorem grows_allocData (width : Core.Width) (ty : Core.Ty) : Grows (allocData width ty) := by
   intro before result after h
