@@ -25,22 +25,6 @@ theorem spIn_of {state : MachState} {low high value : Nat}
     (bounds : low ≤ value ∧ value ≤ high) : target.SpIn low high state :=
   ⟨_, sp, by simp [Nat.mod_eq_of_lt lt]; omega, by simp [Nat.mod_eq_of_lt lt]; omega⟩
 
-/-- Adding a negative immediate subtracts, without wrapping. -/
-theorem ofNat_add_ofInt_neg {x n : Nat} (le : n ≤ x) :
-    BitVec.ofNat 64 x + BitVec.ofInt 64 (-(n : Int)) = BitVec.ofNat 64 (x - n) := by
-  apply BitVec.eq_of_toNat_eq; simp; omega
-
-/-- Adding a nonnegative immediate adds, without wrapping. -/
-theorem ofNat_add_ofInt_nat (x k : Nat) :
-    BitVec.ofNat 64 x + BitVec.ofInt 64 (k : Int) = BitVec.ofNat 64 (x + k) := by
-  apply BitVec.eq_of_toNat_eq; simp
-
-/-- What `addi` computes. -/
-theorem exec_addi {state : MachState} {dst src : Reg} {imm : Int} {x : BitVec 64}
-    (hx : state.get src = some x) : execBasic state state.pc (.imm .addi dst src imm) =
-      some (state.setReg dst (ImmOp.addi.eval x imm)) := by
-  simp [execBasic, hx]
-
 /-- An instruction that sets `sp` from one value in bounds to another runs in them. -/
 theorem runsIn_setSp {state : MachState} {instr : Instr} {low high before after : Nat}
     (plain : target.ctl instr = .plain)
@@ -95,13 +79,13 @@ theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat} (fits : 
 
 /-! ## The prologue and the epilogue -/
 
-/-- RISC-V's frame code: the record of `s0` and `ra`, `sp` moved by `moveSp`, and the registers
-saved and restored by `storeSlot` and `loadSlot`, all through `t4` at most. This is data. -/
+/-- RISC-V's frame code: the record of `s0` and `ra`, `s0` pointed at the caller's `sp`, `sp` moved
+by `moveSp`, and the registers saved and restored by `storeSlot` and `loadSlot`, all through `t4`
+at most. This is data. -/
 def frameCode : target.FrameCode where
   ra := .ra
   scratch := [.t4]
-  push := pushRecord
-  pop := [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16]
+  setFp := [.imm .addi .s0 .sp 16]
   moveSp := moveSp
   store := storeSlot
   load := loadSlot
@@ -115,100 +99,19 @@ theorem frameFacts : frameCode.Facts where
   retAt_of _ _ _ h h' := ⟨h', h.2⟩
   scratch := show ∀ r ∈ ([.t4] : List Reg), r ∈ regConv.scratch by decide
   raReserved := show Reg.ra ∈ regConv.reserved by decide
-  fpOk := show Reg.s0 ≠ .sp ∧ Reg.s0 ∉ ([.t4] : List Reg) by decide
-  callee := show ∀ r ∈ regConv.calleeSaved, r ≠ .sp ∧ r ≠ .s0 ∧ r ≠ .ra ∧ r ∉ ([.t4] : List Reg) by
+  kept := show ∀ r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved, r ≠ .sp ∧ r ∉ ([.t4] : List Reg) by
     decide
-  push frame top (state : MachState) start := by
-    have size : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := by
-      simp only [Backend.Frame.stackBytes, Backend.Frame.rbpOffset]
-    obtain ⟨fits, noWrap⟩ := start.fits
-    have sp : state.get .sp = some (BitVec.ofNat 64 top) := start.sp
-    obtain ⟨fpValue, fp⟩ : ∃ v, state.get .s0 = some v :=
-      Option.isSome_iff_exists.mp (start.held .s0 (List.mem_cons_self ..))
-    obtain ⟨raValue, ra⟩ : ∃ v, state.get .ra = some v :=
-      Option.isSome_iff_exists.mp (start.held .ra (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
-    have writable : ∀ a, top - 16 ≤ a → a + 8 ≤ top → state.mem.writable a 8 = true := fun a lo hi =>
-      SelTarget.writable_sub (at_ := a) (size := 8) start.writable (by omega) (by omega)
-    -- `sp` down 16, store `s0` and `ra`, point `s0` at the caller's `sp`
-    have down : BitVec.ofNat 64 top + BitVec.ofInt 64 (-16) = BitVec.ofNat 64 (top - 16) :=
-      ofNat_add_ofInt_neg (n := 16) (by omega)
-    have push := runsIn_setSp (low := top - frame.stackBytes) (high := top) (after := top - 16)
-      (instr := .imm .addi .sp .sp (-16)) rfl (by
-        simp only [execBasic, sp, ImmOp.eval, Option.pure_def, Option.bind_eq_bind,
-          Option.bind_some, MachState.setReg_mem, MachState.setReg_world,
-          MachState.setReg_exitStatus, MachState.setReg_withPc, down])
-      sp (by omega)
-    let pushed := state.setReg .sp (BitVec.ofNat 64 (top - 16))
-    have spPushed : pushed.get .sp = some (BitVec.ofNat 64 (top - 16)) := by simp [pushed]
-    have addr0 : (BitVec.ofNat 64 (top - 16) + BitVec.ofInt 64 0).toNat = top - 16 := by simp; omega
-    have addr8 : (BitVec.ofNat 64 (top - 16) + BitVec.ofInt 64 8).toNat = top - 8 := by simp; omega
-    let fpStored : MachState := { pushed with mem := pushed.mem.writeNat (top - 16) 8 fpValue.toNat }
-    let raStored : MachState := { fpStored with mem := fpStored.mem.writeNat (top - 8) 8 raValue.toNat }
-    have fpWritable : fpStored.mem.writable (top - 8) 8 = true := by
-      simpa [fpStored, pushed] using (SelTarget.access_of_regions (mem := state.mem)
-        (mem' := state.mem.writeNat (top - 16) 8 fpValue.toNat) rfl _ _).2.trans
-          (writable _ (by omega) (by omega))
-    have storeFp : Runs [.store .w8 .s0 .sp 0] [] [top - 16] pushed fpStored := by
-      have := Runs.store (width := .w8) (offset := 0) (src := .s0) (base := .sp) (state := pushed)
-        (value := fpValue) (by simpa [pushed] using fp) spPushed
-        (by rw [addr0]; exact writable _ (by omega) (by omega))
-      rwa [addr0] at this
-    have storeRa : Runs [.store .w8 .ra .sp 8] [] [top - 8] fpStored raStored := by
-      have := Runs.store (width := .w8) (offset := 8) (src := .ra) (base := .sp) (state := fpStored)
-        (value := raValue) (show pushed.get .ra = some raValue by simpa [pushed] using ra) spPushed
-        (by rw [addr8]; exact fpWritable)
-      rwa [addr8] at this
-    have setFp := Runs.imm (op := .addi) (dst := .s0) (imm := 16) (src := .sp) (state := raStored)
-      spPushed (by decide)
-    have up : ImmOp.addi.eval (BitVec.ofNat 64 (top - 16)) 16 = BitVec.ofNat 64 top := by
-      simp only [ImmOp.eval]; apply BitVec.eq_of_toNat_eq; simp; omega
-    rw [up] at setFp
-    have rest := (storeFp.append storeRa).append setFp
-    refine ⟨_, push.append (rest.straight.runsIn (spIn_of spPushed (by omega) (by omega))),
-      ((Runs.writes_setReg state .sp _).trans rest.writes).mono
-        (show ∀ r ∈ ([.sp, .s0] : List Reg), r ∈ ([.sp, .s0, .t4] : List Reg) by decide) (by simp),
-      show (raStored.setReg .s0 (BitVec.ofNat 64 top)).get .sp = _ by
-        simp only [MachState.get_setReg, reduceCtorEq, false_and, ite_false]; exact spPushed,
-      show ((raStored.setReg .s0 (BitVec.ofNat 64 top)).get .s0).isSome by simp, ?_, ?_⟩
-    · show loadWord 64 raStored.mem 8 (top - 16) = state.get .s0
-      rw [fp, ← loadWord_writeNat (mem := pushed.mem) (addr := top - 16)
-        (by simpa [pushed] using writable _ (by omega) (by omega)) fpValue]
-      exact SelTarget.loadWord_kept (addr := top - 16) storeRa.writes (by simp; omega)
-    · show loadWord 64 (fpStored.mem.writeNat (top - 8) 8 raValue.toNat) 8 (top - 8) = state.get .ra
-      rw [ra]; exact loadWord_writeNat fpWritable raValue
-  pop top (state : MachState) vfp vra body range fp ra := by
-    have sp : state.get .sp = some (BitVec.ofNat 64 (top - 16)) := body.sp
-    have load : ∀ s : MachState, s.get .sp = state.get .sp → s.mem = state.mem → ∀ k : Nat,
-        s.load .w8 .sp (k : Int) = target.spotValue state (.slot k) := fun s spS memS k => by
-      rw [spotValue_slot, sp, Option.bind_some]
-      simp only [MachState.load, MachState.addr, spS, sp, memS, Option.pure_def, Option.bind_eq_bind,
-        Option.bind_some, Flat.Width.bytes, ofNat_add_ofInt_nat, BitVec.ofNat_add_ofNat]
-    have loadFp := Runs.load (dst := .s0) (offset := (0 : Nat)) ((load state rfl rfl 0).trans fp)
-      (by decide)
-    have loadRa := Runs.load (state := state.setReg .s0 vfp) (dst := .ra) (offset := (8 : Nat))
-      ((load _ (by simp) (by simp) 8).trans ra) (by decide)
-    have spRecord : ((state.setReg .s0 vfp).setReg .ra vra).get .sp =
-        some (BitVec.ofNat 64 (top - 16)) := by simp [sp]
-    have up : BitVec.ofNat 64 (top - 16) + BitVec.ofInt 64 16 = BitVec.ofNat 64 top := by
-      rw [show (16 : Int) = ((16 : Nat) : Int) from rfl, ofNat_add_ofInt_nat]; congr 1; omega
-    have popRun := runsIn_setSp (low := top - 16) (high := top) (after := top)
-      (instr := .imm .addi .sp .sp 16) rfl ((exec_addi spRecord).trans (by simp only [ImmOp.eval, up]))
-      spRecord (by omega)
-    have both := loadFp.append loadRa
-    exact ⟨_, (both.straight.runsIn (spIn_of sp (by omega) (by omega))).append popRun,
-      (both.writes.trans (Runs.writes_setReg _ .sp _)).mono
-        (show ∀ r ∈ ([.s0, .ra, .sp] : List Reg), r ∈ ([.sp, .s0, .ra, .t4] : List Reg) by decide)
-        (by simp),
-      by simp, by simp, by simp [frameCode]⟩
+  callee := show ∀ r ∈ regConv.calleeSaved, r ≠ .s0 ∧ r ≠ .ra by decide
+  setFp (_ : MachState) _ held := ⟨_, Runs.imm (op := .addi) (dst := .s0) (imm := 16) held (by decide), by simp⟩
   moveSp _ _ _ (state : MachState) fits sp := by
     obtain ⟨next, run, writes, spNext⟩ := moveSp_runs fits sp
     exact ⟨next, run, writes.mono (show ∀ r ∈ ([.t4, .sp] : List Reg), r ∈ ([.sp, .t4] : List Reg)
       by decide) (by simp), spNext⟩
   store _ _ (state : MachState) (r : Reg) _ _ body fits held callee :=
-    storeSlot_runs body (by rintro rfl; exact (show Reg.t4 ∉ regConv.calleeSaved by decide) callee)
+    storeSlot_runs body (by rintro rfl; exact (show Reg.t4 ∉ Reg.s0 :: Reg.ra :: regConv.calleeSaved by decide) callee)
       held fits
   load _ _ (state : MachState) (r : Reg) _ _ _ held callee := by
-    have callee : r ∈ regConv.calleeSaved := callee
+    have callee : r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved := callee
     obtain ⟨next, run, loaded⟩ := loadSlot_runs (dst := r) (by rintro rfl; revert callee; decide)
       (by rintro rfl; revert callee; decide) held
     exact ⟨next, run.mono (show ∀ x ∈ ([.t4, r] : List Reg), x ∈ ([r, .t4] : List Reg) by simp)
