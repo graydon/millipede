@@ -214,6 +214,21 @@ automation of `denote_eq` through extern calls. Core's semantics, the passes and
 unchanged, and the contract of an imported function reaches a caller as `g.coreSpec`, whose
 `ensures` would mention the events.
 
+Status: built, except the extern contracts and the invariant of `mp program`. An effectful
+function with an `ensures` clause has the normal form `f ctx world xs`. Its calls of the world
+are `Effect.call`, which is Core's own call of the callee (`Millipede/Meta/Effect.lean`). Its
+contract is `Effect.spec`, and its `ensures` may name `trace`, `events` and `width`. `mp def`
+proves the function's `denote_eq`, `spec` and `contract`, and `mp_safe` proves its `safe`. When
+`mp_safe` stops, `f.spec` and `f.denote_eq` prove `safe` instead. An effectful function without
+`ensures` keeps the contract `True` and has no normal form, because the proofs about one cost
+more than its safety. A call of a Millipede function is read through `g.coreSpec`
+(`Effect.call_triple`). A call of an extern is read through `e.triple`, which `mp extern` proves
+once: the call appends one event of the extern's name. `upperStep`, `writeNumber`, `multiStep`
+and `genStep` of `Millipede/Examples/` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
+tests them. `Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the
+corollary of `Headline.Holds.traces`. `Semantics.Invariant.prefixTraces_always` derives a
+property of every event of the source's traces from a state invariant.
+
 ### Temporal properties of traces
 
 Temporal properties are absent, and they would be a library over trace contracts. Every property
@@ -225,6 +240,10 @@ ghost data would let the monitor cost nothing at run time. Liveness cannot be pr
 reactor, which may be stopped at any step and whose oracle may withhold input, but a response
 within one step is a safety property because every step is bounded. The library is about 300 to
 600 lines.
+
+Status: built as `Millipede/Meta/Trace.lean`, with `Always`, `Eventually`, `Until`, `Calls` and
+`PrefixClosed`, and the lemmas that `simp` and `grind` use in contracts. No monitor in the root
+is generated yet.
 
 ### Typestate
 

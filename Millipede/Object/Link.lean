@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Object.Elf
+public import Millipede.Object.Image
 
 /-!
 # The linker
@@ -16,7 +16,7 @@ permissions. It then gives every symbol its address and patches each relocation'
 section's bytes. The image is position independent by default, so only relative relocations are
 accepted there, and the kernel may load it at any page-aligned address.
 
-A C object compiled to an ELF relocatable file is read by `Reader.readRelocatable` and links like
+A C object compiled to an ELF relocatable file is read by `Elf.readRelocatable` and links like
 any other object. Static and shared C libraries are not linked, so an import that names a
 declared C function and that no earlier object defines is refused with a message saying so.
 
@@ -28,7 +28,15 @@ The proof that the linker places each symbol's definition where the relocations 
 
 namespace Millipede.Linker
 
-open Millipede.Obj Millipede.Elf
+open Millipede.Obj Millipede.Bytes
+
+/-- A function an executable imports from a shared library of the system. This is data. -/
+structure DynImport where
+  /-- the library, as the system's loader finds it -/
+  library : String
+  /-- the function's symbol, which the program calls -/
+  symbol : String
+  deriving DecidableEq, Repr, Inhabited
 
 /-- What the linker is asked to produce. This is data. -/
 structure LinkOptions where
@@ -42,6 +50,15 @@ structure LinkOptions where
   base : Nat := 0x400000
   /-- the machine every object must be for, which the image is for -/
   machine : Machine := .x86_64
+  /-- the size of the pages each kind of section starts on, so that it is mapped with its own
+  permissions -/
+  pageSize : Nat := 4096
+  /-- the functions the executable imports from the system's shared libraries, which
+  `linkImports` links through thunks -/
+  imports : List DynImport := []
+  /-- objects of the system's runtime, which `linkImports` links after the thunks and before the
+  program's objects -/
+  prelude : List Object := []
 
 /-! ## Checking objects -/
 
@@ -144,19 +161,19 @@ structure KindRun where
 /-- The order of the kinds in an image. -/
 def kindOrder : List SectionKind := [.text, .rodata, .data, .bss]
 
-/-- Lay out the sections kind by kind from `pos`, each kind from a fresh page. -/
-def layoutRuns (refs : List SectionRef) (pos : Nat) : List SectionKind → List KindRun
+/-- Lay out the sections kind by kind from `pos`, each kind from a fresh page of `page` bytes. -/
+def layoutRuns (refs : List SectionRef) (page pos : Nat) : List SectionKind → List KindRun
   | [] => []
   | kind :: rest =>
-    let start : Nat := alignUp pos pageSize
+    let start : Nat := alignUp pos page
     let placed : List Placed := placeRun start (refs.filter fun ref => ref.sec.kind = kind)
     let stop : Nat := runEnd start placed
-    { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs stop rest
+    { kind := kind, start := start, placed := placed, stop := stop } :: layoutRuns refs page stop rest
 
 /-- The layout of the sections of `objects` that `link` makes with `opts`: kind by kind from the
 base address. -/
 def imageLayout (objects : List Object) (opts : LinkOptions) : List KindRun :=
-  layoutRuns (sectionRefs objects) opts.base kindOrder
+  layoutRuns (sectionRefs objects) opts.pageSize opts.base kindOrder
 
 /-- The address given to a section of an object. -/
 def sectionAddress (runs : List KindRun) (object index : Nat) : Option Nat :=
@@ -404,5 +421,63 @@ def link (objects : List Object) (opts : LinkOptions) : Except String Image := d
       throw "an object is not for the machine the program is linked for"
     pure { segments := segments.filterMap id, entry := ex.addr,
            positionIndependent := opts.positionIndependent, machine := opts.machine }
+
+/-! ## Imports from shared libraries -/
+
+/-- The code of a thunk on a machine, which jumps to the address held in a word, with the offset
+and addend of the relative relocation that reaches the word. This is data. -/
+structure Thunk where
+  /-- the thunk's bytes, with zero where the relocation's field is -/
+  bytes : List UInt8
+  /-- the offset of the field of a `pc32` relocation against the word -/
+  field : Nat
+  /-- the relocation's addend -/
+  addend : Int
+
+/-- The thunk of a machine: on x86-64 `jmp [rip + disp32]`, and on AArch64 `adr x16`, `ldrsw x17`,
+`add x16, x16, x17`, `ldr x16, [x16]` and `br x16` with the word's offset from the thunk's last
+four bytes there. RISC-V has none, since no RISC-V system needs imports. -/
+def thunkOf : Machine → Option Thunk
+  | .x86_64 => some { bytes := [0xFF, 0x25, 0, 0, 0, 0, 0xCC, 0xCC], field := 2, addend := -4 }
+  | .aarch64 => some
+    { bytes := le 4 0x100000B0 ++ le 4 0xB9800211 ++ le 4 0x8B110210 ++ le 4 0xF9400210 ++
+        le 4 0xD61F0200 ++ le 4 0, field := 20, addend := 0 }
+  | .riscv64 => none
+
+/-- The local symbol of the word of the `index`-th import. -/
+def slotName (index : Nat) : String := "slot." ++ toString index
+
+/-- The object of the thunks of `imports`: a `.text` section with one thunk per import, defining
+the import's symbol, and a `.data` section with one word per import, which the thunk reads. -/
+def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) : Object :=
+  let count : Nat := imports.length
+  { sections :=
+      [{ name := ".text", kind := .text, align := 8,
+         bytes := (List.replicate count thunk.bytes).flatten },
+       { name := ".data", kind := .data, align := 8, bytes := zeros (8 * count) }],
+    symbols := imports.zipIdx.map (fun (imp, i) =>
+        { name := imp.symbol, def? := some (0, i * thunk.bytes.length), global := true,
+          size := thunk.bytes.length }) ++
+      (List.range count).map fun i => { name := slotName i, def? := some (1, 8 * i), global := false },
+    relocs := (List.range count).map fun i =>
+      { sectionIdx := 0, offset := i * thunk.bytes.length + thunk.field, symbol := count + i,
+        kind := .pc32, addend := thunk.addend },
+    machine }
+
+/-- Link objects in order into an image that imports `opts.imports` from shared libraries: the
+object of the thunks first, then the runtime's objects `opts.prelude`, then `objects`, so that a
+call of an imported function reaches its thunk. Without imports this is `link`. -/
+def linkImports (objects : List Object) (opts : LinkOptions) : Except String Image := do
+  if opts.imports.isEmpty then return ← link (opts.prelude ++ objects) opts
+  let some thunk := thunkOf opts.machine | throw "link: the machine cannot import functions"
+  let thunks : Object := importObject opts.machine thunk opts.imports
+  let all : List Object := thunks :: opts.prelude ++ objects
+  let image ← link all opts
+  let runs : List KindRun := imageLayout all opts
+  let some code := sectionAddress runs 0 0 | throw "link: the thunks are not placed"
+  let some slots := sectionAddress runs 0 1 | throw "link: the slots are not placed"
+  return { image with imports := opts.imports.zipIdx.map fun (imp, i) =>
+    { library := imp.library, symbol := imp.symbol, thunk := code + i * thunk.bytes.length,
+      slot := slots + 8 * i } }
 
 end Millipede.Linker

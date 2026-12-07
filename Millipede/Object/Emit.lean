@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Object.Read
+public import Millipede.Object.ElfLoad
 public import Millipede.Object.Link
 public import Millipede.Object.Ledger
 
 /-!
 # Writing objects and executables
 
-Reading and writing a module's ELF relocatable file and a program's executable, for `mp emit` and
+Reading and writing a module's relocatable file and a program's executable, for `mp emit` and
 `millipede-link`.
 -/
 
@@ -17,13 +17,15 @@ namespace Millipede.Emit
 
 open Millipede.Obj
 
-/-- Write an object as an ELF relocatable file. -/
-def writeObjectFile (path : System.FilePath) (obj : Object) : IO Unit :=
-  IO.FS.writeBinFile path (Elf.writeRelocatable obj)
+/-- Write an object as a relocatable file of a format, ELF unless another is given. -/
+def writeObjectFile (path : System.FilePath) (obj : Object)
+    (format : ObjectFormat := .elf obj.machine) : IO Unit :=
+  IO.FS.writeBinFile path ⟨(format.writeObject obj).toArray⟩
 
-/-- Read an ELF relocatable file as an object. -/
-def readObjectFile (path : System.FilePath) : IO Object := do
-  match Reader.readRelocatable (← IO.FS.readBinFile path).toList with
+/-- Read a relocatable file of a format, ELF unless another is given, as an object. -/
+def readObjectFile (path : System.FilePath) (format : ObjectFormat := .elf .x86_64) :
+    IO Object := do
+  match format.readObject (← IO.FS.readBinFile path).toList with
   | .ok obj => pure obj
   | .error message => throw (IO.userError s!"{path}: {message}")
 

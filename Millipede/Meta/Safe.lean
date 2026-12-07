@@ -73,7 +73,7 @@ def calleeLemmas : Array Name :=
     ``Millipede.Safe.exists_toNat_u64, ``Millipede.Safe.exists_toNat_u64', ``List.cons.injEq,
     ``Millipede.Core.Val.scalar.injEq,
     ``List.isEmpty_iff, ``Bool.and_eq_true, ``decide_eq_true_eq, ``beq_iff_eq,
-    ``Millipede.Safe.toNat_lt_u64, ``Nat.mod_lt]
+    ``Millipede.Safe.toNat_lt_u64, ``Nat.mod_lt, ``Millipede.Effect.spec, ``Prod.exists]
 
 /-- The first call `env sym args world` of the environment `env` in the goal, whose arguments are
 not bound variables, with its symbol. -/
@@ -291,13 +291,13 @@ elab "mp_safe " safeGoal:ident coreSpec:ident sig:ident specs:ident core:ident b
     intro __mp_width __mp_setting
     obtain ⟨$env:ident, __mp_oracle, $meets:ident, __mp_args, __mp_world, __mp_admits,
       __mp_pre⟩ := __mp_setting
-    simp only [$coreSpec:ident] at __mp_pre)))
+    simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at __mp_pre)))
   splitHyps
   evalTactic (← `(tactic| (
     try subst_vars
     simp only [Millipede.Core.Fn.Setting.ctx, $core:ident, $body:ident]
     -- the arguments are admitted, which a callee passed one of them by reference relies on
-    simp only [$coreSpec:ident, $sig:ident] at __mp_admits)))
+    simp only [$coreSpec:ident, Millipede.Effect.spec, $sig:ident] at __mp_admits)))
   let mut left := []
   for g in ← getGoals do
     setGoals [g]

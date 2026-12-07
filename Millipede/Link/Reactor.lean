@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.Stub
 public import Millipede.Link.CoreChain
-public import Millipede.Object.LoaderProofs
+public import Millipede.Object.ElfReadProofs
 
 /-!
 # The reactor simulated by the machine
@@ -214,27 +214,13 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
 
 /-! ## What the loader gives -/
 
-/-- When the loader loads a file, the top of the stack is aligned to 16 bytes and above the
-stack's size, the stack lies above the first page and below `2^47`, `rsp` starts at its top, and
-the stack region may be written. -/
-theorem load_stack {machine : Obj.Machine} {config : Loader.LoadConfig} {file : List UInt8}
-    {loaded : Loader.Loaded} (loads : Loader.load machine config file = .ok loaded) :
-    config.stackTop % 16 = 0 ∧ config.stackSize ≤ config.stackTop ∧
-      (4096 ≤ config.stackTop - config.stackSize ∧ config.stackTop ≤ 2 ^ 47) ∧
-      loaded.stackPointer = config.stackTop ∧
-      loaded.memory.writable (config.stackTop - config.stackSize) config.stackSize = true := by
-  have shape := Loader.load_ok loads
-  unfold Loader.load at loads
-  simp only [Loader.ite_eq_ok, Loader.bind_eq_ok, Loader.throw_eq_ok, false_and, exists_false,
-    and_false, false_or] at loads
-  obtain ⟨-, -, -, -, -, -, -, -, sized, aligned, low, high, -, -⟩ := loads
-  simp only [Elf.pageSize, Nat.not_lt] at low high
-  refine ⟨by omega, by omega, ⟨low, high⟩, by rw [shape], ?_⟩
-  rw [shape]
-  simp only [Memory.writable, List.all_eq_true, List.mem_range, List.any_eq_true, List.mem_map,
-    List.mem_append, List.mem_singleton]
-  intro i lt
-  exact ⟨_, ⟨_, Or.inr rfl, rfl⟩, by simp [Region.contains]; omega⟩
+/-- When the loader of x86-64 Linux loads a file, the top of the stack is aligned to 16 bytes and
+above the stack's size, the stack lies above the first page and below `2^47`, `rsp` starts at its
+top, and the stack region may be written, as every verified object format's loader guarantees. -/
+theorem load_stack {config : Loader.LoadConfig} {file : List UInt8} {loaded : Loader.Loaded}
+    (loads : X64.linux.toolchain.objectFormat.load config file = .ok loaded) :
+    Loader.StackPlaced 0 config loaded :=
+  (ObjectFormat.elf_verified .x86_64).loadStack config file loaded loads
 
 /-! ## Runs and the reactor's cut -/
 
