@@ -3,6 +3,7 @@ module
 public import Millipede.Compile.LowerSimStore
 public import Millipede.Compile.LowerSimLayout
 import Millipede.Meta.ProofTactics
+import Millipede.Core.SemProofs
 
 /-!
 # Copying a value to a destination
@@ -28,16 +29,9 @@ open Millipede.Core
 /-- The bytes of a number below a word depend only on the number modulo the word. -/
 theorem natBytes_mod (x count : Nat) (small : count ≤ 8) :
     Memory.natBytes (x % 2 ^ 64) count = Memory.natBytes x count := by
-  simp only [Memory.natBytes]
-  apply List.map_congr_left
-  intro i mem
-  simp only [List.mem_range] at mem
-  apply UInt8.toNat_inj.1
-  simp only [UInt8.toNat_ofNat']
-  have pow : 2 ^ 64 = 256 ^ i * 256 ^ (8 - i) := by
-    rw [← Nat.pow_add, show i + (8 - i) = 8 by omega]
-  rw [pow, Nat.mod_mul_right_div_self, Nat.mod_mod_of_dvd _ (show 2 ^ 8 ∣ 256 ^ (8 - i) from
-    ⟨256 ^ (8 - i - 1), by rw [← Nat.pow_succ']; congr 1; omega⟩)]
+  have dvd : 256 ^ count ∣ 2 ^ 64 :=
+    ⟨256 ^ (8 - count), by rw [← Nat.pow_add, Nat.add_sub_cancel' small]⟩
+  rw [← Memory.natBytes_mod, Nat.mod_mod_of_dvd _ dvd, Memory.natBytes_mod]
 
 /-- A word-held value's bytes in memory are the little-endian bytes of its word. -/
 theorem encodeIn_word {width : Width} {homeOf : Path → Option PathHome} {ty : Ty} {v : Val}
@@ -419,18 +413,6 @@ theorem selAddr_sameTy {width : Width} : ∀ (s₁ s₂ : List Nat) {ty : Ty} {a
       simp only at *
       omega
 
-/-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
-home. -/
-theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) :
-    ∃ ty₀ base, cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
-      selAddr width ty₀ base path.sel = some (home.addr, home.ty) := by
-  unfold homeIn pathHome at h
-  split at h
-  · obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨_, _, ‹_›, hsel⟩
-  · simp at h
-
 /-- The homes of two paths of one type, one of which may be written, are the same bytes or
 share none: in different cells by `CellsApart`, in one cell by `selAddr_sameTy`. -/
 theorem Inv.homesApart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -466,22 +448,9 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
       base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width ∧
       sizeOf home.ty ≤ sizeOf ty₀ := by
-  unfold homeIn pathHome at h
-  split at h
-  · next ty₀ base writable hcell =>
-    obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
-    obtain ⟨lt, hidx⟩ := cellAt_index hcell
-    obtain ⟨bytes, enc, -⟩ := inv.cells.2 _ _ _ hidx
-      (List.getElem?_eq_getElem (by have := inv.cells.1; omega))
-    obtain ⟨part, partBytes, pre, post, -, penc, split, paddr, -⟩ :=
-      Ty.encodeIn_set path.sel ty₀ _ bytes base found enc hsel
-    have blen := Ty.encodeIn_length width _ ty₀ _ bytes enc
-    have plen := Ty.encodeIn_length width _ found.2 part partBytes penc
-    have whole : pre.length + partBytes.length + post.length = bytes.length := by
-      simp [split, Nat.add_assoc]
-    exact ⟨_, ty₀, base, hidx, by simp only; omega, by simp only; omega,
-      selAddr_sizeOf _ _ _ _ hsel⟩
-  · simp at h
+  obtain ⟨ty₀, base, cell, sel⟩ := homeIn_cell h
+  have := selAddr_within width _ _ _ _ _ sel
+  exact ⟨_, ty₀, base, (cellAt_index cell).2, this.1, this.2, selAddr_sizeOf _ _ _ _ sel⟩
 
 /-- A destination in memory does not wrap and its bytes may be written. -/
 theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -723,46 +692,42 @@ theorem wordToBytes_reaches {w : Nat} {ctx : Flat.Ctx w} {alloc after : Alloc}
   obtain ⟨t, a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := lowered
   generalize hbase : (st.frame.slots dst).toNat + offset = base at fits writable ⊢
   generalize hx : (word.eval st.frame).toNat = x
-  let P : List (Nat × Flat.Width) → Flat.State 64 → Prop := fun done st' => OnlyFresh alloc
-    { st with mem := st.mem.writeBytes base (Memory.natBytes x (covered done)) } st'
-  have step : ∀ done p rest mid, done ++ p :: rest = pieces size → P done mid →
-      ∃ st', Reaches ctx (seqs [.bin alloc.nextSlot .shr word (.imm (8 * p.1)),
-          .store p.2 (.slot dst) (offset + p.1) (.slot alloc.nextSlot)]) mid st' ∧
-        P (done ++ [p]) st' := by
-    rintro done ⟨o, width⟩ rest mid split fresh
-    obtain ⟨at_, inside, grown⟩ := pieces_at split
-    dsimp only at at_ inside grown ⊢
-    have widthPos := Width.bytes_pos width
-    have wordSame : word.eval mid.frame = word.eval st.frame := by
-      cases word with
-      | slot n => simpa [Flat.Operand.eval] using fresh.slots n (wordLt n rfl)
-      | imm _ => rfl
-    let frame' := mid.frame.set alloc.nextSlot
-      (Flat.BinOp.eval .shr (word.eval mid.frame) (BitVec.ofNat 64 (8 * o)))
-    have dstSame : frame'.slots dst = st.frame.slots dst := by
-      simpa [frame', Nat.ne_of_lt dstLt] using fresh.slots dst dstLt
-    have stored := Reaches.store (ctx := ctx) (width := width) (base := .slot dst)
-      (offset := offset + o) (src := .slot alloc.nextSlot) (addr := base + o)
-      (st := { mid with frame := frame' })
-      (by rw [← hbase, Nat.add_assoc]
-          exact effectiveAddr_ofNat (by omega) (by simp [Flat.Operand.eval, dstSame]))
-      (by simpa [fresh.mem] using writable_within writable (start := o) (by omega))
-    refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) stored,
-      ⟨fun n lt => ?_, fresh.dataAddr, ?_, fresh.world, fresh.cost⟩⟩
-    · simpa [frame', Nat.ne_of_lt lt] using fresh.slots n lt
-    · -- the piece's bytes are the next bytes of the number
-      have shifted : (Flat.BinOp.eval .shr (word.eval st.frame) (BitVec.ofNat 64 (8 * o))).toNat =
-          x / 256 ^ o := by
-        simp only [Flat.BinOp.eval, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, hx,
-          Nat.shiftRight_eq_div_pow]
-        rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), Nat.pow_mul]
-      have append := writeBytes_append st.mem base (Memory.natBytes x o)
-        (Memory.natBytes (x / 256 ^ o) width.bytes)
-      simp only [Memory.natBytes_length] at append
-      simp only [fresh.mem, Memory.writeNat, Operand.eval_slot, frame', Frame.set_slots,
-        ↓reduceIte, wordSame, shifted, grown, ← at_, append, ← natBytes_add]
-  obtain ⟨st', run, done⟩ := Reaches.flatMap (ctx := ctx) _ (pieces size) P step
-    (st := st) (by simpa [P, covered, Memory.natBytes, writeBytes_nil] using OnlyFresh.refl _ _)
-  exact ⟨st', run, by simpa [P, covered_pieces] using done⟩
+  -- after the pieces up to offset `c`, the first `c` bytes of the number are written
+  exact Reaches.pieces (ctx := ctx) (size := size)
+    (fun p => [.bin alloc.nextSlot .shr word (.imm (8 * p.1)),
+      .store p.2 (.slot dst) (offset + p.1) (.slot alloc.nextSlot)])
+    (fun c st' => OnlyFresh alloc
+      { st with mem := st.mem.writeBytes base (Memory.natBytes x c) } st')
+    (fun o width mid inside fresh => by
+      have widthPos := Width.bytes_pos width
+      have wordSame : word.eval mid.frame = word.eval st.frame := by
+        cases word with
+        | slot n => simpa [Flat.Operand.eval] using fresh.slots n (wordLt n rfl)
+        | imm _ => rfl
+      let frame' := mid.frame.set alloc.nextSlot
+        (Flat.BinOp.eval .shr (word.eval mid.frame) (BitVec.ofNat 64 (8 * o)))
+      have dstSame : frame'.slots dst = st.frame.slots dst := by
+        simpa [frame', Nat.ne_of_lt dstLt] using fresh.slots dst dstLt
+      have stored := Reaches.store (ctx := ctx) (width := width) (base := .slot dst)
+        (offset := offset + o) (src := .slot alloc.nextSlot) (addr := base + o)
+        (st := { mid with frame := frame' })
+        (by rw [← hbase, Nat.add_assoc]
+            exact effectiveAddr_ofNat (by omega) (by simp [Flat.Operand.eval, dstSame]))
+        (by simpa [fresh.mem] using writable_within writable (start := o) (by omega))
+      refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) stored,
+        ⟨fun n lt => ?_, fresh.dataAddr, ?_, fresh.world, fresh.cost⟩⟩
+      · simpa [frame', Nat.ne_of_lt lt] using fresh.slots n lt
+      · -- the piece's bytes are the next bytes of the number
+        have shifted : (Flat.BinOp.eval .shr (word.eval st.frame) (BitVec.ofNat 64 (8 * o))).toNat =
+            x / 256 ^ o := by
+          simp only [Flat.BinOp.eval, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, hx,
+            Nat.shiftRight_eq_div_pow]
+          rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), Nat.pow_mul]
+        have append := writeBytes_append st.mem base (Memory.natBytes x o)
+          (Memory.natBytes (x / 256 ^ o) width.bytes)
+        simp only [Memory.natBytes_length] at append
+        simp only [fresh.mem, Memory.writeNat, Operand.eval_slot, frame', Frame.set_slots,
+          ↓reduceIte, wordSame, shifted, append, ← natBytes_add])
+    (by simpa [Memory.natBytes, writeBytes_nil] using OnlyFresh.refl _ _)
 
 end Millipede.Lower.Sim

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimWindow
+import Millipede.Compile.LowerSimLayout
 
 /-!
 # Paths into cells in the simulation of lower
@@ -45,6 +46,18 @@ theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.len
     st.cellAt level = st.cells[st.cells.length - 1 - level]? := by
   simp [State.cellAt, lt]
 
+/-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
+home. -/
+theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Path}
+    {home : PathHome} (h : homeIn run scope path = some home) :
+    ∃ ty₀ base, cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
+      selAddr width ty₀ base path.sel = some (home.addr, home.ty) := by
+  unfold homeIn pathHome at h
+  split at h
+  · obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact ⟨_, _, ‹_›, hsel⟩
+  · simp at h
+
 /-- A path whose home `homeIn` finds has a value in a state that `Inv` relates, of the home's
 type, whose bytes memory holds at the home's address, and the home's bytes end below
 `2 ^ bits`. The value is the part of the root cell's value at the path's selectors, which
@@ -54,32 +67,20 @@ theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc :
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) :
     home.addr + home.ty.size width ≤ 2 ^ width.bits ∧ ∃ v, st.get path = some v ∧
       Holds width (homeIn run scope) fst ⟨home.ty, .mem home.addr, home.writable⟩ v := by
-  unfold homeIn pathHome at h
-  split at h
-  · next ty addr writable hcell =>
-    simp only [Option.map_eq_some_iff] at h
-    obtain ⟨found, hsel, rfl⟩ := h
-    obtain ⟨lt, hidx⟩ := cellAt_index hcell
-    have len := inv.cells.1
-    obtain ⟨v₀, hv₀⟩ : ∃ v₀, st.cells[st.cells.length - 1 - path.root]? = some v₀ :=
-      ⟨_, List.getElem?_eq_getElem (by omega)⟩
-    have holds := inv.cells.2 _ _ _ (by rw [len]; exact hidx) hv₀
-    simp only [Holds] at holds
-    obtain ⟨bytes, enc, read⟩ := holds
-    obtain ⟨part, partBytes, pre, post, get, penc, split, paddr, -⟩ :=
-      Ty.encodeIn_set path.sel ty v₀ bytes addr found enc hsel
-    have span := (inv.spans _ (List.mem_of_getElem? hidx) ⟨addr, ty.size width, writable⟩
-      (by simp [Cell.span])).1
-    have blen := Ty.encodeIn_length width _ ty v₀ bytes enc
-    have plen := Ty.encodeIn_length width _ found.2 part partBytes penc
-    have whole : pre.length + partBytes.length + post.length = bytes.length := by
-      simp [split, Nat.add_assoc]
-    refine ⟨show found.1 + found.2.size width ≤ _ by simp only at span; omega,
-      part, ?_, partBytes, penc, ?_⟩
-    · simp only [State.get, State.cellAt_index (show path.root < st.cells.length by omega), hv₀,
-        get]
-    · rw [← paddr]
-      exact readBytes_part (split ▸ read)
-  · simp at h
+  obtain ⟨ty, addr, hcell, hsel⟩ := homeIn_cell h
+  obtain ⟨lt, hidx⟩ := cellAt_index hcell
+  have len := inv.cells.1
+  obtain ⟨v₀, hv₀⟩ : ∃ v₀, st.cells[st.cells.length - 1 - path.root]? = some v₀ :=
+    ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  obtain ⟨bytes, enc, read⟩ := inv.cells.2 _ _ _ (by rw [len]; exact hidx) hv₀
+  obtain ⟨part, partBytes, pre, post, get, penc, split, paddr, -⟩ :=
+    Ty.encodeIn_set path.sel ty v₀ bytes addr _ enc hsel
+  have span := (inv.spans _ (List.mem_of_getElem? hidx) ⟨addr, ty.size width, home.writable⟩
+    (by simp [Cell.span])).1
+  have := selAddr_within width _ _ _ _ _ hsel
+  refine ⟨by simp only at span; omega, part, ?_, partBytes, penc, ?_⟩
+  · simp only [State.get, State.cellAt_index (show path.root < st.cells.length by omega), hv₀, get]
+  · have := readBytes_part (split ▸ read)
+    simp only at paddr; rwa [paddr] at this
 
 end Millipede.Lower.Sim
