@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.A64.SelectCorrect
-public import Millipede.Backend.SelMoves
+public import Millipede.Backend.SelFixed
 
 /-!
 # What one AArch64 instruction does, and the moves
@@ -81,28 +81,8 @@ end MachState
 
 /-! ## Runs that write registers and words -/
 
-/-- Straight code from `state` to `next` that writes the registers `regs` and the words at
-`words`. This is proof-only evidence. -/
-def Runs (code : List Instr) (regs : List Reg) (words : List Nat) (state next : MachState) : Prop :=
-  target.Straight code state next ∧ target.Writes regs words state next
-
-/-- No code writes nothing. -/
-theorem Runs.nil (state : MachState) (regs : List Reg) (words : List Nat) :
-    Runs [] regs words state state :=
-  ⟨.nil _, (SelTarget.Writes.refl (t := target) state).mono (by simp) (by simp)⟩
-
-/-- Two runs one after the other write what each writes. -/
-theorem Runs.append {first second : List Instr} {regs regs' : List Reg} {words words' : List Nat}
-    {state middle next : MachState} (one : Runs first regs words state middle)
-    (two : Runs second regs' words' middle next) :
-    Runs (first ++ second) (regs ++ regs') (words ++ words') state next :=
-  ⟨one.1.append two.1, one.2.trans two.2⟩
-
-/-- A run may be said to write more. -/
-theorem Runs.mono {code : List Instr} {regs regs' : List Reg} {words words' : List Nat}
-    {state next : MachState} (run : Runs code regs words state next) (subRegs : ∀ r ∈ regs, r ∈ regs')
-    (subWords : ∀ w ∈ words, w ∈ words') : Runs code regs' words' state next :=
-  ⟨run.1, run.2.mono subRegs subWords⟩
+/-- Straight code on AArch64 with what it writes. -/
+abbrev Runs := target.Runs
 
 /-- Setting a register writes it. -/
 theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
@@ -146,7 +126,7 @@ theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) : ∀ (count s
         fun shift => .movk dst (chunk word shift) shift) [dst] [] state
       (state.setReg dst (BitVec.ofNat 64 (word % 2 ^ (16 * (shift + count)))))
   | 0, shift, state, held => by
-    rw [Nat.add_zero, MachState.setReg_self held]; exact Runs.nil state _ _
+    rw [Nat.add_zero, MachState.setReg_self held]; exact .nil (t := target) state
   | count + 1, shift, state, held => by
     rw [List.range'_succ, List.filter_cons]
     by_cases zero : chunk word shift = 0
@@ -172,31 +152,6 @@ theorem Runs.movImm {dst : Reg} (notSp : dst ≠ .sp) (state : MachState) (value
   simpa [value] using (first.append rest).mono (by simp) (by simp)
 
 /-! ## Words of the frame -/
-
-/-- Bytes that hold the little-endian bytes of a number read back as the number truncated to
-them. -/
-theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
-    (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
-    mem.readNat addr count = value % 256 ^ count := by
-  induction count generalizing addr value with
-  | zero => simp [Memory.readNat, Nat.mod_one]
-  | succ count ih =>
-    rw [SelTarget.readNat_succ, ih (addr + 1) (value / 256) (fun i lt => by
-        have := holds (i + 1) (by omega)
-        rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
-      show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
-    simp
-    omega
-
-/-- A word written to memory reads back. -/
-theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable addr 8 = true)
-    (value : BitVec 64) : loadWord 64 (mem.writeNat addr 8 value.toNat) 8 addr = some value := by
-  have readable : (mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
-    Memory.readable_of_writable writable
-  have read : (mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
-    rw [readNat_of_bytes _ addr 8 value.toNat fun i lt => by rw [SelTarget.writeNat_bytes]; simp [lt]]
-    exact Nat.mod_eq_of_lt (by have := value.isLt; simpa using this)
-  simp [loadWord, readable, read]
 
 /-- A frame word reads as the eight bytes at `sp` plus its offset. -/
 theorem spotValue_slot (state : MachState) (offset : Nat) :
@@ -255,7 +210,7 @@ theorem Runs.moveToReg {state : MachState} {base : BitVec 64} {size : Nat}
   · by_cases same : dst = s
     · subst same
       simp only [SelTarget.srcValue, SelTarget.spotValue] at held
-      simpa [moveTo, MachState.setReg_self held] using Runs.nil state [dst] []
+      simp only [moveTo, ite_true, MachState.setReg_self held]; exact .nil (t := target) state
     · simp only [SelTarget.srcValue, SelTarget.spotValue] at held
       simpa [moveTo, same] using Runs.setReg (instr := .addImm dst s 0) (state := state)
         (value := value) rfl (by simp [execBasic, held]; rfl) notSp
@@ -278,7 +233,7 @@ theorem Runs.moveToSlot {state : MachState} {base : BitVec 64} {size : Nat}
   rcases src with (s | from_) | imm
   · exact ⟨_, (Runs.strSlot body held fits).1.mono (by simp) (by simp), (Runs.strSlot body held fits).2⟩
   · by_cases same : offset = from_
-    · subst same; exact ⟨state, by simpa [moveTo] using Runs.nil state _ _, held⟩
+    · subst same; exact ⟨state, by simp only [moveTo, ite_true]; exact .nil (t := target) state, held⟩
     · simpa [moveTo, same, scratch1] using viaX17 _ (Runs.ldrSlot body (by decide) held)
   · cases held; exact viaX17 _ (Runs.movImm (by decide) state imm)
 

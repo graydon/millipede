@@ -85,7 +85,7 @@ theorem Runs.toReg {state : MachState} {base : BitVec 64} {size : Nat}
     ∃ next, Runs (toReg scratch src).code [scratch] [] state next ∧
       next.regs (toReg scratch src).reg = some value := by
   rcases src with (r | o) | imm
-  · exact ⟨state, Runs.nil .., held⟩
+  · exact ⟨state, .nil (t := target) state, held⟩
   all_goals exact ⟨_, Runs.moveToReg body notSp held, by simp [A64.toReg]⟩
 
 /-- A source that names no register code writes keeps its word, when the code keeps `sp` and
@@ -230,7 +230,7 @@ theorem Runs.address {state : MachState} (width : Width) {base : Reg} {a : BitVe
       at_.base ≠ .x17 := by
   simp only [addressFor]
   split
-  · exact ⟨state, a, Runs.nil .., held.1, rfl, held.2.1, held.2.2⟩
+  · exact ⟨state, a, .nil (t := target) state, held.1, rfl, held.2.1, held.2.2⟩
   split
   · exact ⟨_, a + BitVec.ofNat 64 offset, (Runs.setReg (instr := .addImm scratch0 base offset) (state := state)
       (value := a + BitVec.ofNat 64 offset) rfl (by simp [execBasic, held.1]; rfl) (by decide)).mono
@@ -442,7 +442,7 @@ theorem frameAddr_runs : ∀ (ctx : SelCtx) pc base state dst total code,
         (BitVec.ofNat 64 (base.toNat + total)) state := by
     unfold selectFrameAddr
     split
-    · simpa using Computes.of_result body ok ⟨Runs.nil state [] [], by simp⟩
+    · simpa using Computes.of_result body ok ⟨.nil (t := target) (regs := []) state, by simp⟩
         ⟨rfl, by simp [execBasic, show state.regs .sp = some base from body.sp, sum]; rfl⟩
     · let loaded := state.setReg scratch1 (BitVec.ofNat 64 total)
       have frame := Runs.setReg (instr := .addImm (resultReg (ctx.spot dst)) .sp 0)

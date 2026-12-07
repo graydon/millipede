@@ -68,13 +68,13 @@ theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t
   have ok : ToRegOk scratch scratch := by unfold ToRegOk; rcases scratchOk with rfl | rfl <;> decide
   rcases src with (r | o) | v
   · have ok : r ∈ regConv.allocatable := regOk r rfl
-    exact ⟨state, (Runs.nil state).mono (by simp) (by simp), holds, by
+    exact ⟨state, .nil state, holds, by
       simp only [toReg, ToRegOk]; refine ⟨?_, ?_, .inr ?_⟩ <;> revert ok <;> cases r <;> decide⟩
   · obtain ⟨next, run, loaded⟩ := loadSlot_runs notZero notSp holds
     exact ⟨next, by simpa [toReg, moveTo] using run, by simpa [toReg] using loaded, ok⟩
   · cases holds
     by_cases zero : wordOf v = 0
-    · have run := (Runs.nil state).mono (regs' := [.t4, scratch]) (words' := []) (by simp) (by simp)
+    · have run : Runs [] [.t4, scratch] [] state state := .nil state
       refine ⟨state, by simpa [toReg, zero] using run, ?_, by simp [toReg, zero, ToRegOk]⟩
       simp only [toReg, zero, ↓reduceIte, MachState.get_zero, Option.some.injEq]
       apply BitVec.eq_of_toNat_eq; simp only [wordOf] at zero; simp [zero]
