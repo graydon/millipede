@@ -607,6 +607,11 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       have : ctx.frame.spillOffset n' = (t.frameOf image.fn).spillOffset n' := rfl
       rw [wordAt_addr _ (by omega)]; omega
 
+/-- Whether a Lin instruction calls a symbol or the system. -/
+def instrCalls {L : Type} : Lin.Instr L → Bool
+  | .call .. | .syscall .. => true
+  | _ => false
+
 /-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
 agrees with Lin's state at a call or a system call, at the address of its pattern, the machine
 runs to the address of the next pattern in a state that agrees with Lin's state after the call,
@@ -614,14 +619,13 @@ or ends the process at an `exit` whose events begin Lin's. -/
 theorem select_call {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach)
-    (kind : (image.fn.code[lin.pc]?).any (fun instr => instr matches .call .. | .syscall ..) =
-      true) :
+    (kind : (image.fn.code[lin.pc]?).any instrCalls = true) :
     ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
   cases hget : image.fn.code[lin.pc]? with
   | none => simp [hget] at kind
   | some instr =>
     rw [hget] at kind
-    cases instr <;> simp at kind
+    cases instr <;> simp [instrCalls] at kind
     case call => exact call_pattern laws patterns at_ hget
     case syscall => exact syscall_pattern laws patterns at_ hget
 
