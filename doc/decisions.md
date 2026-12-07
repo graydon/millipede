@@ -621,12 +621,23 @@ do what a C compiler would do, and preserve modularity.
   | 20 `if`s | not measured | 6.9 s | 0.48 s |
   | 40 statements without `if`s | 7.6 s, of which `f.spec` 1.2 s | 7.6 s | 1.2 s |
 
-  The examples, the libraries and the tests prove the same theorems as before, in the same time.
-  A function with effects still has `vcgen` split each `if`, because its calls of the world are
-  read with triples that the hypothesis does not give to `grind`. A specification that does not
-  hold, such as one whose checked addition can overflow, still fails slowly, since `grind` searches
-  the paths until `mp.proofHeartbeats` runs out, for `f.spec` and again for the triple of
-  `f.safe`: 25 s for a function with 5 `if`s and 62 s with 10, against 28 s and 83 s before.
+  The examples, the libraries and the tests prove the same theorems as before, in the same time,
+  and `Tests/MetaJoin` proves a function of twelve `if`s and one that calls a function in a branch.
+  `grind` leaves its proofs in place, because an auxiliary theorem of its proof would state the
+  hypothesis, which names the callee, and `checkSealed` refuses a statement about another function.
+- A function with effects gets the same rule, and each triple of a call of the world in
+  `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
+  precondition holds. Its normal form is still the one in `do` notation, which copies the rest of
+  the body into both branches of an `if`, so the rule finds no `if` to join until the typed terms
+  cover effects, and the specification of a function with an extern call in each of its `if`s
+  takes 0.13 s with 2 `if`s and 1.8 s with 5, before and after.
+- A specification that does not hold fails at the first condition `grind` cannot prove, which the
+  message shows, because the tactic of `f.spec` runs without error recovery and so stops there.
+  `f.safe` of a function without an `ensures` clause is not tried from the triple that the
+  normal form gives a result, which is then `f.spec` itself. A function of words whose checked
+  addition can overflow takes 4.6 s with 5 `if`s and 5.0 s with 10, against 28 s and 83 s
+  before, when `grind` tried every condition until `mp.proofHeartbeats` ran out, for `f.spec`
+  and again for the triple.
 
 ## Effects and traces
 

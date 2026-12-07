@@ -318,16 +318,26 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
 world, with the tactics that make them: for each effectful callee `g` among `callees`, the triple
 `Effect.call_triple` of a call of `g` in the normal form, from the fact that the run's environment
-meets `g.coreSpec`. -/
+meets `g.coreSpec`. Each triple also gives a fact for `grind`, last, that a result of the call
+meets the triple's postcondition where its precondition holds, which reads the hypothesis of
+`Spec.bind_ite` as `joinFacts` does. -/
 def effectHyps (info : FnDecl) (callees : List Name) :
     TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.simpLemma) ×
-      Array Ident) := do
+      Array Ident × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
   let env ← getEnv
   let mut setup := #[]
   let mut hyps := #[]
   let mut externs := #[]
+  let mut facts := #[]
   for c in callees.eraseDups do
     let some g := findFn? env c | continue
+    let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+    let fact (hyp : Ident) : TermElabM (TSyntax `tactic × TSyntax ``Lean.Parser.Tactic.grindParam) :=
+      do
+      let d := mkIdent (hyp.getId.appendAfter "_post")
+      return (← `(tactic| have $d := fun $ys* __mp_w __mp_a __mp_hx __mp_hp =>
+          Millipede.Triple.post_of_eq_some __mp_a ($hyp $ys* __mp_w) (fun _ => __mp_hp) __mp_hx),
+        ← `(Lean.Parser.Tactic.grindParam| → ($d)))
     if g.extern?.isSome then
       -- an extern's call is read with the triple `mp extern` proved of it, `e.triple`, or else
       -- with `Effect.extern_triple`
@@ -341,10 +351,10 @@ def effectHyps (info : FnDecl) (callees : List Name) :
       setup := setup.push (← `(tactic| have $hyp:ident := $triple))
       hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
       externs := externs.push hyp
+      facts := facts.push (← fact hyp)
       continue
     unless g.effectful && g.generic.isEmpty && g.hasEnsures do continue
     let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
-    let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
     let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do
       `(bracketedBinder| ($y : $(← ty.lean)))
     let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
@@ -381,7 +391,8 @@ def effectHyps (info : FnDecl) (callees : List Name) :
         $tuple __mp_w))
     hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
     externs := externs.push hyp
-  return (setup, hyps, externs)
+    facts := facts.push (← fact hyp)
+  return (setup ++ facts.map (·.1), hyps, externs, facts.map (·.2))
 
 /-- What `grind` needs to read the hypothesis `x = some r` that `Spec.bind_ite` gives about the
 result `r` of an `if` `x`: the checked operations of `f`'s body, unfolded, and for each callee `g`
@@ -411,11 +422,19 @@ def joinFacts (info : FnDecl) (callees : List Name) :
     params := params.push (← `(Lean.Parser.Tactic.grindParam| → ($h)))
   return (haves, params)
 
+/-- `mp_first_error tac` runs `tac` without error recovery, so that `all_goals` and `<;>` in it stop
+at the first goal that fails, with its error, rather than trying the remaining goals. -/
+elab "mp_first_error " tac:tactic : tactic =>
+  withReader ({ · with recover := false }) (Lean.Elab.Tactic.evalTactic tac)
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
-of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. For a
-function without effects, `vcgen` reads each `if` followed by more statements with `Spec.bind_ite`,
-so the conditions grow linearly with the number of `if`s in sequence, and `grind` gets `joinFacts`. -/
+of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. `vcgen`
+reads each `if` followed by more statements with `Spec.bind_ite`, so the conditions grow linearly
+with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of `effectHyps`.
+The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its proofs in
+place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
+result, which `checkSealed` refuses. -/
 def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name) :
     TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
@@ -437,16 +456,18 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       `(fun _ _ $s:ident => ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
   -- an effectful function's calls of the world are read with their triples
-  let (fxSetup, fxHyps, fxIds) ← if info.effectful then effectHyps info callees
-    else pure (#[], #[], #[])
+  let (fxSetup, fxHyps, fxIds, fxFacts) ← if info.effectful then effectHyps info callees
+    else pure (#[], #[], #[], #[])
   let assoc := mkCIdent ``List.append_assoc
   let appendNil := mkCIdent ``List.append_nil
   let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.grindParam| $assoc:ident),
     ← `(Lean.Parser.Tactic.grindParam| $appendNil:ident)]
-  -- a statement after an `if` of a function without effects is verified once, from the `if`'s
-  -- result, rather than once in each branch
-  let vcArgs ← if info.effectful then pure fxHyps
-    else pure #[← `(Lean.Parser.Tactic.simpLemma| Millipede.Spec.bind_ite)]
+  -- a statement after an `if` is verified once, from the `if`'s result, rather than once in each
+  -- branch
+  let vcArgs := fxHyps.push (← `(Lean.Parser.Tactic.simpLemma| Millipede.Spec.bind_ite))
+  let (haves, joinParams) ← joinFacts info callees
+  let lemmas := lemmas ++ joinParams ++ fxFacts
+  let grind ← `(tactic| grind (abstractProof := false) [$lemmas,*])
   let vc ← if loops.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -460,7 +481,7 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray)
     let ctx := mkIdent `__mp_ctx
     let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
-        ← `(tactic| intros)] ++ fxSetup ++
+        ← `(tactic| intros)] ++ fxSetup ++ haves ++
       -- the goals `vcgen` leaves no longer need the triples, which would slow `grind` down
       #[← `(tactic| $vc:tactic)] ++
       -- `vcgen` may meet a loop more than once, on each path to it, and its copies take the
@@ -469,13 +490,12 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
           (try subst_vars) <;> (try simp only [$post:ident, $worldArgs,*] at *) <;>
           (try simp (disch := omega) only [$admitArgs,*] at *) <;>
-          grind [$lemmas,*]))]
-    return ← `(tactic| ($tacs;*))
-  let (haves, joinParams) ← joinFacts info callees
-  let tacs := haves.push (← `(tactic| ($vc <;> grind [$(lemmas ++ joinParams),*])))
+          $grind:tactic))]
+    return ← `(tactic| mp_first_error ($tacs;*))
+  let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
   `(tactic| (intros; first
       | (simp only [$f:ident, $pre:ident, $post:ident]; decide)
-      | ($tacs;*)))
+      | mp_first_error ($tacs;*)))
 
 /-- The names of the parameters of a function as identifiers. -/
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=
@@ -1353,7 +1373,8 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     -- function without effects
     if denoteProved && specProved && info.effectful then
       tacs := tacs.push (← effectSafeTactic info.toFnDecl calleeDecls)
-    if let (true, some triple) := (denoteProved && !info.effectful, triple?) then
+    -- without an `ensures` clause the triple is `f.spec` itself, whose proof has just failed
+    if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
     let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
       `(tactic| first | $acc:tactic | $t:tactic)
