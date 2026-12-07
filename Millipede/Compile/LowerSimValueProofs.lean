@@ -7,7 +7,7 @@ public import Millipede.Compile.LowerScalar
 # Proofs of the simulation of values
 
 A term that computes a value runs code that changes only temporaries, then code that stores
-the value at the destination, which `TermStart.prefixed` and `stored_finish` follow.
+the value at the destination, which `Before.stores` follows.
 -/
 
 @[expose] public section
@@ -38,19 +38,6 @@ theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Ch
   ⟨before.inv.tick 1, ((before.dest ty typed).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
     ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1, before.fits⟩
 
-/-- Code that changes only temporaries keeps what the term starts from, and is a `Prefix`. -/
-theorem TermStart.prefixed {width : Width} {run : Run width} {scope : Scope}
-    {alloc mid after : Alloc} {st : State} {fst fst' : Flat.State width.bits} {ty : Ty}
-    {dest : Dest} {target : Target} (start : TermStart run scope alloc after st fst ty dest target)
-    (fresh : OnlyFresh alloc fst fst') (first : Alloc.Grows alloc mid)
-    (rest : Alloc.Grows mid after) :
-    StoreReady run scope mid st fst' ty dest target ∧
-      Prefix run scope alloc mid (some ty) dest fst fst' := by
-  have keep := start.dest.keep (fresh.keeps (ty := none)) first
-  exact ⟨⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow first), keep.1,
-      Nat.le_trans rest.size start.fits⟩,
-    ⟨fresh.keeps, first, start.inv.allocated, fun _ _ => keep.2⟩⟩
-
 /-- A run that reaches a state from the state after a tick ends there from the state before it. -/
 theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {ty : Option Ty} {dest : Dest} {target : Target} {fst fst' : Flat.State width.bits}
@@ -62,6 +49,29 @@ theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {all
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   obtain ⟨fuel, ran⟩ := (Reaches.tick (ctx := run.flat) fst 1).seq reach
   exact ⟨fuel, by rw [ran]; exact finish.restart rfl rfl⟩
+
+/-- A term whose code after its tick runs code that changes only temporaries, and then code that
+stores its value, finishes normally with the value, as Core's term does. `store` gives the run
+of the whole code after the tick and what it stores, from a destination ready for the value. -/
+theorem Before.stores {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
+    {target : Target} {st : State} {fst fst₁ : Flat.State width.bits} {ty : Ty} {v : Val}
+    {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e target st fst)
+    (typed : chk.ty = some ty) (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
+    (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
+    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest target → ∃ fst₂,
+      Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧
+        Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst (.value v st.tick)
+      (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
+  have start := before.start typed
+  have keep := start.dest.keep (fresh.keeps (ty := none)) grows.1
+  have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest target :=
+    ⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow grows.1), keep.1,
+      Nat.le_trans grows.2.size start.fits⟩
+  obtain ⟨fst₂, reach, stored⟩ := store ready
+  rw [typed]
+  exact finish_after_tick reach ((stored_finish ready stored unit).after
+    ⟨fresh.keeps, grows.1, start.inv.allocated, fun _ _ => keep.2⟩)
 
 /-! ## Atoms -/
 
@@ -87,18 +97,14 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
   obtain ⟨v, value, rfl⟩ := eval
   rw [before.inv.runOk.coreWidth] at value
-  have start := before.start chkTy.symm
   -- the atom's code, then the copy
-  obtain ⟨fst₁, found⟩ := atomSrc_found start.inv srcOk value
-  obtain ⟨ready, pre⟩ := start.prefixed found.fresh (grows_atomSrc _ _ _ _ _ srcOk)
-    (grows_copy _ _ _ _ _ _ _ copyOk)
+  obtain ⟨fst₁, found⟩ := atomSrc_found (before.inv.tick 1) srcOk value
+  rw [← lowCode]
+  refine before.stores chkTy.symm found.fresh ⟨grows_atomSrc _ _ _ _ _ srcOk,
+    grows_copy _ _ _ _ _ _ _ copyOk⟩ (fun unit => (unit ▸ found.holds).unit) fun ready => ?_
   rw [before.inv.scopeWidth] at copyOk
   obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (found.copyReady ready) copyOk
-  have finish := (stored_finish ready stored fun unit => (unit ▸ found.holds).unit).after pre
-  rw [← lowCode, ← chkTy]
-  exact finish_after_tick (found.reach.seq reach) finish
-
-
+  exact ⟨fst₂, found.reach.seq reach, stored⟩
 
 /-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
 theorem Scalar.size_le_64 {width : Width} (bits : width.bits = 64) (s : Scalar) :
@@ -273,22 +279,21 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
-  have start := before.start chkTy
-  have ltx := start.inv.atom_lt (Atom.evalScalar_eval hx)
-  have lty := start.inv.atom_lt (Atom.evalScalar_eval hy)
-  obtain ⟨fst₂, reach, -, operands⟩ := operands_reach start.inv h₁ h₂ hx hy
-  have g₁ := grows_atomOperand _ _ _ _ _ h₁
-  obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans (grows_atomOperand _ _ _ _ _ h₂))
-    (grows_toDest _ _ _ _ _ _ _ h₃)
+  have inv := before.inv.tick 1
+  have ltx := inv.atom_lt (Atom.evalScalar_eval hx)
+  have lty := inv.atom_lt (Atom.evalScalar_eval hy)
+  obtain ⟨fst₂, reach, -, operands⟩ := operands_reach inv h₁ h₂ hx hy
   obtain ⟨vEq, vLt⟩ := BinOp.apply_fits applied ltx lty
   have makes := fun t => binCode_reaches (t := t) (ctx := run.flat) before.inv.runOk.bits
     operands.first operands.second ltx lty applied
   generalize valNumber v = n at vEq vLt makes; subst vEq
+  rw [← lowCode]
+  refine before.stores chkTy operands.fresh ⟨(grows_atomOperand _ _ _ _ _ h₁).trans
+    (grows_atomOperand _ _ _ _ _ h₂), grows_toDest _ _ _ _ _ _ _ h₃⟩ (by simp) fun ready => ?_
   rw [before.inv.scopeWidth] at h₃
   obtain ⟨fst₃, reach₃, stored⟩ := toDest_stored ready (word := n) (v := .scalar (binResult op ty) n)
     (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₃
-  rw [← lowCode, chkTy]
-  exact finish_after_tick (reach c₃ fst₃ reach₃) ((stored_finish ready stored (by simp)).after pre)
+  exact ⟨fst₃, reach c₃ fst₃ reach₃, stored⟩
 
 /-! ## Unary operations -/
 
@@ -375,19 +380,17 @@ theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
   | none => simp [hx] at eval
   | some x =>
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
-  have start := before.start chkTy
   have vx := Atom.evalScalar_eval hx
-  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word start.inv h₁ vx
-  obtain ⟨ready, pre⟩ := start.prefixed fresh (grows_atomOperand _ _ _ _ _ h₁)
-    (grows_toDest _ _ _ _ _ _ _ h₂)
-  obtain ⟨vEq, vLt, makes⟩ :=
-    un_reaches (ctx := run.flat) before.inv.runOk.bits aw (start.inv.atom_lt vx) applied
+  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word (before.inv.tick 1) h₁ vx
+  obtain ⟨vEq, vLt, makes⟩ := un_reaches (ctx := run.flat) before.inv.runOk.bits aw
+    ((before.inv.tick 1).atom_lt vx) applied
   generalize valNumber v = n at vEq vLt makes; subst vEq
+  rw [← lowCode]
+  refine before.stores chkTy fresh ⟨grows_atomOperand _ _ _ _ _ h₁, grows_toDest _ _ _ _ _ _ _ h₂⟩
+    (by simp) fun ready => ?_
   rw [before.inv.scopeWidth] at h₂
   obtain ⟨fst₂, reach₂, stored⟩ := toDest_stored ready (word := n) (v := .scalar (unResult op ty) n)
     (by simp [Ty.admits, vLt]) (by simp [wordOf]) makes h₂
-  rw [← lowCode, chkTy]
-  exact finish_after_tick (Reaches.seq (ctx := run.flat) ⟨fuel, exec₁⟩ reach₂)
-    ((stored_finish ready stored (by simp)).after pre)
+  exact ⟨fst₂, Reaches.seq (ctx := run.flat) ⟨fuel, exec₁⟩ reach₂, stored⟩
 
 end Millipede.Lower.Sim
