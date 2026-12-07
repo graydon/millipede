@@ -163,10 +163,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
   | index, [], classes, vals, passed, ws, ps, pre, h => by
     obtain ⟨classesOk, holds, -, -, extern⟩ := h
     simp only [paramClasses, Except.ok.injEq] at classesOk; subst classesOk
-    cases vals <;> simp only [ArgsHold] at holds
-    subst holds
-    cases passed <;> simp only [externParams, Option.some.injEq, reduceCtorEq] at extern
-    subst extern
+    cases vals <;> cases passed <;> simp_all [ArgsHold, externParams]
     refine ⟨fun _ _ => rfl, rfl, rfl, by simp [sliceSlots], fun out written mem' h _ _ => ?_⟩
     simp only [externFinals, Option.some.injEq] at h; subst h; rfl
   | index, ty :: tys, classes, vals, passed, ws, ps, pre, h => by
@@ -201,9 +198,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
       simp only [paramView, enc', beq_iff_eq] at view
       have b'len := (Layout.roundTrip width _ _ _ enc').1
       have wEq : w = Layout.bytesToNat b' := by
-        have := bytesToNat_lt b
-        rw [← view.1, Nat.mod_eq_of_lt]
-        rw [take1, Nat.pow_mul]; simpa [blen] using this
+        rw [← view.1, Nat.mod_eq_of_lt (by simpa [take1, Nat.pow_mul, blen] using bytesToNat_lt b)]
       have words : scalarWords width b' = [w] := by
         simp [scalarWords, b'len, Ty.size, Ty.shape, small, bytes8, wEq]
       have slots : sliceSlots pre.length (.scalar s :: tys) (.word (s.bytes width) :: classes) =
@@ -412,29 +407,25 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
     cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [ho] at this
     exact ⟨_, rfl, this⟩
   have one : (S.filter (·.2)).length ≤ 1 := by
-    have := congrArg List.length outputEq
-    simp only [List.length_map] at this
-    rw [← this]; cases (run.flat.syscalls.buffers number ws).output <;> simp
+    rw [← List.length_map (f := fun s => (s.1, ws.getD (s.1 + 1) 0)), ← outputEq]
+    cases (run.flat.syscalls.buffers number ws).output <;> simp
   have addrs : ∀ x, x ∈ (run.flat.syscalls.buffers number ws).addrArgs ↔ x ∈ S.map Prod.fst := by
     intro x
     have e₁ := congrArg (List.map Prod.fst) inputsEq
     have e₂ := congrArg (List.map Prod.fst) outputEq
     simp only [List.map_map, Function.comp_def] at e₁ e₂
     simp only [SyscallBuffers.addrArgs, SyscallBuffers.writes, noMore, List.append_nil,
-      List.mem_append]
-    rw [e₁, e₂]
-    simp only [List.mem_map, List.mem_filter]
+      List.mem_append, e₁, e₂, List.mem_map, List.mem_filter]
     grind
   have outputIn : ∀ buf, (run.flat.syscalls.buffers number ws).output = some buf → ∃ s ∈ S,
       s.2 = true ∧ s.1 = buf.addrArg ∧ ws.getD (s.1 + 1) 0 = buf.len := fun buf h => by
     simpa [outputEq] using List.mem_map_of_mem (f := fun b => (b.addrArg, b.len))
       (show buf ∈ (run.flat.syscalls.buffers number ws).output.toList by simp [h])
   -- so the call is not stuck, records Core's event and reads Core's bytes
-  have argNats : (ws.map (BitVec.ofNat width.bits)).map BitVec.toNat = ws := by
-    exact List.ext_getElem (by simp) fun i h _ => by
+  have argNats : (ws.map (BitVec.ofNat width.bits)).map BitVec.toNat = ws :=
+    List.ext_getElem (by simp) fun _ _ _ => by
       simp [Nat.mod_eq_of_lt (bounded _ (List.getElem_mem _))]
-  have numNat : (BitVec.ofNat width.bits number).toNat = number := by
-    simp [Nat.mod_eq_of_lt fits]
+  have numNat : (BitVec.ofNat width.bits number).toNat = number := by simp [Nat.mod_eq_of_lt fits]
   have accessible : (run.flat.syscalls.buffers number ws).accessible ws mem = true := by
     simp only [SyscallBuffers.accessible, SyscallBuffers.writes, noMore, List.append_nil,
       Bool.and_eq_true, List.all_eq_true]
@@ -452,8 +443,7 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
     simpa [List.flatMap_map, Buffer.addr] using
       congrArg (List.flatMap fun p => mem.readBytes (ws.getD p.1 0) p.2) inputsEq
   have events : keepWords (run.flat.syscalls.buffers number ws).addrArgs 0 ws =
-      ps.flatMap (·.words) :=
-    agree.events _ fun x _ => by simp only [List.length_nil, hS]; exact addrs x
+      ps.flatMap (·.words) := agree.events _ fun x _ => by simpa [hS] using addrs x
   -- the memory after the call: the answer's bytes over the exclusive slice, if there is one
   let mem' : Memory := match (run.flat.syscalls.buffers number ws).output with
     | none => mem
@@ -485,8 +475,7 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
     rcases resultCls with ⟨-, hty⟩ | ⟨s, hty, -, small⟩ <;> rw [hty] at hres ⊢ <;>
       simp only [Ty.size, Ty.shape, Width.bytes, bits] at hres ⊢
     · exact ofBytes_encode hres
-    · simp only [show Scalar.bytes width s ≤ 2 * (64 / 8) by omega, ↓reduceIte] at hres
-      exact ofBytes_encode hres
+    · exact ofBytes_encode (by simpa [show Scalar.bytes width s ≤ 2 * (64 / 8) by omega] using hres)
   simp only [SyscallSpec.perform, argNats, numNat, accessible, ↓reduceIte, events, bytesIn,
     callees.oracle, hout]
   refine ⟨_, ⟨(cutResults width sig [BitVec.ofNat width.bits out.answer.result]).take
@@ -506,8 +495,7 @@ theorem syscall_perform {width : Width} {run : Run width} {number : Nat} {sig : 
   · -- the final value of the exclusive slice
     have fin := agree.finals out.answer.bytesOut written mem' hwr
     simp only [List.nil_append, List.length_nil, hS] at fin
-    rw [spansEq, spans]
-    exact fin one laid
+    rw [spansEq, spans]; exact fin one laid
   · refine ⟨by cases ho : (run.flat.syscalls.buffers number ws).output <;> simp [mem', ho] <;> rfl,
       fun a _ apart => untouched a apart⟩
 end Millipede.Lower.Sim
