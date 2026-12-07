@@ -56,7 +56,7 @@ by `Millipede.Lower.Sim.matchEnum_sim`, which binds the payload as a `let` binds
 `Millipede.Lower.Sim.arms_ends`. They rest on `Millipede.Lower.Sim.resolvePlace_found` of
 `Compile/LowerSimPlace.lean`, which shows that the code of a resolved place leaves the address of
 the home that `homeIn` gives the path `Place.resolve` finds, and on
-`Millipede.Lower.Sim.DestOk.apartHome`, by which two homes of one type are the same bytes or
+the `memApart` field of `Millipede.Lower.Sim.CopyReady`, by which two homes of one type are the same bytes or
 share none. An assignment is proved by `Millipede.Lower.Sim.assign_sim`: its right side
 runs into a temporary, the place is resolved after it as Core resolves it, and the temporary is
 copied to the place's home. A call, of a Millipede function, a C function or a system call, is

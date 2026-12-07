@@ -18,9 +18,6 @@ C, and on the host the script shows that it catches five bugs seeded into the co
 
 The test fails today for the following reasons.
 
-- A Millipede function uses a byte or `Bool` argument as if the bits above the byte were zero,
-  which the C convention leaves undefined, so `mp_mixed` called with garbage in the upper half
-  of those words returns a wrong fold.
 - The checks refuse an assignment through an exclusive slice parameter and refuse taking an
   exclusive slice of one, so `mp_slice_fill` and `mp_slice_fill2` do not compile.
 - The checks refuse a call through `Callee.externC` with a reference parameter or a result wider
