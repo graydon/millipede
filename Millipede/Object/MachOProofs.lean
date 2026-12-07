@@ -237,12 +237,6 @@ theorem filter_suffixes_all {keep : List UInt8 → Bool} {cmds : List (List UInt
     (suffixes cmds rest).filter keep = suffixes cmds rest := by
   induction cmds <;> simp_all [suffixes]
 
-/-- Keeping the commands a predicate holds of, when it holds of none whatever follows it. -/
-theorem filter_suffixes_none {keep : List UInt8 → Bool} {cmds : List (List UInt8)}
-    (none : ∀ cmd ∈ cmds, ∀ tail, keep (cmd ++ tail) = false) (rest : List UInt8) :
-    (suffixes cmds rest).filter keep = [] := by
-  induction cmds <;> simp_all [suffixes]
-
 /-- Mapping the commands with a function that reads only each command. -/
 theorem map_suffixes {β : Type} {read : List UInt8 → β} {view : List UInt8 → β}
     {cmds : List (List UInt8)} (same : ∀ cmd ∈ cmds, ∀ tail, read (cmd ++ tail) = view cmd)

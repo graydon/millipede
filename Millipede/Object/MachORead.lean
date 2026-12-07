@@ -7,9 +7,9 @@ public import Millipede.Object.MachO
 
 The reader gives the `Obj.Object` of a 64-bit Mach-O relocatable file for arm64, so that
 Millipede's linker can take objects from disk. It walks the load commands, reads every section of
-the first segment command, which it names by their kinds since the linker places sections by
-kind, the symbol table and each section's relocations. It refuses debugging
-and common symbols, a relocation that names no symbol, and a relocation type other than
+the first segment command, which it names by its kind since the linker places sections by kind,
+and reads the symbol table and each section's relocations. It refuses debugging and common
+symbols, a relocation that names no symbol, and a relocation type other than
 `ARM64_RELOC_BRANCH26` and `ARM64_RELOC_UNSIGNED`, whose addend is the word the relocation
 patches. Reading what the writer writes gives the object in the writer's form, `normalize`, as
 `readRelocatable_relocatableBytes` proves for every well-formed object.
