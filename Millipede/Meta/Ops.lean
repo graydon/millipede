@@ -228,6 +228,31 @@ theorem Triple.option_some {α : Type} {x : Option α} {pre : Prop} {post : α �
   | none => exact (Lean.Order.bot_le (fun _ : Unit => False) () hwp).elim
   | some a => exact ⟨a, rfl, hwp⟩
 
+open Std.WP in
+/-- The result of a call meets the callee's postcondition, when the callee's triple holds and its
+result means that its precondition held, as `g.pre_of_isSome` says of a callee `g`. -/
+theorem Triple.post_of_eq_some {α : Type} {x : Option α} {pre : Prop} {post : α → Prop} (a : α)
+    (h : Std.WP.Triple x pre post Lean.Order.bot) (hpre : x.isSome = true → pre) (hx : x = some a) :
+    post a := by
+  obtain ⟨r, hr, hpost⟩ := Triple.option_some h (hpre (by simp [hx]))
+  cases hx.symm.trans hr
+  exact hpost
+
+open Std.WP in
+/-- A statement after an `if` meets the postcondition when the `if` gives a result and the
+statement meets it from every result the `if` gives. `mp def` hands this rule to `vcgen`, so the
+statement after an `if` is verified once, under the hypothesis that names the `if`'s result,
+rather than once in each branch, and the conditions stay linear in the number of `if`s in
+sequence. The rule loses nothing, because an `Option` program's `wp` is its result's. -/
+theorem Spec.bind_ite {α β : Type} {c : Prop} [Decidable c] {t e : Option α} {k : α → Option β}
+    {post : β → Prop} {epost : Unit → Prop} :
+    Triple ((if c then t else e) >>= k)
+      (Lean.Order.meet (wp (if c then t else e) (fun _ => True) epost)
+        (∀ r, (if c then t else e) = some r → wp (k r) post epost)) post epost := by
+  constructor
+  cases (if c then t else e) <;> simp
+  exact id
+
 /-- A normal form that starts with a test of its precondition gives a result exactly when the test
 passes and the rest gives one. -/
 theorem ite_throw_eq_some {α : Type} {p : Prop} [Decidable p] {x : Option α} {a : α} :
