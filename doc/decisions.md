@@ -434,7 +434,52 @@ do what a C compiler would do, and preserve modularity.
   variable, an extern call of scalars is never stuck whatever the answer, a callee is read
   through the spec the environment meets, an `if` splits on its condition, and a loop whose body
   keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
-  meaning of the answers, so these functions get no normal form in a monad of the world.
+  meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
+  form too.
+
+## Effects and traces
+
+- `Millipede/Meta/Effect.lean` and `Millipede/Meta/Trace.lean` are listed in
+  `scripts/lib/meta-files.txt`. They are the elaborator's part for trace contracts: the effectful
+  normal form's calls and triples, and the temporal library that contracts use. The lead decided
+  this, and the hourly audit reviews them.
+
+- An effectful function has a normal form `f ctx world xs`. Its first argument is the context of a
+  Core run, `ctx`, and its result has the world after the call as its last component. It makes
+  each call of an extern or of an effectful function with `Effect.call`. That is Core's own
+  `Ctx.call`, and it reads what the call gives back as Lean values by choice. So the normal form
+  calls the meaning the environment gives the callee's symbol. It never calls the callee's normal
+  form, and its proofs read the callee only through `g.coreSpec`. Giving the normal form the
+  oracle alone would not work, because an environment that meets the callees' specs need not agree
+  with their normal forms under the same oracle.
+- The Core contract of an effectful function is `Effect.spec`. It quantifies over every tuple of
+  Lean arguments whose encodings are the arguments, so a caller needs no injectivity of encodings
+  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this for
+  scalars, `Unit` and pairs of them. A caller that reads the postcondition of a callee whose result
+  is a structure is not supported yet.
+- The `ensures` clause of an effectful function may name `trace`, the world before the call,
+  `events`, the events the call appends, and `width`, the width of a word. An extern call's event
+  holds words, and on a 32-bit target a 64-bit argument takes two of them, so a contract about
+  an event's words must say which width it means.
+- An effectful call is a statement of its own (`let x := g …`), because the normal form updates the
+  world after each call. A call nested in an expression is refused with a message. Every program in
+  the repository already writes its calls this way.
+- The specification of an effectful function, `f.spec`, assumes that the arguments fit the
+  signature at the run's width, as every call's arguments do. A caller proves this of the arguments
+  of each effectful call, from its own. A `usize` that a root holds is below the word's size only
+  because the root's own encoding is admitted.
+- An extern call is read in a caller's proof as one event of that extern's name. The answer's
+  word gives a result of a word or a byte. `Effect.extern_triple` and `Effect.triple_weaken`
+  derive this once per extern, by evaluating Core's extern call at each width. So the goals of
+  the caller's proof never hold the bytes of an extern call.
+- A loop of an effectful normal form carries the world as its last carried variable. The loop's
+  simulation (`Loop.Frame.worldOf`) reads the Core state's world from the carried state.
+- An effectful function has a normal form only when it states a trace contract with `ensures`.
+  Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
+  before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
+  the `denote_eq` of `respond` alone took 52 s. A caller with a trace contract reads an effectful
+  callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
+  its own trace contract, even if that contract is only `ensures True`.
 
 ## Ghost data
 

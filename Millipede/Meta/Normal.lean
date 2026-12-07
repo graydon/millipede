@@ -2,6 +2,7 @@ module
 
 public import Millipede.Meta.Check
 public import Millipede.Meta.Loop
+public import Millipede.Meta.Effect
 public meta import Millipede.Meta.Check
 
 /-!
@@ -65,6 +66,11 @@ def partialOp? : BinOp → Option Name
   | .div => some ``Millipede.Op.div
   | .mod => some ``Millipede.Op.mod
   | _ => none
+
+/-- Whether the function `fn` calls an extern, directly or through a callee, so that a call of it
+changes the world. -/
+def isEffectful (fn : Name) : MetaM Bool :=
+  return (findFn? (← getEnv) fn).any (·.effectful)
 
 mutual
 
@@ -148,6 +154,9 @@ partial def nfExp : Ex → MetaM NfTerm
       return { term := ← `(($(mkCIdent (head.decl ++ `mk)) $ts*)), action }
     | _ => throwError "no normal form for a value of type {ty.display}"
   | .call fn _ _ args _ => do
+    if ← isEffectful fn then
+      throwError "a call of `{fn}`, which calls an extern, is a statement of its own: write \
+        `let x := {fn} …`"
     let args ← args.mapM nfExp
     let ts := args.map (·.term) |>.toArray
     let fId := mkCIdent fn
@@ -252,6 +261,44 @@ structure NfCtx where
   result : Term
   /-- the carried variables of the innermost loop around the block, if there is one -/
   loop? : Option (Array Ident) := none
+  /-- for the normal form of an effectful function, the variables that hold the context of the
+  run and the world -/
+  effect? : Option (Ident × Ident) := none
+
+mutual
+/-- The functions an expression calls. -/
+partial def Ex.callees : Ex → List Name
+  | .call fn _ _ args _ => fn :: args.flatMap Ex.callees
+  | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.callees ++ b.callees
+  | .un _ _ _ a | .minLit a _ _ => a.callees
+  | .read p => p.callees
+  | .mk _ args => args.flatMap Ex.callees
+  | .ite c a b _ => c.callees ++ a.callees ++ b.callees
+  | .ctor _ _ _ payload => payload.callees
+  | .borrow _ p => p.callees
+  | .proj e .. => e.callees
+  | .replace p e => p.callees ++ e.callees
+  | _ => []
+
+/-- The functions the indices of a place call. -/
+partial def Pl.callees : Pl → List Name
+  | .var .. => []
+  | .field base .. => base.callees
+  | .index base i _ => base.callees ++ i.callees
+  | .deref base _ => base.callees
+end
+
+/-- The functions a block calls. -/
+partial def blockCallees (b : List St) : List Name :=
+  b.flatMap fun
+    | .letDecl _ _ _ _ e | .expr e | .ret e => e.callees
+    | .assign p e => p.callees ++ e.callees
+    | .ite c t e => c.callees ++ blockCallees t ++ blockCallees e
+    | .loop _ _ _ lo hi _ body => lo.callees ++ hi.callees ++ blockCallees body
+    | .matchEnum scrut arms => scrut.callees ++ arms.flatMap fun | .mk _ _ _ _ b => blockCallees b
+    | .switch scrut cases dflt =>
+      scrut.callees ++ cases.flatMap (blockCallees ·.2) ++ blockCallees dflt
+    | _ => []
 
 /-- The roots of the places an expression lends with `&mut`, which a call may assign. -/
 partial def Ex.lent : Ex → List (Name × Nat)
@@ -350,13 +397,19 @@ its result to `x` when there is one. A call whose callee has no `&mut` parameter
 expression. -/
 partial def nfCallStmt (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn : Name) (sig : Sig)
     (args : List Ex) : MetaM (Array (TSyntax `doElem)) := do
-  let k := exclusiveCount sig
   let argTerms ← args.toArray.mapM fun a => do pure (← nfExp a).term
   let r := mkIdent `__mp_call
   let fId := mkCIdent fn
-  let mut out := #[← `(doElem| let $r:ident ← $fId:ident $argTerms*)]
+  let call ← `(doElem| let $r:ident ← $fId:ident $argTerms*)
+  return #[call] ++ (← nfCallResult ctx x? args r (exclusiveCount sig))
+
+/-- What follows a call that gave back `r`, the result paired with the final values of the
+callee's `k` `&mut` parameters: the final values written back to the places borrowed with `&mut`,
+and the result bound to `x`, or given back in tail position. -/
+partial def nfCallResult (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (args : List Ex)
+    (r : Term) (k : Nat) : MetaM (Array (TSyntax `doElem)) := do
   let parts ← tupleParts r k
-  -- write the final values back to the places borrowed with `&mut`
+  let mut out := #[]
   let mut j := 1
   for a in args do
     if let .borrow true p := a then
@@ -373,9 +426,39 @@ partial def nfCallStmt (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn : N
       out := out.push (← `(doElem| pure $(← mkTuple parts[0]! ctx.finals)))
   return out
 
+/-- The normal form of a call of an extern or of an effectful function `fn`, in the normal form
+of an effectful function: `Effect.call` against the run's context and the world, which reads what
+the call gives back as Lean values, then the new world, and then what follows any call. -/
+partial def nfEffectCall (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn : Name)
+    (callee : Callee) (args : List Ex) : MetaM (Array (TSyntax `doElem)) := do
+  let some (c, w) := ctx.effect?
+    | throwError "a call of `{fn}`, which calls an extern, has no normal form here"
+  let some decl := findFn? (← getEnv) fn | throwError "`{fn}` is not a Millipede function"
+  let vals ← args.toArray.mapM fun a => do `(Millipede.Data.toVal $((← nfExp a).term))
+  -- what the callee gives back: its result and the final values of its `&mut` parameters
+  let finals := decl.params.filterMap fun | (_, .ref true t) => some t | _ => none
+  let tys ← (decl.result :: finals).toArray.mapM (·.lean)
+  let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => `($t × $acc)
+  let b := mkIdent `__mp_b
+  let parts ← tupleParts b finals.length
+  let finalVals ← parts[1:].toArray.mapM fun t => `(Millipede.Data.toVal $t)
+  let enc ← `(fun ($b : $resTy) => (Millipede.Data.toVal $(parts[0]!), [$finalVals,*]))
+  let calleeTerm ← match callee with
+    | .fn sym => `(Millipede.Core.Callee.fn $(quote sym))
+    | .externC sym => `(Millipede.Core.Callee.externC $(quote sym))
+    | .syscall n => `(Millipede.Core.Callee.syscall $(quote n))
+  let r := mkIdent `__mp_call
+  let sigId := mkCIdent (fn ++ `sig)
+  let valList ← `([$vals,*])
+  let callTerm ← `(Millipede.Effect.call $c $calleeTerm $sigId $valList $w $enc)
+  let call ← `(doElem| let $r:ident ← $callTerm:term)
+  let world ← `(doElem| $w:ident := ($r).2)
+  return #[call, world] ++ (← nfCallResult ctx x? args (← `(($r).1)) finals.length)
+
 /-- The normal form of one statement. -/
 partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
-  | .letDecl _ name ty mutable (.call fn _ sig args _) =>
+  | .letDecl _ name ty mutable (.call fn callee sig args _) => do
+    if ← isEffectful fn then return ← nfEffectCall ctx (some (name, ty, mutable)) fn callee args
     if exclusiveCount sig > 0 then nfCallStmt ctx (some (name, ty, mutable)) fn sig args
     else nfLet name ty mutable (.call fn (.fn "") sig args ty)
   | .letDecl _ name ty _ (.replace p rhs) => do
@@ -408,7 +491,8 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
     if let some carried := ctx.loop? then
       return #[← `(doElem| return Millipede.Loop.Step.ret $r.term $(← carriedTuple carried))]
     return #[← `(doElem| return $(← mkTuple r.term ctx.finals))]
-  | .expr (.call fn _ sig args _) => do
+  | .expr (.call fn callee sig args _) => do
+    if ← isEffectful fn then return ← nfEffectCall ctx none fn callee args
     if exclusiveCount sig > 0 then return ← nfCallStmt ctx none fn sig args
     let args ← args.mapM nfExp
     let ts := args.map (·.term) |>.toArray
@@ -466,7 +550,11 @@ which runs up to `n` and leaves when the counter reaches `e`, as the Core loop d
 partial def nfLoop (ctx : NfCtx) (loop : St) : MetaM (Array (TSyntax `doElem)) := do
   let .loop _ name s lo hi limit body := loop | throwError "not a loop"
   let ty ← scalarTerm s
-  let carried := loopCarried body
+  -- a loop that calls the world carries the world too, last
+  let effects ← (blockCallees body).anyM isEffectful
+  let carried := match ctx.effect? with
+    | some (_, w) => if effects then (loopCarried body).push w else loopCarried body
+    | none => loopCarried body
   let tuple ← carriedTuple carried
   let counter := mkIdent name
   let state := mkIdent `__mp_s

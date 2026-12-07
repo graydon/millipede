@@ -35,4 +35,5 @@ public import Millipede.Tests.BuiltCheck
 public import Millipede.Tests.Ghost
 public import Millipede.Tests.MachO
 public import Millipede.Tests.Pe
+public import Millipede.Tests.MetaEffect
 public import Millipede.Tests.MetaIndices
