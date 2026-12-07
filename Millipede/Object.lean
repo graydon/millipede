@@ -25,3 +25,4 @@ public import Millipede.Object.CoffRead
 public import Millipede.Object.CoffReadProofs
 public import Millipede.Object.Pe
 public import Millipede.Object.PeLoad
+public import Millipede.Object.PeLoadProofs
