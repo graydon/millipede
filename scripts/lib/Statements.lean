@@ -25,6 +25,9 @@ Such a module must not
 - declare a constant whose type, or whose value if it is a definition, mentions a constant of a
   module of `Lean` or `Lake`: the elaborator's monads, its environment, its simplification
   procedures and every other part of it;
+- declare a constant whose type, or whose value if it is a definition, mentions a constant under
+  `Lean` that `Init` or `Std` declares, outside the logic of `leanLogicPrefixes`: the syntax,
+  macros and parsers that a macro, a syntax declaration or notation is made of, `local` ones too;
 - declare a constant whose type mentions input and output (`IO`, `EIO`, `BaseIO`, `IO.*`), or whose
   type or value mentions a constant whose type does, except the entry points `ioAllowed` lists;
 - give a constant an attribute that runs it at load time, implements it outside Lean or by other
@@ -115,6 +118,42 @@ def Imported.isElaboratorConst (imported : Imported) (name : Name) : Bool :=
   | some module => imported.own.contains module && (module.getRoot == `Lean || module.getRoot == `Lake)
   | none => false
 
+/-- The parts of Lean's own namespace that `Init` declares and that the library's definitions may
+mention: the lemmas and certificates that `grind` leaves in a definition's termination proof
+(`Lean.Grind`), the balanced trees (`Lean.RArray`) that its proofs by reflection index atoms with,
+and the order theory of the monotone fixpoints that `vcgen` states a loop's specification with
+(`Lean.Order`). A constant under these is exempt only when it is not itself syntax and its type
+mentions no syntax (`Imported.isSyntaxConst`), so the notation and tactic syntax `Init` declares
+under them stay refused. -/
+def leanLogicPrefixes : List Name := [`Lean.Grind, `Lean.RArray, `Lean.Order]
+
+/-- Whether a name is of the syntax machinery: any name under `Lean` outside `leanLogicPrefixes`.
+This holds of every namespace of syntax trees, names, macros, quotations, parser descriptions,
+parsers and unexpanders that `Init` declares, by default rather than by a list of them (the
+spelled list this file once held besides, of `Lean.Syntax`, `Lean.Name`, `Lean.Macro` and the
+others, was all under `Lean` and outside `leanLogicPrefixes`, so it decided nothing; it was removed
+because the scanners rightly refuse those names in the code of a file outside Millipede/Meta/). -/
+def isSyntaxName (name : Name) : Bool :=
+  name.getRoot == `Lean && !leanLogicPrefixes.any (·.isPrefixOf name)
+
+/-- Whether a constant is part of the machinery of syntax, macros and parsers that Lean's own
+modules outside the elaborator, `Init` and `Std`, declare (`Lean.Macro`, `Lean.Syntax.node`,
+`Lean.ParserDescr`, `Lean.mkIdent`, …): a constant of such a module that is under `Lean`, unless it
+lies in `leanLogicPrefixes` and neither it nor its type is of the syntax machinery, and any other
+constant of such a module whose type mentions the syntax machinery (`autoParam`, which runs a
+`Lean.Syntax` as a tactic, a notation's `ParserDescr` …). A macro, a syntax declaration and notation
+are definitions of such types, `local` ones included, which leave no entry in an extension, and the
+tactic of a binder's default `:= by …` is a definition of type `Lean.Syntax`. -/
+def Imported.isSyntaxConst (imported : Imported) (name : Name) : Bool :=
+  let own := match imported.moduleOf name with
+    | some module => imported.own.contains module
+    | none => false
+  let typeSyntax := match imported.env.find? name with
+    | some info => info.type.getUsedConstants.any isSyntaxName
+    | none => true
+  own && (name.getRoot == `Lean || typeSyntax) &&
+    !(leanLogicPrefixes.any (·.isPrefixOf name) && !typeSyntax)
+
 /-- Whether the type of a constant mentions input and output. -/
 def Imported.hasIOType (imported : Imported) (name : Name) : IO Bool := do
   if let some known := (← imported.ioTypes.get)[name]? then return known
@@ -134,7 +173,8 @@ def runValue? : ConstantInfo → Option Expr
 /-- Whether a mention of a constant could be a finding: it is the elaborator's, a constant of input
 and output, or one whose type mentions input and output. -/
 def Imported.isSuspect (imported : Imported) (name : Name) : IO Bool := do
-  return imported.isElaboratorConst name || isIOName name || (← imported.hasIOType name)
+  return imported.isElaboratorConst name || imported.isSyntaxConst name || isIOName name ||
+    (← imported.hasIOType name)
 
 /-- The constants that the types of a module's constants, and the values of its definitions,
 mention, each once. The loops are folds of compiled functions, so the interpreter that runs this
@@ -161,6 +201,8 @@ def Imported.constant (imported : Imported) (module : Name) (readUses : Bool)
     for used in uses do
       if imported.isElaboratorConst used then
         found := found.push s!"{name} mentions {used}, a part of the elaborator"
+      else if imported.isSyntaxConst used then
+        found := found.push s!"{name} mentions {used}, a part of the machinery of macros and parsers"
     unless ioAllowed.contains (module, privateToUserName name) do
       if typeUses.any isIOName then
         found := found.push s!"{name} has a type that performs input and output"

@@ -122,8 +122,48 @@ do what a C compiler would do, and preserve modularity.
   would not be the one it built. Outside `Millipede/Meta/`, the scanners therefore refuse
   notations, `infix`/`prefix`/`postfix`, syntax categories, macro attributes, command and term
   quotations, and every `syntax`, `macro` and `macro_rules` that is not a one-line tactic form.
-  Tactic macros are kept because a tactic only builds a proof, which the kernel and `checkSealed`
-  judge.
+  Tactic macros were kept because a tactic only builds a proof, which the kernel and `checkSealed`
+  judge; the next entry ends that.
+- No syntax of any kind outside `Millipede/Meta/`, tactic macros included. The hourly audit
+  found that the scanners read only a line's start (`open X in notation`, `/-- d -/ syntax`, a
+  `macro_rules` whose first alternative is a tactic and a later one rewrites `mp def` all passed),
+  that the code audit allowed macro and parser registrations and could not see `Lean.Macro` or
+  `Lean.Syntax`, which `Init` declares, and that a one-line tactic macro runs arbitrary elaborator
+  code: it can build a `by_elab` term by hand and read another module's private part while
+  leaving no constant behind. So:
+  - the proofs' three tactic macros (`grows`, `sites_within`, `core_eval`) moved to
+    `Millipede/Meta/ProofTactics.lean`, which imports nothing; its quotations are unhygienic and
+    only name lemmas, resolved where the tactic is used;
+  - both scanners remove a file's comments (`scripts/lib/lean-code.pl`, by a lexer that reads
+    strings as Lean does and by the plain removal, a line refused when it matches in either) and
+    refuse every syntax-declaring command, every syntax quotation and the names that build syntax
+    or an `autoParam` by hand anywhere in the code of a file outside `Millipede/Meta/`. The lexer
+    refuses the strings it could misread: raw strings, and a `{…}` part holding a quote, a brace,
+    a prime, a comment marker, a backslash or a line break, since Lean may read it as an
+    interpolated term holding a string of its own; the library's five such strings are built with
+    `++` instead. The old line-start patterns stay as a second reading of raw lines;
+  - the code audit no longer allows `Lean.Elab.macroAttribute`, `Lean.Parser.parserExtension`,
+    `declMetaExt` or `metaExt` (the `meta` marks, which only macros wrote outside the elaborator)
+    in a module outside `Millipede/Meta/`; the allow-list applies only to those modules, since the
+    audit exempts the elaborator's. It also refuses a constant whose type or definition mentions a
+    constant under `Lean` that `Init` or `Std` declares, outside `Lean.Grind`, `Lean.RArray` and
+    `Lean.Order` (the logic `grind` and `vcgen` leave in definitions), and even there one whose
+    type mentions the rest of `Lean`; or any constant of Lean's own whose type does, such as
+    `autoParam`. A macro, a syntax declaration and notation are definitions of such types, so a
+    `local` one, which leaves no extension entry, is refused too, as is a binder's `:= by`
+    default, whose tactic is stored as a `Lean.Syntax` (the one such binder in the library,
+    `SpotsApart.frame`'s, is now an explicit argument);
+  - `mp def` checks that `g.Agrees` and `g.coreSpec`, the statements `checkSealed` lets a
+    caller's proof read, are exactly what the term elaborator makes of the values `mp` built
+    (`checkGenerated`), which no command macro reaches, so a macro that slips past every scanner
+    still cannot change a recorded statement.
+  Each form is seeded: the probes' forms in `scripts/lib/scan-seeds.sh` and as modules of the
+  seeded code audit, each refused for its reason and missed by the guards before this change, and
+  a module whose macro adds a fact to `g.Agrees`, which must fail to compile with `mp`'s refusal.
+- Every file of the library starts with the `module` header, a file of the library outside the
+  object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
+  at all, and the lakefile may not give a library or executable as an inline table or dotted key,
+  which the check of roots does not read.
 - Meta code is also audited from what the build made, not only from the source's spelling. The
   hourly audit kept finding spellings the line scanners missed: a simplification procedure that
   runs elaborator code inside `simp` (one replaced the environment, another ran a child `lean`
@@ -271,7 +311,45 @@ do what a C compiler would do, and preserve modularity.
   the normal form gives a result, which `vcgen` proves with the invariant `True` for each loop. An
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
-  normal form keeps the warning, because its safety rests on the interval analysis alone.
+  normal form keeps the warning when its safety is not proved.
+- A function that calls an extern has no normal form, so `mp def` proves its `safe` with
+  `mp_safe`, which evaluates the Core term for every oracle and every width of a word at once, as
+  the proofs of `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a
+  variable, an extern call of scalars is never stuck whatever the answer, a callee is read
+  through the spec the environment meets, an `if` splits on its condition, and a loop whose body
+  keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
+  meaning of the answers, so these functions get no normal form in a monad of the world.
+
+## Ghost data
+
+- Ghost data, a structure field whose type is a proposition or the proposition of a refinement
+  type, is erased by the elaborator, where DESIGN.md has `lower` erase it. `MTy.struct` lists the
+  data fields only, so Core, `lower`, the backend and the correctness theorem never see a
+  proposition, and a structure lays out as it would without its ghost fields, as a C structure
+  with the same members does.
+- A refinement type is an `abbrev` of a Lean `Subtype` and lays out as a structure of one field,
+  its value, so it is passed as its value is when that is a word, and `p.val` reads the field.
+- The obligation of building a value with ghost data lives in the normal form alone, where the
+  checked constructor returns `none` when a proposition fails, and the Core term builds the value
+  with no test, as a plain partial operation compiles to the plain instruction. A function that
+  builds a bad value may therefore have `f.safe` proved, since its Core term is safe, while
+  `f.spec` stays unproved, and no caller's proof can use it, because every proof about a caller
+  is about normal forms and a callee's `coreSpec` takes only Lean values of its parameter types.
+- Assigning a field that no proposition mentions keeps the proofs, and assigning one that a
+  proposition mentions builds the value again through its checked constructor. Checking every
+  update would add an obligation that the old value's invariant always discharges.
+- `deriving Data` tags each ghost field that mentions a data field `@[grind! .]`, so `grind`
+  adds the invariant of a value whenever a goal mentions one of its fields, from any module that
+  imports the type, as Lean tags `Subtype.property`. A tag for which `grind` finds no pattern is
+  dropped silently, and a proof then names the field itself.
+- The proof that a call's arguments fit the callee's Core types unfolds the fields of a structure
+  and the elements of an array, and bounds each size with the callee's precondition and the
+  invariants of the values passed, by `grind`. Without that, every call that passed a structure
+  or a size left `safe` unproved. A size passed with no bound still does, because a Lean size is
+  a natural number with no upper bound.
+- The `?` form of a construction, a run-time test of a decidable proposition returning a
+  `Result`, is not built, because a body writes the test as an `if` whose condition discharges
+  the obligation. Validated decoding waits for slices in the surface.
 
 ## Bounds
 
@@ -348,6 +426,13 @@ do what a C compiler would do, and preserve modularity.
   merged.
 - On a 32-bit target a 64-bit value is passed in two words, as C does, so an extern taking a
   `UInt64` by value is callable at every word width.
+- A scalar takes as many words as its bytes fill, which is one or two because no scalar is wider
+  than eight bytes and no word narrower than four. Core's event records a two-word scalar as its
+  low word and then its high word (`Core.scalarWords`), and the word convention gives it the class
+  `ParamClass.wide`, which `callView` reads the same way, so Core, the convention and the
+  canonical call environment agree at every width. `lower` refuses the class, because it lowers
+  only for 64-bit words, where no scalar is wider than a word; the class makes the convention
+  right before a 32-bit target is built, and leaves every 64-bit object as it was.
 - The backend's generic layer lives in `Millipede/Backend/` and a target supplies the rest. The
   layer holds the toolchain and target records (`Backend/Toolchain.lean`), the branch pass and
   register allocation over any register file described by a `RegConv` (`Backend.run conv`), the

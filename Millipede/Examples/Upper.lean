@@ -12,10 +12,10 @@ loop of its own and the reactor's repetition of `step` reads the whole input.
 
 The program reads and writes bytes through two C functions declared with `mp extern c`, which
 `scripts/examples/sys.c` implements with the `read` and `write` system calls, and it ends with
-the `exit` system call. The safety of `upperStep` is not proved yet, so only `mp build … unproved`
-links the program. `scripts/test-examples.sh` links it so, and with gcc, and compares the
-executables' runs with those of `scripts/examples/reference.py` on the inputs of
-`scripts/examples/upper`.
+the `exit` system call. `upperStep` has no normal form, because it calls externs, so `mp def`
+proves its safety by evaluating its Core term against every oracle. `scripts/test-examples.sh`
+links the program with `mp build`, and with gcc, and compares the executables' runs with those of
+`scripts/examples/reference.py` on the inputs of `scripts/examples/upper`.
 -/
 
 set_option experimental.vcgen true

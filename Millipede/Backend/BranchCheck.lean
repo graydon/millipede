@@ -30,7 +30,7 @@ def checkBranchFrom : Option (Instr Nat) → List (Instr Nat) → List (Instr Na
   | prev, instr :: rest, instr' :: rest' =>
     if instr' = instr ∨ prev.bind (fuseBranch · instr) = some instr' then
       checkBranchFrom (some instr) rest rest'
-    else .error s!"the branch pass made {repr instr'} of {repr instr}"
+    else .error ("the branch pass made " ++ toString (repr instr') ++ s!" of {repr instr}")
   | _, _, _ => .error "the branch pass changed the length of the code"
 
 /-- Check the output of the branch pass on one function against its input. -/
