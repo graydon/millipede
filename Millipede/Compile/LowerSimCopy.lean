@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimStore
 public import Millipede.Compile.LowerSimLayout
+import Millipede.Meta.ProofTactics
 
 /-!
 # Copying a value to a destination

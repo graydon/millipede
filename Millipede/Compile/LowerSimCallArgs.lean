@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimLayout
 public import Millipede.Compile.LowerSimLet
+import Millipede.Meta.ProofTactics
 
 /-!
 # The argument words of a call

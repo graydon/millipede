@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimFn
+import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of an assignment

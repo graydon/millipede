@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.Lower
 public import Millipede.Core.LayoutProofs
+import Millipede.Meta.ProofTactics
 
 /-!
 # Lowering only allocates
@@ -107,56 +108,28 @@ theorem grows_mapM {α β : Type} {f : α → M β} (hf : ∀ x, Grows (f x)) :
     rw [List.mapM_cons]
     exact grows_bind (hf x) fun _ => grows_bind (grows_mapM hf xs) fun _ => grows_pure _
 
-/-- One step of `grows`. The rules are tried from the last, so each helper of `lower` shown to
-grow the allocation adds a rule that is tried before the steps of the monad. -/
-syntax "grows_step" : tactic
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible apply_assumption)
-macro_rules | `(tactic| grows_step) => `(tactic| dsimp only)
-macro_rules | `(tactic| grows_step) => `(tactic| split)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible apply grows_mapM)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible apply grows_withinScope)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible apply grows_bind)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_allocData _ _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_freshSlot)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_refuse _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_pure _)
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible intro _)
-
-/-- Close a goal `Grows m` by taking `m` apart into the steps that grow the allocation and the
-helpers of `lower` already shown to grow it. -/
-macro "grows" : tactic => `(tactic| repeat' grows_step)
-
-macro_rules | `(tactic| grows_step) => `(tactic| dsimp only [wordLoop, copyBytes, zeroBytes,
-  bytesToWord, wordToBytes, accessOf, wordBytes, varSrc, indexAddr, memDest, tempFor, testEq,
-  argWords, emitReturn, hiddenOf, callStmtOf, resultCodeOf, lowerCall])
+-- `grows`, which takes a goal `Grows m` apart with the lemmas above and below, is defined with
+-- the other tactics of the proofs in Millipede/Meta/ProofTactics.lean
 theorem grows_copy (width : Core.Width) (ty : Core.Ty) (src : Src) (dest : Dest) :
     Grows (copy width ty src dest) := by unfold copy; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_copy ..)
 theorem grows_atomSrc (scope : Scope) (a : Core.Atom) : Grows (atomSrc scope a) := by
   unfold atomSrc; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_atomSrc ..)
 theorem grows_homeFor (width : Core.Width) (ty : Core.Ty) (borrowed : Bool) :
     Grows (homeFor width ty borrowed) := by unfold homeFor; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_homeFor ..)
 theorem grows_homeDest (ty : Core.Ty) (home : Home) : Grows (homeDest ty home) := by
   unfold homeDest; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_homeDest ..)
 theorem grows_atomOperand (scope : Scope) (a : Core.Atom) : Grows (atomOperand scope a) := by
   unfold atomOperand; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_atomOperand ..)
 theorem grows_toDest (width : Core.Width) (ty : Core.Ty) (dest : Dest) (make : Nat → Flat.Stmt) :
     Grows (toDest width ty dest make) := by unfold toDest; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_toDest ..)
 theorem grows_resolvePlace (scope : Scope) : (p : Core.Place) → Grows (resolvePlace scope p)
   | .var idx => by simp only [resolvePlace]; grows
   | .field base _ | .index base _ | .deref base => by
     simp only [resolvePlace]; have := grows_resolvePlace scope base; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_resolvePlace ..)
 theorem grows_argsWords (scope : Scope) :
     (classes : List ParamClass) → (args : List Core.Atom) → Grows (argsWords scope classes args)
   | c :: cs, a :: as => by simp only [argsWords]; have := grows_argsWords scope cs as; grows
   | [], [] | [], _ :: _ | _ :: _, [] => by simp only [argsWords]; grows
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact grows_argsWords ..)
 mutual
 /-- Lowering a term grows the allocation state. The proof follows `lowerExp`'s recursion and
 takes each case apart with `grows`, with the induction hypotheses for the parts. -/

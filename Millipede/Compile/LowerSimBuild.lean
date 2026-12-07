@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimChecked
+import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of structures, arrays and enum values

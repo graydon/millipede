@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimFnEntry
 public import Millipede.Compile.BorrowSoundParts
+import Millipede.Meta.ProofTactics
 
 /-!
 # A lowered function realises its Core function

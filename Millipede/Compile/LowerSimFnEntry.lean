@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimLet
+import Millipede.Meta.ProofTactics
 
 /-!
 # The entry of a lowered function

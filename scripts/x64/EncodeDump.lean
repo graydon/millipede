@@ -13,7 +13,7 @@ def main : IO Unit := do
     | some bytes =>
       let hexBytes := " ".intercalate (bytes.map fun byte =>
         String.ofList (Nat.toDigits 16 (256 + byte.toNat) |>.drop 1))
-      IO.println s!"{addr}\t{hexBytes}\t{"|".intercalate (instr.intel addr)}"
+      IO.println (s!"{addr}\t{hexBytes}\t" ++ "|".intercalate (instr.intel addr))
       addr := addr + bytes.length
     | none => IO.println s!"{addr}\tNONE\t{repr instr}"
 

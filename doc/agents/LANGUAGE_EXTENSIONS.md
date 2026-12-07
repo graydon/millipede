@@ -1,6 +1,6 @@
 # Language extensions
 
-This document assesses thirteen language features against the frontend. For each feature it says
+This document assesses fourteen language features against the frontend. For each feature it says
 what the code has today, what adding the rest would take, roughly how large the work is, and
 which stages of the compiler it reaches. It ends with a small set of general mechanisms that
 would carry most of the features, ordered by value and cost. Everything beyond the description
@@ -59,7 +59,7 @@ capability tokens are in DESIGN.md, and the other two are needs that this docume
 | double borrow `&mut (a[i], a[j])` | `Exp.borrow2` | absent |
 | `Slots T n` | `Ty.slots`, its layout and encoding | absent |
 | ghost data in fields | absent | `mtyOfExpr` refuses a field whose type is not a Millipede type |
-| units `Q u` | absent | absent |
+| units `Q u` | absent, and not needed | absent, and no code tags a number with a dimension or a scale |
 | user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Data` and `MTy.core` always set the flag to `false` |
 | user types with parameters | not needed, since types are structural | `mtyOfExpr` accepts a user type only when it is applied to no arguments |
 | capability tokens for `init` | absent | `reactorFn` in `Meta/Program.lean` requires the signature `(&mut R) → Unit` |
@@ -304,6 +304,86 @@ needs only a `Data` instance for them. The proposition must be a public definiti
 appears in the types an importer reads. The work is about 400 to 700 lines in the elaborator and
 the normal form.
 
+### Units of measure
+
+Units are absent, although DECISIONS 6 fixes their design: units are declared dimension tags with
+scales, erased before Core, with no dimension algebra and no unit polymorphism. A search of
+`Millipede/Meta`, `Millipede/Compile/Check.lean` and `Millipede/Core` finds no type that tags a
+number with a category. Every quantity is a bare `UInt64` or `usize`, so a duration in nanoseconds
+and one in milliseconds, or a size in kibibytes and one in kilobytes, are the same type and add
+without complaint. The word "units" in `Meta/Program.lean` means the compiled units of a program.
+The phrase in the information-flow item that labels use the mechanism fixed for units therefore
+points at DECISIONS 6 alone, and no code implements that mechanism yet.
+
+The need is small. A program wants to say that a value counts one category of thing at one scale,
+and to be refused when it mixes two. It does not want the exponents of a physics system, in which
+a length divided by a time is a speed. A quantity would be a number tagged with a dimension and a
+scale, both declared by the program as Lean data.
+
+```lean
+inductive Dim where
+  | time
+  | bytes
+
+structure Measure where
+  dim : Dim
+  perBase : Nat
+
+abbrev ns : Measure := ⟨.time, 1⟩
+abbrev ms : Measure := ⟨.time, 1000000⟩
+abbrev KiB : Measure := ⟨.bytes, 1024⟩
+abbrev KB : Measure := ⟨.bytes, 1000⟩
+
+structure Q (u : Measure) where
+  val : UInt64
+  deriving Data
+
+mp def deadline (now : Q ns) (timeout : Q ms) requires timeout.val ≤ 18446744073709 : Q ns :=
+  ⟨now.val +% (msToNs timeout).val⟩
+```
+
+The scale `perBase` is the number of base units, the smallest of the dimension, in one of this
+unit. `Q u` is a type index of the kind that typestate needs, so `mtyOfExpr` would record `u` in
+`MTy.struct`, `MTy.core` would give every `Q u` the Core type of a `UInt64`, and the elaborator
+would check that the two operands of `+`, `-` and a comparison have equal indices. Adding a `Q ns`
+to a `Q ms` is then a type error, and so is adding a `Q KiB` to a `Q KB`, whose dimensions agree
+and whose scales do not. Multiplying a quantity by a plain number, and dividing two quantities of
+one unit to get a plain number, are allowed, and multiplying two quantities is refused, which is
+the absence of a dimension algebra. Because `u` is erased, no Core term, pass or machine
+instruction differs from the same program over bare words.
+
+A conversion is an ordinary `mp def` with an exact factor.
+
+```lean
+mp def msToNs (t : Q ms) requires t.val ≤ 18446744073709 : Q ns :=
+  ⟨t.val * 1000000⟩
+```
+
+The multiplication carries the usual obligation that the result fits, which becomes a
+precondition that the caller must meet, and the checked form `*?` returns a `Result` for a caller
+that cannot meet it. Going from a fine unit to a coarse one divides, loses the remainder, and so
+rounds down, which the program sees in the function's body. The elaborator could generate both
+directions from two declarations, so that a factor is written once, and could refuse a conversion
+between units of different dimensions. No new `Op` is needed, because the arithmetic is the
+existing arithmetic.
+
+Units reach a caller through the declaration. The `MTy` of each parameter and of the result holds
+its unit, so `FnDecl` publishes it, and an importer checks its calls against the published
+signature with no knowledge of the callee's body. `Core.Decl` is unchanged. The contract
+statements `f.Pre` and `f.Post` are over the Lean values of the parameter types, which are the
+`Q u` structures, so a contract may mention `t.val` and be read in the unit of `t`. A unit
+declared in one module and used in another is an ordinary public Lean definition, and in the
+normal form `Q ms` is a distinct Lean type, so Lean checks the same distinction again.
+
+The work is about 250 to 450 lines. About 100 to 200 of them are the equality test of indices in
+the arithmetic and comparison rules of `Meta/Check.lean` and the refusal of a product of two
+quantities, and the rest are the library of units, the conversion generator and tests that seeded
+mix-ups of scales are refused. It depends on type indices and on nothing else. Typestate, the
+indices of capability tokens and information-flow labels erase a type index in the same way, so
+units should be built on that one mechanism, with a rule for which operations accept two indices,
+and not as a separate tag. Unit polymorphism would need a function generic over an index, which a
+label-generic function also needs, and it is deferred as DECISIONS 6 says.
+
 ### Session types
 
 Session types are absent. A Millipede program is one sequential participant, and the only way it
@@ -461,20 +541,20 @@ compile one instance per row. The embedded parent avoids both changes.
 
 ## Synthesis
 
-Most of the thirteen features are instances of six general mechanisms. The following table lists
+Most of the fourteen features are instances of six general mechanisms. The following table lists
 them in the recommended order, which weighs the features each one carries against its cost. The
 sizes are the sums of the estimates above.
 
 | mechanism | carries | stages reached | size in lines |
 |---|---|---|---|
-| type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units, the indices of tokens and labels | elaborator, linearity check | 500 to 950 |
+| type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | 750 to 1400 |
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
 | proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | 400 to 700 |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | 550 to 1000 |
 | place aliases | accessors, element iteration, later generators | elaborator | 450 to 750, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
 
-Type indices come first because they are small and four other features need them. Trace contracts
+Type indices come first because they are small and four other features need them, units of measure among them. Trace contracts
 come second because they carry the most, and because without them a function that calls an extern
 has no normal form on which to prove its contract. Proposition fields are DESIGN.md's ghost data,
 so building them closes a gap in the design as well. Effect sets and tokens are cheap once the

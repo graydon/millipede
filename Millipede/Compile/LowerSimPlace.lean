@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimBuild
 public import Millipede.Core.SemSteps
+import Millipede.Meta.ProofTactics
 
 /-!
 # Resolving a place in the simulation of lower

@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimValueProofs
 public import Millipede.Compile.LowerSimControlProofs
+import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of a `match` on numerals

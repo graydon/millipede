@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimCallBack
+import Millipede.Meta.ProofTactics
 
 /-!
 # A call's result words in memory

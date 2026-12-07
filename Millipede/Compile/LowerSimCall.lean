@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimCallResult
+import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of a call
