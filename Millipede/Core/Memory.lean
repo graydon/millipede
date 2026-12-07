@@ -67,6 +67,15 @@ def natBytes (value count : Nat) : List UInt8 :=
 def writeNat (mem : Memory) (addr count value : Nat) : Memory :=
   mem.writeBytes addr (natBytes value count)
 
+/-- A writable run is readable. -/
+theorem readable_of_writable {mem : Memory} {addr count : Nat}
+    (writable : mem.writable addr count = true) : mem.readable addr count = true := by
+  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
+    Bool.and_eq_true] at writable ⊢
+  intro i lt
+  obtain ⟨region, member, -, contains⟩ := writable i lt
+  exact ⟨region, member, contains⟩
+
 end Memory
 
 end Millipede

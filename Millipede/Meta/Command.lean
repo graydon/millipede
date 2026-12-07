@@ -711,9 +711,10 @@ def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← get
 proof of `f.safe` or `f.contract`, from the hypothesis that the environment meets `g`'s spec,
 `g.coreSpec`. Where the normal form `g` gives a result, `g.pre_of_isSome` says that `g`'s
 precondition held, so the spec says that the environment's meaning gives a result, which
-`g.coreSpec`'s postcondition says is the normal form's. Nothing of `g`'s body is read. For a call
-of an instance of a generic `g`, the agreement and the spec are `g`'s at the instance's
-arguments, under the instance's symbol. -/
+`g.coreSpec`'s postcondition says is the normal form's. The spec applies to arguments that fit
+`g`'s Core types, and a size among them fits because `g`'s precondition or the invariant of a value
+that holds it bounds it. Nothing of `g`'s body is read. For a call of an instance of a generic `g`,
+the agreement and the spec are `g`'s at the instance's arguments, under the instance's symbol. -/
 def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : Ident) :
     CommandElabM (TSyntax `tactic) := do
   let ys := (Array.range callee.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
@@ -729,6 +730,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let coreSpec := appNamed coreSpecId named
   let inst ← liftTermElabM <| Denote.simpArgs Denote.instLemmas
   let specs := mkCIdent (info.name ++ `specs)
+  let calleePre := mkCIdent (callee.name ++ `Pre)
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
   let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
     (← `(⟨rfl, $preOfSome __mp_some⟩))
@@ -740,10 +742,13 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
       obtain ⟨__mp_res, __mp_hres⟩ := Option.isSome_iff_exists.mp __mp_some
       obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ := setting.meets $(quote sym) $coreSpec
         (by simp [$specs:ident]) [$vals,*] __mp_w
-        (by simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
+        (by have := $preOfSome __mp_some
+            simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
           Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
-          Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*])
+          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
+          Millipede.Core.Scalar.size, List.length_map, Vector.length_toList, List.all_map,
+          List.all_eq_true, Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.Data.ty,
+          $inst,*] <;> grind [Millipede.Eval.lt_pow_bits, $calleePre:ident])
         (by dsimp only [$coreSpecId:ident]; exact $held)
       dsimp only [$coreSpecId:ident] at __mp_ens
       rw [__mp_hr, __mp_hres, Option.map_some]

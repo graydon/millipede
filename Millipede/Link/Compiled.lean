@@ -82,9 +82,10 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
     Lower.SyscallAgrees width SyscallSpec.linux number sig := by
   intro conv convOk words length
   change (SyscallSpec.linux.buffers number words).inputs.map (fun b => (b.addrArg, b.len)) =
-      ((syscallSlots sig conv).filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
+      ((Lower.sliceSlots 0 sig.params conv.params).filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
     (SyscallSpec.linux.buffers number words).output.toList.map (fun b => (b.addrArg, b.len)) =
-      ((syscallSlots sig conv).filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0))
+      ((Lower.sliceSlots 0 sig.params conv.params).filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
+    (SyscallSpec.linux.buffers number words).outputs = []
   simp only [SyscallSpec.linuxAgrees, convOk] at agrees
   split at agrees
   · rename_i small

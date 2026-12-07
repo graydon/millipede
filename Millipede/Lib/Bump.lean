@@ -7,8 +7,8 @@ public import Millipede.Meta
 
 A bump arena hands out its cells in order and takes none back until `reset` empties the whole
 arena. `Bump8` is a bump arena of eight words, which holds the cells and the number of cells
-handed out, `used`, which its invariant keeps at most eight. An index into the arena is an
-ordinary copyable size.
+handed out, `used`, which the ghost field `bounded` keeps at most eight, so no operation states it
+as a precondition. An index into the arena is an ordinary copyable size.
 
 - `alloc` stores a word in the next free cell and returns `ok` with the cell's index, or `err`
   when the arena is full, so exhaustion is handled by the caller.
@@ -23,19 +23,22 @@ set_option experimental.vcgen true
 
 namespace Millipede.Lib
 
-/-- A bump arena of eight words: the cells, and the number of them handed out. This is data. -/
+/-- A bump arena of eight words: the cells, and the number of them handed out, which is data, and
+its invariant, which is ghost data. -/
 public structure Bump8 where
   /-- the cells, of which the first `used` are handed out -/
   cells : Arr UInt64 8
   /-- the number of cells handed out -/
   used : usize
+  /-- at most eight cells are handed out -/
+  bounded : used ≤ 8
   deriving Data
 
 namespace Bump8
 
-mp def alloc (b : &mut Bump8) (v : UInt64) requires b.used ≤ 8
-    ensures b'.used ≤ 8 ∧
-      (b.used < 8 → result = ok b.used ∧ b'.used = b.used + 1 ∧ (b'.cells[b.used]?).map (·.toNat) = some v) ∧
+mp def alloc (b : &mut Bump8) (v : UInt64)
+    ensures (b.used < 8 → result = ok b.used ∧ b'.used = b.used + 1 ∧
+        (b'.cells[b.used]?).map (·.toNat) = some v) ∧
       (b.used = 8 → result = err () ∧ b' = b) :
     Result Unit usize := do
   if b.used < 8 then
@@ -53,11 +56,11 @@ mp def allocFresh (b : &mut Bump8) (v : UInt64) requires b.used < 8
   b.used := i + 1
   i
 
-mp def get (b : &Bump8) (i : usize) requires i < b.used ∧ b.used ≤ 8
+mp def get (b : &Bump8) (i : usize) requires i < b.used
     ensures (b.cells[i]?).map (·.toNat) = some result : UInt64 :=
   b.cells[i]
 
-mp def getChecked (b : &Bump8) (i : usize) requires b.used ≤ 8
+mp def getChecked (b : &Bump8) (i : usize)
     ensures (i < b.used → (b.cells[i]?).map ok = some result) ∧ (b.used ≤ i → result = err ()) :
     Result Unit UInt64 := do
   if i < b.used then

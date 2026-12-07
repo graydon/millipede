@@ -338,6 +338,18 @@ do what a C compiler would do, and preserve modularity.
   are some. A value of a type of no bytes may get the address just past the data block, which
   wraps to 0 when the block ends at the top of the address space, and an empty span holds no
   byte that another cell could share.
+- A function's entry is stuck only when a region of the caller's memory shares an address with
+  its data block, `enterFrame`. An empty block or region shares none. `Lower.Statement` failed
+  for a function with an empty data block placed inside a caller's region, and for any block
+  over an empty region, because the free stack says nothing of an address no byte occupies.
+- The memory a reference, a slice or the hidden result pointer passes to a call ends below
+  `2 ^ bits`, `Lower.callView`, and so does the data block, `Lower.Premises`, as every address of
+  the machine does. `Lower.Statement` failed for a reference whose target straddled `2 ^ 64`,
+  because the lowered code's address arithmetic wraps there and Core's does not.
+- `Lower.Premises` assumes that the functions a body calls give back no reference when passed
+  none, as their declarations make sure. The borrow checker's guarantee rests on it, and a
+  callee's realisation alone does not give it, since it says nothing of a call whose arguments
+  match no signature.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
@@ -367,6 +379,43 @@ do what a C compiler would do, and preserve modularity.
   through the spec the environment meets, an `if` splits on its condition, and a loop whose body
   keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
   meaning of the answers, so these functions get no normal form in a monad of the world.
+
+## Ghost data
+
+- Ghost data, a structure field whose type is a proposition or the proposition of a refinement
+  type, is erased by the elaborator, where DESIGN.md has `lower` erase it. `MTy.struct` lists the
+  data fields only, so Core, `lower`, the backend and the correctness theorem never see a
+  proposition, and a structure lays out as it would without its ghost fields, as a C structure
+  with the same members does.
+- A refinement type is an `abbrev` of a Lean `Subtype` and lays out as a structure of one field,
+  its value, so it is passed as its value is when that is a word, and `p.val` reads the field.
+- The obligation of building a value with ghost data lives in the normal form alone, where the
+  checked constructor returns `none` when a proposition fails, and the Core term builds the value
+  with no test, as a plain partial operation compiles to the plain instruction. A function that
+  builds a bad value may therefore have `f.safe` proved, since its Core term is safe, while
+  `f.spec` stays unproved, and no caller's proof can use it, because every proof about a caller
+  is about normal forms and a callee's `coreSpec` takes only Lean values of its parameter types.
+- Assigning a field that no proposition mentions keeps the proofs, and assigning one that a
+  proposition mentions builds the value again through its checked constructor. Checking every
+  update would add an obligation that the old value's invariant always discharges.
+- `deriving Data` tags each ghost field that mentions a data field `@[grind! .]`, so `grind`
+  adds the invariant of a value whenever a goal mentions one of its fields, from any module that
+  imports the type, as Lean tags `Subtype.property`. A tag for which `grind` finds no pattern is
+  dropped silently, and a proof then names the field itself.
+- The proof that a call's arguments fit the callee's Core types unfolds the fields of a structure
+  and the elements of an array, and bounds each size with the callee's precondition and the
+  invariants of the values passed, by `grind`. Without that, every call that passed a structure
+  or a size left `safe` unproved. A size passed with no bound still does, because a Lean size is
+  a natural number with no upper bound.
+- The `?` form of a construction, a run-time test of a decidable proposition returning a
+  `Result`, is not built, because a body writes the test as an `if` whose condition discharges
+  the obligation. Validated decoding waits for slices in the surface.
+
+- `lower` runs an assignment's right side into a temporary of the place's type, then resolves
+  the place and copies the temporary to it, as a C compiler evaluates `a[i] = f()` into a
+  temporary first. Core resolves the place after the right side, so the Flat code resolves it at
+  the same point and `Lower.Sim.assign_sim` needs no proof that the right side leaves the
+  place's index variables and references alone. The cost is one more copy of the value.
 
 ## Bounds
 
@@ -521,3 +570,16 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
+  call number that does not, because an enum's encoding holds its tag in one word and Core gives
+  no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.
+- `Lower.Sim.Callees`, what a run's environment does for a term's calls, includes that Flat's
+  oracle is Core's, which `Lower.Premises.sameOracle` gives for the whole run, because without it
+  a system call's events differ between the two and its simulation, `Lower.Sim.syscall_perform`,
+  could not hold.
+- `Lower.SyscallAgrees`, the premise that a target's model of a system call agrees with Core's
+  view of it, says that the model gives the call no buffer in `SyscallBuffers.outputs`, which only
+  a call of C uses. A model that gave one would have its address word dropped from the event and
+  its writability checked, so the event and the stuck cases would differ from Core's, and the
+  simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
+  are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.
