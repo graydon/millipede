@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Meta.Generic
+public import Millipede.Meta.Ghost
 public import Millipede.Meta.Units
 public meta import Millipede.Meta.Generic
+public meta import Millipede.Meta.Ghost
 public meta import Millipede.Meta.Units
 
 /-!
@@ -51,10 +53,12 @@ def indexFree (decl field : Name) (params : Array Expr) (ty : Expr) : MetaM Expr
       on another field, but every index of a type has one Core type"
   return ty
 
-/-- The fields of the structure `decl` with their types. -/
+/-- The data fields of the structure `decl` with their types, leaving out ghost data. -/
 def structFieldTypes (decl : Name) : MetaM (List (Name × Expr)) :=
   withTypeParams decl fun params _ => do
-    (getStructureFields (← getEnv) decl).toList.mapM fun f => do
+    let fields ← (getStructureFields (← getEnv) decl).toList.filterM fun f =>
+      return !(← isGhostField decl f)
+    fields.mapM fun f => do
       let proj ← getConstInfo (decl ++ f)
       let ty ← instantiateForall proj.type params
       return (f, ← indexFree decl f params ty.bindingBody!)

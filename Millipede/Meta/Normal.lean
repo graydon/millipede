@@ -141,7 +141,11 @@ partial def nfExp : Ex → MetaM NfTerm
     match ty with
     | .arr .. => return { term := ← `(#v[$ts,*]), action }
     | .pair .. => return { term := ← `(($(ts[0]!), $(ts[1]!))), action }
-    | .struct head _ => return { term := ← `(($(mkCIdent (head.decl ++ `mk)) $ts*)), action }
+    | .struct head _ =>
+      -- a value with ghost data is built by its checked constructor, at the type's indices
+      if let some t ← ghostBuild? head.decl ts then
+        return .act (← `((← ($t:term : Option $(← ty.lean)))))
+      return { term := ← `(($(mkCIdent (head.decl ++ `mk)) $ts*)), action }
     | _ => throwError "no normal form for a value of type {ty.display}"
   | .call fn _ _ args _ => do
     let args ← args.mapM nfExp
@@ -195,7 +199,10 @@ partial def nfUpdate (p : Pl) (v : Term) : MetaM (Name × Term) := do
   | .var _ name _ => return (name, v)
   | .field base _ fname _ =>
     let b ← nfRead base
-    nfUpdate base (← `({ $b.term with $(mkIdent fname):ident := $v }))
+    -- a field that a ghost field mentions is assigned by building the value again
+    match ← ghostUpdate? base.ty fname b.term v with
+    | some t => nfUpdate base (← `((← $t:term)))
+    | none => nfUpdate base (← `({ $b.term with $(mkIdent fname):ident := $v }))
   | .index base i _ =>
     let b ← nfRead base
     let i ← nfExp i

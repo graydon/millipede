@@ -50,15 +50,14 @@ Three facts about the existing design recur in what follows.
   machine's traces with no new proof about any pass.
 
 The following table lists parts of the language that the features build on, with what Core and
-the surface have of each. The rows for slices, double borrows, `Slots`, ghost data, units and
-capability tokens are in DESIGN.md, and the other two are needs that this document identifies.
+the surface have of each. The rows for slices, double borrows, `Slots`, units and capability
+tokens are in DESIGN.md, and the other two are needs that this document identifies.
 
 | part of the language | in Core | in the surface |
 |---|---|---|
 | slices `&a[lo...<hi]` | `Ty.slice`, `Exp.slice`, `Exp.len` | `Meta/Ops.lean` declares the syntax `&[T; n]`, and `checkType` refuses it |
 | double borrow `&mut (a[i], a[j])` | `Exp.borrow2` | absent |
 | `Slots T n` | `Ty.slots`, its layout and encoding | absent |
-| ghost data in fields | absent | `mtyOfExpr` refuses a field whose type is not a Millipede type |
 | units `Q u` | not needed | `Q u` and `Measure` in `Meta/Units.lean`, checked by `Meta/Quantity.lean` |
 | user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Linear, Data` sets the flag |
 | user types with parameters | not needed, since types are structural | type indices, which `MTy.core` erases |
@@ -265,36 +264,46 @@ it, and the typestate discharges their obligations.
 
 ### Refinement types
 
-Refinement is partial. A `requires` clause refines a function's parameters and an `ensures`
-clause refines its result, so refinement exists at function boundaries. What is missing is
-refinement inside data, such as a field that always holds a port number or a structure whose `lo`
-never exceeds its `hi`. DESIGN.md's ghost data would carry this, and it is not built.
-
-The general form is a structure with a proposition field. Lean's `Subtype` is such a structure,
-so one mechanism gives both refinement types and structure invariants.
+Refinement inside data is present as ghost data, which `Millipede/Meta/Ghost.lean` implements. A
+field of a `deriving Data` structure whose type is a proposition takes no space, and a refinement
+type is an `abbrev` of a Lean `Subtype` of a Millipede type, whose proposition is its field
+`property`, so one mechanism gives both refinement types and structure invariants. The following
+types are from `Millipede/Tests/GhostA.lean`.
 
 ```lean
-abbrev Port := {p : UInt64 // 0 < p.toNat ∧ p.toNat < 65536}
+abbrev NonZero := {d : UInt64 // d ≠ 0}
 
-structure Span where
-  lo : usize
-  hi : usize
-  ordered : lo ≤ hi
+structure Buf where
+  data : Arr UInt64 16
+  len : usize
+  cap : usize
+  capOk : cap ≤ 16
+  lenOk : len ≤ cap
   deriving Data
 ```
 
-A proposition field takes no space, so `MTy.core` would drop it and Core would see only the data
-fields. DESIGN.md has `lower` erase ghost data, and erasing it in the elaborator instead keeps
-Core and `lower` unchanged. Building a value of such a type, or assigning a field of one, would be
-a partial operation whose obligation is the proposition, with a normal form that returns `none`
-when the proposition fails. A `?` form would test a decidable proposition at run time and return a
-`Result`, as `+?` does. Reading a field is free, and a proof about the reader knows the
-proposition because the normal form's value is a Lean structure that holds it. A refined
-parameter adds its proposition to the callee's precondition with no new code in
-`Meta/Command.lean`, because `f.coreSpec` quantifies over Lean values of the parameter types and
-needs only a `Data` instance for them. The proposition must be a public definition, since it
-appears in the types an importer reads. The work is about 400 to 700 lines in the elaborator and
-the normal form.
+`mtyOfExpr` leaves the proposition fields out of `MTy.struct` and reads a refinement type as a
+structure of one field, `val`, so Core and every stage after it see only data. Building a value is
+a partial operation whose obligation is the proposition. The normal form calls the structure's
+checked constructor `T.mk?`, which `deriving Data` makes from `Op.ghost`, or `Op.refine` for a
+refinement type, and either returns `none` when the proposition fails. Assigning a field that a
+proposition mentions builds the value again through the same constructor, so the invariant is
+checked at every update, while assigning any other field keeps the proofs as they are.
+
+Where a value is used, its proposition is a fact. `deriving Data` tags each ghost field that
+mentions a data field for `grind`, as Lean tags `Subtype.property`, so the automation of `mp def` uses the invariant of every
+value whose fields a goal mentions. A refined parameter adds its proposition to the callee's
+precondition with no new code, because `f.coreSpec` quantifies over Lean values of the parameter
+types, and a caller in another module therefore sees the invariant through the declaration. The
+same invariant bounds the sizes in a structure that a caller passes, which the proof of the call
+needs. `Millipede/Tests/Ghost.lean` calls the functions of `GhostA` from another module and checks
+that a construction that breaks an invariant leaves its obligation unproved. The bump arena of
+`Millipede/Lib/Bump.lean` keeps its count of cells handed out within the arena by a ghost field,
+so none of its operations states that bound as a precondition.
+
+The `?` form, which would test a decidable proposition at run time and return a `Result`, is
+absent. A body writes the test as an `if` whose condition the proof of the obligation uses, as
+`nonZero` in `GhostA` does.
 
 ### Units of measure
 
@@ -503,15 +512,15 @@ sizes are the sums of the estimates above.
 |---|---|---|---|
 | type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
-| proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | 400 to 700 |
+| proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, and validated decoding waits for slices |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | 550 to 1000 |
 | place aliases | accessors, element iteration, later generators | elaborator | 450 to 750, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
 
 Type indices, built first because four other features need them, carry typestate and units of
-measure. Trace contracts come second because they carry the most, and because without them a function that calls an extern
-has no normal form on which to prove its contract. Proposition fields are DESIGN.md's ghost data,
-so building them closes a gap in the design as well. Effect sets and tokens are cheap once the
+measure. Trace contracts come second because they carry the most, and because without them a
+function that calls an extern has no normal form on which to prove its contract. Proposition
+fields, which are DESIGN.md's ghost data, are built. Effect sets and tokens are cheap once the
 first two exist. Place aliases are cheap at their first two levels, and generators can wait for a
 program that needs them. The label checker comes last because its value lies in its
 noninterference proof, which is the largest single proof here.

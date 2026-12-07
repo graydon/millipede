@@ -13,7 +13,9 @@ and payload. The payload of a constructor of several fields is the structure of 
 also proves `T.layout_ty`, which says that the instance's Core type is the type that `mp def`
 gives values of `T` in Core terms, so the compiler lays them out by the type the encoding is made
 for. A type with parameters gets one instance for every value of them, because its parameters are
-indices that its Core type does not depend on.
+indices that its Core type does not depend on. A field whose type is a proposition is ghost data,
+which the instance leaves out, and a structure with ghost data also gets its checked constructor
+`T.mk?`, as `Millipede/Meta/Ghost.lean` describes.
 
 `deriving Linear, Data` declares the type linear: `Linear` comes first, so the `Data` instance
 made after it sets the `linear` flag of the Core type.
@@ -94,6 +96,19 @@ def enumDataInstance (decl : Name) : CommandElabM Unit := do
     elabCommand (← `(@[simp] public theorem $thm $binders* $fieldBinders* :
         Millipede.Data.toVal $pat = $val := (rfl)))
 
+/-- Make the checked constructor of a structure with ghost data, `decl.mk?`, and tag its ghost
+fields for `grind`. A ghost field whose proposition `grind` finds no pattern in is left untagged,
+and the message of the failed tag is dropped. -/
+def ghostDeclarations (decl : Name) : CommandElabM Unit := do
+  let some ghost ← liftTermElabM (ghostDecls? decl) | return
+  refuseTaken [decl ++ `mk?] m!"the names of `{decl}`'s checked constructor"
+  elabGenerated ghost.checkedMk [decl ++ `mk?]
+  for tag in ghost.tags do
+    let messages := (← get).messages
+    elabCommand tag
+    if errorCount (← get).messages > errorCount messages then
+      modify fun s => { s with messages }
+
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
 `mp def` uses, at every value of the type's parameters. -/
 def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
@@ -101,6 +116,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
     let env ← getEnv
     if isStructure env decl then
       structDataInstance decl
+      ghostDeclarations decl
     else if let some (.inductInfo _) := env.find? decl then
       enumDataInstance decl
     else

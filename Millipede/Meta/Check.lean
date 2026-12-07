@@ -125,8 +125,9 @@ def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
   catch _ => return false
 
 mutual
-/-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, or a structure
-or an enum, whose fields and constructors' fields are Millipede types, applied to its indices. -/
+/-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
+an enum, whose fields and constructors' fields are Millipede types, applied to its indices, or a
+refinement type. A structure's fields whose types are propositions are ghost data and left out. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
   if let some ty ← paramTy? e then return ty
@@ -147,6 +148,10 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   | some c, _ =>
     let env ← getEnv
     unless isStructure env c || (env.find? c matches some (.inductInfo _)) do
+      -- a refinement type is a structure of one field, its value
+      if args.isEmpty then
+        if let some base ← refinementBase? c then
+          return .struct { decl := c } [(`val, ← mtyOfExpr base)]
       throwError "`{c}` is not a Millipede type"
     let params := (← getConstInfoInduct c).numParams
     unless args.size == params do
@@ -510,10 +515,13 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
   | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
   | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
-  | _, .struct .. =>
+  | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
     let some path := fieldPath? (← getEnv) ty f
-      | throwErrorAt stx "the type {ty.display} has no field `{f}`"
+      | if ← isGhostField head.decl f then
+          throwErrorAt stx "the field `{f}` of {ty.display} is ghost data, a proposition that \
+            proofs use and a body does not read"
+        throwErrorAt stx "the type {ty.display} has no field `{f}`"
     let base : Ex ← match e, path with
       | .var .., _ | .read _, _ => pure e
       | _, [(k, f, fty)] => return .proj e k f fty

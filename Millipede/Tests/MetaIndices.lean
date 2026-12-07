@@ -13,7 +13,8 @@ refused. `replace` takes a linear token out of a structure and puts another in i
 Quantities in nanoseconds and microseconds, and in kibibytes and kilobytes, convert by exact
 factors and are refused when mixed, multiplied together or converted across dimensions. A field
 of a parent is read through `extends`, and an enum constructor of two fields is built and taken
-apart.
+apart. Ghost data works at every index of an indexed structure and in a linear one: a `Span u`
+is ordered and a `Ticket` is below 100, which proves the obligations of the functions over them.
 
 The suite has caught a seeded bug: when `Moved.drop` in `Compile/Borrow.lean` rebuilt the state
 without the place a `replace` had read, every `replace` of a linear part was refused by the Core
@@ -221,6 +222,39 @@ mp def timeToBytes (t : Q ms) : Q KiB := Q.conv t
 /-- error: no whole factor converts Q KiB into Q kB -/
 #guard_msgs in
 mp def inexact (n : Q KiB) : Q kB := Q.conv n
+
+/-! ## Ghost data in indexed and linear structures
+
+A span of times in one unit is ordered, and a ticket is linear and below 100. The proposition
+of each is an obligation where the value is built and a fact where it is read, at every index. -/
+
+structure Span (u : Measure Dim) where
+  lo : UInt64
+  hi : UInt64
+  ordered : lo ≤ hi
+  deriving Data
+
+mp def spanOf (a : UInt64) : Span us := ⟨a, a +% 0⟩
+
+mp def width (s : &(Span us)) : UInt64 := s.hi - s.lo
+
+structure Ticket where
+  n : UInt64
+  small : n < 100
+  deriving Linear, Data
+
+mp def redeem (t : Ticket) : UInt64 := do
+  let ⟨n⟩ := t
+  n + 1
+
+#check (width.safe : width.SafeGoal)
+#check (redeem.safe : redeem.SafeGoal)
+#check (spanOf.denote_eq : spanOf.DenoteEq)
+#check (Span.layout_ty : ∀ u, Data.ty (Span u) = .struct (.cons (.scalar .u64) (.cons (.scalar .u64) .nil)) false)
+
+/-- error: the linear value of `t`, of type MetaIndices.Ticket, is never used -/
+#guard_msgs in
+mp def lose (t : Ticket) : UInt64 := 0
 
 /-! ## Parents and constructors of several fields -/
 
