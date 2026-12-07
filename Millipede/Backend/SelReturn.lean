@@ -5,10 +5,8 @@ public import Millipede.Backend.SelEntry
 /-!
 # The return pattern
 
-`selectReturn` proves that from a state that agrees with Lin at a `ret`, the machine moves the
-result words to the result registers with `parallelMove_runs`, runs the epilogue but its return
-as the target's `Patterns.leave_runs` says, which gives the kept registers their values at entry
-back from the saved area that `Agrees.savedKept` keeps, and returns with `Patterns.ret_step`.
+`selectReturn` proves that at a `ret` the machine moves the results to the result registers,
+runs the epilogue as `Patterns.leave_runs` says, and returns with `Patterns.ret_step`.
 -/
 
 @[expose] public section
@@ -38,16 +36,9 @@ theorem step_returned {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
   case ret vals =>
     simp only [Option.map_some, Lin.Config.leave, Option.some.injEq, Lin.Config.returned.injEq] at h
     exact ⟨vals, hget, by rw [← h], by rw [← h], by rw [← h]⟩
-  all_goals
-    simp only [Lin.State.next, Lin.State.jump, Option.map_eq_some_iff] at h
-    obtain ⟨config, hconfig, hleave⟩ := h
-    cases config
-    · simp [Lin.Config.leave] at hleave
-    first
-    | (simp at hconfig; done)
-    | (simp only [Lin.State.jump] at hconfig; simp at hconfig; done)
-    | (split at hconfig <;> simp at hconfig <;> done)
-    | (split at hconfig <;> simp only [Lin.State.jump] at hconfig <;> simp at hconfig <;> done)
+  -- every other instruction leaves Lin running
+  all_goals (repeat' split at h) <;>
+    simp_all [Lin.State.next, Lin.State.jump, Lin.Config.leave, Option.map_eq_some_iff]
 
 /-- What the pattern of a return is: the results, as many as the result registers take, moved
 at once, then the epilogue and the return. -/
@@ -57,14 +48,7 @@ theorem selectRet_ok {t : SelTarget} {ctx : SelCtx t.Reg} {srcs : List (Src (Spo
       t.kit.parallelMove t.kit.temp (regMoves t.kit.conv.results srcs) = .ok code ∧
       pat = code ++ t.kit.leave ctx.frame ++ [t.kit.ret] := by
   simp only [SelKit.selectRet, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h
-  · cases h
-  rename_i few
-  split at h
-  · cases h
-  rename_i code hcode
-  cases h
-  exact ⟨by simp at few; omega, code, hcode, rfl⟩
+  split at h <;> (try split at h) <;> simp_all <;> omega
 
 /-- The first components of a zip with a list without repeats have no repeats. -/
 theorem nodup_zip_fst {α β : Type} : ∀ {l₁ : List α}, l₁.Nodup → ∀ (l₂ : List β),
@@ -97,14 +81,7 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   let srcs := vals.map (t.kit.ctxOf fn).src
   let moves := regMoves t.kit.conv.results srcs
   let known := (usesOf (Lin.Instr.ret vals)).map (t.kit.ctxOf fn).spot
-  let place : t.MoveSpots :=
-    { base := frameAt.sp
-      size := (t.frameOf fn).stackBytes
-      spots := .reg t.kit.temp :: (t.kit.conv.results.map Spot.reg ++ known)
-      known := known }
   have live := (liveAt laws ok hget).reads
-  have fw := frame_words (t.frameOf fn)
-  have inBody := agrees.inBody
   have useIn : ∀ v ∈ vals, ∀ l, v = .loc l → l ∈ usesOf (Lin.Instr.ret vals) :=
     fun v hv l e => List.mem_flatMap.mpr ⟨v, hv, by simp [e, operandLocs]⟩
   have moveOf : ∀ m ∈ moves, ∃ i, ∃ (h : i < vals.length) (h' : i < t.kit.conv.results.length),
@@ -115,22 +92,17 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     simp only [List.getElem_zip, Prod.mk.injEq] at e
     simp only [List.length_zip, Nat.lt_min] at hi
     exact ⟨i, by simpa [srcs] using hi.2, hi.1, by rw [← e.1, ← e.2]; simp [srcs]⟩
-  have resultOk := fun r (h : r ∈ t.kit.conv.results) =>
-    laws.allocatable_ok r (laws.results_ok r h).1
+  have resultOk := fun r (h : r ∈ t.kit.conv.results) => laws.allocatable_ne (laws.results_ok r h).1
+  -- a known spot is the spot of a location the return reads: a register or a spill slot
   have knownLoc : ∀ s ∈ known, ∃ loc ∈ usesOf (Lin.Instr.ret vals), s = (t.kit.ctxOf fn).spot loc ∧
       t.kit.locOk fn loc = true := fun s hs =>
     let ⟨loc, hloc, e⟩ := List.mem_map.mp hs
     ⟨loc, hloc, e.symm, live_locOk laws ok (live loc hloc)⟩
+  have := (frame_words (t.frameOf fn)).2.2.2
   let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue mach s).getD 0
-  have srcEval : ∀ i (h : i < vals.length), ((t.kit.ctxOf fn).src vals[i]).eval store =
-      vals[i].eval lin.vals := by
-    intro i h
-    cases hv : vals[i] with
-    | loc l =>
-      simp [store, Src.eval, SelCtx.src, Lin.Operand.eval,
-        agrees.live l (live l (useIn _ (List.getElem_mem h) l hv))]
-    | imm value => rfl
-  obtain ⟨moved, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
+  obtain ⟨moved, run, done⟩ := parallelMove_runs (laws.moveLaws patterns)
+    ⟨frameAt.sp, (t.frameOf fn).stackBytes,
+      .reg t.kit.temp :: (t.kit.conv.results.map Spot.reg ++ known), known⟩ moves
     { tempIn := List.mem_cons_self ..
       distinct := by
         have : moves.map (·.dst) = ((t.kit.conv.results.zip srcs).map Prod.fst).map Spot.reg := by
@@ -140,7 +112,7 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
           (nodup_zip_fst laws.results_nodup srcs)
       noTemp := fun m hm e => by
         obtain ⟨i, h, h', rfl⟩ := moveOf m hm
-        exact (resultOk _ (List.getElem_mem h')).2 (by rw [Spot.reg.inj e]; exact laws.temp_scratch)
+        exact (resultOk _ (List.getElem_mem h')).2.2.1 (by rw [Spot.reg.inj e]; exact laws.temp_scratch)
       srcsKnown := fun m hm s hs => by
         obtain ⟨i, h, h', rfl⟩ := moveOf m hm
         cases hv : vals[i] with
@@ -149,36 +121,28 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
           exact List.mem_map_of_mem (useIn _ (List.getElem_mem h) l hv)
         | imm _ => simp [hv, SelCtx.src] at hs }
     (store := store)
-    { apart :=
-        { regs := fun r hr => by
-            rcases List.mem_cons.mp hr with e | hr
-            · cases e; exact .inr rfl
-            rcases List.mem_append.mp hr with hr | hr
-            · obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact .inl (resultOk r hr').2
-            · obtain ⟨loc, -, e, locOk⟩ := knownLoc _ hr
-              cases loc with
-              | reg _ => cases e; exact .inl ((locOk_spot laws locOk).2.1 _ rfl).1
-              | stack _ => cases e
-          apart := fun o o' ho ho' ne _ => by
-            have spill : ∀ o, Spot.slot o ∈ place.spots → ∃ n, n < (t.frameOf fn).spillSlots ∧
-                o = (t.frameOf fn).spillOffset n := fun o h => by
-              rcases List.mem_cons.mp h with e | h
-              · cases e
-              rcases List.mem_append.mp h with h | h
-              · obtain ⟨_, -, e⟩ := List.mem_map.mp h; cases e
-              · obtain ⟨loc, -, e, locOk⟩ := knownLoc _ h
-                cases loc with
-                | reg _ => cases e
-                | stack n => cases e; exact ⟨n, ((locOk_spot laws locOk).2.2 n rfl).1, rfl⟩
-            obtain ⟨n, hn, rfl⟩ := spill o ho
-            obtain ⟨n', hn', rfl⟩ := spill o' ho'
-            have := (t.frameOf fn).spill_below_data n hn
-            have := fw.2.2.2
-            have noWrap : frameAt.sp.toNat + (t.frameOf fn).stackBytes < 2 ^ 64 := inBody.noWrap
-            show (frameAt.sp + _).toNat + 8 ≤ frameAt.sp.toNat + _ ∨
-              frameAt.sp.toNat + _ + 8 ≤ (frameAt.sp + _).toNat
-            rw [wordAt_addr _ (by omega)]
-            have := fw.2.1 n n' (fun e => ne (by rw [e])); omega }
+    { apart := SpotsApart.of_words agrees.inBody.noWrap
+        (fun r hr => by
+          rcases List.mem_cons.mp hr with e | hr
+          · cases e; exact .inr rfl
+          rcases List.mem_append.mp hr with hr | hr
+          · obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact .inl (resultOk r hr').2.2.1
+          · obtain ⟨loc, -, e, locOk⟩ := knownLoc _ hr
+            cases loc with
+            | reg _ => cases e; exact .inl ((locOk_spot laws locOk).2.1 _ rfl).1
+            | stack _ => cases e)
+        (fun o ho => by
+          rcases List.mem_cons.mp ho with e | ho
+          · cases e
+          rcases List.mem_append.mp ho with ho | ho
+          · obtain ⟨_, -, e⟩ := List.mem_map.mp ho; cases e
+          · obtain ⟨loc, -, e, locOk⟩ := knownLoc _ ho
+            cases loc with
+            | reg _ => cases e
+            | stack n =>
+              cases e; have := ((locOk_spot laws locOk).2.2 n rfl).2
+              exact ⟨by simp only [ctxOf_frame, Frame.spillOffset]; omega,
+                .inl (by dsimp only; rw [ctxOf_frame]; omega)⟩)
       knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_right _ hs)
       dstsIn := fun m hm => by
         obtain ⟨i, h, h', rfl⟩ := moveOf m hm
@@ -190,15 +154,20 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       holds := fun s hs => by
         obtain ⟨loc, hloc, rfl, -⟩ := knownLoc s hs
         simp [store, agrees.live loc (live loc hloc)]
-      body := inBody }
+      body := agrees.inBody }
     hcode
   obtain ⟨regs, writes, which⟩ := done.writes
   refine ⟨moved, run, fun i h h' => ?_, regs, ?_, fun r hr => ?_⟩
-  · have := done.dsts _ (show { dst := .reg t.kit.conv.results[i], src := (t.kit.ctxOf fn).src vals[i] }
+  · -- each result register holds the word of its operand
+    have := done.dsts _ (show { dst := .reg t.kit.conv.results[i], src := (t.kit.ctxOf fn).src vals[i] }
       ∈ moves from List.mem_map.mpr ⟨(t.kit.conv.results[i], srcs[i]'(by simpa [srcs] using h)),
         List.mem_iff_getElem.mpr ⟨i, by simp [srcs]; omega, by simp⟩, by simp [srcs]⟩)
-    rw [srcEval i h] at this
-    exact this
+    cases hv : vals[i] with
+    | loc l =>
+      have held := agrees.live l (live l (useIn _ (List.getElem_mem h) l hv))
+      simp only [hv, SelCtx.src, Src.eval, store, held, Option.getD_some] at this
+      simpa [Lin.Operand.eval, spotValue] using this
+    | imm value => simpa [hv, SelCtx.src, Src.eval, Lin.Operand.eval, spotValue] using this
   · refine writes.mono (fun r h => h) fun w hw => ?_
     obtain ⟨d, hd, hw⟩ := List.mem_flatMap.mp hw
     obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hd
@@ -212,6 +181,7 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       exact .inl (List.getElem_mem h')
     · exact .inr hr
 
+/-- An address is outside a range exactly when it is below it or past it. -/
 theorem inRange_false_iff {low count a : Nat} :
     inRange low count a = false ↔ a < low ∨ low + count ≤ a := by
   simp [inRange]; omega
@@ -262,7 +232,6 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
       t.SpWithin image.env mach steps (run.sp.toNat + t.retBytes - need) (run.sp.toNat + t.retBytes) ∧
       t.ExitOk run.entry run.sp run.retAddr need run.callerHidden out.outcome final := by
   have agrees := at_.agrees
-  have ok := select_ok placed.selected
   have entered := agrees.entered
   have frameTop := agrees.frameTop
   have noWrap := agrees.noWrap
@@ -272,16 +241,12 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   have spNat : (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes)).toNat =
       run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes := by simp; omega
   rw [spNat] at frameTop stackLe
-  have dataEq : t.dataAddrAt (t.frameOf image.fn) run.sp =
-      (run.frameAt (t.frameOf image.fn) need headed).sp.toNat +
-        (t.kit.ctxOf image.fn).frame.dataOffset := by
-    simp only [dataAddrAt, EntryRun.frameAt, ctxOf_frame, spNat]
   -- Lin returns at a `ret`, whose pattern is the result moves, the epilogue and the return
   obtain ⟨vals, hget, outResults, outMem, outWorld⟩ := step_returned step
   obtain ⟨pat, hpat, -, hat, -⟩ := pattern_at placed.selected hget
   obtain ⟨few, code, hmoves, rfl⟩ := selectRet_ok (ctx := t.kit.ctxOf image.fn) hpat
   obtain ⟨moved, runMoves, results, regs, writes, which⟩ :=
-    return_moves laws patterns ok agrees hget hmoves
+    return_moves laws patterns (select_ok placed.selected) agrees hget hmoves
   have movedMem := writes.mem_eq
   -- the epilogue but its return
   obtain ⟨left, runLeave, spLeft, retLeft, savedLeft, otherLeft, memLeft, undefLeft, worldLeft,
@@ -298,9 +263,9 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   -- the moves and the epilogue run in `stepCode`, and so on the machine
   have parts := PieceAt.append hat
   have parts' := PieceAt.append parts.1
+  have leftIn := runLeave.last.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)
   have spBody : t.SpIn (run.sp.toNat + t.retBytes - need) (run.sp.toNat + t.retBytes) mach :=
     agrees.spIn
-  have leftIn := runLeave.last.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)
   have codeRun := (runMoves.codeSteps parts'.1 spBody).trans
     ((runLeave.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)).codeSteps parts'.2)
   obtain ⟨count, machine, within⟩ := codeRun.machine laws (placed.placedIn at_.codeIn) agrees.running
@@ -312,9 +277,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   have leftMem : t.mem left = t.mem mach := memLeft.trans movedMem
   have retAt : image.instrs[t.patternStart image.fn lin.pc + code.length +
       (t.kit.leave (t.frameOf image.fn)).length]? = some t.kit.ret := by
-    have := parts.2 0 (by simp)
-    rw [ctxOf_frame] at this
-    simpa [Nat.add_assoc] using this
+    simpa [Nat.add_assoc, ctxOf_frame] using parts.2 0 (by simp)
   obtain ⟨final, stepRet, pcFinal, spFinal, regsFinal, memFinal, undefFinal, worldFinal, exitFinal⟩ :=
     patterns.ret_step image.env image.placement image.instrs image.asm _ _ run.retAddr _
       (by rw [laws.mem_withPc, leftMem]; exact placed.placedIn at_.codeIn) retAt (laws.pc_withPc _ _)
@@ -330,19 +293,14 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
   · rw [spTop]; simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
   · rw [spTop]; simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
   -- registers: a register other than the stack pointer is as the epilogue left it
-  have regAlloc : ∀ r ∈ t.kit.conv.allocatable, r ≠ t.sp ∧ r ≠ t.fp ∧ r ∉ t.kit.conv.scratch ∧
-      r ∉ t.kit.conv.reserved := fun r h =>
-    have ok := laws.allocatable_ok r h
-    ⟨fun e => ok.1 (by rw [e]; exact laws.sp_reserved),
-      fun e => ok.1 (by rw [e]; exact laws.fp_reserved), ok.2, ok.1⟩
   have exclusive : ∀ r ∈ t.kit.conv.allocatable, ¬ (r ∈ t.kit.conv.callerSaved ∧
       r ∈ t.kit.conv.calleeSaved) := fun r h =>
-    (laws.saved_ok r (regAlloc r h).2.2.2 (regAlloc r h).2.2.1).2
+    (laws.saved_ok r (laws.allocatable_ne h).2.2.2 (laws.allocatable_ne h).2.2.1).2
   have notSaved : ∀ r ∈ t.kit.conv.results, r ∉ t.fp :: (t.frameOf image.fn).savedRegs := by
     intro r hr hs
     have alloc := (laws.results_ok r hr).1
     rcases List.mem_cons.mp hs with e | hs
-    · exact (regAlloc r alloc).2.1 e
+    · exact (laws.allocatable_ne alloc).2.1 e
     · exact exclusive r alloc ⟨(laws.results_ok r hr).2, savedRegs_callee laws image.fn r hs⟩
   exact
     { pc := pcFinal
@@ -354,7 +312,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
           · exact savedLeft _ (List.mem_cons_self ..)
           by_cases saved : r ∈ (t.frameOf image.fn).savedRegs
           · exact savedLeft r (List.mem_cons_of_mem _ saved)
-          have alloc := regAlloc r (laws.calleeSaved_ok r callee)
+          have alloc := laws.allocatable_ne (laws.calleeSaved_ok r callee)
           rw [otherLeft r alloc.1 (by simp [alloc.2.1, saved]) alloc.2.2.1 alloc.2.2.2,
             writes.regs r fun hr => (which r hr).elim
               (fun res => exclusive r (laws.calleeSaved_ok r callee) ⟨(laws.results_ok r res).2, callee⟩)
@@ -362,10 +320,10 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
           exact agrees.unsavedKept r callee saved
         · rcases List.mem_cons.mp hr with rfl | callee
           · exact laws.fp_ne_sp
-          · exact (regAlloc r (laws.calleeSaved_ok r callee)).1
+          · exact (laws.allocatable_ne (laws.calleeSaved_ok r callee)).1
       results := fun i h h' => by
         have hr := List.getElem_mem h'
-        have alloc := regAlloc _ (laws.results_ok _ hr).1
+        have alloc := laws.allocatable_ne (laws.results_ok _ hr).1
         have hv : i < vals.length := by rw [outResults] at h; simpa [Lin.Operand.evalList] using h
         rw [regsFinal _ alloc.1, otherLeft _ alloc.1 (notSaved _ hr) alloc.2.2.1 alloc.2.2.2,
           results i hv h']
@@ -386,8 +344,9 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
       regions := by rw [memFinal, leftMem]; exact agrees.regions
       defined := by rw [undefFinal]; exact undefLeft
       readable := fun a h => by
-        rw [outMem, dataEq] at h
-        have outStack := agrees.leaveView a h
+        rw [outMem] at h
+        have outStack := agrees.leaveView a (by
+          simpa only [dataAddrAt, EntryRun.frameAt, ctxOf_frame, spNat] using h)
         obtain ⟨readable, notHidden⟩ := agrees.mem.readable a (leaveFrame_access.1 h)
         rw [memFinal, leftMem]
         simp only [FrameAt.hidden, outStack] at notHidden

@@ -6,12 +6,9 @@ public import Millipede.Backend.LinStep
 /-!
 # The prologue
 
-`selectEntry` proves that from an entry under the C convention, the prologue of a selected
-function runs in `stepCode` to the first pattern, with the stack pointer within the call's stack
-before each instruction, and leaves a state that agrees with Lin's entry state. The head of the
-prologue runs as the target's `Patterns.enter_runs` says, and the parameter words move to their
-Lin locations with `parallelMove_runs`, from the argument registers and the caller's stack words
-above the frame. `entry_agrees` checks each part of `Agrees` against what the two runs leave.
+`selectEntry` proves that from an entry under the C convention the prologue runs in `stepCode` to
+the first pattern and leaves a state that agrees with Lin's entry state: the head runs as
+`Patterns.enter_runs` says, and `params_run` moves the parameter words to their locations.
 -/
 
 @[expose] public section
@@ -31,17 +28,13 @@ theorem setVals_getElem {L : Type} [DecidableEq L] {vals vals' : L → Word 64} 
       dsts.length = values.length ∧
         ∀ i (h : i < dsts.length) (h' : i < values.length), vals' dsts[i] = values[i]
   | [], [], _, _ => ⟨rfl, fun _ h => by simp at h⟩
-  | [], _ :: _, h, _ => by simp [Lin.setVals] at h
-  | _ :: _, [], h, _ => by simp [Lin.setVals] at h
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [Lin.setVals] at h
   | dst :: dsts, value :: values, h, distinct => by
     simp only [Lin.setVals] at h
     obtain ⟨len, rest⟩ := setVals_getElem h (List.nodup_cons.mp distinct).2
     refine ⟨by simp [len], fun i hi hi' => ?_⟩
     cases i with
-    | zero =>
-      simp only [List.getElem_cons_zero]
-      rw [setVals_other h (List.nodup_cons.mp distinct).1]
-      simp [Lin.setVal]
+    | zero => simp [setVals_other h (List.nodup_cons.mp distinct).1, Lin.setVal]
     | succ i => simpa using rest i (by simpa using hi) (by simpa using hi')
 
 /-- Lin's entry state: the parameters set to the argument words, and the caller's memory with the
@@ -54,9 +47,7 @@ theorem fn_entry_some {L : Type} [DecidableEq L] {setting : Lin.Setting L 64} {f
       lin.mem.regions = frameRegion setting.dataAddr fn.dataBytes :: mem.regions := by
   simp only [Lin.Fn.entry, enterFrame, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨entryMem, hmem, vals, hvals, rfl⟩ := h
-  split at hmem
-  · cases hmem; exact ⟨hvals, rfl, rfl, rfl, rfl⟩
-  · cases hmem
+  split at hmem <;> cases hmem; exact ⟨hvals, rfl, rfl, rfl, rfl⟩
 
 /-- The Lin setting of a run's entry: calls destroy the caller-saved registers, and the data
 block is where the selected frame puts it. -/
@@ -65,12 +56,6 @@ def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
   { oracle := t.oracle image.env, syscalls := t.syscalls image.env, calls := image.calls,
     dataAddr := t.dataAddrAt (t.frameOf image.fn) run.sp, junk := run.junk,
     clobbered := t.kit.conv.callClobbers }
-
-/-- The setting of the frame a run's entry places is the run's. -/
-theorem frameSetting_frameAt {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) (need : Nat)
-    (headed : t.State) :
-    t.frameSetting image.env image.calls image.fn (run.frameAt (t.frameOf image.fn) need headed)
-      run.junk = run.setting image := rfl
 
 /-- What a run's entry state gives: an entry under the convention at `addr` using `need` bytes
 of stack, a memory Lin views as `linMem` with the call's stack and the caller's addresses
@@ -95,20 +80,14 @@ theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.
       t.kit.parallelMove t.kit.temp (t.kit.paramMoves ctx.frame params) = .ok paramCode ∧
       pro = t.kit.enter ctx.frame ++ paramCode := by
   simp only [SelKit.prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  split at h
-  · cases h
-  rename_i distinct
-  split at h
-  · cases h
-  rename_i code hcode
-  cases h
-  exact ⟨by simpa using distinct, code, hcode, rfl⟩
+  split at h <;> (try split at h) <;> simp_all
 
 /-- The spot a parameter word arrives in under the convention. -/
 def srcSpot (t : SelTarget) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=
   if h : i < t.kit.conv.args.length then .reg t.kit.conv.args[i]
   else .slot (frame.incomingOffset (i - t.kit.conv.args.length))
 
+/-- The parameter moves move each parameter's word from where it arrives. -/
 theorem paramMoves_eq {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot t.Reg)) :
     t.kit.paramMoves frame params =
       (params.zip ((List.range params.length).map fun i => .loc (t.srcSpot frame i))).map
@@ -116,52 +95,35 @@ theorem paramMoves_eq {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot
   simp only [SelKit.paramMoves, SelKit.paramSources, srcSpot]
   congr 2; congr 1; funext i; split <;> rfl
 
-theorem paramMoves_getElem {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot t.Reg))
-    (i : Nat) (h : i < (t.kit.paramMoves frame params).length) (hi : i < params.length) :
-    (t.kit.paramMoves frame params)[i] = { dst := params[i], src := .loc (t.srcSpot frame i) } := by
-  simp [paramMoves_eq]
-
+/-- The parameter moves write the parameters' spots. -/
 theorem paramMoves_dsts {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot t.Reg)) :
     (t.kit.paramMoves frame params).map (·.dst) = params := by
-  apply List.ext_getElem (by simp [paramMoves_eq])
-  intro i h h'
-  simp only [List.getElem_map]
-  rw [paramMoves_getElem frame params i (by simpa using h) h']
-
-/-- A word addressed at least `size` bytes past `base`, where `[base, base + size)` does not
-wrap, lies outside `[base, base + size)` even when its address wraps. -/
-theorem wrap_apart {base : BitVec 64} {size o : Nat} (fits : base.toNat + size < 2 ^ 64)
-    (far : size ≤ o) (small : o + 8 ≤ 2 ^ 64) :
-    (base + BitVec.ofNat 64 o).toNat + 8 ≤ base.toNat ∨
-      base.toNat + size ≤ (base + BitVec.ofNat 64 o).toNat := by
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-  omega
+  simp [paramMoves_eq, Function.comp_def, List.map_fst_zip]
 
 /-- The offset of an incoming stack word is past the frame. -/
 theorem incomingOffset_eq {R : Type} (frame : Frame R) (j : Nat) :
     frame.incomingOffset j = frame.stackBytes + 8 * j := rfl
 
-/-- A frame word a parameter names is a spill slot, and one a parameter arrives in is past the
-frame. -/
+/-- A frame word a parameter names is a spill slot, at a multiple of eight below the data block,
+and one a parameter arrives in is past the frame, at a multiple of eight below `2 ^ 63`. -/
 theorem param_slots {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (ok : t.SelectOk fn instrs) {o : Nat} :
-    (Spot.slot o ∈ fn.params.map (t.kit.ctxOf fn).spot → ∃ n, n < (t.frameOf fn).spillSlots ∧
-      o = (t.frameOf fn).spillOffset n) ∧
+    (Spot.slot o ∈ fn.params.map (t.kit.ctxOf fn).spot →
+      o % 8 = 0 ∧ o + 8 ≤ (t.frameOf fn).dataOffset) ∧
     (Spot.slot o ∈ (List.range fn.params.length).map (t.srcSpot (t.frameOf fn)) →
-      (t.frameOf fn).stackBytes ≤ o ∧ o + 8 < 2 ^ 63) := by
-  have fits := ok.paramsFit
+      o % 8 = 0 ∧ (t.frameOf fn).stackBytes ≤ o ∧ o < 2 ^ 63) := by
+  have := ok.paramsFit; have := (t.frameOf fn).stackBytes_aligned
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨loc, hloc, e⟩ := List.mem_map.mp h
     have locOk := ok.locs loc (List.mem_append_left _ hloc)
     cases loc with
     | reg _ => cases e
     | stack n =>
-      simp only [SelCtx.spot, Spot.slot.injEq] at e
-      simp only [SelKit.locOk, decide_eq_true_eq] at locOk
-      exact ⟨n, locOk, e.symm⟩
+      simp only [SelCtx.spot, Spot.slot.injEq, SelKit.locOk, decide_eq_true_eq] at e locOk; subst e
+      have := (t.frameOf fn).spill_below_data n locOk
+      exact ⟨by simp only [ctxOf_frame, Frame.spillOffset]; omega, this⟩
   · obtain ⟨i, hi, e⟩ := List.mem_map.mp h
-    simp only [List.mem_range] at hi
-    simp only [srcSpot] at e
+    simp only [List.mem_range, srcSpot] at hi e
     split at e
     · cases e
     · simp only [Spot.slot.injEq, incomingOffset_eq] at e; subst e; omega
@@ -185,79 +147,52 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   let dsts := fn.params.map (t.kit.ctxOf fn).spot
   let known := (List.range fn.params.length).map (t.srcSpot (t.frameOf fn))
   let moves := t.kit.paramMoves (t.frameOf fn) dsts
-  let place : t.MoveSpots := { base, size := (t.frameOf fn).stackBytes, spots := .reg t.kit.temp :: (dsts ++ known), known }
-  have fw := frame_words (t.frameOf fn)
   have hdsts : moves.map (·.dst) = dsts := paramMoves_dsts (t.frameOf fn) dsts
   have dstIn : ∀ m ∈ moves, m.dst ∈ dsts := fun m hm => hdsts ▸ List.mem_map_of_mem hm
-  have dstLoc : ∀ d ∈ dsts, ∃ loc ∈ fn.params, t.kit.locOk fn loc = true ∧ d = (t.kit.ctxOf fn).spot loc :=
+  have dstOk : ∀ d ∈ dsts, ∃ loc, t.kit.locOk fn loc = true ∧ d = (t.kit.ctxOf fn).spot loc :=
     fun d hd => let ⟨loc, hloc, e⟩ := List.mem_map.mp hd
-      ⟨loc, hloc, ok.locs loc (List.mem_append_left _ hloc), e.symm⟩
-  have moveAt : ∀ m ∈ moves, ∃ i, i < fn.params.length ∧
-      m.src = .loc (t.srcSpot (t.frameOf fn) i) := by
-    intro m hm
-    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hm
-    have hi' : i < fn.params.length := by simpa [moves, paramMoves_eq, dsts] using hi
-    refine ⟨i, hi', ?_⟩
-    rw [paramMoves_getElem (t.frameOf fn) dsts i hi (by simpa [dsts] using hi')]
-  -- the store of words the moves start from
-  let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue headed s).getD 0
-  have storeAt : ∀ i, i < fn.params.length → store (t.srcSpot (t.frameOf fn) i) = word i := fun i hi => by
-    simp [store, values i hi]
+      ⟨loc, ok.locs loc (List.mem_append_left _ hloc), e.symm⟩
+  -- a parameter's register is allocatable, and so is an argument register
   have regOk : ∀ r, Spot.reg r ∈ dsts ++ known → r ∉ t.kit.conv.scratch := by
     intro r hr
     rcases List.mem_append.mp hr with hr | hr
-    · obtain ⟨loc, -, locOk, e⟩ := dstLoc _ hr
+    · obtain ⟨loc, locOk, e⟩ := dstOk _ hr
       exact ((locOk_spot laws locOk).2.1 r (by cases loc <;> simp_all [SelCtx.spot])).1
     · obtain ⟨i, -, e⟩ := List.mem_map.mp hr
       simp only [srcSpot] at e
       split at e
       · cases e; exact (laws.allocatable_ok _ (laws.args_ok _ (List.getElem_mem _)).1).2
       · cases e
-  obtain ⟨mach, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
+  -- the store of words the moves start from
+  let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue headed s).getD 0
+  have storeAt : ∀ i, i < fn.params.length → store (t.srcSpot (t.frameOf fn) i) = word i :=
+    fun i hi => by simp [store, values i hi]
+  have := dataOffset_le (t.frameOf fn)
+  obtain ⟨mach, run, done⟩ := parallelMove_runs (laws.moveLaws patterns)
+    ⟨base, (t.frameOf fn).stackBytes, .reg t.kit.temp :: (dsts ++ known), known⟩ moves
     { tempIn := List.mem_cons_self ..
       distinct := hdsts ▸ allDistinct_nodup distinct
-      noTemp := fun m hm e => by
-        have := regOk t.kit.temp (List.mem_append_left _ (e ▸ dstIn m hm))
-        exact this laws.temp_scratch
+      noTemp := fun m hm e => regOk _ (List.mem_append_left _ (e ▸ dstIn m hm)) laws.temp_scratch
       srcsKnown := fun m hm s hs => by
-        obtain ⟨i, hi, src⟩ := moveAt m hm
-        rw [src] at hs; cases hs
-        exact List.mem_map_of_mem (f := t.srcSpot (t.frameOf fn)) (List.mem_range.mpr hi) }
+        obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hm
+        simp only [moves, paramMoves_eq, List.getElem_map, List.getElem_zip, List.getElem_range,
+          Lin.Operand.loc.injEq] at hs
+        subst hs
+        exact List.mem_map_of_mem (List.mem_range.mpr (by simpa [moves, paramMoves_eq, dsts] using hi)) }
     (store := store)
-    { apart :=
-        { regs := fun r hr => by
-            rcases List.mem_cons.mp hr with e | hr
-            · cases e; exact .inr rfl
-            · exact .inl (regOk r hr)
-          apart := fun o o' ho ho' ne small => by
-            show (base + BitVec.ofNat 64 o).toNat + 8 ≤ base.toNat + o' ∨
-              base.toNat + o' + 8 ≤ (base + BitVec.ofNat 64 o).toNat
-            replace small : o' + 8 ≤ (t.frameOf fn).stackBytes := small
-            have spillOf : ∀ o, Spot.slot o ∈ place.spots → o + 8 ≤ (t.frameOf fn).stackBytes →
-                ∃ n, n < (t.frameOf fn).spillSlots ∧ o = (t.frameOf fn).spillOffset n := fun o h small => by
-              rcases List.mem_cons.mp h with e | h
-              · cases e
-              rcases List.mem_append.mp h with h | h
-              · exact (param_slots ok).1 h
-              · have := ((param_slots (o := o) ok).2 h).1; omega
-            obtain ⟨n', hn', rfl⟩ := spillOf o' ho' small
-            have := body.noWrap
-            by_cases inFrame : o + 8 ≤ (t.frameOf fn).stackBytes
-            · obtain ⟨n, hn, rfl⟩ := spillOf o ho inFrame
-              rw [wordAt_addr base (by omega)]
-              have := fw.2.1 n n' (fun e => ne (by rw [e])); omega
-            · rcases List.mem_cons.mp ho with e | ho
-              · cases e
-              rcases List.mem_append.mp ho with ho | ho
-              · obtain ⟨n, hn, rfl⟩ := (param_slots ok).1 ho
-                have := (t.frameOf fn).spill_below_data n hn; omega
-              · have far := (param_slots (o := o) ok).2 ho
-                have := wrap_apart (o := o) (by simpa using body.noWrap) far.1 (by omega)
-                omega }
+    { apart := SpotsApart.of_words body.noWrap
+        (fun r hr => (List.mem_cons.mp hr).elim (fun e => .inr (by cases e; rfl))
+          fun hr => .inl (regOk r hr))
+        (fun o ho => by
+          rcases List.mem_cons.mp ho with e | ho
+          · cases e
+          rcases List.mem_append.mp ho with ho | ho
+          · have := (param_slots ok).1 ho; exact ⟨this.1, .inl (by dsimp only; omega)⟩
+          · have := (param_slots ok).2 ho; exact ⟨this.1, .inr this.2⟩)
       knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_right _ hs)
       dstsIn := fun m hm => List.mem_cons_of_mem _ (List.mem_append_left _ (dstIn m hm))
       dstOk := fun m hm => by
-        obtain ⟨loc, -, locOk, e⟩ := dstLoc _ (dstIn m hm)
+        obtain ⟨loc, locOk, e⟩ := dstOk _ (dstIn m hm)
         rw [e]; exact (locOk_spot laws locOk).1
       holds := fun s hs => by
         obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hs
@@ -265,20 +200,10 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       body := body }
     hparams
   refine ⟨mach, run, fun i hi => ?_, by have := done.writes; rwa [hdsts] at this⟩
-  have hm : moves[i]'(by simpa [moves, paramMoves_eq, dsts] using hi) ∈ moves := List.getElem_mem _
-  have := done.dsts _ hm
-  rw [paramMoves_getElem (t.frameOf fn) dsts i _ (by simpa [dsts] using hi)] at this
-  simpa [dsts, Src.eval, storeAt i hi] using this
+  have := done.dsts _ (List.getElem_mem (l := moves) (n := i) (by simpa [moves, paramMoves_eq, dsts] using hi))
+  simpa [moves, paramMoves_eq, dsts, Src.eval, storeAt i hi] using this
 
 /-! ## Agreement at entry -/
-
-theorem readable_one {mem : Memory} {a : Nat} :
-    mem.readable a 1 = true ↔ ∃ r ∈ mem.regions, r.contains a = true := by
-  simp [Memory.readable]
-
-theorem writable_one {mem : Memory} {a : Nat} :
-    mem.writable a 1 = true ↔ ∃ r ∈ mem.regions, r.writable = true ∧ r.contains a = true := by
-  simp [Memory.writable]
 
 /-- **Lin's entry memory is a view of the machine's after the prologue.** Lin's memory is the
 caller's with the data block's region added and the machine's bytes in it; the machine's memory
@@ -307,35 +232,32 @@ theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
     simp [frameRegion, Region.contains, FrameAt.inData, inRange] at h ⊢
     exact ⟨of_decide_eq_true h.1, of_decide_eq_true h.2⟩
   refine ⟨⟨fun a notHidden => ?_, fun a h => ?_, fun a h => ?_⟩, fun a h => ?_⟩
-  · rw [linBytes]
-    simp only [FrameAt.hidden] at notHidden
-    split at notHidden
-    · simp only [Bool.not_eq_false'] at notHidden
-      rw [bytes a (.inr notHidden)]
-      simp only [FrameAt.inData, inRange, Bool.and_eq_true, decide_eq_true_eq] at notHidden
-      simp [withMachineBlock, notHidden]
-    · rename_i outside
-      simp only [Bool.not_eq_true] at outside
-      have notData : frameAt.inData frame a = false :=
-        Bool.eq_false_iff.mpr fun h => by simp [(dataIn a h).1] at outside
+  · -- a byte of the data block is the machine's, and any other Lin sees the caller's
+    rw [linBytes]
+    by_cases data : frameAt.inData frame a
+    · rw [bytes a (.inr data)]; simp_all [withMachineBlock, FrameAt.inData, inRange]
+    · obtain ⟨outside, caller⟩ : frameAt.inStack a = false ∧ frameAt.callerHidden a = false := by
+        simpa [FrameAt.hidden, data] using notHidden
       have notIn : ¬ (frameAt.sp.toNat + frame.dataOffset ≤ a ∧
           a < frameAt.sp.toNat + frame.dataOffset + frame.dataBytes) := by
-        simpa [FrameAt.inData, inRange] using notData
-      rw [bytes a (.inl outside), view.agree a (by simp [notHidden, outside])]
+        simpa [FrameAt.inData, inRange] using data
+      rw [bytes a (.inl outside), view.agree a (by simp [outside, caller])]
       simp [withMachineBlock, notIn]
-  · rw [readable_one, linRegions] at h
-    obtain ⟨r, hr, contains⟩ := h
+  · obtain ⟨r, hr, contains⟩ : ∃ r ∈ linEntry.regions, r.contains a = true := by
+      simpa [Memory.readable] using h
+    rw [linRegions] at hr
     rcases List.mem_cons.mp hr with rfl | hr
     · have data := inBlock a contains
       exact ⟨Memory.readable_of_writable (dataIn a data).2, by simp [FrameAt.hidden, (dataIn a data).1, data]⟩
-    · obtain ⟨machReadable, notHidden⟩ := view.readable a (readable_one.mpr ⟨r, hr, contains⟩)
+    · obtain ⟨machReadable, notHidden⟩ := view.readable a (by simpa [Memory.readable] using ⟨r, hr, contains⟩)
       simp only [Bool.or_eq_false_iff] at notHidden
       exact ⟨by rw [(access _ _).1]; exact machReadable, by simp [FrameAt.hidden, notHidden]⟩
-  · rw [writable_one, linRegions] at h
-    obtain ⟨r, hr, w, contains⟩ := h
+  · obtain ⟨r, hr, w, contains⟩ : ∃ r ∈ linEntry.regions, r.writable = true ∧ r.contains a = true := by
+      simpa [Memory.writable] using h
+    rw [linRegions] at hr
     rcases List.mem_cons.mp hr with rfl | hr
     · exact (dataIn a (inBlock a contains)).2
-    · rw [(access _ _).2]; exact view.writable a (writable_one.mpr ⟨r, hr, w, contains⟩)
+    · rw [(access _ _).2]; exact view.writable a (by simpa [Memory.writable] using ⟨r, hr, w, contains⟩)
   · have regs : (leaveFrame linEntry (frameAt.sp.toNat + frame.dataOffset) frame.dataBytes).regions =
         linMem.regions := by
       simp only [leaveFrame, linRegions]; exact List.erase_cons_head _ _
@@ -343,20 +265,14 @@ theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
     simp only [Bool.or_eq_false_iff] at this
     exact this.2
 
-/-- What the head of the prologue leaves, as `Patterns.enter_runs` says. This is proof-only
-evidence. -/
+/-- What the head of the prologue leaves that the parameter words need, as `Patterns.enter_runs`
+says. This is proof-only evidence. -/
 structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry headed : t.State) :
     Prop where
-  /-- the head runs within the frame -/
-  ran : t.RunsIn (top - frame.stackBytes) top (t.kit.enter frame) entry headed
   /-- the stack pointer is the body's -/
   sp : t.regs headed t.sp = some (BitVec.ofNat 64 (top - frame.stackBytes))
-  /-- the frame pointer holds a value -/
-  fp : (t.regs headed t.fp).isSome
   /-- no register but the stack and frame pointers and scratch registers is written -/
   regs : ∀ r, r ≠ t.sp → r ≠ t.fp → r ∉ t.kit.conv.scratch → t.regs headed r = t.regs entry r
-  /-- a register that holds a value still holds one -/
-  defRegs : ∀ r, (t.regs entry r).isSome → (t.regs headed r).isSome
   /-- no byte outside the saved area is written -/
   bytes : ∀ a, inRange (top - frame.stackBytes + frame.bodyBytes) (frame.stackBytes - frame.bodyBytes)
     a = false → (t.mem headed).bytes a = (t.mem entry).bytes a
@@ -364,10 +280,6 @@ structure HeadRan (t : SelTarget) (frame : Frame t.Reg) (top : Nat) (entry heade
   regions : (t.mem headed).regions = (t.mem entry).regions
   /-- no byte is undefined -/
   defined : ∀ a, t.undef headed a = false
-  /-- the events are kept -/
-  world : t.world headed = t.world entry
-  /-- the exit status is kept -/
-  exitStatus : t.exitStatus headed = t.exitStatus entry
 
 /-- The saved registers are callee-saved. -/
 theorem savedRegs_callee {t : SelTarget} (laws : t.Laws) (fn : Lin.Fn (Loc t.Reg)) :
@@ -391,35 +303,24 @@ theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {ins
   have room := ready.ok.stackRoom
   have := (t.frameOf fn).data_below_saved
   have := dataOffset_le (t.frameOf fn)
-  unfold srcSpot
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show i < run.args.length by omega),
+    Option.getD_some, srcSpot]
   split
   · -- an argument register, which is allocatable and so neither pointer nor scratch
     rename_i inRegs
-    have alloc := laws.allocatable_ok _ (laws.args_ok _ (List.getElem_mem inRegs)).1
-    rw [spotValue, head.regs _ (fun e => alloc.1 (by rw [e]; exact laws.sp_reserved))
-      (fun e => alloc.1 (by rw [e]; exact laws.fp_reserved)) alloc.2,
-      ready.ok.args.regArgs i inRegs (by omega)]
-    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show i < run.args.length by omega)]
+    have alloc := laws.allocatable_ne (laws.args_ok _ (List.getElem_mem inRegs)).1
+    rw [spotValue, head.regs _ alloc.1 alloc.2.1 alloc.2.2.1, ready.ok.args.regArgs i inRegs (by omega)]
   · -- a stack word past the frame, which the head does not write even when its address wraps
-    rename_i notRegs
-    have stack := ready.ok.args.stackArgs i (by omega) (by omega)
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show i < run.args.length by omega),
-      Option.getD_some]
-    rw [← stack]
+    rw [← ready.ok.args.stackArgs i (by omega) (by omega)]
     simp only [spotValue, head.sp, Option.bind_some, wordAt, incomingOffset_eq]
     have addr : (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf fn).stackBytes) +
         BitVec.ofNat 64 ((t.frameOf fn).stackBytes + 8 * (i - t.kit.conv.args.length))).toNat =
         (run.sp + BitVec.ofNat 64 t.retBytes +
           BitVec.ofNat 64 (8 * (i - t.kit.conv.args.length))).toNat := by
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-    have apart := wrap_apart (base := BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf fn).stackBytes))
-      (size := (t.frameOf fn).stackBytes)
-      (o := (t.frameOf fn).stackBytes + 8 * (i - t.kit.conv.args.length))
-      (by simp only [BitVec.toNat_ofNat]; omega) (by omega) (by omega)
-    rw [addr] at apart ⊢
-    simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show run.sp.toNat + t.retBytes -
-      (t.frameOf fn).stackBytes < 2 ^ 64 by omega)] at apart
-    exact load8_congr head.regions (fun j lt => head.bytes _ (by simp [inRange]; omega))
+    rw [addr]
+    exact load8_congr head.regions (fun j lt => head.bytes _ (by
+        simp only [inRange, BitVec.toNat_add, BitVec.toNat_ofNat]; simp; omega))
       (fun j _ => by rw [head.defined, ready.defined])
 
 /-! ## The prologue simulates Lin's entry -/
@@ -453,8 +354,6 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
       (by simp [ready.ok.spAt]) ready.ok.retAt noWrap (by omega) aligned
       (writable_sub room.2 (by omega) (by omega)) ready.defined ready.ok.keptDefined
       (savedRegs_callee laws image.fn)
-  have head : t.HeadRan (t.frameOf image.fn) (run.sp.toNat + t.retBytes) run.entry headed :=
-    ⟨hRan, hSp, hFp, hRegs, hDef, hBytes, hRegions, hUndef, hWorld, hExit⟩
   -- the parameter moves
   obtain ⟨linVals, linPc, linWorld, linBytes, linRegions⟩ := fn_entry_some hlin
   have nodup : image.fn.params.Nodup :=
@@ -468,7 +367,7 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
       rw [spNat, (access_of_regions hRegions _ _).2]; exact writable_sub room.2 (by omega) (by omega),
       by rw [spNat]; omega, hUndef⟩
   obtain ⟨mach, runMoves, values, ⟨regs, writes, whichRegs⟩⟩ := params_run laws patterns ok hparams
-    distinct body (head_args laws ok ready head needLe len.symm)
+    distinct body (head_args laws ok ready ⟨hSp, hRegs, hBytes, hRegions, hUndef⟩ needLe len.symm)
   refine ⟨headed, mach, ?_, ?_⟩
   · -- the run of the whole prologue in `stepCode`
     have whole := (hRan.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)).append
@@ -491,8 +390,7 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
     | reg _ => simp [spotWords] at hw
     | slot o =>
       simp only [spotWords, List.mem_singleton] at hw; subst hw
-      obtain ⟨n, hn, rfl⟩ := (param_slots ok).1 hs
-      have := (t.frameOf image.fn).spill_below_data n hn
+      have := (param_slots ok).1 hs
       rw [spNat]; omega
   have machEntry : ∀ a, a < run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes ∨
       (run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes + (t.frameOf image.fn).dataOffset ≤ a ∧
@@ -507,35 +405,9 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
     simp only [FrameAt.inStack, EntryRun.frameAt]; congr 1; omega
   have frameSp : (run.frameAt (t.frameOf image.fn) need headed).sp.toNat =
       run.sp.toNat + t.retBytes - (t.frameOf image.fn).stackBytes := spNat
-  -- a register the moves write is a parameter's or scratch, and a callee-saved parameter's is saved
-  have regsKept : ∀ r ∈ t.kit.conv.calleeSaved, r ∉ (t.frameOf image.fn).savedRegs →
-      t.regs mach r = t.regs headed r := by
-    intro r callee notSaved
-    refine writes.regs r fun hr => ?_
-    have alloc := laws.allocatable_ok r (laws.calleeSaved_ok r callee)
-    rcases whichRegs r hr with h | h
-    · obtain ⟨s, hs, hr⟩ := List.mem_flatMap.mp h
-      obtain ⟨loc, hloc, rfl⟩ := List.mem_map.mp hs
-      cases loc with
-      | stack _ => simp [SelCtx.spot, spotRegs] at hr
-      | reg r' =>
-        simp only [SelCtx.spot, spotRegs, List.mem_singleton] at hr; subst hr
-        refine notSaved ?_
-        simp only [frameOf, Frame.layout, savedRegsOf, List.mem_filter, List.contains_iff_mem,
-          List.mem_append, List.mem_flatMap]
-        exact ⟨laws.frameConv_calleeSaved ▸ callee, .inl ⟨.reg r, hloc, by simp [locRegs]⟩⟩
-    · exact alloc.2 h
-  have callee_ne : ∀ r ∈ t.kit.conv.calleeSaved, r ≠ t.sp ∧ r ≠ t.fp ∧ r ∉ t.kit.conv.scratch :=
-    fun r callee =>
-      have alloc := laws.allocatable_ok r (laws.calleeSaved_ok r callee)
-      ⟨fun e => alloc.1 (by rw [e]; exact laws.sp_reserved),
-        fun e => alloc.1 (by rw [e]; exact laws.fp_reserved), alloc.2⟩
   obtain ⟨memView, leaveView⟩ := entry_view (frameAt := run.frameAt (t.frameOf image.fn) need headed)
     (frame := t.frameOf image.fn) (machMem := t.mem mach) (linEntry := lin.mem)
-    (by
-      have view := ready.view
-      simp only [← stackEq] at view
-      exact view)
+    (by have view := ready.view; simp only [← stackEq] at view; exact view)
     (by rw [frameSp]; exact linBytes) (by rw [frameSp]; exact linRegions) machRegions
     (fun a h => machEntry a (by
       simp only [stackEq, FrameAt.inData, frameSp, inRange, Bool.and_eq_false_iff,
@@ -545,9 +417,7 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
       simp only [FrameAt.inData, frameSp, inRange, Bool.and_eq_true, decide_eq_true_eq] at h
       refine ⟨by rw [stackEq]; simp [inRange]; omega, ?_⟩
       rw [(access_of_regions machRegions _ _).2]
-      have := writable_iff.mp room.2 (a - (run.sp.toNat + t.retBytes - need)) (by omega)
-      rwa [show run.sp.toNat + t.retBytes - need + (a - (run.sp.toNat + t.retBytes - need)) = a by
-        omega] at this)
+      exact writable_sub room.2 (by omega) (by omega))
   exact
     { live := fun loc live => by
         -- a live location at entry is a parameter, whose word the moves placed
@@ -589,9 +459,24 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
         · exact writes.defRegs _ hFp
         · exact writes.defRegs _ (hDef _ (ready.ok.keptDefined r (List.mem_cons_of_mem _ hr)))
       unsavedKept := fun r callee notSaved => by
-        have := callee_ne r callee
-        rw [regsKept r callee notSaved, hRegs r this.1 this.2.1 this.2.2]; rfl
-      leaveView := fun a h => leaveView a h
+        -- a register the moves write is a parameter's, which the prologue saves, or scratch
+        have alloc := laws.allocatable_ne (laws.calleeSaved_ok r callee)
+        show t.regs mach r = t.regs run.entry r
+        rw [← hRegs r alloc.1 alloc.2.1 alloc.2.2.1]
+        refine writes.regs r fun hr => ?_
+        rcases whichRegs r hr with h | h
+        · obtain ⟨s, hs, hr⟩ := List.mem_flatMap.mp h
+          obtain ⟨loc, hloc, rfl⟩ := List.mem_map.mp hs
+          cases loc with
+          | stack _ => simp [SelCtx.spot, spotRegs] at hr
+          | reg r' =>
+          simp only [SelCtx.spot, spotRegs, List.mem_singleton] at hr; subst hr
+          refine notSaved ?_
+          simp only [ctxOf_frame, frameOf, Frame.layout, savedRegsOf, List.mem_filter, List.contains_iff_mem,
+            List.mem_append, List.mem_flatMap]
+          exact ⟨laws.frameConv_calleeSaved ▸ callee, .inl ⟨.reg r, hloc, by simp [locRegs]⟩⟩
+        · exact alloc.2.2.1 h
+      leaveView := leaveView
       entered :=
         { sp := by simp [EntryRun.frameAt, ready.ok.spAt]
           retAt := ready.ok.retAt
