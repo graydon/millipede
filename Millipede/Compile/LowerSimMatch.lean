@@ -160,8 +160,6 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       exact armOk arm m m' code (by simp [armAt]) whole (Alloc.Grows.refl _)
         (Alloc.Grows.refl _) fst (OnlyFresh.refl _ _)
     | cons arm' rest =>
-    obtain ⟨bits, word, below, small, -⟩ := ready
-    subst bits
     simp only [testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at rest'
     obtain ⟨⟨tc, test⟩, a₂, ⟨t, a₃, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, others, a₄, othersOk, rfl, rfl⟩ :=
       rest'
@@ -170,37 +168,20 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       simp only [lowerArms, hk, M.bind_ok, M.pure_ok]; exact ⟨_, _, ⟨rfl, rfl⟩, _, _, armLow, rfl, rfl⟩
     have gArm : Alloc.Grows m a₁ := lowerArms_grows _ _ _ _ _ _ _ _ _ _ single
     have gOthers := lowerArms_grows _ _ _ _ _ _ _ _ _ _ othersOk
-    let fst₁ : Flat.State 64 := { fst with frame := (fst.frame.set a₁.nextSlot
-      (Flat.BinOp.eval .eq (op.eval fst.frame) (BitVec.ofNat 64 k))) }
-    have fresh₁ : OnlyFresh m fst fst₁ := OnlyFresh.set gArm.slots _
-    have tested : Reaches ctx (.bin a₁.nextSlot .eq op (.imm k)) fst fst₁ := Reaches.bin _ _ _ _ _
-    have kSmall : k < 2 ^ 64 := by omega
+    have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
+      gArm.trans (by constructor <;> simp <;> omega)
+    refine ready.test gArm.slots (by have := ready.small; omega) fun fst₁ fresh₁ word => ?_
     by_cases same : n = k
     · subst same
-      obtain ⟨o, ends, goal⟩ := armOk arm m a₁ armCode (by simp [armAt]) single
-        (Alloc.Grows.refl _) ((by constructor <;> simp <;> omega : Alloc.Grows a₁ _).trans gOthers)
-        fst₁ fresh₁
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_true (by simp [fst₁, Flat.BinOp.eval, word])
-        ends), goal⟩
-    · have zero : (Flat.Operand.slot a₁.nextSlot).eval fst₁.frame = 0 := by
-        simp only [fst₁, Operand.eval_slot, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, word]
-        exact ite_eq_right_iff.2 fun h => absurd ((ofNat_eq_iff n k small kSmall).1 h) same
-      have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
-        gArm.trans (by constructor <;> simp <;> omega)
-      obtain ⟨o, ends, goal⟩ := ih _ _ others fst₁ othersOk
-        { bits := rfl, small, casesSmall := by simp
-          word := by
-            cases op with
-            | imm _ => exact word
-            | slot j =>
-              have : j ≠ a₁.nextSlot := by have := below j rfl; have := gArm.slots; omega
-              simpa [fst₁, this] using word
-          below := fun j h => Nat.lt_of_lt_of_le (below j h) grows₁.slots }
-        (by omega) (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
-        (fun arm₀ m₀ m₀' code' at_ low g₀ g₁ fst' fresh => armOk arm₀ m₀ m₀' code'
-          (by rw [show n - k = n - (k + 1) + 1 by omega]; simpa [armAt] using at_) low
-          (grows₁.trans g₀) g₁ fst' (fresh₁.trans (fresh.mono grows₁.slots)))
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_false zero ends), goal⟩
+      simpa using armOk arm m a₁ armCode (by simp [armAt]) single (Alloc.Grows.refl _)
+        ((by constructor <;> simp <;> omega : Alloc.Grows a₁ _).trans gOthers) fst₁ fresh₁
+    simpa [same] using ih _ _ others fst₁ othersOk
+      ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
+        ready.small, by simp⟩
+      (by omega) (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
+      (fun arm₀ m₀ m₀' code' at_ low g₀ g₁ fst' fresh => armOk arm₀ m₀ m₀' code'
+        (by rw [show n - k = n - (k + 1) + 1 by omega]; simpa [armAt] using at_) low
+        (grows₁.trans g₀) g₁ fst' (fresh₁.trans (fresh.mono grows₁.slots)))
 
 /-! ## The `match` -/
 

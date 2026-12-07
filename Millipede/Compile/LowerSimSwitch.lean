@@ -44,6 +44,28 @@ structure ChainReady (alloc : Alloc) (fst : Flat.State w) (op : Flat.Operand) (c
   /-- the cases fit a word -/
   casesSmall : ∀ c ∈ cases, c < 2 ^ 64
 
+/-- One test of a chain compares the scrutinee's number with `c` into a fresh slot `t` and runs
+`thenCode` when they are equal and `elseCode` otherwise, from a state that differs only in that
+slot, where the operand still holds the number. -/
+theorem ChainReady.test {alloc : Alloc} {fst : Flat.State w} {op : Flat.Operand} {cases : List Nat}
+    {n c t : Nat} {thenCode elseCode : Flat.Stmt} {G : Flat.Outcome w → Prop}
+    (ready : ChainReady alloc fst op cases n) (above : alloc.nextSlot ≤ t) (cSmall : c < 2 ^ 64)
+    (next : ∀ fst', OnlyFresh alloc fst fst' → op.eval fst'.frame = BitVec.ofNat w n →
+      ∃ o, Ends ctx (if n = c then thenCode else elseCode) fst' o ∧ G o) :
+    ∃ o, Ends ctx (.seq (.bin t .eq op (.imm c)) (.ite (.slot t) thenCode elseCode)) fst o ∧
+      G o := by
+  obtain ⟨bits, word, below, small, -⟩ := ready
+  subst bits
+  have fresh := OnlyFresh.set (fst := fst) above
+    (Flat.BinOp.eval .eq (op.eval fst.frame) (BitVec.ofNat 64 c))
+  obtain ⟨o, ends, goal⟩ := next _ fresh (by rw [fresh.operand below, word])
+  refine ⟨o, Ends.seq_normal (Reaches.bin _ _ _ _ _) ?_, goal⟩
+  by_cases same : n = c
+  · subst same; exact Ends.ite_true (by simp [Flat.BinOp.eval, word]) (by simpa using ends)
+  · refine Ends.ite_false ?_ (by simpa [same] using ends)
+    simp only [Operand.eval_slot, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, word]
+    exact ite_eq_right_iff.2 fun h => absurd ((ofNat_eq_iff n c small cSmall).1 h) same
+
 /-- The chain of tests that `lowerCases` writes runs the arm of the first case equal to the
 scrutinee's number, or the default when there is none, from a state that differs from the chain's
 first only in temporaries. -/
@@ -58,54 +80,31 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
         Alloc.Grows m₀' m' → ∀ fst', OnlyFresh m fst fst' → ∃ o, Ends ctx armCode fst' o ∧ G o) →
       ∃ o, Ends ctx code fst o ∧ G o
   | [], .nil, m, m', code, fst, lowered, _, dfltOk, _ => by
-    simp only [lowerCases, M.pure_ok] at lowered
-    obtain ⟨rfl, rfl⟩ := lowered
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     exact dfltOk rfl fst (OnlyFresh.refl _ _)
   | c :: cs, .cons arm rest, m, m', code, fst, lowered, ready, dfltOk, armOk => by
-    have ih := cases_ends (G := G) (n := n) (scope := scope) (dflt := dflt) (op := op)
-      (dest := dest) cs rest
-    obtain ⟨bits, word, below, small, casesSmall⟩ := ready
-    subst bits
     simp only [lowerCases, testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
     obtain ⟨⟨tc, test⟩, a₁, ⟨t, a₀, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, armCode, a₂, armOk',
       others, a₃, othersOk, rfl, rfl⟩ := lowered
     have gArm := lowerExp_grows _ _ _ _ _ _ armOk'
     have gOthers := lowerCases_grows _ _ _ _ _ _ _ _ _ othersOk
-    have cSmall := casesSmall c (by simp)
-    -- the test leaves 1 when the number is the case and 0 otherwise
-    let eqWord : Word 64 := Flat.BinOp.eval .eq (op.eval fst.frame) (BitVec.ofNat 64 c)
-    let fst₁ : Flat.State 64 := { fst with frame := fst.frame.set m.nextSlot eqWord }
-    have fresh₁ : OnlyFresh m fst fst₁ := OnlyFresh.set (Nat.le_refl _) _
-    have tested : Reaches ctx (.bin m.nextSlot .eq op (.imm c)) fst fst₁ := Reaches.bin _ _ _ _ _
+    have grows₁ : Alloc.Grows m a₂ := ⟨by have := gArm.slots; simp only at this; omega,
+      gArm.top, gArm.size, gArm.fit, gArm.align⟩
+    refine ready.test (Nat.le_refl _) (ready.casesSmall c (by simp)) fun fst₁ fresh₁ word => ?_
     by_cases same : n = c
     · subst same
-      have nonzero : (Flat.Operand.slot m.nextSlot).eval fst₁.frame ≠ 0 := by
-        simp [fst₁, eqWord, Flat.BinOp.eval, word]
-      obtain ⟨o, ends, goal⟩ := armOk 0 arm _ _ armCode (by simp [firstCase]) rfl armOk'
+      simpa using armOk 0 arm _ _ armCode (by simp [firstCase]) rfl armOk'
         ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ gOthers fst₁ fresh₁
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_true nonzero ends), goal⟩
-    · have zero : (Flat.Operand.slot m.nextSlot).eval fst₁.frame = 0 := by
-        simp only [fst₁, eqWord, Operand.eval_slot, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval,
-          word]
-        exact ite_eq_right_iff.2 fun h => absurd ((ofNat_eq_iff n c small cSmall).1 h) same
-      have grows₁ : Alloc.Grows m a₂ := ⟨by have := gArm.slots; simp only at this; omega,
-        gArm.top, gArm.size, gArm.fit, gArm.align⟩
-      have rest' : firstCase (c :: cs) n = (firstCase cs n).map (· + 1) := by
-        simp [firstCase, Ne.symm same]
-      obtain ⟨o, ends, goal⟩ := ih a₂ _ others fst₁ othersOk
-        { bits := rfl
-          word := by
-            cases op with
-            | imm _ => exact word
-            | slot j => simpa [fst₁, show j ≠ m.nextSlot by have := below j rfl; omega] using word
-          below := fun j h => Nat.lt_of_lt_of_le (below j h) grows₁.slots
-          small, casesSmall := fun c' h => casesSmall c' (by simp [h]) }
-        (fun none fst' fresh => dfltOk (by simp [rest', none]) fst'
-          (fresh₁.trans (fresh.mono grows₁.slots)))
-        (fun k arm' m₀ m₀' code' first at_ low g₀ g₁ fst' fresh => armOk (k + 1) arm' m₀ m₀' code'
-          (by simp [rest', first]) (by simpa [armAt] using at_) low (grows₁.trans g₀) g₁ fst'
-          (fresh₁.trans (fresh.mono grows₁.slots)))
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_false zero ends), goal⟩
+    have rest' : firstCase (c :: cs) n = (firstCase cs n).map (· + 1) := by
+      simp [firstCase, Ne.symm same]
+    simpa [same] using cases_ends cs rest a₂ _ others fst₁ othersOk
+      ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
+        ready.small, fun c' h => ready.casesSmall c' (by simp [h])⟩
+      (fun none fst' fresh => dfltOk (by simp [rest', none]) fst'
+        (fresh₁.trans (fresh.mono grows₁.slots)))
+      (fun k arm' m₀ m₀' code' first at_ low g₀ g₁ fst' fresh => armOk (k + 1) arm' m₀ m₀' code'
+        (by simp [rest', first]) (by simpa [armAt] using at_) low (grows₁.trans g₀) g₁ fst'
+        (fresh₁.trans (fresh.mono grows₁.slots)))
   | [], .cons _ _, _, _, _, _, lowered, _, _, _
   | _ :: _, .nil, _, _, _, _, lowered, _, _, _ => by simp [lowerCases] at lowered
 
