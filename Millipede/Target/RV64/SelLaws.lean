@@ -38,45 +38,13 @@ def asmLong (instrs : List Instr) : Bool := 4096 ≤ ((fixedAsm false).offsets i
       else fun other => if other = reg then some value else state.regs other := by
   unfold MachState.setReg; split <;> rfl
 
-/-- A plain instruction runs alike from any address. -/
-theorem execBasic_withPc (state : MachState) (pc next : BitVec 64) (instr : Instr) :
-    execBasic { state with pc } next instr = execBasic state next instr := by
-  cases instr <;> simp [execBasic, MachState.store, MachState.addr, MachState.load, MachState.get,
-    Option.bind_assoc]
-
-/-- An instruction other than `ret` sets the next address to the one it is given. -/
-theorem execBasic_next (state : MachState) (next next' : BitVec 64) (instr : Instr)
+/-- An instruction other than `ret` runs alike from any address, and sets the next address to the
+one it is given. -/
+theorem execBasic_next (state : MachState) (pc next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
-    execBasic state next instr = (execBasic state next' instr).map ({ · with pc := next }) := by
+    execBasic { state with pc } next instr = (execBasic state next' instr).map ({ · with pc := next }) := by
   cases instr <;> simp_all [execBasic, Option.map_bind, Function.comp_def, MachState.store,
-    Option.bind_assoc]
-
-/-- Whether an instruction runs and falls through: not a label, a jump, a branch, a call, `ret`
-or `ecall`. -/
-def Instr.isPlain : Instr → Bool
-  | .label _ | .j _ | .branch _ _ _ _ | .call _ | .ret | .ecall => false
-  | _ => true
-
-/-- What a plain instruction is to the assembler and the machine. This is proof-only evidence. -/
-structure Instr.PlainFacts (instr : Instr) : Prop where
-  /-- it stands for itself -/
-  machInstrs : ∀ long labels offset,
-    (fixedAsm long).machInstrsAt labels instr offset = .ok [.plain instr]
-  /-- it asks for no relocation -/
-  noReloc : ∀ long offset, (fixedAsm long).relocAt instr offset = none
-  /-- it takes four bytes -/
-  size : ∀ long, (fixedAsm long).size instr = 4
-  /-- the machine runs it as `execBasic` -/
-  execs : ∀ env state next, exec env state next (.plain instr) = execBasic state next instr
-  /-- it is not `ret` -/
-  notRet : instr ≠ .ret
-  /-- the target runs it on its own -/
-  ctl : target.ctl instr = .plain
-
-/-- A plain instruction has the facts of `Instr.PlainFacts`. -/
-theorem Instr.plainFacts {instr : Instr} (h : instr.isPlain = true) : instr.PlainFacts := by
-  constructor <;> cases instr <;>
-    simp_all [Instr.isPlain, fixedAsm, machInstrsAt, exec, execPlain, instrLength, target]
+    MachState.addr, MachState.load, MachState.get, Option.bind_assoc]
 
 /-- The RISC-V assembler keeps the facts the shared proof of fetching needs, with short branches
 or long. -/
@@ -86,16 +54,8 @@ theorem fixedAsm_sound (long : Bool) : (fixedAsm long).Sound where
     obtain ⟨_, _, rfl⟩ := h
     rfl
   machInstrs_size labels instr offset machInstrs h := by
-    cases instr
-    case branch cond lhs rhs l =>
-      cases hf : findLabelOffset labels l <;> cases long <;>
-        simp [fixedAsm, machInstrsAt, hf, instrLength, bind, Except.bind, pure, Except.pure] at h ⊢ <;>
-        subst h <;> rfl
-    case j l =>
-      cases hf : findLabelOffset labels l <;>
-        simp [fixedAsm, machInstrsAt, hf, instrLength, bind, Except.bind, pure, Except.pure] at h ⊢
-      subst h; rfl
-    all_goals simp [fixedAsm, machInstrsAt, instrLength] at h ⊢; subst h; rfl
+    cases instr <;> cases long <;> simp [fixedAsm, machInstrsAt, bind, Except.bind] at h <;>
+      (try split at h) <;> cases h <;> rfl
   size_mod instr := by cases instr <;> (try cases long) <;> simp [fixedAsm, instrLength]
   reloc instr offset reloc h := by
     cases instr <;> simp [fixedAsm] at h
@@ -120,170 +80,49 @@ theorem step_fetched {env : MachEnv} {state : MachState} {word : List UInt8}
   rw [List.append_nil] at hdecode
   simp [step, hrun, fetch, hfetch, hdecode]
 
-/-- Only a label is a label to the target. -/
-theorem ctl_eq_label {instr : Instr} {l : Nat} (h : target.ctl instr = .label l) :
-    instr = .label l := by
-  cases instr <;> simp_all [target]
-
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_label {code : List Instr} {l k : Nat} (h : target.labelIndex code l = some k) :
     code[k]? = some (.label l) := by
   obtain ⟨instr, hget, hctl⟩ := SelTarget.labelIndex_ctl h
-  exact ctl_eq_label hctl ▸ hget
+  cases instr <;> simp [target] at hctl
+  rwa [hctl] at hget
 
-/-- The machine running at the byte `at_` of a placed function. This is proof-only evidence. -/
+/-- The machine running at the `j`th machine instruction of instruction `i`, which is `instr`, of a
+placed function. This is proof-only evidence. -/
 structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
-    (state : MachState) (at_ : Nat) : Prop where
+    (state : MachState) (i j : Nat) (instr : Instr) : Prop where
   /-- the function is placed in the state's memory -/
   placed : (fixedAsm (asmLong instrs)).Placed env state.mem placement instrs asm
   /-- the process is running -/
   running : state.exitStatus = none
-  /-- the next address is the byte's -/
-  pcAt : state.pc = BitVec.ofNat 64 (placement.codeBase + at_)
-
-/-- Instruction `i` of a function is `instr`, which stands for `machInstrs` and asks for no
-relocation. This is proof-only evidence. -/
-structure Stands (instrs : List Instr) (asm : AsmOut) (i : Nat) (instr : Instr)
-    (machInstrs : List MachInstr) : Prop where
+  /-- the next address is the machine instruction's -/
+  pcAt : state.pc = BitVec.ofNat 64 (placement.codeBase + (asm.offsets.getD i 0 + 4 * j))
   /-- instruction `i` is `instr` -/
   get : instrs[i]? = some instr
-  /-- it stands for `machInstrs` -/
-  mach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels instr (asm.offsets.getD i 0) =
-    .ok machInstrs
-  /-- it asks for no relocation -/
-  noReloc : (fixedAsm (asmLong instrs)).relocAt instr (asm.offsets.getD i 0) = none
 
-/-- At the `j`th machine instruction of an instruction without a relocation, the machine
-executes that machine instruction. -/
+/-- At the `j`th machine instruction of an instruction without a relocation, the machine executes
+that machine instruction. -/
 theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i j : Nat} {instr : Instr} {machInstrs : List MachInstr}
-    (at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * j))
-    (stands : Stands instrs asm i instr machInstrs) (hj : j < machInstrs.length) :
+    (at_ : At env placement instrs asm state i j instr)
+    (hmach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels instr (asm.offsets.getD i 0) =
+      .ok machInstrs)
+    (noReloc : (fixedAsm (asmLong instrs)).relocAt instr (asm.offsets.getD i 0) = none)
+    (hj : j < machInstrs.length) :
     step env state = exec env state (state.pc + BitVec.ofNat 64 instrLength) machInstrs[j] := by
-  have ⟨hget, hmach, noReloc⟩ := stands
-  obtain ⟨machInstrs', hmach', hfetch⟩ := at_.placed.fetch_plain (fixedAsm_sound _) hget noReloc
-  rw [hmach] at hmach'
-  cases hmach'
+  obtain ⟨_, hmach', hfetch⟩ := at_.placed.fetch_plain (fixedAsm_sound _) at_.get noReloc
+  cases hmach.symm.trans hmach'
   obtain ⟨word, henc, hf⟩ := hfetch j hj
-  exact step_fetched at_.running (by rw [at_.pcAt]; exact hf) henc
+  exact step_fetched at_.running (at_.pcAt ▸ hf) henc
 
 /-- An inverted condition holds exactly when the condition does not. -/
 theorem Cond.eval_invert (cond : Cond) (lhs rhs : BitVec 64) :
     cond.invert.eval lhs rhs = !cond.eval lhs rhs := by
   cases cond <;> simp [Cond.invert, Cond.eval, bne, ← decide_not, Nat.not_lt, Nat.not_le]
 
-/-- **A branch runs as `stepCode` takes it.** A short branch is one machine step to the label's
-offset or the next instruction's. A long branch is the inverted branch over a `jal zero`: not
-taken, it skips the jump in one step, and taken, it falls through to the jump, which goes to the
-label's offset. -/
-theorem branchRuns {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
-    {state : MachState} {pc : Nat} {next : target.CodeStep} {cond : Cond} {lhs rhs : Reg} {l : Nat}
-    (at_ : At env placement instrs asm state (asm.offsets.getD pc 0 + 4 * 0))
-    (hget : instrs[pc]? = some (.branch cond lhs rhs l))
-    (hstep : target.stepCode instrs pc state = some next) :
-    target.RunsTo env state (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) := by
-  have fixed := at_.placed
-  have h := fixed.assembled
-  have hrun := at_.running
-  have hpc : state.pc = SelTarget.codeAddr placement asm pc := by
-    rw [at_.pcAt]; simp only [SelTarget.codeAddr, Nat.mul_zero, Nat.add_zero]
-  have hsucc := FixedAsm.offset_succ h hget
-  have hnext : (fixedAsm (asmLong instrs)).size (.branch cond lhs rhs l) = 4 →
-      state.pc + BitVec.ofNat 64 instrLength = SelTarget.codeAddr placement asm (pc + 1) :=
-    fun hsize => by
-      simp only [hpc, SelTarget.codeAddr, BitVec.ofNat_add_ofNat, hsucc, hsize, instrLength,
-        Nat.add_assoc]
-  unfold SelTarget.stepCode at hstep
-  split at hstep
-  · cases hstep
-  rename_i instr hget'
-  cases Option.some.inj (hget.symm.trans hget')
-  cases hfound : findLabelOffset asm.labels l with
-  | error e =>
-    obtain ⟨_, hmach, -⟩ := fixed.fetch_plain (fixedAsm_sound _) hget rfl
-    cases hlong : asmLong instrs <;>
-      simp [fixedAsm, machInstrsAt, hfound, hlong, bind, Except.bind] at hmach
-  | ok found =>
-  cases hl : state.get lhs with
-  | none => simp [target, hl] at hstep
-  | some lhsValue =>
-  cases hr : state.get rhs with
-  | none => simp [target, hl, hr] at hstep
-  | some rhsValue =>
-  change (state.get lhs >>= fun x => state.get rhs >>= fun y => pure (cond.eval x y)).bind
-    (fun taken => if taken = true then (target.labelIndex instrs l).map (fun k => { pc := k, state })
-      else some { pc := pc + 1, state }) = some next at hstep
-  simp only [hl, hr, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at hstep
-  -- a branch taken goes to its label's offset
-  have taken : cond.eval lhsValue rhsValue = true → ∃ k, next = { pc := k, state } ∧
-      found = asm.offsets.getD k 0 := fun htaken => by
-    simp only [htaken, ite_true, Option.map_eq_some_iff] at hstep
-    obtain ⟨k, hk, rfl⟩ := hstep
-    have hoffset := FixedAsm.label_offset h (labelIndex_label hk) rfl
-    rw [hfound] at hoffset
-    cases hoffset
-    exact ⟨k, rfl, rfl⟩
-  have notTaken : cond.eval lhsValue rhsValue = false → next = { pc := pc + 1, state } :=
-    fun hnot => by simpa [hnot] using hstep.symm
-  have hjump : ∀ k at_, found = asm.offsets.getD k 0 →
-      BitVec.ofNat 64 (placement.codeBase + at_) + BitVec.ofInt 64 ((found : Int) - at_) =
-        SelTarget.codeAddr placement asm k := fun k at_ hk => by
-    rw [ofNat_add_ofInt_sub, hk]; rfl
-  cases hlong : asmLong instrs
-  · -- a short branch is one machine instruction
-    have hstepEq := at_.step
-      (machInstrs := [.branchRel cond lhs rhs (found - (asm.offsets.getD pc 0 : Int))])
-      ⟨hget, by simp [fixedAsm, machInstrsAt, hfound, hlong]; rfl, rfl⟩ (by simp)
-    refine SelTarget.runs_one ?_
-    cases htaken : cond.eval lhsValue rhsValue
-    · rw [notTaken htaken]
-      change step env state = some { state with pc := SelTarget.codeAddr placement asm (pc + 1) }
-      rw [hstepEq, ← hnext (by simp [fixedAsm, hlong, instrLength])]
-      simp [exec, hl, hr, htaken]
-    · obtain ⟨k, rfl, hk⟩ := taken htaken
-      change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
-      rw [hstepEq]
-      simp [exec, hl, hr, htaken, at_.pcAt, hjump k _ hk]
-  · -- a long branch is the inverted branch over a jump
-    have hmach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels (.branch cond lhs rhs l)
-        (asm.offsets.getD pc 0) = .ok [.branchRel cond.invert lhs rhs 8,
-          .jalRel .zero ((found : Int) - ↑(asm.offsets.getD pc 0 + 4 * 1))] := by
-      simp [fixedAsm, machInstrsAt, hfound, hlong, instrLength]; rfl
-    have hfirst := at_.step ⟨hget, hmach, rfl⟩ (by simp)
-    have hsize : (fixedAsm (asmLong instrs)).size (.branch cond lhs rhs l) = 8 := by
-      simp [fixedAsm, hlong, instrLength]
-    cases htaken : cond.eval lhsValue rhsValue
-    · -- not taken: the inverted branch skips the jump
-      rw [notTaken htaken]
-      refine SelTarget.runs_one ?_
-      change step env state = some { state with pc := SelTarget.codeAddr placement asm (pc + 1) }
-      have hcode : SelTarget.codeAddr placement asm (pc + 1) = state.pc + 8#64 := by
-        rw [hpc]
-        simp only [SelTarget.codeAddr, hsucc, hsize, BitVec.ofNat_add_ofNat, Nat.add_assoc]
-      rw [hfirst, hcode]
-      simp [exec, hl, hr, Cond.eval_invert, htaken]
-    · -- taken: the inverted branch falls through to the jump
-      obtain ⟨k, rfl, hk⟩ := taken htaken
-      have hmid : step env state = some { state with pc := state.pc + BitVec.ofNat 64 instrLength } := by
-        rw [hfirst]; simp [exec, hl, hr, Cond.eval_invert, htaken]
-      have at1 : At env placement instrs asm { state with pc := state.pc + BitVec.ofNat 64 instrLength }
-          (asm.offsets.getD pc 0 + 4 * 1) :=
-        ⟨fixed, hrun, by simp [at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc]⟩
-      refine SelTarget.runs_two hmid rfl ?_
-      change step env _ = some { state with pc := SelTarget.codeAddr placement asm k }
-      rw [at1.step ⟨hget, hmach, rfl⟩ (by simp)]
-      simp only [List.getElem_cons_succ, List.getElem_cons_zero, exec]
-      have hpc1 : state.pc + BitVec.ofNat 64 instrLength =
-          BitVec.ofNat 64 (placement.codeBase + (asm.offsets.getD pc 0 + 4 * 1)) := at1.pcAt
-      rw [hpc1, hjump k _ hk]
-      simp [MachState.setReg]
-
-
 /-- **RISC-V's assembled bytes run as its instructions.** From the address of an instruction of a
 placed function, the machine takes the step `stepCode` takes, in one step, none for a label, or
-two for a long branch taken, whose first step only moves the next address. The proof fetches the
-instruction's machine instructions with `FixedAsm.Placed.fetch_plain`, and a branch reads its
-label's offset with `FixedAsm.label_offset`. -/
+two for a long branch taken, whose first step only moves the next address. -/
 theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (pc : Nat) (next : target.CodeStep)
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
@@ -291,49 +130,79 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     (hstep : target.stepCode instrs pc state = some next) :
     target.RunsTo env state (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) := by
   have fixed := placedFixed placed
-  have h := fixed.assembled
-  have hstep0 := hstep
   unfold SelTarget.stepCode at hstep
   split at hstep
   · cases hstep
   rename_i instr hget
-  have hsucc := FixedAsm.offset_succ h hget
-  have at_ : At env placement instrs asm state (asm.offsets.getD pc 0 + 4 * 0) :=
-    ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
-  have hnext : (fixedAsm (asmLong instrs)).size instr = 4 →
-      state.pc + BitVec.ofNat 64 instrLength = SelTarget.codeAddr placement asm (pc + 1) :=
-    fun hsize => by
-      simp only [hpc, SelTarget.codeAddr, BitVec.ofNat_add_ofNat, hsucc, hsize, instrLength,
-        Nat.add_assoc]
-  by_cases hplain : instr.isPlain = true
-  · -- a plain instruction runs as `exec` and falls through
-    have facts := Instr.plainFacts hplain
-    simp only [facts.ctl] at hstep
-    obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine SelTarget.runs_one ?_
-    change step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) }
-    change execBasic state state.pc instr = some after at hafter
-    rw [at_.step ⟨hget, facts.machInstrs _ _ _, facts.noReloc _ _⟩ (by simp)]
-    simp only [List.getElem_cons_zero]
-    rw [facts.execs, execBasic_next _ _ state.pc _ facts.notRet, hnext (facts.size _), hafter]
-    rfl
-  cases instr <;> simp [Instr.isPlain] at hplain
+  have at_ : At env placement instrs asm state pc 0 instr :=
+    ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
+  have hsucc := FixedAsm.offset_succ fixed.assembled hget
+  cases instr
   case label l =>
     cases hstep
     refine ⟨0, ?_, fun k _ hk => absurd hk (Nat.not_lt_zero k)⟩
-    have hsame : SelTarget.codeAddr placement asm (pc + 1) = state.pc := by
-      rw [hpc]; simp only [SelTarget.codeAddr, hsucc]; rfl
     change some state = some { state with pc := SelTarget.codeAddr placement asm (pc + 1) }
-    rw [hsame]
+    simp [FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc, fixedAsm]
   case j l =>
     obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    have hoffset := FixedAsm.label_offset h (labelIndex_label hk) rfl
+    have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
     refine SelTarget.runs_one ?_
     change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
-    rw [at_.step ⟨hget, by simp [fixedAsm, machInstrsAt, hoffset]; rfl, rfl⟩ (by simp)]
+    rw [at_.step (by simp [fixedAsm, machInstrsAt, hoffset]; rfl) rfl (by simp)]
     simp [exec, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub, MachState.setReg]
-  case branch cond lhs rhs l => exact branchRuns at_ hget hstep0
-  all_goals simp [target] at hstep
+  case branch cond lhs rhs l =>
+    obtain ⟨found, hfound⟩ : ∃ found, findLabelOffset asm.labels l = .ok found := by
+      obtain ⟨_, hmach, -⟩ := fixed.fetch_plain (fixedAsm_sound _) hget rfl
+      cases h : findLabelOffset asm.labels l <;> simp [fixedAsm, machInstrsAt, h, bind, Except.bind] at hmach ⊢
+    have hmach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels (.branch cond lhs rhs l)
+        (asm.offsets.getD pc 0) = .ok (if asmLong instrs then [.branchRel cond.invert lhs rhs 8,
+          .jalRel .zero ((found : Int) - ↑(asm.offsets.getD pc 0 + 4 * 1))]
+        else [.branchRel cond lhs rhs (found - (asm.offsets.getD pc 0 : Int))]) := by
+      cases asmLong instrs <;> simp [fixedAsm, machInstrsAt, hfound] <;> rfl
+    have hfirst := at_.step hmach rfl (by split <;> simp)
+    obtain ⟨taken, hholds, hstep⟩ := Option.bind_eq_some_iff.mp hstep
+    change ((state.get lhs).bind fun x => (state.get rhs).bind fun y => some (cond.eval x y)) =
+      some taken at hholds
+    simp only [Option.bind_eq_some_iff, Option.some.injEq] at hholds
+    obtain ⟨lv, hl, rv, hr, rfl⟩ := hholds
+    cases htaken : cond.eval lv rv <;> simp only [htaken] at hstep
+    · -- not taken, the branch goes to the next instruction in one step
+      cases hstep
+      refine SelTarget.runs_one ?_
+      change step env state = some { state with pc := SelTarget.codeAddr placement asm (pc + 1) }
+      rw [hfirst, FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc]
+      cases asmLong instrs <;> simp [exec, hl, hr, htaken, Cond.eval_invert, fixedAsm, instrLength]
+    -- taken, the branch goes to its label's offset, in two steps when long
+    obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
+    rw [hfound] at hoffset
+    cases hoffset
+    cases hlong : asmLong instrs
+    · refine SelTarget.runs_one ?_
+      change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
+      rw [hfirst]
+      simp [hlong, exec, hl, hr, htaken, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub]
+    refine SelTarget.runs_two (middle := { state with pc := state.pc + BitVec.ofNat 64 instrLength })
+      (by change step env state = _; rw [hfirst]; simp [hlong, exec, hl, hr, htaken, Cond.eval_invert]; rfl)
+      rfl ?_
+    have at1 : At env placement instrs asm { state with pc := state.pc + BitVec.ofNat 64 instrLength }
+        pc 1 _ := ⟨fixed, hrun, by simp [at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc], hget⟩
+    change step env _ = some { state with pc := SelTarget.codeAddr placement asm k }
+    rw [at1.step hmach rfl (by simp [hlong])]
+    simp only [hlong, ite_true, List.getElem_cons_succ, List.getElem_cons_zero, exec]
+    rw [show state.pc + BitVec.ofNat 64 instrLength = _ from at1.pcAt, ofNat_add_ofInt_sub]
+    simp [SelTarget.codeAddr]
+  case call | ret | ecall => simp [target] at hstep
+  all_goals
+    obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    refine SelTarget.runs_one ?_
+    change step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) }
+    rw [target_exec] at hafter
+    rw [at_.step rfl rfl (by simp), FixedAsm.codeAddr_succ fixed.assembled hget placement, ← hpc]
+    simp only [List.getElem_cons_zero, exec, execPlain]
+    rw [execBasic_next state state.pc _ state.pc, hafter]
+    · rfl
+    · nofun
 
 /-- A plain instruction keeps the exit status, the regions and every byte that may not be
 written. -/
@@ -361,8 +230,8 @@ theorem regConv_saved (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scrat
 theorem laws : target.Laws := by
   constructor
   case exec_withPc =>
-    exact fun state addr instr hctl => (execBasic_withPc (state : MachState) addr addr instr).trans
-      (execBasic_next _ _ _ _ (by rintro rfl; simp [target] at hctl))
+    exact fun state addr instr hctl =>
+      execBasic_next state addr addr _ _ (by rintro rfl; simp [target] at hctl)
   case branch_withPc =>
     intro instr holds l state addr h
     cases instr <;> simp [target] at h
@@ -371,7 +240,7 @@ theorem laws : target.Laws := by
   case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).1
   case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2
   case step_kept =>
-    intro env state next h
+    intro env (state : MachState) (next : MachState) h
     change step env state = some next at h
     simp only [step, Option.bind_eq_bind] at h
     split at h
@@ -389,15 +258,12 @@ theorem laws : target.Laws := by
           cases hexec
           exact SelTarget.MemKept.of_perform hperform
       all_goals exact (execBasic_kept hexec).2
-    | branchRel cond lhs rhs offset =>
-      simp only [exec] at hexec
-      cases hl : state.get lhs <;> cases hr : state.get rhs <;> simp [hl, hr] at hexec
-      cases hexec
+    | jalRel => cases hexec; exact ⟨by simp, fun _ _ => by simp⟩
+    | branchRel =>
+      simp only [exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at hexec
+      obtain ⟨_, -, _, -, rfl⟩ := hexec
       exact ⟨rfl, fun _ _ => rfl⟩
-    | jalRel rd offset =>
-      simp only [exec] at hexec
-      cases hexec
-      exact (MachState.setReg_mem (state : MachState) rd _).symm ▸ ⟨rfl, fun _ _ => rfl⟩
   case assembledRuns => exact assembledRuns
   case offset_zero => exact fun _ _ h => FixedAsm.offset_zero h
   case call_symbol =>
@@ -417,12 +283,9 @@ theorem laws : target.Laws := by
 theorem and_not_one (addr : BitVec 64) (even : addr.toNat % 2 = 0) : addr &&& ~~~1#64 = addr := by
   apply BitVec.eq_of_getLsbD_eq
   intro i hi
-  simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, decide_true, Bool.true_and,
-    BitVec.getLsbD_one]
-  by_cases h0 : i = 0
-  · subst h0
-    simp [BitVec.getLsbD, Nat.testBit, even]
-  · simp [h0]
+  rcases i with _ | i
+  · simp [BitVec.getLsbD, Nat.testBit, even]
+  · simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, hi, BitVec.getLsbD_one]; simp
 
 /-- **`ret` returns.** At `ret`, the machine goes to the address in `ra`, which is even, and
 changes nothing else. -/
@@ -438,13 +301,13 @@ theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64)
       target.exitStatus next = none := by
   intro env placement instrs asm state i retAddr sp placed hget hpc hrun hret hsp
   change state.pc = _ at hpc
-  have at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * 0) :=
-    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
+  have at_ : At env placement instrs asm state i 0 .ret :=
+    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
   obtain ⟨hra, heven⟩ : state.get .ra = some retAddr ∧ retAddr &&& ~~~1 = retAddr := hret
   refine ⟨{ state with pc := retAddr }, ?_, rfl, by simpa [target, MachState.get] using hsp,
     fun _ _ => rfl, rfl, rfl, rfl, hrun⟩
   change step env state = _
-  rw [at_.step (machInstrs := [.plain .ret]) ⟨hget, rfl, rfl⟩ (by simp)]
+  rw [at_.step (machInstrs := [.plain .ret]) rfl rfl (by simp)]
   simp at heven
   simp [exec, execPlain, execBasic, hra, heven]
   rfl
@@ -539,19 +402,20 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
     hperform
   change state.pc = _ at hpc
   change state.exitStatus = none at hrun
-  obtain ⟨number, rest, rfl, ready⟩ := 
+  obtain ⟨number, rest, rfl, ready⟩ :=
     SyscallAbi.ready_of (abi := syscallAbi) (regs := state.get) rfl rfl hready
   have hsys : syscallAbi.perform env.syscalls env.oracle
       { regs := state.get, mem := state.mem, world := state.world } = _ :=
     SyscallAbi.perform_ready ready hperform
-  have at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * 0) :=
-    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
+  have at_ : At env placement instrs asm state i 0 .ecall :=
+    ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
   have hresults := perform_results hperform
-  have hstep := at_.step (machInstrs := [.plain .ecall]) ⟨hget, rfl, rfl⟩ (by simp)
+  have hstep := at_.step (machInstrs := [.plain .ecall]) rfl rfl (by simp)
   simp only [List.getElem_cons_zero, exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some,
     Option.pure_def] at hstep
   simp only [List.headD_cons]
-  refine ⟨_, hstep, by simp [target, MachState.get], rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
+  refine ⟨_, hstep, by simp [target, MachState.get], rfl, fun hexit => by simp [hexit, target],
+    fun hexit => ⟨by simp [hexit, target],
     by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
   refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [target, kit, scratch0, MachState.get]) (.nil _), ?_,
     fun (r : Reg) hsave hscratch => ?_, fun (r : Reg) hr => ?_, by simp [target], fun _ => rfl,
@@ -561,13 +425,8 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   · have h5 : r ≠ .t5 := by rintro rfl; exact hscratch (show Reg.t5 ∈ regConv.scratch by decide)
     have h0 : r ≠ .a0 := by rintro rfl; exact hsave (show Reg.a0 ∈ saveOrder by decide)
     simp [target, kit, scratch0, h5, h0, MachState.get]
-  · simp only [target, kit, scratch0] at hr ⊢
-    by_cases hz : r = .zero
-    · subst hz; simp [MachState.get]
-    by_cases h5 : r = .t5
-    · subst h5; simp [MachState.get]
-    by_cases h0 : r = .a0
-    · subst h0; simp [MachState.get]
-    simpa [MachState.get, hz, h5, h0] using hr
+  · simp only [target, kit, scratch0, MachState.get] at hr ⊢
+    by_cases hz : r = .zero <;> simp [hz, apply_ite (f := Option.isSome)] at hr ⊢
+    simp [hr]
 
 end Millipede.RV64
