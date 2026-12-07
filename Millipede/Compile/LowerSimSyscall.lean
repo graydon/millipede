@@ -41,9 +41,7 @@ theorem cutTo_cutResults {width : Width} (bits : width.bits = 64) (sig : Sig)
 /-- The first words of words that agree agree. -/
 theorem CutTo.take {bits : Nat} {width : Width} {sig : Sig} {raw out : List (Word bits)}
     (cut : CutTo width sig raw out) (n : Nat) : CutTo width sig (raw.take n) (out.take n) :=
-  ⟨by simp [cut.1], fun k x y hx hy => cut.2 k x y
-    (by rw [List.getElem?_take] at hx; split at hx <;> simp_all)
-    (by rw [List.getElem?_take] at hy; split at hy <;> simp_all)⟩
+  ⟨by simp [cut.1], fun k x y hx hy => cut.2 k x y (by grind) (by grind)⟩
 
 /-- What a call of a Millipede function, a C function or a system call needs of its input to
 reach the callee through `Callees`: the words fit in a word and represent the passed values, and
@@ -333,8 +331,7 @@ theorem syscall_result {width : Width} (bits : width.bits = 64) {core : Ctx} {nu
   refine ⟨form, ?_⟩
   obtain ⟨-, resOk⟩ := ofSig_parts convOk
   simp only [Sig.syscallForm, Bool.and_eq_true] at form
-  have := form.2
-  cases hty : sig.result <;> rw [hty] at this resOk <;> simp at this
+  cases hty : sig.result <;> simp [hty] at form resOk
   · simp_all [ResultClass.ofTy, Lower.Ty.holdsRef]
   · rename_i s
     obtain ⟨bytes8, pos, small⟩ := Scalar.bytes_le bits s
