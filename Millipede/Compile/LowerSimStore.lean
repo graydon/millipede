@@ -83,10 +83,8 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
           (List.mem_flatMap.2 ⟨c', List.mem_of_getElem? hc', inC⟩)).2 h]
         exact inv.hidden n h
       refsDown := pointsDown_iff.2 fun j w hw => by
-        rw [List.length_set]
-        by_cases ne : j = i
-        · subst ne; rw [List.getElem?_set_self write.index] at hw; cases hw; exact write.down
-        · rw [List.getElem?_set_ne (Ne.symm ne)] at hw; exact pointsDown_iff.1 inv.refsDown j w hw }
+        have := write.down; have := write.index; have := pointsDown_iff.1 inv.refsDown
+        grind [List.length_set] }
   -- the written cell holds the new value, and every other cell its old one
   by_cases ne : j = i
   · subst ne; rw [List.getElem?_set_self write.index] at hw; cases hw; exact write.holds d hd
@@ -263,18 +261,12 @@ theorem pointsBelow_set {lvl : Nat} {new : Val} (hnew : pointsBelow 0 new = true
   | _, [], _, _, h => by cases h; exact pointsBelow_mono (Nat.zero_le _) _ hnew
   | .agg elems, k :: rest, c, hc, h => by
     simp only [Val.set] at h
-    split at h
-    · next elem helem =>
-      split at h
-      · next elem' hset =>
-        cases h
-        have all := allPointBelow_iff.1 hc
-        refine allPointBelow_iff.2 fun v hv => ?_
-        rcases List.mem_or_eq_of_mem_set hv with hv | rfl
-        · exact all v hv
-        · exact pointsBelow_set hnew (all elem (List.mem_of_getElem? helem)) hset
-      · cases h
-    · cases h
+    split at h <;> (try split at h) <;> cases h
+    next _ elem helem _ _ hset =>
+    refine allPointBelow_iff.2 fun v hv => ?_
+    rcases List.mem_or_eq_of_mem_set hv with hv | rfl
+    · exact allPointBelow_iff.1 hc v hv
+    · exact pointsBelow_set hnew (allPointBelow_iff.1 hc elem (List.mem_of_getElem? helem)) hset
   | .unit, _ :: _, _, _, h | .scalar .., _ :: _, _, _, h | .enum .., _ :: _, _, _, h
   | .ref _, _ :: _, _, _, h | .slice .., _ :: _, _, _, h => by simp [Val.set] at h
 
@@ -315,12 +307,9 @@ theorem Inv.writePath (inv : Inv run scope alloc st fst) {addr : Nat}
       exact ⟨_, _, cell, rfl, rfl, by simp [Span.contains] at this ⊢; omega⟩
     · rw [cell] at hc'; cases hc'
       refine ⟨pre₀ ++ (pre ++ mid' ++ post) ++ post₀, nenc, ?_⟩
-      have shift : addr + pre.length = base + (pre₀ ++ pre).length := by
-        simp [← faddr, ← paddr]; omega
-      have := readBytes_writeBytes_inside (mem := fst.mem) (pre := pre₀ ++ pre) (old := mid)
+      rw [show addr + pre.length = base + (pre₀ ++ pre).length by simp [← faddr, ← paddr]; omega]
+      simpa using readBytes_writeBytes_inside (mem := fst.mem) (pre := pre₀ ++ pre) (old := mid)
         (post := post ++ post₀) (by simpa [split] using oread) same
-      simp only [shift]
-      simpa using this
   · simp at home
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
@@ -351,11 +340,10 @@ theorem stored_place (inv : Inv run scope alloc st fst₀)
     obtain ⟨st', set, inv'⟩ := inv.writePath home noRef get (pre := []) (post := [])
       (by simpa using oenc) (by simpa using enc) (by rw [len, (Layout.roundTrip width _ _ _ oenc).1])
     -- a value of no bytes writes nothing, wherever its address
+    refine ⟨st', set, fresh.inv ?_⟩
     rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-    · rw [List.eq_nil_of_length_eq_zero (len.trans zero), writeBytes_nil] at fresh inv'
-      exact ⟨st', set, fresh.inv (by simpa using inv')⟩
-    · rw [at_ pos] at fresh
-      exact ⟨st', set, fresh.inv (by simpa using inv')⟩
+    · rw [List.eq_nil_of_length_eq_zero (len.trans zero), writeBytes_nil] at inv' ⊢; simpa using inv'
+    · rw [at_ pos]; exact inv'
   | none =>
     obtain ⟨sel, c, hc, cPlace, cTy⟩ := place
     obtain ⟨old, lt, cell, value, set⟩ := cell_of_cellAt inv hc v

@@ -20,7 +20,7 @@ open Millipede.Core
 
 variable {width : Width} {homeOf : Path → Option PathHome} {run : Run width} {scope : Scope}
   {alloc : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src}
-  {dest : Dest} {path : Path}
+  {dest : Dest} {path : Path} {code : Flat.Stmt} {home : PathHome}
 
 @[simp] theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
     (Flat.Operand.slot k).eval frame = frame.slots k := rfl
@@ -133,7 +133,7 @@ structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc m
     (fst.frame.slots a).toNat + o = (fst.frame.slots b).toNat + p
 
 /-- `copy` leaves what `Stored` says, for every source and destination it accepts. -/
-theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code : Flat.Stmt}
+theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     (ready : CopyReady homeOf alloc mid fst ty v src dest)
     (lowered : copy width ty src dest mid = .ok (code, after)) :
     ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' dest := by
@@ -152,21 +152,23 @@ theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code 
           exact ⟨fst, Reaches.skip fst, [], by simp [Ty.encodeIn],
             by simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩))
     | skip
+  -- a word copied to or from memory takes as many bytes as an access, which are some
+  all_goals try
+    simp only [copy, M.bind_ok, M.pure_ok] at lowered
+    obtain ⟨k, a₁, kOk, access, a₂, accessOk, rfl, rfl⟩ := lowered
+    obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
+    obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
+    have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
   case slot.word n op =>
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 lowered
     obtain ⟨admits, w, word, opWord⟩ := holds
     exact ⟨_, Reaches.mov fst n op, op.eval fst.frame, OnlyFresh.refl _ _, admits, w, word,
       by simp [opWord]⟩
   case slot.mem n a o =>
-    simp only [copy, M.bind_ok, M.pure_ok] at lowered
-    obtain ⟨k, a₁, kOk, access, a₂, accessOk, rfl, rfl⟩ := lowered
-    obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
-    obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
     obtain ⟨bytes, enc, fitsSrc, readable, read⟩ := holds
     obtain ⟨admits, w, word, rfl, small⟩ := encodeIn_word_inv fits enc
     have len := Ty.encodeIn_length width homeOf ty v _ enc
     rw [len] at fitsSrc readable read
-    have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
     refine ⟨_, Reaches.load (ctx := ctx) (dst := n) (base := .slot a) (offset := o)
       (effectiveAddr_of_fits pos (fitsSrc pos)) (by rw [wBytes]; exact readable), _,
       OnlyFresh.refl _ _, admits, w, word, ?_⟩
@@ -185,12 +187,7 @@ theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code 
       fst.frame.slots (f + 1), OnlyFresh.refl _ _, ?_⟩
     cases ty <;> cases v <;> simp_all [SrcAt, Holds, SliceHolds]
   case mem.word b p op =>
-    simp only [copy, M.bind_ok, M.pure_ok] at lowered
-    obtain ⟨k, a₁, kOk, access, a₂, accessOk, rfl, rfl⟩ := lowered
-    obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
-    obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
     obtain ⟨admits, w, word, opWord⟩ := holds
-    have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
     have kSmall : ty.size width ≤ 8 := by rw [← wBytes]; cases access <;> decide
     obtain ⟨fitsDst, writable⟩ := room b p rfl pos
     have at_ := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
@@ -252,7 +249,7 @@ structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid
 
 /-- The code that finds an atom leaves its value where `AtomFound` says. -/
 theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
-    {code : Flat.Stmt} (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid))
+    (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid))
     (value : a.eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
   -- code that finds the atom in place runs as `skip`
@@ -336,7 +333,7 @@ theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st fst) {a 
 /-! ## Destinations a copy can write -/
 
 /-- The home of a path one step longer is the step's part of the path's home. -/
-theorem homeIn_snoc {home : PathHome} (h : homeIn run scope path = some home) (k : Nat) :
+theorem homeIn_snoc (h : homeIn run scope path = some home) (k : Nat) :
     homeIn run scope { path with sel := path.sel ++ [k] } =
       (selAddr width home.ty home.addr [k]).map fun f => ⟨f.1, f.2, home.writable⟩ := by
   unfold homeIn pathHome at h ⊢
@@ -347,7 +344,7 @@ theorem homeIn_snoc {home : PathHome} (h : homeIn run scope path = some home) (k
   · simp at h
 
 /-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
-theorem homeIn_within {home : PathHome} (h : homeIn run scope path = some home) :
+theorem homeIn_within (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat),
       (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
       base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width := by
@@ -388,7 +385,7 @@ theorem PlaceDest.room {a o : Nat} (inv : Inv run scope alloc st fst)
 /-- Fresh storage in memory for a value of type `ty` shares no byte with as many bytes inside a
 path's home, which lies inside a cell. -/
 theorem DestOk.freshApart {b p : Nat} (dest : DestOk run scope alloc fst ty (.mem b p))
-    {home : PathHome} (h : homeIn run scope path = some home) {y : Nat}
+    (h : homeIn run scope path = some home) {y : Nat}
     (inside : home.addr ≤ y ∧ y + ty.size width ≤ home.addr + home.ty.size width) :
     y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
       (fst.frame.slots b).toNat + p + ty.size width ≤ y := by
@@ -452,8 +449,7 @@ theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty v src)
     rw [at_ pos]; exact .imp_right .inl (ready.dest.freshApart h ⟨Nat.le_refl _, Nat.le_refl _⟩)
 
 /-- A found atom can be copied to a destination that may receive its value. -/
-theorem AtomFound.copyReady {alloc mid : Alloc} {code : Flat.Stmt}
-    {fst fst' : Flat.State width.bits}
+theorem AtomFound.copyReady {alloc mid : Alloc} {fst fst' : Flat.State width.bits}
     (found : AtomFound run scope alloc mid code fst fst' ty v src)
     (ready : StoreReady run scope mid st fst' ty dest) :
     CopyReady (homeIn run scope) mid mid fst' ty v src dest :=
@@ -482,7 +478,7 @@ theorem Stored.prefix {fst fst₁ fst₂ : Flat.State width.bits} (fresh : OnlyF
     exact ⟨fresh.slots, fresh.dataAddr, by simp [aSame, fresh.mem], fresh.world, fresh.cost⟩
 
 /-- `toDest` stores the word that `make` computes at the destination. -/
-theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
+theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {word : Nat}
     (ready : StoreReady run scope mid st fst ty dest) (admits : ty.admits width v = true)
     (isWord : wordOf (homeIn run scope) ty v = some word)
     (makes : ∀ t, Reaches run.flat (make t) fst { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })
@@ -548,9 +544,9 @@ structure WordWriteOk {w : Nat} (alloc : Alloc) (st : Flat.State w) (size : Nat)
 /-- `wordToBytes` writes the low `size` bytes of its word at its address, changing nothing else
 but temporaries. -/
 theorem wordToBytes_reaches {w : Nat} {ctx : Flat.Ctx w} {alloc after : Alloc}
-    {size dst offset : Nat} {word : Flat.Operand} {code : Flat.Stmt}
-    (lowered : wordToBytes size word dst offset alloc = .ok (code, after))
-    {st : Flat.State w} (ok : WordWriteOk alloc st size word dst offset) :
+    {size dst offset : Nat} {word : Flat.Operand}
+    (lowered : wordToBytes size word dst offset alloc = .ok (code, after)) {st : Flat.State w}
+    (ok : WordWriteOk alloc st size word dst offset) :
     ∃ st', Reaches ctx code st st' ∧ OnlyFresh alloc { st with
       mem := st.mem.writeBytes ((st.frame.slots dst).toNat + offset)
         (Memory.natBytes (word.eval st.frame).toNat size) } st' := by

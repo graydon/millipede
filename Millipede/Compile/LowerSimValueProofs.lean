@@ -17,7 +17,7 @@ namespace Millipede.Lower.Sim
 open Millipede.Core
 
 variable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
-  {fst : Flat.State width.bits} {v : Val}
+  {fst : Flat.State width.bits} {v : Val} {s : Scalar} {a : Atom}
 
 /-! ## A term that stores a value -/
 
@@ -137,14 +137,14 @@ theorem BinOp.apply_fits {op : Core.BinOp} {ty : Scalar} {x y : Nat}
     | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) hx
 
 /-- A cell that holds a scalar holds a number below its type's size. -/
-theorem Holds.scalar_lt {homeOf : Path → Option PathHome} {cell : Cell} {s : Scalar} {n : Nat}
+theorem Holds.scalar_lt {homeOf : Path → Option PathHome} {cell : Cell} {n : Nat}
     (h : Holds width homeOf fst cell (.scalar s n)) : n < s.size width := by
   unfold Holds at h
   repeat' split at h
   all_goals cases hty : cell.ty <;> simp_all [Ty.admits, Ty.encodeIn, Ty.encode] <;> grind
 
 /-- An atom whose value is a scalar has a number below its type's size. -/
-theorem Inv.atom_lt (inv : Inv run scope alloc st fst) {a : Atom} {s : Scalar} {n : Nat}
+theorem Inv.atom_lt (inv : Inv run scope alloc st fst) {n : Nat}
     (value : a.eval width st.cells = some (.scalar s n)) :
     n < s.size width := by
   cases a with
@@ -156,7 +156,7 @@ theorem Inv.atom_lt (inv : Inv run scope alloc st fst) {a : Atom} {s : Scalar} {
     exact (inv.cells.2 idx _ _ (List.getElem?_eq_getElem lt) value).scalar_lt
 
 /-- The slot `atomOperand` gives an atom was allocated before the lowering after it. -/
-theorem atomOperand_below {alloc after : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
+theorem atomOperand_below {alloc after : Alloc} (inv : Inv run scope alloc st fst)
     {code : Flat.Stmt} {k : Nat}
     (lowered : atomOperand scope a alloc = .ok ((code, .slot k), after)) : k < after.nextSlot := by
   simp only [atomOperand, M.bind_ok] at lowered
@@ -205,13 +205,13 @@ theorem binCode_reaches (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
 /-! ## Binary operations -/
 
 /-- An atom with a scalar number has that scalar as its value. -/
-theorem Atom.evalScalar_eval {cells : List Val} {s : Scalar} {a : Atom} {x : Nat}
-    (h : a.evalScalar width cells s = some x) : a.eval width cells = some (.scalar s x) := by
+theorem Atom.evalScalar_eval {cells : List Val} {x : Nat} (h : a.evalScalar width cells s = some x) :
+    a.eval width cells = some (.scalar s x) := by
   unfold Atom.evalScalar at h; split at h <;> (try split at h) <;> simp_all
 
 /-- Two atoms that both have scalar numbers give those numbers to what is computed from them. -/
-theorem evalScalar_both {α : Type} {cells : List Val} {s : Scalar} {l r : Atom}
-    {f : Nat → Nat → Option α} {out : α}
+theorem evalScalar_both {α : Type} {cells : List Val} {l r : Atom} {f : Nat → Nat → Option α}
+    {out : α}
     (h : (match l.evalScalar width cells s, r.evalScalar width cells s with | some x, some y => f x y | _, _ => none) = some out) :
     ∃ x y, l.evalScalar width cells s = some x ∧ r.evalScalar width cells s = some y ∧
       f x y = some out := by
@@ -229,7 +229,7 @@ structure Operands {width : Width} (alloc : Alloc) (fst fst' : Flat.State width.
 
 /-- The code of two scalar operands runs one after the other, and both keep their words. -/
 theorem operands_reach {alloc m₁ m₂ : Alloc} (inv : Inv run scope alloc st fst) {lhs rhs : Atom}
-    {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {s : Scalar} {x y : Nat}
+    {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {x y : Nat}
     (h₁ : atomOperand scope lhs alloc = .ok ((c₁, a), m₁))
     (h₂ : atomOperand scope rhs m₁ = .ok ((c₂, b), m₂))
     (vx : lhs.evalScalar width st.cells s = some x) (vy : rhs.evalScalar width st.cells s = some y) :

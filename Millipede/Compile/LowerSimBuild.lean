@@ -19,7 +19,7 @@ namespace Millipede.Lower.Sim
 open Millipede.Core
 
 variable {width : Width} {run : Run width} {scope : Scope} {st : State} {fst : Flat.State width.bits}
-  {v : Val}
+  {v : Val} {ty : Ty}
 
 /-! ## Bytes written over parts -/
 
@@ -175,7 +175,7 @@ end
 /-- The code that finds an atom is `skip` or takes a frame address, so it runs the same way over
 any memory. -/
 theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
-    {src : Src} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {w : Nat}
+    {src : Src} (h : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {w : Nat}
     {ctx : Flat.Ctx w} {st st' : Flat.State w} (reach : Reaches ctx code st st') (mem : Memory) :
     Reaches ctx code { st with mem } { st' with mem } := by
   have skip : code = .skip → Reaches ctx code { st with mem } { st' with mem } := by
@@ -263,7 +263,7 @@ def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt 
     return .seq c (← copy scope.width pty src (.mem a (o + poff)))
 
 /-- A cell in memory with bytes shares no byte with a destination, which is fresh storage. -/
-theorem StoreReady.apart {alloc : Alloc} {ty : Ty} {a o : Nat}
+theorem StoreReady.apart {alloc : Alloc} {a o : Nat}
     (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width) {j : Nat}
     {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c) (place : c.place = .mem x)
     (cpos : 0 < c.ty.size width) :
@@ -414,7 +414,7 @@ theorem mapM_length {α β : Type} {f : α → Option β} :
 
 /-- A construction the types accept builds a structure or an array without references from atoms
 of its parts' types. -/
-theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
+theorem typed_mk {ctx : Check.Ctx} {args : List Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.mk ty args) = .ok t) :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ tys, Check.checkArgs ctx tys args = .ok () ∧
       ((∃ fields name, ty = .struct fields name ∧ tys = fields.toList) ∨
@@ -425,14 +425,11 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
 /-- A term that builds its value in memory finishes with it: with no destination its code is
 the tick, which `other` gives, and at a destination in memory its code after the tick leaves the
 value's encoding over the destination's bytes and changes nothing else but temporaries. -/
-theorem Before.built {low : Lowered} {chk : Checked} {e : Exp} {ty : Ty}
-    (before : Before run low chk e st fst) (chkTy : chk.ty = some ty) (unit : ty = .unit → v = .unit)
+theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
+    (before : Before run low chk e st fst) (chkTy : chk.ty = some ty)
+    (unit : ty = .unit → v = .unit)
     (other : (∀ a o, low.dest ≠ .mem a o) → low.dest = .none ∧ low.code = .tick 1)
-    (mem : ∀ a o, low.dest = .mem a o → Building.Ok ⟨run, low.scope, low.before, st.tick,
-      { fst with cost := fst.cost + 1 }, ty, a, o, chk.ctx⟩ → ∃ rest fst' L,
-      low.code = .seq (.tick 1) rest ∧ Reaches run.flat rest { fst with cost := fst.cost + 1 } fst' ∧
-      Ty.encodeIn width (homeIn run low.scope) ty v = some L ∧ Building.At ⟨run, low.scope,
-        low.before, st.tick, { fst with cost := fst.cost + 1 }, ty, a, o, chk.ctx⟩ L fst') :
+    (mem : ∀ a o, low.dest = .mem a o → Building.Ok ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }, ty, a, o, chk.ctx⟩ → ∃ rest fst' L, low.code = .seq (.tick 1) rest ∧ Reaches run.flat rest { fst with cost := fst.cost + 1 } fst' ∧ Ty.encodeIn width (homeIn run low.scope) ty v = some L ∧ Building.At ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }, ty, a, o, chk.ctx⟩ L fst') :
     ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst ⟨.normal v, st.tick⟩
       (Flat.exec run.flat fuel low.code fst) := by
   have start := before.start chkTy
@@ -552,7 +549,7 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
 
 /-- A constructor the types accept builds an enum value without references from an atom of its
 payload's type. -/
-theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t : Option Ty}
+theorem typed_ctor {ctx : Check.Ctx} {tag : Nat} {payload : Atom} {t : Option Ty}
     (h : Check.typeOf ctx (.ctor ty tag payload) = .ok t) :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ payloads name pty, ty = .enum payloads name ∧
       payloads.get? tag = some pty ∧ Check.atomTy ctx payload = .ok pty := by
