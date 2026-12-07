@@ -135,7 +135,8 @@ theorem pieces_noLabels (ctx : SelCtx) :
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 theorem patterns : target.Patterns where
-  moveTo_runs := moveTo_runs
+  moveTo_runs base size state dst src value body ok _ held :=
+    moveTo_runs base size state dst src value body ok held
   moveTo_noLabels dst src := noLabels_of (moveTo_notLabel dst src)
   bin_runs := bin_runs
   bin_labels := bin_labels

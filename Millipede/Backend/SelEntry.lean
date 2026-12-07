@@ -213,7 +213,7 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       split at e
       · cases e; exact (laws.allocatable_ok _ (laws.args_ok _ (List.getElem_mem _)).1).2
       · cases e
-  obtain ⟨mach, run, done⟩ := parallelMove_runs (patterns.moveLaws laws) place moves
+  obtain ⟨mach, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
     { tempIn := List.mem_cons_self ..
       distinct := hdsts ▸ allDistinct_nodup distinct
       noTemp := fun m hm e => by

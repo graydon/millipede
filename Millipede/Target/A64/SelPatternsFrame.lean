@@ -497,7 +497,9 @@ theorem mapM_getElem {α β : Type} {f : α → Option β} : ∀ {xs : List α} 
     | succ i => simpa using rest.2 i (by simpa using h) (by simpa using h')
 
 /-- What a parallel move needs of AArch64. -/
-theorem moveLaws : target.MoveLaws := ⟨moveTo_runs, by decide, by decide, by decide⟩
+theorem moveLaws : target.MoveLaws :=
+  ⟨fun base size state dst src value body ok _ held => moveTo_runs base size state dst src value body ok held,
+    by decide, by decide, by decide⟩
 
 /-- **The setup of a system call puts its number and arguments where `svc` reads them**,
 changing only registers of the save order and scratch registers. -/

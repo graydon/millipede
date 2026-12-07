@@ -185,10 +185,11 @@ theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base
           ∀ r ∈ written, r ∈ t.kit.conv.scratch
   | [], state, _, _, _ => ⟨state, .nil _, by simp, [], Writes.refl _, by simp⟩
   | r :: rest, state, body, each, nodup => by
-    obtain ⟨h8, fits, held, -⟩ := each r (by simp)
+    obtain ⟨h8, fits, held, notScratch⟩ := each r (by simp)
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp held
     obtain ⟨mid, run, value, written, writes, which⟩ := patterns.moveTo_runs base size state
-      (.slot (offset r)) (.loc (.reg r)) v body fits hv
+      (.slot (offset r)) (.loc (.reg r)) v body fits
+      (fun _ e hs => by cases e; exact absurd hs notScratch) hv
     have scratch : ∀ r' ∈ written, r' ∈ t.kit.conv.scratch := fun r' h => by
       rcases which r' h with h | ⟨rfl, -⟩ | h
       · simp [spotRegs] at h
@@ -231,7 +232,7 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {ba
   | r :: rest, state, body, alloc, held => by
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (held r (by simp))
     obtain ⟨mid, run, value, written, writes, which⟩ := patterns.moveTo_runs base size state (.reg r)
-      (.loc (.slot (offset r))) v body (.inl (alloc r (by simp))) hv
+      (.loc (.slot (offset r))) v body (.inl (alloc r (by simp))) (fun _ e => by cases e) hv
     simp only [spotWords] at writes
     have same : ∀ o, t.spotValue mid (.slot o) = t.spotValue state (.slot o) := fun o =>
       writes.slot_apart (run.sp.trans body.sp) body.sp body.defined (by simp)
@@ -411,7 +412,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       · exact h.2.2 e
   obtain ⟨after, runResult, holds, writtenF, writesF, whichF⟩ := patterns.moveTo_runs frameAt.sp
     (t.frameOf image.fn).stackBytes restored (ctx.spot dst) (.loc (.reg t.kit.resultScratch)) result
-    (agreesSys.inBody.of_writes writesR runRestores.sp) (locOk_spot laws dstOk).1 resultKept
+    (agreesSys.inBody.of_writes writesR runRestores.sp) (locOk_spot laws dstOk).1
+    (fun _ e _ => by cases e; exact laws.resultScratch_kept) resultKept
   -- the code after the trap, in `stepCode` and so on the machine
   have tailAt : PieceAt image.instrs (t.kit.trapPost ++ ((kept.flatMap fun r =>
       t.kit.moveTo (.reg r) (.loc (.slot (t.kit.saveOffset ctx r)))) ++

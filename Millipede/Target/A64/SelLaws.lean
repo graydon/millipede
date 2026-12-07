@@ -157,7 +157,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   by_cases hplain : instr.isPlain = true
   · -- a plain instruction runs as `exec` and falls through
     have facts := Instr.plainFacts hplain
-    simp only [facts.ctl] at hstep
+    rw [facts.ctl] at hstep
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
     refine SelTarget.runs_one ?_
     change step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) }
@@ -254,7 +254,7 @@ theorem laws : target.Laws where
   trapReady_withPc _ _ _ := Iff.rfl
   branch_withPc instr holds l state addr h := by
     cases instr <;> simp [target] at h
-    obtain ⟨-, rfl⟩ := h
+    obtain ⟨rfl, -⟩ := h
     rfl
   exec_exitStatus _ _ _ h := (execBasic_kept h).1
   exec_kept _ _ _ h := (execBasic_kept h).2
@@ -359,7 +359,6 @@ theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64)
   rw [at_.step hget (machInstr := .plain .ret) rfl rfl]
   change state.regs .x30 = some retAddr at hret
   simp [exec, execPlain, execBasic, hret]
-  rfl
 
 /-- **`bl` calls.** At `bl sym`, the machine jumps to the symbol's address, through the field the
 linker patched, with the return address, the next instruction's, in `x30`. -/
@@ -456,7 +455,8 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   simp only [List.headD_cons]
   refine ⟨_, hstep, rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
     by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
-  refine ⟨_, .cons _ _ _ _ _ rfl rfl rfl (.nil _), ?_, fun (r : Reg) hsave hscratch => ?_,
+  refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [MachState.setReg]) (.nil _), ?_,
+    fun (r : Reg) hsave hscratch => ?_,
     fun (r : Reg) hr => ?_, rfl, fun _ => rfl, rfl, by simp [hexit, target, MachState.setReg]⟩
   · rw [hresults]
     simp [target, kit, scratch0, MachState.setReg]

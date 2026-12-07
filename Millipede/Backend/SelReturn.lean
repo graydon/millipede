@@ -130,7 +130,7 @@ theorem return_moves {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       simp [store, Src.eval, SelCtx.src, Lin.Operand.eval,
         agrees.live l (live l (useIn _ (List.getElem_mem h) l hv))]
     | imm value => rfl
-  obtain ⟨moved, run, done⟩ := parallelMove_runs (patterns.moveLaws laws) place moves
+  obtain ⟨moved, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
     { tempIn := List.mem_cons_self ..
       distinct := by
         have : moves.map (·.dst) = ((t.kit.conv.results.zip srcs).map Prod.fst).map Spot.reg := by

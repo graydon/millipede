@@ -603,18 +603,25 @@ def PatDone (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec 64) (dst : Spot t.Reg
 def KeptHeld (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state : t.State) : Prop :=
   ∀ r, ctx.keeps pc dst r = true → (t.regs state r).isSome
 
-/-- What a target proves of the pieces of its selector, each on the machine model. Each piece runs
-on its own from a state in the body of a function, or for the call, the return and the trap, one
-step of the machine at an assembled instruction. This is proof-only evidence. -/
-structure Patterns : Prop where
-  /-- a move puts its source's word in its destination, writing nothing but the destination,
-  `moveScratch` for a destination in memory, and scratch registers other than `temp` -/
-  moveTo_runs : ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
+/-- A move puts its source's word in its destination, writing nothing but the destination,
+`moveScratch` for a destination in memory, and scratch registers other than `temp`, when its
+source is no scratch register but `temp` or `moveScratch`: a move may use the others to reach
+the destination. -/
+def MoveToRuns : Prop :=
+  ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
+    (∀ r, src = .loc (.reg r) → r ∈ t.kit.conv.scratch → r = t.kit.temp ∨ r = t.kit.moveScratch) →
     t.srcValue state src = some value →
     ∃ next, t.Straight (t.kit.moveTo dst src) state next ∧ t.spotValue next dst = some value ∧
       ∃ regs, t.Writes regs (t.spotWords base dst) state next ∧
         ∀ r ∈ regs, r ∈ t.spotRegs dst ∨ (r = t.kit.moveScratch ∧ ∃ offset, dst = .slot offset) ∨
           (r ∈ t.kit.conv.scratch ∧ r ≠ t.kit.temp ∧ r ≠ t.kit.moveScratch)
+
+/-- What a target proves of the pieces of its selector, each on the machine model. Each piece runs
+on its own from a state in the body of a function, or for the call, the return and the trap, one
+step of the machine at an assembled instruction. This is proof-only evidence. -/
+structure Patterns : Prop where
+  /-- a move runs, as `MoveToRuns` says -/
+  moveTo_runs : t.MoveToRuns
   /-- a move defines no label -/
   moveTo_noLabels : ∀ dst src, t.NoLabels (t.kit.moveTo dst src)
   /-- a binary operation puts its value in its destination; its code may jump only to labels of

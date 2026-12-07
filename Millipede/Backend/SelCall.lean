@@ -407,7 +407,7 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have knownIn : ∀ s ∈ place.known, s ∈ place.spots := fun s hs =>
     List.mem_cons_of_mem _ (List.mem_append_left _ hs)
   -- the stack arguments, which read only Lin's locations
-  obtain ⟨mid1, run1, holds1, regs1, writes1, which1⟩ := movesCode_runs laws patterns place
+  obtain ⟨mid1, run1, holds1, regs1, writes1, which1⟩ := movesCode_runs (laws.moveLaws patterns) place
     (t.stackMoves srcs) mach store
     { apart := apart
       knownIn := knownIn
@@ -433,7 +433,7 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   obtain ⟨stackDone, stackOthers⟩ := execMoves_apart store _ noReads (by
     rw [outsEq]; exact List.Pairwise.map _ (fun a b h e => h (by simp at e; omega)) List.nodup_range)
   -- the register arguments, from spots the stores kept
-  obtain ⟨mid, run2, done2⟩ := parallelMove_runs laws patterns place (regMoves t.kit.conv.args srcs)
+  obtain ⟨mid, run2, done2⟩ := parallelMove_runs (laws.moveLaws patterns) place (regMoves t.kit.conv.args srcs)
     { tempIn := List.mem_cons_self ..
       distinct := regMoves_nodup laws.args_nodup srcs
       noTemp := fun m hm e => by
@@ -987,7 +987,7 @@ theorem call_results_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have apart : t.SpotsApart place := SpotsApart.of_locs laws ready.body.noWrap ready.ok
     (fun r hr => by obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact (laws.results_ok r hr').1)
     (fun o ho => by obtain ⟨r', -, e⟩ := List.mem_map.mp ho; cases e)
-  obtain ⟨after, run, done⟩ := parallelMove_runs laws patterns place moves
+  obtain ⟨after, run, done⟩ := parallelMove_runs (laws.moveLaws patterns) place moves
     { tempIn := List.mem_cons_self ..
       distinct := dstsEq ▸ ready.distinct
       noTemp := fun m hm e => by

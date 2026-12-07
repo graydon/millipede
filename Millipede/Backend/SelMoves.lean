@@ -68,27 +68,18 @@ def MovesWrite (t : SelTarget) (base : BitVec 64) (dsts : List (Spot t.Reg)) (st
   ∃ regs, t.Writes regs (dsts.flatMap (t.spotWords base)) state final ∧
     ∀ r ∈ regs, r ∈ dsts.flatMap t.spotRegs ∨ r ∈ t.kit.conv.scratch
 
-/-- What a parallel move needs of a target: a move runs as `Patterns.moveTo_runs` says, and the
-temporary and the register a move into memory goes through are distinct scratch registers. This
-is proof-only evidence, which `Patterns.moveLaws` gives, and which a target may give before it
-has all of its patterns. -/
+/-- What the moves need of a target's laws and patterns: a move runs, and the scratch registers
+moves use. This is proof-only evidence. -/
 structure MoveLaws (t : SelTarget) : Prop where
-  /-- a move puts its source's word in its destination, as `Patterns.moveTo_runs` says -/
-  moveTo_runs : ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
-    t.srcValue state src = some value →
-    ∃ next, t.Straight (t.kit.moveTo dst src) state next ∧ t.spotValue next dst = some value ∧
-      ∃ regs, t.Writes regs (t.spotWords base dst) state next ∧
-        ∀ r ∈ regs, r ∈ t.spotRegs dst ∨ (r = t.kit.moveScratch ∧ ∃ offset, dst = .slot offset) ∨
-          (r ∈ t.kit.conv.scratch ∧ r ≠ t.kit.temp ∧ r ≠ t.kit.moveScratch)
-  /-- the temporary is a scratch register -/
+  /-- a move runs -/
+  moveTo_runs : t.MoveToRuns
+  /-- the temporary and the register of moves into memory are distinct scratch registers -/
   temp_scratch : t.kit.temp ∈ t.kit.conv.scratch
-  /-- so is the register a move into memory goes through -/
   moveScratch_scratch : t.kit.moveScratch ∈ t.kit.conv.scratch
-  /-- and the two are distinct -/
   temp_ne_moveScratch : t.kit.temp ≠ t.kit.moveScratch
 
-/-- A target's laws and patterns give what a parallel move needs. -/
-theorem Patterns.moveLaws {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) : t.MoveLaws :=
+/-- A target's laws and patterns give what the moves need. -/
+theorem Laws.moveLaws {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) : t.MoveLaws :=
   ⟨patterns.moveTo_runs, laws.temp_scratch, laws.moveScratch_scratch, laws.temp_ne_moveScratch⟩
 
 /-- A state in the body of a frame stays so across code that keeps the stack pointer. -/
@@ -100,7 +91,7 @@ theorem InBody.of_writes {t : SelTarget} {base : BitVec 64} {size : Nat} {state 
     body.noWrap, writes.defined body.defined⟩
 
 /-- **One move runs as `Move.exec` says**, and every other spot of the set keeps its word. -/
-theorem moveTo_kept {t : SelTarget} (laws : t.MoveLaws) {place : t.MoveSpots}
+theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {place : t.MoveSpots}
     {moves : List (Move (Spot t.Reg))} {state : t.State} {store : Spot t.Reg → BitVec 64}
     (start : t.MovesStart place moves state store) {move : Move (Spot t.Reg)} (hmove : move ∈ moves)
     (srcKnown : ∀ s, move.src = .loc s → s ∈ place.known) :
@@ -112,8 +103,10 @@ theorem moveTo_kept {t : SelTarget} (laws : t.MoveLaws) {place : t.MoveSpots}
     rcases h : move.src with s | value
     · exact start.holds s (srcKnown s h)
     · rfl
-  obtain ⟨next, straight, value, regs, writes, which⟩ := laws.moveTo_runs place.base place.size
-    state move.dst move.src _ start.body (start.dstOk move hmove) srcValue
+  obtain ⟨next, straight, value, regs, writes, which⟩ := moveLaws.moveTo_runs place.base place.size
+    state move.dst move.src _ start.body (start.dstOk move hmove)
+    (fun r e hs => .inl ((start.apart.regs r (start.knownIn _ (srcKnown _ e))).resolve_left
+      (fun h => h hs))) srcValue
   have sp := straight.sp
   refine ⟨next, straight, value, fun s hs ne => ?_, regs, by simpa using writes, fun r hr => ?_⟩
   · cases s with
@@ -124,8 +117,8 @@ theorem moveTo_kept {t : SelTarget} (laws : t.MoveLaws) {place : t.MoveSpots}
         | reg d => simp only [hd, spotRegs, List.mem_singleton] at h; exact ne (by rw [hd, h])
         | slot _ => simp [hd, spotRegs] at h
       · rcases start.apart.regs _ hs with h | h
-        · exact h laws.moveScratch_scratch
-        · exact laws.temp_ne_moveScratch h.symm
+        · exact h moveLaws.moveScratch_scratch
+        · exact moveLaws.temp_ne_moveScratch h.symm
       · exact (start.apart.regs _ hs).elim (· scratch) notTemp
     | slot o =>
       refine writes.slot_apart (sp.trans start.body.sp) start.body.sp start.body.defined
@@ -138,7 +131,7 @@ theorem moveTo_kept {t : SelTarget} (laws : t.MoveLaws) {place : t.MoveSpots}
           (by simpa [hd, DstOk] using start.dstOk move hmove)
   · rcases which r hr with h | ⟨rfl, -⟩ | ⟨scratch, -⟩
     · exact .inl (by simpa using h)
-    · exact .inr laws.moveScratch_scratch
+    · exact .inr moveLaws.moveScratch_scratch
     · exact .inr scratch
 
 /-- Two runs of moves one after the other write what each writes. -/
@@ -157,7 +150,7 @@ theorem MovesWrite.trans {t : SelTarget} {base : BitVec 64} {first second : List
 apart, each reading a spot that holds its word or that an earlier move wrote, leaves every such
 spot holding the word `execMoves` gives, and writes nothing but the destinations and scratch
 registers. -/
-theorem movesCode_runs {t : SelTarget} (laws : t.MoveLaws) :
+theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
     ∀ (place : t.MoveSpots) (seq : List (Move (Spot t.Reg))) (state : t.State)
       (store : Spot t.Reg → BitVec 64), t.MovesStart place seq state store →
       SpotsKnown place.known seq →
@@ -171,12 +164,12 @@ theorem movesCode_runs {t : SelTarget} (laws : t.MoveLaws) :
     obtain ⟨srcKnown, restKnown⟩ := known
     -- the first move
     obtain ⟨first, runFirst, valueFirst, keptFirst, writesFirst⟩ :=
-      moveTo_kept laws start (List.mem_cons_self ..) srcKnown
+      moveTo_kept moveLaws start (List.mem_cons_self ..) srcKnown
     have dstIn := start.dstsIn move (List.mem_cons_self ..)
     obtain ⟨regs, writes, -⟩ := id writesFirst
     -- the rest, with the first destination known
     obtain ⟨final, runRest, holdsRest, writesRest⟩ :=
-      movesCode_runs laws { place with known := move.dst :: place.known } rest first
+      movesCode_runs moveLaws { place with known := move.dst :: place.known } rest first
         (move.exec store)
         { apart := ⟨start.apart.regs, start.apart.apart⟩
           knownIn := fun s hs => (List.mem_cons.mp hs).elim (· ▸ dstIn) (start.knownIn s)
@@ -241,7 +234,7 @@ structure ParallelDone (t : SelTarget) (place : t.MoveSpots) (moves : List (Move
 /-- **The parallel move runs on the machine.** When `parallelMove` gives code for a set of moves
 it can make at once, between spots that are apart, the code runs straight and leaves the state
 `ParallelDone` describes. -/
-theorem parallelMove_runs {t : SelTarget} (laws : t.MoveLaws)
+theorem parallelMove_runs {t : SelTarget} (moveLaws : t.MoveLaws)
     (place : t.MoveSpots) (moves : List (Move (Spot t.Reg))) (ok : t.ParallelOk place moves)
     {state : t.State} {store : Spot t.Reg → BitVec 64} (start : t.MovesStart place moves state store)
     {code : List t.Instr} (ran : t.kit.parallelMove t.kit.temp moves = .ok code) :
@@ -257,7 +250,7 @@ theorem parallelMove_runs {t : SelTarget} (laws : t.MoveLaws)
   have seqDst : ∀ m ∈ seq, (∃ m' ∈ moves, m'.dst = m.dst) ∨ m.dst = .reg t.kit.temp :=
     fun m hm => (dstsSeq m hm).imp_left fun h =>
       let ⟨m', hm', e⟩ := List.mem_map.mp h; ⟨m', keptIn m' hm', e⟩
-  obtain ⟨final, run, holdsFinal, writes⟩ := movesCode_runs laws place seq state store
+  obtain ⟨final, run, holdsFinal, writes⟩ := movesCode_runs moveLaws place seq state store
     { start with
       dstsIn := fun m hm => (seqDst m hm).elim (fun ⟨m', hm', e⟩ => e ▸ start.dstsIn m' hm')
         (· ▸ ok.tempIn)
@@ -295,7 +288,7 @@ theorem parallelMove_runs {t : SelTarget} (laws : t.MoveLaws)
         rcases seqDst m hm with ⟨m', hm', e⟩ | e
         · exact .inl ⟨_, ⟨m', hm', e⟩, h⟩
         · rw [e] at h; simp only [spotRegs, List.mem_singleton] at h
-          exact .inr (h ▸ laws.temp_scratch)
+          exact .inr (h ▸ moveLaws.temp_scratch)
       · exact .inr h
 
 end SelTarget
