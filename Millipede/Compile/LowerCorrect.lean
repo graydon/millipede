@@ -74,7 +74,9 @@ structure ParamView where
   span : Option Span
 
 /-- How the words `words` of one parameter of type `ty` and class `cls` represent the Core
-value `v` passed for it, in memory `mem`. -/
+value `v` passed for it, in memory `mem`. A word represents a value when its low bytes hold the
+value's encoding, and the two words of a scalar wider than a word hold the low word's bytes and then
+the rest. -/
 def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : Val)
     (words : List Nat) : ParamView :=
   match cls, ty, words with
@@ -82,6 +84,13 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
   | .word size, _, [w] =>
     match ty.encode width v with
     | some bytes => ⟨w % 2 ^ (8 * size) == Layout.bytesToNat bytes, none⟩
+    | none => ⟨false, none⟩
+  | .wide, _, [low, high] =>
+    match ty.encode width v with
+    | some bytes =>
+      ⟨bytes.length == 2 * width.bytes &&
+        low % 2 ^ (8 * width.bytes) == Layout.bytesToNat (bytes.take width.bytes) &&
+        high % 2 ^ (8 * width.bytes) == Layout.bytesToNat (bytes.drop width.bytes), none⟩
     | none => ⟨false, none⟩
   | .ref, .ref exclusive target, [addr] =>
     match target.encode width v with

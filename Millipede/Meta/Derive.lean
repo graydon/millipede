@@ -11,7 +11,9 @@ of `Data`, whose Core type lists the structure's fields in declaration order, or
 constructors with their payloads, and whose encoding gives a structure's fields or an enum's tag
 and payload. It also proves `T.layout_ty`, which says that the instance's Core type is the type
 that `mp def` gives values of `T` in Core terms, so the compiler lays them out by the type the
-encoding is made for.
+encoding is made for. A field whose type is a proposition is ghost data, which the instance leaves
+out, and a structure with ghost data also gets its checked constructor `T.mk?`, as
+`Millipede/Meta/Ghost.lean` describes.
 -/
 
 @[expose] public meta section
@@ -23,7 +25,9 @@ open Lean Elab Command Term Meta
 /-- The `Data` instance of a structure: its fields in order. -/
 def structDataInstance (decl : Name) : CommandElabM Unit := do
   let env ← getEnv
-  let fields := getStructureFields env decl
+  -- ghost data takes no space and has no value
+  let fields ← liftTermElabM <| (getStructureFields env decl).filterM fun f =>
+    return !(← isGhostField decl f)
   let x := mkIdent `x
   let (tys, vals) ← liftTermElabM do
     let tys ← fields.mapM fun f => do
@@ -73,6 +77,19 @@ def enumDataInstance (decl : Name) (ctors : List Name) : CommandElabM Unit := do
     else
       elabCommand (← `(@[simp] public theorem $thm : Millipede.Data.toVal $pat = $val := (rfl)))
 
+/-- Make the checked constructor of a structure with ghost data, `decl.mk?`, and tag its ghost
+fields for `grind`. A ghost field whose proposition `grind` finds no pattern in is left untagged,
+and the message of the failed tag is dropped. -/
+def ghostDeclarations (decl : Name) : CommandElabM Unit := do
+  let some ghost ← liftTermElabM (ghostDecls? decl) | return
+  refuseTaken [decl ++ `mk?] m!"the names of `{decl}`'s checked constructor"
+  elabGenerated ghost.checkedMk [decl ++ `mk?]
+  for tag in ghost.tags do
+    let messages := (← get).messages
+    elabCommand tag
+    if errorCount (← get).messages > errorCount messages then
+      modify fun s => { s with messages }
+
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
 `mp def` uses. -/
 def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
@@ -80,6 +97,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
     let env ← getEnv
     if isStructure env decl then
       structDataInstance decl
+      ghostDeclarations decl
     else if let some (.inductInfo ind) := env.find? decl then
       enumDataInstance decl ind.ctors
     else
