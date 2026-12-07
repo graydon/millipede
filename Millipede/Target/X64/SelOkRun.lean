@@ -206,17 +206,12 @@ theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp =
 /-- A frame word is the word of the operand `[rsp + offset]`. -/
 theorem spotValue_slot (state : MachState) (offset : Nat) :
     target.spotValue state (.slot offset) = state.load 8 (slotMem offset) := by
-  cases held : state.regs .rsp with
-  | none => simp [SelTarget.spotValue, target, held, MachState.load, MachState.addr, slotMem]
-  | some rsp =>
-    have ofInt : BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset := by
-      apply BitVec.eq_of_toNat_eq; simp
-    simp only [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, target, held,
-      Option.bind_some, MachState.load, MachState.addr, slotMem, ofInt, Option.bind_eq_bind,
-      Option.pure_def]
-    generalize (rsp + BitVec.ofNat 64 offset).toNat = addr
-    simp only [MachState.loadAt, Option.bind_eq_bind, Option.pure_def]
-    cases loadWord 64 state.mem 8 addr <;> rfl
+  have ofInt : BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset := by
+    apply BitVec.eq_of_toNat_eq; simp
+  cases held : state.regs .rsp <;> simp only [SelTarget.spotValue, SelTarget.wordAt,
+    SelTarget.load8, target, held, MachState.load, MachState.addr, slotMem, ofInt, MachState.loadAt,
+    Option.bind_eq_bind, Option.bind_some, Option.bind_none, Option.pure_def]
+  cases loadWord 64 state.mem 8 _ <;> rfl
 
 /-! ## Moves -/
 

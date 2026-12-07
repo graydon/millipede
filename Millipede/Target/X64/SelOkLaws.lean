@@ -149,10 +149,9 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
     obtain ⟨_, _, _, _, _, _, out, hout, _, _, rfl⟩ := heffect
     exact MemKept.of_perform hout
   · exact (MemKept.of_execPlain hexec).1
-  all_goals first
+  all_goals try first
     | (subst hexec; exact MemKept.refl _)
     | (obtain ⟨_, _, rfl⟩ := hexec; exact MemKept.refl _)
-    | skip
   split at hexec
   · exact MemKept.of_callC hexec
   · simp only [Option.bind_eq_some_iff, Option.some.injEq] at hexec
@@ -397,9 +396,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
       subst hlabel
       simp only [exec, hholds, hrip, codeAddr, ofNat_add_ofInt_sub]
       rfl
-  all_goals first
-    | (simp [ctlOf] at hstep; done)
-    | skip
+  all_goals try (simp [ctlOf] at hstep; done)
   -- a plain instruction, which falls through
   all_goals
     simp only [ctlOf, Option.map_eq_some_iff] at hstep
