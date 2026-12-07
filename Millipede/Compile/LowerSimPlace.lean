@@ -30,13 +30,9 @@ theorem Inv.varCellAt {width : Width} {run : Run width} {scope : Scope} {alloc :
     idx < st.cells.length ∧
       cellAt (cellsOf run scope) (st.cells.length - 1 - idx) = some (varCell run.dataAddr var) := by
   have cell := cellsOf_var (run := run) h
-  have lt : idx < (cellsOf run scope).length := (List.getElem?_eq_some_iff.1 cell).1
   have len := inv.cells.1
-  refine ⟨by omega, ?_⟩
-  rw [cellAt, len]
-  simp only [show (cellsOf run scope).length - 1 - idx < (cellsOf run scope).length by omega,
-    ↓reduceIte, show (cellsOf run scope).length - 1 - ((cellsOf run scope).length - 1 - idx) = idx
-      by omega, cell]
+  have := (List.getElem?_eq_some_iff.1 cell).1
+  exact ⟨by omega, by grind [cellAt]⟩
 
 /-- A whole cell holds the value at its path. -/
 theorem Inv.rootHolds {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -115,16 +111,6 @@ theorem homeIn_root {width : Width} {run : Run width} {scope : Scope} {path : Pa
   unfold homeIn pathHome at h
   split at h
   · next hcell => obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 h; exact ⟨_, hcell, rfl⟩
-  · simp at h
-
-/-- The word of a reference is its target's home's address. -/
-theorem refAddr_some {homeOf : Path → Option PathHome} {exclusive : Bool} {target : Ty}
-    {path : Path} {w : Nat} (h : refAddr homeOf exclusive target path = some w) :
-    ∃ home, homeOf path = some home ∧ home.ty = target ∧ (!exclusive || home.writable) = true ∧
-      w = home.addr := by
-  unfold refAddr at h
-  split at h
-  · next home hh => split at h <;> simp_all
   · simp at h
 
 /-- The place a reference's word names lives in memory at that word, read from a slot. -/
@@ -370,9 +356,11 @@ theorem refTarget {width : Width} {run : Run width} {scope : Scope} {ex : Bool} 
     {p : Path} {w : Nat} (h : refAddr (homeIn run scope) ex target p = some w) :
     ∃ home, homeIn run scope p = some home ∧ home.ty = target ∧
       (ex = true → RootWritable run scope p) ∧ w = home.addr := by
-  obtain ⟨home, hh, hty, hw, rfl⟩ := refAddr_some h
+  unfold refAddr at h
+  split at h <;> (try split at h) <;> simp only [Option.some.injEq, reduceCtorEq] at h
+  next home hh _ =>
   obtain ⟨c, hc, cw⟩ := homeIn_root hh
-  exact ⟨home, hh, hty, fun e => ⟨c, hc, by simp_all⟩, rfl⟩
+  exact ⟨home, hh, by simp_all, fun e => ⟨c, hc, by simp_all⟩, h.symm⟩
 
 /-- A dereference resolves to the address its reference holds: the reference's slot, or a
 fresh slot loaded from the reference's bytes. -/
@@ -786,17 +774,14 @@ theorem RootWritable.home {width : Width} {run : Run width} {scope : Scope} {pat
     home.writable = true := by
   obtain ⟨c, hc, w⟩ := h
   obtain ⟨c', hc', w'⟩ := homeIn_root hh
-  rw [hc, Option.some.injEq] at hc'
-  rw [← w', ← hc', w]
+  simp_all
 
 /-- A place the checker accepts as written may be written. -/
 theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {u : Unit}
     (h : Check.expectWritable ctx p what = .ok u) : Check.placeWritable ctx p = .ok true := by
   unfold Check.expectWritable at h
-  cases hw : Check.placeWritable ctx p with
-  | error => simp [hw, bind, Except.bind] at h
-  | ok b => cases b <;> simp_all [bind, Except.bind, pure, Except.pure, throw, throwThe,
-    MonadExceptOf.throw]
+  cases hw : Check.placeWritable ctx p <;> (try rename_i b; cases b) <;>
+    simp_all [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
 
 /-- The checker's test that a place may be written when `ex` holds passes, and so does what
 follows it. -/
