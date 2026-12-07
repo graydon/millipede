@@ -1407,6 +1407,8 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
   let go : CheckM (LocalFn × List St) := do
     let params ← readParams binders
     let result ← checkType resultStx
+    if result matches .slice .. then
+      throwErrorAt resultStx "a slice is not returned, because it would outlive the array it views"
     let mut ctx : CheckCtx := { vars := [], result, inLoop := false }
     let mut ids := #[]
     for (x, ty) in params do

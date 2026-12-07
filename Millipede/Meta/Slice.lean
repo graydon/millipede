@@ -109,7 +109,8 @@ def sliceNfLemmas : Array Name :=
     ``Millipede.Op.splice_eq_some, ``Nat.add_zero,
     ``List.getElem?_take, ``List.getElem?_drop, ``Millipede.Slice.len, ``Vector.size,
     ``Nat.sub_zero, ``List.drop_zero, ``List.take_zero, ``List.nil_append,
-    ``Millipede.Slice.toList_toVector] ++ listLemmas
+    ``Millipede.Slice.toList_toVector, ``Millipede.Window.start_lo,
+    ``Millipede.Window.start_hi] ++ listLemmas
 
 
 /-- The lemmas that encode slices and windows as Core values, in the form the evaluation of a Core
@@ -243,6 +244,11 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     | `advance => return some [narrow window (.bin .add .usize lo n) hi]
     | `dropBack => return some [narrow window lo (.bin .sub .usize hi n)]
     | _ => return none
+  | `(doElem| $s:ident[$_] := $_) =>
+    if let some (_, .slice false _, _) := k.var? s.getId then
+      throwErrorAt stx "`{s.getId}` is a shared slice, through which nothing is written; take \
+        `&mut [T]` to write it"
+    return none
   | `(doElem| $x:ident := $_) =>
     let some (_, ty, _) := k.var? x.getId | return none
     if ty matches .slice .. then

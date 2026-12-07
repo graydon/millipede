@@ -182,7 +182,12 @@ partial def nfExp : Ex → MetaM NfTerm
         return { term := ← `(($(mkCIdent ctor) $ts*)), action := args.any (·.action) }
     let p ← nfExp payload
     return { p with term := ← `(($(mkCIdent ctor) $p.term)) }
-  | .borrow _ p => nfRead p
+  | .borrow _ p => do
+    -- a cursor's window is lent at the type of the callee's window
+    if p.ty matches .window _ then
+      let w ← nfRead p
+      return .act (← nfWindow (← `(($w.term).lo)) (← `(($w.term).hi)))
+    nfRead p
   | .proj e _ fname _ => do
     let a ← nfExp e
     return { a with term := ← `(($a.term).$(mkIdent fname):ident) }

@@ -59,6 +59,10 @@ theorem le_width_max (width : Width) {n : Nat} (h : n ≤ 2 ^ 32 - 1) : n ≤ wi
   unfold Width.max
   rcases width.valid with hw | hw <;> rw [hw] <;> omega
 
+/-- A byte is at most the largest size of every target, so its conversion to a size is defined. -/
+theorem u8_le_width_max (width : Width) (x : UInt8) : (x.toNat ≤ width.max) = True :=
+  eq_true (le_width_max width (by have := x.toNat_lt; omega))
+
 /-! Whether a type is passed by reference, one equation for each form of type, so that `simp`
 leaves `Ty.isByRef` of a type parameter alone, which a hypothesis of a generic function's
 statements decides. -/

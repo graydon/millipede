@@ -98,7 +98,8 @@ def coreLemmas : Array Name :=
     ``Millipede.Data.toVal_bool, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_unit,
     ``UInt64.le_iff_toNat_le, ``UInt64.lt_iff_toNat_lt, ``UInt8.le_iff_toNat_le,
     ``UInt8.lt_iff_toNat_lt, ``Millipede.Core.Path.disjoint, ``Millipede.Eval.lt_pow_bits,
-    ``Millipede.Eval.le_width_max, ``Millipede.sizeMax, ``Millipede.Eval.entryCells_byValue]
+    ``Millipede.Eval.le_width_max, ``Millipede.sizeMax, ``Millipede.Eval.entryCells_byValue,
+    ``Millipede.Eval.u8_le_width_max]
 
 /-- The lemmas that instantiate the Core term of a generic function at the arguments its
 statements are about, which replace each placeholder by a parameter's Lean variable. -/
