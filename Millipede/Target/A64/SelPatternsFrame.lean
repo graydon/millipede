@@ -76,13 +76,12 @@ theorem moveSp_eq (down : Bool) (bytes : Nat) :
 
 /-! ## The prologue and the epilogue -/
 
-/-- AArch64's frame code: the record of `x29` and `x30`, `sp` moved by `moveSp`, and the registers
-saved and restored by `str` and `ldr` through `sp`. This is data. -/
+/-- AArch64's frame code: the record of `x29` and `x30`, `x29` pointed at it, `sp` moved by
+`moveSp`, and the registers saved and restored by `str` and `ldr` through `sp`. This is data. -/
 def frameCode : target.FrameCode where
   ra := .x30
   scratch := []
-  push := pushRecord
-  pop := [.ldr .w8 .x29 .sp 0, .ldr .w8 .x30 .sp 8, .addImm .sp .sp 16]
+  setFp := [.addImm .x29 .sp 0]
   moveSp := moveSp
   store r offset := [.str .w8 r .sp offset]
   load r offset := [.ldr .w8 r .sp offset]
@@ -96,65 +95,12 @@ theorem frameFacts : frameCode.Facts where
   retAt_of _ _ _ _ h := h
   scratch := by simp [frameCode]
   raReserved := by decide
-  fpOk := by decide
+  kept := by decide
   callee := by decide
-  push frame top entry start := by
-    have size : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
-    have := frame.stackBytes_aligned
-    obtain ⟨fits, noWrap⟩ := start.fits
-    have := start.aligned
-    obtain ⟨v29, h29⟩ : ∃ v, entry.regs .x29 = some v :=
-      Option.isSome_iff_exists.mp (start.held .x29 (by simp))
-    obtain ⟨v30, h30⟩ : ∃ v, entry.regs .x30 = some v :=
-      Option.isSome_iff_exists.mp (start.held .x30 (by simp [frameCode]))
-    have record : (BitVec.ofNat 64 (top - 16)).toNat = top - 16 := by simp; omega
-    have writable := SelTarget.writable_sub (at_ := top - 16) (size := 16) start.writable (by omega)
-      (by omega)
-    -- `sp` down by 16, the two stores, and `x29` at the record
-    have sub := RunsIn.spSteps true (low := top - frame.stackBytes) noWrap [16] entry top start.sp
-      (by simp; omega)
-    simp only [List.map_cons, List.map_nil, ite_true, List.sum_cons, List.sum_nil,
-      Nat.add_zero] at sub
-    let e1 := entry.setReg .sp (BitVec.ofNat 64 (top - 16))
-    have body1 : InBody target (BitVec.ofNat 64 (top - 16)) 16 e1 :=
-      ⟨by simp [e1], by rw [record]; omega, by rw [record]; exact writable, by omega, fun _ => rfl⟩
-    have st29 := Runs.strSlot body1 (src := .x29) (value := v29) (by simp [e1, h29]) (offset := 0)
-      (by omega)
-    have st30 := Runs.strSlot (body1.of_writes st29.1.2 st29.1.1.sp) (src := .x30)
-      (value := v30) (by simp [e1, MachState.stored, h30]) (offset := 8) (by omega)
-    simp only [record, Nat.add_zero, show top - 16 + 8 = top - 8 by omega] at st29 st30
-    let e3 := (e1.stored (top - 16) v29).stored (top - 8) v30
-    have fp := Runs.setReg (instr := .addImm .x29 .sp 0) (state := e3)
-      (value := BitVec.ofNat 64 (top - 16)) rfl (by simp [execBasic, e3, e1, MachState.stored]; rfl)
-      (by decide)
-    have rest := st29.1.append (st30.1.append fp)
-    have restIn := rest.1.runsIn (low := top - frame.stackBytes) (high := top)
-      ⟨BitVec.ofNat 64 (top - 16), by simp [e1], by rw [record]; omega, by rw [record]; omega⟩
-    have stored : ∀ a, top - 16 ≤ a → a + 8 ≤ top → (e1.stored (top - 16) v29).mem.writable a 8 :=
-      fun a lo hi => (SelTarget.access_of_regions (mem := entry.mem) rfl _ _).2.trans
-        (SelTarget.writable_sub (at_ := a) (size := 8) start.writable (by omega) (by omega))
-    refine ⟨_, sub.append restIn, ((writes_setReg entry .sp _).trans rest.2).mono (by simp)
-      (by simp), by simp [e3, e1, MachState.stored], by simp, ?_, ?_⟩
-    · show loadWord 64 e3.mem 8 (top - 16) = entry.regs .x29
-      rw [h29, ← loadWord_writeNat (mem := e1.mem) (addr := top - 16) (SelTarget.writable_sub
-        (at_ := top - 16) (size := 8) start.writable (by omega) (by omega)) v29]
-      exact SelTarget.loadWord_kept (addr := top - 16) st30.1.2 (by simp; omega)
-    · show loadWord 64 ((e1.stored (top - 16) v29).mem.writeNat (top - 8) 8 v30.toNat) 8 (top - 8) =
-        entry.regs .x30
-      rw [h30]
-      exact loadWord_writeNat (stored _ (by omega) (by omega)) v30
-  pop top state vfp vra body range fp ra := by
-    have record : (BitVec.ofNat 64 (top - 16)).toNat = top - 16 := by simp; omega
-    have ld29 := Runs.ldrSlot body (dst := .x29) (by decide) fp
-    have ld30 := Runs.ldrSlot (body.of_writes ld29.2 ld29.1.sp) (dst := .x30) (by decide)
-      (value := vra) (by rw [spotValue_slot] at ra ⊢; simpa using ra)
-    have add := RunsIn.spSteps false (low := top - 16) (high := top) range.2 [16]
-      ((state.setReg .x29 vfp).setReg .x30 vra) (top - 16) (by simpa using body.sp) (by simp; omega)
-    simp only [Bool.false_eq_true, ite_false, List.map_cons, List.map_nil, List.sum_cons,
-      List.sum_nil, Nat.add_zero, show top - 16 + 16 = top by omega] at add
-    exact ⟨_, ((ld29.append ld30).1.runsIn ⟨_, body.sp, by omega, by omega⟩).append add,
-      ((ld29.append ld30).2.trans (writes_setReg _ .sp _)).mono (by simp [frameCode]) (by simp),
-      by simp, by simp, by simp [frameCode]⟩
+  setFp state sp held :=
+    ⟨_, Runs.setReg (value := sp + BitVec.ofNat 64 0) rfl
+      (by simp [execBasic, show state.regs .sp = some sp from held]; rfl) (by decide),
+      by simp⟩
   moveSp down low bytes state noWrap held := by
     obtain ⟨code, sum⟩ := moveSp_eq down bytes
     have run := RunsIn.spSteps down (low := low) (high := low + bytes) noWrap (spStepsOf bytes) state
