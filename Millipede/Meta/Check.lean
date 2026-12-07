@@ -2,10 +2,12 @@ module
 
 public import Millipede.Meta.Quantity
 public import Millipede.Meta.Ops
+public import Millipede.Meta.Place
 public import Millipede.Meta.Capability
 public import Millipede.Meta.Slice
 public meta import Lean
 public meta import Millipede.Meta.Slice
+public meta import Millipede.Meta.Place
 public meta import Millipede.Meta.Quantity
 public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Ops
@@ -39,6 +41,8 @@ structure VarInfo where
   ty : MTy
   /-- whether it was bound by `let mut` or is a mutable reference, so that it may be assigned -/
   mutable : Bool
+  /-- the place it names, when it is the element of a loop over an array -/
+  alias? : Option Pl := none
 
 /-- What a statement is checked against: the variables in scope, innermost first, the function's
 result type, and whether the statement is inside a loop. -/
@@ -302,11 +306,30 @@ def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
     (comps.take k).foldl Name.append .anonymous ++ f.getId
   return candidates.findSome? (findFn? env)
 
-/-- The expression that reads a variable. A reference variable reads the place it names. -/
+/-- The expression that reads a variable. A reference variable or an alias reads the place it
+names. -/
 def varEx (v : VarInfo) : Ex :=
-  match v.ty with
-  | .ref _ target => .read (.deref (.var v.id v.name v.ty) target)
-  | ty => .var v.id v.name ty
+  match v.alias?, v.ty with
+  | some p, _ => .read p
+  | none, .ref _ target => .read (.deref (.var v.id v.name v.ty) target)
+  | none, ty => .var v.id v.name ty
+
+/-- Refuse a write of the place `stx` names when it is read only: a part of the element of a loop
+over `a` or `&a`, or of a use of an accessor whose result is a shared reference. -/
+partial def refuseReadOnly (ctx : CheckCtx) (stx : Term) : CheckM Unit := do
+  match stx with
+  | `(($t)) | `($t[$_]) => refuseReadOnly ctx t
+  | `($t.$_:ident) => refuseReadOnly ctx t
+  | `($f:ident $_*) =>
+    if let some acc ← resolveAccessor? f then
+      if acc.result matches .ref false _ then
+        throwErrorAt stx "`{acc.name}` gives a shared reference, through which nothing is written"
+  | `($x:ident) =>
+    if let some v := ctx.find? (x.getId.components.headD .anonymous) then
+      if v.alias?.isSome && !v.mutable then
+        throwErrorAt stx "`{v.name}` is an element of a loop over a shared array, through which \
+          nothing is written; loop over `&mut` the array to write it"
+  | _ => pure ()
 
 /-- The constructors of an enum type with their payload types, in order, and the type's Lean
 name. `Result` is the enum whose constructor 0 is `ok` and constructor 1 is `err`. -/
@@ -443,7 +466,7 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
     let first ← checkExpr ctx xs[0]! elemTy?
     let rest ← xs[1:].toArray.mapM fun x => checkExpr ctx x (some first.ty)
     return .mk (.arr first.ty xs.size) (first :: rest.toList)
-  | `(&mut $p) => return .borrow true (← checkPlace ctx p)
+  | `(&mut $p) => do refuseReadOnly ctx p; return .borrow true (← checkPlace ctx p)
   | `(&$p) => return .borrow false (← checkPlace ctx p)
   | `(⟨$args,*⟩) =>
     match expected with
@@ -614,7 +637,20 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
   | `($id:ident) =>
     let e ← checkIdent ctx id none
     exToPlace stx e
+  | `($f:ident $args*) =>
+    let some p ← accessorPlace? ctx stx f args
+      | throwErrorAt stx "this is not a place, which is a variable or a part of one"
+    return p
   | _ => throwErrorAt stx "this is not a place, which is a variable or a part of one"
+
+/-- The place a use of an accessor names, or none when `f` names no accessor. -/
+partial def accessorPlace? (ctx : CheckCtx) (stx : Syntax) (f : Ident) (args : Array Term) :
+    CheckM (Option Pl) := do
+  let some acc ← resolveAccessor? f | return none
+  unless args.size == acc.params.length do
+    throwErrorAt stx "`{acc.name}` takes {acc.params.length} arguments, but {args.size} are given"
+  let args ← (args.toList.zip acc.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+  return some (← useAccessor stx acc args)
 
 /-- Check an application: a call of an earlier `mp def`, or `min e n`. -/
 partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Term)
@@ -634,6 +670,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
   if let some e ← ctorApp? ctx f args expected then
     return e
+  if let some p ← accessorPlace? ctx stx f args then
+    return .read p
   let some info ← resolveFn? f
     | throwErrorAt f "`{f.getId}` is not a Millipede function; only functions defined with \
         `mp def` or `mp extern` before this one are called"
@@ -719,13 +757,14 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
     if let `(doElem| let ⟨$xs,*⟩ := $e) := stx then
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
-      let (sts, ctx') ← destructStmt ctx xs.getElems e
-      return sts ++ (← checkBlock ctx' rest valueTy)
-    if let some sts ← sliceStmts? (sliceChecker ctx) stx then
+      let ((sts, ctx'), reqs) ← withRequires (destructStmt ctx xs.getElems e)
+      return reqs ++ sts ++ (← checkBlock ctx' rest valueTy)
+    let (sliced?, reqs) ← withRequires (sliceStmts? (sliceChecker ctx) stx)
+    if let some sts := sliced? then
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
-      return sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
-    let (st, ctx') ← checkStmt ctx stx (if last then some valueTy else none)
+      return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
+    let ((st, ctx'), reqs) ← withRequires (checkStmt ctx stx (if last then some valueTy else none))
     if st.leaves && !rest.isEmpty then
       throwErrorAt rest.head! "this statement follows a `break`, `continue` or `return` in its \
         block and can never run"
@@ -735,7 +774,7 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         if valueTy != .unit then
           throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       | _ => pure ()
-    return st :: (← checkBlock ctx' rest valueTy)
+    return reqs ++ st :: (← checkBlock ctx' rest valueTy)
 
 /-- Check one statement. `value?` is the type of the block's value when the statement is the
 last of its block. Returns the statement and the context for the statements after it. -/
@@ -815,6 +854,7 @@ same statement, so a linear value is taken out of a part of a variable or a refe
 keeps a value. -/
 partial def replaceStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (p e : Term)
     (mutable : Bool) : CheckM (St × CheckCtx) := do
+  refuseReadOnly ctx p
   let place ← checkPlace ctx p
   let (name, rootId) := place.root
   unless (ctx.vars.find? (·.id == rootId)).any (·.mutable) do
@@ -845,6 +885,7 @@ partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (m
 
 /-- Check an assignment to a place. -/
 partial def assignStmt (ctx : CheckCtx) (p : Term) (e : Term) : CheckM (St × CheckCtx) := do
+  refuseReadOnly ctx p
   let place ← checkPlace ctx p
   let (name, id) := place.root
   let some v := ctx.vars.find? (·.id == id)
@@ -897,14 +938,7 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   let (lo, hi, inclusive) ← match range with
     | `($lo...<$hi) => pure (lo, hi, false)
     | `($lo...=$hi) => pure (lo, hi, true)
-    | _ =>
-      let body (vars : List (Nat × Name × MTy)) : CheckM (List St) :=
-        let bodyCtx := vars.foldl (fun c (id, name, ty) => c.push { id, name, ty, mutable := false })
-          { ctx with inLoop := true }
-        checkBlock bodyCtx (doElems stx[5]).toList .unit
-      if let some st ← sliceLoop? (sliceChecker ctx) x range body then return st
-      throwErrorAt range "a loop runs only over a range `lo...<hi` or `lo...=hi`, or over the \
-        elements of a slice"
+    | _ => return ← elemLoop ctx x range (doElems stx[5]).toList
   -- the counter's type: the lower bound's, or the run-time part of the upper bound's
   let (loE, s) ← do
     if isNumeral lo then
@@ -938,6 +972,34 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
     if let .assign p _ := st then
       if p.root.2 == v.id then throwErrorAt stx "the counter of a loop is not assigned"
   return .loop v.id x s loE hiE limit body
+
+/-- Check a loop over the elements of an array, `for x in &mut a`, `for x in &a` or `for x in a`:
+a loop over the indices `i` of `a` in whose body `x` names the element `a[i]`, which it writes only
+when the loop is over `&mut a`. The place `a` names the same part of its root throughout. -/
+partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Syntax) : CheckM St := do
+  let (exclusive, arr) := match src with
+    | `(&mut $a) => (true, a)
+    | `(&$a) => (false, a)
+    | a => (false, a)
+  let base ← checkPlace ctx arr
+  let some (elem, hi, limit) := elemBounds? base
+    | throwErrorAt src "a loop runs over a range `lo...<hi` or `lo...=hi` or over the elements of an \
+        array or a slice, but this has type {base.ty.display}"
+  if exclusive && base.ty matches .slice false _ then
+    throwErrorAt arr "a loop over `&mut` runs over an array or an exclusive slice"
+  let (root, rootId) := base.root
+  if exclusive && !(ctx.vars.find? (·.id == rootId)).any (·.mutable) then
+    throwErrorAt arr "`{root}` is not mutable; declare it with `let mut`"
+  unless base.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
+    throwErrorAt arr "an index of the array a loop runs over is a numeral or a variable bound by `let`"
+  let i : VarInfo := { id := ← freshId, name := .mkSimple s!"__mp_elem{← get}", ty := .usize,
+                       mutable := false }
+  let alias : VarInfo := { id := ← freshId, name := x, ty := elem, mutable := exclusive,
+                           alias? := some (.index base (.var i.id i.name .usize) elem) }
+  let body ← checkBlock { (ctx.push i).push alias with inLoop := true } body .unit
+  if (blockBinds body).contains root then
+    throwErrorAt src "the body of this loop binds `{root}` again, while `{x}` names a part of it"
+  return .loop i.id i.name .usize (.lit .usize 0) hi limit body
 
 /-- Check a `match` statement, in `do` notation (`isDo`) or as a term whose arms are expressions.
 A `match` on an enum or a `Result` has an arm for each constructor or a last arm `_` for the

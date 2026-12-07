@@ -303,22 +303,13 @@ def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Te
     | _, as => return as
   return (← go params args.toList).toArray
 
-/-- Check `for x in s` over the elements of the slice `s`: a loop over the indices of `s`, whose
-body first binds `x` to the element. Its static bound is `sizeMax`, the most elements a slice
-holds, since the length is known only at run time. `body` checks the loop's body with the counter
-and `x` bound. -/
-def sliceLoop? (k : SliceChecker) (x : Name) (src : Term)
-    (body : List (Nat × Name × MTy) → SliceM (List St)) : SliceM (Option St) := do
-  let `($s:ident) := src | return none
-  let some (_, ty, _) := k.var? s.getId | return none
-  unless ty matches .slice .. do return none
-  let base ← k.place s
-  let i ← modifyGet fun n => (n, n + 1)
-  let xid ← modifyGet fun n => (n, n + 1)
-  let counter := Name.mkSimple s!"__mp_elem{i}"
-  let elem := ty.elemTy
-  let read : St := .letDecl xid x elem false (.read (.index base (.var i counter .usize) elem))
-  let rest ← body [(i, counter, .usize), (xid, x, elem)]
-  return some (.loop i counter .usize (sizeLit 0) (.len base) 4294967295 (read :: rest))
+/-- The element type, the bound and the static bound of a loop over the elements of the array or
+slice place `p`: an array's length, or a slice's run-time length with `sizeMax`, the most elements
+a slice holds, as the static bound. -/
+def elemBounds? (p : Pl) : Option (MTy × Ex × Nat) :=
+  match p.ty with
+  | .arr elem n => some (elem, sizeLit n, n)
+  | .slice _ elem => some (elem, .len p, 4294967295)
+  | _ => none
 
 end Millipede.Meta

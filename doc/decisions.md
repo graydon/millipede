@@ -778,6 +778,36 @@ do what a C compiler would do, and preserve modularity.
 - The set of classes a program grants is not written to the ledger yet, because `mp build` does
   not write the ledger.
 
+## Place aliases
+
+- An accessor is written as an `mp def inline` whose result type is a reference, which the
+  doc's sketch uses, rather than a command of its own. A second command elaborator for the
+  `mp def` syntax, in `Millipede/Meta/Accessor.lean`, takes exactly these and leaves every other
+  `mp def` to `elabMpDef`, so `Command.lean` is unchanged. `inline` is required, because the
+  accessor's place crosses the module boundary as an inline body does (DECISIONS 16), and
+  `effects`, `ensures` and `cost` are refused, because an accessor has no call.
+- An accessor is an `inline` function whose published inline body is its place. Its declaration
+  record, the `FnDecl` that `declExt` publishes and the module defining `f.sig` owns, holds the
+  typed place over the parameters in `accessor?`, rather than a `Core.Place`, because the caller's
+  check needs the types of its parts, and no other channel carries it. As with every inline
+  function, an edit of an accessor rebuilds its importers, and a caller's proofs see its place as
+  they see any inline body substituted at a call. A use substitutes the arguments into the place,
+  so an index of the place is a value parameter or a numeral, and a value parameter appears at
+  most once, which evaluates each argument once at the use.
+- An accessor's precondition is a `require` statement of the typed body, the one new form of
+  `St`, which the checker puts before the statement that uses the accessor. The normal form tests
+  it with `Op.ghost`, classically, and the Core term leaves it out, so `denote_eq` is unchanged and
+  the caller's `spec`, and through it `safe`, carries the obligation. It is an obligation of the
+  whole statement, which is conservative for a use inside a branch of an `if` expression. `f.Pre`
+  is reducible, so `grind` unfolds it at the caller without the caller listing it.
+- The element of a loop over an array names `a[i]` and is read again at each use, as a C pointer
+  to the element would be, so the body may name `a` too and sees its own writes through the
+  element. The indices of `a` must be numerals or variables bound by `let`, so the element is one
+  element throughout an iteration, and the body may not bind the name of `a`'s root again,
+  because the normal form names variables by their names. A loop over `a` or `&a` refuses writes
+  through the element only. The counter is a hidden variable `__mp_elem<n>`. The loop is the range
+  loop of DECISIONS 10 in another spelling, so every loop stays bounded.
+
 ## Targets
 
 - The compiler stays under 75,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`

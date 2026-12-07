@@ -346,7 +346,7 @@ partial def blockWrites (b : List St) : List (Name × Nat) × List Nat :=
         (cases.map (·.2) ++ [dflt]).foldl (init := (scrut.lent, [])) fun (w, d) body =>
           let (wb, db) := blockWrites body
           (w ++ wb, d ++ db)
-      | .brk | .cont => ([], [])
+      | .brk | .cont | .require .. => ([], [])
     (w ++ w', d ++ d')
 
 /-- The carried variables of a loop with body `body`: the variables declared outside the loop that
@@ -494,6 +494,10 @@ partial def nfStmt (ctx : NfCtx) : St → MetaM (Array (TSyntax `doElem))
     return #[← `(doElem| let $(mkIdent name):ident : $(← ty.lean) := $old.term),
       ← `(doElem| $(mkIdent root):ident := $v)]
   | .letDecl _ name ty mutable rhs => nfLet name ty mutable rhs
+  | .require pre args => do
+    -- an obligation the normal form tests, classically when it is not decidable
+    let args ← args.toArray.mapM fun a => do pure (← nfExp a).term
+    return #[← `(doElem| let _ ← Millipede.Op.ghost ($(mkCIdent pre) $args*) fun _ => pure ())]
   | .assign p rhs => do
     let r ← nfExp rhs
     let (root, v) ← nfUpdate p r.term

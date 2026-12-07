@@ -1,0 +1,863 @@
+# The proofs of the Millipede compiler
+
+This document is a guide to the proofs that the Millipede compiler and linker are correct. It
+explains what the headline theorem says, what it rests on, how the proofs of the passes fit together
+and which statements are still open. It follows the argument and leaves out most lemmas, and it
+names the file that holds each step.
+
+Millipede is an experiment with three hypotheses, set out in `doc/agents/DESIGN.md`. The proofs
+described here test the second one, that a verified implementation can ensure that a program is
+compiled as written, down to the bytes of the executable. The elaborator's proofs bear on the third,
+that embedding the language in a proof assistant makes proofs about programs practical. Every
+theorem named below is in the library and checked by Lean's kernel, and every open statement is a
+definition of type `Prop` without a proof, listed in `doc/claims/` with what blocks it.
+
+A program is written in Lean with the command `mp def`, which builds for each function a term of
+Core, Millipede's own term language, whose meaning `Core.Exp.eval` gives. The compiler takes one
+module of Core functions at a time through the following stages:
+
+```
+Core ──checks──▶ Core ──inline──▶ Core ──lower──▶ Flat ──linearize──▶ Lin
+  ──branch, allocate──▶ Lin over registers ──select──▶ instructions ──assemble──▶ object
+```
+
+Flat has untyped words in numbered frame slots, byte memory and structured control, and Lin has the
+same words and memory with labels and jumps. Each level has a semantics, and each pass is proved
+against the semantics of its source and its target. The linker joins the objects of a program with a
+small entry routine, the reactor's code, into an executable.
+
+## The headline theorem
+
+The headline theorem is `Millipede.Link.Headline.Statement` in `Millipede/Link/Headline.lean`. It
+takes a target and says that for every program the target compiles and links, the executable behaves
+as the program does. A target, `Target` in `Millipede/Backend/Toolchain.lean`, is a pair of the
+compiler's toolchain and a machine model, and `X64.linux` in `Millipede/Target/X64/Toolchain.lean`
+is the target of x86-64 Linux.
+
+The statement quantifies over a program's source meanings, its compiled units, its entry, the build
+the linker gives, an oracle, a configuration of the loader, the state the loader gives and the
+source reactor's first state. When these meet `Headline.Assumptions`, the machine's run has the four
+properties that `Headline.Holds` lists:
+
+- the machine never gets stuck, so it never faults, never meets bytes it cannot decode and never
+  makes a system call the model does not support;
+- every finite prefix of the machine's trace of events is a prefix of the source reactor's trace,
+  and the other way round;
+- at every state the machine reaches, its stack pointer lies within the stack bound below the top of
+  the stack;
+- a source run of `n` reactor steps is matched by a machine run of at most `n` times the step bound
+  in instructions, with the same trace.
+
+The stack bound and the step bound are numbers that `linkUnits` computes from the declarations of
+`init` and `step` and from the reactor's own code. The last two properties hold when the build gives
+such a bound, which it does when those declarations bound their stack and cost.
+
+`Headline.Assumptions` holds the following facts about one run:
+
+- the program's modules are compiled one at a time, as `Separate` says;
+- `linkUnits` links their units into the build;
+- the reactor's first state is the one the type of the program's root gives;
+- the source meets `SourceObligations`, the obligations of its functions and its invariant;
+- the target's loader model loads the executable;
+- the loader's stack region holds the stack bound.
+
+The assumptions say nothing about the passes of the compiler, so a theorem that proves
+`Headline.Statement` proves the compiler correct for every program that meets them.
+
+### Events, the oracle and the source reactor
+
+A program reaches the world only through extern calls, which are system calls and calls of C
+functions. An event, `Event` in `Millipede/Core/World.lean`, records one extern call: what is
+called, its argument words, the bytes it reads, and the answer, which is a result word and the bytes
+it writes. A world is the list of events so far, and an oracle answers each call given the world
+before it. Every semantics in the library is built for one oracle, and the headline holds for every
+oracle, so it says nothing about what the kernel or a C function actually answers.
+
+The source side of the headline is the reactor, `Reactor.semantics` in
+`Millipede/Link/Program.lean`. A program holds one value, the root, which starts as the value whose
+bytes are all zero. The reactor calls `init` on the root once and then `step` again and again, and
+each of its steps is one whole call, given by the Core meanings of the program's functions. A step
+emits the events of its call up to and including the first that ends the process, which
+`Reactor.cutAtExit` finds, and after such an event the reactor has ended.
+
+The machine side is the target's machine model run from the state its loader model gives. For x86-64
+Linux the semantics is `X64.machineSemantics`, whose step is one step of `X64.step` and whose events
+are the ones a step appends to the machine's world. The machine starts at `X64.startState`, with
+`rip` at the entry, `rsp` at the top of the stack and every other register and flag undefined.
+
+### What it means to simulate the reactor
+
+A forward simulation, `Sim.ForwardSim` in `Millipede/Link/Simulation.lean`, relates the states of
+two semantics by a relation `Match`. Each source step from a matched pair is answered by a run of
+the target that emits the same events and ends in a matched pair, and the target takes at least one
+step or a well-founded index decreases, so the target cannot stall while the source runs on.
+
+The machine simulates the reactor when such a simulation exists and starts matched, which is what
+`ReactorSim` in `Millipede/Link/Compose.lean` says, together with the bounds. Each reactor step is
+answered within the step bound, and the stack pointer stays within the stack bound at every matched
+state and along every answer.
+
+A simulation in one direction gives the four properties in both directions because the machine is
+deterministic, `X64.machineSemantics_deterministic`, and the source reactor never gets stuck,
+`SourceObligations.safe`. `ForwardSim.catchUp` shows that whatever a deterministic target has done,
+the source can run far enough for the target to reach a matched state by going on. From it,
+`ForwardSim.safe` proves that the machine never gets stuck, `ForwardSim.prefixTraces_iff` that the
+prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
+`ForwardSim.KeepsAlong.holds` the stack bound. `Compose.headline` joins these into
+`Headline.Statement` for any target whose machine is deterministic and simulates the reactor.
+
+### The theorem for x86-64 Linux
+
+`Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
+from `PassClaims`, a structure of five claims. The proof is the following chain:
+
+```
+PassClaims
+   │  reactorCode_holds                  (Link/Built.lean)
+   ▼
+ReactorCode.Holds        the reactor's code and the code of init and step are placed and realise
+   │  reactorSim                         (Link/Reactor.lean)
+   ▼
+ReactorSim X64.linux  +  X64.machineSemantics_deterministic
+   │  Compose.headline                   (Link/Compose.lean)
+   ▼
+Headline.Statement X64.linux
+```
+
+`ReactorCode.Holds` says that for every run the headline is about, the build and the loader place
+the reactor's own code at the entry, patched to reach `init` and `step`, and that the code of `init`
+and `step` realises their Core meanings within their declared stack and cost. To realise a meaning
+is to behave at the machine level, under the C convention, as the meaning says. `reactorSim` builds
+the simulation from this, and `reactorCode_holds` proves this from the claims.
+
+The five claims of `PassClaims` are the following, each described in its own section below:
+
+- `Inline.Statement`, that the inliner keeps the meaning of every function, which is proved from the
+  open claim `Inline.Call.Statement`;
+- `Link.Pending.Cost.Statement`, that compiled code keeps the cost its declaration states;
+- `Link.Pending.Typed.Statement`, that a checked function gives results of its types;
+- `Link.Pending.UnitBuilt.Statement`, that the compile of a module gives its functions as the
+  composition expects them;
+- `Link.Pending.Built.Statement`, that the link and the loader place each module and the reactor.
+
+`Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
+and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`.
+
+## The trusted base
+
+The headline is a theorem about models, so what it guarantees for a real run depends on the models
+being faithful. The trusted base is the following list, and nothing outside it is assumed without
+proof:
+
+- Lean's kernel, which checks every proof, and the three axioms of Lean's standard library;
+- Lean's compiler, which runs the compiler, since the theorem is about the function
+  `Driver.compileUnit` and the build runs its compiled code;
+- the machine model of the target;
+- the model of the operating system's system calls;
+- the loader model of the object format;
+- the declared contracts, costs and stacks of the C functions a program calls.
+
+The x86-64 machine model is `Millipede/Target/X64/Sem.lean`. One step fetches the bytes at `rip`
+from executable memory, decodes one instruction of the subset and executes it. A step is stuck when
+the bytes are not executable or not an instruction of the subset, when an access leaves the
+accessible memory, when an instruction reads an undefined register or flag, and on a division by
+zero. A register or flag is undefined where the processor leaves it unspecified or the model does
+not track it, so code that never gets stuck never depends on such a value. The AArch64 and RISC-V
+models in `Target/A64/Sem.lean` and `Target/RV64/Sem.lean` follow the same rules.
+
+A system call is one step of the machine. On x86-64 Linux the step reads the buffers that
+`SyscallSpec.linux` of `Millipede/Compile/Syscall.lean` names for the call's number, asks the
+oracle, writes the answer's bytes and appends one event, as `X64.linuxSyscall` of
+`Target/X64/Syscall.lean` defines it. Every level of the compiler names a system call by its x86-64
+Linux number, so a trace means the same on every target, and the AArch64 and RISC-V models record
+the event under that number. On Windows the model of kernel32's entry points is `X64.windowsStep` in
+`Target/X64/Windows.lean`, and on macOS the model of libSystem's is `A64.macosStep` in
+`Target/A64/Macos.lean`.
+
+The loader model of an object format gives the state a process starts in. For ELF it is in
+`Millipede/Object/ElfLoad.lean`, which maps each loadable segment at its address plus the load bias
+with the permissions its program header gives, and checks the stack the configuration asks for.
+
+A call of a C function is one step of the machine model, which makes one extern call against the
+oracle. It rests on the trusted assumption that the function keeps the System V convention, touches
+only the memory its signature passes and returns its result as the convention says, and
+`X64.cCallMeaning` of `Target/X64/SelectCorrect.lean` is what such a call does. The cost and stack
+of a C function are what its declaration says, and they are trusted too. The x86-64 machine
+environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
+covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
+function to call.
+
+`bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
+encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
+also rest on the axioms that `bv_decide` adds, which trust Lean's compiler to run its proof checker,
+and so do `A64.select_correct` and `RV64.select_correct`, whose proofs that a patched call field
+holds the call's encoding use them. The x86-64 headline does not depend on them.
+
+Tests back each model, and `scripts/gate.sh` runs them. `scripts/test-x64-exec.sh` compares the
+x86-64 semantics with the host processor and with `qemu-x86_64` on generated code,
+`scripts/test-x64-encode.sh` compares the encoder with `objdump`, `scripts/test-elf.sh` reads the
+object files back with `readelf` and `objdump`, and `scripts/test-abi.sh` runs compiled code against
+gcc-compiled C in both directions. Each of them also catches bugs seeded into what it checks.
+
+## The composition, one module at a time
+
+The compiler works one module at a time, and the proof has the same shape. Each module is proved to
+realise the declarations of its exports, assuming only that the functions it imports realise theirs,
+and the link composes the modules in order.
+
+### Realising a meaning on the machine
+
+`X64.Realises` in `Target/X64/SelectCorrect.lean` is the basic statement about a piece of machine
+code. It says that the code at an address realises a meaning using some bytes of stack. From every
+entry state under the C convention, `X64.EntryOk`, in which the code is placed and no byte is
+undefined, and for every outcome the meaning gives, the machine runs to one of two ends:
+
+- `X64.ExitOk`, a return to the return address with `rsp` popped, `rbp` and the callee-saved
+  registers as at entry, the result words in `rax` and `rdx`, the outcome's events, and every byte
+  outside the call's stack as the outcome says, except bytes the caller hides, which keep their
+  values;
+- `X64.ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
+  outcome's events.
+
+In both cases `X64.RspWithin` holds, so the stack pointer never goes below the bytes of stack the
+statement allows.
+
+The meaning reads memory as Lin sees it, with the call's own stack hidden, so the caller's memory
+says nothing about the callee's frame and the theorem holds for every placement of the stack.
+
+`RealisesCore` in `Millipede/Link/CoreChain.lean` lifts this to a Core meaning. It says that from
+every such entry whose words and memory represent Core argument values, as `Lower.callView` reads
+them, when the Core function gives back a result, the machine returns with an outcome that
+represents the result, or ends the process on the way. A value is represented in memory by its
+encoding, `Core.Ty.encode`, a reference by the address of its target's encoding, and a slice by an
+address and a length. `Core.Layout.roundTrip` in `Core/LayoutProofs.lean` proves that an encoding
+takes exactly its type's size and decodes back to the value.
+
+### The canonical call environment
+
+A compiled function calls other functions by symbol, and its Flat and Lin meanings take the meaning
+of each call from a call environment. The composition needs one environment that the machine code of
+every callee realises and that realises every callee's Core meaning, and `canonicalCalls` in
+`Millipede/Link/Canonical.lean` is that environment. For a call of a symbol it reads the Core
+arguments back from the words and memory, runs the symbol's Core meaning, and builds the outcome the
+Core result determines, with the final values of exclusive references and slices and the result
+written where they go and nothing else changed.
+
+Two theorems of `Millipede/Link/CanonicalRealise.lean` connect the environment to both sides of a
+call. `canonical_realises` is the caller's side, that the canonical environment realises the Core
+meaning of every callee whose results are representable, as `Lower.Statement` assumes of a
+function's callees, and it rests on `canonical_represents`. `realisesCore_canonical` is the callee's
+side, that code which realises a Core meaning also realises the canonical meaning of its symbol, as
+selection assumes of a callee. It rests on `represents_agree` in `Millipede/Link/Determined.lean`,
+which shows that every outcome representing one Core result holds the same bytes everywhere a caller
+can see, so the machine's outcome and the canonical one agree there.
+
+### One function
+
+A `ProgramCode` in `Millipede/Link/Realise.lean` is the setting of the theorems of a program's
+modules: the machine, the placed code, and for each symbol its address, stack, cost, signature and
+Core meaning. `ProgramCode.Realises` says what it is for a symbol to realise its declaration, and
+lists six facts:
+
+- its code realises its canonical meaning within its stack and its cost;
+- no C entry sits at its address;
+- its stack holds at least its return address;
+- its Core meaning gives representable results;
+- its Core meaning only appends events;
+- its Core meaning gives back no reference when passed none.
+
+`FnBuild` records what the build gives for one function: its source, its form after the inliner,
+after `lower` and after register allocation, its address, its declaration, and the facts that tie
+them to the program's placement. `FnBuild.realises` proves that the function realises its
+declaration when every symbol it calls realises its own. It joins the passes of one function as the
+following picture shows:
+
+```
+Core f ──Inline.Statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
+       ──Backend.runFn_sound──▶ Lin over registers ──X64.select_correct──▶ machine code
+
+flat_realises    = Linearize.correct + Backend.runFn_sound + X64.select_correct   (Link/Compose.lean)
+core_realises    = Lower.statement + flat_realises                                (Link/CoreChain.lean)
+FnBuild.realises = Inline.Statement + core_realises + realisesCore_canonical
+                   + Pending.Cost.Statement + Pending.Typed.Statement            (Link/Realise.lean)
+```
+
+`flat_realises` proves that the machine code of a compiled Flat function realises its Flat meaning
+when its callees realise theirs. `core_realises` adds `lower` and proves `RealisesCore` for the
+function after the inliner. Lower's view of memory is the caller's, in which nothing covers the
+stack below the caller, and Flat runs on that memory with the bytes of the callee's data block taken
+from the machine, so the two memories agree everywhere the caller's memory covers.
+`FnBuild.realises` then relates the function after the inliner to its source by `Inline.Statement`,
+turns the realisation into one of the canonical meaning, takes the cost bound from
+`Pending.Cost.Statement` and the representable results from `Pending.Typed.Statement`.
+
+### One module
+
+`UnitBuild` is the build of one module: its compile, its functions in order as `FnBuild`s, and the
+fact that each function calls only a function before it, a declaration the module is compiled
+against or a C function the unit lists. `UnitBuild.realises` proves that every function of the
+module realises its declaration when the declarations the module is compiled against are realised.
+Its proof is `realise_parts` of `Millipede/Link/Modules.lean`, an induction over the module's
+functions in which each function's premises are discharged by the functions before it and by the
+imports. `UnitBuild.fnFacts` gives each function what the compile checked, namely that it passes the
+checks again after the inliner, that it calls no C, and that the model of each of its system calls
+agrees with Core's, by `Driver.linuxAgrees_sound` of `Link/Compiled.lean`.
+
+### The program
+
+`Separate` in `Millipede/Link/Program.lean` describes a program compiled one module at a time, in
+which each module is compiled by `Driver.compileUnit` against declarations of earlier units only,
+and the source meanings are extended by the module's functions. Nothing in it joins the bodies of
+several modules. `Separate.steps` in `Millipede/Link/Steps.lean` lists the compiles in link order.
+When the units declare distinct symbols, which `linkUnits` checks, it also shows that each
+function's symbol means the function in the meanings of the whole program.
+
+`realise_steps` in `Millipede/Link/Built.lean` proves that every function of every compile realises
+its declaration, by induction on a compile's position in link order:
+
+```
+module 1  ──UnitBuild.realises──▶  exports of module 1 realised
+                                        │  discharge the imports of later modules
+module 2  ──UnitBuild.realises──▶  exports of module 2 realised
+   ⋮                                    │
+module n  ──UnitBuild.realises──▶  exports of module n realised, init and step among them
+```
+
+The declarations a compile imports are exports of earlier units, whose functions realise their
+declarations by the induction hypothesis, and `Pending.UnitBuilt.Statement` gives the `UnitBuild` of
+each compile. `ProgramBuilt.entryCode` then gives the code of `init` and `step` that `ReactorCode`
+asks for, and `reactorCode_holds` assembles the rest from `Pending.Built.Statement`.
+
+### Why the proofs are modular
+
+Each step of this composition assumes only facts about the symbols it calls and concludes the same
+fact about its own symbol. A function's theorem reads no callee's body except the bodies of the
+`inline` functions it calls, which their declarations publish, and a module's theorem never reads an
+importer. The canonical environment means that no theorem quantifies over the code of other modules.
+
+### The source side
+
+The headline assumes of the source only `SourceObligations` in `Millipede/Link/Headline.lean`. It
+says that each function of each module realises its spec against the specs of the functions its body
+calls, as `Sources` and `FnsRealize` build them by the same fold over modules as `Separate`, and
+that `init` establishes an invariant of the root that `step` preserves. `Core.Fn.Realizes` in
+`Millipede/Core/Contract.lean` is the statement that a function's meaning meets its own spec in
+every environment that meets its callees' specs, and `Core.Fn.realizes_of` gives it from `Fn.Safe`,
+`Fn.Satisfies` and `Fn.Typed`. `SourceObligations.safe` proves from these that the source reactor
+never gets stuck under any oracle.
+
+`mp def` proves `Fn.Safe` and `Fn.Satisfies` of each function, as the next section describes, and
+when `init` and `step` have normal forms, `mp program` states that `init` establishes the invariant
+and `step` preserves it. `mp def` does not prove `Fn.Typed`, and no theorem yet assembles a
+program's `SourceObligations` from what the commands prove. `Tests/NonVacuous.lean` proves them by
+hand for the program `bumper`, whose `step` calls a function of its own module and sees it only
+through its spec.
+
+## The elaborator's proofs
+
+A Millipede function exists in Lean in two forms. `mp def f` builds the Core term `f.core`, a value
+of an inductive type that the compiler translates, and the normal form `f`, an ordinary Lean
+function into `Option` that gives `none` where an obligation fails. Proofs about programs are about
+normal forms. The commands are in `Millipede/Meta/Command.lean`.
+
+### The agreement of the two forms
+
+`f.Agrees` says what it is for a Core meaning to agree with the normal form: wherever `f` gives a
+result on some arguments, the meaning gives the encoding of that result on the encodings of the
+arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of `f.core` agrees with
+`f` in every environment in which each callee `g` agrees with its own normal form, `g.Agrees`. `mp
+def` proves it as `f.denote_eq` and reports an error when it cannot.
+
+The proof is the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates the Core term
+next to the normal form one small step at a time. It takes the normal form apart into one fact per
+operation, reads each call of a callee only through the hypothesis `g.Agrees`, evaluates the Core
+term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the equations between
+encodings that remain with `simp`, `omega` and `grind`. A loop is proved by `Loop.eval_agrees` of
+`Millipede/Meta/Loop.lean`, by induction on the number of iterations, given that each iteration of
+the normal form agrees with one of the Core loop. The normal form of a loop, `Loop.run`, mirrors the
+Core loop step for step, including the test of its static bound.
+
+### Contracts and safety
+
+`f.coreSpec` is the function's spec over Core values: its signature, its precondition, and a
+postcondition that says the result is the normal form's wherever there is one, together with the
+`ensures` clause. `f.SafeGoal` is `Core.Fn.Safe` of `f.core` against the specs of its callees, and
+`f.Contract` is `Core.Fn.Satisfies`. `mp def` proves `f.spec`, a Hoare triple about the normal form,
+with `vcgen` and `grind`, and from it and `f.denote_eq` proves `f.safe` and `f.contract`.
+
+Each callee's spec gives the agreement that `f.denote_eq` needs. The postcondition of `g.coreSpec`
+says that a call gives the normal form's result, and `g.pre_of_isSome` says that where the normal
+form `g` gives a result its precondition held, because the normal form of a function with a
+`requires` clause tests it first. A caller therefore cites a callee only through its contract,
+whether the callee is in the same module or imported.
+
+Two other routes prove safety. The interval analysis of `Millipede/Core/Interval.lean` gives each
+variable a range of numbers and proves a function safe when the facts it needs are such ranges. Its
+soundness, `Core.Exp.check_sound`, is proved once for every term, and `Core.Fn.safe_of_check` turns
+a successful analysis into `Fn.Safe`. A function that calls an extern has no normal form unless it
+states a trace contract, and `mp_safe` of `Millipede/Meta/Safe.lean` proves its safety by evaluating
+its Core term for every oracle and every width of a word at once.
+
+An effectful function with a trace contract has a normal form `f ctx world xs` over the context of a
+Core run and the world. It makes each call with `Effect.call` of `Millipede/Meta/Effect.lean`, which
+is Core's own call with its results read as Lean values, so the normal form never reads a callee's
+body.
+
+### The seal on bodies
+
+`checkSealed` in `Millipede/Meta/Command.lean` checks each proof that `mp def` or `mp prove` makes
+again in the kernel, in an environment where the bodies of the module's other functions are opaque
+constants. A proof may cite another function only through the contract theorems `mp` made for it or
+through statements that hold by definition with the bodies sealed. Any other route to another
+function's body is refused, whether the function is local or imported.
+
+Because of the seal, an edit of a body that keeps the function's contract cannot invalidate a
+caller's proof, so the proofs about programs are modular in the same way as the compile. Lean's
+module system keeps `f.core`, the normal form's body and every proof private, so such an edit also
+leaves the module's public part unchanged and rebuilds no importer.
+
+### Generic functions and costs
+
+The Core statements of a generic function hold for every value of its parameters and are about the
+Core term of the instance at those values, so one proof of `f.denote_eq`, `f.safe` and `f.contract`
+covers every instance, and a caller cites them at the arguments of the instance it calls. `mp def`
+also states `f.CostLe`, that the cost bound inferred from the Core term with each callee's declared
+cost is at most the declared `f.cost`, and proves it by `decide` as `f.cost_le`.
+
+## The checks and the borrow checker
+
+The checks run before any pass, and their results are premises of the proofs of the inliner and of
+`lower`. `Check.fn` of `Millipede/Compile/Check.lean` checks types and signatures: every term has
+the type its context expects, every signature has a word convention, every call names a function
+defined before it or imported at its declared signature, and only places that a `let` of the body
+binds or that an exclusive reference reaches are assigned. `Borrow.fn` of
+`Millipede/Compile/Borrow.lean` checks linearity and borrowing.
+
+The borrow checker's guarantee is `Borrow.NoAlias.Statement` in `Compile/BorrowSound.lean`. Core's
+evaluator gives only a run's outcome, so `visits` lists the points of a run, each a term and the
+state it is evaluated in. The statement says that at every visit of a run of a checked function,
+from arguments without references and with callees that give back no reference when passed none, two
+facts hold:
+
+- every reference in the store points at a cell older than its own, and so at a live variable,
+  because a cell is freed only after every younger one;
+- each call is passed exclusive references and slices that overlap no other argument passed by
+  reference.
+
+`Borrow.NoAlias.statement` in `Compile/BorrowSoundParts.lean` proves it. The proof keeps an
+invariant, `Ghost.inv` of `Compile/BorrowSoundInv.lean`, which ties the checker's state at a term to
+the state of the run. The checker's state is a `Ghost`, which holds the variables in scope, the
+loans of the variables that hold references and the variables used later. The invariant says that
+every reference a variable holds is covered by one of its loans, and that when two live variables
+hold references that touch and either is exclusive, one has a loan on the other.
+`Borrow.NoAlias.preserved` shows that every visit keeps the invariant, one term at a time by
+`keeps_all`, and `statement_of_preserved` of `Compile/BorrowSoundGood.lean` derives the guarantee.
+
+Two further theorems sit beside it. `Borrow.NoAlias.valueNoEscape` proves that the value of every
+term points below the term's own cells, so a `let` that drops its variable leaves no reference to
+it, and `Borrow.NoAlias.callArgs` proves that every call passes a reference for each reference
+parameter and values without references for the rest.
+
+`Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
+it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
+of runs of random accepted functions.
+
+## The inliner
+
+The inliner of `Millipede/Compile/Inline.lean` replaces a call of a function marked `inline` by a
+substitute built from the function's body. A call passes a reference parameter the value its
+reference points at and writes the final value back when the callee returns, and the substitute does
+the same. It binds each reference argument and a copy of the value it points at, runs the body on
+parameters that borrow the copies, and assigns each exclusive copy back through its reference in
+parameter order. The substitute therefore keeps the call's meaning even when two arguments name one
+place, and whether it is right depends only on the callee.
+
+`Inline.Statement` says that inlining keeps the result, the final values and the events of every
+function that passes the checks. Its premises, `Inline.Premises`, are that the function and the
+`inline` functions it calls pass the checks, that the environment gives each of those its body's
+meaning, and that its callees give back no reference when passed none. The arguments must hold no
+reference either.
+
+`Inline.statement_of_call` in `Compile/InlineProofs.lean` proves `Inline.Statement` from an open
+claim about single calls, `Inline.Call.Statement`. `inlineExp_eval` follows the run of the body and
+the run of the inlined body side by side, and `Borrow.NoAlias.callArgs` supplies the fact that each
+call passes references where the callee takes them. `Inline.Call.Statement` says that the substitute
+for a call of a checked function runs as the call does, to the same signal, cells and world. The
+section on open claims says what blocks it.
+
+## Lowering
+
+`lower` of `Millipede/Compile/Lower.lean` translates Core to Flat. It lays out every value in byte
+memory according to its type, turns references into addresses, compiles a `match` into a test of the
+tag and keeps a small value that is never borrowed in frame slots.
+
+### The statement
+
+`Lower.Statement` in `Millipede/Compile/LowerCorrect.lean` is a forward simulation stated at the
+boundary of a call, which is where Core and Flat meet. When argument words and memory represent Core
+argument values and the Core function gives back a result, the lowered function returns words and
+memory that represent the result and the final values of its exclusive references and slices, with
+the same events. The statement takes the free stack as a parameter, a set of addresses no region of
+the caller's memory may cover, and it holds for every placement of the function's data block there.
+
+Outside the free stack the lowered code writes only the targets of its exclusive references and
+slices and its hidden result buffer, so what a call leaves there is determined by its result and
+final values, and `Lower.Realises` packs these conditions with the ones on results. `Lower.Premises`
+holds what the statement assumes of one function. Its data block is aligned and lies in the free
+stack below `2 ^ bits`, the Flat context has Core's width and oracle, its callees and the C
+functions it calls realise their Core meanings, the target's model of each of its system calls
+agrees with Core's, it passes the checks, and its callees give back no reference when passed none.
+
+`Lower.statement` in `Compile/LowerSim.lean` proves the statement, and it rests on no open claim.
+
+### The simulation of a term
+
+The proof follows one call through the body term by term, keeping a relation `Inv` between the Core
+state and the Flat state, defined in `Compile/LowerSimInv.lean`. `Inv` gives every cell of the Core
+store a home, which is a slot, two slots or bytes of the data block for a variable and the address
+the caller passed for a parameter's target. It also says the following:
+
+- each cell's home holds its Core value, with references held as addresses;
+- the cells that may be written share no byte with another cell;
+- the cells' spans are readable and below `2 ^ bits`;
+- outside the free stack and the exclusive spans, memory is the caller's;
+- the events are Core's;
+- every reference points at an older cell, so leaving a scope leaves no reference to it.
+
+`ExpSim` says that a term's lowered code simulates it. From states related by `Inv` and the other
+premises that `Before` bundles, when the Core term finishes, the Flat code finishes the same way,
+which `Finish` describes. A term that finishes normally leaves its value at its destination, a
+`break` or `continue` branches to the right label, and a `return` returns words that represent the
+value. In every case `Inv` holds afterwards. When the code does not return, `Keeps` says what it
+left alone, which is every slot of no writable cell but a reference's and every data-block byte of
+no cell, other than the destination's. `DestOk` says that a destination's storage is fresh and lies
+in the data block. `Before` also carries the borrow checker's guarantee at every visit of the term's
+run, which is how the lowering proof learns that exclusive arguments are apart and that references
+point down.
+
+`expSim` proves `ExpSim` for every term by structural induction, with one theorem per construct. The
+constructs and their theorems are these:
+
+- atoms and arithmetic, by `atom_sim`, `bin_sim`, `un_sim` and `checked_sim`;
+- structures, arrays and enum constructors, by `mk_sim` and `ctor_sim`;
+- places, by `read_sim`, `len_sim`, `borrow_sim`, `borrow2_sim` and `slice_sim`, which rest on
+  `resolvePlace_found`, the fact that the code of a resolved place leaves the address of its home;
+- control, by `seq_sim`, `ite_sim`, `brk_sim`, `cont_sim`, `ret_sim`, `switch_sim`, `matchEnum_sim`
+  and `loop_sim`;
+- `let`, by `letIn_sim`, whose value holds no reference to its variable by `valueNoEscape`;
+- assignment, by `assign_sim`, which runs the right side into a temporary, resolves the place after
+  it as Core does, and copies the temporary to the place's home;
+- calls of Millipede functions, C functions and system calls, by `call_sim`.
+
+`call_sim` reaches a callee only through the premise that it realises its Core meaning, and
+`syscall_perform` shows that the target's model of a system call, when it agrees with Core's view
+and answers from Core's oracle, makes Core's event. `fn_sim` of `Compile/LowerSimFn.lean` turns a
+body that simulates into a function that realises its Core meaning. It starts from the relation that
+`Entry.Ok.paramsInv` builds at entry and returns the result through `emitReturn_ends`. The whole
+proof spreads over the files `Compile/LowerSim*.lean`.
+
+## Linearize and the Lin semantics
+
+`linearize` of `Millipede/Compile/Linearize.lean` translates Flat to Lin, a list of instructions
+over locations with labels and jumps. The semantics of Lin, `Millipede/Compile/LinSem.lean`, runs
+one instruction at a time over the word at every location, the byte memory and the world. After a
+call every location the setting marks as clobbered holds a junk word, which models the caller-saved
+registers.
+
+`Linearize.correct` in `Compile/LinearizeCorrect.lean` proves that when a Flat function returns, its
+linearized code returns the same result words, memory, events and cost. The proof is a forward
+simulation in which a Flat state corresponds to the Lin state with the same slots, memory and world,
+and every jump finds its label because the labels are distinct.
+
+## The branch pass and register allocation
+
+Both passes are proved by translation validation. An unproved pass proposes its output, a checker
+proved sound compares it with the input, and the compile fails when the checker refuses.
+
+The branch pass turns a test of a slot that holds a comparison into a compare and conditional jump.
+`checkBranch` of `Millipede/Backend/BranchCheck.lean` accepts only output in which each instruction
+is the old one or the jump that the fusion makes of it and the comparison before it.
+`BranchCheck.runs_iff` proves that the new function runs exactly as the old one, because a fused
+jump is reached only from the comparison before it.
+
+The register allocator proposes a location for each frame slot, and `checkAlloc` of
+`Backend/AllocCheck.lean` validates it one instruction at a time. It asks that the slots an
+instruction reads are live before it, that liveness is closed under the flow of the code, that a
+written slot shares its location with no other live slot, and that a slot live across a call sits
+where calls keep it. `AllocCheck.sound` proves that the new function returns whatever the old one
+returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
+slot assigned to it.
+
+`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the two, for every target, under any two
+settings that agree but for junk words and the registers a call destroys.
+
+## Selection
+
+Selection is written once, `Backend.SelKit.select`, and each target gives it a `SelKit` of pieces:
+its moves, the code of a binary operation, an address, a load, a store, a conditional jump, the
+setup of a system call, the prologue and the epilogue. What selection achieves is also stated once,
+`Backend.SelTarget.SelectCorrect` in `Backend/SelTarget.lean`. When the selector accepts a Lin
+function and the assembler assembles it, the patched bytes placed at an aligned address in
+executable memory realise the function's Lin meaning on the target's machine model, under the C
+convention and for every placement of the stack, when the symbols its calls name realise theirs.
+
+`Backend.select_correct` in `Backend/SelCompose.lean` proves `SelectCorrect` once for every target
+that proves two structures of facts about itself:
+
+- `SelTarget.Laws`, the facts of its machine model and registers that the proof uses, such as that
+  setting the next address changes nothing else;
+- `SelTarget.Patterns`, each piece of its selector run on its model, such as that a binary
+  operation's code puts the operation's value in its destination and changes only scratch registers.
+
+The proof follows Lin's run from entry to return. `selectEntry` of `SelEntry.lean` runs the
+prologue, and `run_composes` answers one Lin instruction at a time with `selectStep`,
+`call_pattern`, `syscall_pattern` or `selectReturn`, keeping the machine in agreement with Lin at
+the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
+
+x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
+`X64.select_correct` in `Target/X64/SelProof.lean` restates the generic theorem in the spelling
+`X64.SelectCorrect` that the linker's proofs read, through `X64.realises_iff`. AArch64 and RISC-V
+prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
+selection achieves, though the cost claim below is about the length of selected code.
+
+## The assembler and the encoders
+
+The x86-64 encoder gives the bytes of each instruction, choosing the shortest form of each immediate
+and displacement, and a decoder is proved inverse to it. `X64.decode_encode` in
+`Target/X64/RoundTrip.lean` proves that the decoder reads back every instruction the encoder
+accepts, followed by any bytes, with the length of its encoding. `X64.assemble_holds` in
+`Target/X64/Asm.lean` proves that the bytes of an assembled function hold its instructions at the
+offsets it lists. `X64.assembledRuns` in `Target/X64/AsmRuns.lean` joins them, so the machine
+running the patched bytes of a placed function steps from each instruction's offset as the
+instruction list says, which turns selection's proof about instruction lists into a fact about bytes
+in memory.
+
+AArch64 and RISC-V encode each instruction as one 32-bit word, and `A64.decode_encode` and
+`RV64.decode_encode` prove their round trips, with `decode_encodeBytes` for the four bytes followed
+by any others. The lemmas on the packing of each shape are proved by `bv_decide`.
+
+## Objects, the linker and the loader
+
+An object format, `ObjectFormat` in `Millipede/Object/Format.lean`, bundles the writer and reader of
+relocatable files, the linker, the writer of executables and the trusted loader model.
+`ObjectFormat.Verified` holds three facts that each format proves:
+
+- reading back the relocatable file written for a faithful object gives the object in the writer's
+  form;
+- the loader starts the executable written for a linked image in the state `Loader.Loaded.ofImage`
+  gives, with each segment mapped at its address plus the load bias;
+- every state the loader gives places the stack as `Loader.StackPlaced` says.
+
+ELF proves them as `ObjectFormat.elf_verified` in `Object/ElfReadProofs.lean`, Mach-O as
+`ObjectFormat.macho_verified` in `Object/MachOLoadProofs.lean` and PE/COFF as
+`ObjectFormat.pe_verified` in `Object/PeLoadProofs.lean`. The ELF loader's part rests on
+`Elf.load_executableBytes` of `Object/ElfLoadProofs.lean`.
+
+The linker's theorem is `Linker.link_relocation` in `Object/LinkProofs.lean`. In the image the
+linker gives, the field of every relocation lies in a segment of the image and holds what the
+relocation's kind asks for, computed from the address of the definition of its symbol.
+
+These theorems do not yet reach the headline. `Pending.Built.Statement` asks that each function's
+patched bytes lie in the loaded memory at its symbol's address, and its proof would join
+`link_relocation` and `load_executableBytes`, which is the first of the two things that block it.
+
+## The reactor's code
+
+The reactor's code, `X64.reactorInstrs` in `Target/X64/Toolchain.lean`, is Millipede's own and
+assembled by Millipede's assembler. It sets up a frame, reserves the root and sets it to zero, calls
+`init`, and then calls `step` in a loop. `Millipede/Link/Stub.lean` runs it on the machine model.
+`prologue_runs` runs the prologue from the state Linux starts the program in, and `call_enters` runs
+a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_events` of
+`Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
+reactor cuts a call's events.
+
+`reactorSim` in `Link/Reactor.lean` builds the simulation from these. Its `Match` relates the
+reactor before `init` with the state the loader gives, the reactor between calls of `step` with the
+machine at the loop's label and the root in the reactor's frame, and an ended reactor with an ended
+machine. Each reactor step is answered by the reactor's own instructions and the callee's run, which
+`RealisesCore` of `init` or `step` gives.
+
+## Cost and stack bounds
+
+A function's declared stack is its frame and the largest declared stack of its callees, which
+`Driver.bounds` of `Millipede/Compile/Driver.lean` computes. A function's code realises its meaning
+within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
+`X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
+frame to the larger stack of `init` and `step`. The stack bound of the headline is therefore proved
+from the realisation of each function, given the two claims of the build that supply these numbers.
+
+A function's declared cost is `Core.Fn.costBound` of its body after the inliner, with each callee's
+declared cost in place of its name, under a cost model chosen by the widest type the function names,
+`Backend.costModel`. The bound is rounded up to a power of two, and it is a generous bound meant to
+rule out denial of service. `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run
+takes at most `Exp.stepBound` steps. The compile refuses a function whose selected code is longer
+than the cost model allows for one pass over its body, by `Driver.checkCodeLength`.
+
+What is not proved is that the machine code of a function takes at most its declared cost. That is
+`Pending.Cost.Statement`, and the step bound of the headline rests on it.
+
+## Open claims
+
+The library defines each statement it needs but has not proved as a definition ending in `Statement`
+of type `Prop`, lists each one in `doc/claims/` with what blocks it, and `scripts/audit.sh` checks
+that the list and the library name the same claims. Two such definitions are proved and stay
+definitions because tests evaluate them, `Lower.Statement` by `Lower.statement` and
+`Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`. A third, `Inline.Statement`, is proved
+from an open one by `Inline.statement_of_call`. The open ones are the following.
+
+`Inline.Call.Statement` in `Compile/InlineProofs.lean` says that the substitute for a call of a
+checked function runs as the call. Its proof needs the fact that a checked body runs the same way
+when its frame sits higher in the store, with every reference moved by the same number of levels.
+That holds of any run whose calls pass values without references, which `Borrow.NoAlias.callArgs`
+gives for the callee's own run. The proof also has to follow the substitute's copies and write-back
+against `Core.State.writeBack`. `Tests/FrontInline.lean` checks the claim on calls of `bump` and
+`sub2`.
+
+`Link.Pending.Cost.Statement` in `Link/Realise.lean` says that the code of a function takes at most
+the instructions its declaration bounds a call by. It is blocked by a proof that the selected code
+of each Core construct takes at most the cost model's instructions, which no claim of the passes
+states. Its evidence is the runs of the machine model in `Tests/E2EPrograms.lean`.
+
+`Link.Pending.Typed.Statement` in `Link/Realise.lean` says that a checked function gives only
+results a call can write as its outcome, of their types and of the lengths of their spans, and no
+reference when passed none, when its callees do the same. It is blocked by a proof that evaluation
+keeps the types the checks give a body. `Tests/BuiltCheck.lean` checks it on the roots of runs of
+`countdown`, `bumper` and `multi`.
+
+`Link.Pending.UnitBuilt.Statement` in `Link/Built.lean` says that the compile of a concrete module
+gives a `UnitBuild`, each function lowered and compiled from the inliner's output and placed at its
+symbol's address with its declared stack and cost. It is blocked by a proof that reads the stages of
+`Driver.compileUnit` for each function. `Tests/BuiltCheck.lean` checks the parts that do not depend
+on placement on every function of `countdown`, `bumper` and `multi`.
+
+`Link.Pending.Built.Statement` in `Link/Built.lean` says that the link and the loader place each
+module's code at its symbols' addresses and the reactor's code at the entry, within the stack region
+and the program's bounds. It is blocked by a proof that the patched bytes of each function lie in
+the loaded memory where `Linker.link_relocation` and `Elf.load_executableBytes` put them, and by a
+proof that reads the bounds of `init` and `step` off `linkUnits`. Its evidence is
+`scripts/test-e2e.sh` and `Tests/NonVacuous.lean`, which checks the reactor's data on the three
+programs and the premises of `core_realises` at a call of `countdown_step`.
+
+`X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
+executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event
+of the system call and returns as the System V convention says. It is blocked by a proof that runs
+the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
+
+`Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
+Linux and only from `PassClaims`, which rests on the first five claims above.
+
+The headline also has limits that no claim states. It covers programs that call no C, because the
+x86-64 machine environment has no C entries. It covers programs of concrete modules, because
+`Separate` does not list the units of the instances of generic functions, whose compiles
+`Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
+is proved for x86-64 Linux only, and for the other targets selection and encoding are proved but the
+reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
+def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
+
+The symbolic evaluation that proves `f.denote_eq` has a limit of scale too. Its cost doubles with
+each `if` in sequence, and `doc/decisions.md` records the measurements and the design of a verified
+translation meant to replace it.
+
+## Statements that were false
+
+Several statements turned out false when they were evaluated on examples, which
+`doc/agents/WORKING.md` requires before any proof is attempted. Each was fixed by changing the
+checks, the compiler or the statement, and the counterexamples stay in the tests, where each acts as
+a seeded bug for the change that fixed it.
+
+`Tests/LowerSimCounter.lean` keeps five programs on which `Lower.Statement` failed. On `dangle` a
+reference outlives the variable it borrows, so Core returns a reference where the signature promises
+a `UInt64`, and no words represent it. The borrow checker now refuses a reference that outlives its
+variable. On `late` the right side of an assignment changes the index of the assigned place, and
+Core resolved the place after the right side while the lowered code resolved it before. `lower` now
+resolves the place after the right side as Core does, and the type checker refuses an assignment
+nested in the right side of another. On `fromPair` and `repoint` two exclusive references to one
+place reach one call, where Core passes two copies and the lowered code passes one address twice.
+The checks now refuse both. On `alias` the hidden result pointer of a call was the address of a
+variable the call also receives by reference, and `lower` now always passes a fresh buffer and
+copies it into the destination after the call, as a C compiler does when the destination may alias
+an argument.
+
+Two more failures of `Lower.Statement` came from addresses. It failed for a reference whose target
+straddled `2 ^ 64`, because the lowered code's address arithmetic wraps there and Core's does not,
+so `Lower.callView` and `Lower.Premises` now require that the memory passed to a call and the data
+block end below `2 ^ bits`. It failed for a function with an empty data block placed inside a
+caller's region, and for any block over an empty region, because the free stack says nothing of an
+address no byte occupies. A function's entry is now stuck only when a region of the caller's memory
+shares an address with its data block.
+
+`Inline.Statement` was false twice. It was first shown false while the borrow checker accepted a
+call passed two exclusive references to one place. The substitute now copies in and out exactly as a
+call does, so it keeps the call's meaning even then, and `fromPair` and `repoint` of
+`Tests/FrontInline.lean` check it. It failed again on `pickLast` of the same file, where an argument
+of an array type held a slice. Core's evaluator follows a slice held in an array when the body
+indexes it, so the substitute, which runs the callee's body higher in the store, read another cell
+than the call did. The statement now assumes that arguments hold no reference and that callees give
+back none when passed none, and the link derives the first from the encodings of the arguments.
+
+`f.denote_eq` would have been false for a loop whose normal form did not test the loop's static
+bound, because a loop over more counter values than its bound returned in the normal form while the
+Core term was stuck. The normal form of a loop now tests the bound as the Core term does.
+
+`Tests/BorrowHoles.lean` keeps states that a weaker invariant of the borrow checker's proof admits,
+at which a borrow, a read, a `let` or an enum `match` breaks the guarantee. The invariant
+`Ghost.inv` therefore refuses some states that no run reaches, and in exchange each term keeps it on
+its own.
+
+## A map from theorem to file
+
+The table lists the theorems and claims named above, in the order of the pipeline, with the file
+under `Millipede/` that holds each.
+
+| theorem or claim | file | what it says |
+|---|---|---|
+| `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
+| `Link.Compose.x64_headline` | `Link/Built.lean` | the headline for x86-64 Linux, from `PassClaims` |
+| `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
+| `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor |
+| `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise |
+| `Sim.ForwardSim.prefixTraces_iff`, `safe` | `Link/Simulation.lean` | traces and safety from a simulation |
+| `X64.machineSemantics_deterministic` | `Target/X64/Toolchain.lean` | the x86-64 machine is deterministic |
+| `Link.SourceObligations.safe` | `Link/Headline.lean` | the source reactor never gets stuck |
+| `Core.Fn.realizes_of` | `Core/Contract.lean` | safety, contract and types give a function's spec |
+| `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
+| `Link.Separate.steps`, `Steps.noC` | `Link/Steps.lean` | the compiles of a program, and no C |
+| `Link.UnitBuild.realises` | `Link/Realise.lean` | the theorem of one module |
+| `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
+| `Link.realise_parts` | `Link/Modules.lean` | parts compose in order |
+| `Link.core_realises` | `Link/CoreChain.lean` | Core to the machine for one function |
+| `Link.flat_realises` | `Link/Compose.lean` | Flat to the machine for one function |
+| `Link.canonical_realises`, `realisesCore_canonical` | `Link/CanonicalRealise.lean` | the canonical environment on both sides of a call |
+| `Link.represents_agree` | `Link/Determined.lean` | what a call leaves is determined |
+| `Core.Layout.roundTrip` | `Core/LayoutProofs.lean` | an encoding decodes back to its value |
+| `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
+| `Core.Exp.eval_steps_le` | `Core/Cost.lean` | a Core run stays within its step bound |
+| `mp_eval`, `Loop.eval_agrees` | `Meta/Denote.lean`, `Meta/Loop.lean` | the proof of `f.denote_eq` |
+| `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
+| `mp_safe` | `Meta/Safe.lean` | safety of functions that call externs |
+| `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
+| `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
+| `Inline.statement_of_call` | `Compile/InlineProofs.lean` | the inliner, from `Inline.Call.Statement` |
+| `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings |
+| `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
+| `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
+| `Linearize.correct` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns |
+| `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
+| `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
+| `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
+| `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
+| `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
+| `A64.select_correct`, `RV64.select_correct` | `Target/A64/SelProof.lean`, `Target/RV64/SelProof.lean` | selection for AArch64 and RISC-V |
+| `X64.decode_encode` | `Target/X64/RoundTrip.lean` | the x86-64 decoder inverts the encoder |
+| `X64.assemble_holds`, `assembledRuns` | `Target/X64/Asm.lean`, `Target/X64/AsmRuns.lean` | assembled bytes run as their instructions |
+| `A64.decode_encode`, `RV64.decode_encode` | `Target/A64/RoundTrip.lean`, `Target/RV64/RoundTrip.lean` | the 32-bit round trips |
+| `Linker.link_relocation` | `Object/LinkProofs.lean` | relocations hold their targets' addresses |
+| `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
+| `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
+| `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
+| `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
+| `Inline.Call.Statement` | `Compile/InlineProofs.lean` | open: a substitute runs as its call |
+| `Link.Pending.Cost.Statement`, `Typed.Statement` | `Link/Realise.lean` | open: cost, and representable results |
+| `Link.Pending.UnitBuilt.Statement`, `Built.Statement` | `Link/Built.lean` | open: the compile, the link and the loader place the code |
+| `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
+

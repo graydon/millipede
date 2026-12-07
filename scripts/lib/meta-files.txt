@@ -3,6 +3,7 @@
 # Millipede/Meta/: a new file there, or a renamed one, is added to this list by the lead, in an
 # audited edit of this guard file (doc/decisions.md, Modularity). One path per line; a line that
 # starts with `#` is a comment.
+Millipede/Meta/Accessor.lean
 Millipede/Meta/Cap.lean
 Millipede/Meta/Capability.lean
 Millipede/Meta/Check.lean
@@ -22,6 +23,7 @@ Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean
 Millipede/Meta/Normal.lean
 Millipede/Meta/Ops.lean
+Millipede/Meta/Place.lean
 Millipede/Meta/Program.lean
 Millipede/Meta/ProofTactics.lean
 Millipede/Meta/Quantity.lean

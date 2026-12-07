@@ -1729,6 +1729,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
+  liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
   -- the Core term, which importers do not see, and the signature and the contract over Lean
