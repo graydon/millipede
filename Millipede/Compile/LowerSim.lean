@@ -3,7 +3,6 @@ module
 public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimLet
-public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimCall
