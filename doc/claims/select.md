@@ -5,7 +5,7 @@ every target, that `Backend.SelTarget.Laws` and `Backend.SelTarget.Patterns` giv
 `Backend.SelTarget.SelectCorrect`: the patched bytes of a selected and assembled Lin function realise
 its Lin meaning on the target's machine model under the C convention, for every placement of the
 stack, when the symbols its own calls name realise theirs. The proof, in `Millipede/Backend/` from
-`SelSim.lean` to `SelCompose.lean`, joins `selectEntry`, `selectStep`, `select_call` and
+`SelSim.lean` to `SelCompose.lean`, joins `selectEntry`, `selectStep`, `call_pattern` and
 `selectReturn` with `run_composes`, and reaches a callee only through what `CalleesRealise` says
 of it. A target proves its `Laws`, the facts of its machine model and registers, and its
 `Patterns`, each piece of its selector run on the model.
