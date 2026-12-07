@@ -317,6 +317,17 @@ do what a C compiler would do, and preserve modularity.
   loader place each module and the reactor. The shared modularity patterns refuse the earlier
   whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
   statements of the two theorems.
+- Performance only; the rules above are unchanged. `checkSealed` walked the whole closure of
+  imported constants again for every proof, about 2.3 s each. It now keeps, for one file only, the
+  imported constants that a successful check passed and those found to mention no function. The
+  cache lives in a non-persistent environment extension, so it is never exported and goes back
+  with the environment when a command fails. It holds no constant of the current module, no
+  private constant and no `Agrees` or `coreSpec` exemption. It is keyed on the imported Millipede
+  functions that `mentionedFn` looks for, which are fixed for a file. `mentionedFn` records that a
+  constant mentions nothing only once its search is complete, so a verdict does not depend on the
+  order of the walk. `usedConstants` is plain `getUsedConstants`, which already names the
+  structure of a projection. BoxC and BoxS in `scripts/test-multimodule.sh` check projections,
+  BoxS within one module after earlier proofs have passed.
 
 ## Linking and the checks of the compile
 
@@ -343,6 +354,19 @@ do what a C compiler would do, and preserve modularity.
   `Driver.withInstances`, and `Separate` does not list them.
 
 ## Semantics and proofs
+
+- `mp_eval` replaces each numeral of a Core literal of at least 4096 by a variable while it
+  evaluates the term, and puts the numerals back before its last step. The variable carries the
+  fact `Eval.Lit n k` and the bounds of `k`, and `Eval.Lit.intro` introduces it, so instantiating
+  the proof does not substitute the numeral back. Where a step of `simp` holds by definition, the
+  kernel re-evaluates the Core term on symbolic arguments. It computes `x * n` for a variable `x`
+  by unfolding the multiplication `n` times, so `t * 1000000` took 40 s to check, twice. When the
+  evaluation fails with variables, it is run again as before.
+- `simp` rewrites only the condition of `Eval.branch`, the form an `if` of a Core term takes in
+  `mp_eval` and `mp_safe`, by the congruence lemma `Eval.branch_congr`. So neither side is
+  evaluated before the case split picks one. `mp_safe` also indexes a written-out list by its
+  equations rather than by `getElem?_pos`, whose side condition about the length cost a `decide`
+  at each step.
 
 - The inliner's substitute copies in and out as a call does: it binds each reference argument and
   a copy of the value it points at, runs the body on parameters that borrow the copies, and

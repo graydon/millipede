@@ -496,6 +496,62 @@ def simpWithFact (factVar : FVarId) (rewrite : Bool := false) : TacticM Unit := 
       | (some (_, goal'), _) => replaceMainGoal [goal']
     catch _ => pure ()
 
+/-- The least numeral of a Core term that `generalizeNumerals` replaces by a variable. -/
+def bigNumeral : Nat := 4096
+
+/-- The first numeral of at least `bigNumeral` that a literal of the Core term in the goal holds. -/
+def findBigNumeral : TacticM (Option Nat) := withMainContext do
+  let target ← instantiateMVars (← getMainTarget)
+  let isBig (t : Expr) : Bool :=
+    t.isAppOfArity ``Core.Atom.lit 2 && ((t.getArg! 1).nat?.any (· ≥ bigNumeral))
+  return (target.find? isBig).bind (·.getArg! 1 |>.nat?)
+
+/-- Replace each numeral of at least `bigNumeral` that a literal of the Core term in the goal holds
+by a variable `k`, in the goal and every hypothesis, with the fact `Eval.Lit n k` and the bounds of
+`k` that the evaluation of a literal tests. The kernel checks the proof without multiplying by the
+numeral: where a step of `simp` holds by definition, the kernel may evaluate the Core term, and it
+computes `x * n` for a variable `x` by unfolding the multiplication `n` times. The last step of
+`drive` puts the numerals back. -/
+partial def generalizeNumerals : TacticM Unit := do
+  let some n ← findBigNumeral | return
+  let goal ← getMainGoal
+  let goal ← goal.withContext do
+    -- the hypotheses that state something of the numeral go into the goal first
+    let numeral := mkNatLit n
+    let hyps ← (← getLCtx).decls.toList.filterMap id |>.filterM fun d => do
+      if d.isImplementationDetail then return false
+      return ((← instantiateMVars d.type).find? (· == numeral)).isSome
+    let (_, goal) ← goal.revert (hyps.map (·.fvarId)).toArray (preserveOrder := true)
+    goal.withContext do
+      let target ← instantiateMVars (← goal.getType)
+      let abstracted ← kabstract target numeral
+      let motive := Expr.lam `k (mkConst ``Nat) abstracted .default
+      -- `Lit.intro` rather than an application of a lambda, which instantiating the proof would
+      -- reduce, putting the numeral back into every step
+      let newTy ← withLocalDeclD `k (mkConst ``Nat) fun k => do
+        let lit ← mkAppM ``Millipede.Eval.Lit #[numeral, k]
+        mkForallFVars #[k] (← mkArrow lit (abstracted.instantiate1 k))
+      let next ← mkFreshExprSyntheticOpaqueMVar newTy
+      goal.assign (mkApp3 (mkConst ``Millipede.Eval.Lit.intro) motive numeral next)
+      let (_, g) ← next.mvarId!.introN 2 [`__mp_k, `__mp_lit]
+      let (_, g) ← g.introNP hyps.length
+      return g
+  replaceMainGoal [goal]
+  let (lit, k) := (mkIdent `__mp_lit, mkIdent `__mp_k)
+  let bounds := [2 ^ 64, 2 ^ 32].filter (n < ·)
+  for b in bounds do
+    evalTactic (← `(tactic|
+      have : $k < $(quote b) := by unfold Millipede.Eval.Lit at $lit:ident; subst $lit:ident; decide))
+  generalizeNumerals
+
+/-- Put back each numeral that `generalizeNumerals` replaced by a variable. -/
+def restoreNumerals : TacticM Unit := do
+  let lits ← withMainContext do
+    (← getLCtx).decls.toList.filterMap id |>.filter (·.type.isAppOfArity ``Millipede.Eval.Lit 2)
+      |>.mapM fun d => Term.exprToSyntax d.toExpr
+  for h in lits do
+    evalTactic (← `(tactic| try (unfold Millipede.Eval.Lit at $h:term; subst $h:term)))
+
 /-- Whether the goal is the hypothesis of `Loop.eval_agrees` about one iteration. -/
 def isStepsGoal : TacticM Bool := withMainContext do
   let target ← instantiateMVars (← getMainTarget)
@@ -514,7 +570,7 @@ def introStep : TacticM Unit := do
   evalTactic (← `(tactic| ($tacs;*)))
 
 /-- Prove the main goal by symbolic evaluation, within `fuel` splits. -/
-partial def drive (fuel : Nat) : TacticM Unit := do
+partial def drive (fuel : Nat) (numerals : Bool) : TacticM Unit := do
   if fuel == 0 then throwError "the symbolic evaluation took too many steps"
   if mp.eval.trace.get (← getOptions) then
     IO.eprintln s!"mp_eval drives:\n{← ppGoal (← getMainGoal)}"
@@ -528,14 +584,15 @@ partial def drive (fuel : Nat) : TacticM Unit := do
   evalTactic (← `(tactic| try subst_vars))
   instantiateCalls
   instantiateEffects
-  -- the Core term
+  -- the Core term, with its large numerals as variables
+  if numerals then generalizeNumerals
   evalTactic (← `(tactic| try simp [$core,*, *]))
   if (← getGoals).isEmpty then return
   let rest (gs : List MVarId) : TacticM Unit := do
     let mut left := []
     for g in gs do
       setGoals [g]
-      drive (fuel - 1)
+      drive (fuel - 1) numerals
       left := left ++ (← getGoals)
     setGoals left
   if ← loopStep then
@@ -605,6 +662,7 @@ partial def drive (fuel : Nat) : TacticM Unit := do
   if mp.eval.trace.get (← getOptions) then
     IO.eprintln s!"mp_eval closes:\n{← ppGoal (← getMainGoal)}"
   let close ← simpArgs (coreLemmas ++ closeLemmas)
+  restoreNumerals
   evalTactic (← `(tactic| first
     | done
     | (simp_all [$close,*]; done)
@@ -617,6 +675,17 @@ elab "mp_split_hyps" : tactic => splitHyps
 
 /-- `mp_eval` proves a goal about a Core term from facts about the normal form by symbolic
 evaluation. -/
-elab "mp_eval" : tactic => drive 64
+elab "mp_eval" : tactic => do
+  -- with its large numerals as variables when it has any, else, or when that fails, as it is
+  if (← findBigNumeral).isSome then
+    let saved ← saveState
+    try
+      drive 64 true
+      if (← getGoals).isEmpty then return
+    catch ex =>
+      if mp.eval.trace.get (← getOptions) then
+        IO.eprintln s!"mp_eval with numerals as variables failed: {← ex.toMessageData.toString}"
+    saved.restore
+  drive 64 false
 
 end Millipede.Meta.Denote
