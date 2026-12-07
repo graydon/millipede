@@ -754,7 +754,7 @@ theorem wordAddr_nat (rspValue : BitVec 64) (d : Nat) :
 one of them wraps around the end of the address space. -/
 theorem SpotsApart.frame {scratch : Reg} (rspValue : BitVec 64) (spots : List Spot)
     (regs : ∀ r, Spot.reg r ∈ spots → r ≠ .rsp ∧ r ≠ scratch)
-    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) (scratchOk : scratch ≠ .rsp := by decide) :
+    (mems : ∀ m, Spot.mem m ∈ spots → FrameWord m) (scratchOk : scratch ≠ .rsp) :
     SpotsApart scratch rspValue spots where
   scratchNotRsp := scratchOk
   regs := regs
@@ -917,7 +917,7 @@ theorem spot_frameOk {fn : Lin.Fn (Loc Reg)} {loc : Loc Reg} (ok : locOk fn loc 
 /-- Spots a parallel move may name are laid out as `SpotsApart` says. -/
 theorem SpotsApart.of_ok {rspValue : BitVec 64} {spots : List Spot}
     (ok : ∀ s ∈ spots, s.FrameOk) : SpotsApart .r11 rspValue spots :=
-  .frame _ _ (fun r hr => ok _ hr) (fun m hm => ok _ hm)
+  .frame _ _ (fun r hr => ok _ hr) (fun m hm => ok _ hm) (by decide)
 
 /-- A word of the spot of a location selection accepts, addressed from a body's `rsp` at `base`,
 is a spill slot below the data block. -/

@@ -20,3 +20,4 @@ public import Millipede.Backend.SelectKit
 public import Millipede.Backend.SelEntry
 public import Millipede.Backend.SelStep
 public import Millipede.Backend.SelReturn
+public import Millipede.Backend.SelCompose

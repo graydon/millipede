@@ -1,9 +1,11 @@
 module
 
 public import Millipede.Meta.Generic
+public import Millipede.Meta.Ghost
 public import Millipede.Meta.Ops
 public meta import Lean
 public meta import Millipede.Meta.Generic
+public meta import Millipede.Meta.Ghost
 public meta import Millipede.Meta.Ops
 
 /-!
@@ -124,8 +126,9 @@ def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
     return n == c
   catch _ => return false
 
-/-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, or a structure
-or an enum, whose fields and constructors' fields are Millipede types. -/
+/-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
+an enum, whose fields and constructors' fields are Millipede types, or a refinement type. A
+structure's fields whose types are propositions are ghost data and left out. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
   if let some ty ← paramTy? e then return ty
@@ -146,7 +149,9 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   | some c, 0 =>
     let env ← getEnv
     if isStructure env c then
-      let fields ← (getStructureFields env c).toList.mapM fun f => do
+      -- a field whose type is a proposition is ghost data, which takes no space
+      let data ← (getStructureFields env c).toList.filterM fun f => return !(← isGhostField c f)
+      let fields ← data.mapM fun f => do
         let proj ← getConstInfo (c ++ f)
         return (f, ← mtyOfExpr proj.type.bindingBody!)
       return .struct c fields
@@ -160,6 +165,8 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
             that needs several fields takes a structure"
       if ctors.length < 2 then throwError "an enum has at least two constructors"
       return .enum c ctors
+    -- a refinement type is a structure of one field, its value
+    if let some base ← refinementBase? c then return .struct c [(`val, ← mtyOfExpr base)]
     throwError "`{c}` is not a Millipede type"
   | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
 
@@ -486,12 +493,16 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
   | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
   | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
-  | _, .struct _ fields =>
+  | _, .struct decl fields =>
     match fields.findIdx? (·.1 == f) with
     | some k =>
       let p ← exToPlace stx e
       return .read (.field p k f fields[k]!.2)
-    | none => throwErrorAt stx "the type {ty.display} has no field `{f}`"
+    | none =>
+      if ← isGhostField decl f then
+        throwErrorAt stx "the field `{f}` of {ty.display} is ghost data, a proposition that \
+          proofs use and a body does not read"
+      throwErrorAt stx "the type {ty.display} has no field `{f}`"
   | _, _ => throwErrorAt stx "`{f}` does not apply to a value of type {ty.display}"
 
 /-- The place that an expression reads, for a field or element access on it. -/

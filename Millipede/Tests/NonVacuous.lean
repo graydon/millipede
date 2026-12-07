@@ -5,6 +5,8 @@ public import Millipede.Link.Canonical
 public import Millipede.Link.Reactor
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Core.LayoutProofs
+public import Millipede.Core.SemProofs
+import Millipede.Meta.ProofTactics
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
 meta import Millipede.Link.Reactor
@@ -446,44 +448,6 @@ section SourceObligations
 
 open Core
 
-/-- Unfold Core's evaluation of a call of a function, with the facts and definitions `extra`. -/
-syntax "core_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
-
-macro_rules | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
-      Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
-      State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
-      finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
-      Ty.isExclusive, Ctx.call, State.passArgs, State.passArg, State.writeBack, State.writeArg,
-      Scalar.hasArith, Ctx.callExtern, Sig.syscallForm, externFinals, World.callExtern])
-
-/-- The bytes of a number are the bytes of its remainder modulo the bytes' range. -/
-theorem natBytes_mod (value count : Nat) :
-    Memory.natBytes (value % 256 ^ count) count = Memory.natBytes value count := by
-  induction count generalizing value with
-  | zero => rfl
-  | succ count ih =>
-    rw [Memory.natBytes_succ, Memory.natBytes_succ, Nat.pow_succ', Nat.mod_mul_right_div_self,
-      ih]
-    congr 1
-    apply UInt8.toNat_inj.mp
-    simp [Nat.mod_mod_of_dvd _ (Nat.dvd_mul_right 256 (256 ^ count))]
-
-/-- An extern call whose result is a `u64` gives back the answer's word, whatever it is. -/
-theorem externResult_u64 (answer : ExternAnswer) (rest : List UInt8) :
-    externResult .w64 (.scalar .u64) answer rest =
-      some (.scalar .u64 (answer.result % 2 ^ 64)) := by
-  have fits : answer.result % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by decide)
-  have size : (Ty.scalar .u64).size .w64 = 8 := rfl
-  have scalarBytes : Scalar.u64.bytes .w64 = 8 := rfl
-  have scalarSize : Scalar.u64.size .w64 = 2 ^ 64 := rfl
-  simp only [externResult, size, Ty.ofBytes?, Ty.decode, Ty.encode, scalarBytes, scalarSize,
-    List.take_of_length_le (Nat.le_of_eq (Memory.natBytes_length _ _)),
-    Layout.bytesToNat_natBytes, show (256 : Nat) ^ 8 = 2 ^ 64 from rfl, fits]
-  have eight : 8 ≤ 2 * Width.w64.bytes := by decide
-  have modEq : Memory.natBytes (answer.result % 18446744073709551616) 8 =
-      Memory.natBytes answer.result 8 := natBytes_mod answer.result 8
-  simp only [eight, modEq, ite_true, Nat.mod_lt _ (by decide : 0 < 18446744073709551616),
-    and_self]
 
 /-- The arguments of a call of a function of the reactor's signature: one `u64`. -/
 theorem args_of_admits {args : List Val}
@@ -563,7 +527,7 @@ theorem bumperStep_meaning_exit (env : Env) (oracle : Oracle) (world : World)
         { result := .unit, finals := [.scalar .u64 42],
           world := world ++ [{ call := exitCall 42, answer := oracle world (exitCall 42) }] } := by
   have params : externParams .w64 [.u64] [.scalar .u64 42] = some [⟨[42], none, [], false⟩] := rfl
-  core_eval [called, params, bumperStep, externResult_u64, exitCall]
+  core_eval [called, params, bumperStep, externResult_scalar, exitCall]
 
 theorem bump_realizes :
     bump.Realizes .w64 (calleeSpecs bump (importSpecs bumperContracts []))

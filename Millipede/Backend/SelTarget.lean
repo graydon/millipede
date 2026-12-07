@@ -499,6 +499,11 @@ structure Laws : Prop where
         t.regs inner t.sp = t.regs state t.sp
   /-- an assembled function's first instruction is at its first byte -/
   offset_zero : ∀ instrs asm, t.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
+  /-- a symbol that a call of an assembled function names has an address in every placement that
+  patches the function -/
+  call_symbol : ∀ placement instrs asm bytes (i : Nat) sym, t.assemble instrs = .ok asm →
+    t.patch placement asm = some bytes → instrs[i]? = some (t.kit.call sym) →
+    ∃ addr, placement.symbolAddr sym = some addr
   /-- the register numbers of liveness are distinct and below the bound -/
   regNum_inj : ∀ r r', t.kit.regNum r = t.kit.regNum r' → r = r'
   regNum_lt : ∀ r, t.kit.regNum r < t.kit.regCount
@@ -527,6 +532,9 @@ structure Laws : Prop where
   resultScratch_scratch : t.kit.resultScratch ∈ t.kit.conv.scratch
   moveScratch_scratch : t.kit.moveScratch ∈ t.kit.conv.scratch
   temp_ne_moveScratch : t.kit.temp ≠ t.kit.moveScratch
+  /-- the result of a system call waits in the temporary or in `moveScratch`, which a move to a
+  register does not write, while the saved registers come back -/
+  resultScratch_kept : t.kit.resultScratch = t.kit.temp ∨ t.kit.resultScratch = t.kit.moveScratch
   /-- the frame layout follows the convention, with a save slot for each register of the save
   order whenever a system call needs them -/
   frameConv_calleeSaved : t.kit.frameConv.calleeSaved = t.kit.conv.calleeSaved
@@ -595,18 +603,25 @@ def PatDone (ctx : SelCtx t.Reg) (pc : Nat) (base : BitVec 64) (dst : Spot t.Reg
 def KeptHeld (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) (state : t.State) : Prop :=
   ∀ r, ctx.keeps pc dst r = true → (t.regs state r).isSome
 
-/-- What a target proves of the pieces of its selector, each on the machine model. Each piece runs
-on its own from a state in the body of a function, or for the call, the return and the trap, one
-step of the machine at an assembled instruction. This is proof-only evidence. -/
-structure Patterns : Prop where
-  /-- a move puts its source's word in its destination, writing nothing but the destination,
-  `moveScratch` for a destination in memory, and scratch registers other than `temp` -/
-  moveTo_runs : ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
+/-- A move puts its source's word in its destination, writing nothing but the destination,
+`moveScratch` for a destination in memory, and scratch registers other than `temp`, when its
+source is no scratch register but `temp` or `moveScratch`: a move may use the others to reach
+the destination. -/
+def MoveToRuns : Prop :=
+  ∀ base size state dst src value, t.InBody base size state → t.DstOk size dst →
+    (∀ r, src = .loc (.reg r) → r ∈ t.kit.conv.scratch → r = t.kit.temp ∨ r = t.kit.moveScratch) →
     t.srcValue state src = some value →
     ∃ next, t.Straight (t.kit.moveTo dst src) state next ∧ t.spotValue next dst = some value ∧
       ∃ regs, t.Writes regs (t.spotWords base dst) state next ∧
         ∀ r ∈ regs, r ∈ t.spotRegs dst ∨ (r = t.kit.moveScratch ∧ ∃ offset, dst = .slot offset) ∨
           (r ∈ t.kit.conv.scratch ∧ r ≠ t.kit.temp ∧ r ≠ t.kit.moveScratch)
+
+/-- What a target proves of the pieces of its selector, each on the machine model. Each piece runs
+on its own from a state in the body of a function, or for the call, the return and the trap, one
+step of the machine at an assembled instruction. This is proof-only evidence. -/
+structure Patterns : Prop where
+  /-- a move runs, as `MoveToRuns` says -/
+  moveTo_runs : t.MoveToRuns
   /-- a move defines no label -/
   moveTo_noLabels : ∀ dst src, t.NoLabels (t.kit.moveTo dst src)
   /-- a binary operation puts its value in its destination; its code may jump only to labels of
@@ -769,15 +784,17 @@ structure Patterns : Prop where
     ∃ next, t.Straight code state next ∧ t.trapReady next vals ∧
       ∃ regs, t.Writes regs [] state next ∧
         ∀ r ∈ regs, r ∈ t.kit.saveOrder ∨ r ∈ t.kit.conv.scratch
-  /-- the trap makes the system call: it ends the process at an `exit`, and otherwise the trap
-  and the code after it leave the result in `resultScratch`, memory and events as the call
-  gives them, and every register outside the save order and the scratch registers as it was -/
+  /-- the trap makes the system call, keeping the stack pointer: it ends the process at an
+  `exit`, and otherwise the trap and the code after it leave the result in `resultScratch`, memory
+  and events as the call gives them, and every register outside the save order and the scratch
+  registers as it was -/
   trap_step : ∀ env placement instrs asm state i vals outcome,
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some t.kit.trap →
     t.pc state = codeAddr placement asm i → t.exitStatus state = none →
     t.trapReady state vals → (∀ a, t.undef state a = false) →
     (t.syscalls env).perform (t.oracle env) (t.world state) (t.mem state) vals = some outcome →
-    ∃ next, t.step env state = some next ∧ t.world next = outcome.world ∧
+    ∃ next, t.step env state = some next ∧ t.regs next t.sp = t.regs state t.sp ∧
+      t.world next = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → (t.exitStatus next).isSome) ∧
       (linuxSyscallExits (vals.headD 0).toNat = false → t.exitStatus next = none ∧ t.pc next = codeAddr placement asm (i + 1) ∧
         ∃ final, t.Straight t.kit.trapPost next final ∧
