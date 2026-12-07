@@ -77,6 +77,31 @@ namespace SelTarget
 
 open Millipede.Lin (Loc)
 
+/-- The destinations of moves to distinct registers are distinct. -/
+theorem regMoves_nodup {R : Type} {regs : List R} (nodup : regs.Nodup) (srcs : List (Src (Spot R))) :
+    ((regMoves regs srcs).map (·.dst)).Nodup := by
+  have : (regMoves regs srcs).map (·.dst) = ((regs.zip srcs).map Prod.fst).map Spot.reg := by
+    simp [regMoves]
+  rw [this]
+  exact List.Pairwise.map Spot.reg (fun _ _ h e => h (Spot.reg.inj e)) (nodup_zip_fst nodup srcs)
+
+/-- The move of the source of an index to the register of that index is among the moves. -/
+theorem regMoves_mem {R : Type} (regs : List R) (srcs : List (Src (Spot R))) (i : Nat)
+    (h : i < regs.length) (h' : i < srcs.length) :
+    { dst := .reg regs[i], src := srcs[i] } ∈ regMoves regs srcs :=
+  mem_regMoves.mpr ⟨i, h, h', rfl⟩
+
+/-- The spots of a set of moves are apart when their registers are not scratch registers but the
+temporary and their frame words are multiples of eight within the frame. -/
+theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
+    (noWrap : place.base.toNat + place.size < 2 ^ 64)
+    (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
+    (slots : ∀ o, Spot.slot o ∈ place.spots → o % 8 = 0 ∧ o + 8 ≤ place.size) :
+    t.SpotsApart place :=
+  ⟨regs, fun o o' ho ho' ne _ => by
+    have := slots o ho; have := slots o' ho'
+    rw [wordAt_addr _ (by omega)]; omega⟩
+
 variable {t : SelTarget}
 
 /-- Straight code from `state` to `next` that writes the registers `regs` and the words at
@@ -201,10 +226,10 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
     { tempIn := List.mem_cons_self ..
       distinct := regMoves_nodup facts.nodup _
       noTemp := fun m hm e => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves hm
+        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
         exact facts.alloc _ (argOk i h).1 (Spot.reg.inj e ▸ facts.moveLaws.temp_scratch)
       srcsKnown := fun m hm s hs => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves hm
+        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
         simp only [List.getElem_map] at hs
         have h' : i < rest.length := by simpa using h'
         cases hv : rest[i] with
@@ -232,9 +257,9 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
           simp only [Frame.spillOffset] at *; omega)
       knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_right _ hs)
       dstsIn := fun m hm => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves hm
+        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
         exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem h)))
-      dstOk := fun m hm => by obtain ⟨i, h, h', rfl⟩ := mem_regMoves hm; exact .inl (argOk i h).1
+      dstOk := fun m hm => by obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm; exact .inl (argOk i h).1
       holds := fun s hs => by
         obtain ⟨l, hl, rfl⟩ := knownLoc s hs
         obtain ⟨i, h, e⟩ := List.getElem_of_mem hl
@@ -264,7 +289,7 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
     · rcases which r hr with h | h
       · simp only [List.flatMap_map, List.mem_flatMap] at h
         obtain ⟨m, hm, hrm⟩ := h
-        obtain ⟨i, h, _, rfl⟩ := mem_regMoves hm
+        obtain ⟨i, h, _, rfl⟩ := mem_regMoves.mp hm
         simp only [spotRegs, List.mem_singleton] at hrm; subst hrm
         exact .inl (argOk i h).2.1
       · exact .inr h
