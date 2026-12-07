@@ -169,13 +169,9 @@ theorem ArgStart.unit {width : Width} {run : Run width} {scope : Scope} {alloc :
   | var idx =>
     have same := congrArg (·[idx]?) agrees.vars
     simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
-    cases hc : ctx.vars[idx]? <;> cases hv : scope.vars[idx]? <;>
-      simp only [hc, hv, List.getElem?_map, Option.map_some, Option.map_none, reduceCtorEq,
-        Option.some.injEq, Except.ok.injEq] at typed same
-    rename_i var
+    cases hv : scope.vars[idx]? <;> cases hc : ctx.vars[idx]? <;> simp_all
     refine (start.inv.cells.2 idx _ v (cellsOf_var hv) value).unit ?_
-    have : var.ty = .unit := same ▸ typed
-    rw [← this]; unfold varCell; split <;> (try split) <;> rfl
+    unfold varCell; split <;> (try split) <;> simp_all
 
 /-- The words `argWords` gives one argument show its value as `ArgHolds` says, after code that
 changes only temporaries, and a slot they name was allocated. -/
@@ -553,13 +549,11 @@ theorem exclusiveApart_of_pairwise {spans : List Span}
   intro i hi j hj
   simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi,
     List.getElem?_eq_getElem hj, Option.getD_some]
+  have p := List.pairwise_iff_getElem.1 h
   rcases Nat.lt_trichotomy i j with lt | rfl | gt
-  · have := List.pairwise_iff_getElem.1 h i j hi hj lt
-    cases hx : (spans[i].exclusive || spans[j].exclusive) <;> simp_all
+  · grind
   · simp
-  · have := List.pairwise_iff_getElem.1 h j i hj hi gt
-    rw [Span.disjoint_comm]
-    cases hx : (spans[j].exclusive || spans[i].exclusive) <;> simp_all [Bool.or_comm]
+  · have := p j i hj hi gt; rw [Span.disjoint_comm]; grind
 
 /-- The spans `argSpans` finds are those of the borrow checker's spans that have a home. -/
 theorem argSpans_filterMap (width : Width) (homeOf : Path → Option PathHome) :
@@ -653,9 +647,7 @@ theorem ArgsHold.length {width : Width} {homeOf : Path → Option PathHome} :
       ArgsHold width homeOf classes tys vals ws → ws.length = (classes.map (·.wordCount)).sum
   | [], [], [], _, h => by simp_all [ArgsHold]
   | c :: _, _ :: _, _ :: _, ws, ⟨here, rest⟩ => by
-    have := here.length; have := rest.length
-    simp only [List.length_take, List.length_drop] at *
-    simp only [List.map_cons, List.sum_cons]; omega
+    have := here.length; have := rest.length; simp at *; omega
   | [], _ :: _, _, _, h | [], [], _ :: _, _, h | _ :: _, [], _, _, h
   | _ :: _, _ :: _, [], _, h => by simp [ArgsHold] at h
 
@@ -739,16 +731,14 @@ theorem copyBack_bytes (M : Memory) : ∀ (spans : List Span) (mem : Memory),
     refine ⟨by rw [copyBack, List.foldl_cons, ← copyBack, regions]; split <;> rfl, fun a => ?_⟩
     rw [copyBack, List.foldl_cons, ← copyBack, bytes]
     by_cases inRest : ∃ t ∈ rest, t.exclusive = true ∧ t.contains a = true
-    · simp only [inRest, ↓reduceIte, List.mem_cons, exists_eq_or_imp, or_true]
-    · simp only [inRest, ↓reduceIte, List.mem_cons, exists_eq_or_imp, or_false]
-      by_cases ex : s.exclusive <;> simp only [ex, ↓reduceIte, true_and, Bool.false_eq_true,
-        false_and]
+    · simp [inRest]
+    · by_cases ex : s.exclusive <;> simp only [inRest, ex, ↓reduceIte, List.mem_cons,
+        exists_eq_or_imp, or_false, true_and, Bool.false_eq_true, false_and]
       simp only [Memory.writeBytes, Memory.readBytes, Span.contains, Bool.and_eq_true,
         decide_eq_true_eq, List.length_map, List.length_range]
       split
-      · next h =>
-        simp [List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
-          Nat.add_sub_cancel' h.1]
+      · next h => simp [List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len
+          by omega), Nat.add_sub_cancel' h.1]
       · simp
 
 /-- Bytes that end below `2 ^ bits` are written at their address taken modulo `2 ^ bits`. -/

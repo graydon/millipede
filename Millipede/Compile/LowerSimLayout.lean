@@ -154,13 +154,11 @@ def runIn (width : Width) (ty : Ty) (addr : Nat) : Option (Nat × Nat) → Optio
 theorem runIn_within {width : Width} {ty : Ty} {addr lo len : Nat} {run : Option (Nat × Nat)}
     (h : runIn width ty addr run = some (lo, len)) : addr ≤ lo ∧ lo + len ≤ addr + ty.size width := by
   unfold runIn at h
-  split at h
-  · cases h; omega
-  · split at h <;> try cases h
-    split at h <;> cases h
-    simp only [Ty.size, Ty.shape]
-    rw [Nat.add_assoc, ← Nat.add_mul]
-    exact ⟨by omega, Nat.add_le_add_left (Nat.mul_le_mul_right _ ‹_›) _⟩
+  repeat' split at h
+  all_goals cases h
+  · omega
+  · have := Nat.mul_le_mul_right (Ty.size width ‹_›) ‹_ + _ ≤ _›
+    simp only [Ty.size, Ty.shape] at *; rw [Nat.add_mul] at this; omega
 
 /-- What a slice passes is a run of elements of an array. -/
 theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
@@ -175,14 +173,11 @@ theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
 /-- Two lists neither of which is a prefix of the other part ways after a common prefix. -/
 theorem parting {α : Type} [DecidableEq α] : ∀ (l₁ l₂ : List α), ¬ l₁ <+: l₂ → ¬ l₂ <+: l₁ →
     ∃ c k₁ r₁ k₂ r₂, k₁ ≠ k₂ ∧ l₁ = c ++ k₁ :: r₁ ∧ l₂ = c ++ k₂ :: r₂
-  | [], _, h, _ => absurd (List.nil_prefix) h
-  | _ :: _, [], _, h => absurd (List.nil_prefix) h
+  | [], _, h, _ | _ :: _, [], _, h => absurd (List.nil_prefix) h
   | x :: xs, y :: ys, h₁, h₂ => by
     by_cases xy : x = y
     · subst xy
-      obtain ⟨c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩ :=
-        parting xs ys (fun h => h₁ (List.cons_prefix_cons.2 ⟨rfl, h⟩))
-          (fun h => h₂ (List.cons_prefix_cons.2 ⟨rfl, h⟩))
+      obtain ⟨c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩ := parting xs ys (by simpa using h₁) (by simpa using h₂)
       exact ⟨x :: c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩
     · exact ⟨[], x, xs, y, ys, xy, rfl, rfl⟩
 

@@ -32,17 +32,14 @@ theorem freshSlots_ok {α : Type} : ∀ (l : List α) {a a' : Alloc} {ds : List 
   | x :: l, a, a', ds, h => by
     simp only [List.mapM_cons, M.bind_ok, freshSlot_ok, M.pure_ok] at h
     obtain ⟨d, a₁, ⟨rfl, rfl⟩, ds', a₂, rest, rfl, rfl⟩ := h
-    obtain ⟨rfl, rfl⟩ := freshSlots_ok l rest; refine ⟨?_, by simp; omega⟩
-    simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero, List.map_map]
-    congr 1; apply List.map_congr_left; intro i _; simp; omega
+    obtain ⟨rfl, rfl⟩ := freshSlots_ok l rest
+    simp [List.range_succ_eq_map, Function.comp_def]; grind
 
 /-- Setting slots to a list of words changes only those slots. -/
 theorem setAll_slots {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w))
     (k : Nat), k ∉ ns → (frame.setAll ns vs).slots k = frame.slots k
   | _, [], _, _, _ | _, _ :: _, [], _, _ => rfl
-  | frame, n :: ns, v :: vs, k, h => by
-    simp only [List.mem_cons, not_or] at h
-    rw [Flat.Frame.setAll, setAll_slots _ ns vs k h.2, Frame.set_slots]; simp [h.1]
+  | frame, n :: ns, v :: vs, k, h => by simp_all [Flat.Frame.setAll, setAll_slots _ ns vs k]
 
 /-- Setting distinct slots to as many words puts each word in its slot. -/
 theorem setAll_map {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)),
@@ -264,7 +261,6 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
     ∃ fst', Reaches run.flat stmt fst fst' ∧
       Inv run scope alloc { st' with world := r.world, steps := k } fst' ∧
       (∀ n, n ∉ dsts → fst'.frame.slots n = fst.frame.slots n) ∧
-      fst'.frame.dataAddr = fst.frame.dataAddr ∧ fst'.cost = fst.cost ∧
       (∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
         (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
         fst'.mem.bytes a = fst.mem.bytes a) ∧
@@ -315,8 +311,8 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
         refine key a ?_ fun S mem ex => Bool.eq_false_iff.2 fun h => notArg ⟨S, mem, ex, h⟩
         exact cond.elim .inl fun ⟨c, hc, cs, hcs, ha⟩ => (inv.cell_byte hc hcs ha).symm)
   rw [show fst'.world = r.world from rawWorld.trans rep.world] at invAfter
-  refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, by simp [fst'], rfl,
-    fun a lo hi cells => ?_, out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
+  refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, fun a lo hi cells => ?_,
+    out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
   · -- a byte of the data block below its top that lies in no cell is the caller's, and no
     -- argument's span, which lies in a cell, holds it
     rw [show fst'.mem = out.mem from rawMem]
@@ -460,7 +456,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       simp only [List.map_append, opsBV] at env
       exact ⟨raw, out, ⟨1, by simp [Flat.exec, Flat.execSimple, Flat.finishCall, env, len]⟩, len,
         answers⟩
-  obtain ⟨fst₃, reach₃, inv₃, slots₃, data₃, cost₃, bytes₃, outs, resRep, cut⟩ := call_step
+  obtain ⟨fst₃, reach₃, inv₃, slots₃, bytes₃, outs, resRep, cut⟩ := call_step
     ⟨(show Inv run low.scope a₃ st fst₂ from { fresh₂.inv inv₁ with }), by omega, convOk, by rw [fresh₂.operands below₁]; exact holds₁,
       hiddenW, fun S mem a h => by
         obtain ⟨bytes, addr, rest, hcls, hws, rfl⟩ := hiddenSpan_mem mem
