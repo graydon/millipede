@@ -39,12 +39,9 @@ theorem pathHome_cons {width : Width} {cells : List Cell} {path : Path} (cell : 
 /-! ## Where references point -/
 
 /-- Two functions agree on each element of a list, so mapping either gives the same. -/
-theorem mapM_congr {α β : Type} {f g : α → Option β} :
-    (xs : List α) → (∀ x ∈ xs, f x = g x) → xs.mapM f = xs.mapM g
-  | [], _ => rfl
-  | x :: xs, h => by
-    rw [List.mapM_cons, List.mapM_cons, h x (by simp),
-      mapM_congr xs fun y mem => h y (List.mem_cons_of_mem _ mem)]
+theorem mapM_congr {α β : Type} {f g : α → Option β} (xs : List α) (h : ∀ x ∈ xs, f x = g x) :
+    xs.mapM f = xs.mapM g := by
+  induction xs <;> simp_all [List.mapM_cons]
 
 section congr
 
@@ -78,14 +75,11 @@ theorem TyList.encodeFieldsIn_congr
     (fields : TyList) → (vs : List Val) → (offset : Nat) → allPointBelow lvl vs = true →
       TyList.encodeFieldsIn width homeOf' fields vs offset =
         TyList.encodeFieldsIn width homeOf fields vs offset
-  | .nil, _, _, _ => by simp [TyList.encodeFieldsIn]
-  | .cons t ts, vs, offset, h => by
-    cases vs with
-    | nil => simp [TyList.encodeFieldsIn]
-    | cons v rest =>
-      simp only [allPointBelow, Bool.and_eq_true] at h
-      simp only [TyList.encodeFieldsIn, Ty.encodeIn_congr agree t v h.1,
-        TyList.encodeFieldsIn_congr agree ts rest _ h.2]
+  | .nil, _, _, _ | .cons _ _, [], _, _ => by simp [TyList.encodeFieldsIn]
+  | .cons t ts, v :: rest, offset, h => by
+    simp only [allPointBelow, Bool.and_eq_true] at h
+    simp only [TyList.encodeFieldsIn, Ty.encodeIn_congr agree t v h.1,
+      TyList.encodeFieldsIn_congr agree ts rest _ h.2]
 /-- An enum payload's encoding depends only on where the paths its references name live. -/
 theorem TyList.encodeAtIn_congr (agree : ∀ path, path.root < lvl → homeOf' path = homeOf path) :
     (payloads : TyList) → (tag : Nat) → (v : Val) → pointsBelow lvl v = true →
