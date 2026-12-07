@@ -4,13 +4,11 @@ public import Millipede.Target.RV64.Toolchain
 public import Millipede.Backend.SelTarget
 
 /-!
-# What RISC-V 64 selection achieves
+# RISC-V as a target of selection
 
-`SelectCorrect.Statement` is the open claim, listed in `doc/claims/rv64.md`, that the code RISC-V
-selection gives returns to its caller as its Lin function returns, stated as
-`Backend.SelTarget.SelectCorrect` for `target`: an entry under the standard convention has
-the return address in `ra`, and a call keeps `s0` to `s11`. Its evidence is the runs of compiled
-programs on the model and under qemu.
+`target` is RISC-V under the standard convention as `Backend.SelTarget` sees it: a call leaves its return address
+in `ra` and keeps `s0` to `s11`, and the code of a function sits at an address that is a multiple of
+four. `SelProof.lean` proves `target.SelectCorrect` from `Backend.select_correct`.
 -/
 
 @[expose] public section
@@ -63,9 +61,5 @@ def target : Backend.SelTarget where
   codeAlign := 4
   assemble := assemble
   patch := Backend.patchedBytes
-
-/-- **What RISC-V selection is to achieve**, an open claim: the patched bytes of a selected and
-assembled Lin function realise its Lin meaning, provided the symbols it calls realise theirs. -/
-def SelectCorrect.Statement : Prop := target.SelectCorrect
 
 end Millipede.RV64

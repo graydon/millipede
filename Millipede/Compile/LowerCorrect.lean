@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.Lower
-public import Millipede.Compile.Borrow
+public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.FlatSem
 
 /-!
@@ -23,7 +23,9 @@ the little-endian number of its bytes, and only those bytes of an argument word 
 C caller leaves the bytes above a narrow argument unspecified. A result of at most two words is
 its bytes read as one or two such numbers, zero above the bytes, which is how a lowered function
 returns it, while a C function's result counts only by its bytes, which `RealisesC` says. A wider
-result is written through the hidden pointer, the first argument word.
+result is written through the hidden pointer, the first argument word. The memory a reference, a
+slice or the hidden pointer passes ends below `2 ^ bits`, as every address of the machine does, so
+the code's address arithmetic never wraps.
 
 What a call may change is fixed too. A function's data block is a region of memory that exists from
 its entry to its return, placed by the stack oracle in the free stack, a set of addresses that no
@@ -95,14 +97,16 @@ def paramView (width : Width) (mem : Memory) (cls : ParamClass) (ty : Ty) (v : V
   | .ref, .ref exclusive target, [addr] =>
     match target.encode width v with
     | some bytes =>
-      ⟨holdsBytes mem addr bytes exclusive, some ⟨addr, bytes.length, exclusive⟩⟩
+      ⟨holdsBytes mem addr bytes exclusive && decide (addr + bytes.length ≤ 2 ^ width.bits),
+       some ⟨addr, bytes.length, exclusive⟩⟩
     | none => ⟨false, none⟩
   | .slice, .slice exclusive elem, [addr, len] =>
     match v with
     | .agg elems =>
       match (Ty.arr elem elems.length).encode width v with
       | some bytes =>
-        ⟨len == elems.length && holdsBytes mem addr bytes exclusive,
+        ⟨len == elems.length && holdsBytes mem addr bytes exclusive &&
+           decide (addr + bytes.length ≤ 2 ^ width.bits),
          some ⟨addr, bytes.length, exclusive⟩⟩
       | none => ⟨false, none⟩
     | _ => ⟨false, none⟩
@@ -162,7 +166,7 @@ def callView (width : Width) (sig : Sig) (conv : Convention) (vals : List Val) (
   let args := argsView width mem conv.params sig.params vals (paramWords conv words)
   let hidden := (hiddenSpan conv words).toList
   let hiddenOk := match hidden with
-    | [span] => mem.writable span.addr span.len
+    | [span] => mem.writable span.addr span.len && decide (span.addr + span.len ≤ 2 ^ width.bits)
     | _ => true
   let spans := args.spans ++ hidden
   ⟨words.length == conv.argWords && args.represents && hiddenOk && exclusiveApart spans, spans⟩
@@ -340,21 +344,19 @@ where
 
 /-- The target's model of a system call agrees with Core's view of it: for every argument words
 the lowered call passes, the input buffers are the shared byte slices in order, at their address
-and length words, and the output buffer is the only exclusive byte slice, if there is one. This
-is a fact about the trusted system-call model, checked per system call the function makes. -/
+and length words, the output buffer is the only exclusive byte slice, if there is one, and the
+call writes no other buffer. This is a fact about the trusted system-call model, checked per
+system call the function makes. -/
 def SyscallAgrees (width : Width) (spec : SyscallSpec) (number : Nat) (sig : Sig) : Prop :=
   ∀ conv, Convention.ofSig width sig = .ok conv → ∀ words : List Nat,
     words.length = conv.argWords →
-    let slots : List (Nat × Bool) := (sig.params.zip conv.params).foldl
-      (fun acc (ty, cls) =>
-        (acc.1 ++ (match ty with
-          | .slice exclusive _ => [(acc.2, exclusive)]
-          | _ => []), acc.2 + cls.wordCount)) ([], 0) |>.1
+    let slots := sliceSlots 0 sig.params conv.params
     let buffers := spec.buffers number words
     buffers.inputs.map (fun b => (b.addrArg, b.len)) =
         (slots.filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
       buffers.output.toList.map (fun b => (b.addrArg, b.len)) =
-        (slots.filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0))
+        (slots.filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
+      buffers.outputs = []
 
 /-- What `Lower.Statement` assumes of one lowered function: where its data block lies and what
 its callees and system calls do. This is proof-only evidence. -/
@@ -364,9 +366,11 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
   sameWidth : core.width = width
   /-- the Flat oracle is the Core oracle -/
   sameOracle : flat.oracle = core.oracle
-  /-- the data block is aligned and lies in the free stack -/
+  /-- the data block is aligned, lies in the free stack and ends below `2 ^ bits`, as every
+  address of the machine does -/
   placed : dataAddr % flatFn.dataAlign = 0 ∧
-    ∀ a, dataAddr ≤ a → a < dataAddr + flatFn.dataBytes → free a = true
+    (∀ a, dataAddr ≤ a → a < dataAddr + flatFn.dataBytes → free a = true) ∧
+    dataAddr + flatFn.dataBytes ≤ 2 ^ width.bits
   /-- the callees realise their Core meanings, with the free stack outside this data block -/
   callees : EnvRealises width
     (fun a => free a && !(dataAddr ≤ a && a < dataAddr + flatFn.dataBytes))
@@ -383,6 +387,11 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
     SyscallAgrees width flat.syscalls number sig
   /-- the function passes the checks, with its callees' signatures as it calls them -/
   checked : Check.fn width (callSites f.body) f = .ok () ∧ Borrow.fn width f = .ok ()
+  /-- the functions the body calls give back no reference when passed none, as their
+  declarations say; the borrow checker's guarantee rests on it -/
+  calleesRefFree : ∀ sym ∈ f.body.callees, ∀ passed world r,
+    (∀ v ∈ passed, Borrow.NoAlias.refFree v = true) → core.env sym passed world = some r →
+      Borrow.NoAlias.refFree r.result = true ∧ ∀ v ∈ r.finals, Borrow.NoAlias.refFree v = true
 
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
@@ -393,5 +402,34 @@ def Statement : Prop :=
     lowerFn width f = .ok flatFn →
     Premises width core flat f flatFn dataAddr free →
     Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr)
+
+/-- Arguments that words and memory represent hold no reference, because each has an
+encoding. -/
+theorem argsView_refFree {width : Width} {mem : Memory} :
+    ∀ {classes : List ParamClass} {tys : List Ty} {vals : List Val} {words : List Nat},
+      (argsView width mem classes tys vals words).represents = true →
+      ∀ v ∈ vals, Borrow.NoAlias.refFree v = true
+  | [], [], [], [], _ | [], [], [], _ :: _, _ => by simp
+  | cls :: classes, ty :: tys, v :: vals, words, h => by
+    simp only [argsView, Bool.and_eq_true] at h
+    refine List.forall_mem_cons.mpr ⟨?_, argsView_refFree h.2⟩
+    have here := h.1
+    unfold paramView at here
+    split at here
+    · simp only [beq_iff_eq] at here; subst here; rfl
+    all_goals (repeat' split at here) <;>
+      first
+      | exact Borrow.NoAlias.encode_refFree _ _ _ _ (by assumption)
+      | cases here
+  | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h
+  | _ :: _, _ :: _, [], _, h => by simp [argsView] at h
+
+/-- The arguments of a call that its words and memory represent hold no reference. -/
+theorem callView_refFree {width : Width} {sig : Sig} {conv : Convention} {vals : List Val}
+    {words : List Nat} {mem : Memory}
+    (represents : (callView width sig conv vals words mem).represents = true) :
+    ∀ v ∈ vals, Borrow.NoAlias.refFree v = true := by
+  simp only [callView, Bool.and_eq_true] at represents
+  exact argsView_refFree represents.1.1.2
 
 end Millipede.Lower

@@ -4,13 +4,11 @@ public import Millipede.Target.A64.Toolchain
 public import Millipede.Backend.SelTarget
 
 /-!
-# What AArch64 selection achieves
+# AArch64 as a target of selection
 
-`SelectCorrect.Statement` is the open claim, listed in `doc/claims/a64.md`, that the code AArch64
-selection gives returns to its caller as its Lin function returns, stated as
-`Backend.SelTarget.SelectCorrect` for `target`: an entry under AAPCS64 has the return
-address in `x30`, and a call keeps `x19` to `x29`. Its evidence is the runs of compiled programs
-on the model and under qemu.
+`target` is AArch64 under AAPCS64 as `Backend.SelTarget` sees it: a call leaves its return address
+in `x30` and keeps `x19` to `x29`, and the code of a function sits at an address that is a multiple of
+four. `SelProof.lean` proves `target.SelectCorrect` from `Backend.select_correct`.
 -/
 
 @[expose] public section
@@ -62,9 +60,5 @@ abbrev target : Backend.SelTarget where
   codeAlign := 4
   assemble := assemble
   patch := Backend.patchedBytes
-
-/-- **What AArch64 selection is to achieve**, an open claim: the patched bytes of a selected and
-assembled Lin function realise its Lin meaning, provided the symbols it calls realise theirs. -/
-def SelectCorrect.Statement : Prop := target.SelectCorrect
 
 end Millipede.A64

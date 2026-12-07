@@ -327,7 +327,7 @@ theorem entry_view {t : SelTarget} {frameAt : t.FrameAt} {frame : Frame t.Reg}
     obtain ⟨r, hr, contains⟩ := h
     rcases List.mem_cons.mp hr with rfl | hr
     · have data := inBlock a contains
-      exact ⟨readable_of_writable (dataIn a data).2, by simp [FrameAt.hidden, (dataIn a data).1, data]⟩
+      exact ⟨Memory.readable_of_writable (dataIn a data).2, by simp [FrameAt.hidden, (dataIn a data).1, data]⟩
     · obtain ⟨machReadable, notHidden⟩ := view.readable a (readable_one.mpr ⟨r, hr, contains⟩)
       simp only [Bool.or_eq_false_iff] at notHidden
       exact ⟨by rw [(access _ _).1]; exact machReadable, by simp [FrameAt.hidden, notHidden]⟩

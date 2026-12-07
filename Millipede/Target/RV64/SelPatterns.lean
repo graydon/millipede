@@ -289,7 +289,7 @@ theorem loadWord_writeNat {mem : Memory} {addr : Nat} (value : BitVec 64)
   have readable : (mem.writeNat addr 8 value.toNat).readable addr 8 = true := by
     rw [(SelTarget.access_of_regions (mem := mem) (mem' := mem.writeNat addr 8 value.toNat)
       rfl _ _).1]
-    exact SelTarget.readable_of_writable writable
+    exact Memory.readable_of_writable writable
   simp only [loadWord, readable, ite_true, Option.some.injEq]
   rw [readNat_of_bytes _ _ _ value.toNat fun i lt => by rw [SelTarget.writeNat_bytes]; simp [lt]]
   apply BitVec.eq_of_toNat_eq; simp; omega

@@ -192,7 +192,7 @@ theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
 theorem loadWord_writeNat {mem : Memory} {addr : Nat} (writable : mem.writable addr 8 = true)
     (value : BitVec 64) : loadWord 64 (mem.writeNat addr 8 value.toNat) 8 addr = some value := by
   have readable : (mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
-    SelTarget.readable_of_writable writable
+    Memory.readable_of_writable writable
   have read : (mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
     rw [readNat_of_bytes _ addr 8 value.toNat fun i lt => by rw [SelTarget.writeNat_bytes]; simp [lt]]
     exact Nat.mod_eq_of_lt (by have := value.isLt; simpa using this)

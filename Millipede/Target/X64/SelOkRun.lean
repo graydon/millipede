@@ -188,7 +188,7 @@ theorem loadAt_stored (state : MachState) {addr : Nat} (value : BitVec 64)
     simp [Memory.readNat, Memory.writeNat, Memory.writeBytes, Memory.natBytes, List.range_succ]
     omega
   have readable : (state.mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
-    SelTarget.readable_of_writable writable
+    Memory.readable_of_writable writable
   simp [MachState.loadAt, loadWord, stored, read, readable, MachState.anyUndef, MachState.markBytes]
   omega
 

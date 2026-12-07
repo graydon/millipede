@@ -82,15 +82,6 @@ theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
     have := writable_iff.mp writable (at_ + i - addr) (by omega)
     rwa [show addr + (at_ + i - addr) = at_ + i by omega] at this
 
-/-- A writable run is readable. -/
-theorem readable_of_writable {mem : Memory} {addr count : Nat}
-    (writable : mem.writable addr count = true) : mem.readable addr count = true := by
-  simp only [Memory.writable, Memory.readable, List.all_eq_true, List.any_eq_true,
-    Bool.and_eq_true] at writable ⊢
-  intro i lt
-  obtain ⟨region, member, -, contains⟩ := writable i lt
-  exact ⟨region, member, contains⟩
-
 /-- A store succeeds exactly at writable bytes, and writes the word's bytes. -/
 theorem storeWord_some {mem mem' : Memory} {count addr : Nat} {value : BitVec 64} :
     storeWord mem count addr value = some mem' ↔
@@ -138,7 +129,7 @@ theorem MemView.visibleOfWritable {linMem machMem : Memory} {hidden : Nat → Bo
     (high : a < addr + count) : hidden a = false := by
   have := writable_iff.mp writable (a - addr) (by omega)
   rw [show addr + (a - addr) = a by omega] at this
-  exact (view.readable a (by simpa using readable_of_writable this)).2
+  exact (view.readable a (by simpa using Memory.readable_of_writable this)).2
 
 /-! ## What code writes -/
 

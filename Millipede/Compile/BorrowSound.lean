@@ -230,11 +230,10 @@ def Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val) (world : World),
     Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world, visit.sound ctx.width
 
-/-- Whether a visit of a `let` that finishes normally gives a value that points below the
-`let`'s own cell, so that it holds no reference to the variable the `let` drops. -/
-def Visit.letBelow (ctx : Ctx) (visit : Visit) : Prop :=
-  ∀ ty bound body w st', visit.exp = .letIn ty bound body →
-    visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
-      pointsBelow visit.state.cells.length w = true
+/-- Whether a visit that finishes normally gives a value that points below the cells of its
+state, so that it holds no reference to a variable that a `let` or a `match` arm drops. -/
+def Visit.valueBelow (ctx : Ctx) (visit : Visit) : Prop :=
+  ∀ w st', visit.exp.eval ctx visit.state = some ⟨.normal w, st'⟩ →
+    pointsBelow visit.state.cells.length w = true
 
 end Millipede.Borrow.NoAlias
