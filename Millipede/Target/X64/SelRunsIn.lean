@@ -185,18 +185,6 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
     obtain ⟨_, hpushed, rfl⟩ := hexec
     exact (MemKept.of_pushOpt hpushed).1
 
-/-- A run of the machine keeps the code. -/
-theorem MemKept.of_stepN {env : MachEnv} :
-    ∀ (steps : Nat) {state next : MachState}, stepN env steps state = some next →
-      MemKept state.mem next.mem
-  | 0, _, _, hrun => by
-    simp only [stepN, Option.some.injEq] at hrun
-    exact hrun ▸ SelTarget.MemKept.refl _
-  | steps + 1, state, _, hrun => by
-    simp only [stepN, Option.bind_eq_some_iff] at hrun
-    obtain ⟨middle, hstep, hrest⟩ := hrun
-    exact (MemKept.of_step hstep).trans (MemKept.of_stepN steps hrest)
-
 /-- Code placed in memory stays placed when the memory keeps the code. -/
 theorem CodeIn.of_kept {env : MachEnv} {mem mem' : Memory} {code : List CodePiece}
     (hcode : CodeIn env mem code) (hkept : MemKept mem mem') : CodeIn env mem' code := by
@@ -238,39 +226,6 @@ theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (B
 theorem execPlain_exitStatus {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) : next.exitStatus = state.exitStatus :=
   (MemKept.of_execPlain hexec).2
-
-/-- `stepCode` does not read `rip`, and leaves it as it was. -/
-theorem stepCode_withRip (code : List Instr) (pc : Nat) (state : MachState) (rip : BitVec 64) :
-    stepCode code pc { state with rip } =
-      (stepCode code pc state).map fun next => { next with state := { next.state with rip } } := by
-  unfold stepCode
-  split
-  any_goals (simp only [Option.map_map]; rfl)
-  · cases Cond.eval _ state.flags
-    · rfl
-    · simp only [Option.bind_some]; split <;> (try simp only [Option.map_map]) <;> rfl
-  · rename_i instr _ _ _ hret _
-    rw [execPlain_withRip, execPlain_rip state rip state.rip instr hret,
-      execPlain_rip state state.rip rip instr hret]
-    simp only [Option.map_map]
-    rfl
-
-/-- `stepCode` keeps the exit status. -/
-theorem stepCode_exitStatus {code : List Instr} {pc : Nat} {state : MachState} {next : CodeStep}
-    (hstep : stepCode code pc state = some next) : next.state.exitStatus = state.exitStatus := by
-  unfold stepCode at hstep
-  split at hstep
-  any_goals (cases hstep; done)
-  any_goals (cases hstep; rfl)
-  · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
-  · cases hholds : Cond.eval _ state.flags <;> rw [hholds] at hstep
-    · cases hstep
-    · simp only [Option.bind_some] at hstep
-      split at hstep
-      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
-      · cases hstep; rfl
-  · obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    exact execPlain_exitStatus hafter
 
 /-- A run of at most one step whose two states have `rsp` in bounds keeps it in bounds. -/
 theorem RspWithin.upToOne {env : MachEnv} {state next : MachState} {steps low high : Nat}

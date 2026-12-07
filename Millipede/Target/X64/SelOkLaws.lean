@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.X64.Target
-public import Millipede.Target.X64.CallEntry
+public import Millipede.Target.X64.SelRunsIn
 public import Millipede.Backend.SelRuns
 
 /-!
@@ -191,4 +191,30 @@ theorem laws : target.Laws where
   -- how the target sees control
   ctl_label _ := rfl; ctl_jmp _ := rfl; ctl_call _ := rfl; ctl_trap := rfl; ctl_ret := rfl
 
-end Millipede.X64.Sel
+end Sel
+
+/-! ## Runs of the machine and of `stepCode`, through the target's laws -/
+
+/-- A run of the machine keeps the code. -/
+theorem MemKept.of_stepN {env : MachEnv} (steps : Nat) {state next : MachState}
+    (hrun : stepN env steps state = some next) : MemKept state.mem next.mem :=
+  Backend.SelTarget.MemKept.of_stepN Sel.laws steps ((Sel.stepN_eq env steps state).symm.trans hrun)
+
+/-- `stepCode` keeps the exit status. -/
+theorem stepCode_exitStatus {code : List Instr} {pc : Nat} {state : MachState} {next : CodeStep}
+    (hstep : stepCode code pc state = some next) : next.state.exitStatus = state.exitStatus :=
+  Backend.SelTarget.stepCode_exitStatus Sel.laws (next := ⟨next.pc, next.state⟩)
+    ((Sel.stepCode_eq code pc state).trans (by rw [hstep]; rfl))
+
+/-- `stepCode` does not read `rip`, and leaves it as it was. -/
+theorem stepCode_withRip (code : List Instr) (pc : Nat) (state : MachState) (rip : BitVec 64) :
+    stepCode code pc { state with rip } =
+      (stepCode code pc state).map fun next => { next with state := { next.state with rip } } := by
+  have h := (Sel.stepCode_eq code pc { state with rip }).symm.trans
+    ((Backend.SelTarget.stepCode_withPc Sel.laws code pc state rip).trans
+      (congrArg _ (Sel.stepCode_eq code pc state)))
+  revert h
+  cases stepCode code pc { state with rip } <;> cases stepCode code pc state <;> simp
+  rename_i a b; cases a; cases b; intro h; cases h; rfl
+
+end Millipede.X64

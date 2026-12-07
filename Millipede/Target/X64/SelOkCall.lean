@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.X64.SelOkPieces
+public import Millipede.Backend.SelSyscall
 
 /-!
 # x86-64's calls and returns for generic selection
@@ -10,7 +11,7 @@ names for x86-64, each one machine step at an assembled instruction. A `ret` ask
 relocation, so `step_at` runs it. A `call` does, and `callAt_step` reads it with `X64.call_step`:
 the machine calls the C function whose entry is at the symbol's address, or pushes the return
 address and jumps there. `ccall_step` reads the arguments with `callC_args` and
-Lin's view of the buffers with `view_buffers`.
+Lin's view of the buffers with `SelTarget.view_buffers`.
 -/
 
 @[expose] public section
@@ -146,24 +147,6 @@ theorem writeBuffers_eq (args : List Nat) :
     simp only [MachState.markBytes]
     split <;> simp [h]
 
-/-- The buffers of a call accessible in Lin's view of memory are accessible on the machine, and
-its input buffers hold the machine's bytes. -/
-theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
-    (view : MemView linMem machMem hidden) {buffers : SyscallBuffers} {args : List Nat}
-    (access : buffers.accessible args linMem = true) :
-    buffers.accessible args machMem = true ∧
-      (buffers.inputs.flatMap fun buf => machMem.readBytes (buf.addr args) buf.len) =
-        buffers.inputs.flatMap fun buf => linMem.readBytes (buf.addr args) buf.len := by
-  simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access ⊢
-  refine ⟨⟨fun buf hbuf => SelTarget.readable_iff.mpr fun i lt => (view.readable _
-      (SelTarget.readable_iff.mp (access.1 buf hbuf) i lt)).1, fun buf hbuf =>
-    SelTarget.writable_iff.mpr fun i lt => view.writable _
-      (SelTarget.writable_iff.mp (access.2 buf hbuf) i lt)⟩,
-    congrArg List.flatten (List.map_congr_left fun buf hbuf => ?_)⟩
-  simp only [Memory.readBytes]
-  exact List.map_congr_left fun i hi => view.agree _ (view.readable _
-    (SelTarget.readable_iff.mp (access.1 buf hbuf) i (by simpa using hi))).2
-
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
     (argsAt : target.ArgsAt state sp args) :
@@ -219,7 +202,7 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
   simp only [callC, hsp, ← count, regs, stack, push_eq _ hsp writable, Option.bind_eq_bind,
     Option.bind_some, List.take_append_drop]
   -- the machine's checks pass, and it reads the bytes Lin reads
-  obtain ⟨machAccess, inputs⟩ := view_buffers view access
+  obtain ⟨machAccess, inputs⟩ := SelTarget.view_buffers view access
   simp only [show (sp.toNat % 16 != 0) = false by simp [aligned], machAccess, inputs,
     show ∀ words, (entry.buffers words).definedIn words state = true by
       simp [SyscallBuffers.definedIn, MachState.anyUndef, defined],

@@ -2,6 +2,7 @@ module
 
 public import Millipede.Target.X64.SelectCorrect
 public import Millipede.Target.X64.AsmLayout
+public import Millipede.Backend.FixedAsmRuns
 
 /-!
 # Assembled bytes run as their instructions
@@ -145,14 +146,6 @@ theorem stepCode_plain (code : List Instr) (pc : Nat) (state : MachState) (instr
       (execPlain state state.rip instr).map fun next => { pc := pc + 1, state := next } := by
   cases instr <;> simp_all [Instr.isPlainStep, stepCode]
 
-/-- An address plus the difference of two offsets from it is the other offset. -/
-theorem ofNat_add_ofInt_sub (base offset target : Nat) :
-    BitVec.ofNat 64 (base + offset) + BitVec.ofInt 64 ((target : Int) - offset) =
-      BitVec.ofNat 64 (base + target) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
-  omega
-
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_get (code : List Instr) (label target : Nat)
     (h : labelIndex code label = some target) : code[target]? = some (.label label) := by
@@ -253,5 +246,24 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
         simp only [exec, hholds, hrip, ofNat_add_ofInt_sub]
         rfl
     all_goals simp [stepCode, hget, execPlain] at hstep
+
+/-- A fold that succeeds applies its step successfully to every element, at some point. -/
+theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
+    ∀ (xs : List α) (init result : β), xs.foldlM f init = some result → ∀ x ∈ xs,
+      ∃ b out, f b x = some out
+  | [], _, _, _, _, hx => by cases hx
+  | y :: rest, init, result, h, x, hx => by
+    cases hy : f init y <;> simp [hy] at h
+    rcases List.mem_cons.mp hx with rfl | e
+    · exact ⟨init, _, hy⟩
+    · exact foldlM_some_mem f rest _ result h x e
+
+/-- The relocation of a `call` of an assembled function patches the field after its opcode. -/
+theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
+    {index : Nat} {sym : String} (hget : instrs[index]? = some (.call sym)) :
+    { offset := asm.offsets.getD index 0 + 1, symbol := sym, kind := .pc32, addend := -4 } ∈
+      asm.relocs := by
+  rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
+  exact ⟨(.call sym, index), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt]⟩
 
 end Millipede.X64

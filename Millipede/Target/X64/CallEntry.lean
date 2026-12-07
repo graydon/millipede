@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.SelRunsIn
+public import Millipede.Target.X64.SelOkLaws
 public import Millipede.Target.X64.MachLemmas
 
 /-!
@@ -61,25 +61,6 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
 /-- The little-endian bytes of a number are its four low bytes as the encoder writes them. -/
 theorem natBytes_four (value : Nat) : Memory.natBytes value 4 = leBytes 4 value := by
   simp [Memory.natBytes, leBytes, List.range_succ, Nat.div_div_eq_div_mul]
-
-/-- A fold that succeeds applies its step successfully to every element, at some point. -/
-theorem foldlM_some_mem {α β : Type} (f : β → α → Option β) :
-    ∀ (xs : List α) (init result : β), xs.foldlM f init = some result → ∀ x ∈ xs,
-      ∃ b out, f b x = some out
-  | [], _, _, _, _, hx => by cases hx
-  | y :: rest, init, result, h, x, hx => by
-    cases hy : f init y <;> simp [hy] at h
-    rcases List.mem_cons.mp hx with rfl | e
-    · exact ⟨init, _, hy⟩
-    · exact foldlM_some_mem f rest _ result h x e
-
-/-- The relocation of a `call` of an assembled function patches the field after its opcode. -/
-theorem AsmOut.Layout.call_reloc {asm : AsmOut} {instrs : List Instr} (layout : asm.Layout instrs)
-    {index : Nat} {sym : String} (hget : instrs[index]? = some (.call sym)) :
-    { offset := asm.offsets.getD index 0 + 1, symbol := sym, kind := .pc32, addend := -4 } ∈
-      asm.relocs := by
-  rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
-  exact ⟨(.call sym, index), List.mem_zipIdx_iff_getElem?.mpr hget, by simp [relocAt]⟩
 
 /-- **The machine runs a patched `call` as a call of its symbol's address.** At the offset of a
 `call` of a symbol that the placement gives an address, the machine decodes the patched bytes as
@@ -329,8 +310,6 @@ theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat
 theorem callRel_target (codeBase off addr : Nat) :
     BitVec.ofNat 64 (codeBase + off) + BitVec.ofInt 64 ((addr : Int) - (codeBase + off)) =
       BitVec.ofNat 64 addr := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofInt]
-  omega
+  simpa using ofNat_add_ofInt_sub 0 (codeBase + off) addr
 
 end Millipede.X64

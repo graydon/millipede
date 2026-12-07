@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.SelOkLaws
+public import Millipede.Target.X64.CallEntry
 public import Millipede.Backend.SelMem
 
 /-!
