@@ -564,29 +564,27 @@ theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w}
     have : m ≠ n := fun eq => out (eq ▸ mem)
     simp only [Frame.set_slots, this, ite_false]; exact h.2 m out⟩
 
-/-- The pieces of `count` bytes from offset `start` of a copy, read and written through address
-slots plus offsets by way of slot `temp`. This is data. -/
-structure PiecesRun where
-  /-- the slot the bytes pass through -/
-  temp : Nat
+/-- The slots and offsets `copyBytes` copies between: the source address is in slot `src` plus
+`srcOffset`, and the destination address in slot `dst` plus `dstOffset`. This is data. -/
+structure CopySlots where
   /-- the slot of the source address -/
-  srcBase : Nat
+  src : Nat
   /-- the offset from it -/
   srcOffset : Nat
   /-- the slot of the destination address -/
-  dstBase : Nat
+  dst : Nat
   /-- the offset from it -/
   dstOffset : Nat
+
+/-- The pieces of `count` bytes from offset `start` of a copy between the address slots plus
+offsets of `CopySlots`, by way of slot `temp`. This is data. -/
+structure PiecesRun extends CopySlots where
+  /-- the slot the bytes pass through -/
+  temp : Nat
   /-- where the pieces start in the run -/
   start : Nat
   /-- the number of bytes they cover -/
   count : Nat
-
-/-- The code of a run of pieces, as `copyBytes` writes it. -/
-def PiecesRun.code (r : PiecesRun) : List Flat.Stmt :=
-  (pieces r.count).flatMap fun x =>
-    [.load r.temp x.2 (.slot r.srcBase) (r.srcOffset + x.1),
-     .store x.2 (.slot r.dstBase) (r.dstOffset + x.1) (.slot r.temp)]
 
 /-- What a run of pieces needs of the state it runs from: the bytes before it are copied and its
 address slots hold the run's addresses at its start. This is proof-only evidence. -/
@@ -601,19 +599,21 @@ structure PiecesRun.Ready {w : Nat} (copy : ByteCopy) (r : PiecesRun) (st : Flat
   /-- the bytes before them are copied -/
   mem : st.mem = copy.after r.start
   /-- the source address -/
-  srcAt : 0 < r.count → (st.frame.slots r.srcBase).toNat + r.srcOffset = copy.src + r.start
+  srcAt : 0 < r.count → (st.frame.slots r.src).toNat + r.srcOffset = copy.src + r.start
   /-- the destination address -/
-  dstAt : 0 < r.count → (st.frame.slots r.dstBase).toNat + r.dstOffset = copy.dst + r.start
+  dstAt : 0 < r.count → (st.frame.slots r.dst).toNat + r.dstOffset = copy.dst + r.start
   /-- the source's address slot is not the temporary -/
-  srcApart : r.srcBase ≠ r.temp
+  srcApart : r.src ≠ r.temp
   /-- the destination's address slot is not the temporary -/
-  dstApart : r.dstBase ≠ r.temp
+  dstApart : r.dst ≠ r.temp
 
 /-- A run of pieces copies its bytes and changes only its temporary slot. Each piece loads the
 next bytes of the source, which the copy has not written, and stores them at the destination. -/
 theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
     (ready : r.Ready copy st) :
-    ∃ frame', Reaches ctx (seqs r.code) st
+    ∃ frame', Reaches ctx (seqs ((pieces r.count).flatMap fun x =>
+      [.load r.temp x.2 (.slot r.src) (r.srcOffset + x.1),
+        .store x.2 (.slot r.dst) (r.dstOffset + x.1) (.slot r.temp)])) st
       { st with frame := frame', mem := copy.after (r.start + r.count) } ∧
       SameBut [r.temp] st.frame frame' := by
   obtain ⟨bits, ⟨srcFits, dstFits, readable, writable, apart⟩, inside, mem, srcAt, dstAt, srcApart,
@@ -621,17 +621,17 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
   subst bits
   -- after the pieces up to offset `c`, the first `start + c` bytes are copied
   obtain ⟨st', run, stMem, world, cost, same⟩ := Reaches.pieces (ctx := ctx) (size := r.count)
-    (fun x => [.load r.temp x.2 (.slot r.srcBase) (r.srcOffset + x.1),
-      .store x.2 (.slot r.dstBase) (r.dstOffset + x.1) (.slot r.temp)])
+    (fun x => [.load r.temp x.2 (.slot r.src) (r.srcOffset + x.1),
+      .store x.2 (.slot r.dst) (r.dstOffset + x.1) (.slot r.temp)])
     (fun c st' => st'.mem = copy.after (r.start + c) ∧ st'.world = st.world ∧
       st'.cost = st.cost ∧ SameBut [r.temp] st.frame st'.frame)
     (fun o width mid within ⟨midMem, world, cost, same⟩ => by
       have widthPos := Width.bytes_pos width
       have := srcAt (by omega); have := dstAt (by omega)
       have pow : (256 : Nat) ^ width.bytes ≤ 2 ^ 64 := by cases width <;> simp [Flat.Width.bytes]
-      have srcSame : mid.frame.slots r.srcBase = st.frame.slots r.srcBase :=
+      have srcSame : mid.frame.slots r.src = st.frame.slots r.src :=
         same.2 _ (by simp [srcApart])
-      have dstSame : mid.frame.slots r.dstBase = st.frame.slots r.dstBase :=
+      have dstSame : mid.frame.slots r.dst = st.frame.slots r.dst :=
         same.2 _ (by simp [dstApart])
       -- the source bytes are not among those the copy has written
       have bytesLen := readBytes_length copy.mem (copy.src + (r.start + o)) width.bytes
@@ -640,7 +640,7 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
         rw [midMem, ByteCopy.after, readBytes_writeBytes_apart _ _ (by
           rw [readBytes_length]; rcases apart with h | h | h <;> omega)]
       have loaded := Reaches.load (ctx := ctx) (st := mid) (dst := r.temp) (width := width)
-        (base := .slot r.srcBase) (offset := r.srcOffset + o) (addr := copy.src + (r.start + o))
+        (base := .slot r.src) (offset := r.srcOffset + o) (addr := copy.src + (r.start + o))
         (by rw [Flat.Operand.eval, srcSame]
             exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
         (by rw [midMem]; simpa [ByteCopy.after, Nat.add_assoc] using
@@ -650,7 +650,7 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
       let word : Word 64 := BitVec.ofNat 64 (mid.mem.readNat (copy.src + (r.start + o)) width.bytes)
       have stored := Reaches.store (ctx := ctx)
         (st := { mid with frame := mid.frame.set r.temp word })
-        (width := width) (base := .slot r.dstBase) (src := .slot r.temp)
+        (width := width) (base := .slot r.dst) (src := .slot r.temp)
         (offset := r.dstOffset + o) (addr := copy.dst + (r.start + o))
         (by simp only [Flat.Operand.eval, Frame.set_slots, dstApart, ite_false, dstSame]
             exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
@@ -819,18 +819,6 @@ theorem WordLoop.reaches {c : WordLoop} {temps : List Nat} {memAt : Nat → Memo
 
 /-! ## `copyBytes` -/
 
-/-- The slots and offsets `copyBytes` copies between: the source address is in slot `src` plus
-`srcOffset`, and the destination address in slot `dst` plus `dstOffset`. This is data. -/
-structure CopySlots where
-  /-- the slot of the source address -/
-  src : Nat
-  /-- the offset from it -/
-  srcOffset : Nat
-  /-- the slot of the destination address -/
-  dst : Nat
-  /-- the offset from it -/
-  dstOffset : Nat
-
 /-- What `copyBytes` needs of the state it runs from. This is proof-only evidence. -/
 structure CopySlots.Ready {w : Nat} (alloc : Alloc) (st : Flat.State w) (slots : CopySlots)
     (copy : ByteCopy) : Prop where
@@ -865,7 +853,7 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
   · -- a short run is copied piece by piece
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     obtain ⟨frame', run, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy)
-      (r := ⟨alloc.nextSlot, slots.src, slots.srcOffset, slots.dst, slots.dstOffset, 0, copy.size⟩)
+      (r := ⟨slots, alloc.nextSlot, 0, copy.size⟩)
       (st := st) ⟨rfl, ok, by simp, by simp [mem, ByteCopy.after_zero], fun _ => by simpa using srcAt,
         fun _ => by simpa using dstAt, srcT, dstT⟩
     refine ⟨_, run, fun n lt => ?_, same.1, by simp, rfl, rfl⟩
@@ -898,15 +886,12 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
       have dst := at_.addrs (N + 1 + 1) (by simp [c])
       rw [s₂] at src; rw [d₂] at dst
       obtain ⟨frame', copied, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy) (st := s)
-        (r := ⟨N, N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset, 8 * i, 8⟩)
+        (r := ⟨⟨N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset⟩, N, 8 * i, 8⟩)
         ⟨rfl, ok, by dsimp only; omega, at_.mem,
           fun _ => by dsimp only; rw [src, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
           fun _ => by dsimp only; rw [dst, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
           by dsimp only; omega, by dsimp only; omega⟩
-      rw [show PiecesRun.code _ = [.load N .w8 (.slot (N + 1)) slots.srcOffset,
-        .store .w8 (.slot (N + 1 + 1)) slots.dstOffset (.slot N)] by
-          simp [PiecesRun.code, pieces]] at copied
-      exact ⟨frame', by simpa [Nat.mul_add] using copied, same⟩
+      exact ⟨frame', by simpa [pieces, Nat.mul_add] using copied, same⟩
     obtain ⟨st₄, looped, at_⟩ := WordLoop.reaches ready (by simp [st₂, mem, ByteCopy.after_zero])
     have head := Reaches.seqs_append (ys := [_]) moved looped
     obtain ⟨mem₄, world₄, cost₄, addrs₄, -, same₄⟩ := at_
@@ -919,7 +904,7 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
       simp [st₂, frame₂, show n ≠ N + 1 by omega, show n ≠ N + 1 + 1 by omega]
     -- the bytes left over are copied piece by piece
     obtain ⟨frame', tail, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy)
-      (r := ⟨N, N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset, 8 * (copy.size / 8),
+      (r := ⟨⟨N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset⟩, N, 8 * (copy.size / 8),
         copy.size % 8⟩) (st := st₄)
       ⟨rfl, ok, by dsimp only; omega, mem₄, fun pos => by
         dsimp only at pos ⊢; rw [src₄, s₂, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
