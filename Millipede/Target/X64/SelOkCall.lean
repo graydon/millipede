@@ -42,18 +42,6 @@ theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (
 
 /-! ## The bytes of a patched call -/
 
-/-- A patch keeps the length and every byte outside its field. -/
-theorem patchStep_keeps (placement : Placement) :
-    ∀ bytes reloc out, patchStep placement bytes reloc = some out →
-      reloc.offset + 4 ≤ bytes.length → out.length = bytes.length ∧
-        ∀ p, p < reloc.offset ∨ reloc.offset + 4 ≤ p → out[p]? = bytes[p]? := by
-  intro bytes reloc out h hfit
-  simp only [patchStep] at h
-  cases htarget : placement.symbolAddr reloc.symbol <;>
-    simp only [htarget, Option.bind_eq_bind, Option.bind_none, Option.bind_some, reduceCtorEq] at h
-  split at h <;> cases h
-  exact patch_preserves bytes _ reloc.offset (by simp [Memory.natBytes]) hfit
-
 /-- A fold of patches that succeeds patches the relocation `r`, so the patch's condition `fits`
 holds, and leaves in its field the bytes its patch writes, when every relocation of the fold is `r`
 or has a field apart from it. -/
@@ -233,8 +221,7 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
       (codeAddr placement asm (i + 1))) 8 (slotMem 0) = _
     simp only [MachState.load, addr_rsp held (offset := 0) (by omega), Nat.add_zero,
       Option.bind_eq_bind, Option.bind_some]
-    rw [loadAt_stored_same (state.setReg .rsp (sp - 8)) (addr := (sp - 8).toNat) _ writable,
-      ofNat_toNat_mod_eight]; rfl
+    rw [loadAt_stored (state.setReg .rsp (sp - 8)) (addr := (sp - 8).toNat) _ writable]; rfl
   · have : r ≠ .rsp := (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r
       (List.mem_append.mpr hr)
     simp [stored, MachState.markBytes, MachState.setReg, this]
@@ -298,19 +285,6 @@ theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
   exact List.map_congr_left fun i hi => view.agree _ (view.readable _
     (SelTarget.readable_iff.mp (access.1 buf hbuf) i (by simpa using hi))).2
 
-/-- A `mapM` that gives each element's image gives the list of images. -/
-theorem mapM_some {α β : Type} (f : α → Option β) :
-    ∀ (xs : List α) (ys : List β), xs.length = ys.length →
-      (∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]) → xs.mapM f = some ys
-  | [], [], _, _ => rfl
-  | x :: xs, y :: ys, len, each => by
-    have head : f x = some y := each 0 (by simp) (by simp)
-    simp only [List.mapM_cons, head, Option.bind_eq_bind, Option.bind_some,
-      mapM_some f xs ys (by simpa using len) (fun i h h' => each (i + 1) (by simpa using h)
-        (by simpa using h')), Option.pure_def]
-  | [], _ :: _, len, _ => by simp at len
-  | _ :: _, [], len, _ => by simp at len
-
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
     (argsAt : target.ArgsAt state sp args) :
@@ -323,8 +297,8 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
   have stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
       target.load8 state (sp + BitVec.ofNat 64 (8 * (i - argRegs.length))).toNat = some args[i] :=
     argsAt.stackArgs
-  refine ⟨mapM_some _ _ _ (by simp [cArgRegs, argRegs, Nat.min_comm]) fun i h h' => ?_,
-    mapM_some _ _ _ (by simp [cArgRegs, argRegs]) fun i h h' => ?_⟩
+  refine ⟨mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs, Nat.min_comm], fun i h h' => ?_⟩,
+    mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs], fun i h h' => ?_⟩⟩
   · simp only [List.getElem_take]
     exact regArgs i (by simp [cArgRegs] at h; simp [argRegs]; omega) (by simp at h'; omega)
   · simp only [List.getElem_range, List.getElem_drop]

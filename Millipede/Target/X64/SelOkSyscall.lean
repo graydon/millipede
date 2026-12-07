@@ -61,10 +61,10 @@ theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) 
       intro s hs
       by_cases same : s = .reg d
       · subst same; simp only [Move.exec, ite_true]; exact value
-      · have kept := srcValue_kept writes start.defined (.loc s) (by
-          rintro r (⟨⟩ | rfl) (_ | ⟨_, ⟨⟩⟩) <;> first | exact same rfl | simp_all)
-        simp only [Move.exec, same, ite_false]
-        exact kept.trans (start.holds s (by simpa [same] using hs))
+      · simp only [Move.exec, same, ite_false]
+        exact (srcValue_kept (src := .loc s) writes start.defined
+          (fun r e h => same (by cases e; simpa using h)) (by simpa using notRsp.symm)).trans
+          (start.holds s (by simpa [same] using hs))
     -- the rest
     obtain ⟨final, runRest, holdsRest, regs, writesRest, which⟩ :=
       run_regMoves (.reg d :: known) rest mid (Move.exec store ⟨.reg d, src⟩)
@@ -76,25 +76,6 @@ theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) 
     simp only [List.mem_append, List.mem_cons, List.map_cons] at hs ⊢; grind
 
 /-! ## The setup of a system call -/
-
-/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its
-index. -/
-theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
-    xs.mapM f = some ys ↔
-      xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
-  | [], ys => by cases ys <;> simp [eq_comm]
-  | x :: xs, ys => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, mapM_some_iff]
-    constructor
-    · rintro ⟨y, hy, ys, ⟨len, each⟩, rfl⟩
-      refine ⟨by simp [len], fun i h h' => ?_⟩
-      cases i <;> first | exact hy | exact each _ (by simp at h; omega) (by simp at h'; omega)
-    · rintro ⟨len, each⟩
-      cases ys with
-      | nil => simp at len
-      | cons y ys => exact ⟨y, each 0 (by simp) (by simp), ys, ⟨by simpa using len,
-          fun i h h' => each (i + 1) (by simp; omega) (by simp; omega)⟩, rfl⟩
 
 /-- A move of `regMoves` moves a source of the list to a register of the list. -/
 theorem regMoves_mem {regs : List Reg} {srcs : List Src} {m : Backend.Move Spot}

@@ -150,7 +150,7 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Re
     cases i with
     | zero =>
       rw [loadAt_writes restWrites firstDefined (by simp; omega), hfirst]
-      exact (loadAt_stored_same _ _ writable).trans (by rw [ofNat_toNat_mod_eight]; rfl)
+      exact loadAt_stored _ _ writable
     | succ i =>
       rw [show start + (i + 1) + 1 = start + 1 + i + 1 by omega]
       exact done.loads i (by simpa using h)

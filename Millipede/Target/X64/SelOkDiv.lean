@@ -83,16 +83,8 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
         rcases (ready.regs r'' (by simp [h''])).1 with rfl | rfl <;> first | exact absurd rfl ne | omega
     · rw [values r' h, writes_kept writes1 (by simp)]
 
-/-- Setting a register other than `rsp` keeps every frame word. -/
-theorem spotValue_setReg_slot (state : MachState) {r : Reg} (h : r ≠ .rsp) (value rip : BitVec 64)
-    (offset : Nat) : target.spotValue { state.setReg r value with rip } (.slot offset) =
-      target.spotValue state (.slot offset) := by
-  simp only [spotValue_slot]
-  simp [MachState.load, MachState.addr, slotMem, MachState.setReg, Ne.symm h, MachState.loadAt,
-    MachState.anyUndef]
-
 /-- **Loading registers back from their save slots** gives each its slot's word and writes
-nothing but those registers. -/
+nothing but those registers. Setting a register other than `rsp` keeps every frame word. -/
 theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ≠ .rsp) → kept.Nodup →
       (∀ r ∈ kept, target.spotValue state (.slot (saveOffset ctx r)) = some (value r)) →
@@ -104,7 +96,9 @@ theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     obtain ⟨next, ran, writes, held⟩ := run_restores ctx value rest
       { state.setReg r (value r) with rip := state.rip } (fun r' h => notRsp r' (by simp [h]))
       (List.nodup_cons.mp nodup).2 (fun r' h => by
-        rw [spotValue_setReg_slot state rsp]; exact loads r' (by simp [h]))
+        simp only [spotValue_slot] at loads ⊢
+        simpa [MachState.load, MachState.addr, slotMem, MachState.setReg, Ne.symm rsp,
+          MachState.loadAt, MachState.anyUndef] using loads r' (by simp [h]))
     have load : state.load 8 (slotMem (saveOffset ctx r)) = some (value r) := by
       rw [← spotValue_slot]; exact loads r (by simp)
     refine ⟨next, by simp [execPlain, load, ran],
@@ -114,42 +108,16 @@ theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     · rw [writes_kept writes (List.nodup_cons.mp nodup).1]; simp [MachState.setReg]
     · exact held r' h
 
-/-- The word `r11` holds after a division by `y`, or after the jump over it when `y` is zero. -/
-theorem div_value (remainder : Bool) (x y : BitVec 64) :
-    (if y = 0 then y else if remainder then x % y else x / y) =
-      (if remainder then BinOp.urem else BinOp.udiv).eval x y := by
-  cases remainder <;> simp only [BinOp.eval, Bool.false_eq_true, ite_false, ite_true] <;>
-    split <;> simp_all
-
-/-- A state whose `rsp` is `base` has it in `[base, base]`. -/
-theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs .rsp = some base) :
-    target.SpIn base.toNat base.toNat state :=
-  ⟨base, sp, Nat.le_refl _, Nat.le_refl _⟩
-
-/-- An instruction that `keepsRsp` accepts is not a label. -/
-theorem keepsRsp_not_label {instr : Instr} (h : keepsRsp instr = true) (l : Nat) :
-    ctlOf instr ≠ .label l := by
-  rw [ctl_of_keepsRsp h]; exact nofun
-
-/-- A label steps to the next index. -/
-theorem stepCode_label {code : List Instr} {pc l : Nat} (h : code[pc]? = some (.label l))
-    (state : MachState) : target.stepCode code pc state = some ⟨pc + 1, state⟩ := by
-  have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some (Instr.label l) := h
-  unfold SelTarget.stepCode; rw [h']; rfl
-
-/-- A conditional jump steps to its label's index when its condition holds, and on otherwise. -/
-theorem stepCode_jcc {code : List Instr} {pc l : Nat} {cond : Cond}
-    (h : code[pc]? = some (.jcc cond l)) (state : MachState) :
-    target.stepCode code pc state = (cond.eval state.flags).bind fun taken =>
-      if taken then (target.labelIndex code l).map fun k => ⟨k, state⟩ else some ⟨pc + 1, state⟩ := by
-  have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some (Instr.jcc cond l) := h
-  unfold SelTarget.stepCode; rw [h']; rfl
-
-/-- The index of a label in a list of instructions is where it first is. -/
-theorem labelIndex_eq (code : List Instr) (l : Nat) :
-    target.labelIndex code l =
-      code.findIdx? fun i => match ctlOf i with | .label l' => l' == l | _ => false := by
-  unfold SelTarget.labelIndex; congr 1; funext i; cases i <;> rfl
+/-- A label steps to the next index, and a conditional jump to its label's index when its
+condition holds and on otherwise. -/
+theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
+    (code[pc]? = some (.label l) → target.stepCode code pc state = some ⟨pc + 1, state⟩) ∧
+    ∀ {cond : Cond}, code[pc]? = some (.jcc cond l) →
+      target.stepCode code pc state = (cond.eval state.flags).bind fun taken =>
+        if taken then (target.labelIndex code l).map fun k => ⟨k, state⟩ else some ⟨pc + 1, state⟩ := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
+  · have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some _ := h
+    unfold SelTarget.stepCode; rw [h']; rfl
 
 /-- **The division pattern** puts Lin's quotient or remainder in the destination, giving `rax`
 and `rdx` back when they are live after it. -/
@@ -169,18 +137,28 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
   have nodup : keptL.Nodup := by rw [hkeptL]; exact List.filter_sublist.nodup (by decide)
   have notR11 : ∀ r ∈ keptL, r ≠ .r11 ∧ r ≠ .rsp := fun r h => by
     rcases (keptIn r h).1 with rfl | rfl <;> decide
+  let value := (if remainder then BinOp.urem else BinOp.udiv).eval x y
   let words := keptL.map fun r => base.toNat + saveOffset ctx r
-  let saves : List Instr := keptL.map fun r => .store64 (slotMem (saveOffset ctx r)) r
-  let restores : List Instr := keptL.map fun r => .load64 r (slotMem (saveOffset ctx r))
   let res : Reg := if remainder then .rdx else .rax
   let label := ctx.freshBase + pc
-  let pre := moveTo (.reg .r11) (ctx.src rhs) ++ saves ++ moveTo (.reg .rax) (ctx.src lhs)
-  let tail := restores ++ moveTo (ctx.spot dst) (.loc (.reg .r11))
-  have shape : selectDiv ctx pc remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs) =
-      (pre ++ [.testRR .r11 .r11]) ++ ([.jcc .e label] ++ ([.div .r11, .movRR .r11 res] ++
-        ([.label label] ++ tail))) := by
-    simp [selectDiv, finish, pre, tail, saves, restores, res, label, hkeptL]
-  rw [shape]
+  let pre := moveTo (.reg .r11) (ctx.src rhs) ++
+    keptL.map (fun r => .store64 (slotMem (saveOffset ctx r)) r) ++ moveTo (.reg .rax) (ctx.src lhs)
+  let tail := keptL.map (fun r => .load64 r (slotMem (saveOffset ctx r))) ++
+    moveTo (ctx.spot dst) (.loc (.reg .r11))
+  let code := (pre ++ [.testRR .r11 .r11]) ++ ([.jcc .e label] ++ ([.div .r11, .movRR .r11 res] ++
+    ([.label label] ++ tail)))
+  rw [show selectDiv ctx pc remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs) = code by
+    simp [selectDiv, finish, code, pre, tail, res, label, hkeptL]]
+  -- where the pieces of the code sit
+  obtain ⟨atA, rest1⟩ := PieceAt.append (I := Instr) (pieceAt_self code)
+  obtain ⟨atJ, rest2⟩ := PieceAt.append (I := Instr) rest1
+  obtain ⟨atD, rest3⟩ := PieceAt.append (I := Instr) rest2
+  obtain ⟨atL, atT⟩ := PieceAt.append (I := Instr) rest3
+  simp only [Nat.zero_add, List.length_append, List.length_cons, List.length_nil,
+    Nat.reduceAdd] at atJ atD atL atT
+  have getJ := atJ 0 (by simp)
+  have getL := atL 0 (by simp)
+  simp only [Nat.add_zero, List.getElem_cons_zero] at getJ getL
   -- the divisor into `r11`, the kept registers to their slots, the dividend into `rax`
   obtain ⟨m1, run1, held1, writes1⟩ := run_moveTo_reg .r11 (ctx.src rhs) operands.rhsHeld
   obtain ⟨m2, run2, writes2, saved2⟩ := run_saves ctx base keptL m1
@@ -188,35 +166,28 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
       fun r h => ⟨(keptIn r h).1, by
         rw [writes_kept writes1 (by simpa using (notR11 r h).1)]; exact kept.1 r (keptIn r h).2⟩,
       nodup⟩
-  have sp2 : m2.regs .rsp = some base :=
-    (writes_kept (writes_trans writes1 writes2) (by simp)).trans body.sp
+  have writes12 := writes_trans writes1 writes2
+  have sp2 : m2.regs .rsp = some base := (writes_kept writes12 (by simp)).trans body.sp
   have lhs2 : target.srcValue m2 (ctx.src lhs) = some x := by
+    rw [← operands.lhsHeld]
     rcases hl : lhs with (r | n) | imm
-    · have okL := operands.lhsOk; rw [hl] at okL
-      have := allocatable_ne (okL : r ∈ regConv.allocatable)
-      rw [← operands.lhsHeld, hl]
-      exact (writes_kept (writes_trans writes1 writes2) (by simpa using this.2.2)).trans rfl
-    · have okL := operands.lhsOk; rw [hl] at okL
+    · exact writes_kept writes12 (by simpa using (src_reg_ok operands.lhsOk r (by rw [hl]; rfl)).2.2)
+    · -- a spill slot lies above the save slots
       have spill : ctx.frame.spillOffset n + 8 ≤ ctx.frame.stackBytes :=
-        dstOk_spot (dst := .stack n) okL
-      have below : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.spillOffset n := by
-        have h7 : saveOrder.length = 7 := rfl
-        have := kept.2
-        simp only [Frame.spillOffset]; omega
-      rw [← operands.lhsHeld, hl]
-      refine Writes.slot_apart (writes_trans writes1 writes2) sp2 body.sp body.defined fun w hw => ?_
-      simp only [List.nil_append, List.mem_map] at hw
-      obtain ⟨r, hr, rfl⟩ := hw
+        dstOk_spot (dst := .stack n) (by have := operands.lhsOk; rw [hl] at this; exact this)
+      have : 8 * ctx.frame.outArgWords + 24 ≤ ctx.frame.spillOffset n := by
+        have := kept.2; simp only [Frame.spillOffset, show saveOrder.length = 7 from rfl] at *; omega
+      refine Writes.slot_apart writes12 sp2 body.sp body.defined fun w hw => ?_
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa using hw)
       rw [SelTarget.wordAt_addr base (by omega)]
       rcases (keptIn r hr).1 with rfl | rfl <;> omega
-    · rw [← operands.lhsHeld, hl]; rfl
+    · rfl
   obtain ⟨m3, run3, held3, writes3⟩ := run_moveTo_reg .rax (ctx.src lhs) lhs2
   have r11y : m3.regs .r11 = some y :=
     (writes_kept writes3 (by decide)).trans ((writes_kept writes2 List.not_mem_nil).trans held1)
   let m4 : MachState := { m3 with flags := resultFlags (y &&& y) false false, rip := m3.rip }
   have writes4 : target.Writes ([.r11, .rax] : List Reg) words state m4 :=
-    writes_mono (writes_ripFlags (writes_trans (writes_trans writes1 writes2) writes3) _ _)
-      (by simp) (by simp [words])
+    writes_mono (writes_ripFlags (writes_trans writes12 writes3) _ _) (by simp) (by simp [words])
   have sp4 : m4.regs .rsp = some base := (writes_kept writes4 (r := .rsp) (by simp)).trans body.sp
   have saved4 : ∀ r ∈ keptL, target.spotValue m4 (.slot (saveOffset ctx r)) = state.regs r :=
     fun r h => by
@@ -225,103 +196,73 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
             ((writes_kept writes3 (r := .rsp) (by decide)).trans sp2) sp2 (writes2.defined
               (writes1.defined body.defined)) (by simp), saved2 r h,
         writes_kept writes1 (by simpa using (notR11 r h).1)]
-  -- the rest of the pattern, from the label on, in either branch
+  have steps1 : target.CodeStepsIn code base.toNat base.toNat 0 state (pre.length + 1) m4 := by
+    have := (straight_of_run (code := pre ++ [Instr.testRR .r11 .r11]) (final := m4)
+      (by simp [pre, keepsRsp, moveTo_keepsRsp]) (by
+        simp only [pre, run_append, run1, run2, run3, Option.bind_some]
+        simp [execPlain, r11y, m4])).codeSteps atA (spIn_base body.sp)
+    exact (show 0 + (pre ++ [Instr.testRR .r11 .r11]).length = pre.length + 1 by simp) ▸ this
+  -- from the label on, in either branch: the kept registers back, then the move to the destination
   have rest : ∀ (t : MachState) (regs : List Reg), target.Writes regs words state t →
-      (∀ r ∈ regs, r = .r11 ∨ r = .rax ∨ r = .rdx) →
-      t.regs .r11 = some ((if remainder then BinOp.urem else BinOp.udiv).eval x y) →
+      (∀ r ∈ regs, r = .r11 ∨ r = .rax ∨ r = .rdx) → t.regs .r11 = some value →
       (∀ r ∈ keptL, target.spotValue t (.slot (saveOffset ctx r)) = state.regs r) →
-      ∃ next, target.Straight tail t next ∧ next.regs .rsp = some base ∧
-        target.spotValue next (ctx.spot dst) =
-          some ((if remainder then BinOp.urem else BinOp.udiv).eval x y) ∧
+      ∃ next, target.CodeStepsIn code base.toNat base.toNat (pre.length + 1 + 1 + 2) t
+          code.length next ∧ next.regs .rsp = some base ∧
+        target.spotValue next (ctx.spot dst) = some value ∧
         target.PatDone ctx pc base (ctx.spot dst) state next := by
     intro t regs writesT inRegs resultT savedT
     have noRsp : Reg.rsp ∉ regs := fun h => by rcases inRegs _ h with e | e | e <;> cases e
+    have held : ∀ r ∈ keptL, state.regs r = some ((state.regs r).getD 0) := fun r h => by
+      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (kept.1 r (keptIn r h).2)
+      rw [show state.regs r = some v from hv]; rfl
     obtain ⟨t2, run4, writes5, restored⟩ := run_restores ctx (fun r => (state.regs r).getD 0)
-      keptL t (fun r h => (notR11 r h).2) nodup (fun r h => by
-        rw [savedT r h]
-        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (kept.1 r (keptIn r h).2)
-        rw [show state.regs r = some v from hv]; rfl)
-    have restoredOk : ∀ r ∈ keptL, t2.regs r = state.regs r := fun r hk => by
-      obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (kept.1 r (keptIn r hk).2)
-      rw [restored r hk, show state.regs r = some v from hv]; rfl
-    have regDone : ∀ r ∈ [Reg.rax, .rdx], (ctx.keeps pc (ctx.spot dst) r = false ∧
+      keptL t (fun r h => (notR11 r h).2) nodup fun r h => (savedT r h).trans (held r h)
+    have restoredOk : ∀ r ∈ keptL, t2.regs r = state.regs r := fun r hk =>
+      (restored r hk).trans (held r hk).symm
+    have regDone : ∀ r, r = .rax ∨ r = .rdx → (ctx.keeps pc (ctx.spot dst) r = false ∧
         r ∉ calleeSaved) ∨ t2.regs r = state.regs r := fun r h => by
       by_cases keep : ctx.keeps pc (ctx.spot dst) r = true
-      · exact .inr (restoredOk r (by rw [hkeptL]; exact List.mem_filter.mpr ⟨h, keep⟩))
-      · refine .inl ⟨by simpa using keep, ?_⟩
-        simp only [List.mem_cons, List.mem_nil_iff, or_false] at h
-        rcases h with rfl | rfl <;> decide
+      · exact .inr (restoredOk r (by rw [hkeptL]; exact List.mem_filter.mpr ⟨by grind, keep⟩))
+      · exact .inl ⟨by simpa using keep, by rcases h with rfl | rfl <;> decide⟩
     have done := patDone_mk (ctx := ctx) (pc := pc) (base := base) (dst := ctx.spot dst)
       (writes_trans writesT writes5) (by
         simp only [List.mem_append, not_or]; exact ⟨noRsp, fun h => (notR11 _ h).2 rfl⟩)
-      (fun r hr => by
-        rcases List.mem_append.mp hr with hr' | hk
-        · rcases inRegs r hr' with rfl | rfl | rfl
-          · exact .inr (.inl rfl)
-          · exact .inr (.inr (.inr (regDone .rax (by simp))))
-          · exact .inr (.inr (.inr (regDone .rdx (by simp))))
-        · exact .inr (.inr (.inr (.inr (restoredOk r hk)))))
+      (fun r hr => (List.mem_append.mp hr).elim (fun hr => (inRegs r hr).elim (.inr ∘ .inl)
+          fun h => .inr (.inr (.inr (regDone r h))))
+        fun hk => .inr (.inr (.inr (.inr (restoredOk r hk)))))
       (fun w hw => by
-        simp only [List.append_nil, words, List.mem_map] at hw
-        obtain ⟨r, hr, rfl⟩ := hw
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa [words] using hw)
         refine .inr ⟨saveOrder.idxOf r, ?_, rfl⟩
         rw [kept.2]; rcases (keptIn r hr).1 with rfl | rfl <;> decide)
     obtain ⟨next, ran, value, done'⟩ := run_finish body (dstOk_spot ok) done
       ⟨(writes_kept writes5 (fun h => (notR11 _ h).1 rfl)).trans resultT, .inl rfl⟩
     have straight := straight_of_run (code := tail) (by
-      simp [tail, restores, keepsRsp, moveTo_keepsRsp _ _ (dstOk_ne_rsp (dstOk_spot ok))]
+      simp [tail, keepsRsp, moveTo_keepsRsp _ _ (dstOk_ne_rsp (dstOk_spot ok))]
       exact fun r h => (notR11 r h).2) (by rw [run_append, run4, Option.bind_some]; exact ran)
-    exact ⟨next, straight, straight.sp.trans ((writes_kept writesT noRsp).trans body.sp), value, done'⟩
-  -- the pieces of the code and where they sit
-  let code : List Instr := (pre ++ [.testRR .r11 .r11]) ++ ([.jcc .e label] ++
-    ([.div .r11, .movRR .r11 res] ++ ([.label label] ++ tail)))
-  have h0 : PieceAt code code 0 := fun i h => by rw [Nat.zero_add]; exact List.getElem?_eq_getElem h
-  obtain ⟨atA, rest1⟩ := SelTarget.PieceAt.append (I := Instr) (first := pre ++ [.testRR .r11 .r11])
-    (second := [.jcc .e label] ++ ([.div .r11, .movRR .r11 res] ++ ([.label label] ++ tail))) h0
-  obtain ⟨atJ, rest2⟩ := SelTarget.PieceAt.append (I := Instr) (first := [.jcc .e label])
-    (second := [.div .r11, .movRR .r11 res] ++ ([.label label] ++ tail)) rest1
-  obtain ⟨atD, rest3⟩ := SelTarget.PieceAt.append (I := Instr) (first := [.div .r11, .movRR .r11 res])
-    (second := [.label label] ++ tail) rest2
-  obtain ⟨atL, atT⟩ := SelTarget.PieceAt.append (I := Instr) (first := [.label label])
-    (second := tail) rest3
-  simp only [Nat.zero_add, List.length_append, List.length_cons, List.length_nil] at atJ atD atL atT
-  have keepsPre : pre.all keepsRsp = true := by
-    simp [pre, saves, keepsRsp, moveTo_keepsRsp]
-  have straightA := straight_of_run (code := pre ++ [Instr.testRR .r11 .r11]) (state := state)
-    (final := m4) (by simp [keepsPre, keepsRsp]) (by
-      simp only [pre, saves, run_append, run1, run2, run3, Option.bind_some]
-      simp [execPlain, r11y, m4])
-  have steps1 : target.CodeStepsIn code base.toNat base.toNat 0 state (pre.length + 1) m4 :=
-    Eq.subst (motive := fun n => target.CodeStepsIn code base.toNat base.toNat 0 state n m4)
-      (show 0 + (pre ++ [Instr.testRR .r11 .r11]).length = pre.length + 1 by simp)
-      (straightA.codeSteps (code := code) atA (spIn_base body.sp))
-  have getJ := atJ 0 (by simp)
-  have getL := atL 0 (by simp)
-  simp only [Nat.add_zero, List.getElem_cons_zero] at getJ getL
-  have labelAt : target.labelIndex code label = some (pre.length + 1 + 1 + 2) := by
-    refine (labelIndex_eq code label).trans ?_
-    rw [show code = (pre ++ [.testRR .r11 .r11, .jcc .e label, .div .r11, .movRR .r11 res]) ++
-      ([.label label] ++ tail) by simp [code], List.findIdx?_append,
-      List.findIdx?_eq_none_iff.mpr fun i hi => ?_]
-    · simp [List.findIdx?_cons, ctlOf]
-    · rcases List.mem_append.mp hi with hi | hi
-      · simp [ctl_of_keepsRsp (List.all_eq_true.mp keepsPre i hi)]
-      · simp at hi; rcases hi with rfl | rfl | rfl | rfl <;> simp [ctlOf]
-  have stepL : ∀ t : MachState, target.stepCode code (pre.length + 1 + 1 + 2) t =
-      some ⟨pre.length + 1 + 1 + 2 + 1, t⟩ := fun t => stepCode_label getL t
-  have finalAt : pre.length + 1 + 1 + 2 + 1 + tail.length = code.length := by simp [code]; omega
-  have x4 : m4.regs .rax = some x := held3
+    have spT : t.regs .rsp = some base := (writes_kept writesT noRsp).trans body.sp
+    refine ⟨next, .step _ _ _ _ _ (spIn_base spT) ((stepCode_label_jcc t).1 getL) ?_,
+      straight.sp.trans spT, value, done'⟩
+    have len : pre.length + 1 + 1 + 2 + 1 + tail.length = code.length := by simp [code]; omega
+    exact len ▸ straight.codeSteps atT (spIn_base spT)
   by_cases zero : y = 0
   · -- the jump over the division leaves the divisor, zero, which is Lin's value
-    obtain ⟨next, straightT, sp, value, done⟩ := rest m4 [.r11, .rax] writes4 (by simp)
-      (by rw [← div_value]; simp only [zero, ite_true]; rw [← zero]; exact r11y) saved4
-    have stepsT := straightT.codeSteps atT (spIn_base sp4)
-    refine ⟨next, Eq.subst (motive := fun n => target.CodeStepsIn code base.toNat base.toNat 0 state n
-      next) finalAt (steps1.trans (.step _ _ ⟨pre.length + 1 + 1 + 2, m4⟩ _ _ (spIn_base sp4) ?_
-      (.step _ _ _ _ _ (spIn_base sp4) (stepL m4) stepsT))), sp, value, done⟩
-    rw [stepCode_jcc getJ]
+    have labelAt : target.labelIndex code label = some (pre.length + 1 + 1 + 2) := by
+      refine (labelIndex_eq code label).trans ?_
+      rw [show code = (pre ++ [.testRR .r11 .r11, .jcc .e label, .div .r11, .movRR .r11 res]) ++
+        ([.label label] ++ tail) by simp [code], List.findIdx?_append,
+        List.findIdx?_eq_none_iff.mpr fun i hi => ?_]
+      · simp [List.findIdx?_cons, ctlOf]
+      · rcases List.mem_append.mp hi with hi | hi
+        · simp [ctl_of_keepsRsp (List.all_eq_true.mp (by simp [pre, keepsRsp, moveTo_keepsRsp]) i hi)]
+        · simp at hi; rcases hi with rfl | rfl | rfl | rfl <;> simp [ctlOf]
+    obtain ⟨next, steps, sp, value, done⟩ := rest m4 [.r11, .rax] writes4 (by simp)
+      (by simp only [value, zero, BinOp.eval]; cases remainder <;> simpa [zero] using r11y) saved4
+    refine ⟨next, steps1.trans (.step _ _ ⟨pre.length + 1 + 1 + 2, m4⟩ _ _ (spIn_base sp4) ?_ steps),
+      sp, value, done⟩
+    rw [(stepCode_label_jcc m4).2 getJ]
     simp [Cond.eval, m4, resultFlags, zero, labelAt]
   · -- the division computes Lin's quotient or remainder
+    have zero' : ¬ (y = 0#64) := zero
     let m5 : MachState := { (m4.setReg .rax (x / y)).setReg .rdx (x % y) with
       flags := Flags.undefined, rip := m4.rip }
     let m6 : MachState := { m5.setReg .r11 (if remainder then x % y else x / y) with rip := m5.rip }
@@ -329,26 +270,20 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
       writes_mono (writes_trans (writes_ripFlags (writes_trans (writes_setReg m4 .rax _)
         (writes_setReg _ .rdx _)) _ _) (writes_rip (writes_setReg m5 .r11 _) _)) (by simp) (by simp)
     have sp6 : m6.regs .rsp = some base := (writes_kept writes56 (r := .rsp) (by simp)).trans sp4
-    have straightD := straight_of_run (code := [Instr.div .r11, .movRR .r11 res]) (state := m4)
-      (final := m6)
-      (by simp [keepsRsp, res]) (by
+    have stepsD := (straight_of_run (code := [Instr.div .r11, .movRR .r11 res]) (state := m4)
+      (final := m6) (by simp [keepsRsp, res]) (by
         have r11' : m4.regs .r11 = some y := r11y
-        have zero' : ¬ (y = 0#64) := zero
-        cases remainder <;> simp [execPlain, r11', x4, zero', m5, m6, res, MachState.setReg])
-    have stepsD := straightD.codeSteps atD (spIn_base sp4)
-    obtain ⟨next, straightT, sp, value, done⟩ := rest m6 _
-      (writes_mono (writes_trans writes4 writes56) (fun r h => h) (by simp))
-      (by simp) (by
-        rw [← div_value]; simp only [zero, ite_false]
-        cases remainder <;> simp [m6, MachState.setReg])
+        have x4 : m4.regs .rax = some x := held3
+        cases remainder <;> simp [execPlain, r11', x4, zero', m5, m6, res, MachState.setReg]))
+      |>.codeSteps atD (spIn_base sp4)
+    obtain ⟨next, steps, sp, value, done⟩ := rest m6 _
+      (writes_mono (writes_trans writes4 writes56) (fun r h => h) (by simp)) (by simp)
+      (by simp only [value, BinOp.eval]; cases remainder <;> simp [m6, MachState.setReg, zero'])
       (fun r h => (Writes.slot_apart writes56 sp6 sp4 (writes4.defined body.defined)
         (by simp)).trans (saved4 r h))
-    have stepsT := straightT.codeSteps atT (spIn_base sp6)
-    refine ⟨next, Eq.subst (motive := fun n => target.CodeStepsIn code base.toNat base.toNat 0 state n
-      next) finalAt (steps1.trans (.step _ _ ⟨pre.length + 1 + 1, m4⟩ _ _ (spIn_base sp4) ?_
-      (stepsD.trans (.step _ _ _ _ _ (spIn_base sp6) (stepL m6) stepsT)))), sp, value, done⟩
-    rw [stepCode_jcc getJ]
-    have zero' : ¬ (y = 0#64) := zero
+    refine ⟨next, steps1.trans (.step _ _ ⟨pre.length + 1 + 1, m4⟩ _ _ (spIn_base sp4) ?_
+      (stepsD.trans steps)), sp, value, done⟩
+    rw [(stepCode_label_jcc m4).2 getJ]
     simp [Cond.eval, m4, resultFlags, zero']
 
 end Millipede.X64.Sel

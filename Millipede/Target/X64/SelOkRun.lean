@@ -10,7 +10,7 @@ The tools the proofs of x86-64's pieces of selection share. `run` runs a list of
 after another as `exec` does, and `straight_of_run` turns such a run into `Straight` when every
 instruction is one that `keepsRsp` accepts. `Writes.setReg` and `Writes.stored` say what one
 instruction writes, `spotValue_slot` reads a frame word as the operand `[rsp + offset]`, and
-`loadAt_stored_same` and `loadAt_stored_apart` read memory after a store. `run_moveTo` runs a move
+`loadAt_stored` reads memory after a store. `run_moveTo` runs a move
 between spots.
 -/
 
@@ -47,14 +47,6 @@ theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
     state.storeAt count addr (some value) = some (stored state count addr value) := by
   simp [MachState.storeAt, storeWord, writable, stored]
 
-/-- A store of a defined word succeeds only at writable bytes, and gives `stored`. -/
-theorem storeAt_some_iff {state next : MachState} {count addr : Nat} {value : BitVec 64} :
-    state.storeAt count addr (some value) = some next ↔
-      state.mem.writable addr count = true ∧ next = stored state count addr value := by
-  cases w : state.mem.writable addr count
-  · simp [MachState.storeAt, storeWord, w]
-  · rw [storeAt_some value w]; simp [eq_comm]
-
 /-- An instruction that `keepsRsp` accepts leaves `rsp` as it was. -/
 theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
     (keeps : keepsRsp instr = true) (ran : execPlain state rip instr = some next) :
@@ -66,7 +58,8 @@ theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
       st.store count m v = some st' → st'.regs .rsp = st.regs .rsp := fun st st' count m v h => by
     simp only [MachState.store, Option.bind_eq_bind] at h
     cases ha : st.addr m <;> simp only [ha, Option.bind_none, Option.bind_some, reduceCtorEq] at h
-    obtain ⟨_, rfl⟩ := storeAt_some_iff.mp h; rfl
+    simp only [MachState.storeAt, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+    obtain ⟨_, _, rfl⟩ := h; rfl
   cases instr <;> simp only [keepsRsp, bne_iff_ne, ne_eq, Bool.false_eq_true] at keeps <;>
     simp only [execPlain, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
       Option.some.injEq] at ran
@@ -88,16 +81,19 @@ def run : List Instr → MachState → Option MachState
   | [], state => some state
   | instr :: rest, state => (execPlain state state.rip instr).bind (run rest)
 
+/-- No instruction runs to the state itself. -/
 @[simp] theorem run_nil (state : MachState) : run [] state = some state := rfl
 
+/-- A run of a list runs its first instruction, then the rest. -/
 @[simp] theorem run_cons (instr : Instr) (rest : List Instr) (state : MachState) :
     run (instr :: rest) state = (execPlain state state.rip instr).bind (run rest) := rfl
 
+/-- A run of two lists one after the other runs the first, then the second. -/
 theorem run_append (first second : List Instr) (state : MachState) :
     run (first ++ second) state = (run first state).bind (run second) := by
   induction first generalizing state with
   | nil => rfl
-  | cons instr rest ih => simp only [List.cons_append, run_cons]; cases execPlain state state.rip instr <;> simp [ih]
+  | cons instr rest ih => cases h : execPlain state state.rip instr <;> simp [h, ih]
 
 /-- **A run of instructions that `keepsRsp` accepts is straight.** -/
 theorem straight_of_run : ∀ {code : List Instr} {state final : MachState},
@@ -111,13 +107,6 @@ theorem straight_of_run : ∀ {code : List Instr} {state final : MachState},
       hexec (execPlain_rsp keeps.1 hexec) (straight_of_run keeps.2 ran)
 
 /-! ## What instructions write -/
-
-/-- Changing only the registers, keeping each of `regs` and each that holds a value, writes `regs`. -/
-theorem writes_regs {regs : List Reg} {state : MachState} {newRegs : Reg → Option (BitVec 64)}
-    (kept : ∀ r, r ∉ regs → newRegs r = state.regs r)
-    (defRegs : ∀ r, (state.regs r).isSome → (newRegs r).isSome) :
-    target.Writes regs [] state { state with regs := newRegs } :=
-  ⟨⟨kept, defRegs, rfl, rfl⟩, fun _ _ => rfl, rfl, fun h => h⟩
 
 /-- `Writes.trans` over x86-64's registers. -/
 theorem writes_trans {regs regs' : List Reg} {words words' : List Nat} {first second third : MachState}
@@ -158,8 +147,10 @@ theorem writes_rip {regs : List Reg} {words : List Nat} {state next : MachState}
 /-- Setting a register to a value writes that register. -/
 theorem writes_setReg (state : MachState) (r : Reg) (value : BitVec 64) :
     target.Writes ([r] : List Reg) [] state (state.setReg r value) :=
-  writes_regs (fun other h => ite_eq_right fun e => h (by rw [e]; exact List.mem_singleton_self _))
-    (fun other h => by by_cases e : other = r <;> simp [e, h])
+  ⟨⟨fun other h => ite_eq_right fun e => h (by rw [e]; exact List.mem_singleton_self _),
+    fun (other : Reg) (h : (state.regs other).isSome) => show ((state.setReg r value).regs other).isSome
+      by by_cases e : other = r <;> simp [MachState.setReg, e, h], rfl, rfl⟩,
+    fun _ _ => rfl, rfl, fun h => h⟩
 
 /-- A store of a word writes its eight bytes. -/
 theorem writes_stored (state : MachState) (addr : Nat) (value : BitVec 64) :
@@ -174,41 +165,6 @@ theorem writes_stored (state : MachState) (addr : Nat) (value : BitVec 64) :
 
 /-! ## Loads and stores -/
 
-/-- A word truncated to eight bytes is the word. -/
-theorem ofNat_toNat_mod_eight (value : BitVec 64) :
-    BitVec.ofNat 64 (value.toNat % 256 ^ 8) = value := by
-  apply BitVec.eq_of_toNat_eq
-  simp [Nat.mod_eq_of_lt (show value.toNat < 256 ^ 8 from by have := value.isLt; simpa using this)]
-
-/-- Bytes that hold the little-endian bytes of a number read back as the number truncated to
-them. -/
-theorem readNat_of_bytes (mem : Memory) (addr count value : Nat)
-    (holds : ∀ i, i < count → mem.bytes (addr + i) = UInt8.ofNat (value / 256 ^ i)) :
-    mem.readNat addr count = value % 256 ^ count := by
-  induction count generalizing addr value with
-  | zero => simp [Memory.readNat, Nat.mod_one]
-  | succ count ih =>
-    rw [SelTarget.readNat_succ, ih (addr + 1) (value / 256) (fun i lt => by
-        have := holds (i + 1) (by omega)
-        rw [Nat.add_assoc, Nat.add_comm 1 i, this, Nat.pow_succ', Nat.div_div_eq_div_mul]),
-      show mem.bytes addr = _ from holds 0 (by omega), Nat.pow_succ', Nat.mod_mul]
-    simp
-    omega
-
-/-- **A written number reads back truncated.** -/
-theorem readNat_writeNat (mem : Memory) (addr count value : Nat) :
-    (mem.writeNat addr count value).readNat addr count = value % 256 ^ count :=
-  readNat_of_bytes _ _ _ _ fun i lt => by rw [SelTarget.writeNat_bytes]; simp [lt]
-
-/-- A load of readable, defined bytes reads the number they hold. -/
-theorem loadAt_eq {state : MachState} {count addr : Nat}
-    (readable : state.mem.readable addr count = true)
-    (defined : ∀ i, i < count → state.undef (addr + i) = false) :
-    state.loadAt count addr = some (some (BitVec.ofNat 64 (state.mem.readNat addr count))) := by
-  have none : state.anyUndef addr count = false := by
-    simp only [MachState.anyUndef, List.any_eq_false, List.mem_range]; simp_all
-  simp [MachState.loadAt, loadWord, readable, none]
-
 /-- A load depends only on the regions and on the bytes it reads and their marks. -/
 theorem loadAt_congr {state state' : MachState} {count addr : Nat}
     (regions : state'.mem.regions = state.mem.regions)
@@ -222,21 +178,19 @@ theorem loadAt_congr {state state' : MachState} {count addr : Nat}
   simp [MachState.loadAt, loadWord, (SelTarget.access_of_regions regions _ _).1,
     SelTarget.readNat_congr bytes, undef]
 
-/-- **A load of the bytes just stored reads the stored word, truncated.** -/
-theorem loadAt_stored_same (state : MachState) {count addr : Nat} (value : BitVec 64)
-    (writable : state.mem.writable addr count = true) :
-    (stored state count addr value).loadAt count addr =
-      some (some (BitVec.ofNat 64 (value.toNat % 256 ^ count))) := by
-  rw [loadAt_eq (state := stored state count addr value) (SelTarget.readable_of_writable writable)
-    (fun i lt => by simp [stored, MachState.markBytes]; omega)]
-  simp [stored, readNat_writeNat]
-
-/-- **A load of bytes apart from a store reads what it read before.** -/
-theorem loadAt_stored_apart (state : MachState) {count addr : Nat} (value : BitVec 64)
-    {at_ size : Nat} (apart : at_ + size ≤ addr ∨ addr + count ≤ at_) :
-    (stored state count addr value).loadAt size at_ = state.loadAt size at_ :=
-  loadAt_congr rfl (fun i lt => SelTarget.writeNat_bytes_apart _ _ (by omega))
-    (fun i lt => by simp only [stored, MachState.markBytes, ite_eq_right_iff]; omega)
+/-- **A load of the word just stored reads it**, its eight bytes being the word's, little-endian,
+and defined. -/
+theorem loadAt_stored (state : MachState) {addr : Nat} (value : BitVec 64)
+    (writable : state.mem.writable addr 8 = true) :
+    (stored state 8 addr value).loadAt 8 addr = some (some value) := by
+  have read : (state.mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
+    have := value.isLt
+    simp [Memory.readNat, Memory.writeNat, Memory.writeBytes, Memory.natBytes, List.range_succ]
+    omega
+  have readable : (state.mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
+    SelTarget.readable_of_writable writable
+  simp [MachState.loadAt, loadWord, stored, read, readable, MachState.anyUndef, MachState.markBytes]
+  omega
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
 theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
@@ -266,6 +220,7 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
 
 /-! ## Moves -/
 
+/-- The word of a Lin immediate is the immediate truncated to 64 bits. -/
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (Backend.wordOf value) = BitVec.ofNat 64 value := by
   apply BitVec.eq_of_toNat_eq; simp [Backend.wordOf]
 
@@ -304,11 +259,8 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
         some a := addr
     simp only [spotValue_slot, MachState.load, addr', Option.bind_eq_bind, Option.bind_some]
     rw [show MachState.loadAt { stored state 8 a value with rip := state.rip } 8 a =
-      (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored_same state value writable,
-      ofNat_toNat_mod_eight]
+      (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored state value writable]
     rfl
-
-theorem rsp_not_r11 : Reg.rsp ∉ ([Reg.r11] : List Reg) := by decide
 
 /-- **A move runs.** Moving a source to a register other than `rsp`, or to a writable frame word
 that does not wrap, leaves the source's word there and writes nothing but the destination and,
@@ -336,7 +288,7 @@ theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp =
       intro src' held' split
       obtain ⟨loaded, runLoad, valueLoad, writesLoad⟩ := run_moveTo_reg .r11 src' held'
       obtain ⟨final, runStore, valueStore, writesStore⟩ := run_store (state := loaded)
-        (offset := offset) (addr_rsp ((writesLoad.regs .rsp rsp_not_r11).trans sp) (by omega))
+        (offset := offset) (addr_rsp ((writes_kept writesLoad (r := .rsp) (by decide)).trans sp) (by omega))
         ((SelTarget.access_of_regions writesLoad.regions _ _).2.trans writable) valueLoad
       exact ⟨final, by rw [split, run_append, runLoad, Option.bind_some, runStore],
         valueStore, writes_mono (writes_trans writesLoad writesStore) (by simp) (by simp)⟩
