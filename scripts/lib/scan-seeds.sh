@@ -9,7 +9,8 @@
 # symbol's realisation under any binder, a lakefile that builds code from outside Millipede/ (an
 # inline table included), syntax, macros and syntax quotations outside Millipede/Meta/ wherever
 # they stand on their line, code hidden behind a comment marker inside a string, a raw string, a
-# library file without the `module` header, and input and output in the library.
+# character literal read as the start of a string, a library file without the `module` header, and
+# input and output in the library.
 #
 # It clones the repository into a temporary directory, puts the scanners of the working tree in
 # it, plants every seed in one commit, and runs the three scans. Each seed must be named, for its
@@ -211,6 +212,24 @@ def seedB := r"\" ; def seedC := "-- " macro
 EOF
 expect+=("code after a string holding --|[0-9]+: def seedA := \"--\" macro \"seedP\"")
 expect+=("a raw string|[0-9]+: a string the scanners cannot read \(a raw string\)")
+# a character literal after `!`, which the lexer took for part of an identifier, so that it opened a
+# string at the literal's quote and read the code after the next `"--"` as a comment; and the same
+# after a letter-like character, which Lean reads as an identifier's and the lexer did not
+plant Millipede/SeedCharLit.lean <<'EOF'
+module
+@[expose] public section
+instance : Coe Char Bool := ⟨fun _ => true⟩
+def seedBang : Bool := !'"' def seedS : String := "--" local macro "seedM" : term => `(7)
+def seedSeven : Nat := seedM
+theorem seedT : seedSeven = 7 := rfl
+EOF
+expect+=("code after a character literal after !|[0-9]+: def seedBang : Bool := !'\"' def seedS : String := \"--\" local macro")
+expect+=("a character literal of a quote|[0-9]+: a character literal the scanners cannot read")
+plant Millipede/SeedLetterLike.lean <<'EOF'
+module
+def seedP := ℘'"' -- " macro "seedQ" : term => `(1)
+EOF
+expect+=("a prime after a letter-like character|[0-9]+: def seedP := ℘'\"' -- \" macro \"seedQ\"")
 # a library file without the `module` header, and input and output in the library
 plant Millipede/SeedNoHeader.lean <<'EOF'
 /-- not a module -/

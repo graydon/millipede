@@ -160,6 +160,18 @@ do what a C compiler would do, and preserve modularity.
   Each form is seeded: the probes' forms in `scripts/lib/scan-seeds.sh` and as modules of the
   seeded code audit, each refused for its reason and missed by the guards before this change, and
   a module whose macro adds a fact to `g.Agrees`, which must fail to compile with `mp`'s refusal.
+- The lexer of the scanners reads a prime as Lean does. It took a prime after `!` or `?` for part
+  of an identifier, as it would be after a letter, so in `!'"'` it opened a string at the
+  literal's quote that closed at the next real `"--"`, and the rest of that line passed as a
+  comment while Lean read it as code: a `local macro` passed both scanners and only the code audit
+  caught it. A prime now starts a character literal at the start of any token but an identifier,
+  as Lean's `tokenFn` decides, and identifiers and numbers are read with Lean's own classes of
+  characters (a letter-like `℘` continues an identifier; `2x` is a number and an identifier). The
+  scanners also refuse a character literal of a quote, a prime, a brace, `-` or a line break
+  outside `Millipede/Meta/`, which a misread start would turn into the start or end of a string,
+  an interpolated part or a comment; `'/'`, which the HTTP example uses, stays readable, since a
+  `/` makes a comment marker only beside a `-` and the literal's primes stand on both sides. The
+  probe and the letter-like form are seeded in `scripts/lib/scan-seeds.sh`.
 - Every file of the library starts with the `module` header, a file of the library outside the
   object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
   at all, and the lakefile may not give a library or executable as an inline table or dotted key,
