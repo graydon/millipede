@@ -243,9 +243,7 @@ theorem label_offset [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmO
     refine ⟨_, List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := k)
       (by simp [length_offsets]; omega), ?_⟩
     simp [hoffsets, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen, hlabel]
-  have hnodup : (out.labels.map (·.label)).Nodup := by
-    simp only [labelsDistinct, beq_iff_eq] at hd
-    exact (eraseDups_nodup _).2 (by simpa using hd)
+  have hnodup := (eraseDups_nodup (out.labels.map (·.label))).2 (by simpa [labelsDistinct] using hd)
   have hfind : out.labels.find? (·.label == label) = some ⟨label, out.offsets.getD k 0⟩ := by
     refine List.find?_eq_some_iff_append.mpr ⟨by simp, ?_⟩
     obtain ⟨pre, post, hsplit⟩ := List.append_of_mem hmem
