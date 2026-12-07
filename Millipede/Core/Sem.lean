@@ -29,7 +29,9 @@ form, so an exclusive reference parameter becomes an extra result.
 
 An extern call, to a C function or a system call, is one event, whose words and bytes the
 parameter types fix. A parameter passed by value gives one word, the little-endian number of its
-bytes, which for a scalar is its number. A slice gives its length as a word, and a reference gives
+bytes, which for a scalar is its number, and a scalar wider than a word, a `UInt64` on a 32-bit
+target, gives two words, the number of its low word's bytes and then that of the rest, as C passes
+it. A slice gives its length as a word, and a reference gives
 no word, because a source program has no addresses and an event never holds one. The bytes the
 call reads are, in parameter order, the encoding of each reference's target and of each slice's
 elements, since a C function may read what an exclusive reference holds too, but a system call
@@ -343,12 +345,22 @@ structure ExternParam where
   exclusive : Bool
   deriving Repr
 
+/-- The words that carry the encoding `bytes` of a scalar passed by value: the little-endian
+number of the bytes when they fit in a word, and otherwise the number of the low word's bytes and
+then that of the rest, because C passes a scalar wider than a word in two words, low word first. -/
+def scalarWords (width : Width) (bytes : List UInt8) : List Nat :=
+  if bytes.length ≤ width.bytes then [Layout.bytesToNat bytes]
+  else [Layout.bytesToNat (bytes.take width.bytes), Layout.bytesToNat (bytes.drop width.bytes)]
+
 /-- How a parameter of type `ty` crosses an extern call when `v` is passed for it, or `none` when
-the value has no encoding or a value passed by value is wider than a word. A value passed by
-value is the little-endian number of its bytes, which for a scalar is its number. -/
+the value has no encoding or an aggregate passed by value is wider than a word. A scalar crosses
+in the words `scalarWords` gives, and an aggregate passed by value is the little-endian number of
+its bytes. -/
 def externParam (width : Width) (ty : Ty) (v : Val) : Option ExternParam :=
   match ty with
   | .unit => if v = .unit then some ⟨[], none, [], false⟩ else none
+  | .scalar s =>
+    (Ty.scalar s).encode width v |>.map fun bytes => ⟨scalarWords width bytes, none, [], false⟩
   | .ref exclusive target =>
     (target.encode width v).map fun bytes => ⟨[], some target, bytes, exclusive⟩
   | .slice exclusive elem =>

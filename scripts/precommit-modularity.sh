@@ -119,6 +119,27 @@ for file in $changed; do
       found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
       [ -n "$found" ] && hits="$hits\ninput and output on files or processes ('$pattern') in $file:\n$found"
     done
+    if printf '%s\n' "$file" | grep -qE "$io_library" && ! printf '%s\n' "$file" | grep -qE "$io_library_exempt"; then
+      for pattern in "${io_library_patterns[@]}"; do
+        found=$(printf '%s\n' "$file_added" | grep -E -- "$pattern" || true)
+        [ -n "$found" ] && hits="$hits\ninput and output in the library ('$pattern') in $file:\n$found"
+      done
+    fi
+  fi
+  # syntax, macros, notation and syntax quotations outside Millipede/Meta/, read in the whole file as
+  # it is after the change with its comments removed, strings the scans cannot read, and the
+  # `module` header of the library's files
+  if printf '%s\n' "$file" | grep -qE "$meta_exempt"; then
+    found=$(printf '%s' "$content" | perl "$root/scripts/lib/lean-code.pl" --header-only 2>&1)
+    code=$?
+  else
+    header=()
+    printf '%s\n' "$file" | grep -qE "$module_header" && header=(--header)
+    found=$(printf '%s' "$content" | perl "$root/scripts/lib/lean-code.pl" "${header[@]}" "${syntax_pcre[@]}" 2>&1)
+    code=$?
+  fi
+  if [ "$code" -ne 0 ] || [ -n "$found" ]; then
+    hits="$hits\nsyntax, a macro or a syntax quotation outside Millipede/Meta/, a string the scans cannot read, or no module header, in $file:\n$found"
   fi
   if ! printf '%s\n' "$file" | grep -qE "$meta_exempt"; then
     # meta code split across lines, read in the whole file as it is after the change

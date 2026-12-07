@@ -186,7 +186,7 @@ def checkSymbols (units : List CompiledUnit) : Except String Unit :=
     | problem :: _ => .error problem
   else
     let twice : List String := names.filter fun name => names.count name > 1
-    .error s!"link: {twice.headD ""} is defined by more than one unit"
+    .error ("link: " ++ twice.headD "" ++ " is defined by more than one unit")
 
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,

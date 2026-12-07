@@ -44,8 +44,8 @@ mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
 mp emit Millipede.Examples.Http "$clean/http/http.o"
-mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"] unproved
-mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"] unproved
+mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
+mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
 EOF
 printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"\n' \
   "$work/seeded.o" >"$work/seeded.lean"

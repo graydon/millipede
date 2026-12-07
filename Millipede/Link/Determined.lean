@@ -172,18 +172,19 @@ theorem paramClasses_cons {width : Core.Width} {index : Nat} {ty : Core.Ty} {tys
       exact ⟨cls, rest, clsOk, restOk, rfl⟩
 
 /-- The class of a reference parameter is `ref`, of a slice parameter `slice`, and of any other
-parameter `none` or a word. -/
+parameter `none`, `wide` or a word. -/
 theorem ParamClass.ofTy_cases {width : Core.Width} {index : Nat} {ty : Core.Ty} {cls : ParamClass}
     (h : ParamClass.ofTy width index ty = .ok cls) :
     (∀ exclusive target, ty = .ref exclusive target → cls = .ref) ∧
       (∀ exclusive elem, ty = .slice exclusive elem → cls = .slice) ∧
       ((∀ exclusive target, ty ≠ .ref exclusive target) →
-        (∀ exclusive elem, ty ≠ .slice exclusive elem) → cls = .none ∨ ∃ bytes, cls = .word bytes) := by
+        (∀ exclusive elem, ty ≠ .slice exclusive elem) →
+          cls = .none ∨ cls = .wide ∨ ∃ bytes, cls = .word bytes) := by
   unfold ParamClass.ofTy at h
   dsimp only at h
   split at h
   · cases h; simp
-  · cases h; simp
+  · cases h; split <;> simp
   · split at h
     · cases h
     · cases h; simp
@@ -196,7 +197,7 @@ theorem ParamClass.ofTy_cases {width : Core.Width} {index : Nat} {ty : Core.Ty} 
     · split at h
       · cases h
         exact ⟨fun _ _ isRef => absurd isRef (notRef _ _), fun _ _ isSlice => absurd isSlice (notSlice _ _),
-          fun _ _ => Or.inr ⟨_, rfl⟩⟩
+          fun _ _ => Or.inr (Or.inr ⟨_, rfl⟩)⟩
       · cases h
 
 /-- The writes of the finals of a call whose words represent its arguments, under the classes the
@@ -230,7 +231,7 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
     have noSpan : (∀ e t, ty ≠ .ref e t) → (∀ e t, ty ≠ .slice e t) →
         (paramView width mem cls ty v (words.take cls.wordCount)).span = none := by
       intro notRef notSlice
-      rcases other notRef notSlice with rfl | ⟨size, rfl⟩ <;> unfold paramView <;> split <;>
+      rcases other notRef notSlice with rfl | rfl | ⟨size, rfl⟩ <;> unfold paramView <;> split <;>
         (try split) <;> first | rfl | simp_all
     cases ty with
     | ref exclusive target =>
