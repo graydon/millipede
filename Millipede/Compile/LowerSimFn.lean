@@ -442,9 +442,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       | simp_all [bind, Except.bind]
   -- the body runs from the relation at its start, as the borrow checker's guarantee says
   have prem : Borrow.NoAlias.Premises core (callSites f.body) f vals :=
-    ⟨by rw [premises.sameWidth]; exact premises.checked.1,
-      by rw [premises.sameWidth]; exact premises.checked.2, callView_refFree view,
-      premises.calleesRefFree⟩
+    ⟨premises.sameWidth ▸ premises.checked.1, premises.sameWidth ▸ premises.checked.2,
+      callView_refFree view, premises.calleesRefFree⟩
   have before : Before e.run ⟨_, dest, a₂, a₃, bodyCode⟩ ⟨ctx, tyB, [], []⟩ f.body .fresh
       { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } fst₂ :=
     { lowered := bodyOk
@@ -482,9 +481,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       obtain ⟨keeps, sig⟩ := finish
       cases hs : out.signal with
       | normal v =>
-        rw [hs] at sig sigResult
-        simp only [Signal.result, Option.some.injEq] at sigResult
-        subst sigResult
+        rw [hs] at sig
+        obtain rfl : v = result := by simpa [hs, Signal.result] using sigResult
         obtain ⟨⟨t, ht, unitOk⟩, invB, holdsB⟩ := sig
         have kept : ∀ n ∈ destReads dest, fstB.frame.slots n = fst₂.frame.slots n :=
           fun n hn => keeps.slots n (destOk.below n (destReads_slots hn).1).1
@@ -501,9 +499,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       rcases sigs with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [h, Signal.result] at sigResult
     case ret vals' fstF =>
       obtain ⟨v, hs, returns, invF⟩ := finish
-      rw [hs] at sigResult
-      simp only [Signal.result, Option.some.injEq] at sigResult
-      subst sigResult
+      obtain rfl : v = result := by simpa [hs, Signal.result] using sigResult
       exact ⟨vals', fstF, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp), returns, invF⟩
     all_goals exact finish.elim
   -- the whole run of the lowered function returns those words
