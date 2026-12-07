@@ -66,17 +66,24 @@ structure SyscallEffect where
   /-- the exit status, when the call ends the process -/
   exitStatus : Option Nat
 
-/-- Make the Linux system call whose number and arguments the registers of `machine` hold, or `none`
-when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
-def SyscallAbi.perform {R : Type} (abi : SyscallAbi R) (spec : SyscallSpec) (oracle : Oracle)
-    (machine : SyscallMachine R) : Option SyscallEffect := do
-  let number ← abi.canonical (← machine.regs abi.numberReg).toNat
+/-- Make the system call `number`, by its x86-64 Linux number, with its argument words in the
+registers `argRegs` of `machine`, in order, or `none` when the number is not modelled, a register
+it reads is undefined or a buffer is not accessible. Linux takes it at the trap instruction, and
+macOS and Windows at the entry of a function of the system's library or the program's runtime. -/
+def performService {R : Type} (spec : SyscallSpec) (oracle : Oracle) (machine : SyscallMachine R)
+    (argRegs : List R) (number : Nat) : Option SyscallEffect := do
   let arity ← linuxSyscallArity number
-  let args ← (abi.argRegs.take arity).mapM machine.regs
+  let args ← (argRegs.take arity).mapM machine.regs
   let outcome ← spec.perform oracle machine.world machine.mem (BitVec.ofNat 64 number :: args)
   let result ← outcome.results.head?
   let exitStatus : Option Nat :=
     if linuxSyscallExits number then some ((args.headD 0).toNat % 256) else none
   return { result, mem := outcome.mem, world := outcome.world, exitStatus }
+
+/-- Make the Linux system call whose number and arguments the registers of `machine` hold, or `none`
+when the number is not modelled, a register it reads is undefined or a buffer is not accessible. -/
+def SyscallAbi.perform {R : Type} (abi : SyscallAbi R) (spec : SyscallSpec) (oracle : Oracle)
+    (machine : SyscallMachine R) : Option SyscallEffect := do
+  performService spec oracle machine abi.argRegs (← abi.canonical (← machine.regs abi.numberReg).toNat)
 
 end Millipede.Backend

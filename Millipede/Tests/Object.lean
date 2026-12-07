@@ -12,11 +12,11 @@ meta import Millipede.Tests.ObjectSamples
 The sample program of `Millipede.Tests.ObjectSamples` is linked and loaded, and the tests check
 the addresses the linker gives, the fields it patches, its refusals, and that loading the
 written executable gives the state `Loader.Loaded.ofImage` describes, as
-`Loader.load_executableBytes` proves for every image that fits. Seeding the bug of an addend off
+`Elf.load_executableBytes` proves for every image that fits. Seeding the bug of an addend off
 by one in `Linker.relocField` fails the guards on the patched fields, and seeding a wrong offset
 in `Elf.loadHeaderBytes` fails the guard on the loaded mappings. Reading back the written sample
-objects gives them in the writer's form, as `Reader.readRelocatable_relocatableBytes` proves for
-every well-formed object, and seeding a symbol index off by one in `Reader.readReloc` fails those
+objects gives them in the writer's form, as `Elf.readRelocatable_relocatableBytes` proves for
+every well-formed object, and seeding a symbol index off by one in `Elf.readReloc` fails those
 guards.
 -/
 
@@ -83,10 +83,10 @@ def config : Loader.LoadConfig :=
 
 /-- The sample program as loaded. -/
 def loaded : Except String Loader.Loaded := do
-  Loader.load .x86_64 config (Elf.executableBytes (← image))
+  Elf.load .x86_64 config (Elf.executableBytes (← image))
 
 -- The sample image fits the file's fields, and loading it gives the mappings, entry and stack
--- pointer of `Loader.Loaded.ofImage`, which `Loader.load_executableBytes` proves in general.
+-- pointer of `Loader.Loaded.ofImage`, which `Elf.load_executableBytes` proves in general.
 #guard match image, loaded with
   | .ok image, .ok loaded =>
     image.entry < 2 ^ 64 && image.segments.length + 1 < 2 ^ 16 &&
@@ -108,22 +108,22 @@ def loaded : Except String Loader.Loaded := do
      loaded.memory.writable 0x10400000 1, loaded.memory.writable 0x7fffffff 1)) =
   some ([0xe8, 0xdb], 0, 0xcc, false, false, false)
 
--- The sample objects meet the bounds of `Reader.WellFormed` that are not about indices, and
+-- The sample objects meet the bounds of `Elf.WellFormed` that are not about indices, and
 -- reading the written objects gives them back in the form the writer stores them.
 #guard [exit42, start, answer, absolute].all fun obj =>
   (Elf.relocatableBytes obj).length < 2 ^ 32 && 2 * obj.sections.length + 5 < 2 ^ 16 &&
     obj.sections.all fun sec => sec.kind != .bss || sec.bytes.all (· == 0)
 
 #guard [exit42, start, answer, absolute].all fun obj =>
-  (Reader.readRelocatable (Elf.relocatableBytes obj)).toOption == some (Reader.normalize obj)
+  (Elf.readRelocatable (Elf.relocatableBytes obj)).toOption == some (Elf.normalize obj)
 
 -- The form differs from the object only by the order of the symbols in `answer`, where the
 -- global `exit_answer` moves after the locals.
-#guard [exit42, start].all fun obj => Reader.normalize obj == obj
-#guard (Reader.normalize answer).symbols.map Symbol.name =
+#guard [exit42, start].all fun obj => Elf.normalize obj == obj
+#guard (Elf.normalize answer).symbols.map Symbol.name =
   ["answer", "bump", "scratch", "exit_answer"]
 
 -- A file that is not an ELF relocatable object is refused.
-#guard (Reader.readRelocatable ((Elf.relocatableBytes exit42).set 16 2)).toOption.isNone
+#guard (Elf.readRelocatable ((Elf.relocatableBytes exit42).set 16 2)).toOption.isNone
 
 end Millipede.Tests.Object

@@ -460,7 +460,7 @@ giving the run and the build's stack bound. -/
 def machineRun (program : TestProgram) : Option (MachineRun × Link.Build) := do
   let units ← program.units.toOption
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load .x86_64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   return (runMachine env 10000 (X64.startState loaded) loadConfig.stackTop 0, built)
 

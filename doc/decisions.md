@@ -603,6 +603,36 @@ do what a C compiler would do, and preserve modularity.
   caller's frame pointer and the return address at the top of the frame, with the callee-saved
   registers below it and everything else addressed from the stack pointer. A target whose frame
   differs gives its own layout.
+- An object format (`ObjectFormat`, `Object/Format.lean`) is the writer and reader of relocatable
+  files, the linker, the writer of executables and the loader model of the system that runs them,
+  and `ObjectFormat.Verified` is what each format proves: reading back an object's file gives the
+  object in the writer's form, the loader starts a linked image's executable in the state
+  `Loader.Loaded.ofImage`, and every state the loader gives places the stack as
+  `Loader.StackPlaced` says. ELF is the instance `ObjectFormat.elf`, proved by
+  `ObjectFormat.elf_verified`. What the formats share lives outside the instances: little-endian
+  fields and string tables with the lemmas that read them back (`Object/Bytes.lean`), the
+  placement of an image's segments at file offsets congruent to their addresses
+  (`Object/Image.lean`), the linker with its relocation kinds and their fields, and the state a
+  loader gives (`Object/Loader.lean`).
+- An operating system (`Os`, `Backend/Os.lean`) is what the compiler knows of the system: how a
+  system call is made, the entry symbol, and the functions every executable imports from the
+  system's libraries. The calls a program may make, their buffers and the calls that end the
+  process are the same on every system, by their x86-64 Linux numbers, so a trace means the same
+  everywhere. Linux (`Os.linux`) takes every call at the trap instruction. A system with a table
+  of service functions has each system call turned into a call of its function by
+  `Backend.callServices` before register allocation, so the selector compiles it as any other
+  call, and one whose table lacks a number refuses the call. The system's loader model, which
+  gives the state the process starts in, belongs to the object format, and the stack it gives is
+  `ObjectFormat.stackResidue` above a multiple of 16, which is 8 on x86-64 Windows, which calls the
+  entry, and 0 elsewhere.
+- An executable that imports functions from shared libraries is linked by `Linker.linkImports`,
+  which puts before the program's objects an object of thunks, one per import, each defining the
+  import's symbol and jumping through a word of its `.data` section, which the system's loader
+  fills with the function's address. The thunks use the relocation kinds every machine has, so
+  the linker's proofs cover them. The image lists each import's thunk and word, the loader model
+  takes the word's bytes from the background, and the machine model treats a call that reaches a
+  thunk as the call of the function it names, which puts the thunk's code and the system's loader
+  in the trusted base.
 - An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
   it in the file header and picks the relocation type numbers by it, the reader reads it back, the
   linker refuses an object for another machine than the one it links for, and the loader model
@@ -676,3 +706,72 @@ do what a C compiler would do, and preserve modularity.
   its writability checked, so the event and the stuck cases would differ from Core's, and the
   simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
   are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.
+- arm64 macOS (`A64.macosToolchain`, `arm64-macos`) reuses the AArch64 backend and reactor with
+  Mach-O files (`ObjectFormat.macho`, proved by `ObjectFormat.macho_verified`). macOS has no
+  stable system-call interface, so `Os.macos` makes each system call through libSystem as a C
+  compiler's output does: `_read`, `_write`, `__exit` for Linux's `exit` and `_exit` for
+  `exit_group`, the symbols of C's `read`, `write`, `_exit` and `exit`. Every executable imports
+  the four from `/usr/lib/libSystem.B.dylib`, and dyld calls the reactor through `LC_MAIN`.
+- A Mach-O executable maps the 4 GiB below its header as `__PAGEZERO`, holds each segment of the
+  image in a segment command of its own on 16 KiB pages, the code's segment `__TEXT` also mapping
+  the header from the file's start, and places the image's thunks in the section `__stubs` and
+  their words in `__got`. The indirect symbol table names the function of each stub and word, and
+  bind opcodes of `LC_DYLD_INFO_ONLY` ask dyld to write each word; a position independent image has
+  only relative relocations, so nothing is rebased. The loader model maps each segment with
+  sections over the span of its sections, finds the imports from the stubs and the indirect
+  symbol table, and takes the words of `__got` from the background. `A64.macosStep` is the trusted
+  model of libSystem's entry points: at a stub's entry it makes the function's system call with
+  the arguments in `x0` to `x5`, leaves `x1` to `x18`, `x30` and the flags undefined as a C
+  function may, and returns to `x30`.
+- The Mach-O writer spells the names of segments, sections and paths as bytes, since proofs
+  cannot compute the bytes of a string, and the reader names each section by its kind, as the
+  linker places sections by kind. Mach-O keeps no symbol sizes and keeps the addend of
+  `ARM64_RELOC_UNSIGNED` in the word it patches, so `MachO.WellFormed` asks that an `abs64`'s word
+  hold its addend and that a `call26` have none; `pc32` has no single arm64 relocation.
+- arm64 macOS kills an executable without a code signature, and the writer gives none, so an
+  executable must be signed (`codesign -s -`) before it runs; `ld64.lld` signs what it links. No
+  macOS machine runs the tests: `scripts/test-macho.sh` checks the files with the LLVM tools and
+  links the objects with `ld64.lld`.
+- A call of a libSystem function counts as a call of C in `Driver.bounds`, so a program built for
+  arm64 macOS that makes a system call has no stack or step bound. Declaring the service functions
+  with bounds would give them back.
+- x86-64 Windows (`X64.windowsToolchain`, `x86_64-windows`) reuses the x86-64 backend with COFF
+  objects and PE32+ executables (`ObjectFormat.pe`, proved by `ObjectFormat.pe_verified`).
+  Windows offers file input and output through kernel32 with handles and the Win64 convention, so
+  every program links a runtime of three functions, `__mp_read`, `__mp_write` and `__mp_exit`,
+  which take System V arguments, find the stream's handle with `GetStdHandle(-10 - fd)` and call
+  `ReadFile`, `WriteFile` or `ExitProcess`. `Os.windows` makes Linux's `read`, `write` and `exit`
+  through them and refuses `exit_group`. Every executable imports the four functions from
+  `KERNEL32.dll`, and Windows calls the entry, so the reactor starts with `sub rsp, 8`.
+- Calls between Millipede's functions keep the System V convention on Windows, against the rule
+  that every call uses the target's C convention, so only the runtime makes Win64 calls. Calling
+  C on Windows needs the Win64 convention in selection, which the work on conventions is to give.
+- A PE executable is marked `DYNAMIC_BASE` and `HIGH_ENTROPY_VA` and has no base relocations,
+  since an image Millipede links is position independent and holds no absolute address, so
+  Windows may map it at any base without patching it. The loader model takes the base as the load
+  bias, a multiple of 64 KiB, and wine runs the executables at their preferred base.
+- A PE executable reserves and commits the same 1 MiB of stack, so the whole stack is mapped from
+  the start and a frame needs no stack probes. The loader model refuses a configuration whose
+  stack is larger than the executable commits.
+- Each import of a PE executable has an import descriptor of its own, which Windows allows, so
+  that every descriptor and lookup table has the same size, and the imports are not grouped by
+  library. A function's name is preceded by a zero hint. The import address table is the run of
+  the image's words of its imports, which the linker leaves zero, since Windows names each
+  function from the lookup table before it writes the word.
+- Windows knows nothing of the thunks through which a program calls an imported function, so the
+  loader model takes the thunk of the import whose word is `n` bytes into the import address table
+  to be the code `n` bytes into the first section, as Millipede's linker places them, which puts
+  that placement in the trusted model. The loader model maps every section but the one that holds
+  the import directory, which only the loader reads.
+- `X64.windowsStep` is the trusted model of kernel32's entry points. `GetStdHandle` gives the
+  handle of a standard stream, which `LoadConfig.stdHandles` gives and the loader copies into the
+  state, so a theorem holds for every choice of handles, and the loader refuses handles that are
+  not three distinct ones. `ReadFile` and `WriteFile` make Linux's `read` and `write` on the
+  stream whose handle they take, with the event a Linux trace records, and store a 32-bit count,
+  and `ExitProcess` makes `exit`. A call leaves `rcx`, `rdx` and `r8` to `r11`, the flags and the
+  32 bytes of shadow space undefined. The count of a read or write takes 32 bits, so a run matches
+  its source only while every read and write asks for fewer than `2^32` bytes, which is a world
+  assumption of every program built for Windows.
+- The runtime's functions are trusted code until `X64.RuntimeCall.Statement` is proved. A call of
+  the runtime counts as a call of C in `Driver.bounds`, as a call of libSystem does on macOS.
+  `scripts/test-pe.sh` runs the executables Millipede and `lld-link` give under wine.

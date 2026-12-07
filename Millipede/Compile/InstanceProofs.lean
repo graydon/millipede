@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.Driver
-public import Millipede.Object.LoaderProofs
+public import Millipede.Object.Bytes
 
 /-!
 # What the compile of an instance gives
@@ -23,7 +23,7 @@ because the compile checks them.
 
 namespace Millipede
 
-open Loader (bind_eq_ok throw_eq_ok)
+open Bytes (bind_eq_ok throw_eq_ok)
 
 namespace Core
 
