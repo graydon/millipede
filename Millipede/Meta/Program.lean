@@ -52,7 +52,7 @@ def declareExtern (stx : Syntax) (callee : Callee) : CommandElabM Unit := do
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
   if declaredEffects stx[6] == some [] then throwErrorAt id "an extern has at least one class"
-  let (params, result) ← liftTermElabM do
+  let (params, result) ← liftTermElabM <| withSealedBodies do
     let go : CheckM (List (Name × MTy) × MTy) := do
       let params ← readParams binders
       for (x, ty) in params do
@@ -80,11 +80,13 @@ def declareExtern (stx : Syntax) (callee : Callee) : CommandElabM Unit := do
 @[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
   let sym := stx[3].isStrLit?.getD ""
   requireModule stx "mp extern"
+  liftCoreM (refuseTacticBlocks stx "mp extern")
   declareExtern stx (.externC sym)
 
 @[command_elab mpExternSyscall] def elabMpExternSyscall : CommandElab := fun stx => do
   let number := stx[3].isNatLit?.getD 0
   requireModule stx "mp extern"
+  liftCoreM (refuseTacticBlocks stx "mp extern")
   declareExtern stx (.syscall number)
 
 /-- A program declared in this module: its entry and the modules whose units it links. This is
@@ -137,6 +139,7 @@ deriving instance ToExpr for Link.ProgramEntry
 
 @[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => failClosed do
   requireModule stx "mp program"
+  liftCoreM (refuseTacticBlocks stx "mp program")
   let id : Ident := ⟨stx[2]⟩
   let name := (← getCurrNamespace) ++ id.getId
   refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves]
@@ -145,7 +148,7 @@ deriving instance ToExpr for Link.ProgramEntry
     | some units => units[2].getSepArgs.map (⟨·⟩)
     | none => #[]
   let rootStx : Term := ⟨stx[7]⟩
-  let root ← liftTermElabM do
+  let root ← liftTermElabM <| withSealedBodies do
     let go : CheckM MTy := checkType rootStx
     go.run' 0
   let init ← reactorFn ⟨stx[10]⟩ root

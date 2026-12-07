@@ -106,13 +106,14 @@ mp def afterDrop (io : &Cap "stdio") : Unit := do
   let ⟨_⟩ := out
   say (&out) 104
 
-/-- A structure that would keep a token. -/
+/-- A structure that would keep a token. It has no layout, because a token has none, so it is
+refused before the check of where tokens may be kept. -/
 public structure Holder where
   /-- the token -/
   out : Cap "stdio.out"
 
 /--
-error: a capability is passed as `Cap c` or `&Cap c`, bound by `let` or returned; it is not kept in a structure, an array, a pair, an enum or behind `&mut`
+error: `Millipede.TestCaps.Holder` has no `Data` instance; its module derives one with `deriving Data`
 -/
 #guard_msgs in
 mp def keep (h : &Holder) : Unit := ()

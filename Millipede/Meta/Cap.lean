@@ -30,6 +30,6 @@ structure Cap (cls : String) where
   tok : Unit
 
 /-- A token is linear: it is passed on or dropped exactly once. -/
-instance {cls : String} : Linear (Cap cls) := ⟨⟩
+instance Cap.instLinear {cls : String} : Linear (Cap cls) := ⟨⟩
 
 end Millipede

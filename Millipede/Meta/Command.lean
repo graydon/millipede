@@ -1650,7 +1650,7 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   let declared ← match written? with
     | none => pure (roundCost inferred)
     | some t =>
-      let n ← liftTermElabM do
+      let n ← liftTermElabM <| withSealedBodies do
         let e ← elabTermEnsuringType t (some (mkConst ``Nat))
         synthesizeSyntheticMVarsNoPostponing
         let e ← withRef t <| reduceStatic e [info.toFnDecl]
@@ -1704,6 +1704,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
 
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
+  liftCoreM (refuseTacticBlocks stx "mp def")
   let inline := !stx[2].isNone
   let id : Ident := ⟨stx[3]⟩
   let name := (← getCurrNamespace) ++ id.getId
@@ -1713,7 +1714,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- a generic function is checked once, with its section variables as its parameters
   let generic ← genericVars (stx[4].getArgs.push stx[10])
   setGenericScope generic
-  let (info, body) ← runTerm (!generic.isEmpty) <|
+  let (info, body) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
     checkMpDef name stx[4].getArgs ⟨stx[10]⟩ ⟨stx[12]⟩ ensures?.isSome inline
   let instanceCalls ← liftCoreM takeInstances
   let info : LocalFn := { info with generic, instanceCalls,
@@ -1727,7 +1728,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
-  runTerm (!generic.isEmpty) do
+  runTerm (!generic.isEmpty) <| withSealedBodies do
     let core := coreName (← getEnv) name
     addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
     addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)

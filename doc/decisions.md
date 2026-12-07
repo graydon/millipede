@@ -130,6 +130,39 @@ do what a C compiler would do, and preserve modularity.
   reach a function's normal form or Core term, through the values of the definitions they use,
   because the declaration that holds the value would otherwise depend on that body. This is
   conservative: a value that only mentions a function, as a proof inside it might, is refused too.
+- No tactic block is part of `mp def`, `mp extern` or `mp program`: `by`, `show … by`, `‹t›` and
+  `by_elab` are refused anywhere in the command. The hourly audit showed that a tactic block in a
+  parameter's type, an array's length, a cost or a contract runs while the declaration is
+  elaborated, unfolds an earlier function's body (`with_unfolding_all decide`), and leaves only the
+  numeral it chose, so the declaration depended on that body while the term left named no function
+  and `reduceStatic` saw nothing. The terms of these commands are also elaborated with every
+  function's normal form and Core term sealed, by a predicate on unfolding that holds at every
+  transparency (`withSealedBodies`). The seal alone does not suffice, which is why the refusal
+  stays: it stops `with_unfolding_all decide` and `rfl`, but `decide +kernel` reduces in the kernel,
+  which no predicate of the elaborator reaches. Elaborating in the public view instead would seal
+  the module's own bodies too, but would refuse the private definitions that sizes and costs may
+  name. Lean's own term elaborators still run fixed tactics, such as the bound proof of `a[i]`,
+  which only prove a side condition and choose no value.
+- A type's linearity and layout are its own module's. A type is linear when the module that
+  defines it declares `T.instLinear` (`deriving Linear` makes it), read by name and module rather
+  than by instance search, so an orphan instance in another module neither makes a plain type
+  linear nor, erased with `attribute [-instance]`, makes a linear one plain. The `Data` instance
+  that instance search finds for a type must be declared in the type's module, or the type is
+  refused where it is used, so a higher-priority orphan cannot change the layout that importers'
+  statements read. `deriving Data` and `deriving Linear` are refused outside the type's module, the
+  scanners refuse `[-instance]` outside `Millipede/Meta/`, and the code audit refuses an instance
+  of `Linear` or `Data` declared outside its type's module. The instances and rewrite rules that
+  `deriving` makes are named from the root (`T.instData`, not `N.N.T.instData` inside `namespace
+  N`), as `T.instLinear` must be for the name to be read.
+- A type's indices are reduced in the public view, as every module sees them, so the module that
+  defines a function and its importers compute the same index: a unit defined by a `def` whose
+  value is not exposed stays its name in both, and an index naming a constant private to its
+  module is refused. A unit whose value is not exposed then has no scale anywhere, so `Q.conv` from
+  it is refused in its own module too; a unit is declared with `abbrev`. Array lengths, costs and
+  constants used as literals are numbers, compared as numbers, and are still evaluated in the
+  module's private view, where they may name its private definitions.
+- The constants that hold a function's bodies are named after the module that defines it, so a
+  check run in a file that sees an imported module's private part finds them.
 - A command that `mp` generates is checked as it is made, and the `mp` command that generated it
   fails when it logs an error or leaves its constant undeclared. A failed `mp def`, `mp prove` or
   `mp program` then restores the environment, so it records no function, contract or program, and
@@ -681,13 +714,13 @@ do what a C compiler would do, and preserve modularity.
 ## Type indices, linearity and units
 
 - An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
-  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
-  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
+  two types are equal when their indices reduce to the same term. A field's type may not depend on an index, so every index
   has one Core type and `deriving Data` gives one instance for all of them. An index that names a
   variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
-- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
-  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+- A type is declared linear by `deriving Linear, Data` in its own module, an instance
+  `T.instLinear` of the class `Linear` that the `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
   in the order written and the `Data` instance cannot be changed once made; the handler refuses
   the other order with a message. An attribute would have needed a registry outside the list of
   extensions the code audit allows.

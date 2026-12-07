@@ -53,11 +53,11 @@ def structDataInstance (decl : Name) : CommandElabM Unit := do
     let vals ← fields.mapM fun (f, _) => `(Millipede.Data.toVal ($x).$(mkIdent f):ident)
     return (head, tys.toArray, vals.toArray, quote (← linearDecl decl))
   let (binders, self) := (head.binders, head.self)
-  elabCommand (← `(public instance $(mkIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
+  elabCommand (← `(public instance $(rootIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
     ty := Millipede.Core.Ty.struct (Millipede.Core.TyList.ofList [$tys,*]) $linear
     toVal $x:ident := Millipede.Core.Val.agg [$vals,*]))
   -- the encoding as a rewrite rule, which the proofs of `f.denote_eq` use
-  elabCommand (← `(@[simp] public theorem $(mkIdent (decl ++ `toVal_eq)) $binders*
+  elabCommand (← `(@[simp] public theorem $(rootIdent (decl ++ `toVal_eq)) $binders*
       ($x : $self) : Millipede.Data.toVal $x = Millipede.Core.Val.agg [$vals,*] := (rfl)))
 
 /-- The `Data` instance of an enum: its constructors' payloads in order, `Unit` for a constructor
@@ -86,12 +86,12 @@ def enumDataInstance (decl : Name) : CommandElabM Unit := do
     pats := pats.push (← if xs.isEmpty then `(($(mkCIdent ctor) : $self))
       else `(($(mkCIdent ctor) $xs* : $self)))
     vals := vals.push (← `(Millipede.Core.Val.enum $(quote tag) $payload))
-  elabCommand (← `(public instance $(mkIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
+  elabCommand (← `(public instance $(rootIdent (decl ++ `instData)):ident $binders* : Millipede.Data $self where
     ty := Millipede.Core.Ty.enum (Millipede.Core.TyList.ofList [$tys,*]) $linear
     toVal $[| $pats => $vals]*))
   -- the encoding of each constructor as a rewrite rule, which the proofs of `f.denote_eq` use
   for (((_, fieldTys, xs), pat, val), tag) in (ctors.zip (pats.zip vals).toList).zipIdx do
-    let thm := mkIdent (decl ++ Name.appendIndexAfter `toVal_eq tag)
+    let thm := rootIdent (decl ++ Name.appendIndexAfter `toVal_eq tag)
     let fieldBinders ← (xs.zip fieldTys).mapM fun (x, t) => `(bracketedBinder| ($x : $t))
     elabCommand (← `(@[simp] public theorem $thm $binders* $fieldBinders* :
         Millipede.Data.toVal $pat = $val := (rfl)))
@@ -140,6 +140,13 @@ def ghostDeclarations (decl : Name) : CommandElabM Unit := do
       modify fun s => { s with messages }
     checkGhostTag field before (← getEnv)
 
+/-- Refuse to derive the class `cls` for `decl` in a module that does not define it: a type's
+layout and linearity are its own module's, which every module that names the type reads. -/
+def refuseDerivedElsewhere (decl : Name) (cls : String) : CommandElabM Unit := do
+  if ((← getEnv).getModuleIdxFor? decl).isSome then
+    throwError "`{cls}` for `{decl}` is derived in the module that defines `{decl}`, which alone \
+      gives the type its layout and its linearity"
+
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
 `mp def` uses, at every value of the type's parameters. -/
 def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
@@ -147,6 +154,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
   -- syntax extension could change, as it could the declarations of `mp def`
   refuseForeignSyntax (← getRef) "deriving Data"
   for decl in decls do
+    refuseDerivedElsewhere decl "Data"
     let env ← getEnv
     if isStructure env decl then
       structDataInstance decl
@@ -169,6 +177,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
 `Linear`, so that its instance knows the type is linear. -/
 def mkLinearInstances (decls : Array Name) : CommandElabM Bool := do
   for decl in decls do
+    refuseDerivedElsewhere decl "Linear"
     unless (← getEnv).find? decl matches some (.inductInfo _) do return false
     let (head, hasData) ← liftTermElabM <| withInstanceHead decl fun head params => do
       let self := mkAppN (mkConst decl) params
@@ -177,7 +186,7 @@ def mkLinearInstances (decls : Array Name) : CommandElabM Bool := do
       throwError "`Linear` is derived before `Data`, as in `deriving Linear, Data`, so that the \
         Core type of `{decl}` is linear"
     let (binders, self) := (head.binders, head.self)
-    elabCommand (← `(public instance $(mkIdent (decl ++ `instLinear)):ident $binders* :
+    elabCommand (← `(public instance $(rootIdent (decl ++ `instLinear)):ident $binders* :
       Millipede.Linear $self := ⟨⟩))
   return true
 
