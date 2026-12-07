@@ -204,12 +204,10 @@ theorem binCode_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx
     Reaches ctx (binCode width op ty t a b) st
       { st with frame := st.frame.set t (BitVec.ofNat width.bits (valNumber v)) } := by
   obtain ⟨wb, valid⟩ := width
-  simp only at bits
-  subst bits
-  refine ⟨2, ?_⟩
+  simp only at bits; subst bits
   have := exec_binCode ctx 0 op ty t a b st
   rw [ha, hb, binWord_correct op ty x y v hx hy h] at this
-  exact this
+  exact ⟨2, this⟩
 
 /-! ## Binary operations -/
 
@@ -342,8 +340,7 @@ theorem un_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx widt
       ∀ t, Reaches ctx (unMake width op ty a t) st
         { st with frame := st.frame.set t (BitVec.ofNat width.bits (valNumber v)) } := by
   obtain ⟨wb, valid⟩ := width
-  simp only at bits
-  subst bits
+  simp only at bits; subst bits
   -- the words of complement and masking
   have e₃ : x < 2 → BitVec.ofNat 64 x ^^^ BitVec.ofNat 64 1 = BitVec.ofNat 64 (1 - x) := fun lt => by
     rcases (show x = 0 ∨ x = 1 by omega) with rfl | rfl <;> decide

@@ -69,7 +69,7 @@ theorem grows_freshSlot : Grows freshSlot := by
   simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨-, rfl⟩ := h
-  exact ⟨Nat.le_succ _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
+  exact Alloc.Grows.bump _ 1
 
 theorem grows_allocData (width : Core.Width) (ty : Core.Ty) : Grows (allocData width ty) := by
   intro before result after h
@@ -94,16 +94,9 @@ theorem withinScope_ok {α : Type} {m : M α} {a a' : Alloc} {r : α}
 
 theorem grows_withinScope {α : Type} {m : M α} (hm : Grows m) : Grows (withinScope m) := by
   intro before result after h
-  unfold withinScope at h
-  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
-    StateT.get, pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet] at h
-  split at h
-  · cases h
-  · next x mid heq =>
-    cases h
-    have g := hm _ _ _ heq
-    exact ⟨g.1, Nat.le_refl _, g.3, fun fit => Nat.le_trans fit g.3, g.align⟩
+  obtain ⟨a₁, ok, rfl⟩ := withinScope_ok h
+  have g := hm _ _ _ ok
+  exact ⟨g.1, Nat.le_refl _, g.3, fun fit => Nat.le_trans fit g.3, g.align⟩
 
 theorem grows_mapM {α β : Type} {f : α → M β} (hf : ∀ x, Grows (f x)) :
     (xs : List α) → Grows (xs.mapM f)
