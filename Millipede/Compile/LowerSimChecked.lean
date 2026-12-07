@@ -69,7 +69,7 @@ theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = 
   · cases h
 
 /-- What a checked operation's code needs of its operands and slots. Proof-only evidence. -/
-structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand) (x y r bad : Nat)
+structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand) (x y r : Nat)
     (ty : Scalar) : Prop where
   /-- the first operand's word -/
   ha : a.eval fst.frame = BitVec.ofNat 64 x
@@ -79,12 +79,6 @@ structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand
   aBelow : ∀ j, a = .slot j → j < r
   /-- the second operand's slot is below `r` -/
   bBelow : ∀ j, b = .slot j → j < r
-  /-- the first number fits a word -/
-  hx64 : x < 2 ^ 64
-  /-- the second number fits a word -/
-  hy64 : y < 2 ^ 64
-  /-- `bad` is the slot after `r` -/
-  bad : bad = r + 1
   /-- the first number is of the type -/
   hx : x < ty.size width
   /-- the second number is of the type -/
@@ -93,13 +87,15 @@ structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand
   size : ty.size width = 2 ^ 64 ∨ ty.size width ≤ 256
 
 /-- The code of a checked addition leaves the sum and whether it does not fit. -/
-theorem compute_add (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_add (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .add ty x y = some res) :
     ∃ fst', Reaches ctx (seqs [.bin r .add a b,
-        if ty.size width - 1 + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
-        else .bin bad .ult (.imm (ty.size width - 1)) (.slot r)]) fst fst' ∧
-      Computed width r bad fst fst' res ty := by
-  obtain ⟨ha, hb, aBelow, -, hx64, hy64, rfl, hx, hy, size⟩ := ready
+        if ty.size width - 1 + 1 = 2 ^ 64 then .bin (r + 1) .ult (.slot r) a
+        else .bin (r + 1) .ult (.imm (ty.size width - 1)) (.slot r)]) fst fst' ∧
+      Computed width r (r + 1) fst fst' res ty := by
+  obtain ⟨ha, hb, aBelow, -, hx, hy, size⟩ := ready
+  have hx64 : x < 2 ^ 64 := by omega
+  have hy64 : y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, sum, -, -⟩ := checked_apply h hx
   obtain rfl := sum rfl
   split <;> refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
@@ -111,11 +107,13 @@ theorem compute_add (ready : ComputeReady width fst a b x y r bad ty)
     | exact .inl ⟨x + y, rfl, lt, by omega, BitVec.ofNat_add_ofNat _ _⟩ | exact .inr ⟨rfl, by omega⟩
 
 /-- The code of a checked subtraction leaves the difference and whether it does not fit. -/
-theorem compute_sub (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .sub ty x y = some res) :
-    ∃ fst', Reaches ctx (seqs [.bin r .sub a b, .bin bad .ult a b]) fst fst' ∧
-      Computed width r bad fst fst' res ty := by
-  obtain ⟨ha, hb, aBelow, bBelow, hx64, hy64, rfl, hx, hy, -⟩ := ready
+    ∃ fst', Reaches ctx (seqs [.bin r .sub a b, .bin (r + 1) .ult a b]) fst fst' ∧
+      Computed width r (r + 1) fst fst' res ty := by
+  obtain ⟨ha, hb, aBelow, bBelow, hx, hy, size⟩ := ready
+  have hx64 : x < 2 ^ 64 := by omega
+  have hy64 : y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, -, -, diff⟩ := checked_apply h hx
   refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
     ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
@@ -128,14 +126,17 @@ theorem compute_sub (ready : ComputeReady width fst a b x y r bad ty)
   · exact .inr ⟨rfl, lt⟩
 
 /-- The code of a checked multiplication leaves the product and whether it does not fit. -/
-theorem compute_mul (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
     (h : CheckedOp.apply width .mul ty x y = some res) :
     ∃ fst', Reaches ctx (if ty.size width - 1 + 1 = 2 ^ 64 then
-        seqs [.bin r .mul a b, .bin (r + 2) .udiv (.slot r) a, .bin bad .ne (.slot (r + 2)) b,
-          .bin (r + 3) .ne a (.imm 0), .bin bad .band (.slot bad) (.slot (r + 3))]
-      else seqs [.bin r .mul a b, .bin bad .ult (.imm (ty.size width - 1)) (.slot r)]) fst fst' ∧
-      Computed width r bad fst fst' res ty := by
-  obtain ⟨ha, hb, aBelow, bBelow, hx64, hy64, rfl, hx, hy, size⟩ := ready
+        seqs [.bin r .mul a b, .bin (r + 2) .udiv (.slot r) a, .bin (r + 1) .ne (.slot (r + 2)) b,
+          .bin (r + 3) .ne a (.imm 0), .bin (r + 1) .band (.slot (r + 1)) (.slot (r + 3))]
+      else seqs [.bin r .mul a b, .bin (r + 1) .ult (.imm (ty.size width - 1)) (.slot r)])
+        fst fst' ∧
+      Computed width r (r + 1) fst fst' res ty := by
+  obtain ⟨ha, hb, aBelow, bBelow, hx, hy, size⟩ := ready
+  have hx64 : x < 2 ^ 64 := by omega
+  have hy64 : y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, -, prod, -⟩ := checked_apply h hx
   obtain rfl := prod rfl
   split
@@ -299,13 +300,11 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     have pieces16 : pieces 16 = [(0, .w8), (8, .w8)] := by decide
     have addrBelow : addr < m₂.nextSlot := Nat.lt_of_lt_of_le
       ((hd ▸ start.dest).reads addr (by simp [destReads])) (g₁.trans g₂).slots
-    have computeReady : ComputeReady ⟨64, valid⟩ fst₂ a b x y m₂.nextSlot (m₂.nextSlot + 1) ty :=
+    have computeReady : ComputeReady ⟨64, valid⟩ fst₂ a b x y m₂.nextSlot ty :=
       ⟨operands.first, operands.second,
         fun j h => Nat.lt_of_lt_of_le (atomOperand_below start.inv (h ▸ h₁)) g₂.slots,
         fun j h => atomOperand_below (start.inv.realloc (start.inv.allocated.grow g₁)) (h ▸ h₂),
-        Nat.lt_of_lt_of_le ltx (Scalar.size_le_64 rfl ty),
-        Nat.lt_of_lt_of_le lty (Scalar.size_le_64 rfl ty), rfl, ltx, lty,
-        by cases ty <;> simp [Scalar.size]⟩
+        ltx, lty, by cases ty <;> simp [Scalar.size]⟩
     cases op
     all_goals simp only [M.pure_ok, M.bind_ok, zeroBytes, show 16 ≤ unrollLimit by decide,
       ↓reduceIte, pieces16, copy, List.map] at rest
