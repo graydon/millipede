@@ -32,38 +32,32 @@ def _root_.Millipede.Check.Ctx.withLoop (ctx : Check.Ctx) (b : Bool)
     (ctx.withLoop b c).push ty binder = (ctx.push ty binder).withLoop b c := rfl
 
 /-- `placeTy` does not read the flag. -/
-@[simp] theorem placeTy_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (p : Place) :
+@[simp] theorem placeTy_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (p : Place) :
     Check.placeWritable.placeTy (ctx.withLoop b c) p = Check.placeWritable.placeTy ctx p := by
   cases p <;> simp [Check.placeWritable.placeTy, placeTy_inLoop] <;> rfl
 
 /-- `rootPath` does not read the flag. -/
-@[simp] theorem rootPath_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (p : Place) :
+@[simp] theorem rootPath_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (p : Place) :
     rootPath (ctx.withLoop b c) p = rootPath ctx p := by
   cases p <;> simp [rootPath, rootPath_inLoop] <;> rfl
 
 /-- `placeLevels` does not read the flag. -/
 @[simp] theorem placeLevels_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (p : Place) :
-    placeLevels (ctx.withLoop b c) p = placeLevels ctx p := by
+    (p : Place) : placeLevels (ctx.withLoop b c) p = placeLevels ctx p := by
   cases p <;> simp [placeLevels, placeLevels_inLoop] <;> rfl
 
 mutual
 /-- `usedLevels` does not read the flag. -/
-@[simp] theorem usedLevels_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (e : Exp) :
+@[simp] theorem usedLevels_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (e : Exp) :
     usedLevels (ctx.withLoop b c) e = usedLevels ctx e := by
   cases e <;> simp [usedLevels, usedLevels_inLoop, usedArms_inLoop, usedCases_inLoop] <;> rfl
 /-- `usedArms` does not read the flag. -/
 @[simp] theorem usedArms_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (arms : ExpList) :
-    usedArms (ctx.withLoop b c) arms = usedArms ctx arms := by
+    (arms : ExpList) : usedArms (ctx.withLoop b c) arms = usedArms ctx arms := by
   cases arms <;> simp [usedArms, usedLevels_inLoop, usedArms_inLoop]
 /-- `usedCases` does not read the flag. -/
 @[simp] theorem usedCases_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (arms : ExpList) :
-    usedCases (ctx.withLoop b c) arms = usedCases ctx arms := by
+    (arms : ExpList) : usedCases (ctx.withLoop b c) arms = usedCases ctx arms := by
   cases arms <;> simp [usedCases, usedLevels_inLoop, usedCases_inLoop]
 end
 
