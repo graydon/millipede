@@ -415,10 +415,9 @@ theorem argsView_refFree {width : Width} {mem : Memory} :
     refine List.forall_mem_cons.mpr ⟨?_, argsView_refFree h.2⟩
     have here := h.1
     unfold paramView at here
-    split at here
-    · simp only [beq_iff_eq] at here; subst here; rfl
-    all_goals (repeat' split at here) <;>
-      first
+    repeat' split at here
+    all_goals first
+      | (simp only [beq_iff_eq] at here; subst here; rfl)
       | exact Borrow.NoAlias.encode_refFree _ _ _ _ (by assumption)
       | cases here
   | [], [], _ :: _, _, h | [], _ :: _, _, _, h | _ :: _, [], _, _, h

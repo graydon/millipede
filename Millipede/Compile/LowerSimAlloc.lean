@@ -48,28 +48,23 @@ theorem Alloc.Grows.trans {a b c : Alloc} (h : Alloc.Grows a b) (h' : Alloc.Grow
     fun fit => h'.fit (h.fit fit), Nat.le_trans h.align h'.align⟩
 
 theorem grows_pure {α : Type} (x : α) : Grows (pure x : M α) := by
-  intro before result after h
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  intro _ _ _ h; simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact h.2 ▸ Alloc.Grows.refl _
 
 theorem grows_bind {α β : Type} {m : M α} {f : α → M β} (hm : Grows m) (hf : ∀ x, Grows (f x)) :
-    Grows (m >>= f) := by
-  intro before result after h
+    Grows (m >>= f) := fun before result after h => by
   simp only [bind, StateT.bind, Except.bind] at h
   split at h
   · cases h
   · next x mid heq => exact (hm _ _ _ heq).trans (hf _ _ _ _ h)
 
-theorem grows_refuse {α : Type} (msg : String) : Grows (refuse msg : M α) := by
-  intro before result after h
+theorem grows_refuse {α : Type} (msg : String) : Grows (refuse msg : M α) := fun _ _ _ h => by
   simp [refuse, throw, throwThe, MonadExceptOf.throw, StateT.lift, Functor.map, Except.map] at h
 
-theorem grows_freshSlot : Grows freshSlot := by
-  intro before result after h
+theorem grows_freshSlot : Grows freshSlot := fun _ _ _ h => by
   simp only [freshSlot, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, pure,
     Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-  obtain ⟨-, rfl⟩ := h
-  exact ⟨Nat.le_succ _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
+  exact h.2 ▸ Alloc.Grows.bump _ 1
 
 theorem grows_allocData (width : Core.Width) (ty : Core.Ty) : Grows (allocData width ty) := by
   intro before result after h
@@ -94,16 +89,9 @@ theorem withinScope_ok {α : Type} {m : M α} {a a' : Alloc} {r : α}
 
 theorem grows_withinScope {α : Type} {m : M α} (hm : Grows m) : Grows (withinScope m) := by
   intro before result after h
-  unfold withinScope at h
-  simp only [bind, StateT.bind, Except.bind, get, getThe, MonadStateOf.get,
-    StateT.get, pure, Except.pure, modify, modifyGet, MonadStateOf.modifyGet,
-    StateT.modifyGet] at h
-  split at h
-  · cases h
-  · next x mid heq =>
-    cases h
-    have g := hm _ _ _ heq
-    exact ⟨g.1, Nat.le_refl _, g.3, fun fit => Nat.le_trans fit g.3, g.align⟩
+  obtain ⟨a₁, ok, rfl⟩ := withinScope_ok h
+  have g := hm _ _ _ ok
+  exact ⟨g.1, Nat.le_refl _, g.3, fun fit => Nat.le_trans fit g.3, g.align⟩
 
 theorem grows_mapM {α β : Type} {f : α → M β} (hf : ∀ x, Grows (f x)) :
     (xs : List α) → Grows (xs.mapM f)
