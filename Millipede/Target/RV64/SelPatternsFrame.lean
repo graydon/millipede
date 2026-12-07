@@ -4,7 +4,13 @@ public import Millipede.Target.RV64.SelPatternsBody
 public import Millipede.Backend.SelReturn
 
 /-!
-# RISC-V system call setup, prologue and epilogue on the machine
+# RISC-V system call setup and labels on the machine
+
+`setup_runs` of RISC-V's `Backend.SelTarget.Patterns`: the setup of a system call puts its
+arguments where `ecall` reads them, by the parallel move of `argMoves_runs`, which is
+`SelTarget.parallelMove_runs` with RISC-V's `moveLaws`, then `movImm` of the number into `a7`.
+`syscallSetup_ok` says what the setup accepts. `bin_labels` and `pieces_noLabels` say the pieces
+define no label, from the `NoLabel` lemmas of each piece.
 -/
 
 @[expose] public section

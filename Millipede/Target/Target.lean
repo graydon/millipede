@@ -7,6 +7,7 @@ public import Millipede.Target.A64.SelectCorrect
 public import Millipede.Target.RV64.Toolchain
 public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.SelPatternsEnter
 
 /-!
 # The targets built
