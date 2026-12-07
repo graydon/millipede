@@ -132,13 +132,6 @@ structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc m
     (fst.frame.slots b).toNat + p + ty.size width ≤ (fst.frame.slots a).toNat + o ∨
     (fst.frame.slots a).toNat + o = (fst.frame.slots b).toNat + p
 
-/-- A word of the number of a word-held value's bytes is the value's word. -/
-theorem ofNat_bytesToNat_word {bits x k : Nat} (small : x < 256 ^ k ∨ 256 ^ k = 2 ^ bits) :
-    BitVec.ofNat bits (Layout.bytesToNat (Memory.natBytes x k)) = BitVec.ofNat bits x := by
-  rw [Layout.bytesToNat_natBytes]
-  exact small.elim (fun lt => by rw [Nat.mod_eq_of_lt lt]) fun eq =>
-    BitVec.eq_of_toNat_eq (by simp [eq])
-
 /-- `copy` leaves what `Stored` says, for every source and destination it accepts. -/
 theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code : Flat.Stmt}
     (ready : CopyReady homeOf alloc mid fst ty v src dest)
@@ -178,9 +171,10 @@ theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {code 
       (effectiveAddr_of_fits pos (fitsSrc pos)) (by rw [wBytes]; exact readable), _,
       OnlyFresh.refl _ _, admits, w, word, ?_⟩
     simp only [Frame.set_slots, ↓reduceIte, wBytes, readNat_eq_bytesToNat, Flat.Operand.eval,
-      read]
-    exact ofNat_bytesToNat_word (small.imp_right fun h => by
-      rw [h, show width.bytes = 8 by simp [Width.bytes, bits], bits])
+      read, Layout.bytesToNat_natBytes]
+    rcases small with lt | eq
+    · rw [Nat.mod_eq_of_lt lt]
+    · exact BitVec.eq_of_toNat_eq (by simp [eq, Width.bytes, bits])
   case pair.pair g f =>
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 lowered
     have second := Reaches.mov (ctx := ctx)
@@ -419,18 +413,6 @@ theorem homeIn_whole {j : Nat} {c : Cell} {x : Nat} (cell : (cellsOf run scope)[
     (cellsOf run scope).length by omega, show (cellsOf run scope).length - 1 -
     ((cellsOf run scope).length - 1 - j) = j by omega, cell, selAddr]
 
-/-- A destination in memory and the home of a path of its type share no byte, because fresh
-storage shares none with a cell. -/
-theorem DestOk.apartHome {b p : Nat} (ready : StoreReady run scope alloc st fst ty (.mem b p))
-    {home : PathHome} (h : homeIn run scope path = some home) (hty : home.ty = ty) {y : Nat}
-    (at_ : 0 < ty.size width → y = home.addr) :
-    y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
-      (fst.frame.slots b).toNat + p + ty.size width ≤ y ∨ y = (fst.frame.slots b).toNat + p := by
-  rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
-  · omega
-  rw [at_ pos]; subst hty
-  exact .imp_right .inl (ready.dest.freshApart h ⟨Nat.le_refl _, Nat.le_refl _⟩)
-
 /-- Where a value to be copied is found: the source holds it in slots allocated before `mid`, a
 slice in a cell's two slots, and bytes in memory at a path's home of the value's type.
 Proof-only evidence. -/
@@ -462,9 +444,12 @@ theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty v src)
     obtain ⟨c, mem, -, inC⟩ := found.pairCell f rfl
     exact fun eq => ready.dest.fresh.1 g (by simp [destSlots]) c mem (eq ▸ inC)
   memApart t o b p hs hd := by
+    -- fresh storage shares no byte with a cell, so none with a path's home
     subst hd
-    obtain ⟨path, home, h, hty, at_⟩ := found.memHome t o hs
-    exact DestOk.apartHome ready h hty at_
+    obtain ⟨path, home, h, rfl, at_⟩ := found.memHome t o hs
+    rcases Nat.eq_zero_or_pos (home.ty.size width) with zero | pos
+    · omega
+    rw [at_ pos]; exact .imp_right .inl (ready.dest.freshApart h ⟨Nat.le_refl _, Nat.le_refl _⟩)
 
 /-- A found atom can be copied to a destination that may receive its value. -/
 theorem AtomFound.copyReady {alloc mid : Alloc} {code : Flat.Stmt}

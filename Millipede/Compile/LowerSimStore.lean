@@ -49,13 +49,8 @@ structure CellWrite {width : Width} (run : Run width) (scope : Scope) (st : Stat
 /-- Two cells at different indices of a list whose slots are distinct share no slot. -/
 theorem slots_apart {cells : List Cell} (nodup : (cells.flatMap Cell.slots).Nodup) {i j : Nat}
     (ne : i ≠ j) {c d : Cell} (hc : cells[i]? = some c) (hd : cells[j]? = some d) {n : Nat}
-    (inC : n ∈ c.slots) : n ∉ d.slots := fun inD => by
-  have pairwise := List.pairwise_iff_getElem.1 (List.pairwise_flatMap.1 nodup).2
-  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.1 hc
-  obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.1 hd
-  rcases Nat.lt_or_gt_of_ne ne with lt | lt
-  · exact pairwise i j hi hj lt n inC n inD rfl
-  · exact pairwise j i hj hi lt n inD n inC rfl
+    (inC : n ∈ c.slots) : n ∉ d.slots := by
+  grind [List.pairwise_iff_getElem, List.getElem?_eq_some_iff]
 
 /-- Changing one cell as `CellWrite` says keeps `Inv` of the state with that cell's new value. -/
 theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)

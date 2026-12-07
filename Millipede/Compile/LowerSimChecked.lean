@@ -16,6 +16,9 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+variable {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand} {x y r bad : Nat}
+  {ty : Scalar} {res : Val}
+
 /-- A write inside bytes just written replaces part of them. -/
 theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt8)
     (inside : k + inner.length ≤ outer.length) :
@@ -49,8 +52,8 @@ theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a 
   | slot j => have := below j rfl; simp [Flat.Operand.eval, show j ≠ k by omega]
 
 /-- A checked operation on numbers of its type gives `ok` of the exact result, or `err ()`. -/
-theorem checked_apply {width : Width} {op : CheckedOp} {ty : Scalar} {x y : Nat} {res : Val}
-    (h : op.apply width ty x y = some res) (hx : x < ty.size width) :
+theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = some res)
+    (hx : x < ty.size width) :
     ∃ exact, (exact < ty.size width ∧ res = .ok (.scalar ty exact) ∨
       ty.size width ≤ exact ∧ res = .err .unit) ∧
       (op = .add → exact = x + y) ∧ (op = .mul → exact = x * y) ∧
@@ -91,8 +94,7 @@ structure ComputeReady (width : Width) (fst : Flat.State 64) (a b : Flat.Operand
   size : ty.size width = 2 ^ 64 ∨ ty.size width ≤ 256
 
 /-- The code of a checked addition leaves the sum and whether it does not fit. -/
-theorem compute_add {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
-    {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_add (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .add ty x y = some res) :
     ∃ fst', Reaches ctx (seqs [.bin r .add a b,
         if ty.size width - 1 + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
@@ -110,8 +112,7 @@ theorem compute_add {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
     | exact .inl ⟨x + y, rfl, lt, by omega, BitVec.ofNat_add_ofNat _ _⟩ | exact .inr ⟨rfl, by omega⟩
 
 /-- The code of a checked subtraction leaves the difference and whether it does not fit. -/
-theorem compute_sub {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
-    {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_sub (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .sub ty x y = some res) :
     ∃ fst', Reaches ctx (seqs [.bin r .sub a b, .bin bad .ult a b]) fst fst' ∧
       Computed width r bad fst fst' res ty := by
@@ -128,8 +129,7 @@ theorem compute_sub {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a
   · exact .inr ⟨rfl, lt⟩
 
 /-- The code of a checked multiplication leaves the product and whether it does not fit. -/
-theorem compute_mul {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
-    {x y r bad : Nat} {ty : Scalar} {res : Val} (ready : ComputeReady width fst a b x y r bad ty)
+theorem compute_mul (ready : ComputeReady width fst a b x y r bad ty)
     (h : CheckedOp.apply width .mul ty x y = some res) :
     ∃ fst', Reaches ctx (if ty.size width - 1 + 1 = 2 ^ 64 then
         seqs [.bin r .mul a b, .bin (r + 2) .udiv (.slot r) a, .bin bad .ne (.slot (r + 2)) b,
@@ -194,10 +194,8 @@ theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a 
 
 /-- The code after a checked operation's computation writes the `Result`'s encoding. -/
 theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
-    {ctx : Flat.Ctx 64} {fst : Flat.State 64} {ty : Scalar} {res : Val} {r bad addr off : Nat}
-    {acc : Flat.Width} (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
-    (result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size ⟨64, valid⟩ ∧ fst.frame.slots bad = 0 ∧
-      fst.frame.slots r = BitVec.ofNat 64 n) ∨ (res = .err .unit ∧ fst.frame.slots bad ≠ 0))
+    {r bad addr off : Nat} {acc : Flat.Width} (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
+    (result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size ⟨64, valid⟩ ∧ fst.frame.slots bad = 0 ∧ fst.frame.slots r = BitVec.ofNat 64 n) ∨ (res = .err .unit ∧ fst.frame.slots bad ≠ 0))
     (fits : (fst.frame.slots addr).toNat + off + 16 ≤ 2 ^ 64)
     (writable : fst.mem.writable ((fst.frame.slots addr).toNat + off) 16 = true) :
     ∃ enc, Ty.encodeIn ⟨64, valid⟩ homeOf (.result .unit (.scalar ty)) res = some enc ∧
