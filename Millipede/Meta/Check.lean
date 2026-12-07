@@ -405,7 +405,7 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
 /-- The part of the checker that the checks of slices and cursors call back. -/
 partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
   { expr := checkExpr ctx, place := checkPlace ctx,
-    var? := fun n => (ctx.find? n).map fun v => (v.id, v.ty, v.mutable) }
+    var? := fun n => (ctx.find? n).map fun v => { id := v.id, ty := v.ty, mutable := v.mutable } }
 
 /-- Check an expression that is not a numeral. -/
 partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
@@ -982,7 +982,7 @@ partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Synta
     | `(&$a) => (false, a)
     | a => (false, a)
   let base ← checkPlace ctx arr
-  let some (elem, hi, limit) := elemBounds? base
+  let some ⟨elem, hi, limit⟩ := elemBounds? base
     | throwErrorAt src "a loop runs over a range `lo...<hi` or `lo...=hi` or over the elements of an \
         array or a slice, but this has type {base.ty.display}"
   if exclusive && base.ty matches .slice false _ then

@@ -7,12 +7,12 @@ public import Millipede.Examples.CursorA
 
 The functions of this module parse a buffer of sixteen bytes, lent by reference, with a cursor
 over it and the helpers of `Millipede.Examples.CursorA`, which they see only through their
-declarations. `twoDigits` reads a number of two digits, and its contract, which bounds the
-result, follows from the contract of `digit`.
+declarations.
 
 - `sumOfTwo` adds two numbers separated by spaces.
 - `twoRecords` adds the sums of two records in a row.
-- `twoDigits` reads two digits as a number, each digit that is missing counting as 10.
+- `twoDigits` reads two digits as a number, each digit that is missing counting as 10, and the
+  bound its contract states follows from the contract of `digit`.
 -/
 
 set_option experimental.vcgen true

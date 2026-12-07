@@ -19,8 +19,9 @@ of a cursor over a slice `d` has the type `Window 0 d.len`. A function that take
 gives its window back as a `Window c.lo c.hi`, so its type says that the window after the call
 lies inside the window before it.
 
-Each partial operation here is tagged `@[spec]`, as those of `Millipede.Op` are, and each has an
-`_eq_some` lemma that the proof of `f.denote_eq` reads it with.
+Each partial operation of `Op` here is tagged `@[spec]`, as those of `Millipede.Op` are, and has an
+`_eq_some` lemma that the proof of `f.denote_eq` reads it with. `Window.mk?` unfolds to
+`Op.ghost`, as the checked constructor of a structure with ghost data does.
 -/
 
 @[expose] public section

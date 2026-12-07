@@ -10,15 +10,17 @@ open Millipede
 A slice of a parameter, of an array and of another slice is read, measured and passed to a
 function; an exclusive slice is written in place, through an index and through a loop over its
 elements, and a caller passes all of one or a part of an array, which the callee's final value
-replaces. A cursor parameter is consumed with `take`, `dropBack`, `rest` and an index. Each
-function's `denote_eq` and `safe` are proved by `mp def`. The cursor parsers across two modules
+replaces. A cursor parameter is consumed with `take`, `dropBack`, `rest` and an index, and a
+contract names the window a call gives back. `mp def` proves each function's `denote_eq`, which the
+file checks with `safe` for all but `clearAll` and `word`. The cursor parsers across two modules
 are `Millipede/Examples/CursorA.lean` and `CursorB.lean`.
 
 The suite has caught a seeded bug: when the proof of `denote_eq` took the cell that a loop's body
 writes through a slice to be the slice's own cell rather than its array's, `clear` was not proved.
 Each refusal below is a seeded breach of a rule; deleting its check from `Meta/Slice.lean`,
 `Meta/Check.lean` or `Meta/Command.lean` makes its `#guard_msgs` fail, and an index past the end
-of a slice or a cursor narrowed past its end leaves the specification unproved.
+of a slice or a cursor narrowed past its end leaves the specification unproved. The borrow
+checker's refusal of `writeWhileLent` is checked by the `example` after it.
 -/
 
 set_option experimental.vcgen true
@@ -94,6 +96,12 @@ mp def word (c : &mut Cursor UInt8) requires 3 ≤ c.hi - c.lo : UInt64 := do
   w[0].toUInt64 +% w[1].toUInt64 +% c[0].toUInt64 *% 0 +% r.len.toUInt64
 
 #check (word.denote_eq : word.DenoteEq)
+
+mp def skipOne (c : &mut Cursor UInt8) requires 1 ≤ c.hi - c.lo
+    ensures c'.lo = c.lo + 1 ∧ c'.hi = c.hi : Unit := do
+  c.advance 1
+
+#check (skipOne.contract : skipOne.Contract)
 
 /-! ## Refusals -/
 

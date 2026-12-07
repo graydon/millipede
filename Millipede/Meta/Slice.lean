@@ -40,6 +40,15 @@ open Lean Elab Term Meta
 term elaborator. -/
 abbrev SliceM := StateRefT Nat TermElabM
 
+/-- A variable in scope, as the checks of slices and cursors see it. This is data. -/
+structure SliceVar where
+  /-- the variable's unique id -/
+  id : Nat
+  /-- its type -/
+  ty : MTy
+  /-- whether it may be assigned -/
+  mutable : Bool
+
 /-- The part of the checker of a body that the checks of slices and cursors call back. This is
 data, three functions. -/
 structure SliceChecker where
@@ -47,11 +56,18 @@ structure SliceChecker where
   expr : Term → Option MTy → SliceM Ex
   /-- check a place -/
   place : Term → SliceM Pl
-  /-- the unique id, type and mutability of the variable in scope with this name -/
-  var? : Name → Option (Nat × MTy × Bool)
+  /-- the variable in scope with this name -/
+  var? : Name → Option SliceVar
 
 instance : Nonempty SliceChecker :=
   ⟨{ expr := fun _ _ => throwError "", place := fun _ => throwError "", var? := fun _ => none }⟩
+
+/-- The places of a cursor, which is data: its window and the slice it reads. -/
+structure CursorPlaces where
+  /-- the window, a variable or the target of a window parameter -/
+  window : Pl
+  /-- the slice variable `c_data` -/
+  data : Pl
 
 /-- The name of the slice that the cursor `c` reads, `c_data`. -/
 def cursorData (c : Name) : Name := .mkSimple s!"{c}_data"
@@ -112,7 +128,6 @@ def sliceNfLemmas : Array Name :=
     ``Millipede.Slice.toList_toVector, ``Millipede.Window.start_lo,
     ``Millipede.Window.start_hi] ++ listLemmas
 
-
 /-- The lemmas that encode slices and windows as Core values, in the form the evaluation of a Core
 term gives them, which the agreement of a call is read with. -/
 def sliceValLemmas : Array Name :=
@@ -159,15 +174,15 @@ def coerceSlice (expected : MTy) (e : Ex) : Option Ex :=
   | .ref true (.window _), .borrow true p => if p.ty matches .window _ then some e else none
   | _, _ => none
 
-/-- The cursor that the variable `c` holds: the place of its window and the place of its slice. -/
-def cursorOf? (k : SliceChecker) (c : Name) : Option (Pl × Pl) := do
-  let (id, ty, _) ← k.var? c
-  let (window, data) ← match ty with
-    | .window d => some (Pl.var id c ty, d)
-    | .ref _ w@(.window d) => some (Pl.deref (.var id c ty) w, d)
+/-- The places of the cursor that the variable `c` holds. -/
+def cursorOf? (k : SliceChecker) (c : Name) : Option CursorPlaces := do
+  let v ← k.var? c
+  let (window, data) ← match v.ty with
+    | .window d => some (Pl.var v.id c v.ty, d)
+    | .ref _ w@(.window d) => some (Pl.deref (.var v.id c v.ty) w, d)
     | _ => none
-  let (did, dty, _) ← k.var? data
-  return (window, .var did data dty)
+  let d ← k.var? data
+  return { window, data := .var d.id data d.ty }
 
 /-- The bound `lo` or `hi` of a cursor's window. -/
 def windowBound (window : Pl) (hi : Bool) : Ex :=
@@ -177,15 +192,15 @@ def windowBound (window : Pl) (hi : Bool) : Ex :=
 def windowSlice (window data : Pl) : Ex :=
   .slice false data (windowBound window false) (windowBound window true)
 
-/-- Read a member `f` of the cursor `c`, applied to `args`: `c.len`, `c.rest`, `c.peek`. -/
+/-- Read the member `f` of the cursor `c`: `c.len`, `c.rest` or `c.peek`. -/
 def cursorMember? (k : SliceChecker) (stx : Syntax) (c f : Name) : SliceM (Option Ex) := do
-  let some (window, data) := cursorOf? k c | return none
-  let lo := windowBound window false
-  let hi := windowBound window true
+  let some cur := cursorOf? k c | return none
+  let lo := windowBound cur.window false
+  let hi := windowBound cur.window true
   match f with
   | `len => return some (.bin .sub .usize hi lo)
-  | `rest => return some (windowSlice window data)
-  | `peek => return some (.elem (windowSlice window data) (sizeLit 0) data.ty.elemTy)
+  | `rest => return some (windowSlice cur.window cur.data)
+  | `peek => return some (.elem (windowSlice cur.window cur.data) (sizeLit 0) cur.data.ty.elemTy)
   | _ => throwErrorAt stx "a cursor has `len`, `rest`, `peek`, `c[i]`, `advance`, `dropBack` and `take`"
 
 /-- The variable and member of a name `c.f` whose prefix names a variable. -/
@@ -201,8 +216,9 @@ def sliceExpr? (k : SliceChecker) (stx : Term) : SliceM (Option Ex) := do
   | `(&mut $a[$lo...<$hi]) => some <$> sliceOf true a lo hi
   | `(&$a[$lo...<$hi]) => some <$> sliceOf false a lo hi
   | `($c:ident[$i]) =>
-    let some (window, data) := cursorOf? k c.getId | return none
-    return some (.elem (windowSlice window data) (← k.expr i (some .usize)) data.ty.elemTy)
+    let some cur := cursorOf? k c.getId | return none
+    return some (.elem (windowSlice cur.window cur.data) (← k.expr i (some .usize))
+      cur.data.ty.elemTy)
   | `($c:ident) =>
     let some (c, f) := splitMember? k c.getId | return none
     cursorMember? k stx c f
@@ -217,7 +233,7 @@ where
       if base.ty matches .slice false _ then
         throwErrorAt a "an exclusive slice is cut only from an array or an exclusive slice"
       let root := placeRoot base
-      unless (k.var? root).any (·.2.2) do
+      unless (k.var? root).any (·.mutable) do
         throwErrorAt a "`{root}` is not mutable; declare it with `let mut`"
     return .slice exclusive base (← k.expr lo (some .usize)) (← k.expr hi (some .usize))
   /-- The name of the root variable of a place. -/
@@ -237,23 +253,23 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
   | `(doElem| let $c:ident := $e:term) => cursorLet c.getId e false
   | `(doElem| $f:ident $n:term) =>
     let some (c, op) := splitMember? k f.getId | return none
-    let some (window, _) := cursorOf? k c | return none
+    let some cur := cursorOf? k c | return none
     let n ← k.expr n (some .usize)
-    let (lo, hi) := (windowBound window false, windowBound window true)
+    let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
     match op with
-    | `advance => return some [narrow window (.bin .add .usize lo n) hi]
-    | `dropBack => return some [narrow window lo (.bin .sub .usize hi n)]
+    | `advance => return some [narrow cur.window (.bin .add .usize lo n) hi]
+    | `dropBack => return some [narrow cur.window lo (.bin .sub .usize hi n)]
     | _ => return none
   | `(doElem| $s:ident[$_] := $_) =>
-    if let some (_, .slice false _, _) := k.var? s.getId then
+    if (k.var? s.getId).any (·.ty matches .slice false _) then
       throwErrorAt stx "`{s.getId}` is a shared slice, through which nothing is written; take \
         `&mut [T]` to write it"
     return none
   | `(doElem| $x:ident := $_) =>
-    let some (_, ty, _) := k.var? x.getId | return none
-    if ty matches .slice .. then
+    let some v := k.var? x.getId | return none
+    if v.ty matches .slice .. then
       throwErrorAt stx "a slice is not assigned; bind a new one with `let`"
-    if ty matches .window _ | .ref _ (.window _) then
+    if v.ty matches .window _ | .ref _ (.window _) then
       throwErrorAt stx "a cursor only narrows, with `advance`, `dropBack` and `take`"
     return none
   | _ => return none
@@ -263,13 +279,13 @@ where
     match e with
     | `($f:ident $n:term) =>
       let some (c, `take) := splitMember? k f.getId | return none
-      let some (window, data) := cursorOf? k c | return none
+      let some cur := cursorOf? k c | return none
       let n ← k.expr n (some .usize)
-      let (lo, hi) := (windowBound window false, windowBound window true)
+      let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
       let next := Ex.bin .add .usize lo n
       let id ← modifyGet fun n => (n, n + 1)
-      return some [.letDecl id x (.slice false data.ty.elemTy) mutable (.slice false data lo next),
-        narrow window next hi]
+      return some [.letDecl id x (.slice false cur.data.ty.elemTy) mutable
+        (.slice false cur.data lo next), narrow cur.window next hi]
     | _ =>
       let source? : Option Term := match e with
         | `($s:ident) => match s.getId with
@@ -294,28 +310,35 @@ cursor parameter stands for the cursor's slice and then its window. -/
 def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Term) :
     SliceM (Array Term) := do
   let rec go : List (Name × MTy) → List Term → SliceM (List Term)
-    | (d, .slice false _) :: (_, .ref true (.window d')) :: ps, a :: as => do
-      unless d == d' do return a :: (← go ps as)
+    | (d, .slice false _) :: w@(_, .ref true (.window d')) :: ps, a :: as => do
+      unless d == d' do return a :: (← go (w :: ps) as)
       let a' : Term := match a with
         | `(($t)) => t
         | t => t
       let `(&mut $c:ident) := a'
         | throwErrorAt a "a cursor parameter takes `&mut c` of a cursor `c`"
-      let some (_, data) := cursorOf? k c.getId
+      let some { data := .var _ dataName _, .. } := cursorOf? k c.getId
         | throwErrorAt a "`{c.getId}` is not a cursor"
-      let .var _ dataName _ := data | throwErrorAt a "`{c.getId}` is not a cursor"
       return mkIdent dataName :: a :: (← go ps as)
     | _ :: ps, a :: as => return a :: (← go ps as)
     | _, as => return as
   return (← go params args.toList).toArray
 
-/-- The element type, the bound and the static bound of a loop over the elements of the array or
-slice place `p`: an array's length, or a slice's run-time length with `sizeMax`, the most elements
-a slice holds, as the static bound. -/
-def elemBounds? (p : Pl) : Option (MTy × Ex × Nat) :=
+/-- What a loop over the elements of an array or slice runs over. This is data. -/
+structure ElemBounds where
+  /-- the type of the elements -/
+  elem : MTy
+  /-- the loop's bound, the length -/
+  hi : Ex
+  /-- the static bound on the number of iterations -/
+  limit : Nat
+
+/-- The bounds of a loop over the elements of the array or slice place `p`: an array's length, or a
+slice's run-time length with `sizeMax`, the most elements a slice holds, as the static bound. -/
+def elemBounds? (p : Pl) : Option ElemBounds :=
   match p.ty with
-  | .arr elem n => some (elem, sizeLit n, n)
-  | .slice _ elem => some (elem, .len p, 4294967295)
+  | .arr elem n => some ⟨elem, sizeLit n, n⟩
+  | .slice _ elem => some ⟨elem, .len p, 4294967295⟩
   | _ => none
 
 end Millipede.Meta

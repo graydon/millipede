@@ -13,7 +13,7 @@ them through their declarations alone, and `scripts/test-examples.sh` calls them
 
 - `skipSpaces` consumes up to sixteen spaces.
 - `digit` consumes one decimal digit and gives its value, or 10 when the cursor does not start
-  with one, which its contract states.
+  with one, and its contract bounds the result by 10.
 - `number` consumes up to four decimal digits and gives the number they write.
 - `record` consumes a record of a length byte and that many bytes, and gives the bytes' sum.
 -/
