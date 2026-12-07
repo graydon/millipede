@@ -649,8 +649,8 @@ do what a C compiler would do, and preserve modularity.
 ## Slices and cursors
 
 - A slice's normal form is a `Slice T`, its list of elements with the ghost bound
-  `len ≤ sizeMax`, because Core passes a slice to a call as the array of its elements and the
-  normal form is about values, not about where they sit. The bound is part of the type, so a loop
+  `len ≤ sizeMax`, because Core's semantics passes a slice to a call as the array of its elements,
+  so the normal form needs no addresses. The bound is part of the type, so a loop
   over a slice parameter and the arithmetic on its length need no `requires`; every slice is cut
   from an array whose size the program knows, and `Op.sliceArr` tests that size.
 - An exclusive slice parameter `s` is an `Arr T s.len` in the body, and its final value has that
@@ -660,7 +660,7 @@ do what a C compiler would do, and preserve modularity.
 - An exclusive slice is not bound by `let`. The normal form reads a slice as a copy of its
   elements, which is exact for a shared slice under the borrow checker's rule that its array is
   not written while it is live, and an exclusive slice that a body wrote through would need the
-  writes copied back. A call writes them back already.
+  writes copied back, which a call already does.
 - A cursor is a shared slice and a window, two `let` variables in Core and in the normal form, and
   a cursor parameter is the two parameters `c_data : &[T]` and `c : &mut Window`. Core's checks
   refuse an assignment of a slice, so a cursor does not narrow by reassigning a slice. A window is a
@@ -678,8 +678,7 @@ do what a C compiler would do, and preserve modularity.
   bounds of the window, and the normal form's facts about an index into a slice of a slice are
   stated with `getElem?`, which `simp` reads as an index into the list the slice was cut from.
 - A loop `for x in s` over a slice is the loop over an array's elements, bounded by `s.len` at run
-  time and by `sizeMax` as its static bound, so its declared cost is a multiple of `sizeMax` until
-  bounds take slice lengths as named quantities.
+  time and by `sizeMax` as its static bound, so its declared cost is a multiple of `sizeMax`.
 - A function that calls an extern takes no exclusive slice or cursor, because the normal form of an
   effectful function's contract puts its results in a tuple whose types cannot name a parameter.
 
