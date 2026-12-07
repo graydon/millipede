@@ -153,7 +153,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
   cases cls with
   | hidden bytes =>
     have bits := inv.runOk.bits; rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
-    subst h; have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
+    subst h
     simp only [hiddenOf, M.bind_ok, M.pure_ok] at lowered
     obtain ⟨⟨c, d, src⟩, a₃, tempOk, ⟨b, o⟩, a₄, memOk, t, a₅, tOk, out, a₆, copyOk, ⟨rfl⟩, rfl⟩ :=
       lowered
@@ -165,7 +165,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
         return (.frameAddr t off, .mem t 0, .mem t 0)) := by
       cases hty : sig.result <;> rw [hty] at big noRef <;>
         simp_all [tempFor, Lower.Ty.holdsRef, Ty.size, Ty.shape]
-      rename_i s; cases s <;> simp [Scalar.bytes, bytes8] at big
+      have := Scalar.bytes_le bits ‹_›; omega
     rw [tempEq] at tempOk; simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at tempOk
     obtain ⟨off, a', offOk, _, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := tempOk
     simp only [memDest, M.pure_ok, Prod.mk.injEq] at memOk; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := memOk
@@ -181,8 +181,6 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
     simp only at fitsH writable; have hLt : run.dataAddr + off < 2 ^ width.bits := by omega
     let fst₁ : Flat.State width.bits := { fst with frame := (fst.frame.set a'.nextSlot
       (BitVec.ofNat width.bits (fst.frame.dataAddr + off))) }
-    have t₀Eq : (fst₁.frame.slots a'.nextSlot).toNat = run.dataAddr + off := by
-      simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt]
     have reach := (Reaches.frameAddr (ctx := run.flat) fst a'.nextSlot off).seq
       (Reaches.bin fst₁ (a'.nextSlot + 1) .add (.slot a'.nextSlot) (.imm 0))
     refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _), ?_, ?_⟩
@@ -191,7 +189,7 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
       simpa [fst₁] using writable
     · refine ⟨rfl, a'.nextSlot, _, off, by rw [inv.scopeWidth]; exact copyOk, by simp; omega,
         by simp [slotsEq]; omega, by
-        simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], by simpa [fst₁] using t₀Eq, lo,
+        simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], by simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], lo,
         by have := growsCopy.top; simp at this; omega, rfl⟩
   | _ =>
     obtain ⟨⟨rfl⟩, rfl⟩ := M.pure_ok.1 lowered
