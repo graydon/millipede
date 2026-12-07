@@ -368,11 +368,18 @@ arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of 
 `f` in every environment in which each callee `g` agrees with its own normal form, `g.Agrees`. `mp
 def` proves it as `f.denote_eq` and reports an error when it cannot.
 
-The proof is the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates the Core term
-next to the normal form one small step at a time. It takes the normal form apart into one fact per
-operation, reads each call of a callee only through the hypothesis `g.Agrees`, evaluates the Core
-term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the equations between
-encodings that remain with `simp`, `omega` and `grind`. A loop is proved by `Loop.eval_agrees` of
+A body of straight-line code over scalars, `if`s and calls of functions that call no extern is
+proved through its typed term. `mp def` writes the term next to the Core term, in
+`Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
+denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
+`Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
+term. It reads each callee only through the premise `g.Agrees`.
+
+Any other body is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
+the Core term next to the normal form one small step at a time. It takes the normal form apart into
+one fact per operation, reads each call of a callee only through the hypothesis `g.Agrees`,
+evaluates the Core term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the
+equations between encodings that remain with `simp`, `omega` and `grind`. A loop is proved by `Loop.eval_agrees` of
 `Millipede/Meta/Loop.lean`, by induction on the number of iterations, given that each iteration of
 the normal form agrees with one of the Core loop. The normal form of a loop, `Loop.run`, mirrors the
 Core loop step for step, including the test of its static bound.
@@ -832,7 +839,8 @@ under `Millipede/` that holds each.
 | `Core.Layout.roundTrip` | `Core/LayoutProofs.lean` | an encoding decodes back to its value |
 | `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
 | `Core.Exp.eval_steps_le` | `Core/Cost.lean` | a Core run stays within its step bound |
-| `mp_eval`, `Loop.eval_agrees` | `Meta/Denote.lean`, `Meta/Loop.lean` | the proof of `f.denote_eq` |
+| `Typed.Exp.agrees` | `Translate/Sound.lean` | `f.denote_eq` of a body a typed term covers |
+| `mp_eval`, `Loop.eval_agrees` | `Meta/Denote.lean`, `Meta/Loop.lean` | the proof of `f.denote_eq` of any other body |
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `mp_safe` | `Meta/Safe.lean` | safety of functions that call externs |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
