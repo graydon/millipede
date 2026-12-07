@@ -64,12 +64,11 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
       size ≤ 8 ∧ Ty.isByRef ty = false) ∨
     (∃ ex target, cls = .ref ∧ ty = .ref ex target ∧ Lower.Ty.holdsRef target = false) ∨
     (∃ ex elem, cls = .slice ∧ ty = .slice ex elem ∧ Lower.Ty.holdsRef elem = false) := by
-  have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
   unfold ParamClass.ofTy at h
   split at h
   · cases h; exact .inl ⟨rfl, rfl⟩
   · cases h; rename_i s
-    have small : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
+    obtain ⟨bytes8, -, small⟩ := Scalar.bytes_le bits s
     simp only [show s.bytes width ≤ width.bytes by omega, ↓reduceIte]
     exact .inr (.inl ⟨_, rfl, rfl, rfl, small, rfl⟩)
   · split at h <;> cases h
@@ -79,7 +78,8 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
   · split at h; · cases h
     dsimp only at h
     split at h <;> cases h
-    refine .inr (.inl ⟨_, rfl, Bool.eq_false_iff.2 ‹_›, rfl, by omega, ?_⟩)
+    refine .inr (.inl ⟨_, rfl, Bool.eq_false_iff.2 ‹_›, rfl,
+      by have := (Scalar.bytes_le bits .u8).1; omega, ?_⟩)
     rename_i t _ _ _ _ _ _; cases t <;> simp_all [Ty.isByRef]
 
 /-- A convention gives the parameters the classes of their types and the result its class. -/
@@ -287,12 +287,7 @@ theorem ArgHolds.length {width : Width} {homeOf : Path → Option PathHome} {cls
     {ty : Ty} {v : Val} {ws : List Nat} (h : ArgHolds width homeOf cls ty v ws) :
     ws.length = cls.wordCount := by
   unfold ArgHolds at h
-  split at h
-  · simp [h.2, ParamClass.wordCount]
-  · obtain ⟨_, _, _, rfl⟩ := h; rfl
-  · obtain ⟨_, _, _, _, rfl⟩ := h; rfl
-  · obtain ⟨_, _, _, _, _, _, _, rfl⟩ := h; rfl
-  · exact h.elim
+  split at h <;> grind [ParamClass.wordCount]
 
 /-- Operands whose slots a run leaves alone keep their words. -/
 theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
@@ -395,6 +390,40 @@ theorem Ty.encode_arr_append (width : Width) (elem : Ty) (A B C : List Val) (byt
     exact ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, by simp⟩
   · rintro ⟨_, ⟨a, ha, rfl⟩, _, ⟨b, hb, rfl⟩, _, ⟨c, hc, rfl⟩, rfl⟩
     exact ⟨a, ha, _, ⟨b, hb, c, hc, rfl⟩, by simp⟩
+
+/-- An array's encoding is those of the elements before a run, of the run and of the elements
+after it, and replacing the run's elements by as many others replaces the run's bytes. -/
+theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old : Val}
+    {bytes : List UInt8} (enc : Ty.encode width (.arr elem count) old = some bytes)
+    (fit : start + len ≤ count) :
+    ∃ elems bA bB bC, old = .agg elems ∧ elems.length = count ∧
+      Ty.encode width (.arr elem len) (.agg ((elems.drop start).take len)) = some bB ∧
+      bytes = bA ++ bB ++ bC ∧ bA.length = start * elem.size width ∧
+      bB.length = len * elem.size width ∧ ∀ new nb, new.length = len →
+        Ty.encode width (.arr elem new.length) (.agg new) = some nb →
+        Ty.encode width (.arr elem count) (.agg (elems.take start ++ new ++
+          elems.drop (start + len))) = some (bA ++ nb ++ bC) := by
+  cases old <;> simp only [Ty.encode, reduceCtorEq] at enc
+  rename_i elems
+  split at enc <;> try cases enc
+  next count_eq =>
+  subst count_eq
+  have split := List.take_append_drop start elems
+  rw [← List.take_append_drop len (elems.drop start), List.drop_drop, ← List.append_assoc]
+    at split
+  have enc' : Ty.encode width (.arr elem elems.length) (.agg elems) = some bytes := by
+    simp only [Ty.encode, ↓reduceIte]; exact enc
+  rw [← split] at enc'
+  obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc'
+  have takeLen : (elems.take start).length = start := by simp; omega
+  have subLen : ((elems.drop start).take len).length = len := by simp; omega
+  have lenA := (Layout.roundTrip width _ _ _ eA).1
+  have lenB := (Layout.roundTrip width _ _ _ eB).1
+  simp only [takeLen, subLen, Ty.size, Ty.shape] at lenA lenB eB
+  refine ⟨elems, bA, bB, bC, rfl, rfl, eB, rfl, lenA, lenB, fun new nb newLen encN => ?_⟩
+  have := (Ty.encode_arr_append width elem _ new _ _).2 ⟨bA, nb, bC, eA, encN, eC, rfl⟩
+  rwa [show (elems.take start ++ new ++ elems.drop (start + len)).length = elems.length by
+    simp; omega] at this
 
 /-- The bytes a reference or a slice passes, from the home of its path, when it may pass them:
 its first byte, as a word holds it, its number of bytes, and whether it is exclusive. -/
@@ -510,40 +539,25 @@ theorem paramView_holds {width : Width} {run : Run width} {scope : Scope} {alloc
     obtain ⟨-, old, get, bytes, enc, read⟩ := inv.pathValue hh
     simp only at enc read
     rw [hty, Ty.encodeIn_eq width _ _ (by simpa [Lower.Ty.holdsRef] using noRef)] at enc
-    cases old <;> simp only [Ty.encode, reduceCtorEq] at enc
-    rename_i elems
-    split at enc
-    · next count_eq =>
-      -- the slice's elements are a run of the array's
-      have split := List.take_append_drop start elems
-      rw [← List.take_append_drop len (elems.drop start), List.drop_drop, ← List.append_assoc]
-        at split
-      have enc' : Ty.encode width (.arr elem elems.length) (.agg elems) = some bytes := by
-        simp only [Ty.encode, ↓reduceIte]; exact enc
-      rw [← split] at enc'
-      obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc'
-      have lenA := (Layout.roundTrip width _ _ _ eA).1
-      have lenB := (Layout.roundTrip width _ _ _ eB).1
-      have takeLen : (elems.take start).length = start := by simp; omega
-      have subLen : ((elems.drop start).take len).length = len := by simp; omega
-      simp only [takeLen, subLen, Ty.size, Ty.shape] at lenA lenB eB
-      have hr : runIn width home.ty home.addr (some (start, len)) =
-          some (home.addr + start * elem.size width, len * elem.size width) := by
-        simp [runIn, hty, fit]
-      refine ⟨.agg ((elems.drop start).take len), by simp [State.passArg, Ty.isByRef, get], ?_⟩
-      simp only [paramView, subLen, eB, argSpan, Ty.isByRef, Ty.isExclusive,
-        Borrow.NoAlias.Span.ofVal, Option.bind_some, spanIn, hh, w, ↓reduceIte, hr,
-        Option.map_some, ParamView.mk.injEq, lenB, beq_self_eq_true, Bool.true_and, and_true]
-      have fits := (inv.pathValue hh).1
-      rw [hty] at fits
-      simp only [Ty.size, Ty.shape] at fits
-      have := Nat.mul_le_mul_right (Ty.size width elem) fit
-      simp only [Bool.and_eq_true, decide_eq_true_eq]
-      refine ⟨inv.holdsRun hh hr ?_ lenB w, mod_add_le (by rw [Nat.add_mul] at this; simp only [Ty.size] at this ⊢; omega)⟩
-      have := readBytes_part (mem := fst.mem) (addr := home.addr) (pre := bA) (part := bB)
-        (post := bC) read
-      rwa [lenA, lenB] at this
-    · cases enc
+    -- the slice's elements are a run of the array's
+    obtain ⟨elems, bA, bB, bC, rfl, count_eq, eB, rfl, lenA, lenB, -⟩ := Ty.encode_run enc fit
+    have subLen : ((elems.drop start).take len).length = len := by simp; omega
+    have hr : runIn width home.ty home.addr (some (start, len)) =
+        some (home.addr + start * elem.size width, len * elem.size width) := by
+      simp [runIn, hty, fit]
+    refine ⟨.agg ((elems.drop start).take len), by simp [State.passArg, Ty.isByRef, get], ?_⟩
+    simp only [paramView, subLen, eB, argSpan, Ty.isByRef, Ty.isExclusive,
+      Borrow.NoAlias.Span.ofVal, Option.bind_some, spanIn, hh, w, ↓reduceIte, hr,
+      Option.map_some, ParamView.mk.injEq, lenB, beq_self_eq_true, Bool.true_and, and_true]
+    have fits := (inv.pathValue hh).1
+    rw [hty] at fits
+    simp only [Ty.size, Ty.shape] at fits
+    have := Nat.mul_le_mul_right (Ty.size width elem) fit
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    refine ⟨inv.holdsRun hh hr ?_ lenB w, mod_add_le (by rw [Nat.add_mul] at this; simp only [Ty.size] at this ⊢; omega)⟩
+    have := readBytes_part (mem := fst.mem) (addr := home.addr) (pre := bA) (part := bB)
+      (post := bC) read
+    rwa [lenA, lenB] at this
 
 
 /-- Words that show a call's arguments as `ArgsHold` says represent the values the call passes,
@@ -820,18 +834,17 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
     obtain ⟨c, classOk, cs, csOk, rfl⟩ := classes
     obtain ⟨here, rest⟩ := holds
     have restOk : ArgsOk width (homeIn run scope) tys vs := ⟨_, _, _, csOk, rest⟩
-    rcases ofTy_class inv.runOk.bits classOk with ⟨rfl, rfl⟩ | ⟨size, rfl, -, -, -, byVal⟩ |
-      ⟨ex, target, rfl, rfl, noRef⟩ | ⟨ex, elem, rfl, rfl, noRef⟩
-    · simp only [State.writeBack, Ty.isExclusive, finalsRepresent, argSpans, argSpan, Ty.isByRef,
-        Bool.false_eq_true, ↓reduceIte, Option.toList_none, List.nil_append] at reps back ⊢
-      exact writeBack_inv tys vs finals inv restOk reps back
-    · have exF : ty.isExclusive = false := by cases ty <;> simp_all [Ty.isByRef, Ty.isExclusive]
+    by_cases byRef : ty.isByRef = false
+    · -- a value passed by value is not written back
+      have exF : ty.isExclusive = false := by cases ty <;> simp_all [Ty.isByRef, Ty.isExclusive]
       have repsTail : ∀ sp, finalsRepresent width M (ty :: tys) sp finals =
           finalsRepresent width M tys sp finals := by
         intro sp; cases ty <;> simp_all [finalsRepresent, Ty.isByRef]
-      simp only [State.writeBack, exF, Bool.false_eq_true, ↓reduceIte, argSpans, argSpan, byVal,
+      simp only [State.writeBack, exF, Bool.false_eq_true, ↓reduceIte, argSpans, argSpan, byRef,
         Option.toList_none, List.nil_append, repsTail] at reps back ⊢
       exact writeBack_inv tys vs finals inv restOk reps back
+    rcases ofTy_class inv.runOk.bits classOk with ⟨-, rfl⟩ | ⟨-, -, -, -, -, byVal⟩ |
+      ⟨ex, target, rfl, rfl, noRef⟩ | ⟨ex, elem, rfl, rfl, noRef⟩ <;> try simp_all [Ty.isByRef]
     · cases v <;> simp only [ArgHolds] at here
       rename_i path
       obtain ⟨home, hh, hty, w, -⟩ := here
@@ -865,7 +878,7 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
       obtain ⟨st₂, set₂, inv₂⟩ := inv.writePath home' noRef get (pre := []) (post := [])
         (by simpa using oldEnc) (by simpa using encF) (by omega)
       rw [set] at set₂; cases set₂
-      rw [copyBack, List.foldl_cons, ← copyBack, if_pos rfl, ← lenNew, enc,
+      rw [copyBack, List.foldl_cons, ← copyBack, ite_eq_left rfl, ← lenNew, enc,
         writeBytes_mod rfl (lenNew ▸ (inv.runAccess hh hr).1)]
       simpa using writeBack_inv tys vs finals inv₂ restOk reps back
     · cases v <;> simp only [ArgHolds] at here
@@ -898,39 +911,19 @@ theorem writeBack_inv {width : Width} {run : Run width} {scope : Scope} {alloc :
       have noRefArr : Lower.Ty.holdsRef (.arr elem count) = false := by
         simpa [Lower.Ty.holdsRef] using noRef
       rw [hty, Ty.encodeIn_eq width _ _ noRefArr] at oldEnc
+      -- the array's bytes are its runs' bytes, and the slice's run is replaced
+      obtain ⟨elems, bA, bB, bC, rfl, -, -, rfl, lenA, lenB, replace⟩ := Ty.encode_run oldEnc fit
       simp only [State.writeArg, get] at set
-      cases old <;> simp only [reduceCtorEq] at set
-      rename_i elems
       split at set <;> try cases set
       next newLen =>
-      -- the array's bytes are its runs' bytes, and the slice's run is replaced
-      have count_eq : elems.length = count := by
-        simp only [Ty.encode] at oldEnc; split at oldEnc <;> simp_all
-      have split := List.take_append_drop start elems
-      rw [← List.take_append_drop len (elems.drop start), List.drop_drop, ← List.append_assoc]
-        at split
-      have enc' : Ty.encode width (.arr elem elems.length) (.agg elems) = some oldBytes := by
-        rw [count_eq]; exact oldEnc
-      rw [← split] at enc'
-      obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc'
-      have takeLen : (elems.take start).length = start := by simp; omega
-      have subLen : ((elems.drop start).take len).length = len := by simp; omega
-      have newEnc := (Ty.encode_arr_append width elem (elems.take start) new
-        (elems.drop (start + len)) _).2 ⟨bA, bytes, bC, eA, encF, eC, rfl⟩
-      have newCount : (elems.take start ++ new ++ elems.drop (start + len)).length = count := by
-        simp; omega
-      rw [newCount] at newEnc
-      rw [split, count_eq] at enc'
-      have lenA := (Layout.roundTrip width _ _ _ eA).1
-      have lenB := (Layout.roundTrip width _ _ _ eB).1
-      have lenNew := (Layout.roundTrip width _ _ _ encF).1
-      have arrSize : ∀ n, Ty.size width (.arr elem n) = n * elem.size width := fun _ => rfl
-      simp only [takeLen, subLen, newLen, arrSize] at lenA lenB lenNew
+      have lenNew : bytes.length = len * elem.size width := by
+        simpa [Ty.size, Ty.shape, newLen] using (Layout.roundTrip width _ _ _ encF).1
       have home' : homeIn run scope array = some ⟨home.addr, .arr elem count, true⟩ := by
         rw [hh]; cases home; simp_all
-      obtain ⟨st₂, set₂, inv₂⟩ := inv.writePath home' noRefArr get enc' newEnc (by omega)
+      obtain ⟨st₂, set₂, inv₂⟩ := inv.writePath home' noRefArr get oldEnc
+        (replace _ _ newLen encF) (by omega)
       rw [set] at set₂; cases set₂
-      rw [copyBack, List.foldl_cons, ← copyBack, if_pos rfl, ← lenNew, enc,
+      rw [copyBack, List.foldl_cons, ← copyBack, ite_eq_left rfl, ← lenNew, enc,
         writeBytes_mod rfl (lenNew ▸ (inv.runAccess hh hr).1)]
       rw [lenA] at inv₂
       simpa using writeBack_inv tys vs finals inv₂ restOk reps back

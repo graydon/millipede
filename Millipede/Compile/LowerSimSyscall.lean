@@ -187,9 +187,9 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
     split at tyForm
     · -- a scalar: one word, its number, which the event records
       rename_i s
-      have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
-      have small : s.bytes width ≤ width.bytes := by cases s <;> simp [Scalar.bytes, bytes8]
-      simp only [ParamClass.ofTy, small, ↓reduceIte, Except.ok.injEq] at clsOk
+      obtain ⟨bytes8, -, small⟩ := Scalar.bytes_le bits s
+      simp only [ParamClass.ofTy, show s.bytes width ≤ width.bytes by omega, ↓reduceIte,
+        Except.ok.injEq] at clsOk
       subst clsOk
       obtain ⟨b, -, blen, take1⟩ := holdsHere
       obtain ⟨w, ws, rfl⟩ : ∃ w ws', ws = w :: ws' := by
@@ -205,7 +205,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
         rw [← view.1, Nat.mod_eq_of_lt]
         rw [take1, Nat.pow_mul]; simpa [blen] using this
       have words : scalarWords width b' = [w] := by
-        simp [scalarWords, b'len, Ty.size, Ty.shape, small, wEq]
+        simp [scalarWords, b'len, Ty.size, Ty.shape, small, bytes8, wEq]
       have slots : sliceSlots pre.length (.scalar s :: tys) (.word (s.bytes width) :: classes) =
           sliceSlots (pre.length + 1) tys classes := by simp [sliceSlots, ParamClass.wordCount]
       refine ⟨fun dropped same => ?_, by simpa [ParamClass.wordCount] using ih.bytesIn,
@@ -350,10 +350,9 @@ theorem syscall_result {width : Width} (bits : width.bits = 64) {core : Ctx} {nu
   cases hty : sig.result <;> rw [hty] at this resOk <;> simp at this
   · simp_all [ResultClass.ofTy, Lower.Ty.holdsRef]
   · rename_i s
-    have small : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, Width.bytes, bits]
-    have pos : s.bytes width ≠ 0 := by cases s <;> simp [Scalar.bytes, Width.bytes, bits]
-    simp [ResultClass.ofTy, Lower.Ty.holdsRef, Ty.size, Ty.shape, Width.bytes, bits, small, pos]
-      at resOk
+    obtain ⟨bytes8, pos, small⟩ := Scalar.bytes_le bits s
+    simp [ResultClass.ofTy, Lower.Ty.holdsRef, Ty.size, Ty.shape, bytes8, small,
+      Nat.pos_iff_ne_zero.1 pos] at resOk
     exact .inr ⟨s, rfl, resOk.symm, small⟩
 
 /-- The target's model of a system call answers it as Core's call does, when the model agrees

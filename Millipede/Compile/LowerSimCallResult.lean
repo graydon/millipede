@@ -87,7 +87,7 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
   · -- a scalar, masked to its size, is copied as a word
     obtain ⟨s, rfl⟩ : ∃ s, ty = .scalar s := by
       cases ty <;> simp_all [Ty.isWord, Lower.Ty.holdsRef]
-    have small : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, bytes8]
+    have small := (Scalar.bytes_le bits s).2.2
     obtain rfl : count = 1 := by
       rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, gt, -⟩ | ⟨h, -⟩ <;> (try simp at h) <;>
         (try simp [Ty.size, Ty.shape] at gt) <;> omega
