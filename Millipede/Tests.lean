@@ -34,3 +34,4 @@ public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
 public import Millipede.Tests.Ghost
 public import Millipede.Tests.MachO
+public import Millipede.Tests.Pe

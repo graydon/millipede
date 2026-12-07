@@ -41,6 +41,9 @@ structure LoadConfig where
   stackSize : Nat
   /-- the bytes at every address that no segment gives -/
   background : Nat → UInt8
+  /-- the handles of the standard input, output and error streams, which Windows gives the
+  process and its `GetStdHandle` returns; other systems name the streams by number -/
+  stdHandles : List Nat := [0x50, 0x54, 0x58]
 
 /-- A memory region of the started program with its permissions. This is data. -/
 structure Mapping where
@@ -74,6 +77,8 @@ structure Loaded where
   stackPointer : Nat
   /-- the functions the program imports, each at its thunk -/
   imports : List LoadedImport := []
+  /-- the handles of the standard streams, as the configuration gives them -/
+  stdHandles : List Nat := []
 
 /-- The bytes at every address after the mappings' file bytes are placed over a background, with
 the rest of each mapping zero. -/
@@ -120,7 +125,8 @@ def Loaded.ofSegments (config : LoadConfig) (segments : List Mapping) (entry : N
     memory := { bytes := placeBytes config.background segments,
                 regions := (segments ++ [stackMapping config]).map Mapping.region },
     entry := entry,
-    stackPointer := config.stackTop }
+    stackPointer := config.stackTop,
+    stdHandles := config.stdHandles }
 
 /-- The mapping a segment of an image gets when the image is loaded at `bias`: its region starts
 at its address plus the bias and covers its memory size, it is writable when it holds data and

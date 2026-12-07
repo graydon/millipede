@@ -182,6 +182,45 @@ theorem map_range_getD {α : Type} [Inhabited α] (items : List α) :
   apply List.ext_getElem (by simp)
   intro k _ _; simp_all [List.getD_eq_getElem?_getD]
 
+/-! ## Tables ended by a zero record -/
+
+/-- The shape of a table of records that a record with a zero key ends, as PE's import tables
+are: the size of a record and the offset and width of its key. This is data. -/
+structure RecordShape where
+  /-- the size of a record -/
+  size : Nat
+  /-- the offset of the key in a record -/
+  key : Nat
+  /-- the width of the key -/
+  width : Nat
+
+/-- The number of records from `pos` before the first whose key is zero, of at most `fuel`. -/
+def countRecords (shape : RecordShape) (bytes : List UInt8) : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, pos =>
+    if readLe bytes (pos + shape.key) shape.width = 0 then 0
+    else countRecords shape bytes fuel (pos + shape.size) + 1
+
+/-- Records of a shape whose keys are not zero, followed by bytes whose key is zero, count as
+many as they are, when the fuel exceeds their number. -/
+theorem countRecords_flatten {shape : RecordShape} {records : List (List UInt8)}
+    (each : ∀ record ∈ records,
+      record.length = shape.size ∧ ∀ tail, readLe (record ++ tail) shape.key shape.width ≠ 0)
+    {bytes rest : List UInt8} (ends : readLe rest shape.key shape.width = 0) {fuel pos : Nat}
+    (enough : records.length < fuel) (table : bytes.drop pos = records.flatten ++ rest) :
+    countRecords shape bytes fuel pos = records.length := by
+  induction records generalizing pos fuel with
+  | nil =>
+    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 := ⟨fuel - 1, by simp at enough; omega⟩
+    simp [countRecords, ← readLe_drop, table, ends]
+  | cons record later ih =>
+    obtain ⟨fuel, rfl⟩ : ∃ less, fuel = less + 1 := ⟨fuel - 1, by simp at enough; omega⟩
+    obtain ⟨sized, keyed⟩ := each record List.mem_cons_self
+    have next := ih (fun other mem => each other (List.mem_cons_of_mem _ mem))
+      (fuel := fuel) (pos := pos + shape.size) (by simp at enough; omega)
+      (by rw [← List.drop_drop, table, List.flatten_cons, List.append_assoc, ← sized, List.drop_left])
+    simp [countRecords, ← readLe_drop, table, keyed, next]
+
 /-! ## Names -/
 
 /-- Core's `ByteArray.toList` is the list of the array's bytes. -/
