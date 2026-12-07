@@ -27,7 +27,8 @@ entry states the decision and its reason.
    `requires Word.max = 2^64 - 1`, and the compiler refuses a target whose width is not proved.
 10. Bodies are written in the spelling of Lean's `do` notation, with Millipede's meaning: one loop
     form over a range, `break`, `continue`, early `return`, `let mut` and place assignment.
-    Unbounded loops, `try`, `←` and `for` over anything but a range are refused with a message.
+    Unbounded loops, try, ← and for over anything but a range, an array's elements or a generator
+    are refused with a message.
 11. `mp def` builds the Core term and proves that its meaning is the Lean function. Terms are not
     extracted from elaborated Lean.
 12. An interface or contract that shows a buffer and a set of indices is phrased with slices.
@@ -45,6 +46,8 @@ entry states the decision and its reason.
 16. A caller's compile and every proof about the caller see a callee only through its signature,
     its contract and its declared cost and stack bounds. No body crosses a module boundary. The
     only exceptions are opt-in `inline`, whose body the interface carries, and generic instances.
+    An accessor is a kind of `inline`: its declaration carries the place it names, which callers
+    substitute at each use, so an edit of an accessor rebuilds its importers.
 17. Calls are treated uniformly. A call to a function of the same module is compiled and proved
     exactly as a call to an import, and inlining within a module works exactly as inlining across
     modules.
