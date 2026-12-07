@@ -614,6 +614,36 @@ theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
   rw [hkeep _ (apart _ (by omega) (by omega))]
   exact (hwords j hj (by omega)).2 q hq
 
+/-- The relocation an accepted function's instruction asks for is among its relocations. -/
+theorem reloc_mem [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : AsmOut}
+    (h : asm.assemble instrs = .ok out) {i : Nat} {instr : I} {reloc : AsmReloc}
+    (hget : instrs[i]? = some instr)
+    (hreloc : asm.relocAt instr (out.offsets.getD i 0) = some reloc) : reloc ∈ out.relocs := by
+  have assembled := assembled_of_ok h
+  have hi : i < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
+  rw [assembled.relocs, List.mem_filterMap]
+  refine ⟨(instr, (asm.offsets instrs 0)[i]'(by simp [length_offsets]; omega)), ?_, ?_⟩
+  · have := List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := i)
+      (by simp [length_offsets]; omega)
+    simpa [(List.getElem?_eq_some_iff.mp hget).2] using this
+  · simpa [assembled.offsets, List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem (show i < (asm.offsets instrs 0).length by
+        simp [length_offsets]; omega)] using hreloc
+
+/-- A symbol an accepted function's instruction relocates against has an address in every
+placement whose patch succeeds, since patching looks every relocation's symbol up. -/
+theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+    {out : AsmOut} {placement : Placement} {bytes : List UInt8}
+    (h : asm.assemble instrs = .ok out) (hpatch : patchedBytes placement out = some bytes)
+    {i : Nat} {instr : I} {reloc : AsmReloc} (hget : instrs[i]? = some instr)
+    (hreloc : asm.relocAt instr (out.offsets.getD i 0) = some reloc) :
+    ∃ addr, placement.symbolAddr reloc.symbol = some addr := by
+  obtain ⟨hrelocs, hsorted⟩ := relocs_apart sound h
+  obtain ⟨-, -, hfields⟩ := patchFold placement out.relocs out.bytes bytes hpatch
+    (fun r hr => have ⟨hw, _, _, _, _, _, _, hfit⟩ := hrelocs r hr; ⟨hw, hfit⟩) hsorted
+  obtain ⟨_, ⟨addr, haddr, -⟩, -⟩ := hfields reloc (reloc_mem h hget hreloc)
+  exact ⟨addr, haddr⟩
+
 /-- **The machine fetches a relocation's field.** At the address of instruction `i` of a placed
 function that asks for a relocation, the machine fetches the field the linker writes for the
 relocation, which lies at the instruction's offset. -/
@@ -631,16 +661,7 @@ theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
   obtain ⟨hrelocs, hsorted⟩ := relocs_apart sound h
   obtain ⟨hlen, -, hfields⟩ := patchFold placement out.relocs out.bytes bytes hpatch
     (fun r hr => have ⟨hw, _, _, _, _, _, _, hfit⟩ := hrelocs r hr; ⟨hw, hfit⟩) hsorted
-  have hi : i < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
-  have hmem : reloc ∈ out.relocs := by
-    rw [assembled.relocs, List.mem_filterMap]
-    refine ⟨(instr, (asm.offsets instrs 0)[i]'(by simp [length_offsets]; omega)), ?_, ?_⟩
-    · have := List.getElem_mem (l := instrs.zip (asm.offsets instrs 0)) (n := i)
-        (by simp [length_offsets]; omega)
-      simpa [(List.getElem?_eq_some_iff.mp hget).2] using this
-    · simpa [assembled.offsets, List.getD_eq_getElem?_getD,
-        List.getElem?_eq_getElem (show i < (asm.offsets instrs 0).length by
-          simp [length_offsets]; omega)] using hreloc
+  have hmem := reloc_mem h hget hreloc
   obtain ⟨field, hpatched, hfield⟩ := hfields reloc hmem
   obtain ⟨hoffset, hwidth, hsize⟩ := sound.reloc _ _ _ hreloc
   obtain ⟨target, -, hok⟩ := id hpatched

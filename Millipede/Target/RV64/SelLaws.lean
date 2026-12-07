@@ -204,17 +204,26 @@ structure At (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm 
   /-- the next address is the byte's -/
   pcAt : state.pc = BitVec.ofNat 64 (placement.codeBase + at_)
 
+/-- Instruction `i` of a function is `instr`, which stands for `machInstrs` and asks for no
+relocation. This is proof-only evidence. -/
+structure Stands (instrs : List Instr) (asm : AsmOut) (i : Nat) (instr : Instr)
+    (machInstrs : List MachInstr) : Prop where
+  /-- instruction `i` is `instr` -/
+  get : instrs[i]? = some instr
+  /-- it stands for `machInstrs` -/
+  mach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels instr (asm.offsets.getD i 0) =
+    .ok machInstrs
+  /-- it asks for no relocation -/
+  noReloc : (fixedAsm (asmLong instrs)).relocAt instr (asm.offsets.getD i 0) = none
+
 /-- At the `j`th machine instruction of an instruction without a relocation, the machine
 executes that machine instruction. -/
 theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i j : Nat} {instr : Instr} {machInstrs : List MachInstr}
     (at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * j))
-    (hget : instrs[i]? = some instr)
-    (hmach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels instr (asm.offsets.getD i 0) =
-      .ok machInstrs)
-    (noReloc : (fixedAsm (asmLong instrs)).relocAt instr (asm.offsets.getD i 0) = none)
-    (hj : j < machInstrs.length) :
+    (stands : Stands instrs asm i instr machInstrs) (hj : j < machInstrs.length) :
     step env state = exec env state (state.pc + BitVec.ofNat 64 instrLength) machInstrs[j] := by
+  have ⟨hget, hmach, noReloc⟩ := stands
   obtain ⟨machInstrs', hmach', hfetch⟩ := at_.placed.fetch_plain (fixedAsm_sound _) hget noReloc
   rw [hmach] at hmach'
   cases hmach'
@@ -285,9 +294,9 @@ theorem branchRuns {env : MachEnv} {placement : Placement} {instrs : List Instr}
     rw [ofNat_add_ofInt_sub, hk]; rfl
   cases hlong : asmLong instrs
   · -- a short branch is one machine instruction
-    have hstepEq := at_.step hget
+    have hstepEq := at_.step
       (machInstrs := [.branchRel cond lhs rhs (found - (asm.offsets.getD pc 0 : Int))])
-      (by simp [fixedAsm, machInstrsAt, hfound, hlong]; rfl) rfl (by simp)
+      ⟨hget, by simp [fixedAsm, machInstrsAt, hfound, hlong]; rfl, rfl⟩ (by simp)
     refine SelTarget.runs_one ?_
     cases htaken : cond.eval lhsValue rhsValue
     · rw [notTaken htaken]
@@ -303,7 +312,7 @@ theorem branchRuns {env : MachEnv} {placement : Placement} {instrs : List Instr}
         (asm.offsets.getD pc 0) = .ok [.branchRel cond.invert lhs rhs 8,
           .jalRel .zero ((found : Int) - ↑(asm.offsets.getD pc 0 + 4 * 1))] := by
       simp [fixedAsm, machInstrsAt, hfound, hlong, instrLength]; rfl
-    have hfirst := at_.step hget hmach rfl (by simp)
+    have hfirst := at_.step ⟨hget, hmach, rfl⟩ (by simp)
     have hsize : (fixedAsm (asmLong instrs)).size (.branch cond lhs rhs l) = 8 := by
       simp [fixedAsm, hlong, instrLength]
     cases htaken : cond.eval lhsValue rhsValue
@@ -325,7 +334,7 @@ theorem branchRuns {env : MachEnv} {placement : Placement} {instrs : List Instr}
         ⟨fixed, hrun, by simp [at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc]⟩
       refine SelTarget.runs_two hmid rfl ?_
       change step env _ = some { state with pc := SelTarget.codeAddr placement asm k }
-      rw [at1.step hget hmach rfl (by simp)]
+      rw [at1.step ⟨hget, hmach, rfl⟩ (by simp)]
       simp only [List.getElem_cons_succ, List.getElem_cons_zero, exec]
       have hpc1 : state.pc + BitVec.ofNat 64 instrLength =
           BitVec.ofNat 64 (placement.codeBase + (asm.offsets.getD pc 0 + 4 * 1)) := at1.pcAt
@@ -367,7 +376,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     refine SelTarget.runs_one ?_
     change step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) }
     change execBasic state state.pc instr = some after at hafter
-    rw [at_.step hget (facts.machInstrs _ _ _) (facts.noReloc _ _) (by simp)]
+    rw [at_.step ⟨hget, facts.machInstrs _ _ _, facts.noReloc _ _⟩ (by simp)]
     simp only [List.getElem_cons_zero]
     rw [facts.execs, execBasic_next _ _ state.pc _ facts.notRet, hnext (facts.size _), hafter]
     rfl
@@ -384,7 +393,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     have hoffset := FixedAsm.label_offset h (labelIndex_label hk) rfl
     refine SelTarget.runs_one ?_
     change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
-    rw [at_.step hget (by simp [fixedAsm, machInstrsAt, hoffset]; rfl) rfl (by simp)]
+    rw [at_.step ⟨hget, by simp [fixedAsm, machInstrsAt, hoffset]; rfl, rfl⟩ (by simp)]
     simp [exec, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub, MachState.setReg]
   case branch cond lhs rhs l => exact branchRuns at_ hget hstep0
   all_goals simp [target] at hstep
@@ -461,6 +470,8 @@ theorem laws : target.Laws where
       exact (setReg_mem (state : MachState) rd _).symm ▸ ⟨rfl, fun _ _ => rfl⟩
   assembledRuns := assembledRuns
   offset_zero _ _ h := FixedAsm.offset_zero h
+  call_symbol placement instrs asm _ i sym h hpatch hget :=
+    FixedAsm.reloc_symbol (fixedAsm_sound _) h hpatch hget (reloc := ⟨asm.offsets.getD i 0, sym, .jal, 0⟩) rfl
   regNum_inj r r' h := by
     change Reg.num r = Reg.num r' at h
     exact (Reg.ofNum_num r).symm.trans ((congrArg Reg.ofNum h).trans (Reg.ofNum_num r'))
@@ -481,6 +492,7 @@ theorem laws : target.Laws where
   resultScratch_scratch := by decide
   moveScratch_scratch := by decide
   temp_ne_moveScratch := by decide
+  resultScratch_kept := .inl rfl
   frameConv_calleeSaved := rfl
   frameConv_argRegCount := rfl
   frameConv_saves := rfl
@@ -524,7 +536,7 @@ theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64)
   refine ⟨{ state with pc := retAddr }, ?_, rfl, by simpa [target, MachState.get] using hsp,
     fun _ _ => rfl, rfl, rfl, rfl, hrun⟩
   change step env state = _
-  rw [at_.step hget (machInstrs := [.plain .ret]) rfl rfl (by simp)]
+  rw [at_.step (machInstrs := [.plain .ret]) ⟨hget, rfl, rfl⟩ (by simp)]
   simp at heven
   simp [exec, execPlain, execBasic, hra, heven]
   rfl
@@ -603,7 +615,8 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
     target.trapReady state vals → (∀ a, target.undef state a = false) →
     (target.syscalls env).perform (target.oracle env) (target.world state) (target.mem state) vals =
       some outcome →
-    ∃ next, target.step env state = some next ∧ target.world next = outcome.world ∧
+    ∃ next, target.step env state = some next ∧
+      target.regs next target.sp = target.regs state target.sp ∧ target.world next = outcome.world ∧
       (linuxSyscallExits (vals.headD 0).toNat = true → (target.exitStatus next).isSome) ∧
       (linuxSyscallExits (vals.headD 0).toNat = false → target.exitStatus next = none ∧
         target.pc next = SelTarget.codeAddr placement asm (i + 1) ∧
@@ -626,11 +639,11 @@ theorem trap_step : ∀ env placement instrs asm state i vals outcome,
   have at_ : At env placement instrs asm state (asm.offsets.getD i 0 + 4 * 0) :=
     ⟨placedFixed placed, hrun, by simpa [SelTarget.codeAddr] using hpc⟩
   have hresults := perform_results hperform
-  have hstep := at_.step hget (machInstrs := [.plain .ecall]) rfl rfl (by simp)
+  have hstep := at_.step (machInstrs := [.plain .ecall]) ⟨hget, rfl, rfl⟩ (by simp)
   simp only [List.getElem_cons_zero, exec, execPlain, hsys, Option.bind_eq_bind, Option.bind_some,
     Option.pure_def] at hstep
   simp only [List.headD_cons]
-  refine ⟨_, hstep, rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
+  refine ⟨_, hstep, by simp [target, MachState.get], rfl, fun hexit => by simp [hexit, target], fun hexit => ⟨by simp [hexit, target],
     by rw [FixedAsm.codeAddr_succ (placedFixed placed).assembled hget placement, ← hpc]; rfl, ?_⟩⟩
   refine ⟨_, .cons _ _ _ _ _ rfl rfl (by simp [target, kit, scratch0, MachState.get]) (.nil _), ?_,
     fun (r : Reg) hsave hscratch => ?_, fun (r : Reg) hr => ?_, by simp [target], fun _ => rfl,
