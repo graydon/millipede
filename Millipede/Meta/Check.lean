@@ -1,11 +1,9 @@
 module
 
-public import Millipede.Meta.Generic
-public import Millipede.Meta.Ghost
+public import Millipede.Meta.Quantity
 public import Millipede.Meta.Ops
 public meta import Lean
-public meta import Millipede.Meta.Generic
-public meta import Millipede.Meta.Ghost
+public meta import Millipede.Meta.Quantity
 public meta import Millipede.Meta.Ops
 
 /-!
@@ -126,9 +124,10 @@ def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
     return n == c
   catch _ => return false
 
+mutual
 /-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
-an enum, whose fields and constructors' fields are Millipede types, or a refinement type. A
-structure's fields whose types are propositions are ghost data and left out. -/
+an enum, whose fields and constructors' fields are Millipede types, applied to its indices, or a
+refinement type. A structure's fields whose types are propositions are ghost data and left out. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
   if let some ty ← paramTy? e then return ty
@@ -146,29 +145,34 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
     return .arr (← mtyOfExpr args[0]!) n
   | some ``Millipede.Result, 2 => return .result (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
   | some ``Prod, 2 => return .pair (← mtyOfExpr args[0]!) (← mtyOfExpr args[1]!)
-  | some c, 0 =>
+  | some c, _ =>
     let env ← getEnv
-    if isStructure env c then
-      -- a field whose type is a proposition is ghost data, which takes no space
-      let data ← (getStructureFields env c).toList.filterM fun f => return !(← isGhostField c f)
-      let fields ← data.mapM fun f => do
-        let proj ← getConstInfo (c ++ f)
-        return (f, ← mtyOfExpr proj.type.bindingBody!)
-      return .struct c fields
-    if let some (.inductInfo ind) := env.find? c then
-      let ctors ← ind.ctors.mapM fun ctor => do
-        let info ← getConstInfoCtor ctor
-        match info.numFields with
-        | 0 => return (ctor, none)
-        | 1 => return (ctor, some (← mtyOfExpr info.type.bindingDomain!))
-        | _ => throwError "the constructor `{ctor}` has more than one field; a constructor \
-            that needs several fields takes a structure"
-      if ctors.length < 2 then throwError "an enum has at least two constructors"
-      return .enum c ctors
-    -- a refinement type is a structure of one field, its value
-    if let some base ← refinementBase? c then return .struct c [(`val, ← mtyOfExpr base)]
-    throwError "`{c}` is not a Millipede type"
+    unless isStructure env c || (env.find? c matches some (.inductInfo _)) do
+      -- a refinement type is a structure of one field, its value
+      if args.isEmpty then
+        if let some base ← refinementBase? c then
+          return .struct { decl := c } [(`val, ← mtyOfExpr base)]
+      throwError "`{c}` is not a Millipede type"
+    let params := (← getConstInfoInduct c).numParams
+    unless args.size == params do
+      throwError "`{c}` takes {params} indices, but it is given {args.size}"
+    userTyOf (← userHead c e args reduceStatic)
   | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
+
+/-- The Millipede type of the user type with head `head`: its fields, or its constructors with
+their payloads, none of which depends on the indices. -/
+partial def userTyOf (head : TyHead) : MetaM MTy := do
+  let c := head.decl
+  if isStructure (← getEnv) c then
+    return .struct head (← (← structFieldTypes c).mapM fun (f, t) => return (f, ← mtyOfExpr t))
+  let ctors ← (← ctorFieldTypes c).mapM fun (ctor, fields) => do
+    match fields with
+    | [] => return (ctor, none)
+    | [(_, t)] => return (ctor, some (← mtyOfExpr t))
+    | _ => return (ctor, some (ctorPayload ctor (← fields.mapM fun (f, t) => return (f, ← mtyOfExpr t))))
+  if ctors.length < 2 then throwError "an enum has at least two constructors"
+  return .enum head ctors
+end
 
 /-- Read a type written in a signature or a `let`: a reference type `&mut T` or `&T`, or a Lean
 type that is a Millipede type. -/
@@ -269,7 +273,7 @@ partial def ctorApp? (ctx : CheckCtx) (f : Syntax) (args : Array Term) (expected
   let name? ← match f with
     | `(.$c:ident) =>
       match expected with
-      | some (.enum decl _) => pure (some (decl ++ c.getId))
+      | some (.enum head _) => pure (some (head.decl ++ c.getId))
       | some (.result ..) => pure (some (``Millipede.Result ++ c.getId))
       | _ => throwErrorAt f "the type of this constructor must be known from its context"
     | _ => try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none
@@ -279,7 +283,11 @@ partial def ctorApp? (ctx : CheckCtx) (f : Syntax) (args : Array Term) (expected
       match expected with
       | some ty@(.result ..) => pure ty
       | _ => throwErrorAt f "the type of this `Result` must be known from its context"
-    else mtyOfExpr (mkConst info.induct)
+    else match expected with
+      -- a type with indices takes them from the context
+      | some ty@(.struct head _) | some ty@(.enum head _) =>
+        if head.decl == info.induct then pure ty else mtyOfExpr (mkConst info.induct)
+      | _ => mtyOfExpr (mkConst info.induct)
   match ty with
   | .struct _ fields =>
     unless args.size == fields.length do
@@ -290,10 +298,14 @@ partial def ctorApp? (ctx : CheckCtx) (f : Syntax) (args : Array Term) (expected
     let some ctors := enumCtors? ty | throwErrorAt f "`{name}` is not a Millipede constructor"
     let some tag := ctors.findIdx? (·.1 == name) | throwErrorAt f "unknown constructor"
     let payloadTy := ctors[tag]!.2
-    let payload ← match args.toList with
-      | [] => pure Ex.unit
-      | [a] => checkExpr ctx a (some payloadTy)
-      | _ => throwErrorAt f "a constructor takes at most one field"
+    let payload ← match ctorFields? name payloadTy, args.toList with
+      | some fields, args =>
+        unless args.length == fields.length do
+          throwErrorAt f "`{name}` takes {fields.length} fields, but {args.length} are given"
+        pure (.mk payloadTy (← (args.zip fields).mapM fun (a, (_, fty)) => checkExpr ctx a (some fty)))
+      | none, [] => pure Ex.unit
+      | none, [a] => checkExpr ctx a (some payloadTy)
+      | none, _ => throwErrorAt f "`{name}` takes one field"
     return some (.ctor ty tag name payload)
 
 /-- Check an expression against an optional expected type. -/
@@ -411,7 +423,10 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
 /-- Check a binary arithmetic operation. Both operands have the operation's type. -/
 partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option MTy) :
     CheckM Ex := do
-  let (a', b') ← operands ctx a b expected
+  let scaling := op == .mul || op == .mulW || op == .div
+  let (a', b') ← operands ctx a b (if scaling && !isNumeral a then none else expected) scaling
+  if let some e ← quantArith? a op a' b' then return e
+  if scaling then discard <| expectTy b a'.ty b'
   let s ← expectScalar a a'.ty "an operand of arithmetic"
   if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
   if s == .usize && (op == .addW || op == .subW || op == .mulW) then
@@ -438,19 +453,26 @@ partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
 exchanged, so that `a > b` is `b < a`. -/
 partial def compare (ctx : CheckCtx) (op : BinOp) (a b : Term) (swap : Bool) : CheckM Ex := do
   let (a', b') ← operands ctx a b none
+  if let some e ← quantCompare? a op a' b' then
+    return if swap then (match e with | .bin op s x y => .bin op s y x | e => e) else e
   let s ← expectScalar a a'.ty "an operand of a comparison"
   if s == .bool && (op == .lt || op == .le) then throwErrorAt a "Bool values are not ordered"
   return if swap then .bin op s b' a' else .bin op s a' b'
 
 /-- Check the two operands of a binary operation, which have one type. The operand that is not a
-numeral is checked first, and its type is expected of the other. -/
-partial def operands (ctx : CheckCtx) (a b : Term) (expected : Option MTy) : CheckM (Ex × Ex) := do
+numeral is checked first, and its type is expected of the other; a numeral beside a quantity is a
+word. With `loose`, as for scaling a quantity, a second operand that is not a numeral is checked
+without an expected type. -/
+partial def operands (ctx : CheckCtx) (a b : Term) (expected : Option MTy) (loose := false) :
+    CheckM (Ex × Ex) := do
+  let numeralTy (ty : MTy) : MTy := if (quantity? ty).isSome then .u64 else ty
   if isNumeral a && !isNumeral b then
     let b' ← checkExpr ctx b expected
-    let a' ← checkExpr ctx a (some b'.ty)
+    let a' ← checkExpr ctx a (some (numeralTy b'.ty))
     return (a', b')
   let a' ← checkExpr ctx a expected
-  let b' ← checkExpr ctx b (some a'.ty)
+  let b' ← checkExpr ctx b (if isNumeral b then some (numeralTy a'.ty)
+    else if loose || (quantity? a'.ty).isSome then none else some a'.ty)
   return (a', b')
 
 /-- Check a name: a variable, a field path `p.f.g` or conversion `x.toUsize` on a variable, or a
@@ -493,16 +515,19 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
   | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
   | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
-  | _, .struct decl fields =>
-    match fields.findIdx? (·.1 == f) with
-    | some k =>
-      let p ← exToPlace stx e
-      return .read (.field p k f fields[k]!.2)
-    | none =>
-      if ← isGhostField decl f then
-        throwErrorAt stx "the field `{f}` of {ty.display} is ghost data, a proposition that \
-          proofs use and a body does not read"
-      throwErrorAt stx "the type {ty.display} has no field `{f}`"
+  | _, .struct head _ =>
+    -- a field of the structure, or of a parent that `extends` embeds
+    let some path := fieldPath? (← getEnv) ty f
+      | if ← isGhostField head.decl f then
+          throwErrorAt stx "the field `{f}` of {ty.display} is ghost data, a proposition that \
+            proofs use and a body does not read"
+        throwErrorAt stx "the type {ty.display} has no field `{f}`"
+    let base : Ex ← match e, path with
+      | .var .., _ | .read _, _ => pure e
+      | _, [(k, f, fty)] => return .proj e k f fty
+      | _, _ => throwErrorAt stx "a field of a parent is taken only of a variable or of a part of one"
+    let p ← exToPlace stx base
+    return .read (path.foldl (fun p (k, f, fty) => .field p k f fty) p)
   | _, _ => throwErrorAt stx "`{f}` does not apply to a value of type {ty.display}"
 
 /-- The place that an expression reads, for a field or element access on it. -/
@@ -538,6 +563,12 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     let s ← expectScalar args[0]! a.ty "the operand of min"
     let n ← evalStaticNat args[1]!
     return .minLit a s n
+  if f.getId == `replace then
+    throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
+  if (f.getId == `Q.conv || f.getId == `Millipede.Q.conv) && args.size == 1 then
+    let some target := expected
+      | throwErrorAt stx "the unit that `Q.conv` converts to must be known from its context"
+    return ← quantConv stx target (← checkExpr ctx args[0]! none)
   if let some e ← ctorApp? ctx f args expected then
     return e
   let some info ← resolveFn? f
@@ -591,6 +622,13 @@ def bindVar (ctx : CheckCtx) (name : Name) (ty : MTy) (mutable : Bool) :
   let v : VarInfo := { id := ← freshId, name, ty, mutable }
   return (v, ctx.push v)
 
+/-- Whether every index of a place is a variable or a numeral, which the Core term reads without
+binding a temporary. -/
+def placeIndicesAtomic : Pl → Bool
+  | .var .. => true
+  | .field base .. | .deref base _ => placeIndicesAtomic base
+  | .index base i _ => placeIndicesAtomic base && (i matches .var .. || i matches .lit ..)
+
 /-- The root variable of a place. -/
 def Pl.root : Pl → Name × Nat
   | .var id name _ => (name, id)
@@ -607,6 +645,11 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
   | [] => return []
   | stx :: rest =>
     let last := rest.isEmpty
+    if let `(doElem| let ⟨$xs,*⟩ := $e) := stx then
+      if last && valueTy != .unit then
+        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      let (sts, ctx') ← destructStmt ctx xs.getElems e
+      return sts ++ (← checkBlock ctx' rest valueTy)
     let (st, ctx') ← checkStmt ctx stx (if last then some valueTy else none)
     if st.leaves && !rest.isEmpty then
       throwErrorAt rest.head! "this statement follows a `break`, `continue` or `return` in its \
@@ -662,9 +705,61 @@ partial def checkStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) :
     if stx.isOfKind ``Lean.Parser.Term.doFor then return (← forStmt ctx stx, ctx)
     throwErrorAt stx "this statement is not part of Millipede"
 
+/-- Check `let ⟨a, b, …⟩ := e`, which takes a structure apart into its fields, binding each
+field named by a variable and dropping each one written `_`, which must not be linear. Every field
+is read, so the structure is taken apart whole. A value that is not a place is bound to a
+variable first. -/
+partial def destructStmt (ctx : CheckCtx) (xs : Array Term) (e : Term) :
+    CheckM (List St × CheckCtx) := do
+  let src ← checkExpr ctx e none
+  let .struct _ fields := (match src.ty with | .ref _ t => t | t => t)
+    | throwErrorAt e "only a structure is taken apart by `let ⟨…⟩`, but this has type \
+        {src.ty.display}"
+  unless xs.size == fields.length do
+    throwErrorAt e "this structure has {fields.length} fields, but the pattern names {xs.size}"
+  let (pre, base, ctx) ← match src with
+    | .var .. | .read _ => pure ([], ← exToPlace e src, ctx)
+    | _ =>
+      let (v, ctx') ← bindVar ctx `__mp_whole src.ty false
+      pure ([St.letDecl v.id v.name src.ty false src], Pl.var v.id v.name src.ty, ctx')
+  let mut ctx := ctx
+  let mut reads : Array St := #[]
+  for (x, (f, fty), k) in xs.toList.zip fields.zipIdx |>.map (fun (x, (f, k)) => (x, f, k)) do
+    -- a field written `_` is read too, so that the structure is taken apart whole
+    let name ← match x with
+      | `(_) => pure `_unused
+      | `($x:ident) => pure x.getId
+      | _ => throwErrorAt x "a field is bound to a name or `_`"
+    let (v, ctx') ← bindVar ctx name fty false
+    if name != `_unused then ctx := ctx'
+    reads := reads.push (.letDecl v.id name fty false (.read (.field base k f fty)))
+  return (pre ++ reads.toList, ctx)
+
+/-- Check `let x := replace p e`, which reads the place `p` into `x` and writes `e` there in the
+same statement, so a linear value is taken out of a part of a variable or a reference and the part
+keeps a value. -/
+partial def replaceStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (p e : Term)
+    (mutable : Bool) : CheckM (St × CheckCtx) := do
+  let place ← checkPlace ctx p
+  let (name, rootId) := place.root
+  unless (ctx.vars.find? (·.id == rootId)).any (·.mutable) do
+    throwErrorAt p "`{name}` is not mutable; declare it with `let mut`"
+  unless placeIndicesAtomic place do
+    throwErrorAt p "an index of the place that `replace` writes is a variable or a numeral"
+  if let some t := t? then
+    let ty ← checkType t
+    unless ty == place.ty do
+      throwErrorAt t "this place has type {place.ty.display}, but {ty.display} is written"
+  let v ← checkExpr ctx e (some place.ty)
+  let (var, ctx') ← bindVar ctx x place.ty mutable
+  return (.letDecl var.id x place.ty mutable (.replace place v), ctx')
+
 /-- Check `let x := e` or `let mut x := e`. -/
 partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (mutable : Bool) :
     CheckM (St × CheckCtx) := do
+  if let `($f:ident $args*) := e then
+    if f.getId == `replace && args.size == 2 then
+      return ← replaceStmt ctx x t? args[0]! args[1]! mutable
   let ty? ← t?.mapM checkType
   let e ← checkExpr ctx e ty?
   let (v, ctx') ← bindVar ctx x e.ty mutable
@@ -784,7 +879,7 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
   match enumCtors? scrut.ty with
   | some ctors =>
     let decl? := match scrut.ty with
-      | .enum decl _ => some decl
+      | .enum head _ => some head.decl
       | _ => some ``Millipede.Result
     -- the constructor and payload name of each pattern, or `none` for `_`
     let parsed ← alts.mapM fun (pats, rhs) => do
@@ -802,22 +897,37 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
         else try realizeGlobalConstNoOverload head catch _ => pure head.getId
       unless ctors.any (·.1 == ctorName) do
         throwErrorAt p "`{ctorName}` is not a constructor of {scrut.ty.display}"
-      let binder ← match args.toList with
-        | [] => pure none
-        | [a] => match a with
-          | `($x:ident) => pure (some x.getId)
-          | `(_) => pure none
-          | _ => throwErrorAt a "the field of a constructor is bound to a name or `_`"
-        | _ => throwErrorAt p "a constructor has at most one field"
-      return (some (ctorName, binder), rhs)
+      let binders ← args.toList.mapM fun (a : Term) => match a with
+        | `($x:ident) => pure (some x.getId)
+        | `(_) => pure none
+        | _ => throwErrorAt a "the field of a constructor is bound to a name or `_`"
+      let fieldCount := match ctors.find? (·.1 == ctorName) with
+        | some (_, payloadTy) => ((ctorFields? ctorName payloadTy).map (·.length)).getD 1
+        | none => 1
+      unless binders.length ≤ fieldCount && (fieldCount == 1 || binders.length == fieldCount) do
+        throwErrorAt p "`{ctorName}` has {fieldCount} fields, but the pattern names {binders.length}"
+      return (some (ctorName, binders), rhs)
     let dflt? := parsed.find? (·.1.isNone) |>.map (·.2)
     let arms ← ctors.mapM fun (ctorName, payloadTy) => do
-      let (binder, rhs) ← match parsed.find? (fun (c, _) => c.any (·.1 == ctorName)) with
-        | some (some (_, binder), rhs) => pure (binder, rhs)
+      let (binders, rhs) ← match parsed.find? (fun (c, _) => c.any (·.1 == ctorName)) with
+        | some (some (_, binders), rhs) => pure (binders, rhs)
         | _ => match dflt? with
-          | some rhs => pure (none, rhs)
+          | some rhs => pure ([], rhs)
           | none => throwErrorAt stx "this `match` has no arm for `{ctorName}`"
       let id ← freshId
+      if let some fields := ctorFields? ctorName payloadTy then
+        -- a payload of several fields is bound whole, and each named field is read out of it
+        let payload : Pl := .var id `__mp_payload payloadTy
+        let mut ctx' := ctx.push { id, name := `__mp_payload, ty := payloadTy, mutable := false }
+        let mut reads : Array St := #[]
+        for ((f, fty), k, x?) in fields.zipIdx.zip binders |>.map (fun (((f, t), k), x) => ((f, t), k, x)) do
+          if let some x := x? then
+            let (v, c) ← bindVar ctx' x fty false
+            ctx' := c
+            reads := reads.push (.letDecl v.id x fty false (.read (.field payload k f fty)))
+        return MatchArm.mk ctorName id (some `__mp_payload) payloadTy
+          (reads.toList ++ (← armBlock ctx' rhs))
+      let binder := binders.head?.bind (·)
       let ctx' := match binder with
         | some x => ctx.push { id, name := x, ty := payloadTy, mutable := false }
         | none => ctx

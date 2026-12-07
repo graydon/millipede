@@ -434,6 +434,43 @@ do what a C compiler would do, and preserve modularity.
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 
+## Type indices, linearity and units
+
+- An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
+  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
+  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
+  variable is refused, because a function generic over an index would need unit polymorphism,
+  which DECISIONS 6 leaves out.
+- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
+  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+  in the order written and the `Data` instance cannot be changed once made; the handler refuses
+  the other order with a message. An attribute would have needed a registry outside the list of
+  extensions the code audit allows.
+- Core has no form that takes a structure apart, so reading a field of a variable whose structure
+  is declared linear, or reading a linear field, takes the variable apart in both the elaborator's
+  check and `Borrow.linExp`: the variable is used up, each linear field may be read once, and each
+  must have been read when the variable's scope ends. `let ⟨a, b⟩ := x` reads every field, binding
+  one written `_` to a hidden variable. A field of a linear value is read without using the value
+  up only through a reference.
+- `let x := replace p e` is the Core term `let x := p; p := e`, which `Borrow.linExp` recognises
+  by its shape, so a linear part of a variable or a reference keeps a value. Its indices must be
+  variables or numerals, so the translation binds no temporary around the statement.
+- The elaborator checks linearity on the typed body as well as the compile checking it on Core,
+  so that a refusal names the variable as the source writes it. The two follow the same rules.
+- Quantities are the library type `Q u` over `Measure D`, whose Core type is the structure of one
+  `UInt64` rather than a bare word, so units use the one mechanism of indices and a derived
+  layout. A quantity is one word, passed and returned in one register.
+- `Q.conv q` converts to the unit its context expects, multiplying by the exact factor from a
+  coarse unit to a fine one, with the usual obligation, or dividing from a fine unit to a coarse
+  one, which rounds down. Units of different dimensions, or whose scales do not divide one
+  another, are refused, so `KiB` and `kB` do not convert.
+- A constructor of several fields has the structure of its fields as its Core payload, and a
+  pattern binds each field, which the Core term reads out of the payload.
+- A multiplication by a large numeral makes the kernel's check of `mp def`'s proofs slow: `t *
+  1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
+  is not found; the tests use factors of a thousand.
+
 ## Targets
 
 - The compiler stays under 75,000 lines (`scripts/loc.sh`), proofs included, as WORKING.md

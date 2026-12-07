@@ -49,18 +49,18 @@ Three facts about the existing design recur in what follows.
   oracle. A property of the source's traces that is closed under prefixes therefore holds of the
   machine's traces with no new proof about any pass.
 
-Several parts of the language that the features build on are absent from the surface, although
-Core has some of them. The rows for slices, double borrows, `Slots`, units and capability tokens
-are in DESIGN.md, and the other two are needs that this document identifies.
+The following table lists parts of the language that the features build on, with what Core and
+the surface have of each. The rows for slices, double borrows, `Slots`, units and capability
+tokens are in DESIGN.md, and the other two are needs that this document identifies.
 
 | part of the language | in Core | in the surface |
 |---|---|---|
 | slices `&a[lo...<hi]` | `Ty.slice`, `Exp.slice`, `Exp.len` | `Meta/Ops.lean` declares the syntax `&[T; n]`, and `checkType` refuses it |
 | double borrow `&mut (a[i], a[j])` | `Exp.borrow2` | absent |
 | `Slots T n` | `Ty.slots`, its layout and encoding | absent |
-| units `Q u` | absent, and not needed | absent, and no code tags a number with a dimension or a scale |
-| user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Data` and `MTy.core` always set the flag to `false` |
-| user types with parameters | not needed, since types are structural | `mtyOfExpr` accepts a user type only when it is applied to no arguments |
+| units `Q u` | not needed | `Q u` and `Measure` in `Meta/Units.lean`, checked by `Meta/Quantity.lean` |
+| user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Linear, Data` sets the flag |
+| user types with parameters | not needed, since types are structural | type indices, which `MTy.core` erases |
 | capability tokens for `init` | absent | `reactorFn` in `Meta/Program.lean` requires the signature `(&mut R) → Unit` |
 
 ## Features expected to exist
@@ -75,15 +75,16 @@ builds them with `⟨…⟩` or a constructor and takes an enum apart with `matc
 `Exp.matchEnum`. `Result`, pairs and `Arr` are built in. `Tests/Meta.lean` covers an enum `Kind`
 and a structure `Depth`, and every example's root is a structure.
 
-The algebraic types have four limits. An enum has at least two constructors and each takes at
-most one field, so a constructor with several fields takes a structure. A user type applied to
-arguments is refused, so neither `Door s` nor `Pair α β` can be declared. Comparison with `==`
-applies only to scalars, because `compare` in `Meta/Check.lean` requires a scalar operand, so an
-enum is told apart only by `match`. DESIGN.md forbids a type that contains itself, and
-`mtyOfExpr` has no check that refuses one with a message. Constructors with several fields are
-sugar that the elaborator could expand into a payload structure, about 100 to 200 lines in
-`Meta/Check.lean` and `Meta/Derive.lean`. Accepting user types with parameters is the main piece
-of typestate, below.
+A constructor of several fields has the structure of its fields as its Core payload, and a
+pattern binds each field. A user type may take parameters, which are type indices, described
+under typestate below, but not a type parameter whose fields depend on it, so `Pair α β` cannot be
+declared. A field of a parent that `extends` embeds is read by its own name. `Tests/MetaIndices.lean`
+covers both.
+
+The algebraic types have three limits. An enum has at least two constructors. Comparison with
+`==` applies only to scalars, because `compare` in `Meta/Check.lean` requires a scalar operand,
+so an enum is told apart only by `match`. DESIGN.md forbids a type that contains itself, and
+`mtyOfExpr` has no check that refuses one with a message.
 
 ### One-shot accessors and scoped iterators
 
@@ -155,25 +156,19 @@ the same variables, a loop may not move a linear variable bound outside it, and 
 a moved variable. `Compile/Check.lean` refuses discarding a linear value, and
 `Tests/FrontCheck.lean` checks that seeded breaches of these rules are refused.
 
-The only linear types in the surface are `Result` and the aggregates that contain one.
-`Ty.isLinear` honours the `linear` flag of a structure or enum, but no surface form sets it, and
-the only linear structure the code builds is `keyTy`, which `Tests/FrontCheck.lean` writes
-directly in Core. The keys of `Lib/Pool.lean` are plain sizes, kept apart by the contracts of
-`Owns`, `alloc` and `free`. A linear value also cannot be moved out of a field, an element or a
-reference's target, which the checker refuses with "a linear value cannot be moved out of a part
-of a variable or a reference", and an assignment to such a part is refused because it would drop
-the old value. So the linear part of a structure cannot be taken out, and a linear value kept in
-the root can be borrowed but never consumed.
-
-Completing linearity takes three small pieces, all in the elaborator and the linearity check. A
-declaration form such as `deriving Data, Linear` would set the flag through `MTy`, about 50 to 150
-lines, and the flag reaches the signature in `Core.Decl`, so an importer sees it. A destructuring
-`let ⟨a, b⟩ := x` would move the whole of `x` and bind its fields. A replacement
-`let old := replace p e` would move the value out of the place `p` and write `e` in the same
-statement, which is also how an arena would take a value out of a cell. These two are new rules
-in `Compile/Borrow.lean` over existing Core terms, about 200 to 400 lines with their tests.
-Making every user type linear unless it is declared copyable would change only the default in
-`Meta/Derive.lean`, and it is a decision for the owner.
+A user type is declared linear by `deriving Linear, Data`, which sets the flag of its Core type,
+and the flag reaches the signature in `Core.Decl`, so an importer sees it. Reading a field of a
+variable whose structure is declared linear, or reading a linear field, takes the variable apart:
+the variable is used up and each linear field must be read once, which is what
+`let ⟨a, b⟩ := x` does. `let old := replace p e` moves the value out of the place `p` and writes
+`e` there in the same statement, so a linear value kept in a part of a structure or behind a
+reference is taken out and the part keeps a value. Any other move out of a part, and an
+assignment that would drop a linear part, is refused. `Meta/Linear.lean` checks these rules on
+the typed body, with messages that name the variables, and `Compile/Borrow.lean` checks them again
+on the Core term. `Tests/MetaIndices.lean` refuses seeded breaches, and `Examples/Tokens.lean`
+keeps a linear token in a reactor's root and spends one at each step. Making every user type
+linear unless it is declared copyable would change only the default in `Meta/Derive.lean`, and it
+is a decision for the owner.
 
 One rule of the calling convention matters for linear values. DECISIONS 23 refuses a by-value
 parameter wider than one word, so a wide linear value can be passed only by `&mut` and never
@@ -233,12 +228,11 @@ within one step is a safety property because every step is bounded. The library 
 
 ### Typestate
 
-Typestate is absent. DECISIONS 5 says that typestate changes only on owned values, and that a
-protocol spanning reactor steps is stated as the refinement of a machine. Nothing in the code
-carries a state in a type, because a user type cannot take an argument.
-
-Typestate would need a linear handle, which the pieces proposed for linear values provide, and a
-type index, an argument of a user type that the elaborator compares and `MTy.core` erases.
+DECISIONS 5 says that typestate changes only on owned values, and that a protocol spanning
+reactor steps is stated as the refinement of a machine. A state is carried by a type index, an
+argument of a user type that `mtyOfExpr` records in the type's `TyHead`, reduced, and that
+`MTy.core` erases, and the handle is linear. The following functions of `Tests/MetaIndices.lean`
+open, close and finish a door.
 
 ```lean
 inductive DoorState where
@@ -247,23 +241,21 @@ inductive DoorState where
 
 structure Door (state : DoorState) where
   handle : UInt64
-  deriving Data, Linear
+  deriving Linear, Data
 
-mp def close (d : Door .opened) : Door .closed := do
+mp def closeDoor (d : Door .opened) : Door .closed := do
   let ⟨h⟩ := d
-  let _ := closeRaw h
   ⟨h⟩
 ```
 
-`mtyOfExpr` would accept a structure applied to arguments that are not Millipede types, record
-them as indices in `MTy.struct`, compare them by definitional equality, and give the same Core
-type for every index. `deriving Data` would give one instance for every index. A wrong state is
-then a type error in the elaborator and again in Lean's check of the normal form, where
-`Door .opened` is a real Lean type. Across reactor steps the root would hold an enum with one
-constructor per state, and a step would take it out with `replace` and recover the static state
-with `match`. The work is about 250 to 400 lines in `Meta/Check.lean`, `Meta/Ir.lean` and
-`Meta/Derive.lean`. `FnDecl` publishes the indices inside the `MTy` of each parameter, and
-`Core.Decl` is unchanged.
+Two types are equal when their indices reduce to the same term, every index has one Core type,
+and `deriving Data` gives one instance for every index. A wrong state is a type error in the
+elaborator and again in Lean's check of the normal form, where `Door .opened` is a real Lean
+type. `FnDecl` publishes the indices inside the `MTy` of each parameter, so an importer checks its
+calls against them, and `Core.Decl` is unchanged. An index must be known before the program runs,
+so a function generic over a state is refused. Across reactor steps the root would hold an enum
+with one constructor per state, and a step would take it out with `replace` and recover the
+static state with `match`.
 
 A typestate is a static discipline and proves nothing on its own about the world. When the
 states stand for a resource outside the program, such as a file, the guarantee worth having is a
@@ -315,83 +307,48 @@ absent. A body writes the test as an `if` whose condition the proof of the oblig
 
 ### Units of measure
 
-Units are absent, although DECISIONS 6 fixes their design: units are declared dimension tags with
-scales, erased before Core, with no dimension algebra and no unit polymorphism. A search of
-`Millipede/Meta`, `Millipede/Compile/Check.lean` and `Millipede/Core` finds no type that tags a
-number with a category. Every quantity is a bare `UInt64` or `usize`, so a duration in nanoseconds
-and one in milliseconds, or a size in kibibytes and one in kilobytes, are the same type and add
-without complaint. The word "units" in `Meta/Program.lean` means the compiled units of a program.
-The phrase in the information-flow item that labels use the mechanism fixed for units therefore
-points at DECISIONS 6 alone, and no code implements that mechanism yet.
+DECISIONS 6 fixes the design of units: declared dimension tags with scales, erased before Core,
+with no dimension algebra and no unit polymorphism. A program wants to say that a value counts
+one category of thing at one scale, and to be refused when it mixes two, and it does not want the
+exponents of a physics system, in which a length divided by a time is a speed.
 
-The need is small. A program wants to say that a value counts one category of thing at one scale,
-and to be refused when it mixes two. It does not want the exponents of a physics system, in which
-a length divided by a time is a speed. A quantity would be a number tagged with a dimension and a
-scale, both declared by the program as Lean data.
+A quantity `Q u` of `Meta/Units.lean` is a word tagged with a unit, a `Measure` that holds a
+dimension and the number of base units in one of this unit. The program declares its dimensions
+and units as Lean data, as `Tests/MetaIndices.lean` does.
 
 ```lean
 inductive Dim where
   | time
   | bytes
 
-structure Measure where
-  dim : Dim
-  perBase : Nat
+abbrev ns : Measure Dim := ⟨.time, 1⟩
+abbrev us : Measure Dim := ⟨.time, 1000⟩
+abbrev KiB : Measure Dim := ⟨.bytes, 1024⟩
+abbrev kB : Measure Dim := ⟨.bytes, 1000⟩
 
-abbrev ns : Measure := ⟨.time, 1⟩
-abbrev ms : Measure := ⟨.time, 1000000⟩
-abbrev KiB : Measure := ⟨.bytes, 1024⟩
-abbrev KB : Measure := ⟨.bytes, 1000⟩
+mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
 
-structure Q (u : Measure) where
-  val : UInt64
-  deriving Data
-
-mp def deadline (now : Q ns) (timeout : Q ms) requires timeout.val ≤ 18446744073709 : Q ns :=
-  ⟨now.val +% (msToNs timeout).val⟩
+mp def deadline (now : Q ns) (timeout : Q us) requires timeout.val.toNat ≤ 18446744073709551 :
+    Q ns := now +% usToNs timeout
 ```
 
-The scale `perBase` is the number of base units, the smallest of the dimension, in one of this
-unit. `Q u` is a type index of the kind that typestate needs, so `mtyOfExpr` would record `u` in
-`MTy.struct`, `MTy.core` would give every `Q u` the Core type of a `UInt64`, and the elaborator
-would check that the two operands of `+`, `-` and a comparison have equal indices. Adding a `Q ns`
-to a `Q ms` is then a type error, and so is adding a `Q KiB` to a `Q KB`, whose dimensions agree
-and whose scales do not. Multiplying a quantity by a plain number, and dividing two quantities of
-one unit to get a plain number, are allowed, and multiplying two quantities is refused, which is
-the absence of a dimension algebra. Because `u` is erased, no Core term, pass or machine
-instruction differs from the same program over bare words.
-
-A conversion is an ordinary `mp def` with an exact factor.
-
-```lean
-mp def msToNs (t : Q ms) requires t.val ≤ 18446744073709 : Q ns :=
-  ⟨t.val * 1000000⟩
-```
-
-The multiplication carries the usual obligation that the result fits, which becomes a
-precondition that the caller must meet, and the checked form `*?` returns a `Result` for a caller
-that cannot meet it. Going from a fine unit to a coarse one divides, loses the remainder, and so
-rounds down, which the program sees in the function's body. The elaborator could generate both
-directions from two declarations, so that a factor is written once, and could refuse a conversion
-between units of different dimensions. No new `Op` is needed, because the arithmetic is the
-existing arithmetic.
+The unit is a type index, so `Q ns` and `Q us` are different types whose Core type is the
+structure of one `UInt64`. `Meta/Quantity.lean` lets `+`, `-`, `%` and the comparisons take two
+quantities of one unit, scales a quantity by a plain number, and divides two quantities of one
+unit into a plain number. Adding a `Q ns` to a `Q us` is refused, and so is comparing a `Q KiB`
+with a `Q kB`, whose dimensions agree and whose scales do not. Multiplying two quantities is
+refused, which is the absence of a dimension algebra. `Q.conv` converts to the unit its context
+expects by the exact factor between the scales: from a coarse unit to a fine one it multiplies,
+with the usual obligation that the product fits, and from a fine unit to a coarse one it divides,
+which rounds down. A conversion between dimensions, or between scales that do not divide one
+another, is refused.
 
 Units reach a caller through the declaration. The `MTy` of each parameter and of the result holds
-its unit, so `FnDecl` publishes it, and an importer checks its calls against the published
-signature with no knowledge of the callee's body. `Core.Decl` is unchanged. The contract
-statements `f.Pre` and `f.Post` are over the Lean values of the parameter types, which are the
-`Q u` structures, so a contract may mention `t.val` and be read in the unit of `t`. A unit
-declared in one module and used in another is an ordinary public Lean definition, and in the
-normal form `Q ms` is a distinct Lean type, so Lean checks the same distinction again.
-
-The work is about 250 to 450 lines. About 100 to 200 of them are the equality test of indices in
-the arithmetic and comparison rules of `Meta/Check.lean` and the refusal of a product of two
-quantities, and the rest are the library of units, the conversion generator and tests that seeded
-mix-ups of scales are refused. It depends on type indices and on nothing else. Typestate, the
-indices of capability tokens and information-flow labels erase a type index in the same way, so
-units should be built on that one mechanism, with a rule for which operations accept two indices,
-and not as a separate tag. Unit polymorphism would need a function generic over an index, which a
-label-generic function also needs, and it is deferred as DECISIONS 6 says.
+its unit, so `FnDecl` publishes it, and `Core.Decl` is unchanged. The contract statements are over
+the Lean values of the parameter types, so a contract mentions `t.val` and reads it in the unit of
+`t`. Typestate, the indices of capability tokens and information-flow labels erase a type index in
+the same way, and unit polymorphism, which a label-generic function also needs, is deferred as
+DECISIONS 6 says.
 
 ### Session types
 
@@ -453,8 +410,8 @@ of granted classes belongs in the ledger.
 Information-flow control is absent. DECISIONS 14 makes information-flow labels part of the
 language's design, to be built after the compiler's skeleton.
 
-Labels fit the mechanism that DECISIONS 6 fixes for units, a tag on a type that the elaborator
-checks and erases before Core. A value of type `Labeled ℓ T` would hold a `T` whose label `ℓ` is
+Labels fit the mechanism that carries units, a type index that the elaborator checks and erases
+before Core. A value of type `Labeled ℓ T` would hold a `T` whose label `ℓ` is
 drawn from a lattice that the program declares as a Lean type with a decidable order and a join.
 An extern declares the labels of its arguments and result, which say what an observer of the
 world may see.
@@ -535,17 +492,14 @@ later descriptions of variable-length formats extend.
 
 Record extension is partial, through C's idiom of an embedded structure. `mtyOfExpr` reads a
 structure's fields with Lean's `getStructureFields`, which lists the parent of a structure
-declared with `extends` as a field `toParent`. A `Pixel` that extends `Point` would therefore be
-laid out with its `Point` first, and `&mut q.toPoint` would be a reference to it that any function
-taking `&mut Point` accepts. No test covers this. A parent's own fields are not reached, because
-`applyMember` looks a field up only among the direct fields, so `q.x` is refused where Lean reads
-`q.toPoint.x`.
+declared with `extends` as a field `toParent`. A `Pixel` that extends `Point` is therefore laid
+out with its `Point` first, and `&mut q.toPoint` is a reference to it that any function taking
+`&mut Point` accepts. `applyMember` looks a field up among the direct fields and then among the
+parents', so `q.x` reads `q.toPoint.x`, which `Tests/MetaIndices.lean` covers.
 
-Looking fields up through parents, and flattening a constructor's fields, is about 50 to 150 lines
-in `Meta/Check.lean`, with nothing past the elaborator. Width subtyping on references without an
-embedded parent would reach Core, because a call copies the whole target of an `&mut` in and out
-and `Ty.admitsPassed` checks it against the parameter's type, so a longer structure would not fit.
-Row polymorphism would need interfaces for generic functions, which do not exist, and would
+Width subtyping on references without an embedded parent would reach Core, because a call copies
+the whole target of an `&mut` in and out and `Ty.admitsPassed` checks it against the parameter's
+type, so a longer structure would not fit. Row polymorphism would need interfaces for generic functions, which do not exist, and would
 compile one instance per row. The embedded parent avoids both changes.
 
 ## Synthesis
@@ -556,25 +510,25 @@ sizes are the sums of the estimates above.
 
 | mechanism | carries | stages reached | size in lines |
 |---|---|---|---|
-| type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | 750 to 1400 |
+| type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
 | proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, and validated decoding waits for slices |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | 550 to 1000 |
 | place aliases | accessors, element iteration, later generators | elaborator | 450 to 750, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
 
-Type indices come first because they are small and four other features need them, units of measure among them. Trace contracts
-come second because they carry the most, and because without them a function that calls an extern
-has no normal form on which to prove its contract. Proposition fields, which are DESIGN.md's ghost
-data, are built. Effect sets and tokens are cheap once the
+Type indices, built first because four other features need them, carry typestate and units of
+measure. Trace contracts come second because they carry the most, and because without them a
+function that calls an extern has no normal form on which to prove its contract. Proposition
+fields, which are DESIGN.md's ghost data, are built. Effect sets and tokens are cheap once the
 first two exist. Place aliases are cheap at their first two levels, and generators can wait for a
 program that needs them. The label checker comes last because its value lies in its
 noninterference proof, which is the largest single proof here.
 
 Some work sits outside the six mechanisms because it uses them and adds no mechanism of its own.
 It is the session library, 600 to 1200 lines, the temporal library, 300 to 600, derived
-serialisation, 800 to 1500, which follows slices into the surface, the lookup of parent fields,
-50 to 150, and constructors with several fields, 100 to 200.
+serialisation, 800 to 1500, which follows slices into the surface. The lookup of parent fields
+and constructors with several fields are built.
 
 None of the six changes Core's semantics, `lower`, the later intermediate forms Flat and Lin, the
 backend, objects, the linker or the headline theorem. Each one's checks run on one module at a
