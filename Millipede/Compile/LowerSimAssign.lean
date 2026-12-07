@@ -219,7 +219,8 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     subst set
     have keepsAll : Keeps run low.scope low.before none .none fst fstC :=
       (keepsB.then (found.fresh.mono (g₁.trans (g₂.trans g₃)).slots).keeps).trans
-        (Keeps.ofPlace (stored.keeps fun n h => (destP.below n (destReads_slots h).1).1) destP) (g₁.trans (g₂.trans (g₃.trans g₄)))
+        (Keeps.ofPlace (stored.keeps fun n h => (destP.below n (destReads_slots h).1).1) destP)
+        (g₁.trans (g₂.trans (g₃.trans g₄)))
         (by simp [destReads])
     obtain ⟨-, fuel, ex⟩ := cont (Reaches.seqs_cons (ss := [cc]) found.reach reachC).ends
     refine ⟨fuel, ?_⟩

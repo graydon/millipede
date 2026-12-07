@@ -340,8 +340,10 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
         (∀ {o}, Ends run.flat (seqs (y :: ys)) fstB o → Ends run.flat low.code fst o) ∧
         Keeps run low.scope low.before none .none fst fstB ∧
         Inv run low.scope aPart outP.state fstB ∧ chkP.ty = some nv.ty ∧
-        (nv.ty = .unit → v = .unit) ∧ (∀ n ∈ destReads hd, fstB.frame.slots n = fstH.frame.slots n) ∧
-        ∀ cell, destCell fstB nv.ty hd = some cell → Holds width (homeIn run low.scope) fstB cell v := by
+        (nv.ty = .unit → v = .unit) ∧
+        (∀ n ∈ destReads hd, fstB.frame.slots n = fstH.frame.slots n) ∧
+        ∀ cell, destCell fstB nv.ty hd = some cell →
+          Holds width (homeIn run low.scope) fstB cell v := by
   -- the home's code changes only a temporary
   have invT := (before.inv.tick 1).realloc (before.inv.allocated.grow g₀)
   obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT shape fits
@@ -362,12 +364,14 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
       Ends run.flat low.code fst o := fun h => by
     rw [code]; exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH h)
   refine ⟨fstH, home, fun stops => ?_, fun v sig => ?_⟩
-  · obtain ⟨-, fuel', exec'⟩ := pre (Ends.seqs_stop (ys := y :: ys) ⟨fin.fueled, fuel, exec⟩ fun _ h => by
-      subst h; obtain ⟨-, r⟩ := fin; split at r <;> simp_all)
+  · obtain ⟨-, fuel', exec'⟩ := pre (Ends.seqs_stop (ys := y :: ys) ⟨fin.fueled, fuel, exec⟩
+      fun _ h => by subst h; obtain ⟨-, r⟩ := fin; split at r <;> simp_all)
     refine ⟨fuel', exec' ▸ ?_⟩
     match o, fin with
-    | .branch _ _, ⟨k, signal, inv⟩ => exact ⟨(keeps k).weaken, signal, inv.realloc before.inv.allocated⟩
-    | .ret _ _, ⟨v', signal, returns, inv⟩ => exact ⟨v', signal, returns, inv.realloc before.inv.allocated⟩
+    | .branch _ _, ⟨k, signal, inv⟩ =>
+      exact ⟨(keeps k).weaken, signal, inv.realloc before.inv.allocated⟩
+    | .ret _ _, ⟨v', signal, returns, inv⟩ =>
+      exact ⟨v', signal, returns, inv.realloc before.inv.allocated⟩
     | .normal _, ⟨_, r⟩ => split at r <;> simp_all
   · match o, fin with
     | .normal fstB, ⟨k, r⟩ =>
@@ -425,7 +429,8 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
       { lowered := boundOk, fits := Nat.le_trans growsBody.size fitsAll, typed := typedBound
         borrowed := ⟨targets, borrowBound⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within), inv, dest
-        sound := fun visit mem => soundLet visit (List.mem_cons_of_mem _ (List.mem_append_left _ mem)) })
+        sound := fun visit mem =>
+          soundLet visit (List.mem_cons_of_mem _ (List.mem_append_left _ mem)) })
     simBound evalBound
   rw [evalBound] at eval soundLet
   obtain ⟨signal, stB⟩ := outB

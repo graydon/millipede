@@ -579,7 +579,8 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   obtain ⟨tyBody, typed⟩ := ok.typed
   -- the body simulates from the state after the store
   obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) _ fstS outB
-    ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits, typed, ok.borrowed, ok.bodyAgrees, ok.callees, ent.inv,
+    ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits, typed, ok.borrowed,
+      ok.bodyAgrees, ok.callees, ent.inv,
       fun visit mem => sound visit (.inl mem), fun _ _ => DestOk.none⟩ evalBody
   simp only [evalBody, Option.map_some, Outcome.pop] at iterate
   simp only [LoopRun.step, evalBody, Option.map_some, Outcome.pop] at sound
