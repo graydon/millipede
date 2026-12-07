@@ -76,20 +76,18 @@ theorem toAluSrc_notLabel (scratch : Reg) (src : Src) :
   rcases src with (s | o) | imm <;> simp only [toAluSrc] <;> (try split) <;>
     simp [toReg_notLabel, notLabel]
 
+/-- An ALU instruction is no label. -/
+theorem aluInstr_notLabel (op : AluOp) (dst : Reg) (operand : AluSrc) :
+    notLabel (aluInstr op dst operand) = true := by
+  cases operand <;> rfl
+
 /-- A parallel move is a sequence of moves. -/
 theorem parallelMove_code {temp : Reg} {ms : List (Backend.Move Spot)} {code : List Instr}
     (h : moves.parallelMove temp ms = .ok code) : code.all notLabel = true := by
-  simp only [MoveKit.parallelMove] at h
-  repeat (split at h <;> try (simp at h; done))
-  revert h
-  generalize parallelMoveGo (S := Spot) (.reg temp) _ _ = go
-  cases go with
-  | error _ => intro h; cases h
-  | ok seq =>
-    intro h
-    simp only [Functor.map, Except.map, Except.ok.injEq] at h
-    subst h
-    simp [MoveKit.movesCode, moves, moveTo_notLabel]
+  simp only [MoveKit.parallelMove, Functor.map, Except.map] at h
+  repeat (split at h <;> try (cases h; done))
+  cases h
+  simp [MoveKit.movesCode, moves, moveTo_notLabel]
 
 /-- Code that is no label is a label only where it is `label l`. -/
 theorem all_notLabel {code : List Instr} (q : Instr → Bool) (h : code.all notLabel = true) :
@@ -102,13 +100,11 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
       l = ctx.freshBase + pc := by
   have key : (selectBin ctx pc dst op lhs rhs).all
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
-    have alu : ∀ (aop : AluOp) (t : Reg) (operand : AluSrc), notLabel (aluInstr aop t operand) = true :=
-      fun aop t operand => by cases operand <;> rfl
     cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
       simp only [selectAlu, selectMul, selectSetcc, selectDiv, Sel.finish, List.all_append,
         List.all_cons, List.all_nil, List.all_map, Function.comp_def,
         all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
-        all_notLabel _ (toAluSrc_notLabel _ _), alu] <;>
+        all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>
       simp [notLabel, List.all_eq_true]
   intro instr hi l e
   rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp key instr hi) with h | h
@@ -129,24 +125,13 @@ theorem pieces_noLabels (ctx : SelCtx) :
     (∀ frame, target.NoLabels (leave frame)) := by
   refine ⟨fun dst total code h => noLabels_of ?_, fun dst width addr offset code h => noLabels_of ?_,
     fun width addr offset src code h => noLabels_of ?_, fun src l => noLabels_of ?_,
-    fun cmp lhs rhs l => noLabels_of ?_, fun args code h => noLabels_of ?_, noLabels_of rfl,
+    fun cmp lhs rhs l => noLabels_of ?_, fun args code h => noLabels_of
+      (parallelMove_code (syscallSetup_ok h).choose_spec.2.2), noLabels_of rfl,
     fun frame => noLabels_of ?_, fun frame => noLabels_of ?_⟩
-  · simp only [selectFrameAddr, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; simp [moveTo_notLabel, notLabel]
-  · simp only [selectLoad, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, notLabel]
-  · simp only [selectStore, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h; cases width <;> simp [toReg_notLabel, storeInstr, notLabel]
-  · simp [kit, toReg_notLabel, notLabel]
-  · simp [kit, toReg_notLabel, toAluSrc_notLabel, notLabel]
-    cases (toAluSrc .r10 rhs).operand <;> simp [aluInstr]
-  · obtain ⟨_, _, _, ran⟩ := syscallSetup_ok h
-    exact parallelMove_code ran
-  · simp [enter, notLabel]
-  · simp [leave, notLabel]
+  all_goals try (simp only [selectFrameAddr, selectLoad, selectStore, bind, Except.bind, pure,
+    Except.pure] at h; split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h; subst h)
+  all_goals (try cases width) <;> simp [kit, enter, leave, moveTo_notLabel, toReg_notLabel,
+    toAluSrc_notLabel, ↓aluInstr_notLabel, loadInstr, storeInstr, notLabel]
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 theorem patterns : target.Patterns where

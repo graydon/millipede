@@ -240,6 +240,20 @@ theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placemen
     bytes.length = asm.bytes.length ∧ bytes[p]? = asm.bytes[p]? :=
   foldlM_patch _ (patchStep_keeps placement) _ _ _ patched layout.reloc_fit p hp
 
+/-- A relocation is the one the instruction at `pc` asks for, or its field lies outside that
+instruction's bytes, in those of the instruction that asks for it. -/
+theorem reloc_apart {instrs : List Instr} {asm : AsmOut} (layout : asm.Layout instrs) {pc : Nat}
+    {instr : Instr} (hget : instrs[pc]? = some instr) (reloc : AsmReloc) (hmem : reloc ∈ asm.relocs) :
+    relocAt instr (asm.offsets.getD pc 0) = some reloc ∨ reloc.offset + 4 ≤ asm.offsets.getD pc 0 ∨
+      asm.offsets.getD (pc + 1) 0 ≤ reloc.offset := by
+  obtain ⟨index, other, hother, hreloc, hstart, hend⟩ := layout.reloc_field reloc hmem
+  have hpc := (List.getElem?_eq_some_iff.mp hget).1
+  have hindex := (List.getElem?_eq_some_iff.mp hother).1
+  rcases Nat.lt_trichotomy index pc with hlt | rfl | hgt
+  · have := layout.mono (index + 1) pc (by omega) (by omega); omega
+  · rw [hget] at hother; cases hother; exact .inl hreloc
+  · have := layout.mono (pc + 1) index (by omega) (by omega); omega
+
 /-- Patching the relocations of an assembled function keeps the bytes of every instruction that
 asks for no relocation, such as the one at index `pc`. -/
 theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
@@ -250,22 +264,14 @@ theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placemen
       ∀ count, asm.offsets.getD pc 0 + count ≤ asm.offsets.getD (pc + 1) 0 →
         (bytes.drop (asm.offsets.getD pc 0)).take count =
           (asm.bytes.drop (asm.offsets.getD pc 0)).take count := by
-  have hpc : pc < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
-  -- every relocation field lies in the bytes of another instruction
-  have hapart : ∀ p, asm.offsets.getD pc 0 ≤ p → p < asm.offsets.getD (pc + 1) 0 →
-      ∀ reloc ∈ asm.relocs, p < reloc.offset ∨ reloc.offset + 4 ≤ p := by
-    intro p hlow hhigh reloc hmem
-    obtain ⟨index, other, hother, hhas, hstart, hend⟩ := layout.reloc_field reloc hmem
-    have hindex : index < instrs.length := (List.getElem?_eq_some_iff.mp hother).1
-    have hne : index ≠ pc := by rintro rfl; simp_all
-    rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
-    · have := layout.mono (index + 1) pc (by omega) (by omega); omega
-    · have := layout.mono (pc + 1) index (by omega) (by omega); omega
   refine ⟨(patched_keeps layout patched asm.bytes.length fun r hr => .inr (layout.reloc_fit r hr)).1,
     fun count hcount => List.ext_getElem? fun i => ?_⟩
   simp only [List.getElem?_take, List.getElem?_drop]
   split
-  · exact (patched_keeps layout patched _ (hapart _ (by omega) (by omega))).2
+  · refine (patched_keeps layout patched _ fun reloc hmem => ?_).2
+    rcases reloc_apart layout hget reloc hmem with h | h | h
+    · rw [noReloc] at h; cases h
+    all_goals omega
   · rfl
 
 /-- From the offset of an instruction that is not a label and asks for no relocation, the

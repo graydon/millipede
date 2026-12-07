@@ -129,15 +129,10 @@ theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr
     rw [layout.relocs, AsmOut.expectedRelocs, List.mem_filterMap]
     exact ⟨(.call sym, i), List.mem_zipIdx_iff_getElem?.mpr call.get, by simp [relocAt, r, ← hoff]⟩
   have hapart : ∀ reloc ∈ asm.relocs, reloc = r ∨ reloc.offset + 4 ≤ off ∨
-      off + 5 ≤ reloc.offset := by
-    intro reloc hmem
-    obtain ⟨j, instr, hj, hreloc, hlow, hhigh⟩ := layout.reloc_field reloc hmem
-    have hjlt : j < instrs.length := (List.getElem?_eq_some_iff.mp hj).1
-    rcases Nat.lt_trichotomy j i with hlt | heq | hgt
-    · have := layout.mono (j + 1) i (by omega) (by omega); omega
-    · subst heq; rw [call.get] at hj; cases hj
-      left; simp [relocAt] at hreloc; rw [← hreloc]; simp [r, ← hoff]
-    · have := layout.mono (i + 1) j (by omega) (by omega); omega
+      off + 5 ≤ reloc.offset := fun reloc hmem => by
+    rcases reloc_apart layout call.get reloc hmem with h | h | h
+    · simp only [relocAt, hoff, Option.some.injEq] at h; exact .inl h.symm
+    all_goals omega
   -- the patch of this call's field, which fits
   let field : Int := addr + r.addend - (placement.codeBase + r.offset)
   obtain ⟨hfits, hfield⟩ := foldlM_patch_field _ r (Memory.natBytes (field % 2 ^ 32).toNat 4)
