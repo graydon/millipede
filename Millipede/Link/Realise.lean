@@ -5,6 +5,7 @@ public import Millipede.Link.Modules
 public import Millipede.Link.Steps
 public import Millipede.Target.Target
 public import Millipede.Compile.BorrowSoundCall
+import Millipede.Compile.LowerSim
 
 /-!
 # Composing the functions of a program, one module at a time
@@ -25,7 +26,7 @@ it, as `realise_steps` composes them.
 
 `FnBuild.realises` joins the passes of one function: `Inline.Statement` relates the meaning of its
 body to the meaning of its body after the inliner, `core_realises` gives code that realises the
-latter from `Lower.Statement` and `X64.select_correct`, `realisesCore_canonical` turns the
+latter from `Lower.statement` and `X64.select_correct`, `realisesCore_canonical` turns the
 realisation into one of the canonical meaning, and `Pending.Cost.Statement` bounds its
 instructions. `Pending.Typed.Statement` gives the representable results of its meaning from those
 of its callees. The callees it needs are realised twice: on the Core side by the canonical
@@ -319,8 +320,6 @@ def Pending.Typed.Statement : Prop :=
 
 /-- The claims one function's theorem rests on. This is proof-only evidence. -/
 structure FnClaims : Prop where
-  /-- `lower` keeps meanings -/
-  lower : Lower.Statement
   /-- the inliner keeps meanings -/
   inline : Inline.Statement
   /-- code keeps its declared cost -/
@@ -427,7 +426,7 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
   · -- its code, by the passes and the cost claim
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
-    have core := core_realises claims.lower (fn.coreCompiled facts callees)
+    have core := core_realises Lower.statement (fn.coreCompiled facts callees)
       (fn.calleesRealise callees)
     rw [sameSig, fn.stack] at core
     have source := RealisesCore.mono (smaller := program.core fn.src.name) inlined core

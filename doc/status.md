@@ -35,12 +35,13 @@ runs and compare the encoder with an external assembler.
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the six claims `Millipede.Link.PassClaims` bundles. Two are
-claims of the passes.
+`Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. One is a
+claim of the passes.
 
-- `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
-  Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
+
+`Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts, is proved
+by `Millipede.Lower.statement`.
 
 Four are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
 
@@ -71,7 +72,7 @@ canonical call environment, `Millipede.Link.canonicalCalls`, within its declared
 and its Core meaning gives representable results and only appends events. The step for one
 function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols the function calls and
 nothing else of the program, and joins `Millipede.Inline.Statement`,
-`Millipede.Link.core_realises`, which rests on `Millipede.Lower.Statement` and
+`Millipede.Link.core_realises`, which rests on `Millipede.Lower.statement` and
 `Millipede.X64.select_correct`, the typing claim and the cost claim.
 `Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
 canonical environment realises the Core meanings a caller assumes and is realised by the code of
