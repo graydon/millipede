@@ -10,7 +10,7 @@ stores the registers of the save order live after the call to their save slots, 
 and the arguments where the trap reads them, traps, and after the trap loads the saved registers
 back and stores the result to the destination. A call that ends the process ends the run there,
 with Lin's events. `perform_view` shows that the call Lin makes on its view of memory is the
-machine's, and `select_call` joins `call_pattern` and `syscall_pattern`.
+machine's.
 -/
 
 @[expose] public section
@@ -40,22 +40,6 @@ theorem perform_shape {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {worl
     exact ⟨by split <;> rfl, _, _, _, _, rfl, rfl, rfl, rfl⟩
   · cases perform
 
-/-- The machine's outcome `out'` of a system call is Lin's outcome `out` seen through the view that
-hides `hidden`, with the regions and the hidden bytes of the machine's memory before. This is
-proof-only evidence. -/
-structure SyscallView (out out' : CallOutcome 64) (machMem : Memory) (hidden : Nat → Bool) :
-    Prop where
-  /-- the same result words -/
-  results : out'.results = out.results
-  /-- the same events -/
-  world : out'.world = out.world
-  /-- Lin's memory after the call is a view of the machine's -/
-  view : MemView out.mem out'.mem hidden
-  /-- the regions are the machine's before the call -/
-  regions : out'.mem.regions = machMem.regions
-  /-- the hidden bytes are the machine's before the call -/
-  hiddenKept : ∀ a, hidden a = true → out'.mem.bytes a = machMem.bytes a
-
 /-- The buffers of a call that Lin's memory lets through are accessible on the machine, and its
 input buffers hold the machine's bytes. -/
 theorem view_buffers {linMem machMem : Memory} {hidden : Nat → Bool}
@@ -80,8 +64,9 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {linMem machMem : Memory} {hidden : Nat → Bool} (view : MemView linMem machMem hidden)
     {args : List (BitVec 64)} {out : CallOutcome 64}
     (perform : spec.perform oracle world linMem args = some out) :
-    ∃ out', spec.perform oracle world machMem args = some out' ∧
-      SyscallView out out' machMem hidden := by
+    ∃ out', spec.perform oracle world machMem args = some out' ∧ out'.results = out.results ∧
+      out'.world = out.world ∧ MemView out.mem out'.mem hidden ∧
+      out'.mem.regions = machMem.regions ∧ ∀ a, hidden a = true → out'.mem.bytes a = machMem.bytes a := by
   unfold SyscallSpec.perform at perform ⊢
   split at perform
   · cases perform
@@ -170,51 +155,6 @@ theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β
 
 /-! ## Saving and loading the kept registers -/
 
-/-- **Stores of registers to frame words run**: from a state in the body of a frame, the moves
-of registers that are not scratch registers to distinct frame words at multiples of eight leave
-each word holding its register's word, writing only scratch registers and those words. -/
-theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base : BitVec 64}
-    {size : Nat} (offset : t.Reg → Nat) :
-    ∀ (regs : List t.Reg) (state : t.State), t.InBody base size state →
-      (∀ r ∈ regs, offset r % 8 = 0 ∧ offset r + 8 ≤ size ∧ (t.regs state r).isSome ∧
-        r ∉ t.kit.conv.scratch) → (regs.map offset).Nodup →
-      ∃ next, t.Straight (regs.flatMap fun r => t.kit.moveTo (.slot (offset r)) (.loc (.reg r)))
-          state next ∧
-        (∀ r ∈ regs, t.spotValue next (.slot (offset r)) = t.regs state r) ∧
-        ∃ written, t.Writes written (regs.map fun r => base.toNat + offset r) state next ∧
-          ∀ r ∈ written, r ∈ t.kit.conv.scratch
-  | [], state, _, _, _ => ⟨state, .nil _, by simp, [], Writes.refl _, by simp⟩
-  | r :: rest, state, body, each, nodup => by
-    obtain ⟨h8, fits, held, notScratch⟩ := each r (by simp)
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp held
-    obtain ⟨mid, run, value, written, writes, which⟩ := patterns.moveTo_runs base size state
-      (.slot (offset r)) (.loc (.reg r)) v body fits
-      (fun _ e hs => by cases e; exact absurd hs notScratch) hv
-    have scratch : ∀ r' ∈ written, r' ∈ t.kit.conv.scratch := fun r' h => by
-      rcases which r' h with h | ⟨rfl, -⟩ | h
-      · simp [spotRegs] at h
-      · exact laws.moveScratch_scratch
-      · exact h.1
-    have kept : ∀ r' ∈ rest, t.regs mid r' = t.regs state r' := fun r' h =>
-      writes.regs r' fun hw => (each r' (by simp [h])).2.2.2 (scratch r' hw)
-    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at nodup
-    obtain ⟨next, runRest, valuesRest, writtenRest, writesRest, whichRest⟩ := stores_run laws
-      patterns offset rest mid (body.of_writes writes run.sp)
-      (fun r' h => by rw [kept r' h]; exact each r' (by simp [h])) nodup.2
-    refine ⟨next, by simpa using run.append runRest, fun r' hr' => ?_, written ++ writtenRest,
-      by simpa [spotWords] using writes.trans writesRest, fun r' h => ?_⟩
-    · rcases List.mem_cons.mp hr' with rfl | hr'
-      · -- the first word, apart from the words the rest writes
-        have := body.noWrap
-        rw [writesRest.slot_apart (runRest.sp.trans (run.sp.trans body.sp)) (run.sp.trans body.sp)
-          (writes.defined body.defined) fun w hw => ?_, value, hv]
-        obtain ⟨r'', hr'', rfl⟩ := List.mem_map.mp hw
-        have := each r'' (by simp [hr''])
-        have := nodup.1 r'' hr''
-        rw [wordAt_addr _ (by omega)]; omega
-      · rw [valuesRest r' hr', kept r' hr']
-    · exact (List.mem_append.mp h).elim (scratch r') (whichRest r')
-
 /-- **Loads of registers from frame words run**: each register gets the word its frame word holds,
 and only the registers and scratch registers other than the temporary and `moveScratch` are
 written, which keeps a result waiting in `resultScratch`. -/
@@ -299,11 +239,11 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have idxAt : ∀ r ∈ kept, t.kit.saveOrder[t.kit.saveOrder.idxOf r]? = some r := fun r hr => by
     rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem (inOrder r hr)), List.getElem_idxOf]
   obtain ⟨saved, runSaves, savedSlots, savesRegs, savesWrites, savesScratch⟩ :=
-    stores_run laws patterns (t.kit.saveOffset ctx) kept mach agrees.inBody
+    stores_run laws patterns (t.kit.saveOffset ctx) (fun r => .loc (.reg r)) kept mach agrees.inBody
       (fun r hr => ⟨(saveAt r hr 0).1, by
         have := (saveAt r hr 0).2; have := fw.2.2.2; simp only [ctxOf_frame]; omega,
         h.keptHeld laws rfl r (List.mem_filter.mp hr).2,
-        (laws.allocatable_ok r (keptAlloc r hr)).2⟩)
+        fun r' e => by cases e; exact (laws.allocatable_ok r (keptAlloc r hr)).2, fun o e => by cases e⟩)
       (by
         rw [List.Nodup, List.pairwise_map]
         refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem
@@ -311,6 +251,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         have idx : t.kit.saveOrder.idxOf a = t.kit.saveOrder.idxOf b := by
           simp only [SelKit.saveOffset, Frame.saveOffset] at e; omega
         have := idxAt a ha; rw [idx, idxAt b hb] at this; exact (Option.some.inj this).symm)
+  have savedSlots : ∀ r ∈ kept, t.spotValue saved (.slot (t.kit.saveOffset ctx r)) = t.regs mach r :=
+    savedSlots
   -- the setup, from the operands, which the saves kept
   have bodySaved := agrees.inBody.of_writes savesWrites runSaves.sp
   obtain ⟨set, runSetup, ready, setupRegs, setupWrites, setupWhich⟩ := patterns.setup_runs ctx
@@ -340,7 +282,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     fun instr codeIn pre => ?_
   -- the trap, which makes on the machine the call Lin makes on its view
   have agreesTrap := agrees_at_call agrees pre
-  obtain ⟨out', machPerform, sv⟩ := perform_view agreesTrap.mem hperform
+  obtain ⟨out', machPerform, svResults, svWorld, svView, svRegions, svHidden⟩ :=
+    perform_view agreesTrap.mem hperform
   obtain ⟨keepsRegions, number, rest, result', call, hvals, results', worldEq, name⟩ :=
     perform_shape hperform
   obtain ⟨next, hstepT, spNext, worldNext, exits, notExits⟩ := patterns.trap_step image.env
@@ -353,8 +296,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   rw [hvals] at exits notExits
   by_cases ends : linuxSyscallExits number.toNat = true
   · -- the call ends the process, with Lin's events
-    exact ⟨1, next, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inr ⟨exits ends, by rw [worldNext, sv.world]; exact List.prefix_refl _,
-      ⟨number.toNat, by simp [worldNext, sv.world, worldEq, name], ends⟩⟩⟩
+    exact ⟨1, next, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inr ⟨exits ends, by rw [worldNext, svWorld]; exact List.prefix_refl _,
+      ⟨number.toNat, by simp [worldNext, svWorld, worldEq, name], ends⟩⟩⟩
   obtain ⟨running, pcNext, final, runPost, resultHeld, regsKept, defRegs, memFinal, undefFinal,
     worldFinal, exitFinal⟩ := notExits (by simpa using ends)
   -- the trap keeps the frame
@@ -362,9 +305,9 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     ⟨runPost.sp.trans spNext, fun r callee => regsKept r
       (fun h => not_callee laws (.inl (laws.saveOrder_ok r h).2) callee)
       (fun h => not_callee laws (.inr h) callee), fun r _ h => defRegs r h,
-      by rw [memFinal]; exact sv.view, fun a h _ => by rw [memFinal]; exact sv.hiddenKept a h,
-      by rw [memFinal]; exact sv.regions, undefFinal, exitFinal⟩
-  have agreesSys := agreesTrap.past trapKept (worldFinal.trans sv.world) keepsRegions
+      by rw [memFinal]; exact svView, fun a h _ => by rw [memFinal]; exact svHidden a h,
+      by rw [memFinal]; exact svRegions, undefFinal, exitFinal⟩
+  have agreesSys := agreesTrap.past trapKept (worldFinal.trans svWorld) keepsRegions
   have trapSlot : ∀ r ∈ kept, t.spotValue final (.slot (t.kit.saveOffset ctx r)) = t.regs mach r :=
     fun r hr => by
       rw [trapKept.slot agreesTrap (by have := (saveAt r hr 0).2; omega),
@@ -377,7 +320,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       rw [trapSlot r hr]; exact h.keptHeld laws rfl r (List.mem_filter.mp hr).2
   -- the result to the destination
   have resultKept : t.regs restored t.kit.resultScratch = some result := by
-    rw [writesR.regs _ fun hr => ?_, resultHeld, sv.results, hresult]; rfl
+    rw [writesR.regs _ fun hr => ?_, resultHeld, svResults, hresult]; rfl
     rcases whichR _ hr with h | h
     · exact (laws.allocatable_ok _ (keptAlloc _ h)).2 laws.resultScratch_scratch
     · exact laws.resultScratch_kept.elim h.2.1 h.2.2
@@ -405,7 +348,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have succ : lin.pc + 1 ∈ successors ctx.live.code lin.pc
       (instrIndex t.kit.locIndex (.syscall args dst)) := by
     simp [StepAt.successors_next _ _ _ (Lin.Instr.syscall args dst) trivial]
-  refine around.agrees_after laws (worldFinal.trans sv.world) rfl keepsRegions fun loc live => ?_
+  refine around.agrees_after laws (worldFinal.trans svWorld) rfl keepsRegions fun loc live => ?_
   -- the destination holds the result, and every other live location kept its word
   by_cases isDst : loc = dst
   · subst isDst; simpa [Lin.setVal] using holds
@@ -434,28 +377,6 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         (List.mem_append.mp h).elim (fun h => notScratch (savesScratch r h))
           fun h => (setupWhich r h).elim notSave notScratch]
   | stack n => exact around.slot (by simpa using isDst) ((locOk_spot laws locOk).2.2 n rfl).1
-
-/-- Whether a Lin instruction calls a symbol or the system. -/
-def instrCalls {L : Type} : Lin.Instr L → Bool
-  | .call .. | .syscall .. => true
-  | _ => false
-
-/-- **A call or a system call simulates Lin's step on the machine.** From a machine state that
-agrees with Lin's state at a call or a system call, at the address of its pattern, the machine
-runs to the address of the next pattern in a state that agrees with Lin's state after the call,
-or ends the process at an `exit` whose events begin Lin's. -/
-theorem select_call {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
-    {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
-    (at_ : t.CallStepAt image frameAt lin lin' mach)
-    (kind : (image.fn.code[lin.pc]?).any instrCalls = true) :
-    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
-  cases hget : image.fn.code[lin.pc]? with
-  | none => simp [hget] at kind
-  | some instr =>
-    rw [hget] at kind
-    cases instr <;> simp [instrCalls] at kind
-    case call => exact call_pattern laws patterns at_ hget
-    case syscall => exact syscall_pattern laws patterns at_ hget
 
 end SelTarget
 
