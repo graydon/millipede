@@ -16,6 +16,9 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+variable {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st : State}
+  {fst : Flat.State width.bits} {v : Val} {s : Scalar} {a : Atom}
+
 /-! ## A term that stores a value -/
 
 /-- What a term that stores a value starts from, after its tick. Proof-only evidence. -/
@@ -29,8 +32,7 @@ structure TermStart {width : Width} (run : Run width) (scope : Scope) (alloc aft
   fits : after.dataMax ≤ run.dataBytes
 
 /-- A term with a type starts, after its tick, as `TermStart` says. -/
-theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty}
+theorem Before.start {low : Lowered} {chk : Checked} {e : Exp} {ty : Ty}
     (before : Before run low chk e st fst) (typed : chk.ty = some ty) :
     TermStart run low.scope low.before low.after st.tick { fst with cost := fst.cost + 1 } ty
       low.dest :=
@@ -38,12 +40,10 @@ theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Ch
     ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1, before.fits⟩
 
 /-- A run that reaches a state from the state after a tick ends there from the state before it. -/
-theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {ty : Option Ty} {dest : Dest} {fst fst' : Flat.State width.bits}
+theorem finish_after_tick {ty : Option Ty} {dest : Dest} {fst fst' : Flat.State width.bits}
     {out : Core.Outcome} {rest : Flat.Stmt}
     (reach : Reaches run.flat rest { fst with cost := fst.cost + 1 } fst')
-    (finish : Finish run scope alloc ty dest { fst with cost := fst.cost + 1 } out
-      (.normal fst')) :
+    (finish : Finish run scope alloc ty dest { fst with cost := fst.cost + 1 } out (.normal fst')) :
     ∃ fuel, Finish run scope alloc ty dest fst out
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   obtain ⟨fuel, ran⟩ := (Reaches.tick (ctx := run.flat) fst 1).seq reach
@@ -52,14 +52,11 @@ theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {all
 /-- A term whose code after its tick runs code that changes only temporaries, and then code that
 stores its value, finishes normally with the value, as Core's term does. `store` gives the run
 of the whole code after the tick and what it stores, from a destination ready for the value. -/
-theorem Before.stores {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
-    {st : State} {fst fst₁ : Flat.State width.bits} {ty : Ty} {v : Val}
-    {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e st fst)
+theorem Before.stores {low : Lowered} {chk : Checked} {e : Exp} {fst fst₁ : Flat.State width.bits}
+    {ty : Ty} {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e st fst)
     (typed : chk.ty = some ty) (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
     (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
-    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂,
-      Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧
-        Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂, Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧ Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
     ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   have start := before.start typed
@@ -75,13 +72,9 @@ theorem Before.stores {width : Width} {run : Run width} {low : Lowered} {chk : C
 /-! ## Atoms -/
 
 /-- A value of `Unit` that a source holds is `()`. -/
-theorem SrcAt.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Flat.State width.bits}
-    {v : Val} {src : Src} (h : SrcAt homeOf fst .unit v src) : v = .unit := by
-  cases src with
-  | none => exact h.2
-  | word op => simpa [Ty.admits] using h.1
-  | pair n => simp [SrcAt, Holds] at h
-  | mem a o => obtain ⟨bytes, enc, -⟩ := h; cases v <;> simp_all [Ty.encodeIn]
+theorem SrcAt.unit {homeOf : Path → Option PathHome} {src : Src} (h : SrcAt homeOf fst .unit v src) :
+    v = .unit := by
+  cases src <;> cases v <;> simp_all [SrcAt, Ty.admits, Holds, Ty.encodeIn]
 
 /-- An atom simulates: the code that finds it, then the copy to the destination. -/
 theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
@@ -106,8 +99,7 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   exact ⟨fst₂, found.reach.seq reach, stored⟩
 
 /-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
-theorem Scalar.size_le_64 {width : Width} (bits : width.bits = 64) (s : Scalar) :
-    s.size width ≤ 2 ^ 64 := by
+theorem Scalar.size_le_64 (bits : width.bits = 64) (s : Scalar) : s.size width ≤ 2 ^ 64 := by
   cases s <;> simp [Scalar.size, bits]
 
 /-- The type of a binary operation's result: `Bool` for a comparison, else the operands'. -/
@@ -117,7 +109,7 @@ def binResult (op : Core.BinOp) (ty : Scalar) : Scalar :=
   | _ => ty
 
 /-- A binary operation on numbers of its type gives a scalar of its result type. -/
-theorem BinOp.apply_fits {width : Width} {op : Core.BinOp} {ty : Scalar} {x y : Nat} {v : Val}
+theorem BinOp.apply_fits {op : Core.BinOp} {ty : Scalar} {x y : Nat}
     (h : op.apply width ty x y = some v) (hx : x < ty.size width) (hy : y < ty.size width) :
     v = .scalar (binResult op ty) (valNumber v) ∧ valNumber v < (binResult op ty).size width := by
   obtain ⟨k, pow⟩ : ∃ k, ty.size width = 2 ^ k := by
@@ -140,18 +132,15 @@ theorem BinOp.apply_fits {width : Width} {op : Core.BinOp} {ty : Scalar} {x y : 
     | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) hx
 
 /-- A cell that holds a scalar holds a number below its type's size. -/
-theorem Holds.scalar_lt {width : Width} {homeOf : Path → Option PathHome}
-    {fst : Flat.State width.bits} {cell : Cell} {s : Scalar} {n : Nat}
+theorem Holds.scalar_lt {homeOf : Path → Option PathHome} {cell : Cell} {n : Nat}
     (h : Holds width homeOf fst cell (.scalar s n)) : n < s.size width := by
   unfold Holds at h
   repeat' split at h
   all_goals cases hty : cell.ty <;> simp_all [Ty.admits, Ty.encodeIn, Ty.encode] <;> grind
 
 /-- An atom whose value is a scalar has a number below its type's size. -/
-theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
-    {s : Scalar} {n : Nat} (value : a.eval width st.cells = some (.scalar s n)) :
-    n < s.size width := by
+theorem Inv.atom_lt (inv : Inv run scope alloc st fst) {n : Nat}
+    (value : a.eval width st.cells = some (.scalar s n)) : n < s.size width := by
   cases a with
   | unit | lit => simp only [Atom.eval] at value; (try split at value) <;> simp_all
   | var idx =>
@@ -161,8 +150,7 @@ theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : A
     exact (inv.cells.2 idx _ _ (List.getElem?_eq_getElem lt) value).scalar_lt
 
 /-- The slot `atomOperand` gives an atom was allocated before the lowering after it. -/
-theorem atomOperand_below {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
+theorem atomOperand_below {alloc after : Alloc} (inv : Inv run scope alloc st fst)
     {code : Flat.Stmt} {k : Nat}
     (lowered : atomOperand scope a alloc = .ok ((code, .slot k), after)) : k < after.nextSlot := by
   simp only [atomOperand, M.bind_ok] at lowered
@@ -195,8 +183,8 @@ theorem atomOperand_below {width : Width} {run : Run width} {scope : Scope} {all
   | _ => simp at rest
 
 /-- The code of a binary operation puts the Core result's number in its slot. -/
-theorem binCode_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
-    {st : Flat.State width.bits} {op : Core.BinOp} {ty : Scalar} {x y : Nat} {v : Val} {t : Nat}
+theorem binCode_reaches (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
+    {st : Flat.State width.bits} {op : Core.BinOp} {ty : Scalar} {x y : Nat} {t : Nat}
     {a b : Flat.Operand} (ha : a.eval st.frame = BitVec.ofNat width.bits x)
     (hb : b.eval st.frame = BitVec.ofNat width.bits y) (hx : x < ty.size width)
     (hy : y < ty.size width) (h : op.apply width ty x y = some v) :
@@ -211,15 +199,14 @@ theorem binCode_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx
 /-! ## Binary operations -/
 
 /-- An atom with a scalar number has that scalar as its value. -/
-theorem Atom.evalScalar_eval {width : Width} {cells : List Val} {s : Scalar} {a : Atom} {x : Nat}
-    (h : a.evalScalar width cells s = some x) : a.eval width cells = some (.scalar s x) := by
+theorem Atom.evalScalar_eval {cells : List Val} {x : Nat} (h : a.evalScalar width cells s = some x) :
+    a.eval width cells = some (.scalar s x) := by
   unfold Atom.evalScalar at h; split at h <;> (try split at h) <;> simp_all
 
 /-- Two atoms that both have scalar numbers give those numbers to what is computed from them. -/
-theorem evalScalar_both {α : Type} {width : Width} {cells : List Val} {s : Scalar} {l r : Atom}
-    {f : Nat → Nat → Option α} {out : α}
-    (h : (match l.evalScalar width cells s, r.evalScalar width cells s with
-      | some x, some y => f x y | _, _ => none) = some out) :
+theorem evalScalar_both {α : Type} {cells : List Val} {l r : Atom} {f : Nat → Nat → Option α}
+    {out : α}
+    (h : (match l.evalScalar width cells s, r.evalScalar width cells s with | some x, some y => f x y | _, _ => none) = some out) :
     ∃ x y, l.evalScalar width cells s = some x ∧ r.evalScalar width cells s = some y ∧
       f x y = some out := by
   split at h <;> simp_all
@@ -235,13 +222,11 @@ structure Operands {width : Width} (alloc : Alloc) (fst fst' : Flat.State width.
   second : b.eval fst'.frame = BitVec.ofNat width.bits y
 
 /-- The code of two scalar operands runs one after the other, and both keep their words. -/
-theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc m₁ m₂ : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    {lhs rhs : Atom} {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {s : Scalar} {x y : Nat}
+theorem operands_reach {alloc m₁ m₂ : Alloc} (inv : Inv run scope alloc st fst) {lhs rhs : Atom}
+    {c₁ c₂ : Flat.Stmt} {a b : Flat.Operand} {x y : Nat}
     (h₁ : atomOperand scope lhs alloc = .ok ((c₁, a), m₁))
     (h₂ : atomOperand scope rhs m₁ = .ok ((c₂, b), m₂))
-    (vx : lhs.evalScalar width st.cells s = some x)
-    (vy : rhs.evalScalar width st.cells s = some y) :
+    (vx : lhs.evalScalar width st.cells s = some x) (vy : rhs.evalScalar width st.cells s = some y) :
     ∃ fst', (∀ rest fst'', Reaches run.flat rest fst' fst'' →
       Reaches run.flat (.seq c₁ (.seq c₂ rest)) fst fst'') ∧
       Reaches run.flat (.seq c₁ c₂) fst fst' ∧ Operands alloc fst fst' a b x y := by
@@ -324,16 +309,15 @@ theorem xor_mask {k x : Nat} (hk : k ≤ 64) (lt : x < 2 ^ k) :
   omega
 
 /-- A binary instruction whose operation gives the word `v` sets its destination to `v`. -/
-theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {t : Nat}
-    {op : Flat.BinOp} {lhs rhs : Flat.Operand} {v : Word w}
-    (h : op.eval (lhs.eval st.frame) (rhs.eval st.frame) = v) :
+theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {t : Nat} {op : Flat.BinOp}
+    {lhs rhs : Flat.Operand} {v : Word w} (h : op.eval (lhs.eval st.frame) (rhs.eval st.frame) = v) :
     Reaches ctx (.bin t op lhs rhs) st { st with frame := st.frame.set t v } :=
   h ▸ Reaches.bin st t op lhs rhs
 
 /-- A unary operation of its type gives a scalar of its result type, which its code computes. -/
-theorem un_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
-    {st : Flat.State width.bits} {op : Core.UnOp} {ty : Scalar} {x : Nat} {v : Val}
-    {a : Flat.Operand} (ha : a.eval st.frame = BitVec.ofNat width.bits x) (hx : x < ty.size width)
+theorem un_reaches (bits : width.bits = 64) {ctx : Flat.Ctx width.bits} {st : Flat.State width.bits}
+    {op : Core.UnOp} {ty : Scalar} {x : Nat} {a : Flat.Operand}
+    (ha : a.eval st.frame = BitVec.ofNat width.bits x) (hx : x < ty.size width)
     (h : op.apply width ty x = some v) :
     v = .scalar (unResult op ty) (valNumber v) ∧ valNumber v < (unResult op ty).size width ∧
       ∀ t, Reaches ctx (unMake width op ty a t) st
