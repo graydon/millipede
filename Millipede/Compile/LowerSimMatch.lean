@@ -97,8 +97,7 @@ theorem armsTy_at {ctx : Check.Ctx} : ∀ {payloads : TyList} {arms : ExpList} {
       cases rest with
       | nil => simp [armAt] at at_
       | cons a' rest =>
-      simp only [Check.armsTy, except_bind_ok] at h
-      obtain ⟨_, -, tr, hr, joined⟩ := h
+      obtain ⟨_, -, tr, hr, joined⟩ := by simpa only [Check.armsTy, except_bind_ok] using h
       obtain ⟨tk, typed, same⟩ := armsTy_at hr (by simpa [armAt] using at_) (by simpa [TyList.get?] using hk)
       exact ⟨tk, typed, fun t ht => (join_some joined).2 t (same t ht)⟩
   | .nil, _, _, _, _, _, _, _, hk => by simp [TyList.get?] at hk
@@ -112,20 +111,13 @@ theorem borrowArms_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List 
     armAt arms k = some arm → payloads.get? k = some pty →
     ∃ r', Borrow.borrowExp (ctx.push pty .payload) loans live arm = .ok r'
   | .cons t ts, .cons a rest, k, arm, pty, r, h, at_, hk => by
-    simp only [Borrow.borrowArms, except_bind_ok] at h
-    obtain ⟨ra, ha, -, -, rr, hr, -⟩ := h
+    obtain ⟨ra, ha, -, -, rr, hr, -⟩ := by simpa only [Borrow.borrowArms, except_bind_ok] using h
     cases k with
     | zero =>
       simp only [armAt, TyList.get?, Option.some.injEq] at at_ hk; subst at_ hk; exact ⟨ra, ha⟩
     | succ k => exact borrowArms_at hr at_ hk
   | .nil, _, _, _, _, _, _, _, hk => by simp [TyList.get?] at hk
   | .cons _ _, .nil, _, _, _, _, _, at_, _ => by simp [armAt] at at_
-
-/-- New storage from a later allocation state is new from an earlier one. -/
-theorem FreshHome.mono {width : Width} {run : Run width} {a b c : Alloc} {nv : Var}
-    (h : FreshHome run b c nv) (grows : Alloc.Grows a b) : FreshHome run a c nv :=
-  ⟨grows.trans h.grows, h.fits, fun n hn => ⟨Nat.le_trans grows.slots (h.slots n hn).1,
-    (h.slots n hn).2⟩, fun off hh => ⟨Nat.le_trans grows.top (h.bytes off hh).1, (h.bytes off hh).2⟩⟩
 
 variable {w : Nat} {ctx : Flat.Ctx w}
 
@@ -195,11 +187,9 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   have bits := before.inv.runOk.bits
   have sw := before.inv.scopeWidth
   have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok] at lowered
-  obtain ⟨r, m₁, rOk, rest⟩ := lowered
+  obtain ⟨r, m₁, rOk, rest⟩ := by simpa only [lowerExp, M.bind_ok] using lowered
   have typed := before.typed
-  simp only [Check.typeOf, except_bind_ok] at typed
-  obtain ⟨t, typedP, armsTyOk⟩ := typed
+  obtain ⟨t, typedP, armsTyOk⟩ := by simpa only [Check.typeOf, except_bind_ok] using typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
   obtain ⟨_, -, t', typedP', borrowedArms⟩ := borrowed

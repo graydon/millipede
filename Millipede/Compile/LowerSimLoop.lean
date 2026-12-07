@@ -145,12 +145,10 @@ theorem typed_loop {ctx : Check.Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} 
     {t : Option Ty} (h : Check.typeOf ctx (.loop ty lo hi limit body) = .ok t) :
     t = some .unit ∧ (ty = .usize ∨ ty = .u64) ∧ ∃ tyBody,
       Check.typeOf ((ctx.push (.scalar ty) .counter).withLoop true) body = .ok tyBody := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨-, -, -, -, rest⟩ := h
+  obtain ⟨-, -, -, -, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   split at rest
   · next counter =>
-    simp only [except_bind_ok] at rest
-    obtain ⟨tyBody, typed, rest⟩ := rest
+    obtain ⟨tyBody, typed, rest⟩ := by simpa only [except_bind_ok] using rest
     refine ⟨?_, by cases ty <;> simp_all, tyBody, typed⟩
     cases tyBody with
     | none => simp_all [pure, Except.pure]
@@ -168,26 +166,29 @@ theorem Inv.withLoop {width : Width} {run : Run width} {scope : Scope} {alloc : 
     allocated := ⟨inv.allocated.slots, inv.allocated.hidden, inv.allocated.data,
       inv.allocated.top⟩ }
 
+/-- New storage from a later allocation state is new from an earlier one. -/
+theorem FreshHome.mono {width : Width} {run : Run width} {a b c : Alloc} {nv : Var}
+    (h : FreshHome run b c nv) (grows : Alloc.Grows a b) : FreshHome run a c nv :=
+  ⟨grows.trans h.grows, h.fits, fun n hn => ⟨Nat.le_trans grows.slots (h.slots n hn).1,
+    (h.slots n hn).2⟩, fun off hh => ⟨Nat.le_trans grows.top (h.bytes off hh).1, (h.bytes off hh).2⟩⟩
+
 /-- What a term in the scope of one more variable leaves alone it leaves alone in the outer scope,
-from an earlier allocation state below the variable's storage. -/
+from an earlier allocation state below the variable's new storage. -/
 theorem Keeps.pop {width : Width} {run : Run width} {scope : Scope} {a b : Alloc} {nv : Var}
     {ty : Option Ty} {dest : Dest} {fst₀ fst : Flat.State width.bits}
-    (h : Keeps run (scope.push nv) b ty dest fst₀ fst) (grows : Alloc.Grows a b)
-    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, a.nextSlot ≤ n)
-    (bytes : ∀ off, nv.home = .frame off → a.dataTop ≤ off) :
+    (h : Keeps run (scope.push nv) b ty dest fst₀ fst) (home : FreshHome run a b nv) :
     Keeps run scope a ty dest fst₀ fst where
-  slots n below cells notDest := h.slots n (Nat.lt_of_lt_of_le below grows.slots) (fun c hc hn => by
-      rw [cellsOf_push] at hc
-      rcases List.mem_cons.1 hc with rfl | hc
-      · have := slots n hn; omega
+  slots n below cells notDest := h.slots n (Nat.lt_of_lt_of_le below home.grows.slots)
+    (fun c hc hn => by
+      rcases List.mem_cons.1 (cellsOf_push .. ▸ hc) with rfl | hc
+      · have := (home.slots n hn).1; omega
       · exact cells c hc hn) notDest
   bytes addr lo hi cells _ := h.bytes addr lo (Nat.lt_of_lt_of_le hi
-      (Nat.add_le_add_left grows.top _)) (fun c hc t ht => by
-      rw [cellsOf_push] at hc
-      rcases List.mem_cons.1 hc with rfl | hc
+      (Nat.add_le_add_left home.grows.top _)) (fun c hc t ht => by
+      rcases List.mem_cons.1 (cellsOf_push .. ▸ hc) with rfl | hc
       · -- the variable's bytes lie above the outer top
         obtain ⟨off, hh, rfl⟩ := varCell_span ht
-        have := bytes _ hh; simp [Span.contains]; omega
+        have := (home.bytes _ hh).1; simp [Span.contains]; omega
       · exact cells c hc t ht) ‹_›
 
 /-- What two pieces of code that write no destination leave alone, one after the other, both
@@ -543,10 +544,7 @@ theorem LoopRun.Entered.leave {st' : State} {tyBody : Option Ty} (ok : r.Ok)
   have slotsHi : r.code.afterHi.nextSlot + 3 ≤ r.code.inBody.nextSlot := ok.code.home.grows.slots
   refine ⟨inv.pop.realloc head.inv.allocated, ?_, ?_, ?_⟩
   · -- the counter's storage lies above what the loop's scope keeps
-    refine ent.keeps.then (Keeps.weaken (keeps.pop (growsHi.trans growsBody) (fun n hn => ?_)
-      (fun off h => ?_)))
-    · have := (home.slots n hn).1; omega
-    · have := (home.bytes off h).1; have := growsHi.top; omega
+    exact ent.keeps.then (keeps.pop (home.mono growsHi)).weaken
   · rw [kept _ (Nat.le_refl _) (by omega)]; exact ent.counter
   · rw [kept _ (Nat.le_succ _) (show r.code.afterHi.nextSlot + 1 < _ by omega)]; exact ent.bound
 

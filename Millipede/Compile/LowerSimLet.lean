@@ -234,23 +234,20 @@ theorem Keeps.push {a : Alloc} {ty : Option Ty} (h : Keeps run scope a ty dest f
 
 /-- A destination in a scope is one in the scope with one more variable whose storage lies above
 the allocation state: its slots and bytes are not the variable's. -/
-theorem DestOk.push {a : Alloc} {ty : Ty}
-    (h : DestOk run scope a fst ty dest)
-    (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, a.nextSlot ≤ n)
-    (bytes : ∀ off, nv.home = .frame off → a.dataTop ≤ off) :
-    DestOk run (scope.push nv) a fst ty dest where
+theorem DestOk.push {a b : Alloc} {ty : Ty} (h : DestOk run scope a fst ty dest)
+    (home : FreshHome run a b nv) : DestOk run (scope.push nv) a fst ty dest where
   below := h.below
   fits := h.fits
   fresh := by
     obtain ⟨freeSlots, freeBytes⟩ := h.fresh
     simp only [cellsOf_push, List.mem_cons, forall_eq_or_imp]
     refine ⟨fun n hn => ⟨fun inCell => ?_, freeSlots n hn⟩, fun cell hc s hs pos => ?_⟩
-    · have := slots n inCell; have := (h.below n hn).1; omega
+    · have := (home.slots n inCell).1; have := (h.below n hn).1; omega
     obtain ⟨lo, hi, apart⟩ := freeBytes cell hc s hs pos
     refine ⟨lo, hi, fun t ht => ?_, apart⟩
     -- the variable's bytes lie above the top the destination's bytes end below
     obtain ⟨off, hh, rfl⟩ := varCell_span ht
-    have := bytes off hh
+    have := (home.bytes off hh).1
     simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
     omega
   noWrap := h.noWrap
@@ -290,8 +287,8 @@ theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : 
       Borrow.NoAlias.pointsBelow (cellsOf run scope).length v' = true)
     (eval : e.eval run.core (st.push v) = some out) :
     ∃ fuel, Finish run scope before chk.ty dest fst out.pop (Flat.exec run.flat fuel code fstB) := by
-  have destBody := fun t ht => ((destOk t (same t ht)).push (fun n hn => (b.fresh.slots n hn).1)
-    (fun off h => (b.fresh.bytes off h).1)).keep b.keeps.push b.fresh.grows
+  have destBody := fun t ht => ((destOk t (same t ht)).push b.fresh).keep b.keeps.push
+    b.fresh.grows
   have down := ((Bool.and_eq_true _ _).mp (sound _ (visits_self _ _ _)).1).1
   obtain ⟨fuel, fin⟩ := sim run _ chkB _ fstB out
     (mk (b.inv.push b.fresh b.holds down) fun t ht => (destBody t ht).1) eval
@@ -300,8 +297,7 @@ theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : 
   have keeps : ∀ {fstE : Flat.State width.bits},
       Keeps run (scope.push nv) inBody chkB.ty dest fstB fstE →
         Keeps run scope before chkB.ty dest fst fstE :=
-    fun k => b.keeps.trans (k.pop b.fresh.grows (fun n hn => (b.fresh.slots n hn).1)
-      (fun off h => (b.fresh.bytes off h).1)) (Alloc.Grows.refl _) fun t ht => (destBody t ht).2
+    fun k => b.keeps.trans (k.pop b.fresh) (Alloc.Grows.refl _) fun t ht => (destBody t ht).2
   have popInv : ∀ {st : State} {fstE : Flat.State width.bits},
       Inv run (scope.push nv) inBody st fstE → Inv run scope before st.pop fstE :=
     fun inv => inv.pop.realloc b.allocated
@@ -375,8 +371,7 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
     | .normal _, ⟨_, r⟩ => split at r <;> simp_all
   · match o, fin with
     | .normal fstB, ⟨k, r⟩ =>
-      simp only [sig] at r
-      obtain ⟨⟨t, ht, unit⟩, inv, holds⟩ := r
+      obtain ⟨⟨t, ht, unit⟩, inv, holds⟩ := by simpa only [sig] using r
       obtain rfl := tyIs t ht
       exact ⟨fstB, fun h => pre (Ends.seqs_cons ⟨fuel, exec⟩ h), keeps k, inv, ht, unit,
         k.reads home.dest, (holds _ · ht)⟩

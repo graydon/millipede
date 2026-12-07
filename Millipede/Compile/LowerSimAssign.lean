@@ -28,22 +28,12 @@ theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option
     Check.placeWritable ctx p = .ok true ∧ ∃ t tyR, Check.placeTy ctx p = .ok t ∧
       Lower.Ty.holdsRef t = false ∧ Check.typeOf ctx rhs = .ok tyR ∧
       (tyR = none → ty = none) ∧ ∀ r, tyR = some r → r = t ∧ ty = some .unit := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨u, wr, t, typedP, rest⟩ := h
+  obtain ⟨u, wr, t, typedP, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   refine ⟨expectWritable_ok wr, t, ?_⟩
-  split at rest
-  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-  rename_i noRef
-  split at rest
-  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
-  simp only [except_bind_ok] at rest
-  obtain ⟨tyR, typedR, rest⟩ := rest
-  refine ⟨tyR, typedP, by simpa using noRef, typedR, fun h => by simp_all [pure, Except.pure],
-    fun r hr => ?_⟩
-  subst hr
-  simp only at rest
-  split at rest <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
-    Except.bind]
+  split at rest <;> try split at rest
+  all_goals cases hR : Check.typeOf ctx rhs <;> try rename_i tyR; cases tyR
+  all_goals (try split at rest) <;> simp_all [pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw, bind, Except.bind] <;> grind
 
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
 a cell that may be written and holds no reference. -/
@@ -140,8 +130,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     rfl⟩ := lowered
   obtain ⟨wr, t, tyR, typedP, noRef, typedR, noneR, someR⟩ := typed_assign before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
-  simp only [Borrow.borrowExp, except_bind_ok] at borrowed
-  obtain ⟨_, borrowR, -⟩ := borrowed
+  obtain ⟨_, borrowR, -⟩ := by simpa only [Borrow.borrowExp, except_bind_ok] using borrowed
   have bits := before.inv.runOk.bits
   have sw : low.scope.width = run.core.width := by
     rw [before.inv.scopeWidth, before.inv.runOk.coreWidth]

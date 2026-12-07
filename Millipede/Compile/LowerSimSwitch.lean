@@ -147,8 +147,7 @@ theorem casesTy_at {ctx : Check.Ctx} : ∀ {count : Nat} {arms : ExpList} {ty : 
     {arm : Exp}, Check.casesTy ctx count arms = .ok ty → armAt arms k = some arm →
     ∃ tk, Check.typeOf ctx arm = .ok tk ∧ ∀ t, tk = some t → ty = some t
   | n + 1, .cons a rest, ty, k, arm, h, at_ => by
-    simp only [Check.casesTy, except_bind_ok] at h
-    obtain ⟨ta, ha, trest, hrest, joined⟩ := h
+    obtain ⟨ta, ha, trest, hrest, joined⟩ := by simpa only [Check.casesTy, except_bind_ok] using h
     have both := join_some joined
     cases k with
     | zero => simp only [armAt, Option.some.injEq] at at_; subst at_; exact ⟨ta, ha, both.1⟩
@@ -164,8 +163,7 @@ theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List
     Borrow.borrowCases ctx loans live arms = .ok r → armAt arms k = some arm →
     ∃ r', Borrow.borrowExp ctx loans live arm = .ok r'
   | .cons a rest, k, arm, r, h, at_ => by
-    simp only [Borrow.borrowCases, except_bind_ok] at h
-    obtain ⟨ra, ha, rrest, hrest, -⟩ := h
+    obtain ⟨ra, ha, rrest, hrest, -⟩ := by simpa only [Borrow.borrowCases, except_bind_ok] using h
     cases k with
     | zero => simp only [armAt, Option.some.injEq] at at_; subst at_; exact ⟨ra, ha⟩
     | succ k => exact borrowCases_at hrest at_
@@ -182,8 +180,7 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
       (∀ c ∈ cases, c < s.size ctx.width) ∧
       Check.casesTy ctx cases.length arms = .ok armsTy ∧ Check.typeOf ctx dflt = .ok dfltTy ∧
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
-  simp only [Check.typeOf, except_bind_ok] at h
-  obtain ⟨t, typed, rest⟩ := h
+  obtain ⟨t, typed, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   cases t <;> simp only at rest <;> try split at rest
   all_goals simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
 
