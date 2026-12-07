@@ -11,6 +11,7 @@ its unit lists the instance it calls, which the driver compiles in `GenericA`.
 -/
 
 set_option experimental.vcgen true
+set_option mp.targets "x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows"
 
 namespace Millipede.Examples.Generic
 

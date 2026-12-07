@@ -18,7 +18,10 @@ type `R`, which `f` sets up once and `g` updates again and again, each with the 
 `(&mut R) → Unit`. Its code is the compiled units of the modules `A` and `B`, and of the current
 module when it ends with `mp unit`, in that order. It defines `p : Link.ProgramEntry`, the
 program's name, root and entry symbols, and `mp build p "path"` links the units with
-`Link.linkUnits` for x86-64 Linux and writes the executable. Before the link,
+`Link.linkUnits` for x86-64 Linux, or for the target that `target "aarch64-linux"` names, and writes
+the executable. Each module's unit for that target is the one `mp unit` compiled when
+`set_option mp.targets` listed it; a module without one is refused, so no unit is linked with
+another target's. Before the link,
 `Driver.withInstances` compiles each instance of a generic function that the units call, once, in
 the unit that defines the function, and `mp build` writes each instance's object beside the
 executable. A program is declared in a module,
@@ -121,9 +124,13 @@ syntax mpCObjects := &" c " "[" str,* "]"
 /-- The mark of a build that links units whose theorems are not all proved. -/
 syntax mpUnproved := &" unproved"
 
+/-- The target of a build, named as `Millipede.toolchainNamed?` names it. -/
+syntax mpTarget := &" target " str
+
 /-- `mp build p "path"` links the program `p` and writes the executable at `path`, the object of
-its entry at `path.entry.o`, and the object of its `i`th instance at `path.inst<i>.o`. `mp build p "path" c ["sys.o"]` links the C objects first. -/
-syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? : command
+its entry at `path.entry.o`, and the object of its `i`th instance at `path.inst<i>.o`. `mp build p "path" c ["sys.o"]` links the C objects first, and `mp build p "path" target "aarch64-linux"` builds for the target named, x86-64 Linux by default. -/
+syntax (name := mpBuild) "mp " "build " ident str (mpCObjects)? (mpUnproved)? (mpTarget)? :
+  command
 
 /-- The declaration record of a reactor function, checked to have the signature
 `(&mut root) → Unit`. -/
@@ -189,11 +196,16 @@ deriving instance ToExpr for Link.ProgramEntry
 
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
-def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit × List Name) := do
+def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
+    CommandElabM (CompiledUnit × List Name) := do
   let env ← getEnv
-  if moduleName == env.mainModule then return (← currentUnit ref, unprovedFns env)
-  match findUnit? env moduleName with
-  | none => throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
+  if moduleName == env.mainModule then return (← currentUnit ref toolchain, unprovedFns env)
+  match findUnit? env moduleName toolchain.name with
+  | none =>
+    if (findUnit? env moduleName).isSome then
+      throwErrorAt ref "`{moduleName}` was not compiled for {toolchain.name}, and a unit is not \
+        linked with another target's; its file lists {toolchain.name} in `mp.targets`"
+    else throwErrorAt ref "`{moduleName}` publishes no unit; it ends with `mp unit`"
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
@@ -207,7 +219,11 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
   let name ← liftCoreM (realizeGlobalConstNoOverload id)
   let some declared := (programExt.getState (← getEnv)).find? name
     | throwErrorAt id "`{name}` is not a Millipede program"
-  let linked ← declared.units.mapM (linkedUnit stx)
+  let targetName := (stx[6].getOptional?.map fun target => target[1].isStrLit?.getD "").getD
+    defaultTarget
+  let some toolchain := toolchainNamed? targetName
+    | throwErrorAt stx "`{targetName}` is not a target; the targets are {toolchains.map (·.name)}"
+  let linked ← declared.units.mapM (linkedUnit stx toolchain)
   let unproved := linked.flatMap (·.2)
   unless unproved.isEmpty || !stx[5].isNone do
     throwErrorAt stx "the theorems of {unproved} are not all proved, so the program is not built; \
@@ -220,10 +236,10 @@ def linkedUnit (ref : Syntax) (moduleName : Name) : CommandElabM (CompiledUnit �
     let object ← Emit.readObjectFile ⟨cPath⟩
     return ({ object, interface := { name := cPath, exports := [] } } : CompiledUnit)
   -- the instances the units call, each compiled once after the unit that defines it
-  let units ← match Driver.withInstances X64.linuxToolchain (cUnits ++ linked.map (·.1)) with
+  let units ← match Driver.withInstances toolchain (cUnits ++ linked.map (·.1)) with
     | .ok units => pure units
     | .error msg => throwErrorAt stx "the program is refused: {msg}"
-  match Link.linkUnits X64.linuxToolchain units declared.entry with
+  match Link.linkUnits toolchain units declared.entry with
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
   | .ok built =>
     Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
