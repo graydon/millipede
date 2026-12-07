@@ -12,6 +12,8 @@ The functions here call externs, so each has a normal form over the run's contex
 the extern calls, and its `safe`, by `mp_safe`. It also proves its `spec` and `contract`, whose
 postconditions name the events each call appends. `twoNumbers` reads `writeNumber`'s trace
 contract through `writeNumber.coreSpec` alone, and `step` carries a word in a root it gives back.
+A function without `ensures` has no normal form, so `loopWrite`, whose loop carries the world,
+states the trivial trace contract `True`.
 The `#check`s fail when a theorem is not proved.
 
 The suite catches a seeded bug: when the triple of an extern call said nothing of the name of
@@ -55,7 +57,7 @@ mp def twoNumbers (n : UInt64) ensures events.length = 8 : Unit := do
   writeNumber n
   writeNumber (n +% 1)
 
-mp def loopWrite (n : UInt64) : Unit := do
+mp def loopWrite (n : UInt64) ensures True : Unit := do
   for i in 0...<3 do
     let _ := writeByte 1 n
 

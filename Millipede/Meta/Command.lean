@@ -247,6 +247,59 @@ def worldLemmas : Array Name :=
     ``List.length_append, ``List.length_cons, ``List.length_nil, ``Millipede.Trace.always_append,
     ``Millipede.Trace.always_cons, ``Millipede.Trace.always_nil, ``Millipede.Trace.Calls]
 
+/-- The binders of the arguments of a call of the extern `g`. -/
+def externBinders (g : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.funBinder)) :=
+  (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
+    `(Lean.Parser.Term.funBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
+
+/-- The triple of a call of the extern `c`, whose declaration is `g`, at the run's context
+`__mp_ctx`, the arguments `__mp_y0 …` and the world `__mp_w`: the statement and proof that a call
+gives back one event of the extern's name, and for a word or a byte the answer's number modulo its
+size, when the result has one of those types, and `Effect.extern_triple` in any case. The extern
+call is evaluated at each width in turn, so that the goals of a caller's proof hold only its
+event. -/
+def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Term) × Term)) := do
+  let some callee := g.extern? | return none
+  let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let (calleeTerm, name) ← match callee with
+    | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
+        ← `(Millipede.ExternName.cfn $(quote sym)))
+    | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
+        ← `(Millipede.ExternName.syscall $(quote n)))
+    | .fn _ => return none
+  let (b, ctx, v, e) := (mkIdent `__mp_b, mkIdent `__mp_ctx, mkIdent `__mp_v, mkIdent `__mp_e)
+  let sig := mkCIdent (c ++ `sig)
+  let enc ← `(fun ($b : $(← g.result.lean)) => (Millipede.Data.toVal $b, []))
+  let generic ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $sig [$vals,*] __mp_w $enc
+    $name (fun _ _ => rfl))
+  let result? : Option Term ← match g.result with
+    | .scalar .u64 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 64)))
+    | .scalar .u8 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 8)))
+    | .unit => pure (some (← `(True)))
+    | _ => pure none
+  let some result := result? | return some (none, generic)
+  let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
+    $result)
+  let evalExtern ← Denote.simpArgs (effectLemmas.push (c ++ `sig))
+  let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
+  let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
+    simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
+  let binders ← externBinders g
+  let forallBinders ← (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
+    `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
+  let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
+    Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
+      (fun $v:ident => $post) Lean.Order.bot)
+  let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
+    Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $atWidths:tactic)
+      (fun $v:ident __mp_hv => by
+        obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+        show $post
+        revert __mp_hr __mp_he __mp_hw
+        $atWidths:tactic))
+  return some (some (stmt, proof), generic)
+
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
 world, with the tactics that make them: for each effectful callee `g` among `callees`, the triple
 `Effect.call_triple` of a call of `g` in the normal form, from the fact that the run's environment
@@ -260,54 +313,21 @@ def effectHyps (info : FnDecl) (callees : List Name) :
   let mut externs := #[]
   for c in callees.eraseDups do
     let some g := findFn? env c | continue
-    if let some callee := g.extern? then
-      -- an extern's call is read with `Effect.extern_triple`, at the name the event records
+    if g.extern?.isSome then
+      -- an extern's call is read with the triple `mp extern` proved of it, `e.triple`, or else
+      -- with `Effect.extern_triple`
       let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
-      let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
-      let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do
-        `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
-      let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
-      let (calleeTerm, name) ← match callee with
-        | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
-            ← `(Millipede.ExternName.cfn $(quote sym)))
-        | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
-            ← `(Millipede.ExternName.syscall $(quote n)))
-        | .fn _ => continue
-      let b := mkIdent `__mp_b
       let ctx := mkIdent `__mp_ctx
-      let v := mkIdent `__mp_v
-      let e := mkIdent `__mp_e
-      -- what the call gives back: one event of the extern, and for a word or a byte the answer's
-      -- number modulo its size
-      let result? : Option Term ← match g.result with
-        | .scalar .u64 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 64)))
-        | .scalar .u8 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 8)))
-        | .unit => pure (some (← `(True)))
-        | _ => pure none
-      let triple ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $(mkCIdent (c ++ `sig))
-          [$vals,*] __mp_w (fun ($b : $(← g.result.lean)) => (Millipede.Data.toVal $b, [])) $name
-          (fun _ _ => rfl))
-      let evalExtern ← Denote.simpArgs (effectLemmas.push (c ++ `sig))
-      -- the extern call is evaluated once here, at each width in turn, so that the goals of the
-      -- callers' proofs hold only its event
-      let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
-      let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
-        simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
-      let stmt ← match result? with
-        | some result => `(fun $binders* (__mp_w : Millipede.World) =>
-            Millipede.Effect.triple_weaken (pre' := True) $triple (fun _ => by $atWidths:tactic)
-              (fun $v:ident __mp_hv => by
-                obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
-                show ∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧
-                  ($e).call.name = $name ∧ $result
-                revert __mp_hr __mp_he __mp_hw
-                $atWidths:tactic))
-        | none => `(fun $binders* (__mp_w : Millipede.World) => $triple)
-      setup := setup.push (← `(tactic| have $hyp:ident := $stmt))
+      let triple ← if env.contains (c ++ `triple) then `($(mkCIdent (c ++ `triple)) $ctx)
+        else match ← externTriple c g with
+          | some (_, generic) => `(fun $(← externBinders g)* (__mp_w : Millipede.World) =>
+              $generic)
+          | none => continue
+      setup := setup.push (← `(tactic| have $hyp:ident := $triple))
       hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
       externs := externs.push hyp
       continue
-    unless g.effectful && g.generic.isEmpty do continue
+    unless g.effectful && g.generic.isEmpty && g.hasEnsures do continue
     let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
     let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
     let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do
@@ -425,9 +445,12 @@ def paramBinders (params : List (Name × MTy)) : TermElabM (Array (TSyntax ``Lea
 def pureCallees (env : Environment) (callees : List Name) : List Name :=
   callees.filter fun c => !(findFn? env c).any (·.effectful)
 
-/-- Whether the function has a normal form: every function but a generic one that calls an
-extern. -/
-def FnDecl.hasNormalForm (info : FnDecl) : Bool := !info.effectful || info.generic.isEmpty
+/-- Whether the function has a normal form: every function that calls no extern, and one that
+does when it is not generic and has an `ensures` clause, which states its trace contract. The
+proofs about an effectful function's normal form cost more than the evaluation of its Core term
+that proves its safety, so a function without a trace contract does without them. -/
+def FnDecl.hasNormalForm (info : FnDecl) : Bool :=
+  !info.effectful || (info.generic.isEmpty && info.hasEnsures)
 
 /-- The variables a normal form takes before the parameters: for an effectful function, the
 context of the run and the world before the call. -/
@@ -1573,7 +1596,7 @@ def reservedNames (name : Name) : List Name :=
     name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
     name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
-    name ++ `pre_of_isSome]
+    name ++ `pre_of_isSome, name ++ `triple]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
 equation lemmas of one of them, is already taken, public or private, because `mp` would then take

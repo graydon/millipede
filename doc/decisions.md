@@ -353,10 +353,12 @@ do what a C compiler would do, and preserve modularity.
   the caller's proof never hold the bytes of an extern call.
 - A loop of an effectful normal form carries the world as its last carried variable. The loop's
   simulation (`Loop.Frame.worldOf`) reads the Core state's world from the carried state.
-- `Effect.spec` promises more than the empty contract that an effectful function without `ensures`
-  used to have. A call gives back the encoding of a Lean value and a world that extends the one
-  before. A caller needs both to prove that its own normal form gives a result. So the contract of
-  every effectful function is now proved from its `spec`, which needs the extern calls evaluated.
+- An effectful function has a normal form only when it states a trace contract with `ensures`.
+  Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
+  before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
+  the `denote_eq` of `respond` alone took 52 s. A caller with a trace contract reads an effectful
+  callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
+  its own trace contract, even if that contract is only `ensures True`.
 
 ## Ghost data
 
