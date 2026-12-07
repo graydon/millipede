@@ -140,19 +140,15 @@ theorem lin_step_syscall {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
   simp only [Lin.setVals, Option.map_some, Option.some.injEq, Lin.Config.running.injEq] at h
   exact ⟨outcome, result, hperform, hresult, h.symm⟩
 
-/-- The moves of the registers a system call keeps to their save slots. -/
-def saveMoves (t : SelTarget) (ctx : SelCtx t.Reg) (pc : Nat) (dst : Spot t.Reg) :
-    List (Move (Spot t.Reg)) :=
-  (t.kit.syscallKept ctx pc dst).map fun r =>
-    { dst := .slot (t.kit.saveOffset ctx r), src := .loc (.reg r) }
-
 /-- What the pattern of a system call is: the saves, the setup, the trap and the code after it,
 the loads of the saved registers and the store of the result. -/
 theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
     {srcs : List (Src (Spot t.Reg))} {dst : Spot t.Reg} {pat : List t.Instr}
     (h : t.kit.selectSyscall ctx pc srcs dst = .ok pat) :
     ∃ setup, t.kit.syscallSetup ctx srcs = .ok setup ∧
-      pat = t.kit.movesCode (t.saveMoves ctx pc dst) ++ setup ++ [t.kit.trap] ++ t.kit.trapPost ++
+      pat = (t.kit.syscallKept ctx pc dst).flatMap (fun r =>
+          t.kit.moveTo (.slot (t.kit.saveOffset ctx r)) (.loc (.reg r))) ++ setup ++ [t.kit.trap] ++
+        t.kit.trapPost ++
         (t.kit.syscallKept ctx pc dst).flatMap (fun r =>
           t.kit.moveTo (.reg r) (.loc (.slot (t.kit.saveOffset ctx r)))) ++
         t.kit.moveTo dst (.loc (.reg t.kit.resultScratch)) := by
@@ -161,10 +157,9 @@ theorem selectSyscall_ok {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat}
   · cases h
   rename_i setup hsetup
   cases h
-  exact ⟨setup, hsetup, by simp [saveMoves, MoveKit.movesCode, List.flatMap_map]⟩
+  exact ⟨setup, hsetup, rfl⟩
 
-/-- Reading each image of a list with `f`, when each reads as `g` gives it, reads the list `g`
-gives. -/
+/-- Reading the images of a list with `f` gives the list `g` gives, when each reads so. -/
 theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β} {g : α → γ} :
     ∀ {xs : List α}, (∀ x ∈ xs, f (h x) = some (g x)) → (xs.map h).mapM f = some (xs.map g)
   | [], _ => rfl
@@ -175,94 +170,49 @@ theorem mapM_map_of_each {α β γ : Type} {f : β → Option γ} {h : α → β
 
 /-! ## Saving and loading the kept registers -/
 
-/-- **The saves run.** From a state that agrees with Lin, the moves of the registers a system call
-keeps to their save slots leave each slot holding its register's word, writing only scratch
-registers and the save slots. -/
-theorem saves_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
-    {fn : Lin.Fn (Loc t.Reg)} {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64}
-    {mach : t.State} (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) {pc : Nat}
-    {dst : Spot t.Reg} (slots : (t.frameOf fn).saveSlots = t.kit.saveOrder.length)
-    (held : ∀ r ∈ t.kit.syscallKept (t.kit.ctxOf fn) pc dst, (t.regs mach r).isSome) :
-    ∃ saved, t.Straight (t.kit.movesCode (t.saveMoves (t.kit.ctxOf fn) pc dst)) mach saved ∧
-      (∀ r ∈ t.kit.syscallKept (t.kit.ctxOf fn) pc dst,
-        t.spotValue saved (.slot (t.kit.saveOffset (t.kit.ctxOf fn) r)) = t.regs mach r) ∧
-      ∃ regs, t.Writes regs ((t.kit.syscallKept (t.kit.ctxOf fn) pc dst).map fun r =>
-          frameAt.sp.toNat + t.kit.saveOffset (t.kit.ctxOf fn) r) mach saved ∧
-        ∀ r ∈ regs, r ∈ t.kit.conv.scratch := by
-  let ctx := t.kit.ctxOf fn
-  let kept := t.kit.syscallKept ctx pc dst
-  let seq := t.saveMoves ctx pc dst
-  have inOrder : ∀ r ∈ kept, r ∈ t.kit.saveOrder := fun r hr => (List.mem_filter.mp hr).1
-  have dataLe := (frame_words (t.frameOf fn)).2.2.2
-  have offAt : ∀ r ∈ kept, t.kit.saveOffset ctx r % 8 = 0 ∧
-      t.kit.saveOffset ctx r + 8 ≤ (t.frameOf fn).dataOffset := fun r hr => by
-    have lt := List.idxOf_lt_length_of_mem (inOrder r hr)
-    have := (frame_words (t.frameOf fn)).2.2.1 (t.kit.saveOrder.idxOf r) (by omega)
-    simp only [ctx, SelKit.saveOffset, ctxOf_frame, Frame.saveOffset] at this ⊢; omega
-  have at_ : ∀ r ∈ kept, t.kit.saveOrder[t.kit.saveOrder.idxOf r]? = some r := fun r hr => by
-    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem (inOrder r hr)), List.getElem_idxOf]
-  have dsts : seq.map (·.dst) = kept.map fun r => Spot.slot (t.kit.saveOffset ctx r) := by
-    simp only [seq, saveMoves, List.map_map]; rfl
-  have alloc := fun r (hr : r ∈ kept) => laws.allocatable_ok r (laws.saveOrder_ok r (inOrder r hr)).1
-  let place : t.MoveSpots :=
-    { base := frameAt.sp
-      size := (t.frameOf fn).stackBytes
-      spots := .reg t.kit.temp :: (kept.map Spot.reg ++ seq.map (·.dst))
-      known := kept.map Spot.reg }
-  let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue mach s).getD 0
-  have moveOf : ∀ m ∈ seq, ∃ r ∈ kept, m = ⟨.slot (t.kit.saveOffset ctx r), .loc (.reg r)⟩ :=
-    fun m hm => by obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hm; exact ⟨r, hr, rfl⟩
-  obtain ⟨saved, run, holds, regs, writes, which⟩ := movesCode_runs laws patterns place seq mach store
-    { apart := SpotsApart.of_frame agrees.inBody.noWrap
-        (fun r hr => by
-          rcases List.mem_cons.mp hr with e | hr
-          · cases e; exact .inr rfl
-          rcases List.mem_append.mp hr with hr | hr
-          · obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e; exact .inl (alloc r hr').2
-          · rw [dsts] at hr; obtain ⟨r', -, e⟩ := List.mem_map.mp hr; cases e)
-        (fun o ho => by
-          rcases List.mem_cons.mp ho with e | ho
-          · cases e
-          rcases List.mem_append.mp ho with ho | ho
-          · obtain ⟨r', -, e⟩ := List.mem_map.mp ho; cases e
-          · rw [dsts] at ho; obtain ⟨r, hr, e⟩ := List.mem_map.mp ho; cases e
-            exact ⟨(offAt r hr).1, by show _ ≤ (t.frameOf fn).stackBytes; have := (offAt r hr).2; omega⟩)
-      knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_left _ hs)
-      dstsIn := fun m hm => List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_map_of_mem hm))
-      dstOk := fun m hm => by
-        obtain ⟨r, hr, rfl⟩ := moveOf m hm
-        show _ ≤ (t.frameOf fn).stackBytes; have := (offAt r hr).2; omega
-      holds := fun s hs => by
-        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hs
-        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (held r hr)
-        simp [store, spotValue, hv]
-      body := agrees.inBody }
-    (SpotsKnown.of_all _ _ fun m hm s e => by
-      obtain ⟨r, hr, rfl⟩ := moveOf m hm; cases e; exact List.mem_map_of_mem hr)
-  obtain ⟨done, -⟩ := execMoves_apart store seq
-    (fun m hm m' hm' => by
-      obtain ⟨r, -, rfl⟩ := moveOf m hm; obtain ⟨r', -, rfl⟩ := moveOf m' hm'; simp [Src.reads])
-    (by
-      rw [dsts, List.Nodup, List.pairwise_map]
-      refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb ne e => ne ?_
-      have idx : t.kit.saveOrder.idxOf a = t.kit.saveOrder.idxOf b := by
-        simp only [Spot.slot.injEq, SelKit.saveOffset, Frame.saveOffset] at e; omega
-      have := at_ a ha; rw [idx, at_ b hb] at this; exact (Option.some.inj this).symm)
-  refine ⟨saved, run, fun r hr => ?_, regs, ?_, fun r hr => ?_⟩
-  · have hm : (⟨.slot (t.kit.saveOffset ctx r), .loc (.reg r)⟩ : Move (Spot t.Reg)) ∈ seq :=
-      List.mem_map_of_mem (f := fun r => (⟨.slot (t.kit.saveOffset ctx r), .loc (.reg r)⟩ :
-        Move (Spot t.Reg))) hr
-    rw [holds _ (List.mem_append_right _ (List.mem_map_of_mem hm)), done _ hm]
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (held r hr)
-    simp [store, Src.eval, spotValue, hv]
-  · refine writes.mono (fun r h => h) fun w hw => ?_
-    rw [dsts] at hw
-    simp only [spotWords, List.flatMap_map, List.mem_flatMap, List.mem_singleton] at hw
-    obtain ⟨r, hr, rfl⟩ := hw
-    exact List.mem_map_of_mem hr
-  · rcases which r hr with h | h
-    · rw [dsts] at h; simp [spotRegs, List.flatMap_map] at h
-    · exact h
+/-- **Stores of registers to frame words run**: from a state in the body of a frame, the moves
+of registers that are not scratch registers to distinct frame words at multiples of eight leave
+each word holding its register's word, writing only scratch registers and those words. -/
+theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base : BitVec 64}
+    {size : Nat} (offset : t.Reg → Nat) :
+    ∀ (regs : List t.Reg) (state : t.State), t.InBody base size state →
+      (∀ r ∈ regs, offset r % 8 = 0 ∧ offset r + 8 ≤ size ∧ (t.regs state r).isSome ∧
+        r ∉ t.kit.conv.scratch) → (regs.map offset).Nodup →
+      ∃ next, t.Straight (regs.flatMap fun r => t.kit.moveTo (.slot (offset r)) (.loc (.reg r)))
+          state next ∧
+        (∀ r ∈ regs, t.spotValue next (.slot (offset r)) = t.regs state r) ∧
+        ∃ written, t.Writes written (regs.map fun r => base.toNat + offset r) state next ∧
+          ∀ r ∈ written, r ∈ t.kit.conv.scratch
+  | [], state, _, _, _ => ⟨state, .nil _, by simp, [], Writes.refl _, by simp⟩
+  | r :: rest, state, body, each, nodup => by
+    obtain ⟨h8, fits, held, -⟩ := each r (by simp)
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp held
+    obtain ⟨mid, run, value, written, writes, which⟩ := patterns.moveTo_runs base size state
+      (.slot (offset r)) (.loc (.reg r)) v body fits hv
+    have scratch : ∀ r' ∈ written, r' ∈ t.kit.conv.scratch := fun r' h => by
+      rcases which r' h with h | ⟨rfl, -⟩ | h
+      · simp [spotRegs] at h
+      · exact laws.moveScratch_scratch
+      · exact h.1
+    have kept : ∀ r' ∈ rest, t.regs mid r' = t.regs state r' := fun r' h =>
+      writes.regs r' fun hw => (each r' (by simp [h])).2.2.2 (scratch r' hw)
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at nodup
+    obtain ⟨next, runRest, valuesRest, writtenRest, writesRest, whichRest⟩ := stores_run laws
+      patterns offset rest mid (body.of_writes writes run.sp)
+      (fun r' h => by rw [kept r' h]; exact each r' (by simp [h])) nodup.2
+    refine ⟨next, by simpa using run.append runRest, fun r' hr' => ?_, written ++ writtenRest,
+      by simpa [spotWords] using writes.trans writesRest, fun r' h => ?_⟩
+    · rcases List.mem_cons.mp hr' with rfl | hr'
+      · -- the first word, apart from the words the rest writes
+        have := body.noWrap
+        rw [writesRest.slot_apart (runRest.sp.trans (run.sp.trans body.sp)) (run.sp.trans body.sp)
+          (writes.defined body.defined) fun w hw => ?_, value, hv]
+        obtain ⟨r'', hr'', rfl⟩ := List.mem_map.mp hw
+        have := each r'' (by simp [hr''])
+        have := nodup.1 r'' hr''
+        rw [wordAt_addr _ (by omega)]; omega
+      · rw [valuesRest r' hr', kept r' hr']
+    · exact (List.mem_append.mp h).elim (scratch r') (whichRest r')
 
 /-- **Loads of registers from frame words run**: each register gets the word its frame word holds,
 and only the registers and scratch registers other than the temporary and `moveScratch` are
@@ -344,11 +294,23 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     have slots := h.saveSlots laws (laws.frameConv_syscall args dst)
     rw [ctxOf_frame] at slots
     exact ⟨fw.2.2.1 _ (by omega), fun n => (fw.1 _ n).resolve_right (by omega)⟩
-  -- the saves, which keep every location's spot
+  -- the saves, to distinct save slots, which keep every location's spot
+  have idxAt : ∀ r ∈ kept, t.kit.saveOrder[t.kit.saveOrder.idxOf r]? = some r := fun r hr => by
+    rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem (inOrder r hr)), List.getElem_idxOf]
   obtain ⟨saved, runSaves, savedSlots, savesRegs, savesWrites, savesScratch⟩ :=
-    saves_run laws patterns agrees (pc := lin.pc) (dst := ctx.spot dst)
-      (h.saveSlots laws (laws.frameConv_syscall args dst))
-      (fun r hr => h.keptHeld laws rfl r (List.mem_filter.mp hr).2)
+    stores_run laws patterns (t.kit.saveOffset ctx) kept mach agrees.inBody
+      (fun r hr => ⟨by simp [SelKit.saveOffset, Frame.saveOffset], by
+        have := (saveAt r hr).1; have := fw.2.2.2
+        simp only [SelKit.saveOffset, ctx, ctxOf_frame]; omega,
+        h.keptHeld laws rfl r (List.mem_filter.mp hr).2,
+        (laws.allocatable_ok r (keptAlloc r hr)).2⟩)
+      (by
+        rw [List.Nodup, List.pairwise_map]
+        refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem
+          fun {a b} ha hb ne e => ne ?_
+        have idx : t.kit.saveOrder.idxOf a = t.kit.saveOrder.idxOf b := by
+          simp only [SelKit.saveOffset, Frame.saveOffset] at e; omega
+        have := idxAt a ha; rw [idx, idxAt b hb] at this; exact (Option.some.inj this).symm)
   have savesKeep : ∀ loc, t.kit.locOk image.fn loc = true →
       t.spotValue saved (ctx.spot loc) = t.spotValue mach (ctx.spot loc) := fun loc locOk =>
     h.spotKept laws savesWrites runSaves.sp locOk
@@ -356,7 +318,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       (fun n _ w hw => by
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hw
         have := (saveAt r hr).2 n
-        simp only [SelKit.saveOffset, ctxOf_frame] at this ⊢; omega)
+        simp only [SelKit.saveOffset, ctx, ctxOf_frame] at this ⊢; omega)
   -- the setup, from the operands, which the saves kept
   have bodySaved := agrees.inBody.of_writes savesWrites runSaves.sp
   obtain ⟨set, runSetup, ready, setupRegs, setupWrites, setupWhich⟩ := patterns.setup_runs ctx
@@ -378,19 +340,21 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have p3 := PieceAt.append p2.1
   have p4 := PieceAt.append p3.1
   let start := t.patternStart image.fn lin.pc
-  let index := start + (t.kit.movesCode (t.saveMoves ctx lin.pc (ctx.spot dst)) ++ setup).length
+  let index := start + (kept.flatMap (fun r =>
+    t.kit.moveTo (.slot (t.kit.saveOffset ctx r)) (.loc (.reg r))) ++ setup).length
   obtain ⟨first, hfirst, withinFirst⟩ := ((runSaves.append runSetup).codeSteps p4.1 agrees.spIn).machine
     laws (placed.placedIn at_.at_.codeIn) agrees.running (agrees.spIn.of_sp (runSaves.append runSetup).sp)
   rw [show codeAddr image.placement image.asm start = t.pc mach from at_.at_.pc.symm,
     laws.withPc_pc] at hfirst withinFirst
   let atTrap := t.withPc set (codeAddr image.placement image.asm index)
   have agreesTrap : t.Agrees ctx frameAt { lin with pc := t.pastCode image.fn } atTrap :=
-    (agrees.of_writes (lin' := { lin with pc := t.pastCode image.fn }) ⟨⟨_, _, preWrites, fun r hr callee => absurd callee (notCallee r hr),
+    (agrees.of_writes (lin' := { lin with pc := t.pastCode image.fn }) ⟨⟨_, _, preWrites,
+      fun r hr callee => absurd callee (notCallee r hr),
       fun w hw => by
         simp only [List.append_nil] at hw
         obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hw
         have := (saveAt r hr).1
-        exact ⟨by omega, by simp only [SelKit.saveOffset, ctxOf_frame] at this ⊢; omega⟩⟩,
+        exact ⟨by omega, by simp only [SelKit.saveOffset, ctx, ctxOf_frame] at this ⊢; omega⟩⟩,
       (runSaves.append runSetup).sp⟩ ⟨rfl, rfl⟩ fun loc h => by
         simp [liveBefore_pastCode] at h).withPc laws _
   -- the trap, which makes on the machine the call Lin makes on its view
@@ -452,8 +416,9 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have tailAt : PieceAt image.instrs (t.kit.trapPost ++ ((kept.flatMap fun r =>
       t.kit.moveTo (.reg r) (.loc (.slot (t.kit.saveOffset ctx r)))) ++
       t.kit.moveTo (ctx.spot dst) (.loc (.reg t.kit.resultScratch)))) (index + 1) := by
-    have := (PieceAt.append (first := t.kit.movesCode (t.saveMoves ctx lin.pc (ctx.spot dst)) ++
-      setup ++ [t.kit.trap]) (by simpa only [List.append_assoc] using hat)).2
+    have := (PieceAt.append (first := kept.flatMap (fun r =>
+      t.kit.moveTo (.slot (t.kit.saveOffset ctx r)) (.loc (.reg r))) ++ setup ++ [t.kit.trap])
+      (by simpa only [List.append_assoc] using hat)).2
     simpa [index, Nat.add_assoc] using this
   have tailRun := (runPost.append (runRestores.append runResult)).codeSteps tailAt spIn
   rw [show index + 1 + _ = t.patternStart image.fn (lin.pc + 1) by rw [hnext]; simp [index, ctx, kept]; omega]
