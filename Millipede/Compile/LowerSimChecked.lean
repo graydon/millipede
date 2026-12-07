@@ -328,7 +328,7 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
           | exact compute_sub computeReady applied
           | simpa [*] using compute_mul (ctx := run.flat) computeReady applied
       obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂)
-        (after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id⟩)
+        (after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩)
       rw [hd] at ready pre
       obtain ⟨fits, writable⟩ := DestOk.room ready (by rw [result_size]; decide)
       rw [result_size] at fits writable

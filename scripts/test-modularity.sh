@@ -237,6 +237,41 @@ for file in $files; do
   fi
 done
 
+# a tracked file under Millipede/Meta/ that the list of the elaborator's files does not hold: a new or
+# renamed file there would be exempt from the refusals of meta code and syntax
+listed=$(grep -vE '^[[:space:]]*(#|$)' "$meta_files_list" 2>/dev/null || true)
+unlisted=$(git ls-files -z | tr '\0' '\n' | grep -E "$meta_files_dir" | grep -vxF -f <(printf '%s\n' "$listed") || true)
+if [ -n "$unlisted" ]; then
+  echo "modularity: files under Millipede/Meta/ not listed in $meta_files_list (a new or renamed file of the elaborator is added to the list by the lead, in an audited edit):"
+  printf '%s\n' "$unlisted"
+  status=1
+fi
+
+# the file of the proofs' tactic macros, held to tactic macros that only rewrite tactics, and options
+# under `debug` in every Lean file, Millipede/Meta/ included
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  if printf '%s\n' "$file" | grep -qE "$proof_tactics_file"; then
+    hits=$(perl "$root/scripts/lib/lean-code.pl" "${proof_tactics_pcre[@]}" <"$file" 2>&1)
+    if [ $? -ne 0 ] || [ -n "$hits" ]; then
+      echo "modularity: more than tactic macros that only rewrite tactics, in $file:"
+      echo "$hits"
+      status=1
+    fi
+  fi
+  for pattern in "${debug_patterns[@]}"; do
+    hits=$(grep -nE -- "$pattern" "$file" 2>/dev/null || true)
+    if printf '%s\n' "$file" | grep -qE "$debug_exempt"; then
+      hits=$(printf '%s\n' "$hits" | grep -vE "^[0-9]+:${debug_exempt_line#^}" || true)
+    fi
+    if [ -n "$hits" ]; then
+      echo "modularity: an option under debug ('$pattern') in $file:"
+      echo "$hits"
+      status=1
+    fi
+  done
+done
+
 # a lakefile that builds or loads code from outside Millipede/; Lake reads lakefile.lean before
 # lakefile.toml, and a tracked lakefile.lean is refused above as a Lean file outside Millipede/
 if git ls-files --error-unmatch lakefile.toml >/dev/null 2>&1; then

@@ -20,8 +20,8 @@ call at a signature other than its declaration's is refused.
 
 ## Targets
 
-The compiler builds for three targets, x86-64 Linux, AArch64 Linux and RISC-V 64 Linux, from the
-same Core modules, each module compiled on its own for the target `Millipede.toolchainNamed?`
+The compiler builds for five targets, x86-64 Linux, AArch64 Linux, RISC-V 64 Linux, arm64 macOS
+and x86-64 Windows, from the same Core modules, each module compiled on its own for the target `Millipede.toolchainNamed?`
 names. The backend's generic layer in `Millipede/Backend/` holds the toolchain record, register
 allocation, the frame layout, the parallel move, the form table of a 32-bit encoding, the Linux
 system-call model and the placement of functions in an object, and each target gives its
@@ -33,14 +33,25 @@ and `Millipede.RV64.decode_encode`, selection is the open claim
 `scripts/test-rv64.sh` run the programs of the end-to-end test under qemu against their x86-64
 runs and compare the encoder with an external assembler.
 
+Each target's files come from an object format, `Millipede.ObjectFormat`, whose writers, reader
+and loader model are proved to fit together by `ObjectFormat.Verified`: ELF by
+`Millipede.ObjectFormat.elf_verified`, Mach-O by `Millipede.ObjectFormat.macho_verified` and
+PE/COFF by `Millipede.ObjectFormat.pe_verified`. Each target's system calls come from an
+operating system, `Millipede.Os`, which takes them at the trap instruction on Linux and through
+libSystem on macOS and kernel32 on Windows. `scripts/test-pe.sh` runs the Windows executables
+under wine, and `scripts/test-macho.sh` checks the macOS files with the LLVM tools and `ld64.lld`,
+since no macOS machine runs here. The Windows runtime's calls of kernel32 are the open claim
+`Millipede.X64.RuntimeCall.Statement` of `doc/claims/object.md`.
+
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the six claims `Millipede.Link.PassClaims` bundles. Two are
-claims of the passes.
+`Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. One is a
+claim of the passes.
 
-- `Millipede.Lower.Statement` says that `lower` keeps the meaning of each function it accepts.
-  Its evidence is `Millipede/Tests/FrontLowerCorrect.lean`.
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
+
+`Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts, is proved
+by `Millipede.Lower.statement`.
 
 Four are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
 
@@ -71,7 +82,7 @@ canonical call environment, `Millipede.Link.canonicalCalls`, within its declared
 and its Core meaning gives representable results and only appends events. The step for one
 function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols the function calls and
 nothing else of the program, and joins `Millipede.Inline.Statement`,
-`Millipede.Link.core_realises`, which rests on `Millipede.Lower.Statement` and
+`Millipede.Link.core_realises`, which rests on `Millipede.Lower.statement` and
 `Millipede.X64.select_correct`, the typing claim and the cost claim.
 `Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
 canonical environment realises the Core meanings a caller assumes and is realised by the code of

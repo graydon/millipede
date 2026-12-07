@@ -39,11 +39,12 @@ argument and the root's bytes hold its value: the argument represents the root, 
 is the root's. -/
 theorem callView_root {rootTy : Core.Ty} {root : Core.Val} {bytes : List UInt8} {mem : Memory}
     {addr : Nat} (encoded : rootTy.encode .w64 root = some bytes)
-    (held : mem.readBytes addr bytes.length = bytes) (writable : mem.writable addr bytes.length = true) :
+    (held : mem.readBytes addr bytes.length = bytes) (writable : mem.writable addr bytes.length = true)
+    (fits : addr + bytes.length ≤ 2 ^ Core.Width.w64.bits) :
     Lower.callView .w64 { params := [.ref true rootTy], result := .unit } reactorConvention [root]
         [addr] mem = ⟨true, [⟨addr, bytes.length, true⟩]⟩ := by
   simp [Lower.callView, Lower.argsView, Lower.paramView, Lower.holdsBytes, encoded, held, writable,
-    reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
+    fits, reactorConvention, Lower.paramWords, Lower.hiddenSpan, Lower.exclusiveApart,
     Lower.Convention.argWords, Lower.ParamClass.wordCount]
 
 /-- Memory holds the final value of the root, the one exclusive reference of the reactor's
@@ -173,6 +174,7 @@ theorem call_answers {layout : ReactorLayout} (placed : layout.Placed) {rootTy :
   have writableRoot : linMem.writable layout.rootAddr bytes.length = true := by
     simp [linMem, rootView, Memory.writable, Region.contains, length]
   have viewIs := callView_root (rootTy := rootTy) encoded heldEntry writableRoot
+    (by rw [length]; simp only [Core.Width.w64]; omega)
   have argsNat : [BitVec.ofNat 64 layout.rootAddr].map BitVec.toNat = [layout.rootAddr] := by
     simp [rootNat]
   obtain ⟨outcome, second, final, represents, ran, exit, within2, cost2⟩ :=

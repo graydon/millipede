@@ -435,7 +435,8 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
       path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧
         c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
     | .mem a o =>
-      homeIn run scope path = some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ ∧
+      (∃ addr, homeIn run scope path = some ⟨addr, ty, true⟩ ∧
+        (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
         ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
     | .none =>
       path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
@@ -532,6 +533,8 @@ structure Callees {width : Width} (run : Run width) (e : Exp) : Prop where
   /-- the target's model of each system call agrees with Core's -/
   syscalls : ∀ number sig, (number, sig) ∈ syscallSites e →
     SyscallAgrees width run.flat.syscalls number sig
+  /-- the system calls are answered by Core's oracle -/
+  oracle : run.flat.oracle = run.core.oracle
 
 /-- One lowering of a term: the scope and destination it was lowered with, the allocation state
 before and after, and the code. This is data. -/
@@ -572,6 +575,13 @@ structure Agrees (scope : Scope) (ctx : Check.Ctx) : Prop where
   result : ctx.result = scope.resultTy
   /-- the scope's result class is the result type's -/
   resultClass : ResultClass.ofTy scope.width scope.resultTy = .ok scope.result
+  /-- a variable may be written exactly when the checker bound it by `let` -/
+  writable : ctx.vars.map (·.binder == .local) = scope.vars.map (·.writable)
+
+/-- What the borrow checker guarantees at a visit of a run: the visit is `Visit.sound`, and the
+value of a term that finishes points below the term's own cells. This is proof-only evidence. -/
+def VisitOk (width : Width) (ctx : Core.Ctx) (visit : Borrow.NoAlias.Visit) : Prop :=
+  visit.sound width = true ∧ visit.valueBelow ctx
 
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/
@@ -592,9 +602,9 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   /-- the states are related -/
   inv : Inv run low.scope low.before st fst
   /-- the borrow checker's guarantee holds at every point of the term's run: each call is
-  passed exclusive references that overlap no other argument, and references point at older
-  cells -/
-  sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, visit.sound width
+  passed exclusive references that overlap no other argument, references point at older cells,
+  and a term's value points below its cells -/
+  sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, VisitOk width run.core visit
   /-- the destination may receive the term's value -/
   dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest target
 

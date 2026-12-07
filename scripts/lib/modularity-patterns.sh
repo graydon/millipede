@@ -206,3 +206,43 @@ import_patterns=(
   # every spelling of loading modules or elaborating source at run time, prefixes included
   '\bElab\b|\brunFrontend\b|\bprocessHeader\b|\bimportModulesCore\b|\bfinalizeImport\b|\b(with)?[Ii]mportModules|\breadModuleData'
 )
+
+# The files of the elaborator, which `meta_exempt` exempts, are the ones listed in this file: both
+# scanners refuse any other file under Millipede/Meta/, so that a new or renamed file there, which
+# would be exempt from every refusal of meta code and syntax, needs an audited edit of the list (a
+# guard file) by the lead. The pre-commit scan reads the list as the change records it.
+meta_files_list='scripts/lib/meta-files.txt'
+meta_files_dir='^Millipede/Meta/'
+
+# The tactic macros that the proofs outside the elaborator share live in this one file of
+# Millipede/Meta/, an ordinary edit path, so both scanners hold it to what it is for: it imports
+# nothing and holds only its header, its section and namespace, `set_option hygiene false in`,
+# `syntax … : tactic` and `macro`/`macro_rules` whose right-hand sides are tactic quotations, with no
+# `do`, no `$(…)` antiquotation, no quotation of another category, no name under `Lean` (but the
+# parser of simp lemmas its `syntax` names), no declaration, and none of the names through which a
+# tactic runs elaborator code. These are perl patterns, which scripts/lib/lean-code.pl applies to
+# each line of the file's code with its comments removed.
+proof_tactics_file='^Millipede/Meta/ProofTactics\.lean$'
+proof_tactics_pcre=(
+  # a command at the start of a line that is not one of the forms above
+  '^(?!module\s*$|public section\s*$|namespace Millipede\.Meta\.ProofTactics\s*$|end Millipede\.Meta\.ProofTactics\s*$|set_option hygiene false in\s*$|macro_rules(?:\s|$)|syntax\s.*:\s*tactic\s*$|macro\s+"[^"]*"\s*:\s*tactic\s*=>\s*`\(tactic\|)\S'
+  # a quotation of any category but tactics, and an antiquotation of a term
+  '`\((?!tactic\|)'
+  '\$\('
+  # names that import, declare, or run or build elaborator code
+  '(?<![\p{L}\p{N}_'"'"'!?.])(?:import|do|open|export|elab|elab_rules|by_elab|run_tac|term_elab|command_elab|initialize|builtin_initialize|run_cmd|run_elab|run_meta|meta|unsafe|partial|def|theorem|lemma|abbrev|instance|structure|inductive|class|opaque|axiom|example|attribute|notation|infix|infixl|infixr|prefix|postfix|declare_syntax_cat|syntax_abbrev|native_decide|implemented_by|extern|pure|return|bind|Macro|MacroM|Syntax|TSyntax|mkIdent|mkCIdent|mkAtom|mkNode|evalExpr|ofReduceBool|IO|Elab|Meta|Environment)(?![\p{L}\p{N}_'"'"'!?])'
+  'Lean\.(?!Parser\.Tactic\.simpLemma\b)'
+  '«|»|@\[|#|%'
+  'set_option(?!\s+hygiene\s+false\s+in\s*$)'
+)
+
+# Options under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the kernel's
+# check, refused in every Lean file, Millipede/Meta/ included, read in raw lines. The one exception
+# is the line of the file of `debug_exempt` that reads the options in force to refuse an `mp`
+# command while one under `debug` is set: there a line that is exactly `debug_exempt_line` is not
+# refused, and every other line holding the word still is.
+debug_patterns=(
+  '\bdebug\b|skipKernel'
+)
+debug_exempt='^Millipede/Meta/Foreign\.lean$'
+debug_exempt_line='^    if \(`debug : Name\)\.isPrefixOf n then$'

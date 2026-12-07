@@ -7,6 +7,14 @@ do what a C compiler would do, and preserve modularity.
 
 ## Modularity
 
+- The owner judged on 2026-12-07 that the guarding had become too paranoid, and asked for it to
+  be dialled back while keeping guards and audits. The independent audit now runs every six hours
+  instead of hourly, and only over substantive merges. Real whole-program code, premises or body
+  leaks are still fixed at once; routes that need deliberate sabotage, or that only respell code
+  past a scanner, are logged as residual risks rather than starting new rounds of hardening. The
+  hand-written lexer of the scanners, `scripts/lib/lean-code.pl`, is not extended further: the
+  Lean-level code audit and `mp`'s own refusal of foreign syntax, which read Lean's own parser and
+  environment, carry the guarantee, and the scanners are an early warning at commit time.
 - A module compiles to a `CompiledUnit`, which holds its object and its interface, the
   declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
   The compile of another module and the linker read only units. A C compiler's object file and
@@ -155,11 +163,69 @@ do what a C compiler would do, and preserve modularity.
     `SpotsApart.frame`'s, is now an explicit argument);
   - `mp def` checks that `g.Agrees` and `g.coreSpec`, the statements `checkSealed` lets a
     caller's proof read, are exactly what the term elaborator makes of the values `mp` built
-    (`checkGenerated`), which no command macro reaches, so a macro that slips past every scanner
-    still cannot change a recorded statement.
+    (`checkGenerated`). A command macro does not reach that term, but a term macro does, and
+    changes both alike (corrected below: this check alone does not stop a macro that slips past
+    every scanner; `mp` now also refuses to run while one is in force).
   Each form is seeded: the probes' forms in `scripts/lib/scan-seeds.sh` and as modules of the
   seeded code audit, each refused for its reason and missed by the guards before this change, and
   a module whose macro adds a fact to `g.Agrees`, which must fail to compile with `mp`'s refusal.
+- The lexer of the scanners reads a prime as Lean does. It took a prime after `!` or `?` for part
+  of an identifier, as it would be after a letter, so in `!'"'` it opened a string at the
+  literal's quote that closed at the next real `"--"`, and the rest of that line passed as a
+  comment while Lean read it as code: a `local macro` passed both scanners and only the code audit
+  caught it. A prime now starts a character literal at the start of any token but an identifier,
+  as Lean's `tokenFn` decides, and identifiers and numbers are read with Lean's own classes of
+  characters (a letter-like `℘` continues an identifier; `2x` is a number and an identifier). The
+  scanners also refuse a character literal of a quote, a prime, a brace, `-` or a line break
+  outside `Millipede/Meta/`, which a misread start would turn into the start or end of a string,
+  an interpolated part or a comment; `'/'`, which the HTTP example uses, stays readable, since a
+  `/` makes a comment marker only beside a `-` and the literal's primes stand on both sides. The
+  probe and the letter-like form are seeded in `scripts/lib/scan-seeds.sh`.
+- `mp` refuses to run while a syntax extension it does not admit is in force. `checkGenerated`
+  elaborates the value `mp` built with the term elaborator, which expands term macros as the
+  generated command does, so a term `macro_rules` on `(($a).isSome = true)` changed `g.Agrees` on
+  both sides and was not refused, and `g.SafeGoal`, `g.Contract`, `g.DenoteEq` and `g.specs` were
+  not checked at all. Now every `mp` command that declares or records anything (`mp def`,
+  `mp prove`, `mp extern`, `mp unit`, `mp program`) first refuses, in `requireModule`
+  (`Millipede/Meta/Foreign.lean`), when the tables of macros, of term, command, tactic and `do`
+  element elaborators or of parsers hold an entry declared outside Lean (`Init`, `Std`, `Lean`,
+  `Lake`) and `Millipede.Meta`, an entry any other module adds, global or scoped, any entry the
+  current file adds, global, scoped or local, or a binding of a key that neither Lean builds in
+  nor an admitted module makes; and while an option under `debug` is set. This reads what is in
+  force, not how it was spelled, so it holds even where the scanners are wrong. What the imports
+  hold is read once per file. `checkGenerated` now also checks `g.specs`, `g.SafeGoal`,
+  `g.Contract`, `g.DenoteEq`, `g.CostLe` and a program's `Invariant`, `InitEstablishes` and
+  `StepPreserves`; it remains the check that stops a macro of an admitted module from changing a
+  declaration through the command alone. The trust left is in the files of the elaborator, which
+  the next entry pins. Seeded in the code audit's seeded run (`scripts/lib/meta-audit.sh`): the
+  term macro in the module, `local`, and imported from another module, the declaration macro in
+  the module, the `debug` option, each refused at `mp def`, and the declaration macro from a
+  module `mp` admits, refused by `checkGenerated`.
+- `deriving Data` is held to the same. It generates the `Data` instance, its rewrite rules, and
+  for a structure with ghost data the checked constructor `T.mk?`, whose tests of the
+  propositions a changed definition could drop, and a `grind` tag of each ghost field; the
+  hourly audit found none of them checked. It now refuses to run while a syntax extension `mp`
+  does not admit is in force, checks `T.mk?` with `checkGenerated` (in the scope of `Classical`
+  that its command opens), and checks that each tag added only E-matching theorems of its field
+  and no declaration. Seeded in the code audit's seeded run: a macro that changes `T.mk?` in the
+  module, refused at `deriving Data`, and from a module `mp` admits, refused by the check of
+  `T.mk?`, and a macro from such a module that turns a tag into another command, refused by the
+  check of tags.
+- `Millipede/Meta/` is exempt from the scanners' refusals of meta code and syntax and from the code
+  audit, so which files are there is pinned: `scripts/lib/meta-files.txt`, a guard file, lists
+  them, and both scanners refuse any other file under `Millipede/Meta/` (the pre-commit scan reads
+  the list as the change records it), as the code audit audits one like any module of the
+  library. A new or renamed file of the elaborator is added to the list by the lead, in an
+  audited edit; an agent that needs one asks. `Millipede/Meta/ProofTactics.lean`, the proofs'
+  shared tactics, is an ordinary edit path, so both scanners hold it to tactic macros that only
+  rewrite tactics: no import, only its header, section and namespace, `set_option hygiene false
+  in`, `syntax … : tactic` and `macro`/`macro_rules` whose right-hand sides are tactic quotations,
+  with no `do`, `$(…)`, `open`, declaration, quotation of another category, name under `Lean` (but
+  the simp-lemma parser its `syntax` names) or name through which a tactic runs elaborator code.
+  And an option under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the
+  kernel, is refused in every Lean file, the elaborator's included, but for the one exact line of
+  `Millipede/Meta/Foreign.lean` with which `mp` reads the options in force to refuse to run while
+  one is set. Each is seeded in `scripts/lib/scan-seeds.sh`.
 - Every file of the library starts with the `module` header, a file of the library outside the
   object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
   at all, and the lakefile may not give a library or executable as an inline table or dotted key,
@@ -290,6 +356,18 @@ do what a C compiler would do, and preserve modularity.
   are some. A value of a type of no bytes may get the address just past the data block, which
   wraps to 0 when the block ends at the top of the address space, and an empty span holds no
   byte that another cell could share.
+- A function's entry is stuck only when a region of the caller's memory shares an address with
+  its data block, `enterFrame`. An empty block or region shares none. `Lower.Statement` failed
+  for a function with an empty data block placed inside a caller's region, and for any block
+  over an empty region, because the free stack says nothing of an address no byte occupies.
+- The memory a reference, a slice or the hidden result pointer passes to a call ends below
+  `2 ^ bits`, `Lower.callView`, and so does the data block, `Lower.Premises`, as every address of
+  the machine does. `Lower.Statement` failed for a reference whose target straddled `2 ^ 64`,
+  because the lowered code's address arithmetic wraps there and Core's does not.
+- `Lower.Premises` assumes that the functions a body calls give back no reference when passed
+  none, as their declarations make sure. The borrow checker's guarantee rests on it, and a
+  callee's realisation alone does not give it, since it says nothing of a call whose arguments
+  match no signature.
 
 - The normal form of a loop is `Loop.run range limit init body`, which mirrors the Core loop step
   for step over the variables the loop assigns, so one simulation lemma proved by induction covers
@@ -350,6 +428,12 @@ do what a C compiler would do, and preserve modularity.
 - The `?` form of a construction, a run-time test of a decidable proposition returning a
   `Result`, is not built, because a body writes the test as an `if` whose condition discharges
   the obligation. Validated decoding waits for slices in the surface.
+
+- `lower` runs an assignment's right side into a temporary of the place's type, then resolves
+  the place and copies the temporary to it, as a C compiler evaluates `a[i] = f()` into a
+  temporary first. Core resolves the place after the right side, so the Flat code resolves it at
+  the same point and `Lower.Sim.assign_sim` needs no proof that the right side leaves the
+  place's index variables and references alone. The cost is one more copy of the value.
 
 ## Bounds
 
@@ -415,6 +499,43 @@ do what a C compiler would do, and preserve modularity.
   instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
+
+## Type indices, linearity and units
+
+- An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
+  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
+  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
+  variable is refused, because a function generic over an index would need unit polymorphism,
+  which DECISIONS 6 leaves out.
+- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
+  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+  in the order written and the `Data` instance cannot be changed once made; the handler refuses
+  the other order with a message. An attribute would have needed a registry outside the list of
+  extensions the code audit allows.
+- Core has no form that takes a structure apart, so reading a field of a variable whose structure
+  is declared linear, or reading a linear field, takes the variable apart in both the elaborator's
+  check and `Borrow.linExp`: the variable is used up, each linear field may be read once, and each
+  must have been read when the variable's scope ends. `let ⟨a, b⟩ := x` reads every field, binding
+  one written `_` to a hidden variable. A field of a linear value is read without using the value
+  up only through a reference.
+- `let x := replace p e` is the Core term `let x := p; p := e`, which `Borrow.linExp` recognises
+  by its shape, so a linear part of a variable or a reference keeps a value. Its indices must be
+  variables or numerals, so the translation binds no temporary around the statement.
+- The elaborator checks linearity on the typed body as well as the compile checking it on Core,
+  so that a refusal names the variable as the source writes it. The two follow the same rules.
+- Quantities are the library type `Q u` over `Measure D`, whose Core type is the structure of one
+  `UInt64` rather than a bare word, so units use the one mechanism of indices and a derived
+  layout. A quantity is one word, passed and returned in one register.
+- `Q.conv q` converts to the unit its context expects, multiplying by the exact factor from a
+  coarse unit to a fine one, with the usual obligation, or dividing from a fine unit to a coarse
+  one, which rounds down. Units of different dimensions, or whose scales do not divide one
+  another, are refused, so `KiB` and `kB` do not convert.
+- A constructor of several fields has the structure of its fields as its Core payload, and a
+  pattern binds each field, which the Core term reads out of the payload.
+- A multiplication by a large numeral makes the kernel's check of `mp def`'s proofs slow: `t *
+  1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
+  is not found; the tests use factors of a thousand.
 
 ## Targets
 
@@ -534,6 +655,19 @@ do what a C compiler would do, and preserve modularity.
   alignment of `sp`, which Linux on RISC-V does not fault on. The RISC-V reactor sets every
   register but `zero` and `sp` to zero first, as the AArch64 one does. The hidden result pointer
   goes in `a0` as the first argument word, which is where the RISC-V convention passes it too.
+- `lower` refuses an enum constructor whose tag does not fit in a word, as it refuses a system
+  call number that does not, because an enum's encoding holds its tag in one word and Core gives
+  no encoding to a larger one, so `Lower.Sim.ctor_sim` would not hold of it otherwise.
+- `Lower.Sim.Callees`, what a run's environment does for a term's calls, includes that Flat's
+  oracle is Core's, which `Lower.Premises.sameOracle` gives for the whole run, because without it
+  a system call's events differ between the two and its simulation, `Lower.Sim.syscall_perform`,
+  could not hold.
+- `Lower.SyscallAgrees`, the premise that a target's model of a system call agrees with Core's
+  view of it, says that the model gives the call no buffer in `SyscallBuffers.outputs`, which only
+  a call of C uses. A model that gave one would have its address word dropped from the event and
+  its writability checked, so the event and the stuck cases would differ from Core's, and the
+  simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
+  are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.
 - arm64 macOS (`A64.macosToolchain`, `arm64-macos`) reuses the AArch64 backend and reactor with
   Mach-O files (`ObjectFormat.macho`, proved by `ObjectFormat.macho_verified`). macOS has no
   stable system-call interface, so `Os.macos` makes each system call through libSystem as a C
