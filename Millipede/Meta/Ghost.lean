@@ -98,12 +98,19 @@ def ghostUpdate? (ty : MTy) (f : Name) (b v : Term) : MetaM (Option Term) := do
     if g == f then pure v else `(($b).$(mkIdent g):ident)
   return (← ghostBuild? decl args).map fun t => ⟨t.raw⟩
 
-/-- The commands that `deriving Data` runs for the ghost data of a structure. -/
+/-- The commands that `deriving Data` runs for the ghost data of a structure, and the parts of the
+checked constructor, which `deriving Data` checks the definition against. -/
 structure GhostDecls where
   /-- the definition of the checked constructor `T.mk?` -/
   checkedMk : TSyntax `command
-  /-- the `grind` tag of each ghost field that mentions a data field -/
-  tags : Array (TSyntax `command)
+  /-- its parameters, the data fields -/
+  mkBinders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder)
+  /-- its type, `Option T` -/
+  mkType : Term
+  /-- its value, the tests of the propositions around the constructor -/
+  mkBody : Term
+  /-- the `grind` tag of each ghost field that mentions a data field, with the field's projection -/
+  tags : Array (Name × TSyntax `command)
 
 /-- The declarations that `deriving Data` makes for the ghost data of the structure `decl`, when it
 has some: its checked constructor `decl.mk?`, which takes the data fields and tests each
@@ -134,11 +141,12 @@ def ghostDecls? (decl : Name) : MetaM (Option GhostDecls) := do
   let body ← (kinds.toArray.zip proofs).foldrM (init := built) fun (k, h) acc =>
     if k.ghost then `(Millipede.Op.ghost _ fun $h:ident => $acc) else pure acc
   let name := mkIdent (`_root_ ++ decl ++ `mk?)
+  let mkType ← `(Option $self)
   let checkedMk ← `(open scoped Classical in @[expose, reducible] public noncomputable def
-    $name:ident $binders* : Option $self := $body)
+    $name:ident $binders* : $mkType := $body)
   let isData (g : Name) : Bool := kinds.any fun d => d.name == g && !d.ghost
   let tags ← kinds.filter (fun k => k.ghost && k.mentions.any isData) |>.toArray.mapM fun k =>
-    `(attribute [grind! .] $(mkCIdent (decl ++ k.name)))
-  return some { checkedMk, tags }
+    return (decl ++ k.name, ← `(attribute [grind! .] $(mkCIdent (decl ++ k.name))))
+  return some { checkedMk, mkBinders := binders, mkType, mkBody := body, tags }
 
 end Millipede.Meta

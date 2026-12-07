@@ -255,13 +255,17 @@ lean_outside() {
 
 # A structure whose field states a fact about `g` states that fact too, so a proof may neither
 # cite the structure's theorem nor project the field out of it, here by a primitive projection,
-# which names no constant. BoxC checks the refusal with `#guard_msgs`.
-mkdir -p "$work/box"
-cat >"$work/box/BoxA.lean" <<'EOF'
+# which names no constant and which a term elaborator builds. BoxC checks the refusal with
+# `#guard_msgs`. `mp` admits a term elaborator only from Lean and the elaborator
+# (Millipede/Meta/Foreign.lean), so the elaborator is declared in BoxElab, named under `Lake` as a
+# module `mp` admits is; declared in the module of `g` itself, as BoxOwn has it, it refuses that
+# module's `mp` commands, which is checked first.
+mkdir -p "$work/box/Lake" "$work/boxown"
+cat >"$work/boxown/BoxOwn.lean" <<'EOF'
 module
 public import Millipede.Meta
 public meta import Lean.Elab.Term
-namespace BoxA
+namespace BoxOwn
 open Lean Elab Term
 mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 public structure Box : Prop where
@@ -270,13 +274,40 @@ public theorem box : Box := ⟨by with_unfolding_all decide⟩
 syntax (name := boxFact) "box_fact" : term
 @[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
   return .proj ``Box 0 (mkConst ``box)
+end BoxOwn
+mp unit
+EOF
+own=$(lean_outside "$work/boxown" BoxOwn)
+if ! printf '%s\n' "$own" | grep -qF '`mp unit` is refused: a syntax extension `mp` does not admit is in force'; then
+  echo "test-multimodule: a term elaborator of the module was in force at \`mp unit\`: $own"; status=1
+fi
+cat >"$work/box/BoxA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace BoxA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public structure Box : Prop where
+  fact : g 2 = pure 7
+public theorem box : Box := ⟨by with_unfolding_all decide⟩
 end BoxA
 mp unit
+EOF
+cat >"$work/box/Lake/BoxElab.lean" <<'EOF'
+module
+public import BoxA
+public meta import Lean.Elab.Term
+namespace BoxA
+open Lean Elab Term
+syntax (name := boxFact) "box_fact" : term
+@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
+  return .proj ``Box 0 (mkConst ``box)
+end BoxA
 EOF
 cat >"$work/box/BoxC.lean" <<'EOF'
 module
 public import Millipede.Meta
 public import BoxA
+public import Lake.BoxElab
 set_option experimental.vcgen true
 namespace BoxC
 open BoxA
@@ -293,7 +324,7 @@ mp prove seven by
   all_goals simp
 end BoxC
 EOF
-boxed=$(lean_outside "$work/box" BoxA BoxC) && [ -z "$boxed" ] \
+boxed=$(lean_outside "$work/box" BoxA Lake/BoxElab BoxC) && [ -z "$boxed" ] \
   || { echo "test-multimodule: a field of a structure about \`g\` was cited: $boxed"; status=1; }
 
 # The same within one module, after earlier proofs of the module have passed the check: a fact

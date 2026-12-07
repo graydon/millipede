@@ -8,6 +8,8 @@ public import Millipede.Meta.Safe
 public meta import Millipede.Meta.Normal
 public meta import Millipede.Meta.Linear
 public meta import Millipede.Meta.Data
+public import Millipede.Meta.Foreign
+public meta import Millipede.Meta.Foreign
 
 /-!
 # The `mp def` and `mp prove` commands
@@ -94,8 +96,9 @@ syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)*
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
-`import all`, because such a file sees the bodies of the functions it imports. A file that only
-links, with `mp emit` and `mp build`, may be either, since it defines and proves nothing. -/
+`import all`, because such a file sees the bodies of the functions it imports, and while a syntax
+extension that `mp` does not admit is in force (`refuseForeignSyntax`). A file that only links,
+with `mp emit` and `mp build`, may be either, since it defines and proves nothing. -/
 def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
   let header := (← getEnv).header
   let link := "a file that only links, with `mp emit` and `mp build`, may be one"
@@ -105,6 +108,7 @@ def requireModule (ref : Syntax) (cmd : String) : CommandElabM Unit := do
   if let some i := header.imports.find? (·.importAll) then
     throwErrorAt ref "`{cmd}` is refused in a module that imports `{i.module}` with the `all` \
       modifier, which sees the bodies of its functions; {link}"
+  refuseForeignSyntax ref cmd
 
 /-- The number of errors in a message log. -/
 def errorCount (log : MessageLog) : Nat :=
@@ -123,21 +127,28 @@ def elabGenerated (cmd : Syntax) (defines : List Name := []) : CommandElabM Unit
       throwError "`mp` could not declare `{n}`, so the command is refused"
 
 /-- Check that the definition `name`, which `mp` has just declared by elaborating a command, has
-exactly the value that the term elaborator makes of `value` under `binders`, and that value's
-type. A command macro can rewrite the declaration `elabGenerated` elaborates before it is
-elaborated, but not this term, which is elaborated directly; so a statement that `mp` records as
-its own, `g.Agrees` or `g.coreSpec`, which `checkSealed` lets a caller's proof read, is the one
-`mp` built. -/
+exactly the value that the term elaborator makes of `value` under `binders`, and the type `type?`
+under them when it is given, or else that value's type. A command macro can rewrite the
+declaration `elabGenerated` elaborates before it is elaborated, but not this term, which is
+elaborated directly; so a statement that `mp` records or trusts as its own (`g.Agrees`,
+`g.coreSpec`, `g.specs`, `g.SafeGoal`, `g.Contract`, `g.DenoteEq`, `g.CostLe`, a program's
+statements) is the one `mp` built. A term macro would change both alike, which is why
+`requireModule` refuses every `mp` command while one that `mp` does not admit is in force. -/
 def checkGenerated (name : Name) (binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder))
-    (value : Term) : CommandElabM Unit := liftTermElabM do
-  let expected ← Term.elabBinders binders fun xs => do
-    let v ← Term.elabTermAndSynthesize value none
-    mkLambdaFVars xs (← instantiateMVars v)
+    (value : Term) (type? : Option Term := none) : CommandElabM Unit := liftTermElabM do
+  let (expected, type?) ← Term.elabBinders binders fun xs => do
+    let ty? ← type?.mapM fun t => Term.elabType t
+    let v ← Term.elabTermAndSynthesize value ty?
+    let ty? ← ty?.mapM fun ty => do mkForallFVars xs (← instantiateMVars ty)
+    return (← mkLambdaFVars xs (← instantiateMVars v), ty?)
   let expected ← instantiateMVars expected
+  let type ← match type? with
+    | some ty => pure ty
+    | none => inferType expected
   let some (.defnInfo info) := ((← getEnv).setExporting false).find? name
     | throwError "`mp` could not find the definition `{name}` it generated, so the command is \
         refused"
-  unless info.levelParams.isEmpty && info.value == expected && info.type == (← inferType expected) do
+  unless info.levelParams.isEmpty && info.value == expected && info.type == type do
     throwError "`{name}` is not the definition `mp` generated (a macro changed it), so the \
       command is refused"
 
@@ -1210,8 +1221,10 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let specsBody ← calleeSpecs.foldrM (init := ← `(none)) fun (sym, spec) acc => do
     `(if sym = $(quote sym) then some $spec else $acc)
   let specs := rootIdent (name ++ `specs)
+  let specsValue ← `(fun sym => $specsBody)
   elabGenerated (← `(@[no_expose] public noncomputable def $specs : Millipede.Core.Specs :=
-    fun sym => $specsBody)) [name ++ `specs]
+    $specsValue)) [name ++ `specs]
+  checkGenerated (name ++ `specs) #[] specsValue (← `(Millipede.Core.Specs))
   let (safeStmt, contractStmt) ← liftTermElabM do
     let coreSpecApp := appNamed (mkCIdent (name ++ `coreSpec)) (← selfNamedArgs info.toFnDecl)
     return (← forallGeneric info.toFnDecl
@@ -1220,8 +1233,10 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
         (← `(∀ width, Millipede.Core.Fn.Satisfies $core width $specs $coreSpecApp)))
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `SafeGoal)) : Prop :=
     $safeStmt)) [name ++ `SafeGoal]
+  checkGenerated (name ++ `SafeGoal) #[] safeStmt (← `(Prop))
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `Contract)) : Prop :=
     $contractStmt)) [name ++ `Contract]
+  checkGenerated (name ++ `Contract) #[] contractStmt (← `(Prop))
   liftTermElabM do
     for part in [`specs, `SafeGoal, `Contract] do addEqnLemmas (name ++ part)
 
@@ -1270,6 +1285,7 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
         (oracle : Millipede.Oracle), $stmt))
   elabGenerated (← `(@[no_expose] public def $(rootIdent (name ++ `DenoteEq)) : Prop :=
       $stmt)) [name ++ `DenoteEq]
+  checkGenerated (name ++ `DenoteEq) #[] stmt (← `(Prop))
   liftTermElabM (addEqnLemmas (name ++ `DenoteEq))
 
 /-- The declared cost bound inferred from an inferred number of instructions: the next power of
@@ -1311,9 +1327,10 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
     `(($(quote sym), $(quote (calleeCost sym))))
   let lookup ← `(fun sym => (([$calleeCosts,*] : List (String × Nat)).lookup sym).getD 0)
   let costLe := info.name ++ `CostLe
-  elabGenerated (← `(@[no_expose] public def $(rootIdent costLe) : Prop :=
-    (Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
-      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName))) [costLe]
+  let costStmt ← `((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
+      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName))
+  elabGenerated (← `(@[no_expose] public def $(rootIdent costLe) : Prop := $costStmt)) [costLe]
+  checkGenerated costLe #[] costStmt (← `(Prop))
   liftTermElabM (addEqnLemmas costLe)
   let _ ← tryProve (info.name ++ `cost_le) (mkCIdent costLe)
     (← `(tactic| (unfold $(mkCIdent costLe):ident; decide)))
