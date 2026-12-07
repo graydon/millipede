@@ -6,7 +6,7 @@ import Millipede.Examples
 /-!
 The audit's two readers of the built library. Both read imported environments with plain input and
 output, so the file holds no elaborator code; it is the one Lean file outside the elaborator that
-the scanners allow to load modules (`import_exempt` of scripts/lib/modularity-patterns.sh).
+the scanner scripts/lib/lean-code.pl allows to load modules.
 
 With no arguments it prints the name of every unproved claim of the library, one per line after
 `STATEMENT `. A claim is a definition in a module of `Millipede`, the Millipede library of arenas or
@@ -15,9 +15,9 @@ the examples, whose name ends in `Statement` and whose type, after its binders, 
 
 With `--audit-code` and module names it audits, from what the build made and independently of how
 the source is spelled, that no code outside `Millipede/Meta/` runs at elaboration or load time,
-which the line scanners of scripts/lib/modularity-patterns.sh check only for the spellings they
-know. It imports the modules, all their data and none through `import all` (the import is the
-`private` level, the default, which holds the private constants too), and audits every imported
+which the line scanner scripts/lib/lean-code.pl checks only for the spellings it knows. It
+imports the modules, all their data and none through `import all` (the import is the `private`
+level, the default, which holds the private constants too), and audits every imported
 module that is neither Lean's own (its `.olean` lies in the toolchain) nor under `Millipede.Meta`.
 Such a module must not
 - import a module of Lean's own other than those of `Init` and `Std`;
