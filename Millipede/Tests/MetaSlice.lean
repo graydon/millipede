@@ -4,6 +4,23 @@ public import Millipede.Meta
 public import Millipede.Compile.Borrow
 open Millipede
 
+/-!
+# Tests of slices and cursors
+
+A slice of a parameter, of an array and of another slice is read, measured and passed to a
+function; an exclusive slice is written in place, through an index and through a loop over its
+elements, and a caller passes all of one or a part of an array, which the callee's final value
+replaces. A cursor parameter is consumed with `take`, `dropBack`, `rest` and an index. Each
+function's `denote_eq` and `safe` are proved by `mp def`. The cursor parsers across two modules
+are `Millipede/Examples/CursorA.lean` and `CursorB.lean`.
+
+The suite has caught a seeded bug: when the proof of `denote_eq` took the cell that a loop's body
+writes through a slice to be the slice's own cell rather than its array's, `clear` was not proved.
+Each refusal below is a seeded breach of a rule; deleting its check from `Meta/Slice.lean`,
+`Meta/Check.lean` or `Meta/Command.lean` makes its `#guard_msgs` fail, and an index past the end
+of a slice or a cursor narrowed past its end leaves the specification unproved.
+-/
+
 set_option experimental.vcgen true
 
 @[expose] public section
@@ -29,12 +46,6 @@ mp def middle (a : Arr UInt64 4) : UInt64 := first (&a[1...<3])
 #check (middle.denote_eq : middle.DenoteEq)
 #check (middle.safe : middle.SafeGoal)
 
-mp def lenOf (a : Arr UInt64 4) : usize := do
-  let s := &a[1...<3]
-  s.len
-
-#check (lenOf.denote_eq : lenOf.DenoteEq)
-
 mp def setFirst (s : &mut [UInt64]) (v : UInt64) requires 0 < s.len : Unit := do
   s[0] := v
 
@@ -46,35 +57,9 @@ mp def setMiddle (a : &mut Arr UInt64 4) : Unit := setFirst (&mut a[2...<4]) 7
 #check (setMiddle.denote_eq : setMiddle.DenoteEq)
 #check (setMiddle.safe : setMiddle.SafeGoal)
 
-mp def skipSpaces (c : &mut Cursor UInt8) : Unit := do
-  for _ in 0...<16 do
-    if c.len == 0 then break
-    if c.peek != 32 then break
-    c.advance 1
-
-#check (skipSpaces.denote_eq : skipSpaces.DenoteEq)
-#check (skipSpaces.safe : skipSpaces.SafeGoal)
-
-mp def digit (c : &mut Cursor UInt8) : UInt64 := do
-  if c.len == 0 then return 0
-  let d := c.peek
-  c.advance 1
-  d.toUInt64
-
-#check (digit.denote_eq : digit.DenoteEq)
-#check (digit.safe : digit.SafeGoal)
-
-mp def parse (a : Arr UInt8 4) : UInt64 := do
-  let mut c := a.cursor
-  skipSpaces (&mut c)
-  digit (&mut c)
-
-#check (parse.denote_eq : parse.DenoteEq)
-#check (parse.safe : parse.SafeGoal)
-
 mp def localIndex (a : Arr UInt64 4) : UInt64 := do
   let s := &a[1...<3]
-  s[1]
+  s[1] +% s.len.toUInt64
 
 #check (localIndex.denote_eq : localIndex.DenoteEq)
 #check (localIndex.safe : localIndex.SafeGoal)
@@ -85,8 +70,8 @@ mp def tail (s : &[UInt64]) requires 1 < s.len : UInt64 := first (&s[1...<s.len]
 #check (tail.safe : tail.SafeGoal)
 
 mp def clear (s : &mut [UInt64]) : Unit := do
-  for i in 0...<min s.len 4 do
-    s[i] := 0
+  for x in &mut s do
+    x := 0
 
 #check (clear.denote_eq : clear.DenoteEq)
 #check (clear.safe : clear.SafeGoal)
