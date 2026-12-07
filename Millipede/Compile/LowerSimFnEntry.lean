@@ -849,7 +849,6 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
   -- the words after the hidden result pointer are those from its count on
   have hw : paramWords e.conv e.words = e.words.drop e.hiddenCount := by
     cases h : e.conv.result <;> simp [paramWords, Entry.hiddenCount, h]
-  have count : e.hiddenCount ≤ 1 := by unfold Entry.hiddenCount; split <;> simp
   have argWords : e.conv.argWords = e.hiddenCount + (paramWords e.conv e.words).length := by
     rw [hw, List.length_drop, ← len]
     have : e.hiddenCount ≤ e.words.length := by
