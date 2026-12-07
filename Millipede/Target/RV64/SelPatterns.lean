@@ -227,11 +227,10 @@ theorem movImm_runs {dst : Reg} (notZero : dst ≠ .zero) (notSp : dst ≠ .sp) 
       simp [fromDigits11, List.range_succ]
       omega
     split
-    · rename_i none
-      refine ⟨_, Runs.imm (op := .addi) (state.get_zero) notSp, ?_⟩
-      rw [none] at made
-      simp [notZero, ImmOp.eval, fromDigits11] at made ⊢
-      apply BitVec.eq_of_toNat_eq; simp [wordOf] at made ⊢; omega
+    · -- no digits, which a word outside 12 bits has
+      rename_i outside _ none
+      simp only [none, fromDigits11, List.foldl_nil] at made
+      simp [← made, signedOf] at outside
     · rename_i first rest digits
       obtain ⟨next, run, final⟩ := digits_runs notZero notSp rest first _
         (by simp [notZero, ImmOp.eval] : (state.setReg dst (ImmOp.eval .addi 0 (first : Int))).get dst = _)
@@ -323,6 +322,26 @@ theorem loadSlot_runs {state : MachState} {dst : Reg} {offset : Nat} {value : Bi
 
 /-! ## Moves -/
 
+/-- **An operand comes into a register**: its own, `zero` for the constant 0, or `scratch`, loaded
+or built there, writing only `scratch` and `t4`. -/
+theorem toReg_runs {state : MachState} {scratch : Reg} (scratchOk : scratch = .t5 ∨ scratch = .t6)
+    {src : Src} {value : BitVec 64} (holds : target.srcValue state src = some value) :
+    ∃ next, Runs (toReg scratch src).code [.t4, scratch] [] state next ∧
+      next.get (toReg scratch src).reg = some value := by
+  obtain ⟨notZero, notSp⟩ : scratch ≠ .zero ∧ scratch ≠ .sp := by
+    rcases scratchOk with rfl | rfl <;> decide
+  rcases src with (r | o) | v
+  · exact ⟨state, .nil state, holds⟩
+  · obtain ⟨next, run, loaded⟩ := loadSlot_runs notZero notSp holds
+    exact ⟨next, by simpa [toReg, moveTo] using run, by simpa [toReg] using loaded⟩
+  · cases holds
+    by_cases zero : wordOf v = 0
+    · refine ⟨state, by simpa [toReg, zero] using (.nil state : Runs [] [.t4, scratch] [] state state),
+        by simpa [toReg, zero] using (ofNat_eq_zero zero).symm⟩
+    · obtain ⟨next, run, built⟩ := movImm_runs notZero notSp v state
+      have run := run.mono (regs' := [.t4, scratch]) (words' := []) (by simp) (fun _ h => h)
+      exact ⟨next, by simpa [toReg, zero, moveTo] using run, by simpa [toReg, zero] using built⟩
+
 /-- **A move runs**: it puts its source's word in its destination, writing nothing but the
 destination, `t4` and, for a move to memory, `t6`. The cases are the forms of `moveTo`. -/
 theorem moveTo_runs : target.MoveToRuns := by
@@ -360,39 +379,29 @@ theorem moveTo_runs : target.MoveToRuns := by
       exact ⟨next, [d], by simpa [moveTo, SelTarget.spotWords] using run, built, by simp⟩
   | slot o =>
     have fits : o + 8 ≤ size := dstOk
-    rcases src with (s | f) | v
-    · -- from a register, which is not `t4`
-      have notT4 : s ≠ .t4 := by
-        rintro rfl
+    by_cases same : src = .loc (.slot o)
+    · subst same
+      have run : Runs [] [] [base.toNat + o] state state := .nil state
+      exact ⟨state, [], by simpa [moveTo, SelTarget.spotWords] using run, holds, by simp⟩
+    -- any other source into `t6`, or its own register or `zero`, which is not `t4`, then stored
+    have notT4 : (toReg .t6 src).reg ≠ .t4 := by
+      rcases src with (s | f) | v
+      · rintro (rfl : s = .t4)
         exact absurd (srcOk .t4 rfl (show Reg.t4 ∈ [Reg.t5, .t6, .t4] by decide))
           (show ¬(Reg.t4 = .t5 ∨ Reg.t4 = .t6) by decide)
-      obtain ⟨next, run, stored⟩ := storeSlot_runs body notT4 holds fits
-      exact ⟨next, [.t4], by simpa [moveTo, SelTarget.spotWords] using run, stored, by simp⟩
-    · -- from a frame word, through `t6`
-      by_cases same : o = f
-      · subst same
-        have run : Runs [] [] [base.toNat + o] state state := .nil state
-        exact ⟨state, [], by simpa [moveTo, SelTarget.spotWords] using run, holds, by simp⟩
-      · obtain ⟨loaded, load, value'⟩ := loadSlot_runs (dst := .t6) (by decide) (by decide) holds
-        obtain ⟨next, store, stored⟩ := storeSlot_runs (body.of_writes load.writes load.straight.sp)
-          (by decide) value' fits
-        have run := (load.append store).mono (words' := [base.toNat + o]) (regs' := [.t4, .t6])
-          (by simp) (by simp)
-        exact ⟨next, [.t4, .t6], by simpa [moveTo, same, SelTarget.spotWords, scratch1] using run,
-          stored, by simp⟩
-    · -- a constant: 0 from `zero`, any other through `t6`
-      cases holds
-      by_cases zero : wordOf v = 0
-      · obtain ⟨next, store, stored⟩ := storeSlot_runs body (by decide) (state.get_zero) fits
-        exact ⟨next, [.t4], by simpa [moveTo, zero, SelTarget.spotWords] using store,
-          stored.trans (congrArg some (ofNat_eq_zero zero).symm), by simp⟩
-      · obtain ⟨built, run, value'⟩ := movImm_runs (dst := .t6) (by decide) (by decide) v state
-        obtain ⟨next, store, stored⟩ := storeSlot_runs (body.of_writes run.writes run.straight.sp)
-          (by decide) value' fits
-        have run := (run.append store).mono (regs' := [.t4, .t6]) (words' := [base.toNat + o])
-          (by simp) (by simp)
-        exact ⟨next, [.t4, .t6], by simpa [moveTo, zero, SelTarget.spotWords, scratch1] using run,
-          stored, by simp⟩
+      · simp [toReg]
+      · simp only [toReg]; split <;> simp
+    have code : moveTo (.slot o) src = (toReg .t6 src).code ++ storeSlot (toReg .t6 src).reg o := by
+      rcases src with (s | f) | v
+      · simp [moveTo, toReg]
+      · simp [moveTo, toReg, scratch1, show o ≠ f by rintro rfl; exact same rfl]
+      · simp only [moveTo, toReg, scratch1]; split <;> simp
+    obtain ⟨loaded, load, value'⟩ := toReg_runs (.inr rfl) holds
+    obtain ⟨next, store, stored⟩ := storeSlot_runs (body.of_writes load.writes load.straight.sp)
+      notT4 value' fits
+    have run := (load.append store).mono (regs' := [.t4, .t6]) (words' := [base.toNat + o])
+      (by simp) (by simp)
+    exact ⟨next, [.t4, .t6], by rw [code]; exact run, stored, by simp⟩
 
 /-! ## Labels -/
 
