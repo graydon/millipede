@@ -6,12 +6,8 @@ public import Millipede.Backend.SelCompose
 /-!
 # x86-64 selection is correct
 
-`select_correct` proves `SelectCorrect`, the statement of `SelectCorrect.lean` that the linker's
-proofs use, from `Backend.select_correct` for `target`. The two statements say the same thing in
-two spellings: x86-64's names `rsp` at the return address and reads stack words through `rspMem`,
-and the generic one names the stack pointer and reads words with `SelTarget.wordAt`.
-`realises_iff` and `calleesRealise_iff` translate between them, from `stepN_eq`, `codeIn_iff`,
-`entryOk_iff` and `exitOk_iff`.
+`select_correct` proves `SelectCorrect` from `Backend.select_correct` for `target`. The two
+statements differ in spelling only, and `realises_iff` and `calleesRealise_iff` translate.
 -/
 
 @[expose] public section
@@ -19,14 +15,6 @@ and the generic one names the stack pointer and reads words with `SelTarget.word
 namespace Millipede.X64
 
 open Millipede.Backend
-
-/-- x86-64's machine runs are the target's. -/
-theorem stepN_eq (env : MachEnv) : ∀ steps state, stepN env steps state = target.stepN env steps state
-  | 0, _ => rfl
-  | steps + 1, state => by
-    show (step env state).bind (stepN env steps) = (step env state).bind (target.stepN env steps)
-    congr 1
-    exact funext (stepN_eq env steps)
 
 /-- x86-64's placed code is the target's. -/
 theorem codeIn_iff {env : MachEnv} {mem : Memory} {code : List CodePiece} :
@@ -49,16 +37,11 @@ theorem load_stackArg {state : MachState} {rsp : BitVec 64} (held : state.regs .
 theorem entryOk_iff {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64} {need : Nat}
     {state : MachState} {rsp : BitVec 64} :
     EntryOk addr args retAddr need state rsp ↔ target.EntryOk addr args retAddr need state rsp := by
-  constructor
-  · intro h
-    exact ⟨h.rip, h.running, h.rspAt, h.aligned, h.retAt, ⟨h.regArgs, fun i hi le => by
-        have := h.stackArgs i hi le
-        rwa [show i - argRegs.length + 1 = (i - argRegs.length) + 1 from rfl,
-          load_stackArg h.rspAt] at this⟩, h.savedDefined, h.stackRoom, h.noWrap⟩
-  · intro h
-    exact ⟨h.pc, h.running, h.spAt, h.aligned, h.retAt, h.args.regArgs, fun i hi le => by
-        rw [load_stackArg h.spAt]; exact h.args.stackArgs i hi le,
-      h.keptDefined, h.stackRoom, h.noWrap⟩
+  refine ⟨fun h => ⟨h.rip, h.running, h.rspAt, h.aligned, h.retAt, ⟨h.regArgs, fun i hi le =>
+      (load_stackArg h.rspAt _).symm.trans (h.stackArgs i hi le)⟩, h.savedDefined, h.stackRoom,
+      h.noWrap⟩, fun h => ⟨h.pc, h.running, h.spAt, h.aligned, h.retAt, h.args.regArgs,
+      fun i hi le => (load_stackArg h.spAt _).trans (h.args.stackArgs i hi le), h.keptDefined,
+      h.stackRoom, h.noWrap⟩⟩
 
 /-- x86-64's return from a call is the target's. -/
 theorem exitOk_iff {entry : MachState} {rsp retAddr : BitVec 64} {need : Nat} {hidden : Nat → Bool}
@@ -74,24 +57,21 @@ theorem exitOk_iff {entry : MachState} {rsp retAddr : BitVec 64} {need : Nat} {h
 theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop} :
     Realises env code addr need meaning ↔ target.Realises env code addr need meaning := by
-  have within : ∀ entry steps low high,
-      RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high := by
-    intro entry steps low high
-    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn
-    simp only [stepN_eq]
-    rfl
+  have within : ∀ entry steps low high, RspWithin env entry steps low high ↔
+      target.SpWithin env entry steps low high := fun _ _ _ _ => by
+    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn; simp only [Sel.stepN_eq]; rfl
   constructor
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=
       h entry rsp retAddr args linMem hidden outcome (codeIn_iff.mpr codeIn) (entryOk_iff.mpr ok)
         view defined holds
-    exact ⟨steps, final, (stepN_eq env steps entry) ▸ ran,
+    exact ⟨steps, final, (Sel.stepN_eq env steps entry) ▸ ran,
       done.imp exitOk_iff.mp fun e => ⟨e.1, e.2, e.3⟩, (within _ _ _ _).mp bound⟩
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=
       h entry rsp retAddr args linMem hidden outcome (codeIn_iff.mp codeIn) (entryOk_iff.mp ok)
         view defined holds
-    exact ⟨steps, final, (stepN_eq env steps entry).symm ▸ ran,
+    exact ⟨steps, final, (Sel.stepN_eq env steps entry).symm ▸ ran,
       done.imp exitOk_iff.mpr fun e => ⟨e.1, e.2, e.3⟩, (within _ _ _ _).mpr bound⟩
 
 /-- x86-64's callees meet Lin's call environment as the target's do. -/
@@ -111,11 +91,8 @@ theorem calleesRealise_iff {env : MachEnv} {placement : Placement} {calls : Call
       fun sym hs addr entry ha he => h.realiseC sym hs addr _ ha (by simp [target, he]),
       h.appends, h.keepsRegions, h.stackRoom⟩
 
-/-- **Selection is correct**: when `select` accepts a Lin function and the assembler assembles its
-instructions, the patched bytes placed in executable memory realise the function's Lin meaning,
-with the stack `stackNeed` gives, provided the symbols its `call` instructions name realise theirs.
-It is `Backend.select_correct` for `target`, read through `realises_iff` and
-`calleesRealise_iff`. -/
+/-- **Selection is correct**: the placed bytes of a selected and assembled Lin function realise
+its Lin meaning when its callees realise theirs. It is `Backend.select_correct` for `target`. -/
 theorem select_correct : SelectCorrect := by
   intro fn instrs asm env placement bytes calls selected assembled patched placed callees
   have need : stackNeed placement fn = target.stackNeed placement fn := by

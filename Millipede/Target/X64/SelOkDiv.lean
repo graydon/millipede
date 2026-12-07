@@ -5,11 +5,8 @@ public import Millipede.Target.X64.SelOkBin
 /-!
 # x86-64's division
 
-`bin_div` proves that the pattern of an unsigned division or remainder puts Lin's value in its
-destination. The pattern loads the divisor into `r11`, keeps each of `rax` and `rdx` that is live
-after it in its save slot, `run_saves`, loads the dividend into `rax`, tests the divisor and jumps
-over the division when it is zero, which leaves Lin's value, zero, in `r11`. After the label it
-loads the kept registers back, `run_restores`, and moves `r11` to the destination.
+`bin_div` proves the pattern of an unsigned division or remainder: it keeps the live ones of `rax`
+and `rdx` in their save slots (`run_saves`, `run_restores`) and jumps over a division by zero.
 -/
 
 @[expose] public section
@@ -21,8 +18,7 @@ open Millipede.Backend.SelTarget (Writes PieceAt)
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
-/-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has
-them. -/
+/-- The save slots of `rax` and `rdx` are the first and third, inside the frame when it has them. -/
 theorem saveOffset_ok (ctx : SelCtx) (slots : ctx.frame.saveSlots = saveOrder.length) :
     saveOffset ctx .rax = 8 * ctx.frame.outArgWords ∧
       saveOffset ctx .rdx = 8 * ctx.frame.outArgWords + 16 ∧
@@ -34,8 +30,7 @@ theorem saveOffset_ok (ctx : SelCtx) (slots : ctx.frame.saveSlots = saveOrder.le
     List.length_cons, List.length_nil] at *
   omega
 
-/-- What `run_saves` starts from: registers among `rax` and `rdx`, each holding a value, in the
-body of a frame with save slots. This is proof-only evidence. -/
+/-- What `run_saves` starts from. This is proof-only evidence. -/
 structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state : MachState) :
     Prop where
   /-- the state is in the body of the frame -/
@@ -47,8 +42,7 @@ structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state 
   /-- no register is listed twice -/
   nodup : kept.Nodup
 
-/-- **Storing registers to their save slots** leaves each register's word in its slot and writes
-nothing but the slots. -/
+/-- **Storing registers to their save slots** leaves their words there, writing only the slots. -/
 theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), SavesReady ctx base kept state →
       ∃ next, run (kept.map fun r => .store64 (slotMem (saveOffset ctx r)) r) state = some next ∧
@@ -83,8 +77,7 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
         rcases (ready.regs r'' (by simp [h''])).1 with rfl | rfl <;> first | exact absurd rfl ne | omega
     · rw [values r' h, writes_kept writes1 (by simp)]
 
-/-- **Loading registers back from their save slots** gives each its slot's word and writes
-nothing but those registers. Setting a register other than `rsp` keeps every frame word. -/
+/-- **Loading registers back from their save slots** gives each its word, writing only them. -/
 theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ≠ .rsp) → kept.Nodup →
       (∀ r ∈ kept, target.spotValue state (.slot (saveOffset ctx r)) = some (value r)) →
@@ -108,8 +101,7 @@ theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     · rw [writes_kept writes (List.nodup_cons.mp nodup).1]; simp [MachState.setReg]
     · exact held r' h
 
-/-- A label steps to the next index, and a conditional jump to its label's index when its
-condition holds and on otherwise. -/
+/-- How `stepCode` steps at a label and at a conditional jump. -/
 theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) :
     (code[pc]? = some (.label l) → target.stepCode code pc state = some ⟨pc + 1, state⟩) ∧
     ∀ {cond : Cond}, code[pc]? = some (.jcc cond l) →
@@ -119,8 +111,7 @@ theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) 
   · have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some _ := h
     unfold SelTarget.stepCode; rw [h']; rfl
 
-/-- **The division pattern** puts Lin's quotient or remainder in the destination, giving `rax`
-and `rdx` back when they are live after it. -/
+/-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
 theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (remainder : Bool)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)

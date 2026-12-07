@@ -1,17 +1,13 @@
 module
 
-public import Millipede.Target.X64.SelOkLaws
+public import Millipede.Target.X64.CallEntry
 public import Millipede.Backend.SelMem
 
 /-!
 # Straight-line x86-64 code
 
-The tools the proofs of x86-64's pieces of selection share. `run` runs a list of instructions one
-after another as `exec` does, and `straight_of_run` turns such a run into `Straight` when every
-instruction is one that `keepsRsp` accepts. `Writes.setReg` and `Writes.stored` say what one
-instruction writes, `spotValue_slot` reads a frame word as the operand `[rsp + offset]`, and
-`loadAt_stored` reads memory after a store. `run_moveTo` runs a move
-between spots.
+`run` runs instructions one after another as `exec` does, and `straight_of_run` makes such a run
+`Straight` when every instruction keeps `rsp`; `run_moveTo` runs a move between spots.
 -/
 
 @[expose] public section
@@ -20,11 +16,11 @@ namespace Millipede.X64.Sel
 
 open Millipede.Backend
 open Millipede.Backend.SelTarget (Writes)
+open MachState (stored storeAt_some loadAt_stored_same8)
 
 /-! ## Runs of straight-line code -/
 
-/-- Whether an instruction runs as `exec` gives it and leaves `rsp` alone: it writes no register
-but one other than `rsp`, and neither pushes, pops, jumps nor calls. -/
+/-- Whether an instruction runs as `exec` gives it and leaves `rsp` alone. -/
 def keepsRsp : Instr → Bool
   | .movRR dst _ | .movRI dst _ | .load64 dst _ | .load32 dst _ | .load16 dst _ | .load8 dst _
   | .lea dst _ | .aluRR _ dst _ | .aluRI _ dst _ | .imulRR dst _ | .shiftCL _ dst | .shiftI _ dst _
@@ -36,16 +32,6 @@ def keepsRsp : Instr → Bool
 theorem ctl_of_keepsRsp {instr : Instr} (keeps : keepsRsp instr = true) :
     ctlOf instr = .plain := by
   cases instr <;> simp_all [keepsRsp, ctlOf]
-
-/-- The state a store of the defined word `value` of `count` bytes at `addr` leaves. -/
-def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
-  { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
-
-/-- A store of a defined word at writable bytes gives `stored`. -/
-theorem storeAt_some {state : MachState} {count addr : Nat} (value : BitVec 64)
-    (writable : state.mem.writable addr count = true) :
-    state.storeAt count addr (some value) = some (stored state count addr value) := by
-  simp [MachState.storeAt, storeWord, writable, stored]
 
 /-- An instruction that `keepsRsp` accepts leaves `rsp` as it was. -/
 theorem execPlain_rsp {state next : MachState} {rip : BitVec 64} {instr : Instr}
@@ -165,43 +151,11 @@ theorem writes_stored (state : MachState) (addr : Nat) (value : BitVec 64) :
 
 /-! ## Loads and stores -/
 
-/-- A load depends only on the regions and on the bytes it reads and their marks. -/
-theorem loadAt_congr {state state' : MachState} {count addr : Nat}
-    (regions : state'.mem.regions = state.mem.regions)
-    (bytes : ∀ i, i < count → state'.mem.bytes (addr + i) = state.mem.bytes (addr + i))
-    (marks : ∀ i, i < count → state'.undef (addr + i) = state.undef (addr + i)) :
-    state'.loadAt count addr = state.loadAt count addr := by
-  have undef : state'.anyUndef addr count = state.anyUndef addr count := by
-    refine Bool.eq_iff_iff.mpr ?_
-    simp only [MachState.anyUndef, List.any_eq_true, List.mem_range]
-    exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt]
-  simp [MachState.loadAt, loadWord, (SelTarget.access_of_regions regions _ _).1,
-    SelTarget.readNat_congr bytes, undef]
-
-/-- **A load of the word just stored reads it**, its eight bytes being the word's, little-endian,
-and defined. -/
-theorem loadAt_stored (state : MachState) {addr : Nat} (value : BitVec 64)
-    (writable : state.mem.writable addr 8 = true) :
-    (stored state 8 addr value).loadAt 8 addr = some (some value) := by
-  have read : (state.mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
-    have := value.isLt
-    simp [Memory.readNat, Memory.writeNat, Memory.writeBytes, Memory.natBytes, List.range_succ]
-    omega
-  have readable : (state.mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
-    Memory.readable_of_writable writable
-  simp [MachState.loadAt, loadWord, stored, read, readable, MachState.anyUndef, MachState.markBytes]
-  omega
-
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
 theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     {offset : Nat} (fits : rsp.toNat + offset < 2 ^ 64) :
-    state.addr (slotMem offset) = some (rsp.toNat + offset) := by
-  simp only [MachState.addr, slotMem, held, Option.bind_eq_bind, Option.bind_some,
-    Option.pure_def, Option.some.injEq]
-  rw [show BitVec.ofInt 64 (offset : Int) = BitVec.ofNat 64 offset from by
-    apply BitVec.eq_of_toNat_eq; simp]
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-  omega
+    state.addr (slotMem offset) = some (rsp.toNat + offset) :=
+  MachState.addr_rsp held offset fits
 
 /-- A frame word is the word of the operand `[rsp + offset]`. -/
 theorem spotValue_slot (state : MachState) (offset : Nat) :
@@ -219,8 +173,7 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
 theorem ofNat_wordOf (value : Nat) : BitVec.ofNat 64 (Backend.wordOf value) = BitVec.ofNat 64 value := by
   apply BitVec.eq_of_toNat_eq; simp [Backend.wordOf]
 
-/-- Moving a source into a register other than `rsp` leaves its word there and writes nothing
-else. -/
+/-- A move into a register but `rsp` leaves the source's word there, writing nothing else. -/
 theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (moveTo (.reg d) src) state = some next ∧ next.regs d = some value ∧
@@ -239,8 +192,7 @@ theorem run_moveTo_reg (d : Reg) (src : Src) {state : MachState} {value : BitVec
       by simp [moveTo, execPlain], by simp [MachState.setReg, ofNat_wordOf],
       writes_rip (writes_setReg state d _) state.rip⟩
 
-/-- Storing a register to a writable frame word leaves the register's word there and writes
-nothing but the word. -/
+/-- Storing a register to a writable frame word leaves its word there, writing only the word. -/
 theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec 64}
     (addr : state.addr (slotMem offset) = some a) (writable : state.mem.writable a 8 = true)
     (held : state.regs s = some value) :
@@ -254,12 +206,10 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
         some a := addr
     simp only [spotValue_slot, MachState.load, addr', Option.bind_eq_bind, Option.bind_some]
     rw [show MachState.loadAt { stored state 8 a value with rip := state.rip } 8 a =
-      (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored state value writable]
+      (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored_same8 state value writable]
     rfl
 
-/-- **A move runs.** Moving a source to a register other than `rsp`, or to a writable frame word
-that does not wrap, leaves the source's word there and writes nothing but the destination and,
-for a word, `r11`. -/
+/-- **A move runs**, writing nothing but the destination and, for a word, `r11`. -/
 theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp = some rsp)
     (dst : Spot) (src : Src) {value : BitVec 64} (held : target.srcValue state src = some value)
     (ok : ∀ offset, dst = .slot offset →

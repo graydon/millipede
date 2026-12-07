@@ -6,11 +6,9 @@ public import Millipede.Backend.SelMoves
 /-!
 # x86-64's moves, frame addresses, loads, stores and conditional jumps
 
-The pieces of x86-64's selector that run straight through, each proved as `SelTarget.Patterns`
-states it: `moveTo_runs`, `frameAddr_runs`, `load_runs`, `store_runs`, `jnz_runs` and `jcmp_runs`.
-A pattern loads its operands into registers with `run_toReg` and `run_toAluSrc`, computes into
-the destination's register or `r11`, and `run_finish` moves the result to the destination, with
-`PatDone` saying what the pattern wrote; `finish_runs` puts the two together from `Computes`.
+The straight pieces of `SelTarget.Patterns`: `moveTo_runs`, `frameAddr_runs`, `load_runs`,
+`store_runs`, `jnz_runs` and `jcmp_runs`. A pattern's code before its last move `Computes` the
+value, and `finish_runs` adds the move.
 -/
 
 @[expose] public section
@@ -18,6 +16,7 @@ the destination's register or `r11`, and `run_finish` moves the result to the de
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
+open MachState (stored storeAt_some)
 open Millipede.Backend.SelTarget (Writes)
 open Millipede.Lin (Loc)
 open Millipede.Flat (Width)
@@ -29,14 +28,10 @@ theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
     r ≠ .rsp ∧ r ≠ .r10 ∧ r ≠ .r11 := by
   revert h; cases r <;> decide
 
-/-- `r10` is a scratch register. -/
-theorem r10_scratch : Reg.r10 ∈ regConv.scratch := by decide
+/-- `r10` and `r11` are scratch registers. -/
+theorem r10_r11_scratch : Reg.r10 ∈ regConv.scratch ∧ Reg.r11 ∈ regConv.scratch := by decide
 
-/-- `r11` is a scratch register. -/
-theorem r11_scratch : Reg.r11 ∈ regConv.scratch := by decide
-
-/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its
-index. -/
+/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
 theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
     xs.mapM f = some ys ↔
       xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
@@ -85,16 +80,14 @@ theorem src_reg_ok {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.Oper
   rcases op with (r' | n) | imm <;> simp [Backend.SelCtx.src, Backend.SelCtx.spot] at e
   subst e; exact allocatable_ne ok
 
-/-- The register `toReg .r11` brings an operand selection accepts into is neither `rsp` nor
-`r10`. -/
+/-- The register `toReg .r11` brings an accepted operand into is neither `rsp` nor `r10`. -/
 theorem toReg_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
     (toReg .r11 (ctx.src op)).reg ≠ .rsp ∧ (toReg .r11 (ctx.src op)).reg ≠ .r10 := by
   rcases h : ctx.src op with (r | n) | imm
   · exact ⟨(src_reg_ok ok r h).1, (src_reg_ok ok r h).2.1⟩
   all_goals simp [toReg]
 
-/-- The word of a source is kept by code that writes neither its register, nor `rsp`, nor
-memory. -/
+/-- The word of a source is kept by code that writes neither its register, nor `rsp`, nor memory. -/
 theorem srcValue_kept {regs : List Reg} {state mid : MachState} {src : Src}
     (writes : target.Writes regs [] state mid) (defined : ∀ a, state.undef a = false)
     (notSrc : ∀ r, src = .loc (.reg r) → r ∉ regs) (notRsp : Reg.rsp ∉ regs) :
@@ -109,8 +102,7 @@ theorem srcValue_kept {regs : List Reg} {state mid : MachState} {src : Src}
     | some base => exact Writes.slot_apart writes (spMid.trans sp) sp defined (by simp)
   · rfl
 
-/-- Bringing a source into a register leaves its word in the register `toReg` names and writes
-nothing but the scratch register. -/
+/-- Bringing a source into a register leaves its word there, writing only the scratch register. -/
 theorem run_toReg (scratch : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (toReg scratch src).code state = some next ∧
@@ -136,9 +128,7 @@ def AluSrc.value (state : MachState) : AluSrc → Option (BitVec 64)
   | .reg r => state.regs r
   | .imm value => some (BitVec.ofInt 64 value)
 
-/-- Preparing an ALU operand leaves its word in the operand and writes nothing but the scratch
-register. A 32-bit immediate that `imm32Of` chooses sign-extends to the word of the Lin
-immediate. -/
+/-- Preparing an ALU operand leaves its word in the operand and writes only the scratch register. -/
 theorem run_toAluSrc (scratch : Reg) (src : Src) {state : MachState} {value : BitVec 64}
     (held : target.srcValue state src = some value) :
     ∃ next, run (toAluSrc scratch src).code state = some next ∧
@@ -175,8 +165,7 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
     simp only [aluInstr, execPlain, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
 
-/-- Two operands brought into registers for a comparison, `toReg` into `r11` and `toAluSrc`
-into `r10`, hold their words, writing nothing but the scratch registers. -/
+/-- Two operands brought into `r11` and `r10` for a comparison hold their words. -/
 theorem run_operands {state : MachState} {lhs rhs : Src} {x y : BitVec 64}
     (defined : ∀ a, state.undef a = false)
     (lhsHeld : target.srcValue state lhs = some x) (rhsHeld : target.srcValue state rhs = some y)
@@ -196,8 +185,7 @@ theorem run_operands {state : MachState} {lhs rhs : Src} {x y : BitVec 64}
 
 /-! ## What a pattern writes -/
 
-/-- Code that writes scratch registers and its destination's register, and no memory, writes as
-a pattern of the instruction at `pc` that writes `dst` may. -/
+/-- Code writing only scratch registers and the destination's writes as a pattern may. -/
 theorem patDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     {regs : List Reg} (writes : target.Writes regs [] state mid)
     (which : ∀ r ∈ regs, r = .r10 ∨ r = .r11 ∨ dst = .reg r) (notRsp : dst ≠ .reg .rsp) :
@@ -205,13 +193,11 @@ theorem patDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
   refine ⟨regs, [], writes, fun h => ?_, fun r hr => ?_, by simp⟩
   · rcases which _ h with e | e | e <;> first | exact notRsp e | cases e
   · rcases which r hr with rfl | rfl | rfl
-    · exact .inr (.inl r10_scratch)
-    · exact .inr (.inl r11_scratch)
+    · exact .inr (.inl r10_r11_scratch.1)
+    · exact .inr (.inl r10_r11_scratch.2)
     · exact .inl (List.mem_singleton_self _)
 
-/-- **The last move of a pattern runs.** From a state that a pattern wrote as `PatDone` allows,
-with the result in a register that is not `rsp`, moving it to the destination leaves it there,
-and the whole pattern still writes as `PatDone` allows. -/
+/-- **The last move of a pattern runs**, still writing as `PatDone` allows. -/
 theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.DstOk ctx.frame.stackBytes dst) (done : target.PatDone ctx pc base dst state mid)
@@ -237,14 +223,12 @@ theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
   · -- a register the move writes is the destination's or `r11`, and one it does not write is as
     -- the pattern left it
     by_cases e : r ∈ regs'
-    · exact (which r e).elim .inl fun ⟨h, _⟩ => .inr (.inl (h ▸ r11_scratch))
+    · exact (which r e).elim .inl fun ⟨h, _⟩ => .inr (.inl (h ▸ r10_r11_scratch.2))
     · exact (regOk r ((List.mem_append.mp hr).resolve_right e)).imp_right
         (·.imp_right (·.imp_right (·.imp_right ((writes'.regs r e).trans ·))))
   · exact (List.mem_append.mp hw).elim (wordOk w) .inl
 
-/-- What the code before the last move of a pattern does: it keeps `rsp`, runs, writes as
-`PatDone` allows, and leaves the value in `res`, which is `r11` or the destination's register.
-This is proof-only evidence. -/
+/-- What the code before a pattern's last move does. This is proof-only evidence. -/
 structure Computes (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (pre : List Instr)
     (res : Reg) (value : BitVec 64) (state : MachState) : Prop where
   /-- every instruction keeps `rsp` -/
@@ -255,8 +239,7 @@ structure Computes (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (pr
   /-- `res` is `r11` or the destination's register -/
   res : res = .r11 ∨ dst = .reg res
 
-/-- **A pattern whose code before its last move computes the value puts it in the destination**,
-running straight. -/
+/-- **A pattern whose code before its last move computes the value puts it in the destination.** -/
 theorem finish_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.DstOk ctx.frame.stackBytes dst)
@@ -295,8 +278,7 @@ theorem disp_ok {ctx : SelCtx} {offset : Nat} {d : Int} (h : disp ctx offset = .
   simp only [disp] at h
   split at h <;> simp_all [Backend.SelCtx.refuse]
 
-/-- The register `resultReg` names for a spot a move may write is not `rsp`, and is `r11` or the
-spot's; writing it alone writes as a pattern may. -/
+/-- The register `resultReg` names for an accepted spot is not `rsp`, and is `r11` or the spot's. -/
 theorem resultReg_ok {size : Nat} {dst : Spot} (ok : target.DstOk size dst) :
     resultReg dst ≠ .rsp ∧ (resultReg dst = .r11 ∨ dst = .reg (resultReg dst)) := by
   cases dst with
@@ -401,8 +383,7 @@ theorem store_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (width 
 
 /-! ## Conditional jumps -/
 
-/-- The condition code of a Lin comparison, read from the flags `cmp lhs, rhs` sets, holds
-exactly when Lin's comparison does. -/
+/-- The condition code of a Lin comparison holds on the flags of `cmp` exactly when it does. -/
 theorem cmp_flags (cmp : Lin.Cmp) (lhs rhs : BitVec 64) :
     (condOfCmp cmp).eval (AluOp.eval .cmp lhs rhs).flags = some (cmp.eval lhs rhs) := by
   have zero : (lhs - rhs == 0#64) = decide (lhs.toNat = rhs.toNat) := by
@@ -412,8 +393,7 @@ theorem cmp_flags (cmp : Lin.Cmp) (lhs rhs : BitVec 64) :
   cases cmp <;> simp [condOfCmp, Cond.eval, AluOp.eval, resultFlags, Lin.Cmp.eval, zero,
     BitVec.toNat_inj] <;> (apply Bool.eq_iff_iff.mpr; simp [BitVec.toNat_eq]; try omega)
 
-/-- **A conditional jump on a register or frame word ends in a branch taken when it is
-nonzero.** -/
+/-- **A conditional jump on a register or frame word ends in a branch taken when it is nonzero.** -/
 theorem jnz_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (loc : Loc Reg) (l : Nat)
     (value : BitVec 64) (_body : target.InBody base ctx.frame.stackBytes state)
     (_ok : target.LocOk ctx.frame loc) (held : target.spotValue state (ctx.spot loc) = some value) :

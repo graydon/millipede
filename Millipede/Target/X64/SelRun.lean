@@ -5,9 +5,7 @@ public import Millipede.Target.X64.Sem
 /-!
 # Running a pattern
 
-`stepCode` runs one instruction of a list as the machine model runs it, without encoding it, so a
-pattern of the selector can be proved on its own; `assembledRuns` proves that the assembled bytes
-step as `stepCode` does.
+`stepCode` runs one instruction of a list as the machine runs it, without encoding it.
 -/
 
 @[expose] public section
@@ -18,18 +16,15 @@ namespace Millipede.X64
 def labelIndex (code : List Instr) (l : Nat) : Option Nat :=
   code.findIdx? (· == .label l)
 
-/-- Where one step of `stepCode` leaves a run: the index of the next instruction and the state.
-This is data. -/
+/-- The next instruction's index and the state after a step of `stepCode`. This is data. -/
 structure CodeStep where
   /-- the index of the next instruction -/
   pc : Nat
   /-- the state after the step -/
   state : MachState
 
-/-- Run the instruction at index `pc` of `code`: a plain instruction as `execPlain` gives it,
-leaving `rip` as it is, a label as nothing, and a jump to the index of its label. It is `none`
-when the index is past the code, the instruction is stuck, a jump's label is missing, or the
-instruction is a call, a system call or a return. -/
+/-- Run the instruction at index `pc` of `code`: a plain one as `execPlain` gives it, a label as
+nothing, and a jump to its label's index; `none` when stuck and at a call, system call or return. -/
 def stepCode (code : List Instr) (pc : Nat) (state : MachState) : Option CodeStep :=
   match code[pc]? with
   | none => none

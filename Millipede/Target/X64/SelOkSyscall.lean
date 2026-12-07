@@ -6,10 +6,7 @@ public import Millipede.Target.X64.SelOkPieces
 # x86-64's system call for generic selection
 
 `setup_runs` and `trap_step` prove the fields of the same names of `SelTarget.Patterns`. The setup
-of a system call moves its number and arguments to `rax`, `rdi`, `rsi`, `rdx`, `r8` and `r9` as
-one parallel move through `r11`: `run_regMoves` runs a sequence of moves into registers as
-`execMoves` says, and `regMoves_runs` combines it with `parallelMoveGo_correct`. The trap is one
-step of the machine at an assembled `syscall`, which `step_at` fetches.
+is one parallel move through `r11` (`regMoves_runs`), and the trap one step at a `syscall`.
 -/
 
 @[expose] public section
@@ -22,9 +19,7 @@ open Millipede.Lin (Loc)
 
 /-! ## Moves into registers -/
 
-/-- Where a sequence of moves into registers starts: every destination is a register of the save
-order or a scratch register, every spot a move reads is in `known` or written before, every known
-spot holds its word in `store`, and every byte is defined. This is proof-only evidence. -/
+/-- Where a sequence of moves into registers starts. This is proof-only evidence. -/
 structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
     (store : Spot → BitVec 64) : Prop where
   /-- every destination is a register of the save order or a scratch register -/
@@ -36,9 +31,7 @@ structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (st
   /-- every byte is defined -/
   defined : ∀ a, state.undef a = false
 
-/-- **Moves into registers run as `execMoves` says.** Every known spot and every destination
-ends holding the word `execMoves` gives, and only the destinations are written. By induction on
-the moves, each run by `run_moveTo_reg`; a register write keeps every other spot. -/
+/-- **Moves into registers run as `execMoves` says**, writing only the destinations. -/
 theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
     (store : Spot → BitVec 64), RegMovesStart known seq state store →
     ∃ final, target.Straight (moves.movesCode seq) state final ∧
@@ -83,8 +76,7 @@ theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number 
   unfold linuxSyscallArity at h
   split at h <;> cases h <;> decide
 
-/-- What `syscallSetup` checked: the number is a constant of a modelled call with as many
-arguments as follow it, so no fifth argument goes to `r10`, and the rest is the parallel move. -/
+/-- What `syscallSetup` checked: a modelled call's number, its arguments, and the parallel move. -/
 theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     (h : syscallSetup ctx srcs = .ok code) :
     ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1) ∧
@@ -103,10 +95,7 @@ theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     exact ⟨number, head, arity', by simpa⟩
   · cases h
 
-/-- **The parallel move of a system call's setup runs.** Every register of the moves ends holding
-its source's word from before, and only those registers and `r11` are written. The moves go
-through `parallelMoveGo` with `r11` as temporary; `parallelMoveGo_correct` gives the words the
-destinations end with, and `run_regMoves` runs them, every destination being a register. -/
+/-- **The parallel move of a system call's setup runs**, leaving each word in its register. -/
 theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     (defined : ∀ a, state.undef a = false)
     (held : ∀ src ∈ srcs, ∃ value, target.srcValue state src = some value)
@@ -178,10 +167,7 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
   · have hk : m ∈ kept := hkept ▸ List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (holdsFinal m.dst (by simp [writtenSeq m hk])).trans (by rw [done.dsts m hk])
 
-/-- **The setup of a system call puts its number and arguments where `syscall` reads them**,
-writing only registers of the save order and `r11`. The number is a constant with at most three
-arguments after it, so the setup is the parallel move of `regMoves_runs`, which leaves each word
-in its register. -/
+/-- **The setup of a system call puts its number and arguments where `syscall` reads them.** -/
 theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     (args : List (Lin.Operand (Loc Reg))) (code : List Instr) (vals : List (BitVec 64))
     (selected : syscallSetup ctx (args.map ctx.src) = .ok code)
@@ -221,10 +207,7 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
 
 /-! ## The trap -/
 
-/-- **The trap makes the system call.** At an assembled `syscall`, from a state that holds the
-number and arguments and defines every byte, one step makes the call: it ends the process at an
-`exit`, and otherwise falls through with the memory and events of the call, `rcx` and `r11`
-changed and the result in `rax`, which the copy after it moves to `r11`. -/
+/-- **The trap makes the system call** in one step at an assembled `syscall`. -/
 theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (vals : List (BitVec 64)) (outcome : CallOutcome 64)
     (placed : target.Placed env placement instrs asm state.mem) (hget : instrs[i]? = some .syscall)
@@ -243,7 +226,6 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
           final.mem = outcome.mem ∧ (∀ a, final.undef a = false) ∧
           final.world = outcome.world ∧ final.exitStatus = none) := by
   obtain ⟨number, rest, rfl, arity, rax, args⟩ := ready
-  obtain ⟨bytes, code⟩ := assembledAt placed
   obtain ⟨result, results⟩ : ∃ result, outcome.results = [result] := by
     simp only [SyscallSpec.perform] at perform
     split at perform <;> cases perform
@@ -255,7 +237,7 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
       simp only [List.getElem_take]; exact args i h' (by simp [syscallArgRegs] at h ⊢; omega)⟩
   have defIn : ∀ (buffers : SyscallBuffers) args, buffers.definedIn args state = true := by
     simp [SyscallBuffers.definedIn, MachState.anyUndef, defined]
-  rw [step_at (expected := .plain .syscall) code hrun hrip hget (fun _ h => by cases h) rfl rfl]
+  rw [step_at (expected := .plain .syscall) placed hrun hrip hget (fun _ h => by cases h) rfl rfl]
   simp only [exec, linuxSyscall, rax, arity, regs, perform, results, defIn, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def, List.head?_cons, List.headD_cons, Bool.not_true,
     Bool.false_eq_true, ↓reduceIte, Option.some.injEq, exists_eq_left']

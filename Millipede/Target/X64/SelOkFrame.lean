@@ -5,10 +5,8 @@ public import Millipede.Target.X64.SelOkPieces
 /-!
 # x86-64's prologue head and epilogue
 
-`enter_runs` and `leave_runs` prove the fields of `SelTarget.Patterns` for `enter` and `leave`.
-`pushes_run` runs pushes and reads each pushed word back from its place, and `head_run` runs all of
-`enter` to `HeadDone`, which `enter_runs` reads off. `leave_runs` finds that `enter` reaches only the
-state `head_run` gives (`run_of_runsIn`), so the words `pops_run` pops are those `pushes_run` pushed.
+`enter_runs` and `leave_runs` prove the fields of `SelTarget.Patterns` for `enter` and `leave`:
+`head_run` runs `enter` to `HeadDone`, and the words `pops_run` pops are those `pushes_run` pushed.
 -/
 
 @[expose] public section
@@ -16,6 +14,7 @@ state `head_run` gives (`run_of_runsIn`), so the words `pops_run` pops are those
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
+open MachState (stored storeAt_some loadAt_congr loadAt_stored_same8)
 open Millipede.Backend.SelTarget (Writes)
 
 /-! ## Tools -/
@@ -34,8 +33,7 @@ theorem spIn_ofNat {low high n : Nat} {state : MachState}
     (hi : n ≤ high) : target.SpIn low high state :=
   ⟨_, held, by simp only [BitVec.toNat_ofNat]; omega, by simp only [BitVec.toNat_ofNat]; omega⟩
 
-/-- A load of a word apart from the words a run writes, between states whose bytes are all
-defined, reads what it read before. -/
+/-- A load apart from the words a run writes, all bytes defined, reads what it read before. -/
 theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState}
     (writes : target.Writes regs words state next) (defined : ∀ a, state.undef a = false) {a : Nat}
     (apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w) : next.loadAt 8 a = state.loadAt 8 a :=
@@ -47,12 +45,7 @@ theorem load_rsp {state : MachState} {a : Nat} (held : state.regs .rsp = some (B
     (fits : a < 2 ^ 64) : state.load 8 (rspMem 0) = (state.loadAt 8 a).bind id := by
   simp [MachState.load, MachState.addr, rspMem, held, Nat.mod_eq_of_lt fits]; rfl
 
-/-- A callee-saved register is neither `rsp` nor `rbp`. -/
-theorem calleeSaved_ne {r : Reg} (h : r ∈ calleeSaved) : r ≠ .rsp ∧ r ≠ .rbp := by
-  revert h; cases r <;> decide
-
-/-- Adding a number of bytes to `rsp`, or subtracting it, when the number is not zero, moves
-`rsp` from `a` to `b` and writes nothing but `rsp`. -/
+/-- Adding a number of bytes to `rsp`, or subtracting it, moves `rsp` and writes nothing else. -/
 theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
     (held : state.regs .rsp = some (BitVec.ofNat 64 a))
     (eval : (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b))
@@ -71,8 +64,7 @@ theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
 
 /-! ## Pushes and pops -/
 
-/-- A state ready for pushes of `regs` holding `value`, from `rsp` at `top - 8 * start` down. This
-is proof-only evidence. -/
+/-- A state ready for pushes of `regs` holding `value`. This is proof-only evidence. -/
 structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state : MachState) : Prop where
   /-- `rsp` is at `top - 8 * start` -/
@@ -86,8 +78,7 @@ structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 
   /-- no byte is undefined -/
   defined : ∀ a, state.undef a = false
 
-/-- A state ready for pops of `regs.reverse`, as pushes of `regs` holding `value` leave it. This is
-proof-only evidence. -/
+/-- A state ready for pops of `regs.reverse`. This is proof-only evidence. -/
 structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state : MachState) : Prop where
   /-- `rsp` is at the last pushed word -/
@@ -102,9 +93,7 @@ structure PopReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   /-- no byte is undefined -/
   defined : ∀ a, state.undef a = false
 
-/-- **Pushes run** and leave a state ready for the pops that undo them, having written only `rsp`
-and the pushed words. Each push stores its register's value one word lower; the induction runs
-the first push, then the rest from one word lower, whose writes are apart from the first word. -/
+/-- **Pushes run**, writing only `rsp` and the pushed words, ready for the pops that undo them. -/
 theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Reg) (start : Nat)
     (state : MachState), PushReady top start regs value state → ∃ final : MachState,
       target.RunsIn (top - 8 * (start + regs.length)) (top - 8 * start)
@@ -150,13 +139,12 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Re
     cases i with
     | zero =>
       rw [loadAt_writes restWrites firstDefined (by simp; omega), hfirst]
-      exact loadAt_stored _ _ writable
+      exact loadAt_stored_same8 _ _ writable
     | succ i =>
       rw [show start + (i + 1) + 1 = start + 1 + i + 1 by omega]
       exact done.loads i (by simpa using h)
 
-/-- What pops leave: `rsp` raised and each register holding its value. This is proof-only
-evidence. -/
+/-- What pops leave. This is proof-only evidence. -/
 structure PopsDone (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
     (state final : MachState) : Prop where
   /-- `rsp` is raised by a word a pop -/
@@ -166,8 +154,7 @@ structure PopsDone (top start : Nat) (regs : List Reg) (value : Reg → BitVec 6
   /-- only `rsp` and the popped registers are written -/
   writes : target.Writes (Reg.rsp :: regs : List Reg) [] state final
 
-/-- **Pops run.** Popping `regs.reverse` pops the rest's first, by induction, then the head's word,
-which the pops of the rest did not touch. -/
+/-- **Pops run**, popping `regs.reverse` back into the registers. -/
 theorem pops_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Reg) (start : Nat)
     (state : MachState), PopReady top start regs value state → ∃ final : MachState,
       target.RunsIn (top - 8 * (start + regs.length)) (top - 8 * start)
@@ -238,8 +225,7 @@ theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
   have := ready.kept r mem
   exact ⟨by revert mem; cases r <;> decide, by cases h : entry.regs r <;> simp_all⟩
 
-/-- What `enter` leaves: `rsp` at the body's, `rbp` at the frame record, `rbp` and the saved
-registers pushed below the return address, and nothing else written. This is proof-only evidence. -/
+/-- What `enter` leaves. This is proof-only evidence. -/
 structure HeadDone (frame : Frame) (top : Nat) (entry headed : MachState) : Prop where
   /-- `rsp` is the body's -/
   rsp : headed.regs .rsp = some (BitVec.ofNat 64 (top - frame.stackBytes))
@@ -252,8 +238,7 @@ structure HeadDone (frame : Frame) (top : Nat) (entry headed : MachState) : Prop
   loads : ∀ i (h : i < (Reg.rbp :: frame.savedRegs).length), headed.loadAt 8 (top - 8 * (1 + i + 1))
     = some (some ((entry.regs (Reg.rbp :: frame.savedRegs)[i]).getD 0))
 
-/-- **`enter` runs**: `push rbp`, `mov rbp, rsp`, the pushes of the saved registers and the
-reservation of the body, each by its lemma, within the frame. -/
+/-- **`enter` runs**: the push of `rbp`, `mov rbp, rsp`, the saved registers' pushes and `sub`. -/
 theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
     (ready : EnterReady frame top entry) : ∃ headed : MachState,
       target.RunsIn (top - frame.stackBytes) top (enter frame) entry headed ∧
@@ -277,7 +262,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
   -- the pushes of the saved registers
   obtain ⟨all, runSaved, savedDone, savedWrites⟩ := pushes_run top (fun r => (entry.regs r).getD 0)
     frame.savedRegs 2 framed ⟨(writes_kept movWrites (by decide)).trans rbpRsp, fun r hr => by
-      obtain ⟨ne, ne'⟩ := calleeSaved_ne (ready.saved r hr)
+      obtain ⟨ne, ne'⟩ := (by decide : ∀ r ∈ calleeSaved, r ≠ .rsp ∧ r ≠ .rbp) r (ready.saved r hr)
       exact ⟨ne, ((writes_kept movWrites (by simpa using ne')).trans (writes_kept rbpWrites
         (by simpa using ne))).trans (ready.value r (by simp [hr])).2⟩, ⟨by omega, room.2⟩,
       (SelTarget.access_of_regions (movWrites.regions.trans rbpWrites.regions) _ _).2.trans
@@ -312,8 +297,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
     rw [show 1 + (i + 1) + 1 = 2 + i + 1 by omega]
     exact savedDone.loads i (by simpa using h)
 
-/-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it: `head_run`'s `HeadDone`
-read off, the pushed words lying in the frame's saved area. -/
+/-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it, read off `head_run`. -/
 theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAddr : BitVec 64),
     state.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → state.load 8 (rspMem 0) = some retAddr →
     top < 2 ^ 64 → frame.stackBytes ≤ top → top % 16 = 0 →
@@ -338,9 +322,7 @@ theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAdd
   simp [inRange] at out hi
   omega
 
-/-- **`leave` runs**, as `SelTarget.Patterns.leave_runs` states it. `enter` reaches only the state
-`head_run` gives, so the saved area of `state` holds what `HeadDone.loads` reads; `adjust_run`
-releases the body and `pops_run` pops those words back into `rbp` and the saved registers. -/
+/-- **`leave` runs**, popping back the words `HeadDone.loads` reads. -/
 theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top : Nat)
     (retAddr : BitVec 64),
     entry.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → top < 2 ^ 64 →

@@ -5,10 +5,8 @@ public import Millipede.Target.X64.SelOkPieces
 /-!
 # x86-64's binary operations
 
-`bin_runs` proves that the pattern of every binary operation puts Lin's value in its destination,
-as `SelTarget.Patterns` states it. Every pattern but division runs straight: its code before the
-last move `Computes` the value into `r11` or the destination's register, and `binDone_of` adds the
-move. `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` give `Computes` for their patterns.
+Every pattern of a binary operation but division runs straight: its code before the last move
+`Computes` the value, which `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` show.
 -/
 
 @[expose] public section
@@ -36,8 +34,7 @@ theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs .rsp =
 theorem pieceAt_self (code : List Instr) : SelTarget.PieceAt code code 0 :=
   fun i h => by rw [Nat.zero_add]; exact List.getElem?_eq_getElem h
 
-/-- **A pattern whose code before its last move computes the value puts it in the destination**,
-running in `stepCode` over its own code as straight code does. -/
+/-- **A pattern whose code before its last move computes the value runs**, as `BinDone` says. -/
 theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
@@ -50,8 +47,7 @@ theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pr
 
 /-! ## Operations that run straight -/
 
-/-- The operands of a binary operation as selection accepts them, holding their words. This is
-proof-only evidence. -/
+/-- Accepted operands holding their words. This is proof-only evidence. -/
 structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
     (state : MachState) : Prop where
   /-- the left operand is an allocatable register, a spill slot or an immediate -/
@@ -63,8 +59,7 @@ structure Operands (ctx : SelCtx) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVe
   /-- the right operand holds `y` -/
   rhsHeld : target.srcValue state (ctx.src rhs) = some y
 
-/-- **The ALU pattern** computes in the destination's register when the right operand does not
-read it, and otherwise in `r11`. -/
+/-- **The ALU pattern** computes in the destination's register, or in `r11` when `rhs` reads it. -/
 theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {aluOp : AluOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
@@ -110,9 +105,8 @@ theorem bin_alu {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
     · simpa [selectAlu, Backend.SelCtx.spot, reads] using withTarget d dOk.2.1 dOk.1
         (fun r e same => by subst same; simp [e, Src.reads] at reads) (.inr rfl)
 
-/-- Code that writes `r10`, `r11`, the destination's register, registers the pattern need not give
-back and registers it gave back, but neither `rsp` nor memory other than `words`, writes as a
-pattern may. A register the pattern need not give back is dead after it or is its destination. -/
+/-- Code that writes scratch registers, the destination's, registers it need not or did give back,
+and no memory but `words`, writes as a pattern may. -/
 theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     {regs : List Reg} {words : List Nat} (writes : target.Writes regs words state mid)
     (notRsp : Reg.rsp ∉ regs)
@@ -122,8 +116,8 @@ theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
     target.PatDone ctx pc base dst state mid := by
   refine ⟨regs, words, writes, notRsp, fun r hr => ?_, wordOk⟩
   rcases which r hr with rfl | rfl | rfl | ⟨keep, callee⟩ | same
-  · exact .inr (.inl r10_scratch)
-  · exact .inr (.inl r11_scratch)
+  · exact .inr (.inl r10_r11_scratch.1)
+  · exact .inr (.inl r10_r11_scratch.2)
   · exact .inl (List.mem_singleton_self _)
   · unfold Backend.SelCtx.keeps at keep
     cases h : ctx.live.liveAfterAt pc (ctx.regNum r)
@@ -187,9 +181,7 @@ theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
   simp only [run_cons, exec_aluInstr .cmp _ _ mid.rip lhsReg rhsOp, cmpNone, Option.bind_some]
   simp [execPlain, flagged, evals]
 
-/-- **The shift patterns**: by an immediate count, or by `cl`, keeping `rcx` in `r10` meanwhile
-when it is needed afterwards. The count `shl r, cl` uses, the low byte of `rcx` modulo 64, is the
-count modulo 64, and the shift computes Lin's. -/
+/-- **The shift patterns**, by an immediate or by `cl`, keeping a live `rcx` in `r10`. -/
 theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {sop : ShiftOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
