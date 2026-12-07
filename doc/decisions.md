@@ -461,6 +461,77 @@ do what a C compiler would do, and preserve modularity.
   meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
   form too.
 
+- `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
+  symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
+  thousands of lines a module should hold. Synthetic modules of functions over two words, written by
+  `scripts/bench/gen.py` and timed by `scripts/bench/elaborate.sh` with the plugin loaded as
+  `lake build` elaborates a module, give these costs for one `mp def`:
+
+  | body | `mp def` | `denote_eq` tactic | `denote_eq` kernel check in `checkSealed` |
+  |---|---|---|---|
+  | 5 wrapping statements | 6.2 s | 1.0 s | 3.2 s |
+  | 10 wrapping statements | 7.7 s | 1.7 s | 3.7 s |
+  | 20 wrapping statements | 10 s | fails: the last step cannot close the encodings | |
+  | 1 `if` with assignments | 4.8 s | 0.8 s | 2.2 s |
+  | 2 sequential `if`s | 7.3 s | 3.0 s | 2.2 s |
+  | 5 sequential `if`s | 69 s | out of heartbeats | |
+  | loop of 8 iterations, 3 statements | 66 s | out of heartbeats | |
+
+  The evaluation splits each `if` into both paths for the rest of the body, so its cost doubles
+  with every `if` in sequence, and its proofs are large enough that the kernel's check costs more
+  than the tactic. A module of 100 lines, eight functions of which two loop, took 145 s, and the
+  two loops failed; at that rate a module of 1,000 lines takes about 25 minutes. Beside `denote_eq`, the
+  kernel's check of `f.safe`, which reduces the interval analysis with `decide`, costs 1 to 3 s,
+  and `f.cost_le` 0.5 s.
+- The translation follows the design's own account of the normal form, which is derived by
+  partially evaluating a denotation. A typed term of the body, an inductive in Lean outside the
+  elaborator, gets two meanings: its erasure, which is the Core term `f.core`, and a typed
+  denotation into Lean values in the `Option` monad, whose partial evaluation is the normal form
+  `f`. One theorem, proved once by induction on typed terms, says that where the denotation gives a
+  result, the Core meaning of the erasure gives its encoding, for every environment in which each
+  callee agrees with its own normal form. A call is a node that names the callee's normal form as
+  a constant and reads it only through the callee's recorded `g.Agrees`, so the theorem's premises
+  are the function's own callees' agreements, as `f.DenoteEq` has them now. `f.denote_eq` is that
+  theorem at the function's typed term, with `f.core` equal to the erasure and `f` equal to the
+  denotation by `rfl`, which the kernel checks by unfolding the definitions of the translation
+  alone. The statements of `f.DenoteEq`, `f.Agrees`, `f.coreSpec` and everything that reads them
+  keep their meaning, and `checkSealed` judges the new proofs as it judges the old.
+- The denotation is written in continuation-passing style, and a statement after an `if` runs
+  once, on the state the `if` leaves, through a bind. Monad laws hold only up to propositional
+  equality, so a denotation written directly gives left-nested binds that no `rfl` equates with the
+  right-nested normal form, and a continuation copied into both branches doubles the normal form
+  with each `if`. The normal form therefore changes shape: after an `if` that assigns, the
+  assigned variables are bound once from the `if`'s result, which `vcgen` reads as it reads a
+  `do` block. A prototype, `scripts/bench/proto.py`, writes a denotation of straight-line code
+  and `if`s over words with normal forms in that shape, and its modules check the equation of
+  each `f` with the denotation by a kernel `rfl` in these times per function:
+
+  | body | straight-line | with an `if` every fourth statement |
+  |---|---|---|
+  | 10 statements | 0.03 s | 0.1 s |
+  | 40 statements | 0.15 s | 0.3 s |
+  | 160 statements | 0.7 s | 1.3 s |
+  | 640 statements | 3.6 s | 9 s |
+
+  The elaborator's own `rfl` timed out on the version with `if`s, because its unifier unfolds
+  decidability instances where the kernel does not, so the translation assigns `Eq.refl` and
+  leaves the check to the kernel, as `checkSealed` and the declaration do in any case. The theorem
+  itself was not built in the prototype, so these times leave out its instantiation, which is one
+  application and two such checks.
+- The expected gain is that `denote_eq` costs about as much as elaborating the normal form, under
+  a second for a function of 40 lines with `if`s and linear in its length, against 4 to 70 s now
+  and failure past about 15 statements or 5 `if`s. Loops reuse `Loop.run` and
+  `Loop.eval_agrees`, and effectful calls reuse `Effect.call` and `Effect.call_some`, as nodes of
+  the typed term. The risks are these: the values of user structures, enums, arrays, references,
+  ghost data, type indices and generic parameters need nodes that carry the Lean projection or
+  constructor and the lemma relating it to its Core value, which `deriving Data` would generate;
+  the typed denotation computes Lean types from type codes, which `simp` must never be asked to see
+  through, so no proof about a program unfolds it; the changed shape of the normal form may break
+  the hand proofs of `mp prove` in the examples; and `f.safe` and `f.cost_le` keep their own
+  kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
+  reflective check of the same analysis would cut. Until the translation covers a construct,
+  `mp_eval` stays its proof.
+
 ## Effects and traces
 
 - `Millipede/Meta/Effect.lean` and `Millipede/Meta/Trace.lean` are listed in
