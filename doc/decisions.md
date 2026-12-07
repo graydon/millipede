@@ -1030,3 +1030,17 @@ do what a C compiler would do, and preserve modularity.
 - The runtime's functions are trusted code until `X64.RuntimeCall.Statement` is proved. A call of
   the runtime counts as a call of C in `Driver.bounds`, as a call of libSystem does on macOS.
   `scripts/test-pe.sh` runs the executables Millipede and `lld-link` give under wine.
+- A reference bound with `let r := &mut p` is a known gap of `Millipede/Meta`. `let r := …` makes
+  `r` immutable, so a write through it is refused by Lean's own check, and `swap r …` finds `r`
+  typed as a value and not a reference. With `let mut r := &mut x`, `swap (&mut r) (&mut y)`
+  reaches the normal form as an update of the variable `r`, because `nfCallResult` (`Normal.lean`)
+  writes the callee's final value back to the root of the borrowed place, and `r`'s root is `r`,
+  not `x`. So `denote_eq` is not proved, and the Core term, which borrows the reference
+  variable itself, fails `Core.Fn.check`, so `safe` is not proved either.
+  `Millipede/Tests/MetaRefLet.lean` keeps the repro with the errors dropped. The fix plan: treat
+  a `let` of a reference as a place alias, as accessors are (`Pl.instantiate` in `Place.lean`), so
+  that `Check.lean` substitutes the borrowed place for every use of `r` (`r` as an argument
+  becomes `&mut p`, `r := v` and `r.f := v` become writes to `p`) and emits no Core binding for
+  `r`. The borrow checker then sees the uses of `p`, as it does for accessors. It needs the
+  substitution in the places of `checkPlace`, the argument case of calls, and the loop
+  variables' updates, so it is more than a local change.

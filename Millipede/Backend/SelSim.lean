@@ -8,7 +8,7 @@ public import Millipede.Backend.SelTarget
 A machine state agrees with a Lin state, `SelTarget.Agrees`, when every live location holds its
 Lin word in its spot, Lin's memory is a view of the machine's that hides the private part of the
 frame `FrameAt` places, and the saved area holds what the prologue left there. `selectEntry`,
-`selectStep`, `select_call` and `selectReturn` prove that the patterns keep agreement.
+`selectStep`, `call_pattern` and `selectReturn` prove that the patterns keep agreement.
 -/
 
 @[expose] public section
