@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.SelPatterns
 public import Millipede.Target.RV64.RoundTripReloc
 public import Millipede.Backend.FixedAsmRuns
 
@@ -31,23 +31,6 @@ open Millipede.Backend
 /-- Whether a function's branches are long: the assembler's choice for a function of 4 KiB or
 more. -/
 def asmLong (instrs : List Instr) : Bool := 4096 ≤ ((fixedAsm false).offsets instrs 0).getLastD 0
-
-/-- Setting a register keeps the next address. -/
-@[simp] theorem setReg_pc (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).pc = state.pc := by unfold MachState.setReg; split <;> rfl
-
-/-- Setting a register keeps the events. -/
-@[simp] theorem setReg_world (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).world = state.world := by unfold MachState.setReg; split <;> rfl
-
-/-- Setting a register keeps the memory. -/
-@[simp] theorem setReg_mem (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).mem = state.mem := by unfold MachState.setReg; split <;> rfl
-
-/-- Setting a register keeps the exit status. -/
-@[simp] theorem setReg_exitStatus (state : MachState) (reg : Reg) (value : BitVec 64) :
-    (state.setReg reg value).exitStatus = state.exitStatus := by
-  unfold MachState.setReg; split <;> rfl
 
 /-- Setting a register other than `zero` sets it, and setting `zero` sets nothing. -/
 @[simp] theorem setReg_regs (state : MachState) (reg : Reg) (value : BitVec 64) :
@@ -375,27 +358,20 @@ theorem regConv_saved (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scrat
   cases r <;> decide
 
 /-- **RISC-V's machine and registers obey the laws selection needs.** -/
-theorem laws : target.Laws where
-  pc_withPc _ _ := rfl
-  regs_withPc _ _ := rfl
-  mem_withPc _ _ := rfl
-  undef_withPc _ _ := rfl
-  world_withPc _ _ := rfl
-  exitStatus_withPc _ _ := rfl
-  withPc_withPc _ _ _ := rfl
-  withPc_pc _ := rfl
-  exec_withPc state addr instr hctl :=
-    (execBasic_withPc (state : MachState) addr addr instr).trans
+theorem laws : target.Laws := by
+  constructor
+  case exec_withPc =>
+    exact fun state addr instr hctl => (execBasic_withPc (state : MachState) addr addr instr).trans
       (execBasic_next _ _ _ _ (by rintro rfl; simp [target] at hctl))
-  retAt_withPc _ _ _ := Iff.rfl
-  trapReady_withPc _ _ _ := Iff.rfl
-  branch_withPc instr holds l state addr h := by
+  case branch_withPc =>
+    intro instr holds l state addr h
     cases instr <;> simp [target] at h
     obtain ⟨rfl, -⟩ := h
     rfl
-  exec_exitStatus _ _ _ h := (execBasic_kept h).1
-  exec_kept _ _ _ h := (execBasic_kept h).2
-  step_kept env state next h := by
+  case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).1
+  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2
+  case step_kept =>
+    intro env state next h
     change step env state = some next at h
     simp only [step, Option.bind_eq_bind] at h
     split at h
@@ -421,41 +397,19 @@ theorem laws : target.Laws where
     | jalRel rd offset =>
       simp only [exec] at hexec
       cases hexec
-      exact (setReg_mem (state : MachState) rd _).symm ▸ ⟨rfl, fun _ _ => rfl⟩
-  assembledRuns := assembledRuns
-  offset_zero _ _ h := FixedAsm.offset_zero h
-  call_symbol placement instrs asm _ i sym h hpatch hget :=
-    FixedAsm.reloc_symbol (fixedAsm_sound _) h hpatch hget (reloc := ⟨asm.offsets.getD i 0, sym, .jal, 0⟩) rfl
-  regNum_inj r r' h := by
-    change Reg.num r = Reg.num r' at h
+      exact (MachState.setReg_mem (state : MachState) rd _).symm ▸ ⟨rfl, fun _ _ => rfl⟩
+  case assembledRuns => exact assembledRuns
+  case offset_zero => exact fun _ _ h => FixedAsm.offset_zero h
+  case call_symbol =>
+    exact fun placement instrs asm _ i sym h hpatch hget => FixedAsm.reloc_symbol
+      (fixedAsm_sound _) h hpatch hget (reloc := ⟨asm.offsets.getD i 0, sym, .jal, 0⟩) rfl
+  case regNum_inj =>
+    intro r r' h
     exact (Reg.ofNum_num r).symm.trans ((congrArg Reg.ofNum h).trans (Reg.ofNum_num r'))
-  regNum_lt r := by cases r <;> decide
-  sp_reserved := by decide
-  fp_reserved := by decide
-  fp_ne_sp := by decide
-  allocatable_ok := by decide
-  saved_ok := regConv_saved
-  args_ok := by decide
-  results_ok := by decide
-  saveOrder_ok := by decide
-  saveOrder_nodup := by decide
-  args_nodup := by decide
-  results_nodup := by decide
-  calleeSaved_ok := by decide
-  temp_scratch := by decide
-  resultScratch_scratch := by decide
-  moveScratch_scratch := by decide
-  temp_ne_moveScratch := by decide
-  resultScratch_kept := .inl rfl
-  frameConv_calleeSaved := rfl
-  frameConv_argRegCount := rfl
-  frameConv_saves := rfl
-  frameConv_syscall _ _ := rfl
-  ctl_label _ := rfl
-  ctl_jmp _ := rfl
-  ctl_call _ := rfl
-  ctl_trap := rfl
-  ctl_ret := rfl
+  case regNum_lt => intro r; cases r <;> decide
+  case saved_ok => exact regConv_saved
+  case resultScratch_kept => exact .inl rfl
+  all_goals first | (intros; rfl) | decide
 
 /-! ## The machine steps of selection's patterns -/
 
