@@ -38,51 +38,26 @@ theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope
     all_goals first | (obtain ⟨rfl, -⟩ := lowered; rfl) | (obtain ⟨_, _, -, rfl, -⟩ := lowered; rfl)
   | .field base k, a, a', r, t, lowered, typed => by
     simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
-    | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
+    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
+    simp only [Check.placeTy, Check.placeWritable.placeTy, except_bind_ok] at typed
+    obtain ⟨t₁, tb, typed⟩ := typed
+    obtain rfl := resolvePlace_ty agrees base baseOk tb
     cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
     rename_i fields _ _ _
     cases hg : fields.get? k <;> cases ho : (fields.fieldOffsets scope.width)[k]? <;>
-      simp_all [pure, Except.pure]
-    obtain ⟨rfl, -⟩ := rest; rfl
-  | .index base i, a, a', r, t, lowered, typed => by
+      simp only [hg, ho, M.refuse_ok, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq]
+        at rest typed
+    obtain ⟨rfl, -⟩ := rest; exact typed
+  | .index base _, a, a', r, t, lowered, typed | .deref base, a, a', r, t, lowered, typed => by
     simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, _, a₂, -, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases e : Check.expectAtom ctx i .usize "an index" with
-    | error => simp [e] at typed
-    | ok =>
-    simp only [e] at typed
+    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
+    simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
     cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
+    | error => simp [tb, except_bind_ok] at typed
     | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    all_goals simp only [M.bind_ok, tb, pure, Except.pure, Except.ok.injEq] at rest typed
-    all_goals obtain ⟨_, _, _, rfl, -⟩ := rest; exact typed
-  | .deref base, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
-    | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    all_goals simp only [M.bind_ok, freshSlot_ok, tb, pure, Except.pure,
-      Except.ok.injEq] at rest typed
-    · obtain ⟨rfl, -⟩ := rest; exact typed
-    · obtain ⟨_, _, -, rfl, -⟩ := rest; exact typed
+    obtain rfl := resolvePlace_ty agrees base baseOk tb
+    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest <;>
+      simp_all [M.bind_ok, StateT.pure, freshSlot_ok, pure, Except.pure, except_bind_ok] <;> grind
 
 /-- How the checker saw an assignment: its place may be written and has a type that holds no
 reference, its right side has that type or never finishes normally, and the assignment's value
