@@ -1,0 +1,182 @@
+module
+
+public import Millipede.Meta.Refine
+
+/-!
+# Slices and cursors in normal forms
+
+A slice views a run of consecutive elements of an array, and the normal form reads it as a
+`Slice α`, the list of the elements it views, which has at most `sizeMax` of them because every
+slice is cut from an array of a size the program knows. The slice of a parameter is passed as
+its elements, which is how Core passes it, so a function's normal form is about the list and
+never about where the elements sit. An exclusive slice parameter becomes an `Arr α s.len` in
+the body, so its final value keeps the length the caller lent, and the caller writes it back into
+the array it was cut from with `Op.splice`.
+
+A cursor is a slice and a window into it that only narrows. The window is a `Window lo₀ hi₀`, two
+sizes `lo ≤ hi` that stay between the bounds `lo₀` and `hi₀`, which are ghost data, so a window
+of a cursor over a slice `d` has the type `Window 0 d.len`. A function that takes a cursor
+gives its window back as a `Window c.lo c.hi`, so its type says that the window after the call
+lies inside the window before it.
+
+Each partial operation of `Op` here is tagged `@[spec]`, as those of `Millipede.Op` are, and has an
+`_eq_some` lemma that the proof of `f.denote_eq` reads it with. `Window.mk?` unfolds to
+`Op.ghost`, as the checked constructor of a structure with ghost data does.
+-/
+
+@[expose] public section
+
+namespace Millipede
+
+/-- `sizeMax` as its numeral, which `grind` reads the bounds of slices and windows with. -/
+@[grind =] theorem sizeMax_eq : sizeMax = 4294967295 := rfl
+
+/-- The elements a slice views, at most `sizeMax` of them. This is data, with the bound as a
+proof. -/
+structure Slice (α : Type) where
+  /-- the elements, in order -/
+  toList : List α
+  /-- a slice has no more elements than a size counts -/
+  bounded : toList.length ≤ sizeMax
+
+attribute [grind! .] Slice.bounded
+
+namespace Slice
+
+/-- The number of elements, `s.len` in a body. -/
+abbrev len {α : Type} (s : Slice α) : Nat := s.toList.length
+
+instance {α : Type} : GetElem (Slice α) Nat α fun s i => i < s.len where
+  getElem s i h := s.toList[i]
+
+@[simp] theorem getElem_eq {α : Type} (s : Slice α) (i : Nat) (h : i < s.len) :
+    s[i] = s.toList[i] := rfl
+
+/-- The elements of an exclusive slice parameter as the array the body writes. -/
+def toVector {α : Type} (s : Slice α) : Arr α s.len := ⟨s.toList.toArray, by simp⟩
+
+@[simp] theorem toList_toVector {α : Type} (s : Slice α) : s.toVector.toList = s.toList := by
+  simp [toVector, Vector.toList]
+
+end Slice
+
+/-- A slice stands for Core's slice type and passes its elements, as Core passes a slice. -/
+instance {α : Type} [Data α] : Data (Slice α) :=
+  ⟨.slice false (Data.ty α), fun s => .agg (s.toList.map Data.toVal)⟩
+
+@[simp] theorem Data.toVal_slice {α : Type} [Data α] (s : Slice α) :
+    Data.toVal s = .agg (s.toList.map Data.toVal) := (rfl)
+
+/-- The window of a cursor: the sizes `lo ≤ hi`, which stay between `lo₀` and `hi₀`. This is
+data, the two sizes, with their bounds as a proof. -/
+structure Window (lo₀ hi₀ : Nat) where
+  /-- the first element of the window -/
+  lo : usize
+  /-- the end of the window, one past its last element -/
+  hi : usize
+  /-- the window lies between its bounds, which are sizes -/
+  inside : lo₀ ≤ lo ∧ lo ≤ hi ∧ hi ≤ hi₀ ∧ hi₀ ≤ sizeMax
+
+attribute [grind! .] Window.inside
+
+/-- A window is laid out as a structure of its two sizes. -/
+instance {lo₀ hi₀ : Nat} : Data (Window lo₀ hi₀) :=
+  ⟨.struct (Core.TyList.ofList [Data.ty usize, Data.ty usize]) false,
+    fun w => .agg [Data.toVal w.lo, Data.toVal w.hi]⟩
+
+@[simp] theorem Data.toVal_window {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) :
+    Data.toVal w = .agg [.usize w.lo, .usize w.hi] := (rfl)
+
+/-- The window `lo...<hi` between `lo₀` and `hi₀`, defined when it lies between them. -/
+@[reducible, spec] def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
+  Op.ghost _ fun h => pure ⟨lo, hi, h⟩
+
+/-- A window as the bounds of the windows it narrows to, which a function that takes a cursor
+starts from. -/
+def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
+  ⟨w.lo, w.hi, by grind⟩
+
+@[simp, grind =] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
+@[simp, grind =] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
+
+/-- The elements of `d` that a window over it views. -/
+abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
+  (d.toList.drop w.lo).take (w.hi - w.lo)
+
+/-- Core passes all of a slice as the first `l.length` of its encoded elements, which are all of
+them. -/
+@[simp] theorem take_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).take l.length = l.map f := List.take_of_length_le (by simp)
+
+/-- Core writes the final value of all of a slice back before the elements from `l.length`, of
+which there are none. -/
+@[simp] theorem drop_length_map {α β : Type} (f : α → β) (l : List α) :
+    (l.map f).drop l.length = [] := List.drop_of_length_le (by simp)
+
+namespace Op
+
+/-- The elements `lo...<hi` of a list of at most `sizeMax`, which are at most `sizeMax`. -/
+theorem slice_bounded {α : Type} {l : List α} {lo hi : usize} (h : l.length ≤ sizeMax) :
+    ((l.drop lo).take (hi - lo)).length ≤ sizeMax := by
+  simp; grind
+
+/-- `&s[lo...<hi]` of a slice, defined when `lo ≤ hi ≤ s.len`. -/
+@[spec] def slice {α : Type} (s : Slice α) (lo hi : usize) : Option (Slice α) :=
+  if lo ≤ hi ∧ hi ≤ s.len then pure ⟨(s.toList.drop lo).take (hi - lo), slice_bounded s.bounded⟩
+  else throw ()
+
+/-- `&a[lo...<hi]` of an array, defined when `lo ≤ hi ≤ n` and `n` is a size. -/
+@[spec] def sliceArr {α : Type} {n : Nat} (a : Arr α n) (lo hi : usize) : Option (Slice α) :=
+  if h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax then
+    pure ⟨(a.toList.drop lo).take (hi - lo), slice_bounded (by simp; omega)⟩
+  else throw ()
+
+/-- `s[i]` of a slice, defined when `i < s.len`. -/
+@[spec] def sidx {α : Type} (s : Slice α) (i : usize) : Option α :=
+  if h : i < s.len then pure s[i] else throw ()
+
+/-- The array `a` holds `lo` elements, then `m`, then the elements from `hi`, when `m = hi - lo`. -/
+theorem splice_size {α : Type} {n m : Nat} {a : Arr α n} {lo hi : usize} {new : Arr α m}
+    (h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo) :
+    (a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray.size = n := by
+  simp; grind
+
+/-- The array `a` with the elements `lo...<hi` replaced by `new`, the final value of an exclusive
+slice `&mut a[lo...<hi]` that a call gives back, defined when `new` has `hi - lo` elements. -/
+@[spec] def splice {α : Type} {n m : Nat} (a : Arr α n) (lo hi : usize) (new : Arr α m) :
+    Option (Arr α n) :=
+  if h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo then
+    pure ⟨(a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray, splice_size h⟩
+  else throw ()
+
+theorem slice_eq_some {α : Type} {s c : Slice α} {lo hi : usize} :
+    slice s lo hi = some c ↔ (lo ≤ hi ∧ hi ≤ s.len) ∧
+      (⟨(s.toList.drop lo).take (hi - lo), slice_bounded s.bounded⟩ : Slice α) = c := by
+  unfold slice
+  by_cases h : lo ≤ hi ∧ hi ≤ s.len <;> simp [h, throw, throwThe, MonadExceptOf.throw]
+
+theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice α} {lo hi : usize} :
+    sliceArr a lo hi = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax,
+      (⟨(a.toList.drop lo).take (hi - lo), slice_bounded (by simp; omega)⟩ : Slice α) = c := by
+  unfold sliceArr
+  by_cases h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax <;> simp [h, throw, throwThe, MonadExceptOf.throw]
+
+/-- A read of a slice gives `c` when the list holds `c` at the index, stated with `getElem?` so that
+the fact names no proof of the bound, and `simp` reads the index of a slice of a slice as an index
+of the list it was cut from. -/
+theorem sidx_eq_some {α : Type} {s : Slice α} {i : usize} {c : α} :
+    sidx s i = some c ↔ s.toList[i]? = some c := by
+  unfold sidx
+  by_cases h : i < s.len <;> simp_all [throw, throwThe, MonadExceptOf.throw, Slice.len]
+  exact fun h' => absurd h' (Nat.not_lt.mpr h)
+
+theorem splice_eq_some {α : Type} {n m : Nat} {a c : Arr α n} {lo hi : usize} {new : Arr α m} :
+    splice a lo hi new = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo,
+      (⟨(a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray, splice_size h⟩ :
+        Arr α n) = c := by
+  unfold splice
+  by_cases h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo <;> simp [h, throw, throwThe, MonadExceptOf.throw]
+
+end Op
+
+end Millipede

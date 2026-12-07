@@ -3,9 +3,10 @@
 # Upper.lean and Http.lean and the arenas Millipede/Lib/Bump.lean and Pool.lean, each of which
 # ends with `mp unit` and so is compiled alone. A Lean file that imports them writes each
 # module's object with `mp emit` and links the reactors `upper` and `http` with Millipede's
-# linker through `mp build`. The script links the objects of Basic and the arenas with the C
-# harness scripts/examples/harness.c, which calls each function through the C calling
-# convention, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
+# linker through `mp build`. The script links the objects of Basic, of the cursor parsers of
+# CursorA.lean and CursorB.lean and of the arenas with the C harness scripts/examples/harness.c,
+# which calls each function through the C calling convention, a cursor as a pointer, a length
+# and a pointer to its window, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
 # input of scripts/examples/upper and scripts/examples/http. The reactor `capUpper` of
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
@@ -17,7 +18,8 @@
 # in lower case, under the symbols of the right functions. The script makes those symbols weak
 # in the objects of Basic and Upper and links them with the object of Seeded, so the calls reach
 # the seeded functions, and the comparison must fail on the corpus of `kindOf` and on the input
-# `mixed` of `upper`. The script fails if a seeded bug goes unnoticed.
+# `mixed` of `upper`. The script fails if a seeded bug goes unnoticed. The corpus `cursor` caught
+# the seeded bug of `skipSpaces` skipping `!` where it should skip spaces.
 #
 # The compiled code of a module, its .ir file, is loaded by every module that imports it with
 # `meta import`, so it must hold no body either. The script checks that the .ir file of every
@@ -41,8 +43,11 @@ cat >"$work/emit.lean" <<EOF
 import Millipede.Examples.Basic
 import Millipede.Examples.Http
 import Millipede.Examples.CapUpper
+import Millipede.Examples.CursorB
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
+mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
+mp emit Millipede.Examples.CursorB "$clean/examples/cursorb.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"

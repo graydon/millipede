@@ -63,6 +63,49 @@ def pool(ops):
     return " ".join(map(str, out))
 
 
+def cursor(n, *rest):
+    data = [b % 256 for b in (list(rest) + [0] * 16)[:16]]
+
+    def skip(pos, end):
+        for _ in range(16):
+            if pos == end or data[pos] != 32:
+                break
+            pos += 1
+        return pos
+
+    def digit(pos, end):
+        if pos == end or not 48 <= data[pos] <= 57:
+            return 10, pos
+        return data[pos] - 48, pos + 1
+
+    def number(pos, end):
+        value = 0
+        for _ in range(4):
+            d, pos = digit(pos, end)
+            if d == 10:
+                break
+            value = (value * 10 + d) % WORD
+        return value, pos
+
+    def record(pos, end):
+        if pos == end:
+            return 0, pos
+        length, pos = data[pos], pos + 1
+        if end - pos < length:
+            return 0, pos
+        return sum(data[pos:pos + length]) % WORD, pos + length
+
+    x, pos = number(skip(0, 16), 16)
+    y, _ = number(skip(pos, 16), 16)
+    a, pos = record(0, 16)
+    b, _ = record(pos, 16)
+    hi, pos = digit(0, 16)
+    lo, _ = digit(pos, 16)
+    n = min(n, 16)
+    r, pos = number(0, n)
+    return f"{(x + y) % WORD} {(a + b) % WORD} {hi * 10 + lo} {r} {pos} {n}"
+
+
 def upper(data):
     out = bytes(b - 32 if 97 <= b <= 122 else b for b in data)
     return out, data.count(b"\n") % 256
@@ -88,6 +131,7 @@ CALLS = {
     "checksum": checksum,
     "isqrt": lambda xs: math.isqrt(xs[0]),
     "countAbove": lambda xs: count_above(*xs),
+    "cursor": lambda xs: cursor(*xs),
     "bump": bump,
     "pool": pool,
 }

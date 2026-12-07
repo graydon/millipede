@@ -31,6 +31,7 @@ an `mp def` an accessor, and the form of an accessor's body. -/
 partial def isRefResult (stx : Term) : Bool :=
   match stx with
   | `(($t)) => isRefResult t
+  | `(&[$_]) | `(&mut [$_]) => false
   | `(&mut $_) | `(&$_) => true
   | _ => false
 

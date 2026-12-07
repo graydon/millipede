@@ -132,9 +132,10 @@ defines or that a unit declares, a root whose starting value is not written as z
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
 fields.
 
-`Core.Exp.loop` takes its static bound `limit` as a number, so it cannot express a loop bounded
-by the runtime length of a slice, which DESIGN.md allows. Cost bounds linear in the size of an
-input are blocked for the same reason.
+`Core.Exp.loop` takes its static bound `limit` as a number, so a loop over the elements of a
+slice, bounded by the slice's length at run time, has `sizeMax` as its static bound and a cost
+bound that is a multiple of `sizeMax`. Cost bounds linear in the size of an input are blocked for
+the same reason.
 
 A generic function is compiled once for each instance a program calls, by
 `Millipede.Driver.withInstances` at the link, from the body the unit of its module holds, and

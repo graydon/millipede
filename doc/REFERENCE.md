@@ -480,8 +480,8 @@ and `x` is not in scope after the loop.
 
 Some forms of Lean's `do` notation are not part of Millipede, and each is refused with a message at
 its position. They are `while` and `repeat`, `try`, `←`, `unless`, `let … | …`, `if let`,
-`if h : c`, a nested `do` block, a `for` over anything but a range or an array, `for h : x in`, and
-the clauses `invariant` and `decreasing` of a loop. The message for a loop without a bound is "a
+`if h : c`, a nested `do` block, a `for` over anything but a range or the elements of an array or
+a slice, `for h : x in`, and the clauses `invariant` and `decreasing` of a loop. The message for a loop without a bound is "a
 `while` or `repeat` loop is not part of Millipede, because every loop has a bound known before the
 program runs; write `for i in lo...<hi`".
 
@@ -538,6 +538,102 @@ function and give a variable as a number counted back from the most recently bou
 The elaborator accepts a reference bound with `let r := &mut p`, but a reference bound this way
 cannot yet be passed on to a call or written through, so a body makes its references as arguments
 of calls.
+
+### Slices
+
+A slice is a reference to a run of consecutive elements of an array, whose length may be known only
+at run time. The type `&[T]` is a shared slice of elements of type `T` and `&mut [T]` an exclusive
+one. The slice `&a[lo...<hi]` of an array or slice place `a` holds the elements from `lo` up to but
+not including `hi`, with the obligation `lo ≤ hi ≤ n` for the length `n` of `a`, and the exclusive
+slice `&mut a[lo...<hi]` is cut only from a mutable array or an exclusive slice. The length of a slice `s` is `s.len`, its elements are `s[i]`, with the obligation
+`i < s.len`, and an exclusive slice's elements are assigned with `s[i] := v`. The following
+functions of `Tests/MetaSlice.lean` read a slice parameter, pass a slice of an array, and write an
+exclusive slice:
+
+```lean
+mp def first (s : &[UInt64]) requires 0 < s.len : UInt64 := s[0]
+
+mp def middle (a : Arr UInt64 4) : UInt64 := first (&a[1...<3])
+
+mp def setFirst (s : &mut [UInt64]) (v : UInt64) requires 0 < s.len : Unit := do
+  s[0] := v
+
+mp def setMiddle (a : &mut Arr UInt64 4) : Unit := setFirst (&mut a[2...<4]) 7
+```
+
+A call passes a slice as a pointer and a length. An array lent with `&a` or `&mut a`, or a slice,
+passed where a slice of the same kind or a shared one is expected is the slice of all of it. A shared slice may be bound with
+`let s := &a[lo...<hi]`, while an exclusive slice is only passed to a call, and the elaborator
+refuses `let` of one with "an exclusive slice is passed to a call and not bound by `let`". A slice
+cannot be assigned, stored or returned, and a function whose result is a slice is refused with "a
+slice is not returned, because it would outlive the array it views". While a slice of an array is
+live, a write of the array is refused by the borrow checker when the module is compiled, as for any
+other reference, and `mp def` does not prove the function's normal form, which reads the slice as a
+copy of its elements.
+
+A loop over the elements of a slice, `for x in s` or `for x in &mut s` of an exclusive slice `s`, is
+written as a loop over an array's elements, and its bound is the slice's length at run time.
+
+In the normal form a slice is a `Slice T`, the list `s.toList` of its elements, of which there are
+at most `sizeMax`, and `s.len` is the length of that list. An exclusive slice parameter `s` is an
+`Arr T s.len` in the body, so the final value that the function gives back has the length that the
+caller lent, and the caller writes it back into the elements it lent.
+
+### Cursors
+
+A cursor is a slice that a parser consumes from the front and the back, and it only narrows. The
+statement `let mut c := s.cursor` makes a cursor over an array or slice place `s`, and a function
+takes a cursor as a parameter `(c : &mut Cursor T)`, which a caller passes as `&mut c`. The window
+of `c` is the part of `s` it has not consumed, and the following forms read and narrow it:
+
+- `c.len` is the number of elements in the window;
+- `c[i]` is the element `i` of the window, with the obligation `i < c.len`, and `c.peek` is `c[0]`;
+- `c.rest` is the slice of the window;
+- `c.advance n` consumes `n` elements from the front, and `c.dropBack n` drops `n` from the back,
+  each with the obligation `n ≤ c.len`;
+- `let x := c.take n` binds the slice of the first `n` elements and consumes them.
+
+The following functions of `Examples/CursorA.lean` skip spaces and read a decimal digit, and
+`Examples/CursorB.lean` uses them to read a number of two digits. It sees them only through their
+declarations, so the bound of its result follows from the contract of `digit`:
+
+```lean
+mp def skipSpaces (c : &mut Cursor UInt8) : Unit := do
+  for _ in 0...<16 do
+    if c.len == 0 then break
+    if c.peek != 32 then break
+    c.advance 1
+
+mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
+  if c.len == 0 then return 10
+  let d := c.peek
+  if d < 48 || d > 57 then return 10
+  c.advance 1
+  (d - 48).toUInt64
+
+mp def twoDigits (buf : &(Arr UInt8 16)) ensures result ≤ 110 : UInt64 := do
+  let mut c := buf.cursor
+  let hi := digit (&mut c)
+  let lo := digit (&mut c)
+  hi * 10 + lo
+```
+
+A cursor `c` is two variables: the slice `c_data` it reads, and its window, a structure of the two
+sizes `c.lo ≤ c.hi`. The forms above read and assign only the window, and every slice they make is
+a slice of `c_data`, so a cursor needs no borrow that the slice does not already hold. A cursor
+parameter is the two parameters `c_data : &[T]` and `c`, an exclusive reference to the window, so
+the compiled code
+takes a pointer, a length and a pointer to the window, and `scripts/test-examples.sh` calls these
+functions from C that way. A cursor is never assigned whole, and `c := d` is refused with "a cursor
+only narrows, with `advance`, `dropBack` and `take`".
+
+In the normal form the window of a cursor over `c_data` is a `Window 0 c_data.len`, two sizes with
+the ghost bounds `0 ≤ c.lo ≤ c.hi ≤ c_data.len`, so a loop that narrows a cursor needs no
+invariant for them. A function that takes a cursor gives back its window as a `Window c.lo c.hi`,
+inside the window it was given, so the declaration of every such function says that the window
+only narrows. A contract names the bounds `c.lo` and `c.hi` of the window and those of the final
+window `c'`, as `skipOne` of `Tests/MetaSlice.lean` does, while a body reads a cursor only through
+the forms above.
 
 ### Accessors
 
@@ -947,8 +1043,6 @@ and a program whose `init` or `step` is unbounded has no step or stack bound.
 The design of the language includes the following forms, which the elaborator does not accept
 today:
 
-- slices `&a[lo...<hi]` of type `&[T; n]`, which the core language has and the elaborator refuses,
-  and with them cursors and loops bounded by a slice's length;
 - the double borrow `let (x, y) := &mut (a[i], a[j])` of two elements of one array;
 - the storage primitive `Slots T n`, whose cells may be empty, which the core language has;
 - the checked forms `a[i]?`, `a /? b` and `a %? b`, and a checked construction of a value with ghost

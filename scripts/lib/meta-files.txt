@@ -30,6 +30,8 @@ Millipede/Meta/Quantity.lean
 Millipede/Meta/Refine.lean
 Millipede/Meta/Registry.lean
 Millipede/Meta/Safe.lean
+Millipede/Meta/Slice.lean
+Millipede/Meta/SliceOps.lean
 Millipede/Meta/Trace.lean
 Millipede/Meta/Unit.lean
 Millipede/Meta/Units.lean

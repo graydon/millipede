@@ -146,6 +146,7 @@ partial def nfExp : Ex → MetaM NfTerm
     let ts := args.map (·.term) |>.toArray
     match ty with
     | .arr .. => return { term := ← `(#v[$ts,*]), action }
+    | .window _ => return .act (← nfWindow ts[0]! ts[1]!)
     | .pair .. => return { term := ← `(($(ts[0]!), $(ts[1]!))), action }
     | .struct head _ =>
       -- a value with ghost data is built by its checked constructor, at the type's indices
@@ -181,11 +182,24 @@ partial def nfExp : Ex → MetaM NfTerm
         return { term := ← `(($(mkCIdent ctor) $ts*)), action := args.any (·.action) }
     let p ← nfExp payload
     return { p with term := ← `(($(mkCIdent ctor) $p.term)) }
-  | .borrow _ p => nfRead p
+  | .borrow _ p => do
+    -- a cursor's window is lent at the type of the callee's window
+    if p.ty matches .window _ then
+      let w ← nfRead p
+      return .act (← nfWindow (← `(($w.term).lo)) (← `(($w.term).hi)))
+    nfRead p
   | .proj e _ fname _ => do
     let a ← nfExp e
     return { a with term := ← `(($a.term).$(mkIdent fname):ident) }
   | .replace .. => throwError "`replace` is the right side of a `let`"
+  | .slice _ p lo hi => do
+    let b ← nfRead p
+    return .act (← nfSlice p.ty b.term (← nfExp lo).term (← nfExp hi).term)
+  | .len p => do
+    let b ← nfRead p
+    return { b with term := ← nfLen p.ty b.term }
+  | .elem e i _ => do
+    return .act (← `((← Millipede.Op.sidx $((← nfExp e).term) $((← nfExp i).term))))
 
 /-- The normal form of reading a place. -/
 partial def nfRead : Pl → MetaM NfTerm
@@ -196,7 +210,8 @@ partial def nfRead : Pl → MetaM NfTerm
   | .index base i _ => do
     let b ← nfRead base
     let i ← nfExp i
-    return .act (← `((← Millipede.Op.idx $b.term $i.term)))
+    let op := nfIndexOp base.ty
+    return .act (← `((← $op:ident $b.term $i.term)))
   | .deref base _ => nfRead base
 
 end
@@ -247,7 +262,7 @@ def mkTuple (v : Term) (finals : Array Ident) : MetaM Term := do
 
 /-- The number of `&mut` parameters of a signature, which give back final values. -/
 def exclusiveCount (sig : Sig) : Nat :=
-  sig.params.countP fun | .ref true _ => true | _ => false
+  sig.params.countP fun | .ref true _ | .slice true _ => true | _ => false
 
 /-- Where a block's statements are: whether the block is in tail position, so that its value is
 the function's, the `&mut` parameters, whose final values the function gives back with its
@@ -278,6 +293,9 @@ partial def Ex.callees : Ex → List Name
   | .borrow _ p => p.callees
   | .proj e .. => e.callees
   | .replace p e => p.callees ++ e.callees
+  | .slice _ p lo hi => p.callees ++ lo.callees ++ hi.callees
+  | .len p => p.callees
+  | .elem e i _ => e.callees ++ i.callees
   | _ => []
 
 /-- The functions the indices of a place call. -/
@@ -302,7 +320,7 @@ partial def blockCallees (b : List St) : List Name :=
 
 /-- The roots of the places an expression lends with `&mut`, which a call may assign. -/
 partial def Ex.lent : Ex → List (Name × Nat)
-  | .borrow true p => [p.root]
+  | .borrow true p | .slice true p .. => [p.root]
   | .call _ _ _ args _ | .mk _ args => args.flatMap Ex.lent
   | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.lent ++ b.lent
   | .un _ _ _ a | .minLit a _ _ | .ctor _ _ _ a | .proj a .. => a.lent
@@ -412,8 +430,21 @@ partial def nfCallResult (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (args
   let mut out := #[]
   let mut j := 1
   for a in args do
-    if let .borrow true p := a then
-      let (root, v) ← nfUpdate p parts[j]!
+    -- an exclusive slice is spliced back into what it was cut from, and a cursor's window is
+    -- rebuilt at the type of the caller's
+    let written? ← match a with
+      | .borrow true p =>
+        if p.ty matches .window _ then
+          pure (some (p, ← nfWindow (← `(($(parts[j]!)).lo)) (← `(($(parts[j]!)).hi))))
+        else pure (some (p, parts[j]!))
+      | .slice true p lo hi => do
+        let b ← nfRead p
+        let spliced ← `((← Millipede.Op.splice $b.term $((← nfExp lo).term) $((← nfExp hi).term)
+          $(parts[j]!)))
+        pure (some (p, spliced))
+      | _ => pure none
+    if let some (p, final) := written? then
+      let (root, v) ← nfUpdate p final
       out := out.push (← `(doElem| $(mkIdent root):ident := $v))
       j := j + 1
   match x? with
@@ -436,7 +467,7 @@ partial def nfEffectCall (ctx : NfCtx) (x? : Option (Name × MTy × Bool)) (fn :
   let some decl := findFn? (← getEnv) fn | throwError "`{fn}` is not a Millipede function"
   let vals ← args.toArray.mapM fun a => do `(Millipede.Data.toVal $((← nfExp a).term))
   -- what the callee gives back: its result and the final values of its `&mut` parameters
-  let finals := decl.params.filterMap fun | (_, .ref true t) => some t | _ => none
+  let finals := (finalsOf decl.params).map (·.2)
   let tys ← (decl.result :: finals).toArray.mapM (·.lean)
   let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => `($t × $acc)
   let b := mkIdent `__mp_b

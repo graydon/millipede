@@ -41,3 +41,4 @@ public import Millipede.Tests.A64Syscall
 public import Millipede.Tests.MetaPlaceA
 public import Millipede.Tests.MetaRefLet
 public import Millipede.Tests.MetaPlace
+public import Millipede.Tests.MetaSlice

@@ -88,6 +88,13 @@ inductive MTy where
   | ref (exclusive : Bool) (target : MTy)
   /-- type parameter `idx` of the generic function being defined, named `name` in Lean -/
   | param (name : Name) (idx : Nat)
+  /-- `&[T]` or `&mut [T]`, a slice of elements of type `elem` -/
+  | slice (exclusive : Bool) (elem : MTy)
+  /-- the window of a cursor over the slice variable `data`, a structure of two sizes -/
+  | window (data : Name)
+  /-- the final value of the exclusive slice or cursor parameter `param` of type `ty`, whose Lean
+  type depends on the parameter's value -/
+  | final (param : Name) (ty : MTy)
   deriving BEq, Inhabited, Repr
 
 /-- The parameters of the generic function that `mp def` is defining, by their Lean names, in the
@@ -122,6 +129,14 @@ partial def core : MTy → Ty
   | .pair a b => Ty.pair a.core b.core
   | .ref exclusive target => .ref exclusive target.core
   | .param _ idx => Generic.typeHole idx
+  | .slice exclusive elem => .slice exclusive elem.core
+  | .window _ => .struct (TyList.ofList [.usize, .usize]) false
+  | .final _ ty => ty.core
+
+/-- The element type of an array or slice type. -/
+def elemTy : MTy → MTy
+  | .arr elem _ | .slice _ elem => elem
+  | ty => ty
 
 /-- The Lean type a head stands for: its declaration, or the type as written when it has
 indices, printed with full names. -/
@@ -147,6 +162,12 @@ partial def lean : MTy → MetaM Term
   | .pair a b => do `($(← a.lean) × $(← b.lean))
   | .ref _ target => target.lean
   | .param name _ => pure (mkIdent name)
+  | .slice _ elem => do `($(mkCIdent `Millipede.Slice) $(← elem.lean))
+  | .window data => `($(mkCIdent `Millipede.Window) 0 ($(mkCIdent `Millipede.Slice.len) $(mkIdent data)))
+  | .final x (.slice _ elem) => do
+    `($(mkCIdent `Millipede.Arr) $(← elem.lean) ($(mkCIdent `Millipede.Slice.len) $(mkIdent x)))
+  | .final x (.ref _ (.window _)) => `($(mkCIdent `Millipede.Window) ($(mkIdent x)).lo ($(mkIdent x)).hi)
+  | .final _ ty => ty.lean
 
 /-- How a Millipede type is written in a message. -/
 partial def display : MTy → String
@@ -162,6 +183,10 @@ partial def display : MTy → String
   | .ref true target => s!"&mut {target.display}"
   | .ref false target => s!"&{target.display}"
   | .param name _ => toString name
+  | .slice true elem => s!"&mut [{elem.display}]"
+  | .slice false elem => s!"&[{elem.display}]"
+  | .window _ => "Cursor"
+  | .final _ ty => ty.display
 
 end MTy
 
@@ -204,6 +229,12 @@ inductive Ex where
   /-- `replace p e`, the value the place `p` held before `e` replaced it, which only the
   right side of a `let` is -/
   | replace (p : Pl) (e : Ex)
+  /-- `&p[lo...<hi]` or `&mut p[lo...<hi]`, a slice of an array or slice place -/
+  | slice (exclusive : Bool) (p : Pl) (lo hi : Ex)
+  /-- `p.len`, the length of a slice place -/
+  | len (p : Pl)
+  /-- element `i` of a slice `e` that is not a place, such as a cursor's window -/
+  | elem (e : Ex) (i : Ex) (ty : MTy)
 
 /-- A typed place: a variable, a field of a place or an element of an array place. -/
 inductive Pl where
@@ -279,6 +310,9 @@ partial def Ex.ty : Ex → MTy
   | .borrow x p => .ref x p.ty
   | .proj _ _ _ ty => ty
   | .replace p _ => p.ty
+  | .slice x p _ _ => .slice x p.ty.elemTy
+  | .len _ => .usize
+  | .elem _ _ ty => ty
 
 /-- The type of a typed place. -/
 partial def Pl.ty : Pl → MTy
@@ -341,6 +375,13 @@ partial def genExp (g : GenEnv) : Ex → Exp
     | .var v => .read (.field (.var v) k)
     | _ => .atom .unit
   | .replace p _ => genPlace g p fun _ p => .read p
+  | .slice x p lo hi =>
+    genPlace g p fun g p => genAtom g lo fun g lo => genAtom g hi fun _ hi => .slice x p lo hi
+  | .len p => genPlace g p fun _ p => .len p
+  | .elem e i _ => genAtom g e fun g a =>
+    match a with
+    | .var v => genAtom g i fun _ i => .read (.index (.var v) i)
+    | _ => .atom .unit
 
 /-- Bind an expression to an atom: a variable or literal is its own atom, and anything else is
 bound by a `let` around the term that `k` builds. -/

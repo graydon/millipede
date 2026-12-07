@@ -16,6 +16,28 @@ extern uint64_t isqrt(uint64_t x) __asm__("Millipede.Examples.isqrt");
 extern uint64_t count_above(const uint8_t *buf, uint8_t t)
     __asm__("Millipede.Examples.countAbove");
 
+/* The cursor parsers of Millipede/Examples/CursorA.lean and CursorB.lean. A cursor parameter is a
+   slice, a pointer and a length, and a pointer to its window, the positions `lo` and `hi` of the
+   bytes it has left. */
+struct window { uint64_t lo; uint64_t hi; };
+extern uint64_t cursor_number(const uint8_t *data, uint64_t len, struct window *w)
+    __asm__("Millipede.Examples.Cursor.number");
+extern uint64_t sum_of_two(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.sumOfTwo");
+extern uint64_t two_records(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.twoRecords");
+extern uint64_t two_digits(const uint8_t *buf) __asm__("Millipede.Examples.Cursor.twoDigits");
+
+/* Run the parsers on a line that holds a length `n` and then up to 16 bytes: the three parsers
+   of the 16 bytes, then `number` on the first `n` of them, with the window it leaves. */
+static void run_cursor(const uint64_t *nums) {
+  uint8_t buf[16];
+  for (int i = 0; i < 16; i++) buf[i] = (uint8_t)nums[i + 1];
+  uint64_t n = nums[0] < 16 ? nums[0] : 16;
+  struct window w = {0, n};
+  uint64_t r = cursor_number(buf, n, &w);
+  printf("%" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+         sum_of_two(buf), two_records(buf), two_digits(buf), r, w.lo, w.hi);
+}
+
 /* The arenas of Millipede/Lib, laid out as Millipede lays out their structures, and the
    `Result` an operation returns, a tag word that is 0 for `ok` and 1 for `err` and a payload. */
 struct bump8 { uint64_t cells[8]; uint64_t used; };
@@ -68,6 +90,10 @@ int main(int argc, char **argv) {
          p += used)
       count++;
     if (count == 0) continue;
+    if (!strcmp(name, "cursor")) {
+      run_cursor(nums);
+      continue;
+    }
     if (!strcmp(name, "bump") || !strcmp(name, "pool")) {
       run_arena(!strcmp(name, "pool"), nums, count);
       continue;
