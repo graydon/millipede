@@ -59,8 +59,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
   obtain ⟨inv, holds, srcBelow, hiddenApart, cls, below⟩ := ready
   have bits := inv.runOk.bits
   have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
-  rw [inv.scopeWidth] at cls
-  obtain ⟨noRef, shape⟩ := ofTy_ok cls
+  obtain ⟨noRef, shape⟩ := ofTy_ok (inv.scopeWidth ▸ cls)
   rw [bytes8] at shape
   cases src with
   | pair n =>
@@ -71,8 +70,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     have : scope.result = .none := by
       rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩ <;>
         simp_all [Ty.size, Ty.shape]
-    simp only [emitReturn, this, M.pure_ok] at lowered
-    obtain ⟨rfl, rfl⟩ := lowered
+    simp only [emitReturn, this, M.pure_ok, Prod.mk.injEq] at lowered
+    rw [← lowered.1]
     exact ⟨[], fst, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
       inv⟩
   | word op =>
@@ -87,8 +86,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     have one : scope.result = .words 1 (s.bytes width) := by
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [size] at * <;> first
         | exact h | omega
-    simp only [emitReturn, one, M.pure_ok] at lowered
-    obtain ⟨rfl, rfl⟩ := lowered
+    simp only [emitReturn, one, M.pure_ok, Prod.mk.injEq] at lowered
+    rw [← lowered.1]
     refine ⟨_, fst, Ends.ret fst [op], ?_, inv⟩
     have nLt : n < 2 ^ width.bits := bits ▸ Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s)
     simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
@@ -103,10 +102,9 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     have tBelow : t < mid.nextSlot := srcBelow t (by simp [srcSlots])
     rcases shape with ⟨none, zero⟩ | ⟨words, pos, le⟩ | ⟨words, pos, le⟩ | ⟨hidden, gt⟩
     · -- a value of no bytes returns no word
-      simp only [emitReturn, none, M.pure_ok] at lowered
-      obtain ⟨rfl, rfl⟩ := lowered
-      refine ⟨[], fst, Ends.ret fst [], ?_, inv⟩
-      simp [Returns, resultRepresents, none, enc, zero, Memory.readBytes]
+      simp only [emitReturn, none, M.pure_ok, Prod.mk.injEq] at lowered
+      exact ⟨[], fst, lowered.1 ▸ Ends.ret fst [], by
+        simp [Returns, resultRepresents, none, enc, zero, Memory.readBytes], inv⟩
     rotate_right
     · -- a wider value is copied into the hidden buffer, whose address is returned
       simp only [emitReturn, hidden, M.bind_ok, M.pure_ok, copy] at lowered
@@ -125,9 +123,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
         (slots := ⟨t, o, scope.hiddenSlot, 0⟩)
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩)
         copied
-        { bits, srcBelow := tBelow
-          dstBelow := hiddenBelow
-          ok := ⟨fitsAddr pos, hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
+        { bits, srcBelow := tBelow, dstBelow := hiddenBelow
+          ok := ⟨fitsAddr (by omega), hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
       have hiddenKept := fresh.slots scope.hiddenSlot hiddenBelow
       refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
@@ -250,11 +247,9 @@ theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v 
     (head : ∀ b, cls = .hidden b → words.head? = some w) :
     resultRepresents width cls ty v words results mem =
       resultRepresents width cls ty v [w] results mem := by
-  cases cls with
-  | hidden b =>
-    obtain ⟨tail, rfl⟩ : ∃ tail, words = w :: tail := by cases words <;> simp_all
-    simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
-  | _ => rfl
+  cases cls <;> try rfl
+  obtain ⟨tail, rfl⟩ : ∃ tail, words = w :: tail := by cases words <;> simp_all
+  simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
 
 /-- The final values of the exclusive references and slices are what the targets' cells hold,
 whose bytes are their encodings. -/
@@ -365,11 +360,10 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     (premises : Premises width core flat f flatFn dataAddr free) :
     Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr) := by
   intro conv convOk vals world r words mem small view freeOk called
-  simp only [lowerFn, convOk, bind, Except.bind] at lowered
+  simp only [lowerFn, convOk, bind, Except.bind, pure, Except.pure] at lowered
   split at lowered; · cases lowered
   rename_i bits
   simp only [Decidable.not_not] at bits
-  simp only [pure, Except.pure] at lowered
   split at lowered; · cases lowered
   rename_i flatBody alloc runOk
   simp only [Except.ok.injEq] at lowered
@@ -388,8 +382,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   rename_i out evalBody
   split at called <;> try (cases called; done)
   rename_i result finals sigResult finalsOk
-  simp only [Option.some.injEq] at called
-  subst called
+  cases called
   -- the call as an `Entry`, and the relation after the parameters' code
   let e : Entry width := ⟨core, flat, f, flatFn, dataAddr, free, conv, vals, world, words, mem⟩
   have ok : e.Ok :=
@@ -446,8 +439,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     unfold Borrow.fn at h; dsimp only at h; repeat' split at h
     all_goals first
       | exact ⟨_, (Borrow.borrowExp_inLoop ctx false [] [] [] f.body).symm.trans ‹_›⟩
-      | cases h
-      | simp [bind, Except.bind] at h
+      | simp_all [bind, Except.bind]
   -- the body runs from the relation at its start, as the borrow checker's guarantee says
   have prem : Borrow.NoAlias.Premises core (callSites f.body) f vals :=
     ⟨by rw [premises.sameWidth]; exact premises.checked.1,
