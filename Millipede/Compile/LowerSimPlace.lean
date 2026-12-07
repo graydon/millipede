@@ -221,6 +221,46 @@ structure Found (run : Run width) (scope : Scope) (ctx : Check.Ctx) (alloc mid :
   /-- a place that may be written is in a cell that may be written -/
   writable : Check.placeWritable ctx p = .ok true → RootWritable run scope path
 
+/-- The type `resolvePlace` gives a place is the checker's. -/
+theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) :
+    ∀ (p : Core.Place) {a a' : Alloc} {r : Resolved} {t : Ty},
+      resolvePlace scope p a = .ok (r, a') → Check.placeTy ctx p = .ok t → r.ty = t
+  | .var idx, a, a', r, t, lowered, typed => by
+    cases hv : scope.vars[idx]? with
+    | none => simp [resolvePlace, hv] at lowered
+    | some var =>
+    obtain ⟨cv, hc, rfl⟩ : ∃ cv, ctx.vars[idx]? = some cv ∧ cv.ty = t := by
+      simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at typed
+      split at typed <;> simp_all [bind, Except.bind, pure, Except.pure]
+    have tyEq : cv.ty = var.ty := by simpa [hc, hv] using congrArg (·[idx]?) agrees.vars
+    simp only [resolvePlace, hv] at lowered
+    rw [tyEq]
+    rcases var with ⟨vty, home, w⟩
+    cases home <;> (try cases vty) <;> simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
+    all_goals first | (obtain ⟨rfl, -⟩ := lowered; rfl) | (obtain ⟨_, _, -, rfl, -⟩ := lowered; rfl)
+  | .field base k, a, a', r, t, lowered, typed => by
+    simp only [resolvePlace, M.bind_ok] at lowered
+    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
+    simp only [Check.placeTy, Check.placeWritable.placeTy, except_bind_ok] at typed
+    obtain ⟨t₁, tb, typed⟩ := typed
+    obtain rfl := resolvePlace_ty agrees base baseOk tb
+    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
+    rename_i fields _ _ _
+    cases hg : fields.get? k <;> cases ho : (fields.fieldOffsets scope.width)[k]? <;>
+      simp only [hg, ho, M.refuse_ok, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq]
+        at rest typed
+    obtain ⟨rfl, -⟩ := rest; exact typed
+  | .index base _, a, a', r, t, lowered, typed | .deref base, a, a', r, t, lowered, typed => by
+    simp only [resolvePlace, M.bind_ok] at lowered
+    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
+    simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
+    cases tb : Check.placeWritable.placeTy ctx base with
+    | error => simp [tb, except_bind_ok] at typed
+    | ok t₁ =>
+    obtain rfl := resolvePlace_ty agrees base baseOk tb
+    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest <;>
+      simp_all [M.bind_ok, StateT.pure, freshSlot_ok, pure, Except.pure, except_bind_ok] <;> grind
+
 /-- A variable resolves to its cell: in slots or nowhere, in place, or in memory at the address
 of its bytes, which `frameAddr` puts in a fresh slot. -/
 theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx) {idx : Nat}
@@ -231,11 +271,10 @@ theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx)
   cases hv : scope.vars[idx]? with
   | none => simp [resolvePlace, hv] at lowered
   | some var =>
-  obtain ⟨cv, hc, rfl⟩ : ∃ cv, ctx.vars[idx]? = some cv ∧ cv.ty = t := by
+  have tyEq := resolvePlace_ty agrees _ lowered typed
+  obtain ⟨cv, hc⟩ : ∃ cv, ctx.vars[idx]? = some cv := by
     simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at typed
-    split at typed <;> simp_all [bind, Except.bind, pure, Except.pure]
-  have tyEq : cv.ty = var.ty := by
-    simpa [hc, hv] using congrArg (·[idx]?) agrees.vars
+    split at typed <;> simp_all [bind, Except.bind]
   have wEq : (cv.binder == .local) = var.writable := by
     simpa [hc, hv] using congrArg (·[idx]?) agrees.writable
   obtain ⟨lt, cell⟩ := inv.varCellAt hv
@@ -243,53 +282,44 @@ theorem found_var (inv : Inv run scope alloc st fst) (agrees : Agrees scope ctx)
   subst resolved
   have cellW : (varCell run.dataAddr var).writable = var.writable := by
     unfold varCell; split <;> (try split) <;> rfl
-  refine ⟨?_, ?_, fun w => ⟨_, cell, ?_⟩⟩
+  refine ⟨tyEq, ?_, fun w => ⟨_, cell, ?_⟩⟩
   rotate_right
   · simp only [Check.placeWritable, Check.Ctx.var, hc, bind, Except.bind, pure, Except.pure,
       Except.ok.injEq] at w
     rw [cellW, ← wEq, w]
-  all_goals
-    have slotsBelow : ∀ n ∈ (varCell run.dataAddr var).slots, n < alloc.nextSlot ∧
-        n ∉ hiddenSlots scope := fun n hn =>
-      inv.allocated.slots n (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? (cellsOf_var hv), hn⟩)
-    simp only [resolvePlace, hv] at lowered
-    cases home : var.home with
-    | none =>
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [home] using lowered)
-      first
-      | exact tyEq.symm
-      | exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-          ⟨rfl, _, cell, by simp [varCell, home, cellPlaceOf], by simp [varCell, home]⟩,
-          by simp [locSlots]⟩
-    | slot n =>
-      simp only [home] at lowered
-      cases hty : var.ty <;> simp only [hty] at lowered <;> obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
-      all_goals first
-        | exact (tyEq.trans hty).symm
-        | exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
-            ⟨rfl, _, cell, by simp [varCell, home, hty, cellPlaceOf],
-              by simp [varCell, home, hty]⟩,
-            fun m hm => slotsBelow m (by simpa [varCell, home, hty, Cell.slots, locSlots] using hm)⟩
-    | frame off =>
-      simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
-      obtain ⟨t', a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := lowered
-      first
-      | exact tyEq.symm
-      | have vc : varCell run.dataAddr var = ⟨var.ty, .mem (run.dataAddr + off), var.writable⟩ := by
-          simp [varCell, home]
-        have homeAt : homeIn run scope ⟨st.cells.length - 1 - idx, []⟩ =
-            some ⟨run.dataAddr + off, var.ty, var.writable⟩ := by
-          simp [homeIn, pathHome, cell, vc, selAddr]
-        obtain ⟨fits, -⟩ := inv.spans _ (List.mem_of_getElem? (cellsOf_var hv)) _
-          (by rw [vc]; rfl)
-        have temp := inv.allocated.temp (Nat.le_refl alloc.nextSlot)
-        refine ⟨_, Reaches.frameAddr fst _ off, OnlyFresh.set (Nat.le_refl _) _,
-          ⟨_, homeAt, rfl, fun pos => ?_, by simp [inv.dataAddr],
-            fun c hc ht => absurd ht (temp.1 c hc)⟩, fun m hm => ?_⟩
-        · simp only [Frame.set_slots, ↓reduceIte, inv.dataAddr, BitVec.toNat_ofNat]
-          simp only at fits pos; rw [Nat.mod_eq_of_lt (by omega), Nat.add_zero]
-        · simp only [locSlots, List.mem_singleton] at hm; subst hm
-          exact ⟨by simp, temp.2⟩
+  have slotsBelow : ∀ n ∈ (varCell run.dataAddr var).slots, n < alloc.nextSlot ∧
+      n ∉ hiddenSlots scope := fun n hn =>
+    inv.allocated.slots n (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? (cellsOf_var hv), hn⟩)
+  simp only [resolvePlace, hv] at lowered
+  cases home : var.home with
+  | none =>
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 (by simpa [home] using lowered)
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
+      ⟨rfl, _, cell, by simp [varCell, home, cellPlaceOf], by simp [varCell, home]⟩,
+      by simp [locSlots]⟩
+  | slot n =>
+    simp only [home] at lowered
+    cases hty : var.ty <;> simp only [hty] at lowered <;> obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
+    all_goals exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _,
+      ⟨rfl, _, cell, by simp [varCell, home, hty, cellPlaceOf], by simp [varCell, home, hty]⟩,
+      fun m hm => slotsBelow m (by simpa [varCell, home, hty, Cell.slots, locSlots] using hm)⟩
+  | frame off =>
+    simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
+    obtain ⟨t', a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := lowered
+    have vc : varCell run.dataAddr var = ⟨var.ty, .mem (run.dataAddr + off), var.writable⟩ := by
+      simp [varCell, home]
+    have homeAt : homeIn run scope ⟨st.cells.length - 1 - idx, []⟩ =
+        some ⟨run.dataAddr + off, var.ty, var.writable⟩ := by
+      simp [homeIn, pathHome, cell, vc, selAddr]
+    obtain ⟨fits, -⟩ := inv.spans _ (List.mem_of_getElem? (cellsOf_var hv)) _ (by rw [vc]; rfl)
+    have temp := inv.allocated.temp (Nat.le_refl alloc.nextSlot)
+    refine ⟨_, Reaches.frameAddr fst _ off, OnlyFresh.set (Nat.le_refl _) _,
+      ⟨_, homeAt, rfl, fun pos => ?_, by simp [inv.dataAddr],
+        fun c hc ht => absurd ht (temp.1 c hc)⟩, fun m hm => ?_⟩
+    · simp only [Frame.set_slots, ↓reduceIte, inv.dataAddr, BitVec.toNat_ofNat]
+      simp only at fits pos; rw [Nat.mod_eq_of_lt (by omega), Nat.add_zero]
+    · simp only [locSlots, List.mem_singleton] at hm; subst hm
+      exact ⟨by simp, temp.2⟩
 
 /-- The induction hypothesis of `resolvePlace_found` for a place's base. -/
 abbrev BaseFound (run : Run width) (scope : Scope) (ctx : Check.Ctx) (st : State) (alloc : Alloc)

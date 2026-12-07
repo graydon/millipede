@@ -19,46 +19,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- The type `resolvePlace` gives a place is the checker's. -/
-theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) :
-    ∀ (p : Core.Place) {a a' : Alloc} {r : Resolved} {t : Ty},
-      resolvePlace scope p a = .ok (r, a') → Check.placeTy ctx p = .ok t → r.ty = t
-  | .var idx, a, a', r, t, lowered, typed => by
-    cases hv : scope.vars[idx]? with
-    | none => simp [resolvePlace, hv] at lowered
-    | some var =>
-    obtain ⟨cv, hc, rfl⟩ : ∃ cv, ctx.vars[idx]? = some cv ∧ cv.ty = t := by
-      simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at typed
-      split at typed <;> simp_all [bind, Except.bind, pure, Except.pure]
-    have tyEq : cv.ty = var.ty := by simpa [hc, hv] using congrArg (·[idx]?) agrees.vars
-    simp only [resolvePlace, hv] at lowered
-    rw [tyEq]
-    rcases var with ⟨vty, home, w⟩
-    cases home <;> (try cases vty) <;> simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
-    all_goals first | (obtain ⟨rfl, -⟩ := lowered; rfl) | (obtain ⟨_, _, -, rfl, -⟩ := lowered; rfl)
-  | .field base k, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, except_bind_ok] at typed
-    obtain ⟨t₁, tb, typed⟩ := typed
-    obtain rfl := resolvePlace_ty agrees base baseOk tb
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    rename_i fields _ _ _
-    cases hg : fields.get? k <;> cases ho : (fields.fieldOffsets scope.width)[k]? <;>
-      simp only [hg, ho, M.refuse_ok, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq]
-        at rest typed
-    obtain ⟨rfl, -⟩ := rest; exact typed
-  | .index base _, a, a', r, t, lowered, typed | .deref base, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨⟨_, loc, ty₁⟩, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb, except_bind_ok] at typed
-    | ok t₁ =>
-    obtain rfl := resolvePlace_ty agrees base baseOk tb
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest <;>
-      simp_all [M.bind_ok, StateT.pure, freshSlot_ok, pure, Except.pure, except_bind_ok] <;> grind
-
 /-- How the checker saw an assignment: its place may be written and has a type that holds no
 reference, its right side has that type or never finishes normally, and the assignment's value
 is `()`. -/
