@@ -54,8 +54,8 @@ theorem destFits_pair {ty : Ty} {n : Nat} (fits : destFits ty (.pair n) = true)
 narrow scalar first, stores the result there. -/
 theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
     {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
-    {target : Target} {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
-    (ready : StoreReady run scope alloc st fst ty dest target)
+    {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
+    (ready : StoreReady run scope alloc st fst ty dest)
     (cls : ResultClass.ofTy width ty = .ok (.words count size))
     (enc : ty.encode width v = some bytes) (slots : ResultSlots fst dsts bytes)
     (dstsOk : dsts = (List.range count).map (alloc.nextSlot + ·) ∧

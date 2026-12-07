@@ -524,8 +524,8 @@ end found
 /-- A term on a place resolves the place after its tick as `resolvePlace_found` says, when Core
 resolves it before the tick. -/
 theorem Before.placeFound {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {e : Exp} {target : Target} {st : State} {fst : Flat.State width.bits}
-    (before : Before run low chk e target st fst) {p : Core.Place} {r : Resolved} {mid : Alloc}
+    {e : Exp} {st : State} {fst : Flat.State width.bits}
+    (before : Before run low chk e st fst) {p : Core.Place} {r : Resolved} {mid : Alloc}
     {t : Ty} {path : Path} (lowered : resolvePlace low.scope p low.before = .ok (r, mid))
     (typed : Check.placeTy chk.ctx p = .ok t) (resolved : p.resolve run.core.width st = some path) :
     Found run low.scope chk.ctx low.before mid { fst with cost := fst.cost + 1 } p r t path :=
@@ -604,7 +604,7 @@ theorem LocAt.srcOk {width : Width} {run : Run width} {scope : Scope} {alloc mid
 /-- Reading a place copies the value at its path, which the resolved place's code leaves where
 its location says, to the destination. -/
 theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨r, mid, rOk, copyCode, after, copyOk, lowCode, rfl⟩ := lowered
@@ -648,7 +648,7 @@ theorem LocAt.holds {width : Width} {run : Run width} {scope : Scope} {alloc : A
 /-- The length of an array or slice place is a number put at the destination: the array's
 length as an immediate, or a slice's length from its second slot. -/
 theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨r, mid, rOk, rest⟩ := lowered
@@ -672,7 +672,7 @@ theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
       (∀ k, op = .slot k → k < mid.nextSlot) →
       op.eval { fst with cost := fst.cost + 1 }.frame = BitVec.ofNat width.bits n →
       out = .value (.usize n) st.tick →
-      ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst out
+      ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
         (Flat.exec run.flat fuel low.code fst) := by
     intro code op n copyOk lowCode tyU lt below opEval outEq
     subst outEq
@@ -753,7 +753,7 @@ theorem toDest_ref {width : Width} (e e' : Bool) (t : Ty) (dest : Dest)
 resolved place plus its offset. -/
 theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
     ExpSim width (.borrow exclusive p) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨r, mid, rOk, rest⟩ := lowered
@@ -789,7 +789,7 @@ theorem borrow_sim (width : Width) (exclusive : Bool) (p : Core.Place) :
 /-- A double borrow puts the addresses of its two places' homes at the destination, as the two
 words of a pair, each the address slot of its resolved place plus its offset. -/
 theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 p q) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨rp, m₁, pOk, rq, m₂, qOk, rest⟩ := lowered
@@ -931,10 +931,10 @@ structure SliceBase {width : Width} (run : Run width) (scope : Scope) (m : Alloc
 slice, the base is as `SliceBase` says, and the bounds' operands, whose slots were allocated
 before, hold the bounds. Proof-only evidence. -/
 structure SliceTail {width : Width} (run : Run width) (scope : Scope) (m : Alloc) (st : State)
-    (fst : Flat.State width.bits) (ex : Bool) (elem : Ty) (dest : Dest) (target : Target)
+    (fst : Flat.State width.bits) (ex : Bool) (elem : Ty) (dest : Dest)
     (a : SliceArgs) : Prop where
   /-- the destination may receive the slice -/
-  ready : StoreReady run scope m st fst (.slice ex elem) dest target
+  ready : StoreReady run scope m st fst (.slice ex elem) dest
   /-- the base slot holds the base address -/
   base : SliceBase run scope m fst ex elem a
   /-- the bounds' slots, if any, were allocated before -/
@@ -948,8 +948,8 @@ one at the destination: the address of its first element by `indexAddr`, its len
 fresh slots, and their copy. -/
 theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m₅ after : Alloc}
     {st : State} {fst : Flat.State width.bits} {ex : Bool} {elem : Ty} {dest : Dest}
-    {target : Target} {a : SliceArgs} {ac c3 : Flat.Stmt} {ptr : Nat}
-    (tail : SliceTail run scope m st fst ex elem dest target a)
+    {a : SliceArgs} {ac c3 : Flat.Stmt} {ptr : Nat}
+    (tail : SliceTail run scope m st fst ex elem dest a)
     (acOk : indexAddr (.slot a.base) a.lop (elem.size width) m = .ok ((ac, ptr), m₅))
     (c3Ok : copy width (.slice false elem) (.pair (m₅.nextSlot + 1)) dest
       { m₅ with nextSlot := m₅.nextSlot + 1 + 1 + 1 } = .ok (c3, after)) :
@@ -1008,7 +1008,7 @@ the destination: the address of the array's or the slice's first element, then
 `SliceTail.stored`. -/
 theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : Atom) :
     ExpSim width (.slice exclusive p lo hi) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered
   obtain ⟨r, m₁, rOk, ⟨c1, lop⟩, m₂, loOk, ⟨c2, hop⟩, m₃, hiOk, rest⟩ := lowered
@@ -1055,7 +1055,7 @@ theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : A
       out = .value (.slice array (start + l) (h - l)) st.tick →
       SliceBase run low.scope m₄ fst₄ exclusive elem
         ⟨baseSlot, lop, hop, l, h, array, home, count, start⟩ →
-      ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst out
+      ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
         (Flat.exec run.flat fuel low.code fst) := by
     intro elem baseCode ac c3 baseSlot ptr m₄ m₅ fst₄ array home count start acOk c3Ok lowCode
       reach₄ fresh₄ g₄ chkTy outEq base

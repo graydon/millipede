@@ -123,12 +123,11 @@ def Stored {width : Width} (homeOf : Path → Option PathHome) (alloc : Alloc) (
 
 /-- What `stored_finish` needs before the code that stores a value. Proof-only evidence. -/
 structure StoreReady {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (st : State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
-    Prop where
+    (st : State) (fst₀ : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst₀
   /-- the destination may receive the value -/
-  dest : DestOk run scope alloc fst₀ ty dest target
+  dest : DestOk run scope alloc fst₀ ty dest
   /-- the data block holds what was allocated -/
   fits : alloc.dataMax ≤ run.dataBytes
 
@@ -160,19 +159,19 @@ theorem Stored.keeps {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
-    (h : DestOk run scope alloc fst ty dest target) : ∀ n ∈ destReads dest, n < alloc.nextSlot := by
+    {fst : Flat.State width.bits} {ty : Ty} {dest : Dest}
+    (h : DestOk run scope alloc fst ty dest) : ∀ n ∈ destReads dest, n < alloc.nextSlot := by
   cases dest <;> simp [destReads, destSlots] <;> exact (h.below _ (by simp [destSlots])).1
 
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
-    (ready : StoreReady run scope alloc st fst₀ ty dest .fresh)
+    (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) :
     Keeps run scope alloc (some ty) dest fst₀ fst ∧ Inv run scope alloc st fst ∧
       ∀ cell, destCell fst ty dest = some cell → Holds width (homeIn run scope) fst cell v := by
   obtain ⟨inv, destOk, fits⟩ := ready
-  obtain ⟨freeSlots, freeBytes⟩ := destOk.fresh rfl
+  obtain ⟨freeSlots, freeBytes⟩ := destOk.fresh
   -- a destination slot is no cell's and not the hidden pointer's
   have notCell : ∀ n ∈ destSlots dest, ∀ m, (m ∈ (cellsOf run scope).flatMap Cell.slots ∨
       m ∈ hiddenSlots scope) → m ≠ n := by
@@ -210,6 +209,32 @@ theorem stored_fresh {width : Width} {run : Run width} {scope : Scope} {alloc : 
 
 /-! ## Storing at a place -/
 
+/-- Whether a destination is the home of the place at `path`, which has the type `ty`, holds no
+reference and may be written. A place in memory is reached through a slot that no cell occupies
+or that holds a reference, which no code writes. This is proof-only evidence. -/
+structure PlaceDest {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
+    (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (path : Path) : Prop where
+  /-- the destination's slots were allocated before the store -/
+  below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
+  /-- the destination's kind fits the type -/
+  fits : destFits ty dest = true
+  /-- the place's home is the destination, of type `ty` and writable -/
+  home : match dest with
+    | .slot n | .pair n =>
+      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧
+        c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
+    | .mem a o =>
+      (∃ addr, homeIn run scope path = some ⟨addr, ty, true⟩ ∧
+        (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
+        ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
+    | .none =>
+      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
+        c.ty = ty
+  /-- the place's type holds no reference, because the checks refuse an assignment of one -/
+  noRef : Lower.Ty.holdsRef ty = false
+  /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
+  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
+
 /-- The cell at a place's root level has a value, and setting the place sets that cell. -/
 theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
@@ -229,14 +254,13 @@ theorem cell_of_cellAt {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-- Storing a value at a slot or `Unit` variable sets it in Core and keeps `Inv`. -/
 theorem stored_place_word {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
-    {path : Path} (ready : StoreReady run scope alloc st fst₀ ty dest (.place path))
+    {path : Path} (inv : Inv run scope alloc st fst₀) (destOk : PlaceDest run scope alloc fst₀ ty dest path)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest)
     (unit : ty = .unit → v = .unit) (notMem : ∀ a o, dest ≠ .mem a o) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
-  obtain ⟨inv, destOk, -⟩ := ready
-  have place := destOk.place path rfl
+  have place := destOk.home
   have fits := destOk.fits
-  have noRef := destOk.noRef path rfl
+  have noRef := destOk.noRef
   have below : ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope →
       m < alloc.nextSlot := fun _ => (·.elim (inv.allocated.slots _ · |>.1) (inv.allocated.hidden _))
   cases dest with
@@ -357,12 +381,12 @@ theorem Inv.writePath {width : Width} {run : Run width} {scope : Scope} {alloc :
 /-- Storing a value at a place in memory sets the place in Core and keeps `Inv`. -/
 theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {v : Val} {a o : Nat}
-    {path : Path} (ready : StoreReady run scope alloc st fst₀ ty (.mem a o) (.place path))
+    {path : Path} (inv : Inv run scope alloc st fst₀)
+    (destOk : PlaceDest run scope alloc fst₀ ty (.mem a o) path)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst (.mem a o)) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
-  obtain ⟨inv, destOk, -⟩ := ready
-  have noRef := destOk.noRef path rfl
-  obtain ⟨addr, home, at_⟩ := (destOk.place path rfl).1
+  have noRef := destOk.noRef
+  obtain ⟨addr, home, at_⟩ := destOk.home.1
   obtain ⟨bytes, enc, fresh⟩ := stored
   obtain ⟨-, old, get, ob, oenc, -⟩ := inv.pathValue home
   simp only [Ty.encodeIn_eq width _ ty noRef] at enc oenc
@@ -381,18 +405,21 @@ theorem stored_place_mem {width : Width} {run : Run width} {scope : Scope} {allo
 
 /-- Code that stores a value finishes as a term of its type that ends normally with it. -/
 theorem stored_finish {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {target : Target}
-    {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest target)
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest}
+    {v : Val} (ready : StoreReady run scope alloc st fst₀ ty dest)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
-    Finish run scope alloc (some ty) dest target fst₀ ⟨.normal v, st⟩ (.normal fst) := by
-  refine ⟨stored.keeps ready.dest.reads, ⟨ty, rfl, unit⟩, ?_⟩
-  cases target with
-  | fresh =>
-    obtain ⟨-, inv, holds⟩ := stored_fresh ready stored
-    exact ⟨inv, fun t cell ht hc => by cases ht; exact holds cell hc⟩
-  | place path =>
-    cases dest with
-    | mem a o => exact stored_place_mem ready stored
-    | _ => exact stored_place_word ready stored unit (by simp)
+    Finish run scope alloc (some ty) dest fst₀ ⟨.normal v, st⟩ (.normal fst) := by
+  obtain ⟨keeps, inv, holds⟩ := stored_fresh ready stored
+  exact ⟨keeps, ⟨ty, rfl, unit⟩, inv, fun t cell ht hc => by cases ht; exact holds cell hc⟩
+
+/-- Storing a value at a place's home sets the place in Core and keeps `Inv`. -/
+theorem stored_place {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {v : Val}
+    {path : Path} (inv : Inv run scope alloc st fst₀) (destOk : PlaceDest run scope alloc fst₀ ty dest path)
+    (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
+    ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
+  cases dest with
+  | mem a o => exact stored_place_mem inv destOk stored
+  | _ => exact stored_place_word inv destOk stored unit (by simp)
 
 end Millipede.Lower.Sim

@@ -268,7 +268,7 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
 theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom) :
     ExpSim width (.checked op ty lhs rhs) := by
   obtain ⟨wb, valid⟩ := width
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   obtain rfl : wb = 64 := before.inv.runOk.bits
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok] at lowered

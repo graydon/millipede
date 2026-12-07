@@ -20,32 +20,31 @@ open Millipede.Core
 
 /-- What a term that stores a value starts from, after its tick. Proof-only evidence. -/
 structure TermStart {width : Width} (run : Run width) (scope : Scope) (alloc after : Alloc)
-    (st : State) (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) :
-    Prop where
+    (st : State) (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
   /-- the destination may receive the value -/
-  dest : DestOk run scope alloc fst ty dest target
+  dest : DestOk run scope alloc fst ty dest
   /-- the data block holds what the term allocates -/
   fits : after.dataMax ≤ run.dataBytes
 
 /-- A term with a type starts, after its tick, as `TermStart` says. -/
 theorem Before.start {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
-    {target : Target} {st : State} {fst : Flat.State width.bits} {ty : Ty}
-    (before : Before run low chk e target st fst) (typed : chk.ty = some ty) :
+    {st : State} {fst : Flat.State width.bits} {ty : Ty}
+    (before : Before run low chk e st fst) (typed : chk.ty = some ty) :
     TermStart run low.scope low.before low.after st.tick { fst with cost := fst.cost + 1 } ty
-      low.dest target :=
+      low.dest :=
   ⟨before.inv.tick 1, ((before.dest ty typed).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
     ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1, before.fits⟩
 
 /-- A run that reaches a state from the state after a tick ends there from the state before it. -/
 theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {ty : Option Ty} {dest : Dest} {target : Target} {fst fst' : Flat.State width.bits}
+    {ty : Option Ty} {dest : Dest} {fst fst' : Flat.State width.bits}
     {out : Core.Outcome} {rest : Flat.Stmt}
     (reach : Reaches run.flat rest { fst with cost := fst.cost + 1 } fst')
-    (finish : Finish run scope alloc ty dest target { fst with cost := fst.cost + 1 } out
+    (finish : Finish run scope alloc ty dest { fst with cost := fst.cost + 1 } out
       (.normal fst')) :
-    ∃ fuel, Finish run scope alloc ty dest target fst out
+    ∃ fuel, Finish run scope alloc ty dest fst out
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   obtain ⟨fuel, ran⟩ := (Reaches.tick (ctx := run.flat) fst 1).seq reach
   exact ⟨fuel, by rw [ran]; exact finish.restart rfl rfl⟩
@@ -54,18 +53,18 @@ theorem finish_after_tick {width : Width} {run : Run width} {scope : Scope} {all
 stores its value, finishes normally with the value, as Core's term does. `store` gives the run
 of the whole code after the tick and what it stores, from a destination ready for the value. -/
 theorem Before.stores {width : Width} {run : Run width} {low : Lowered} {chk : Checked} {e : Exp}
-    {target : Target} {st : State} {fst fst₁ : Flat.State width.bits} {ty : Ty} {v : Val}
-    {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e target st fst)
+    {st : State} {fst fst₁ : Flat.State width.bits} {ty : Ty} {v : Val}
+    {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e st fst)
     (typed : chk.ty = some ty) (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
     (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
-    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest target → ∃ fst₂,
+    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂,
       Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧
         Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
-    ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst (.value v st.tick)
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   have start := before.start typed
   have keep := start.dest.keep (fresh.keeps (ty := none)) grows.1
-  have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest target :=
+  have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest :=
     ⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow grows.1), keep.1,
       Nat.le_trans grows.2.size start.fits⟩
   obtain ⟨fst₂, reach, stored⟩ := store ready
@@ -86,7 +85,7 @@ theorem SrcAt.unit {width : Width} {homeOf : Path → Option PathHome} {fst : Fl
 
 /-- An atom simulates: the code that finds it, then the copy to the destination. -/
 theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨⟨code, src, ty⟩, mid, srcOk, copyCode, after, copyOk, lowCode, rfl⟩ := lowered
@@ -262,7 +261,7 @@ theorem operands_reach {width : Width} {run : Run width} {scope : Scope} {alloc 
 /-- A binary operation simulates: its code computes the Core result, and `toDest` stores it. -/
 theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom) :
     ExpSim width (.bin op ty lhs rhs) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨⟨c₁, a⟩, m₁, h₁, ⟨c₂, b⟩, m₂, h₂, c₃, m₃, h₃, lowCode, rfl⟩ := lowered
@@ -360,7 +359,7 @@ theorem un_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx widt
 /-- A unary operation simulates: its code computes the Core result, and `toDest` stores it. -/
 theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
     ExpSim width (.un op ty arg) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨⟨c, a⟩, mid, h₁, c₂, m₂, h₂, lowCode, rfl⟩ := lowered

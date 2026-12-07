@@ -220,10 +220,10 @@ theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat.Stmt} 
 /-- A destination stays one in a state whose slots that hold its address are the same. -/
 theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
     {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
-    (h : DestOk run scope a fst ty dest .fresh)
+    (h : DestOk run scope a fst ty dest)
     (kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) :
-    DestOk run scope a fst' ty dest .fresh :=
-  ⟨h.below, h.fits, fun f => by rw [destCell_congr kept]; exact h.fresh f, nofun, nofun,
+    DestOk run scope a fst' ty dest :=
+  ⟨h.below, h.fits, by rw [destCell_congr kept]; exact h.fresh,
     fun a o hd pos => by subst hd; rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos⟩
 
 /-! ## What a call leaves -/
@@ -315,7 +315,7 @@ be returned from its source: the temporary's bytes, in the free stack, share non
 result buffer, which lies outside it. -/
 theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : Alloc} {st : State}
     {fst : Flat.State width.bits} {dest : Dest} {src : Src} {v : Val}
-    (ready : StoreReady run scope a st fst scope.resultTy dest .fresh)
+    (ready : StoreReady run scope a st fst scope.resultTy dest)
     (srcIs : dest = .none ∧ src = .none ∨ (∃ n, dest = .slot n ∧ src = .word (.slot n)) ∨
       (∃ n, dest = .pair n ∧ src = .pair n) ∨ ∃ t, dest = .mem t 0 ∧ src = .mem t 0)
     (noneUnit : dest = .none → scope.resultTy = .unit) (unit : scope.resultTy = .unit → v = .unit)
@@ -343,7 +343,7 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
       rcases srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨t', d, h⟩ <;> rw [h] at hs <;>
         simp_all
     have noWrap := ready.dest.noWrap _ _ rfl pos
-    obtain ⟨lo, hi, -⟩ := (ready.dest.fresh rfl).2 _ rfl _ rfl pos
+    obtain ⟨lo, hi, -⟩ := ready.dest.fresh.2 _ rfl _ rfl pos
     simp only [effectiveAddr_ofNat noWrap rfl] at lo hi
     obtain ⟨-, -, outside, -⟩ := ready.inv.hiddenBuf _ hr
     have top := Nat.le_trans ready.inv.allocated.top ready.fits
@@ -444,7 +444,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   have prem : Borrow.NoAlias.Premises core (callSites f.body) f vals :=
     ⟨premises.sameWidth ▸ premises.checked.1, premises.sameWidth ▸ premises.checked.2,
       callView_refFree view, premises.calleesRefFree⟩
-  have before : Before e.run ⟨_, dest, a₂, a₃, bodyCode⟩ ⟨ctx, tyB, [], []⟩ f.body .fresh
+  have before : Before e.run ⟨_, dest, a₂, a₃, bodyCode⟩ ⟨ctx, tyB, [], []⟩ f.body
       { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } fst₂ :=
     { lowered := bodyOk
       fits := fitsAt _ g₄
@@ -465,7 +465,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
             Borrow.NoAlias.statement core _ f vals world prem visit fnMem,
           Borrow.NoAlias.valueNoEscape core _ f vals world prem visit fnMem⟩
       dest := fun t ht => by rw [tyIs t ht]; exact destOk }
-  obtain ⟨fuel, finish⟩ := simBody e.run _ _ .fresh _ fst₂ out before evalBody
+  obtain ⟨fuel, finish⟩ := simBody e.run _ _ _ fst₂ out before evalBody
   -- the body falls through with its value in the temporary, which `emitReturn` returns, or it
   -- returns itself
   have noneUnit : dest = .none → f.sig.result = .unit := fun h => by subst h; cases shape; assumption
@@ -475,7 +475,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   obtain ⟨vals', fstF, ends, returns, invF⟩ : ∃ vals' fstF,
       Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' fstF) ∧
       Returns e.run sc result vals' fstF.mem ∧ Inv e.run sc a₂ out.state fstF := by
-    change Finish e.run _ a₂ tyB dest .fresh fst₂ out (Flat.exec flat fuel bodyCode fst₂) at finish
+    change Finish e.run _ a₂ tyB dest fst₂ out (Flat.exec flat fuel bodyCode fst₂) at finish
     cases hx : Flat.exec flat fuel bodyCode fst₂ <;> rw [hx] at finish
     case normal fstB =>
       obtain ⟨keeps, sig⟩ := finish
@@ -486,7 +486,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
         obtain ⟨⟨t, ht, unitOk⟩, invB, holdsB⟩ := sig
         have kept : ∀ n ∈ destReads dest, fstB.frame.slots n = fst₂.frame.slots n :=
           fun n hn => keeps.slots n (destOk.below n (destReads_slots hn).1).1
-            (fun c hc hn' => absurd hn' ((destOk.fresh rfl).1 n (destReads_slots hn).1 c hc))
+            (fun c hc hn' => absurd hn' (destOk.fresh.1 n (destReads_slots hn).1 c hc))
             (destReads_slots hn).2
         obtain rfl := tyIs t ht
         obtain ⟨vals', fstF, endsR, returns, invF⟩ := emitReturn_ends

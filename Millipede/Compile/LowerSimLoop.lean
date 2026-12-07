@@ -200,64 +200,19 @@ theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Al
 
 /-! ## A loop's value -/
 
-/-- Setting an element of a list to what it already holds gives the list back. -/
-theorem list_set_self {α : Type} {l : List α} {i : Nat} {a : α} (h : l[i]? = some a) :
-    l.set i a = l := by
-  obtain ⟨lt, rfl⟩ := List.getElem?_eq_some_iff.1 h
-  exact List.set_getElem_self lt
-
-/-- Setting a part of a value to what it already holds gives the value back. -/
-theorem Val.set_get_self : (sel : List Nat) → (v w : Val) → v.get sel = some w → v.set sel w = some v
-  | [], v, w, h => by simp only [Val.get, Option.some.injEq] at h; subst h; rfl
-  | k :: rest, v, w, h => by
-    cases v <;> simp only [Val.get] at h <;> try split at h
-    all_goals simp_all [Val.set, Val.set_get_self rest, list_set_self]
-
-/-- Setting the place at a path to what it already holds gives the state back. -/
-theorem State.set_get_self {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
-    st.set path v = some st := by
-  simp only [State.get] at h
-  split at h <;> simp_all [State.set, Val.set_get_self path.sel, State.cellAt]
-  rw [list_set_self ‹_ ∧ _›.2]
-
 /-- A destination of type `Unit` finishes with `()` once the code before kept what every term
 keeps, because nothing needs writing. -/
 theorem finish_unit {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst fst' : Flat.State width.bits} {dest : Dest} {target : Target}
+    {st : State} {fst fst' : Flat.State width.bits} {dest : Dest}
     (inv : Inv run scope alloc st fst') (keeps : Keeps run scope alloc none .none fst fst')
-    (destOk : DestOk run scope alloc fst .unit dest target) :
-    Finish run scope alloc (some .unit) dest target fst ⟨.normal .unit, st⟩ (.normal fst') := by
-  refine ⟨keeps.weaken, ⟨.unit, rfl, fun _ => rfl⟩, ?_⟩
+    (destOk : DestOk run scope alloc fst .unit dest) :
+    Finish run scope alloc (some .unit) dest fst ⟨.normal .unit, st⟩ (.normal fst') := by
+  refine ⟨keeps.weaken, ⟨.unit, rfl, fun _ => rfl⟩, inv, fun t cell ht hc => ?_⟩
   have fits := destOk.fits
-  cases target with
-  | fresh =>
-    refine ⟨inv, fun t cell ht hc => ?_⟩
-    cases ht
-    cases dest <;> simp [destCell, destFits, Ty.isWord] at hc fits
-    subst hc
-    exact ⟨[], rfl, rfl⟩
-  | place path =>
-    -- the place has type `Unit`, so it already holds `()`
-    have unit : st.get path = some .unit := by
-      have place := destOk.place path rfl
-      cases dest with
-      | slot n | pair n => simp [destFits, Ty.isWord] at fits
-      | mem a o =>
-        obtain ⟨_, home, -⟩ := place.1
-        obtain ⟨-, v, get, bytes, enc, -⟩ := inv.pathValue home
-        cases v <;> simp [Ty.encodeIn] at enc
-        exact get
-      | none =>
-        obtain ⟨sel, c, hc, cplace, cty⟩ := place
-        obtain ⟨lt, hidx⟩ := cellAt_index hc
-        have len := inv.cells.1
-        obtain ⟨v, hv⟩ : ∃ v, st.cells[st.cells.length - 1 - path.root]? = some v :=
-          ⟨_, List.getElem?_eq_getElem (by omega)⟩
-        have holds := inv.cells.2 _ c v (by rw [len]; exact hidx) hv
-        simp only [Holds, cplace] at holds
-        simp only [State.get, State.cellAt_index (show path.root < st.cells.length by omega), hv,
-          sel, Val.get, holds.2]
-    exact ⟨st, State.set_get_self unit, inv⟩
+  cases ht
+  cases dest <;> simp [destCell, destFits, Ty.isWord] at hc fits
+  subst hc
+  exact ⟨[], rfl, rfl⟩
 
 /-! ## One run of a loop -/
 
@@ -281,8 +236,6 @@ structure LoopRun (width : Width) where
   limit : Nat
   /-- the body -/
   body : Exp
-  /-- what the loop's destination stands for -/
-  target : Target
   /-- the Flat state before the loop's code -/
   fst : Flat.State width.bits
   /-- how Core finishes the loop -/
@@ -338,7 +291,7 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   /-- the body's callees realise their meanings -/
   callees : Callees r.run r.body
   /-- the destination may receive `()` -/
-  dest : DestOk r.run r.low.scope r.low.before r.fst .unit r.low.dest r.target
+  dest : DestOk r.run r.low.scope r.low.before r.fst .unit r.low.dest
   /-- the scope has the target's width -/
   scopeWidth : r.low.scope.width = width
   /-- words are 64 bits wide -/
@@ -374,7 +327,7 @@ structure LoopRun.Head {width : Width} (r : LoopRun width) (i : Nat) (st : State
 
 /-- How the whole loop finishes when the Flat `loop`'s body ends with `o`. -/
 def LoopRun.done {width : Width} (r : LoopRun width) (o : Flat.Outcome width.bits) : Prop :=
-  Finish r.run r.low.scope r.low.before (some .unit) r.low.dest r.target r.fst r.out
+  Finish r.run r.low.scope r.low.before (some .unit) r.low.dest r.fst r.out
     (blockExit (loopExit o))
 
 variable {width : Width} {r : LoopRun width} {i : Nat} {st : State}
@@ -640,12 +593,12 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   have fits := ok.fits
   rw [ok.code.after] at fits
   -- the body simulates from the state after the store
-  obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) .fresh _ fstS outB
+  obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) _ fstS outB
     ⟨ok.code.body, fits, typed, ok.borrowed, ok.bodyAgrees, ok.callees, ent.inv,
       fun visit mem => sound visit (.inl mem), fun _ _ => DestOk.none⟩ evalBody
   simp only [evalBody, Option.map_some, Outcome.pop] at iterate
   simp only [LoopRun.step, evalBody, Option.map_some, Outcome.pop] at sound
-  replace finish : Finish r.run r.bodyScope r.code.inBody tyBody .none .fresh fstS outB
+  replace finish : Finish r.run r.bodyScope r.code.inBody tyBody .none fstS outB
       (Flat.exec r.run.flat fuel r.code.inner fstS) := finish
   generalize exec : Flat.exec r.run.flat fuel r.code.inner fstS = flatOut at finish
   obtain ⟨signal, stB⟩ := outB
@@ -735,7 +688,7 @@ theorem LoopRun.Head.loop {l : Nat} (ok : r.Ok) (head : r.Head l st fst) :
 Flat `loop` against `Exp.iterate`. -/
 theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (sim : ExpSim width body) : ExpSim width (.loop ty lo hi limit body) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   obtain ⟨c, codeOk⟩ := lowered_loop before.lowered
   obtain ⟨tyUnit, counterTy, tyBody, typed⟩ := typed_loop before.typed
   have coreWidth := before.inv.runOk.coreWidth
@@ -776,7 +729,7 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
       exact freshHi.slots n (by omega)
     have small := fun {a : Atom} {x : Nat} (h : a.eval width st.cells = some (.scalar ty x)) =>
       Nat.lt_of_lt_of_le (before.inv.atom_lt h) (Scalar.size_le_64 before.inv.runOk.bits ty)
-    let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, target, fst, out, h⟩
+    let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, fst, out, h⟩
     have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
     have ok : r.Ok :=
       { code := codeOk, sim, fits := before.fits, typed := ⟨tyBody, typed⟩

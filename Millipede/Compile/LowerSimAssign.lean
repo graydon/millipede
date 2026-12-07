@@ -50,11 +50,11 @@ a cell that may be written and holds no reference. -/
 theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst₀ fst : Flat.State width.bits} {ty : Ty} {dest : Dest} {path : Path}
     (inv : Inv run scope alloc st fst₀) (h : Keeps run scope alloc (some ty) dest fst₀ fst)
-    (ok : DestOk run scope alloc fst₀ ty dest (.place path)) :
+    (ok : PlaceDest run scope alloc fst₀ ty dest path) :
     Keeps run scope alloc none .none fst₀ fst where
   slots n lt cells _ := h.slots n lt cells fun hn => by
-    have place := ok.place path rfl
-    have noRef := ok.noRef path rfl
+    have place := ok.home
+    have noRef := ok.noRef
     have fits := ok.fits
     cases dest <;> simp only [destWrites, List.mem_cons,
       List.not_mem_nil] at hn
@@ -70,7 +70,7 @@ theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc :
     simp only [Option.some.injEq] at ht; subst ht
     cases dest <;> simp only [destCell, reduceCtorEq, Option.some.injEq] at hc <;> subst hc <;>
       simp only [Cell.span, reduceCtorEq, Option.some.injEq] at hs
-    obtain ⟨⟨addr, home, at_⟩, -⟩ := ok.place path rfl
+    obtain ⟨⟨addr, home, at_⟩, -⟩ := ok.home
     subst hs
     rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
     · simp [Span.contains, zero]
@@ -84,15 +84,15 @@ theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc :
 
 /-- A resolved place that may be written and whose type holds no reference is a destination
 that stands for the place. -/
-theorem LocAt.destOk {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ty : Ty}
     {path : Path} {loc : Loc} (at_ : LocAt run scope fst ty path loc)
     (below : ∀ n ∈ locSlots loc, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope)
     (writable : RootWritable run scope path) (noRef : Lower.Ty.holdsRef ty = false) :
-    DestOk run scope alloc fst ty loc.dest (.place path) := by
+    PlaceDest run scope alloc fst ty loc.dest path := by
   have bits := inv.runOk.bits
   refine ⟨fun n hn => below n (by cases loc <;> simpa [Loc.dest, destSlots, locSlots] using hn),
-    ?_, nofun, fun path' h => ?_, fun _ _ => noRef, fun a o hd pos => ?_⟩
+    ?_, ?_, noRef, fun a o hd pos => ?_⟩
   · cases loc with
     | mem a o => cases ty <;> simp_all [Loc.dest, destFits, Lower.Ty.holdsRef]
     | none => rfl
@@ -108,8 +108,7 @@ theorem LocAt.destOk {width : Width} {run : Run width} {scope : Scope} {alloc : 
       | (obtain ⟨-, w, hw, -⟩ := holds
          cases hty : c.ty <;> simp_all [wordOf, Loc.dest, destFits, Ty.isWord])
       | (cases hty : c.ty <;> simp_all [Loc.dest, destFits, Lower.Ty.holdsRef])
-  · cases h
-    obtain ⟨c, hc, cw⟩ := writable
+  · obtain ⟨c, hc, cw⟩ := writable
     cases loc with
     | mem a o =>
       obtain ⟨home, hh, rfl, addr, -, refs⟩ := at_
@@ -134,7 +133,7 @@ state after it, the temporary is copied to the place's home, and the place holds
 `State.set` says. A right side that does not finish normally ends the assignment the same way. -/
 theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim width rhs) :
     ExpSim width (.assign p rhs) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨r₀, a₁, r₀Ok, ⟨tc, td, ts⟩, a₂, tempOk, c, a₃, cOk, r, a₄, rOk, cc, a₅, ccOk, codeEq,
@@ -175,7 +174,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
   | none => simp [evalR] at eval
   | some outR =>
   obtain ⟨fuelR, finR⟩ := simRhs run ⟨low.scope, td, a₂, a₃, c⟩
-    ⟨chk.ctx, tyR, chk.loans, chk.liveAfter ++ Borrow.placeLevels chk.ctx p⟩ .fresh st.tick fstH
+    ⟨chk.ctx, tyR, chk.loans, chk.liveAfter ++ Borrow.placeLevels chk.ctx p⟩ st.tick fstH
     outR
     { lowered := cOk, fits := Nat.le_trans (g₄.trans g₅).size fitsAll, typed := typedR
       borrowed := ⟨_, borrowR⟩, agrees := before.agrees
@@ -208,14 +207,12 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
       obtain ⟨rTy, ⟨fstP, found⟩, writ⟩ := resolvePlace_found invR' before.agrees p
         ⟨rOk, typedP, by rw [sw]; exact hres⟩
       have invP := found.fresh.inv invR'
-      have destP := found.at_.destOk (invP.realloc (invP.allocated.grow g₄)) found.below
-        (writ wr) (by rw [rTy]; exact noRef)
+      have invP' := invP.realloc (invP.allocated.grow g₄)
+      have destP := found.at_.placeDest invP' found.below (writ wr) (by rw [rTy]; exact noRef)
       rw [rTy] at destP ccOk
-      have ready : StoreReady run low.scope a₄ stR fstP t r.loc.dest (.place path) :=
-        ⟨invP.realloc (invP.allocated.grow g₄), destP, Nat.le_trans g₅.size fitsAll⟩
       simp only at ccOk
       rw [before.inv.scopeWidth] at ccOk
-      generalize r.loc.dest = dl at ready ccOk destP
+      generalize r.loc.dest = dl at ccOk destP
       -- the temporary still holds the value, where its source says
       have tempBelow : ∀ n ∈ destSlots td, n < a₃.nextSlot := fun n h =>
         Nat.lt_of_lt_of_le (temp.dest.below n h).1 g₃.slots
@@ -223,7 +220,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
         found.fresh.slots n (tempBelow n h)
       have keptR : ∀ n ∈ destReads td, fstR.frame.slots n = fstH.frame.slots n := fun n h =>
         keepsB.slots n (temp.dest.below n (destReads_slots h).1).1
-          (fun cell hc hn => absurd hn ((temp.dest.fresh rfl).1 n (destReads_slots h).1 cell hc))
+          (fun cell hc hn => absurd hn (temp.dest.fresh.1 n (destReads_slots h).1 cell hc))
           (destReads_slots h).2
       have holdsP : ∀ cell, destCell fstP t td = some cell →
           Holds width (homeIn run low.scope) fstP cell v := fun cell hc => by
@@ -243,7 +240,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
           rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
           · rw [List.eq_nil_of_length_eq_zero (len.trans zero)] at enc
             exact ⟨[], enc, by simp, by simp [Memory.readable], by simp [Memory.readBytes]⟩
-          obtain ⟨lo, hi, -⟩ := (temp.dest.fresh rfl).2 _ rfl _ rfl pos
+          obtain ⟨lo, hi, -⟩ := temp.dest.fresh.2 _ rfl _ rfl pos
           dsimp only at lo hi
           rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at lo hi
           simp only [effectiveAddr, BitVec.add_zero] at lo hi
@@ -261,28 +258,28 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
               rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
                 simpa [srcSlots, destSlots] using h
             exact Nat.lt_of_lt_of_le (tempBelow n this) g₄.slots
-          destBelow := ready.dest.reads, fits := ready.dest.fits
-          room := fun b q h pos => by subst h; exact DestOk.room ready pos
+          destBelow := fun n h => (destP.below n (destReads_slots h).1).1, fits := destP.fits
+          room := fun b q h pos => by subst h; exact destP.room invP' pos
           pairApart := fun f g hs _ => by
             rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
             cases shape; simp_all [Lower.Ty.holdsRef]
           memApart := fun tSlot o b q hs hd => by
             rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
             subst hd
-            obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.place path rfl
+            obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.home
             have := temp.dest.freshApart invP home' (y := addr) ⟨Nat.le_refl _, Nat.le_refl _⟩
             rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at this
             dsimp only at this
             rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
             · omega
-            rw [← at_ pos, effectiveAddr_of_fits pos (DestOk.room ready pos).1] at this
+            rw [← at_ pos, effectiveAddr_of_fits pos (destP.room invP' pos).1] at this
             omega } ccOk
-      obtain ⟨keepsC, -, st₃', set, invC⟩ := stored_finish ready stored unitImp
+      obtain ⟨st₃', set, invC⟩ := stored_place invP' destP stored unitImp
       rw [hset, Option.some.injEq] at set
       subst set
       have keepsAll : Keeps run low.scope low.before none .none fst fstC :=
         ((keepsR keepsB).then (found.fresh.mono (g₁.trans (g₂.trans g₃)).slots).keeps).trans
-          (Keeps.ofPlace ready.inv keepsC destP) (g₁.trans (g₂.trans (g₃.trans g₄)))
+          (Keeps.ofPlace invP' (stored.keeps fun n h => (destP.below n (destReads_slots h).1).1) destP) (g₁.trans (g₂.trans (g₃.trans g₄)))
           (by simp [destReads])
       obtain ⟨fuel, ex⟩ : Reaches run.flat low.code fst fstC := by
         rw [← codeEq]

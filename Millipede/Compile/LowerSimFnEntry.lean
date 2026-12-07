@@ -574,7 +574,7 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
   have gH := (home.fresh _ (Alloc.Grows.refl _) fitsQ).grows
   have pow : 2 ^ width.bits = 2 ^ 64 := by rw [bits]
   have ready : StoreReady e.run scope { a₁ with nextSlot := a₁.nextSlot + 1 } st fstQ ty
-      (.mem a₁.nextSlot 0) .fresh :=
+      (.mem a₁.nextSlot 0) :=
     ⟨(freshQ.inv invA).realloc (invA.allocated.grow gH), home.dest, fitsQ⟩
   -- the word's low bytes are written there
   have wordQ : (Flat.Operand.slot slot).eval fstQ.frame = BitVec.ofNat width.bits w := by

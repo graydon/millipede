@@ -194,7 +194,7 @@ and `branch_ends` gives that branch's finish as the `match`'s. -/
 theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
     ExpSim width (.switch scrut cases arms dflt) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
   obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := lowered
@@ -220,11 +220,11 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
   have inv₀ := before.inv.tick 1
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
   have start : ∀ fst', OnlyFresh m₂ fst₁ fst' →
-      BranchStart run low chk target st.tick { fst with cost := fst.cost + 1 } fst' :=
+      BranchStart run low chk st.tick { fst with cost := fst.cost + 1 } fst' :=
     fun fst' fresh => ⟨inv₀, before.agrees, before.destTick, before.fits,
       fresh₁.trans (fresh.mono (g₁.trans g₂).slots)⟩
   obtain ⟨o, ends, finish⟩ := cases_ends (ctx := run.flat)
-    (G := Finish run low.scope low.before chk.ty low.dest target { fst with cost := fst.cost + 1 }
+    (G := Finish run low.scope low.before chk.ty low.dest { fst with cost := fst.cost + 1 }
       out) cases arms m₂ _ chain fst₁ h₃
     { bits, word
       below := fun j hj => Nat.lt_of_lt_of_le (atomOperand_below inv₀ (hj ▸ h₁)) g₂.slots

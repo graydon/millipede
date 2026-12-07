@@ -30,7 +30,7 @@ open Millipede.Core
 /-- `return` simulates: its code finds the atom and returns words that represent its value, with
 `Inv` kept, so it finishes as Core's `return` does. -/
 theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
   obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := lowered

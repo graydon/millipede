@@ -419,7 +419,7 @@ theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List F
 /-- A call simulates, of a Millipede function, a C function or a system call. -/
 theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom) :
     ExpSim width (.call callee sig args) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   obtain ⟨tyEq, checked⟩ := typed_call before.typed
   have bits := before.inv.runOk.bits
   have scopeWidth := before.inv.scopeWidth
@@ -535,7 +535,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       rw [bytes₃ a lo (by have := growsArgs.top; omega) cells, fresh₂.mem, fresh₁.mem]⟩
   obtain ⟨destOk₃, destKept⟩ := start.dest.keep keepsT growsArgs
   have ready : StoreReady run low.scope a₃ { st' with world := r.world, steps := st.steps + 1 }
-      fst₃ sig.result low.dest target := ⟨inv₃, destOk₃, by omega⟩
+      fst₃ sig.result low.dest := ⟨inv₃, destOk₃, by omega⟩
   -- the result goes to the destination
   obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
   obtain ⟨fst₄, reachR, stored, bytes, enc⟩ : ∃ fst₄, Reaches run.flat
@@ -594,23 +594,9 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
             rw [t₀Same, t₀At]
             have pos : 0 < sig.result.size width := by omega
             have eff := effectiveAddr_of_fits pos ((DestOk.room ready pos).1)
-            cases target with
-            | fresh =>
-              obtain ⟨lo', hi', -⟩ := (ready.dest.fresh rfl).2 _ rfl _ rfl pos
-              simp only [eff] at lo' hi'
-              omega
-            | place path =>
-              obtain ⟨_, home, at'⟩ := (ready.dest.place path rfl).1
-              rw [← at' pos, eff] at home
-              obtain ⟨j, ty₀, base, cell, lo', hi'⟩ := homeIn_within inv₃ home
-              unfold HiddenWords at hiddenW
-              rw [hcls] at hiddenW
-              obtain ⟨h, hw, -, -, apart⟩ := hiddenW
-              rw [wordsEq] at hw; cases hw
-              have := apart _ (List.mem_of_getElem? cell) _ rfl
-              simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq,
-                decide_eq_true_eq] at this lo' hi'
-              omega } copyOk
+            obtain ⟨lo', hi', -⟩ := ready.dest.fresh.2 _ rfl _ rfl pos
+            simp only [eff] at lo' hi'
+            omega } copyOk
       exact ⟨fst₄, by rw [noMask]; exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons reach),
         stored, bs, enc⟩
     · -- the result words go to the destination

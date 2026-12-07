@@ -51,7 +51,7 @@ open Millipede.Core
 
 variable {width : Width} {run : Run width} {scope : Scope} {alloc a b : Alloc} {st : Core.State}
   {fst fst' fst₀ fst₀' fst₁ fst₂ : Flat.State width.bits} {ty ty' : Option Ty} {dest : Dest}
-  {target : Target} {out : Core.Outcome} {o : Flat.Outcome width.bits}
+  {out : Core.Outcome} {o : Flat.Outcome width.bits}
 
 /-- A checking step that is a `bind` succeeds exactly when both of its steps do. -/
 theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {r : β} : (x >>= f) =
@@ -176,14 +176,14 @@ theorem Keeps.trans (first : Keeps run scope a ty' .none fst₀ fst₁)
       (first.bytes addr lo hi cells (by simp [destCell]))
 
 /-- A finished term never ran out of fuel. -/
-theorem Finish.fueled (h : Finish run scope alloc ty dest target fst₀ out o) : o ≠ .outOfFuel := by
+theorem Finish.fueled (h : Finish run scope alloc ty dest fst₀ out o) : o ≠ .outOfFuel := by
   rintro rfl; exact h
 
 /-- A term finishes from one state as from another with the same frame and memory, such as the
 state before its tick. -/
-theorem Finish.restart (h : Finish run scope alloc ty dest target fst₀' out o)
-    (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Finish run scope alloc ty dest
-    target fst₀ out o := by
+theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
+    (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Finish run scope alloc ty  dest
+    fst₀ out o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
   | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
@@ -204,15 +204,14 @@ structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc)
 
 /-- A part's finish from the state after a prefix is the finish of the term made of both from
 the state before the prefix. -/
-theorem Finish.after (h : Finish run scope b ty dest target fst₁ out o)
-    (pre : Prefix run scope a b ty dest fst₀ fst₁) : Finish run scope a ty dest target fst₀ out
+theorem Finish.after (h : Finish run scope b ty dest fst₁ out o)
+    (pre : Prefix run scope a b ty dest fst₀ fst₁) : Finish run scope a ty dest fst₀ out
     o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
     refine ⟨pre.keeps.trans keeps pre.grows pre.destKept, ?_⟩
-    revert rest; split <;> (try split) <;> intro rest
+    revert rest; split <;> intro rest
     · exact ⟨rest.1, rest.2.1.realloc pre.allocated, rest.2.2⟩
-    · obtain ⟨some, st', set, inv⟩ := rest; exact ⟨some, st', set, inv.realloc pre.allocated⟩
     · exact rest
   | .branch depth fst, ⟨keeps, signal, inv⟩ =>
     exact ⟨pre.keeps.trans keeps pre.grows pre.destKept, signal, inv.realloc pre.allocated⟩
@@ -221,8 +220,8 @@ theorem Finish.after (h : Finish run scope b ty dest target fst₁ out o)
 
 /-- A part that writes no destination and does not finish normally finishes as a term around it
 that starts from the same state, and its Flat code does not fall through. -/
-theorem Finish.stop (h : Finish run scope alloc ty' .none .fresh fst₀ out o)
-    (signal : ∀ v, out.signal ≠ .normal v) : Finish run scope alloc ty dest target fst₀ out o ∧ ∀
+theorem Finish.stop (h : Finish run scope alloc ty' .none fst₀ out o)
+    (signal : ∀ v, out.signal ≠ .normal v) : Finish run scope alloc ty dest fst₀ out o ∧ ∀
     mid, o ≠ .normal mid := by
   match o, h with
   | .normal fst, ⟨_, rest⟩ =>
@@ -240,8 +239,8 @@ theorem Keeps.retype (h : Keeps run scope alloc ty dest fst₀ fst)
 
 /-- A term of a type finishes as a term of a type that is the same whenever the first is some
 type, such as the type of a conditional around it. -/
-theorem Finish.retype (h : Finish run scope alloc ty dest target fst₀ out o)
-    (same : ∀ t, ty = some t → ty' = some t) : Finish run scope alloc ty' dest target fst₀ out
+theorem Finish.retype (h : Finish run scope alloc ty dest fst₀ out o)
+    (same : ∀ t, ty = some t → ty' = some t) : Finish run scope alloc ty' dest fst₀ out
     o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
@@ -255,37 +254,29 @@ theorem Finish.retype (h : Finish run scope alloc ty dest target fst₀ out o)
 /-! ## Destinations -/
 
 /-- Nowhere is a destination for every value. -/
-theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none .fresh where
+theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none where
   below := by simp [destSlots]
   fits := rfl
-  fresh _ := ⟨by simp [destSlots], by simp [destCell]⟩
-  place _ h := nomatch h
-  noRef _ h := nomatch h
+  fresh := ⟨by simp [destSlots], by simp [destCell]⟩
   noWrap _ _ h := nomatch h
 
 /-- A destination stays one across a part that writes no destination, lowered before it. Its
 address slot holds a fresh temporary or a reference, which the part leaves alone. -/
-theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest target)
+theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)
     (keeps : Keeps run scope a ty' .none fst fst') (grows : Alloc.Grows a b) : DestOk run scope b
-    fst' ty dest target ∧ ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
-  -- the slot of a destination's address is a fresh temporary's or a reference's
+    fst' ty dest ∧ ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
+  -- the slot of a destination's address is a fresh temporary's, which the part leaves alone
   have kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
     intro n mem
     cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at mem; subst mem
-    refine keeps.slots _ (h.below _ (by simp [destSlots])).1 (fun c hc hn => ?_)
-      (by simp [destWrites])
-    cases target with
-    | fresh => exact absurd hn ((h.fresh rfl).1 _ (by simp [destSlots]) c hc)
-    | place path => exact .inl ((h.place path rfl).2 c hc hn)
+    exact keeps.slots _ (h.below _ (by simp [destSlots])).1
+      (fun c hc hn => absurd hn (h.fresh.1 _ (by simp [destSlots]) c hc)) (by simp [destWrites])
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
-    h.fits, fun fresh => ?_, fun path place => ?_, h.noRef, fun a o hd pos => ?_⟩, kept⟩
+    h.fits, ?_, fun a o hd pos => ?_⟩, kept⟩
   · rw [destCell_congr kept]
-    refine ⟨(h.fresh fresh).1, fun cell hc s hs pos => ?_⟩
-    obtain ⟨lo, hi, apart⟩ := (h.fresh fresh).2 cell hc s hs pos
+    refine ⟨h.fresh.1, fun cell hc s hs pos => ?_⟩
+    obtain ⟨lo, hi, apart⟩ := h.fresh.2 cell hc s hs pos
     exact ⟨lo, by have := grows.top; omega, apart⟩
-  · have := h.place path place
-    cases dest <;> try exact this
-    dsimp only at this ⊢; rw [kept _ (by simp [destReads])]; exact this
   · subst hd; rw [kept a (by simp [destReads])]; exact h.noWrap a o rfl pos
 
 /-! ## Temporaries -/

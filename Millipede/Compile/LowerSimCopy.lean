@@ -439,37 +439,42 @@ theorem homeIn_within {width : Width} {run : Run width} {scope : Scope} {alloc :
 
 /-- A destination in memory does not wrap and its bytes may be written. -/
 theorem DestOk.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
-    (ready : StoreReady run scope alloc st fst ty (.mem a o) target) (pos : 0 < ty.size width) :
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat}
+    (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
       fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
   obtain ⟨inv, dest, fits⟩ := ready
   have at_ : effectiveAddr (fst.frame.slots a) o = (fst.frame.slots a).toNat + o :=
     effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
-  cases target with
-  | fresh =>
-    obtain ⟨lo, hi, -⟩ := (dest.fresh rfl).2 _ rfl _ rfl pos
-    simp only [at_] at lo hi
-    have top := Nat.le_trans inv.allocated.top fits
-    have blockEnd := inv.runOk.blockEnd
-    exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
-  | place path =>
-    obtain ⟨_, home, at'⟩ := (dest.place path rfl).1
-    rw [← at' pos, at_] at home
-    obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv home
-    obtain ⟨end_, -, writable⟩ :=
-      inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, true⟩ rfl
-    simp only at end_ hi lo writable
-    have within := writable_within (writable trivial).1
-      (start := (fst.frame.slots a).toNat + o - base) (len := ty.size width) (by omega)
-    rw [Nat.add_sub_cancel' lo] at within
-    exact ⟨by omega, within⟩
+  obtain ⟨lo, hi, -⟩ := dest.fresh.2 _ rfl _ rfl pos
+  simp only [at_] at lo hi
+  have top := Nat.le_trans inv.allocated.top fits
+  have blockEnd := inv.runOk.blockEnd
+  exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
+
+/-- A place's home in memory does not wrap and its bytes may be written. -/
+theorem PlaceDest.room {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {path : Path}
+    (inv : Inv run scope alloc st fst) (dest : PlaceDest run scope alloc fst ty (.mem a o) path)
+    (pos : 0 < ty.size width) :
+    (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
+      fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
+  obtain ⟨_, home, at'⟩ := dest.home.1
+  rw [← at' pos, effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl] at home
+  obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv home
+  obtain ⟨end_, -, writable⟩ :=
+    inv.spans _ (List.mem_of_getElem? cell) ⟨base, ty₀.size width, true⟩ rfl
+  simp only at end_ hi lo writable
+  have within := writable_within (writable trivial).1
+    (start := (fst.frame.slots a).toNat + o - base) (len := ty.size width) (by omega)
+  rw [Nat.add_sub_cancel' lo] at within
+  exact ⟨by omega, within⟩
 
 /-- Fresh storage in memory for a value of type `ty` shares no byte with as many bytes inside a
 path's home, which lies inside a cell. -/
 theorem DestOk.freshApart {width : Width} {run : Run width} {scope : Scope} {alloc alloc' : Alloc}
     {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {b p : Nat}
-    (inv : Inv run scope alloc' st fst') (dest : DestOk run scope alloc fst ty (.mem b p) .fresh)
+    (inv : Inv run scope alloc' st fst') (dest : DestOk run scope alloc fst ty (.mem b p))
     {path : Path} {home : PathHome} (h : homeIn run scope path = some home) {y : Nat}
     (inside : home.addr ≤ y ∧ y + ty.size width ≤ home.addr + home.ty.size width) :
     y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
@@ -477,7 +482,7 @@ theorem DestOk.freshApart {width : Width} {run : Run width} {scope : Scope} {all
   rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
   · omega
   obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within inv h
-  have := ((dest.fresh rfl).2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? cell)
+  have := (dest.fresh.2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? cell)
     ⟨base, ty₀.size width, home.writable⟩ (by simp [Cell.span])
   have eff : effectiveAddr (fst.frame.slots b) p = (fst.frame.slots b).toNat + p :=
     effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
@@ -495,31 +500,19 @@ theorem homeIn_whole {width : Width} {run : Run width} {scope : Scope} {j : Nat}
     (cellsOf run scope).length by omega, show (cellsOf run scope).length - 1 -
     ((cellsOf run scope).length - 1 - j) = j by omega, cell, selAddr]
 
-/-- A destination in memory and the home of a path of its type share no byte or are the same
-bytes: fresh storage shares none with a cell, and a place's home is a writable home of the
-type, which `Inv.homesApart` keeps apart from the other. -/
+/-- A destination in memory and the home of a path of its type share no byte, because fresh
+storage shares none with a cell. -/
 theorem DestOk.apartHome {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat} {target : Target}
-    (ready : StoreReady run scope alloc st fst ty (.mem b p) target) {path : Path}
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {b p : Nat}
+    (ready : StoreReady run scope alloc st fst ty (.mem b p)) {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) (hty : home.ty = ty) {y : Nat}
     (at_ : 0 < ty.size width → y = home.addr) :
     y + ty.size width ≤ (fst.frame.slots b).toNat + p ∨
       (fst.frame.slots b).toNat + p + ty.size width ≤ y ∨ y = (fst.frame.slots b).toNat + p := by
-  obtain ⟨inv, dest, fits⟩ := ready
   rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
   · omega
-  have eff : effectiveAddr (fst.frame.slots b) p = (fst.frame.slots b).toNat + p :=
-    effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
-  rw [at_ pos]
-  subst hty
-  cases target with
-  | fresh => exact .imp_right .inl (dest.freshApart inv h ⟨Nat.le_refl _, Nat.le_refl _⟩)
-  | place q =>
-    obtain ⟨_, hq, at'⟩ := (dest.place q rfl).1
-    rw [← at' pos, eff] at hq
-    have := inv.homesApart h hq rfl (by simp)
-    simp only at this
-    omega
+  rw [at_ pos]; subst hty
+  exact .imp_right .inl (ready.dest.freshApart ready.inv h ⟨Nat.le_refl _, Nat.le_refl _⟩)
 
 /-- Where a value to be copied is found: the source holds it in slots allocated before `mid`, a
 slice in a cell's two slots, and bytes in memory at a path's home of the value's type.
@@ -539,8 +532,8 @@ structure SrcOk {width : Width} (run : Run width) (scope : Scope) (mid : Alloc)
 /-- A found value can be copied to a destination that may receive it. -/
 theorem SrcOk.copyReady {width : Width} {run : Run width} {scope : Scope} {mid : Alloc}
     {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {src : Src} {dest : Dest}
-    {target : Target} (found : SrcOk run scope mid fst ty v src)
-    (ready : StoreReady run scope mid st fst ty dest target) :
+    (found : SrcOk run scope mid fst ty v src)
+    (ready : StoreReady run scope mid st fst ty dest) :
     CopyReady (homeIn run scope) mid mid fst ty v src dest where
   bits := ready.inv.runOk.bits
   grows := Nat.le_refl _
@@ -552,12 +545,7 @@ theorem SrcOk.copyReady {width : Width} {run : Run width} {scope : Scope} {mid :
   pairApart f g hs hd := by
     subst hs hd
     obtain ⟨c, mem, -, inC⟩ := found.pairCell f rfl
-    cases target with
-    | fresh => exact fun eq => (ready.dest.fresh rfl).1 g (by simp [destSlots]) c mem (eq ▸ inC)
-    | place path =>
-      have noRef := ready.dest.noRef path rfl
-      have fits := ready.dest.fits
-      cases ty <;> simp_all [destFits, Ty.holdsRef]
+    exact fun eq => ready.dest.fresh.1 g (by simp [destSlots]) c mem (eq ▸ inC)
   memApart t o b p hs hd := by
     subst hd
     obtain ⟨path, home, h, hty, at_⟩ := found.memHome t o hs
@@ -566,9 +554,9 @@ theorem SrcOk.copyReady {width : Width} {run : Run width} {scope : Scope} {mid :
 /-- A found atom can be copied to a destination that may receive its value. -/
 theorem AtomFound.copyReady {width : Width} {run : Run width} {scope : Scope} {alloc mid : Alloc}
     {code : Flat.Stmt} {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {v : Val}
-    {src : Src} {dest : Dest} {target : Target}
+    {src : Src} {dest : Dest}
     (found : AtomFound run scope alloc mid code fst fst' ty v src)
-    (ready : StoreReady run scope mid st fst' ty dest target) :
+    (ready : StoreReady run scope mid st fst' ty dest) :
     CopyReady (homeIn run scope) mid mid fst' ty v src dest :=
   SrcOk.copyReady ⟨found.holds, found.below, found.pairCell, fun t o hs => by
     obtain ⟨j, c, base, cell, cty, place, at_⟩ := found.memCell t o hs
@@ -598,8 +586,8 @@ theorem Stored.prefix {width : Width} {homeOf : Path → Option PathHome} {alloc
 /-- `toDest` stores the word that `make` computes at the destination. -/
 theorem toDest_stored {width : Width} {run : Run width} {scope : Scope} {mid after : Alloc}
     {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
-    {target : Target} {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
-    (ready : StoreReady run scope mid st fst ty dest target)
+    {make : Nat → Flat.Stmt} {code : Flat.Stmt} {word : Nat}
+    (ready : StoreReady run scope mid st fst ty dest)
     (admits : ty.admits width v = true) (isWord : wordOf (homeIn run scope) ty v = some word)
     (makes : ∀ t, Reaches run.flat (make t) fst
       { fst with frame := fst.frame.set t (BitVec.ofNat width.bits word) })

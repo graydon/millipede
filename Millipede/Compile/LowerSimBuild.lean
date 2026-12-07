@@ -63,13 +63,6 @@ theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
 
 /-! ## Layout facts -/
 
-/-- A type of a list of types is smaller than the list, as a term. -/
-theorem TyList.sizeOf_mem {t : Ty} : ∀ {ts : TyList}, t ∈ ts.toList → sizeOf t < sizeOf ts
-  | .nil, h => by simp [TyList.toList] at h
-  | .cons _ ts, h => by
-    have := @TyList.sizeOf_mem t ts
-    simp only [TyList.toList, List.mem_cons] at h; simp; grind
-
 /-- A structure has an offset for each field. -/
 theorem fieldOffsets_length (width : Width) : ∀ (fields : TyList) (offset : Nat),
     (Layout.fieldOffsets (fields.shapes width) offset).length = fields.toList.length
@@ -226,8 +219,6 @@ structure Building (width : Width) where
   addr : Nat
   /-- the offset from it -/
   offset : Nat
-  /-- what the destination stands for -/
-  target : Target
   /-- the checker's context -/
   ctx : Check.Ctx
 
@@ -239,7 +230,7 @@ def Building.base {width : Width} (b : Building width) : Nat :=
 describes the scope. This is proof-only evidence. -/
 structure Building.Ok {width : Width} (b : Building width) : Prop where
   /-- the destination may receive the value -/
-  ready : StoreReady b.run b.scope b.alloc b.st b.fst b.ty (.mem b.addr b.offset) b.target
+  ready : StoreReady b.run b.scope b.alloc b.st b.fst b.ty (.mem b.addr b.offset)
   /-- the checker's context describes the scope -/
   agrees : Agrees b.scope b.ctx
 
@@ -250,16 +241,14 @@ def Building.At {width : Width} (b : Building width) (L : List UInt8)
   L.length = b.ty.size width ∧
     OnlyFresh b.alloc { b.fst with mem := b.fst.mem.writeBytes b.base L } fst
 
-/-- A part of a value of type `ty`: its atom has the part's type, which holds no reference, is
-part of `ty` and lies inside it at the part's offset. This is proof-only evidence. -/
+/-- A part of a value of type `ty`: its atom has the part's type, which holds no reference, and
+lies inside `ty` at the part's offset. This is proof-only evidence. -/
 structure PartOk (ctx : Check.Ctx) (width : Width) (ty : Ty) (part : (Ty × Nat) × Atom) :
     Prop where
   /-- the atom has the part's type -/
   typed : Check.atomTy ctx part.2 = .ok part.1.1
   /-- the part's type holds no reference -/
   noRef : Lower.Ty.holdsRef part.1.1 = false
-  /-- the part's type is part of `ty` -/
-  smaller : sizeOf part.1.1 < sizeOf ty
   /-- the part lies inside the value -/
   inside : part.1.2 + part.1.1.size width ≤ ty.size width
 
@@ -270,36 +259,20 @@ def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Flat.Stmt 
     let (c, src, _) ← atomSrc scope arg
     return .seq c (← copy scope.width pty src (.mem a (o + poff)))
 
-/-- A cell in memory of a type smaller than a destination's, with bytes, shares no byte with it:
-a destination in fresh storage shares none with any cell, and one at a place lies in its root
-cell, whose type is no smaller than the place's. -/
+/-- A cell in memory with bytes shares no byte with a destination, which is fresh storage. -/
 theorem StoreReady.apart {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat} {target : Target}
-    (ready : StoreReady run scope alloc st fst ty (.mem a o) target) (pos : 0 < ty.size width)
+    {st : State} {fst : Flat.State width.bits} {ty : Ty} {a o : Nat}
+    (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width)
     {j : Nat} {c : Cell} {x : Nat} (cell : (cellsOf run scope)[j]? = some c)
-    (place : c.place = .mem x) (smaller : sizeOf c.ty < sizeOf ty) (cpos : 0 < c.ty.size width) :
+    (place : c.place = .mem x) (cpos : 0 < c.ty.size width) :
     x + c.ty.size width ≤ (fst.frame.slots a).toNat + o ∨
       (fst.frame.slots a).toNat + o + ty.size width ≤ x := by
-  obtain ⟨inv, dest, -⟩ := ready
   have eff : effectiveAddr (fst.frame.slots a) o = (fst.frame.slots a).toNat + o :=
-    effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
-  have cspan : c.span width = some ⟨x, c.ty.size width, c.writable⟩ := by
-    simp [Cell.span, place]
-  cases target with
-  | fresh =>
-    have := ((dest.fresh rfl).2 _ rfl _ rfl pos).2.2 c (List.mem_of_getElem? cell) _ cspan
-    simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
-    omega
-  | place path =>
-    obtain ⟨_, home, at'⟩ := (dest.place path rfl).1
-    rw [← at' pos, eff] at home
-    obtain ⟨i, ty₀, base, root, lo, hi, size⟩ := homeIn_within inv home
-    by_cases same : i = j
-    · subst same; rw [cell] at root; cases root; simp at smaller size; omega
-    · have := inv.apart i j same ⟨base, ty₀.size width, true⟩ ⟨x, c.ty.size width, c.writable⟩
-        (by simp [root, Cell.span]) (by simp [cell, cspan]) (by simp)
-      simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this lo hi
-      omega
+    effectiveAddr_ofNat (ready.dest.noWrap a o rfl pos) rfl
+  have := (ready.dest.fresh.2 _ rfl _ rfl pos).2.2 c (List.mem_of_getElem? cell)
+    ⟨x, c.ty.size width, c.writable⟩ (by simp [Cell.span, place])
+  simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this
+  omega
 
 /-- The code of one part copies the atom's value over the part's bytes and changes nothing else
 but temporaries. The atom is found as if memory were as before the value's code, which differs
@@ -314,8 +287,8 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
       Ty.encodeIn width (homeIn b.run b.scope) part.1.1 v = some bytes ∧
       b.At (overlay L part.1.2 bytes) fst' := by
   obtain ⟨⟨pty, poff⟩, arg⟩ := part
-  obtain ⟨typed, noRef, smaller, inside⟩ := pok
-  dsimp only at typed noRef smaller inside value ⊢
+  obtain ⟨typed, noRef, inside⟩ := pok
+  dsimp only at typed noRef inside value ⊢
   simp only [partWrite, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨⟨c, src, aty⟩, m₁, srcOk, cp, m₂, copyOk, rfl, rfl⟩ := lowered
   have tyEq := atomSrc_typed ok.agrees typed srcOk
@@ -342,7 +315,7 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
       (V.frame.slots t).toNat + o' + pty.size width ≤ b.base ∨
         b.base + b.ty.size width ≤ (V.frame.slots t).toNat + o' := fun t o' hs pos => by
     obtain ⟨j, c', base, cell, rfl, place, at_⟩ := found.memCell t o' hs
-    rw [at_ pos]; exact StoreReady.apart ok.ready (by omega) cell place smaller pos
+    rw [at_ pos]; exact StoreReady.apart ok.ready (by omega) cell place pos
   have holds : SrcAt (homeIn b.run b.scope) { V with mem := fst.mem } pty v src := by
     cases src with
     | mem t o' =>
@@ -452,12 +425,12 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
 term does. -/
 theorem finish_stored {width : Width} {run : Run width} {scope : Scope} {alloc after : Alloc}
     {st : State} {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest}
-    {target : Target} {v : Val} {code : Flat.Stmt}
-    (start : TermStart run scope alloc after st.tick { fst with cost := fst.cost + 1 } ty dest
-      target) (grows : Alloc.Grows alloc after) (unit : ty = .unit → v = .unit)
+    {v : Val} {code : Flat.Stmt}
+    (start : TermStart run scope alloc after st.tick { fst with cost := fst.cost + 1 } ty dest)
+    (grows : Alloc.Grows alloc after) (unit : ty = .unit → v = .unit)
     (reach : Reaches run.flat code fst fst')
     (stored : Stored (homeIn run scope) alloc ty v { fst with cost := fst.cost + 1 } fst' dest) :
-    ∃ fuel, Finish run scope alloc (some ty) dest target fst ⟨.normal v, st.tick⟩
+    ∃ fuel, Finish run scope alloc (some ty) dest fst ⟨.normal v, st.tick⟩
       (Flat.exec run.flat fuel code fst) :=
   let ⟨fuel, ran⟩ := reach
   ⟨fuel, by rw [ran]; exact (stored_finish ⟨start.inv, start.dest,
@@ -466,7 +439,7 @@ theorem finish_stored {width : Width} {run : Run width} {scope : Scope} {alloc a
 /-- A structure or an array built from atoms is encoded at the destination: its code writes
 zeros over the value's bytes, then each part's encoding at its offset. -/
 theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk ty args) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   obtain ⟨chkTy, noRef, tys, checked, shape⟩ := typed_mk before.typed
   obtain ⟨tysLen, tysOk⟩ := Borrow.NoAlias.checkArgs_ok checked
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
@@ -522,7 +495,6 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
         at typed
       exact ⟨tysOk _ typed,
         Borrow.NoAlias.holdsRef_fields_false (by simpa [Lower.Ty.holdsRef] using noRef) _ hmem,
-        Nat.lt_of_lt_of_le (TyList.sizeOf_mem hmem) (by simp; omega),
         Nat.le_trans (fields_inside width fields 0 _ hp₁) (Layout.roundUp_ge _ _
           (Layout.maxAlign_pos _))⟩
     · simp only [TyList.fieldOffsets, scopeWidth] at write
@@ -539,7 +511,7 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
       simp only [Prod.mk.injEq] at hi
       obtain ⟨rfl, rfl⟩ := hi
       simp only [List.map_map, Function.comp_def, List.map_const', List.length_range] at typed
-      refine ⟨tysOk _ typed, by simpa [Lower.Ty.holdsRef] using noRef, by simp; omega, ?_⟩
+      refine ⟨tysOk _ typed, by simpa [Lower.Ty.holdsRef] using noRef, ?_⟩
       have := Nat.mul_le_mul_right (elem.shape width).size
         (show i + 1 ≤ n by have := List.mem_range.1 lt; omega)
       simpa [scopeWidth, Ty.size, Ty.shape, Nat.add_mul] using this
@@ -554,7 +526,7 @@ theorem mk_sim (width : Width) (ty : Ty) (args : List Atom) : ExpSim width (.mk 
         Ty.shape]
   -- zeros over the value's bytes, then its parts
   have ok : Building.Ok (width := width) ⟨run, low.scope, low.before, st.tick,
-      { fst with cost := fst.cost + 1 }, ty, a, o, target, chk.ctx⟩ :=
+      { fst with cost := fst.cost + 1 }, ty, a, o, chk.ctx⟩ :=
     ⟨⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩, before.agrees⟩
   have bits := start.inv.runOk.bits
   have room := fun pos => DestOk.room ok.ready (ty := ty) pos
@@ -605,7 +577,7 @@ code writes zeros over the value's bytes, then the tag, then the payload's encod
 payload's offset. -/
 theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
     ExpSim width (.ctor ty tag payload) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   obtain ⟨chkTy, noRef, payloads, name, pty, rfl, hpty, typed⟩ := typed_ctor before.typed
   simp only [Exp.eval, Option.map_eq_some_iff] at eval
   obtain ⟨v, value, rfl⟩ := eval
@@ -650,7 +622,7 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
     refine Nat.le_trans (by omega) (Layout.roundUp_ge _ _ ?_)
     exact Nat.lt_of_lt_of_le (_root_.Millipede.Core.Width.bytes_pos width) (Nat.le_max_left _ _)
   have ok : Building.Ok (width := width) ⟨run, low.scope, low.before, st.tick,
-      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, target, chk.ctx⟩ :=
+      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, chk.ctx⟩ :=
     ⟨⟨start.inv, start.dest, Nat.le_trans growsAll.size start.fits⟩, before.agrees⟩
   have pos : 0 < (Ty.enum payloads name).size width := by omega
   obtain ⟨fits, writable⟩ := DestOk.room ok.ready pos
@@ -668,7 +640,7 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
     (by rw [fresh₂.mem, writable_writeBytes]
         exact writable_within (start := 0) (len := 8) (by simpa using writable) (by omega))
   have now₃ : Building.At (width := width) ⟨run, low.scope, low.before, st.tick,
-      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, target, chk.ctx⟩
+      { fst with cost := fst.cost + 1 }, .enum payloads name, a, o, chk.ctx⟩
       (overlay (Layout.zeros ((Ty.enum payloads name).size width)) 0 (Memory.natBytes tag 8))
       { fst₂ with mem := (fst₂.mem.writeNat ((fst.frame.slots a).toNat + o) Flat.Width.w8.bytes
         ((Flat.Operand.imm tag).eval fst₂.frame).toNat) } := by
@@ -686,7 +658,6 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
     (part := ((pty, Layout.payloadOffset low.scope.width (payloads.shapes low.scope.width)),
       payload))
     ⟨typed, Borrow.NoAlias.holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) hpty,
-      Nat.lt_of_lt_of_le (TyList.sizeOf_get _ _ _ hpty) (by simp; omega),
       by rw [scopeWidth]; exact payInside⟩ value now₃
     ((show Grows (zeroBytes ((Ty.enum payloads name).size width) a o) by grows) _ _ _ zeroOk)
     (by simp only [partWrite, M.bind_ok, M.pure_ok]; exact ⟨_, _, srcOk, _, _, copyOk, rfl, rfl⟩)
