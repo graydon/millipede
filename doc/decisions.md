@@ -563,3 +563,43 @@ do what a C compiler would do, and preserve modularity.
 - A call of a libSystem function counts as a call of C in `Driver.bounds`, so a program built for
   arm64 macOS that makes a system call has no stack or step bound. Declaring the service functions
   with bounds would give them back.
+- x86-64 Windows (`X64.windowsToolchain`, `x86_64-windows`) reuses the x86-64 backend with COFF
+  objects and PE32+ executables (`ObjectFormat.pe`, proved by `ObjectFormat.pe_verified`).
+  Windows offers file input and output through kernel32 with handles and the Win64 convention, so
+  every program links a runtime of three functions, `__mp_read`, `__mp_write` and `__mp_exit`,
+  which take System V arguments, find the stream's handle with `GetStdHandle(-10 - fd)` and call
+  `ReadFile`, `WriteFile` or `ExitProcess`. `Os.windows` makes Linux's `read`, `write` and `exit`
+  through them and refuses `exit_group`. Every executable imports the four functions from
+  `KERNEL32.dll`, and Windows calls the entry, so the reactor starts with `sub rsp, 8`.
+- Calls between Millipede's functions keep the System V convention on Windows, against the rule
+  that every call uses the target's C convention, so only the runtime makes Win64 calls. Calling
+  C on Windows needs the Win64 convention in selection, which the work on conventions is to give.
+- A PE executable is marked `DYNAMIC_BASE` and `HIGH_ENTROPY_VA` and has no base relocations,
+  since an image Millipede links is position independent and holds no absolute address, so
+  Windows may map it at any base without patching it. The loader model takes the base as the load
+  bias, a multiple of 64 KiB, and wine runs the executables at their preferred base.
+- A PE executable reserves and commits the same 1 MiB of stack, so the whole stack is mapped from
+  the start and a frame needs no stack probes. The loader model refuses a configuration whose
+  stack is larger than the executable commits.
+- Each import of a PE executable has an import descriptor of its own, which Windows allows, so
+  that every descriptor and lookup table has the same size, and the imports are not grouped by
+  library. A function's name is preceded by a zero hint. The import address table is the run of
+  the image's words of its imports, which the linker leaves zero, since Windows names each
+  function from the lookup table before it writes the word.
+- Windows knows nothing of the thunks through which a program calls an imported function, so the
+  loader model takes the thunk of the import whose word is `n` bytes into the import address table
+  to be the code `n` bytes into the first section, as Millipede's linker places them, which puts
+  that placement in the trusted model. The loader model maps every section but the one that holds
+  the import directory, which only the loader reads.
+- `X64.windowsStep` is the trusted model of kernel32's entry points. `GetStdHandle` gives the
+  handle of a standard stream, which `LoadConfig.stdHandles` gives and the loader copies into the
+  state, so a theorem holds for every choice of handles, and the loader refuses handles that are
+  not three distinct ones. `ReadFile` and `WriteFile` make Linux's `read` and `write` on the
+  stream whose handle they take, with the event a Linux trace records, and store a 32-bit count,
+  and `ExitProcess` makes `exit`. A call leaves `rcx`, `rdx` and `r8` to `r11`, the flags and the
+  32 bytes of shadow space undefined. The count of a read or write takes 32 bits, so a run matches
+  its source only while every read and write asks for fewer than `2^32` bytes, which is a world
+  assumption of every program built for Windows.
+- The runtime's functions are trusted code until `X64.RuntimeCall.Statement` is proved. A call of
+  the runtime counts as a call of C in `Driver.bounds`, as a call of libSystem does on macOS.
+  `scripts/test-pe.sh` runs the executables Millipede and `lld-link` give under wine.

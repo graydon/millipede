@@ -101,7 +101,7 @@ def windowsToolchain : Toolchain where
   costModel := Backend.costModel
   codeLength := codeLength
   exits := Backend.linuxExits
-  entryCode := "X64.reactorInstrs after sub rsp, 8, run by no theorem yet (doc/claims/object.md)"
+  entryCode := "X64.reactorInstrs after sub rsp, 8, run by no theorem yet"
 
 /-! ## The machine -/
 
