@@ -99,19 +99,24 @@ theorem get {code : List Instr} {regs : List Reg} {words : List Nat} {state next
     next.get r = state.get r :=
   run.writes.regs r notIn
 
-/-- One instruction that writes `value` to a register other than `sp`. -/
-theorem setReg {instr : Instr} {state : MachState} {dst : Reg} {value : BitVec 64}
-    (plain : target.ctl instr = .plain)
-    (exec : execBasic state state.pc instr = some (state.setReg dst value)) (notSp : dst ≠ .sp) :
-    Runs [instr] [dst] [] state (state.setReg dst value) := by
-  refine ⟨.cons _ _ _ _ _ plain exec (by simp [Ne.symm notSp]) (.nil _), ⟨⟨fun (r : Reg) h => ?_,
-    fun (r : Reg) h => ?_, by simp, by simp⟩, fun _ _ => by simp, by simp, fun _ _ => rfl⟩⟩
+/-- Writing a register writes it and nothing else. -/
+theorem writes_setReg (state : MachState) (dst : Reg) (value : BitVec 64) :
+    target.Writes [dst] [] state (state.setReg dst value) := by
+  refine ⟨⟨fun (r : Reg) h => ?_, fun (r : Reg) h => ?_, by simp, by simp⟩, fun _ _ => by simp,
+    by simp, fun _ _ => rfl⟩
   · have h : r ≠ dst := fun e => h (e ▸ List.mem_singleton_self _)
     show (state.setReg dst value).get r = state.get r
     simp [h]
   · have h : (state.get r).isSome = true := h
     show ((state.setReg dst value).get r).isSome = true
     simp only [MachState.get_setReg]; split <;> simp_all
+
+/-- One instruction that writes `value` to a register other than `sp`. -/
+theorem setReg {instr : Instr} {state : MachState} {dst : Reg} {value : BitVec 64}
+    (plain : target.ctl instr = .plain)
+    (exec : execBasic state state.pc instr = some (state.setReg dst value)) (notSp : dst ≠ .sp) :
+    Runs [instr] [dst] [] state (state.setReg dst value) :=
+  ⟨.cons _ _ _ _ _ plain exec (by simp [Ne.symm notSp]) (.nil _), writes_setReg state dst value⟩
 
 theorem reg {state : MachState} {op : RegOp} {dst lhs rhs : Reg} {x y : BitVec 64}
     (hx : state.get lhs = some x) (hy : state.get rhs = some y) (notSp : dst ≠ .sp) :
