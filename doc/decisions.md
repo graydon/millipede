@@ -15,6 +15,44 @@ do what a C compiler would do, and preserve modularity.
   hand-written lexer of the scanners, `scripts/lib/lean-code.pl`, is not extended further: the
   Lean-level code audit and `mp`'s own refusal of foreign syntax, which read Lean's own parser and
   environment, carry the guarantee, and the scanners are an early warning at commit time.
+- Following that judgement, the guards were cut back to the checks that catch whole-program code
+  an agent writes without meaning to evade anything. What stays is the shared list of
+  whole-program patterns, the refusal of `import all` and of meta code, macros and syntax outside
+  `Millipede/Meta/` in their plain spellings, the `module` header of each library file, the
+  refusal of `skipKernelTC`, the simple lakefile patterns, the three git hooks, the multi-module
+  tests, the Lean-level code audit, `mp`'s refusal of foreign syntax and `checkGenerated`, the
+  audit of forbidden tactics, and `check-hooks` with the pin. Each removal below defends only
+  against a change built to slip past a scanner, which the commit auditor, the code audit and
+  `mp`'s own checks still meet, and where an entry below describes one of these refusals, this
+  entry replaces it. The removals are these:
+  - the hand-written lexer, so `scripts/lib/lean-code.pl` now only blanks comments and reads each
+    line, and code hidden behind a comment marker inside a string passes it;
+  - the refusals of unusual paths (odd characters, newlines, quoted names), symbolic links,
+    submodules, `.gitattributes` and `.gitmodules`, and Lean files outside `Millipede/` and
+    `scripts/`, while every diff is still read with `--text --no-textconv --no-ext-diff`;
+  - the parser of the lakefile's tables, `scripts/lib/lakefile-roots.pl`, and the pattern for
+    inline tables;
+  - the list of the elaborator's files, `scripts/lib/meta-files.txt`, which cost an edit by the
+    lead for every new file of the elaborator, so every file under `Millipede/Meta/` is again the
+    elaborator's, and the content rules of `Millipede/Meta/ProofTactics.lean`;
+  - the respellings of meta code (escaped names, `meta` or an attribute split across lines,
+    `autoParam`, names that build syntax by hand, the elaborator's state under its short names,
+    `getThe`, the elaborator's rarer internal names) with their lists of exempt files, and the line
+    patterns for input and output, all of which the code audit refuses in the library by what they
+    mean;
+  - most seeds of `scripts/lib/scan-seeds.sh` and of the code audit's seeded run, keeping one seed
+    per remaining check;
+  - the command guard's refusals of git configuration in the environment, aliases, `--git-dir`,
+    `git stash create`, commands that make commits without pre-commit (the reference-transaction
+    hook scans those), spellings of a commit that hide it from the auditor, and moves of the
+    primary checkout made from elsewhere, while a command that names a guard file is now refused
+    only for a file command such as `rm`, `cp` or `sed -i`, or a redirection into a guard path, so
+    a read with `perl` or `python3`, or a redirection elsewhere, passes;
+  - the route matrix of `scripts/test-ref-guard.sh`, which now checks a plain commit, a commit that
+    skips the hooks and a clean commit, in a clone that has `main`, so the hook reads only the
+    commit's own change;
+  - the identification of live agent work trees in `scripts/lib/forbidden.py`, which now skips
+    `.claude/` whole.
 - A module compiles to a `CompiledUnit`, which holds its object and its interface, the
   declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
   The compile of another module and the linker read only units. A C compiler's object file and
