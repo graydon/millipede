@@ -4,6 +4,7 @@ public import Millipede.Compile.LowerSimInv
 public import Millipede.Compile.LowerSimFresh
 public import Millipede.Compile.LowerSimScope
 public import Millipede.Compile.LowerSimBytes
+import Millipede.Meta.ProofTactics
 
 /-!
 # Proofs of the simulation of control
@@ -19,10 +20,6 @@ the condition's code, which changes only temporaries, by `branch_ends`.
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
-
-/-- The parts of a term make only the term's calls, which `simp` sees from the term's sites. -/
-macro "sites_within" : tactic => `(tactic| exact ⟨fun _ h => by simp [callSites, h],
-  fun _ h => by simp [externSites, h], fun _ h => by simp [syscallSites, h]⟩)
 
 /-- The code of `break` or `continue` that `lower` accepts: one unit of cost and a branch. -/
 theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {depth : Nat}

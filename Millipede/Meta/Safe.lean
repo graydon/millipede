@@ -208,7 +208,7 @@ partial def generalizeWorld : TacticM Unit := withMainContext do
 partial def drive (env meets specs : Ident) (fuel : Nat) : TacticM Unit := do
   if fuel == 0 then throwError "the symbolic evaluation took too many steps"
   if mp.eval.trace.get (← getOptions) then
-    IO.eprintln s!"mp_safe at fuel {fuel}:\n{← ppGoal (← getMainGoal)}"
+    logInfo m!"mp_safe at fuel {fuel}:\n{← ppGoal (← getMainGoal)}"
   let lemmas ← simpArgs (coreLemmas ++ safeLemmas)
   generalizeWorld
   -- the results of the calls read so far and the facts about numbers, and no other hypothesis,
@@ -227,7 +227,7 @@ partial def drive (env meets specs : Ident) (fuel : Nat) : TacticM Unit := do
       [$(lemmas ++ calls),*]))
   catch ex =>
     if mp.eval.trace.get (← getOptions) then
-      IO.eprintln s!"mp_safe: simp: {← ex.toMessageData.toString}"
+      logInfo m!"mp_safe: simp: {ex.toMessageData}"
   -- a case whose conditions contradict each other
   evalTactic (← `(tactic| try (first | contradiction | omega)))
   if (← getGoals).isEmpty then return

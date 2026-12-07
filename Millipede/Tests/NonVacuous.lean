@@ -6,6 +6,7 @@ public import Millipede.Link.Reactor
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Core.LayoutProofs
 public import Millipede.Core.SemProofs
+import Millipede.Meta.ProofTactics
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
 meta import Millipede.Link.Reactor
@@ -447,15 +448,6 @@ section SourceObligations
 
 open Core
 
-/-- Unfold Core's evaluation of a call of a function, with the facts and definitions `extra`. -/
-syntax "core_eval" " [" Lean.Parser.Tactic.simpLemma,* "]" : tactic
-
-macro_rules | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
-      Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
-      State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
-      finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
-      Ty.isExclusive, Ctx.call, State.passArgs, State.passArg, State.writeBack, State.writeArg,
-      Scalar.hasArith, Ctx.callExtern, Sig.syscallForm, externFinals, World.callExtern])
 
 /-- The arguments of a call of a function of the reactor's signature: one `u64`. -/
 theorem args_of_admits {args : List Val}
