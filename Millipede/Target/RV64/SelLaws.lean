@@ -42,17 +42,15 @@ def asmLong (instrs : List Instr) : Bool := 4096 ≤ ((fixedAsm false).offsets i
 one it is given. -/
 theorem execBasic_next (state : MachState) (pc next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
-    execBasic { state with pc } next instr = (execBasic state next' instr).map ({ · with pc := next }) := by
+    execBasic { state with pc } next instr =
+      (execBasic state next' instr).map ({ · with pc := next }) := by
   cases instr <;> simp_all [execBasic, Option.map_bind, Function.comp_def, MachState.store,
     MachState.addr, MachState.load, MachState.get, Option.bind_assoc]
 
 /-- The RISC-V assembler keeps the facts the shared proof of fetching needs, with short branches
 or long. -/
 theorem fixedAsm_sound (long : Bool) : (fixedAsm long).Sound where
-  encode_length machInstr word h := by
-    simp only [fixedAsm, encodeBytes, Option.map_eq_some_iff] at h
-    obtain ⟨_, _, rfl⟩ := h
-    rfl
+  encode_length machInstr word h := by obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
   machInstrs_size labels instr offset machInstrs h := by
     cases instr <;> cases long <;> simp [fixedAsm, machInstrsAt, bind, Except.bind] at h <;>
       (try split at h) <;> cases h <;> rfl
@@ -122,7 +120,8 @@ theorem Cond.eval_invert (cond : Cond) (lhs rhs : BitVec 64) :
 
 /-- **RISC-V's assembled bytes run as its instructions.** From the address of an instruction of a
 placed function, the machine takes the step `stepCode` takes, in one step, none for a label, or
-two for a long branch taken, whose first step only moves the next address. -/
+two for a long branch taken, whose first step only moves the next address. The proof fetches
+each machine instruction with `At.step`. -/
 theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (pc : Nat) (next : target.CodeStep)
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
@@ -136,7 +135,6 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   rename_i instr hget
   have at_ : At env placement instrs asm state pc 0 instr :=
     ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
-  have hsucc := FixedAsm.offset_succ fixed.assembled hget
   cases instr
   case label l =>
     cases hstep
@@ -153,7 +151,8 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   case branch cond lhs rhs l =>
     obtain ⟨found, hfound⟩ : ∃ found, findLabelOffset asm.labels l = .ok found := by
       obtain ⟨_, hmach, -⟩ := fixed.fetch_plain (fixedAsm_sound _) hget rfl
-      cases h : findLabelOffset asm.labels l <;> simp [fixedAsm, machInstrsAt, h, bind, Except.bind] at hmach ⊢
+      cases h : findLabelOffset asm.labels l <;>
+        simp [fixedAsm, machInstrsAt, h, bind, Except.bind] at hmach ⊢
     have hmach : (fixedAsm (asmLong instrs)).machInstrsAt asm.labels (.branch cond lhs rhs l)
         (asm.offsets.getD pc 0) = .ok (if asmLong instrs then [.branchRel cond.invert lhs rhs 8,
           .jalRel .zero ((found : Int) - ↑(asm.offsets.getD pc 0 + 4 * 1))]
@@ -182,11 +181,13 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
       change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
       rw [hfirst]
       simp [hlong, exec, hl, hr, htaken, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub]
-    refine SelTarget.runs_two (middle := { state with pc := state.pc + BitVec.ofNat 64 instrLength })
-      (by change step env state = _; rw [hfirst]; simp [hlong, exec, hl, hr, htaken, Cond.eval_invert]; rfl)
-      rfl ?_
     have at1 : At env placement instrs asm { state with pc := state.pc + BitVec.ofNat 64 instrLength }
-        pc 1 _ := ⟨fixed, hrun, by simp [at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc], hget⟩
+        pc 1 _ := ⟨fixed, hrun, by simp [at_.pcAt, instrLength, BitVec.ofNat_add_ofNat, Nat.add_assoc],
+          hget⟩
+    refine SelTarget.runs_two (middle := { state with pc := state.pc + BitVec.ofNat 64 instrLength })
+      (by change step env state = _; rw [hfirst]
+          simp [hlong, exec, hl, hr, htaken, Cond.eval_invert]; rfl)
+      rfl ?_
     change step env _ = some { state with pc := SelTarget.codeAddr placement asm k }
     rw [at1.step hmach rfl (by simp [hlong])]
     simp only [hlong, ite_true, List.getElem_cons_succ, List.getElem_cons_zero, exec]
