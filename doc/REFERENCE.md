@@ -535,9 +535,11 @@ The borrow checker runs on the core term when `mp unit` compiles the module. Its
 function and give a variable as a number counted back from the most recently bound one, as in
 "variable 1 is written while it is borrowed exclusively".
 
-The elaborator accepts a reference bound with `let r := &mut p`, but a reference bound this way
-cannot yet be passed on to a call or written through, so a body makes its references as arguments
-of calls.
+A reference bound with `let r := &mut p` or `let r := &p` names the place `p`, as an accessor does,
+and no variable is bound: `r` stands for `p` wherever it is used, so `swap (&mut r) (&mut y)` borrows
+`p`, `r := v` writes `p`, and the borrow checker sees the uses of `p`. A reference bound with `&p`
+is not written through. An index of `p` is a numeral or a variable bound by `let`, and `r` does
+not outlive its block, since it cannot be returned or stored.
 
 ### Slices
 

@@ -1066,17 +1066,14 @@ do what a C compiler would do, and preserve modularity.
 - The runtime's functions are trusted code until `X64.RuntimeCall.Statement` is proved. A call of
   the runtime counts as a call of C in `Driver.bounds`, as a call of libSystem does on macOS.
   `scripts/test-pe.sh` runs the executables Millipede and `lld-link` give under wine.
-- A reference bound with `let r := &mut p` is a known gap of `Millipede/Meta`. `let r := …` makes
-  `r` immutable, so a write through it is refused by Lean's own check, and `swap r …` finds `r`
-  typed as a value and not a reference. With `let mut r := &mut x`, `swap (&mut r) (&mut y)`
-  reaches the normal form as an update of the variable `r`, because `nfCallResult` (`Normal.lean`)
-  writes the callee's final value back to the root of the borrowed place, and `r`'s root is `r`,
-  not `x`. So `denote_eq` is not proved, and the Core term, which borrows the reference
-  variable itself, fails `Core.Fn.check`, so `safe` is not proved either.
-  `Millipede/Tests/MetaRefLet.lean` keeps the repro with the errors dropped. The fix plan: treat
-  a `let` of a reference as a place alias, as accessors are (`Pl.instantiate` in `Place.lean`), so
-  that `Check.lean` substitutes the borrowed place for every use of `r` (`r` as an argument
-  becomes `&mut p`, `r := v` and `r.f := v` become writes to `p`) and emits no Core binding for
-  `r`. The borrow checker then sees the uses of `p`, as it does for accessors. It needs the
-  substitution in the places of `checkPlace`, the argument case of calls, and the loop
-  variables' updates, so it is more than a local change.
+- A reference bound with `let r := &mut p` (or `&p`, or with `let mut`) is a place alias, as an
+  accessor is, and is not a variable. `checkBlock` in `Check.lean` (`refAlias?`) binds `r` as a
+  `VarInfo` whose `alias?` is the borrowed place and emits no statement, so `r` as an argument is
+  `&mut p`, and `r := v` and `r.f := v` write `p`, in the Core term and the normal form alike. It
+  was a gap before, because `r` was bound as a variable, `nfCallResult` wrote the callee's final
+  value back to the root of the borrowed place, which was `r`, and the Core term borrowed the
+  reference variable itself, which failed `Core.Fn.check`. Refused: a write through a shared
+  alias, a place with an index that is a variable assigned in the function, and `r` returned,
+  since it is typed as the value of `p`. Reassigning `r` to another reference is a type error for
+  the same reason. A use of `p` while `r` is live acts on the same place, with no borrow conflict
+  reported between them. `Millipede/Tests/MetaRefLet.lean` proves the cases.
