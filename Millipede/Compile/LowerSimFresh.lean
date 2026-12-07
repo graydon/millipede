@@ -184,10 +184,7 @@ state before its tick. -/
 theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
     (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Finish run scope alloc ty  dest
     fst₀ out o := by
-  match o, h with
-  | .normal fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
-  | .branch depth fst, ⟨keeps, rest⟩ => exact ⟨keeps.restart frame mem, rest⟩
-  | .ret vals fst, h => exact h
+  cases o <;> first | exact h | exact ⟨h.1.restart frame mem, h.2⟩
 
 /-- What a term whose code runs a prefix and then a part needs of the prefix. This is proof-only
 evidence. -/
@@ -205,18 +202,18 @@ structure Prefix {width : Width} (run : Run width) (scope : Scope) (a b : Alloc)
 /-- A part's finish from the state after a prefix is the finish of the term made of both from
 the state before the prefix. -/
 theorem Finish.after (h : Finish run scope b ty dest fst₁ out o)
-    (pre : Prefix run scope a b ty dest fst₀ fst₁) : Finish run scope a ty dest fst₀ out
-    o := by
-  match o, h with
-  | .normal fst, ⟨keeps, rest⟩ =>
-    refine ⟨pre.keeps.trans keeps pre.grows pre.destKept, ?_⟩
-    revert rest; split <;> intro rest
+    (pre : Prefix run scope a b ty dest fst₀ fst₁) : Finish run scope a ty dest fst₀ out o := by
+  cases o <;> try exact h
+  case ret =>
+    obtain ⟨v, signal, returns, inv⟩ := h
+    exact ⟨v, signal, returns, inv.realloc pre.allocated⟩
+  case branch =>
+    exact ⟨pre.keeps.trans h.1 pre.grows pre.destKept, h.2.1, h.2.2.realloc pre.allocated⟩
+  case normal =>
+    refine ⟨pre.keeps.trans h.1 pre.grows pre.destKept, ?_⟩
+    have rest := h.2; revert rest; split <;> intro rest
     · exact ⟨rest.1, rest.2.1.realloc pre.allocated, rest.2.2⟩
     · exact rest
-  | .branch depth fst, ⟨keeps, signal, inv⟩ =>
-    exact ⟨pre.keeps.trans keeps pre.grows pre.destKept, signal, inv.realloc pre.allocated⟩
-  | .ret vals fst, ⟨v, signal, returns, inv⟩ =>
-    exact ⟨v, signal, returns, inv.realloc pre.allocated⟩
 
 /-- A part that writes no destination and does not finish normally finishes as a term around it
 that starts from the same state, and its Flat code does not fall through. -/
@@ -240,8 +237,7 @@ theorem Keeps.retype (h : Keeps run scope alloc ty dest fst₀ fst)
 /-- A term of a type finishes as a term of a type that is the same whenever the first is some
 type, such as the type of a conditional around it. -/
 theorem Finish.retype (h : Finish run scope alloc ty dest fst₀ out o)
-    (same : ∀ t, ty = some t → ty' = some t) : Finish run scope alloc ty' dest fst₀ out
-    o := by
+    (same : ∀ t, ty = some t → ty' = some t) : Finish run scope alloc ty' dest fst₀ out o := by
   match o, h with
   | .normal fst, ⟨keeps, rest⟩ =>
     refine ⟨keeps.retype same, ?_⟩
@@ -279,11 +275,9 @@ theorem DestOk.keep {ty : Ty} (h : DestOk run scope a fst ty dest)
     (keeps : Keeps run scope a ty' .none fst fst') (grows : Alloc.Grows a b) : DestOk run scope b
     fst' ty dest ∧ ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
   -- the slot of a destination's address is a fresh temporary's, which the part leaves alone
-  have kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := by
-    intro n mem
-    cases dest <;> simp only [destReads, List.mem_singleton, List.not_mem_nil] at mem; subst mem
-    exact keeps.slots _ (h.below _ (by simp [destSlots])).1
-      (fun c hc hn => absurd hn (h.fresh.1 _ (by simp [destSlots]) c hc)) (by simp [destWrites])
+  have kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n := fun n hn =>
+    keeps.slots n (h.below n (destReads_slots hn).1).1
+      (fun c hc hn' => absurd hn' (h.fresh.1 n (destReads_slots hn).1 c hc)) (by simp [destWrites])
   refine ⟨⟨fun n mem => ⟨Nat.lt_of_lt_of_le (h.below n mem).1 grows.slots, (h.below n mem).2⟩,
     h.fits, ?_, fun a o hd pos => ?_⟩, kept⟩
   · rw [destCell_congr kept]
@@ -333,11 +327,8 @@ theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyF
 /-- Code that changes only temporaries keeps `Inv`, whose cells lie below the first free slot. -/
 theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) : Inv run
     scope alloc st fst' :=
-  inv.frame (fun n mem => h.slots n (by
-      rcases mem with mem | mem
-      · exact (inv.allocated.slots n mem).1
-      · exact inv.allocated.hidden n mem))
-    h.mem h.world h.dataAddr
+  inv.frame (fun n mem => h.slots n (mem.elim (inv.allocated.slots n · |>.1)
+    (inv.allocated.hidden n))) h.mem h.world h.dataAddr
 
 /-- Code that changes only temporaries keeps what every term keeps. -/
 theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc ty .none fst
@@ -406,13 +397,11 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
         simp [varCell, home]
       have spans := inv.spans _ (List.mem_of_getElem? cell)
         ⟨run.dataAddr + off, v.ty.size width, v.writable⟩ (by rw [vc]; rfl)
-      rw [vc] at holds
-      obtain ⟨enc, encOk, readOk⟩ := holds
+      obtain ⟨enc, encOk, readOk⟩ := vc ▸ holds
       -- the variable is a scalar of the atom's type, whose bytes are its number's
       cases hty : v.ty <;> simp [hty, wordBytes, Ty.encodeIn, Ty.encode] at bytesOk encOk
       rename_i s'; obtain ⟨rfl, rfl⟩ := bytesOk; obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
-      rw [hty, show Ty.size width (.scalar s') = s'.bytes width from rfl] at spans
-      simp only at spans
+      simp only [hty, show Ty.size width (.scalar s') = s'.bytes width from rfl] at spans
       have pos : 0 < s'.bytes width := by cases s' <;> simp [Scalar.bytes, Width.bytes_pos]
       have addrLt : run.dataAddr + off < 2 ^ width.bits := by omega
       have readNat : fst.mem.readNat (run.dataAddr + off) (s'.bytes width) = n := by
@@ -447,3 +436,4 @@ theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWithin e' e
   oracle := h.oracle
 
 end Millipede.Lower.Sim
+
