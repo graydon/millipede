@@ -37,16 +37,11 @@ theorem load_stackArg {state : MachState} {rsp : BitVec 64} (held : state.regs .
 theorem entryOk_iff {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64} {need : Nat}
     {state : MachState} {rsp : BitVec 64} :
     EntryOk addr args retAddr need state rsp ↔ target.EntryOk addr args retAddr need state rsp := by
-  constructor
-  · intro h
-    exact ⟨h.rip, h.running, h.rspAt, h.aligned, h.retAt, ⟨h.regArgs, fun i hi le => by
-        have := h.stackArgs i hi le
-        rwa [show i - argRegs.length + 1 = (i - argRegs.length) + 1 from rfl,
-          load_stackArg h.rspAt] at this⟩, h.savedDefined, h.stackRoom, h.noWrap⟩
-  · intro h
-    exact ⟨h.pc, h.running, h.spAt, h.aligned, h.retAt, h.args.regArgs, fun i hi le => by
-        rw [load_stackArg h.spAt]; exact h.args.stackArgs i hi le,
-      h.keptDefined, h.stackRoom, h.noWrap⟩
+  refine ⟨fun h => ⟨h.rip, h.running, h.rspAt, h.aligned, h.retAt, ⟨h.regArgs, fun i hi le =>
+      (load_stackArg h.rspAt _).symm.trans (h.stackArgs i hi le)⟩, h.savedDefined, h.stackRoom,
+      h.noWrap⟩, fun h => ⟨h.pc, h.running, h.spAt, h.aligned, h.retAt, h.args.regArgs,
+      fun i hi le => (load_stackArg h.spAt _).trans (h.args.stackArgs i hi le), h.keptDefined,
+      h.stackRoom, h.noWrap⟩⟩
 
 /-- x86-64's return from a call is the target's. -/
 theorem exitOk_iff {entry : MachState} {rsp retAddr : BitVec 64} {need : Nat} {hidden : Nat → Bool}
@@ -62,12 +57,9 @@ theorem exitOk_iff {entry : MachState} {rsp retAddr : BitVec 64} {need : Nat} {h
 theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop} :
     Realises env code addr need meaning ↔ target.Realises env code addr need meaning := by
-  have within : ∀ entry steps low high,
-      RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high := by
-    intro entry steps low high
-    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn
-    simp only [Sel.stepN_eq]
-    rfl
+  have within : ∀ entry steps low high, RspWithin env entry steps low high ↔
+      target.SpWithin env entry steps low high := fun _ _ _ _ => by
+    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn; simp only [Sel.stepN_eq]; rfl
   constructor
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=

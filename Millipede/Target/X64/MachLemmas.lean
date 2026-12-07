@@ -27,8 +27,7 @@ namespace Memory
 @[simp] theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).writable at_ size = mem.writable at_ size := rfl
 
-/-- The byte a write of a number leaves at an address: byte `a - addr` of the number inside the
-written range, and the old byte outside it. -/
+/-- The byte a write of a number leaves: the number's byte inside the range, the old one outside. -/
 theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
     (mem.writeNat addr count value).bytes a =
       if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
@@ -47,8 +46,7 @@ namespace X64
 
 namespace MachState
 
-/-- The state a store of the defined word `value` of `count` bytes at `addr` leaves: the bytes
-written and marked defined, everything else as it was. -/
+/-- The state a store of a defined word leaves: the bytes written and marked defined. -/
 def stored (state : MachState) (count addr : Nat) (value : BitVec 64) : MachState :=
   { state.markBytes addr count false with mem := state.mem.writeNat addr count value.toNat }
 

@@ -20,8 +20,7 @@ open MachState (stored storeAt_some loadAt_stored_same8)
 
 /-! ## Runs of straight-line code -/
 
-/-- Whether an instruction runs as `exec` gives it and leaves `rsp` alone: it writes no register
-but one other than `rsp`, and neither pushes, pops, jumps nor calls. -/
+/-- Whether an instruction runs as `exec` gives it and leaves `rsp` alone. -/
 def keepsRsp : Instr → Bool
   | .movRR dst _ | .movRI dst _ | .load64 dst _ | .load32 dst _ | .load16 dst _ | .load8 dst _
   | .lea dst _ | .aluRR _ dst _ | .aluRI _ dst _ | .imulRR dst _ | .shiftCL _ dst | .shiftI _ dst _
@@ -210,8 +209,7 @@ theorem run_store {state : MachState} {offset a : Nat} {s : Reg} {value : BitVec
       (stored state 8 a value).loadAt 8 a from rfl, loadAt_stored_same8 state value writable]
     rfl
 
-/-- **A move runs** to a register other than `rsp` or a writable frame word, writing nothing but
-the destination and, for a word, `r11`. -/
+/-- **A move runs**, writing nothing but the destination and, for a word, `r11`. -/
 theorem run_moveTo {state : MachState} {rsp : BitVec 64} (sp : state.regs .rsp = some rsp)
     (dst : Spot) (src : Src) {value : BitVec 64} (held : target.srcValue state src = some value)
     (ok : ∀ offset, dst = .slot offset →

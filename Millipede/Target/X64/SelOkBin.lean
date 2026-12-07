@@ -34,8 +34,7 @@ theorem spIn_base {base : BitVec 64} {state : MachState} (sp : state.regs .rsp =
 theorem pieceAt_self (code : List Instr) : SelTarget.PieceAt code code 0 :=
   fun i h => by rw [Nat.zero_add]; exact List.getElem?_eq_getElem h
 
-/-- **A pattern whose code before its last move computes the value puts it in the destination**,
-running in `stepCode` over its own code as straight code does. -/
+/-- **A pattern whose code before its last move computes the value runs**, as `BinDone` says. -/
 theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pre : List Instr}
     {res : Reg} {value : BitVec 64} {state : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
@@ -117,8 +116,8 @@ theorem patDone_mk {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
     target.PatDone ctx pc base dst state mid := by
   refine ⟨regs, words, writes, notRsp, fun r hr => ?_, wordOk⟩
   rcases which r hr with rfl | rfl | rfl | ⟨keep, callee⟩ | same
-  · exact .inr (.inl r10_scratch)
-  · exact .inr (.inl r11_scratch)
+  · exact .inr (.inl r10_r11_scratch.1)
+  · exact .inr (.inl r10_r11_scratch.2)
   · exact .inl (List.mem_singleton_self _)
   · unfold Backend.SelCtx.keeps at keep
     cases h : ctx.live.liveAfterAt pc (ctx.regNum r)
@@ -182,8 +181,7 @@ theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
   simp only [run_cons, exec_aluInstr .cmp _ _ mid.rip lhsReg rhsOp, cmpNone, Option.bind_some]
   simp [execPlain, flagged, evals]
 
-/-- **The shift patterns**: by an immediate count, or by `cl`, keeping `rcx` in `r10` meanwhile
-when it is needed afterwards. -/
+/-- **The shift patterns**, by an immediate or by `cl`, keeping a live `rcx` in `r10`. -/
 theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {op : BinOp} {sop : ShiftOp} {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)

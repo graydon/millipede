@@ -59,8 +59,7 @@ theorem foldlM_patch_field (f : List UInt8 → AsmReloc → Option (List UInt8))
     rw [List.getElem?_append_left (by omega)]
     congr 1; omega
 
-/-- **The machine runs a patched `call` as a call of its symbol's address**, falling through to
-the next instruction's offset. -/
+/-- **The machine runs a patched `call` as a call of its symbol's address.** -/
 theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {index : Nat} {sym : String} {addr : Nat}
     (assembled : assemble instrs = .ok asm) (patched : patchedBytes placement asm = some bytes)
@@ -72,8 +71,7 @@ theorem call_step {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placemen
       (BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD (index + 1) 0))
       (.callRel ((addr : Int) - (placement.codeBase + asm.offsets.getD index 0))) := by
   have layout := asm.layout_of_holds instrs (assemble_holds instrs asm assembled)
-  have folded := patched
-  rw [patchedBytes_eq] at folded
+  have folded : asm.relocs.foldlM (patchStep placement) asm.bytes = some bytes := patched
   have hindex : index < instrs.length := (List.getElem?_eq_some_iff.mp hget).1
   -- the assembled bytes of the call: the opcode, then a zero field
   have hok := layout.instrOk index _ hget
@@ -163,9 +161,7 @@ theorem push_eq {state : MachState} {rsp : BitVec 64} (value : BitVec 64)
 theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) : (rsp - 8).toNat = rsp.toNat - 8 := by
   rw [BitVec.toNat_sub]; simp; omega
 
-/-- A call as the caller's code makes it at its `call` instruction: the state there, the return
-address, the symbol and the address the call reaches, the stack the callee may use, the argument
-words and what Lin sees of memory. This is data. -/
+/-- A call as the caller's code makes it at its `call` instruction. This is data. -/
 structure CallFrom where
   /-- the machine state at the `call` instruction -/
   state : MachState
@@ -190,10 +186,7 @@ structure CallFrom where
 def CallFrom.entry (call : CallFrom) : MachState :=
   calleeEntry call.state call.rsp call.next call.addr
 
-/-- The state at a `call` is ready for a call under the C convention: the process runs, `rsp` is
-aligned with `need` writable bytes below it, the argument words are in the argument registers and
-in the outgoing words above `rsp`, `rbp` and the callee-saved registers hold values, and Lin's
-memory is a view of the machine's that hides the callee's stack. This is proof-only evidence. -/
+/-- The state at a `call`, ready for a call under the C convention. This is proof-only evidence. -/
 structure CallReady (call : CallFrom) : Prop where
   /-- the process is running -/
   running : call.state.exitStatus = none
@@ -224,8 +217,7 @@ structure CallReady (call : CallFrom) : Prop where
   /-- the callee's stack is hidden from Lin -/
   hiddenStack : ∀ a, inRange (call.rsp.toNat - call.need) call.need a = true → call.hidden a = true
 
-/-- **A call enters its callee under the C convention.** From a state ready for a call, the
-`call` stores the return address and enters the callee at its address as `EntryOk` asks. -/
+/-- **A call enters its callee under the C convention**, as `EntryOk` asks. -/
 theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
     EntryOk call.addr call.args call.next call.need call.entry (call.rsp - 8) := by
   have hsub := toNat_sub_eight (rsp := call.rsp) (by have := ready.below; omega)
@@ -262,8 +254,7 @@ theorem calleeEntry_ok (call : CallFrom) (ready : CallReady call) :
       MachState.loadAt_stored_apart _ _ (by omega)]
     exact congrArg (·.bind id) (ready.stackArgs i h h6)
 
-/-- The callee's entry has the state's events, exit status and regions, and no byte undefined
-when the state has none. -/
+/-- What the callee's entry keeps of the state before the call, and its `rsp`. -/
 theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat) :
     (calleeEntry state rsp next addr).world = state.world ∧
       (calleeEntry state rsp next addr).exitStatus = state.exitStatus ∧

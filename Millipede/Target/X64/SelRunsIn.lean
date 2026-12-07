@@ -52,8 +52,7 @@ theorem RspWithin.append {env : MachEnv} {state middle : MachState} {first secon
 
 /-! ## Code stays placed -/
 
-/-- A change of memory that keeps the accessible regions and every byte that may not be written,
-as `SelTarget.MemKept` says, so code placed in memory stays placed. -/
+/-- A change of memory that keeps the code, as `SelTarget.MemKept` says. -/
 abbrev MemKept := SelTarget.MemKept
 
 /-- A store, defined or not, keeps the code and the exit status. -/

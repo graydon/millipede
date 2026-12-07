@@ -30,8 +30,7 @@ theorem saveOffset_ok (ctx : SelCtx) (slots : ctx.frame.saveSlots = saveOrder.le
     List.length_cons, List.length_nil] at *
   omega
 
-/-- What `run_saves` starts from: registers among `rax` and `rdx`, each holding a value, in the
-body of a frame with save slots. This is proof-only evidence. -/
+/-- What `run_saves` starts from. This is proof-only evidence. -/
 structure SavesReady (ctx : SelCtx) (base : BitVec 64) (kept : List Reg) (state : MachState) :
     Prop where
   /-- the state is in the body of the frame -/
@@ -78,8 +77,7 @@ theorem run_saves (ctx : SelCtx) (base : BitVec 64) :
         rcases (ready.regs r'' (by simp [h''])).1 with rfl | rfl <;> first | exact absurd rfl ne | omega
     · rw [values r' h, writes_kept writes1 (by simp)]
 
-/-- **Loading registers back from their save slots** gives each its slot's word and writes
-nothing but those registers. Setting a register other than `rsp` keeps every frame word. -/
+/-- **Loading registers back from their save slots** gives each its word, writing only them. -/
 theorem run_restores (ctx : SelCtx) (value : Reg → BitVec 64) :
     ∀ (kept : List Reg) (state : MachState), (∀ r ∈ kept, r ≠ .rsp) → kept.Nodup →
       (∀ r ∈ kept, target.spotValue state (.slot (saveOffset ctx r)) = some (value r)) →
@@ -113,8 +111,7 @@ theorem stepCode_label_jcc {code : List Instr} {pc l : Nat} (state : MachState) 
   · have h' : @getElem? (List target.Instr) Nat target.Instr _ _ code pc = some _ := h
     unfold SelTarget.stepCode; rw [h']; rfl
 
-/-- **The division pattern** puts Lin's quotient or remainder in the destination, giving `rax`
-and `rdx` back when they are live after it. -/
+/-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
 theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
     {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (remainder : Bool)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)

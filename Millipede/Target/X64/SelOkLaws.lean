@@ -40,9 +40,7 @@ theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
 /-- x86-64's machine runs are the target's. -/
 theorem stepN_eq (env : MachEnv) : ∀ steps state, stepN env steps state = target.stepN env steps state
   | 0, _ => rfl
-  | steps + 1, state => by
-    show (step env state).bind (stepN env steps) = (step env state).bind (target.stepN env steps)
-    exact congrArg _ (funext (stepN_eq env steps))
+  | steps + 1, state => congrArg (step env state).bind (funext (stepN_eq env steps))
 
 /-- A placed function in the sense of `SelTarget.Placed` is assembled at its address. -/
 theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
@@ -53,8 +51,7 @@ theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : List Instr
   exact ⟨bytes, placed.assembled, hpatch,
     ⟨piece.bytesAt, piece.fetchable, piece.readOnly, piece.noWrap⟩, piece.noWrap⟩
 
-/-- From the address of an instruction of a placed function that is not a label and asks for no
-relocation, the machine fetches and executes what it stands for, falling through to the next. -/
+/-- At an instruction with no relocation and no label, the machine runs what it stands for. -/
 theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
@@ -91,8 +88,7 @@ theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
     | none => rfl
     | some taken => cases taken <;> simp [Option.map_map, Function.comp_def]
 
-/-- **The assembler's bytes run as its instructions do**, as `X64.assembledRuns` says, in at most
-one step, before which `rsp` is as at the start. -/
+/-- **The assembler's bytes run as its instructions do**, by `X64.assembledRuns`. -/
 theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (pc : Nat) (next : target.CodeStep)
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
@@ -141,8 +137,7 @@ theorem saved_ok (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scratch �
       ¬ (r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
   cases r <;> decide
 
-/-- **A symbol a call names has an address** in every placement whose patch succeeds: the call
-asks for a relocation against it, and the patch of that relocation looks the symbol up. -/
+/-- **A symbol a call names has an address** in every placement whose patch succeeds. -/
 theorem call_symbol (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (i : Nat) (sym : String) (assembled : assemble instrs = .ok asm)
     (patched : patchedBytes placement asm = some bytes) (hget : instrs[i]? = some (.call sym)) :

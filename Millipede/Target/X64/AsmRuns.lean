@@ -27,9 +27,6 @@ def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
       bytes.drop (reloc.offset + 4))
   else none
 
-theorem patchedBytes_eq (placement : Placement) (asm : AsmOut) :
-    patchedBytes placement asm = asm.relocs.foldlM (patchStep placement) asm.bytes := rfl
-
 /-- A patch keeps the length and every byte outside its field. -/
 theorem patchStep_keeps (placement : Placement) :
     ∀ bytes reloc out, patchStep placement bytes reloc = some out →
@@ -49,8 +46,7 @@ theorem patched_keeps {instrs : List Instr} {asm : AsmOut} {placement : Placemen
     bytes.length = asm.bytes.length ∧ bytes[p]? = asm.bytes[p]? :=
   foldlM_patch _ (patchStep_keeps placement) asm.relocs asm.bytes bytes patched layout.reloc_fit p hp
 
-/-- Patching the relocations of an assembled function keeps its length and the bytes of every
-instruction that asks for no relocation, such as the one at index `pc`. -/
+/-- Patching keeps the length and the bytes of an instruction that asks for no relocation. -/
 theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placement}
     {bytes : List UInt8} (layout : asm.Layout instrs) (patched : patchedBytes placement asm = some bytes)
     {pc : Nat} {instr : Instr} (hget : instrs[pc]? = some instr)
@@ -77,8 +73,7 @@ theorem patched_slice {instrs : List Instr} {asm : AsmOut} {placement : Placemen
   · exact (patched_keeps layout patched _ (hapart _ (by omega) (by omega))).2
   · rfl
 
-/-- From the offset of an instruction that is no label and asks for no relocation, the machine
-fetches and executes what it stands for, falling through to the next instruction's offset. -/
+/-- At an instruction with no relocation and no label, the machine runs what it stands for. -/
 theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement : Placement}
     {bytes : List UInt8} {state : MachState} {pc : Nat} {instr : Instr} {expected : MachInstr}
     (layout : asm.Layout instrs) (hpatch : patchedBytes placement asm = some bytes)
@@ -129,8 +124,7 @@ theorem labelIndex_get (code : List Instr) (label target : Nat)
   simp only [beq_iff_eq] at hp
   rw [List.getElem?_eq_getElem hlt, hp]
 
-/-- An assembled function placed in memory: assembled to `asm`, patched to `bytes`, and placed at
-the code address in `mem`. This is proof-only evidence. -/
+/-- An assembled function, patched and placed at its address. This is proof-only evidence. -/
 structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (mem : Memory) : Prop where
   /-- the assembler accepted the instructions -/
@@ -143,9 +137,7 @@ structure AssembledAt (env : MachEnv) (placement : Placement) (instrs : List Ins
   noWrap : placement.codeBase + bytes.length < 2 ^ 64
 
 /-- **The assembler's bytes run as its instructions do.** From the offset of the instruction of
-index `pc`, the machine takes the step `stepCode` takes: none for a label, and otherwise one fetch
-and execution, landing at the offset of the instruction `stepCode` goes on to. A jump reads its
-label's offset from the labels, which the assembler's check ties to the label's index. -/
+index `pc`, the machine takes the step `stepCode` takes, in at most one step. -/
 theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (bytes : List UInt8) (state : MachState) (pc : Nat) (next : CodeStep)
     (code : AssembledAt env placement instrs asm bytes state.mem) (hrun : state.exitStatus = none)

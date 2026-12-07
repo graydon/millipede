@@ -31,8 +31,7 @@ structure RegMovesStart (known : List Spot) (seq : List (Backend.Move Spot)) (st
   /-- every byte is defined -/
   defined : ∀ a, state.undef a = false
 
-/-- **Moves into registers run as `execMoves` says**, writing only the destinations. By induction
-on the moves, each run by `run_moveTo_reg`. -/
+/-- **Moves into registers run as `execMoves` says**, writing only the destinations. -/
 theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) (state : MachState)
     (store : Spot → BitVec 64), RegMovesStart known seq state store →
     ∃ final, target.Straight (moves.movesCode seq) state final ∧
@@ -77,8 +76,7 @@ theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number 
   unfold linuxSyscallArity at h
   split at h <;> cases h <;> decide
 
-/-- What `syscallSetup` checked: the number is a constant of a modelled call with as many
-arguments as follow it, so no fifth argument goes to `r10`, and the rest is the parallel move. -/
+/-- What `syscallSetup` checked: a modelled call's number, its arguments, and the parallel move. -/
 theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     (h : syscallSetup ctx srcs = .ok code) :
     ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1) ∧
@@ -97,8 +95,7 @@ theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     exact ⟨number, head, arity', by simpa⟩
   · cases h
 
-/-- **The parallel move of a system call's setup runs**, leaving each source's word in its
-register: `parallelMoveGo_correct` gives the words, and `run_regMoves` runs the moves. -/
+/-- **The parallel move of a system call's setup runs**, leaving each word in its register. -/
 theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     (defined : ∀ a, state.undef a = false)
     (held : ∀ src ∈ srcs, ∃ value, target.srcValue state src = some value)
@@ -170,8 +167,7 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
   · have hk : m ∈ kept := hkept ▸ List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (holdsFinal m.dst (by simp [writtenSeq m hk])).trans (by rw [done.dsts m hk])
 
-/-- **The setup of a system call puts its number and arguments where `syscall` reads them**, by
-the parallel move of `regMoves_runs`. -/
+/-- **The setup of a system call puts its number and arguments where `syscall` reads them.** -/
 theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     (args : List (Lin.Operand (Loc Reg))) (code : List Instr) (vals : List (BitVec 64))
     (selected : syscallSetup ctx (args.map ctx.src) = .ok code)
@@ -211,8 +207,7 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
 
 /-! ## The trap -/
 
-/-- **The trap makes the system call** in one step at an assembled `syscall`: it ends the process
-at an `exit`, and otherwise falls through with the result in `rax`, which a copy moves to `r11`. -/
+/-- **The trap makes the system call** in one step at an assembled `syscall`. -/
 theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (vals : List (BitVec 64)) (outcome : CallOutcome 64)
     (placed : target.Placed env placement instrs asm state.mem) (hget : instrs[i]? = some .syscall)

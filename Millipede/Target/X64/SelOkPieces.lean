@@ -28,11 +28,8 @@ theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
     r ≠ .rsp ∧ r ≠ .r10 ∧ r ≠ .r11 := by
   revert h; cases r <;> decide
 
-/-- `r10` is a scratch register. -/
-theorem r10_scratch : Reg.r10 ∈ regConv.scratch := by decide
-
-/-- `r11` is a scratch register. -/
-theorem r11_scratch : Reg.r11 ∈ regConv.scratch := by decide
+/-- `r10` and `r11` are scratch registers. -/
+theorem r10_r11_scratch : Reg.r10 ∈ regConv.scratch ∧ Reg.r11 ∈ regConv.scratch := by decide
 
 /-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
 theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
@@ -168,8 +165,7 @@ theorem exec_aluInstr (op : AluOp) (dst : Reg) (operand : AluSrc) {state : MachS
     simp only [aluInstr, execPlain, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
 
-/-- Two operands brought into registers for a comparison, `toReg` into `r11` and `toAluSrc`
-into `r10`, hold their words, writing nothing but the scratch registers. -/
+/-- Two operands brought into `r11` and `r10` for a comparison hold their words. -/
 theorem run_operands {state : MachState} {lhs rhs : Src} {x y : BitVec 64}
     (defined : ∀ a, state.undef a = false)
     (lhsHeld : target.srcValue state lhs = some x) (rhsHeld : target.srcValue state rhs = some y)
@@ -189,8 +185,7 @@ theorem run_operands {state : MachState} {lhs rhs : Src} {x y : BitVec 64}
 
 /-! ## What a pattern writes -/
 
-/-- Code that writes scratch registers and its destination's register, and no memory, writes as
-a pattern of the instruction at `pc` that writes `dst` may. -/
+/-- Code writing only scratch registers and the destination's writes as a pattern may. -/
 theorem patDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     {regs : List Reg} (writes : target.Writes regs [] state mid)
     (which : ∀ r ∈ regs, r = .r10 ∨ r = .r11 ∨ dst = .reg r) (notRsp : dst ≠ .reg .rsp) :
@@ -198,12 +193,11 @@ theorem patDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
   refine ⟨regs, [], writes, fun h => ?_, fun r hr => ?_, by simp⟩
   · rcases which _ h with e | e | e <;> first | exact notRsp e | cases e
   · rcases which r hr with rfl | rfl | rfl
-    · exact .inr (.inl r10_scratch)
-    · exact .inr (.inl r11_scratch)
+    · exact .inr (.inl r10_r11_scratch.1)
+    · exact .inr (.inl r10_r11_scratch.2)
     · exact .inl (List.mem_singleton_self _)
 
-/-- **The last move of a pattern runs**, leaving the result in the destination, and the whole
-pattern still writes as `PatDone` allows. -/
+/-- **The last move of a pattern runs**, still writing as `PatDone` allows. -/
 theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {state mid : MachState}
     (body : target.InBody base ctx.frame.stackBytes state)
     (ok : target.DstOk ctx.frame.stackBytes dst) (done : target.PatDone ctx pc base dst state mid)
@@ -229,13 +223,12 @@ theorem run_finish {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {st
   · -- a register the move writes is the destination's or `r11`, and one it does not write is as
     -- the pattern left it
     by_cases e : r ∈ regs'
-    · exact (which r e).elim .inl fun ⟨h, _⟩ => .inr (.inl (h ▸ r11_scratch))
+    · exact (which r e).elim .inl fun ⟨h, _⟩ => .inr (.inl (h ▸ r10_r11_scratch.2))
     · exact (regOk r ((List.mem_append.mp hr).resolve_right e)).imp_right
         (·.imp_right (·.imp_right (·.imp_right ((writes'.regs r e).trans ·))))
   · exact (List.mem_append.mp hw).elim (wordOk w) .inl
 
-/-- What the code before the last move of a pattern does: it keeps `rsp`, runs as `PatDone`
-allows, and leaves the value in `r11` or the destination's register. This is proof-only evidence. -/
+/-- What the code before a pattern's last move does. This is proof-only evidence. -/
 structure Computes (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (pre : List Instr)
     (res : Reg) (value : BitVec 64) (state : MachState) : Prop where
   /-- every instruction keeps `rsp` -/
@@ -285,8 +278,7 @@ theorem disp_ok {ctx : SelCtx} {offset : Nat} {d : Int} (h : disp ctx offset = .
   simp only [disp] at h
   split at h <;> simp_all [Backend.SelCtx.refuse]
 
-/-- The register `resultReg` names for a spot a move may write is not `rsp`, and is `r11` or the
-spot's; writing it alone writes as a pattern may. -/
+/-- The register `resultReg` names for an accepted spot is not `rsp`, and is `r11` or the spot's. -/
 theorem resultReg_ok {size : Nat} {dst : Spot} (ok : target.DstOk size dst) :
     resultReg dst ≠ .rsp ∧ (resultReg dst = .r11 ∨ dst = .reg (resultReg dst)) := by
   cases dst with

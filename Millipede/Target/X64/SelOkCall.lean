@@ -19,8 +19,7 @@ open Millipede.Backend
 open Millipede.Backend.SelTarget (codeAddr)
 open MachState (stored loadAt_stored_same8)
 
-/-- **A return pops the return address into `rip`.** The `ret` asks for no relocation, so the
-machine fetches and executes it as `step_at` says; its pop reads the word at `rsp`. -/
+/-- **A return pops the return address into `rip`**, in one step at an assembled `ret`. -/
 theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (retAddr sp : BitVec 64) :
     target.Placed env placement instrs asm state.mem → instrs[i]? = some .ret →
@@ -52,8 +51,7 @@ structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   /-- the symbol is placed at `addr` -/
   symbol : placement.symbolAddr sym = some addr
 
-/-- **The machine runs a patched `call` as a call of its symbol's address**: of the C function
-whose entry is there, or a push of the return address and a jump there. -/
+/-- **The machine runs a patched `call` as a call of its symbol's address.** -/
 theorem callAt_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
     {state : MachState} {i : Nat} {sym : String} {addr : Nat}
     (call : CallAt env placement instrs asm state i sym addr) :
@@ -130,10 +128,9 @@ theorem writeBuffers_eq (args : List Nat) :
     obtain ⟨undef, eq, defined⟩ := writeBuffers_eq args bufs
       { state.markBytes (buf.addr args) buf.len false with
         mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) } (out.drop buf.len)
-    refine ⟨undef, by simp only [MachState.writeBuffers]; rw [eq]; rfl, fun h => defined ?_⟩
-    intro a
-    simp only [MachState.markBytes]
-    split <;> simp [h]
+    refine ⟨undef, by simp only [MachState.writeBuffers]; rw [eq]; rfl,
+      fun h => defined fun a => ?_⟩
+    simp only [MachState.markBytes]; split <;> simp [h]
 
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
@@ -159,8 +156,7 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
       Option.bind_assoc, Option.bind_some]
     rfl
 
-/-- **A call of C makes the call in one step, returning as its meaning says**: `callC` reads the
-arguments where `ArgsAt` puts them and the buffers as Lin sees them. -/
+/-- **A call of C makes the call in one step, returning as its meaning says.** -/
 theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
     (state : MachState) (i : Nat) (sym : String) (addr : Nat) (sp : BitVec 64)
     (meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64))

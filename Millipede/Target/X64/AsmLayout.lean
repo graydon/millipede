@@ -24,8 +24,7 @@ theorem readBytes_add (mem : Memory) (addr count more : Nat) :
       mem.readBytes addr count ++ mem.readBytes (addr + count) more := by
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
-/-- The machine fetches from placed code, at an offset that holds the encoding of a machine
-instruction, that instruction, by the round trip of the encoder. -/
+/-- The machine fetches, at an offset of placed code that holds an encoding, what it encodes. -/
 theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat) (bytes enc : List UInt8)
     (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
     (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset)) (henc : encode instr = some enc)
