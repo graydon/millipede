@@ -43,6 +43,8 @@ structure VarInfo where
   mutable : Bool
   /-- the place it names, when it is the element of a loop over an array -/
   alias? : Option Pl := none
+  /-- whether the alias was bound by `let x := &p`, and not by a loop over an array -/
+  letAlias : Bool := false
 
 /-- What a statement is checked against: the variables in scope, innermost first, the function's
 result type, and whether the statement is inside a loop. -/
@@ -327,9 +329,23 @@ partial def refuseReadOnly (ctx : CheckCtx) (stx : Term) : CheckM Unit := do
   | `($x:ident) =>
     if let some v := ctx.find? (x.getId.components.headD .anonymous) then
       if v.alias?.isSome && !v.mutable then
+        if v.letAlias then
+          throwErrorAt stx "`{v.name}` names a place through a shared borrow, through which \
+            nothing is written; borrow it with `&mut` to write it"
         throwErrorAt stx "`{v.name}` is an element of a loop over a shared array, through which \
           nothing is written; loop over `&mut` the array to write it"
   | _ => pure ()
+
+/-- The parts of a `let` that binds a borrow, `let x := &p` or `let x := &mut p`, with `mut` or a
+type or neither. -/
+def refLet? (stx : Syntax) : Option (Name × Option Term × Term) :=
+  let borrow (e : Term) : Bool := match e with | `(&mut $_) | `(&$_) => true | _ => false
+  match stx with
+  | `(doElem| let $x:ident := $e) | `(doElem| let mut $x:ident := $e) =>
+    if borrow e then some (x.getId, none, e) else none
+  | `(doElem| let $x:ident : $t := $e) | `(doElem| let mut $x:ident : $t := $e) =>
+    if borrow e then some (x.getId, some t, e) else none
+  | _ => none
 
 /-- The constructors of an enum type with their payload types, in order, and the type's Lean
 name. `Result` is the enum whose constructor 0 is `ok` and constructor 1 is `err`. -/
@@ -759,6 +775,12 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       let ((sts, ctx'), reqs) ← withRequires (destructStmt ctx xs.getElems e)
       return reqs ++ sts ++ (← checkBlock ctx' rest valueTy)
+    if let some (x, t?, e) := refLet? stx then
+      let (alias?, reqs) ← withRequires (refAlias? ctx x t? e)
+      if let some ctx' := alias? then
+        if last && valueTy != .unit then
+          throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+        return reqs ++ (← checkBlock ctx' rest valueTy)
     let (sliced?, reqs) ← withRequires (sliceStmts? (sliceChecker ctx) stx)
     if let some sts := sliced? then
       if last && valueTy != .unit then
@@ -868,6 +890,22 @@ partial def replaceStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (p e : Te
   let v ← checkExpr ctx e (some place.ty)
   let (var, ctx') ← bindVar ctx x place.ty mutable
   return (.letDecl var.id x place.ty mutable (.replace place v), ctx')
+
+/-- Check `let x := &p` or `let x := &mut p`, which makes `x` an alias of the place `p`: the checker
+replaces `x` by `p` wherever it is used, and the Core term and the normal form never bind it, so
+a use of `x` is a use of `p` and the borrow checker sees `p`. Returns the context for the
+statements after it, or none when `e` borrows a slice. An index of `p` is a numeral or a variable
+bound by `let`, so that `p` names the same part wherever `x` is used. -/
+partial def refAlias? (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) :
+    CheckM (Option CheckCtx) := do
+  let ex ← checkExpr ctx e (← t?.mapM checkType)
+  let .borrow exclusive place := ex | return none
+  unless place.fixedIndices fun id => (ctx.vars.find? (·.id == id)).any (!·.mutable) do
+    throwErrorAt e "an index of the place a reference names is a numeral or a variable bound by \
+      `let`"
+  let alias : VarInfo := { id := ← freshId, name := x, ty := place.ty, mutable := exclusive,
+                           alias? := some place, letAlias := true }
+  return some (ctx.push alias)
 
 /-- Check `let x := e` or `let mut x := e`. -/
 partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (mutable : Bool) :
