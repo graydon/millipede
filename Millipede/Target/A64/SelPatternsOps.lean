@@ -61,6 +61,8 @@ theorem sub_udiv_mul (x y : BitVec 64) : x - x / y * y = x % y := by
 
 /-! ## Operands -/
 
+variable {ctx : SelCtx} {base : BitVec 64} {size : Nat} {state : MachState}
+
 /-- A flag-setting instruction runs straight and writes no register. -/
 theorem Runs.flags {instr : Instr} {state : MachState} {flags : Flags}
     (plain : target.ctl instr = .plain)
@@ -71,9 +73,8 @@ theorem Runs.flags {instr : Instr} {state : MachState} {flags : Flags}
 
 /-- A source brought into a register is there after its code, which writes only the scratch
 register. -/
-theorem Runs.toReg {state : MachState} {base : BitVec 64} {size : Nat}
-    (body : InBody target base size state) {scratch : Reg} (notSp : scratch ≠ .sp) {src : Src}
-    {value : BitVec 64} (held : target.srcValue state src = some value) :
+theorem Runs.toReg (body : InBody target base size state) {scratch : Reg} (notSp : scratch ≠ .sp)
+    {src : Src} {value : BitVec 64} (held : target.srcValue state src = some value) :
     ∃ next, Runs (toReg scratch src).code [scratch] [] state next ∧
       next.regs (toReg scratch src).reg = some value := by
   rcases src with (r | o) | imm
@@ -130,14 +131,12 @@ theorem locOk_dst {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.frame ds
 /-- **Code that ends computing a word into the destination's register, and then stores it, leaves
 the word in the destination**, changing only what a pattern that writes the destination may, when
 the code before writes only the destination's register and scratch registers. -/
-theorem Runs.result {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state middle : MachState}
-    {dst : Loc Reg} (body : InBody target base ctx.frame.stackBytes state)
-    (ok : target.LocOk ctx.frame dst) {pre : List Instr} {regs : List Reg}
-    (first : Runs pre regs [] state middle ∧
+theorem Runs.result {pc : Nat} {middle : MachState} {dst : Loc Reg}
+    (body : InBody target base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
+    {pre : List Instr} {regs : List Reg} (first : Runs pre regs [] state middle ∧
       ∀ r ∈ regs, r ∈ target.spotRegs (ctx.spot dst) ∨ r = .x16 ∨ r = .x17 ∨ r = .x30)
-    {instr : Instr} {value : BitVec 64}
-    (last : target.ctl instr = .plain ∧ execBasic middle middle.pc instr =
-      some (middle.setReg (resultReg (ctx.spot dst)) value)) :
+    {instr : Instr} {value : BitVec 64} (last : target.ctl instr = .plain ∧
+      execBasic middle middle.pc instr = some (middle.setReg (resultReg (ctx.spot dst)) value)) :
     ∃ next, target.Straight (pre ++ instr :: finish (ctx.spot dst)) state next ∧
       target.spotValue next (ctx.spot dst) = some value ∧
       target.PatDone ctx pc base (ctx.spot dst) state next := by
@@ -171,10 +170,8 @@ theorem Runs.result {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state middle :
 
 /-- A compare of a register with a source sets the flags as their difference, writing only
 `x17`. -/
-theorem Runs.compare {state : MachState} {base : BitVec 64} {size : Nat}
-    (body : InBody target base size state) {lhs : Reg} {x y : BitVec 64}
-    (held : state.regs lhs = some x ∧ lhs ≠ .x17) {rhs : Src}
-    (rhsHeld : target.srcValue state rhs = some y) :
+theorem Runs.compare (body : InBody target base size state) {lhs : Reg} {x y : BitVec 64}
+    (held : state.regs lhs = some x ∧ lhs ≠ .x17) {rhs : Src} (rhsHeld : target.srcValue state rhs = some y) :
     ∃ next, Runs (compare lhs rhs) [.x17] [] state next ∧ next.flags = Flags.ofCompare x y := by
   rcases rhs with spot | value
   · obtain ⟨next, run, rhsIn⟩ := Runs.toReg body (scratch := scratch1) (by decide) rhsHeld
@@ -215,8 +212,7 @@ theorem Runs.address {state : MachState} (width : Width) {base : Reg} {a : BitVe
 
 /-- The left operand of a pattern brought into a register, from where the right operand keeps its
 word. -/
-theorem Runs.lhsIn {ctx : SelCtx} {base : BitVec 64} {state : MachState}
-    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
+theorem Runs.lhsIn {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : InBody target base ctx.frame.stackBytes state) (rhsOk : target.OperandOk ctx.frame rhs)
     (held : target.srcValue state (ctx.src lhs) = some x ∧ target.srcValue state (ctx.src rhs) = some y) :
     ∃ next, Runs (A64.toReg scratch0 (ctx.src lhs)).code [scratch0] [] state next ∧

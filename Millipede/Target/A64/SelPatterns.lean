@@ -70,6 +70,8 @@ theorem addr_reg {state : MachState} {r : Reg} {value : BitVec 64} (notSp : r �
 
 end MachState
 
+variable {state : MachState} {base : BitVec 64} {size : Nat}
+
 /-! ## Runs that write registers and words -/
 
 /-- Straight code on AArch64 with what it writes. -/
@@ -143,9 +145,8 @@ theorem spotValue_slot (state : MachState) (offset : Nat) :
   simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef]
 
 /-- A load of a frame word through `sp` sets the register to the word. -/
-theorem Runs.ldrSlot {state : MachState} {base : BitVec 64} {size : Nat}
-    (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp) {offset : Nat}
-    {value : BitVec 64} (held : target.spotValue state (.slot offset) = some value) :
+theorem Runs.ldrSlot (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
+    {offset : Nat} {value : BitVec 64} (held : target.spotValue state (.slot offset) = some value) :
     Runs [.ldr .w8 dst .sp offset] [dst] [] state (state.setReg dst value) := by
   have sp : state.regs .sp = some base := body.sp
   rw [spotValue_slot, sp] at held; simp at held
@@ -158,8 +159,7 @@ def MachState.stored (state : MachState) (addr : Nat) (value : BitVec 64) : Mach
 
 /-- A store of a register to a frame word through `sp` writes the word, which then reads as the
 register's value. -/
-theorem Runs.strSlot {state : MachState} {base : BitVec 64} {size : Nat}
-    (body : InBody target base size state) {src : Reg} {value : BitVec 64}
+theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value : BitVec 64}
     (held : state.regs src = some value) {offset : Nat} (fits : offset + 8 ≤ size) :
     Runs [.str .w8 src .sp offset] [] [base.toNat + offset] state
         (state.stored (base.toNat + offset) value) ∧
@@ -178,9 +178,8 @@ theorem Runs.strSlot {state : MachState} {base : BitVec 64} {size : Nat}
     exact loadWord_writeNat writable value
 
 /-- A move to a register other than `sp` sets it to the source's word. -/
-theorem Runs.moveToReg {state : MachState} {base : BitVec 64} {size : Nat}
-    (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp) {src : Src}
-    {value : BitVec 64} (held : target.srcValue state src = some value) :
+theorem Runs.moveToReg (body : InBody target base size state) {dst : Reg} (notSp : dst ≠ .sp)
+    {src : Src} {value : BitVec 64} (held : target.srcValue state src = some value) :
     Runs (moveTo (.reg dst) src) [dst] [] state (state.setReg dst value) := by
   rcases src with (s | offset) | imm
   · simp only [SelTarget.srcValue, SelTarget.spotValue] at held
