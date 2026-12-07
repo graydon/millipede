@@ -18,6 +18,7 @@ the destination's register or `r11`, and `run_finish` moves the result to the de
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
+open MachState (stored storeAt_some)
 open Millipede.Backend.SelTarget (Writes)
 open Millipede.Lin (Loc)
 open Millipede.Flat (Width)

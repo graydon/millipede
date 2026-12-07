@@ -16,6 +16,7 @@ state `head_run` gives (`run_of_runsIn`), so the words `pops_run` pops are those
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
+open MachState (stored storeAt_some loadAt_congr loadAt_stored_same8)
 open Millipede.Backend.SelTarget (Writes)
 
 /-! ## Tools -/
@@ -150,7 +151,7 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Re
     cases i with
     | zero =>
       rw [loadAt_writes restWrites firstDefined (by simp; omega), hfirst]
-      exact loadAt_stored _ _ writable
+      exact loadAt_stored_same8 _ _ writable
     | succ i =>
       rw [show start + (i + 1) + 1 = start + 1 + i + 1 by omega]
       exact done.loads i (by simpa using h)

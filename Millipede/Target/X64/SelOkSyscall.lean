@@ -243,7 +243,6 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
           final.mem = outcome.mem ∧ (∀ a, final.undef a = false) ∧
           final.world = outcome.world ∧ final.exitStatus = none) := by
   obtain ⟨number, rest, rfl, arity, rax, args⟩ := ready
-  obtain ⟨bytes, code⟩ := assembledAt placed
   obtain ⟨result, results⟩ : ∃ result, outcome.results = [result] := by
     simp only [SyscallSpec.perform] at perform
     split at perform <;> cases perform
@@ -255,7 +254,7 @@ theorem trap_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
       simp only [List.getElem_take]; exact args i h' (by simp [syscallArgRegs] at h ⊢; omega)⟩
   have defIn : ∀ (buffers : SyscallBuffers) args, buffers.definedIn args state = true := by
     simp [SyscallBuffers.definedIn, MachState.anyUndef, defined]
-  rw [step_at (expected := .plain .syscall) code hrun hrip hget (fun _ h => by cases h) rfl rfl]
+  rw [step_at (expected := .plain .syscall) placed hrun hrip hget (fun _ h => by cases h) rfl rfl]
   simp only [exec, linuxSyscall, rax, arity, regs, perform, results, defIn, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def, List.head?_cons, List.headD_cons, Bool.not_true,
     Bool.false_eq_true, ↓reduceIte, Option.some.injEq, exists_eq_left']

@@ -20,14 +20,6 @@ namespace Millipede.X64
 
 open Millipede.Backend
 
-/-- x86-64's machine runs are the target's. -/
-theorem stepN_eq (env : MachEnv) : ∀ steps state, stepN env steps state = target.stepN env steps state
-  | 0, _ => rfl
-  | steps + 1, state => by
-    show (step env state).bind (stepN env steps) = (step env state).bind (target.stepN env steps)
-    congr 1
-    exact funext (stepN_eq env steps)
-
 /-- x86-64's placed code is the target's. -/
 theorem codeIn_iff {env : MachEnv} {mem : Memory} {code : List CodePiece} :
     CodeIn env mem code ↔ target.CodeIn env mem code :=
@@ -78,20 +70,20 @@ theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
       RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high := by
     intro entry steps low high
     unfold RspWithin SelTarget.SpWithin SelTarget.SpIn
-    simp only [stepN_eq]
+    simp only [Sel.stepN_eq]
     rfl
   constructor
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=
       h entry rsp retAddr args linMem hidden outcome (codeIn_iff.mpr codeIn) (entryOk_iff.mpr ok)
         view defined holds
-    exact ⟨steps, final, (stepN_eq env steps entry) ▸ ran,
+    exact ⟨steps, final, (Sel.stepN_eq env steps entry) ▸ ran,
       done.imp exitOk_iff.mp fun e => ⟨e.1, e.2, e.3⟩, (within _ _ _ _).mp bound⟩
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=
       h entry rsp retAddr args linMem hidden outcome (codeIn_iff.mp codeIn) (entryOk_iff.mp ok)
         view defined holds
-    exact ⟨steps, final, (stepN_eq env steps entry).symm ▸ ran,
+    exact ⟨steps, final, (Sel.stepN_eq env steps entry).symm ▸ ran,
       done.imp exitOk_iff.mpr fun e => ⟨e.1, e.2, e.3⟩, (within _ _ _ _).mpr bound⟩
 
 /-- x86-64's callees meet Lin's call environment as the target's do. -/
