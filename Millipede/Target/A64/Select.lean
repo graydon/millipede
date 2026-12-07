@@ -151,11 +151,12 @@ structure Addressed where
   offset : Nat
 
 /-- Address `base + offset` for an access of `width` bytes, computing `base + offset` into `x16`
-when the scaled offset field cannot hold the offset. -/
+when the scaled offset field cannot hold the offset. A large offset goes through `x17`, because
+the base may be `x16`. -/
 def addressFor (width : Width) (base : Reg) (offset : Nat) : Addressed :=
   if offset % width.bytes = 0 ∧ offset / width.bytes < 4096 then { code := [], base, offset }
   else if offset < 4096 then { code := [.addImm scratch0 base offset], base := scratch0, offset := 0 }
-  else { code := movImm scratch0 offset ++ [.reg .add scratch0 base scratch0], base := scratch0,
+  else { code := movImm scratch1 offset ++ [.reg .add scratch0 base scratch1], base := scratch0,
          offset := 0 }
 
 /-- The pattern of `dst := sp + total`, the address of a word of the frame. -/
