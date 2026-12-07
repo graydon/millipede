@@ -88,38 +88,42 @@ so an enum is told apart only by `match`. DESIGN.md forbids a type that contains
 
 ### One-shot accessors and scoped iterators
 
-Neither exists. References are second class, as Hylo's are, which means that a reference can be
-passed down but never stored or returned. A reference is made by `&p` or `&mut p` and held by a
-parameter or a `let`. `Compile/Abi.lean` refuses a result that is or holds a reference, and
-`Compile/Check.lean` refuses building a structure, array or enum that holds one. The normal form
-treats an `&mut` argument as an extra result and writes it back after the call. No function can
-hand its caller a reference into its argument, and there is no `yield`. The only loop runs over a
-range, and `Meta/Check.lean` refuses `for` over anything else.
+Accessors and loops over the elements of an array exist, and generators do not. References are
+second class, as Hylo's are, which means that a reference can be passed down but never stored or
+returned. A reference is made by `&p` or `&mut p` and held by a parameter or a `let`.
+`Compile/Abi.lean` refuses a result that is or holds a reference, and `Compile/Check.lean` refuses
+building a structure, array or enum that holds one. The normal form treats an `&mut` argument as
+an extra result and writes it back after the call.
 
-The three things Hylo offers here can be built in increasing order of cost. All three would rest
-on one idea, a place alias, which is a name that the elaborator replaces by a place path
-wherever it is used.
+Both rest on one idea, a place alias, which is a name that the elaborator replaces by a place
+wherever it is used, so the Core term and the normal form of a use are those of the place written
+out, and nothing past the elaborator changes. `Meta/Place.lean` holds the aliases and
+`Meta/Accessor.lean` declares accessors, and `Tests/MetaPlaceA.lean` and `Tests/MetaPlace.lean`
+cover both, the second from another module.
 
-An accessor would be an `inline` function whose result is a reference and whose body is a place
-of its parameters.
+An accessor is an `inline` function whose result is a reference and whose body is a place of one
+of its reference parameters.
 
 ```lean
-mp def inline cell (p : &mut Pool8) (k : usize) requires k < 8 ∧ p.Owns k : &mut UInt64 :=
-  &mut p.cells[k]
+mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &mut p.cells[k]
 ```
 
-At a call `cell (&mut r.pool) k`, the elaborator would substitute the place `r.pool.cells[k]`, and
-the precondition would join the caller's obligations as any callee's does. The declaration would
-carry the place as a `Core.Place` over the parameters, beside the contract, as an `inline`
-function publishes its body. Core would never see an accessor, so nothing past the elaborator
-changes. The work is about 300 to 500 lines in `Meta/Check.lean`, `Meta/Registry.lean` and
-`Meta/Command.lean`.
+A use `cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`, which the caller reads,
+assigns or borrows in place, and the accessor makes no Core function. Its record holds the place
+over the parameters and is published as an `inline` body is, so an importing module expands the
+accessor one module at a time. The precondition `cell.Pre` is an obligation of each statement that
+uses the accessor, which the normal form tests and the Core term leaves out, so a use inside one
+branch of an `if` expression needs it on both branches, while an `if` statement keeps it to its
+own. The place's indices are value parameters, each used once, or numerals, and a place of a
+parameter passed by value is refused, because a reference to it would outlive the call. A use of
+an accessor whose result is `&T` is never written.
 
-Iteration over the elements of an array would bind a place alias for each element. The loop
-`for x in &mut a do x := x +% 1` would become `for i in 0...<n do a[i] := a[i] +% 1`, whose index
-obligation the interval analysis can discharge. The same form would serve slices once the surface
-has them, and the full cells of a `Slots` row with a test of each cell. It is about 150 to 250
-lines of elaborator code and changes nothing else.
+A loop over the elements of an array binds a place alias for each element. The loop
+`for x in &mut a do x := x +% 1` is checked as `for i in 0...<n do a[i] := a[i] +% 1`, whose index
+obligation the interval analysis discharges, and in `for x in a` or `for x in &a` the element is
+not written. The indices of `a` are numerals or variables bound by `let`, so `x` names one element
+throughout an iteration, as a C pointer to it would. The same form would serve slices once the
+surface has them, and the full cells of a `Slots` row with a test of each cell.
 
 A generator would be a function that yields a place or a value from inside its loops, and a loop
 over a generator would run its own body at each yield.
@@ -135,17 +139,18 @@ mp def bumpAll (p : &mut Pool8) : Unit := do
 ```
 
 The elaborator would build the caller's Core term by expanding the generator's body with the
-loop body at each yield, which is sound because every loop is bounded and no reference outlives
-the loop. The cost of the expansion is the generator's own plus the loop body's times the number
-of yields, both known before the program runs. The generator would publish its body, as an
-`inline` function does. The proof is the hard part, because DESIGN.md has a caller's proof use
-each callee's contract instead of its body. The generator's normal form would therefore be a Lean
-fold, `g.fold init step`, whose specification takes a loop invariant, as the specifications
-`vcgen` uses for `forIn` do. The caller's normal form would call the fold, and `denote_eq` of the
-caller would need a theorem, proved once per generator, that the expanded Core code agrees with
-the fold for every body that agrees with its step. This is about 1500 to 2500 lines and the
-hardest item of this document, though it stays in the elaborator and in lemmas about Core.
-Accessors and element iteration cost about a third as much and cover most uses.
+loop body at each yield, binding the yielded place as the alias the element loop binds, which is
+sound because every loop is bounded and no reference outlives the loop. The cost of the expansion
+is the generator's own plus the loop body's times the number of yields, both known before the
+program runs. The generator would publish its body, as an accessor publishes its place, and the
+typed body would need a `yield` statement. The proof is the hard part, because DESIGN.md has a
+caller's proof use each callee's contract instead of its body. The generator's normal form would
+therefore be a Lean fold, `g.fold init step`, whose specification takes a loop invariant, as the
+specifications `vcgen` uses for `forIn` do. The caller's normal form would call the fold, and
+`denote_eq` of the caller would need a theorem, proved once per generator, that the expanded Core
+code agrees with the fold for every body that agrees with its step. This is about 1500 to 2500
+lines and the hardest item of this document, though it stays in the elaborator and in lemmas about
+Core.
 
 ### Linear values and moves
 
@@ -533,14 +538,14 @@ sizes are the sums of the estimates above.
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
 | proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, and validated decoding waits for slices |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | 550 to 1000 |
-| place aliases | accessors, element iteration, later generators | elaborator | 450 to 750, and 1500 to 2500 for generators |
+| place aliases | accessors, element iteration, later generators | elaborator | built, `Tests/MetaPlace.lean`, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
 
 Type indices, built first because four other features need them, carry typestate and units of
 measure. Trace contracts come second because they carry the most, and because without them a
 function that calls an extern has no normal form on which to prove its contract. Proposition
 fields, which are DESIGN.md's ghost data, are built. Effect sets and tokens are cheap once the
-first two exist. Place aliases are cheap at their first two levels, and generators can wait for a
+first two exist. Place aliases are built at their first two levels, and generators can wait for a
 program that needs them. The label checker comes last because its value lies in its
 noninterference proof, which is the largest single proof here.
 

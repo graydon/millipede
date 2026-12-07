@@ -202,6 +202,7 @@ partial def linStmt (c : LinCtx) (s : LinState) : St → MetaM (Option LinState)
     let inner : LinCtx := { vars := (id, name, .scalar sc) :: c.vars, outer := c.vars.map (·.1) }
     discard <| linBlock inner s body
     return s
+  | .require .. => pure (some s)
   | .brk | .cont => do
     linLeave s (c.vars.filter fun v => !(c.outer.getD []).contains v.1)
     return none

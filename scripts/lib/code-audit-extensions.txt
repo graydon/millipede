@@ -43,6 +43,7 @@ Lean.noConfusionExt
 Lean.noncomputableExt
 Lean.projectionFnInfoExt
 Lean.protectedExt
+Millipede.Meta.accessorExt
 Millipede.Meta.contractExt
 Millipede.Meta.declExt
 Millipede.Meta.programExt

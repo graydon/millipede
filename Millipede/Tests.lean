@@ -37,3 +37,5 @@ public import Millipede.Tests.MachO
 public import Millipede.Tests.Pe
 public import Millipede.Tests.MetaEffect
 public import Millipede.Tests.MetaIndices
+public import Millipede.Tests.MetaPlaceA
+public import Millipede.Tests.MetaPlace
