@@ -33,9 +33,10 @@ theorem eval_ite (ctx : Ctx) (cond : Atom) (yes no : Exp) (st : State) :
   rw [Exp.eval.eq_16]
   rfl
 
-@[simp] theorem branch_decide {α : Type} (p : Prop) [Decidable p] (yes no : Option α) :
-    branch (some (if p then 1 else 0)) yes no = if p then yes else no := by
-  by_cases h : p <;> simp [branch, h]
+/-- `simp` rewrites only the condition of a branch, so that it evaluates neither side before the
+condition is known and the case split takes the one it picks. -/
+@[congr] theorem branch_congr {α : Type} {cond cond' : Option Nat} (h : cond = cond')
+    (yes no : Option α) : branch cond yes no = branch cond' yes no := h ▸ rfl
 
 @[simp] theorem branch_one {α : Type} (yes no : Option α) : branch (some 1) yes no = yes := rfl
 @[simp] theorem branch_zero {α : Type} (yes no : Option α) : branch (some 0) yes no = no := rfl

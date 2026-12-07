@@ -316,6 +316,11 @@ do what a C compiler would do, and preserve modularity.
   kernel re-evaluates the Core term on symbolic arguments. It computes `x * n` for a variable `x`
   by unfolding the multiplication `n` times, so `t * 1000000` took 40 s to check, twice. When the
   evaluation fails with variables, it is run again as before.
+- `simp` rewrites only the condition of `Eval.branch`, the form an `if` of a Core term takes in
+  `mp_eval` and `mp_safe`, by the congruence lemma `Eval.branch_congr`. So neither side is
+  evaluated before the case split picks one. `mp_safe` also indexes a written-out list by its
+  equations rather than by `getElem?_pos`, whose side condition about the length cost a `decide`
+  at each step.
 
 - The inliner's substitute copies in and out as a call does: it binds each reference argument and
   a copy of the value it points at, runs the body on parameters that borrow the copies, and

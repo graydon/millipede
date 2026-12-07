@@ -330,23 +330,30 @@ boxed=$(lean_outside "$work/box" BoxA Lake/BoxElab BoxC) && [ -z "$boxed" ] \
 # The same within one module, after earlier proofs of the module have passed the check: a fact
 # that a structure's field states of `g`, proved by unfolding `g`'s body, reaches a later proof
 # only through a primitive projection, and must still be refused. BoxS checks the refusal with
-# `#guard_msgs`. The check catches the seeded bug of `usedConstants` not naming the structure of a
-# projection.
+# `#guard_msgs`, with a term elaborator of BoxProj, named under `Lake` as BoxElab is, which builds
+# the projection from names. The check catches the seeded bug of `usedConstants` not naming the
+# structure of a projection.
+cat >"$work/box/Lake/BoxProj.lean" <<'EOF'
+module
+public meta import Lean.Elab.Term
+open Lean Elab Term
+syntax (name := projOf) "proj_of " ident num ident : term
+@[term_elab projOf] public meta def elabProjOf : TermElab := fun stx _ => do
+  let s ← realizeGlobalConstNoOverload stx[1]
+  let c ← realizeGlobalConstNoOverload stx[3]
+  return .proj s stx[2].isNatLit?.get! (mkConst c)
+EOF
 cat >"$work/box/BoxS.lean" <<'EOF'
 module
 public import Millipede.Meta
-public meta import Lean.Elab.Term
+public import Lake.BoxProj
 set_option experimental.vcgen true
 namespace BoxS
-open Lean Elab Term
 mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 mp def six ensures result ≥ 1 : UInt64 := g 1
 public structure Box : Prop where
   fact : g 2 = pure 7
 public theorem box : Box := ⟨by with_unfolding_all decide⟩
-syntax (name := boxFact) "box_fact" : term
-@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
-  return .proj ``Box 0 (mkConst ``box)
 #guard_msgs (drop warning) in
 mp def seven ensures result = 7 : UInt64 := g 2
 /--
@@ -355,7 +362,7 @@ error: `BoxS.seven.spec` is refused: the proof uses `BoxS.Box`, a statement abou
 #guard_msgs in
 mp prove seven by
   simp only [seven, seven.Pre, seven.Post]
-  rw [(box_fact : g 2 = pure 7)]
+  rw [(proj_of BoxS.Box 0 BoxS.box : g 2 = pure 7)]
   vcgen
   all_goals simp
 end BoxS
@@ -365,7 +372,7 @@ warning: the theorems of [BoxS.seven] are not all proved, so no theorem covers t
 #guard_msgs in
 mp unit
 EOF
-boxed=$(lean_outside "$work/box" BoxS) && [ -z "$boxed" ] \
+boxed=$(lean_outside "$work/box" Lake/BoxProj BoxS) && [ -z "$boxed" ] \
   || { echo "test-multimodule: a field of a structure about \`g\` in its own module was cited: $boxed"; status=1; }
 
 # An importer keeps a record of a function, a unit, or a contract theorem only from the module
